@@ -1,11 +1,5 @@
-import {
-  Tree,
-  getProjects,
-  updateJson,
-  logger,
-  readJson,
-  joinPathFragments,
-} from '@nx/devkit';
+import { Tree, getProjects, updateJson, readJson } from '@nx/devkit/generators';
+import { logger, joinPathFragments } from '@nx/devkit/utils';
 
 /**
  * Update Expo splash screen configuration to use the new expo-splash-screen plugin format.

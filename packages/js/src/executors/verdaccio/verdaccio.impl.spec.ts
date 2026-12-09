@@ -1,4 +1,5 @@
-import { logger, type ExecutorContext } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
+import { type ExecutorContext } from '@nx/devkit/executors';
 import { mockCjsModule } from '@nx/devkit/internal-testing-utils';
 import { execSync, fork } from 'child_process';
 import type { EventEmitter } from 'node:events';
@@ -12,7 +13,7 @@ const devkit = vi.hoisted(() => ({
   emitReadySignal: vi.fn((_url?: string) => true),
 }));
 // The signal API is required lazily, which `vi.mock` cannot reach
-mockCjsModule(__filename, '@nx/devkit', devkit);
+mockCjsModule(__filename, '@nx/devkit/executors', devkit);
 
 const verdaccio = vi.hoisted(() => ({
   children: [] as Array<EventEmitter & { kill: ReturnType<typeof vi.fn> }>,
@@ -36,8 +37,9 @@ const detectPort = vi.hoisted(() => vi.fn<(port: number) => Promise<number>>());
 vi.mock('detect-port', () => ({ default: detectPort }));
 
 // The executor resolves verdaccio from the workspace root, which the vitest setup points at a scratch directory
-vi.mock('@nx/devkit/internal', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@nx/devkit/internal')>();
+vi.mock('@nx/devkit/internals/utils', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('@nx/devkit/internals/utils')>();
   return {
     ...actual,
     readModulePackageJson: (specifier: string) =>

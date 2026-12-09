@@ -1,4 +1,4 @@
-import type { ExecutorContext } from '@nx/devkit';
+import type { ExecutorContext } from '@nx/devkit/executors';
 import type { ChildProcess } from 'child_process';
 import { lookup } from 'dns/promises';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
@@ -26,8 +26,9 @@ vi.mock('detect-port', async (importOriginal) => {
 });
 
 // The executor resolves http-server from `module.paths`, which vitest leaves empty
-vi.mock('@nx/devkit/internal', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@nx/devkit/internal')>();
+vi.mock('@nx/devkit/internals/utils', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('@nx/devkit/internals/utils')>();
   return {
     ...actual,
     readModulePackageJson: (specifier: string) =>

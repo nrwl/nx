@@ -1,5 +1,5 @@
-import type { ExecutorContext } from '@nx/devkit';
-import { eachValueFrom } from '@nx/devkit/internal';
+import type { ExecutorContext } from '@nx/devkit/executors';
+import { eachValueFrom } from '@nx/devkit/internals/utils';
 import {
   calculateProjectBuildableDependencies,
   createTmpTsConfig,

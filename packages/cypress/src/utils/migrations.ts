@@ -2,19 +2,19 @@ import {
   ChangeType,
   getProjects,
   globAsync,
-  normalizePath,
   readNxJson,
-  type ProjectConfiguration,
   type StringDeletion,
-  type TargetConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { normalizePath } from '@nx/devkit/utils';
 import {
-  interpolate,
-  mergeTargetConfigurations,
-  readTargetDefaultsForTarget,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
+  type ProjectConfiguration,
+  type TargetConfiguration,
+} from '@nx/devkit/workspace';
+import { interpolate } from '@nx/devkit/internals/executors';
+import { mergeTargetConfigurations } from '@nx/devkit/internals/graph-plugins';
+import { readTargetDefaultsForTarget } from '@nx/devkit/internals/generators';
+import { type TypescriptAst } from '@nx/devkit/internals/js';
 import { ensureTypescript } from '@nx/js/internal';
 import { isAbsolute, posix, relative } from 'path';
 import type {

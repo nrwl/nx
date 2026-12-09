@@ -1,4 +1,5 @@
-import { Tree, joinPathFragments, logger, readJson } from '@nx/devkit';
+import { Tree, readJson } from '@nx/devkit/generators';
+import { joinPathFragments, logger } from '@nx/devkit/utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { convertEslintJsonToFlatConfig } from './json-converter';
 import { EOL } from 'node:os';

@@ -5,10 +5,10 @@ import {
   generateFiles,
   getDependencyVersionFromPackageJson,
   GeneratorCallback,
-  joinPathFragments,
   runTasksInSerial,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { coerce, major } from 'semver';
 
 import {

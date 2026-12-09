@@ -3,7 +3,7 @@ import {
   visitNotIgnoredFiles,
   type MigrationReturnObject,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { isEslintConfigFile } from '@nx/eslint/internal';
 import { basename } from 'node:path/posix';
 

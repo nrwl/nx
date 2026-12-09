@@ -2,14 +2,10 @@ import {
   readProjectConfiguration,
   visitNotIgnoredFiles,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { insertImport } from '@nx/js';
-import {
-  tsquery,
-  ensureTypescript,
-  printNodeUpdate,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
+import { tsquery, ensureTypescript } from '@nx/devkit/internals/utils';
+import { printNodeUpdate, type TypescriptAst } from '@nx/devkit/internals/js';
 import type {
   CallExpression,
   Expression,

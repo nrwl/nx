@@ -3,12 +3,9 @@ import {
   formatFiles,
   visitNotIgnoredFiles,
   type Tree,
-} from '@nx/devkit';
-import {
-  ensureTypescript,
-  tsquery,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { ensureTypescript, tsquery } from '@nx/devkit/internals/utils';
+import { type TypescriptAst } from '@nx/devkit/internals/js';
 import type { CallExpression, PropertyName } from 'typescript';
 import { cypressProjectConfigs, removeProperty } from '../../utils/migrations';
 

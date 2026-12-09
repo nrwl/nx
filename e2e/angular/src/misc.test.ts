@@ -7,7 +7,7 @@ import {
   uniq,
   updateFile,
 } from '@nx/e2e-utils';
-import { names } from '@nx/devkit';
+import { names } from '@nx/devkit/utils';
 const classify = (s: string) => names(s).className;
 
 describe('Move Angular Project', () => {

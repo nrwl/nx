@@ -1,5 +1,5 @@
-import { writeJson, type Tree } from '@nx/devkit';
-import { getTypescriptBackend } from '@nx/devkit/internal';
+import { writeJson, type Tree } from '@nx/devkit/generators';
+import { getTypescriptBackend } from '@nx/devkit/internals/js';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { symlinkSync } from 'node:fs';

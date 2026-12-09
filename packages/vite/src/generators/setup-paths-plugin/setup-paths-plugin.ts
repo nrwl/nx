@@ -3,7 +3,7 @@ import {
   formatFiles,
   globAsync,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { getInstalledViteMajorVersion } from '../../utils/version-utils';
 import { viteTsconfigPathsVersion } from '../../utils/versions';
 import { assertSupportedViteVersion } from '../../utils/assert-supported-vite-version';

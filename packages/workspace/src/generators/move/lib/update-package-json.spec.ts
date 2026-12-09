@@ -1,6 +1,6 @@
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
-import { readJson, Tree, writeJson } from '@nx/devkit';
+import { readJson, Tree, writeJson } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { NormalizedSchema } from '../schema';
 import { updatePackageJson } from './update-package-json';

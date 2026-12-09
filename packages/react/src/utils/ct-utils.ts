@@ -1,14 +1,9 @@
-import {
-  createProjectGraphAsync,
-  parseTargetString,
-  joinPathFragments,
-  readProjectConfiguration,
-  Tree,
-} from '@nx/devkit';
-import {
-  findPluginForConfigFile,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
+import { parseTargetString } from '@nx/devkit/executors';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { readProjectConfiguration, Tree } from '@nx/devkit/generators';
+import { findPluginForConfigFile } from '@nx/devkit/internals/graph-plugins';
+import { type TypescriptAst } from '@nx/devkit/internals/js';
 import { ensureTypescript } from '@nx/js/internal';
 import { getComponentNode } from './ast-utils';
 import { type FoundTarget } from '@nx/cypress/internal';

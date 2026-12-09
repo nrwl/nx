@@ -1,9 +1,11 @@
 import { execFileSync } from 'child_process';
 import { writeFileSync, mkdirSync } from 'fs';
 import { dirname, join } from 'path';
-import { ProjectGraphProjectNode, workspaceRoot } from '@nx/devkit';
+import { ProjectGraphProjectNode } from '@nx/devkit/project-graph';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { interpolateVersionPattern } from './version-pattern-utils';
-import { selectPrompt, type FinalConfigForProject } from '@nx/devkit/internal';
+import { selectPrompt } from '@nx/devkit/internals/generators';
+import { type FinalConfigForProject } from '@nx/devkit/internals/release';
 
 const DEFAULT_VERSION_SCHEMES = {
   production: '{currentDate|YYMM.DD}.{shortCommitSha}',

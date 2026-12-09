@@ -1,5 +1,5 @@
 import { relative, resolve } from 'path/posix';
-import { workspaceRoot } from '@nx/devkit';
+import { workspaceRoot } from '@nx/devkit/workspace';
 
 export function toProjectRelativePath(
   path: string,

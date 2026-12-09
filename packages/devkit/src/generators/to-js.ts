@@ -1,5 +1,5 @@
 import type { Tree } from 'nx/src/devkit-exports';
-import { transpileTypescript } from 'nx/src/devkit-internals';
+import { transpileTypescript } from '../nx/devkit-internals/js';
 import type { CompilerOptions } from 'typescript';
 import {
   ensureTypescript,

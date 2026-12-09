@@ -1,10 +1,11 @@
-import { ExecutorContext, TaskGraph, workspaceRoot } from '@nx/devkit';
+import { ExecutorContext, TaskGraph } from '@nx/devkit/executors';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { spawn } from 'child_process';
 import { existsSync } from 'fs';
 import { resolve } from 'path';
 import { createInterface } from 'readline';
 import { MavenExecutorSchema } from './schema';
-import { TaskResult, RunCommandsOptions } from '@nx/devkit/internal';
+import { TaskResult, RunCommandsOptions } from '@nx/devkit/internals/executors';
 
 /**
  * Get path to the batch runner JAR

@@ -4,7 +4,7 @@ import {
   readProjectConfiguration,
   Tree,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 
 export default async function (tree: Tree) {
   const projects = getProjects(tree);

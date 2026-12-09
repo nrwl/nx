@@ -1,6 +1,6 @@
-import type { Tree } from '@nx/devkit';
-import { joinPathFragments, offsetFromRoot } from '@nx/devkit';
-import type { AggregatedLog } from '@nx/devkit/internal';
+import type { Tree } from '@nx/devkit/generators';
+import { joinPathFragments, offsetFromRoot } from '@nx/devkit/utils';
+import type { AggregatedLog } from '@nx/devkit/internals/generators';
 import { processGenericOptions } from './process-generic-options';
 
 export function processExportOptions(

@@ -1,5 +1,6 @@
-import { logger, names, readProjectConfiguration, Tree } from '@nx/devkit';
-import { determineArtifactNameAndDirectoryOptions } from '@nx/devkit/internal';
+import { logger, names } from '@nx/devkit/utils';
+import { readProjectConfiguration, Tree } from '@nx/devkit/generators';
+import { determineArtifactNameAndDirectoryOptions } from '@nx/devkit/internals/generators';
 
 import { assertValidStyle } from '../../../utils/assertion';
 import { NormalizedSchema, Schema } from '../schema';

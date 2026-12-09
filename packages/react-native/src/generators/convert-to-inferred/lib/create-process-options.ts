@@ -1,5 +1,5 @@
-import { names } from '@nx/devkit';
-import type { AggregatedLog } from '@nx/devkit/internal';
+import { names } from '@nx/devkit/utils';
+import type { AggregatedLog } from '@nx/devkit/internals/generators';
 
 /**
  * Maps options to CLI args the way the removed executors did, so converted

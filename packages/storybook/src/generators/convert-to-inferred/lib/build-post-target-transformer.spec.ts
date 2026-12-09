@@ -1,5 +1,5 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { AggregatedLog } from '@nx/devkit/internal';
+import { AggregatedLog } from '@nx/devkit/internals/generators';
 import { buildPostTargetTransformer } from './build-post-target-transformer';
 
 describe('buildPostTargetTransformer', () => {

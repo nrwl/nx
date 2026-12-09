@@ -10,9 +10,9 @@ import {
 } from 'node:fs';
 import { dirname, isAbsolute } from 'path';
 import { tmpFolder, tmpProjPath } from './paths';
-import { parseJson } from '@nx/devkit';
-import type { JsonParseOptions } from '@nx/devkit';
-import { directoryExists, fileExists } from '@nx/devkit/internal';
+import { parseJson } from '@nx/devkit/utils';
+import type { JsonParseOptions } from '@nx/devkit/utils';
+import { directoryExists, fileExists } from '@nx/devkit/internals/utils';
 
 export { directoryExists, fileExists };
 

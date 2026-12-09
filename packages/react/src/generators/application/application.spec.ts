@@ -3,8 +3,9 @@ import { getInstalledCypressMajorVersion } from '@nx/cypress/internal';
 import {
   detectPackageManager,
   getPackageManagerCommand,
+} from '@nx/devkit/workspace';
+import {
   getProjects,
-  ProjectGraph,
   readJson,
   readNxJson,
   readProjectConfiguration,
@@ -12,7 +13,8 @@ import {
   updateJson,
   updateNxJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { ProjectGraph } from '@nx/devkit/project-graph';
 import { withPnpm } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { applicationGenerator } from './application';
@@ -27,16 +29,16 @@ vi.mock('@nx/cypress/internal', async () => ({
 }));
 
 let projectGraph: ProjectGraph;
-vi.mock('@nx/devkit', async () => {
-  const original = await vi.importActual<any>('@nx/devkit');
-  return {
-    ...original,
-    createProjectGraphAsync: vi
-      .fn()
-      .mockImplementation(() => Promise.resolve(projectGraph)),
-    detectPackageManager: vi.fn(),
-  };
-});
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
+  createProjectGraphAsync: vi
+    .fn()
+    .mockImplementation(() => Promise.resolve(projectGraph)),
+}));
+vi.mock('@nx/devkit/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/workspace')),
+  detectPackageManager: vi.fn(),
+}));
 
 const packageCmd = getPackageManagerCommand().exec;
 
@@ -61,8 +63,9 @@ describe('app', () => {
     mockedInstalledCypressVersion.mockReturnValue(10);
     appTree = createTreeWithEmptyWorkspace();
     projectGraph = { dependencies: {}, nodes: {}, externalNodes: {} };
-    const actual =
-      await vi.importActual<typeof import('@nx/devkit')>('@nx/devkit');
+    const actual = await vi.importActual<typeof import('@nx/devkit/workspace')>(
+      '@nx/devkit/workspace'
+    );
     (detectPackageManager as Mock).mockImplementation(
       actual.detectPackageManager
     );

@@ -1,4 +1,5 @@
-import { joinPathFragments, type Tree, updateJson } from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { type Tree, updateJson } from '@nx/devkit/generators';
 import {
   addTsConfigPath,
   extractTsConfigBase,

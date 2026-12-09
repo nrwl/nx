@@ -1,17 +1,12 @@
 import { join } from 'path';
 import * as pc from 'picocolors';
-import {
-  ExecutorContext,
-  ProjectGraph,
-  logger,
-  readCachedProjectGraph,
-  readJsonFile,
-  writeJsonFile,
-} from '@nx/devkit';
+import { ExecutorContext } from '@nx/devkit/executors';
+import { ProjectGraph, readCachedProjectGraph } from '@nx/devkit/project-graph';
+import { logger, readJsonFile, writeJsonFile } from '@nx/devkit/utils';
 
 import { ReactNativeSyncDepsOptions } from './schema';
 import { findAllNpmDependencies } from '../../utils/find-all-npm-dependencies';
-import { PackageJson } from '@nx/devkit/internal';
+import { PackageJson } from '@nx/devkit/internals/utils';
 
 export interface ReactNativeSyncDepsOutput {
   success: boolean;

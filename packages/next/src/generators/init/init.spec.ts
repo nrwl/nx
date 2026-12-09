@@ -2,9 +2,9 @@ import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import {
   readJson,
   Tree,
-  ProjectGraph,
   addDependenciesToPackageJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { ProjectGraph } from '@nx/devkit/project-graph';
 import { withPnpm } from '@nx/devkit/internal-testing-utils';
 
 import { nextInitGenerator } from './init';
@@ -15,8 +15,8 @@ import {
 } from '../../utils/versions';
 
 let projectGraph: ProjectGraph;
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
   createProjectGraphAsync: vi.fn().mockImplementation(async () => {
     return projectGraph;
   }),

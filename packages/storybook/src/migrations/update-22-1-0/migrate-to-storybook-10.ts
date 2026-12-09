@@ -1,4 +1,5 @@
-import { Tree, output } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
+import { output } from '@nx/devkit/utils';
 import migrate10Generator from '../../generators/migrate-10/migrate-10';
 
 export default async function migrateToStorybook10(tree: Tree) {

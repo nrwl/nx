@@ -1,8 +1,5 @@
-import {
-  AggregateCreateNodesError,
-  NxJsonConfiguration,
-  workspaceRoot,
-} from '@nx/devkit';
+import { AggregateCreateNodesError } from '@nx/devkit/graph-plugins';
+import { NxJsonConfiguration, workspaceRoot } from '@nx/devkit/workspace';
 import { SpawnOptions } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join, isAbsolute } from 'node:path';
@@ -11,8 +8,8 @@ import {
   killChildOnHostExit,
   killProcessTreeGraceful,
   safeSpawn,
-  signalToCode,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/executors';
+import { signalToCode } from '@nx/devkit/internals/utils';
 
 export const fileSeparator = process.platform.startsWith('win')
   ? 'file:///'

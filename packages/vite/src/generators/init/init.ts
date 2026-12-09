@@ -1,13 +1,13 @@
-import { addPlugin } from '@nx/devkit/internal';
+import { addPlugin } from '@nx/devkit/internals/generators';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
 import {
-  createProjectGraphAsync,
   formatFiles,
   GeneratorCallback,
   readNxJson,
   runTasksInSerial,
   Tree,
   updateNxJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 
 import { ensureTypescriptPlugin } from '@nx/js/internal';
 import { setupPathsPlugin } from '../setup-paths-plugin/setup-paths-plugin';

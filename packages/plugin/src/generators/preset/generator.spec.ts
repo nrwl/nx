@@ -6,10 +6,10 @@ import {
   readProjectConfiguration,
   readJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 
 import generator from './generator';
-import { PackageJson } from '@nx/devkit/internal';
+import { PackageJson } from '@nx/devkit/internals/utils';
 
 describe('preset generator', () => {
   let tree: Tree;

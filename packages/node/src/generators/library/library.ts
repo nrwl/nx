@@ -2,16 +2,13 @@ import {
   determineProjectNameAndRootOptions,
   ensureRootProjectName,
   addBuildTargetDefaults,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import {
   addDependenciesToPackageJson,
   formatFiles,
   generateFiles,
   GeneratorCallback,
   installPackagesTask,
-  joinPathFragments,
-  names,
-  offsetFromRoot,
   readJson,
   readProjectConfiguration,
   runTasksInSerial,
@@ -20,7 +17,8 @@ import {
   updateProjectConfiguration,
   updateTsConfigsToJs,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, names, offsetFromRoot } from '@nx/devkit/utils';
 import { libraryGenerator as jsLibraryGenerator } from '@nx/js';
 import {
   addSwcConfig,

@@ -1,19 +1,19 @@
+import { ProjectConfiguration } from '@nx/devkit/workspace';
+import { ProjectGraph } from '@nx/devkit/project-graph';
 import {
-  ProjectConfiguration,
-  ProjectGraph,
   Tree,
   addProjectConfiguration,
-  logger,
   readJson,
   updateJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { addLinting } from './add-linting';
 import { NormalizedSchema } from './normalize-options';
 
 let projectGraph: ProjectGraph;
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
   createProjectGraphAsync: vi.fn().mockImplementation(async () => projectGraph),
 }));
 

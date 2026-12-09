@@ -1,18 +1,18 @@
 import {
   formatFiles,
-  names,
   runTasksInSerial,
   updateJson,
   type GeneratorCallback,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { names } from '@nx/devkit/utils';
 import { createPackageGenerator } from '../create-package/create-package';
 import { pluginGenerator } from '../plugin/plugin';
 import type {
   NormalizedPresetGeneratorOptions,
   PresetGeneratorSchema,
 } from './schema';
-import { type PackageJson } from '@nx/devkit/internal';
+import { type PackageJson } from '@nx/devkit/internals/utils';
 import { normalizeLinterOption } from '@nx/js/internal';
 
 export async function presetGenerator(

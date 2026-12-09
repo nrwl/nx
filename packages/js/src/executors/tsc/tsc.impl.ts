@@ -1,11 +1,7 @@
-import {
-  ExecutorContext,
-  isDaemonEnabled,
-  joinPathFragments,
-  output,
-  readJsonFile,
-} from '@nx/devkit';
-import { tsEnums } from '@nx/devkit/internal';
+import { ExecutorContext } from '@nx/devkit/executors';
+import { isDaemonEnabled } from '@nx/devkit/project-graph';
+import { joinPathFragments, output, readJsonFile } from '@nx/devkit/utils';
+import { tsEnums } from '@nx/devkit/internals/js';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import type { TypeScriptCompilationOptions } from '../../utils/typescript/compilation';

@@ -1,4 +1,4 @@
-import { workspaceRoot } from '@nx/devkit';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { join } from 'path';
 
 export const WORKSPACE_RULES_PATH = 'tools/eslint-rules';

@@ -1,4 +1,4 @@
-import { readJson, Tree, writeJson } from '@nx/devkit';
+import { readJson, Tree, writeJson } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import updateAngularCli, { angularCliVersion } from './update-angular-cli';
 

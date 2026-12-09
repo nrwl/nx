@@ -1,11 +1,11 @@
 import {
   addDependenciesToPackageJson,
   getProjects,
-  joinPathFragments,
-  type NxJsonConfiguration,
   readNxJson,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { type NxJsonConfiguration } from '@nx/devkit/workspace';
 import { expressVersion, nxVersion } from '../../utils/versions';
 
 const httpProxyMiddlewareVersion = '^3.0.5';

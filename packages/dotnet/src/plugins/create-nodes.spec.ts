@@ -1,4 +1,4 @@
-import { ProjectConfiguration } from '@nx/devkit';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
 import { minimatch } from 'minimatch';
 import { vi } from 'vitest';
 import * as analyzerClient from '../analyzer/analyzer-client';

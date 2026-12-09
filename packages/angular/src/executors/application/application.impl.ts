@@ -1,5 +1,5 @@
 import type { BuilderOutput } from '@angular-devkit/architect';
-import type { ExecutorContext } from '@nx/devkit';
+import type { ExecutorContext } from '@nx/devkit/executors';
 import { createTmpTsConfigForBuildableLibs } from '../utilities/buildable-libs';
 import { assertPackageIsInstalled } from '../utilities/builder-package';
 import {

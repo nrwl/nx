@@ -1,4 +1,5 @@
-import { ExecutorContext, readJsonFile } from '@nx/devkit';
+import { ExecutorContext } from '@nx/devkit/executors';
+import { readJsonFile } from '@nx/devkit/utils';
 import { rmSync } from 'node:fs';
 import { dirname, join, normalize, relative, resolve } from 'path';
 import { globSync } from 'tinyglobby';

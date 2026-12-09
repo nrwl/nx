@@ -1,4 +1,4 @@
-import { logger } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
 
 export class Logger {
   private message = (_: TemplateStringsArray, message: string) =>

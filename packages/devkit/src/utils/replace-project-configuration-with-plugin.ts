@@ -1,15 +1,18 @@
-import {
+import type {
   CreateNodes,
-  glob,
   ProjectConfiguration,
-  readNxJson,
-  readProjectConfiguration,
   TargetConfiguration,
   Tree,
+} from 'nx/src/devkit-exports';
+import {
+  glob,
+  readNxJson,
+  readProjectConfiguration,
   updateNxJson,
   updateProjectConfiguration,
-} from 'nx/src/devkit-exports';
-import { findProjectForPath, hashObject } from 'nx/src/devkit-internals';
+} from '../nx/devkit-exports/generators';
+import { findProjectForPath } from '../nx/devkit-internals/project-graph';
+import { hashObject } from '../nx/devkit-internals/utils';
 
 export async function replaceProjectConfigurationsWithPlugin<T = unknown>(
   tree: Tree,

@@ -1,4 +1,5 @@
-import { joinPathFragments, type Tree, visitNotIgnoredFiles } from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { type Tree, visitNotIgnoredFiles } from '@nx/devkit/generators';
 import {
   isVitestConfigFile,
   isVitestWorkspaceFile,

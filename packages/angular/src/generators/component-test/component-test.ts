@@ -3,12 +3,12 @@ import {
   ensurePackage,
   formatFiles,
   generateFiles,
-  joinPathFragments,
   readProjectConfiguration,
   runTasksInSerial,
   type GeneratorCallback,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { assertCypressComponentTestingSupport } from '../../utils/assert-cypress-component-testing-support';
 import { assertSupportedAngularVersion } from '../../utils/assert-supported-angular-version';
 import { nxVersion } from '../../utils/versions';

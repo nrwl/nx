@@ -5,16 +5,18 @@ import {
   formatFiles,
   generateFiles,
   GeneratorCallback,
-  offsetFromRoot,
   readNxJson,
   readProjectConfiguration,
   runTasksInSerial,
-  type TargetConfiguration,
-  type TargetDefaults,
   Tree,
   updateJson,
   updateNxJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { offsetFromRoot } from '@nx/devkit/utils';
+import {
+  type TargetConfiguration,
+  type TargetDefaults,
+} from '@nx/devkit/workspace';
 import { getRelativePathToRootTsConfig } from '@nx/js';
 import {
   addSwcRegisterDependencies,

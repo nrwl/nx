@@ -1,9 +1,6 @@
-import { Tree } from '@nx/devkit';
-import {
-  ensureTypescript,
-  tsquery,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
+import { Tree } from '@nx/devkit/generators';
+import { ensureTypescript, tsquery } from '@nx/devkit/internals/utils';
+import { type TypescriptAst } from '@nx/devkit/internals/js';
 import type { CallExpression, Identifier, Node, NodeArray } from 'typescript';
 
 let ts: TypescriptAst;

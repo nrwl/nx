@@ -2,16 +2,16 @@ import {
   AggregatedLog,
   migrateProjectExecutorsToPlugin,
   NoTargetsToMigrateError,
-  tsquery,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
+import { tsquery } from '@nx/devkit/internals/utils';
 import {
   addDependenciesToPackageJson,
-  createProjectGraphAsync,
   formatFiles,
-  type ProjectConfiguration,
   type Tree,
-  logger as devkitLogger,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
+import { type ProjectConfiguration } from '@nx/devkit/workspace';
+import { logger as devkitLogger } from '@nx/devkit/utils';
 import type * as ts from 'typescript';
 import { createNodesV2, type WebpackPluginOptions } from '../../plugins/plugin';
 import {

@@ -1,25 +1,27 @@
 import {
   createPackageJson,
-  fileExists,
   generatePrunedDeployOutput,
-  type PackageJson,
-  readFileMapCache,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/js';
+import { fileExists, type PackageJson } from '@nx/devkit/internals/utils';
+import { readFileMapCache } from '@nx/devkit/internals/project-graph';
 
+import { detectPackageManager, workspaceRoot } from '@nx/devkit/workspace';
 import {
-  detectPackageManager,
   ExecutorContext,
   getOutputsForTargetAndConfiguration,
+} from '@nx/devkit/executors';
+import {
   joinPathFragments,
   logger,
+  readJsonFile,
+  writeJsonFile,
+} from '@nx/devkit/utils';
+import {
   ProjectFileMap,
   ProjectGraph,
   ProjectGraphExternalNode,
   ProjectGraphProjectNode,
-  readJsonFile,
-  workspaceRoot,
-  writeJsonFile,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
 import { DependentBuildableProjectNode } from '../buildable-libs-utils';
 import { existsSync } from 'node:fs';
 import { basename, dirname, join, parse, relative } from 'path';

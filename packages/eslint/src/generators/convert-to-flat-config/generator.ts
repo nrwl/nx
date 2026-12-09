@@ -5,19 +5,20 @@ import {
   getDependencyVersionFromPackageJson,
   getProjects,
   installPackagesTask,
-  joinPathFragments,
-  logger,
-  NxJsonConfiguration,
-  ProjectConfiguration,
   readJson,
   readNxJson,
-  TargetConfiguration,
-  TargetDefaultArrayEntry,
   Tree,
   updateJson,
   updateProjectConfiguration,
   visitNotIgnoredFiles,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, logger } from '@nx/devkit/utils';
+import {
+  NxJsonConfiguration,
+  ProjectConfiguration,
+  TargetConfiguration,
+  TargetDefaultArrayEntry,
+} from '@nx/devkit/workspace';
 import { ConvertToFlatConfigGeneratorSchema } from './schema';
 import { findEslintFile } from '../utils/eslint-file';
 import { hasEslintPlugin } from '../utils/plugin';
@@ -46,7 +47,7 @@ import {
   migrateAngularEslintV22FlatConfig,
   resolveAngularEslintVersion,
 } from './angular-eslint';
-import { type InputDefinition } from '@nx/devkit/internal';
+import { type InputDefinition } from '@nx/devkit/internals/executors';
 import {
   ESLINT_LINT_EXECUTOR,
   ESLINTRC_ONLY_OPTIONS_FIXES,

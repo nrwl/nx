@@ -4,7 +4,7 @@ import {
   readProjectConfiguration,
   runTasksInSerial,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { initGenerator } from '../init/init.js';
 import { addPluginsToOxlintConfig } from '../../utils/oxlint-config.js';
 

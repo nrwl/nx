@@ -3,7 +3,7 @@ import {
   Tree,
   readProjectConfiguration,
   addProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import migration from './remove-deprecated-options';
 
 describe('remove-deprecated-options migration', () => {

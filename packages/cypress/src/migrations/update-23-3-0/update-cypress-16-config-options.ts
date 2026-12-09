@@ -4,8 +4,8 @@ import {
   formatFiles,
   type StringChange,
   type Tree,
-} from '@nx/devkit';
-import type { TypescriptAst } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 import { ensureTypescript } from '@nx/js/internal';
 import type {
   Expression,

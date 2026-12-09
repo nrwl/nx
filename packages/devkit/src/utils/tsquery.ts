@@ -35,7 +35,8 @@
 
 import type * as esquery from 'esquery';
 import type { Node, ScriptKind, SourceFile } from 'typescript';
-import { getTypescriptAst, type TypescriptAst } from 'nx/src/devkit-internals';
+import type { TypescriptAst } from 'nx/src/devkit-internals';
+import { getTypescriptAst } from '../nx/devkit-internals/js';
 
 type Properties = {
   kindName: string | undefined;

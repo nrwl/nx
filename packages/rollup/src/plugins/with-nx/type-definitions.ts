@@ -1,7 +1,7 @@
 // nx-ignore-next-line
 import type { OutputBundle, PluginContext } from 'rollup'; // only used  for types
 import { relative } from 'path';
-import { stripIndents } from '@nx/devkit';
+import { stripIndents } from '@nx/devkit/utils';
 
 /*
  * This plugin takes all entry-points from the generated bundle and creates a

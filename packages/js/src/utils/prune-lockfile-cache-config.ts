@@ -3,16 +3,16 @@ import {
   readNxJson,
   updateNxJson,
   updateProjectConfiguration,
+  type Tree,
+} from '@nx/devkit/generators';
+import {
   type ProjectConfiguration,
-  type ProjectGraphProjectNode,
   type TargetConfiguration,
   type TargetDefaultArrayEntry,
-  type Tree,
-} from '@nx/devkit';
-import {
-  mergeTargetConfigurations,
-  readTargetDefaultsForTarget,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/workspace';
+import { type ProjectGraphProjectNode } from '@nx/devkit/project-graph';
+import { mergeTargetConfigurations } from '@nx/devkit/internals/graph-plugins';
+import { readTargetDefaultsForTarget } from '@nx/devkit/internals/generators';
 import {
   DEFAULT_INPUTS,
   compatibleDefaultsEntries,

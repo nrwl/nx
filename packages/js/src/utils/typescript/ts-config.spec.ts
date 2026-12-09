@@ -1,4 +1,4 @@
-import { FsTree } from '@nx/devkit/internal';
+import { FsTree } from '@nx/devkit/internals/generators';
 import {
   mkdirSync,
   mkdtempSync,

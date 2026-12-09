@@ -1,4 +1,9 @@
-import { readJson, readNxJson, updateNxJson, type Tree } from '@nx/devkit';
+import {
+  readJson,
+  readNxJson,
+  updateNxJson,
+  type Tree,
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { detectLinters } from './linter';
 

@@ -1,8 +1,9 @@
 import type { MockInstance } from 'vitest';
 import * as childProcess from 'child_process';
 import { join } from 'path';
-import { readJson, Tree, writeJson } from '@nx/devkit';
-import * as devkit from '@nx/devkit';
+import { readJson, Tree, writeJson } from '@nx/devkit/generators';
+import * as devkitGenerators from '@nx/devkit/generators';
+import * as devkitWorkspace from '@nx/devkit/workspace';
 import { createTree } from '@nx/devkit/testing';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { load } from '@zkochan/js-yaml';
@@ -65,7 +66,7 @@ describe('new', () => {
     tree.root = tempFs.tempDir;
 
     installPackagesTaskSpy = vi
-      .spyOn(devkit, 'installPackagesTask')
+      .spyOn(devkitGenerators, 'installPackagesTask')
       .mockImplementation(() => undefined);
 
     generatePresetSpy = vi
@@ -125,9 +126,9 @@ describe('new', () => {
     });
     tree.root = 'D:\\projects';
 
-    vi.spyOn(devkit, 'getPackageManagerCommand').mockReturnValue({
+    vi.spyOn(devkitWorkspace, 'getPackageManagerCommand').mockReturnValue({
       preInstall: 'yarn set version 4.19.0',
-    } as ReturnType<typeof devkit.getPackageManagerCommand>);
+    } as ReturnType<typeof devkitWorkspace.getPackageManagerCommand>);
     const execSyncSpy = vi.spyOn(childProcess, 'execSync').mockReturnValue('');
 
     await task();
@@ -140,7 +141,9 @@ describe('new', () => {
 
   describe('--preset', () => {
     it('should generate necessary npm dependencies for empty preset', async () => {
-      vi.spyOn(devkit, 'getPackageManagerVersion').mockReturnValue('10.0.0');
+      vi.spyOn(devkitWorkspace, 'getPackageManagerVersion').mockReturnValue(
+        '10.0.0'
+      );
       await newGenerator(tree, {
         ...defaultOptions,
         name: 'my-workspace',
@@ -406,7 +409,9 @@ describe('new', () => {
 
       it('should deny the build script of a custom preset on pnpm 11', async () => {
         process.env['NX_E2E_PRESET_VERSION'] = '1.1.1';
-        vi.spyOn(devkit, 'getPackageManagerVersion').mockReturnValue('11.22.0');
+        vi.spyOn(devkitWorkspace, 'getPackageManagerVersion').mockReturnValue(
+          '11.22.0'
+        );
 
         await newGenerator(tree, {
           ...defaultOptions,

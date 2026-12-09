@@ -4,14 +4,16 @@ import {
   readNxJson,
   readProjectConfiguration,
   updateNxJson,
+  type Tree,
+} from '@nx/devkit/generators';
+import {
   type NxJsonConfiguration,
   type TargetConfiguration,
-  type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 import {
   createTargetDefaultsResults,
   mergeTargetConfigurations,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/graph-plugins';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import update from './add-pnpm-prune-lockfile-cache-config';
 import { PNPM_MAJOR_RUNTIME_INPUT } from '../../utils/pnpm-install-settings-inputs';

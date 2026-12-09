@@ -2,23 +2,24 @@ import {
   loadConfigFile,
   getNamedInputs,
   calculateHashesForCreateNodes,
-  getReadyCheckReadyWhen,
   PluginCache,
-  workspaceDataDirectory,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/graph-plugins';
+import { getReadyCheckReadyWhen } from '@nx/devkit/internals/executors';
+import { workspaceDataDirectory } from '@nx/devkit/internals/workspace';
 import {
   AggregateCreateNodesError,
   CreateNodesContext,
   createNodesFromFiles,
   CreateNodesResultArray,
   CreateNodes,
+} from '@nx/devkit/graph-plugins';
+import {
   detectPackageManager,
   getPackageManagerCommand,
-  joinPathFragments,
   TargetConfiguration,
   workspaceRoot,
-  normalizePath,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { joinPathFragments, normalizePath } from '@nx/devkit/utils';
 import { getLockFileName } from '@nx/js';
 import { dirname, isAbsolute, join, relative } from 'path';
 import { readdirSync } from 'fs';

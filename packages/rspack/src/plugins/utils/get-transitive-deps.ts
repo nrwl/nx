@@ -1,4 +1,4 @@
-import { type ProjectGraph } from '@nx/devkit';
+import { type ProjectGraph } from '@nx/devkit/project-graph';
 import { isBuildableLibrary } from './is-lib-buildable';
 
 /**

@@ -3,14 +3,16 @@ import { join } from 'node:path';
 
 import {
   AggregateCreateNodesError,
+  StaticDependency,
+} from '@nx/devkit/graph-plugins';
+import {
   hashArray,
   logger,
-  ProjectConfiguration,
-  ProjectGraphExternalNode,
   readJsonFile,
-  StaticDependency,
   writeJsonFile,
-} from '@nx/devkit';
+} from '@nx/devkit/utils';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
+import { ProjectGraphExternalNode } from '@nx/devkit/project-graph';
 
 import { gradleConfigAndTestGlob } from '../../utils/split-config-files';
 import { nxVersion } from '../../utils/versions';
@@ -19,8 +21,8 @@ import { GradlePluginOptions, normalizeOptions } from './gradle-plugin-options';
 import {
   hashWithWorkspaceContext,
   workspaceDataDirectory,
-  hashObject,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/workspace';
+import { hashObject } from '@nx/devkit/internals/utils';
 
 // the output json file from the gradle plugin
 export interface ProjectGraphReport {

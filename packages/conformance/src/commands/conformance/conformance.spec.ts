@@ -1,16 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('@nx/devkit', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@nx/devkit')>()),
+vi.mock('@nx/devkit/project-graph', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nx/devkit/project-graph')>()),
   createProjectGraphAsync: vi.fn(async () => ({ nodes: {}, dependencies: {} })),
+}));
+vi.mock('@nx/devkit/utils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nx/devkit/utils')>()),
   writeJsonFile: vi.fn(),
 }));
 
-vi.mock('@nx/devkit/internal', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@nx/devkit/internal')>()),
+vi.mock('@nx/devkit/internals/generators', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nx/devkit/internals/generators')>()),
   flushChanges: vi.fn(),
+}));
+vi.mock('@nx/devkit/internals/utils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nx/devkit/internals/utils')>()),
   handleErrors: async (_verbose: boolean, fn: () => Promise<number>) => fn(),
+}));
+vi.mock('@nx/devkit/internals/project-graph', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('@nx/devkit/internals/project-graph')
+  >()),
   readFileMapCache: vi.fn(() => ({ fileMap: { projectFileMap: {} } })),
+}));
+vi.mock('@nx/devkit/internals/workspace', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nx/devkit/internals/workspace')>()),
   readNxJsonFromDisk: vi.fn(() => ({
     conformance: {
       outputPath: false,

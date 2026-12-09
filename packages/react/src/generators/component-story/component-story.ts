@@ -2,10 +2,9 @@ import {
   formatFiles,
   generateFiles,
   readProjectConfiguration,
-  joinPathFragments,
-  normalizePath,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, normalizePath } from '@nx/devkit/utils';
 import { assertSupportedReactVersion } from '../../utils/assert-supported-react-version';
 import { ensureTypescript, getProjectSourceRoot } from '@nx/js/internal';
 import type * as ts from 'typescript';
@@ -16,7 +15,7 @@ import {
 import { getComponentPropDefaults } from '../../utils/component-props';
 import { getUiFramework } from '../../utils/framework';
 import { join } from 'path';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 
 let tsModule: TypescriptAst;
 

@@ -1,4 +1,5 @@
-import { CreateNodesContext, readJsonFile } from '@nx/devkit';
+import { CreateNodesContext } from '@nx/devkit/graph-plugins';
+import { readJsonFile } from '@nx/devkit/utils';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { createNodes } from './plugin';
 import { type ProjectGraphReport } from './src/plugin/utils/get-project-graph-from-gradle-plugin';

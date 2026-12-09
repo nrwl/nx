@@ -1,4 +1,4 @@
-import { logger } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { join } from 'path';
 import { warnOnDeprecatedNgPackagrExecutor } from './deprecation';

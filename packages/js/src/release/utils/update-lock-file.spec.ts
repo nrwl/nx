@@ -2,7 +2,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { execSync } from 'child_process';
-import { detectPackageManager, isWorkspacesEnabled } from '@nx/devkit';
+import {
+  detectPackageManager,
+  isWorkspacesEnabled,
+} from '@nx/devkit/workspace';
 import { updateLockFile } from './update-lock-file';
 
 vi.mock('child_process', async (importOriginal) => ({
@@ -10,16 +13,19 @@ vi.mock('child_process', async (importOriginal) => ({
   execSync: vi.fn(() => ''),
 }));
 
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/workspace')),
   detectPackageManager: vi.fn(),
   isWorkspacesEnabled: vi.fn(),
   getPackageManagerVersion: vi.fn(() => '10.0.0'),
+}));
+vi.mock('@nx/devkit/utils', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/utils')),
   output: { logSingleLine: vi.fn(), error: vi.fn() },
 }));
 
-vi.mock('@nx/devkit/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit/internal')),
+vi.mock('@nx/devkit/internals/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/project-graph')),
   daemonClient: { enabled: vi.fn(() => false) },
 }));
 

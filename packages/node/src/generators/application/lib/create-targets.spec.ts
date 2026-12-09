@@ -2,8 +2,8 @@ import type { Mock } from 'vitest';
 import { getPruneTargets } from './create-targets';
 import { PNPM_MAJOR_RUNTIME_INPUT } from '@nx/js/internal';
 
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/workspace')),
   detectPackageManager: vi.fn(),
 }));
 // The real lookup reads the lockfile on disk and probes `bun --version`.
@@ -28,9 +28,9 @@ vi.mock('nx/src/plugins/js/lock-file/pnpm-parser', async () => ({
   stringifyPnpmLockfile,
 }));
 
-import { detectPackageManager } from '@nx/devkit';
+import { detectPackageManager } from '@nx/devkit/workspace';
 import { getLockFileName } from '@nx/js';
-import { generatePrunedDeployOutput } from '@nx/devkit/internal';
+import { generatePrunedDeployOutput } from '@nx/devkit/internals/js';
 import {
   mkdirSync,
   mkdtempSync,

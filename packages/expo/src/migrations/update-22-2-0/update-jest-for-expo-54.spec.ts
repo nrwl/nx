@@ -1,5 +1,5 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { Tree, addProjectConfiguration } from '@nx/devkit';
+import { Tree, addProjectConfiguration } from '@nx/devkit/generators';
 import updateJestForExpo54 from './update-jest-for-expo-54';
 
 describe('update-jest-for-expo-54 migration', () => {

@@ -1,11 +1,11 @@
 import {
   getForwardedArgs,
   getServerAddress,
-  loadConfigFile,
   resolveStartupHost,
   runReadyCheck,
   type ServerAddress,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/executors';
+import { loadConfigFile } from '@nx/devkit/internals/graph-plugins';
 import { createRequire } from 'module';
 import { resolve } from 'path';
 import type { Configuration } from 'webpack';

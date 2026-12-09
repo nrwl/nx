@@ -1,9 +1,10 @@
-import { TargetConfiguration, Tree } from '@nx/devkit';
+import { TargetConfiguration } from '@nx/devkit/workspace';
+import { Tree } from '@nx/devkit/generators';
 import {
   AggregatedLog,
   processTargetOutputs,
   toProjectRelativePath,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import { NextBuildBuilderOptions } from '../../../utils/types';
 import { updateNextConfig } from './update-next-config';
 

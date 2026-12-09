@@ -1,7 +1,7 @@
 import { ensureTypescript } from '@nx/js/internal';
 import type * as ts from 'typescript';
 import { parseComponentPropsInfo } from './ast-utils';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 
 let tsModule: TypescriptAst;
 

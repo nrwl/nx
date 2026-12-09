@@ -3,7 +3,7 @@ import {
   getProjects,
   updateProjectConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { allProjectTargets, allTargetOptions } from '../../utils/targets';
 import { analyzeKarmaConfig } from './utils/karma-config-analyzer';
 import {

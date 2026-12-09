@@ -1,4 +1,5 @@
-import { readJsonFile, workspaceRoot } from '@nx/devkit';
+import { readJsonFile } from '@nx/devkit/utils';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { existsSync } from 'fs-extra';
 import { execSync } from 'node:child_process';
 import { join } from 'path';

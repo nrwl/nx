@@ -1,4 +1,4 @@
-import { updateJson, writeJson, type Tree } from '@nx/devkit';
+import { updateJson, writeJson, type Tree } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { assertCypressComponentTestingSupport } from './assert-cypress-component-testing-support';
 

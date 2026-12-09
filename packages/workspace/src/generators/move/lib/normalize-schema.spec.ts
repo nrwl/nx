@@ -1,11 +1,13 @@
 import {
   addProjectConfiguration,
-  NxJsonConfiguration,
-  ProjectConfiguration,
   readProjectConfiguration,
   Tree,
   updateJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import {
+  NxJsonConfiguration,
+  ProjectConfiguration,
+} from '@nx/devkit/workspace';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { NormalizedSchema, Schema } from '../schema';
 import { normalizeSchema } from './normalize-schema';

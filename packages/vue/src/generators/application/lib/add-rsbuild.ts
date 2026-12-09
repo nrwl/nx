@@ -1,10 +1,10 @@
 import {
   type Tree,
   type GeneratorCallback,
-  joinPathFragments,
   addDependenciesToPackageJson,
   ensurePackage,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { NormalizedSchema } from '../schema';
 import { nxVersion } from '../../../utils/versions';
 

@@ -1,4 +1,9 @@
-import { formatFiles, readNxJson, updateNxJson, type Tree } from '@nx/devkit';
+import {
+  formatFiles,
+  readNxJson,
+  updateNxJson,
+  type Tree,
+} from '@nx/devkit/generators';
 
 const ANGULAR_GENERATORS = [
   'application',

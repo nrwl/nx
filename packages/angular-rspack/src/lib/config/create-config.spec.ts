@@ -2,7 +2,7 @@ import type { Configuration } from '@rspack/core';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as devkit from '@nx/devkit';
+import * as devkit from '@nx/devkit/project-graph';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AngularRspackPluginOptions } from '../models';
 import * as postcssConfiguration from '../utils/postcss-configuration';
@@ -18,8 +18,8 @@ vi.mock('../utils/rspack-version', async (importOriginal) => {
   return { isRspackV2: vi.fn(actual.isRspackV2) };
 });
 
-vi.mock('@nx/devkit', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@nx/devkit')>()),
+vi.mock('@nx/devkit/project-graph', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nx/devkit/project-graph')>()),
   createProjectGraphAsync: async () => null,
   readCachedProjectGraph: () => null,
 }));

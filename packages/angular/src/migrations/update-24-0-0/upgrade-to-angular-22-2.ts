@@ -2,19 +2,19 @@ import {
   addDependenciesToPackageJson,
   getDependencyVersionFromPackageJson,
   getProjects,
-  joinPathFragments,
   readJson,
   readNxJson,
   visitNotIgnoredFiles,
-  type TargetConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
 import {
   isBuiltinModuleImport,
-  mergeTargetConfigurations,
-  readTargetDefaultsForTarget,
   type TypescriptAst,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/js';
+import { mergeTargetConfigurations } from '@nx/devkit/internals/graph-plugins';
+import { readTargetDefaultsForTarget } from '@nx/devkit/internals/generators';
 import { ensureTypescript } from '@nx/js/internal';
 import { basename, dirname } from 'path';
 import type { AngularProjectConfiguration } from '../../plugins/plugin';

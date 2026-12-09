@@ -1,6 +1,6 @@
 import * as path from 'path';
 import { existsSync, rmSync } from 'fs';
-import { directoryExists } from '@nx/devkit/internal';
+import { directoryExists } from '@nx/devkit/internals/utils';
 
 export function findUp(
   names: string | string[],

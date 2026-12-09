@@ -1,8 +1,8 @@
 import {
   determineProjectNameAndRootOptions,
   logShowProjectCommand,
-  type PackageJson,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
+import { type PackageJson } from '@nx/devkit/internals/utils';
 import {
   addDependenciesToPackageJson,
   addProjectConfiguration,
@@ -10,9 +10,6 @@ import {
   formatFiles,
   generateFiles,
   GeneratorCallback,
-  joinPathFragments,
-  names,
-  offsetFromRoot,
   readNxJson,
   readProjectConfiguration,
   runTasksInSerial,
@@ -20,8 +17,9 @@ import {
   updateJson,
   updateNxJson,
   writeJson,
-  type PluginConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, names, offsetFromRoot } from '@nx/devkit/utils';
+import { type PluginConfiguration } from '@nx/devkit/workspace';
 import { lintProjectGenerator } from '@nx/eslint';
 import {
   addLintingToProject,

@@ -2,15 +2,13 @@ import type {
   ProjectGraph,
   ProjectGraphExternalNode,
   ProjectGraphProjectNode,
-  TaskGraph,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
+import type { TaskGraph } from '@nx/devkit/executors';
 import {
   getOutputsForTargetAndConfiguration,
   parseTargetString,
-  readJsonFile,
-  writeJsonFile,
-  output,
-} from '@nx/devkit';
+} from '@nx/devkit/executors';
+import { readJsonFile, writeJsonFile, output } from '@nx/devkit/utils';
 import { unlinkSync } from 'fs';
 import { dirname, isAbsolute, join, relative, extname, resolve } from 'path';
 import type * as ts from 'typescript';
@@ -19,10 +17,10 @@ import { stripGlobToBaseDir } from './strip-glob-to-base-dir';
 import { randomUUID } from 'crypto';
 import {
   isNpmProject,
-  fileExists,
   isProjectGraphExternalNode,
   isProjectGraphProjectNode,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/project-graph';
+import { fileExists } from '@nx/devkit/internals/utils';
 
 function isBuildable(target: string, node: ProjectGraphProjectNode): boolean {
   return !!(

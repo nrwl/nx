@@ -1,4 +1,5 @@
-import { workspaceRoot, type Tree } from 'nx/src/devkit-exports';
+import type { Tree } from 'nx/src/devkit-exports';
+import { workspaceRoot } from '../nx/devkit-exports/workspace';
 import { valid } from 'semver';
 // oxlint-disable-next-line no-restricted-imports -- nx/src/utils/catalog exists since nx 22.0.0, the whole supported range; swap to the nx/src/devkit-internals re-export in v25
 import { getCatalogManager } from 'nx/src/utils/catalog';

@@ -1,9 +1,9 @@
 import {
   getForwardedArgs,
   getServerAddress,
-  readModulePackageJson,
   runReadyCheck,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/executors';
+import { readModulePackageJson } from '@nx/devkit/internals/utils';
 import { dirname, resolve } from 'path';
 
 export interface ExpoStartFlags {

@@ -1,4 +1,4 @@
-import type { ProjectNameAndRootOptions } from '@nx/devkit/internal';
+import type { ProjectNameAndRootOptions } from '@nx/devkit/internals/generators';
 import type { LinterType } from '../../utils/linter';
 import type { ProjectPackageManagerWorkspaceState } from '../../utils/package-manager-workspaces';
 

@@ -1,11 +1,11 @@
 import {
   formatFiles,
   getProjects,
-  joinPathFragments,
-  ProjectConfiguration,
   Tree,
   visitNotIgnoredFiles,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
 import { basename, join } from 'path';
 import { assertSupportedVueVersion } from '../../utils/assert-supported-vue-version';
 import { createComponentStories } from './lib/component-story';

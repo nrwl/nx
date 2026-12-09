@@ -1,10 +1,10 @@
 import {
   addProjectConfiguration,
   readProjectConfiguration,
-  type ProjectConfiguration,
   type Tree,
-} from '@nx/devkit';
-import * as devkit from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { type ProjectConfiguration } from '@nx/devkit/workspace';
+import * as devkit from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migration from './remove-default-karma-configuration-files';
 

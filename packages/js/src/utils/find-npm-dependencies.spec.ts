@@ -1,9 +1,9 @@
 import '@nx/devkit/internal-testing-utils/mock-fs';
 import { createRequire } from 'node:module';
 import { fs as memfs, vol } from 'memfs';
-import type { ProjectGraph } from '@nx/devkit';
+import type { ProjectGraph } from '@nx/devkit/project-graph';
 import { mockCjsModule } from '@nx/devkit/internal-testing-utils';
-import { getInstalledPackageVersion } from '@nx/devkit/internal';
+import { getInstalledPackageVersion } from '@nx/devkit/internals/utils';
 import { findNpmDependencies } from './find-npm-dependencies';
 
 // typescript reads tsconfigs through the CJS `fs` it captured on load, and the
@@ -12,8 +12,8 @@ mockCjsModule(__filename, 'fs', memfs);
 const cjsRequire = createRequire(__filename);
 delete cjsRequire.cache[cjsRequire.resolve('typescript')];
 
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/workspace')),
   workspaceRoot: '/root',
 }));
 
@@ -22,8 +22,8 @@ vi.mock('nx/src/utils/workspace-root', () => ({
 }));
 
 // Node resolves an installed package on the real file system, not memfs.
-vi.mock('@nx/devkit/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit/internal')),
+vi.mock('@nx/devkit/internals/utils', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/utils')),
   getInstalledPackageVersion: vi.fn(() => null),
 }));
 

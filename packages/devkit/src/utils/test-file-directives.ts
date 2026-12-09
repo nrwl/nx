@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { normalizePath, type TargetConfiguration } from 'nx/src/devkit-exports';
-import { emitPluginWorkerLog } from 'nx/src/devkit-internals';
+import type { TargetConfiguration } from 'nx/src/devkit-exports';
+import { normalizePath } from '../nx/devkit-exports/utils';
+import { emitPluginWorkerLog } from '../nx/devkit-internals/graph-plugins';
 import { parseNxDirectives } from './nx-directives';
 import {
   dependsOnProjects,

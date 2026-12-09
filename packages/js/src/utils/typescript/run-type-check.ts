@@ -28,14 +28,14 @@ import type {
 import { highlight } from '../code-frames/highlight';
 import { readTsConfig } from '../../utils/typescript/ts-config';
 import { isFileSystemCaseSensitive } from './file-system-case';
+import { codeFrameColumns } from '@nx/devkit/internals/utils';
 import {
-  codeFrameColumns,
   getTypescriptAst,
   getTypescriptBackend,
   unhandledTypescriptBackend,
   withTypescriptApi,
   type ApiTypescriptBackend,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/js';
 
 export interface TypeCheckResult {
   warnings: string[];

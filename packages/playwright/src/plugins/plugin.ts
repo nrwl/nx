@@ -3,33 +3,39 @@ import {
   clearRequireCache,
   emitPluginWorkerLog,
   getNamedInputs,
+  PluginCache,
+  applyTestFileDirectives,
+} from '@nx/devkit/internals/graph-plugins';
+import {
   getDaemonClientEnvGeneration,
   getGraphTimeDotEnvForTask,
   getEnvPathsForTask,
   hashDaemonClientEnv,
+} from '@nx/devkit/internals/executors';
+import {
   hashFile,
   hashObject,
-  workspaceDataDirectory,
-  PluginCache,
-  getFilesInDirectoryUsingContext,
-  applyTestFileDirectives,
   quoteShellArg,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/utils';
 import {
-  escapeGlob,
+  workspaceDataDirectory,
+  getFilesInDirectoryUsingContext,
+} from '@nx/devkit/internals/workspace';
+import { escapeGlob, joinPathFragments, normalizePath } from '@nx/devkit/utils';
+import {
   AggregateCreateNodesError,
   createNodesFromFiles,
   type CreateNodesContext,
   CreateNodesResultArray,
   type CreateNodes,
+} from '@nx/devkit/graph-plugins';
+import {
   detectPackageManager,
   getPackageManagerCommand,
-  joinPathFragments,
-  normalizePath,
   type ProjectConfiguration,
   type TargetConfiguration,
   type TargetDependencyConfig,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 import { getLockFileName, getRootTsConfigFileName } from '@nx/js';
 import { walkTsconfigExtendsChain } from '@nx/js/internal';
 import type { PlaywrightTestConfig } from '@playwright/test';

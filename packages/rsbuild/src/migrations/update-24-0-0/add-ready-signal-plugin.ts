@@ -1,15 +1,14 @@
 import {
   formatFiles,
   getProjects,
-  joinPathFragments,
-  logger,
   type MigrationReturnObject,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, logger } from '@nx/devkit/utils';
 import { ensureTypescript } from '@nx/js/internal';
 import type * as ts from 'typescript';
 import { addBuildPlugin, findConfigObject } from '../../utils/add-build-plugin';
-import { hasParseErrors, type TypescriptAst } from '@nx/devkit/internal';
+import { hasParseErrors, type TypescriptAst } from '@nx/devkit/internals/js';
 
 const CONFIG_EXTENSIONS = ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'];
 const IMPORT_PATH = '@nx/rsbuild/ready-signal';

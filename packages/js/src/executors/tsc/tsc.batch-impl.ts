@@ -1,10 +1,10 @@
 import {
   ExecutorContext,
-  isDaemonEnabled,
-  output,
   parseTargetString,
   TaskGraph,
-} from '@nx/devkit';
+} from '@nx/devkit/executors';
+import { isDaemonEnabled } from '@nx/devkit/project-graph';
+import { output } from '@nx/devkit/utils';
 import { rmSync } from 'fs';
 import { updatePackageJson } from '../../utils/package-json/update-package-json';
 import type { ExecutorOptions } from '../../utils/schema';
@@ -28,7 +28,7 @@ import { createEntryPoints } from '../../utils/package-json/create-entry-points'
 import {
   type BatchExecutorTaskResult,
   getLastValueFromAsyncIterableIterator,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/executors';
 
 export async function* tscBatchExecutor(
   taskGraph: TaskGraph,

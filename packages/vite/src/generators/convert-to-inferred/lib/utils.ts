@@ -1,6 +1,8 @@
 import { relative, resolve } from 'path/posix';
-import { workspaceRoot, type Tree, joinPathFragments } from '@nx/devkit';
-import { tsquery } from '@nx/devkit/internal';
+import { workspaceRoot } from '@nx/devkit/workspace';
+import { type Tree } from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { tsquery } from '@nx/devkit/internals/utils';
 
 export function toProjectRelativePath(
   path: string,

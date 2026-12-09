@@ -1,8 +1,8 @@
-import { Tree } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
 import update from './change-plugin-version-0-1-12';
 import { gradleProjectGraphPluginName } from '../../utils/versions';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
-import { FsTree } from '@nx/devkit/internal';
+import { FsTree } from '@nx/devkit/internals/generators';
 
 describe('change-plugin-version-0-1-12 migration', () => {
   let tempFs: TempFs;

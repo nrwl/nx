@@ -1,5 +1,5 @@
-import type { Tree } from '@nx/devkit';
-import { tsquery } from '@nx/devkit/internal';
+import type { Tree } from '@nx/devkit/generators';
+import { tsquery } from '@nx/devkit/internals/utils';
 import { parseSourceFile } from '../../../utils/migrations';
 
 function readConfigFile(tree: Tree, configFilePath: string): string {

@@ -1,9 +1,8 @@
-import { detectPackageManager, readJson, type Tree } from '@nx/devkit';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import { readJson, type Tree } from '@nx/devkit/generators';
 import { join } from 'node:path/posix';
-import {
-  getGlobPatternsFromPackageManagerWorkspaces,
-  PackageJson,
-} from '@nx/devkit/internal';
+import { getGlobPatternsFromPackageManagerWorkspaces } from '@nx/devkit/internals/graph-plugins';
+import { PackageJson } from '@nx/devkit/internals/utils';
 import picomatch = require('picomatch');
 
 export function isProjectIncludedInPackageManagerWorkspaces(

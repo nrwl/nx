@@ -1,4 +1,4 @@
-import { readNxJson, Tree } from '@nx/devkit';
+import { readNxJson, Tree } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import update from './update-plugin-path';
 

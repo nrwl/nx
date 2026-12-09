@@ -1,5 +1,6 @@
-import { formatFiles, globAsync, logger, type Tree } from '@nx/devkit';
-import { tsquery } from '@nx/devkit/internal';
+import { formatFiles, globAsync, type Tree } from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
+import { tsquery } from '@nx/devkit/internals/utils';
 import { SearchSource } from 'jest';
 import { readConfig } from 'jest-config';
 import Runtime from 'jest-runtime';

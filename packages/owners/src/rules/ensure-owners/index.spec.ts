@@ -3,8 +3,8 @@ import {
   createReadOnlyTree,
   createStubbedProjectGraphAndFileMapCache,
 } from '@nx/conformance/testing';
-import type { ProjectGraph } from '@nx/devkit';
-import type { FileMapCache } from '@nx/devkit/internal';
+import type { ProjectGraph } from '@nx/devkit/project-graph';
+import type { FileMapCache } from '@nx/devkit/internals/project-graph';
 
 import rule from './index';
 

@@ -1,4 +1,8 @@
-import { addProjectConfiguration, type Tree, writeJson } from '@nx/devkit';
+import {
+  addProjectConfiguration,
+  type Tree,
+  writeJson,
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migration from './set-ts-jest-isolated-modules';
 

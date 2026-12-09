@@ -1,13 +1,13 @@
-import { logShowProjectCommand, PackageJson } from '@nx/devkit/internal';
+import { logShowProjectCommand } from '@nx/devkit/internals/generators';
+import { PackageJson } from '@nx/devkit/internals/utils';
 import {
   formatFiles,
   GeneratorCallback,
-  joinPathFragments,
-  output,
   readJson,
   runTasksInSerial,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, output } from '@nx/devkit/utils';
 import { initGenerator as jsInitGenerator } from '@nx/js';
 
 import { addLinting } from '../../utils/add-linting';

@@ -28,4 +28,4 @@ export {
   createPackageJson,
   generatePrunedDeployOutput,
   getLockFileName,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/js';

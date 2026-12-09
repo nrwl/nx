@@ -1,13 +1,14 @@
-import { acknowledgeBuildScripts, addPlugin } from '@nx/devkit/internal';
+import { acknowledgeBuildScripts } from '@nx/devkit/internals/workspace';
+import { addPlugin } from '@nx/devkit/internals/generators';
 import {
   type Tree,
   type GeneratorCallback,
-  createProjectGraphAsync,
   addDependenciesToPackageJson,
-  detectPackageManager,
   formatFiles,
   runTasksInSerial,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
+import { detectPackageManager } from '@nx/devkit/workspace';
 import { ensureTypescriptPlugin } from '@nx/js/internal';
 import { InitGeneratorSchema } from './schema';
 import { createNodes } from '../../plugins/plugin';

@@ -2,7 +2,7 @@ import type { Mock } from 'vitest';
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
 import { assertMinimumCypressVersion } from '@nx/cypress/internal';
-import { Tree } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import libraryGenerator from '../library/library';
 import { componentTestGenerator } from './component-test';

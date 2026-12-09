@@ -1,4 +1,4 @@
-import { readProjectConfiguration, type Tree } from '@nx/devkit';
+import { readProjectConfiguration, type Tree } from '@nx/devkit/generators';
 import { getProjectSourceRoot } from '@nx/js/internal';
 import { dirname, join, relative } from 'node:path/posix';
 

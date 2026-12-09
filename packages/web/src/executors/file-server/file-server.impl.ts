@@ -1,20 +1,18 @@
 import {
   signalToCode,
   readModulePackageJson,
-  daemonClient,
-  interpolate,
-  getListeningUrl,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/utils';
+import { daemonClient } from '@nx/devkit/internals/project-graph';
+import { interpolate, getListeningUrl } from '@nx/devkit/internals/executors';
 import { execFileSync, fork, type ChildProcess } from 'child_process';
 import * as pc from 'picocolors';
 import {
   ExecutorContext,
-  getPackageManagerCommand,
-  logger,
-  output,
   parseTargetString,
   readTargetOptions,
-} from '@nx/devkit';
+} from '@nx/devkit/executors';
+import { getPackageManagerCommand } from '@nx/devkit/workspace';
+import { logger, output } from '@nx/devkit/utils';
 import { copyFileSync, unlinkSync } from 'fs';
 import { isIPv6 } from 'net';
 import { Schema } from './schema';

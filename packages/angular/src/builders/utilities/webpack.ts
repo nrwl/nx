@@ -1,6 +1,6 @@
 import { merge } from 'webpack-merge';
 import { loadTsFile } from '@nx/js/internal';
-import { workspaceRoot } from '@nx/devkit';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { join } from 'path';
 import { existsSync, readFileSync } from 'fs';
 

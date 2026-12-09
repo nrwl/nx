@@ -4,11 +4,11 @@ import {
   formatFiles,
   generateFiles,
   GeneratorCallback,
-  joinPathFragments,
   readProjectConfiguration,
   runTasksInSerial,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { ensureTypescript } from '@nx/js/internal';
 import { dirname, join, parse, relative } from 'path';
 
@@ -19,7 +19,7 @@ import { NormalizedSchema, Schema } from './schema';
 import { normalizeOptions } from './lib/normalize-options';
 import { reactRouterDomVersion } from '../../utils/versions';
 import { assertSupportedReactVersion } from '../../utils/assert-supported-react-version';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 
 export async function componentGenerator(host: Tree, schema: Schema) {
   assertSupportedReactVersion(host);

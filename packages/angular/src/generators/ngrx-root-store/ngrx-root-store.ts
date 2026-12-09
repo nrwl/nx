@@ -1,5 +1,5 @@
-import type { Tree } from '@nx/devkit';
-import { formatFiles, GeneratorCallback } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { formatFiles, GeneratorCallback } from '@nx/devkit/generators';
 import { assertSupportedAngularVersion } from '../../utils/assert-supported-angular-version';
 import type { Schema } from './schema';
 

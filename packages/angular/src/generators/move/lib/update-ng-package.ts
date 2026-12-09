@@ -1,11 +1,11 @@
+import { getOutputsForTargetAndConfiguration } from '@nx/devkit/executors';
+import { normalizePath } from '@nx/devkit/utils';
 import {
-  getOutputsForTargetAndConfiguration,
-  normalizePath,
   readProjectConfiguration,
   Tree,
   updateJson,
-  workspaceRoot,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { join, relative } from 'path';
 import type { MoveImplOptions } from './types';
 

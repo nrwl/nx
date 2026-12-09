@@ -1,10 +1,6 @@
-import { logger } from '@nx/devkit';
-import {
-  interpolate,
-  isAiAgent,
-  isCI,
-  type TaskResult,
-} from '@nx/devkit/internal';
+import { logger } from '@nx/devkit/utils';
+import { interpolate, type TaskResult } from '@nx/devkit/internals/executors';
+import { isAiAgent, isCI } from '@nx/devkit/internals/utils';
 import { resolveLintOptions } from './options.js';
 import {
   excludedNestedRoots,

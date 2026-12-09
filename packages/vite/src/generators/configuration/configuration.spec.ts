@@ -8,7 +8,7 @@ import {
   Tree,
   updateJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { nxVersion } from '../../utils/versions';
 
@@ -24,10 +24,10 @@ import {
 
 import { libraryGenerator as jsLibraryGenerator } from '@nx/js';
 import { LibraryGeneratorSchema } from '@nx/js/internal';
-import { confirmationPrompt } from '@nx/devkit/internal';
+import { confirmationPrompt } from '@nx/devkit/internals/generators';
 
-vi.mock('@nx/devkit/internal', async () => {
-  const actual = await vi.importActual<any>('@nx/devkit/internal');
+vi.mock('@nx/devkit/internals/generators', async () => {
+  const actual = await vi.importActual<any>('@nx/devkit/internals/generators');
   return {
     ...actual,
     confirmationPrompt: vi.fn(actual.confirmationPrompt),

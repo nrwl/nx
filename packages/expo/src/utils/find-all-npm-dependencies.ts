@@ -1,4 +1,7 @@
-import { type ProjectGraph, type ProjectGraphDependency } from '@nx/devkit';
+import {
+  type ProjectGraph,
+  type ProjectGraphDependency,
+} from '@nx/devkit/project-graph';
 
 // Don't want to include '@nx/react-native' and '@nx/expo' because React Native
 // autolink will warn that the package has no podspec file for iOS.

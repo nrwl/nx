@@ -1,4 +1,4 @@
-import type { TargetConfiguration } from '@nx/devkit';
+import type { TargetConfiguration } from '@nx/devkit/workspace';
 
 export function getDisplayHeaderFromTargetConfiguration(
   targetConfiguration: TargetConfiguration

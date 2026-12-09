@@ -1,9 +1,9 @@
 import {
   addProjectConfiguration,
-  ProjectConfiguration,
   readProjectConfiguration,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import type { NormalizedSchema } from '../schema';
 import { createProjectConfigurationInNewDestination } from './create-project-configuration-in-new-destination';

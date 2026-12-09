@@ -6,7 +6,7 @@ import {
   Tree,
   updateJson,
   readNxJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import init from './init';
 import {
@@ -17,8 +17,8 @@ import {
 
 // `ensurePackage` performs a real out-of-band install, so the only way to
 // assert *whether* it runs is to intercept it.
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/generators', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/generators')),
   ensurePackage: vi.fn(),
 }));
 

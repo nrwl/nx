@@ -1,12 +1,13 @@
-import { acknowledgeBuildScripts, addPlugin } from '@nx/devkit/internal';
+import { acknowledgeBuildScripts } from '@nx/devkit/internals/workspace';
+import { addPlugin } from '@nx/devkit/internals/generators';
 import {
   addDependenciesToPackageJson,
-  detectPackageManager,
-  createProjectGraphAsync,
   formatFiles,
   GeneratorCallback,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
 import { createNodesV2 } from '../../plugins/plugin';
 import {
   nxVersion,

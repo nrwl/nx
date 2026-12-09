@@ -1,13 +1,13 @@
 import {
   getProjects,
-  joinPathFragments,
-  ProjectConfiguration,
   readNxJson,
   Tree,
   updateJson,
   updateNxJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
 import { moveGenerator } from '../move/move';
 import { getProjectType } from '../../utils/ts-solution-setup';
 

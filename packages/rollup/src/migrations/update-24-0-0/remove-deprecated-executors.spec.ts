@@ -2,9 +2,9 @@ import {
   addProjectConfiguration,
   readNxJson,
   readProjectConfiguration,
-  type ProjectConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { type ProjectConfiguration } from '@nx/devkit/workspace';
 import { mockCjsModule as mockConverterModule } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import * as converter from '../../generators/convert-to-inferred/convert-to-inferred';

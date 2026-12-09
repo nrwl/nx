@@ -3,7 +3,7 @@ import {
   getProjects,
   updateProjectConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { allTargetOptions } from '../../utils/targets';
 
 export const executorsToAddPolyfillTo = [

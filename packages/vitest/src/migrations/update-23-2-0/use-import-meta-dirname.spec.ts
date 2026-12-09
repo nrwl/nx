@@ -1,4 +1,4 @@
-import { type Tree } from '@nx/devkit';
+import { type Tree } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migration from './use-import-meta-dirname';
 

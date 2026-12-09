@@ -1,4 +1,4 @@
-import { createOverrides } from '@nx/devkit/internal';
+import { createOverrides } from '@nx/devkit/internals/utils';
 // The option normalization Nx runs before an executor; no devkit barrel
 // exposes it, and the spec is not published.
 // oxlint-disable-next-line no-restricted-imports

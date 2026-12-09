@@ -1,4 +1,4 @@
-import { Tree, readNxJson } from '@nx/devkit';
+import { Tree, readNxJson } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import update from './change-ciTargetName-to-ciTestTargetName';
 

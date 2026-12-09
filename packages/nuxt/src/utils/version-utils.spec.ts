@@ -1,4 +1,4 @@
-import { updateJson } from '@nx/devkit';
+import { updateJson } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import {
   getInstalledNuxtMajorVersion,

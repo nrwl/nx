@@ -1,4 +1,4 @@
-import { type Tree } from '@nx/devkit';
+import { type Tree } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migrateWithMfImport from './migrate-with-mf-import-to-new-package';
 

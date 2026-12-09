@@ -1,4 +1,9 @@
-import { ensurePackage, GeneratorCallback, Tree, updateJson } from '@nx/devkit';
+import {
+  ensurePackage,
+  GeneratorCallback,
+  Tree,
+  updateJson,
+} from '@nx/devkit/generators';
 import { NormalizedSchema } from '../schema';
 import { nxVersion } from '../../../utils/versions';
 import { join } from 'node:path';

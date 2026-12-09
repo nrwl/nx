@@ -8,7 +8,7 @@ import {
   updateFile,
   updateJson,
 } from '@nx/e2e-utils';
-import { names } from '@nx/devkit';
+import { names } from '@nx/devkit/utils';
 import { join } from 'path';
 
 export interface CypressComponentTestsSetup {

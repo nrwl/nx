@@ -1,18 +1,20 @@
 import type {
   ProjectConfiguration,
   TargetConfiguration,
-  Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import type { Tree } from '@nx/devkit/generators';
 import {
   addProjectConfiguration,
   ensurePackage,
-  joinPathFragments,
-  offsetFromRoot,
   readProjectConfiguration,
-  stripIndents,
   updateJson,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import {
+  joinPathFragments,
+  offsetFromRoot,
+  stripIndents,
+} from '@nx/devkit/utils';
 import { lintProjectGenerator } from '@nx/eslint';
 import { getRootTsConfigPathInTree, insertImport } from '@nx/js';
 import { ensureTypescript } from '@nx/js/internal';
@@ -498,7 +500,7 @@ export class E2eMigrator extends ProjectMigrator<SupportedTargets> {
 
   private updateCypressConfigFile(configFilePath: string): void {
     const { isPropertyAssignment } = ensureTypescript();
-    const { tsquery } = require('@nx/devkit/internal');
+    const { tsquery } = require('@nx/devkit/internals/utils');
     const { nxE2EPreset } = require('@nx/cypress/plugins/cypress-preset');
     const cypressPreset: Record<string, unknown> = nxE2EPreset(configFilePath);
 
@@ -584,7 +586,7 @@ export class E2eMigrator extends ProjectMigrator<SupportedTargets> {
     cypressPreset: Record<string, unknown>
   ): void {
     ensureTypescript();
-    const { tsquery } = require('@nx/devkit/internal');
+    const { tsquery } = require('@nx/devkit/internals/utils');
     const e2eConfig: Record<string, string | undefined> = {};
     const presetSpreadAssignment = `...nxE2EPreset(__dirname),`;
     if (!e2eNode) {

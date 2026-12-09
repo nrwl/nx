@@ -1,4 +1,4 @@
-import { formatFiles, type Tree } from '@nx/devkit';
+import { formatFiles, type Tree } from '@nx/devkit/generators';
 import { PNPM_MAJOR_RUNTIME_INPUT } from '../../utils/pnpm-install-settings-inputs';
 import { addPruneLockfileCacheConfig } from '../../utils/prune-lockfile-cache-config';
 

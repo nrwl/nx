@@ -1,27 +1,30 @@
 import {
   getNamedInputs,
-  getReadyCheckReadyWhen,
   PluginCache,
-  hashFile,
-  hashObject,
-  workspaceDataDirectory,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/graph-plugins';
+import { getReadyCheckReadyWhen } from '@nx/devkit/internals/executors';
+import { hashFile, hashObject } from '@nx/devkit/internals/utils';
+import { workspaceDataDirectory } from '@nx/devkit/internals/workspace';
 import { sendsReadySignal } from '../utils/dev-server-ready-signal';
 import {
   CreateNodesContext,
   createNodesFromFiles,
   CreateNodes,
+} from '@nx/devkit/graph-plugins';
+import {
   detectPackageManager,
   PackageManager,
   ProjectConfiguration,
-  readJsonFile,
   workspaceRoot,
-  hashArray,
   getPackageManagerCommand,
   TargetConfiguration,
+} from '@nx/devkit/workspace';
+import {
+  readJsonFile,
+  hashArray,
   normalizePath,
   joinPathFragments,
-} from '@nx/devkit';
+} from '@nx/devkit/utils';
 import { getLockFileName, getRootTsConfigPath } from '@nx/js';
 import {
   BUN_INSTALL_SETTINGS_INPUTS,

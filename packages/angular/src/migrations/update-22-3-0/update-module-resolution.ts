@@ -1,10 +1,6 @@
-import {
-  formatFiles,
-  joinPathFragments,
-  type Tree,
-  updateJson,
-} from '@nx/devkit';
-import { tsEnums } from '@nx/devkit/internal';
+import { formatFiles, type Tree, updateJson } from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { tsEnums } from '@nx/devkit/internals/js';
 import { readCompilerOptionsFromTsConfig } from '../../generators/utils/tsconfig-utils';
 import { allProjectTargets, allTargetOptions } from '../../utils/targets';
 import { getProjectsFilteredByDependencies } from '../utils/projects';

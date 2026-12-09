@@ -5,16 +5,15 @@ import {
   readJson,
   updateJson,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { withPnpm } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-// vi.spyOn must target the module the code under test binds (packages/devkit
-// imports nx/src/devkit-internals directly); spying on the @nx/devkit/internal
-// barrel re-export would not intercept it.
+// vi.spyOn must target the module the code under test binds:
+// @nx/devkit/internals/utils re-exports nx/src/devkit-internals/utils.
 // oxlint-disable-next-line no-restricted-imports
-import * as devkitInternals from 'nx/src/devkit-internals';
+import * as devkitInternals from 'nx/src/devkit-internals/utils';
 import { coerce } from 'semver';
 import * as ts from 'typescript';
 

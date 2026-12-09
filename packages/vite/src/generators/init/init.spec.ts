@@ -1,22 +1,21 @@
 import {
   addDependenciesToPackageJson,
-  NxJsonConfiguration,
-  output,
-  ProjectGraph,
   readJson,
   readNxJson,
-  stripIndents,
   Tree,
   updateJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { NxJsonConfiguration } from '@nx/devkit/workspace';
+import { output, stripIndents } from '@nx/devkit/utils';
+import { ProjectGraph } from '@nx/devkit/project-graph';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { nxVersion } from '../../utils/versions';
 import { initGenerator } from './init';
 
 let projectGraph: ProjectGraph;
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
   createProjectGraphAsync: vi.fn().mockImplementation(async () => {
     return projectGraph;
   }),

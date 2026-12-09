@@ -1,16 +1,12 @@
 import {
   createProjectGraphAsync,
-  formatFiles,
-  joinPathFragments,
-  type NxJsonConfiguration,
   ProjectGraph,
-  readNxJson,
-  Tree,
-} from '@nx/devkit';
-import {
-  findMatchingProjects,
-  type SyncGeneratorResult,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/project-graph';
+import { formatFiles, readNxJson, Tree } from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { type NxJsonConfiguration } from '@nx/devkit/workspace';
+import { findMatchingProjects } from '@nx/devkit/internals/project-graph';
+import { type SyncGeneratorResult } from '@nx/devkit/internals/utils';
 import {
   exitWithError,
   OwnerId,

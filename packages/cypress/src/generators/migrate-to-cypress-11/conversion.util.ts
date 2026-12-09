@@ -1,19 +1,21 @@
 import {
   joinPathFragments,
   normalizePath,
-  ProjectConfiguration,
-  readJson,
   stripIndents,
+} from '@nx/devkit/utils';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
+import {
+  readJson,
   Tree,
   updateJson,
   visitNotIgnoredFiles,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { ensureTypescript, getProjectSourceRoot } from '@nx/js/internal';
 import { basename, dirname, extname, relative } from 'path';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 
 let tsModule: TypescriptAst;
-let tsquery: typeof import('@nx/devkit/internal').tsquery;
+let tsquery: typeof import('@nx/devkit/internals/utils').tsquery;
 
 const validFilesEndingsToUpdate = [
   '.js',
@@ -279,7 +281,7 @@ export function updateImports(
   }
   if (!tsquery) {
     ensureTypescript();
-    tsquery = require('@nx/devkit/internal').tsquery;
+    tsquery = require('@nx/devkit/internals/utils').tsquery;
   }
   const {
     isCallExpression,

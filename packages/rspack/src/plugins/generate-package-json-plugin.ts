@@ -1,9 +1,7 @@
-import {
-  ExecutorContext,
-  detectPackageManager,
-  serializeJson,
-  type ProjectGraph,
-} from '@nx/devkit';
+import { ExecutorContext } from '@nx/devkit/executors';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import { serializeJson } from '@nx/devkit/utils';
+import { type ProjectGraph } from '@nx/devkit/project-graph';
 import {
   HelperDependency,
   createPackageJson,

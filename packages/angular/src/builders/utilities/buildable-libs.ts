@@ -3,7 +3,7 @@ import {
   createTmpTsConfig,
   DependentBuildableProjectNode,
 } from '@nx/js/internal';
-import { ProjectGraph, readCachedProjectGraph } from '@nx/devkit';
+import { ProjectGraph, readCachedProjectGraph } from '@nx/devkit/project-graph';
 import { join } from 'path';
 
 export function createTmpTsConfigForBuildableLibs(

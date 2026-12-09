@@ -1,27 +1,30 @@
 import {
   calculateHashesForCreateNodes,
   loadConfigFile,
-  getDaemonClientEnvGeneration,
   getNamedInputs,
-  hashObject,
-  workspaceDataDirectory,
   PluginCache,
-  globWithWorkspaceContext,
   applyTestFileDirectives,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/graph-plugins';
+import { getDaemonClientEnvGeneration } from '@nx/devkit/internals/executors';
+import { hashObject } from '@nx/devkit/internals/utils';
+import {
+  workspaceDataDirectory,
+  globWithWorkspaceContext,
+} from '@nx/devkit/internals/workspace';
 import {
   AggregateCreateNodesError,
   type CreateNodesContext,
   createNodesFromFiles,
   CreateNodesResultArray,
   type CreateNodes,
+} from '@nx/devkit/graph-plugins';
+import {
   detectPackageManager,
   getPackageManagerCommand,
-  joinPathFragments,
-  normalizePath,
   type ProjectConfiguration,
   type TargetConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { joinPathFragments, normalizePath } from '@nx/devkit/utils';
 import { getLockFileName } from '@nx/js';
 import { readdirSync } from 'fs';
 import { dirname, join, relative, resolve } from 'path';

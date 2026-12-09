@@ -1,5 +1,5 @@
-import type { GeneratorCallback, Tree } from '@nx/devkit';
-import { addDependenciesToPackageJson } from '@nx/devkit';
+import type { GeneratorCallback, Tree } from '@nx/devkit/generators';
+import { addDependenciesToPackageJson } from '@nx/devkit/generators';
 import { gte } from 'semver';
 import { versions } from '../../utils/version-utils';
 import { NormalizedNgRxRootStoreGeneratorOptions } from './normalize-options';

@@ -1,4 +1,4 @@
-import { forEachExecutorOptions } from '@nx/devkit/internal';
+import { forEachExecutorOptions } from '@nx/devkit/internals/generators';
 import {
   addDependenciesToPackageJson,
   formatFiles,
@@ -9,7 +9,7 @@ import {
   type Tree,
   updateNxJson,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { nxVersion } from '../../utils/versions';
 
 interface ViteTestExecutorOptions {

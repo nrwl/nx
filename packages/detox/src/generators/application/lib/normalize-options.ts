@@ -1,5 +1,6 @@
-import { names, readProjectConfiguration, Tree } from '@nx/devkit';
-import { determineProjectNameAndRootOptions } from '@nx/devkit/internal';
+import { names } from '@nx/devkit/utils';
+import { readProjectConfiguration, Tree } from '@nx/devkit/generators';
+import { determineProjectNameAndRootOptions } from '@nx/devkit/internals/generators';
 import { Schema } from '../schema';
 import { normalizeLinterOption, isUsingTsSolutionSetup } from '@nx/js/internal';
 

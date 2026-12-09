@@ -1,16 +1,15 @@
 import {
   addDependenciesToPackageJson,
   addProjectConfiguration,
-  detectPackageManager,
   formatFiles,
   generateFiles,
   GeneratorCallback,
-  joinPathFragments,
-  names,
   runTasksInSerial,
   Tree,
-} from '@nx/devkit';
-import { acknowledgeBuildScripts } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import { joinPathFragments, names } from '@nx/devkit/utils';
+import { acknowledgeBuildScripts } from '@nx/devkit/internals/workspace';
 import { assertSupportedReactVersion } from '../../utils/assert-supported-react-version';
 import { typescriptVersion } from '@nx/js/src/utils/versions';
 import {

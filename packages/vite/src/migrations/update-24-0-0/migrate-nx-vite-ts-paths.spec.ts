@@ -1,4 +1,5 @@
-import { stripIndents, updateJson, type Tree } from '@nx/devkit';
+import { stripIndents } from '@nx/devkit/utils';
+import { updateJson, type Tree } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migrateNxViteTsPaths from './migrate-nx-vite-ts-paths';
 

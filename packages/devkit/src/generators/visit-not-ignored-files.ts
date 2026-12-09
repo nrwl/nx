@@ -1,8 +1,6 @@
 import type { Tree } from 'nx/src/devkit-exports';
-import {
-  createGitIgnoreChecker,
-  type TreeIgnoreChecker,
-} from 'nx/src/devkit-internals';
+import type { TreeIgnoreChecker } from 'nx/src/devkit-internals';
+import { createGitIgnoreChecker } from '../nx/devkit-internals/generators';
 import { join, relative, sep } from 'path';
 import { assertNxSupportsIgnoreCheckers } from '../utils/nx-ignore-internals';
 

@@ -1,18 +1,16 @@
+import { getProjects, readNxJson, type Tree } from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { type ProjectGraphProjectNode } from '@nx/devkit/project-graph';
 import {
-  getProjects,
-  joinPathFragments,
-  readNxJson,
-  type ProjectGraphProjectNode,
   type TargetConfiguration,
   type TargetDefaults,
-  type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 import {
   mergeTargetConfigurations,
-  readTargetDefaultsForTarget,
   resolveCommandSyntacticSugar,
   resolveNxTokensInOptions,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/graph-plugins';
+import { readTargetDefaultsForTarget } from '@nx/devkit/internals/generators';
 import {
   compatibleDefaultsEntries,
   selectDefaultsKey,

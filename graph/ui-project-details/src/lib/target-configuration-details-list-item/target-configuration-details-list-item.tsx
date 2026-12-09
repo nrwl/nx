@@ -1,5 +1,5 @@
 // nx-ignore-next-line
-import type { ProjectGraphProjectNode } from '@nx/devkit';
+import type { ProjectGraphProjectNode } from '@nx/devkit/project-graph';
 import TargetConfigurationDetails from '../target-configuration-details/target-configuration-details';
 
 export interface TargetConfigurationDetailsListItemProps {

@@ -1,5 +1,5 @@
-import { type Tree } from '@nx/devkit';
-import { tsquery } from '@nx/devkit/internal';
+import { type Tree } from '@nx/devkit/generators';
+import { tsquery } from '@nx/devkit/internals/utils';
 
 export function transformPluginConfig(tree: Tree, configPath: string) {
   let contents = tree.read(configPath, 'utf-8');

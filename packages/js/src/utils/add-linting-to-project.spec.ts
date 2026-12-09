@@ -6,7 +6,7 @@ import {
   readNxJson,
   Tree,
   updateJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { addLintingToProject } from './add-linting-to-project';
 

@@ -1,8 +1,5 @@
-import {
-  ProjectConfiguration,
-  Tree,
-  addProjectConfiguration,
-} from '@nx/devkit';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
+import { Tree, addProjectConfiguration } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import convertConfigToRspackPluginGenerator from './convert-config-to-rspack-plugin';
 

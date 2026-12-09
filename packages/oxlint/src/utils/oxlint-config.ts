@@ -1,11 +1,5 @@
-import {
-  joinPathFragments,
-  logger,
-  offsetFromRoot,
-  updateJson,
-  writeJson,
-  type Tree,
-} from '@nx/devkit';
+import { joinPathFragments, logger, offsetFromRoot } from '@nx/devkit/utils';
+import { updateJson, writeJson, type Tree } from '@nx/devkit/generators';
 import { OXLINT_CONFIG_FILENAMES } from './config-file.js';
 
 /**

@@ -1,6 +1,5 @@
 import {
   addDependenciesToPackageJson,
-  type ExpandedPluginConfiguration,
   formatFiles,
   globAsync,
   readJson,
@@ -10,8 +9,9 @@ import {
   type Tree,
   updateNxJson,
   updateProjectConfiguration,
-} from '@nx/devkit';
-import { forEachExecutorOptions } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { type ExpandedPluginConfiguration } from '@nx/devkit/workspace';
+import { forEachExecutorOptions } from '@nx/devkit/internals/generators';
 import { nxVersion } from '../../utils/versions';
 
 type PluginEntry = ExpandedPluginConfiguration<Record<string, unknown>>;

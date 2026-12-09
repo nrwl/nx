@@ -1,4 +1,5 @@
-import { joinPathFragments, updateJson, type Tree } from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { updateJson, type Tree } from '@nx/devkit/generators';
 import { dirname, relative } from 'path/posix';
 import { SERVER_APP_CONFIG_FILE } from '../../setup-ssr/lib/constants';
 import { readResolvedTsConfig } from '../../utils/tsconfig-utils';

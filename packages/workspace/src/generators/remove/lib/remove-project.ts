@@ -1,4 +1,5 @@
-import { ProjectConfiguration, Tree, visitNotIgnoredFiles } from '@nx/devkit';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
+import { Tree, visitNotIgnoredFiles } from '@nx/devkit/generators';
 
 /**
  * Removes (deletes) a project's files from the folder tree

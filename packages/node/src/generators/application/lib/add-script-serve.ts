@@ -1,9 +1,5 @@
-import {
-  joinPathFragments,
-  readNxJson,
-  type Tree,
-  updateNxJson,
-} from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { readNxJson, type Tree, updateNxJson } from '@nx/devkit/generators';
 import type { NormalizedSchema } from './normalized-schema';
 
 /**

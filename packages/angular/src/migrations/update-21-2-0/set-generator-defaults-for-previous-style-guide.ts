@@ -1,4 +1,9 @@
-import { formatFiles, readNxJson, updateNxJson, type Tree } from '@nx/devkit';
+import {
+  formatFiles,
+  readNxJson,
+  updateNxJson,
+  type Tree,
+} from '@nx/devkit/generators';
 
 const TYPE_GENERATORS = ['component', 'directive', 'service'] as const;
 const TYPE_SEPARATOR_GENERATORS = [

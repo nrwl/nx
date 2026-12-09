@@ -1,10 +1,10 @@
+import { joinPathFragments } from '@nx/devkit/utils';
 import {
-  joinPathFragments,
   readNxJson,
   readProjectConfiguration,
   type Tree,
-} from '@nx/devkit';
-import { readTargetDefaultsForTarget } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { readTargetDefaultsForTarget } from '@nx/devkit/internals/generators';
 import { isNgStandaloneApp } from '../../../utils/nx-devkit/ast-utils';
 import type { NormalizedGeneratorOptions, Schema } from '../schema';
 

@@ -1,5 +1,5 @@
 import * as pc from 'picocolors';
-import { logger } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
 import type { RenderedChunk } from 'rollup';
 
 const formatBytes = (bytes: number) => {

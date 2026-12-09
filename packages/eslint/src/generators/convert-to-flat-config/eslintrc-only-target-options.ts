@@ -1,11 +1,9 @@
+import { getProjects, readNxJson, type Tree } from '@nx/devkit/generators';
 import {
-  getProjects,
-  readNxJson,
   type NxJsonConfiguration,
   type TargetConfiguration,
   type TargetDefaultArrayEntry,
-  type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 
 const ESLINT_PLUGIN = '@nx/eslint/plugin';
 export const ESLINT_LINT_EXECUTOR = '@nx/eslint:lint';

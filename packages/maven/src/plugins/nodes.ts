@@ -1,5 +1,7 @@
-import { CreateNodesResultArray, CreateNodes, hashArray } from '@nx/devkit';
-import { calculateHashesForCreateNodes, hashObject } from '@nx/devkit/internal';
+import { CreateNodesResultArray, CreateNodes } from '@nx/devkit/graph-plugins';
+import { hashArray } from '@nx/devkit/utils';
+import { calculateHashesForCreateNodes } from '@nx/devkit/internals/graph-plugins';
+import { hashObject } from '@nx/devkit/internals/utils';
 import { dirname, relative } from 'path';
 import { DEFAULT_OPTIONS, MavenPluginOptions } from './types';
 import { runMavenAnalysis } from './maven-analyzer';

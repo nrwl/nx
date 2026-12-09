@@ -2,9 +2,8 @@ import {
   detectPackageManager,
   workspaceRoot,
   getPackageManagerCommand,
-  readJsonFile,
-  writeJsonFile,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { readJsonFile, writeJsonFile } from '@nx/devkit/utils';
 import { execSync } from 'child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'path';

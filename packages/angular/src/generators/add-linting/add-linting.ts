@@ -1,11 +1,11 @@
-import { camelize, dasherize } from '@nx/devkit/internal';
+import { camelize, dasherize } from '@nx/devkit/internals/utils';
 import {
   formatFiles,
-  joinPathFragments,
   runTasksInSerial,
   type GeneratorCallback,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { addLintingToProject, normalizeLinterOption } from '@nx/js/internal';
 import { assertSupportedAngularVersion } from '../../utils/assert-supported-angular-version';
 import {

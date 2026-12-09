@@ -4,7 +4,7 @@ import {
   readJson,
   readNxJson,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import {
   BASE_ESLINT_CONFIG_FILENAMES,
   ESLINT_FLAT_CONFIG_FILENAMES,

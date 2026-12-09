@@ -1,4 +1,4 @@
-import { getInstalledPackageVersion } from '@nx/devkit/internal';
+import { getInstalledPackageVersion } from '@nx/devkit/internals/utils';
 import { lt, valid } from 'semver';
 
 /**

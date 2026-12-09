@@ -3,7 +3,7 @@ import {
   formatFiles,
   getDependencyVersionFromPackageJson,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { getInstalledPackageVersionInfo } from '../../generators/utils/version-utils';
 
 export const typescriptEslintUtilsVersion = '^7.16.0';

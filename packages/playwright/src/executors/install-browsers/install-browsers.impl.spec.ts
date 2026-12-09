@@ -1,25 +1,26 @@
-import { logger, type ExecutorContext } from '@nx/devkit';
-import {
-  FileLock,
-  isCI,
-  openUserLock,
-  runCommandsExecutor,
-} from '@nx/devkit/internal';
+import { logger } from '@nx/devkit/utils';
+import { type ExecutorContext } from '@nx/devkit/executors';
+import { FileLock, isCI, openUserLock } from '@nx/devkit/internals/utils';
+import { runCommandsExecutor } from '@nx/devkit/internals/executors';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import installBrowsersExecutor from './install-browsers.impl';
 
-vi.mock('@nx/devkit/internal', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@nx/devkit/internal')>();
+vi.mock('@nx/devkit/internals/utils', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('@nx/devkit/internals/utils')>();
   return {
     ...actual,
     isCI: vi.fn(),
     openUserLock: vi.fn(),
-    runCommandsExecutor: vi.fn(),
   };
 });
+vi.mock('@nx/devkit/internals/executors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nx/devkit/internals/executors')>()),
+  runCommandsExecutor: vi.fn(),
+}));
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
   return { ...actual, spawnSync: vi.fn(actual.spawnSync) };

@@ -1,5 +1,5 @@
-import type { CreateNodesResultArray } from '@nx/devkit';
-import { type RawProjectGraphDependency } from '@nx/devkit';
+import type { CreateNodesResultArray } from '@nx/devkit/graph-plugins';
+import { type RawProjectGraphDependency } from '@nx/devkit/graph-plugins';
 
 export interface MavenPluginOptions {
   verbose?: boolean;

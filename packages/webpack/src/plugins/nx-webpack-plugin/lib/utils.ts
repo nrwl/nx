@@ -1,5 +1,8 @@
-import type { ProjectGraph, ProjectGraphProjectNode } from '@nx/devkit';
-import { readJsonFile } from '@nx/devkit';
+import type {
+  ProjectGraph,
+  ProjectGraphProjectNode,
+} from '@nx/devkit/project-graph';
+import { readJsonFile } from '@nx/devkit/utils';
 import { join } from 'path';
 
 function escapePackageName(packageName: string): string {

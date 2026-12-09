@@ -1,7 +1,7 @@
 import type { BuilderOutput, ScheduleOptions } from '@angular-devkit/architect';
 import type { WorkspaceHost } from '@angular-devkit/architect/node';
-import type { ExecutorContext } from '@nx/devkit';
-import { eachValueFrom } from '@nx/devkit/internal';
+import type { ExecutorContext } from '@nx/devkit/executors';
+import { eachValueFrom } from '@nx/devkit/internals/utils';
 import { createBuilderContext } from '@nx/devkit/ngcli-adapter';
 import {
   calculateProjectBuildableDependencies,

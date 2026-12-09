@@ -1,11 +1,11 @@
 import {
   addDependenciesToPackageJson,
-  detectPackageManager,
   GeneratorCallback,
   runTasksInSerial,
   Tree,
-} from '@nx/devkit';
-import { acknowledgeBuildScripts } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import { acknowledgeBuildScripts } from '@nx/devkit/internals/workspace';
 import { addSwcDependencies } from '@nx/js/internal';
 import { getReactDependenciesVersionsToInstall } from '../../../utils/version-utils';
 import {

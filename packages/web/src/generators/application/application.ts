@@ -4,22 +4,16 @@ import {
   addBuildTargetDefaults,
   logShowProjectCommand,
   E2EWebServerDetails,
-  type PackageJson,
-  acknowledgeBuildScripts,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
+import { type PackageJson } from '@nx/devkit/internals/utils';
+import { acknowledgeBuildScripts } from '@nx/devkit/internals/workspace';
 import {
   addDependenciesToPackageJson,
   addProjectConfiguration,
-  detectPackageManager,
   ensurePackage,
   formatFiles,
   generateFiles,
   GeneratorCallback,
-  getPackageManagerCommand,
-  joinPathFragments,
-  names,
-  offsetFromRoot,
-  type PluginConfiguration,
   readNxJson,
   readProjectConfiguration,
   runTasksInSerial,
@@ -28,7 +22,13 @@ import {
   updateNxJson,
   updateProjectConfiguration,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import {
+  detectPackageManager,
+  getPackageManagerCommand,
+  type PluginConfiguration,
+} from '@nx/devkit/workspace';
+import { joinPathFragments, names, offsetFromRoot } from '@nx/devkit/utils';
 import {
   getRelativePathToRootTsConfig,
   initGenerator as jsInitGenerator,

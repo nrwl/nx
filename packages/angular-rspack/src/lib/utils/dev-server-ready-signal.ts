@@ -1,6 +1,6 @@
 import type { FileReplacement } from '@nx/angular-rspack-compiler';
-import { emitReadySignal } from '@nx/devkit';
-import { getListeningUrl } from '@nx/devkit/internal';
+import { emitReadySignal } from '@nx/devkit/executors';
+import { getListeningUrl } from '@nx/devkit/internals/executors';
 import type { Compiler } from '@rspack/core';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';

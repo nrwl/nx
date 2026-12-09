@@ -1,5 +1,5 @@
-import type { Tree } from '@nx/devkit';
-import { joinPathFragments, normalizePath } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { joinPathFragments, normalizePath } from '@nx/devkit/utils';
 import { relative } from 'node:path';
 import { isOutsideDirectory } from '../../../utils/path';
 import type { GeneratorOptions } from '../../schema';

@@ -1,6 +1,6 @@
-import { type Tree } from '@nx/devkit';
+import { type Tree } from '@nx/devkit/generators';
 import { indentBy } from './indent-by';
-import { tsquery } from '@nx/devkit/internal';
+import { tsquery } from '@nx/devkit/internals/utils';
 
 const DEFINE_CONFIG_SELECTOR =
   'CallExpression:has(Identifier[name=defineConfig]) > ObjectLiteralExpression';

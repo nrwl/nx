@@ -1,4 +1,5 @@
-import { joinPathFragments, updateJson, type Tree } from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { updateJson, type Tree } from '@nx/devkit/generators';
 import { getRootTsConfigFileName } from '@nx/js';
 import { getNeededCompilerOptionOverrides } from '@nx/js/internal';
 import { getDefinedCompilerOption } from '../../utils/tsconfig-utils';

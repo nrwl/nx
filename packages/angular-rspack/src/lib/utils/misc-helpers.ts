@@ -1,4 +1,4 @@
-import { readModulePackageJson } from '@nx/devkit/internal';
+import { readModulePackageJson } from '@nx/devkit/internals/utils';
 import assert from 'node:assert';
 import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';

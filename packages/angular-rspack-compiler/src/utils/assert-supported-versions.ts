@@ -1,4 +1,4 @@
-import { assertSupportedInstalledPackageVersion } from '@nx/devkit/internal';
+import { assertSupportedInstalledPackageVersion } from '@nx/devkit/internals/utils';
 import {
   minSupportedAngularBuildVersion,
   minSupportedRsbuildCoreVersion,

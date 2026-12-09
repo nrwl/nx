@@ -1,13 +1,13 @@
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
+import { type NxJsonConfiguration } from '@nx/devkit/workspace';
 import {
-  type NxJsonConfiguration,
   readNxJson,
   type Tree,
   updateJson,
   updateNxJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import {
   ensureTypescriptPlugin,

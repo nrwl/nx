@@ -1,4 +1,4 @@
-import { readNxJson, Tree } from '@nx/devkit';
+import { readNxJson, Tree } from '@nx/devkit/generators';
 
 export function hasRspackPlugin(tree: Tree) {
   const nxJson = readNxJson(tree);

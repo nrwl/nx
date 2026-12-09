@@ -1,15 +1,15 @@
 import {
   determineArtifactNameAndDirectoryOptions,
   getRelativeCwd,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import { componentGenerator as reactComponentGenerator } from '@nx/react';
 import {
   formatFiles,
-  joinPathFragments,
   readProjectConfiguration,
   runTasksInSerial,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 
 import { addStyleDependencies } from '../../utils/styles';
 import { assertSupportedNextVersion } from '../../utils/assert-supported-next-version';

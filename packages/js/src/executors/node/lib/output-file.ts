@@ -1,6 +1,6 @@
 import { dirname, parse } from 'path';
 import { getRelativeDirectoryToProjectRoot } from '../../../utils/get-main-file-dir';
-import { joinPathFragments, normalizePath } from '@nx/devkit';
+import { joinPathFragments, normalizePath } from '@nx/devkit/utils';
 
 interface OutputFileNameOptions {
   buildTargetExecutor: string | undefined;

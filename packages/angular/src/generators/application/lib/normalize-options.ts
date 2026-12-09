@@ -1,8 +1,9 @@
-import { joinPathFragments, type Tree } from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { type Tree } from '@nx/devkit/generators';
 import {
   determineProjectNameAndRootOptions,
   ensureRootProjectName,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import { normalizeLinterOption } from '@nx/js/internal';
 import { E2eTestRunner, UnitTestRunner } from '../../../utils/test-runners';
 import type { Schema } from '../schema';

@@ -1,4 +1,5 @@
-import { type Tree, joinPathFragments } from '@nx/devkit';
+import { type Tree } from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 
 export const REMIX_PROPERTY_MAPPINGS = {
   sourcemap: 'sourcemap',

@@ -1,11 +1,16 @@
 import type { Mock } from 'vitest';
-import { readJson, readNxJson, updateNxJson, type Tree } from '@nx/devkit';
+import {
+  readJson,
+  readNxJson,
+  updateNxJson,
+  type Tree,
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { isInteractive, selectPrompt } from '@nx/devkit/internal';
+import { isInteractive, selectPrompt } from '@nx/devkit/internals/generators';
 import { normalizeLinterOption } from './generator-prompts';
 
-vi.mock('@nx/devkit/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit/internal')),
+vi.mock('@nx/devkit/internals/generators', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/generators')),
   isInteractive: vi.fn(),
   selectPrompt: vi.fn(),
 }));

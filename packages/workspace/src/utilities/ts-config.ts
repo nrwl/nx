@@ -1,5 +1,7 @@
-import { offsetFromRoot, Tree, workspaceRoot } from '@nx/devkit';
-import { readTsConfig as readTsConfigWithBackend } from '@nx/devkit/internal';
+import { offsetFromRoot } from '@nx/devkit/utils';
+import { Tree } from '@nx/devkit/generators';
+import { workspaceRoot } from '@nx/devkit/workspace';
+import { readTsConfig as readTsConfigWithBackend } from '@nx/devkit/internals/js';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import type { Node, ParsedCommandLine, SyntaxKind } from 'typescript';

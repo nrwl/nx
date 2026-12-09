@@ -1,4 +1,7 @@
-import type { getPackageManagerCommand, TargetConfiguration } from '@nx/devkit';
+import type {
+  getPackageManagerCommand,
+  TargetConfiguration,
+} from '@nx/devkit/workspace';
 
 const DEFAULT_TSCONFIG = 'tsconfig.json';
 

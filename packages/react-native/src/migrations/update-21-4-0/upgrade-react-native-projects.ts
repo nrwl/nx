@@ -1,11 +1,9 @@
+import { Tree, formatFiles, getProjects } from '@nx/devkit/generators';
 import {
-  Tree,
   detectPackageManager,
-  formatFiles,
   getPackageManagerCommand,
-  getProjects,
-  logger,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { logger } from '@nx/devkit/utils';
 import { execSync } from 'child_process';
 import { getAllReactNativeProjects } from '../../utils/react-native-project-detection';
 

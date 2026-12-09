@@ -5,18 +5,14 @@ import {
   formatFiles,
   generateFiles,
   GeneratorCallback,
-  joinPathFragments,
-  logger,
   runTasksInSerial,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, logger } from '@nx/devkit/utils';
 import { join } from 'path';
 import type * as ts from 'typescript';
-import {
-  camelize,
-  ensureTypescript,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
+import { camelize, ensureTypescript } from '@nx/devkit/internals/utils';
+import { type TypescriptAst } from '@nx/devkit/internals/js';
 import { workspaceLintPluginDir } from '../../utils/workspace-lint-rules';
 import { lintWorkspaceRulesProjectGenerator } from '../workspace-rules-project/workspace-rules-project';
 import { assertSupportedEslintVersion } from '../../utils/assert-supported-eslint-version';

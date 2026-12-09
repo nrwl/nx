@@ -1,10 +1,10 @@
 import {
   addDependenciesToPackageJson,
-  joinPathFragments,
   readProjectConfiguration,
   updateProjectConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { nxVersion } from '../../../utils/versions';
 import type { NormalizedSchema } from './normalized-schema';
 

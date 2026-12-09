@@ -1,9 +1,10 @@
-import { createProjectGraphAsync, formatFiles, type Tree } from '@nx/devkit';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
+import { formatFiles, type Tree } from '@nx/devkit/generators';
 import {
   AggregatedLog,
   migrateProjectExecutorsToPlugin,
   NoTargetsToMigrateError,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import { createNodesV2 } from '../../../plugins/plugin';
 import { postTargetTransformer } from './lib/post-target-transformer';
 import { processStartOptions } from './lib/process-start-options';

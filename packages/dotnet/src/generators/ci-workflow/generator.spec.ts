@@ -1,5 +1,5 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { readNxJson, Tree, updateNxJson } from '@nx/devkit';
+import { readNxJson, Tree, updateNxJson } from '@nx/devkit/generators';
 
 import { ciWorkflowGenerator } from './generator';
 

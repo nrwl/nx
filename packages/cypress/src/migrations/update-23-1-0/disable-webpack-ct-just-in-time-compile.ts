@@ -1,6 +1,7 @@
-import { formatFiles, type Tree } from '@nx/devkit';
+import { formatFiles, type Tree } from '@nx/devkit/generators';
 import { ensureTypescript } from '@nx/js/internal';
-import { tsquery, type TypescriptAst } from '@nx/devkit/internal';
+import { tsquery } from '@nx/devkit/internals/utils';
+import { type TypescriptAst } from '@nx/devkit/internals/js';
 import type { CallExpression, PropertyAssignment } from 'typescript';
 import {
   JIT_COMPILE_DISABLE_COMMENT,

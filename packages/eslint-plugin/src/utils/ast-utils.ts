@@ -1,10 +1,7 @@
-import {
-  logger,
-  ProjectGraphProjectNode,
-  readJsonFile,
-  workspaceRoot,
-} from '@nx/devkit';
-import { getTypescriptAst, type TypescriptAst } from '@nx/devkit/internal';
+import { logger, readJsonFile } from '@nx/devkit/utils';
+import { ProjectGraphProjectNode } from '@nx/devkit/project-graph';
+import { workspaceRoot } from '@nx/devkit/workspace';
+import { getTypescriptAst, type TypescriptAst } from '@nx/devkit/internals/js';
 import { findNodes } from '@nx/js';
 import { getProjectSourceRoot } from '@nx/js/internal';
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'fs';

@@ -2,26 +2,28 @@ import {
   getNamedInputs,
   calculateHashesForCreateNodes,
   clearRequireCache,
-  getReadyCheckReadyWhen,
   retryOnRequireEsmRace,
-  resolveInstalledPackage,
   loadConfigFile,
   PluginCache,
-  hashObject,
-  hashFile,
+} from '@nx/devkit/internals/graph-plugins';
+import { getReadyCheckReadyWhen } from '@nx/devkit/internals/executors';
+import {
+  resolveInstalledPackage,
   workspaceDataDirectory,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/workspace';
+import { hashObject, hashFile } from '@nx/devkit/internals/utils';
 import {
   type CreateNodes,
   type CreateNodesContext,
+  createNodesFromFiles,
+} from '@nx/devkit/graph-plugins';
+import {
   detectPackageManager,
   type TargetConfiguration,
-  createNodesFromFiles,
   getPackageManagerCommand,
-  joinPathFragments,
-  readJsonFile,
   type ProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { joinPathFragments, readJsonFile } from '@nx/devkit/utils';
 
 import { dirname, join, resolve } from 'path';
 import { existsSync, readdirSync, statSync } from 'fs';

@@ -1,7 +1,5 @@
-import {
-  determineArtifactNameAndDirectoryOptions,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
+import { determineArtifactNameAndDirectoryOptions } from '@nx/devkit/internals/generators';
+import { type TypescriptAst } from '@nx/devkit/internals/js';
 import { assertSupportedReactVersion } from '../../utils/assert-supported-react-version';
 import {
   addDependenciesToPackageJson,
@@ -9,11 +7,10 @@ import {
   formatFiles,
   generateFiles,
   readProjectConfiguration,
-  joinPathFragments,
-  names,
   readJson,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, names } from '@nx/devkit/utils';
 import { getRootTsConfigPathInTree } from '@nx/js';
 import {
   ensureTypescript,

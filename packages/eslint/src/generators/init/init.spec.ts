@@ -2,16 +2,13 @@ import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
 import {
   NxJsonConfiguration,
-  readJson,
   type TargetConfiguration,
   type TargetDefaults,
-  Tree,
-  updateJson,
-  writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { readJson, Tree, updateJson, writeJson } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { LinterInitOptions, lintInitGenerator } from './init';
-import { setWorkspaceRoot } from '@nx/devkit/internal';
+import { setWorkspaceRoot } from '@nx/devkit/internals/workspace';
 
 function getDefault(
   td: TargetDefaults | undefined,

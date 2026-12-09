@@ -1,26 +1,24 @@
 import {
   createTargetDefaultsResults,
-  migrateProjectExecutorsToPlugin,
   mergeTargetConfigurations,
-  NoTargetsToMigrateError,
-  processTargetOutputs,
-  interpolate,
   resolveCommandSyntacticSugar,
   resolveNxTokensInOptions,
-  toProjectRelativePath,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/graph-plugins';
 import {
-  createProjectGraphAsync,
-  formatFiles,
-  joinPathFragments,
-  logger,
-  normalizePath,
-  readNxJson,
+  migrateProjectExecutorsToPlugin,
+  NoTargetsToMigrateError,
+  processTargetOutputs,
+  toProjectRelativePath,
+} from '@nx/devkit/internals/generators';
+import { interpolate } from '@nx/devkit/internals/executors';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
+import { formatFiles, readNxJson, type Tree } from '@nx/devkit/generators';
+import { joinPathFragments, logger, normalizePath } from '@nx/devkit/utils';
+import {
   type NxJsonConfiguration,
   type ProjectConfiguration,
   type TargetConfiguration,
-  type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 import { isAbsolute, relative as relativePath, resolve } from 'node:path';
 import { basename, dirname, relative } from 'node:path/posix';
 import { isDeepStrictEqual } from 'node:util';

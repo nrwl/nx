@@ -1,4 +1,8 @@
-import { formatFiles, visitNotIgnoredFiles, type Tree } from '@nx/devkit';
+import {
+  formatFiles,
+  visitNotIgnoredFiles,
+  type Tree,
+} from '@nx/devkit/generators';
 import { getProjectsFilteredByDependencies } from '../utils/projects';
 
 export default async function (tree: Tree) {

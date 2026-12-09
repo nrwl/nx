@@ -1,9 +1,10 @@
-import { type TargetConfiguration, type Tree } from '@nx/devkit';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
+import { type Tree } from '@nx/devkit/generators';
 import {
   processTargetOutputs,
-  resolveNxTokensInOptions,
   toMappedConfigPath,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
+import { resolveNxTokensInOptions } from '@nx/devkit/internals/graph-plugins';
 import { posix } from 'node:path';
 import { vitestConfigFileNamePatterns } from '../../../utils/config-file-names';
 import { toProjectRelativePath } from './utils';

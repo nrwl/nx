@@ -1,19 +1,19 @@
-import type { ExecutorContext, ProjectGraph } from '@nx/devkit';
+import type { ExecutorContext } from '@nx/devkit/executors';
+import type { ProjectGraph } from '@nx/devkit/project-graph';
+import { normalizePath, stripIndents } from '@nx/devkit/utils';
 import {
-  normalizePath,
   ProjectConfiguration,
-  stripIndents,
   TargetConfiguration,
   workspaceRoot,
-  readProjectsConfigurationFromProjectGraph,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { readProjectsConfigurationFromProjectGraph } from '@nx/devkit/project-graph';
 import { extname, join, relative } from 'path';
 import { lstatSync } from 'fs';
 import {
   createProjectRootMappings,
   findProjectForPath,
-  readNxJsonFromDisk as readNxJson,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/project-graph';
+import { readNxJsonFromDisk as readNxJson } from '@nx/devkit/internals/workspace';
 
 export const CY_FILE_MATCHER = new RegExp(/\.cy\.[tj]sx?$/);
 /**

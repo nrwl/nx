@@ -1,10 +1,8 @@
-import {
-  type ExecutorContext,
-  type ProjectGraphProjectNode,
-  logger,
-  workspaceRoot,
-} from '@nx/devkit';
-import { signalToCode } from '@nx/devkit/internal';
+import { type ExecutorContext } from '@nx/devkit/executors';
+import { type ProjectGraphProjectNode } from '@nx/devkit/project-graph';
+import { logger } from '@nx/devkit/utils';
+import { workspaceRoot } from '@nx/devkit/workspace';
+import { signalToCode } from '@nx/devkit/internals/utils';
 import { execFile } from 'child_process';
 import type { DockerReleasePublishSchema } from './schema';
 import { existsSync, readFileSync } from 'fs';

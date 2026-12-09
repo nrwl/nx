@@ -1,14 +1,9 @@
-import { textPrompt } from 'nx/src/devkit-internals';
+import { textPrompt } from '../nx/devkit-internals/generators';
 import { isInteractive } from './prompt';
-import {
-  getProjects,
-  joinPathFragments,
-  normalizePath,
-  type ProjectType,
-  readJson,
-  type Tree,
-  workspaceRoot,
-} from 'nx/src/devkit-exports';
+import type { ProjectType, Tree } from 'nx/src/devkit-exports';
+import { getProjects, readJson } from '../nx/devkit-exports/generators';
+import { joinPathFragments, normalizePath } from '../nx/devkit-exports/utils';
+import { workspaceRoot } from '../nx/devkit-exports/workspace';
 import { relative } from 'path';
 
 export type ProjectGenerationOptions = {

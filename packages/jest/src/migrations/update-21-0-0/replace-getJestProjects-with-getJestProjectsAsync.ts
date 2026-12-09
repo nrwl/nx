@@ -2,14 +2,14 @@
 // see if it imports from @nx/jest and if it uses getJestProjects
 // replace getJestProjects with getJestProjectsAsync
 
-import { globAsync, Tree } from '@nx/devkit';
+import { globAsync, Tree } from '@nx/devkit/generators';
 import { ensureTypescript } from '@nx/js/internal';
 import type {
   BinaryExpression,
   ExpressionStatement,
   ExportAssignment,
 } from 'typescript';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 
 let tsModule: TypescriptAst;
 

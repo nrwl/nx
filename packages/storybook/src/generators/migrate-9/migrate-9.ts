@@ -1,5 +1,6 @@
-import { formatFiles, readJson, Tree, output } from '@nx/devkit';
-import { assertSupportedPackageVersion } from '@nx/devkit/internal';
+import { formatFiles, readJson, Tree } from '@nx/devkit/generators';
+import { output } from '@nx/devkit/utils';
+import { assertSupportedPackageVersion } from '@nx/devkit/internals/utils';
 
 import { callAutomigrate, callUpgrade } from './calling-storybook-cli';
 import {

@@ -1,5 +1,5 @@
-import type { ProjectGraph } from '@nx/devkit';
-import type { createFileMapUsingProjectGraph } from '@nx/devkit/internal';
+import type { ProjectGraph } from '@nx/devkit/project-graph';
+import type { createFileMapUsingProjectGraph } from '@nx/devkit/internals/project-graph';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProjectOwnersConfig } from '../config';
 import { createMetadata } from './plugin';
@@ -16,11 +16,11 @@ const { mockCreateFileMapUsingProjectGraph, mockReadFileSync } = vi.hoisted(
 let nxJson = {};
 let projectJsonContents = JSON.stringify({});
 
-vi.mock('@nx/devkit/internal', async () => {
+vi.mock('@nx/devkit/internals/project-graph', async () => {
   return {
-    ...(await vi.importActual<typeof import('@nx/devkit/internal')>(
-      '@nx/devkit/internal'
-    )),
+    ...(await vi.importActual<
+      typeof import('@nx/devkit/internals/project-graph')
+    >('@nx/devkit/internals/project-graph')),
     createFileMapUsingProjectGraph: mockCreateFileMapUsingProjectGraph,
   };
 });

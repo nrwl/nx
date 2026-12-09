@@ -1,21 +1,19 @@
 import {
   createProjectGraphAsync,
+  type ProjectGraph,
+} from '@nx/devkit/project-graph';
+import {
   formatFiles,
-  joinPathFragments,
-  logger,
-  parseJson,
   updateJson,
   visitNotIgnoredFiles,
-  type ProjectGraph,
-  type TargetDependencyConfig,
   type Tree,
-} from '@nx/devkit';
-import {
-  ensureTypescript,
-  normalizeDependencyConfigDefinition,
-  parseNxDirectives,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { joinPathFragments, logger, parseJson } from '@nx/devkit/utils';
+import { type TargetDependencyConfig } from '@nx/devkit/workspace';
+import { ensureTypescript } from '@nx/devkit/internals/utils';
+import { normalizeDependencyConfigDefinition } from '@nx/devkit/internals/executors';
+import { parseNxDirectives } from '@nx/devkit/internals/graph-plugins';
+import { type TypescriptAst } from '@nx/devkit/internals/js';
 import { basename } from 'node:path';
 import type { SourceFile } from 'typescript';
 import { useFlatConfig } from '../../../internal';

@@ -1,4 +1,4 @@
-import { type Tree } from '@nx/devkit';
+import { type Tree } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { symlinkSync } from 'fs';
 import { TempFs } from 'nx/src/internal-testing-utils/temp-fs';

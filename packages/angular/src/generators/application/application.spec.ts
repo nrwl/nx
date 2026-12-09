@@ -1,16 +1,15 @@
 import type { MockInstance } from 'vitest';
 import { getInstalledCypressMajorVersion } from '@nx/cypress/internal';
-import * as devkit from '@nx/devkit';
+import * as devkit from '@nx/devkit/generators';
+import { NxJsonConfiguration, TargetConfiguration } from '@nx/devkit/workspace';
 import {
-  NxJsonConfiguration,
   readJson,
   readNxJson,
   readProjectConfiguration,
-  TargetConfiguration,
   Tree,
   updateJson,
   updateNxJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { withPnpm } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { E2eTestRunner, UnitTestRunner } from '../../utils/test-runners';

@@ -1,5 +1,5 @@
 import { assertValidMigrationPaths } from '@nx/devkit/internal-testing-utils';
-import { MigrationsJson } from '@nx/devkit';
+import { MigrationsJson } from '@nx/devkit/generators';
 
 import json from './migrations.json' with { type: 'json' };
 

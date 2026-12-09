@@ -1,14 +1,16 @@
 import { join } from 'path';
 import {
   generateFiles,
-  joinPathFragments,
-  names,
-  offsetFromRoot as _offsetFromRoot,
   readJson,
   toJS,
   Tree,
   updateJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import {
+  joinPathFragments,
+  names,
+  offsetFromRoot as _offsetFromRoot,
+} from '@nx/devkit/utils';
 import { getRelativePathToRootTsConfig } from '@nx/js';
 
 import { NormalizedSchema } from './normalize-options';

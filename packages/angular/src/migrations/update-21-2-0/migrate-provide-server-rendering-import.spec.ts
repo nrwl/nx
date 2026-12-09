@@ -1,15 +1,15 @@
 import {
   addProjectConfiguration,
   readJson,
-  type ProjectGraph,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { type ProjectGraph } from '@nx/devkit/project-graph';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migration from './migrate-provide-server-rendering-import';
 
 let projectGraph: ProjectGraph;
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
   createProjectGraphAsync: vi
     .fn()
     .mockImplementation(() => Promise.resolve(projectGraph)),

@@ -1,24 +1,25 @@
 import {
   getNamedInputs,
-  getReadyCheckReadyWhen,
   calculateHashesForCreateNodes,
   PluginCache,
-  hashObject,
-  workspaceDataDirectory,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/graph-plugins';
+import { getReadyCheckReadyWhen } from '@nx/devkit/internals/executors';
+import { hashObject } from '@nx/devkit/internals/utils';
+import { workspaceDataDirectory } from '@nx/devkit/internals/workspace';
 import {
   AggregateCreateNodesError,
   CreateNodesResultArray,
-  type ProjectConfiguration,
-  type TargetConfiguration,
   CreateNodes,
   CreateNodesContext,
   createNodesFromFiles,
-  joinPathFragments,
+} from '@nx/devkit/graph-plugins';
+import {
+  type ProjectConfiguration,
+  type TargetConfiguration,
   getPackageManagerCommand,
   detectPackageManager,
-  normalizePath,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { joinPathFragments, normalizePath } from '@nx/devkit/utils';
 import { addBuildAndWatchDepsTargets } from '@nx/js/internal';
 import { getLockFileName } from '@nx/js';
 import { readdirSync } from 'fs';

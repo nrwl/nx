@@ -1,4 +1,4 @@
-import type { ConfigFileNamePatterns } from '@nx/devkit/internal';
+import type { ConfigFileNamePatterns } from '@nx/devkit/internals/utils';
 
 export const vitestConfigFileNamePatterns: ConfigFileNamePatterns = {
   defaultName: /^(vite|vitest)\.config\.(js|ts|mjs|mts|cjs|cts)$/,

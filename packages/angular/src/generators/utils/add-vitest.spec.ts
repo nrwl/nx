@@ -1,4 +1,4 @@
-import { updateJson, type Tree } from '@nx/devkit';
+import { updateJson, type Tree } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { UnitTestRunner } from '../../utils/test-runners';
 import { addVitestAngular } from './add-vitest';
@@ -7,8 +7,8 @@ import { generateTestApplication } from './testing';
 const installedPackageJsons = vi.hoisted(
   () => ({}) as Record<string, Record<string, unknown>>
 );
-vi.mock('@nx/devkit/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit/internal')),
+vi.mock('@nx/devkit/internals/utils', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/utils')),
   readModulePackageJson: vi.fn((name: string) => {
     const packageJson = installedPackageJsons[name];
     if (!packageJson) {

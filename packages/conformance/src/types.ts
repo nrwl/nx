@@ -1,9 +1,7 @@
-import type {
-  Generator,
-  NxConformanceConfiguration,
-  ProjectGraph,
-} from '@nx/devkit';
-import type { FileMapCache } from '@nx/devkit/internal';
+import type { Generator } from '@nx/devkit/generators';
+import type { NxConformanceConfiguration } from '@nx/devkit/workspace';
+import type { ProjectGraph } from '@nx/devkit/project-graph';
+import type { FileMapCache } from '@nx/devkit/internals/project-graph';
 import type {
   ReadOnlyConformanceTree,
   WritableConformanceTree,

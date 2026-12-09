@@ -2,11 +2,11 @@ import {
   addDependenciesToPackageJson,
   formatFiles,
   GeneratorCallback,
-  joinPathFragments,
   runTasksInSerial,
   Tree,
   updateJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { libraryGenerator as reactLibraryGenerator } from '@nx/react';
 import { addTsConfigPath, initGenerator as jsInitGenerator } from '@nx/js';
 import {

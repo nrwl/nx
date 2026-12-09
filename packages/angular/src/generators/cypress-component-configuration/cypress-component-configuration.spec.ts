@@ -1,14 +1,14 @@
 import { getInstalledCypressMajorVersion } from '@nx/cypress/internal';
+import { DependencyType } from '@nx/devkit/graph-plugins';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { ProjectGraph } from '@nx/devkit/project-graph';
 import {
-  DependencyType,
-  joinPathFragments,
-  ProjectGraph,
   readJson,
   readProjectConfiguration,
   Tree,
   updateJson,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { mockCjsModule } from '@nx/devkit/internal-testing-utils';
 import { createRequire } from 'module';
@@ -19,8 +19,8 @@ const mocks = vi.hoisted(() => ({
   readCachedProjectGraph: vi.fn().mockImplementation(() => projectGraph),
   getInstalledCypressMajorVersion: vi.fn(),
 }));
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
   createProjectGraphAsync: mocks.createProjectGraphAsync,
 }));
 
@@ -45,8 +45,8 @@ mockCjsModule(__filename, 'nx/src/project-graph/project-graph', {
   ...cjsRequire('nx/src/project-graph/project-graph'),
   readCachedProjectGraph: mocks.readCachedProjectGraph,
 });
-mockCjsModule(__filename, '@nx/devkit', {
-  ...cjsRequire('@nx/devkit'),
+mockCjsModule(__filename, '@nx/devkit/project-graph', {
+  ...cjsRequire('@nx/devkit/project-graph'),
   createProjectGraphAsync: mocks.createProjectGraphAsync,
 });
 mockCjsModule(__filename, '@nx/cypress/internal', {

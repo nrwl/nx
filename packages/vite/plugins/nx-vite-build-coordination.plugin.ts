@@ -1,11 +1,11 @@
 import { type Plugin } from 'vite';
 import { exec, type ChildProcess } from 'child_process';
+import { BatchFunctionRunner } from '@nx/devkit/internals/executors';
 import {
-  BatchFunctionRunner,
   daemonClient,
   type UnregisterCallback,
-} from '@nx/devkit/internal';
-import { output } from '@nx/devkit';
+} from '@nx/devkit/internals/project-graph';
+import { output } from '@nx/devkit/utils';
 
 export interface NxViteBuildCoordinationPluginOptions {
   buildCommand: string;

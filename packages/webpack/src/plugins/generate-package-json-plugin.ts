@@ -6,11 +6,9 @@ import {
   HelperDependency,
   readTsConfig,
 } from '@nx/js';
-import {
-  detectPackageManager,
-  type ProjectGraph,
-  serializeJson,
-} from '@nx/devkit';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import { type ProjectGraph } from '@nx/devkit/project-graph';
+import { serializeJson } from '@nx/devkit/utils';
 import { readRuntimeDependencies } from '@nx/js/internal';
 import { resolve } from 'path';
 

@@ -1,23 +1,27 @@
 import { join } from 'node:path/posix';
+import type {
+  NxJsonConfiguration,
+  TargetConfiguration,
+  TargetDefaultArrayEntry,
+  Tree,
+} from 'nx/src/devkit-exports';
 import {
   getProjects,
   readJson,
-  serializeJson,
   updateNxJson,
   writeJson,
-  type NxJsonConfiguration,
-  type TargetConfiguration,
-  type TargetDefaultArrayEntry,
-  type Tree,
+} from '../../nx/devkit-exports/generators';
+import {
+  serializeJson,
   logger as devkitLogger,
-} from 'nx/src/devkit-exports';
+} from '../../nx/devkit-exports/utils';
 import {
   LoadedNxPlugin,
   ProjectConfigurationsError,
-  findProjectForPath,
   mergeTargetConfigurations,
   retrieveProjectConfigurations,
-} from 'nx/src/devkit-internals';
+} from '../../nx/devkit-internals/graph-plugins';
+import { findProjectForPath } from '../../nx/devkit-internals/project-graph';
 import type { ConfigurationResult } from 'nx/src/project-graph/utils/project-configuration-utils';
 import { isExactTargetNameKey } from '../target-defaults-utils';
 import type {

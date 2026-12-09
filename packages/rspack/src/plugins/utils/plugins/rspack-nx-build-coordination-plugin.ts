@@ -1,7 +1,9 @@
 import { exec } from 'child_process';
 import type { Compiler } from '@rspack/core';
-import { daemonClient, BatchFunctionRunner } from '@nx/devkit/internal';
-import { isDaemonEnabled, output } from '@nx/devkit';
+import { daemonClient } from '@nx/devkit/internals/project-graph';
+import { BatchFunctionRunner } from '@nx/devkit/internals/executors';
+import { isDaemonEnabled } from '@nx/devkit/project-graph';
+import { output } from '@nx/devkit/utils';
 
 export class RspackNxBuildCoordinationPlugin {
   private currentlyRunning: 'none' | 'nx-build' | 'rspack-build' = 'none';

@@ -1,14 +1,16 @@
-import { forEachExecutorOptions } from '@nx/devkit/internal';
+import { forEachExecutorOptions } from '@nx/devkit/internals/generators';
 import {
   formatFiles,
   readNxJson,
   readProjectConfiguration,
-  type TargetConfiguration,
-  type TargetDefaultArrayEntry,
   updateNxJson,
   updateProjectConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import {
+  type TargetConfiguration,
+  type TargetDefaultArrayEntry,
+} from '@nx/devkit/workspace';
 
 export const executors = ['@nx/js:swc', '@nx/js:tsc'];
 

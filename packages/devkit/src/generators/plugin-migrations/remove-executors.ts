@@ -1,14 +1,15 @@
+import type { NxJsonConfiguration, Tree } from 'nx/src/devkit-exports';
 import {
   createProjectGraphAsync,
-  getProjects,
-  logger,
   readCachedProjectGraph,
+} from '../../nx/devkit-exports/project-graph';
+import {
+  getProjects,
   readNxJson,
-  type NxJsonConfiguration,
-  type Tree,
   updateNxJson,
-} from 'nx/src/devkit-exports';
-import { readSourceMapsCache } from 'nx/src/devkit-internals';
+} from '../../nx/devkit-exports/generators';
+import { logger } from '../../nx/devkit-exports/utils';
+import { readSourceMapsCache } from '../../nx/devkit-internals/project-graph';
 import { formatFiles } from '../format-files';
 import {
   NoTargetsToMigrateError,

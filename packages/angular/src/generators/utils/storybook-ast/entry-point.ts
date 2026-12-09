@@ -1,11 +1,11 @@
-import type { ProjectType, Tree } from '@nx/devkit';
+import type { ProjectType } from '@nx/devkit/workspace';
+import type { Tree } from '@nx/devkit/generators';
+import { joinPathFragments, normalizePath } from '@nx/devkit/utils';
 import {
-  joinPathFragments,
-  normalizePath,
   readJson,
   readProjectConfiguration,
   visitNotIgnoredFiles,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { basename, dirname } from 'path';
 import { readLibraryBuilderEntryPoints } from '../entry-point';
 import { usesLibraryBuilder } from '../project';

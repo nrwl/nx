@@ -1,8 +1,8 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migrateMfImportsToNewPackage from './migrate-mf-imports-to-new-package';
 
-vi.mock('@nx/devkit', async () => {
-  const original = await vi.importActual<any>('@nx/devkit');
+vi.mock('@nx/devkit/project-graph', async () => {
+  const original = await vi.importActual<any>('@nx/devkit/project-graph');
   return {
     ...original,
     createProjectGraphAsync: vi.fn().mockResolvedValue(

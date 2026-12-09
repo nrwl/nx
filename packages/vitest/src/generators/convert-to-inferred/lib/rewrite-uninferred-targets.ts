@@ -1,8 +1,8 @@
 import type {
   ProjectConfiguration,
   TargetConfiguration,
-  Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import type { Tree } from '@nx/devkit/generators';
 import {
   assertAcceptedOptions,
   assertOutputOptionsKept,
@@ -12,7 +12,7 @@ import {
   type MappableConfigOption,
   type TargetOptions,
   type UninferredTargetRewrite,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import { posix } from 'node:path';
 import { vitestConfigFileNamePatterns } from '../../../utils/config-file-names';
 

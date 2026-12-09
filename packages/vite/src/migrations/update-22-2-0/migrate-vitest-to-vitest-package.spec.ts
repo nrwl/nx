@@ -3,11 +3,11 @@ import {
   readJson,
   readNxJson,
   readProjectConfiguration,
-  type TargetDefaults,
   type Tree,
   updateNxJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { type TargetDefaults } from '@nx/devkit/workspace';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migrateVitestToVitestPackage from './migrate-vitest-to-vitest-package';
 

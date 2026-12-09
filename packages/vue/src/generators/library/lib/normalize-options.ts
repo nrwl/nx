@@ -1,8 +1,9 @@
 import {
   determineProjectNameAndRootOptions,
   ensureRootProjectName,
-} from '@nx/devkit/internal';
-import { getProjects, logger, normalizePath, Tree } from '@nx/devkit';
+} from '@nx/devkit/internals/generators';
+import { getProjects, Tree } from '@nx/devkit/generators';
+import { logger, normalizePath } from '@nx/devkit/utils';
 import { NormalizedSchema, Schema } from '../schema';
 import {
   normalizeLinterOption,

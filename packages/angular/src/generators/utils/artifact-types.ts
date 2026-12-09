@@ -1,4 +1,4 @@
-import { readNxJson, type Tree } from '@nx/devkit';
+import { readNxJson, type Tree } from '@nx/devkit/generators';
 
 export function getComponentType(tree: Tree): string | undefined {
   const nxJson = readNxJson(tree);

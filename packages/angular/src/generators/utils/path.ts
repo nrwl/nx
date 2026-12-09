@@ -1,4 +1,4 @@
-import { joinPathFragments } from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { basename, dirname, relative } from 'path';
 
 export function isOutsideDirectory(relativePath: string): boolean {

@@ -1,13 +1,14 @@
 import {
   createProjectGraphAsync,
+  type ProjectGraph,
+} from '@nx/devkit/project-graph';
+import {
   formatFiles,
   getProjects,
-  joinPathFragments,
-  logger,
   updateProjectConfiguration,
-  type ProjectGraph,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, logger } from '@nx/devkit/utils';
 import {
   everyServerTarget,
   isTargetAlsoInPackageJson,

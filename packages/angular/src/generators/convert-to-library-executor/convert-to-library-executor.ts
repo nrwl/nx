@@ -3,9 +3,6 @@ import {
   formatFiles,
   getProjects,
   installPackagesTask,
-  logger,
-  normalizePath,
-  parseJson,
   readJson,
   readNxJson,
   readProjectConfiguration,
@@ -13,15 +10,16 @@ import {
   updateJson,
   updateProjectConfiguration,
   visitNotIgnoredFiles,
+  type Tree,
+} from '@nx/devkit/generators';
+import { logger, normalizePath, parseJson } from '@nx/devkit/utils';
+import {
   type ProjectConfiguration,
   type TargetConfiguration,
-  type Tree,
-} from '@nx/devkit';
-import {
-  addBuildTargetDefaults,
-  ensureClassicTypescript,
-  mergeTargetConfigurations,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/workspace';
+import { addBuildTargetDefaults } from '@nx/devkit/internals/generators';
+import { ensureClassicTypescript } from '@nx/devkit/internals/utils';
+import { mergeTargetConfigurations } from '@nx/devkit/internals/graph-plugins';
 import {
   createTreeParseConfigHost,
   extendsResolutionFailed,

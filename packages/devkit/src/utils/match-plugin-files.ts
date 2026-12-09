@@ -1,7 +1,7 @@
 import {
   findMatchingConfigFiles,
   matchPluginFiles as nxMatchPluginFiles,
-} from 'nx/src/devkit-internals';
+} from '../nx/devkit-internals/graph-plugins';
 
 export interface PluginFileGlobs {
   pattern?: string;

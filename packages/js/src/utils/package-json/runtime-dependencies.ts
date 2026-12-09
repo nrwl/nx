@@ -1,4 +1,4 @@
-import { readModulePackageJson } from '@nx/devkit/internal';
+import { readModulePackageJson } from '@nx/devkit/internals/utils';
 
 export function readRuntimeDependencies(
   runtimeDependencies: string[],

@@ -1,9 +1,10 @@
-import { joinPathFragments, type Tree } from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { type Tree } from '@nx/devkit/generators';
 import {
   AggregatedLog,
   toProjectRelativePath,
-  tsquery,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
+import { tsquery } from '@nx/devkit/internals/utils';
 import { storybookMajorVersion } from '../../../utils/versions';
 
 export function getConfigFilePath(tree: Tree, configDir: string) {

@@ -1,6 +1,6 @@
 import type { MockedFunction } from 'vitest';
 import { normalizeOptions } from './normalize';
-import { ExecutorContext } from '@nx/devkit';
+import { ExecutorContext } from '@nx/devkit/executors';
 import { readTsConfig } from '@nx/js';
 import { join } from 'path';
 

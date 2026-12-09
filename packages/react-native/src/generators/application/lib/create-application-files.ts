@@ -1,4 +1,5 @@
-import { generateFiles, offsetFromRoot, toJS, Tree } from '@nx/devkit';
+import { generateFiles, toJS, Tree } from '@nx/devkit/generators';
+import { offsetFromRoot } from '@nx/devkit/utils';
 import { getRelativePathToRootTsConfig } from '@nx/js';
 import { getExtraEslintDependencies } from '@nx/react/internal';
 import { join } from 'path';
@@ -6,7 +7,7 @@ import { NormalizedSchema } from './normalize-options';
 import {
   getNxCloudAppOnBoardingUrl,
   createNxCloudOnboardingURLForWelcomeApp,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/workspace';
 
 export async function createApplicationFiles(
   host: Tree,

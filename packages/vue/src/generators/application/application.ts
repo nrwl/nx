@@ -1,14 +1,15 @@
-import { logShowProjectCommand, type PackageJson } from '@nx/devkit/internal';
+import { logShowProjectCommand } from '@nx/devkit/internals/generators';
+import { type PackageJson } from '@nx/devkit/internals/utils';
 import {
   addProjectConfiguration,
   formatFiles,
   GeneratorCallback,
-  joinPathFragments,
   runTasksInSerial,
   toJS,
   Tree,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { initGenerator as jsInitGenerator } from '@nx/js';
 import { Schema } from './schema';
 import { normalizeOptions } from './lib/normalize-options';

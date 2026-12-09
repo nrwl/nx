@@ -1,5 +1,5 @@
-import { Tree } from '@nx/devkit';
-import { determineProjectNameAndRootOptions } from '@nx/devkit/internal';
+import { Tree } from '@nx/devkit/generators';
+import { determineProjectNameAndRootOptions } from '@nx/devkit/internals/generators';
 import type { LinterType } from '@nx/js';
 import {
   normalizeLinterOption,

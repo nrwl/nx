@@ -1,4 +1,4 @@
-import { logger } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
 import { createAllowlistFromExports } from './utils';
 
 describe('createAllowlistFromExports', () => {

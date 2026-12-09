@@ -1,5 +1,5 @@
-import { formatFiles, Tree, visitNotIgnoredFiles } from '@nx/devkit';
-import { tsquery } from '@nx/devkit/internal';
+import { formatFiles, Tree, visitNotIgnoredFiles } from '@nx/devkit/generators';
+import { tsquery } from '@nx/devkit/internals/utils';
 
 const DEPRECATED_SYMBOL = 'NxReactWebpackPlugin';
 const DEPRECATED_PACKAGE = '@nx/react';

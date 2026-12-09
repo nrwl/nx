@@ -3,7 +3,7 @@ import type {
   ApplicationBuilderOptions,
   NgPackagrBuilderOptions,
 } from '@angular/build';
-import type { ExecutorContext, Target } from '@nx/devkit';
+import type { ExecutorContext, Target } from '@nx/devkit/executors';
 import { createBuilderContext } from '@nx/devkit/ngcli-adapter';
 import { targetFromTargetString } from '../../utils/targets';
 import type { ApplicationExecutorOptions } from '../application/schema';

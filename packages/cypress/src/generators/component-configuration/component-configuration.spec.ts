@@ -3,7 +3,6 @@ import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
 import {
   addProjectConfiguration,
-  ProjectConfiguration,
   readJson,
   readNxJson,
   readProjectConfiguration,
@@ -11,7 +10,8 @@ import {
   updateJson,
   updateNxJson,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
 import { withPnpm } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import {

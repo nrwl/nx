@@ -3,7 +3,7 @@ import { rmSync } from 'fs';
 import NodeEnvironment from 'jest-environment-node';
 import { isCI } from 'nx/src/utils/is-ci';
 import { basename, join, relative } from 'path';
-import { workspaceRoot } from '@nx/devkit';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { embedCastForLog } from './cast-embed';
 import { CastRecorder, isE2ERecordingEnabled } from './cast-recorder';
 

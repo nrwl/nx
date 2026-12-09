@@ -1,14 +1,14 @@
+import { type ExecutorContext } from '@nx/devkit/executors';
 import {
-  type ExecutorContext,
   readCachedProjectGraph,
   readProjectsConfigurationFromProjectGraph,
-  workspaceRoot,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import type { NxWebpackExecutionContext } from '../../utils/config';
 import type { NxAppWebpackPluginOptions } from '../nx-webpack-plugin/nx-app-webpack-plugin-options';
 import type { Compiler, Configuration } from 'webpack';
 import { normalizeOptions } from '../nx-webpack-plugin/lib/normalize-options';
-import { readNxJsonFromDisk as readNxJson } from '@nx/devkit/internal';
+import { readNxJsonFromDisk as readNxJson } from '@nx/devkit/internals/workspace';
 
 /**
  * This function is used to wrap the legacy plugin function to be used with the `composePlugins` function.

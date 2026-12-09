@@ -1,5 +1,6 @@
-import type { Tree } from '@nx/devkit';
-import { addProjectConfiguration, names } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { addProjectConfiguration } from '@nx/devkit/generators';
+import { names } from '@nx/devkit/utils';
 
 export interface AppConfig {
   appName: string; // name of app

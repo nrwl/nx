@@ -1,13 +1,14 @@
-import { ProjectGraph, readNxJson, Tree, updateNxJson } from '@nx/devkit';
-import { FsTree } from '@nx/devkit/internal';
+import { ProjectGraph } from '@nx/devkit/project-graph';
+import { readNxJson, Tree, updateNxJson } from '@nx/devkit/generators';
+import { FsTree } from '@nx/devkit/internals/generators';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 
 import { initGenerator } from './init';
 
 let projectGraph: ProjectGraph;
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
   createProjectGraphAsync: vi.fn().mockImplementation(async () => {
     return projectGraph;
   }),

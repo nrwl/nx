@@ -1,9 +1,9 @@
-import type { ProjectGraph } from '@nx/devkit';
+import type { ProjectGraph } from '@nx/devkit/project-graph';
 import { getProjectsFilteredByDependencies } from './projects';
 
 let projectGraph: ProjectGraph;
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
   createProjectGraphAsync: () => Promise.resolve(projectGraph),
 }));
 

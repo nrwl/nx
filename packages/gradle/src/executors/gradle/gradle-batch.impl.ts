@@ -1,10 +1,7 @@
-import {
-  ExecutorContext,
-  output,
-  ProjectGraphProjectNode,
-  TaskGraph,
-  workspaceRoot,
-} from '@nx/devkit';
+import { ExecutorContext, TaskGraph } from '@nx/devkit/executors';
+import { output } from '@nx/devkit/utils';
+import { ProjectGraphProjectNode } from '@nx/devkit/project-graph';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { GradleExecutorSchema } from './schema';
 import {
   findGradlewFile,
@@ -17,7 +14,7 @@ import {
   getAllDependsOnFromTaskGraph,
   getExcludeTasksFromTaskGraph,
 } from './get-exclude-task';
-import { RunCommandsOptions, TaskResult } from '@nx/devkit/internal';
+import { RunCommandsOptions, TaskResult } from '@nx/devkit/internals/executors';
 
 export const batchRunnerPath = join(
   __dirname,

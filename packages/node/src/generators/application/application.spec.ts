@@ -4,13 +4,16 @@ import type { Mock, MockInstance } from 'vitest';
 // which keeps inferred lock-file outputs (e.g. prune-lockfile) deterministic
 // regardless of which package manager runs the tests. Individual tests can
 // override `detectPackageManager`.
-vi.mock('@nx/devkit', async () => {
-  const actual = await vi.importActual<any>('@nx/devkit');
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
+  createProjectGraphAsync: vi
+    .fn()
+    .mockResolvedValue({ nodes: {}, dependencies: {} }),
+}));
+vi.mock('@nx/devkit/workspace', async () => {
+  const actual = await vi.importActual<any>('@nx/devkit/workspace');
   return {
     ...actual,
-    createProjectGraphAsync: vi
-      .fn()
-      .mockResolvedValue({ nodes: {}, dependencies: {} }),
     detectPackageManager: vi.fn(),
     getPackageManagerCommand: vi.fn((pm = 'npm') =>
       actual.getPackageManagerCommand(pm)
@@ -18,8 +21,8 @@ vi.mock('@nx/devkit', async () => {
   };
 });
 
+import { detectPackageManager } from '@nx/devkit/workspace';
 import {
-  detectPackageManager,
   getProjects,
   readJson,
   readNxJson,
@@ -28,8 +31,8 @@ import {
   updateJson,
   updateNxJson,
   writeJson,
-} from '@nx/devkit';
-import * as devkit from '@nx/devkit';
+} from '@nx/devkit/generators';
+import * as devkit from '@nx/devkit/generators';
 import { withPnpm } from '@nx/devkit/internal-testing-utils';
 import {
   BUN_INSTALL_SETTINGS_INPUTS,

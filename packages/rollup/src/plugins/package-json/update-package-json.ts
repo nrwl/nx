@@ -1,7 +1,8 @@
 import { basename, join, parse } from 'path';
-import { writeJsonFile, stripIndents, workspaceRoot } from '@nx/devkit';
+import { writeJsonFile, stripIndents } from '@nx/devkit/utils';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { writeFileSync } from 'fs';
-import { PackageJson } from '@nx/devkit/internal';
+import { PackageJson } from '@nx/devkit/internals/utils';
 
 export function updatePackageJson(
   options: {

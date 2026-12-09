@@ -1,5 +1,5 @@
-import type { Tree } from '@nx/devkit';
-import { joinPathFragments, normalizePath } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { joinPathFragments, normalizePath } from '@nx/devkit/utils';
 import { basename, dirname } from 'path';
 
 export type ModuleOptions = {

@@ -1,4 +1,9 @@
-import { addProjectConfiguration, readJson, Tree, writeJson } from '@nx/devkit';
+import {
+  addProjectConfiguration,
+  readJson,
+  Tree,
+  writeJson,
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import updateMetroConfig from './update-metro-config-for-expo-56';
 import replaceStandaloneMetro from './replace-standalone-metro-for-expo-56';

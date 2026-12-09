@@ -10,8 +10,10 @@ import { formatFiles } from './format-files';
 
 const mockIsUsingPrettierInTree = vi.fn();
 
-vi.mock('nx/src/devkit-internals', async () => {
-  const actual = await vi.importActual<any>('nx/src/devkit-internals');
+vi.mock('nx/src/devkit-internals/generators', async () => {
+  const actual = await vi.importActual<any>(
+    'nx/src/devkit-internals/generators'
+  );
   const {
     detectFormatter,
     detectFormatterInTree,
@@ -48,7 +50,7 @@ describe('formatFiles against an nx without the formatter exports', () => {
 
   beforeEach(async () => {
     const { isUsingPrettierInTree } = await vi.importActual<any>(
-      'nx/src/devkit-internals'
+      'nx/src/devkit-internals/generators'
     );
     mockIsUsingPrettierInTree
       .mockReset()
@@ -58,7 +60,7 @@ describe('formatFiles against an nx without the formatter exports', () => {
   it('guards the simulation itself', async () => {
     // Without this the suite passes for the wrong reason: a mock that quietly
     // stopped applying would exercise the current nx and prove nothing.
-    const seen: any = await import('nx/src/devkit-internals');
+    const seen: any = await import('nx/src/devkit-internals/generators');
     expect(seen.detectFormatterInTree).toBeUndefined();
     expect(seen.formatFilesWithOxfmt).toBeUndefined();
     // Asserted alongside the formatter exports so the two lists cannot drift -

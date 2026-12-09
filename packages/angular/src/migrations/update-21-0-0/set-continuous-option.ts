@@ -3,7 +3,7 @@ import {
   getProjects,
   type Tree,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 
 export const continuousExecutors = new Set([
   '@angular-devkit/build-angular:dev-server',

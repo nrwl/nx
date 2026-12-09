@@ -5,8 +5,8 @@ import {
   GeneratorCallback,
   runTasksInSerial,
   Tree,
-  joinPathFragments,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import {
   addExtendsToLintConfig,
   addIgnoresToLintConfig,

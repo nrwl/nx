@@ -1,18 +1,18 @@
+import { NxJsonConfiguration } from '@nx/devkit/workspace';
 import {
-  NxJsonConfiguration,
   ProjectFileMap,
   ProjectGraph,
   readCachedProjectGraph,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
 import { isTerminalRun } from './runtime-lint-utils';
 import pc from 'picocolors';
 import { TargetProjectLocator } from '@nx/js/internal';
 import {
   createProjectRootMappings,
   ProjectRootMappings,
-  readNxJsonFromDisk as readNxJson,
   readFileMapCache,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/project-graph';
+import { readNxJsonFromDisk as readNxJson } from '@nx/devkit/internals/workspace';
 
 interface ProjectGraphGlobals {
   projectGraph: ProjectGraph;

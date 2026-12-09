@@ -1,12 +1,6 @@
-import {
-  formatFiles,
-  globAsync,
-  joinPathFragments,
-  logger,
-  readJson,
-  Tree,
-} from '@nx/devkit';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import { formatFiles, globAsync, readJson, Tree } from '@nx/devkit/generators';
+import { joinPathFragments, logger } from '@nx/devkit/utils';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 import { dirname } from 'path';
 
 /**
@@ -28,7 +22,7 @@ import { dirname } from 'path';
  * as they use ESM semantics and don't need the CJS conversion.
  */
 export default async function convertJestConfigToCjs(tree: Tree) {
-  const { tsquery } = require('@nx/devkit/internal');
+  const { tsquery } = require('@nx/devkit/internals/utils');
 
   const jestConfigPaths = await globAsync(tree, ['**/jest.config.ts']);
   const projectsWithEsmOnlyFeatures: string[] = [];
@@ -124,7 +118,8 @@ function checkForTopLevelAwait(
   parseAst: any,
   query: any
 ): boolean {
-  const ts: TypescriptAst = require('@nx/devkit/internal').ensureTypescript();
+  const ts: TypescriptAst =
+    require('@nx/devkit/internals/utils').ensureTypescript();
   // Check for await expressions that are not inside a function
   const sourceFile = parseAst(content);
   const awaitExpressions = query(sourceFile, 'AwaitExpression');
@@ -154,7 +149,8 @@ function convertImportsToRequire(
   parseAst: any,
   query: any
 ): string {
-  const ts: TypescriptAst = require('@nx/devkit/internal').ensureTypescript();
+  const ts: TypescriptAst =
+    require('@nx/devkit/internals/utils').ensureTypescript();
   const sourceFile = parseAst(content);
   const importDeclarations = query(sourceFile, 'ImportDeclaration');
 

@@ -1,4 +1,4 @@
-import type { ProjectGraph } from '@nx/devkit';
+import type { ProjectGraph } from '@nx/devkit/project-graph';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -8,11 +8,14 @@ const mocks = vi.hoisted(() => ({
   projectGraph: { nodes: {}, dependencies: {} } as ProjectGraph,
 }));
 
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/workspace')),
   get workspaceRoot() {
     return mocks.workspaceRoot;
   },
+}));
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
   readCachedProjectGraph: () => mocks.projectGraph,
 }));
 

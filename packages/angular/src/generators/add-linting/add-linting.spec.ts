@@ -2,11 +2,13 @@ import '@nx/devkit/internal-testing-utils/mock-project-graph';
 import {
   NxJsonConfiguration,
   ProjectConfiguration,
+} from '@nx/devkit/workspace';
+import {
   Tree,
   addProjectConfiguration,
   readJson,
   updateJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { mockCjsModule } from '@nx/devkit/internal-testing-utils';
 import { createRequire } from 'module';

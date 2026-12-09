@@ -1,9 +1,5 @@
-import {
-  joinPathFragments,
-  names,
-  readProjectConfiguration,
-  Tree,
-} from '@nx/devkit';
+import { joinPathFragments, names } from '@nx/devkit/utils';
+import { readProjectConfiguration, Tree } from '@nx/devkit/generators';
 import {
   findNodes,
   getImport,
@@ -15,7 +11,7 @@ import {
 import { ensureTypescript, getProjectSourceRoot } from '@nx/js/internal';
 import { dirname, join } from 'path';
 import type * as ts from 'typescript';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 
 let tsModule: TypescriptAst;
 
@@ -725,7 +721,7 @@ export function isNgStandaloneApp(tree: Tree, projectName: string) {
   }
 
   ensureTypescript();
-  const { tsquery } = require('@nx/devkit/internal');
+  const { tsquery } = require('@nx/devkit/internals/utils');
 
   const mainFileContents = tree.read(mainFile, 'utf-8');
 
@@ -748,7 +744,7 @@ export function addProviderToBootstrapApplication(
   providerToAdd: string
 ) {
   ensureTypescript();
-  const { tsquery } = require('@nx/devkit/internal');
+  const { tsquery } = require('@nx/devkit/internals/utils');
   const PROVIDERS_ARRAY_SELECTOR =
     'CallExpression:has(Identifier[name=bootstrapApplication]) ObjectLiteralExpression > PropertyAssignment:has(Identifier[name=providers]) > ArrayLiteralExpression';
 
@@ -793,7 +789,7 @@ export function addProviderToAppConfig(
   providerToAdd: string
 ) {
   ensureTypescript();
-  const { tsquery } = require('@nx/devkit/internal');
+  const { tsquery } = require('@nx/devkit/internals/utils');
   const PROVIDERS_ARRAY_SELECTOR =
     'VariableDeclaration:has(TypeReference > Identifier[name=ApplicationConfig]) > ObjectLiteralExpression  PropertyAssignment:has(Identifier[name=providers]) > ArrayLiteralExpression';
 

@@ -1,4 +1,5 @@
-import { joinPathFragments, updateJson, type Tree } from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { updateJson, type Tree } from '@nx/devkit/generators';
 
 export function sortPackageJsonFields(tree: Tree, projectRoot: string) {
   const packageJsonPath = joinPathFragments(projectRoot, 'package.json');

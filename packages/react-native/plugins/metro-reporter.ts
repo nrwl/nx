@@ -49,9 +49,9 @@ class NxMetroReporter extends TerminalReporter {
       return;
     }
     const { emitReadySignal } =
-      require('@nx/devkit') as typeof import('@nx/devkit');
+      require('@nx/devkit/executors') as typeof import('@nx/devkit/executors');
     const { getListeningUrl } =
-      require('@nx/devkit/internal') as typeof import('@nx/devkit/internal');
+      require('@nx/devkit/internals/executors') as typeof import('@nx/devkit/internals/executors');
     const listening = event as ServerListeningEvent;
     emitReadySignal(
       getListeningUrl(

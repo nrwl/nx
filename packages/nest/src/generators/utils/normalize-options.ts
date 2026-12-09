@@ -1,5 +1,5 @@
-import type { Tree } from '@nx/devkit';
-import { determineArtifactNameAndDirectoryOptions } from '@nx/devkit/internal';
+import type { Tree } from '@nx/devkit/generators';
+import { determineArtifactNameAndDirectoryOptions } from '@nx/devkit/internals/generators';
 import type {
   Language,
   NestGeneratorWithLanguageOption,

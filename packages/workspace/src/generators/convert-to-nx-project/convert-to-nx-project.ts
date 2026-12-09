@@ -5,11 +5,11 @@ import {
   Tree,
   updateProjectConfiguration,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { join } from 'path';
 import { Schema } from './schema';
 import { output } from '../../utils/output';
-import { toNewFormat, toOldFormat } from '@nx/devkit/internal';
+import { toNewFormat, toOldFormat } from '@nx/devkit/internals/generators';
 
 export async function validateSchema(schema: Schema, configName: string) {
   if (schema.project && schema.all) {

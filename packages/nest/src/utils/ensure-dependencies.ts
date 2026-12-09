@@ -1,10 +1,8 @@
-import type { GeneratorCallback, Tree } from '@nx/devkit';
-import {
-  addDependenciesToPackageJson,
-  detectPackageManager,
-  joinPathFragments,
-} from '@nx/devkit';
-import { acknowledgeBuildScripts } from '@nx/devkit/internal';
+import type { GeneratorCallback, Tree } from '@nx/devkit/generators';
+import { addDependenciesToPackageJson } from '@nx/devkit/generators';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { acknowledgeBuildScripts } from '@nx/devkit/internals/workspace';
 import { tsLibVersion, versions } from './versions';
 
 export function ensureDependencies(

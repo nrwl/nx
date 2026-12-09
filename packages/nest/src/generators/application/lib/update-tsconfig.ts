@@ -1,5 +1,6 @@
-import type { Tree } from '@nx/devkit';
-import { joinPathFragments, updateJson } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { updateJson } from '@nx/devkit/generators';
 import type { NormalizedOptions } from '../schema';
 import {
   getTsConfigModuleResolution,

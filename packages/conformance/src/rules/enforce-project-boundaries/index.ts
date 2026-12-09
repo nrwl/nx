@@ -1,11 +1,11 @@
+import { DependencyType } from '@nx/devkit/graph-plugins';
 import {
-  DependencyType,
   type FileData,
   type ProjectFileMap,
   type ProjectGraph,
   type ProjectGraphProjectNode,
-  joinPathFragments,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
+import { joinPathFragments } from '@nx/devkit/utils';
 import {
   checkCircularPath,
   circularPathHasPair,
@@ -13,7 +13,7 @@ import {
   fileDataDepTarget,
   findMatchingProjects,
   getPath,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/project-graph';
 import type { ConformanceViolation } from '../../types';
 import { createConformanceRule } from '../../utils/create-conformance-rule';
 

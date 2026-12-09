@@ -1,5 +1,6 @@
 import type { Mock } from 'vitest';
-import { CreateNodesContext, TargetConfiguration } from '@nx/devkit';
+import { CreateNodesContext } from '@nx/devkit/graph-plugins';
+import { TargetConfiguration } from '@nx/devkit/workspace';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { join } from 'node:path';
 import { createNodesV2, type VitestPluginOptions } from './plugin';

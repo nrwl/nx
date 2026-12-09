@@ -5,10 +5,12 @@ import {
   readNxJson,
   readProjectConfiguration,
   updateNxJson,
+  type Tree,
+} from '@nx/devkit/generators';
+import {
   type NxJsonConfiguration,
   type ProjectConfiguration,
-  type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migration from './migrate-jest-executor-setup-file';
 

@@ -1,9 +1,6 @@
-import {
-  addDependenciesToPackageJson,
-  detectPackageManager,
-  Tree,
-} from '@nx/devkit';
-import { acknowledgeBuildScripts } from '@nx/devkit/internal';
+import { addDependenciesToPackageJson, Tree } from '@nx/devkit/generators';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import { acknowledgeBuildScripts } from '@nx/devkit/internals/workspace';
 import {
   swcCliVersion,
   swcCoreVersion,

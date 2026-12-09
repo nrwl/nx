@@ -7,7 +7,7 @@ import {
   readProjectConfiguration,
   updateJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { withPnpm } from '@nx/devkit/internal-testing-utils';
 import { applicationGenerator } from './application';
 

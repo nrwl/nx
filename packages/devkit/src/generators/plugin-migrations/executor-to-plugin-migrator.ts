@@ -5,6 +5,16 @@ import type {
   InputDefinition,
   ProjectConfiguration,
 } from 'nx/src/config/workspace-json-project-json';
+import type {
+  CreateNodes,
+  ExpandedPluginConfiguration,
+  NxJsonConfiguration,
+  ProjectGraph,
+  ProjectGraphProjectNode,
+  TargetConfiguration,
+  TargetDefaultArrayEntry,
+  Tree,
+} from 'nx/src/devkit-exports';
 import {
   readJson,
   readProjectConfiguration,
@@ -12,16 +22,8 @@ import {
   updateNxJson,
   updateProjectConfiguration,
   writeJson,
-  type CreateNodes,
-  type ExpandedPluginConfiguration,
-  type NxJsonConfiguration,
-  type ProjectGraph,
-  type ProjectGraphProjectNode,
-  type TargetConfiguration,
-  type TargetDefaultArrayEntry,
-  type Tree,
-  logger as devkitLogger,
-} from 'nx/src/devkit-exports';
+} from '../../nx/devkit-exports/generators';
+import { logger as devkitLogger } from '../../nx/devkit-exports/utils';
 import {
   LoadedNxPlugin,
   ProjectConfigurationsError,
@@ -31,14 +33,13 @@ import {
   isProjectsWithNoNameError,
   isMultipleProjectsWithSameNameError,
   isWorkspaceValidityError,
-  findProjectForPath,
-  isGlobPattern,
   mergeTargetConfigurations,
   readTargetDefaultsForTarget,
   resolveApplicableTargetDefaults,
   retrieveProjectConfigurations,
-  globalSpinner,
-} from 'nx/src/devkit-internals';
+} from '../../nx/devkit-internals/graph-plugins';
+import { findProjectForPath } from '../../nx/devkit-internals/project-graph';
+import { isGlobPattern, globalSpinner } from '../../nx/devkit-internals/utils';
 import type { RunCommandsOptions } from 'nx/src/executors/run-commands/run-commands.impl';
 import type { ConfigurationResult } from 'nx/src/project-graph/utils/project-configuration-utils';
 import { forEachExecutorOptions } from '../executor-options-utils';

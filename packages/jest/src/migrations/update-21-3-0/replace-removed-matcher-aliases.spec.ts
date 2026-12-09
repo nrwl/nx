@@ -1,4 +1,5 @@
-import { logger, type Tree } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
+import { type Tree } from '@nx/devkit/generators';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migration from './replace-removed-matcher-aliases';

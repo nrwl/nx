@@ -1,4 +1,4 @@
-import { readNxJson, Tree, updateNxJson } from '@nx/devkit';
+import { readNxJson, Tree, updateNxJson } from '@nx/devkit/generators';
 
 const OLD_PATH = '@nx/dotnet/plugin';
 const NEW_PATH = '@nx/dotnet';

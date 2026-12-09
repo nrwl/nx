@@ -5,12 +5,12 @@ import {
   formatFiles,
   GeneratorCallback,
   getDependencyVersionFromPackageJson,
-  joinPathFragments,
-  ProjectConfiguration,
   readProjectConfiguration,
   runTasksInSerial,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
 import { relative } from 'path';
 import {
   assertCypressComponentTestingSupport,

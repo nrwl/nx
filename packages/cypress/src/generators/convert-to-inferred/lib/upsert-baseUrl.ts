@@ -1,6 +1,6 @@
-import type { Tree } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
 
-import { tsquery } from '@nx/devkit/internal';
+import { tsquery } from '@nx/devkit/internals/utils';
 import { parseSourceFile } from '../../../utils/migrations';
 
 export function upsertBaseUrl(

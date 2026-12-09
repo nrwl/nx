@@ -1,5 +1,6 @@
-import { logger, type Tree } from '@nx/devkit';
-import { NoTargetsToMigrateError } from '@nx/devkit/internal';
+import { logger } from '@nx/devkit/utils';
+import { type Tree } from '@nx/devkit/generators';
+import { NoTargetsToMigrateError } from '@nx/devkit/internals/generators';
 import { convertToInferred } from '../../generators/convert-to-inferred/convert-to-inferred';
 import { assertSupportedRemixVersion } from '../../utils/versions';
 

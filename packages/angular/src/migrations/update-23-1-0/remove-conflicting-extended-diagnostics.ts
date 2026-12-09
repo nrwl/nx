@@ -1,9 +1,9 @@
 import {
   formatFiles,
-  logger,
   type Tree,
   visitNotIgnoredFiles,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
 import { basename, posix } from 'node:path';
 import {
   applyEdits,

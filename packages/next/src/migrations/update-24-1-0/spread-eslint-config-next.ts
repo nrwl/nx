@@ -6,10 +6,10 @@ import {
   type MigrationReturnObject,
   type StringChange,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { addImportToFlatConfig, isFlatConfig } from '@nx/eslint/internal';
 import { ensureTypescript } from '@nx/js/internal';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 import type * as ts from 'typescript';
 import {
   findConfigWithConflictingPlugin,

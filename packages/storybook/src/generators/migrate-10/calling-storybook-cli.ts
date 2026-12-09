@@ -1,11 +1,9 @@
 import {
   detectPackageManager,
   getPackageManagerCommand,
-  output,
-  readJsonFile,
   workspaceRoot,
-  writeJsonFile,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { output, readJsonFile, writeJsonFile } from '@nx/devkit/utils';
 import { execSync } from 'child_process';
 import { join } from 'path';
 import { getStorybookDlxCommand } from '../../utils/storybook-cli';

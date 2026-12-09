@@ -1,10 +1,10 @@
-import type { Tree } from '@nx/devkit';
-import { joinPathFragments, names } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { joinPathFragments, names } from '@nx/devkit/utils';
 import { NormalizedNgRxFeatureStoreGeneratorOptions } from './normalize-options';
 import { ensureTypescript } from '@nx/js/internal';
 
 import { addGlobal } from '@nx/js';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 
 let tsModule: TypescriptAst;
 

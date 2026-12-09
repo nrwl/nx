@@ -1,13 +1,13 @@
-import { addPlugin } from '@nx/devkit/internal';
+import { addPlugin } from '@nx/devkit/internals/generators';
 import {
   addDependenciesToPackageJson,
-  createProjectGraphAsync,
   formatFiles,
   removeDependenciesFromPackageJson,
   runTasksInSerial,
   type GeneratorCallback,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
 import { ensureTypescriptPlugin } from '@nx/js/internal';
 import { nxVersion } from '../../utils/versions';
 import { InitSchema } from './schema';

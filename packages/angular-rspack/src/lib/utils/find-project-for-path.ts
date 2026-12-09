@@ -1,5 +1,5 @@
 // TODO: Remove this once migrated to Nx
-import type { ProjectGraphProjectNode } from '@nx/devkit';
+import type { ProjectGraphProjectNode } from '@nx/devkit/project-graph';
 import { posix } from 'node:path';
 
 type ProjectRootMappings = Map<string, string>;

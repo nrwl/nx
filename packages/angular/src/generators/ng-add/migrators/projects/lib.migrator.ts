@@ -1,8 +1,5 @@
-import {
-  joinPathFragments,
-  Tree,
-  updateProjectConfiguration,
-} from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { Tree, updateProjectConfiguration } from '@nx/devkit/generators';
 import type { GeneratorOptions } from '../../schema';
 import type {
   Logger,

@@ -7,11 +7,11 @@ import type {
 
 import { NX_VERSION } from './package-json';
 import { lt } from 'semver';
+import { readNxJsonFromDisk } from '../nx/devkit-internals/workspace';
 import {
-  readNxJsonFromDisk,
   readProjectConfigurationsFromRootMap,
   retrieveProjectConfigurationsWithAngularProjects,
-} from 'nx/src/devkit-internals';
+} from '../nx/devkit-internals/graph-plugins';
 
 interface AngularBuilderContext {
   workspaceRoot: string;

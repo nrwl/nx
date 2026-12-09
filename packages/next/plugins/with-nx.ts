@@ -33,7 +33,7 @@ function withNx(
       !global.NX_GRAPH_CREATION &&
       process.env.NX_TASK_TARGET_TARGET
     ) {
-      const { workspaceRoot } = require('@nx/devkit');
+      const { workspaceRoot } = require('@nx/devkit/workspace');
       const { warnWithNxDeprecation } = require(
         require.resolve('@nx/next/src/utils/deprecation', {
           paths: [workspaceRoot],

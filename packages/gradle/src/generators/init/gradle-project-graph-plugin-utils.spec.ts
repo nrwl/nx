@@ -1,5 +1,5 @@
 import type { Mock } from 'vitest';
-import { Tree } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
 import {
   addNxProjectGraphPlugin,
   extractNxPluginVersion,
@@ -11,7 +11,7 @@ import {
 } from '../../utils/versions';
 import * as execGradle from '../../utils/exec-gradle';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
-import { FsTree } from '@nx/devkit/internal';
+import { FsTree } from '@nx/devkit/internals/generators';
 
 vi.mock('../../utils/exec-gradle', () => ({
   findGradlewFile: vi.fn(),

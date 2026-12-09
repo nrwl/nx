@@ -1,4 +1,4 @@
-import { type Tree, readJson, writeJson } from '@nx/devkit';
+import { type Tree, readJson, writeJson } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migration from './migrate-development-custom-condition';
 

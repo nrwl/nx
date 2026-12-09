@@ -7,11 +7,9 @@ import {
   runTasksInSerial,
   Tree,
   updateProjectConfiguration,
-  detectPackageManager,
-  workspaceRoot,
-  offsetFromRoot,
-  joinPathFragments,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { detectPackageManager, workspaceRoot } from '@nx/devkit/workspace';
+import { offsetFromRoot, joinPathFragments } from '@nx/devkit/utils';
 import { initGenerator as dockerInitGenerator } from '@nx/docker/generators';
 import { SetUpDockerOptions } from './schema';
 import { join } from 'path';

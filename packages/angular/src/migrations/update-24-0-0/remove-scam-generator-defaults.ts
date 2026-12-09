@@ -8,7 +8,7 @@ import {
   writeJson,
   type MigrationReturnObject,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 
 const COLLECTION = '@nx/angular';
 const REMOVED_GENERATORS = [

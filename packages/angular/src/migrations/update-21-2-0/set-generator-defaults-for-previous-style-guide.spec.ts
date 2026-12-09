@@ -1,9 +1,5 @@
-import {
-  readNxJson,
-  updateJson,
-  type NxJsonConfiguration,
-  type Tree,
-} from '@nx/devkit';
+import { readNxJson, updateJson, type Tree } from '@nx/devkit/generators';
+import { type NxJsonConfiguration } from '@nx/devkit/workspace';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migration from './set-generator-defaults-for-previous-style-guide';
 

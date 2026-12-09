@@ -1,8 +1,8 @@
-import { type Tree } from '@nx/devkit';
+import { type Tree } from '@nx/devkit/generators';
 import {
   getDeclaredPackageVersion,
   getInstalledPackageVersion,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/utils';
 import { major } from 'semver';
 import {
   backwardCompatibleRsbuildVersions,

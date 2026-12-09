@@ -1,11 +1,11 @@
-import { forEachExecutorOptions } from '@nx/devkit/internal';
+import { forEachExecutorOptions } from '@nx/devkit/internals/generators';
 import {
   readProjectConfiguration,
   type Tree,
   updateProjectConfiguration,
   readNxJson,
   updateNxJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { isAbsolute } from 'path';
 
 interface VitestExecutorOptions {

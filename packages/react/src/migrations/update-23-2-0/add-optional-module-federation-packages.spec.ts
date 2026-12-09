@@ -4,7 +4,7 @@ import {
   updateJson,
   updateNxJson,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import addOptionalModuleFederationPackages from './add-optional-module-federation-packages';
 

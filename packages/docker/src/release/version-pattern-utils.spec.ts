@@ -1,6 +1,6 @@
 import type { MockedFunction } from 'vitest';
 import { interpolateVersionPattern } from './version-pattern-utils';
-import { getLatestCommitSha } from '@nx/devkit/internal';
+import { getLatestCommitSha } from '@nx/devkit/internals/workspace';
 
 vi.mock('nx/src/utils/git-utils');
 

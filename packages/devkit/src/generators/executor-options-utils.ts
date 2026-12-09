@@ -1,9 +1,9 @@
-import {
-  getProjects,
+import type {
   ProjectConfiguration,
   ProjectGraph,
   Tree,
 } from 'nx/src/devkit-exports';
+import { getProjects } from '../nx/devkit-exports/generators';
 
 type CallBack<T> = (
   currentValue: T,

@@ -1,9 +1,5 @@
-import {
-  Tree,
-  names,
-  offsetFromRoot,
-  readProjectConfiguration,
-} from '@nx/devkit';
+import { Tree, readProjectConfiguration } from '@nx/devkit/generators';
+import { names, offsetFromRoot } from '@nx/devkit/utils';
 import { WebConfigurationGeneratorSchema } from '../schema';
 
 export interface NormalizedSchema extends WebConfigurationGeneratorSchema {

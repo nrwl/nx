@@ -1,20 +1,20 @@
+import { type NxJsonConfiguration, PackageManager } from '@nx/devkit/workspace';
 import {
-  type NxJsonConfiguration,
-  PackageManager,
   readJson,
   readNxJson,
   Tree,
   updateJson,
   updateNxJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { ciWorkflowGenerator } from './ci-workflow';
 import { deduceDefaultBase } from '../../utilities/default-base';
 import { vol } from 'memfs';
 
-const { workspaceRoot: nxWorkspaceRoot } =
-  await vi.importActual<typeof import('@nx/devkit')>('@nx/devkit');
+const { workspaceRoot: nxWorkspaceRoot } = await vi.importActual<
+  typeof import('@nx/devkit/workspace')
+>('@nx/devkit/workspace');
 
 vi.mock('child_process', async () => {
   const cp = await vi.importActual<any>('child_process');
@@ -30,8 +30,8 @@ vi.mock('child_process', async () => {
   };
 });
 
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/workspace')),
   workspaceRoot: '/root',
 }));
 

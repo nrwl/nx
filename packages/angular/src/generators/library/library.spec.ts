@@ -2,8 +2,6 @@ import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
 import {
   getProjects,
-  NxJsonConfiguration,
-  ProjectGraph,
   readJson,
   readNxJson,
   readProjectConfiguration,
@@ -11,7 +9,9 @@ import {
   updateJson,
   updateNxJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { NxJsonConfiguration } from '@nx/devkit/workspace';
+import { ProjectGraph } from '@nx/devkit/project-graph';
 import { withPnpm } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { createApp } from '../../utils/nx-devkit/testing';
@@ -25,9 +25,9 @@ import { generateTestApplication, generateTestLibrary } from '../utils/testing';
 import { Schema } from './schema';
 
 let projectGraph: ProjectGraph;
-vi.mock('@nx/devkit', async () => {
+vi.mock('@nx/devkit/project-graph', async () => {
   return {
-    ...(await vi.importActual<any>('@nx/devkit')),
+    ...(await vi.importActual<any>('@nx/devkit/project-graph')),
     createProjectGraphAsync: vi.fn().mockImplementation(() => projectGraph),
   };
 });

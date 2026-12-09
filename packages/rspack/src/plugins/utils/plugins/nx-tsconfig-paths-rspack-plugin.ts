@@ -4,7 +4,7 @@ import type {
   Configuration,
   RspackOptionsNormalized,
 } from '@rspack/core';
-import { workspaceRoot } from '@nx/devkit';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import {
   calculateProjectBuildableDependencies,
   createTmpTsConfig,

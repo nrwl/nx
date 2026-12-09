@@ -1,11 +1,6 @@
-import {
-  formatFiles,
-  getPackageManagerCommand,
-  installPackagesTask,
-  joinPathFragments,
-  PackageManager,
-  Tree,
-} from '@nx/devkit';
+import { formatFiles, installPackagesTask, Tree } from '@nx/devkit/generators';
+import { getPackageManagerCommand, PackageManager } from '@nx/devkit/workspace';
+import { joinPathFragments } from '@nx/devkit/utils';
 
 import { join } from 'path';
 import { Preset } from '../utils/presets';
@@ -13,7 +8,8 @@ import { Linter, LinterType } from '../../utils/lint';
 import { generateWorkspaceFiles } from './generate-workspace-files';
 import { addPresetDependencies, generatePreset } from './generate-preset';
 import { execSync } from 'child_process';
-import { acknowledgeDeclaredBuildScripts, Agent } from '@nx/devkit/internal';
+import { acknowledgeDeclaredBuildScripts } from '@nx/devkit/internals/workspace';
+import { Agent } from '@nx/devkit/internals/generators';
 import { getNpmPackageVersion } from '../utils/get-npm-package-version';
 
 interface Schema {

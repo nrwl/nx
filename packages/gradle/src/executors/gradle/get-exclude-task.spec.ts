@@ -1,5 +1,6 @@
 import { getExcludeTasksFromTaskGraph } from './get-exclude-task';
-import { ProjectGraphProjectNode, Target, TaskGraph } from '@nx/devkit';
+import { ProjectGraphProjectNode } from '@nx/devkit/project-graph';
+import { Target, TaskGraph } from '@nx/devkit/executors';
 
 function makeTaskGraph(
   tasks: Record<string, Target>,

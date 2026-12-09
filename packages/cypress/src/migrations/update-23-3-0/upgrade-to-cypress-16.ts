@@ -5,11 +5,9 @@ import {
   globAsync,
   readJson,
   type Tree,
-} from '@nx/devkit';
-import {
-  getInstalledPackageVersion,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { getInstalledPackageVersion } from '@nx/devkit/internals/utils';
+import { type TypescriptAst } from '@nx/devkit/internals/js';
 import { ensureTypescript } from '@nx/js/internal';
 import { dirname, resolve } from 'path';
 import { lt, validRange } from 'semver';

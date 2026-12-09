@@ -1,4 +1,4 @@
-import { CreateNodesContext } from '@nx/devkit';
+import { CreateNodesContext } from '@nx/devkit/graph-plugins';
 import { defineConfig } from 'cypress';
 
 import { createNodesV2, type CypressPluginOptions } from './plugin';
@@ -9,7 +9,7 @@ import {
   resetCjsMocks,
   TempFs,
 } from '@nx/devkit/internal-testing-utils';
-import { resetWorkspaceContext } from '@nx/devkit/internal';
+import { resetWorkspaceContext } from '@nx/devkit/internals/workspace';
 
 // `var` so the hoisted mock reads the empty value instead of hitting the TDZ.
 var mockWorkspaceDataDir = '';

@@ -1,5 +1,6 @@
-import { createProjectGraphAsync, GeneratorCallback, Tree } from '@nx/devkit';
-import { addPlugin } from '@nx/devkit/internal';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
+import { GeneratorCallback, Tree } from '@nx/devkit/generators';
+import { addPlugin } from '@nx/devkit/internals/generators';
 
 import { createNodesV2 } from '../../plugins/plugin';
 import { InitSchema } from './schema';

@@ -4,7 +4,7 @@ import {
   readProjectConfiguration,
   updateNxJson,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import update from './add-dependent-tasks-output-files-input';
 

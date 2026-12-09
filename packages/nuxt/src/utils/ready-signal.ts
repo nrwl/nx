@@ -31,9 +31,9 @@ export function nxReadySignal(_options: unknown, nuxt: NuxtWithHooks) {
     return;
   }
   const { emitReadySignal } =
-    require('@nx/devkit') as typeof import('@nx/devkit');
+    require('@nx/devkit/executors') as typeof import('@nx/devkit/executors');
   const { getListeningUrl } =
-    require('@nx/devkit/internal') as typeof import('@nx/devkit/internal');
+    require('@nx/devkit/internals/executors') as typeof import('@nx/devkit/internals/executors');
   nuxt.hook('listen', (server, listener) => {
     // Added after setup, this runs after the build:done hooks setup added,
     // such as Nitro's wait to compile

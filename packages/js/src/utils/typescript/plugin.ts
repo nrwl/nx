@@ -1,9 +1,9 @@
 import type {
   ExpandedPluginConfiguration,
   NxJsonConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 import type { TscPluginOptions } from '../../plugins/typescript/plugin';
-import { matchPluginFiles } from '@nx/devkit/internal';
+import { matchPluginFiles } from '@nx/devkit/internals/graph-plugins';
 
 export function ensureProjectIsIncludedInPluginRegistrations(
   nxJson: NxJsonConfiguration,

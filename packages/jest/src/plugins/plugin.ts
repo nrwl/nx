@@ -4,34 +4,38 @@ import {
   loadConfigFile,
   getNamedInputs,
   PluginCache,
-  hashObject,
   getGlobPatternsFromPackageManagerWorkspaces,
-  combineGlobPatterns,
-  getNxRequirePaths,
   deriveGroupNameFromTarget,
-  globWithWorkspaceContext,
-  workspaceDataDirectory,
   applyTestFileDirectives,
+} from '@nx/devkit/internals/graph-plugins';
+import {
+  hashObject,
+  combineGlobPatterns,
   quoteShellArg,
   createConfigFileTargetResolver,
   assertUniqueConfigTargetNames,
   type ConfigFileEntry,
   type ConfigFileTargetNames,
   type ConfigFileTargets,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/utils';
 import {
-  escapeGlob,
+  getNxRequirePaths,
+  globWithWorkspaceContext,
+  workspaceDataDirectory,
+} from '@nx/devkit/internals/workspace';
+import { escapeGlob, joinPathFragments, normalizePath } from '@nx/devkit/utils';
+import {
   CreateNodesContext,
   createNodesFromFiles,
   CreateNodes,
+} from '@nx/devkit/graph-plugins';
+import {
   detectPackageManager,
   getPackageManagerCommand,
-  joinPathFragments,
-  normalizePath,
   NxJsonConfiguration,
   ProjectConfiguration,
   TargetConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 import { minimatch } from 'minimatch';
 import picomatch = require('picomatch');
 import { spawn } from 'node:child_process';

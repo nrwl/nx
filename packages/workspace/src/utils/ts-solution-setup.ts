@@ -1,4 +1,5 @@
-import { joinPathFragments, readJson, type Tree } from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { readJson, type Tree } from '@nx/devkit/generators';
 
 // This is copied from `@nx/js` to avoid circular dependencies.
 export function getProjectType(

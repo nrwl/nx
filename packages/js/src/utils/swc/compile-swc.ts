@@ -1,5 +1,7 @@
-import { cacheDir, ExecutorContext, logger } from '@nx/devkit';
-import { createAsyncIterable } from '@nx/devkit/internal';
+import { cacheDir } from '@nx/devkit/workspace';
+import { ExecutorContext } from '@nx/devkit/executors';
+import { logger } from '@nx/devkit/utils';
+import { createAsyncIterable } from '@nx/devkit/internals/utils';
 import { exec, execSync } from 'node:child_process';
 import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';

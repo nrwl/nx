@@ -2,13 +2,13 @@ import {
   ensurePackage,
   formatFiles,
   GeneratorCallback,
-  joinPathFragments,
-  ProjectConfiguration,
   readProjectConfiguration,
   runTasksInSerial,
   Tree,
   visitNotIgnoredFiles,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
 import { getProjectSourceRoot } from '@nx/js/internal';
 import { componentTestGenerator } from '@nx/react';
 import { isComponent } from '@nx/react/internal';

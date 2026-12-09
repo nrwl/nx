@@ -1,4 +1,4 @@
-import { type CreateNodesContext } from '@nx/devkit';
+import { type CreateNodesContext } from '@nx/devkit/graph-plugins';
 import { createNodes } from './plugin';
 import { mockCjsModule, TempFs } from '@nx/devkit/internal-testing-utils';
 

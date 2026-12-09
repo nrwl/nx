@@ -1,4 +1,4 @@
-import { formatFiles, type Tree } from '@nx/devkit';
+import { formatFiles, type Tree } from '@nx/devkit/generators';
 import { BUN_INSTALL_SETTINGS_INPUTS } from '../../utils/bun-install-settings-inputs';
 import { addDeployOutputCacheInputsToBuildTargets } from '../../utils/deploy-output-cache-inputs';
 

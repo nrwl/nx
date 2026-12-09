@@ -3,15 +3,15 @@ import {
   getProjects,
   readNxJson,
   updateProjectConfiguration,
-  type ProjectGraphProjectNode,
-  type TargetConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { type ProjectGraphProjectNode } from '@nx/devkit/project-graph';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
 import {
   addReadyWhenSignalToTargets,
-  mergeTargetConfigurations,
   readApplicableTargetDefaults,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
+import { mergeTargetConfigurations } from '@nx/devkit/internals/graph-plugins';
 import { getStartStorybookReadyWhen } from '../../utils/dev-server-ready-check';
 
 const startStorybookExecutor = '@storybook/angular:start-storybook';

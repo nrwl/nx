@@ -1,12 +1,14 @@
-import { readJsonFile } from '@nx/devkit';
+import { readJsonFile } from '@nx/devkit/utils';
 import {
   getForwardedArgs,
-  getInstalledPackageVersion,
   getServerAddress,
-  readModulePackageJson,
   runReadyCheck,
   type ServerAddress,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/executors';
+import {
+  getInstalledPackageVersion,
+  readModulePackageJson,
+} from '@nx/devkit/internals/utils';
 import { existsSync, lstatSync, realpathSync } from 'fs';
 import { dirname, join, resolve } from 'path';
 import { gte, valid } from 'semver';

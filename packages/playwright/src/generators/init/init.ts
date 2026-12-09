@@ -1,12 +1,12 @@
-import { addPlugin } from '@nx/devkit/internal';
+import { addPlugin } from '@nx/devkit/internals/generators';
 import {
   addDependenciesToPackageJson,
-  createProjectGraphAsync,
   formatFiles,
   GeneratorCallback,
   runTasksInSerial,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
 import { createNodesV2 } from '../../plugins/plugin';
 import { assertSupportedPlaywrightVersion } from '../../utils/assert-supported-playwright-version';
 import { nxVersion, playwrightVersion } from '../../utils/versions';

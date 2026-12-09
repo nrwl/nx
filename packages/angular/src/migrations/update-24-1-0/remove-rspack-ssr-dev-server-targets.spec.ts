@@ -3,16 +3,16 @@ import {
   readJson,
   readProjectConfiguration,
   writeJson,
-  type ProjectGraph,
-  type TargetConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { type ProjectGraph } from '@nx/devkit/project-graph';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import update from './remove-rspack-ssr-dev-server-targets';
 
 let projectGraph: ProjectGraph | Error;
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
   createProjectGraphAsync: async () => {
     if (projectGraph instanceof Error) {
       throw projectGraph;

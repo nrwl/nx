@@ -3,16 +3,16 @@ import {
   applyChangesToString,
   formatFiles,
   generateFiles,
-  joinPathFragments,
   readProjectConfiguration,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { NormalizedSchema, normalizeOptions } from './lib/normalize-options';
 import { addImport } from './lib/add-import';
 import { ensureTypescript, getProjectType } from '@nx/js/internal';
 import { dirname, join, parse, relative } from 'path';
 import { assertSupportedReactNativeVersion } from '../../utils/versions';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 export async function reactNativeComponentGenerator(
   host: Tree,
   schema: Schema

@@ -1,4 +1,4 @@
-import { logger } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
 
 // Webpack gives this option to ts-loader's getCustomTransformers; rspack
 // compiles TypeScript with `builtin:swc-loader`, which cannot run TypeScript

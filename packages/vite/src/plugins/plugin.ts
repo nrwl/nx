@@ -1,24 +1,25 @@
 import {
   calculateHashesForCreateNodes,
   getNamedInputs,
-  getReadyCheckReadyWhen,
   PluginCache,
-  hashObject,
-  workspaceDataDirectory,
   retryOnRequireEsmRace,
   emitPluginWorkerLog,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/graph-plugins';
+import { getReadyCheckReadyWhen } from '@nx/devkit/internals/executors';
+import { hashObject } from '@nx/devkit/internals/utils';
+import { workspaceDataDirectory } from '@nx/devkit/internals/workspace';
 import {
   CreateNodesContext,
   createNodesFromFiles,
   CreateNodes,
+} from '@nx/devkit/graph-plugins';
+import {
   detectPackageManager,
   getPackageManagerCommand,
-  joinPathFragments,
   ProjectConfiguration,
   TargetConfiguration,
-  normalizePath,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { joinPathFragments, normalizePath } from '@nx/devkit/utils';
 import { getLockFileName, getRootTsConfigFileName } from '@nx/js';
 import {
   walkTsconfigExtendsChain,

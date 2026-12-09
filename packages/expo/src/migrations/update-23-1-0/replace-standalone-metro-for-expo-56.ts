@@ -2,9 +2,9 @@ import {
   Tree,
   addDependenciesToPackageJson,
   removeDependenciesFromPackageJson,
-  joinPathFragments,
   readJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { expoV56MetroVersion } from '../../utils/versions';
 import { getExpoAppRoots } from './lib/expo-apps';
 

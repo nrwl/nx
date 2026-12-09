@@ -1,10 +1,9 @@
-import type { Tree } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { joinPathFragments, normalizePath } from '@nx/devkit/utils';
 import {
-  joinPathFragments,
-  normalizePath,
   readProjectConfiguration,
   visitNotIgnoredFiles,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { basename, dirname } from 'path';
 import { readLibraryBuilderEntryPoints } from '../../utils/entry-point';
 import { usesLibraryBuilder, usesNgPackagr } from '../../utils/project';

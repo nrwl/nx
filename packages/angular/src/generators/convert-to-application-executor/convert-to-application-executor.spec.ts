@@ -1,11 +1,11 @@
 import {
   addProjectConfiguration,
-  logger,
   readProjectConfiguration,
-  type TargetConfiguration,
   updateJson,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { convertToApplicationExecutor } from './convert-to-application-executor';
 

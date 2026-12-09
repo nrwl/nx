@@ -2,11 +2,10 @@ import {
   addDependenciesToPackageJson,
   ensurePackage,
   GeneratorCallback,
-  joinPathFragments,
-  offsetFromRoot,
   runTasksInSerial,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, offsetFromRoot } from '@nx/devkit/utils';
 
 import { maybeJs } from '../../../utils/maybe-js';
 import {

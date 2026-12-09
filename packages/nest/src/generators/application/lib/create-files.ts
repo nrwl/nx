@@ -1,5 +1,5 @@
-import type { Tree } from '@nx/devkit';
-import { generateFiles } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { generateFiles } from '@nx/devkit/generators';
 import { join } from 'path';
 import type { NormalizedOptions } from '../schema';
 

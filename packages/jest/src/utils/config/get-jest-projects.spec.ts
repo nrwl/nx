@@ -1,5 +1,6 @@
-import type { ProjectConfiguration, ProjectGraph } from '@nx/devkit';
-import * as devkit from '@nx/devkit';
+import type { ProjectConfiguration } from '@nx/devkit/workspace';
+import type { ProjectGraph } from '@nx/devkit/project-graph';
+import * as devkit from '@nx/devkit/project-graph';
 import { getJestProjectsAsync } from './get-jest-projects';
 
 describe('getJestProjectsAsync', () => {

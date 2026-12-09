@@ -1,7 +1,7 @@
 import { resolve } from './esm-loader';
 import { pathToFileURL } from 'node:url';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
-import { setupWorkspaceContext } from '@nx/devkit/internal';
+import { setupWorkspaceContext } from '@nx/devkit/internals/workspace';
 
 describe('ESM Loader', () => {
   let tempFs: TempFs;

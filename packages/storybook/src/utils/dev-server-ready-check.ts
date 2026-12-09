@@ -1,9 +1,9 @@
 import {
   getForwardedArgs,
-  getInstalledPackageVersion,
   getServerAddress,
   runReadyCheck,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/executors';
+import { getInstalledPackageVersion } from '@nx/devkit/internals/utils';
 import { lt } from 'semver';
 
 // Commander gives these the next arg even when it starts with `-`

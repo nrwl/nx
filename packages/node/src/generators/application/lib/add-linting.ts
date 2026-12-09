@@ -1,4 +1,5 @@
-import { GeneratorCallback, joinPathFragments, Tree } from '@nx/devkit';
+import { GeneratorCallback, Tree } from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { addLintingToProject } from '@nx/js/internal';
 import { NormalizedSchema } from './normalized-schema';
 

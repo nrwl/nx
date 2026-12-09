@@ -5,11 +5,11 @@ import type {
   TargetConfiguration,
   TargetDefaultArrayEntry,
 } from 'nx/src/devkit-exports';
+import { isGlobPattern } from '../../nx/devkit-internals/utils';
 import {
-  isGlobPattern,
   mergeTargetConfigurations,
   resolveApplicableTargetDefaults,
-} from 'nx/src/devkit-internals';
+} from '../../nx/devkit-internals/graph-plugins';
 import { isExactTargetNameKey } from '../target-defaults-utils';
 import { stableStringify } from './plugin-migration-utils';
 

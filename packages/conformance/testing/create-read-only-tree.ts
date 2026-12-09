@@ -1,5 +1,5 @@
-import { workspaceRoot } from '@nx/devkit';
-import { setWorkspaceRoot } from '@nx/devkit/internal';
+import { workspaceRoot } from '@nx/devkit/workspace';
+import { setWorkspaceRoot } from '@nx/devkit/internals/workspace';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

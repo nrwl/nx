@@ -1,4 +1,5 @@
-import { installPackagesTask, logger, Tree } from '@nx/devkit';
+import { installPackagesTask, Tree } from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
 import { Schema } from './schema';
 import { Preset } from '../utils/presets';
 import { join } from 'path';

@@ -1,4 +1,4 @@
-import { updateJson, writeJson, type Tree } from '@nx/devkit';
+import { updateJson, writeJson, type Tree } from '@nx/devkit/generators';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import {

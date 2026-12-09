@@ -1,13 +1,13 @@
+import { type NxJsonConfiguration } from '@nx/devkit/workspace';
 import {
-  type NxJsonConfiguration,
   readJson,
   readNxJson,
   updateJson,
   updateNxJson,
   writeJson,
-  type ProjectGraph,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { type ProjectGraph } from '@nx/devkit/project-graph';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import * as ts from 'typescript';
 import { syncGenerator } from './typescript-sync';
@@ -19,9 +19,12 @@ function readNxJsonOrThrow(tree: Tree): NxJsonConfiguration {
 }
 
 let projectGraph: ProjectGraph;
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
   createProjectGraphAsync: vi.fn(() => Promise.resolve(projectGraph)),
+}));
+vi.mock('@nx/devkit/generators', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/generators')),
   formatFiles: vi.fn(() => Promise.resolve()),
 }));
 

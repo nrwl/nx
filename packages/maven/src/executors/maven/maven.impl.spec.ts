@@ -1,15 +1,12 @@
-import {
-  ExecutorContext,
-  ProjectGraphProjectNode,
-  ProjectConfiguration,
-  workspaceRoot,
-} from '@nx/devkit';
-import { runCommandsExecutor } from '@nx/devkit/internal';
+import { ExecutorContext } from '@nx/devkit/executors';
+import { ProjectGraphProjectNode } from '@nx/devkit/project-graph';
+import { ProjectConfiguration, workspaceRoot } from '@nx/devkit/workspace';
+import { runCommandsExecutor } from '@nx/devkit/internals/executors';
 import mavenExecutor from './maven.impl';
 import { MavenExecutorSchema } from './schema';
 
-vi.mock('@nx/devkit/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit/internal')),
+vi.mock('@nx/devkit/internals/executors', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/executors')),
   runCommandsExecutor: vi.fn(async () => ({ success: true })),
 }));
 vi.mock('../../utils/detect-maven-executable', () => ({

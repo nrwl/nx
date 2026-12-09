@@ -1,4 +1,5 @@
-import type { ProjectConfiguration, Tree } from '@nx/devkit';
+import type { ProjectConfiguration } from '@nx/devkit/workspace';
+import type { Tree } from '@nx/devkit/generators';
 
 const MODULE_FEDERATION_EXECUTORS = [
   '@nx/angular:module-federation-dev-server',

@@ -1,4 +1,6 @@
-import { TargetConfiguration, Tree, joinPathFragments } from '@nx/devkit';
+import { TargetConfiguration } from '@nx/devkit/workspace';
+import { Tree } from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import {
   findViteConfig,
   findWebpackConfig,

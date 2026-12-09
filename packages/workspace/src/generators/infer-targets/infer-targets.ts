@@ -2,21 +2,23 @@ import {
   NoTargetsToMigrateError,
   GeneratorInformation,
   getGeneratorInformation,
-  findInstalledPlugins,
   finalizeBatchConversion,
   openBatchConversionSession,
   multiselectPrompt,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
+import { findInstalledPlugins } from '@nx/devkit/internals/graph-plugins';
 import {
   createProjectGraphAsync,
+  readProjectsConfigurationFromProjectGraph,
+} from '@nx/devkit/project-graph';
+import {
   formatFiles,
   GeneratorCallback,
-  output,
-  readProjectsConfigurationFromProjectGraph,
   runTasksInSerial,
   Tree,
-  workspaceRoot,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { output } from '@nx/devkit/utils';
+import { workspaceRoot } from '@nx/devkit/workspace';
 
 interface Schema {
   project?: string;

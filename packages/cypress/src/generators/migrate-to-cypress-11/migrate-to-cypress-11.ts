@@ -1,16 +1,14 @@
-import { forEachExecutorOptions } from '@nx/devkit/internal';
+import { forEachExecutorOptions } from '@nx/devkit/internals/generators';
 import {
   formatFiles,
   installPackagesTask,
-  joinPathFragments,
-  logger,
-  ProjectConfiguration,
   readProjectConfiguration,
-  stripIndents,
   Tree,
   updateJson,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, logger, stripIndents } from '@nx/devkit/utils';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
 import { CypressExecutorOptions } from '../../executors/cypress/schema';
 import {
   assertMinimumCypressVersion,

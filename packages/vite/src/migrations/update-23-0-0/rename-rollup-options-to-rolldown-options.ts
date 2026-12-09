@@ -1,5 +1,9 @@
-import { formatFiles, visitNotIgnoredFiles, type Tree } from '@nx/devkit';
-import { tsquery } from '@nx/devkit/internal';
+import {
+  formatFiles,
+  visitNotIgnoredFiles,
+  type Tree,
+} from '@nx/devkit/generators';
+import { tsquery } from '@nx/devkit/internals/utils';
 import type { Identifier, StringLiteral } from 'typescript';
 import picomatch = require('picomatch');
 

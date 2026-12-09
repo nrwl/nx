@@ -1,7 +1,7 @@
 import { applicationGenerator } from '../application/application';
 import { componentGenerator } from './component';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { Tree } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
 import { libraryGenerator } from '@nx/react';
 
 describe('component', () => {

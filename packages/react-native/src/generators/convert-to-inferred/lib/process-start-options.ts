@@ -1,4 +1,4 @@
-import type { AggregatedLog } from '@nx/devkit/internal';
+import type { AggregatedLog } from '@nx/devkit/internals/generators';
 
 export function processStartOptions(
   _projectName: string,

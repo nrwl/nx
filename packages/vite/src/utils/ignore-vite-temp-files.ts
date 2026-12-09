@@ -1,4 +1,5 @@
-import { ensurePackage, stripIndents, type Tree } from '@nx/devkit';
+import { ensurePackage, type Tree } from '@nx/devkit/generators';
+import { stripIndents } from '@nx/devkit/utils';
 import { detectLinters } from '@nx/js/internal';
 import { nxVersion } from './versions';
 

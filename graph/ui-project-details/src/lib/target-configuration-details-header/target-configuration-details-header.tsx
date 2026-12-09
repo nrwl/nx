@@ -1,5 +1,5 @@
 // nx-ignore-next-line
-import type { TargetConfiguration } from '@nx/devkit';
+import type { TargetConfiguration } from '@nx/devkit/workspace';
 import { CopyToClipboardButton, Tooltip } from '@nx/graph-ui-common';
 import {
   ChevronDownIcon,

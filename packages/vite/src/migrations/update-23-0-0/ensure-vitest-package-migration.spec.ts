@@ -5,7 +5,7 @@ import {
   readProjectConfiguration,
   type Tree,
   updateNxJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import ensureVitestPackageMigration from './ensure-vitest-package-migration';
 

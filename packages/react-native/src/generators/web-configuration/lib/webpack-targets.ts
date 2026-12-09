@@ -1,4 +1,5 @@
-import { Tree, joinPathFragments, readProjectConfiguration } from '@nx/devkit';
+import { Tree, readProjectConfiguration } from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import type { WithReactOptions } from '@nx/react';
 import type { WithNxOptions } from '@nx/webpack';
 

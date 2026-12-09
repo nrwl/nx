@@ -1,11 +1,11 @@
-import type { ExecutorContext } from '@nx/devkit';
+import type { ExecutorContext } from '@nx/devkit/executors';
 import { of } from 'rxjs';
 import { resolveUserDefinedWebpackConfig } from '../../utils/webpack/resolve-user-defined-webpack-config';
 import { runWebpackDevServer } from '../../utils/run-webpack';
 import devServerExecutor from './dev-server.impl';
 
-vi.mock('@nx/devkit', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@nx/devkit')>()),
+vi.mock('@nx/devkit/executors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nx/devkit/executors')>()),
   parseTargetString: vi.fn(() => ({ project: 'app', target: 'build' })),
   readTargetOptions: vi.fn(() => ({
     webpackConfig: 'apps/app/webpack.config.js',

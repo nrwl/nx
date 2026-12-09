@@ -1,17 +1,17 @@
 import {
   getE2EWebServerInfo,
   readTargetDefaultsForTarget,
-  type PackageJson,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
+import { type PackageJson } from '@nx/devkit/internals/utils';
 import {
   addProjectConfiguration,
   ensurePackage,
-  joinPathFragments,
   readNxJson,
   Tree,
   GeneratorCallback,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { webStaticServeGenerator } from '@nx/web';
 import { nxVersion } from '../../../utils/versions';
 import { NormalizedSchema } from './normalize-options';

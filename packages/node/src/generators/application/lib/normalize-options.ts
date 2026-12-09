@@ -1,8 +1,9 @@
-import { joinPathFragments, logger, names, Tree } from '@nx/devkit';
+import { joinPathFragments, logger, names } from '@nx/devkit/utils';
+import { Tree } from '@nx/devkit/generators';
 import {
   determineProjectNameAndRootOptions,
   ensureRootProjectName,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import { isUsingTsSolutionSetup, normalizeLinterOption } from '@nx/js/internal';
 import { satisfies } from 'semver';
 import { Schema } from '../schema';

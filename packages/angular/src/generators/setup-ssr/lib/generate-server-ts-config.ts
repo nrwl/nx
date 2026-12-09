@@ -1,13 +1,12 @@
 import {
   generateFiles,
-  joinPathFragments,
-  offsetFromRoot,
   readJson,
   readProjectConfiguration,
   updateJson,
   type Tree,
-} from '@nx/devkit';
-import { tsEnums } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { joinPathFragments, offsetFromRoot } from '@nx/devkit/utils';
+import { tsEnums } from '@nx/devkit/internals/js';
 import { join } from 'path';
 import { readCompilerOptionsFromTsConfig } from '../../utils/tsconfig-utils';
 import type { NormalizedGeneratorOptions } from '../schema';

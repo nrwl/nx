@@ -1,9 +1,5 @@
-import {
-  applyChangesToString,
-  ChangeType,
-  ProjectConfiguration,
-  Tree,
-} from '@nx/devkit';
+import { applyChangesToString, ChangeType, Tree } from '@nx/devkit/generators';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
 import { getSourceNodes } from '../../../utilities/typescript/get-source-nodes';
 
 import { Schema } from '../schema';
@@ -17,7 +13,7 @@ import {
   findRootJestConfig,
   findProjectJestConfig,
 } from '../../utils/jest-config';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 
 let tsModule: TypescriptAst;
 

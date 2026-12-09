@@ -16,7 +16,7 @@ import { createLoaderFromCompiler } from './compiler-loaders';
 import { ApplyConfigOptions } from '../nx-app-webpack-plugin-options';
 import { isUsingTsSolutionSetup } from '@nx/js/internal';
 import { getNonBuildableLibs } from './utils';
-import { ExecutorContext } from '@nx/devkit';
+import { ExecutorContext } from '@nx/devkit/executors';
 
 const IGNORED_WEBPACK_WARNINGS = [
   /The comment file/i,

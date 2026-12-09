@@ -1,4 +1,7 @@
-import type { ProjectGraph, ProjectGraphProjectNode } from '@nx/devkit';
+import type {
+  ProjectGraph,
+  ProjectGraphProjectNode,
+} from '@nx/devkit/project-graph';
 import { findUnmatchedProjectPatterns } from './project-patterns';
 
 function project(

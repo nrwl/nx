@@ -1,7 +1,7 @@
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
-import type { Tree } from '@nx/devkit';
-import * as devkit from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import * as devkit from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { componentGenerator } from '../component/component';
 import * as storybookUtils from '../utils/storybook-ast/storybook-inputs';

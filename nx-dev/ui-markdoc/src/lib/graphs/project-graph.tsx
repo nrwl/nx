@@ -3,7 +3,7 @@
 import type {
   ProjectGraphDependency,
   ProjectGraphProjectNode,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
 import { useCallback, useEffect, useMemo } from 'react';
 import { ElementData, RenderTheme } from '@nx/graph';
 import {

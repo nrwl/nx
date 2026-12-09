@@ -3,9 +3,9 @@ import {
   calculateHashesForCreateNodes,
   loadConfigFile,
   PluginCache,
-  workspaceDataDirectory,
-  hashObject,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/graph-plugins';
+import { workspaceDataDirectory } from '@nx/devkit/internals/workspace';
+import { hashObject } from '@nx/devkit/internals/utils';
 import {
   AggregateCreateNodesError,
   CreateNodesContext,
@@ -13,13 +13,17 @@ import {
   CreateNodesResult,
   CreateNodesResultArray,
   CreateNodes,
+} from '@nx/devkit/graph-plugins';
+import {
   detectPackageManager,
-  joinPathFragments,
   NxJsonConfiguration,
+  TargetConfiguration,
+} from '@nx/devkit/workspace';
+import {
+  joinPathFragments,
   offsetFromRoot,
   readJsonFile,
-  TargetConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/utils';
 import { dirname, join } from 'path';
 import { getLockFileName } from '@nx/js';
 import { existsSync, readdirSync } from 'fs';

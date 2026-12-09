@@ -1,6 +1,11 @@
-import { formatFiles, visitNotIgnoredFiles, type Tree } from '@nx/devkit';
+import {
+  formatFiles,
+  visitNotIgnoredFiles,
+  type Tree,
+} from '@nx/devkit/generators';
 import type * as ts from 'typescript';
-import { ensureTypescript, type TypescriptAst } from '@nx/devkit/internal';
+import { ensureTypescript } from '@nx/devkit/internals/utils';
+import { type TypescriptAst } from '@nx/devkit/internals/js';
 import { FileChangeRecorder } from '../../utils/file-change-recorder';
 import { getProjectsFilteredByDependencies } from '../utils/projects';
 

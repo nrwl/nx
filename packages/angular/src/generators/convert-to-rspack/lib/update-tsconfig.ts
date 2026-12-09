@@ -1,4 +1,5 @@
-import { joinPathFragments, readJson, Tree, writeJson } from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { readJson, Tree, writeJson } from '@nx/devkit/generators';
 import { getRootTsConfigFileName } from '@nx/js';
 
 export function updateTsconfig(tree: Tree, projectRoot: string) {

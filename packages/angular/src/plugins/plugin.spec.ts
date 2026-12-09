@@ -2,8 +2,8 @@ import type { Mock } from 'vitest';
 import type {
   CreateNodesContext,
   CreateNodesResult,
-  TargetConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/graph-plugins';
+import type { TargetConfiguration } from '@nx/devkit/workspace';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { createNodes, type AngularProjectConfiguration } from './plugin';
 import { loadVite } from './utils/vitest';

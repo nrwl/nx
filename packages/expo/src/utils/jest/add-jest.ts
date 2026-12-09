@@ -1,10 +1,10 @@
 import {
   Tree,
-  offsetFromRoot,
   generateFiles,
   ensurePackage,
   type GeneratorCallback,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { offsetFromRoot } from '@nx/devkit/utils';
 import { join } from 'path';
 import { updateTsConfigFiles } from '../update-tsconfig-files';
 import { nxVersion } from '../versions';

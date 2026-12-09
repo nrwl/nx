@@ -1,4 +1,5 @@
-import { Tree, updateJson } from 'nx/src/devkit-exports';
+import type { Tree } from 'nx/src/devkit-exports';
+import { updateJson } from '../nx/devkit-exports/generators';
 
 export function updateTsConfigsToJs(
   tree: Tree,

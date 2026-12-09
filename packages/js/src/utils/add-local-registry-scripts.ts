@@ -1,5 +1,7 @@
-import { output, ProjectConfiguration, readJson, type Tree } from '@nx/devkit';
-import type { PackageJson } from '@nx/devkit/internal';
+import { output } from '@nx/devkit/utils';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
+import { readJson, type Tree } from '@nx/devkit/generators';
+import type { PackageJson } from '@nx/devkit/internals/utils';
 
 const startLocalRegistryScript = (localRegistryTarget: string) => `/**
  * This script starts a local registry for e2e testing purposes.

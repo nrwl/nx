@@ -1,10 +1,5 @@
-import {
-  formatFiles,
-  getProjects,
-  joinPathFragments,
-  logger,
-  type Tree,
-} from '@nx/devkit';
+import { formatFiles, getProjects, type Tree } from '@nx/devkit/generators';
+import { joinPathFragments, logger } from '@nx/devkit/utils';
 import {
   isTypescriptVersionAtLeast,
   isUsingTsSolutionSetup,

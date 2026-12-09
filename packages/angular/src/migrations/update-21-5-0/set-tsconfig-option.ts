@@ -1,12 +1,14 @@
 import {
   formatFiles,
-  joinPathFragments,
   readProjectConfiguration,
   updateProjectConfiguration,
+  type Tree,
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import {
   type ProjectConfiguration,
   type TargetConfiguration,
-  type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 import { allProjectTargets } from '../../utils/targets';
 import { getProjectsFilteredByDependencies } from '../utils/projects';
 

@@ -1,5 +1,6 @@
-import { type TargetConfiguration, type Tree } from '@nx/devkit';
-import { AggregatedLog } from '@nx/devkit/internal';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
+import { type Tree } from '@nx/devkit/generators';
+import { AggregatedLog } from '@nx/devkit/internals/generators';
 
 export function previewPostTargetTransformer(migrationLogs: AggregatedLog) {
   return (

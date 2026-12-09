@@ -1,5 +1,5 @@
-import type { Tree } from '@nx/devkit';
-import { addReadyWhenSignalToTargets } from '@nx/devkit/internal';
+import type { Tree } from '@nx/devkit/generators';
+import { addReadyWhenSignalToTargets } from '@nx/devkit/internals/generators';
 
 export default async function update(tree: Tree) {
   return addReadyWhenSignalToTargets(tree, [

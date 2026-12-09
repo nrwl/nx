@@ -4,21 +4,23 @@ import {
   readNxJson,
   updateNxJson,
   updateProjectConfiguration,
+  type Tree,
+} from '@nx/devkit/generators';
+import {
   type NxJsonConfiguration,
   type ProjectConfiguration,
-  type ProjectGraphProjectNode,
   type TargetConfiguration,
   type TargetDefaults,
-  type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { type ProjectGraphProjectNode } from '@nx/devkit/project-graph';
 import {
   findMatchingConfigFiles,
   findMatchingTargetNames,
   mergeTargetConfigurations,
-  readTargetDefaultsForTarget,
   resolveCommandSyntacticSugar,
-  type JsonInput,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/graph-plugins';
+import { readTargetDefaultsForTarget } from '@nx/devkit/internals/generators';
+import { type JsonInput } from '@nx/devkit/internals/utils';
 import { dirname } from 'path';
 import {
   DEFAULT_INPUTS,

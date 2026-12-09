@@ -15,11 +15,8 @@ import {
   updateJson,
 } from '@nx/e2e-utils';
 import { ChildProcess } from 'child_process';
-import {
-  type ExpandedPluginConfiguration,
-  joinPathFragments,
-  names,
-} from '@nx/devkit';
+import { type ExpandedPluginConfiguration } from '@nx/devkit/workspace';
+import { joinPathFragments, names } from '@nx/devkit/utils';
 
 const myApp = uniq('my-app');
 const myVueApp = uniq('my-vue-app');

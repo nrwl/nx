@@ -1,9 +1,9 @@
 import {
   type Tree,
   ensurePackage,
-  joinPathFragments,
   addDependenciesToPackageJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { nxVersion } from '../../../../utils/versions';
 import { maybeJs } from '../../../../utils/maybe-js';
 import { NormalizedSchema, Schema } from '../../schema';

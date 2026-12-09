@@ -1,4 +1,4 @@
-export { getOutputsForTargetAndConfiguration } from '@nx/devkit';
+export { getOutputsForTargetAndConfiguration } from '@nx/devkit/executors';
 export {
   NormalizedTargetDependencyConfig,
   calculateReverseDeps,
@@ -27,4 +27,4 @@ export {
   transformLegacyOutputs,
   unparse,
   validateOutputs,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/executors';

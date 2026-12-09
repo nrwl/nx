@@ -1,4 +1,4 @@
-import { Tree } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
 import ignore from 'ignore';
 
 // Storybook commands write their logs, such as `debug-storybook.log` when they

@@ -1,14 +1,15 @@
-import type { NxJsonConfiguration, Tree } from '@nx/devkit';
+import type { NxJsonConfiguration } from '@nx/devkit/workspace';
+import type { Tree } from '@nx/devkit/generators';
 import {
   generateFiles,
   getProjects,
-  joinPathFragments,
   readJson,
   readNxJson,
   updateJson,
   updateNxJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { lintInitGenerator } from '@nx/eslint';
 import { setupRootEsLint } from '@nx/eslint/internal';
 import {
@@ -22,7 +23,8 @@ import type { GeneratorOptions } from '../schema';
 import type { WorkspaceRootFileTypesInfo } from './types';
 import { join } from 'path';
 import { isAlias, isScalar, isSeq, parseDocument, visit } from 'yaml';
-import { deduceDefaultBase, toNewFormat } from '@nx/devkit/internal';
+import { deduceDefaultBase } from '@nx/devkit/internals/workspace';
+import { toNewFormat } from '@nx/devkit/internals/generators';
 
 export function validateWorkspace(tree: Tree): void {
   const errors: string[] = [];

@@ -1,4 +1,4 @@
-import { type Tree, ensurePackage } from '@nx/devkit';
+import { type Tree, ensurePackage } from '@nx/devkit/generators';
 import { nxVersion } from '../../../../utils/versions';
 import { NormalizedSchema, Schema } from '../../schema';
 

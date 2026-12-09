@@ -5,7 +5,7 @@ import {
   updateNxJson,
   updateProjectConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 
 const COLLECTION = '@nx/angular';
 const OLD_GENERATOR = 'ngrx';

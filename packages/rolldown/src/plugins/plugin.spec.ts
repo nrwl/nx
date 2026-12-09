@@ -1,4 +1,4 @@
-import { type CreateNodesContext } from '@nx/devkit';
+import { type CreateNodesContext } from '@nx/devkit/graph-plugins';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { mkdirSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';

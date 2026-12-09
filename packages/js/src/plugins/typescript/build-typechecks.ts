@@ -1,4 +1,4 @@
-import type { TargetConfiguration } from '@nx/devkit';
+import type { TargetConfiguration } from '@nx/devkit/workspace';
 
 const TYPECHECKING_EXECUTORS = new Set([
   '@nx/js:tsc',

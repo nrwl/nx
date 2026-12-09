@@ -1,14 +1,14 @@
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
+import { NxJsonConfiguration } from '@nx/devkit/workspace';
 import {
-  createProjectGraphAsync,
-  NxJsonConfiguration,
   readJson,
   readNxJson,
   Tree,
   updateJson,
-} from '@nx/devkit';
-import { FsTree } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { FsTree } from '@nx/devkit/internals/generators';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 

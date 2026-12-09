@@ -1,8 +1,9 @@
 import type { MockedFunction } from 'vitest';
-import { CreateNodesContext, workspaceRoot } from '@nx/devkit';
+import { CreateNodesContext } from '@nx/devkit/graph-plugins';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { createNodes, getProjectNameFromPath } from './plugin';
-import { getLatestCommitSha } from '@nx/devkit/internal';
+import { getLatestCommitSha } from '@nx/devkit/internals/workspace';
 
 vi.mock('nx/src/utils/cache-directory', async () => ({
   ...(await vi.importActual<any>('nx/src/utils/cache-directory')),

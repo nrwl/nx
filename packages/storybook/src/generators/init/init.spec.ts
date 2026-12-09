@@ -1,11 +1,12 @@
-import { type Tree, ProjectGraph, updateNxJson, readNxJson } from '@nx/devkit';
+import { type Tree, updateNxJson, readNxJson } from '@nx/devkit/generators';
+import { ProjectGraph } from '@nx/devkit/project-graph';
 import { withPnpm } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { initGenerator } from './init';
 
 let projectGraph: ProjectGraph;
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
   createProjectGraphAsync: vi.fn().mockImplementation(async () => {
     return projectGraph;
   }),

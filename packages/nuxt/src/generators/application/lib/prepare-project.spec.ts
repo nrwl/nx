@@ -7,7 +7,7 @@ vi.mock('node:fs', async () => ({
   ...(await vi.importActual<any>('node:fs')),
   existsSync: vi.fn(),
 }));
-vi.mock('@nx/devkit', () => ({
+vi.mock('@nx/devkit/workspace', () => ({
   getPackageManagerCommand: (pm: string) => ({
     exec: pm === 'pnpm' ? 'pnpm exec' : pm === 'npm' ? 'npx' : pm,
   }),

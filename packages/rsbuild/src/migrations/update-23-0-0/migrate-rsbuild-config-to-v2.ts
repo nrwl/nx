@@ -1,9 +1,10 @@
-import { type Tree, formatFiles, visitNotIgnoredFiles } from '@nx/devkit';
 import {
-  ensureTypescript,
-  tsquery,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
+  type Tree,
+  formatFiles,
+  visitNotIgnoredFiles,
+} from '@nx/devkit/generators';
+import { ensureTypescript, tsquery } from '@nx/devkit/internals/utils';
+import { type TypescriptAst } from '@nx/devkit/internals/js';
 import type * as ts from 'typescript';
 
 let tsModule: TypescriptAst;

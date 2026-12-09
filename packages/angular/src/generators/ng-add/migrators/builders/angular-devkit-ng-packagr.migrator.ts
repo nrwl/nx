@@ -1,14 +1,10 @@
 import type {
   ProjectConfiguration,
   TargetConfiguration,
-  Tree,
-} from '@nx/devkit';
-import {
-  joinPathFragments,
-  offsetFromRoot,
-  updateJson,
-  updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import type { Tree } from '@nx/devkit/generators';
+import { joinPathFragments, offsetFromRoot } from '@nx/devkit/utils';
+import { updateJson, updateProjectConfiguration } from '@nx/devkit/generators';
 import { getRootTsConfigPathInTree } from '@nx/js';
 import { basename, dirname } from 'path';
 import { addBuildableLibrariesPostCssDependencies } from '../../../utils/dependencies';

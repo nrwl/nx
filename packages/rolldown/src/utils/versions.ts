@@ -1,6 +1,6 @@
 import { join } from 'path';
-import { type Tree } from '@nx/devkit';
-import { assertSupportedPackageVersion } from '@nx/devkit/internal';
+import { type Tree } from '@nx/devkit/generators';
+import { assertSupportedPackageVersion } from '@nx/devkit/internals/utils';
 
 export const nxVersion = require(join('@nx/rolldown', 'package.json')).version;
 // `rolldown/config`'s `loadConfig`, which inference relies on, is stable from 1.0.

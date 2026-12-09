@@ -1,12 +1,11 @@
-import { forEachExecutorOptions } from '@nx/devkit/internal';
+import { forEachExecutorOptions } from '@nx/devkit/internals/generators';
 import {
   formatFiles,
   getProjects,
-  stripIndents,
   Tree,
-  joinPathFragments,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { stripIndents, joinPathFragments } from '@nx/devkit/utils';
 import { RspackExecutorSchema } from '../../executors/rspack/schema';
 import { extractRspackOptions } from './lib/extract-rspack-options';
 import { normalizePathOptions } from './lib/normalize-path-options';

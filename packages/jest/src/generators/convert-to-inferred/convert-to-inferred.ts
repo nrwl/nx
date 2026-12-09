@@ -7,15 +7,15 @@ import {
   readResolvedTarget,
   toMappedConfigPath,
   toProjectRelativePath,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import type { Config } from '@jest/types';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
 import {
-  createProjectGraphAsync,
   formatFiles,
   readProjectConfiguration,
-  type TargetConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
 import { readConfig } from 'jest-config';
 import { join, normalize, posix } from 'node:path';
 import { createNodesV2, type JestPluginOptions } from '../../plugins/plugin';

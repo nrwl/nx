@@ -1,7 +1,7 @@
 describe('@nx/rspack compose helpers deprecation', () => {
   async function setup() {
     vi.resetModules();
-    const { logger } = await import('@nx/devkit');
+    const { logger } = await import('@nx/devkit/utils');
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
     const mod = await import('./deprecation');
     return { warn, mod };

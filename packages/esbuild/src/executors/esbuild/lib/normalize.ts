@@ -1,5 +1,6 @@
-import { joinPathFragments, logger, type ExecutorContext } from '@nx/devkit';
-import { loadConfigFile } from '@nx/devkit/internal';
+import { joinPathFragments, logger } from '@nx/devkit/utils';
+import { type ExecutorContext } from '@nx/devkit/executors';
+import { loadConfigFile } from '@nx/devkit/internals/graph-plugins';
 import { readTsConfig } from '@nx/js';
 import { isUsingTsSolutionSetup } from '@nx/js/internal';
 import * as esbuild from 'esbuild';

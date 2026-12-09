@@ -2,9 +2,9 @@ import {
   joinPathFragments,
   normalizePath,
   readJsonFile,
-  workspaceRoot,
-  readCachedProjectGraph,
-} from '@nx/devkit';
+} from '@nx/devkit/utils';
+import { workspaceRoot } from '@nx/devkit/workspace';
+import { readCachedProjectGraph } from '@nx/devkit/project-graph';
 import { dirname, join, relative, resolve } from 'path';
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'fs';
 import ignore from 'ignore';
@@ -13,7 +13,7 @@ import {
   findAllProjectNodeDependencies,
   findProjectForPath,
   getProjectSourceRoot,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/project-graph';
 import {
   isEntryPointDirectoryExport,
   resolveExportTarget,

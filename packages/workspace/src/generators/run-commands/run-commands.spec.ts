@@ -2,7 +2,7 @@ import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import runCommands from './run-commands';
-import { readProjectConfiguration } from '@nx/devkit';
+import { readProjectConfiguration } from '@nx/devkit/generators';
 
 // nx-ignore-next-line
 const { libraryGenerator } = require('@nx/js');

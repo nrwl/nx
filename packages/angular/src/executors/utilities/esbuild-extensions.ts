@@ -1,5 +1,5 @@
 import type { buildApplication } from '@angular/build';
-import { workspaceRoot } from '@nx/devkit';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { loadModule } from './module-loader';

@@ -1,14 +1,14 @@
 import {
   addProjectConfiguration,
-  logger,
   readJson,
   readNxJson,
   readProjectConfiguration,
   updateJson,
   writeJson,
-  type TargetConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { symlinkSync } from 'node:fs';

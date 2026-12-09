@@ -1,4 +1,5 @@
-import { getDependencyVersionFromPackageJson, workspaceRoot } from '@nx/devkit';
+import { getDependencyVersionFromPackageJson } from '@nx/devkit/generators';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import {
   normalizePerformanceReport,
   cleanupProject,

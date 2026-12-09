@@ -6,9 +6,9 @@ import {
   readProjectConfiguration,
   readJson,
   updateJson,
-  joinPathFragments,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 
 import type { Linter as ESLint } from 'eslint';
 
@@ -17,7 +17,7 @@ import pluginGenerator from '../plugin/plugin';
 import generatorGenerator from '../generator/generator';
 import executorGenerator from '../executor/executor';
 import { migrationGenerator } from '../migration/migration';
-import { PackageJson } from '@nx/devkit/internal';
+import { PackageJson } from '@nx/devkit/internals/utils';
 
 describe('lint-checks generator', () => {
   let tree: Tree;

@@ -1,11 +1,11 @@
 import {
   dependsOnProjects,
-  findClosestMatches,
   matchNxDirective,
   NX_DIRECTIVE_NAMES,
   readNxDirectiveHeader,
   type NxDirectiveHeaderLine,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/graph-plugins';
+import { findClosestMatches } from '@nx/devkit/internals/utils';
 import type { TSESTree } from '@typescript-eslint/utils';
 
 type NxDirectiveName = (typeof NX_DIRECTIVE_NAMES)[number];

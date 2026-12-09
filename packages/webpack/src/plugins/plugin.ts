@@ -1,12 +1,14 @@
 import {
   calculateHashesForCreateNodes,
-  getInstalledPackageVersion,
   getNamedInputs,
-  getReadyCheckReadyWhen,
   PluginCache,
+} from '@nx/devkit/internals/graph-plugins';
+import {
+  getInstalledPackageVersion,
   hashObject,
-  workspaceDataDirectory,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/utils';
+import { getReadyCheckReadyWhen } from '@nx/devkit/internals/executors';
+import { workspaceDataDirectory } from '@nx/devkit/internals/workspace';
 import { sendsReadySignal } from '../utils/dev-server-ready-signal';
 import {
   AggregateCreateNodesError,
@@ -15,15 +17,16 @@ import {
   CreateNodesResult,
   CreateNodesResultArray,
   CreateNodes,
+} from '@nx/devkit/graph-plugins';
+import {
   detectPackageManager,
   getPackageManagerCommand,
-  joinPathFragments,
   PackageManager,
   ProjectConfiguration,
   TargetConfiguration,
   workspaceRoot,
-  normalizePath,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { joinPathFragments, normalizePath } from '@nx/devkit/utils';
 import { getLockFileName, getRootTsConfigPath } from '@nx/js';
 import {
   BUN_INSTALL_SETTINGS_INPUTS,

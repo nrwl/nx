@@ -1,4 +1,7 @@
-import { getPackageManagerCommand, type PackageManager } from '@nx/devkit';
+import {
+  getPackageManagerCommand,
+  type PackageManager,
+} from '@nx/devkit/workspace';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';

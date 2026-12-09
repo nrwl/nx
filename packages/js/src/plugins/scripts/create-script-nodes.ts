@@ -1,20 +1,22 @@
 import {
   type CreateNodes,
   type CreateNodesResultArray,
-  readJsonFile,
-  type TargetConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/graph-plugins';
+import { readJsonFile } from '@nx/devkit/utils';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
 import {
   buildPackageJsonPatterns,
   buildPackageJsonWorkspacesMatcher,
   calculateHashesForCreateNodes,
-  combineGlobPatterns,
   emitPluginWorkerLog,
-  hashObject,
   PluginCache,
+} from '@nx/devkit/internals/graph-plugins';
+import {
+  combineGlobPatterns,
+  hashObject,
   readShebangHeaders,
-  workspaceDataDirectory,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/utils';
+import { workspaceDataDirectory } from '@nx/devkit/internals/workspace';
 import { basename, dirname, extname, join, posix } from 'node:path';
 import { getShebangLine, parseShebang, type Shebang } from './shebang';
 import { parseTargetName } from './target-name';

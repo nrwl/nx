@@ -1,4 +1,7 @@
-import { ProjectGraphProjectNode, readCachedProjectGraph } from '@nx/devkit';
+import {
+  ProjectGraphProjectNode,
+  readCachedProjectGraph,
+} from '@nx/devkit/project-graph';
 
 export function getProjectNode(): ProjectGraphProjectNode {
   // During graph construction, project is not necessary. Return a stub.

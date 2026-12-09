@@ -1,6 +1,11 @@
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
-import { readJson, readNxJson, type Tree, writeJson } from '@nx/devkit';
+import {
+  readJson,
+  readNxJson,
+  type Tree,
+  writeJson,
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { nxVersion, rolldownVersion } from '../../utils/versions';
 import { rolldownInitGenerator } from './init';

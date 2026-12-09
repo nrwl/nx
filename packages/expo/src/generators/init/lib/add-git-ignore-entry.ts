@@ -1,4 +1,5 @@
-import { logger, Tree } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
+import { Tree } from '@nx/devkit/generators';
 import { gitIgnoreEntriesForExpo } from './gitignore-entries';
 
 export function addGitIgnoreEntry(host: Tree) {

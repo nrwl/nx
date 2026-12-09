@@ -1,14 +1,12 @@
+import { DependencyType } from '@nx/devkit/graph-plugins';
+import { joinPathFragments, normalizePath, parseJson } from '@nx/devkit/utils';
 import {
-  DependencyType,
-  joinPathFragments,
-  normalizePath,
-  parseJson,
   ProjectGraph,
   ProjectGraphDependency,
   ProjectGraphExternalNode,
   ProjectGraphProjectNode,
-  workspaceRoot,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { getRootTsConfigFileName, resolveModuleByImport } from '@nx/js';
 import {
   isEntryPointDirectoryExport,
@@ -21,8 +19,8 @@ import {
   getPath,
   pathExists,
   ProjectRootMappings,
-  readFileIfExisting,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/project-graph';
+import { readFileIfExisting } from '@nx/devkit/internals/utils';
 
 export type Deps = { [projectName: string]: ProjectGraphDependency[] };
 type SingleSourceTagConstraint = {

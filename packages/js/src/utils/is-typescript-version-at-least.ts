@@ -1,4 +1,7 @@
-import { getDependencyVersionFromPackageJson, type Tree } from '@nx/devkit';
+import {
+  getDependencyVersionFromPackageJson,
+  type Tree,
+} from '@nx/devkit/generators';
 import { coerce, gte, minVersion, satisfies } from 'semver';
 import { typescriptVersion } from './versions';
 

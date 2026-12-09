@@ -1,7 +1,7 @@
 import json = require('./migrations.json');
 
 import { assertValidMigrationPaths } from '@nx/devkit/internal-testing-utils';
-import { MigrationsJson } from '@nx/devkit';
+import { MigrationsJson } from '@nx/devkit/generators';
 
 vi.mock('vite', () => ({
   loadConfigFromFile: vi.fn().mockImplementation(() => {

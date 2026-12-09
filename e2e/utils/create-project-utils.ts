@@ -22,7 +22,7 @@ import {
   isVerboseE2ERun,
 } from './get-env-info';
 
-import { output, readJsonFile } from '@nx/devkit';
+import { output, readJsonFile } from '@nx/devkit/utils';
 import { typescriptVersion as defaultTypescriptVersion } from '@nx/js/src/utils/versions';
 import { dump } from '@zkochan/js-yaml';
 import { execFileSync, execSync, ExecSyncOptions } from 'node:child_process';

@@ -1,5 +1,5 @@
-import { applyChangesToString, ChangeType, Tree } from '@nx/devkit';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import { applyChangesToString, ChangeType, Tree } from '@nx/devkit/generators';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 import { findNodes } from '@nx/js';
 import { TargetFlags } from './generator-utils';
 import type {
@@ -83,7 +83,7 @@ function insertBeforeProperty(
   property: Node,
   text: string
 ): string {
-  const { ensureTypescript } = require('@nx/devkit/internal');
+  const { ensureTypescript } = require('@nx/devkit/internals/utils');
   const ts: TypescriptAst = ensureTypescript();
   const start = property.getStart();
   const linePrefix = content.slice(
@@ -115,7 +115,7 @@ function handleBuildOrTestNode(
   configContentObject: Record<string, unknown>,
   name: 'build' | 'test'
 ): string | undefined {
-  const { tsquery } = require('@nx/devkit/internal');
+  const { tsquery } = require('@nx/devkit/internals/utils');
   const buildOrTestNode = tsquery.query(
     updatedFileContent,
     `PropertyAssignment:has(Identifier[name="${name}"])`
@@ -262,7 +262,7 @@ function transformCurrentBuildObject(
   if (!returnStatements?.[index]) {
     return undefined;
   }
-  const { tsquery } = require('@nx/devkit/internal');
+  const { tsquery } = require('@nx/devkit/internals/utils');
   const currentBuildObject = tsquery
     .query(returnStatements[index], 'ObjectLiteralExpression')?.[0]
     .getText();
@@ -301,7 +301,7 @@ function transformConditionalConfig(
   appFileContent: string,
   buildConfigObject: string
 ): string | undefined {
-  const { tsquery, ensureTypescript } = require('@nx/devkit/internal');
+  const { tsquery, ensureTypescript } = require('@nx/devkit/internals/utils');
   const { SyntaxKind } = ensureTypescript();
   const functionBlock = tsquery.query(conditionalConfig[0], 'Block');
   const ifStatement = tsquery.query(functionBlock?.[0], 'IfStatement');
@@ -377,7 +377,7 @@ function handlePluginNode(
   imports: string[],
   plugins: string[]
 ): string | undefined {
-  const { tsquery } = require('@nx/devkit/internal');
+  const { tsquery } = require('@nx/devkit/internals/utils');
   const file = tsquery.ast(appFileContent);
   const pluginsNode = tsquery.query(
     file,
@@ -487,7 +487,7 @@ function handlePluginNode(
 }
 
 function filterImport(appFileContent: string, imports: string[]): string[] {
-  const { tsquery } = require('@nx/devkit/internal');
+  const { tsquery } = require('@nx/devkit/internals/utils');
   const file = tsquery.ast(appFileContent);
   const importNodes = tsquery.query(
     file,
@@ -509,7 +509,7 @@ function filterImport(appFileContent: string, imports: string[]): string[] {
  * when the config's shape hides the object we would have to edit.
  */
 export function addTsconfigPathsResolution(appFileContent: string): string {
-  const { tsquery, ensureTypescript } = require('@nx/devkit/internal');
+  const { tsquery, ensureTypescript } = require('@nx/devkit/internals/utils');
   const tsModule: TypescriptAst = ensureTypescript();
 
   const file = tsquery.ast(appFileContent);
@@ -630,7 +630,7 @@ function stripQuotes(text: string): string {
 }
 
 function handleCacheDirNode(appFileContent: string, cacheDir: string): string {
-  const { tsquery } = require('@nx/devkit/internal');
+  const { tsquery } = require('@nx/devkit/internals/utils');
 
   const file = tsquery.ast(appFileContent);
   const cacheDirNode = tsquery.query(

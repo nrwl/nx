@@ -1,5 +1,5 @@
-import type { ProjectGraphProjectNode } from '@nx/devkit';
-import { createProjectGraphAsync } from '@nx/devkit';
+import type { ProjectGraphProjectNode } from '@nx/devkit/project-graph';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
 
 export async function getProjectsFilteredByDependencies(
   dependencies: string[]

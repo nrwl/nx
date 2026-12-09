@@ -1,10 +1,10 @@
+import { joinPathFragments } from '@nx/devkit/utils';
 import {
-  joinPathFragments,
   ProjectConfiguration,
-  Tree,
   TargetConfiguration,
   detectPackageManager,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { Tree } from '@nx/devkit/generators';
 import {
   getProjectSourceRoot,
   PNPM_MAJOR_RUNTIME_INPUT,

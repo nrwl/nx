@@ -1,5 +1,6 @@
-import { detectPackageManager, type Tree } from '@nx/devkit';
-import { acknowledgeBuildScripts } from '@nx/devkit/internal';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import { type Tree } from '@nx/devkit/generators';
+import { acknowledgeBuildScripts } from '@nx/devkit/internals/workspace';
 
 // The Angular build tooling (`@angular/build`, `@angular-devkit/build-angular`,
 // `ng-packagr`) pulls in esbuild, lmdb (-> msgpackr-extract) and sass

@@ -1,4 +1,4 @@
-import { Tree, writeJson } from '@nx/devkit';
+import { Tree, writeJson } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,9 +10,10 @@ const { mockCreateProjectGraphAsync } = vi.hoisted(() => ({
   mockCreateProjectGraphAsync: vi.fn(),
 }));
 
-vi.mock('@nx/devkit', async () => {
-  const actual =
-    await vi.importActual<typeof import('@nx/devkit')>('@nx/devkit');
+vi.mock('@nx/devkit/project-graph', async () => {
+  const actual = await vi.importActual<
+    typeof import('@nx/devkit/project-graph')
+  >('@nx/devkit/project-graph');
   return {
     ...actual,
     createProjectGraphAsync: mockCreateProjectGraphAsync,

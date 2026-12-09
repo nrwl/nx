@@ -4,7 +4,7 @@ import {
   readProjectConfiguration,
   type Tree,
   updateNxJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migrateNgrxGeneratorDefaults from './migrate-ngrx-generator-defaults';
 

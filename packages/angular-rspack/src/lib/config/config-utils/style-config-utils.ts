@@ -1,5 +1,5 @@
 import { Sass } from '@nx/angular-rspack-compiler';
-import { workspaceRoot } from '@nx/devkit';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import {
   CssExtractRspackPlugin,
   type LoaderContext,

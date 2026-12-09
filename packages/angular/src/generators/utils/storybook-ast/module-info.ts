@@ -1,10 +1,6 @@
-import type { Tree } from '@nx/devkit';
-import {
-  logger,
-  normalizePath,
-  stripIndents,
-  visitNotIgnoredFiles,
-} from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { logger, normalizePath, stripIndents } from '@nx/devkit/utils';
+import { visitNotIgnoredFiles } from '@nx/devkit/generators';
 import { findNodes } from '@nx/js';
 import { extname } from 'path';
 import type {
@@ -16,7 +12,7 @@ import type {
 import { getDecoratorMetadata } from '../../../utils/nx-devkit/ast-utils';
 import type { EntryPoint } from './entry-point';
 import { ensureTypescript } from '@nx/js/internal';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 
 let tsModule: TypescriptAst;
 
@@ -84,7 +80,7 @@ export function getModuleFilePaths(
 
 function hasNgModule(tree: Tree, filePath: string): boolean {
   ensureTypescript();
-  const { tsquery } = require('@nx/devkit/internal');
+  const { tsquery } = require('@nx/devkit/internals/utils');
   const fileContent = tree.read(filePath, 'utf-8');
   if (fileContent === null) {
     throw new Error(`Cannot find the file '${filePath}'.`);

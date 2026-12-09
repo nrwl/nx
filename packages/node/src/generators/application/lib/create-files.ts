@@ -1,10 +1,5 @@
-import {
-  generateFiles,
-  joinPathFragments,
-  offsetFromRoot,
-  toJS,
-  Tree,
-} from '@nx/devkit';
+import { generateFiles, toJS, Tree } from '@nx/devkit/generators';
+import { joinPathFragments, offsetFromRoot } from '@nx/devkit/utils';
 import { getRelativePathToRootTsConfig } from '@nx/js';
 import { join } from 'path';
 import { addVSCodeDebugConfiguration } from '../../../utils/vscode-debug-config';

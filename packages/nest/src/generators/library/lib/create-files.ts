@@ -1,10 +1,6 @@
-import type { Tree } from '@nx/devkit';
-import {
-  generateFiles,
-  joinPathFragments,
-  names,
-  offsetFromRoot,
-} from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { generateFiles } from '@nx/devkit/generators';
+import { joinPathFragments, names, offsetFromRoot } from '@nx/devkit/utils';
 import { join } from 'path';
 import type { NormalizedOptions } from '../schema';
 

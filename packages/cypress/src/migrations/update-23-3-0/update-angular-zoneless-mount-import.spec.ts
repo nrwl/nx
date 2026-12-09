@@ -3,7 +3,7 @@ import {
   readJson,
   updateJson,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migration from './update-angular-zoneless-mount-import';
 

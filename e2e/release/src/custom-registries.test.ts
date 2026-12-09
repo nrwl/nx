@@ -1,4 +1,7 @@
-import { NxJsonConfiguration, ProjectConfiguration } from '@nx/devkit';
+import {
+  NxJsonConfiguration,
+  ProjectConfiguration,
+} from '@nx/devkit/workspace';
 import {
   cleanupProject,
   createFile,

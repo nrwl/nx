@@ -4,7 +4,8 @@
  * at runtime.
  */
 
-import { readJsonFile, workspaceRoot } from '@nx/devkit';
+import { readJsonFile } from '@nx/devkit/utils';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import Ajv from 'ajv';
 import { existsSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';

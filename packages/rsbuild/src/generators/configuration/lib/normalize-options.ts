@@ -1,8 +1,6 @@
-import {
-  joinPathFragments,
-  type Tree,
-  type ProjectConfiguration,
-} from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { type Tree } from '@nx/devkit/generators';
+import { type ProjectConfiguration } from '@nx/devkit/workspace';
 import { type Schema } from '../schema';
 import { relative } from 'path';
 

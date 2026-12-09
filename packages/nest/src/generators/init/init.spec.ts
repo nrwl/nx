@@ -1,6 +1,6 @@
-import * as devkit from '@nx/devkit';
+import * as devkit from '@nx/devkit/generators';
 import type { MockInstance } from 'vitest';
-import { readJson, type Tree, updateJson } from '@nx/devkit';
+import { readJson, type Tree, updateJson } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { typescriptVersion } from '@nx/js/internal';
 import { nestJsSchematicsVersion, nxVersion } from '../../utils/versions';

@@ -1,4 +1,4 @@
-import { formatFiles, generateFiles, Tree } from '@nx/devkit';
+import { formatFiles, generateFiles, Tree } from '@nx/devkit/generators';
 import { join } from 'node:path';
 
 interface Schema {

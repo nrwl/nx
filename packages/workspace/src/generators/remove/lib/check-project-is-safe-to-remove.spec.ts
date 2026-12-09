@@ -3,7 +3,7 @@ import {
   addProjectConfiguration,
   readProjectConfiguration,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { checkProjectIsSafeToRemove } from './check-project-is-safe-to-remove';
 
 describe('checkProjectIsSafeToRemove', () => {

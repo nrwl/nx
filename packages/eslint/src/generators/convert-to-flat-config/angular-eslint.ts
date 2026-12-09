@@ -6,10 +6,11 @@ import {
   StringChange,
   visitNotIgnoredFiles,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { coerce } from 'semver';
 import type * as ts from 'typescript';
-import { ensureTypescript, type TypescriptAst } from '@nx/devkit/internal';
+import { ensureTypescript } from '@nx/devkit/internals/utils';
+import { type TypescriptAst } from '@nx/devkit/internals/js';
 import {
   BASE_ESLINT_CONFIG_FILENAMES,
   ESLINT_FLAT_CONFIG_FILENAMES,

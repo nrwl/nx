@@ -1,9 +1,6 @@
-import {
-  addDependenciesToPackageJson,
-  detectPackageManager,
-  type Tree,
-} from '@nx/devkit';
-import { acknowledgeBuildScripts } from '@nx/devkit/internal';
+import { addDependenciesToPackageJson, type Tree } from '@nx/devkit/generators';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import { acknowledgeBuildScripts } from '@nx/devkit/internals/workspace';
 import {
   sassVersion,
   vueRouterVersion,

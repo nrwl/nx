@@ -1,10 +1,7 @@
-import {
-  createProjectGraphAsync,
-  getProjects,
-  parseTargetString,
-  TargetConfiguration,
-  Tree,
-} from '@nx/devkit';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
+import { getProjects, Tree } from '@nx/devkit/generators';
+import { parseTargetString } from '@nx/devkit/executors';
+import { TargetConfiguration } from '@nx/devkit/workspace';
 import { Schema } from '../schema';
 
 /**

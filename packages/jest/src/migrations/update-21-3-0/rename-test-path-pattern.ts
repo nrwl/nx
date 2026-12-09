@@ -1,7 +1,7 @@
 import {
   forEachExecutorOptions,
   updateTargetDefault,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import {
   formatFiles,
   readNxJson,
@@ -9,7 +9,7 @@ import {
   updateNxJson,
   updateProjectConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import type { JestExecutorOptions } from '../../executors/jest/schema';
 
 // migration for https://github.com/jestjs/jest/commit/41133b526d2c17bc9758f90d6026b25301cf0552

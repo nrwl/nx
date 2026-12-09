@@ -24,6 +24,16 @@
       "error",
       {
         "paths": [
+          // Type-only imports are banned too. packages/devkit and the
+          // published-devkit override below stay on the barrels.
+          {
+            "name": "@nx/devkit",
+            "message": "The '@nx/devkit' barrel is deprecated. Import from '@nx/devkit/<topic>' instead (see packages/devkit/CLAUDE.md)."
+          },
+          {
+            "name": "@nx/devkit/internal",
+            "message": "The '@nx/devkit/internal' barrel is deprecated. Import from '@nx/devkit/internals/<topic>' or '@nx/devkit/<topic>' instead (see packages/devkit/CLAUDE.md)."
+          },
           {
             "name": "create-nx-workspace",
             "message": "Please import utils from nx or @nx/devkit instead."
@@ -43,11 +53,12 @@
             "message": "Direct imports from native-bindings.js are not allowed. Import from index.js instead."
           },
           {
-            // Published packages must not import 'nx' directly — '@nx/devkit'
-            // (or '@nx/devkit/internal' for first-party-only utilities) is the
-            // compatibility boundary between plugin majors and nx majors. See
-            // packages/devkit/CLAUDE.md. packages/nx and packages/devkit
-            // replace this rule in their own .oxlintrc.json files.
+            // Published packages must not import 'nx' directly. The
+            // '@nx/devkit/<topic>' entries (or '@nx/devkit/internals/<topic>'
+            // for first-party-only utilities) are the compatibility boundary
+            // between plugin majors and nx majors. See packages/devkit/CLAUDE.md.
+            // packages/nx and packages/devkit replace this rule in their own
+            // .oxlintrc.json files.
             //
             // 'nx/release' is exempt: it is a public, stable entry point whose
             // runtime API (VersionActions, releasePublish, releaseVersion)
@@ -60,7 +71,7 @@
             // whole specifier, so the bare 'nx' entry cannot accidentally hit
             // local paths with an `nx` segment and no regex is needed.
             "group": ["nx", "nx/**", "!nx/release", "!nx/release/**"],
-            "message": "Import from '@nx/devkit' or '@nx/devkit/internal' instead of 'nx' — devkit is the version-compatibility boundary (see packages/devkit/CLAUDE.md)."
+            "message": "Import from '@nx/devkit/<topic>' or '@nx/devkit/internals/<topic>' instead of 'nx' — devkit is the version-compatibility boundary (see packages/devkit/CLAUDE.md)."
           }
         ]
       }
@@ -155,6 +166,52 @@
               {
                 "group": ["**/native-bindings", "**/native-bindings.js"],
                 "message": "Direct imports from native-bindings.js are not allowed. Import from index.js instead."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      // These directories resolve the published @nx/devkit from node_modules,
+      // which has no topic entry points, so they stay on the barrels.
+      "files": [
+        "tools/**",
+        "e2e/detox/**",
+        "e2e/docker/**",
+        "e2e/expo/**",
+        "e2e/gradle/**",
+        "e2e/jest/**",
+        "e2e/js/**",
+        "e2e/nx-build/**",
+        "e2e/rspack/**"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "create-nx-workspace",
+                "message": "Please import utils from nx or @nx/devkit instead."
+              },
+              {
+                "name": "node-fetch",
+                "message": "Please default to native fetch instead of 'node-fetch'."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["nx/src/plugins/js*", "nx/src/plugins/js*/**"],
+                "message": "Imports from 'nx/src/plugins/js' are not allowed. Use '@nx/js' instead"
+              },
+              {
+                "group": ["**/native-bindings", "**/native-bindings.js"],
+                "message": "Direct imports from native-bindings.js are not allowed. Import from index.js instead."
+              },
+              {
+                "group": ["nx", "nx/**", "!nx/release", "!nx/release/**"],
+                "message": "Import from '@nx/devkit/<topic>' or '@nx/devkit/internals/<topic>' instead of 'nx' — devkit is the version-compatibility boundary (see packages/devkit/CLAUDE.md)."
               }
             ]
           }

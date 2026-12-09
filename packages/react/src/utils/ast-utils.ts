@@ -1,8 +1,13 @@
 import type * as ts from 'typescript';
 import { findNodes } from '@nx/js';
-import { ChangeType, logger, StringChange, StringInsertion } from '@nx/devkit';
+import {
+  ChangeType,
+  StringChange,
+  StringInsertion,
+} from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
 import { ensureTypescript } from '@nx/js/internal';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 
 let tsModule: TypescriptAst;
 

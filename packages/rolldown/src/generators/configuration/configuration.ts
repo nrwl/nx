@@ -1,11 +1,10 @@
 import {
   formatFiles,
   type GeneratorCallback,
-  joinPathFragments,
-  normalizePath,
   readProjectConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, normalizePath } from '@nx/devkit/utils';
 import { isUsingTsSolutionSetup } from '@nx/js/internal';
 import { relative } from 'node:path';
 import { rolldownInitGenerator } from '../init/init';

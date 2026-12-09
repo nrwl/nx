@@ -1,4 +1,5 @@
-import { ensureTypescript, type TypescriptAst } from '@nx/devkit/internal';
+import { ensureTypescript } from '@nx/devkit/internals/utils';
+import { type TypescriptAst } from '@nx/devkit/internals/js';
 import type {
   Expression,
   PropertyAssignment,

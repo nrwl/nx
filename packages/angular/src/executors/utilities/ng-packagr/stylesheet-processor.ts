@@ -5,7 +5,7 @@
  * - Add the project root to the search directories.
  */
 
-import { workspaceRoot } from '@nx/devkit';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import browserslist from 'browserslist';
 import { ComponentStylesheetBundler } from 'ng-packagr/src/lib/styles/component-stylesheets';
 import {

@@ -1,4 +1,10 @@
-import { Tree, getProjects, updateJson, logger, formatFiles } from '@nx/devkit';
+import {
+  Tree,
+  getProjects,
+  updateJson,
+  formatFiles,
+} from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
 import { removePropertyFromJestConfig } from '@nx/jest';
 import { join } from 'path';
 

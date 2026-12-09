@@ -1,5 +1,5 @@
-import type { ProjectGraph } from '@nx/devkit';
-import type { AggregatedLog } from '@nx/devkit/internal';
+import type { ProjectGraph } from '@nx/devkit/project-graph';
+import type { AggregatedLog } from '@nx/devkit/internals/generators';
 
 export type MigrationContext = {
   logger: AggregatedLog;

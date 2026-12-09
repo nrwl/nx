@@ -1,5 +1,6 @@
 import { findAllNpmDependencies } from './find-all-npm-dependencies';
-import { DependencyType, ProjectGraph } from '@nx/devkit';
+import { DependencyType } from '@nx/devkit/graph-plugins';
+import { ProjectGraph } from '@nx/devkit/project-graph';
 
 const graphFixture: ProjectGraph = {
   nodes: {

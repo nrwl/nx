@@ -3,7 +3,7 @@ import {
   readJson,
   updateJson,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import addSvgrWebpackIfUsed from './add-svgr-webpack-if-used';
 

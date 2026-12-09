@@ -2,18 +2,18 @@ import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
 import {
   getProjects,
-  joinPathFragments,
   readJson,
   readProjectConfiguration,
   Tree,
   updateJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { withPnpm } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { pluginGenerator } from './plugin';
 import { Schema } from './schema';
-import { PackageJson } from '@nx/devkit/internal';
+import { PackageJson } from '@nx/devkit/internals/utils';
 
 const getSchema: (overrides?: Partial<Schema>) => Schema = (
   overrides = {}

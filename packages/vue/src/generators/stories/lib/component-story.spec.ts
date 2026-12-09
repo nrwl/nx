@@ -1,4 +1,8 @@
-import { getProjects, Tree, updateProjectConfiguration } from '@nx/devkit';
+import {
+  getProjects,
+  Tree,
+  updateProjectConfiguration,
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import libraryGenerator from '../../library/library';
 import { createComponentStories } from './component-story';

@@ -1,6 +1,7 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve, dirname } from 'path';
-import { ExecutorContext, logger, readJsonFile } from '@nx/devkit';
+import { ExecutorContext } from '@nx/devkit/executors';
+import { logger, readJsonFile } from '@nx/devkit/utils';
 import * as pc from 'picocolors';
 import { globSync } from 'tinyglobby';
 
@@ -9,7 +10,7 @@ import {
   displayNewlyAddedDepsMessage,
   syncDeps,
 } from '../sync-deps/sync-deps.impl';
-import { PackageJson } from '@nx/devkit/internal';
+import { PackageJson } from '@nx/devkit/internals/utils';
 
 export default async function* reactNativeStorybookExecutor(
   options: ReactNativeStorybookOptions,

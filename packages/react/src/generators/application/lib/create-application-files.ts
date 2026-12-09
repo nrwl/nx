@@ -1,12 +1,11 @@
 import {
   generateFiles,
-  joinPathFragments,
-  offsetFromRoot,
   toJS,
   Tree,
   updateJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, offsetFromRoot } from '@nx/devkit/utils';
 import { WithNxOptions } from '@nx/webpack';
 import { getRelativePathToRootTsConfig } from '@nx/js';
 import { join } from 'path';
@@ -29,7 +28,7 @@ import {
 import {
   createNxCloudOnboardingURLForWelcomeApp,
   getNxCloudAppOnBoardingUrl,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/workspace';
 
 export function getDefaultTemplateVariables(
   host: Tree,

@@ -1,5 +1,6 @@
 import { addE2e as addE2eReact } from '@nx/react/internal';
-import { GeneratorCallback, Tree, ensurePackage, names } from '@nx/devkit';
+import { GeneratorCallback, Tree, ensurePackage } from '@nx/devkit/generators';
+import { names } from '@nx/devkit/utils';
 
 import { nxVersion } from '../../../utils/versions';
 

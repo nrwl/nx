@@ -2,7 +2,7 @@ import {
   findGradlewFile,
   getCustomGradleExecutableDirectoryFromPlugin,
 } from './exec-gradle';
-import { NxJsonConfiguration } from '@nx/devkit';
+import { NxJsonConfiguration } from '@nx/devkit/workspace';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 
 describe('exec gradle', () => {
@@ -148,15 +148,15 @@ describe('exec gradle', () => {
 
 describe('execGradleAsync', () => {
   afterEach(() => {
-    vi.doUnmock('@nx/devkit/internal');
+    vi.doUnmock('@nx/devkit/internals/executors');
     vi.resetModules();
     vi.restoreAllMocks();
   });
 
   async function loadWithMockedSpawn() {
     let captured: any;
-    vi.doMock('@nx/devkit/internal', async () => ({
-      ...(await vi.importActual<any>('@nx/devkit/internal')),
+    vi.doMock('@nx/devkit/internals/executors', async () => ({
+      ...(await vi.importActual<any>('@nx/devkit/internals/executors')),
       killChildOnHostExit: vi.fn(),
       safeSpawn: vi.fn((binary, args, options) => {
         captured = { binary, args, options };
@@ -189,8 +189,8 @@ describe('execGradleAsync', () => {
   // Node emits `error` instead of `exit`.
   it('should reject when the spawn itself fails', async () => {
     let captured: any;
-    vi.doMock('@nx/devkit/internal', async () => ({
-      ...(await vi.importActual<any>('@nx/devkit/internal')),
+    vi.doMock('@nx/devkit/internals/executors', async () => ({
+      ...(await vi.importActual<any>('@nx/devkit/internals/executors')),
       killChildOnHostExit: vi.fn(),
       safeSpawn: vi.fn(() => {
         const EventEmitter = require('events');
@@ -212,8 +212,8 @@ describe('execGradleAsync', () => {
   // on abort or the timeout error never surfaces.
   it('should reject on abort even if the process never exits', async () => {
     const killProcessTreeGraceful = vi.fn(() => Promise.resolve());
-    vi.doMock('@nx/devkit/internal', async () => ({
-      ...(await vi.importActual<any>('@nx/devkit/internal')),
+    vi.doMock('@nx/devkit/internals/executors', async () => ({
+      ...(await vi.importActual<any>('@nx/devkit/internals/executors')),
       killChildOnHostExit: vi.fn(),
       safeSpawn: vi.fn(() => {
         const EventEmitter = require('events');
@@ -240,8 +240,8 @@ describe('execGradleAsync', () => {
   it('should register the gradle process to be killed on host exit', async () => {
     const killChildOnHostExit = vi.fn();
     let spawned: any;
-    vi.doMock('@nx/devkit/internal', async () => ({
-      ...(await vi.importActual<any>('@nx/devkit/internal')),
+    vi.doMock('@nx/devkit/internals/executors', async () => ({
+      ...(await vi.importActual<any>('@nx/devkit/internals/executors')),
       safeSpawn: vi.fn(() => {
         const EventEmitter = require('events');
         spawned = new EventEmitter();

@@ -1,11 +1,12 @@
 import type { Mock } from 'vitest';
-import type { ExecutorContext, ProjectGraph } from '@nx/devkit';
-import { detectPackageManager } from '@nx/devkit';
+import type { ExecutorContext } from '@nx/devkit/executors';
+import type { ProjectGraph } from '@nx/devkit/project-graph';
+import { detectPackageManager } from '@nx/devkit/workspace';
 import { createPackageJson, generatePrunedDeployOutput } from '@nx/js';
 import { GeneratePackageJsonPlugin } from './generate-package-json-plugin';
 
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/workspace')),
   detectPackageManager: vi.fn(),
 }));
 

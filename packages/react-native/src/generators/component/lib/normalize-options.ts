@@ -1,8 +1,9 @@
-import { logger, names, readProjectConfiguration, Tree } from '@nx/devkit';
+import { logger, names } from '@nx/devkit/utils';
+import { readProjectConfiguration, Tree } from '@nx/devkit/generators';
 import {
   determineArtifactNameAndDirectoryOptions,
   type FileExtensionType,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import { Schema } from '../schema';
 import { getProjectType } from '@nx/js/internal';
 

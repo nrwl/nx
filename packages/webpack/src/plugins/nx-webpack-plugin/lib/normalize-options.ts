@@ -1,11 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import {
-  normalizePath,
-  parseTargetString,
-  readCachedProjectGraph,
-  workspaceRoot,
-  type Target,
-} from '@nx/devkit';
+import { normalizePath } from '@nx/devkit/utils';
+import { parseTargetString, type Target } from '@nx/devkit/executors';
+import { readCachedProjectGraph } from '@nx/devkit/project-graph';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { getProjectSourceRoot } from '@nx/js/internal';
 import { statSync } from 'fs';
 import { basename, dirname, join, parse, relative, resolve } from 'path';

@@ -1,5 +1,5 @@
-import type { FileChange } from '@nx/devkit';
-import { FsTree } from '@nx/devkit/internal';
+import type { FileChange } from '@nx/devkit/generators';
+import { FsTree } from '@nx/devkit/internals/generators';
 
 /**
  * A simplified version the FsTree from nx which prevents any mutations, intended for use in conformance rule implementations.

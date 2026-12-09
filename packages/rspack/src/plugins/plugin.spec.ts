@@ -1,12 +1,13 @@
 import type { Mock } from 'vitest';
-import { type CreateNodesContext } from '@nx/devkit';
+import { type CreateNodesContext } from '@nx/devkit/graph-plugins';
 import {
   BUN_INSTALL_SETTINGS_INPUTS,
   isUsingTsSolutionSetup,
   PNPM_INSTALL_SETTINGS_INPUTS,
   PNPM_MAJOR_RUNTIME_INPUT,
 } from '@nx/js/internal';
-import { hashObject, workspaceDataDirectory } from '@nx/devkit/internal';
+import { hashObject } from '@nx/devkit/internals/utils';
+import { workspaceDataDirectory } from '@nx/devkit/internals/workspace';
 import { mkdirSync, rmSync, symlinkSync } from 'fs';
 import { join } from 'path';
 import { createNodes } from './plugin';

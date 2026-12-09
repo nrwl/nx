@@ -1,12 +1,11 @@
 import {
   ensurePackage,
   GeneratorCallback,
-  joinPathFragments,
-  offsetFromRoot,
   readJson,
   Tree,
   updateJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, offsetFromRoot } from '@nx/devkit/utils';
 import { getRootTsConfigPathInTree } from '@nx/js';
 import { isUsingTsSolutionSetup } from '@nx/js/internal';
 

@@ -6,7 +6,7 @@ import {
   Tree,
   updateJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { hasPlugin as hasRollupPlugin } from '@nx/rollup/internal';
 import { expoLibraryGenerator, expoLibraryGeneratorInternal } from './library';

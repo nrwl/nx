@@ -6,7 +6,7 @@ import * as os from 'os';
 import { CopyAssetsHandler } from './copy-assets-handler';
 
 import { Subject } from 'rxjs';
-import { type ChangedFile } from '@nx/devkit/internal';
+import { type ChangedFile } from '@nx/devkit/internals/project-graph';
 
 const mockWatcher = new Subject<ChangedFile>();
 

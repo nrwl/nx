@@ -7,8 +7,8 @@ import { ensurePackage } from './package-json';
 // devkit's `nx` peer spans a major either side, and an nx without the
 // TypeScript backend hands devkit `undefined` for its exports rather than a
 // load failure.
-vi.mock('nx/src/devkit-internals', async () => ({
-  ...(await vi.importActual<any>('nx/src/devkit-internals')),
+vi.mock('nx/src/devkit-internals/js', async () => ({
+  ...(await vi.importActual<any>('nx/src/devkit-internals/js')),
   getTypescriptAst: undefined,
   transpileTypescript: undefined,
 }));

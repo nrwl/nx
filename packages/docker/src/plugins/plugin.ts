@@ -2,19 +2,23 @@ import {
   calculateHashesForCreateNodes,
   getNamedInputs,
   PluginCache,
-  hashObject,
+} from '@nx/devkit/internals/graph-plugins';
+import { hashObject } from '@nx/devkit/internals/utils';
+import {
   workspaceDataDirectory,
   getLatestCommitSha,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/workspace';
 import {
   type CreateNodes,
+  createNodesFromFiles,
+  CreateNodesContext,
+} from '@nx/devkit/graph-plugins';
+import {
   type ProjectConfiguration,
   type TargetConfiguration,
-  createNodesFromFiles,
-  readJsonFile,
-  CreateNodesContext,
   workspaceRoot,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { readJsonFile } from '@nx/devkit/utils';
 import { existsSync } from 'fs';
 import { dirname, join } from 'path';
 import { interpolateObject } from '../utils/interpolate-pattern';

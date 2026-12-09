@@ -1,9 +1,9 @@
 import {
   addDependenciesToPackageJson,
-  detectPackageManager,
   GeneratorCallback,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { detectPackageManager } from '@nx/devkit/workspace';
 import { babelCoreVersion, babelPresetReactVersion } from '@nx/react/internal';
 import {
   babelRuntimeVersion,

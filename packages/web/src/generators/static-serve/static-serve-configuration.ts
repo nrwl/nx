@@ -1,15 +1,16 @@
 import {
   createProjectGraphAsync,
-  logger,
-  parseTargetString,
   type ProjectGraph,
   readCachedProjectGraph,
+} from '@nx/devkit/project-graph';
+import { logger, stripIndents } from '@nx/devkit/utils';
+import { parseTargetString } from '@nx/devkit/executors';
+import {
   readProjectConfiguration,
-  stripIndents,
-  type TargetConfiguration,
   type Tree,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
 import type { Schema as FileServerExecutorSchema } from '../../executors/file-server/schema.d';
 
 interface WebStaticServeSchema {

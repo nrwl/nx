@@ -1,17 +1,14 @@
-import {
-  getProjects,
-  parseTargetString,
-  readNxJson,
-  type ExecutorContext,
-  type TargetConfiguration,
-  type Tree,
-} from '@nx/devkit';
+import { getProjects, readNxJson, type Tree } from '@nx/devkit/generators';
+import { parseTargetString, type ExecutorContext } from '@nx/devkit/executors';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
 import {
   addReadyWhenSignalToTargets,
-  mergeTargetConfigurations,
   readApplicableTargetDefaults,
+} from '@nx/devkit/internals/generators';
+import {
+  mergeTargetConfigurations,
   resolveNxTokensInOptions,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/graph-plugins';
 
 export default async function update(tree: Tree) {
   return addReadyWhenSignalToTargets(

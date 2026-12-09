@@ -1,11 +1,7 @@
-import { addPlugin } from '@nx/devkit/internal';
-import {
-  createProjectGraphAsync,
-  readNxJson,
-  updateNxJson,
-  type PluginConfiguration,
-  type Tree,
-} from '@nx/devkit';
+import { addPlugin } from '@nx/devkit/internals/generators';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
+import { readNxJson, updateNxJson, type Tree } from '@nx/devkit/generators';
+import { type PluginConfiguration } from '@nx/devkit/workspace';
 import { createNodesV2 } from '../../plugins/typescript/plugin';
 import { isUsingTsSolutionSetup } from './ts-solution-setup';
 

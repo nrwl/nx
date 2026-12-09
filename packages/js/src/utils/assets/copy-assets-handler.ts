@@ -17,8 +17,8 @@ import {
   getAssetOutputPath,
   NormalizedAssetEntry as AssetEntry,
 } from './normalize-assets';
-import { logger } from '@nx/devkit';
-import { ChangedFile, daemonClient } from '@nx/devkit/internal';
+import { logger } from '@nx/devkit/utils';
+import { ChangedFile, daemonClient } from '@nx/devkit/internals/project-graph';
 import { dim } from 'picocolors';
 
 export type { AssetEntry };

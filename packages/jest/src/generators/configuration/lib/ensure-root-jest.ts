@@ -2,7 +2,7 @@ import {
   runTasksInSerial,
   type GeneratorCallback,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { getPresetExt } from '../../../utils/config/config-file';
 import { jestInitGenerator } from '../../init/init';
 import { writeRootJestPreset } from './create-jest-config';

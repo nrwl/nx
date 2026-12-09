@@ -1,10 +1,10 @@
-import type { ProjectGraph } from '@nx/devkit';
+import type { ProjectGraph } from '@nx/devkit/project-graph';
+import { findClosestMatches } from '@nx/devkit/internals/utils';
 import {
-  findClosestMatches,
   findMatchingProjects,
   transformProjectGraphForProjectMatching,
-  unmatchedProjectPatterns,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/project-graph';
+import { unmatchedProjectPatterns } from '@nx/devkit/internals/graph-plugins';
 
 /**
  * The patterns that select no project under the task hasher's rules, each

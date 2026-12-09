@@ -1,4 +1,4 @@
-import type { Tree } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
 import { ensureTypescript } from '@nx/js/internal';
 import type * as ts from 'typescript';
 import { getTsSourceFile } from '../../../utils/nx-devkit/ast-utils';

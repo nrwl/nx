@@ -1,11 +1,10 @@
+import { joinPathFragments, normalizePath } from '@nx/devkit/utils';
+import { NX_VERSION } from '@nx/devkit/generators';
 import {
-  joinPathFragments,
-  normalizePath,
-  NX_VERSION,
   ProjectGraphExternalNode,
   ProjectGraphProjectNode,
-  workspaceRoot,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import {
   AST_NODE_TYPES,
   ESLintUtils,
@@ -24,10 +23,10 @@ import {
   expandIgnoredCircularDependencies,
   findFilesInCircularPath,
   findFilesWithDynamicImports,
-  hasIgnoreServerInputsDirective,
   isProjectGraphProjectNode,
-  isRelativePath,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/project-graph';
+import { hasIgnoreServerInputsDirective } from '@nx/devkit/internals/graph-plugins';
+import { isRelativePath } from '@nx/devkit/internals/utils';
 import {
   findSplitTargets,
   splitTargetsApply,

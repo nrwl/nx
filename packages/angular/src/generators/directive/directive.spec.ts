@@ -3,7 +3,7 @@ import {
   readProjectConfiguration,
   updateProjectConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import type { AngularProjectConfiguration } from '../../utils/types';
 import { directiveGenerator } from './directive';

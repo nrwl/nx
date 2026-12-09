@@ -5,8 +5,8 @@ import {
   readJson,
   readNxJson,
   type Tree,
-} from '@nx/devkit';
-import { readTargetDefaultsForTarget } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { readTargetDefaultsForTarget } from '@nx/devkit/internals/generators';
 import { esbuildVersion } from '../../utils/versions';
 
 const BUNDLE_RULES_EXECUTOR = '@nx/conformance:bundle-rules';

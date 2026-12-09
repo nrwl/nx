@@ -3,7 +3,8 @@ import { existsSync } from 'node:fs';
 import { platform } from 'os';
 import { join } from 'path';
 import * as pc from 'picocolors';
-import { GeneratorCallback, logger } from '@nx/devkit';
+import { GeneratorCallback } from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
 
 const podInstallErrorMessage = `
 Running ${pc.bold('pod install')} failed, see above.

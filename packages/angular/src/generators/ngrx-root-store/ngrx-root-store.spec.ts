@@ -1,7 +1,7 @@
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
-import type { Tree } from '@nx/devkit';
-import { readJson } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { readJson } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { ngrxVersion } from '../../utils/versions';
 import { generateTestApplication } from '../utils/testing';

@@ -2,11 +2,11 @@ import {
   formatFiles,
   getProjects,
   readNxJson,
-  type ProjectConfiguration,
   type Tree,
   updateNxJson,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { type ProjectConfiguration } from '@nx/devkit/workspace';
 
 const GENERATOR_NAME = '@nx/jest:configuration';
 const PACKAGE = '@nx/jest';

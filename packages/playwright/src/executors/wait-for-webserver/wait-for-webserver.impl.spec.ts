@@ -11,7 +11,8 @@ import {
   setDefaultAutoSelectFamily,
 } from 'node:net';
 import type { AddressInfo } from 'node:net';
-import { logger, type ExecutorContext } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
+import { type ExecutorContext } from '@nx/devkit/executors';
 import waitForWebserverExecutor from './wait-for-webserver.impl';
 
 // Replaces the module registry entry rather than spying on the namespace, which

@@ -1,4 +1,4 @@
-import { type Tree, readNxJson, updateNxJson } from '@nx/devkit';
+import { type Tree, readNxJson, updateNxJson } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migration from './update-executor-lint-inputs';
 

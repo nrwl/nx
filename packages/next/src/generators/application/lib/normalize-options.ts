@@ -1,8 +1,9 @@
-import { joinPathFragments, Tree } from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { Tree } from '@nx/devkit/generators';
 import {
   determineProjectNameAndRootOptions,
   ensureRootProjectName,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import { assertValidStyle } from '@nx/react';
 import { Schema } from '../schema';
 import { normalizeLinterOption, isUsingTsSolutionSetup } from '@nx/js/internal';

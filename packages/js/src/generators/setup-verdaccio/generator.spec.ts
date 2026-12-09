@@ -1,11 +1,11 @@
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { Tree, readJson, updateJson } from '@nx/devkit';
+import { Tree, readJson, updateJson } from '@nx/devkit/generators';
 
 import generator from './generator';
 import { SetupVerdaccioGeneratorSchema } from './schema';
-import { PackageJson } from '@nx/devkit/internal';
+import { PackageJson } from '@nx/devkit/internals/utils';
 import { createRequire } from 'node:module';
 
 const { load }: { load: (content: string) => unknown } =

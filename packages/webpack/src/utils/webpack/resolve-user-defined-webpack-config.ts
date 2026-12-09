@@ -1,4 +1,4 @@
-import { clearRequireCache } from '@nx/devkit/internal';
+import { clearRequireCache } from '@nx/devkit/internals/graph-plugins';
 import { loadTsFile } from '@nx/js/internal';
 import { createRequire } from 'node:module';
 

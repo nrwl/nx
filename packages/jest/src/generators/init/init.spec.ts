@@ -1,12 +1,8 @@
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
-import {
-  type NxJsonConfiguration,
-  readJson,
-  type Tree,
-  updateJson,
-} from '@nx/devkit';
-import { filterUsingGlobPatterns } from '@nx/devkit/internal';
+import { type NxJsonConfiguration } from '@nx/devkit/workspace';
+import { readJson, type Tree, updateJson } from '@nx/devkit/generators';
+import { filterUsingGlobPatterns } from '@nx/devkit/internals/executors';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { jestConfigExtensions } from '../../utils/config/config-file';
 import { jestInitGenerator } from './init';

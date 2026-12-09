@@ -1,12 +1,12 @@
 import {
   addDependenciesToPackageJson,
   installPackagesTask,
-  ProjectConfiguration,
   readJson,
   readProjectConfiguration,
   Tree,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
 import { join } from 'path';
 import { assertSupportedTypescriptVersion } from '../../utils/assert-supported-typescript-version';
 import { addSwcConfig } from '../../utils/swc/add-swc-config';

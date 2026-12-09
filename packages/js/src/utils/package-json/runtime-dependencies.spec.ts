@@ -1,6 +1,6 @@
 import { readRuntimeDependencies } from './runtime-dependencies';
 
-vi.mock('@nx/devkit/internal', () => ({
+vi.mock('@nx/devkit/internals/utils', () => ({
   readModulePackageJson: (name: string) => ({
     packageJson:
       name === 'aliased-dependency'

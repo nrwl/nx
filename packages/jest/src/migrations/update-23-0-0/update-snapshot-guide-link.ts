@@ -1,4 +1,4 @@
-import { formatFiles, globAsync, type Tree } from '@nx/devkit';
+import { formatFiles, globAsync, type Tree } from '@nx/devkit/generators';
 
 const OLD_HEADER = '// Jest Snapshot v1, https://goo.gl/fbAQLP';
 const NEW_HEADER =

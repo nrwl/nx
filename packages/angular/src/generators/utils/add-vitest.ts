@@ -3,9 +3,6 @@ import {
   ensurePackage,
   type GeneratorCallback,
   getDependencyVersionFromPackageJson,
-  joinPathFragments,
-  logger,
-  offsetFromRoot,
   readNxJson,
   readProjectConfiguration,
   runTasksInSerial,
@@ -14,13 +11,16 @@ import {
   updateNxJson,
   updateProjectConfiguration,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, logger, offsetFromRoot } from '@nx/devkit/utils';
 import {
   findTargetDefault,
-  getDeclaredPackageVersion,
   upsertTargetDefault,
+} from '@nx/devkit/internals/generators';
+import {
+  getDeclaredPackageVersion,
   readModulePackageJson,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/utils';
 import { gte, intersects, satisfies, valid, validRange } from 'semver';
 import { nxVersion, oxcProjectRuntimeVersion } from '../../utils/versions';
 import { acknowledgeAngularBuildScripts } from './acknowledge-build-scripts';

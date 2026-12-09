@@ -1,5 +1,5 @@
-import type { Tree } from '@nx/devkit';
-import { names } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { names } from '@nx/devkit/utils';
 import type { SourceFile } from 'typescript';
 import {
   addImportToModule,
@@ -11,7 +11,7 @@ import { addProviderToRoute } from '../../../utils/nx-devkit/route-utils';
 import type { NormalizedNgRxFeatureStoreGeneratorOptions } from './normalize-options';
 import { ensureTypescript } from '@nx/js/internal';
 import { insertImport } from '@nx/js';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 
 let tsModule: TypescriptAst;
 

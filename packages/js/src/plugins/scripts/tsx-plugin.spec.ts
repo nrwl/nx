@@ -1,5 +1,5 @@
-import type { CreateNodesContext } from '@nx/devkit';
-import { globWithWorkspaceContext } from '@nx/devkit/internal';
+import type { CreateNodesContext } from '@nx/devkit/graph-plugins';
+import { globWithWorkspaceContext } from '@nx/devkit/internals/workspace';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { createNodes } from './tsx-plugin';
 

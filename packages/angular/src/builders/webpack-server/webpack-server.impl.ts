@@ -1,10 +1,7 @@
 import type { BuilderContext } from '@angular-devkit/architect';
 import type { ServerBuilderOutput } from '@angular-devkit/build-angular';
-import {
-  joinPathFragments,
-  normalizePath,
-  targetToTargetString,
-} from '@nx/devkit';
+import { joinPathFragments, normalizePath } from '@nx/devkit/utils';
+import { targetToTargetString } from '@nx/devkit/executors';
 import { existsSync } from 'fs';
 import { relative } from 'path';
 import { Observable, from } from 'rxjs';

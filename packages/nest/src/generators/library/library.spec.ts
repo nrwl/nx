@@ -1,4 +1,4 @@
-import * as devkit from '@nx/devkit';
+import * as devkit from '@nx/devkit/generators';
 import type { MockInstance } from 'vitest';
 import {
   getProjects,
@@ -7,7 +7,7 @@ import {
   updateJson,
   writeJson,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { libraryGenerator } from './library';
 

@@ -4,8 +4,8 @@ import {
   readJson,
   readNxJson,
   type Tree,
-} from '@nx/devkit';
-import { getInstalledPackageVersionFromTree } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { getInstalledPackageVersionFromTree } from '@nx/devkit/internals/utils';
 import { acknowledgeAngularBuildScripts } from '../../generators/utils/acknowledge-build-scripts';
 import { getInstalledAngularVersion } from '../../generators/utils/version-utils';
 

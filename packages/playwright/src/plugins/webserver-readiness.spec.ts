@@ -7,7 +7,7 @@ import {
 } from 'node:fs';
 import { cpus, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as devkitInternal from '@nx/devkit/internal';
+import * as devkitInternal from '@nx/devkit/internals/executors';
 import {
   mockCjsModule,
   unmockCjsModule,
@@ -660,7 +660,7 @@ describe('loadConfigWithProbeEnv', () => {
   // load is in flight: it applies one itself, through the same call the
   // plugin worker makes.
   const applyClientEnv = `require(${JSON.stringify(
-    require.resolve('@nx/devkit/internal')
+    require.resolve('@nx/devkit/internals/executors')
   )}).applyDaemonEnvFromClient`;
 
   const writeConfig = (name: string, body: string): string => {
@@ -673,10 +673,14 @@ describe('loadConfigWithProbeEnv', () => {
     dir = realpathSync(mkdtempSync(join(tmpdir(), 'pw-load-probe-env-')));
     // The config's `require` would load a second copy of the module with its
     // own apply state; hand it the instance the source under test reads.
-    mockCjsModule(import.meta.url, '@nx/devkit/internal', devkitInternal);
+    mockCjsModule(
+      import.meta.url,
+      '@nx/devkit/internals/executors',
+      devkitInternal
+    );
   });
   afterAll(() => {
-    unmockCjsModule(import.meta.url, '@nx/devkit/internal');
+    unmockCjsModule(import.meta.url, '@nx/devkit/internals/executors');
     rmSync(dir, { recursive: true, force: true });
   });
   beforeEach(() => {

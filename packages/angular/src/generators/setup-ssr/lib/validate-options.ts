@@ -1,5 +1,5 @@
-import type { Tree } from '@nx/devkit';
-import { readProjectConfiguration } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { readProjectConfiguration } from '@nx/devkit/generators';
 import { validateProject as validateExistingProject } from '../../utils/validations';
 import type { Schema } from '../schema';
 

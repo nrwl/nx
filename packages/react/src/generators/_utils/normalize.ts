@@ -1,5 +1,6 @@
-import { names, Tree } from '@nx/devkit';
-import { determineProjectNameAndRootOptions } from '@nx/devkit/internal';
+import { names } from '@nx/devkit/utils';
+import { Tree } from '@nx/devkit/generators';
+import { determineProjectNameAndRootOptions } from '@nx/devkit/internals/generators';
 
 export type SupportedBundler = 'vite' | 'rsbuild' | 'rspack';
 export type SupportedSurface = 'consumer' | 'provider';

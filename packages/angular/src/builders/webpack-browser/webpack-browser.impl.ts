@@ -1,10 +1,6 @@
-import {
-  joinPathFragments,
-  normalizePath,
-  ProjectGraph,
-  readCachedProjectGraph,
-  targetToTargetString,
-} from '@nx/devkit';
+import { joinPathFragments, normalizePath } from '@nx/devkit/utils';
+import { ProjectGraph, readCachedProjectGraph } from '@nx/devkit/project-graph';
+import { targetToTargetString } from '@nx/devkit/executors';
 import type { DependentBuildableProjectNode } from '@nx/js/internal';
 import { existsSync } from 'fs';
 import { relative } from 'path';
@@ -13,7 +9,8 @@ import { switchMap } from 'rxjs/operators';
 import { assertPackageIsInstalled } from '../../executors/utilities/builder-package';
 import { createTmpTsConfigForBuildableLibs } from '../utilities/buildable-libs';
 import type { BrowserBuilderSchema } from './schema';
-import { isNpmProject, getDependencyConfigs } from '@nx/devkit/internal';
+import { isNpmProject } from '@nx/devkit/internals/project-graph';
+import { getDependencyConfigs } from '@nx/devkit/internals/executors';
 // This is required to ensure that the webpack version used by the Module Federation is the same as the one used by the builders.
 const Module = require('module');
 

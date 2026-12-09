@@ -2,7 +2,7 @@ import {
   detectFormatterInTree,
   oxfmtConfigFiles,
   prettierConfigFiles,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 
 /**
  * `@nx/js` inherits `@nx/devkit`'s `nx` peer, which spans a major either

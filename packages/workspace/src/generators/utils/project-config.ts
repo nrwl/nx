@@ -1,9 +1,6 @@
-import {
-  joinPathFragments,
-  workspaceRoot,
-  type ProjectConfiguration,
-  type Tree,
-} from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { workspaceRoot, type ProjectConfiguration } from '@nx/devkit/workspace';
+import { type Tree } from '@nx/devkit/generators';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 

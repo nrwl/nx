@@ -1,10 +1,10 @@
 import {
   formatFiles,
-  joinPathFragments,
   readJson,
   type Tree,
   updateJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { allProjectTargets, allTargetOptions } from '../../utils/targets';
 import { getProjectsFilteredByDependencies } from '../utils/projects';
 

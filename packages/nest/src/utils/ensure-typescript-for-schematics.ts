@@ -1,8 +1,8 @@
-import type { GeneratorCallback, Tree } from '@nx/devkit';
+import type { GeneratorCallback, Tree } from '@nx/devkit/generators';
 import {
   addDependenciesToPackageJson,
   getDependencyVersionFromPackageJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { isTypescriptVersionAtLeast, typescriptVersion } from '@nx/js/internal';
 import { coerce } from 'semver';
 

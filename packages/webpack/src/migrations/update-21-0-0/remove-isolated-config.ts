@@ -1,10 +1,10 @@
-import { forEachExecutorOptions } from '@nx/devkit/internal';
+import { forEachExecutorOptions } from '@nx/devkit/internals/generators';
 import {
   formatFiles,
   readProjectConfiguration,
   Tree,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { WebpackExecutorOptions } from '../../executors/webpack/schema';
 
 type LegacyWebpackExecutorOptions = WebpackExecutorOptions & {

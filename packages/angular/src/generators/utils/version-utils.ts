@@ -1,12 +1,12 @@
 import {
   getDependencyVersionFromPackageJson,
-  readJsonFile,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { readJsonFile } from '@nx/devkit/utils';
 import {
   getDeclaredPackageVersion,
   getInstalledPackageVersionFromTree,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/utils';
 import { join } from 'path';
 import { coerce, lt, major, satisfies, subset, validRange } from 'semver';
 import {

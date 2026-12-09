@@ -2,10 +2,10 @@ import {
   addProjectConfiguration,
   readNxJson,
   readProjectConfiguration,
-  type TargetDefaults,
   type Tree,
   updateNxJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { type TargetDefaults } from '@nx/devkit/workspace';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import prefixReportsDirectoryWithProjectRoot from './prefix-reports-directory-with-project-root';
 

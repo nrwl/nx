@@ -1,12 +1,8 @@
-import {
-  getInstalledPackageVersion,
-  loadConfigFile,
-} from '@nx/devkit/internal';
-import {
-  getPackageManagerCommand,
-  output,
-  type ExecutorContext,
-} from '@nx/devkit';
+import { getInstalledPackageVersion } from '@nx/devkit/internals/utils';
+import { loadConfigFile } from '@nx/devkit/internals/graph-plugins';
+import { getPackageManagerCommand } from '@nx/devkit/workspace';
+import { output } from '@nx/devkit/utils';
+import { type ExecutorContext } from '@nx/devkit/executors';
 import type { PlaywrightTestConfig } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';

@@ -3,9 +3,9 @@ import {
   readJson,
   readProjectConfiguration,
   updateJson,
-  type NxJsonConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { type NxJsonConfiguration } from '@nx/devkit/workspace';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migration from './rename-test-path-pattern';
 

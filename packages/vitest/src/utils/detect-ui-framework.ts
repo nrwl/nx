@@ -1,4 +1,4 @@
-import { createProjectGraphAsync } from '@nx/devkit';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
 
 const ANGULAR_NPM_SCOPE = 'angular';
 const ANGULAR_DEPS = ['@nx/angular'];

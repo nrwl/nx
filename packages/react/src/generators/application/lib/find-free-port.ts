@@ -1,4 +1,4 @@
-import { getProjects, Tree } from '@nx/devkit';
+import { getProjects, Tree } from '@nx/devkit/generators';
 
 export function findFreePort(host: Tree) {
   const projects = getProjects(host);

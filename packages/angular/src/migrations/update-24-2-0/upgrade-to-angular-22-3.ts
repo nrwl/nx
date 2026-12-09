@@ -3,8 +3,8 @@ import {
   formatFiles,
   readJson,
   type Tree,
-} from '@nx/devkit';
-import { getDeclaredPackageVersion } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { getDeclaredPackageVersion } from '@nx/devkit/internals/utils';
 import { satisfies } from 'semver';
 
 // Keep these versions pinned; versions.ts advances to later Angular versions.

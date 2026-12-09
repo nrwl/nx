@@ -3,9 +3,11 @@ import {
   readNxJson,
   readProjectConfiguration,
   updateNxJson,
+} from '@nx/devkit/generators';
+import {
   type TargetConfiguration,
   type TargetDefaults,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import update from './add-ready-when-signal';
 

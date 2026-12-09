@@ -3,31 +3,35 @@ import {
   calculateHashesForCreateNodes,
   getNamedInputs,
   PluginCache,
-  hashObject,
-  workspaceDataDirectory,
   deriveGroupNameFromTarget,
-  getFilesInDirectoryUsingContext,
-  globWithWorkspaceContext,
-  quoteShellArg,
   retryOnRequireEsmRace,
+} from '@nx/devkit/internals/graph-plugins';
+import {
+  hashObject,
+  quoteShellArg,
   createConfigFileTargetResolver,
   assertUniqueConfigTargetNames,
   type ConfigFileEntry,
   type ConfigFileTargetNames,
   type ConfigFileTargets,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/utils';
 import {
-  escapeGlob,
+  workspaceDataDirectory,
+  getFilesInDirectoryUsingContext,
+  globWithWorkspaceContext,
+} from '@nx/devkit/internals/workspace';
+import { escapeGlob, joinPathFragments, normalizePath } from '@nx/devkit/utils';
+import {
   CreateNodesContext,
   createNodesFromFiles,
   CreateNodes,
+} from '@nx/devkit/graph-plugins';
+import {
   detectPackageManager,
   getPackageManagerCommand,
-  joinPathFragments,
-  normalizePath,
   ProjectConfiguration,
   TargetConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 import { getLockFileName, getRootTsConfigFileName } from '@nx/js';
 import {
   walkTsconfigExtendsChain,

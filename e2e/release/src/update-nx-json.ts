@@ -1,4 +1,5 @@
-import { type NxJsonConfiguration, writeJsonFile } from '@nx/devkit';
+import { type NxJsonConfiguration } from '@nx/devkit/workspace';
+import { writeJsonFile } from '@nx/devkit/utils';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';

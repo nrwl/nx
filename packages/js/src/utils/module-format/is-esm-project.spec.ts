@@ -1,5 +1,5 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { updateJson, writeJson, type Tree } from '@nx/devkit';
+import { updateJson, writeJson, type Tree } from '@nx/devkit/generators';
 import { isEsmProject } from './is-esm-project';
 
 describe('isEsmProject', () => {

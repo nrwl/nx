@@ -1,6 +1,6 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { getRspackE2EWebServerInfo } from './e2e-web-server-info-utils';
-import { type Tree, readNxJson, updateNxJson } from '@nx/devkit';
+import { type Tree, readNxJson, updateNxJson } from '@nx/devkit/generators';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 
 describe('getRspackE2EWebServerInfo', () => {

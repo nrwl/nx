@@ -1,23 +1,25 @@
 import type {
   ProjectConfiguration,
   TargetConfiguration,
-  Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import type { Tree } from '@nx/devkit/generators';
 import {
   getProjects,
   globAsync,
-  joinPathFragments,
   readJson,
   readNxJson,
   readProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import {
   buildPackageJsonPatterns,
   buildPackageJsonWorkspacesMatcher,
   findMatchingConfigFiles,
+} from '@nx/devkit/internals/graph-plugins';
+import {
   readApplicableTargetDefaults,
   toNewFormat,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import { statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import * as posix from 'node:path/posix';

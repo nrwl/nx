@@ -1,4 +1,8 @@
-import { formatFiles, visitNotIgnoredFiles, type Tree } from '@nx/devkit';
+import {
+  formatFiles,
+  visitNotIgnoredFiles,
+  type Tree,
+} from '@nx/devkit/generators';
 import { basename } from 'node:path';
 import {
   applyEdits,

@@ -1,8 +1,8 @@
-import { Tree } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
 import {
   determineProjectNameAndRootOptions,
   ensureRootProjectName,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import { NormalizedSchema, Schema } from '../schema';
 import { normalizeLinterOption, isUsingTsSolutionSetup } from '@nx/js/internal';
 

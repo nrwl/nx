@@ -1,11 +1,12 @@
-import { ExecutorContext, workspaceRoot } from '@nx/devkit';
+import { ExecutorContext } from '@nx/devkit/executors';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { GradleExecutorSchema } from './schema';
 import {
   findGradlewFile,
   getCustomGradleExecutableDirectoryFromPlugin,
 } from '../../utils/exec-gradle';
 import { dirname, join } from 'node:path';
-import { runCommandsExecutor as runCommandsImpl } from '@nx/devkit/internal';
+import { runCommandsExecutor as runCommandsImpl } from '@nx/devkit/internals/executors';
 import { getExcludeTasksFromTaskGraph } from './get-exclude-task';
 
 export default async function gradleExecutor(

@@ -1,4 +1,4 @@
-import { output, logger } from 'nx/src/devkit-exports';
+import { output, logger } from '../../nx/devkit-exports/utils';
 
 interface AggregateLogOptions {
   project: string;

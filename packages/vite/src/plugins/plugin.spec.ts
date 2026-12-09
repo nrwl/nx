@@ -1,10 +1,10 @@
 import type { Mock } from 'vitest';
-import { CreateNodesContext } from '@nx/devkit';
+import { CreateNodesContext } from '@nx/devkit/graph-plugins';
 import { createNodesV2 } from './plugin';
 import { loadViteDynamicImport } from '../utils/executor-utils';
 import { isUsingTsSolutionSetup } from '@nx/js/internal';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
-import { emitPluginWorkerLog } from '@nx/devkit/internal';
+import { emitPluginWorkerLog } from '@nx/devkit/internals/graph-plugins';
 
 vi.mock('../utils/executor-utils', () => ({
   loadViteDynamicImport: vi.fn().mockResolvedValue({
@@ -12,8 +12,8 @@ vi.mock('../utils/executor-utils', () => ({
   }),
 }));
 
-vi.mock('@nx/devkit/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit/internal')),
+vi.mock('@nx/devkit/internals/graph-plugins', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/graph-plugins')),
   emitPluginWorkerLog: vi.fn(),
 }));
 

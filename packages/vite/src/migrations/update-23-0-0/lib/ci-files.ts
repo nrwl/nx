@@ -1,4 +1,4 @@
-import { visitNotIgnoredFiles, type Tree } from '@nx/devkit';
+import { visitNotIgnoredFiles, type Tree } from '@nx/devkit/generators';
 import picomatch = require('picomatch');
 
 // Common CI provider configs. Mechanical edits inside YAML are risky

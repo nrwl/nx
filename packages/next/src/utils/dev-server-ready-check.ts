@@ -3,7 +3,7 @@ import {
   getServerAddress,
   runReadyCheck,
   type ServerAddress,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/executors';
 
 /**
  * Where `next dev` and `next start` listen, given the task's options and env.

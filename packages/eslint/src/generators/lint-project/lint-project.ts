@@ -1,11 +1,7 @@
 import {
   addDependenciesToPackageJson,
-  createProjectGraphAsync,
   formatFiles,
   GeneratorCallback,
-  NxJsonConfiguration,
-  offsetFromRoot,
-  ProjectConfiguration,
   readJson,
   readProjectConfiguration,
   runTasksInSerial,
@@ -14,7 +10,13 @@ import {
   updateProjectConfiguration,
   writeJson,
   getProjects,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
+import {
+  NxJsonConfiguration,
+  ProjectConfiguration,
+} from '@nx/devkit/workspace';
+import { offsetFromRoot } from '@nx/devkit/utils';
 
 import { Linter as LinterEnum, LinterType } from '../utils/linter';
 import {

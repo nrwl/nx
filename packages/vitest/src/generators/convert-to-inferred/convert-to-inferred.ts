@@ -1,16 +1,16 @@
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
 import {
-  createProjectGraphAsync,
   formatFiles,
   readProjectConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import {
   convertWithUninferredTargetsRewritten,
   mappedConfigFileName,
   migrateProjectExecutorsToPlugin,
   NoTargetsToMigrateError,
   readResolvedTarget,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import { createNodesV2, VitestPluginOptions } from '../../plugins/plugin';
 import {
   vitestConfigRewrite,

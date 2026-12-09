@@ -1,12 +1,5 @@
-import {
-  generateFiles,
-  joinPathFragments,
-  names,
-  offsetFromRoot,
-  toJS,
-  Tree,
-  writeJson,
-} from '@nx/devkit';
+import { generateFiles, toJS, Tree, writeJson } from '@nx/devkit/generators';
+import { joinPathFragments, names, offsetFromRoot } from '@nx/devkit/utils';
 import { getRelativePathToRootTsConfig } from '@nx/js';
 
 import { NormalizedSchema } from '../schema';

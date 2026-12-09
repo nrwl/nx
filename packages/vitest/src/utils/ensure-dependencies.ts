@@ -1,11 +1,11 @@
 import {
   addDependenciesToPackageJson,
-  detectPackageManager,
   getDependencyVersionFromPackageJson,
-  logger,
   type GeneratorCallback,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import { logger } from '@nx/devkit/utils';
 import { acknowledgeSwcBuildScripts } from '@nx/js/internal';
 import { coerce, major } from 'semver';
 import {

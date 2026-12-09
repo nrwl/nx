@@ -2,13 +2,13 @@ import {
   addDependenciesToPackageJson,
   formatFiles,
   type GeneratorCallback,
-  logger,
-  type NxJsonConfiguration,
   runTasksInSerial,
   type Tree,
   updateJson,
-} from '@nx/devkit';
-import { getVcsRemoteInfo } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
+import { type NxJsonConfiguration } from '@nx/devkit/workspace';
+import { getVcsRemoteInfo } from '@nx/devkit/internals/workspace';
 import { nxVersion } from '../../utils/versions';
 import type { InitGeneratorSchema } from './schema';
 

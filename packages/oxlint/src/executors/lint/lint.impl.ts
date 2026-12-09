@@ -1,4 +1,4 @@
-import type { ExecutorContext } from '@nx/devkit';
+import type { ExecutorContext } from '@nx/devkit/executors';
 import { runLintTasks } from './run-lint-tasks.js';
 import type { LintExecutorSchema } from './schema.js';
 

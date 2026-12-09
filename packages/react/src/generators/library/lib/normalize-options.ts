@@ -1,14 +1,9 @@
 import {
   determineProjectNameAndRootOptions,
   ensureRootProjectName,
-} from '@nx/devkit/internal';
-import {
-  readProjectConfiguration,
-  joinPathFragments,
-  logger,
-  normalizePath,
-  Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/internals/generators';
+import { readProjectConfiguration, Tree } from '@nx/devkit/generators';
+import { joinPathFragments, logger, normalizePath } from '@nx/devkit/utils';
 import { assertValidStyle } from '../../../utils/assertion';
 import { NormalizedSchema, Schema } from '../schema';
 import {

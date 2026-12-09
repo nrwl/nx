@@ -3,10 +3,12 @@ import {
   readJson,
   readProjectConfiguration,
   updateJson,
+  type Tree,
+} from '@nx/devkit/generators';
+import {
   type NxJsonConfiguration,
   type TargetConfiguration,
-  type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migration from './rename-ssr-experimental-platform';
 

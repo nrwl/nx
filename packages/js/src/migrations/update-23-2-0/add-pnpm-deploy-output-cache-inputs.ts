@@ -1,4 +1,4 @@
-import { formatFiles, type Tree } from '@nx/devkit';
+import { formatFiles, type Tree } from '@nx/devkit/generators';
 import { addDeployOutputCacheInputsToBuildTargets } from '../../utils/deploy-output-cache-inputs';
 import { PNPM_INSTALL_SETTINGS_INPUTS } from '../../utils/pnpm-install-settings-inputs';
 

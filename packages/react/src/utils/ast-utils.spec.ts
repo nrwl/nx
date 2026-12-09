@@ -1,8 +1,8 @@
 import * as utils from './ast-utils';
-import { ensureTypescript } from '@nx/devkit/internal';
+import { ensureTypescript } from '@nx/devkit/internals/utils';
 import type * as ts from 'typescript';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { applyChangesToString, Tree } from '@nx/devkit';
+import { applyChangesToString, Tree } from '@nx/devkit/generators';
 
 const tsModule = ensureTypescript();
 

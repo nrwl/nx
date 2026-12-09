@@ -1,14 +1,17 @@
-import { addBuildTargetDefaults, type PackageJson } from '@nx/devkit/internal';
+import { addBuildTargetDefaults } from '@nx/devkit/internals/generators';
+import { type PackageJson } from '@nx/devkit/internals/utils';
 import {
   addProjectConfiguration,
-  joinPathFragments,
-  ProjectConfiguration,
   readNxJson,
-  TargetConfiguration,
   Tree,
   updateNxJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import {
+  ProjectConfiguration,
+  TargetConfiguration,
+} from '@nx/devkit/workspace';
 import {
   addDeployOutputCacheInputs,
   BUN_INSTALL_SETTINGS_INPUTS,

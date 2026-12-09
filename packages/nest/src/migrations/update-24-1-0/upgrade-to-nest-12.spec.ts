@@ -4,7 +4,7 @@ import {
   readProjectConfiguration,
   updateJson,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { typescriptVersion } from '@nx/js/internal';
 import migration from './upgrade-to-nest-12';

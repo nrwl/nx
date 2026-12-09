@@ -1,9 +1,7 @@
-import { joinPathFragments, type Tree } from '@nx/devkit';
-import {
-  ensureTypescript,
-  getSyntaxErrors,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { type Tree } from '@nx/devkit/generators';
+import { ensureTypescript } from '@nx/devkit/internals/utils';
+import { getSyntaxErrors, type TypescriptAst } from '@nx/devkit/internals/js';
 import { ESLint } from 'eslint';
 import type {
   ArrayLiteralExpression,

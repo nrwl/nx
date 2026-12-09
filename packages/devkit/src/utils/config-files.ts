@@ -1,4 +1,4 @@
-import { logger } from 'nx/src/devkit-exports';
+import { logger } from '../nx/devkit-exports/utils';
 
 export interface ConfigFileNamePatterns {
   /** Config file names the plugin infers its default target from. */

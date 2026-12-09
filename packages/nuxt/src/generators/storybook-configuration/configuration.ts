@@ -1,11 +1,11 @@
 import {
   formatFiles,
-  joinPathFragments,
   readProjectConfiguration,
   runTasksInSerial,
   Tree,
   updateJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { storybookConfigurationGenerator as vueStorybookConfigurationGenerator } from '@nx/vue';
 import { Schema } from './schema';
 import { assertSupportedNuxtVersion } from '../../utils/assert-supported-nuxt-version';

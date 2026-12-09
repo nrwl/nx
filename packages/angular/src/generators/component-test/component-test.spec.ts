@@ -4,7 +4,7 @@ import {
   assertMinimumCypressVersion,
   getInstalledCypressMajorVersion,
 } from '@nx/cypress/internal';
-import { readJson, Tree, updateJson } from '@nx/devkit';
+import { readJson, Tree, updateJson } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { UnitTestRunner } from '../../utils/test-runners';
 import { componentGenerator } from '../component/component';

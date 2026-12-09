@@ -1,16 +1,16 @@
 import {
   addProjectConfiguration,
   readJson,
-  type ProjectConfiguration,
-  type ProjectGraph,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { type ProjectConfiguration } from '@nx/devkit/workspace';
+import { type ProjectGraph } from '@nx/devkit/project-graph';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migrateWithMfImport from './migrate-with-mf-import-to-new-package';
 
 let projectGraph: ProjectGraph;
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
   createProjectGraphAsync: () => Promise.resolve(projectGraph),
 }));
 

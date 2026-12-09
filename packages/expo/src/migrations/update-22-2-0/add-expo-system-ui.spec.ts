@@ -1,4 +1,8 @@
-import { Tree, addProjectConfiguration, writeJson } from '@nx/devkit';
+import {
+  Tree,
+  addProjectConfiguration,
+  writeJson,
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import update from './add-expo-system-ui';
 

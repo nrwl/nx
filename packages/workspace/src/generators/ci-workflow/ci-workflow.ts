@@ -1,23 +1,22 @@
 import {
   detectPackageManager,
   type ExpandedPluginConfiguration,
+  getPackageManagerCommand,
+  NxJsonConfiguration,
+} from '@nx/devkit/workspace';
+import {
   formatFiles,
   generateFiles,
-  getPackageManagerCommand,
-  names,
-  NxJsonConfiguration,
   readJson,
   Tree,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { names } from '@nx/devkit/utils';
 import { deduceDefaultBase } from '../../utilities/default-base';
 import { join } from 'path';
 import { isUsingTsSolutionSetup } from '../../utilities/typescript/ts-solution-setup';
-import {
-  getInstalledPackageVersionFromTree,
-  getNxCloudUrl,
-  isNxCloudUsed,
-} from '@nx/devkit/internal';
+import { getInstalledPackageVersionFromTree } from '@nx/devkit/internals/utils';
+import { getNxCloudUrl, isNxCloudUsed } from '@nx/devkit/internals/workspace';
 import { satisfies } from 'semver';
 
 function getNxCloudRecordCommand(

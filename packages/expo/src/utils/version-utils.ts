@@ -1,9 +1,9 @@
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
 import {
-  createProjectGraphAsync,
   getDependencyVersionFromPackageJson,
   type Tree,
-} from '@nx/devkit';
-import { getInstalledPackageVersionFromGraph } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { getInstalledPackageVersionFromGraph } from '@nx/devkit/internals/utils';
 import { clean, coerce, major } from 'semver';
 import {
   // v56 versions

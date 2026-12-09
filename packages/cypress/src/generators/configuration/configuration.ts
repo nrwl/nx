@@ -2,27 +2,27 @@ import {
   resolveImportPath,
   isInteractive,
   textPrompt,
-  PackageJson,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
+import { PackageJson } from '@nx/devkit/internals/utils';
 import {
   addDependenciesToPackageJson,
-  createProjectGraphAsync,
   formatFiles,
   generateFiles,
   GeneratorCallback,
-  joinPathFragments,
-  logger,
-  offsetFromRoot,
-  parseTargetString,
-  ProjectConfiguration,
-  ProjectGraph,
   readProjectConfiguration,
   runTasksInSerial,
   toJS,
   Tree,
   updateJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import {
+  createProjectGraphAsync,
+  ProjectGraph,
+} from '@nx/devkit/project-graph';
+import { joinPathFragments, logger, offsetFromRoot } from '@nx/devkit/utils';
+import { parseTargetString } from '@nx/devkit/executors';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
 import {
   LinterType,
   getRelativePathToRootTsConfig,

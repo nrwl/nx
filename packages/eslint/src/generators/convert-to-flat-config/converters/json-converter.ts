@@ -1,5 +1,7 @@
-import { joinPathFragments, logger, Tree, names } from '@nx/devkit';
-import { ensureTypescript, type TypescriptAst } from '@nx/devkit/internal';
+import { joinPathFragments, logger, names } from '@nx/devkit/utils';
+import { Tree } from '@nx/devkit/generators';
+import { ensureTypescript } from '@nx/devkit/internals/utils';
+import { type TypescriptAst } from '@nx/devkit/internals/js';
 import { ESLint } from 'eslint';
 import type {
   Expression,

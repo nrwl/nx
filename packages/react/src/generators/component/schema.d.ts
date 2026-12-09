@@ -1,4 +1,4 @@
-import type { FileExtensionType } from '@nx/devkit/internal';
+import type { FileExtensionType } from '@nx/devkit/internals/generators';
 import { SupportedStyles } from '../../../typings/style';
 
 export interface Schema {

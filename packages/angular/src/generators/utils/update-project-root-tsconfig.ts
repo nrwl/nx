@@ -1,4 +1,4 @@
-import { updateJson, type Tree } from '@nx/devkit';
+import { updateJson, type Tree } from '@nx/devkit/generators';
 import { getTsConfigBaseOptions } from '@nx/js/internal';
 
 export { extractTsConfigBase } from '@nx/js';

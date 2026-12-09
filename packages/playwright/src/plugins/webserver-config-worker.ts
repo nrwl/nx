@@ -1,4 +1,4 @@
-import { loadConfigFile } from '@nx/devkit/internal';
+import { loadConfigFile } from '@nx/devkit/internals/graph-plugins';
 import type { PlaywrightTestConfig } from '@playwright/test';
 import { join } from 'node:path';
 import {

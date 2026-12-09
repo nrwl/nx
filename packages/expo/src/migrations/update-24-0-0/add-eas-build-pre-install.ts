@@ -1,14 +1,13 @@
 import {
   formatFiles,
   getProjects,
-  joinPathFragments,
-  offsetFromRoot,
   readJson,
   updateJson,
   type MigrationReturnObject,
   type Tree,
-} from '@nx/devkit';
-import type { PackageJson } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { joinPathFragments, offsetFromRoot } from '@nx/devkit/utils';
+import type { PackageJson } from '@nx/devkit/internals/utils';
 import {
   addEasBuildPreInstallScript,
   easBuildPreInstallScriptPath,

@@ -1,16 +1,14 @@
 import type {
   ProjectConfiguration,
   TargetConfiguration,
-  Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import type { Tree } from '@nx/devkit/generators';
+import { joinPathFragments, normalizePath } from '@nx/devkit/utils';
+import { readNxJson, updateJson, updateNxJson } from '@nx/devkit/generators';
 import {
-  joinPathFragments,
-  normalizePath,
-  readNxJson,
-  updateJson,
-  updateNxJson,
-} from '@nx/devkit';
-import { findTargetDefault, upsertTargetDefault } from '@nx/devkit/internal';
+  findTargetDefault,
+  upsertTargetDefault,
+} from '@nx/devkit/internals/generators';
 import { basename } from 'path';
 import type { Logger } from '../utilities/logger';
 import type {

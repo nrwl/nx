@@ -1,8 +1,8 @@
-import { type Tree } from '@nx/devkit';
+import { type Tree } from '@nx/devkit/generators';
 import {
   getInstalledPackageVersion,
   getResolvedPackageVersion,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/utils';
 import { join } from 'path';
 import { lt, major } from 'semver';
 import { useFlatConfig } from './flat-config';

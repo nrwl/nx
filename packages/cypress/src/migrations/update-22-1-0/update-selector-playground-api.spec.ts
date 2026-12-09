@@ -1,8 +1,5 @@
-import {
-  addProjectConfiguration,
-  type ProjectConfiguration,
-  type Tree,
-} from '@nx/devkit';
+import { addProjectConfiguration, type Tree } from '@nx/devkit/generators';
+import { type ProjectConfiguration } from '@nx/devkit/workspace';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migration from './update-selector-playground-api';
 

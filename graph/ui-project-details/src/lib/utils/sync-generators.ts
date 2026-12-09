@@ -1,5 +1,5 @@
 // nx-ignore-next-line
-import type { TargetConfiguration } from '@nx/devkit';
+import type { TargetConfiguration } from '@nx/devkit/workspace';
 
 export function getTaskSyncGenerators(
   targetConfiguration: TargetConfiguration,

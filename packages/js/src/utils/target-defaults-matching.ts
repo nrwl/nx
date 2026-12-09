@@ -1,10 +1,10 @@
+import type { ProjectGraphProjectNode } from '@nx/devkit/project-graph';
 import type {
-  ProjectGraphProjectNode,
   TargetConfiguration,
   TargetDefaultArrayEntry,
   TargetDefaults,
-} from '@nx/devkit';
-import { readTargetDefaultsForTarget } from '@nx/devkit/internal';
+} from '@nx/devkit/workspace';
+import { readTargetDefaultsForTarget } from '@nx/devkit/internals/generators';
 
 // what nx hashes for a target that declares no `inputs`
 export const DEFAULT_INPUTS = ['default', '^default'];

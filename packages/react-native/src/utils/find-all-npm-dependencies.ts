@@ -1,4 +1,4 @@
-import { ProjectGraph } from '@nx/devkit';
+import { ProjectGraph } from '@nx/devkit/project-graph';
 
 export function findAllNpmDependencies(
   graph: ProjectGraph,

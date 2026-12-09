@@ -1,4 +1,5 @@
-import { names, Tree } from '@nx/devkit';
+import { names } from '@nx/devkit/utils';
+import { Tree } from '@nx/devkit/generators';
 import { NormalizedSchema } from './normalized-schema';
 import { addRoute } from '../../../utils/nx-devkit/route-utils';
 

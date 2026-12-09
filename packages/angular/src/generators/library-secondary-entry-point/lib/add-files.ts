@@ -1,4 +1,5 @@
-import { generateFiles, joinPathFragments, names, Tree } from '@nx/devkit';
+import { generateFiles, Tree } from '@nx/devkit/generators';
+import { joinPathFragments, names } from '@nx/devkit/utils';
 import { NormalizedGeneratorOptions } from '../schema';
 
 export function addFiles(

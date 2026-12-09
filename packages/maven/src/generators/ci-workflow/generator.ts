@@ -1,16 +1,16 @@
 import {
   formatFiles,
   generateFiles,
-  names,
   readNxJson,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { names } from '@nx/devkit/utils';
 import { join } from 'path';
 import {
   getNxCloudUrl,
   isNxCloudUsed,
   deduceDefaultBase,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/workspace';
 
 function getCiCommands(ci: Schema['ci']): Command[] {
   switch (ci) {

@@ -2,7 +2,7 @@ import {
   addProjectConfiguration,
   readProjectConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migration, { continuousExecutors } from './set-continuous-option';
 
@@ -14,8 +14,8 @@ function readTargets(tree: Tree, projectName: string) {
   return targets;
 }
 
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/generators', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/generators')),
   formatFiles: vi.fn(),
 }));
 

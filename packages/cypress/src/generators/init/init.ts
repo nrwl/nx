@@ -1,20 +1,20 @@
-import {
-  acknowledgeBuildScripts,
-  addPlugin as _addPlugin,
-} from '@nx/devkit/internal';
+import { acknowledgeBuildScripts } from '@nx/devkit/internals/workspace';
+import { addPlugin as _addPlugin } from '@nx/devkit/internals/generators';
 import {
   addDependenciesToPackageJson,
-  createProjectGraphAsync,
-  detectPackageManager,
   formatFiles,
   GeneratorCallback,
-  ProjectGraph,
   readNxJson,
   removeDependenciesFromPackageJson,
   runTasksInSerial,
   Tree,
   updateNxJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import {
+  createProjectGraphAsync,
+  ProjectGraph,
+} from '@nx/devkit/project-graph';
+import { detectPackageManager } from '@nx/devkit/workspace';
 import { createNodesV2 } from '../../plugins/plugin';
 import { assertSupportedCypressVersion } from '../../utils/assert-supported-cypress-version';
 import {

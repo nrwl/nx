@@ -1,14 +1,12 @@
-import { calculateHashesForCreateNodes } from '@nx/devkit/internal';
+import { calculateHashesForCreateNodes } from '@nx/devkit/internals/graph-plugins';
 import {
   CreateNodes,
   CreateNodesContext,
   CreateNodesResult,
-  ProjectConfiguration,
-  workspaceRoot,
-  ProjectGraphExternalNode,
-  normalizePath,
-  logger,
-} from '@nx/devkit';
+} from '@nx/devkit/graph-plugins';
+import { ProjectConfiguration, workspaceRoot } from '@nx/devkit/workspace';
+import { ProjectGraphExternalNode } from '@nx/devkit/project-graph';
+import { normalizePath, logger } from '@nx/devkit/utils';
 import { dirname, isAbsolute, join } from 'node:path';
 
 import {

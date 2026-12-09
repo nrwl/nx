@@ -22,13 +22,19 @@ const mocks = {
   pluginCacheGet: vi.fn(() => undefined),
 };
 
-vi.mock('@nx/devkit/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit/internal')),
+vi.mock('@nx/devkit/internals/utils', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/utils')),
   isCI: () => false,
+  hashObject: () => 'options-hash',
+}));
+vi.mock('@nx/devkit/internals/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/workspace')),
   hashWithWorkspaceContext: (...args: unknown[]) =>
     mocks.hashWithWorkspaceContext(...args),
-  hashObject: () => 'options-hash',
   workspaceDataDirectory: '/tmp/workspace-data',
+}));
+vi.mock('@nx/devkit/internals/graph-plugins', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/graph-plugins')),
   PluginCache: vi.fn(function () {
     return {
       get: mocks.pluginCacheGet,
@@ -36,6 +42,9 @@ vi.mock('@nx/devkit/internal', async () => ({
       writeToDisk: vi.fn(),
     };
   }),
+}));
+vi.mock('@nx/devkit/internals/executors', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/executors')),
   safeSpawn: (...args: unknown[]) => mocks.safeSpawn(...args),
   killChildOnHostExit: (...args: unknown[]) =>
     mocks.killChildOnHostExit(...args),

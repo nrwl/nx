@@ -1,6 +1,7 @@
 'use client';
 
-import type { ProjectGraphProjectNode, TaskGraph } from '@nx/devkit';
+import type { ProjectGraphProjectNode } from '@nx/devkit/project-graph';
+import type { TaskGraph } from '@nx/devkit/executors';
 import { useCallback, useEffect, useMemo } from 'react';
 import { RenderTheme } from '@nx/graph';
 import { NxGraphTaskGraphProvider, useTaskGraphContext } from '@nx/graph/tasks';

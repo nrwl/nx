@@ -11,12 +11,12 @@ export {
   registerTsProject,
   registerTsConfigPaths,
   requireWithTsconfigFallback,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/js';
 export {
   TargetProjectLocator,
   isBuiltinModuleImport,
-} from '@nx/devkit/internal';
-export { findProjectsNpmDependencies } from '@nx/devkit/internal';
+} from '@nx/devkit/internals/js';
+export { findProjectsNpmDependencies } from '@nx/devkit/internals/js';
 
 // Raw tsconfig walkers (the other AST utils ship via the public @nx/js entry)
 export {

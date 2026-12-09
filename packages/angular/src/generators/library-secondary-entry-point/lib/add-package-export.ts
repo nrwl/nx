@@ -1,9 +1,5 @@
-import {
-  joinPathFragments,
-  normalizePath,
-  updateJson,
-  type Tree,
-} from '@nx/devkit';
+import { joinPathFragments, normalizePath } from '@nx/devkit/utils';
+import { updateJson, type Tree } from '@nx/devkit/generators';
 import { relative } from 'node:path';
 import { toSubpathExports } from '../../utils/entry-point';
 import type { NormalizedGeneratorOptions } from '../schema';

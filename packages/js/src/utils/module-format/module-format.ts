@@ -1,4 +1,4 @@
-import { tsEnums } from '@nx/devkit/internal';
+import { tsEnums } from '@nx/devkit/internals/js';
 import type * as ts from 'typescript';
 
 export type ModuleFormat = 'cjs' | 'esm';

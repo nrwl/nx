@@ -1,7 +1,9 @@
-import { AggregateCreateNodesError, output, workspaceRoot } from '@nx/devkit';
+import { AggregateCreateNodesError } from '@nx/devkit/graph-plugins';
+import { output } from '@nx/devkit/utils';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { execGradleAsync, newLineSeparator } from '../../utils/exec-gradle';
 import { GradlePluginOptions } from './gradle-plugin-options';
-import { isCI } from '@nx/devkit/internal';
+import { isCI } from '@nx/devkit/internals/utils';
 
 const DEFAULT_GRAPH_TIMEOUT_SECONDS = isCI() ? 600 : 120;
 // setTimeout silently clamps a delay past the 32-bit signed max to 1ms, which

@@ -2,8 +2,8 @@ import {
   Tree,
   formatFiles,
   removeDependenciesFromPackageJson,
-  logger,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
 
 export default async function removeAddonDependencies(tree: Tree) {
   const dependenciesToRemove = [

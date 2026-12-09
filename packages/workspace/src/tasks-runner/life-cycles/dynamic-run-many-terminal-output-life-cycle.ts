@@ -1,1 +1,1 @@
-export { createRunManyDynamicOutputRenderer } from '@nx/devkit/internal';
+export { createRunManyDynamicOutputRenderer } from '@nx/devkit/internals/executors';

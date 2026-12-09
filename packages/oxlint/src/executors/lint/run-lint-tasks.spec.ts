@@ -1,12 +1,14 @@
 import type { Mock, MockedFunction, MockInstance } from 'vitest';
-import { logger } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
 import { runLintTasks } from './run-lint-tasks';
 import { runOxlint, type OxlintReport } from './run-oxlint';
 
 vi.mock('./run-oxlint', () => ({ runOxlint: vi.fn() }));
-vi.mock('@nx/devkit', () => ({ logger: { warn: vi.fn() } }));
-vi.mock('@nx/devkit/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit/internal')),
+vi.mock('@nx/devkit/utils', () => ({
+  logger: { warn: vi.fn() },
+}));
+vi.mock('@nx/devkit/internals/utils', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/utils')),
   isCI: () => true,
 }));
 

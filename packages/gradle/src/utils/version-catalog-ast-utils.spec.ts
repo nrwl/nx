@@ -1,4 +1,4 @@
-import { Tree } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
 import {
   updatePluginVersionInCatalogAst,
   extractPluginVersionFromCatalogAst,
@@ -6,7 +6,7 @@ import {
   getPluginAliasFromCatalogAst,
 } from './version-catalog-ast-utils';
 import { gradleProjectGraphPluginName } from './versions';
-import { FsTree } from '@nx/devkit/internal';
+import { FsTree } from '@nx/devkit/internals/generators';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 
 describe('version-catalog-ast-utils', () => {

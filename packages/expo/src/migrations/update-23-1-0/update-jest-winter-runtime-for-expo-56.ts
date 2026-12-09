@@ -1,4 +1,5 @@
-import { Tree, joinPathFragments, logger } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
+import { joinPathFragments, logger } from '@nx/devkit/utils';
 import { getExpoAppRoots } from './lib/expo-apps';
 
 const WINTER_GLOBALS_BLOCK = `

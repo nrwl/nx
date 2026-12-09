@@ -1,4 +1,4 @@
-import { logger } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
 import { check as portCheck } from 'tcp-port-used';
 
 export const kill = require('kill-port');

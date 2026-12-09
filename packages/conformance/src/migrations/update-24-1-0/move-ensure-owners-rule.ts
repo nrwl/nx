@@ -5,7 +5,7 @@ import {
   readNxJson,
   type Tree,
   updateNxJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { nxVersion } from '../../utils/versions';
 
 const MOVED_RULES = new Set([

@@ -3,9 +3,9 @@ import {
   GeneratorCallback,
   runTasksInSerial,
   Tree,
-  joinPathFragments,
-} from '@nx/devkit';
-import { getResolvedPackageVersion } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { getResolvedPackageVersion } from '@nx/devkit/internals/utils';
 import { LinterType } from '@nx/js';
 import {
   addExtendsToLintConfig,

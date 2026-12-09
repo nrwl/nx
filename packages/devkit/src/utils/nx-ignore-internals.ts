@@ -1,5 +1,5 @@
 import type { TreeIgnoreChecker } from 'nx/src/devkit-internals';
-import { createGitIgnoreChecker } from 'nx/src/devkit-internals';
+import { createGitIgnoreChecker } from '../nx/devkit-internals/generators';
 
 /**
  * `@nx/devkit`'s `nx` peer spans a major either side, so an older nx

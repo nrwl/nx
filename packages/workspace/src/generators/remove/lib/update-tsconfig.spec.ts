@@ -1,9 +1,9 @@
+import { ProjectGraph } from '@nx/devkit/project-graph';
 import {
-  ProjectGraph,
   readJson,
   readProjectConfiguration,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { Schema } from '../schema';
 import { updateTsconfig } from './update-tsconfig';
@@ -13,9 +13,9 @@ import * as tsSolution from '../../../utilities/typescript/ts-solution-setup';
 const { libraryGenerator } = require('@nx/js');
 
 let graph: ProjectGraph;
-vi.mock('@nx/devkit', async () => {
+vi.mock('@nx/devkit/project-graph', async () => {
   return {
-    ...(await vi.importActual<any>('@nx/devkit')),
+    ...(await vi.importActual<any>('@nx/devkit/project-graph')),
     createProjectGraphAsync: vi.fn().mockImplementation(() => graph),
   };
 });

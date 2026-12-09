@@ -1,16 +1,13 @@
-import {
-  addProjectConfiguration,
-  DependencyType,
-  type ProjectGraph,
-  type Tree,
-} from '@nx/devkit';
+import { addProjectConfiguration, type Tree } from '@nx/devkit/generators';
+import { DependencyType } from '@nx/devkit/graph-plugins';
+import { type ProjectGraph } from '@nx/devkit/project-graph';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import type { FileMapCache } from '@nx/devkit/internal';
+import type { FileMapCache } from '@nx/devkit/internals/project-graph';
 import migration from './change-data-persistence-operators-imports-to-ngrx-router-store-data-persistence';
 
 let projectGraph: ProjectGraph;
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
   createProjectGraphAsync: vi
     .fn()
     .mockImplementation(() => Promise.resolve(projectGraph)),

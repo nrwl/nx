@@ -1,9 +1,10 @@
-import { createProjectGraphAsync, formatFiles, Tree } from '@nx/devkit';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
+import { formatFiles, Tree } from '@nx/devkit/generators';
 import {
   AggregatedLog,
   migrateProjectExecutorsToPlugin,
   NoTargetsToMigrateError,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import { createNodesV2 } from '../../plugins/plugin';
 import { buildPostTargetTransformer } from './lib/build-post-target-transformer';
 import { servePosTargetTransformer } from './lib/serve-post-target-tranformer';

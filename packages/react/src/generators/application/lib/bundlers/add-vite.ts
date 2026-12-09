@@ -1,4 +1,5 @@
-import { type Tree, ensurePackage, joinPathFragments } from '@nx/devkit';
+import { type Tree, ensurePackage } from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { nxVersion } from '../../../../utils/versions';
 import { reactRouterSupportsVite8 } from '../../../../utils/version-utils';
 import { NormalizedSchema, Schema } from '../../schema';

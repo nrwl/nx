@@ -2,29 +2,31 @@ import {
   buildPackageJsonPatterns,
   buildPackageJsonWorkspacesMatcher,
   calculateHashesForCreateNodes,
-  combineGlobPatterns,
-  globWithWorkspaceContext,
-  hashObject,
   PluginCache,
-  TargetProjectLocator,
-  workspaceDataDirectory,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/graph-plugins';
+import { combineGlobPatterns, hashObject } from '@nx/devkit/internals/utils';
 import {
-  escapeGlob,
+  globWithWorkspaceContext,
+  workspaceDataDirectory,
+} from '@nx/devkit/internals/workspace';
+import { TargetProjectLocator } from '@nx/devkit/internals/js';
+import { escapeGlob, readJsonFile } from '@nx/devkit/utils';
+import {
   CreateDependencies,
   CreateNodes,
   CreateNodesContext,
   createNodesFromFiles,
   CreateNodesResult,
   DependencyType,
+  RawProjectGraphDependency,
+  validateDependency,
+} from '@nx/devkit/graph-plugins';
+import {
   detectPackageManager,
   getPackageManagerCommand,
-  ProjectGraphProjectNode,
-  RawProjectGraphDependency,
-  readJsonFile,
   TargetConfiguration,
-  validateDependency,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { ProjectGraphProjectNode } from '@nx/devkit/project-graph';
 import { getLockFileName, getRootTsConfigFileName } from '@nx/js';
 import {
   walkTsconfigExtendsChain,

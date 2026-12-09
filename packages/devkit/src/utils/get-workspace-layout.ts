@@ -1,4 +1,5 @@
-import { readNxJson, Tree } from 'nx/src/devkit-exports';
+import type { Tree } from 'nx/src/devkit-exports';
+import { readNxJson } from '../nx/devkit-exports/generators';
 
 /**
  * Returns workspace defaults. It includes defaults folders for apps and libs,

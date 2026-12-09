@@ -2,14 +2,14 @@ import {
   Tree,
   addProjectConfiguration,
   ensurePackage,
-  getPackageManagerCommand,
-  joinPathFragments,
   readNxJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { getPackageManagerCommand } from '@nx/devkit/workspace';
+import { joinPathFragments } from '@nx/devkit/utils';
 import {
   E2EWebServerDetails,
   readTargetDefaultsForTarget,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import { nxVersion } from '../../../utils/versions';
 import type { NormalizedSchema } from './normalized-schema';
 

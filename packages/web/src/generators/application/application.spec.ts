@@ -11,14 +11,14 @@ import {
   writeJson,
   getProjects,
   readJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { withPnpm } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import * as devkitExports from '@nx/devkit';
+import * as devkitExports from '@nx/devkit/workspace';
 
 import { applicationGenerator } from './application';
 import { Schema } from './schema';
-import { PackageManagerCommands } from '@nx/devkit/internal';
+import { PackageManagerCommands } from '@nx/devkit/internals/workspace';
 // need to mock cypress otherwise it'll use the nx installed version from package.json
 //  which is v9 while we are testing for the new v10 version
 vi.mock('@nx/cypress/internal', async () => ({

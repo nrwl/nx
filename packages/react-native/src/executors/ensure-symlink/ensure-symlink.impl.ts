@@ -1,4 +1,4 @@
-import { ExecutorContext } from '@nx/devkit';
+import { ExecutorContext } from '@nx/devkit/executors';
 import { ensureNodeModulesSymlink } from '../../utils/ensure-node-modules-symlink';
 
 export interface ReactNativeEnsureSymlinkOutput {

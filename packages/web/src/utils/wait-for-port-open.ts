@@ -1,4 +1,4 @@
-import { logger } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
 import * as net from 'net';
 
 export function waitForPortOpen(

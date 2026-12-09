@@ -1,4 +1,4 @@
-import { applyChangesToString, ChangeType, Tree } from '@nx/devkit';
+import { applyChangesToString, ChangeType, Tree } from '@nx/devkit/generators';
 import type {
   CallExpression,
   ClassDeclaration,
@@ -8,7 +8,7 @@ import type {
   SourceFile,
 } from 'typescript';
 import { ensureTypescript } from '@nx/js/internal';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 
 let tsModule: TypescriptAst;
 

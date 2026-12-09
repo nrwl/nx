@@ -1,4 +1,4 @@
-import { normalizePath } from '@nx/devkit';
+import { normalizePath } from '@nx/devkit/utils';
 import { statSync } from 'fs';
 import { basename, dirname, relative, resolve } from 'path';
 

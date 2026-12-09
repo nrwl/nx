@@ -1,8 +1,9 @@
-import { Tree, names } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
+import { names } from '@nx/devkit/utils';
 import {
   determineProjectNameAndRootOptions,
   ensureRootProjectName,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import {
   assertValidReactRouter,
   assertValidStyle,

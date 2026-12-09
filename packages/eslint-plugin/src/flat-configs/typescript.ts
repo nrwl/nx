@@ -1,5 +1,5 @@
 import eslint from '@eslint/js';
-import { workspaceRoot } from '@nx/devkit';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import tseslint, { type ConfigArray } from 'typescript-eslint';
 import { packageExists } from '../utils/config-utils';
 

@@ -1,4 +1,4 @@
-import { signalToCode } from '@nx/devkit/internal';
+import { signalToCode } from '@nx/devkit/internals/utils';
 import { execSync, fork } from 'child_process';
 import {
   isPlaceholderAuthTokenRejected,

@@ -1,6 +1,6 @@
-import { type Tree, updateJson } from '@nx/devkit';
+import { type Tree, updateJson } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { ensureTypescript } from '@nx/devkit/internal';
+import { ensureTypescript } from '@nx/devkit/internals/utils';
 import {
   addImportToComponent,
   addImportToDirective,

@@ -1,21 +1,16 @@
-import {
-  joinPathFragments,
-  logger,
-  normalizePath,
-  Tree,
-  visitNotIgnoredFiles,
-} from '@nx/devkit';
+import { joinPathFragments, logger, normalizePath } from '@nx/devkit/utils';
+import { Tree, visitNotIgnoredFiles } from '@nx/devkit/generators';
 import { ensureTypescript } from '@nx/js/internal';
 import { basename, dirname, extname, relative } from 'path';
 import type { Identifier, SourceFile, Statement } from 'typescript';
 import { getTsSourceFile } from '../../../utils/nx-devkit/ast-utils';
 import type { EntryPoint } from './entry-point';
 import { getModuleDeclarations } from './module-info';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 
 let tsModule: TypescriptAst;
-let tsqueryAst: typeof import('@nx/devkit/internal').tsquery.ast;
-let tsqueryQuery: typeof import('@nx/devkit/internal').tsquery.query;
+let tsqueryAst: typeof import('@nx/devkit/internals/utils').tsquery.ast;
+let tsqueryQuery: typeof import('@nx/devkit/internals/utils').tsquery.query;
 
 export interface ComponentInfo {
   componentFileName: string;
@@ -115,7 +110,7 @@ export function getStandaloneComponentsInfo(
 function getStandaloneComponents(tree: Tree, filePath: string): string[] {
   if (!tsqueryAst) {
     ensureTypescript();
-    const tsqueryModule = require('@nx/devkit/internal');
+    const tsqueryModule = require('@nx/devkit/internals/utils');
     tsqueryAst = tsqueryModule.tsquery.ast;
     tsqueryQuery = tsqueryModule.tsquery.query;
   }
@@ -197,7 +192,7 @@ function tryGetComponentInfo(
   try {
     if (!tsqueryQuery) {
       ensureTypescript();
-      const tsqueryModule = require('@nx/devkit/internal');
+      const tsqueryModule = require('@nx/devkit/internals/utils');
       tsqueryAst = tsqueryModule.tsquery.ast;
       tsqueryQuery = tsqueryModule.tsquery.query;
     }

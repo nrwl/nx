@@ -1,11 +1,11 @@
 import {
   GeneratorsJson,
-  joinPathFragments,
   readJson,
   readProjectConfiguration,
   Tree,
-} from '@nx/devkit';
-import { PackageJson } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { PackageJson } from '@nx/devkit/internals/utils';
 
 export function hasGenerator(
   tree: Tree,

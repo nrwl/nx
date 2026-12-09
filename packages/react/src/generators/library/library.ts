@@ -1,8 +1,8 @@
 import {
   getRelativeCwd,
   logShowProjectCommand,
-  type PackageJson,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
+import { type PackageJson } from '@nx/devkit/internals/utils';
 import { assertSupportedReactVersion } from '../../utils/assert-supported-react-version';
 import {
   addProjectConfiguration,
@@ -10,13 +10,13 @@ import {
   formatFiles,
   GeneratorCallback,
   installPackagesTask,
-  joinPathFragments,
   readProjectConfiguration,
   runTasksInSerial,
   Tree,
   updateProjectConfiguration,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { addTsConfigPath, initGenerator as jsInitGenerator } from '@nx/js';
 import { relative } from 'path';
 

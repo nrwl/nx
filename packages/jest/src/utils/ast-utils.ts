@@ -1,4 +1,4 @@
-import { tsquery } from '@nx/devkit/internal';
+import { tsquery } from '@nx/devkit/internals/utils';
 import type {
   Node,
   ObjectLiteralExpression,

@@ -1,23 +1,23 @@
 import {
   addDependenciesToPackageJson,
-  detectPackageManager,
   formatFiles,
   getDependencyVersionFromPackageJson,
   getProjects,
-  joinPathFragments,
   readJson,
   removeDependenciesFromPackageJson,
   visitNotIgnoredFiles,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { basename } from 'node:path/posix';
+import { acknowledgeBuildScripts } from '@nx/devkit/internals/workspace';
 import {
-  acknowledgeBuildScripts,
   ensureTypescript,
   getResolvedPackageVersion,
   readModulePackageJson,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/utils';
+import { type TypescriptAst } from '@nx/devkit/internals/js';
 import {
   coerce,
   gt,

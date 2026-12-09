@@ -1,5 +1,5 @@
-import { workspaceRoot } from '@nx/devkit';
-import { loadConfigFile } from '@nx/devkit/internal';
+import { workspaceRoot } from '@nx/devkit/workspace';
+import { loadConfigFile } from '@nx/devkit/internals/graph-plugins';
 import {
   forceRegisterEsmLoader,
   loadTsFile,

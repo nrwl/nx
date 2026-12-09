@@ -1,5 +1,5 @@
 import { globSync } from 'tinyglobby';
-import { logger, normalizePath } from '@nx/devkit';
+import { logger, normalizePath } from '@nx/devkit/utils';
 
 export function createEntryPoints(
   additionalEntryPoints: undefined | string[],

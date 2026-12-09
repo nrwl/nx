@@ -3,7 +3,7 @@ import {
   type Tree,
   updateJson,
   visitNotIgnoredFiles,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 
 type BabelPresetEntry = [
   string,

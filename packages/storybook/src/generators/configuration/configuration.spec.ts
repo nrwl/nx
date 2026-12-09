@@ -1,14 +1,16 @@
 import {
   addDependenciesToPackageJson,
   addProjectConfiguration,
-  NxJsonConfiguration,
-  ProjectConfiguration,
   readJson,
   readProjectConfiguration,
   Tree,
   updateJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import {
+  NxJsonConfiguration,
+  ProjectConfiguration,
+} from '@nx/devkit/workspace';
 import { withPnpm } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 

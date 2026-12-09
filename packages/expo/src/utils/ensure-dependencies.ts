@@ -1,9 +1,9 @@
 import {
   addDependenciesToPackageJson,
-  detectPackageManager,
   type GeneratorCallback,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { detectPackageManager } from '@nx/devkit/workspace';
 import { coerce, major } from 'semver';
 import { getExpoDependenciesVersionsToInstall } from './version-utils';
 import { expoVectorIconsVersion } from './versions';

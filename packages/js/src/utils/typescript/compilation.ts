@@ -1,12 +1,14 @@
-import { joinPathFragments, logger } from '@nx/devkit';
+import { joinPathFragments, logger } from '@nx/devkit/utils';
 import {
   getTypescriptBackend,
-  killChildOnHostExit,
-  killProcessTreeGraceful,
   requireClassicTypescript,
   unhandledTypescriptBackend,
   type ApiTypescriptBackend,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/js';
+import {
+  killChildOnHostExit,
+  killProcessTreeGraceful,
+} from '@nx/devkit/internals/executors';
 import { spawn, spawnSync } from 'child_process';
 import { rmSync } from 'fs';
 import { EOL } from 'os';

@@ -2,7 +2,7 @@ import {
   type NxJsonConfiguration,
   detectPackageManager,
   getPackageManagerCommand,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 import {
   normalizePerformanceReport,
   cleanupProject,

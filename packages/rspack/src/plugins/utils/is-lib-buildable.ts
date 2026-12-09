@@ -1,4 +1,4 @@
-import { type ProjectGraphProjectNode } from '@nx/devkit';
+import { type ProjectGraphProjectNode } from '@nx/devkit/project-graph';
 
 function isSourceFile(path: string): boolean {
   return ['.ts', '.tsx', '.mts', '.cts'].some((ext) => path.endsWith(ext));

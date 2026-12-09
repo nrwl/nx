@@ -1,4 +1,5 @@
-import { Tree, getProjects, joinPathFragments, readJson } from '@nx/devkit';
+import { Tree, getProjects, readJson } from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 
 /**
  * Returns the project roots of every Expo application in the workspace.

@@ -2,13 +2,9 @@ import {
   AggregatedLog,
   migrateProjectExecutorsToPlugin,
   NoTargetsToMigrateError,
-} from '@nx/devkit/internal';
-import {
-  createProjectGraphAsync,
-  formatFiles,
-  getProjects,
-  type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/internals/generators';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
+import { formatFiles, getProjects, type Tree } from '@nx/devkit/generators';
 import { createNodesV2 } from '../../../plugins/plugin';
 import { processBuildOptions } from './lib/process-build-options';
 import { postTargetTransformer } from './lib/post-target-transformer';

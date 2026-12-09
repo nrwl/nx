@@ -1,11 +1,10 @@
 import {
   createProjectGraphAsync,
-  normalizePath,
   ProjectGraph,
   readProjectsConfigurationFromProjectGraph,
-  Tree,
-  updateJson,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
+import { normalizePath } from '@nx/devkit/utils';
+import { Tree, updateJson } from '@nx/devkit/generators';
 import { getRootTsConfigPathInTree } from '../../../utilities/ts-config';
 import { Schema } from '../schema';
 import { isUsingTsSolutionSetup } from '../../../utilities/typescript/ts-solution-setup';
@@ -13,7 +12,7 @@ import { relative } from 'path';
 import {
   createProjectRootMappings,
   findProjectForPath,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/project-graph';
 
 /**
  * Updates the tsconfig paths to remove the project.

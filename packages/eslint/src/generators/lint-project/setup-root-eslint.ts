@@ -3,7 +3,7 @@ import {
   writeJson,
   type GeneratorCallback,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { useFlatConfig } from '../../utils/flat-config';
 import {
   eslintConfigPrettierVersion,

@@ -1,17 +1,18 @@
 import {
   GeneratorCallback,
-  getPackageManagerCommand,
-  joinPathFragments,
-  output,
-  ProjectConfiguration,
-  ProjectGraphProjectNode,
   readNxJson,
   runTasksInSerial,
   Tree,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import {
+  getPackageManagerCommand,
+  ProjectConfiguration,
+} from '@nx/devkit/workspace';
+import { joinPathFragments, output } from '@nx/devkit/utils';
+import { ProjectGraphProjectNode } from '@nx/devkit/project-graph';
 import setupVerdaccio from '../../setup-verdaccio/generator';
-import { findMatchingProjects } from '@nx/devkit/internal';
+import { findMatchingProjects } from '@nx/devkit/internals/project-graph';
 
 /**
  * Adds release option in nx.json to build the project before versioning

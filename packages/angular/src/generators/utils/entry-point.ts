@@ -1,5 +1,6 @@
-import type { Tree } from '@nx/devkit';
-import { joinPathFragments, readJson } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { readJson } from '@nx/devkit/generators';
 import {
   isLibraryBuilderEntryFile,
   resolveExportTarget,

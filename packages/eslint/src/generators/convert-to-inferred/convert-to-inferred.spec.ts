@@ -1,22 +1,23 @@
 import {
   addProjectConfiguration as _addProjectConfiguration,
-  joinPathFragments,
-  logger,
   readNxJson,
   readProjectConfiguration,
   updateNxJson,
   writeJson,
-  type ExpandedPluginConfiguration,
-  type ProjectConfiguration,
-  type ProjectGraph,
   type Tree,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, logger } from '@nx/devkit/utils';
+import {
+  type ExpandedPluginConfiguration,
+  type ProjectConfiguration,
+} from '@nx/devkit/workspace';
+import { type ProjectGraph } from '@nx/devkit/project-graph';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { join } from 'node:path';
 import { convertToInferred } from './convert-to-inferred';
-import { getRelativeProjectJsonSchemaPath } from '@nx/devkit/internal';
+import { getRelativeProjectJsonSchemaPath } from '@nx/devkit/internals/generators';
 
 let fs: TempFs;
 
@@ -24,11 +25,14 @@ let projectGraph: ProjectGraph;
 // Covers the eslintrc path, which ESLint 10 removed.
 vi.mock('eslint', async () => vi.importActual('eslint-v9'));
 
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
   createProjectGraphAsync: vi.fn().mockImplementation(async () => {
     return projectGraph;
   }),
+}));
+vi.mock('@nx/devkit/generators', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/generators')),
   updateProjectConfiguration: vi
     .fn()
     .mockImplementation((tree, projectName, projectConfiguration) => {

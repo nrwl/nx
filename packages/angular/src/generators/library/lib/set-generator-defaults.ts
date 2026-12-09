@@ -1,4 +1,4 @@
-import { readNxJson, updateNxJson, type Tree } from '@nx/devkit';
+import { readNxJson, updateNxJson, type Tree } from '@nx/devkit/generators';
 import type { NormalizedSchema } from './normalized-schema';
 
 export function setGeneratorDefaults(

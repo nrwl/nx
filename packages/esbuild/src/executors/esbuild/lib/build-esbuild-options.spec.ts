@@ -1,5 +1,5 @@
 import { buildEsbuildOptions } from './build-esbuild-options';
-import { ExecutorContext } from '@nx/devkit';
+import { ExecutorContext } from '@nx/devkit/executors';
 import path = require('path');
 
 describe('buildEsbuildOptions', () => {

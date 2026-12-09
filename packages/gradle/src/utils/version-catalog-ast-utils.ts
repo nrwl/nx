@@ -1,4 +1,4 @@
-import { globAsync, Tree } from '@nx/devkit';
+import { globAsync, Tree } from '@nx/devkit/generators';
 import { parseTOML } from 'toml-eslint-parser';
 import { gradleProjectGraphPluginName } from './versions';
 

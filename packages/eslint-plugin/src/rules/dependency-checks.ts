@@ -1,5 +1,7 @@
-import { NX_VERSION, normalizePath, workspaceRoot } from '@nx/devkit';
-import { getCatalogManager } from '@nx/devkit/internal';
+import { NX_VERSION } from '@nx/devkit/generators';
+import { normalizePath } from '@nx/devkit/utils';
+import { workspaceRoot } from '@nx/devkit/workspace';
+import { getCatalogManager } from '@nx/devkit/internals/workspace';
 import { findNpmDependencies } from '@nx/js/internal';
 import { ESLintUtils } from '@typescript-eslint/utils';
 import { AST } from 'jsonc-eslint-parser';

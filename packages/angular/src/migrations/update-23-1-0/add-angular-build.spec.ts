@@ -3,9 +3,9 @@ import {
   readJson,
   updateJson,
   writeJson,
-  type NxJsonConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { type NxJsonConfiguration } from '@nx/devkit/workspace';
 import { withPnpm } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migration from './add-angular-build';

@@ -4,10 +4,12 @@ import {
   readProjectConfiguration,
   updateNxJson,
   updateProjectConfiguration,
+  type Tree,
+} from '@nx/devkit/generators';
+import {
   type ExpandedPluginConfiguration,
   type ProjectConfiguration,
-  type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import type { RollupPluginOptions } from '../../plugins/plugin';
 import convertToInferred from './convert-to-inferred';

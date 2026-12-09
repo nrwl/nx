@@ -1,4 +1,4 @@
-import type { PackageJsonDependencySection } from '@nx/devkit/internal';
+import type { PackageJsonDependencySection } from '@nx/devkit/internals/utils';
 
 /**
  * App-level dependency sections that can declare a workspace module the pruned

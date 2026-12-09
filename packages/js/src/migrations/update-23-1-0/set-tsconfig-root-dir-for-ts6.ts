@@ -3,7 +3,7 @@ import {
   getProjects,
   visitNotIgnoredFiles,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { basename, dirname, join, posix } from 'node:path';
 import { applyEdits, modify } from 'jsonc-parser';
 import type * as ts from 'typescript';

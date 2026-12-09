@@ -2,19 +2,17 @@ import {
   formatFiles,
   getProjects,
   installPackagesTask,
-  logger,
   readJson,
   readNxJson,
   readProjectConfiguration,
   updateProjectConfiguration,
   writeJson,
-  type TargetConfiguration,
   type Tree,
-} from '@nx/devkit';
-import {
-  mergeTargetConfigurations,
-  readApplicableTargetDefaults,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
+import { mergeTargetConfigurations } from '@nx/devkit/internals/graph-plugins';
+import { readApplicableTargetDefaults } from '@nx/devkit/internals/generators';
 import { dirname, join } from 'node:path/posix';
 import { assertSupportedAngularVersion } from '../../utils/assert-supported-angular-version';
 import { allTargetOptions } from '../../utils/targets';

@@ -1,12 +1,11 @@
-import { forEachExecutorOptions } from '@nx/devkit/internal';
+import { forEachExecutorOptions } from '@nx/devkit/internals/generators';
 import {
   formatFiles,
   getProjects,
-  stripIndents,
   Tree,
-  joinPathFragments,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { stripIndents, joinPathFragments } from '@nx/devkit/utils';
 import { WebpackExecutorOptions } from '../../executors/webpack/schema';
 import { extractWebpackOptions } from './lib/extract-webpack-options';
 import { normalizePathOptions } from './lib/normalize-path-options';

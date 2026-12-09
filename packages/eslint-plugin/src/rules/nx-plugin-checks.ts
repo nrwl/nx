@@ -3,14 +3,11 @@ import { ESLintUtils } from '@typescript-eslint/utils';
 import type { AST } from 'jsonc-eslint-parser';
 import { readFileSync } from 'fs';
 
-import {
-  ProjectConfiguration,
-  ProjectGraphProjectNode,
-  workspaceRoot,
-} from '@nx/devkit';
+import { ProjectConfiguration, workspaceRoot } from '@nx/devkit/workspace';
+import { ProjectGraphProjectNode } from '@nx/devkit/project-graph';
 import { loadTsFile, requireWithTsconfigFallback } from '@nx/js/internal';
+import { getTypescriptAst } from '@nx/devkit/internals/js';
 import {
-  getTypescriptAst,
   ImplementationResolutionError,
   PromptResolutionError,
   resolveImplementation,
@@ -18,7 +15,7 @@ import {
   resolveSchema,
   SchemaResolutionError,
   tsquery,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/utils';
 import * as path from 'path';
 import { valid } from 'semver';
 import { readProjectGraph } from '../utils/project-graph-utils';
