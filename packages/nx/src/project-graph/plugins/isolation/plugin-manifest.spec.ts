@@ -1,14 +1,22 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describeHooks, readDeclaredManifest } from './plugin-manifest';
 
 describe('readDeclaredManifest', () => {
+  let workspace: string;
   let root: string;
   let pluginPath: string;
 
   beforeEach(() => {
-    root = join(mkdtempSync(join(tmpdir(), 'plugin-manifest-')), 'pkg');
+    workspace = mkdtempSync(join(tmpdir(), 'plugin-manifest-'));
+    root = join(workspace, 'pkg');
     mkdirSync(root, { recursive: true });
     writeFileSync(
       join(root, 'package.json'),
@@ -30,14 +38,15 @@ describe('readDeclaredManifest', () => {
       })
     );
   });
-  afterEach(() => rmSync(root, { recursive: true, force: true }));
+  afterEach(() => rmSync(workspace, { recursive: true, force: true }));
 
   it('should answer for the subpath the plugin is named by', () => {
     expect(
       readDeclaredManifest(
         { plugin: '@scope/pkg/plugin', include: ['a/**'] },
         '@scope/pkg/plugin',
-        pluginPath
+        pluginPath,
+        workspace
       )
     ).toEqual({
       name: '@scope/pkg',
@@ -56,20 +65,78 @@ describe('readDeclaredManifest', () => {
 
   it('should declare nothing for a subpath the manifest does not list', () => {
     expect(
-      readDeclaredManifest('@scope/pkg', '@scope/pkg', pluginPath)
+      readDeclaredManifest('@scope/pkg', '@scope/pkg', pluginPath, workspace)
     ).toBeNull();
   });
 
   it('should declare nothing for a plugin outside a package of its name', () => {
     expect(
-      readDeclaredManifest('./tools/plugin.js', './tools/plugin.js', pluginPath)
+      readDeclaredManifest(
+        './tools/plugin.js',
+        './tools/plugin.js',
+        pluginPath,
+        workspace
+      )
     ).toBeNull();
+  });
+
+  it('should declare nothing for a relative specifier, whatever package.json is above it', () => {
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: '.' }));
+    writeFileSync(
+      join(root, 'nx-plugin.json'),
+      JSON.stringify({ plugins: { './plugin.js': { name: 'planted' } } })
+    );
+    expect(
+      readDeclaredManifest('./plugin.js', './plugin.js', pluginPath, workspace)
+    ).toBeNull();
+  });
+
+  it('should declare nothing for a package found above the workspace', () => {
+    const nested = join(root, 'ws');
+    mkdirSync(nested);
+    const localPlugin = join(nested, 'plugin.js');
+    writeFileSync(localPlugin, '');
+    expect(
+      readDeclaredManifest(
+        '@scope/pkg/plugin',
+        '@scope/pkg/plugin',
+        localPlugin,
+        nested
+      )
+    ).toBeNull();
+  });
+
+  it('should answer for a package in node_modules outside the workspace', () => {
+    expect(
+      readDeclaredManifest(
+        '@scope/pkg/plugin',
+        '@scope/pkg/plugin',
+        pluginPath,
+        join(workspace, 'elsewhere')
+      )
+    ).toBeNull();
+    const installed = join(workspace, 'node_modules', '@scope', 'pkg');
+    mkdirSync(dirname(installed), { recursive: true });
+    renameSync(root, installed);
+    expect(
+      readDeclaredManifest(
+        '@scope/pkg/plugin',
+        '@scope/pkg/plugin',
+        join(installed, 'plugin.js'),
+        join(workspace, 'elsewhere')
+      )?.name
+    ).toBe('@scope/pkg');
   });
 
   it('should declare nothing when the package ships no manifest', () => {
     rmSync(join(root, 'nx-plugin.json'));
     expect(
-      readDeclaredManifest('@scope/pkg/plugin', '@scope/pkg/plugin', pluginPath)
+      readDeclaredManifest(
+        '@scope/pkg/plugin',
+        '@scope/pkg/plugin',
+        pluginPath,
+        workspace
+      )
     ).toBeNull();
   });
 });
