@@ -6,8 +6,42 @@ sidebar:
 filter: 'type:References'
 ---
 
-The Nx Cloud command line interface provides various commands to connect and interact with Nx Cloud, manage distributed task execution, and handle authentication.
-Below is a reference for the commands you run directly and their options.
+The Nx Cloud command line interface connects your workspace to Nx Cloud and logs you in.
+It also starts your CI pipelines on Nx Cloud and reads their results.
+
+Run a command with `npx nx-cloud <command>`.
+Some also run through Nx, such as `nx login` and `nx start-ci-run`.
+Add `--help` to a command to print its usage in your terminal.
+
+{% aside type="note" title="Generated from the CLI" %}
+Most command sections are generated from the Nx Cloud CLI's own help, so they list the arguments and options the CLI accepts.
+{% /aside %}
+
+## Experimental CLI
+
+The experimental Nx Cloud CLI adds commands that read your CI pipelines, your organizations, and the [Nx Cloud Public API](/docs/reference/nx-cloud/public-api) from the terminal.
+Commands that need it are marked {% badge text="Experimental CLI" variant="caution" /%}.
+It's on for organizations in its beta.
+To turn it on or off yourself, set `NX_CLOUD_EXPERIMENTAL_CLI` to `true` or `false` in your environment, or in the `.env.local` file next to your `nx.json`.
+
+{% aside type="tip" title="Output for scripts and AI agents" %}
+In the experimental CLI, commands print JSON when an AI agent runs them, and text otherwise.
+Pass `--json` or `--no-json` to choose.
+{% /aside %}
+
+### Global options
+
+<!-- nx-cloud-cli:start global-options -->
+<!-- vale off -->
+
+Every command in the experimental CLI takes these options:
+
+| Option   | Type    | Description                                                  | Default |
+| -------- | ------- | ------------------------------------------------------------ | ------- |
+| `--json` | boolean | Print JSON (the default for AI agents; `--no-json` for text) |         |
+
+<!-- vale on -->
+<!-- nx-cloud-cli:end global-options -->
 
 ## Available commands
 
@@ -129,6 +163,129 @@ To configure multiple tokens for different instances of the Nx Cloud app:
 ```shell
 npx nx-cloud configure --personal-access-token=SOME_ACCESS_TOKEN --nx-cloud-url=https://nx-cloud.my-domain.app
 ```
+
+<!-- nx-cloud-cli:start auth -->
+<!-- vale off -->
+
+### `nx-cloud auth`
+
+{% badge text="Experimental CLI" variant="caution" /%}
+
+Log in to Nx Cloud and manage your credentials.
+
+#### `nx-cloud auth login`
+
+Log in to Nx Cloud.
+
+**Usage:**
+
+```shell
+npx nx-cloud auth login [nx-cloud-url]
+```
+
+**Arguments:**
+
+| Argument         | Type   | Description |
+| ---------------- | ------ | ----------- |
+| `<nx-cloud-url>` | string |             |
+
+**Options:**
+
+| Option     | Type    | Description                            | Default |
+| ---------- | ------- | -------------------------------------- | ------- |
+| `--status` | boolean | Check and report current login status. |         |
+
+Log in to Nx Cloud by approving a code in the browser, and store the login locally. On Nx Cloud instances without OAuth login, provision a Personal Access Token instead.
+
+**Docs:**
+
+- [https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-login](https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-login)
+- [https://nx.dev/ci/recipes/security/personal-access-tokens](https://nx.dev/ci/recipes/security/personal-access-tokens)
+
+#### `nx-cloud auth status`
+
+Show your Nx Cloud login status.
+
+**Usage:**
+
+```shell
+npx nx-cloud auth status [nx-cloud-url]
+```
+
+**Arguments:**
+
+| Argument         | Type   | Description |
+| ---------------- | ------ | ----------- |
+| `<nx-cloud-url>` | string |             |
+
+Report which Nx Cloud instance you are logged in to, as whom, and with which kind of credential (OAuth or a Personal Access Token), without logging in.
+
+With a URL, checks the login for that instance. Otherwise checks every login on this machine, the current workspace's instance first, marked as such. It never prompts.
+
+Exit codes: 0 when the login that matters was verified against Nx Cloud: the one for the URL you pass, else the current workspace's, else any login on this machine. 1 when there is no such login, it has expired or been revoked, or Nx Cloud could not be reached to check it.
+
+**JSON output (`--json`; the default for AI agents):**
+
+verified (as the exit code), logins: [{ nxCloudUrl, verified, credential? (oauth or personal-access-token), email?, message? (why the login is not verified), currentWorkspace? }]
+
+**Docs:**
+
+- [https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-login](https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-login)
+
+#### `nx-cloud auth logout`
+
+Revoke your Nx Cloud login and remove it locally.
+
+**Usage:**
+
+```shell
+npx nx-cloud auth logout [nx-cloud-url] [--all]
+```
+
+**Arguments:**
+
+| Argument         | Type   | Description |
+| ---------------- | ------ | ----------- |
+| `<nx-cloud-url>` | string |             |
+
+**Options:**
+
+| Option  | Type    | Description                                                | Default |
+| ------- | ------- | ---------------------------------------------------------- | ------- |
+| `--all` | boolean | Log out of every Nx Cloud instance stored on this machine. |         |
+
+Revoke your Nx Cloud login (OAuth or Personal Access Token) and remove it from your local configuration.
+
+With one stored login, logs out of it. With several, pass the URL of one instance or `--all`. In a terminal, logout asks when neither is given; in CI or without a terminal it exits with code 1.
+
+**Docs:**
+
+- [https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-logout](https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-logout)
+
+#### `nx-cloud auth configure`
+
+Save a Personal Access Token to your local nxcloud.ini.
+
+**Usage:**
+
+```shell
+npx nx-cloud auth configure --personal-access-token=<token> [--nx-cloud-url=<url>]
+```
+
+**Options:**
+
+| Option                    | Type   | Description                                        | Default |
+| ------------------------- | ------ | -------------------------------------------------- | ------- |
+| `--personal-access-token` | string | Personal Access Token to save.                     |         |
+| `--nx-cloud-url`          | string | Nx Cloud instance URL to associate the token with. |         |
+
+**Docs:**
+
+- [https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-configure](https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-configure)
+- [https://nx.dev/ci/recipes/security/personal-access-tokens](https://nx.dev/ci/recipes/security/personal-access-tokens)
+
+<!-- vale on -->
+<!-- nx-cloud-cli:end auth -->
 
 ### `nx-cloud convert-to-nx-cloud-id`
 
@@ -378,6 +535,890 @@ npx nx-cloud onboard workspace create --org=org_123 --template=tmpl_react --name
 - `--json` is supported across all onboarding subcommands intended for scripting.
 - `connect-workspace` is the best entry point for AI agents because it can detect the repository, create an organization when needed, and return actionable JSON when GitHub authorization is required.
 - `connect github --json` starts device flow, and `connect github poll --device-code ... --json` can be used to poll for completion.
+
+<!-- nx-cloud-cli:start agents -->
+<!-- vale off -->
+
+### `nx-cloud agents`
+
+{% badge text="Experimental CLI" variant="caution" /%}
+
+Install the Nx Cloud plugin for your coding agents.
+
+**Usage:**
+
+```shell
+npx nx-cloud agents [--agents <names>] [--check] [--no-interactive]
+```
+
+**Options:**
+
+| Option          | Type    | Description                                                                 | Default |
+| --------------- | ------- | --------------------------------------------------------------------------- | ------- |
+| `--agents`      | string  | Agents to set up, separated by commas: claude, codex (default: those found) |         |
+| `--interactive` | boolean | Ask which agents to install for; `--no-interactive` does not.               |         |
+| `--check`       | boolean | Report which agents have the plugin, without installing.                    |         |
+
+Installs the Nx Cloud plugin (nx-cloud@nx-plugins) for your user in Claude Code and Codex, so that it is there in every repository on this machine. The plugin gives the agent skills for monitoring CI, reviewing CI failures, investigating cache misses and calling the Nx Cloud API.
+
+It first looks for the agents on your PATH and whether each has the plugin. In a terminal it then asks, in one list of the agents, which of those without the plugin to install it for. Without a terminal, with `--json`, with `--no-interactive` or with `--agents`, it does not ask: it installs for every agent found, or for the ones `--agents` names. It does not install the plugin again where an agent has it. A new agent session picks the plugin up.
+
+The plugin's MCP server connects to cloud.nx.app. When this CLI talks to another Nx Cloud, and that Nx Cloud serves the MCP server, it points every agent that has the plugin at it, including those it did not install for. A workspace's nxCloudUrl goes in the workspace's .claude/settings.json and .codex/config.toml, to commit for the team. NX_CLOUD_API goes in your user settings: ~/.claude/settings.json and ~/.codex/config.toml. Claude Code gets NX_CLOUD_MCP_URL in its env; Codex gets an nx-cloud MCP server, which replaces the plugin's. When this CLI talks to cloud.nx.app, it points your user settings back at it if an earlier NX_CLOUD_API left them elsewhere. The output names each file it changed. Cancelling the question changes nothing.
+
+`--check` changes nothing: it reports which agents have the plugin, and which are not pointed at the Nx Cloud MCP server.
+
+**JSON output (`--json`; the default for AI agents):**
+
+```text
+{plugin, agents: [{agent, status, message?, mcp?}], mcp: {url, source,
+scope?, server?}}. status is installed, already-installed, not-selected,
+missing (--check only), not-found or failed. mcp.source is NX_CLOUD_API,
+nx.json or default. mcp.server is served, not-served or unreachable;
+scope and server are absent for cloud.nx.app. An agent's mcp is {status,
+location, message?}, where status is configured, already-configured,
+outdated (--check only) or failed.
+```
+
+Exit codes: 0 when every agent found has the plugin or was not selected; 1 when an install failed, when an agent named with `--agents` is not installed, when `--check` found an agent without the plugin, when the Nx Cloud could not be reached, or when pointing an agent at the MCP server failed or (`--check`) is still to do.
+
+<!-- vale on -->
+<!-- nx-cloud-cli:end agents -->
+
+<!-- nx-cloud-cli:start pipeline -->
+<!-- vale off -->
+
+### `nx-cloud pipeline`
+
+{% badge text="Experimental CLI" variant="caution" /%}
+
+Read CI pipelines, their task logs and Self-Healing fixes.
+
+#### `nx-cloud pipeline list`
+
+List the CI pipelines of the workspace.
+
+**Usage:**
+
+```shell
+npx nx-cloud pipeline list
+```
+
+**Options:**
+
+| Option     | Type     | Description                                                                      | Default |
+| ---------- | -------- | -------------------------------------------------------------------------------- | ------- |
+| `--branch` | string   | Only the pipelines of this branch (default: every branch)                        |         |
+| `--sha`    | string   | Only pipelines whose head commit starts with this SHA (HEAD: the current commit) |         |
+| `--status` | string[] | Only pipelines with these statuses (listed below)                                |         |
+| `--since`  | string   | Only pipelines created at or after this time.                                    |         |
+| `--until`  | string   | Only pipelines created at or before this time.                                   |         |
+| `--limit`  | number   | How many pipelines to list: 1 to 100 (default 20)                                |         |
+
+Lists pipelines newest first: by default the 20 newest of the workspace, on any branch, running ones included.
+
+**Choosing the pipelines:**
+
+`--branch` keeps one branch: its git name, or the branch the CI reported, such as a pull request number. `--sha` lists the pipelines of a commit, on `--branch` when it is given too: a SHA or a prefix of at least 4 characters, or a git revision such as HEAD for the current commit. `--since` and `--until` take a date (2026-06-30), an ISO timestamp, or a duration before now: 30m, 12h, 7d, 2w. `--status` takes one or more of NOT_STARTED, IN_PROGRESS, SUCCEEDED, FAILED, CANCELED, TIMED_OUT, in any case.
+
+More pipelines may match than are listed: raise `--limit`, up to 100, or narrow the filters. Read one with pipeline get `<id>`.
+
+**JSON output (`--json`; the default for AI agents):**
+
+```text
+{pipelines: [{id, status, complete, branch, ref, headSha, title, createdAt,
+completedAt, url}], truncated}.
+```
+
+Exit codes: 0 when the list was printed, even when it is empty; 1 on any error.
+
+#### `nx-cloud pipeline get`
+
+Print the status of a CI pipeline.
+
+**Usage:**
+
+```shell
+npx nx-cloud pipeline get [pipeline]
+```
+
+**Arguments:**
+
+| Argument     | Type   | Description |
+| ------------ | ------ | ----------- |
+| `<pipeline>` | string |             |
+
+**Options:**
+
+| Option     | Type   | Description                                                                      | Default |
+| ---------- | ------ | -------------------------------------------------------------------------------- | ------- |
+| `--branch` | string | The newest pipeline of a branch, by git name or as CI reported it (a PR number)  |         |
+| `--sha`    | string | Only pipelines whose head commit starts with this SHA (HEAD: the current commit) |         |
+
+Shows the pipeline, its run groups, the runs that have finished and the tasks that failed in them, and once it has finished, the ends of the failed tasks' logs and Self-Healing's fix. A running pipeline shows what has finished so far; a run appears once its Nx command ends. A fork pull request's pipeline that waits for a member's approval says so, with the command that approves it, and has pipeline.approval set.
+
+**Choosing the pipeline:**
+
+[pipeline] is a pipeline id, or an Nx Cloud app or Public API URL with `/cipes/<id>` in it. Without it, `--branch` or `--sha`, it is the pipeline of the current commit (`--sha` HEAD) on the current git branch. When the branch has a newer pipeline for another commit, the output's notes: [...] say so. `--branch` alone is the newest pipeline of that branch.
+
+**Failure summary:**
+
+Once the pipeline has finished with failed tasks, it shows the last 20 non-empty lines of the logs of the first 3 failed tasks, by run id and then task id. A log that cannot be read says why instead, without changing the exit code. For every failed task's log, use pipeline logs; for one full log, pipeline task logs.
+
+**Self-Healing:**
+
+Once something has failed, it shows Self-Healing's fix, or why Self-Healing was skipped; a fix counts over a skip reason left from an earlier attempt. Act on the fix with pipeline fix `<id>`. When Nx Cloud commits to the branch (applying a fix, or a rerun's empty commit), that commit gets its own pipeline: wait for it with pipeline wait `--sha`.
+
+**JSON output (`--json`; the default for AI agents):**
+
+```text
+{pipeline: {id, status, complete, branch, ref, headSha, title, createdAt,
+completedAt, url, approval?: {state: "WAITING", sourceRepository?,
+approveCommand}}, runGroups: [{id, status, complete, ciExecutionEnv,
+criticalErrorMessage, workerQueue?: {status, queuedAt, endedAt?}}], runs,
+failedTasks: [{runId, taskId, projectName, target, status, logsUrl}],
+selfHealing: {skip?: {reason, message}, fix?: {id, suggestedFixStatus,
+verificationStatus, failureClassification, userAction, suggestedFix,
+commitSha, ...}}, failureSummary?: {failedTasks, complete, omitted, tasks:
+[{runId, taskId, lines | reason}]}, truncated, notes?, timedOut?}.
+truncated is true when a list was longer than the command reads. timedOut
+is true when pipeline wait stopped at --timeout.
+stderr has one {"error": ...} or {"log": ...} record per line.
+```
+
+Exit codes: 0 when the status was printed, whatever the pipeline's outcome; 1 on any error, including no pipeline found.
+
+#### `nx-cloud pipeline wait`
+
+Wait for a CI pipeline to finish, then print its status.
+
+**Usage:**
+
+```shell
+npx nx-cloud pipeline wait [pipeline]
+```
+
+**Arguments:**
+
+| Argument     | Type   | Description |
+| ------------ | ------ | ----------- |
+| `<pipeline>` | string |             |
+
+**Options:**
+
+| Option      | Type   | Description                                                                      | Default |
+| ----------- | ------ | -------------------------------------------------------------------------------- | ------- |
+| `--branch`  | string | The newest pipeline of a branch, by git name or as CI reported it (a PR number)  |         |
+| `--sha`     | string | Only pipelines whose head commit starts with this SHA (HEAD: the current commit) |         |
+| `--until`   | string | What to wait for: terminal (the default), failed-run or self-healing-terminal.   |         |
+| `--timeout` | number | Stop waiting after this many seconds (default: until the pipeline has finished)  |         |
+
+Polls the pipeline until `--until` holds, then prints its status like pipeline get: terminal the pipeline has finished (the default). failed-run a run has failed, or the pipeline has finished. self-healing-terminal the pipeline has finished and Self-Healing has nothing left in progress, or was skipped.
+
+**Choosing the pipeline:**
+
+[pipeline] is a pipeline id, or an Nx Cloud app or Public API URL with `/cipes/<id>` in it. Without it, `--branch` or `--sha`, it is the pipeline of the current commit (`--sha` HEAD) on the current git branch. When the branch has a newer pipeline for another commit, the output's notes: [...] say so. `--branch` alone is the newest pipeline of that branch.
+
+**Polling:**
+
+It polls every 30 seconds once a run group has started, every minute before that, and backs off to every 2 minutes while nothing changes. Without a pipeline id, it waits up to 10 minutes for the pipeline to appear. Each poll is reported on stderr; while the pipeline waits for a member's approval, the report says so, with the command that approves it. A poll that fails with a server or network error is retried after 30 seconds; three in a row end the wait. A poll that the organization's Public API quota turns away is tried again later, after twice the interval for each such poll in a row, up to 2 minutes; only `--timeout` ends a wait that is rate limited. While run groups wait for workers because the organization's concurrent worker limit is in use, the wait says so (phase waiting-for-workers).
+
+**Timeout:**
+
+Without `--timeout`, it waits until the pipeline has finished, however long that takes; Nx Cloud ends a wait for workers after an hour. `--timeout` stops the wait after that many seconds of wall-clock time, from when the command started.
+
+**Failure summary:**
+
+Once the pipeline has finished with failed tasks, it shows the last 20 non-empty lines of the logs of the first 3 failed tasks, by run id and then task id. A log that cannot be read says why instead, without changing the exit code. For every failed task's log, use pipeline logs; for one full log, pipeline task logs.
+
+**Self-Healing:**
+
+Once something has failed, it shows Self-Healing's fix, or why Self-Healing was skipped; a fix counts over a skip reason left from an earlier attempt. Act on the fix with pipeline fix `<id>`. When Nx Cloud commits to the branch (applying a fix, or a rerun's empty commit), that commit gets its own pipeline: wait for it with pipeline wait `--sha`.
+
+**JSON output (`--json`; the default for AI agents):**
+
+```text
+{pipeline: {id, status, complete, branch, ref, headSha, title, createdAt,
+completedAt, url, approval?: {state: "WAITING", sourceRepository?,
+approveCommand}}, runGroups: [{id, status, complete, ciExecutionEnv,
+criticalErrorMessage, workerQueue?: {status, queuedAt, endedAt?}}], runs,
+failedTasks: [{runId, taskId, projectName, target, status, logsUrl}],
+selfHealing: {skip?: {reason, message}, fix?: {id, suggestedFixStatus,
+verificationStatus, failureClassification, userAction, suggestedFix,
+commitSha, ...}}, failureSummary?: {failedTasks, complete, omitted, tasks:
+[{runId, taskId, lines | reason}]}, truncated, notes?, timedOut?}.
+truncated is true when a list was longer than the command reads. timedOut
+is true when pipeline wait stopped at --timeout.
+stderr has one {"error": ...} or {"log": ...} record per line.
+```
+
+Exit codes: 0 when the pipeline succeeded; 1 when it failed or was canceled, when `--until` failed-run stopped at a failed run, when the wait reached `--timeout`, and on any error, including no pipeline found. The status is printed in every case but an error.
+
+#### `nx-cloud pipeline logs`
+
+Save the logs of a pipeline's failed tasks.
+
+**Usage:**
+
+```shell
+npx nx-cloud pipeline logs [pipeline] [options]
+npx nx-cloud pipeline logs --run <runId> [options]
+```
+
+**Arguments:**
+
+| Argument     | Type   | Description |
+| ------------ | ------ | ----------- |
+| `<pipeline>` | string |             |
+
+**Options:**
+
+| Option           | Type    | Description                                                                               | Default |
+| ---------------- | ------- | ----------------------------------------------------------------------------------------- | ------- |
+| `--branch`       | string  | The newest pipeline of a branch, by git name or as CI reported it (a PR number)           |         |
+| `--sha`          | string  | Only pipelines whose head commit starts with this SHA (HEAD: the current commit)          |         |
+| `--run`          | string  | The failed tasks of one run instead.                                                      |         |
+| `--output`, `-o` | string  | A directory for the logs (default: a new temporary directory)                             |         |
+| `--attempt`      | number  | An earlier attempt of a retried task, 0 being the first.                                  |         |
+| `--tail`         | number  | Show each saved log's last n non-empty lines (10 in text; with `--json`, only when given) |         |
+| `--keep-ansi`    | boolean | Keep colors and other ANSI escape sequences.                                              |         |
+| `--raw`          | boolean | Save the bytes as stored (a .tar.gz archive) instead of the text.                         |         |
+| `--decrypt`      | boolean | Try to decrypt a log that is not text (on by default; `--no-decrypt`)                     |         |
+
+Saves the log of every failed task of a pipeline, or of one run with `--run`, to a directory. Logs of tasks that passed are not saved. For each task it shows the file and the log's last 10 lines, error lines in red (`--tail` n for more, `--tail` 0 for none). For the full log of one task, use pipeline task logs.
+
+**Choosing the pipeline:**
+
+[pipeline] is a pipeline id, or an Nx Cloud app or Public API URL with `/cipes/<id>` in it. Without it, `--branch` or `--sha`, it is the pipeline of the current commit (`--sha` HEAD) on the current git branch. When the branch has a newer pipeline for another commit, the output's notes: [...] say so. `--branch` alone is the newest pipeline of that branch.
+
+**Encrypted logs:**
+
+Logs are decrypted automatically when they are stored encrypted. The key is read like the task runner reads it: NX_CLOUD_ENCRYPTION_KEY, then nxCloudEncryptionKey (or tasksRunnerOptions.\*.options.encryptionKey) in nx.json.
+
+**JSON output (`--json`; the default for AI agents):**
+
+```text
+{outputDirectory, pipeline?, logs: [{runId, taskId, projectName, target,
+status, batchId?, file, bytes, decrypted, tail?}], errors: [{runId, taskId,
+message, status?}], truncated, notes?}. truncated is true when there were more
+failed tasks than the command reads (500 per run).
+```
+
+Exit codes: 0 success; 1 on any error, including any log that could not be saved (listed in errors).
+
+#### `nx-cloud pipeline rerun`
+
+Rerun a CI pipeline that Nx Cloud CI ran.
+
+**Usage:**
+
+```shell
+npx nx-cloud pipeline rerun [pipeline]
+```
+
+**Arguments:**
+
+| Argument     | Type   | Description |
+| ------------ | ------ | ----------- |
+| `<pipeline>` | string |             |
+
+**Options:**
+
+| Option        | Type    | Description                                                                      | Default |
+| ------------- | ------- | -------------------------------------------------------------------------------- | ------- |
+| `--branch`    | string  | The newest pipeline of a branch, by git name or as CI reported it (a PR number)  |         |
+| `--sha`       | string  | Only pipelines whose head commit starts with this SHA (HEAD: the current commit) |         |
+| `--yes`, `-y` | boolean | Rerun the current commit's pipeline without asking when nothing chose one.       |         |
+
+Reruns a finished pipeline that Nx Cloud CI ran: Nx Cloud starts the next attempt of its CI execution, every job at the same commit, as rerunning it in the Nx Cloud app does. Rerunning the same pipeline again starts nothing new: it prints the attempt the first rerun started.
+
+**Choosing the pipeline:**
+
+[pipeline] is a pipeline id, or an Nx Cloud app or Public API URL with `/cipes/<id>` in it. Without it, `--branch` or `--sha`, it is the pipeline of the current commit (`--sha` HEAD) on the current git branch. `--branch` alone is the newest pipeline of that branch. When nothing chose the pipeline, text output asks before it reruns the default one; `--yes` reruns it without asking. Without a terminal to ask on, it refuses unless `--yes` is given. JSON output never asks.
+
+**Credentials:**
+
+Only members of the workspace's organization can rerun its CI, with their own login (npx nx-cloud login) or personal access token. A CI access token, even one set in NX_CLOUD_ACCESS_TOKEN, is never sent.
+
+**The new attempt's pipeline:**
+
+The command returns once the new attempt has a pipeline of its own, which pipeline wait `<id>` follows. Nx Cloud usually creates it while it starts the attempt. When it has not yet, the command reads the attempt every 2 seconds for up to 60 seconds, with a spinner on a terminal (a record per read with `--json`), and stops early when the attempt ends without a pipeline.
+
+**JSON output (`--json`; the default for AI agents):**
+
+```text
+{started, pipelineId, branch?, ref?, title?, headSha?, ciExecution: {id,
+attemptNumber, rerunOf, status, outcome?, links: {self, jobs, cipe?,
+previousAttempt}}, pipeline?: {id, url}}. started is false when an earlier
+rerun of the same attempt had already started it. pipeline is the new
+attempt's, absent when it has none. stderr has one {"error": ...} or
+{"log": ...} record per line.
+```
+
+Exit codes: 0 when the new attempt has a pipeline; 1 when it ended without one or had none after 60 seconds, and on any error, including a refused rerun. The result is printed in every case but an error.
+
+#### `nx-cloud pipeline cancel`
+
+Cancel a CI pipeline that Nx Cloud CI runs.
+
+**Usage:**
+
+```shell
+npx nx-cloud pipeline cancel [pipeline]
+```
+
+**Arguments:**
+
+| Argument     | Type   | Description |
+| ------------ | ------ | ----------- |
+| `<pipeline>` | string |             |
+
+**Options:**
+
+| Option        | Type    | Description                                                                      | Default |
+| ------------- | ------- | -------------------------------------------------------------------------------- | ------- |
+| `--branch`    | string  | The newest pipeline of a branch, by git name or as CI reported it (a PR number)  |         |
+| `--sha`       | string  | Only pipelines whose head commit starts with this SHA (HEAD: the current commit) |         |
+| `--yes`, `-y` | boolean | Cancel the current commit's pipeline without asking when nothing chose one.      |         |
+
+Cancels a queued or running pipeline that Nx Cloud CI runs, as canceling it in the Nx Cloud app does: its jobs stop. Nx Cloud takes the request at once and the pipeline reads CANCELED once its jobs have stopped; follow it with pipeline wait `<id>`. Canceling a pipeline that already finished changes nothing: changed is false and the command still succeeds, so running it again is safe. Pipelines another CI provider runs are canceled there.
+
+**Choosing the pipeline:**
+
+[pipeline] is a pipeline id, or an Nx Cloud app or Public API URL with `/cipes/<id>` in it. Without it, `--branch` or `--sha`, it is the pipeline of the current commit (`--sha` HEAD) on the current git branch. `--branch` alone is the newest pipeline of that branch. When nothing chose the pipeline, text output asks before it cancels the default one; `--yes` cancels it without asking. Without a terminal to ask on, it refuses unless `--yes` is given. JSON output never asks.
+
+**Credentials:**
+
+Only members of the workspace's organization can cancel or approve its CI, with their own login (npx nx-cloud login) or personal access token. A CI access token, even one set in NX_CLOUD_ACCESS_TOKEN, is never sent. Each request is recorded in the organization's audit log.
+
+**JSON output (`--json`; the default for AI agents):**
+
+```text
+{action, changed, pipelineId, pipelineUrl, branch?, ref?, title?, headSha?,
+ciExecution: {id, links: {self, jobs}}}. stderr has one {"error": ...} or
+{"log": ...} record per line. changed is false when the pipeline had
+already finished.
+```
+
+Exit codes: 0 when Nx Cloud took the request, also for a pipeline that had already finished; 1 on any error, including a refused cancel.
+
+#### `nx-cloud pipeline approve`
+
+Approve and start a CI pipeline that waits for approval.
+
+**Usage:**
+
+```shell
+npx nx-cloud pipeline approve [pipeline]
+```
+
+**Arguments:**
+
+| Argument     | Type   | Description |
+| ------------ | ------ | ----------- |
+| `<pipeline>` | string |             |
+
+**Options:**
+
+| Option        | Type    | Description                                                                      | Default |
+| ------------- | ------- | -------------------------------------------------------------------------------- | ------- |
+| `--branch`    | string  | The newest pipeline of a branch, by git name or as CI reported it (a PR number)  |         |
+| `--sha`       | string  | Only pipelines whose head commit starts with this SHA (HEAD: the current commit) |         |
+| `--yes`, `-y` | boolean | Approve the current commit's pipeline without asking when nothing chose one.     |         |
+
+Approves a pipeline that waits for approval and starts it, as approving it in the Nx Cloud app does. Nx Cloud CI holds a pull request's pipeline from a fork whose author it does not trust until a member approves it, since its jobs run that author's code. The approval is made in your name. Nx Cloud then starts its jobs; follow it with pipeline wait `<id>`, since it can still end without running, for example when the pull request got a newer commit meanwhile.
+
+A pipeline starts once: approving one that no longer waits, because it was approved or canceled already, is refused.
+
+**Choosing the pipeline:**
+
+[pipeline] is a pipeline id, or an Nx Cloud app or Public API URL with `/cipes/<id>` in it. Without it, `--branch` or `--sha`, it is the pipeline of the current commit (`--sha` HEAD) on the current git branch. `--branch` alone is the newest pipeline of that branch. When nothing chose the pipeline, text output asks before it approves the default one; `--yes` approves it without asking. Without a terminal to ask on, and with JSON output, it refuses unless `--yes` is given.
+
+**Credentials:**
+
+Only members of the workspace's organization can cancel or approve its CI, with their own login (npx nx-cloud login) or personal access token. A CI access token, even one set in NX_CLOUD_ACCESS_TOKEN, is never sent. Each request is recorded in the organization's audit log.
+
+**JSON output (`--json`; the default for AI agents):**
+
+```text
+{action, changed, pipelineId, pipelineUrl, branch?, ref?, title?, headSha?,
+ciExecution: {id, links: {self, jobs}}}. stderr has one {"error": ...} or
+{"log": ...} record per line. changed is always true.
+```
+
+Exit codes: 0 when Nx Cloud recorded the approval; 1 on any error, including a refused approval.
+
+#### `nx-cloud pipeline task`
+
+Read the tasks of a CI pipeline.
+
+##### `nx-cloud pipeline task list`
+
+List the tasks of a pipeline or a run.
+
+**Usage:**
+
+```shell
+npx nx-cloud pipeline task list [pipeline] [options]
+npx nx-cloud pipeline task list --run <runId> [options]
+```
+
+**Arguments:**
+
+| Argument     | Type   | Description |
+| ------------ | ------ | ----------- |
+| `<pipeline>` | string |             |
+
+**Options:**
+
+| Option       | Type     | Description                                                                       | Default |
+| ------------ | -------- | --------------------------------------------------------------------------------- | ------- |
+| `--branch`   | string   | The newest pipeline of a branch, by git name or as CI reported it (a PR number)   |         |
+| `--sha`      | string   | Only pipelines whose head commit starts with this SHA (HEAD: the current commit)  |         |
+| `--run`      | string   | The tasks of one run instead.                                                     |         |
+| `--task`     | string   | Only the task with this id, such as app:test:production.                          |         |
+| `--status`   | string[] | Only tasks with these statuses (listed below)                                     |         |
+| `--cache`    | string   | Only tasks with this cache status, such as cache-miss.                            |         |
+| `--retried`  | boolean  | Only tasks that failed before their final attempt; `--no-retried` for the others. |         |
+| `--attempts` | boolean  | List each task's failed earlier attempts.                                         |         |
+
+Lists the tasks of every finished run of a pipeline, or of one run with `--run`. A run appears once its Nx command ends, so a running pipeline lists the tasks of the runs that have finished so far.
+
+**Choosing the pipeline:**
+
+[pipeline] is a pipeline id, or an Nx Cloud app or Public API URL with `/cipes/<id>` in it. Without it, `--branch` or `--sha`, it is the pipeline of the current commit (`--sha` HEAD) on the current git branch. When the branch has a newer pipeline for another commit, the output's notes: [...] say so. `--branch` alone is the newest pipeline of that branch.
+
+**Filters:**
+
+`--status` takes one or more of these statuses, in any case: SUCCEEDED, FAILED, CANCELED, TIMED_OUT, NOT_STARTED, DEPENDENCIES_FAILED, NOT_EXECUTABLE, SCHEDULED_IMPLICITLY, UNKNOWN.
+
+RETRIES counts the failed attempts before the final one; `--attempts` lists them, numbered as pipeline task logs `--attempt` takes them.
+
+**JSON output (`--json`; the default for AI agents):**
+
+```text
+{pipelineId?, tasks: [{runId, taskId, batchId, projectName, target,
+configuration, status, cacheStatus, startedAt, completedAt, workerName,
+priorAttempts, logsUrl, attempts?: [{attempt, status, startedAt,
+completedAt, logsUrl}]}], truncated, notes?}. truncated is true when a list
+was longer than the command reads (500 tasks per run, 500 runs per group).
+```
+
+Exit codes: 0 when the list was printed, even when it is empty; 1 on any error, including no pipeline found.
+
+##### `nx-cloud pipeline task get`
+
+Print one task of a run.
+
+**Usage:**
+
+```shell
+npx nx-cloud pipeline task get <runId> <taskId> [options]
+```
+
+**Arguments:**
+
+| Argument   | Type   | Description |
+| ---------- | ------ | ----------- |
+| `<runId>`  | string | Required.   |
+| `<taskId>` | string | Required.   |
+
+**Options:**
+
+| Option    | Type   | Description                                                           | Default |
+| --------- | ------ | --------------------------------------------------------------------- | ------- |
+| `--batch` | string | The batchId of the record, when several in the run share the task id. |         |
+
+Prints one task of a run: its status, cache status, timing, worker, earlier attempts and asset links. `<runId>` and `<taskId>` are a task's runId and taskId in the output of pipeline task list or pipeline get.
+
+**JSON output (`--json`; the default for AI agents):**
+
+```text
+{task: {runId, taskId, batchId, projectName, target, configuration,
+status, cacheStatus, startedAt, completedAt, workerName, priorAttempts,
+logsUrl, attempts: [{attempt, status, startedAt, completedAt, logsUrl}],
+params, hash, cacheable, continuous, assets: [{type, url}]}}.
+```
+
+Exit codes: 0 success; 1 on any error, including HTTP 404 when the run has no such task.
+
+##### `nx-cloud pipeline task logs`
+
+Print the full log of one task.
+
+**Usage:**
+
+```shell
+npx nx-cloud pipeline task logs <runId> <taskId> [options]
+```
+
+**Arguments:**
+
+| Argument   | Type   | Description |
+| ---------- | ------ | ----------- |
+| `<runId>`  | string | Required.   |
+| `<taskId>` | string | Required.   |
+
+**Options:**
+
+| Option           | Type    | Description                                                                               | Default |
+| ---------------- | ------- | ----------------------------------------------------------------------------------------- | ------- |
+| `--batch`        | string  | The batchId of the record, when several in the run share the task id.                     |         |
+| `--output`, `-o` | string  | A file for the log instead of stdout.                                                     |         |
+| `--attempt`      | number  | An earlier attempt of a retried task, 0 being the first.                                  |         |
+| `--tail`         | number  | Show each saved log's last n non-empty lines (10 in text; with `--json`, only when given) |         |
+| `--keep-ansi`    | boolean | Keep colors and other ANSI escape sequences.                                              |         |
+| `--raw`          | boolean | Save the bytes as stored (a .tar.gz archive) instead of the text.                         |         |
+| `--decrypt`      | boolean | Try to decrypt a log that is not text (on by default; `--no-decrypt`)                     |         |
+
+Prints the log of one task to stdout, or saves it to `--output` and says where. `<runId>` and `<taskId>` are a failed task's runId and taskId in the output of pipeline get or pipeline task list. A terminal shows the log's colors; piped or saved, it is plain text unless `--keep-ansi`.
+
+**Encrypted logs:**
+
+Logs are decrypted automatically when they are stored encrypted. The key is read like the task runner reads it: NX_CLOUD_ENCRYPTION_KEY, then nxCloudEncryptionKey (or tasksRunnerOptions.\*.options.encryptionKey) in nx.json.
+
+**JSON output (`--json`; the default for AI agents):**
+
+With `--output`: {logs: [{runId, taskId, file, bytes, decrypted, tail?}], errors: []}.
+
+Exit codes: 0 success; 1 on any error.
+
+#### `nx-cloud pipeline fix`
+
+Read, apply, reject or rerun a Self-Healing CI fix.
+
+`<fix>` is the fix's id: selfHealing.fix.id in the output of pipeline get.
+
+apply `--locally` reports its steps on stderr.
+
+**JSON output (`--json`; the default for AI agents):**
+
+```text
+{action, fix}: the fix as the Public API serves it after the action,
+without its patch; get prints {fix}, with it. fix is left out when it
+cannot be read back; the action has happened either way.
+stderr has one {"error": ...} or {"log": ...} record per line.
+```
+
+Exit codes: 0 success; 1 on any error, such as HTTP 409 when the fix was already applied.
+
+##### `nx-cloud pipeline fix get`
+
+Prints the fix with its patch, suggestedFix. Records nothing.
+
+**Usage:**
+
+```shell
+npx nx-cloud pipeline fix get <fix>
+```
+
+**Arguments:**
+
+| Argument | Type   | Description |
+| -------- | ------ | ----------- |
+| `<fix>`  | string | Required.   |
+
+`<fix>` is the fix's id: selfHealing.fix.id in the output of pipeline get.
+
+apply `--locally` reports its steps on stderr.
+
+**JSON output (`--json`; the default for AI agents):**
+
+```text
+{action, fix}: the fix as the Public API serves it after the action,
+without its patch; get prints {fix}, with it. fix is left out when it
+cannot be read back; the action has happened either way.
+stderr has one {"error": ...} or {"log": ...} record per line.
+```
+
+Exit codes: 0 success; 1 on any error, such as HTTP 409 when the fix was already applied.
+
+##### `nx-cloud pipeline fix apply`
+
+Has Nx Cloud commit the fix to the pipeline's branch (fix.commitSha)
+
+**Usage:**
+
+```shell
+npx nx-cloud pipeline fix apply <fix>
+```
+
+**Arguments:**
+
+| Argument | Type   | Description |
+| -------- | ------ | ----------- |
+| `<fix>`  | string | Required.   |
+
+**Options:**
+
+| Option      | Type    | Description                                                                  | Default |
+| ----------- | ------- | ---------------------------------------------------------------------------- | ------- |
+| `--message` | string  | The commit message (default: the fix's description)                          |         |
+| `--locally` | boolean | Apply the patch to the working tree instead. Nothing is committed or pushed. |         |
+
+`<fix>` is the fix's id: selfHealing.fix.id in the output of pipeline get.
+
+apply `--locally` reports its steps on stderr.
+
+**JSON output (`--json`; the default for AI agents):**
+
+```text
+{action, fix}: the fix as the Public API serves it after the action,
+without its patch; get prints {fix}, with it. fix is left out when it
+cannot be read back; the action has happened either way.
+stderr has one {"error": ...} or {"log": ...} record per line.
+```
+
+Exit codes: 0 success; 1 on any error, such as HTTP 409 when the fix was already applied.
+
+##### `nx-cloud pipeline fix reject`
+
+Marks the fix as rejected.
+
+**Usage:**
+
+```shell
+npx nx-cloud pipeline fix reject <fix>
+```
+
+**Arguments:**
+
+| Argument | Type   | Description |
+| -------- | ------ | ----------- |
+| `<fix>`  | string | Required.   |
+
+`<fix>` is the fix's id: selfHealing.fix.id in the output of pipeline get.
+
+apply `--locally` reports its steps on stderr.
+
+**JSON output (`--json`; the default for AI agents):**
+
+```text
+{action, fix}: the fix as the Public API serves it after the action,
+without its patch; get prints {fix}, with it. fix is left out when it
+cannot be read back; the action has happened either way.
+stderr has one {"error": ...} or {"log": ...} record per line.
+```
+
+Exit codes: 0 success; 1 on any error, such as HTTP 409 when the fix was already applied.
+
+##### `nx-cloud pipeline fix rerun`
+
+Has Nx Cloud push an empty commit to rerun CI (environment_state only)
+
+**Usage:**
+
+```shell
+npx nx-cloud pipeline fix rerun <fix>
+```
+
+**Arguments:**
+
+| Argument | Type   | Description |
+| -------- | ------ | ----------- |
+| `<fix>`  | string | Required.   |
+
+`<fix>` is the fix's id: selfHealing.fix.id in the output of pipeline get.
+
+apply `--locally` reports its steps on stderr.
+
+**JSON output (`--json`; the default for AI agents):**
+
+```text
+{action, fix}: the fix as the Public API serves it after the action,
+without its patch; get prints {fix}, with it. fix is left out when it
+cannot be read back; the action has happened either way.
+stderr has one {"error": ...} or {"log": ...} record per line.
+```
+
+Exit codes: 0 success; 1 on any error, such as HTTP 409 when the fix was already applied.
+
+<!-- vale on -->
+<!-- nx-cloud-cli:end pipeline -->
+
+<!-- nx-cloud-cli:start org -->
+<!-- vale off -->
+
+### `nx-cloud org`
+
+{% badge text="Experimental CLI" variant="caution" /%}
+
+Read an Nx Cloud organization and its workspaces.
+
+#### `nx-cloud org get`
+
+Show an Nx Cloud organization.
+
+**Usage:**
+
+```shell
+npx nx-cloud org get [--org <id>]
+```
+
+**Options:**
+
+| Option  | Type   | Description                                                                          | Default |
+| ------- | ------ | ------------------------------------------------------------------------------------ | ------- |
+| `--org` | string | The organization's id, from its Nx Cloud URL (default: the workspace's organization) |         |
+
+Shows the organization's name, id and Nx Cloud URL.
+
+**Choosing the organization:**
+
+In a workspace connected to Nx Cloud, the commands read the workspace's organization. `--org` reads another one, and outside a workspace it is required. It takes the organization's id: 24 hexadecimal characters, the part after /orgs/ in its Nx Cloud URL. The commands send your own login (nx-cloud login), not the workspace's access token.
+
+**JSON output (`--json`; the default for AI agents):**
+
+```text
+{id, name, url}.
+```
+
+Exit codes: 0 when the organization was printed; 1 on any error, such as HTTP 403 when your login cannot read it.
+
+#### `nx-cloud org usage`
+
+Show an Nx Cloud organization's usage.
+
+**Usage:**
+
+```shell
+npx nx-cloud org usage [--org <id>] [--period <YYYY-MM>] [--daily]
+```
+
+**Options:**
+
+| Option     | Type    | Description                                                                          | Default |
+| ---------- | ------- | ------------------------------------------------------------------------------------ | ------- |
+| `--org`    | string  | The organization's id, from its Nx Cloud URL (default: the workspace's organization) |         |
+| `--period` | string  | The billing month: YYYY-MM, current (the default) or previous.                       |         |
+| `--daily`  | boolean | Also show what each day added.                                                       |         |
+
+Shows what the organization used in one billing month (a calendar month in UTC), as its Usage page in Nx Cloud shows it. `--daily` adds what each day added. Only organization admins can read it.
+
+On the CI plans (CI_TEAM, CI_FREE, CI_OSS) usage is in US dollars: the month's invoice lines (quantity x unit price) and their total, at list price before any discount, without concurrent worker packs. On CI_FREE and CI_OSS it also shows the month's free usage and what is left of it; the organization is disabled until the next month once it is used up. On every other plan usage is in credits: by kind, against the plan's included credits, and by workspace.
+
+While the month is open the figures are an estimate the aggregator refreshes regularly; a closed month shows its billing record's total, which is "final": true once billing has processed it.
+
+**Choosing the organization:**
+
+In a workspace connected to Nx Cloud, the commands read the workspace's organization. `--org` reads another one, and outside a workspace it is required. It takes the organization's id: 24 hexadecimal characters, the part after /orgs/ in its Nx Cloud URL. The commands send your own login (nx-cloud login), not the workspace's access token.
+
+JSON output (`--json`; the default for AI agents): the response of /nx-cloud/data/v0/organization/usage, plus url, the Usage page: {organizationId, plan, period: {start, end}, dataAsOf, final, credits | dollars, url}. On a CI plan, dollars, with amounts in US cents: {totalCents, charges: [{meter, label, quantity, unit, unitPrice, amountCents, resourceClass}], allowanceCents, remainingCents, byDay: [{date, totalCents, charges}]}. allowanceCents and remainingCents are on CI_FREE and CI_OSS only. unitPrice is in dollars, as a string that keeps every digit. On any other plan, credits: {total, execution, compute, ai, addOns, allowance: {included, used, remaining, overage}, byResourceClass: [{resourceClass, credits}], byWorkspace: [{id, name, total, ...}], byDay: [{date, total, ...}]}. allowance is absent on Enterprise, whose credits come with the contract, and for prepaid organizations. On Enterprise, execution credits are always 0: the contract counts compute and AI credits only.
+
+Exit codes: 0 when the usage was printed; 1 on any error, such as HTTP 403 when you are not an admin of the organization.
+
+#### `nx-cloud org workspace`
+
+Read an Nx Cloud organization's workspaces.
+
+##### `nx-cloud org workspace list`
+
+List an organization's workspaces.
+
+**Usage:**
+
+```shell
+npx nx-cloud org workspace list [--org <id>] [options]
+```
+
+**Options:**
+
+| Option    | Type   | Description                                                                          | Default |
+| --------- | ------ | ------------------------------------------------------------------------------------ | ------- |
+| `--org`   | string | The organization's id, from its Nx Cloud URL (default: the workspace's organization) |         |
+| `--limit` | number | How many workspaces to list: 1 to 100 (default 20)                                   |         |
+| `--sort`  | string | desc for the newest first (the default), asc for the oldest.                         |         |
+
+Lists the organization's workspaces that your login can read, newest first: by default the 20 newest. `--sort` asc lists the oldest first. A workspace that asks for explicit access, or for access to its repository, is left out.
+
+**Choosing the organization:**
+
+In a workspace connected to Nx Cloud, the commands read the workspace's organization. `--org` reads another one, and outside a workspace it is required. It takes the organization's id: 24 hexadecimal characters, the part after /orgs/ in its Nx Cloud URL. The commands send your own login (nx-cloud login), not the workspace's access token.
+
+More workspaces may exist than are listed: raise `--limit`, up to 100. For more, page through them with nx-cloud api /nx-cloud/data/v0/organization/workspaces `--pages` `<n>`. A workspace's id is its Nx Cloud Id, which nx-cloud api takes as `--nxCloudId`.
+
+**JSON output (`--json`; the default for AI agents):**
+
+```text
+{organization: {id}, workspaces: [{id, name, url}], truncated}.
+```
+
+Exit codes: 0 when the list was printed, even when it is empty; 1 on any error.
+
+<!-- vale on -->
+<!-- nx-cloud-cli:end org -->
+
+<!-- nx-cloud-cli:start api -->
+<!-- vale off -->
+
+### `nx-cloud api`
+
+Read the Nx Cloud Public API, and take its actions with `--method` POST.
+
+**Usage:**
+
+```shell
+npx nx-cloud api <path | link> [options]
+npx nx-cloud api --print-api-spec
+npx nx-cloud api --list-operations
+npx nx-cloud api --describe <operationId | path | link>
+```
+
+**Arguments:**
+
+| Argument | Type   | Description |
+| -------- | ------ | ----------- |
+| `<path>` | string |             |
+
+**Options:**
+
+| Option               | Type    | Description                                                                                                                                                                                                                                                                                                           | Default |
+| -------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `--print-api-spec`   | boolean | Print the OpenAPI document of the Nx Cloud Public API.                                                                                                                                                                                                                                                                |         |
+| `--list-operations`  | boolean | List every operation as JSON: [{operationId, method, path, returns}].                                                                                                                                                                                                                                                 |         |
+| `--describe`         | string  | Describe one operation as JSON: {operationId, method, path, returns, params, response.fields, errors}. Accepts an operationId, a path template (runs/{runId}/tasks) or a link.                                                                                                                                        |         |
+| `--method`, `-X`     | string  | GET (default) reads. POST takes an action, such as ci/{ciExecutionId}/rerun; `--list-operations` shows each operation's method. A POST sends your own login (`nx-cloud login`) instead of the workspace's access token, which can't take actions.                                                                     |         |
+| `--field`, `-f`      | string  | Add a query parameter, as key=value. Repeat a key to send it multiple times (`-f` statuses=FAILED `-f` statuses=CANCELED).                                                                                                                                                                                            |         |
+| `--path-param`, `-p` | string  | Fill a {name} placeholder in the path with the URL-encoded value, as name=value (runs/{runId}/tasks `-p` runId=...).                                                                                                                                                                                                  |         |
+| `--pages`            | string  | Fetch up to n pages of a list, following nextCursor (default 1).                                                                                                                                                                                                                                                      |         |
+| `--page-size`        | string  | Items per page; sets the limit query parameter.                                                                                                                                                                                                                                                                       |         |
+| `--cursor`           | string  | Start a list at a nextCursor from an earlier call.                                                                                                                                                                                                                                                                    |         |
+| `--format`           | string  | Output format for lists: json or ndjson (default json). Downloads are written as stored.                                                                                                                                                                                                                              |         |
+| `--output`, `-o`     | string  | Write the response body to a file. A name without an extension gets one: .json, .ndjson, or the download's own (e.g. .tar.gz), reported on stderr as {"output": {file}}.                                                                                                                                              |         |
+| `--include`, `-i`    | boolean | Report each response's status and headers on stderr.                                                                                                                                                                                                                                                                  |         |
+| `--nxCloudId`        | string  | The Nx Cloud workspace to query (default: nxCloudId in nx.json).                                                                                                                                                                                                                                                      |         |
+| `--org`              | string  | The Nx Cloud organization to query, for organization endpoints such as /nx-cloud/data/v0/organization (default: the workspace's organization). Sends your own login (`nx-cloud login`) instead of the workspace's access token, as organization endpoints always do, and no workspace unless `--nxCloudId` names one. |         |
+
+GET reads; `--method` POST takes an action, such as a rerun. Bare paths resolve under the version of their resource: "cipes" under /nx-cloud/data/v1, "cipe-stats" under /nx-cloud/data/v0. "/nx-cloud/data/..." paths are used as-is. URLs on the configured Nx Cloud host work too, including app links such as `https://cloud.nx.app/cipes/<id>`.
+
+**Output:**
+
+```text
+Output is JSON, except file downloads. stdout carries only the response
+data. stderr carries one JSON object per line:
+  {"error": {type, message, status?, url?, body?}}
+  {"response": {status, statusText, url, headers}}   with -i
+  {"log": {event, ...}}                              with NX_VERBOSE_LOGGING
+Every operation returns one of three kinds, shown as `returns` by
+--list-operations and --describe:
+  list    {source, pagesFetched, fetchedItemCount, pageLimitReached,
+          nextCursor, items}, with items from up to --pages pages.
+          With --format ndjson, one item per line and nothing else.
+  object  The response body.
+  file    The asset exactly as stored, written with -o <file> or a pipe.
+          The format depends on the asset (a gzipped tar, gzipped JSON or
+          ndjson); --describe names it.
+```
+
+**Navigation:**
+
+Start at /cipes. Follow `links` values instead of building URLs. `409 not_terminal` means the entity is still running. A list is complete when nextCursor is null. Otherwise pass it as `--cursor` with the same path and filters to continue.
+
+If a downloaded asset (e.g. a cache artifact) is encrypted, decrypt it with `nx-cloud decrypt-artifact`.
+
+Exit codes: 0 success, 1 usage or network error, 4 client error (4xx), 5 server error (5xx).
+
+<!-- vale on -->
+<!-- nx-cloud-cli:end api -->
 
 ### `nx-cloud start-workers`
 
@@ -750,6 +1791,36 @@ Remove temporary marker files created by `start-ci-run` or `start-workers` if ei
 npx nx-cloud cleanup
 ```
 
+### `nx-cloud upload-worker-metrics`
+
+Upload the CPU and memory metrics that a worker you run yourself collected to Nx Cloud, so they show up for the CI pipeline execution.
+Run it in the same checkout as the worker, for example at the end of a worker job in a [bring your own compute](/docs/kb/bring-your-own-compute) setup.
+For a worker that's still running, it uploads the samples collected so far.
+When there are no metrics to upload, the command prints a note and exits with code 0.
+
+**Usage:**
+
+```shell
+npx nx-cloud upload-worker-metrics [--run-group <group>]
+```
+
+#### Options
+
+| Option        | Type   | Description                                | Default                          |
+| ------------- | ------ | ------------------------------------------ | -------------------------------- |
+| `--run-group` | string | The run group of the CI pipeline execution | Detected from the CI environment |
+
+### `nx-cloud clean-up-workers`
+
+Remove the lockfiles and metadata that workers leave in the workspace's Nx cache directory.
+Run it when you reuse a machine or checkout for workers you run yourself.
+
+**Usage:**
+
+```shell
+npx nx-cloud clean-up-workers
+```
+
 ### `nx-cloud fix-ci`
 
 Run [self-healing CI](/docs/features/ci-features/self-healing-ci) for the current CI pipeline execution.
@@ -789,30 +1860,132 @@ npx nx-cloud apply-locally <fix-identifier>
 
 For the walkthrough with screenshots, see [applying locally for fine-tuning](/docs/features/ci-features/self-healing-ci#applying-locally-for-fine-tuning).
 
+<!-- nx-cloud-cli:start conformance -->
+<!-- vale off -->
+
 ### `nx-cloud conformance`
 
-Run the [conformance](/docs/features/conformance) rules configured for your workspace, including the rules published to your Nx Cloud organization, and run the fix generator for any rule that has one.
-
-Organization rules and reporting to Nx Cloud need [Nx Cloud Enterprise](https://nx.dev/enterprise). The `@nx/conformance` plugin and [`nx conformance`](/docs/features/conformance) are free.
-
-Rules configured in Nx Cloud take precedence over the same rule in `nx.json`, and the command warns when it drops a local entry for that reason.
-Requires `@nx/conformance` version 1.3.3 or later in the workspace.
-[`nx conformance`](/docs/features/conformance#enforce-rules-with-the-nx-conformance-and-nx-conformancecheck-commands) runs only the rules in `nx.json`, so use this command to include the rules from your Nx Cloud organization.
+Run Nx Cloud Conformance rules.
 
 **Usage:**
 
 ```shell
-npx nx-cloud conformance
+npx nx-cloud conformance [--verbose] [--printConfig]
 ```
 
-#### Options
+**Options:**
 
-| Option          | Type    | Description                                                                        | Default |
-| --------------- | ------- | ---------------------------------------------------------------------------------- | ------- |
-| `--verbose`     | boolean | Print additional details while running                                             | `false` |
-| `--printConfig` | boolean | Print the resolved conformance configuration and exit. `--print-config` also works | `false` |
+| Option          | Type    | Description                                            | Default |
+| --------------- | ------- | ------------------------------------------------------ | ------- |
+| `--verbose`     | boolean | Print additional details while running.                |         |
+| `--printConfig` | boolean | Print the resolved conformance configuration and exit. |         |
+
+Without a command, runs the rules for your workspace and applies their fixes.
+
+**Docs:**
+
+- [https://nx.dev/ci/enterprise/conformance/configure-conformance-rules-in-nx-cloud](https://nx.dev/ci/enterprise/conformance/configure-conformance-rules-in-nx-cloud)
+- [https://nx.dev/features/powerpack/conformance](https://nx.dev/features/powerpack/conformance)
+
+#### `nx-cloud conformance check`
+
+{% badge text="Experimental CLI" variant="caution" /%}
+
+Check Nx Cloud Conformance rules without applying fixes.
+
+**Usage:**
+
+```shell
+npx nx-cloud conformance check [--verbose] [--printConfig]
+```
+
+**Options:**
+
+| Option          | Type    | Description                                            | Default |
+| --------------- | ------- | ------------------------------------------------------ | ------- |
+| `--verbose`     | boolean | Print additional details while running.                |         |
+| `--printConfig` | boolean | Print the resolved conformance configuration and exit. |         |
+
+Runs the rules for your workspace and reports the results, without applying their fixes.
+
+**Docs:**
+
+- [https://nx.dev/ci/enterprise/conformance/configure-conformance-rules-in-nx-cloud](https://nx.dev/ci/enterprise/conformance/configure-conformance-rules-in-nx-cloud)
+- [https://nx.dev/features/powerpack/conformance](https://nx.dev/features/powerpack/conformance)
+
+#### `nx-cloud conformance publish-rule`
+
+{% badge text="Experimental CLI" variant="caution" /%}
+
+Publish a single conformance rule to your organization.
+
+**Usage:**
+
+```shell
+npx nx-cloud conformance publish-rule <rule-directory> [--verbose]
+```
+
+**Arguments:**
+
+| Argument           | Type   | Description |
+| ------------------ | ------ | ----------- |
+| `<rule-directory>` | string |             |
+
+**Options:**
+
+| Option      | Type    | Description                                             | Default |
+| ----------- | ------- | ------------------------------------------------------- | ------- |
+| `--verbose` | boolean | Print additional details while packaging and uploading. |         |
+
+Package and publish a single Nx Cloud conformance rule to your organization.
+
+**Docs:**
+
+- [https://nx.dev/ci/recipes/enterprise/conformance/publish-conformance-rules-to-nx-cloud](https://nx.dev/ci/recipes/enterprise/conformance/publish-conformance-rules-to-nx-cloud)
+
+#### `nx-cloud conformance publish-rules`
+
+{% badge text="Experimental CLI" variant="caution" /%}
+
+Publish multiple conformance rules to your organization.
+
+**Usage:**
+
+```shell
+npx nx-cloud conformance publish-rules <rules-parent-directory> [--verbose]
+```
+
+**Arguments:**
+
+| Argument                   | Type   | Description |
+| -------------------------- | ------ | ----------- |
+| `<rules-parent-directory>` | string |             |
+
+**Options:**
+
+| Option      | Type    | Description                                             | Default |
+| ----------- | ------- | ------------------------------------------------------- | ------- |
+| `--verbose` | boolean | Print additional details while packaging and uploading. |         |
+
+Package and publish multiple Nx Cloud conformance rules to your organization: each directory in `<rules-parent-directory>` is one rule.
+
+**Docs:**
+
+- [https://nx.dev/ci/recipes/enterprise/conformance/publish-conformance-rules-to-nx-cloud](https://nx.dev/ci/recipes/enterprise/conformance/publish-conformance-rules-to-nx-cloud)
+
+<!-- vale on -->
+<!-- nx-cloud-cli:end conformance -->
+
+Organization rules and reporting to Nx Cloud need [Nx Cloud Enterprise](https://nx.dev/enterprise). The `@nx/conformance` plugin and [`nx conformance`](/docs/features/conformance) are free.
+[`nx conformance`](/docs/features/conformance#enforce-rules-with-the-nx-conformance-and-nx-conformancecheck-commands) runs only the rules in `nx.json`, so use `nx-cloud conformance` to include the rules from your Nx Cloud organization.
+
+Rules configured in Nx Cloud take precedence over the same rule in `nx.json`, and `nx-cloud conformance` warns when it drops a local entry for that reason.
+Conformance requires `@nx/conformance` version 1.3.3 or later in the workspace.
+See [conformance](/docs/features/conformance) and [publish conformance rules to Nx Cloud](/docs/enterprise/publish-conformance-rules-to-nx-cloud).
 
 ### `nx-cloud conformance:check`
+
+In the experimental CLI, this command is [`nx-cloud conformance check`](#nx-cloud-conformance-check).
 
 Same as [`nx-cloud conformance`](#nx-cloud-conformance), except that fix generators do not run and nothing is written to disk.
 Run this one in CI.
@@ -831,6 +2004,8 @@ npx nx-cloud conformance:check
 | `--printConfig` | boolean | Print the resolved conformance configuration and exit. `--print-config` also works | `false` |
 
 ### `nx-cloud publish-conformance-rule`
+
+In the experimental CLI, this command is [`nx-cloud conformance publish-rule`](#nx-cloud-conformance-publish-rule).
 
 Package one conformance rule directory into an archive and publish it to your Nx Cloud organization, where it becomes available to every connected workspace. Needs [Nx Cloud Enterprise](https://nx.dev/enterprise).
 The directory must contain the rule implementation and a `schema.json`.
@@ -855,6 +2030,8 @@ npx nx-cloud publish-conformance-rule <rule-directory>
 See [publish conformance rules to Nx Cloud](/docs/enterprise/publish-conformance-rules-to-nx-cloud) for the rule layout and the full workflow.
 
 ### `nx-cloud publish-conformance-rules`
+
+In the experimental CLI, this command is [`nx-cloud conformance publish-rules`](#nx-cloud-conformance-publish-rules).
 
 Publish every rule directory inside a parent directory, one after another.
 Each entry in the parent directory has to be a directory. The command errors and points you at [`publish-conformance-rule`](#nx-cloud-publish-conformance-rule) when it finds a file.
@@ -929,46 +2106,48 @@ npx nx-cloud validate io-violations .nx/workspace-data/sandbox-reports/<branch>/
 
 For the fix workflow, see [improve cache inputs and outputs](/docs/kb/improve-cache-inputs-outputs).
 
-### `nx-cloud get io-reports`
+<!-- nx-cloud-cli:start get -->
+<!-- vale off -->
 
-`nx-cloud get sandbox-reports` is an alias for this command.
+### `nx-cloud get`
 
-Download I/O reports for tasks that ran on a branch. Reports capture unexpected file reads and writes detected by Nx Cloud and are written to disk as JSON files for inspection or post-processing.
+Read sandbox reports from Nx Cloud.
+
+#### `nx-cloud get sandbox-reports`
+
+Download sandbox reports for tasks that ran on a branch.
 
 **Usage:**
 
 ```shell
-npx nx-cloud get io-reports [options]
+npx nx-cloud get sandbox-reports [options]
 ```
 
-#### Options
+Alias: nx-cloud get io-reports
 
-| Option                  | Type    | Description                                                                                                | Default                                          |
-| ----------------------- | ------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| `--branch`              | string  | Branch to query                                                                                            | current git branch                               |
-| `--fallback-branch`     | string  | For each task without a report on `--branch`, fall back to this branch's latest report                     |                                                  |
-| `--since`               | string  | Time window. Units: `h`, `d`, `w`, `y` (e.g. `1h`, `7d`, `4w`, `1y`)                                       | `7d`                                             |
-| `--output`, `-o`        | string  | Output directory                                                                                           | `./.nx/workspace-data/sandbox-reports/<branch>/` |
-| `--include-clean`       | boolean | Include reports with zero unexpected reads/writes                                                          | `false`                                          |
-| `--latest-reports-only` | boolean | Fetch only the latest report per task. Pass `--no-latest-reports-only` to fetch every report in the window | `true`                                           |
-| `--concurrency`         | number  | Parallel downloads                                                                                         | `20`                                             |
-| `--force`               | boolean | Overwrite existing files instead of skipping them                                                          | `false`                                          |
-| `--json`                | boolean | Print a machine-readable summary on stdout                                                                 | `false`                                          |
-| `--help`, `-h`          | boolean | Show command help and exit                                                                                 |                                                  |
+**Options:**
 
-#### Examples
+| Option                  | Type    | Description                                                                                                                                   | Default |
+| ----------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `--branch`              | string  | Branch to query (default: current git branch).                                                                                                |         |
+| `--fallback-branch`     | string  | For each task without a report on `--branch`, fall back to this branch's latest report (e.g. `--branch` my-feature `--fallback-branch` main). |         |
+| `--since`               | string  | Time window: 2h / 1d / 7d / 4w / 1y (units: h / d / w / y, default: 7d).                                                                      |         |
+| `--output`, `-o`        | string  | Output directory (default: `./.nx/workspace-data/sandbox-reports/<branch>/`).                                                                 |         |
+| `--include-clean`       | boolean | Include reports with zero unexpected reads/writes (off by default).                                                                           |         |
+| `--latest-reports-only` | boolean | Fetch only the latest report per task. Pass `--no-latest-reports-only` to fetch every report for each task in the time window.                | `true`  |
+| `--concurrency`         | number  | Parallel downloads.                                                                                                                           | `20`    |
+| `--force`               | boolean | Overwrite existing files (default: skip).                                                                                                     |         |
 
-Download reports for a feature branch over the last hour:
+Download sandbox reports for tasks that ran on a branch.
 
-```shell
-npx nx-cloud get io-reports --branch 11249 --since 1h
-```
+**Docs:**
 
-Fall back to `main` for any task that has no report on the feature branch:
+- [https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-get-io-reports](https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-get-io-reports)
 
-```shell
-npx nx-cloud get io-reports --branch my-feature --fallback-branch main
-```
+<!-- vale on -->
+<!-- nx-cloud-cli:end get -->
+
+For the fix workflow, see [improve cache inputs and outputs](/docs/kb/improve-cache-inputs-outputs).
 
 ### `nx-cloud api`
 
@@ -1032,6 +2211,55 @@ npx nx-cloud record -- nx format:check
 ```
 
 Everything after `--` belongs to the wrapped command. See [recording non-Nx commands](/docs/kb/record-commands).
+
+<!-- nx-cloud-cli:start feedback -->
+<!-- vale off -->
+
+### `nx-cloud feedback`
+
+{% badge text="Experimental CLI" variant="caution" /%}
+
+Send feedback to the Nx Cloud team.
+
+**Usage:**
+
+```shell
+npx nx-cloud feedback <message> [options]
+```
+
+**Arguments:**
+
+| Argument    | Type   | Description                                            |
+| ----------- | ------ | ------------------------------------------------------ |
+| `<message>` | string | What happened, up to 10000 characters (or `--message`) |
+
+**Options:**
+
+| Option       | Type   | Description                                          | Default |
+| ------------ | ------ | ---------------------------------------------------- | ------- |
+| `--category` | string | bug, feature-request, docs, other (default other)    |         |
+| `--cipe-id`  | string | The CIPE the feedback is about.                      |         |
+| `--run-id`   | string | The run the feedback is about.                       |         |
+| `--url`      | string | An Nx Cloud link or docs page the feedback is about. |         |
+
+Sends feedback on Nx Cloud, this CLI, the Public API or the Nx Cloud MCP server to the Nx Cloud team: a bug, confusing output, a missing capability or misleading docs. Say what you ran, what happened and what you expected, and name the CIPE, run or link it is about. Never include secrets, access tokens, source code or personal data. Put a message that starts with "-" after --: nx-cloud feedback -- "-v is ignored".
+
+It is sent as you, with your own login (npx nx-cloud login) or personal access token, from inside a workspace connected to Nx Cloud; you need to be a member of its organization. A CI access token is not used.
+
+**Examples:**
+
+nx-cloud feedback "pipeline wait never returned after the CIPE finished" `--category` bug `--cipe-id` `<id>` nx-cloud feedback `--message` "I need task durations per branch" `--category` feature-request
+
+**JSON output (`--json`; the default for AI agents):**
+
+```text
+{id, status}.
+```
+
+Exit codes: 0 when the feedback was sent; 1 on any error, such as HTTP 429 when the organization's Public API quota is spent.
+
+<!-- vale on -->
+<!-- nx-cloud-cli:end feedback -->
 
 ### `nx-cloud decrypt-artifact`
 
