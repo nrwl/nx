@@ -19,7 +19,8 @@ Steps can also read the event that started the run, as they do on GitHub.
 
 ## Run an action from another repository
 
-Pin each action to a full 40-character commit SHA:
+Pin each action to a full 40-character commit SHA.
+The examples on this page pin the Nx Cloud checkout and install steps the same way, with the `nx-cloud/<step>@<sha>` form described in [use Nx Cloud steps](#use-nx-cloud-steps):
 
 ```yaml
 # .nx/pipelines/ci.yaml
@@ -29,9 +30,9 @@ jobs:
     image: ubuntu24.04-node24.22-v3
     init-steps:
       - name: Checkout
-        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml
+        uses: nx-cloud/checkout@5655c2bc5ccb62a86fdb036daa9db961720e1bc9 # v6.1.1
       - name: Install node modules
-        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/install-node-modules/main.yaml
+        uses: nx-cloud/install-node-modules@5655c2bc5ccb62a86fdb036daa9db961720e1bc9 # v6.1.1
     steps:
       - id: go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
@@ -101,9 +102,9 @@ jobs:
     image: ubuntu24.04-node24.22-v3
     init-steps:
       - name: Checkout
-        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml
+        uses: nx-cloud/checkout@5655c2bc5ccb62a86fdb036daa9db961720e1bc9 # v6.1.1
       - name: Install node modules
-        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/install-node-modules/main.yaml
+        uses: nx-cloud/install-node-modules@5655c2bc5ccb62a86fdb036daa9db961720e1bc9 # v6.1.1
     steps:
       - id: setup
         uses: ./.github/actions/setup
@@ -166,7 +167,7 @@ steps:
   # A versioned path, which follows what v6 points to
   - uses: nrwl/nx-cloud-workflows/v6/workflow-steps/install-node/main.yaml
   # A pinned commit, with the nx-cloud/ prefix
-  - uses: nx-cloud/install-node@5655c2bc5ccb62a86fdb036daa9db961720e1bc9
+  - uses: nx-cloud/install-node@5655c2bc5ccb62a86fdb036daa9db961720e1bc9 # v6.1.1
 ```
 
 `nx-cloud/<step>@<sha>` is short for `nrwl/nx-cloud-workflows/workflow-steps/<step>@<sha>`, and both follow the same SHA pinning rule as other remote actions.
@@ -188,13 +189,13 @@ jobs:
     image: ubuntu24.04-node24.22-v3
     init-steps:
       - name: Checkout
-        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml
+        uses: nx-cloud/checkout@5655c2bc5ccb62a86fdb036daa9db961720e1bc9 # v6.1.1
       - name: Install Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
       - name: Install node modules
-        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/install-node-modules/main.yaml
+        uses: nx-cloud/install-node-modules@5655c2bc5ccb62a86fdb036daa9db961720e1bc9 # v6.1.1
     steps:
       - run: python --version && npx nx affected -t lint test build
 ```
