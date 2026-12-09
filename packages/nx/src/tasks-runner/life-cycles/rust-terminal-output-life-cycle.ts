@@ -1,17 +1,11 @@
-import * as pc from 'picocolors';
 import { Task } from '../../config/task-graph';
-import { flushTerminal, TerminalOutput } from '../../native';
-import {
-  isLogGroupingEnabled,
-  output,
-  printsFullTaskOutput,
-} from '../../utils/output';
+import { flushTerminal, type TerminalOutput } from '../../native';
+import { output } from '../../utils/output';
 import type { LifeCycle, TaskResult } from '../life-cycle';
 import { shareTerminal, unshareTerminal } from '../native-terminal';
 import { terminalOutputPathForHash } from '../terminal-output-path';
 import { TaskStatus } from '../tasks-runner';
-import { getPrintableCommandArgsForTask } from '../utils';
-import { formatFlags, formatTargetsAndProjects } from './formatting-utils';
+import { formatTargetsAndProjects } from './formatting-utils';
 
 type Style = 'runOne' | 'runMany' | 'summary' | 'invokeRunner';
 
@@ -20,39 +14,16 @@ type Style = 'runOne' | 'runMany' | 'summary' | 'invokeRunner';
  * summary and programmatic runner life cycles. Rust renders and writes.
  */
 export class RustTerminalOutputLifeCycle implements LifeCycle {
-  private readonly native: TerminalOutput;
   private targetsText: string | undefined;
   private shared: Promise<void> | undefined;
 
   constructor(
+    private readonly native: TerminalOutput,
     private readonly style: Style,
     private readonly tasks: Task[],
     private readonly projectNames: string[] = [],
-    private readonly args: {
-      targets?: string[];
-      verbose?: boolean;
-      outputStyle?: string;
-    } = {},
-    options: { initiatingProject?: string; overrides?: any } = {}
+    private readonly args: { targets?: string[] } = {}
   ) {
-    this.native = new TerminalOutput({
-      style,
-      tasks: tasks.map((task) => ({
-        id: task.id,
-        project: task.target.project,
-        continuous: !!task.continuous,
-        command: getPrintableCommandArgsForTask(task).join(' '),
-      })),
-      projectNames,
-      initiatingProject: options.initiatingProject,
-      overrideLines: Object.entries(options.overrides ?? {})
-        // nx release's data for the publish executor: large, and internal
-        .filter(([flag]) => flag !== 'nxReleaseVersionData')
-        .map(([flag, value]) => formatFlags('', flag, value)),
-      printsFullOutput: printsFullTaskOutput(args),
-      grouping: isLogGroupingEnabled(),
-      colors: pc.isColorSupported,
-    });
     // Nx Cloud's DTE main job calls it with no orchestrator, start or end. The
     // programmatic runner's never ends, and runs only inside the orchestrator's.
     if (style !== 'invokeRunner') this.shared = shareTerminal();

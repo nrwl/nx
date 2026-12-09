@@ -21,7 +21,14 @@ import {
   getTaskDetails,
   hashTasksThatDoNotDependOnOutputsOfOtherTasks,
 } from '../hasher/hash-task';
-import { hashArray, logDebug, RunMode } from '../native';
+import {
+  type DynamicOutput,
+  hashArray,
+  logDebug,
+  RunMode,
+  type TerminalOutput,
+  type TuiSummary,
+} from '../native';
 import {
   runPostTasksExecution,
   runPreTasksExecution,
@@ -103,6 +110,7 @@ import { TaskResultsLifeCycle } from './life-cycles/task-results-life-cycle';
 import { RustTerminalOutputLifeCycle } from './life-cycles/rust-terminal-output-life-cycle';
 import { createRustDynamicOutputRenderer } from './life-cycles/rust-dynamic-output-life-cycle';
 import { getRustTuiTerminalSummaryLifeCycle } from './life-cycles/rust-tui-summary-life-cycle';
+import { createNativeOutput } from './life-cycles/native-output';
 import { TaskTelemetryLifeCycle } from './life-cycles/task-telemetry-life-cycle';
 import { TaskTimingsLifeCycle } from './life-cycles/task-timings-life-cycle';
 import { getTuiTerminalSummaryLifeCycle } from './life-cycles/tui-summary-life-cycle';
@@ -171,6 +179,28 @@ async function getTerminalOutputLifeCycle(
   // Kick off in the background so the URL is ready by the exit report. A brief
   // sync preamble (git remote lookup) runs here; the network call does not.
   prefetchRemoteCacheOnboardingUrl(nxJson);
+
+  const nativeOutput = nativeOrchestratorEnabled()
+    ? createNativeOutput(
+        isTuiEnabled()
+          ? 'tui'
+          : nxArgs.resolvedOutputStyle === 'summary'
+            ? 'summary'
+            : shouldUseDynamicLifeCycle(tasks, nxArgs.specifiedOutputStyle)
+              ? 'dynamic'
+              : isRunOne
+                ? 'runOne'
+                : 'runMany',
+        {
+          tasks,
+          projectNames,
+          initiatingProject,
+          args: nxArgs,
+          overrides: overridesWithoutHidden,
+          taskGraph,
+        }
+      )
+    : undefined;
 
   if (isTuiEnabled()) {
     const interceptedNxCloudLogs: (string | Uint8Array<ArrayBufferLike>)[] = [];
@@ -262,20 +292,25 @@ async function getTerminalOutputLifeCycle(
       (resolve) => (resolveRenderIsDonePromise = resolve)
     );
 
-    const { lifeCycle: tsLifeCycle, printSummary } = (
-      nativeOrchestratorEnabled()
-        ? getRustTuiTerminalSummaryLifeCycle
-        : getTuiTerminalSummaryLifeCycle
-    )({
-      projectNames,
-      tasks,
-      taskGraph,
-      args: nxArgs,
-      overrides: overridesWithoutHidden,
-      initiatingProject,
-      initiatingTasks,
-      resolveRenderIsDonePromise,
-    });
+    const { lifeCycle: tsLifeCycle, printSummary } = nativeOutput
+      ? getRustTuiTerminalSummaryLifeCycle({
+          native: nativeOutput as TuiSummary,
+          projectNames,
+          tasks,
+          args: nxArgs,
+          initiatingProject,
+          resolveRenderIsDonePromise,
+        })
+      : getTuiTerminalSummaryLifeCycle({
+          projectNames,
+          tasks,
+          taskGraph,
+          args: nxArgs,
+          overrides: overridesWithoutHidden,
+          initiatingProject,
+          initiatingTasks,
+          resolveRenderIsDonePromise,
+        });
 
     if (tasks.length === 0) {
       renderIsDone = renderIsDone.then(() => {
@@ -415,8 +450,12 @@ async function getTerminalOutputLifeCycle(
 
   if (nxArgs.resolvedOutputStyle === 'summary') {
     return {
-      lifeCycle: nativeOrchestratorEnabled()
-        ? new RustTerminalOutputLifeCycle('summary', tasks)
+      lifeCycle: nativeOutput
+        ? new RustTerminalOutputLifeCycle(
+            nativeOutput as TerminalOutput,
+            'summary',
+            tasks
+          )
         : new SummaryTerminalOutputLifeCycle(tasks),
       renderIsDone: Promise.resolve(),
     };
@@ -430,13 +469,10 @@ async function getTerminalOutputLifeCycle(
 
   if (isRunOne) {
     if (useDynamicOutput) {
-      if (nativeOrchestratorEnabled()) {
-        return await createRustDynamicOutputRenderer({
-          initiatingProject,
-          tasks,
-          args: nxArgs,
-          overrides: overridesWithoutHidden,
-        });
+      if (nativeOutput) {
+        return await createRustDynamicOutputRenderer(
+          nativeOutput as DynamicOutput
+        );
       }
       return await createRunOneDynamicOutputRenderer({
         initiatingProject,
@@ -446,15 +482,13 @@ async function getTerminalOutputLifeCycle(
       });
     }
     return {
-      lifeCycle: nativeOrchestratorEnabled()
+      lifeCycle: nativeOutput
         ? new RustTerminalOutputLifeCycle(
+            nativeOutput as TerminalOutput,
             'runOne',
             tasks,
             projectNames,
-            nxArgs,
-            {
-              initiatingProject,
-            }
+            nxArgs
           )
         : new StaticRunOneTerminalOutputLifeCycle(
             initiatingProject,
@@ -466,13 +500,10 @@ async function getTerminalOutputLifeCycle(
     };
   } else {
     if (useDynamicOutput) {
-      if (nativeOrchestratorEnabled()) {
-        return await createRustDynamicOutputRenderer({
-          projectNames,
-          tasks,
-          args: nxArgs,
-          overrides: overridesWithoutHidden,
-        });
+      if (nativeOutput) {
+        return await createRustDynamicOutputRenderer(
+          nativeOutput as DynamicOutput
+        );
       }
       return await createRunManyDynamicOutputRenderer({
         projectNames,
@@ -482,13 +513,13 @@ async function getTerminalOutputLifeCycle(
       });
     } else {
       return {
-        lifeCycle: nativeOrchestratorEnabled()
+        lifeCycle: nativeOutput
           ? new RustTerminalOutputLifeCycle(
+              nativeOutput as TerminalOutput,
               'runMany',
               tasks,
               projectNames,
-              nxArgs,
-              { overrides: overridesWithoutHidden }
+              nxArgs
             )
           : new StaticRunManyTerminalOutputLifeCycle(
               projectNames,

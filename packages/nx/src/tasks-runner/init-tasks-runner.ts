@@ -7,6 +7,7 @@ import {
 } from './run-command';
 import { InvokeRunnerTerminalOutputLifeCycle } from './life-cycles/invoke-runner-terminal-output-life-cycle';
 import { RustTerminalOutputLifeCycle } from './life-cycles/rust-terminal-output-life-cycle';
+import { createNativeOutput } from './life-cycles/native-output';
 import { loadRootEnvFiles } from '../utils/dotenv';
 import { CompositeLifeCycle, LifeCycle, TaskResult } from './life-cycle';
 import { TaskOrchestrator } from './task-orchestrator';
@@ -39,7 +40,11 @@ async function createOrchestrator(
   fullTaskGraph = withEdgeObjects(fullTaskGraph);
 
   const invokeRunnerTerminalLifecycle = nativeOrchestratorEnabled()
-    ? new RustTerminalOutputLifeCycle('invokeRunner', tasks)
+    ? new RustTerminalOutputLifeCycle(
+        createNativeOutput('invokeRunner', { tasks }),
+        'invokeRunner',
+        tasks
+      )
     : new InvokeRunnerTerminalOutputLifeCycle(tasks);
   const taskResultsLifecycle = new TaskResultsLifeCycle();
   const compositedLifeCycle: LifeCycle = new CompositeLifeCycle([

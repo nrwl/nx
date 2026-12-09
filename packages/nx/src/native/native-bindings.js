@@ -880,6 +880,7 @@ module.exports.copy = nativeBinding.copy
 module.exports.daemonEnv = nativeBinding.daemonEnv
 module.exports.DaemonErrorCode = nativeBinding.DaemonErrorCode
 module.exports.daemonSpawnEnv = nativeBinding.daemonSpawnEnv
+module.exports.createOutput = nativeBinding.createOutput
 module.exports.detectAiAgent = nativeBinding.detectAiAgent
 module.exports.diffJson = nativeBinding.diffJson
 module.exports.directlyTouchedProjects = nativeBinding.directlyTouchedProjects
