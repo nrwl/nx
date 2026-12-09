@@ -7,6 +7,7 @@ import { IsolatedPlugin } from './isolated-plugin';
 
 const mocks = vi.hoisted(() => ({
   tracing: true,
+  carry: true,
   loadStore: vi.fn(),
   evaluationStore: vi.fn(),
   forget: vi.fn(),
@@ -64,7 +65,7 @@ vi.mock('./evaluation-cache', async (importOriginal) => {
     CreateNodesCache: class {
       stamp = null;
       canCarryForward() {
-        return true;
+        return mocks.carry;
       }
       async lookup() {
         return null;
@@ -134,6 +135,7 @@ async function loadPlugin(hooks: object = {}): Promise<IsolatedPlugin> {
 describe('IsolatedPlugin caches', () => {
   beforeEach(() => {
     mocks.tracing = true;
+    mocks.carry = true;
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -228,6 +230,82 @@ describe('IsolatedPlugin caches', () => {
       ).rejects.toThrow('boom');
 
       expect(mocks.forget).toHaveBeenCalled();
+    });
+  });
+
+  describe('a createNodes call that starts a cache entry', () => {
+    // A worker that answered a call holds modules and memos from it, so a
+    // call there would not read them.
+    const call = async (plugin: IsolatedPlugin) => {
+      const send = vi
+        .spyOn(plugin as any, 'sendRequest')
+        .mockResolvedValue({ success: true, result: [], envReads: noEnv });
+      await plugin.createNodes![1](['a/config.js'], {
+        nxJsonConfiguration: {},
+        workspaceRoot: '/root',
+      } as any);
+      return send.mock.lastCall![1] as {
+        traceId?: string;
+        bypassPluginCaches: boolean;
+      };
+    };
+
+    it('runs in the worker it has when that worker answered nothing yet', async () => {
+      const plugin = await loadPlugin();
+      const restart = vi
+        .spyOn(plugin as any, 'restartWorker')
+        .mockResolvedValue(undefined);
+      mocks.carry = false;
+
+      const sent = await call(plugin);
+
+      expect(restart).not.toHaveBeenCalled();
+      expect(sent.bypassPluginCaches).toBe(true);
+    });
+
+    it('restarts a worker that answered an earlier call', async () => {
+      const plugin = await loadPlugin();
+      const restart = vi
+        .spyOn(plugin as any, 'restartWorker')
+        .mockResolvedValue(undefined);
+      await call(plugin);
+      mocks.carry = false;
+
+      const sent = await call(plugin);
+
+      expect(restart).toHaveBeenCalledTimes(1);
+      expect(sent.traceId).toBeDefined();
+      expect(sent.bypassPluginCaches).toBe(true);
+    });
+
+    it('is not traced when the worker it would restart is busy', async () => {
+      const plugin = await loadPlugin();
+      const restart = vi
+        .spyOn(plugin as any, 'restartWorker')
+        .mockResolvedValue(undefined);
+      await call(plugin);
+      mocks.carry = false;
+      (plugin as any).pendingCount = 1;
+      const stores = mocks.evaluationStore.mock.calls.length;
+
+      const sent = await call(plugin);
+
+      expect(restart).not.toHaveBeenCalled();
+      expect(sent.traceId).toBeUndefined();
+      expect(mocks.evaluationStore).toHaveBeenCalledTimes(stores);
+    });
+
+    it('keeps the worker for a call that carries inputs forward', async () => {
+      const plugin = await loadPlugin();
+      const restart = vi
+        .spyOn(plugin as any, 'restartWorker')
+        .mockResolvedValue(undefined);
+      await call(plugin);
+
+      const sent = await call(plugin);
+
+      expect(restart).not.toHaveBeenCalled();
+      expect(sent.bypassPluginCaches).toBe(false);
     });
   });
 
