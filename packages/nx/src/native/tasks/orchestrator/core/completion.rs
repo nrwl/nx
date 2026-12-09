@@ -332,8 +332,6 @@ impl Orchestrator {
             .collect()
     }
 
-    /// `endTasks` first, then the schedule, then statuses, then skipping the
-    /// dependents of what failed. `reported`: `postRunSteps` already ended `results`.
     /// The TUI statuses `complete_tasks` sets: one per task not yet completed
     pub(super) fn status_updates(
         &self,

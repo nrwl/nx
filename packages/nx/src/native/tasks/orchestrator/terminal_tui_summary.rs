@@ -652,6 +652,18 @@ mod tests {
         assert!(summary.display_stopped.contains("a:t"));
         assert!(summary.skipped.contains("b:t"));
         assert_eq!(summary.statuses.get("b:t"), Some(&TaskStatus::Skipped));
+
+        let mut summary = run_many(1);
+        summary.start_tasks(vec!["a:t".into()]);
+        summary.marks().skipped("a:t");
+        summary.end_tasks(vec![]);
+        assert!(summary.skipped.contains("a:t"));
+
+        let mut summary = run_many(1);
+        summary.start_tasks(vec!["a:t".into()]);
+        summary.marks().skipped("a:t");
+        summary.print_summary("t".into(), None);
+        assert!(summary.skipped.contains("a:t"));
     }
 
     #[test]

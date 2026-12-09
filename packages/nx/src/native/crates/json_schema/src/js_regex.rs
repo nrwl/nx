@@ -11,7 +11,7 @@ pub(super) fn test(pattern: &str, subject: &str) -> Option<bool> {
     Some(regex.find_from_ucs2(&units, 0).next().is_some())
 }
 
-/// `regress` reads `\u{…}` and escaped surrogate pairs as the `u` flag does, whatever the flags
+/// `regress` reads `\u{…}`, escaped surrogate pairs and `\u+041` unlike JS without the `u` flag
 fn reads_escapes_as_u_does(pattern: &str) -> bool {
     let mut chars = pattern.chars();
     while let Some(c) = chars.next() {
@@ -19,11 +19,13 @@ fn reads_escapes_as_u_does(pattern: &str) -> bool {
             continue;
         }
         let rest = chars.as_str();
-        let surrogate = rest
-            .get(..4)
-            .and_then(|hex| u16::from_str_radix(hex, 16).ok())
-            .is_some_and(|unit| (0xD800..=0xDFFF).contains(&unit));
-        if rest.starts_with('{') || surrogate {
+        let hex = rest.get(..4).unwrap_or_default();
+        let read_as = match u16::from_str_radix(hex, 16) {
+            Ok(_) if hex.starts_with('+') => true,
+            Ok(unit) => (0xD800..=0xDFFF).contains(&unit),
+            Err(_) => false,
+        };
+        if rest.starts_with('{') || read_as {
             return true;
         }
     }
@@ -41,6 +43,7 @@ mod tests {
         assert_eq!(test("\\uD83D\\uDE00", "x"), None);
         assert_eq!(test("\\\\u{2}", "\\uu"), Some(true));
         assert_eq!(test("\\u0041", "A"), Some(true));
+        assert_eq!(test("\\u+041", "A"), None);
     }
 
     #[test]

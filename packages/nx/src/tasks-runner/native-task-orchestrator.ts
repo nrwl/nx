@@ -160,7 +160,7 @@ function dbCache(options: DefaultTasksRunnerOptions): DbCache {
 
 const PERF_LOGGING = readPerfLoggingMode().enabled;
 
-/** Rust's times for batch tasks and tasks Rust stopped; a stop sends no `startTime` */
+/** Rust's times for batch tasks and tasks Rust stopped; `startTime` only once a batch reported it */
 type ReportedTimes = {
   taskId: string;
   startTime?: number | null;
@@ -772,7 +772,6 @@ export class NativeTaskOrchestrator {
     return this.taskGraph.tasks[taskId];
   }
 
-  // What `runTask` does when a run-commands task exits
   // `summary` prints log paths, so only a server streams under it
   private streamsOutput(task: Task) {
     return isStaticOutputStyle(this.specifiedOutputStyle) ||
@@ -1020,7 +1019,7 @@ export class NativeTaskOrchestrator {
     }) => {
       for (const { taskId, startTime, endTime } of times) {
         const task = this.task(taskId);
-        // Only an end when Rust stopped the task
+        // No `startTime` for a task Rust stopped before its batch reported it
         if (startTime !== undefined) task.startTime = startTime ?? undefined;
         task.endTime = endTime;
       }
