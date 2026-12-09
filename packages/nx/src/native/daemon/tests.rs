@@ -13,8 +13,9 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use tempfile::TempDir;
 
-use super::client::{DaemonClient, DaemonClientHooks, DaemonClientOptions, DaemonLauncher};
+use super::client::{DaemonClient, DaemonClientHooks, DaemonClientOptions};
 use super::error::{ConnectFailure, DaemonClientError};
+use super::launcher::DaemonLauncher;
 use super::messages::{DaemonErrorCode, DaemonRequest, EmitLogLevel};
 use super::subscription::{SubscriptionCallback, SubscriptionEvent};
 
@@ -524,7 +525,8 @@ async fn starts_a_new_daemon_when_the_daemon_shuts_down_under_a_request() {
     let daemon_dir = fake.daemon_dir.clone();
     let server = fake.serve(vec![Box::new(move |s| {
         read_request(s);
-        // A clean shutdown removes the process file before the socket closes.
+        // The daemon shuts down: by the time the client reconnects, its
+        // process file is gone.
         std::fs::remove_file(daemon_dir.join("server-process.json")).unwrap();
     })]);
     let (launcher, marker) = marking_launcher(&fake);

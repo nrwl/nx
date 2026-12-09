@@ -1,9 +1,6 @@
 import { spawn } from 'child_process';
-import {
-  ChangedFile,
-  daemonClient,
-  WatcherFailedError,
-} from '../../daemon/client/client';
+import { daemonClient, WatcherFailedError } from '../../daemon/client/client';
+import type { ChangedFile } from '../../daemon/generated/daemon-messages';
 import { DaemonMismatchError } from '../../daemon/client/daemon-socket-messenger';
 import { normalizeWatchGlobs } from '../../daemon/server/file-watching/glob-filter';
 import { output } from '../../utils/output';

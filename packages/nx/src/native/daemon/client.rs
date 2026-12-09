@@ -19,20 +19,11 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use super::discovery;
 use super::error::{ConnectFailure, DaemonClientError, Result};
 use super::framing::{is_json, max_message_size, read_frame, write_frame};
+use super::launcher::DaemonLauncher;
 use super::messages::{DaemonEnvelope, DaemonMessage, DaemonPush, DaemonRequest, EmitLogLevel};
 use super::subscription::{SubscriptionKind, Subscriptions};
 
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
-
-/// How to start a daemon.
-#[napi(object, js_name = "NativeDaemonLauncher")]
-#[derive(Debug, Clone)]
-pub struct DaemonLauncher {
-    pub program: PathBuf,
-    pub args: Vec<String>,
-    pub cwd: PathBuf,
-    pub log_file: PathBuf,
-}
 
 pub type EnvProvider = Arc<dyn Fn() -> BoxFuture<Result<HashMap<String, String>>> + Send + Sync>;
 pub type LogHandler = Arc<dyn Fn(EmitLogLevel, String) + Send + Sync>;
@@ -296,10 +287,10 @@ impl DaemonClient {
         }
     }
 
-    /// `handleConnectionError`: a plugin worker's loss is final. A daemon that
-    /// shut down cleanly removed its process file, and is replaced, as the TS
-    /// client does after resetting on an idle close; one still recorded is
-    /// waited for.
+    /// `handleConnectionError`: a plugin worker's loss is final. A daemon whose
+    /// process file is gone has shut down and is replaced, as the TS client
+    /// does after resetting on an idle close; one still recorded is waited
+    /// for.
     async fn reconnect(&self, state: &mut RequestState) -> Result<()> {
         if self.inner.options.is_plugin_worker {
             state.plugin_connection_lost = true;
@@ -403,7 +394,7 @@ impl DaemonClient {
             Some(provider) => Some(provider().await?),
             None => None,
         };
-        let mut child = spawn_detached(launcher, env.as_ref(), &self.inner.options.daemon_dir)?;
+        let mut child = launcher.spawn(env.as_ref(), &self.inner.options.daemon_dir)?;
         let pid = child.id();
 
         let poll = self.wait_for_server(Some(&mut child)).await?;
@@ -584,49 +575,6 @@ fn request_type(request: &DaemonRequest) -> String {
         .ok()
         .and_then(|value| value["type"].as_str().map(str::to_string))
         .unwrap_or_default()
-}
-
-fn spawn_detached(
-    launcher: &DaemonLauncher,
-    env: Option<&HashMap<String, String>>,
-    daemon_dir: &Path,
-) -> Result<std::process::Child> {
-    use std::process::{Command, Stdio};
-
-    std::fs::create_dir_all(daemon_dir)?;
-    let log = || {
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&launcher.log_file)
-    };
-    let mut command = Command::new(&launcher.program);
-    command
-        .args(&launcher.args)
-        .current_dir(&launcher.cwd)
-        .stdin(Stdio::null())
-        .stdout(log()?)
-        .stderr(log()?);
-    if let Some(env) = env {
-        command.env_clear().envs(env);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        // A session of its own, as `detached: true` gives the TS client's
-        // daemon, so the terminal's signals do not reach it.
-        unsafe {
-            command.pre_exec(|| nix::unistd::setsid().map(|_| ()).map_err(Into::into));
-        }
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
-    }
-    Ok(command.spawn()?)
 }
 
 /// A recorded pid that is safe to signal. 0 or one past `i32::MAX` would

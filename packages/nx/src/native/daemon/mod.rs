@@ -2,6 +2,7 @@ pub mod client;
 pub mod discovery;
 pub mod error;
 pub mod framing;
+pub mod launcher;
 pub mod messages;
 pub mod subscription;
 

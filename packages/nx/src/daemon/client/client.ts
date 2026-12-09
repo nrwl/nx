@@ -207,7 +207,6 @@ declare global {
 }
 
 export type UnregisterCallback = () => void;
-export type { ChangedFile };
 
 export enum DaemonStatus {
   CONNECTING,
@@ -1929,7 +1928,8 @@ export class DaemonClient {
 export const daemonClient: DaemonClient = createDaemonClient();
 
 function createDaemonClient(): DaemonClient {
-  if (!nativeExperimentEnabled()) {
+  // The WASM build has no Rust daemon client.
+  if (IS_WASM || !nativeExperimentEnabled()) {
     return new DaemonClient();
   }
   // Required here: native-client.ts extends DaemonClient, which must exist first.
