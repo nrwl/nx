@@ -1961,36 +1961,6 @@ Remove temporary marker files created by `start-ci-run` or `start-workers` if ei
 npx nx-cloud cleanup
 ```
 
-### `nx-cloud upload-worker-metrics`
-
-Upload the CPU and memory metrics that a worker you run yourself collected to Nx Cloud, so they show up for the CI pipeline execution.
-Run it in the same checkout as the worker, for example at the end of a worker job in a [bring your own compute](/docs/kb/bring-your-own-compute) setup.
-For a worker that's still running, it uploads the samples collected so far.
-When there are no metrics to upload, the command prints a note and exits with code 0.
-
-**Usage:**
-
-```shell
-npx nx-cloud upload-worker-metrics [--run-group <group>]
-```
-
-#### Options
-
-| Option        | Type   | Description                                | Default                          |
-| ------------- | ------ | ------------------------------------------ | -------------------------------- |
-| `--run-group` | string | The run group of the CI pipeline execution | Detected from the CI environment |
-
-### `nx-cloud clean-up-workers`
-
-Remove the lockfiles and metadata that workers leave in the workspace's Nx cache directory.
-Run it when you reuse a machine or checkout for workers you run yourself.
-
-**Usage:**
-
-```shell
-npx nx-cloud clean-up-workers
-```
-
 ### `nx-cloud fix-ci`
 
 Run [self-healing CI](/docs/features/ci-features/self-healing-ci) for the current CI pipeline execution.
@@ -2338,7 +2308,7 @@ Download sandbox reports for tasks that ran on a branch.
 
 **Docs:**
 
-- [https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-get-io-reports](https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-get-io-reports)
+- [https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-get-sandbox-reports](https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-get-sandbox-reports)
 
 **Examples:**
 
