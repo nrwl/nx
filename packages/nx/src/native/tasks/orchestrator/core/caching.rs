@@ -1,6 +1,9 @@
 //! Cache lookups, restores and writes, local and remote
 
 use super::*;
+use futures::TryFutureExt;
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 /// The local cache: `NxCache`, shared with JS. Its calls block, so they run
 /// off this thread.
@@ -27,6 +30,8 @@ pub trait LocalCache: Send + Sync {
     ) -> anyhow::Result<CachedOutputs>;
     /// Prunes old cache records and batch logs as a run ends
     fn finish_run(&self) -> anyhow::Result<()>;
+    /// `checkCacheFsInSync`: whether every entry in the cache directory is indexed
+    fn files_in_sync(&self) -> anyhow::Result<bool>;
     /// `batchOutputPathForKey`: where a batch's worker log is captured
     fn batch_output_path(&self, key: &str) -> String {
         let dir = crate::native::cache::cache::batch_outputs_path(std::path::Path::new(&self.cache_directory()));
@@ -101,6 +106,10 @@ impl LocalCache for NxCache {
         )
     }
 
+    fn files_in_sync(&self) -> anyhow::Result<bool> {
+        self.check_cache_fs_in_sync()
+    }
+
     fn finish_run(&self) -> anyhow::Result<()> {
         self.remove_old_cache_records()?;
         // Batch workers write these logs whichever cache is active
@@ -108,7 +117,7 @@ impl LocalCache for NxCache {
     }
 }
 
-/// The self-hosted HTTP remote cache, which needs no JS
+/// A remote cache: the self-hosted HTTP one, or one only JS can load
 pub trait RemoteCache {
     fn retrieve(
         &self,
@@ -171,11 +180,90 @@ pub(super) fn on_napi_runtime<T: Send + 'static>(
 }
 
 /// Where local misses are fetched from and new entries uploaded to
-#[derive(Clone)]
-pub(super) enum Remote {
-    Http(Rc<dyn RemoteCache>),
-    /// Through the host: Nx Cloud and the npm-package caches
-    Js,
+pub(super) type Remote = Rc<dyn RemoteCache>;
+
+/// Nx Cloud and the npm-package caches, which JS loads. JS answers a failure
+/// it degrades with `error`, and throws one `handleRemoteCacheError` rethrows
+pub(super) struct JsRemoteCache(pub(super) Rc<dyn Host>);
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JsRemoteReply {
+    #[serde(default)]
+    hit: Option<JsCachedResult>,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JsCachedResult {
+    code: i16,
+    terminal_output: Option<String>,
+    outputs_path: String,
+    size: Option<i64>,
+}
+
+impl JsRemoteCache {
+    fn call(
+        &self,
+        kind: &'static str,
+        payload: Value,
+    ) -> LocalBoxFuture<'static, napi::Result<Option<JsCachedResult>>> {
+        let host = Rc::clone(&self.0);
+        async move {
+            let reply = host
+                .call(kind, payload)
+                .await
+                // `remote_cache_failed` stops the run on InvalidArg
+                .map_err(|e| napi::Error::new(napi::Status::InvalidArg, format!("{e:#}")))?;
+            let reply: JsRemoteReply = serde_json::from_value(reply)
+                .map_err(|e| napi::Error::new(napi::Status::InvalidArg, e.to_string()))?;
+            match reply.error {
+                Some(message) => Err(napi::Error::from_reason(message)),
+                None => Ok(reply.hit),
+            }
+        }
+        .boxed_local()
+    }
+}
+
+impl RemoteCache for JsRemoteCache {
+    fn retrieve(
+        &self,
+        hash: String,
+        cache_directory: String,
+    ) -> LocalBoxFuture<'static, napi::Result<Option<CachedResult>>> {
+        let payload = json!({ "hash": hash, "cacheDirectory": cache_directory });
+        self.call("remoteCacheRetrieve", payload)
+            .map_ok(|hit| {
+                hit.map(|hit| CachedResult {
+                    code: hit.code,
+                    terminal_output: hit.terminal_output,
+                    outputs_path: hit.outputs_path,
+                    size: hit.size,
+                })
+            })
+            .boxed_local()
+    }
+
+    fn store(
+        &self,
+        hash: String,
+        cache_directory: String,
+        terminal_output: String,
+        code: u32,
+    ) -> LocalBoxFuture<'static, napi::Result<bool>> {
+        let payload = json!({
+            "hash": hash,
+            "cacheDirectory": cache_directory,
+            "terminalOutput": terminal_output,
+            "code": code,
+        });
+        self.call("remoteCacheStore", payload)
+            .map_ok(|_| true)
+            .boxed_local()
+    }
 }
 
 pub(super) async fn blocking<T: Send + 'static>(
@@ -301,24 +389,7 @@ impl Orchestrator {
         let remote = self.st.borrow().remote.clone();
         match remote {
             _ if misses.is_empty() => {}
-            Some(Remote::Http(http)) => found.extend(self.http_cache_hits(&*http, &misses).await?),
-            Some(Remote::Js) => {
-                for hit in self
-                    .calls()
-                    .remote_cache_get_batch(&self.ids(&misses))
-                    .await?
-                {
-                    let t = self.graph.idx(&hit.task_id).ok_or_else(|| {
-                        anyhow!("Unknown task {} from the remote cache", hit.task_id)
-                    })?;
-                    let hit = CacheHit {
-                        code: hit.code,
-                        terminal_output: hit.terminal_output,
-                        local: None,
-                    };
-                    found.insert(t, hit);
-                }
-            }
+            Some(remote) => found.extend(self.remote_cache_hits(&*remote, &misses).await?),
             None => {}
         }
         let mut hits = vec![];
@@ -496,11 +567,6 @@ impl Orchestrator {
         results: &[TaskResult],
     ) -> anyhow::Result<Vec<CachedTask>> {
         let remote = self.st.borrow().remote.clone();
-        let upload_in_js = matches!(remote, Some(Remote::Js));
-        let http = match remote {
-            Some(Remote::Http(http)) => Some(http),
-            _ => None,
-        };
         let puts = futures::stream::iter(results).map(|r| async move {
             let t = self.graph.idx(&r.task_id).expect("result of a graph task");
             let terminal_output = r
@@ -531,7 +597,6 @@ impl Orchestrator {
                 code: r.code,
                 expanded_outputs: written.expanded_outputs,
                 outputs_below_a_link: written.outputs_below_a_link,
-                upload_in_js: upload_in_js && !links,
             };
             Ok((cached, upload))
         });
@@ -541,7 +606,7 @@ impl Orchestrator {
             .await
             .into_iter()
             .collect::<anyhow::Result<_>>()?;
-        if let Some(http) = &http {
+        if let Some(remote) = &remote {
             // Uncapped, as JS's Promise.all over finishPut
             let cache_directory = self.cache.cache_directory();
             let uploads = written.iter().filter_map(|(cached, upload)| {
@@ -549,7 +614,7 @@ impl Orchestrator {
                 let cache_directory = &cache_directory;
                 Some(async move {
                     let stored = retrying(|| {
-                        http.store(
+                        remote.store(
                             hash.clone(),
                             cache_directory.clone(),
                             terminal_output.clone(),
@@ -582,10 +647,10 @@ impl Orchestrator {
         }
     }
 
-    /// `getRemoteBatch` against the HTTP cache
-    pub(super) async fn http_cache_hits(
+    /// `getRemoteBatch`
+    pub(super) async fn remote_cache_hits(
         &self,
-        http: &dyn RemoteCache,
+        remote: &dyn RemoteCache,
         misses: &[TaskIdx],
     ) -> anyhow::Result<Vec<(TaskIdx, CacheHit)>> {
         let cache_directory = self.cache.cache_directory();
@@ -596,7 +661,7 @@ impl Orchestrator {
             async move {
                 let id = &self.graph.tasks[t].id;
                 let hash = self.hash(t).expect("queried tasks have hashes");
-                let result = match http.retrieve(hash.clone(), cache_directory).await {
+                let result = match remote.retrieve(hash.clone(), cache_directory).await {
                     Ok(Some(result)) => result,
                     Ok(None) => return Ok(None),
                     Err(e) => return self.remote_cache_failed(e, "read from", id).await.map(|_| None),

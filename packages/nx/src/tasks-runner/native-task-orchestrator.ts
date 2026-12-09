@@ -19,6 +19,7 @@ import {
   type CommandEnd,
   type HostCall,
   AppLifeCycle,
+  HttpRemoteCache,
   IS_WASM,
   nativeExperimentEnabled,
   TaskOrchestrator as RustTaskOrchestrator,
@@ -46,10 +47,18 @@ import {
 } from '../utils/output';
 import { readPerfLoggingMode } from '../utils/perf-logging-mode';
 import { workspaceRoot } from '../utils/workspace-root';
-import { DbCache, getCache, resolveMaxCacheSize } from './cache';
+import {
+  DbCache,
+  getCache,
+  isFatalRemoteCacheError,
+  resolveMaxCacheSize,
+} from './cache';
 import { cacheDir } from '../utils/cache-directory';
 import { shareTerminal, unshareTerminal } from './native-terminal';
-import type { DefaultTasksRunnerOptions } from './default-tasks-runner';
+import type {
+  DefaultTasksRunnerOptions,
+  RemoteCacheV2,
+} from './default-tasks-runner';
 import {
   ForkedProcessTaskRunner,
   workerPath,
@@ -165,6 +174,11 @@ function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+function remoteCacheFailure(e: unknown): { error: string } {
+  if (isFatalRemoteCacheError(e)) throw e;
+  return { error: errorMessage(e) };
+}
+
 // This orchestrator never runs on WASM, the only place the cache isn't DbCache
 function dbCache(options: DefaultTasksRunnerOptions): DbCache {
   const cache = getCache(options, true);
@@ -227,7 +241,8 @@ export class NativeTaskOrchestrator {
   private readonly projects = readProjectsConfigurationFromProjectGraph(
     this.projectGraph
   ).projects;
-  private readonly cache: DbCache;
+  private readonly cache = dbCache(this.options);
+  private remoteCache: RemoteCacheV2 | null = null;
   private readonly taskDetails = getTaskDetails();
   private readonly forkedProcessTaskRunner = new ForkedProcessTaskRunner(
     this.options,
@@ -365,7 +380,6 @@ export class NativeTaskOrchestrator {
       findLifeCycle(this.options.lifeCycle, RustTuiSummaryLifeCycle)?.native ??
         null
     );
-    this.cache = dbCache({ ...options, parallel: this.native.parallel });
     // Not `this`: the source outlives the run until the next one replaces it
     const native = this.native;
     setActivePerformanceSource({
@@ -946,9 +960,13 @@ export class NativeTaskOrchestrator {
     },
 
     init: async () => {
-      await this.cache.init();
+      this.remoteCache = await this.cache.getRemoteCache();
       return {
-        remoteCache: this.cache.remoteCacheKind(),
+        remoteCache: !this.remoteCache
+          ? null
+          : this.remoteCache instanceof HttpRemoteCache
+            ? 'http'
+            : 'js',
         daemon: !!this.daemon?.enabled(),
       };
     },
@@ -1026,21 +1044,43 @@ export class NativeTaskOrchestrator {
       );
     },
 
-    remoteCacheGetBatch: async ({ taskIds }: { taskIds: string[] }) => {
-      const tasks = taskIds.map((id) => this.task(id));
-      const results = await this.cache.getRemoteBatch(tasks);
-      return tasks.flatMap((task) => {
-        const hit = results.get(getTaskHash(task));
-        return hit
-          ? [
-              {
-                taskId: task.id,
-                code: hit.code,
-                terminalOutput: hit.terminalOutput,
-              },
-            ]
-          : [];
-      });
+    // Rust applies, retries and warns. A fatal failure is thrown to stop the run
+    remoteCacheRetrieve: async ({
+      hash,
+      cacheDirectory,
+    }: {
+      hash: string;
+      cacheDirectory: string;
+    }) => {
+      try {
+        return { hit: await this.remoteCache!.retrieve(hash, cacheDirectory) };
+      } catch (e) {
+        return remoteCacheFailure(e);
+      }
+    },
+
+    remoteCacheStore: async ({
+      hash,
+      cacheDirectory,
+      terminalOutput,
+      code,
+    }: {
+      hash: string;
+      cacheDirectory: string;
+      terminalOutput: string;
+      code: number;
+    }) => {
+      try {
+        await this.remoteCache!.store(
+          hash,
+          cacheDirectory,
+          terminalOutput,
+          code
+        );
+        return {};
+      } catch (e) {
+        return remoteCacheFailure(e);
+      }
     },
 
     startCacheHits: async ({
@@ -1127,7 +1167,6 @@ export class NativeTaskOrchestrator {
       exited,
       replayed,
       endedAt,
-      uploads,
       record,
       end,
       times,
@@ -1137,7 +1176,6 @@ export class NativeTaskOrchestrator {
       exited: string | null;
       replayed: boolean;
       endedAt: number;
-      uploads: { taskId: string; code: number }[];
       record: { taskId: string; files?: OutputFile[] }[];
       end: OrchestratorTaskResult[];
       times: ReportedTimes;
@@ -1152,16 +1190,6 @@ export class NativeTaskOrchestrator {
       for (const { taskId } of results) {
         // A batch's times, and a stop's, come with `endTasks`
         this.task(taskId).endTime ??= endedAt;
-      }
-      if (uploads.length > 0) {
-        const outputs = new Map(
-          results.map((r) => [r.taskId, r.terminalOutput])
-        );
-        await Promise.all(
-          uploads.map(({ taskId, code }) =>
-            this.cache.upload(this.task(taskId), outputs.get(taskId)!, code)
-          )
-        );
       }
       await this.recordOutputs(record);
       if (end.length > 0) {
