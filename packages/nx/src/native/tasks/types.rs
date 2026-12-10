@@ -149,13 +149,14 @@ pub struct TaskHashDetails {
 }
 
 #[napi(object)]
-#[derive(Default, Clone, Debug, PartialEq, Eq)]
+#[derive(Default, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TaskTarget {
     /// The project for which the task belongs to
     pub project: String,
     /// The target name which the task should invoke
     pub target: String,
     /// The configuration of the target which the task invokes
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub configuration: Option<String>,
 }
 

@@ -14,6 +14,11 @@ use super::decode::{Sink, decode};
 /// property copies the object's growing hidden class.
 const DICTIONARY_PROPERTIES: usize = 32;
 
+/// Arrays this long are filled with `Array.prototype.push`, a chunk per call,
+/// since each napi call sets up its own exception scope in V8.
+const PUSHED_ARRAY_LENGTH: usize = 16;
+const PUSH_CHUNK: usize = 8192;
+
 /// Value strings this short are worth looking up before creating.
 const CACHED_STRING_LENGTH: usize = 48;
 
@@ -30,6 +35,8 @@ pub struct JsSink {
     cache_values: bool,
     value_lookups: u32,
     value_hits: u32,
+    /// `Array.prototype.push`, looked up on the first long array.
+    push: Option<sys::napi_value>,
 }
 
 impl JsSink {
@@ -44,6 +51,7 @@ impl JsSink {
             cache_values: true,
             value_lookups: 0,
             value_hits: 0,
+            push: None,
         }
     }
 
@@ -104,6 +112,28 @@ impl JsSink {
         let mut deleted = false;
         check_status!(unsafe { sys::napi_delete_property(self.env, object, key, &mut deleted) })?;
         Ok(())
+    }
+
+    unsafe fn push(&mut self) -> Result<sys::napi_value> {
+        if let Some(push) = self.push {
+            return Ok(push);
+        }
+        let mut global = ptr::null_mut();
+        let mut array = ptr::null_mut();
+        let mut prototype = ptr::null_mut();
+        let mut push = ptr::null_mut();
+        check_status!(unsafe { sys::napi_get_global(self.env, &mut global) })?;
+        check_status!(unsafe {
+            sys::napi_get_named_property(self.env, global, c"Array".as_ptr(), &mut array)
+        })?;
+        check_status!(unsafe {
+            sys::napi_get_named_property(self.env, array, c"prototype".as_ptr(), &mut prototype)
+        })?;
+        check_status!(unsafe {
+            sys::napi_get_named_property(self.env, prototype, c"push".as_ptr(), &mut push)
+        })?;
+        self.push = Some(push);
+        Ok(push)
     }
 
     fn literal(&self, index: usize) -> std::result::Result<sys::napi_value, String> {
@@ -215,13 +245,32 @@ impl Sink for JsSink {
         items: Vec<sys::napi_value>,
     ) -> std::result::Result<sys::napi_value, String> {
         let mut array = ptr::null_mut();
-        check_status!(unsafe {
-            sys::napi_create_array_with_length(self.env, items.len(), &mut array)
-        })
-        .map_err(reason)?;
-        for (i, item) in items.into_iter().enumerate() {
-            check_status!(unsafe { sys::napi_set_element(self.env, array, i as u32, item) })
-                .map_err(reason)?;
+        if items.len() < PUSHED_ARRAY_LENGTH {
+            check_status!(unsafe {
+                sys::napi_create_array_with_length(self.env, items.len(), &mut array)
+            })
+            .map_err(reason)?;
+            for (i, item) in items.into_iter().enumerate() {
+                check_status!(unsafe { sys::napi_set_element(self.env, array, i as u32, item) })
+                    .map_err(reason)?;
+            }
+            return Ok(array);
+        }
+        check_status!(unsafe { sys::napi_create_array(self.env, &mut array) }).map_err(reason)?;
+        let push = unsafe { self.push() }.map_err(reason)?;
+        for chunk in items.chunks(PUSH_CHUNK) {
+            let mut ignored = ptr::null_mut();
+            check_status!(unsafe {
+                sys::napi_call_function(
+                    self.env,
+                    array,
+                    push,
+                    chunk.len(),
+                    chunk.as_ptr(),
+                    &mut ignored,
+                )
+            })
+            .map_err(reason)?;
         }
         Ok(array)
     }

@@ -872,8 +872,8 @@ export type DaemonRequest =
   | { type: 'HASH_TASKS'; runnerOptions: any; taskEnvs: SharedTaskEnvs; tasks: import('../config/task-graph').Task[]; taskGraph: import('../config/task-graph').TaskGraph; cwd: string; collectInputs?: boolean; ultracacheConfigurationsVersion?: UltracacheConfigurationVersion }
   | { type: 'HASH_TASKS_UPFRONT'; runnerOptions: any; taskEnvs: SharedTaskEnvs; tasks: import('../config/task-graph').Task[]; taskGraph: import('../config/task-graph').TaskGraph; cwd: string; collectInputs?: boolean; ultracacheConfigurationsVersion?: UltracacheConfigurationVersion }
   | { type: 'PROCESS_IN_BACKGROUND'; requirePath: string; data: any }
-  | { type: 'RECORD_OUTPUTS_HASH_BATCH'; data: TaskOutputs[] }
-  | { type: 'OUTPUTS_HASHES_MATCH_BATCH'; data: TaskOutputs[] }
+  | { type: 'RECORD_OUTPUTS_HASH_BATCH'; data: Array<TaskOutputs> }
+  | { type: 'OUTPUTS_HASHES_MATCH_BATCH'; data: Array<TaskOutputs> }
   | { type: 'GLOB'; globs: Array<string>; exclude?: Array<string> }
   | { type: 'MULTI_GLOB'; globs: Array<string>; exclude?: Array<string> }
   | { type: 'GLOB_PLUGIN_FILES'; plugins: PluginGlobs[] }
@@ -883,7 +883,7 @@ export type DaemonRequest =
   | { type: 'HASH_GLOB'; globs: Array<string>; exclude?: Array<string> }
   | { type: 'HASH_MULTI_GLOB'; globGroups: Array<Array<string>> }
   | { type: 'GET_FLAKY_TASKS'; hashes: Array<string> }
-  | { type: 'GET_ESTIMATED_TASK_TIMINGS'; targets: TaskTarget[] }
+  | { type: 'GET_ESTIMATED_TASK_TIMINGS'; targets: Array<TaskTarget> }
   | { type: 'RECORD_TASK_RUNS'; taskRuns: TaskRun[] }
   | { type: 'GET_SYNC_GENERATOR_CHANGES'; generators: Array<string> }
   | { type: 'CLEAR_CACHED_SYNC_GENERATOR_CHANGES'; generators: Array<string> }

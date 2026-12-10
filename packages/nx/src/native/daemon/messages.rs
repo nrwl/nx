@@ -8,6 +8,8 @@
 //! and are named by their TS type.
 
 use super::value::DaemonValue;
+use crate::native::tasks::types::TaskTarget;
+use crate::native::workspace::outputs_tracking::TaskOutputs;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -73,12 +75,10 @@ pub enum DaemonRequest {
         data: DaemonValue,
     },
     RecordOutputsHashBatch {
-        #[napi(ts_type = "TaskOutputs[]")]
-        data: DaemonValue,
+        data: Vec<TaskOutputs>,
     },
     OutputsHashesMatchBatch {
-        #[napi(ts_type = "TaskOutputs[]")]
-        data: DaemonValue,
+        data: Vec<TaskOutputs>,
     },
     Glob {
         globs: Vec<String>,
@@ -113,8 +113,7 @@ pub enum DaemonRequest {
         hashes: Vec<String>,
     },
     GetEstimatedTaskTimings {
-        #[napi(ts_type = "TaskTarget[]")]
-        targets: DaemonValue,
+        targets: Vec<TaskTarget>,
     },
     RecordTaskRuns {
         #[napi(ts_type = "TaskRun[]")]

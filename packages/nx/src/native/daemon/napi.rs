@@ -29,8 +29,10 @@ use super::to_js::payload_to_js;
 use super::value::DaemonValue;
 use crate::native::daemon_environment::{daemon_env, daemon_spawn_env};
 use crate::native::project_graph::types::ProjectGraph;
+use crate::native::tasks::types::TaskTarget;
 use crate::native::utils::native_experiment::native_experiment_enabled;
 use crate::native::utils::socket_path::workspace_data_directory;
+use crate::native::workspace::outputs_tracking::TaskOutputs;
 
 #[napi(object)]
 pub struct NativeDaemonClientOptions {
@@ -200,10 +202,7 @@ impl NativeDaemonClient {
     }
 
     #[napi(ts_return_type = "Promise<void>")]
-    pub async fn record_outputs_hash_batch(
-        &self,
-        #[napi(ts_arg_type = "Array<TaskOutputs>")] entries: DaemonValue,
-    ) -> Result<Reply<()>> {
+    pub async fn record_outputs_hash_batch(&self, entries: Vec<TaskOutputs>) -> Result<Reply<()>> {
         self.call_value(
             DaemonRequest::RecordOutputsHashBatch { data: entries },
             None,
@@ -215,9 +214,9 @@ impl NativeDaemonClient {
     #[napi(ts_return_type = "Promise<Array<boolean>>")]
     pub async fn outputs_hashes_match_batch(
         &self,
-        #[napi(ts_arg_type = "Array<TaskOutputs>")] entries: DaemonValue,
-    ) -> Result<Reply<Vec<bool>>> {
-        self.call(
+        entries: Vec<TaskOutputs>,
+    ) -> Result<Reply<Payload>> {
+        self.call_value(
             DaemonRequest::OutputsHashesMatchBatch { data: entries },
             None,
         )
@@ -229,8 +228,8 @@ impl NativeDaemonClient {
         &self,
         globs: Vec<String>,
         exclude: Option<Vec<String>>,
-    ) -> Result<Reply<Vec<String>>> {
-        self.call(DaemonRequest::Glob { globs, exclude }, None)
+    ) -> Result<Reply<Payload>> {
+        self.call_value(DaemonRequest::Glob { globs, exclude }, None)
             .await
     }
 
@@ -239,8 +238,8 @@ impl NativeDaemonClient {
         &self,
         globs: Vec<String>,
         exclude: Option<Vec<String>>,
-    ) -> Result<Reply<Vec<Vec<String>>>> {
-        self.call(DaemonRequest::MultiGlob { globs, exclude }, None)
+    ) -> Result<Reply<Payload>> {
+        self.call_value(DaemonRequest::MultiGlob { globs, exclude }, None)
             .await
     }
 
@@ -248,8 +247,8 @@ impl NativeDaemonClient {
     pub async fn glob_plugin_files(
         &self,
         #[napi(ts_arg_type = "Array<PluginGlobs>")] plugins: DaemonValue,
-    ) -> Result<Reply<Vec<Vec<String>>>> {
-        self.call(DaemonRequest::GlobPluginFiles { plugins }, None)
+    ) -> Result<Reply<Payload>> {
+        self.call_value(DaemonRequest::GlobPluginFiles { plugins }, None)
             .await
     }
 
@@ -272,8 +271,8 @@ impl NativeDaemonClient {
     }
 
     #[napi(ts_return_type = "Promise<Array<string>>")]
-    pub async fn get_files_in_directory(&self, dir: String) -> Result<Reply<Vec<String>>> {
-        self.call(DaemonRequest::GetFilesInDirectory { dir }, None)
+    pub async fn get_files_in_directory(&self, dir: String) -> Result<Reply<Payload>> {
+        self.call_value(DaemonRequest::GetFilesInDirectory { dir }, None)
             .await
     }
 
@@ -288,26 +287,23 @@ impl NativeDaemonClient {
     }
 
     #[napi(ts_return_type = "Promise<Array<string>>")]
-    pub async fn hash_multi_glob(
-        &self,
-        glob_groups: Vec<Vec<String>>,
-    ) -> Result<Reply<Vec<String>>> {
-        self.call(DaemonRequest::HashMultiGlob { glob_groups }, None)
+    pub async fn hash_multi_glob(&self, glob_groups: Vec<Vec<String>>) -> Result<Reply<Payload>> {
+        self.call_value(DaemonRequest::HashMultiGlob { glob_groups }, None)
             .await
     }
 
     #[napi(ts_return_type = "Promise<Array<string>>")]
-    pub async fn get_flaky_tasks(&self, hashes: Vec<String>) -> Result<Reply<Vec<String>>> {
-        self.call(DaemonRequest::GetFlakyTasks { hashes }, None)
+    pub async fn get_flaky_tasks(&self, hashes: Vec<String>) -> Result<Reply<Payload>> {
+        self.call_value(DaemonRequest::GetFlakyTasks { hashes }, None)
             .await
     }
 
     #[napi(ts_return_type = "Promise<Record<string, number>>")]
     pub async fn get_estimated_task_timings(
         &self,
-        #[napi(ts_arg_type = "Array<TaskTarget>")] targets: DaemonValue,
-    ) -> Result<Reply<HashMap<String, f64>>> {
-        self.call(DaemonRequest::GetEstimatedTaskTimings { targets }, None)
+        targets: Vec<TaskTarget>,
+    ) -> Result<Reply<Payload>> {
+        self.call_value(DaemonRequest::GetEstimatedTaskTimings { targets }, None)
             .await
     }
 
