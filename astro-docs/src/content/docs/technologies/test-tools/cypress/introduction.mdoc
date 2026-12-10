@@ -99,7 +99,8 @@ The e2e and component-test tasks are cached and track Cypress screenshot and vid
 The `openTargetName` task opens the interactive Cypress application.
 The `ciTargetName` task uses the [Atomizer](/docs/kb/split-e2e-tasks).
 Set `ciComponentTestingTargetName` to atomize component tests as well.
-The `installBinary` option controls the task that installs the Cypress binary. See [installing the Cypress binary](#installing-the-cypress-binary).
+The `installBinary` option controls the task that installs the Cypress binary.
+See [installing the Cypress binary](#installing-the-cypress-binary).
 
 Use `include` and `exclude` glob patterns on the plugin entry to scope inference. A [target defaults](/docs/reference/nx-json#target-defaults) `plugin` filter must use the exact identifier `@nx/cypress/plugin`.
 
@@ -257,7 +258,8 @@ Set the `installBinary` plugin option to `false` to stop inferring the task, or 
 ```
 
 The option accepts `true` (the default), `false`, or an object with a `targetName` key.
-`targetName` sets the task name. The default is `cypress-install`.
+`targetName` sets the task name.
+The default is `cypress-install`.
 Plugin entries with the same task name share one task.
 
 If you migrated your workspace from a version before Nx 24.2, the migration set the option to `false`
@@ -278,8 +280,10 @@ the task and the project folder for the tests.
 
 The task skips the install in these cases:
 
-- `CYPRESS_INSTALL_BINARY=0` is set. Cypress itself skips the install.
-- `CYPRESS_RUN_BINARY` is set. The tests run that binary.
+- `CYPRESS_INSTALL_BINARY=0` is set.
+  Cypress itself skips the install.
+- `CYPRESS_RUN_BINARY` is set.
+  The tests run that binary.
 
 The installs of one user on a machine take turns through a lock, because Cypress doesn't lock its
 own install.

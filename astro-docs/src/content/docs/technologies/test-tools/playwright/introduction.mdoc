@@ -176,13 +176,16 @@ To download fewer, list the ones your tests use in the `installBrowsers` plugin 
 
 The option is an object with these keys:
 
-- `targetName` sets the task name. The default is `playwright-install`.
-- `browsers` lists the browsers to install by their `playwright install` names. The default is all the
-  default Playwright browsers.
-- `withDeps` controls the system packages the browsers need. The default is `true` on Linux in CI and
-  `false` elsewhere.
-- `onlyShell` installs only the Chromium headless shell, as `playwright install --only-shell` does. Use it
-  when your tests run Chromium headless. The default is `false`. It needs Playwright 1.49 or later.
+- `targetName` sets the task name.
+  The default is `playwright-install`.
+- `browsers` lists the browsers to install by their `playwright install` names.
+  The default is all the default Playwright browsers.
+- `withDeps` controls the system packages the browsers need.
+  The default is `true` on Linux in CI and `false` elsewhere.
+- `onlyShell` installs only the Chromium headless shell, as `playwright install --only-shell` does.
+  Use it when your tests run Chromium headless.
+  The default is `false`.
+  It needs Playwright 1.49 or later.
 
 Plugin entries with the same task name share one task, so give them the same `installBrowsers` value.
 When the projects of one entry need other browsers or system packages, set a different `targetName`
