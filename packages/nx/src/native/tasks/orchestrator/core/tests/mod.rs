@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::super::graph::IndexedTaskGraph;
 use super::super::graph::{PerTask, TaskIdx};
-use super::super::hashing::{PartialHash, TaskHashing};
+use super::super::hashing::{DetailsRow, PartialHash, TaskHashing};
 use super::super::host::{BatchEnd, BatchFork, Display, Host, JsHandle, TaskResult, TaskStatus};
 use super::super::output::{Entry, test_colors};
 use super::super::ready_when::{self, ReadyWhen};
@@ -277,6 +277,8 @@ struct FakeHost {
 #[derive(Default)]
 struct FakeHashing {
     envs: Mutex<HashMap<String, HashMap<String, String>>>,
+    /// `(hash, project, target)` of each recorded detail
+    details: Mutex<Vec<(String, String, String)>>,
 }
 
 impl TaskHashing for FakeHashing {
@@ -298,6 +300,12 @@ impl TaskHashing for FakeHashing {
                 (id, hash)
             })
             .collect())
+    }
+
+    fn record_details(&self, tasks: Vec<DetailsRow>) -> anyhow::Result<()> {
+        let rows = tasks.into_iter().map(|t| (t.hash, t.project, t.target));
+        self.details.lock().unwrap().extend(rows);
+        Ok(())
     }
 }
 
