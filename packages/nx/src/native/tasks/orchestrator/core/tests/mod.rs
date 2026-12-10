@@ -910,7 +910,7 @@ impl Host for FakeHost {
                     },
                     "daemon": self.daemon,
                 }),
-                "startCacheHits" => payload["check"]
+                "outputsMatch" => payload["taskIds"]
                     .as_array()
                     .unwrap()
                     .iter()

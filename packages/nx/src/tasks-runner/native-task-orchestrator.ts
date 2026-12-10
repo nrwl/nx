@@ -636,16 +636,6 @@ export class NativeTaskOrchestrator {
     );
   }
 
-  private async outputsMatch(taskIds: string[]) {
-    if (!this.daemon?.enabled()) return null;
-    return this.daemon.outputsHashesMatchBatch(
-      taskIds.map((id) => {
-        const task = this.task(id);
-        return { outputs: task.outputs, hash: task.hash! };
-      })
-    );
-  }
-
   private printCacheHits(results: OrchestratorTaskResult[]) {
     for (const r of results) {
       this.options.lifeCycle.printTaskTerminalOutput?.(
@@ -850,24 +840,14 @@ export class NativeTaskOrchestrator {
       }
     },
 
-    startCacheHits: async ({
-      taskIds,
-      start,
-      check,
-    }: {
-      taskIds: string[];
-      start: { groupId: number; schedule: string[]; startTime: number } | null;
-      check: string[];
-    }) => {
-      if (start) {
-        await this.handlers.scheduleTasks({ taskIds: start.schedule });
-        await this.handlers.startTasks({
-          taskIds,
-          groupId: start.groupId,
-          startTime: start.startTime,
-        });
-      }
-      return check.length > 0 ? this.outputsMatch(check) : null;
+    outputsMatch: async ({ taskIds }: { taskIds: string[] }) => {
+      if (!this.daemon?.enabled()) return null;
+      return this.daemon.outputsHashesMatchBatch(
+        taskIds.map((id) => {
+          const task = this.task(id);
+          return { outputs: task.outputs, hash: task.hash! };
+        })
+      );
     },
 
     startTasks: async ({

@@ -128,9 +128,10 @@ fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
         field("a", "startTime"),
         iso(started["startTime"].as_f64().unwrap())
     );
-    let hit_start = payloads("startCacheHits")
+    let hit_start = payloads("startTasks")
         .into_iter()
-        .find_map(|p| p["start"]["startTime"].as_f64())
+        .find(|p| p["taskIds"][0] == "hit")
+        .and_then(|p| p["startTime"].as_f64())
         .unwrap();
     assert_eq!(field("hit", "startTime"), iso(hit_start));
     assert_eq!(tasks["hit"]["status"], json!(0));
