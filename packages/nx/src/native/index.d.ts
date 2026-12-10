@@ -1534,8 +1534,7 @@ export declare function killProcessTree(rootPid: number, signal?: string | numbe
 export declare function killProcessTreeGraceful(rootPid: number, signal?: string | number | undefined | null, gracePeriodMs?: number | undefined | null): Promise<void>
 
 export interface LifeCyclesOptions {
-  /** Where `run.json` goes, and the command it records */
-  runInformationPath: string
+  /** The command `run.json` records */
   command: string
 }
 
@@ -2626,8 +2625,6 @@ export interface TaskStatic {
   commandHash?: string
   /** `JSON.stringify(task.overrides)`, unless it threw */
   overrides?: string
-  /** JSON cannot carry the overrides or the target's options exactly */
-  lossy: boolean
   /** The executor's schema in `executorSchemas`, unless its lookup threw */
   schema?: number
 }

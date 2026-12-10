@@ -83,8 +83,7 @@ trait LifeCycle: Send {
 
 #[napi(object)]
 pub struct LifeCyclesOptions {
-    /// Where `run.json` goes, and the command it records
-    pub run_information_path: String,
+    /// The command `run.json` records
     pub command: String,
 }
 
@@ -144,6 +143,7 @@ impl LifeCycleSet {
 impl LifeCycleSet {
     pub fn new(
         options: LifeCyclesOptions,
+        run_information_path: PathBuf,
         // `NX_VERBOSE_LOGGING`: a failed `run.json` write is printed
         verbose: bool,
         // `NX_PERF_LOGGING`: task timings are printed at the end
@@ -152,12 +152,9 @@ impl LifeCycleSet {
         profile_file: Option<PathBuf>,
         history_db: Option<&Arc<Mutex<NxDbConnection>>>,
     ) -> Self {
-        let mut set: Vec<Box<dyn LifeCycle>> =
-            vec![Box::new(run_information::RunInformation::new(
-                options.command,
-                options.run_information_path.into(),
-                verbose,
-            ))];
+        let mut set: Vec<Box<dyn LifeCycle>> = vec![Box::new(
+            run_information::RunInformation::new(options.command, run_information_path, verbose),
+        )];
         if timings {
             set.push(Box::new(timings::Timings::default()));
         }
