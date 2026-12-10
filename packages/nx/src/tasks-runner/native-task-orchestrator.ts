@@ -104,19 +104,17 @@ function findLifeCycle<T>(
 }
 
 /** The `Batch` JS runs: Rust's batch, holding the run's own tasks */
-function toBatch(batch: ScheduledBatch, tasks: Record<string, Task>): Batch {
+function toBatch(
+  { id, executorName, roots, ...edges }: ScheduledBatch,
+  tasks: Record<string, Task>
+): Batch {
+  const ids = Object.keys(edges.dependencies);
   const taskGraph: TaskGraph = {
-    tasks: {},
-    dependencies: {},
-    continuousDependencies: {},
-    roots: batch.roots,
+    tasks: Object.fromEntries(ids.map((t) => [t, tasks[t]])),
+    ...edges,
+    roots,
   };
-  batch.taskIds.forEach((id, i) => {
-    taskGraph.tasks[id] = tasks[id];
-    taskGraph.dependencies[id] = batch.dependencies[i];
-    taskGraph.continuousDependencies[id] = batch.continuousDependencies[i];
-  });
-  return { id: batch.id, executorName: batch.executorName, taskGraph };
+  return { id, executorName, taskGraph };
 }
 
 // Rust reads overrides from each fork message, so values N-API cannot
