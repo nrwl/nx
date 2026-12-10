@@ -298,7 +298,7 @@ A `launch-templates` file can also keep a top-level `launch-templates:` key, so 
 ## `on`
 
 Named triggers that start the jobs.
-Each trigger needs an `event` of `PR`, `PUSH`, or `MERGE_GROUP`.
+Each trigger needs an `event` of `PR`, `PUSH`, `MERGE_GROUP`, or `SCHEDULE`.
 
 ```yaml
 # .nx/pipelines/ci.yaml
@@ -313,12 +313,19 @@ on:
   merge-queue:
     event: MERGE_GROUP
     branches: [main]
+  nightly:
+    event: SCHEDULE
+    cron: '17 3 * * *'
 ```
 
 Triggers can also filter with `branches-ignore` and `paths`, `PUSH` triggers with `tags` and `tags-ignore`, and `PR` triggers with `types`.
 A positive filter can't be combined with its `-ignore` counterpart.
 `MERGE_GROUP` triggers accept only `branches` and `branches-ignore`, matched against the base branch of the merge group.
 To set one up, see [run Nx Cloud CI on a GitHub merge queue](/docs/kb/nx-cloud-ci-merge-queues).
+A `SCHEDULE` trigger needs a `cron`, a standard 5-field cron expression evaluated in UTC, and takes no filters.
+`cron` isn't allowed on other triggers.
+A schedule can run at most once every 10 minutes, a repository can have at most 20, and only the schedules on the default branch run.
+For the rules and timing, see [run Nx Cloud CI on a schedule](/docs/kb/nx-cloud-ci-scheduled-runs).
 One event starts at most 50 jobs across all pipeline files.
 For more information, see [jobs per event](#jobs-per-event).
 
@@ -424,17 +431,17 @@ Nx Cloud CI evaluates `${{ <expression> }}` in these keys:
 Launch templates also evaluate `${{ }}` in their `env`.
 Other keys, such as `runs-on` and `workers`, take their value as written.
 
-| Context   | Holds                                                                                                                                                                                                     |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `nxcloud` | `event_name` (`push`, `pull_request`, or `merge_group`), `sha`, `ref`, `ref_name`, `repository`, `repository_owner`, `workspace`, `server_url`, `api_url`, and `is_fork`. `github` reads the same values. |
-| `env`     | The `env` of the file and the job.                                                                                                                                                                        |
-| `job`     | `status`, which is `success` or `failure`.                                                                                                                                                                |
-| `steps`   | `<id>.outcome`, `<id>.conclusion`, and `<id>.outputs` of each finished step.                                                                                                                              |
-| `needs`   | `<job>.result` of each job in `needs`.                                                                                                                                                                    |
-| `runner`  | `os`, `arch`, `temp`, `tool_cache`, and `name`.                                                                                                                                                           |
-| `secrets` | Stored variables marked secret, and `GITHUB_TOKEN`, a repository token from the GitHub App. `NX_CLOUD_VCS_TOKEN` is the same token. See [keep secrets safe](#keep-secrets-safe).                          |
-| `vars`    | The other stored variables.                                                                                                                                                                               |
-| `inputs`  | The inputs of a step template, inside that template.                                                                                                                                                      |
+| Context   | Holds                                                                                                                                                                                                                 |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `nxcloud` | `event_name` (`push`, `pull_request`, `merge_group`, or `schedule`), `sha`, `ref`, `ref_name`, `repository`, `repository_owner`, `workspace`, `server_url`, `api_url`, and `is_fork`. `github` reads the same values. |
+| `env`     | The `env` of the file and the job.                                                                                                                                                                                    |
+| `job`     | `status`, which is `success` or `failure`.                                                                                                                                                                            |
+| `steps`   | `<id>.outcome`, `<id>.conclusion`, and `<id>.outputs` of each finished step.                                                                                                                                          |
+| `needs`   | `<job>.result` of each job in `needs`.                                                                                                                                                                                |
+| `runner`  | `os`, `arch`, `temp`, `tool_cache`, and `name`.                                                                                                                                                                       |
+| `secrets` | Stored variables marked secret, and `GITHUB_TOKEN`, a repository token from the GitHub App. `NX_CLOUD_VCS_TOKEN` is the same token. See [keep secrets safe](#keep-secrets-safe).                                      |
+| `vars`    | The other stored variables.                                                                                                                                                                                           |
+| `inputs`  | The inputs of a step template, inside that template.                                                                                                                                                                  |
 
 The functions are `contains`, `startsWith`, `endsWith`, `format`, `join`, `toJSON`, `fromJSON`, `hashFiles`, and the status functions `success()`, `failure()`, and `always()`.
 `cancelled()` isn't supported.
