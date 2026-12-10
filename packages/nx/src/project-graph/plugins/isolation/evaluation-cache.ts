@@ -71,8 +71,8 @@ import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
  *   the plugin and during the call, by fingerprint, except that a
  *   `createDependencies` call that read which files to process records each
  *   of those it opened by the hash in the file map;
- * - whether each path they checked with `stat` or `access` exists, and as
- *   what;
+ * - whether each path they checked with `stat` or `access` exists, as what,
+ *   and with which permissions;
  * - the entry names of every directory they listed, but not those entries'
  *   contents unless they were also read.
  *
@@ -219,14 +219,17 @@ function inputHolds(stored: string, fp: string): string | null {
 
 /**
  * What the path is, as `stat` reports it: `f`ile, `d`irectory, `o`ther or `-`
- * for absent. A symlink adds its target, because resolving it, as `require`
- * does, reads the link rather than checking it.
+ * for absent, followed by its permission bits, since `access` checks those. A
+ * symlink adds its target, because resolving it, as `require` does, reads the
+ * link rather than checking it.
  */
 function existence(path: string): string {
   let kind: string;
   try {
     const s = statSync(path);
-    kind = s.isFile() ? 'f' : s.isDirectory() ? 'd' : 'o';
+    kind =
+      (s.isFile() ? 'f' : s.isDirectory() ? 'd' : 'o') +
+      (s.mode & 0o777).toString(8);
   } catch {
     kind = '-';
   }
@@ -509,7 +512,7 @@ function unchanged(
     if (existence(fromStored(path)) !== kind) {
       if (log) {
         logger.verbose(
-          `[plugin-evaluation-cache] ${plugin}: ${path} was added, removed or replaced`
+          `[plugin-evaluation-cache] ${plugin}: ${path} was added, removed, replaced or changed permissions`
         );
       }
       return null;
