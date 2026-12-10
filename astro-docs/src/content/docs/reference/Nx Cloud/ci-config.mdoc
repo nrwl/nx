@@ -1,6 +1,6 @@
 ---
 title: 'CI Configuration File'
-description: 'Configure Nx Cloud CI and external CI providers with the .nx/pipelines/ci.yaml file: workers, launch templates, Ultracache, and self-healing.'
+description: 'Configure Nx Cloud CI and your own CI provider with the .nx/pipelines/ci.yaml file: workers, launch templates, Ultracache, and self-healing.'
 filter: 'type:References'
 ---
 
@@ -130,7 +130,7 @@ Can't be combined with `small`, `medium`, and `large`.
 ### `small`, `medium`, and `large`
 
 Worker counts sized by the work the run has to do.
-All three are required.
+A size you leave out gets zero workers.
 
 - `small` starts with the run, every time.
 - At each distributed command, Nx Cloud compares the remaining work, after cache hits, with the stored timings of your workspace and picks a size. With no stored timings yet, as in a new workspace, every command picks `large`.

@@ -1,6 +1,6 @@
 ---
 title: Pruning Projects for Deployment
-description: Generate a pruned package.json and lockfile so Docker installs only production dependencies. Replaces the deprecated generatePackageJson option in Nx 20+.
+description: Generate a pruned package.json and lockfile so Docker installs only production dependencies. Replaces the deprecated generatePackageJson option.
 sidebar:
   label: Pruning for Deployment
 filter: 'type:Guides'
@@ -411,7 +411,7 @@ TS Solution Setup rejects `generatePackageJson`, so use the prune workflow inste
 
 ## Migrate from `generatePackageJson`
 
-If you're upgrading to Nx 20+ with TS Solution Setup (the default for new workspaces),
+If your workspace uses TS Solution Setup (the default for new workspaces),
 the `generatePackageJson` option is no longer supported.
 You'll see this error:
 

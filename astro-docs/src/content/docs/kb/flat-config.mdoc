@@ -134,9 +134,6 @@ every legacy option to its flat config equivalent.
    export default [...compat.extends('some-legacy-shareable-config')];
    ```
 
-   `import.meta.dirname` requires Node.js 20.11 or later.
-   On older versions, derive the directory with `path.dirname(fileURLToPath(import.meta.url))`.
-
 Delete the `.eslintrc.*` files once `npx eslint .` runs clean in each project with the new config.
 Move `.eslintignore` patterns into an `ignores` entry.
 Flat config doesn't read
