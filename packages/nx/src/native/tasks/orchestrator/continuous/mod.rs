@@ -19,22 +19,23 @@ use crate::native::tasks::readiness::ReadinessProbe;
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 use nx_js_value::JsValue;
 
-use super::super::graph::TaskIdx;
-use super::super::host::{JsHandle, TaskResult, TaskStatus, TuiTaskStatus};
-use super::super::ready_when::{
+use super::graph::TaskIdx;
+use super::host::{JsHandle, TaskResult, TaskStatus, TuiTaskStatus};
+use super::process::run_commands::{Forwarded, SpawnedTask};
+use super::ready_when::{
     self, DEFAULT_READY_TIMEOUT, NormalizeError, NormalizedReadyWhen, ReadyCheck, ReadyWhenConfig,
     ReadyWhenData,
 };
-use super::ready_signal::{ReadySignal, ReadySignalServer};
-use super::run_commands::{Forwarded, SpawnedTask};
 use napi::Either;
+use ready_signal::{ReadySignal, ReadySignalServer};
 
-use super::plan_commands::{self, PlanContext, PlanError};
-use super::{Orchestrator, SharedUnit, TaskPlan, cannot_run_message, logged_command};
+use super::core::{Orchestrator, SharedUnit, TaskPlan, cannot_run_message, logged_command};
+use super::process::plan_commands::{self, PlanContext, PlanError};
 
 /// Exit codes of a task ended by SIGHUP, SIGINT, SIGQUIT or SIGTERM
 mod launch;
 mod readiness;
+pub(super) mod ready_signal;
 
 const EXPECTED_TERMINATION_SIGNALS: [i32; 4] = [129, 130, 131, 143];
 
@@ -667,7 +668,7 @@ impl Orchestrator {
         };
         let cache = Arc::clone(&self.cache);
         let output = output.to_string();
-        super::blocking(move || {
+        super::core::caching::blocking(move || {
             // A fork that writes its own output leaves its file
             if !written_by_child {
                 cache.write_terminal_output(&hash, &output)?;

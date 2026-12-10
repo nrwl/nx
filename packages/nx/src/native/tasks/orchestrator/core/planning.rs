@@ -4,7 +4,7 @@ use super::*;
 
 impl Orchestrator {
     /// The task's plan, with `extra_env` added, and the command it logs first
-    pub(super) async fn plan_in_rust(
+    pub(in crate::native::tasks::orchestrator) async fn plan_in_rust(
         self: &Rc<Self>,
         task: TaskIdx,
         extra_env: &HashMap<String, String>,
@@ -89,7 +89,10 @@ impl Orchestrator {
 
     /// `temporaryOutputPath`, where a fork `forkProcessLegacy` gives no pipes
     /// writes its output; `Some(None)` when it has no hash to name it by
-    pub(super) fn direct_output_path(&self, task: TaskIdx) -> Option<Option<String>> {
+    pub(in crate::native::tasks::orchestrator) fn direct_output_path(
+        &self,
+        task: TaskIdx,
+    ) -> Option<Option<String>> {
         let direct = self.statics[task].direct_output
             && self
                 .config
@@ -101,7 +104,11 @@ impl Orchestrator {
         })
     }
 
-    pub(super) fn output_path<'a>(&self, task: TaskIdx, path: &'a str) -> OutputPath<'a> {
+    pub(in crate::native::tasks::orchestrator) fn output_path<'a>(
+        &self,
+        task: TaskIdx,
+        path: &'a str,
+    ) -> OutputPath<'a> {
         OutputPath {
             path,
             stream_output: self.statics[task].stream_output,
@@ -124,7 +131,10 @@ impl Orchestrator {
     }
 
     /// `forkJson`, asked once per key
-    pub(super) fn fork_json(self: &Rc<Self>, key: ForkJson) -> SharedJson {
+    pub(in crate::native::tasks::orchestrator) fn fork_json(
+        self: &Rc<Self>,
+        key: ForkJson,
+    ) -> SharedJson {
         if let Some(json) = self.fork_json.borrow().get(&key) {
             return json.clone();
         }
@@ -142,7 +152,7 @@ impl Orchestrator {
 
     /// The env `runTask` starts a task with, which pipes its output while
     /// the native command runner is on
-    pub(super) fn planned_env(
+    pub(in crate::native::tasks::orchestrator) fn planned_env(
         &self,
         task: TaskIdx,
         extra_env: &HashMap<String, String>,
@@ -241,7 +251,10 @@ impl Orchestrator {
     }
 
     /// Run-commands' warnings, which `runTask` logs without the TUI
-    pub(super) fn logged_warnings(&self, plan: &TaskPlan) -> Vec<String> {
+    pub(in crate::native::tasks::orchestrator) fn logged_warnings(
+        &self,
+        plan: &TaskPlan,
+    ) -> Vec<String> {
         match plan {
             TaskPlan::Commands(CommandsPlan { warnings, .. })
             | TaskPlan::Thrown { warnings, .. }

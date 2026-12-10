@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use super::{JsError, PlanError};
+use super::super::super::core::{JsError, PlanError};
 use nx_js_value::OBJECT_PROTOTYPE;
 use nx_js_value::{JsObject, JsValue, is_js_whitespace, string_to_number};
 

@@ -16,18 +16,18 @@ use nix::libc;
 use tokio::net::unix::pipe::Receiver;
 use tokio::sync::oneshot;
 
-pub(super) struct PlainChild {
+pub(in crate::native::tasks::orchestrator) struct PlainChild {
     pub pid: u32,
     pub stdout: OwnedFd,
     pub stderr: OwnedFd,
 }
 
 /// A child's output pipe
-pub(super) type Output = Receiver;
+pub(in crate::native::tasks::orchestrator) type Output = Receiver;
 
 /// A child's exit, waited for off this thread: tokio's SIGCHLD reaper misses
 /// exits once libuv takes over the signal
-pub(super) struct Exit {
+pub(in crate::native::tasks::orchestrator) struct Exit {
     pid: u32,
     exited: oneshot::Receiver<()>,
 }

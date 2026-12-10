@@ -9,11 +9,11 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::napi::build_output;
-use super::output::test_colors;
-use super::terminal_dynamic::DynamicOutput;
-use super::terminal_output::TerminalOutput;
-use super::terminal_tui_summary::TuiSummary;
+use super::super::napi::build_output;
+use super::dynamic::DynamicOutput;
+use super::static_output::TerminalOutput;
+use super::test_colors;
+use super::tui_summary::TuiSummary;
 use crate::native::terminal::{Lines, capture};
 
 #[derive(Deserialize)]
@@ -124,7 +124,7 @@ fn written(calls: &[Call]) -> Vec<(String, String)> {
 #[test]
 fn writes_what_the_js_life_cycles_write() {
     let corpus: BTreeMap<String, BTreeMap<String, Case>> =
-        serde_json::from_str(include_str!("fixtures/terminal-corpus.json")).unwrap();
+        serde_json::from_str(include_str!("../fixtures/terminal-corpus.json")).unwrap();
     let mut failed = vec![];
     test_colors::on();
     // `colored` writes other bytes than picocolors for the same look
