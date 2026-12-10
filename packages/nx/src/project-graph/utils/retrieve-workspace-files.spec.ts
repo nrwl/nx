@@ -3,7 +3,10 @@ import {
   retrieveProjectConfigurationPaths,
   retrieveProjectConfigurations,
   retrieveProjectConfigurationsWithAngularProjects,
+  retrieveProjectConfigurationsWithoutPluginInference,
+  clearProjectsWithoutPluginInferenceCache,
 } from './retrieve-workspace-files';
+import * as getPlugins from '../plugins/get-plugins';
 import { LoadedNxPlugin } from '../plugins/loaded-nx-plugin';
 import { ProjectJsonProjectsPlugin } from '../../plugins/project-json/build-nodes/project-json';
 import { dirname, join } from 'path';
@@ -223,6 +226,41 @@ describe('retrieve-workspace-files', () => {
       );
 
       expect(result.projects['libs/a'].name).toEqual('@scope/a');
+    });
+  });
+
+  describe('retrieveProjectConfigurationsWithoutPluginInference', () => {
+    let fs: TempFs;
+    beforeAll(() => {
+      fs = new TempFs('retrieveProjectConfigurationsWithoutPluginInference');
+    });
+    afterAll(() => {
+      fs.cleanup();
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      clearProjectsWithoutPluginInferenceCache();
+    });
+
+    it('should close the graph session each default plugin opened', async () => {
+      await fs.createFile('libs/a/project.json', JSON.stringify({ name: 'a' }));
+      const plugin = createTestPlugin('default-plugin', '**/project.json');
+      const notifyPhaseAborted = vi.fn();
+      plugin.notifyPhaseAborted = notifyPhaseAborted;
+      vi.spyOn(getPlugins, 'getOnlyDefaultPlugins').mockResolvedValue([plugin]);
+
+      const projects =
+        await retrieveProjectConfigurationsWithoutPluginInference(fs.tempDir);
+
+      expect(projects['libs/a']?.name).toEqual('a');
+      // createDependencies never runs after this createNodes call, so an
+      // isolated worker would otherwise wait for it forever
+      expect(notifyPhaseAborted).toHaveBeenCalledTimes(1);
+      expect(notifyPhaseAborted).toHaveBeenCalledWith('graph', 'createNodes');
+
+      // a cached result doesn't call createNodes again
+      await retrieveProjectConfigurationsWithoutPluginInference(fs.tempDir);
+      expect(notifyPhaseAborted).toHaveBeenCalledTimes(1);
     });
   });
 

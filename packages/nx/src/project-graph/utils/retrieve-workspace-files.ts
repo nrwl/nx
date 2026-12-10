@@ -157,18 +157,30 @@ export async function retrieveProjectConfigurationsWithoutPluginInference(
   }
 
   const projectFiles = await globPluginFiles(root, pluginsWithCreateNodes);
-  const { projects } = await createProjectConfigurationsWithPlugins(
-    root,
-    nxJson,
-    {
-      specifiedPluginFiles: [],
-      defaultPluginFiles: projectFiles,
-    },
-    {
-      specifiedPlugins: [],
-      defaultPlugins: pluginsWithCreateNodes,
+  let projects: Record<string, ProjectConfiguration>;
+  try {
+    ({ projects } = await createProjectConfigurationsWithPlugins(
+      root,
+      nxJson,
+      {
+        specifiedPluginFiles: [],
+        defaultPluginFiles: projectFiles,
+      },
+      {
+        specifiedPlugins: [],
+        defaultPlugins: pluginsWithCreateNodes,
+      }
+    ));
+  } finally {
+    // Only createNodes runs here; createDependencies never follows. Close the
+    // graph session each plugin opened, or an isolated worker with
+    // createDependencies (nx/js) waits for it and is never shut down.
+    for (const plugin of pluginsWithCreateNodes) {
+      if (plugin.createNodes[0]) {
+        plugin.notifyPhaseAborted?.('graph', 'createNodes');
+      }
     }
-  );
+  }
 
   projectsWithoutPluginCache.set(cacheKey, projects);
 
