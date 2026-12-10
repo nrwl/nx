@@ -58,6 +58,7 @@ impl Call {
                 "startCommand" => {
                     r.start_command();
                 }
+                "startClock" => r.start_clock(),
                 "endCommand" => r.end_command(),
                 "startTasks" => r.start_tasks(self.arg(0)),
                 "printTaskTerminalOutput" => {

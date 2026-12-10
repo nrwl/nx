@@ -13,6 +13,7 @@ import type { TaskStatus } from '../tasks-runner';
 export async function createRustDynamicOutputRenderer(
   native: DynamicOutput
 ): Promise<{ lifeCycle: LifeCycle; renderIsDone: Promise<void> }> {
+  native.startClock();
   // Its ticker writes between JS's writes, whoever drives it
   const shared = shareTerminal();
   cliCursor.hide();

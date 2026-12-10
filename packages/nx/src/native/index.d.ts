@@ -86,6 +86,8 @@ export declare class ChildProcess {
 export declare class DynamicOutput {
   /** Whether rendering is done, as run-many's is with no projects */
   startCommand(): boolean
+  /** Where JS builds its renderer, after `getRunner`, which this predates */
+  startClock(): void
   endCommand(): void
   startTasks(taskIds: Array<string>): void
   printTaskTerminalOutput(taskId: string, status: string, output: string): void

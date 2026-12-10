@@ -158,12 +158,16 @@ impl DynamicOutput {
     #[napi]
     pub fn start_command(&self) -> bool {
         let mut state = self.lock();
-        // JS's renderer starts its clock after `getRunner`, not when this is built
-        state.start = Instant::now();
         let mut out = state.out();
         let done = state.start_command(&mut out);
         terminal::send(out.pieces);
         done
+    }
+
+    /// Where JS builds its renderer, after `getRunner`, which this predates
+    #[napi]
+    pub fn start_clock(&self) {
+        self.lock().start = Instant::now();
     }
 
     #[napi]
@@ -886,10 +890,10 @@ mod tests {
     }
 
     #[test]
-    fn times_the_run_from_its_start_command() {
+    fn times_the_run_from_its_clock_start() {
         let output = DynamicOutput::new(options());
         std::thread::sleep(Duration::from_millis(50));
-        output.start_command();
+        output.start_clock();
         assert!(output.lock().start.elapsed() < Duration::from_millis(50));
     }
 
