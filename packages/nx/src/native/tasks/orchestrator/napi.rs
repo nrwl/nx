@@ -659,11 +659,11 @@ impl TaskOrchestrator {
                 let result = tokio::task::spawn_local(f(Rc::clone(&o)))
                     .await
                     .unwrap_or_else(|e| {
-                        o.request_stop();
                         let message = match e.try_into_panic() {
                             Ok(payload) => super::core::panic_message(&*payload),
                             Err(e) => e.to_string(),
                         };
+                        let message = o.job_panicked(message);
                         Err(anyhow::anyhow!("The task orchestrator panicked: {message}"))
                     });
                 let _ = tx.send(result);

@@ -2148,6 +2148,43 @@ fn a_shared_task_s_panic_comes_before_its_awaiters() {
 }
 
 #[test]
+fn a_job_reports_the_panic_of_a_task_it_awaited() {
+    let (_, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE)],
+        1,
+        false,
+    );
+    let message = block_on(async {
+        let shared = o.shared(async { panic!("boom") });
+        let awaited = tokio::task::spawn_local(shared).await.unwrap_err();
+        o.job_panicked(super::panic_message(&*awaited.into_panic()))
+    });
+    assert_eq!(message, "boom");
+    assert_eq!(o.panic.borrow().as_deref(), Some("boom"));
+    assert!(o.stop_requested());
+}
+
+#[test]
+fn a_job_s_own_panic_is_recorded() {
+    let (_, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE)],
+        1,
+        false,
+    );
+    assert_eq!(o.job_panicked("in the job".into()), "in the job");
+    assert_eq!(o.panic.borrow().as_deref(), Some("in the job"));
+    assert!(o.stop_requested());
+}
+
+#[test]
 fn a_panic_outside_a_run_requests_a_stop() {
     let (_, o) = orchestrator(
         FakeHost::default(),
