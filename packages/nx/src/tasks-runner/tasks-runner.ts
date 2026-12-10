@@ -35,7 +35,8 @@ export type TasksRunner<T = unknown> = (
     hashingDeferredTaskIds?: ReadonlySet<string>;
     /**
      * Every task `nx affected` selection dropped. Empty when nothing was, unset
-     * for other commands and for project-level affected.
+     * for other commands and for project-level affected. These tasks are not in
+     * `taskGraph` and get no result, unlike tasks with the `skipped` status.
      */
     skippedTaskIds?: ReadonlySet<string>;
     /**
