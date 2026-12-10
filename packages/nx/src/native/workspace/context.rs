@@ -1193,12 +1193,18 @@ impl WorkspaceContext {
             if options.watch.unwrap_or(false) && workspace_root_path.exists() {
                 let failed = |msg| napi::Error::new(napi::Status::GenericFailure, msg);
                 // A watch glob set is a list of ignores, so admitting a path is
-                // a negation in it.
-                let extra_globs: Vec<String> = options
-                    .always_watch
-                    .unwrap_or_default()
+                // a negation in it. The skipped directories come first so an
+                // admitted path inside one, the daemon's process file, wins.
+                let extra_globs: Vec<String> = skipped
                     .iter()
-                    .map(|path| format!("!{path}"))
+                    .map(|dir| format!("/{}", crate::native::glob::escape_glob_literal(dir)))
+                    .chain(
+                        options
+                            .always_watch
+                            .unwrap_or_default()
+                            .iter()
+                            .map(|path| format!("!{path}")),
+                    )
                     .collect();
                 let ignored = Arc::new(
                     IgnoredIndex::new(Some(
@@ -1302,9 +1308,10 @@ impl WorkspaceContext {
     }
 
     /// One watch serves both the files and the raw event stream, so it is
-    /// gated only by the hardcoded ignores and the caller's globs: everything
-    /// a walk would skip still reaches the stream, and the files apply the
-    /// walk's rules themselves (see `Policy`).
+    /// gated only by the hardcoded ignores and `extra_globs` (the skipped
+    /// directories and the caller's): everything else a walk would skip still
+    /// reaches the stream, and the files apply the walk's rules themselves
+    /// (see `Policy`).
     #[cfg(not(target_arch = "wasm32"))]
     fn start_watching(
         workspace_root: String,
@@ -3442,6 +3449,51 @@ mod tests {
             "only the admitted path punches through the hardcoded veto"
         );
         assert_eq!(names_of(&ctx), vec!["a.ts"], "the stream is not the files");
+    }
+
+    #[test]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    fn the_watch_ignores_the_skipped_directories_but_still_admits_a_path_inside() {
+        let temp = workspace_with(&["a.ts"]);
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        let ctx = WorkspaceContext::new(
+            root.to_string_lossy().to_string(),
+            root.join("tmp/data").to_string_lossy().to_string(),
+            Some(root.join("tmp/nx-cache").to_string_lossy().into_owned()),
+            Some(WorkspaceContextOptions {
+                watch: Some(true),
+                always_watch: Some(vec!["tmp/data/d/server-process.json".into()]),
+            }),
+        )
+        .unwrap();
+        ctx.all_file_data();
+
+        let seen: Arc<Mutex<Vec<WatchEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink_seen = Arc::clone(&seen);
+        ctx.events.subscribe(Arc::new(move |result| {
+            sink_seen.lock().extend(result.expect("no watcher error"));
+        }));
+
+        temp.child("tmp/nx-cache/h1/code").write_str("x").unwrap();
+        temp.child("tmp/data/d/other.dat").write_str("x").unwrap();
+        temp.child("tmp/data/d/server-process.json")
+            .write_str("{}")
+            .unwrap();
+        temp.child("tmp/keep.txt").write_str("k").unwrap();
+        wait_until("the admitted and ordinary writes never arrived", || {
+            let seen = seen.lock();
+            ["tmp/keep.txt", "tmp/data/d/server-process.json"]
+                .iter()
+                .all(|path| seen.iter().any(|e| e.path == *path))
+        });
+        ctx.settle();
+        let seen = seen.lock();
+        assert!(
+            !seen
+                .iter()
+                .any(|e| e.path.starts_with("tmp/nx-cache") || e.path.ends_with("other.dat")),
+            "nothing else inside a skipped directory reaches the stream: {seen:?}"
+        );
     }
 
     #[test]
