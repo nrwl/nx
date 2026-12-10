@@ -484,15 +484,16 @@ impl Orchestrator {
         }
     }
 
-    /// A job's panic, which stops the run. A spawned task's own message wins
-    /// over an awaiter's, which is not recorded, so `run()` still sees the task's.
+    /// A job's panic, which stops the run. An awaiter's message gives way to
+    /// the spawned task's, and is not recorded, so `run()` still sees the task's.
     pub(crate) fn job_panicked(&self, message: String) -> String {
         self.reap_tasks();
-        if message != AWAITED_PANIC {
-            self.panic.borrow_mut().get_or_insert(message.clone());
-        }
         self.request_stop();
-        self.panic.borrow().clone().unwrap_or(message)
+        if message == AWAITED_PANIC {
+            return self.panic.borrow().clone().unwrap_or(message);
+        }
+        self.panic.borrow_mut().get_or_insert(message.clone());
+        message
     }
 
     /// Resolves once an in-flight batch has reported its results
