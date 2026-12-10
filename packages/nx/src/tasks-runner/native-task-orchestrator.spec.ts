@@ -8,6 +8,7 @@ import type { Task } from '../config/task-graph';
 import {
   forkedNodeArgv,
   NativeTaskOrchestrator,
+  nxJsonForRust,
   runCommandsOptionsJson,
 } from './native-task-orchestrator';
 import { performance } from 'perf_hooks';
@@ -447,6 +448,16 @@ describe("batches' tasks", () => {
     });
 
     expect(orchestrator.taskGraphJson()).toBe(orchestrator.fullTaskGraphJson());
+  });
+});
+
+describe('nxJsonForRust', () => {
+  it('reads maxCacheSize null as no limit, as master does', () => {
+    expect(nxJsonForRust({ maxCacheSize: null } as never).maxCacheSize).toBe(
+      '0'
+    );
+    const nxJson = { maxCacheSize: '1GB' };
+    expect(nxJsonForRust(nxJson)).toBe(nxJson);
   });
 });
 

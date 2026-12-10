@@ -132,6 +132,15 @@ function forRust(task: Task): Task {
   return { ...pruneTask(task), overrides: {} };
 }
 
+// napi reads null as absent, but master reads `maxCacheSize: null` as no limit, as '0' is
+export function nxJsonForRust(
+  nxJson: NxJsonConfiguration
+): NxJsonConfiguration {
+  return nxJson.maxCacheSize === null
+    ? { ...nxJson, maxCacheSize: '0' }
+    : nxJson;
+}
+
 function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
@@ -252,7 +261,7 @@ export class NativeTaskOrchestrator {
         sharedWorkspaceDataDirectory:
           sharedWorkspaceDataDirectory(workspaceRoot),
         cacheDirectory: cacheDir,
-        nxJson: this.nxJson,
+        nxJson: nxJsonForRust(this.nxJson),
         lifeCycles: {
           runInformationPath: join(cacheDir, 'run.json'),
           command: `${parse(process.argv[1]).name} ${process.argv.slice(2).join(' ')}`,
