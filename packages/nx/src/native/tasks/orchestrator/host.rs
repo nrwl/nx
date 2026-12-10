@@ -182,11 +182,10 @@ pub struct RecordedOutputs {
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct PostRun<'a> {
+    /// Each output, once
     pub results: &'a [TaskResult],
-    /// A planned task whose output is printed first
-    pub exited: Option<&'a str>,
-    /// The results are cache hits, whose output is printed first
-    pub replayed: bool,
+    /// Outputs printed first: replayed cache hits', or an exited planned task's
+    pub print: &'a [PrintedTask<'a>],
     /// Milliseconds since the epoch, as `Date.now()`
     pub ended_at: f64,
     pub record: &'a [RecordedOutputs],
@@ -197,6 +196,13 @@ pub struct PostRun<'a> {
     /// Rust's times for `end`'s batch tasks, and the end of each task Rust stopped
     pub times: &'a [TaskTimes],
     pub group_id: usize,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct PrintedTask<'a> {
+    pub task_id: &'a str,
+    pub status: TaskStatus,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -382,7 +388,7 @@ impl HostCalls<'_> {
             .await
     }
 
-    /// `postRunSteps`: prints replayed or `exited` output, stamps end times,
+    /// `postRunSteps`: prints `print`'s outputs, stamps end times,
     /// persists terminal outputs, finishes `cached`, hands the daemon
     /// `record`, then fires `endTasks` for `end`
     pub async fn post_run_steps(&self, steps: &PostRun<'_>) -> anyhow::Result<()> {

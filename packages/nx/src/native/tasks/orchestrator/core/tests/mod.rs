@@ -1378,18 +1378,32 @@ const NONE: &[&str] = &[];
 
 const POST_RUN: Duration = Duration::from_millis(200);
 
+/// The exited planned task `postRunSteps` printed first: one printed without a cache status
+fn exited(post_run: &Value) -> Value {
+    let print = post_run["print"].as_array().unwrap();
+    print
+        .iter()
+        .find(|t| !t["status"].as_str().unwrap().contains("cache"))
+        .map_or(Value::Null, |t| t["taskId"].clone())
+}
+
 /// Each task's last `postRunSteps` result and whether it was replayed
 fn post_run_results(host: &FakeHost) -> HashMap<String, (Value, bool)> {
     host.post_runs
         .borrow()
         .iter()
         .flat_map(|p| {
-            let replayed = p["replayed"].as_bool().unwrap();
+            // A replay prints with a cache status; an exited task does not
+            let print = p["print"].as_array().unwrap();
             p["results"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .map(move |r| {
+                    let replayed = print.iter().any(|t| {
+                        t["taskId"] == r["taskId"]
+                            && t["status"].as_str().unwrap().contains("cache")
+                    });
                     (
                         r["taskId"].as_str().unwrap().to_string(),
                         (r.clone(), replayed),

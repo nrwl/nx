@@ -128,6 +128,19 @@ impl Orchestrator {
         printed?;
         let cached = cached?;
         let exited = exited.filter(|_| print_first.is_none());
+        let mut print: Vec<PrintedTask> = vec![];
+        if replayed {
+            print.extend(results.iter().map(|r| PrintedTask {
+                task_id: &r.task_id,
+                status: r.status,
+            }));
+        }
+        if let Some(r) = exited.and_then(|id| results.iter().find(|r| r.task_id == id)) {
+            print.push(PrintedTask {
+                task_id: &r.task_id,
+                status: planned_status(r.code),
+            });
+        }
 
         let record: Vec<RecordedOutputs> = {
             let mut st = self.state.borrow_mut();
@@ -174,8 +187,7 @@ impl Orchestrator {
                 self.calls()
                     .post_run_steps(&PostRun {
                         results,
-                        exited,
-                        replayed,
+                        print: &print,
                         ended_at,
                         record: &record,
                         end: &end,
@@ -346,13 +358,8 @@ impl Orchestrator {
         code: i32,
         output: &str,
     ) -> anyhow::Result<()> {
-        let status = if code == 0 {
-            TaskStatus::Success
-        } else {
-            TaskStatus::Failure
-        };
         self.calls()
-            .print_task_terminal_output(task_id, status, output)
+            .print_task_terminal_output(task_id, planned_status(code), output)
             .await
     }
 
@@ -489,5 +496,13 @@ impl Orchestrator {
 
     pub(super) fn open_group(&self, id: usize) {
         set_group(&mut self.state.borrow_mut().groups, id, false);
+    }
+}
+
+/// How the host prints a planned task's output
+fn planned_status(code: i32) -> TaskStatus {
+    match code {
+        0 => TaskStatus::Success,
+        _ => TaskStatus::Failure,
     }
 }
