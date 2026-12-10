@@ -3,10 +3,18 @@
 //! `{ type, payload, tx, workspaceRoot }`; a result's type is the request's
 //! with `Result` appended.
 
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 use crate::native::ipc::value::DaemonValue;
+use crate::native::models::graph::ProjectGraph;
+use crate::native::models::nx_json::PluginConfiguration;
+use crate::native::models::plugins::{
+    CreateDependenciesContext, CreateMetadataContext, CreateNodesContext, CreateNodesResult,
+    PostTasksExecutionContext, PreTasksExecutionContext, ProjectsMetadata,
+    RawProjectGraphDependency,
+};
 
 #[derive(Debug, Clone, Serialize)]
 #[napi(
@@ -19,10 +27,10 @@ use crate::native::ipc::value::DaemonValue;
 pub enum PluginWorkerRequest {
     Load { payload: PluginWorkerLoadPayload },
     CreateNodes { payload: CreateNodesPayload },
-    CreateDependencies { payload: ContextPayload },
+    CreateDependencies { payload: CreateDependenciesPayload },
     CreateMetadata { payload: CreateMetadataPayload },
-    PreTasksExecution { payload: ContextPayload },
-    PostTasksExecution { payload: ContextPayload },
+    PreTasksExecution { payload: PreTasksExecutionPayload },
+    PostTasksExecution { payload: PostTasksExecutionPayload },
     SetWorkerEnv { payload: HashMap<String, String> },
 }
 
@@ -45,7 +53,7 @@ impl PluginWorkerRequest {
 #[serde(rename_all = "camelCase")]
 pub struct PluginWorkerLoadPayload {
     #[napi(ts_type = "import('../config/nx-json').PluginConfiguration")]
-    pub plugin: DaemonValue,
+    pub plugin: PluginConfiguration,
     pub root: String,
     pub name: String,
     pub plugin_path: String,
@@ -59,23 +67,79 @@ pub struct PluginWorkerLoadPayload {
 pub struct CreateNodesPayload {
     pub config_files: Vec<String>,
     #[napi(ts_type = "import('../project-graph/plugins/public-api').CreateNodesContext")]
-    pub context: DaemonValue,
+    pub context: CreateNodesContext,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[napi(object, object_to_js = false, object_from_js = false)]
-pub struct ContextPayload {
-    #[napi(ts_type = "any")]
-    pub context: DaemonValue,
+pub struct CreateDependenciesPayload {
+    #[napi(ts_type = "import('../project-graph/plugins/public-api').CreateDependenciesContext")]
+    pub context: CreateDependenciesContext,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[napi(object, object_to_js = false, object_from_js = false)]
 pub struct CreateMetadataPayload {
     #[napi(ts_type = "import('../config/project-graph').ProjectGraph")]
-    pub graph: DaemonValue,
+    pub graph: ProjectGraph,
     #[napi(ts_type = "import('../project-graph/plugins/public-api').CreateMetadataContext")]
-    pub context: DaemonValue,
+    pub context: CreateMetadataContext,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[napi(object, object_to_js = false, object_from_js = false)]
+pub struct PreTasksExecutionPayload {
+    #[napi(ts_type = "import('../project-graph/plugins/public-api').PreTasksExecutionContext")]
+    pub context: PreTasksExecutionContext,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[napi(object, object_to_js = false, object_from_js = false)]
+pub struct PostTasksExecutionPayload {
+    #[napi(
+        ts_type = "import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext"
+    )]
+    pub context: MaybeStubbedPostTasksExecutionContext,
+}
+
+/// `MaybeStubbedPostTasksExecutionContext`: a stubbed context carries each
+/// task's terminal output as a path the worker reads back.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MaybeStubbedPostTasksExecutionContext {
+    #[serde(flatten)]
+    pub context: PostTasksExecutionContext,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stubbed_terminal_outputs: Option<IndexMap<String, String>>,
+}
+
+/// What a worker's `createNodes` answers: each config file with the plugin
+/// that read it and what it produced.
+pub type CreateNodesResults = Vec<(String, String, CreateNodesResult)>;
+
+/// A hook's result payload. Only the field its hook answers with is set.
+#[derive(Debug, Default, Deserialize)]
+pub struct HookOutcome {
+    /// Absent reads as success, as the TS host's `success === false` does.
+    #[serde(default)]
+    pub success: Option<bool>,
+    #[serde(default)]
+    pub error: Option<DaemonValue>,
+    #[serde(default)]
+    pub result: Option<CreateNodesResults>,
+    #[serde(default)]
+    pub dependencies: Option<Vec<RawProjectGraphDependency>>,
+    #[serde(default)]
+    pub metadata: Option<ProjectsMetadata>,
+    #[serde(default)]
+    pub mutations: Option<IndexMap<String, String>>,
+}
+
+/// A hook result frame, read as far as its payload.
+#[derive(Deserialize)]
+pub struct HookFrame {
+    #[serde(default)]
+    pub payload: HookOutcome,
 }
 
 /// A request with the fields every message carries.
@@ -94,12 +158,10 @@ pub struct Envelope<'a> {
 #[serde(rename_all = "camelCase")]
 pub struct PluginWorkerLoadResult {
     pub name: String,
-    #[napi(ts_type = "string[] | undefined")]
     #[serde(default)]
-    pub include: Option<DaemonValue>,
-    #[napi(ts_type = "string[] | undefined")]
+    pub include: Option<Vec<String>>,
     #[serde(default)]
-    pub exclude: Option<DaemonValue>,
+    pub exclude: Option<Vec<String>>,
     #[serde(default)]
     pub create_nodes_pattern: Option<String>,
     #[serde(default)]
@@ -155,7 +217,10 @@ mod tests {
         let request = PluginWorkerRequest::CreateNodes {
             payload: CreateNodesPayload {
                 config_files: vec!["a/project.json".into()],
-                context: DaemonValue::Object(Default::default()),
+                context: CreateNodesContext {
+                    workspace_root: "/repo".into(),
+                    ..Default::default()
+                },
             },
         };
         let envelope = Envelope {
@@ -167,7 +232,10 @@ mod tests {
             serde_json::to_value(&envelope).unwrap(),
             json!({
                 "type": "createNodes",
-                "payload": { "configFiles": ["a/project.json"], "context": {} },
+                "payload": {
+                    "configFiles": ["a/project.json"],
+                    "context": { "nxJsonConfiguration": {}, "workspaceRoot": "/repo" },
+                },
                 "tx": "p:1:createNodes:0",
                 "workspaceRoot": "/repo",
             })
@@ -178,7 +246,7 @@ mod tests {
     fn names_the_load_flag_as_the_worker_does() {
         let request = PluginWorkerRequest::Load {
             payload: PluginWorkerLoadPayload {
-                plugin: DaemonValue::String("p".into()),
+                plugin: PluginConfiguration::Name("p".into()),
                 root: "/repo".into(),
                 name: "p".into(),
                 plugin_path: "/p/index.js".into(),
@@ -188,6 +256,23 @@ mod tests {
         let value = serde_json::to_value(&request).unwrap();
         assert_eq!(value["payload"]["shouldRegisterTSTranspiler"], json!(true));
         assert_eq!(value["payload"]["pluginPath"], json!("/p/index.js"));
+    }
+
+    #[test]
+    fn keeps_a_stubbed_contexts_terminal_output_paths() {
+        let context = json!({
+            "id": "run",
+            "workspaceRoot": "/repo",
+            "nxJsonConfiguration": {},
+            "taskResults": {},
+            "argv": [],
+            "startTime": 1.0,
+            "endTime": 2.0,
+            "stubbedTerminalOutputs": { "app:build": "/cache/terminalOutputs/abc" },
+        });
+        let typed: MaybeStubbedPostTasksExecutionContext =
+            serde_json::from_value(context.clone()).unwrap();
+        assert_eq!(serde_json::to_value(typed).unwrap(), context);
     }
 
     #[test]

@@ -24,8 +24,10 @@ use tracing::debug;
 use super::error::{Failure, PluginHostError, WorkerExit};
 use super::lifecycle::{Lifecycle, PluginHook, PluginPhase};
 use super::messages::{
-    EMIT_LOG, EmitLog, Envelope, PluginWorkerLoadPayload, PluginWorkerLoadResult,
-    PluginWorkerRequest, ResultFrame, is_result_type,
+    CreateDependenciesPayload, CreateMetadataPayload, CreateNodesPayload, CreateNodesResults,
+    EMIT_LOG, EmitLog, Envelope, HookFrame, HookOutcome, MaybeStubbedPostTasksExecutionContext,
+    PluginWorkerLoadPayload, PluginWorkerLoadResult, PluginWorkerRequest,
+    PostTasksExecutionPayload, PreTasksExecutionPayload, ResultFrame, is_result_type,
 };
 use crate::native::daemon::messages::EmitLogLevel;
 use crate::native::ipc::framing::{
@@ -33,6 +35,13 @@ use crate::native::ipc::framing::{
 };
 use crate::native::ipc::message_pack;
 use crate::native::ipc::value::DaemonValue;
+use crate::native::models::graph::ProjectGraph;
+use crate::native::models::nx_json::PluginConfiguration;
+use crate::native::models::plugins::{
+    CreateDependenciesContext, CreateMetadataContext, CreateNodesContext, PreTasksExecutionContext,
+    ProjectsMetadata, RawProjectGraphDependency,
+};
+use indexmap::IndexMap;
 
 const TIMEOUT_MINUTES: u64 = 10;
 pub const MESSAGE_TIMEOUT: Duration = Duration::from_secs(60 * TIMEOUT_MINUTES);
@@ -47,7 +56,7 @@ pub struct PluginHostOptions {
     /// The resolved plugin name, replaced by the one the worker loads.
     pub name: String,
     /// The plugin's `nx.json` entry.
-    pub plugin: DaemonValue,
+    pub plugin: PluginConfiguration,
     pub root: String,
     pub plugin_path: String,
     pub should_register_ts_transpiler: bool,
@@ -213,14 +222,89 @@ impl PluginHost {
         Ok(result)
     }
 
-    /// Runs one hook inside its lifecycle session. `None` means the worker no
-    /// longer offers the hook, as a respawn under a changed env can do.
-    pub async fn call_hook(
+    /// `None` from a hook means the worker no longer offers it, as a respawn
+    /// under a changed env can do.
+    pub async fn create_nodes(
+        &self,
+        config_files: Vec<String>,
+        context: CreateNodesContext,
+        spawn: Option<WorkerSpawn>,
+    ) -> Result<Option<CreateNodesResults>, Failure> {
+        let request = PluginWorkerRequest::CreateNodes {
+            payload: CreateNodesPayload {
+                config_files,
+                context,
+            },
+        };
+        let outcome = self
+            .call_hook(PluginHook::CreateNodes, spawn, request)
+            .await?;
+        Ok(outcome.map(|o| o.result.unwrap_or_default()))
+    }
+
+    pub async fn create_dependencies(
+        &self,
+        context: CreateDependenciesContext,
+        spawn: Option<WorkerSpawn>,
+    ) -> Result<Option<Vec<RawProjectGraphDependency>>, Failure> {
+        let request = PluginWorkerRequest::CreateDependencies {
+            payload: CreateDependenciesPayload { context },
+        };
+        let outcome = self
+            .call_hook(PluginHook::CreateDependencies, spawn, request)
+            .await?;
+        Ok(outcome.map(|o| o.dependencies.unwrap_or_default()))
+    }
+
+    pub async fn create_metadata(
+        &self,
+        graph: ProjectGraph,
+        context: CreateMetadataContext,
+        spawn: Option<WorkerSpawn>,
+    ) -> Result<Option<ProjectsMetadata>, Failure> {
+        let request = PluginWorkerRequest::CreateMetadata {
+            payload: CreateMetadataPayload { graph, context },
+        };
+        let outcome = self
+            .call_hook(PluginHook::CreateMetadata, spawn, request)
+            .await?;
+        Ok(outcome.map(|o| o.metadata.unwrap_or_default()))
+    }
+
+    pub async fn pre_tasks_execution(
+        &self,
+        context: PreTasksExecutionContext,
+        spawn: Option<WorkerSpawn>,
+    ) -> Result<Option<IndexMap<String, String>>, Failure> {
+        let request = PluginWorkerRequest::PreTasksExecution {
+            payload: PreTasksExecutionPayload { context },
+        };
+        let outcome = self
+            .call_hook(PluginHook::PreTasksExecution, spawn, request)
+            .await?;
+        Ok(outcome.map(|o| o.mutations.unwrap_or_default()))
+    }
+
+    pub async fn post_tasks_execution(
+        &self,
+        context: MaybeStubbedPostTasksExecutionContext,
+        spawn: Option<WorkerSpawn>,
+    ) -> Result<(), Failure> {
+        let request = PluginWorkerRequest::PostTasksExecution {
+            payload: PostTasksExecutionPayload { context },
+        };
+        self.call_hook(PluginHook::PostTasksExecution, spawn, request)
+            .await
+            .map(drop)
+    }
+
+    /// Runs one hook inside its lifecycle session.
+    async fn call_hook(
         &self,
         hook: PluginHook,
         spawn: Option<WorkerSpawn>,
         request: PluginWorkerRequest,
-    ) -> Result<Option<Vec<u8>>, Failure> {
+    ) -> Result<Option<HookOutcome>, Failure> {
         self.with_lifecycle(|lifecycle| lifecycle.enter(hook))?;
         let result = self.run_hook(hook, spawn, request).await;
         if self.with_lifecycle(|lifecycle| lifecycle.exit(hook))? {
@@ -246,13 +330,16 @@ impl PluginHost {
         hook: PluginHook,
         spawn: Option<WorkerSpawn>,
         request: PluginWorkerRequest,
-    ) -> Result<Option<Vec<u8>>, Failure> {
+    ) -> Result<Option<HookOutcome>, Failure> {
         self.ensure_alive(spawn).await?;
         let offered = self.state().worker_hooks.contains(&hook);
         let result = if offered {
-            self.send_request(&request, true)
-                .await
-                .and_then(|(kind, frame)| expect_result(&request, &kind).map(|()| Some(frame)))
+            match self.send_request(&request, true).await {
+                Ok((kind, frame)) => expect_result(&request, &kind)
+                    .and_then(|()| self.hook_outcome(&request, &frame))
+                    .map(Some),
+                Err(failure) => Err(failure),
+            }
         } else {
             Ok(None)
         };
@@ -305,10 +392,7 @@ impl PluginHost {
 
     /// Forwards env to a running worker. A worker still starting gets it
     /// once it loads; a stopped one inherits it when it next starts.
-    pub async fn set_worker_env(
-        &self,
-        env: HashMap<String, String>,
-    ) -> Result<Option<Vec<u8>>, Failure> {
+    pub async fn set_worker_env(&self, env: HashMap<String, String>) -> Result<(), Failure> {
         let connecting = {
             let state = self.state();
             (!state.alive)
@@ -319,12 +403,32 @@ impl PluginHost {
             connecting.await?;
         }
         if !self.alive() {
-            return Ok(None);
+            return Ok(());
         }
         let request = PluginWorkerRequest::SetWorkerEnv { payload: env };
         let (kind, frame) = self.send_request(&request, true).await?;
         expect_result(&request, &kind)?;
-        Ok(Some(frame))
+        self.hook_outcome(&request, &frame).map(drop)
+    }
+
+    /// A hook's typed result. The error a plugin threw comes back as the
+    /// value the worker sent; a result off its TS type is refused whole.
+    fn hook_outcome(
+        &self,
+        request: &PluginWorkerRequest,
+        frame: &[u8],
+    ) -> Result<HookOutcome, Failure> {
+        let HookFrame { payload } = deserialize(frame).map_err(|e| {
+            PluginHostError::UnexpectedResult(format!(
+                "Plugin worker \"{}\" sent a {} result Nx could not read: {e}",
+                self.state().name,
+                request.kind()
+            ))
+        })?;
+        if payload.success == Some(false) {
+            return Err(Failure::Worker(payload.error.unwrap_or_default()));
+        }
+        Ok(payload)
     }
 
     pub fn notify_phase_aborted(&self, phase: PluginPhase, last_completed: PluginHook) {
@@ -691,11 +795,8 @@ impl PluginHost {
         match request {
             PluginWorkerRequest::Load { .. } => {
                 let module = match &self.inner.options.plugin {
-                    DaemonValue::String(module) => module.as_str(),
-                    plugin => plugin
-                        .get("plugin")
-                        .and_then(DaemonValue::as_str)
-                        .unwrap_or_default(),
+                    PluginConfiguration::Name(module) => module,
+                    PluginConfiguration::Expanded(expanded) => &expanded.plugin,
                 };
                 format!(
                     "Loading \"{module}\" timed out after {TIMEOUT_MINUTES} minutes. {TIMEOUT_HINT}"

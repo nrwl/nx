@@ -1,35 +1,68 @@
 // A plugin worker that answers from a script instead of running a plugin:
-// `node fake-plugin-worker.js <socket path>`. Each result payload echoes its
-// request. A request whose `payload.context.fail` is set answers with a plugin
-// error, and one whose `payload.context.log` is set first emits a log.
+// `node fake-plugin-worker.js <socket path>`. Each hook answers in its typed
+// shape; `createNodes` puts the context it received into each project's
+// metadata. A context whose `argv` holds `--fail=<message>` answers with a
+// plugin error, and one holding `--log=<message>` first emits a log.
 const { createServer } = require('net');
 
 const socketPath = process.argv[2];
+
 function send(socket, message) {
   const payload = Buffer.from(JSON.stringify(message), 'utf8');
   socket.write(`NX_MSG_${payload.length}:`);
   socket.write(payload);
 }
 
+function flag(request, name) {
+  const prefix = `--${name}=`;
+  const arg = request.payload?.context?.argv?.find((a) => a.startsWith(prefix));
+  return arg?.slice(prefix.length);
+}
+
 function answer(request) {
-  if (request.type === 'load') {
-    return {
-      success: true,
-      name: 'fake-plugin',
-      createNodesPattern: '**/project.json',
-      hasCreateDependencies: true,
-      hasCreateMetadata: true,
-      hasPreTasksExecution: true,
-      hasPostTasksExecution: true,
-    };
+  const fail = flag(request, 'fail');
+  if (fail) {
+    return { success: false, error: { name: 'PluginError', message: fail } };
   }
-  if (request.payload?.context?.fail) {
-    return {
-      success: false,
-      error: { name: 'PluginError', message: request.payload.context.fail },
-    };
+  switch (request.type) {
+    case 'load':
+      return {
+        success: true,
+        name: 'fake-plugin',
+        createNodesPattern: '**/project.json',
+        hasCreateDependencies: true,
+        hasCreateMetadata: true,
+        hasPreTasksExecution: true,
+        hasPostTasksExecution: true,
+      };
+    case 'createNodes':
+      return {
+        success: true,
+        result: request.payload.configFiles.map((file) => [
+          'fake-plugin',
+          file,
+          {
+            projects: {
+              [file]: {
+                name: file,
+                metadata: { context: request.payload.context },
+              },
+            },
+          },
+        ]),
+      };
+    case 'createDependencies':
+      return {
+        success: true,
+        dependencies: [{ type: 'static', source: 'a', target: 'b' }],
+      };
+    case 'createMetadata':
+      return { success: true, metadata: {} };
+    case 'preTasksExecution':
+      return { success: true, mutations: { FAKE: '1' } };
+    default:
+      return { success: true };
   }
-  return { success: true, result: request.payload };
 }
 
 const server = createServer((socket) => {
@@ -45,12 +78,9 @@ const server = createServer((socket) => {
         buffer.subarray(colon + 1, colon + 1 + length).toString('utf8')
       );
       buffer = buffer.subarray(colon + 1 + length);
-      if (request.payload?.context?.log) {
-        send(socket, {
-          type: 'emitLog',
-          level: 'warn',
-          message: request.payload.context.log,
-        });
+      const log = flag(request, 'log');
+      if (log) {
+        send(socket, { type: 'emitLog', level: 'warn', message: log });
       }
       send(socket, {
         type: `${request.type}Result`,

@@ -9,10 +9,8 @@ import { getNxRequirePaths } from '../../../utils/installation-directory';
 import { isSandbox } from '../../../utils/is-sandbox';
 import { SOCKET_REFUSED_EXIT_CODE } from '../../../utils/socket-refused-exit-code';
 import { workspaceRoot } from '../../../utils/workspace-root';
-import type { RawProjectGraphDependency } from '../../project-graph-builder';
 import type { LoadedNxPlugin } from '../loaded-nx-plugin';
 import type { NxPluginCapabilities } from '../nx-plugin-capabilities';
-import type { ProjectsMetadata } from '../public-api';
 import { resolveNxPlugin } from '../resolve-plugin';
 import { stubTerminalOutputs } from '../task-results-stub';
 import type { IsolatedNxPlugin } from './isolated-nx-plugin';
@@ -23,12 +21,7 @@ import {
   registerPluginWorkerMetrics,
   type PluginWorkerSpawn,
 } from './isolated-plugin';
-import type { MessageResult } from './messaging';
 import type { Hook, Phase } from './plugin-lifecycle-manager';
-
-type CreateNodesResults = Awaited<
-  ReturnType<NonNullable<LoadedNxPlugin['createNodes']>[1]>
->;
 
 /**
  * The isolated plugin behind `NX_NATIVE_EXPERIMENT`: the Rust host
@@ -147,92 +140,63 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
       self.createNodes = [
         loaded.createNodesPattern,
         (configFiles, context) =>
-          this.hook<'createNodes', CreateNodesResults>(
+          this.hook(
             (spawn) => this.host.createNodes(configFiles, context, spawn),
-            (payload) => payload.result,
             []
           ),
       ];
     }
     if (loaded.hasCreateDependencies) {
       self.createDependencies = (context) =>
-        this.hook<'createDependencies', RawProjectGraphDependency[]>(
-          (spawn) => this.host.createDependencies(context, spawn),
-          (payload) => payload.dependencies,
-          []
-        );
+        this.hook((spawn) => this.host.createDependencies(context, spawn), []);
     }
     if (loaded.hasCreateMetadata) {
       self.createMetadata = (graph, context) =>
-        this.hook<'createMetadata', ProjectsMetadata>(
+        this.hook(
           (spawn) => this.host.createMetadata(graph, context, spawn),
-          (payload) => payload.metadata,
           {}
         );
     }
     if (loaded.hasPreTasksExecution) {
       self.preTasksExecution = (context) =>
-        this.hook<'preTasksExecution', NodeJS.ProcessEnv>(
-          (spawn) => this.host.preTasksExecution(context, spawn),
-          (payload) => payload.mutations,
-          {}
-        );
+        this.hook((spawn) => this.host.preTasksExecution(context, spawn), {});
     }
     if (loaded.hasPostTasksExecution) {
       self.postTasksExecution = (context) =>
-        this.hook<'postTasksExecution', void>(
+        this.hook(
           (spawn) =>
             this.host.postTasksExecution(stubTerminalOutputs(context), spawn),
-          () => undefined,
           undefined
         );
     }
   }
 
   /**
-   * A `null` reply is a hook the worker withdrew on a respawn. A worker that
+   * A `null` result is a hook the worker withdrew on a respawn. A worker that
    * stopped after `respawn` saw it up is asked for once more, with a spawn.
    */
-  private async hook<TType extends Hook, TResult>(
-    send: (
-      spawn: PluginWorkerSpawn | undefined
-    ) => Promise<MessageResult<TType>['payload'] | null>,
-    read: (
-      payload: Extract<MessageResult<TType>['payload'], { success: true }>
-    ) => TResult,
-    withdrawn: TResult
-  ): Promise<TResult> {
-    let payload: MessageResult<TType>['payload'] | null;
+  private async hook<T>(
+    send: (spawn: PluginWorkerSpawn | undefined) => Promise<T | null>,
+    withdrawn: T
+  ): Promise<T> {
     try {
-      payload = await send(this.respawn()).catch((e) => {
+      const result = await send(this.respawn()).catch((e) => {
         if (e?.code !== PluginHostErrorCode.PluginWorkerNeedsSpawn) {
           throw e;
         }
         return send(this.spawn());
       });
+      return result ?? withdrawn;
     } catch (e) {
       throw toPluginError(e);
     }
-    if (payload === null) {
-      return withdrawn;
-    }
-    if (payload.success === false) {
-      throw payload.error;
-    }
-    return read(
-      payload as Extract<MessageResult<TType>['payload'], { success: true }>
-    );
   }
 
   async setWorkerEnv(env: Record<string, string>): Promise<void> {
-    let payload: MessageResult<'setWorkerEnv'>['payload'] | null;
     try {
-      payload = await this.host.setWorkerEnv(env);
+      await this.host.setWorkerEnv(env);
     } catch (e) {
       throw toPluginError(e);
-    }
-    if (payload?.success === false) {
-      throw payload.error;
     }
   }
 
