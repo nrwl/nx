@@ -30,7 +30,7 @@ fn a_forked_executor_is_told_what_to_run_and_its_messages_go_to_the_parent() {
     );
     // Printed once it exits, as it streamed nothing
     assert!(calls_of(&host, "writeTaskOutput").is_empty());
-    assert_eq!(host.post_runs.borrow()[0]["exited"], "fork");
+    assert_eq!(exited(&host.post_runs.borrow()[0]), "fork");
 }
 
 #[test]

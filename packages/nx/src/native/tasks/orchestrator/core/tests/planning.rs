@@ -195,7 +195,7 @@ fn a_noop_task_starts_and_prints_nothing() {
     let host = run("noop");
     assert!(calls_of(&host, "printTaskTerminalOutput").is_empty());
     let [post_run] = host.post_runs.take().try_into().unwrap();
-    assert_eq!(post_run["exited"], Value::Null);
+    assert_eq!(exited(&post_run), Value::Null);
     let result = &post_run["results"][0];
     assert_eq!(
         (&result["code"], &result["terminalOutput"]),
@@ -402,7 +402,7 @@ fn a_run_commands_task_fails_with_what_js_throws() {
             } else {
                 // As a noop's, its exit prints nothing
                 let [post_run] = host.post_runs.take().try_into().unwrap();
-                assert_eq!(post_run["exited"], Value::Null, "{id}");
+                assert_eq!(exited(&post_run), Value::Null, "{id}");
                 let result = &post_run["results"][0];
                 assert_eq!(
                     (&result["code"], &result["terminalOutput"]),
@@ -465,12 +465,12 @@ fn a_run_commands_task_reports_a_missing_env_file_as_its_run_does() {
             } else {
                 let [post_run] = host.post_runs.take().try_into().unwrap();
                 // A streamed task's output is already on screen
-                let exited = if printed && id != "streamed" {
+                let want = if printed && id != "streamed" {
                     json!(id)
                 } else {
                     Value::Null
                 };
-                assert_eq!(post_run["exited"], exited, "{id} {parallel}");
+                assert_eq!(exited(&post_run), want, "{id} {parallel}");
                 let result = &post_run["results"][0];
                 assert_eq!(
                     (&result["code"], &result["terminalOutput"]),
@@ -715,7 +715,7 @@ fn a_legacy_fork_with_pipes_runs_as_any_other_fork_does() {
         output.contains("out\r\n\n") && output.contains("err\n"),
         "{output:?}"
     );
-    assert_eq!(host.post_runs.borrow()[0]["exited"], "fork");
+    assert_eq!(exited(&host.post_runs.borrow()[0]), "fork");
     // Only the legacy runner gives a fork a file to write
     let dir = tempfile::tempdir().unwrap();
     let tasks = [("fork-direct", NONE)];
@@ -728,7 +728,7 @@ fn a_legacy_fork_with_pipes_runs_as_any_other_fork_does() {
         1,
         false,
     );
-    assert_eq!(host.post_runs.borrow()[0]["exited"], "fork-direct");
+    assert_eq!(exited(&host.post_runs.borrow()[0]), "fork-direct");
 }
 
 #[test]
@@ -768,12 +768,7 @@ fn a_legacy_fork_without_pipes_writes_its_own_output_which_nx_reads() {
             json!({ "taskId": "fork-direct-ok", "status": "success", "terminalOutput": quiet }),
         ]
     );
-    assert!(
-        host.post_runs
-            .borrow()
-            .iter()
-            .all(|p| p["exited"].is_null())
-    );
+    assert!(host.post_runs.borrow().iter().all(|p| exited(p).is_null()));
     assert_eq!(calls_of(&host, "sendToParent").len(), 3);
     let written = calls_of(&host, "writeTaskOutput");
     assert!(
