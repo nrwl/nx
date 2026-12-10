@@ -63,7 +63,7 @@ npx nx logout
 ```
 
 With logins for several Nx Cloud instances, see
-[`nx-cloud logout`](/docs/reference/nx-cloud-cli#nx-cloud-logout).
+[`nx-cloud logout`](/docs/reference/nx-cloud-cli#nx-cloud-auth-logout).
 
 ## Permissions
 
@@ -87,6 +87,6 @@ Set it to `read-only`, `read-write`, or `no-cache`.
 
 Use a personal access token only where you can't log in: scripts that call the Public API without
 the Nx Cloud CLI, and CI jobs that
-[publish conformance rules](/docs/reference/nx-cloud-cli#nx-cloud-configure).
+[publish conformance rules](/docs/reference/nx-cloud-cli#nx-cloud-auth-configure).
 Other CI steps use a CI access token.
 Create a personal access token under **Personal settings** > **Access tokens**.

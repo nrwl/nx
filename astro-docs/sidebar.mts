@@ -521,6 +521,10 @@ const referenceGroups: SidebarItems = [
         label: 'CI configuration file',
         link: 'reference/nx-cloud/ci-config',
       },
+      {
+        label: 'Nx Cloud CI commands',
+        link: 'reference/nx-cloud/ci-commands',
+      },
       { label: 'Telemetry', link: 'reference/telemetry' },
       {
         label: 'TypeScript',
