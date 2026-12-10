@@ -42,6 +42,9 @@ pub struct DaemonClientOptions {
     /// Whether this client runs under `NX_NATIVE_EXPERIMENT`; a daemon started
     /// in the other mode is refused.
     pub native_experiment: bool,
+    /// `NX_USE_BINARY_SERIALIZER`: write every request as MessagePack, so the
+    /// daemon answers in it too.
+    pub binary: bool,
     /// How to start a daemon. Without one, the client only connects.
     pub launcher: Option<DaemonLauncher>,
 }
@@ -188,7 +191,8 @@ impl DaemonClient {
     }
 
     /// The response to `request`, which is not an error. A request is written
-    /// as JSON, or as MessagePack when it holds a BigInt, which JSON cannot.
+    /// as JSON unless the client prefers binary or the request holds a BigInt,
+    /// which JSON cannot carry; then it is MessagePack.
     async fn response(
         &self,
         request: DaemonRequest,
@@ -199,9 +203,14 @@ impl DaemonClient {
             request,
             envelope: DaemonEnvelope::default(),
         };
-        let body = match serde_json::to_vec(&message) {
-            Ok(body) => body,
-            Err(_) => message_pack::encode(
+        let json = if self.inner.options.binary {
+            None
+        } else {
+            serde_json::to_vec(&message).ok()
+        };
+        let body = match json {
+            Some(body) => body,
+            None => message_pack::encode(
                 &DaemonValue::from_serialize(&message)
                     .map_err(|e| DaemonClientError::Callback(e.to_string()))?,
             )?,

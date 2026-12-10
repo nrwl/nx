@@ -686,6 +686,7 @@ fn client_options(options: NativeDaemonClientOptions) -> Result<DaemonClientOpti
         nx_version: options.nx_version,
         is_plugin_worker: options.is_plugin_worker,
         native_experiment: native_experiment_enabled(),
+        binary: std::env::var("NX_USE_BINARY_SERIALIZER").is_ok_and(|value| value == "true"),
     })
 }
 

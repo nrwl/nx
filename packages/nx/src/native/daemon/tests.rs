@@ -83,6 +83,7 @@ impl Fake {
             nx_version: NX_VERSION.into(),
             is_plugin_worker: false,
             native_experiment: false,
+            binary: false,
             launcher: None,
         }
     }
@@ -116,6 +117,10 @@ fn watch(config: Value) -> super::messages::FileWatcherConfig {
 }
 
 fn read_request(stream: &mut UnixStream) -> Value {
+    serde_json::from_slice(&read_payload(stream)).unwrap()
+}
+
+fn read_payload(stream: &mut UnixStream) -> Vec<u8> {
     let mut header = Vec::new();
     let mut byte = [0u8; 1];
     while byte[0] != b':' {
@@ -128,7 +133,7 @@ fn read_request(stream: &mut UnixStream) -> Value {
         .unwrap();
     let mut payload = vec![0u8; length];
     stream.read_exact(&mut payload).unwrap();
-    serde_json::from_slice(&payload).unwrap()
+    payload
 }
 
 fn write_frame(stream: &mut UnixStream, payload: &[u8]) {
@@ -1611,4 +1616,29 @@ async fn a_file_watcher_reads_a_notification_sent_as_message_pack() {
     assert_eq!(log.lock().unwrap()[0], SubscriptionEvent::Data(expected));
     handle.unsubscribe();
     join(server).await;
+}
+
+#[tokio::test]
+async fn a_binary_client_writes_every_request_as_message_pack() {
+    let fake = Fake::new();
+    let (requests, record) = received();
+    let server = fake.serve(vec![Box::new(move |s| {
+        let payload = read_payload(s);
+        assert_eq!(payload[0], super::message_pack::MESSAGE_PACK_MARKER);
+        let request = super::message_pack::decode(&payload, None).unwrap();
+        record(serde_json::to_value(&request).unwrap());
+        let reply: DaemonValue = serde_json::from_value(json!(["a.ts"])).unwrap();
+        write_frame(s, &super::message_pack::encode(&reply).unwrap());
+    })]);
+    let mut options = fake.options();
+    options.binary = true;
+
+    let files: Vec<String> = quick(DaemonClient::new(options, DaemonClientHooks::default()))
+        .request(glob(&["*"]), None)
+        .await
+        .unwrap();
+
+    join(server).await;
+    assert_eq!(files, vec!["a.ts"]);
+    assert_eq!(requests.lock().unwrap()[0]["type"], "GLOB");
 }
