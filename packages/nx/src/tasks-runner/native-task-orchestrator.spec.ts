@@ -418,6 +418,38 @@ describe('NativeTaskOrchestrator', () => {
   });
 });
 
+describe("batches' tasks", () => {
+  const graph = (cache: boolean) => ({
+    tasks: { 'a:t': { id: 'a:t', cache, hash: 'h' } },
+    dependencies: { 'a:t': [] },
+    continuousDependencies: { 'a:t': [] },
+    roots: ['a:t'],
+  });
+
+  it("come from the caller's task graph on an agent", () => {
+    const orchestrator = orchestratorWith({
+      taskGraph: graph(false),
+      fullTaskGraph: graph(true),
+      forkJson: {},
+    });
+
+    expect(JSON.parse(orchestrator.taskGraphJson()).tasks).toEqual({
+      'a:t': { id: 'a:t', cache: false },
+    });
+  });
+
+  it('share the full task graph JSON where it is the run', () => {
+    const taskGraph = graph(false);
+    const orchestrator = orchestratorWith({
+      taskGraph,
+      fullTaskGraph: taskGraph,
+      forkJson: {},
+    });
+
+    expect(orchestrator.taskGraphJson()).toBe(orchestrator.fullTaskGraphJson());
+  });
+});
+
 describe('forkedNodeArgv', () => {
   const platform = process.platform;
   afterEach(() => {

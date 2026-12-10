@@ -148,19 +148,18 @@ impl BatchGraph {
     }
 
     /// The `batchTaskGraph` `forkProcessForBatch` sends, as JSON, with each
-    /// task's own
-    /// Its tasks as `full_task_graph`, the pruned full task graph's JSON, has them
+    /// task as `run_task_graph`, the pruned run task graph's JSON, has it
     fn task_graph_json(
         &self,
         graph: &IndexedTaskGraph,
-        full_task_graph: &str,
+        run_task_graph: &str,
     ) -> Result<String, String> {
         #[derive(serde::Deserialize)]
-        struct FullTasks<'a> {
+        struct RunTasks<'a> {
             #[serde(borrow)]
             tasks: HashMap<String, &'a serde_json::value::RawValue>,
         }
-        let full: FullTasks = serde_json::from_str(full_task_graph).map_err(|e| e.to_string())?;
+        let run: RunTasks = serde_json::from_str(run_task_graph).map_err(|e| e.to_string())?;
         let id = |t: TaskIdx| serde_json::to_string(graph.id(t)).expect("a string");
         let edges = |all: &[Vec<TaskGraphEdge>]| {
             let by_task: Vec<String> = self
@@ -180,10 +179,10 @@ impl BatchGraph {
         };
         let mut tasks = Vec::with_capacity(self.tasks.len());
         for &t in &self.tasks {
-            let json = full
+            let json = run
                 .tasks
                 .get(graph.id(t))
-                .ok_or_else(|| format!("{} is not in the full task graph", graph.id(t)))?;
+                .ok_or_else(|| format!("{} is not in the task graph", graph.id(t)))?;
             tasks.push(format!("{}:{}", id(t), json.get()));
         }
         let roots: Vec<String> = self.roots.iter().map(|&t| id(t)).collect();
@@ -477,13 +476,14 @@ impl Orchestrator {
         let Some(worker) = &self.config.batch_worker else {
             anyhow::bail!("Nx did not ready {} to run as a batch", batch.id);
         };
-        let (full_task_graph, project_graph) = futures::try_join!(
+        let (full_task_graph, run_task_graph, project_graph) = futures::try_join!(
             self.fork_json(ForkJson::FullTaskGraph),
+            self.fork_json(ForkJson::TaskGraph),
             self.fork_json(ForkJson::ProjectGraph)
         )
         .map_err(|e| anyhow::anyhow!(e))?;
         let task_graph = batch
-            .task_graph_json(&self.graph, &full_task_graph)
+            .task_graph_json(&self.graph, &run_task_graph)
             .map_err(|e| anyhow::anyhow!(e))?;
         let message = format!(
             r#"{{"type":0,"executorName":{},"projectGraph":{project_graph},"batchTaskGraph":{task_graph},"fullTaskGraph":{full_task_graph}}}"#,

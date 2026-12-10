@@ -1772,8 +1772,8 @@ export interface OrchestratorOptions {
   /** `initiatingProject` */
   initiatingProject?: string
   hashingDeferredTaskIds: Array<string>
-  /** The run's tasks, where `graph` is the full task graph of an agent */
-  taskIds?: Array<string>
+  /** The run's own tasks, where `graph` is the full task graph of an agent */
+  runTasks?: Array<Task>
   /** Each run task's hash, if hashed before the run */
   hashes: Array<string | undefined | null>
   /**

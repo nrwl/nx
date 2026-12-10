@@ -277,8 +277,8 @@ pub struct OrchestratorOptions {
     /// `initiatingProject`
     pub initiating_project: Option<String>,
     pub hashing_deferred_task_ids: Vec<String>,
-    /// The run's tasks, where `graph` is the full task graph of an agent
-    pub task_ids: Option<Vec<String>>,
+    /// The run's own tasks, where `graph` is the full task graph of an agent
+    pub run_tasks: Option<Vec<Task>>,
     /// Each run task's hash, if hashed before the run
     pub hashes: Vec<Option<String>>,
     /// What `getReadyWhenInputs` reads of each producer outside the run that
@@ -406,22 +406,22 @@ impl Streams<'_> {
     }
 }
 
-/// The run's tasks in `ids` order, with edges and roots as
-/// `pruneToSelectedTasks(full, ids)` leaves them
+/// The run's own tasks, in order, with edges and roots as
+/// `pruneToSelectedTasks(full, ids)` leaves them; one `full` lacks has no edges
 fn run_graph(
     full: &TaskGraph,
-    ids: Option<Vec<String>>,
+    run_tasks: Option<Vec<Task>>,
     hashes: Vec<Option<String>>,
 ) -> anyhow::Result<TaskGraph> {
-    let mut graph = match ids {
+    let mut graph = match run_tasks {
         None => full.clone(),
-        Some(ids) => {
-            let keep: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        Some(tasks) => {
+            let keep: HashSet<String> = tasks.iter().map(|t| t.id.clone()).collect();
             let kept = |edges: Option<&Vec<TaskGraphEdge>>| -> Vec<TaskGraphEdge> {
                 edges
                     .into_iter()
                     .flatten()
-                    .filter(|e| keep.contains(e.id.as_str()))
+                    .filter(|e| keep.contains(&e.id))
                     .cloned()
                     .collect()
             };
@@ -431,24 +431,28 @@ fn run_graph(
                 dependencies: HashMap::new(),
                 continuous_dependencies: HashMap::new(),
             };
-            for id in &ids {
-                let Some(task) = full.tasks.get(id) else {
-                    anyhow::bail!("Task \"{id}\" is not in the full task graph");
-                };
-                graph.tasks.insert(id.clone(), task.clone());
+            for task in tasks {
+                let id = task.id.clone();
                 graph
                     .dependencies
-                    .insert(id.clone(), kept(full.dependencies.get(id)));
+                    .insert(id.clone(), kept(full.dependencies.get(&id)));
                 graph
                     .continuous_dependencies
-                    .insert(id.clone(), kept(full.continuous_dependencies.get(id)));
+                    .insert(id.clone(), kept(full.continuous_dependencies.get(&id)));
+                graph.tasks.insert(id, task);
             }
             let roots = full
                 .tasks
                 .keys()
+                .filter(|id| keep.contains(*id))
+                .chain(
+                    graph
+                        .tasks
+                        .keys()
+                        .filter(|id| !full.tasks.contains_key(*id)),
+                )
                 .filter(|id| {
-                    keep.contains(id.as_str())
-                        && graph.dependencies[id.as_str()].is_empty()
+                    graph.dependencies[id.as_str()].is_empty()
                         && graph.continuous_dependencies[id.as_str()].is_empty()
                 })
                 .cloned()
@@ -732,7 +736,7 @@ impl TaskOrchestrator {
         let life_cycles = LifeCycleSet::new(options.life_cycles, profile_file, Some(&history_db));
         let project_graph = Arc::clone(project_graph);
         let full_graph: &TaskGraph = graph;
-        let graph = run_graph(full_graph, options.task_ids, options.hashes)
+        let graph = run_graph(full_graph, options.run_tasks, options.hashes)
             .and_then(IndexedTaskGraph::new)
             .map(Arc::new)
             .map_err(|e| Error::from_reason(e.to_string()))?;
@@ -1422,19 +1426,28 @@ mod tests {
         full.dependencies
             .insert("d:b".into(), vec![edge("a:b", None), edge("c:b", None)]);
 
+        // The caller's own copy, not the full graph's
+        let own = Task {
+            outputs: vec!["dist/d".into()],
+            cache: true,
+            ..task("d:b", true)
+        };
         let run = run_graph(
             &full,
-            Some(vec!["d:b".into(), "c:b".into()]),
-            vec![Some("h".into()), None],
+            Some(vec![own, task("c:b", false), task("x:b", false)]),
+            vec![Some("h".into()), None, None],
         )
         .unwrap();
 
-        assert_eq!(run.tasks.keys().collect::<Vec<_>>(), ["d:b", "c:b"]);
-        assert_eq!(run.roots, ["c:b"]);
+        assert_eq!(run.tasks.keys().collect::<Vec<_>>(), ["d:b", "c:b", "x:b"]);
+        assert_eq!(run.roots, ["c:b", "x:b"]);
         assert_eq!(run.dependencies["d:b"], [edge("c:b", None)]);
+        assert!(run.dependencies["x:b"].is_empty());
+        assert_eq!(run.tasks["d:b"].outputs, ["dist/d"]);
+        assert!(run.tasks["d:b"].cache);
+        assert_eq!(run.tasks["d:b"].continuous, Some(true));
         assert_eq!(run.tasks["d:b"].hash.as_deref(), Some("h"));
         assert!(run.tasks["c:b"].hash.is_none());
-        assert!(run_graph(&full, Some(vec!["x:b".into()]), vec![None]).is_err());
         assert_eq!(
             run_graph(&full, None, vec![None; 3]).unwrap().roots,
             ["a:b"]
