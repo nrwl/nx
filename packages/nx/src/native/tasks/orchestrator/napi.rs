@@ -1216,8 +1216,8 @@ impl TaskOrchestrator {
         })
     }
 
-    /// Whether a JS handle's task sends its output to `continuousOutput`;
-    /// blocking, so a subscribe misses nothing printed after it
+    /// Whether a JS handle reads its task's output; blocking, so a subscribe
+    /// misses nothing printed after it
     #[napi]
     pub fn watch_continuous_output(&self, task_id: String, watch: bool) -> Result<()> {
         self.run_job_blocking(move |o| {
