@@ -12,7 +12,7 @@ import {
   workspaceDataDirectoryForWorkspace,
 } from './cache-directory';
 import { isOnDaemon } from '../daemon/is-on-daemon';
-import { daemonClient } from '../daemon/client/client';
+import { daemonClient } from '../daemon/client';
 import { handleImport } from './handle-import';
 
 /** The shapes the native watch calls back with, taken from the binding. A

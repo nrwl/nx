@@ -1,4 +1,4 @@
-import { daemonClient } from '../daemon/client/client';
+import { daemonClient } from '../daemon/client';
 import { isOnDaemon } from '../daemon/is-on-daemon';
 import { IS_WASM, NxTaskHistory, TaskRun, TaskTarget } from '../native';
 import { getDbConnection } from './db-connection';

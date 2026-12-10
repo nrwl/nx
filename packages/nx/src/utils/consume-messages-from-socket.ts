@@ -44,7 +44,7 @@ export function getMaxMessageSize(): number {
  */
 function daemonHoldsItsOwnLimit(): boolean {
   try {
-    return require('../daemon/client/client').daemonClient.enabled();
+    return require('../daemon/client').daemonClient.enabled();
   } catch {
     return true;
   }

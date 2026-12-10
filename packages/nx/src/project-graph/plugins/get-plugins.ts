@@ -17,7 +17,7 @@ import {
   getLiveClientBerryEnv,
   withTrustedBerryBinFolders,
 } from '../../daemon/client/daemon-environment';
-import { daemonClient, isDaemonEnabled } from '../../daemon/client/client';
+import { daemonClient, isDaemonEnabled } from '../../daemon/client';
 import {
   capabilitiesOfNxPluginsReadFromCache,
   type NxPluginCapabilities,

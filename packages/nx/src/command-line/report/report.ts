@@ -35,7 +35,7 @@ import {
   resolveMaxCacheSize,
 } from '../../tasks-runner/cache';
 import { cacheDir } from '../../utils/cache-directory';
-import { daemonClient } from '../../daemon/client/client';
+import { daemonClient } from '../../daemon/client';
 import { readNxPackageGroup } from '../../utils/nx-package-group';
 
 const nxPackageJson = readJsonFile<NxPackageJson>(

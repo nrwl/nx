@@ -81,9 +81,9 @@ import { getDaemonProcessIdSync, readDaemonProcessJsonCache } from '../cache';
 import { connectToDaemonSocket } from '../socket-utils';
 import { DAEMON_OUTPUT_LOG_FILE as logFile } from '../tmp-dir';
 import { SOCKET_REFUSED_EXIT_CODE } from '../../utils/socket-refused-exit-code';
+import { daemonClient } from '../client';
 import {
   DaemonClient,
-  daemonClient,
   daemonPermissionException,
   daemonProcessException,
   DaemonStatus,

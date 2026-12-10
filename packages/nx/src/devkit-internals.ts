@@ -220,7 +220,7 @@ export {
 export type { InputDefinition } from './config/workspace-json-project-json';
 export type { UnregisterCallback } from './daemon/client/client';
 export type { ChangedFile } from './daemon/generated/daemon-messages';
-export { daemonClient } from './daemon/client/client';
+export { daemonClient } from './daemon/client';
 export type { RunCommandsOptions } from './executors/run-commands/run-commands.impl';
 export {
   LARGE_BUFFER,

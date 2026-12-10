@@ -58,7 +58,7 @@ import {
 } from '../../hasher/task-planning-context';
 import { DependencyChanges } from './affected-project-graph-models';
 import type { TaskSelection } from '../../tasks-runner/run-command';
-import { daemonClient } from '../../daemon/client/client';
+import { daemonClient } from '../../daemon/client';
 import { isOnDaemon } from '../../daemon/is-on-daemon';
 import { getProjectGlobPatterns } from './affected-projects';
 import { lockFileDependencyChanges } from '../../plugins/js/project-graph/affected/lock-file-changes';
