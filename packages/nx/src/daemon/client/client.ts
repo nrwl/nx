@@ -74,6 +74,10 @@ import {
   HandleContextFileDataMessage,
 } from '../message-types/get-context-file-data';
 import {
+  EXPAND_FILES_INPUT,
+  HandleExpandFilesInputMessage,
+} from '../message-types/expand-files-input';
+import {
   GET_FILES_IN_DIRECTORY,
   HandleGetFilesInDirectoryMessage,
 } from '../message-types/get-files-in-directory';
@@ -1147,6 +1151,15 @@ export class DaemonClient {
     const message: HandleGetFilesInDirectoryMessage = {
       type: GET_FILES_IN_DIRECTORY,
       dir,
+    };
+    return this.sendToDaemonViaQueue(message);
+  }
+
+  expandFilesInput(globs: string[], projectRoots: string[]): Promise<string[]> {
+    const message: HandleExpandFilesInputMessage = {
+      type: EXPAND_FILES_INPUT,
+      globs,
+      projectRoots,
     };
     return this.sendToDaemonViaQueue(message);
   }

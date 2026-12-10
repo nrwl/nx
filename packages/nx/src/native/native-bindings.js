@@ -869,7 +869,6 @@ module.exports.detectAiAgent = nativeBinding.detectAiAgent
 module.exports.diffJson = nativeBinding.diffJson
 module.exports.directlyTouchedProjects = nativeBinding.directlyTouchedProjects
 module.exports.EventType = nativeBinding.EventType
-module.exports.expandFilesInput = nativeBinding.expandFilesInput
 module.exports.expandOutputs = nativeBinding.expandOutputs
 module.exports.findImports = nativeBinding.findImports
 module.exports.flushTelemetry = nativeBinding.flushTelemetry

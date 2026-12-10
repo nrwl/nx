@@ -9,7 +9,7 @@
 //! is about the workspace rather than about ignored files; see NXC-5006.
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
@@ -118,22 +118,15 @@ pub(crate) fn collect_ignored_file_paths(
     Ok(expand_globs(globs, project_roots, source)?.files)
 }
 
-#[napi]
 /// The files an `includeIgnored` fileset group matches on disk, sorted.
 /// Given the workspace's project roots, an entry skips projects nested below
-/// the one it reads from, as hashing does. `skippedDirectories` are the
-/// Nx cache and workspace-data directories, absolute: with no context here,
-/// an unwatched index skips them.
+/// the one it reads from, as hashing does.
 pub fn expand_files_input(
-    workspace_root: PathBuf,
-    globs: Vec<String>,
+    workspace_root: &Path,
+    globs: &[String],
     project_roots: Option<Vec<String>>,
-    skipped_directories: Option<Vec<String>>,
+    index: &IgnoredIndex,
 ) -> Result<Vec<String>> {
-    let index = IgnoredIndex::new(None).skipping(&crate::native::walker::skippable_dirs(
-        &workspace_root,
-        &skipped_directories.unwrap_or_default(),
-    ));
     let roots = match project_roots {
         Some(all) => {
             let all: BTreeSet<String> = all
@@ -141,14 +134,14 @@ pub fn expand_files_input(
                 .map(|root| root.trim_end_matches('/').to_string())
                 .filter(|root| !root.is_empty() && root != ".")
                 .collect();
-            scope_roots(&parse_group(&globs)?.0, &all)
+            scope_roots(&parse_group(globs)?.0, &all)
         }
         None => Vec::new(),
     };
     collect_ignored_file_paths(
-        &globs,
+        globs,
         &roots,
-        &index.disk_source(&workspace_root, NOTHING_TRACKED),
+        &index.disk_source(workspace_root, NOTHING_TRACKED),
     )
 }
 

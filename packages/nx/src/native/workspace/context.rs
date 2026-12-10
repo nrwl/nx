@@ -1799,6 +1799,24 @@ impl WorkspaceContext {
             .unchanged(&self.workspace_root_path, &self.reader(), entries)
     }
 
+    /// The files an `includeIgnored` fileset group matches on disk, sorted,
+    /// skipping what this context's index skips. Given the workspace's
+    /// project roots, an entry skips projects nested below the one it reads
+    /// from, as hashing does.
+    #[napi]
+    pub fn expand_files_input(
+        &self,
+        globs: Vec<String>,
+        project_roots: Option<Vec<String>>,
+    ) -> anyhow::Result<Vec<String>> {
+        crate::native::tasks::hashers::expand_files_input(
+            &self.workspace_root_path,
+            &globs,
+            project_roots,
+            &self.ignored,
+        )
+    }
+
     #[napi]
     pub fn get_files_in_directory(&self, directory: String) -> Vec<String> {
         // A replacement character can match distinct non-UTF-8 paths after normalization.
@@ -2666,6 +2684,11 @@ mod tests {
             assert_eq!(
                 ctx.ignored.skipped_dirs(),
                 ["tmp/data", "tmp/nx-cache"],
+                "watch: {watch}"
+            );
+            assert_eq!(
+                ctx.expand_files_input(vec!["tmp/**".into()], None).unwrap(),
+                ["tmp/keep.txt"],
                 "watch: {watch}"
             );
             if watch {

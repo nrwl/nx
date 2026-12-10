@@ -341,6 +341,20 @@ export async function getFilesInDirectoryUsingContext(
   return daemonClient.getFilesInDirectory(dir);
 }
 
+/** The files an `includeIgnored` fileset group matches on disk, skipping
+ * the directories the context's index skips. */
+export async function expandFilesInputUsingContext(
+  workspaceRoot: string,
+  globs: string[],
+  projectRoots: string[]
+): Promise<string[]> {
+  if (isOnDaemon() || !daemonClient.enabled()) {
+    const context = await ensureFilesReady(workspaceRoot);
+    return context.expandFilesInput(globs, projectRoots);
+  }
+  return daemonClient.expandFilesInput(globs, projectRoots);
+}
+
 export function updateProjectFiles(
   projectRootMappings: Record<string, string>,
   rustReferences: NxWorkspaceFilesExternals,
