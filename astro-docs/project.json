@@ -58,6 +58,7 @@
       "dependsOn": [
         "prebuild-banner",
         "prebuild-agent-skills",
+        "prebuild-nx-cloud-cli",
         {
           "projects": [
             "nx",
@@ -83,6 +84,7 @@
         "{projectRoot}/netlify.toml",
         { "env": "NX_DEV_URL" },
         { "env": "NX_CLOUD_OPENAPI_URL" },
+        { "env": "NX_CLOUD_CLI_REFERENCE_FROM_CLI" },
         {
           "runtime": "node astro-docs/scripts/hash-openapi-spec.mjs"
         },
@@ -238,6 +240,19 @@
         "cwd": "{projectRoot}"
       }
     },
+    "prebuild-nx-cloud-cli": {
+      "//": "On Netlify, runs `nx-cloud cli-reference` and renders its output into reference/nx-cloud-cli.mdoc; elsewhere, or when the command fails, it keeps the committed copy",
+      "cache": false,
+      "inputs": [
+        "{projectRoot}/scripts/sync-nx-cloud-cli.mjs",
+        { "env": "NETLIFY" },
+        { "env": "NX_CLOUD_CLI_REFERENCE_FROM_CLI" }
+      ],
+      "command": "node scripts/sync-nx-cloud-cli.mjs --from-cli",
+      "options": {
+        "cwd": "{projectRoot}"
+      }
+    },
     "format": {
       "cache": true,
       "//": "oxfmt only formats extensions it knows, so the script mirrors .mdoc files as .md into a temp dir for one oxfmt run",
@@ -250,10 +265,33 @@
         "{projectRoot}/scripts/format-mdoc.mjs",
         "{workspaceRoot}/.oxfmtrc.json",
         "{workspaceRoot}/.editorconfig"
-      ]
+      ],
+      "dependsOn": ["check-nx-cloud-cli"]
     },
     "format:write": {
       "command": "node scripts/format-mdoc.mjs",
+      "options": {
+        "cwd": "astro-docs"
+      }
+    },
+    "sync-nx-cloud-cli": {
+      "//": "Renders the generated sections of reference/nx-cloud-cli.mdoc from src/content/nx-cloud-cli.json, the reference the nx-cloud CLI writes",
+      "cache": false,
+      "command": "node scripts/sync-nx-cloud-cli.mjs",
+      "options": {
+        "cwd": "astro-docs"
+      }
+    },
+    "check-nx-cloud-cli": {
+      "//": "Fails when the generated sections of reference/nx-cloud-cli.mdoc are stale; run sync-nx-cloud-cli to update them",
+      "cache": true,
+      "inputs": [
+        "{projectRoot}/scripts/sync-nx-cloud-cli.mjs",
+        "{projectRoot}/src/content/nx-cloud-cli.json",
+        "{projectRoot}/src/content/docs/reference/nx-cloud-cli.mdoc",
+        "{workspaceRoot}/.oxfmtrc.json"
+      ],
+      "command": "node scripts/sync-nx-cloud-cli.mjs --check",
       "options": {
         "cwd": "astro-docs"
       }
