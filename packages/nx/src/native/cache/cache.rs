@@ -192,6 +192,11 @@ pub struct CachedResult {
     pub size: Option<i64>,
 }
 
+/// An entry used this recently may sit between its lookup and the restore of
+/// its outputs, so eviction skips it; the cache can run over `maxCacheSize`
+/// until such entries age out.
+const MIN_EVICTION_AGE: Duration = Duration::from_secs(10 * 60);
+
 #[napi]
 pub struct NxCache {
     pub cache_directory: String,
@@ -200,6 +205,7 @@ pub struct NxCache {
     db: Arc<Mutex<NxDbConnection>>,
     link_task_details: bool,
     max_cache_size: i64,
+    min_eviction_age: Duration,
     /// Bytes that can still be recorded before the cache could pass
     /// `max_cache_size`, as last measured. Starts at zero, so the first record
     /// measures.
@@ -231,6 +237,7 @@ impl NxCache {
             cache_path,
             link_task_details: link_task_details.unwrap_or(true),
             max_cache_size,
+            min_eviction_age: MIN_EVICTION_AGE,
             headroom: AtomicI64::new(0),
         };
 
@@ -655,6 +662,7 @@ impl NxCache {
             );
             return Ok(());
         }
+        let used_before = format!("-{} seconds", self.min_eviction_age.as_secs());
         let mut db = self.db.lock().unwrap();
         loop {
             // Size, batch and delete under one write lock, so caches sharing the
@@ -671,9 +679,13 @@ impl NxCache {
                 }
                 let oldest = conn
                     .prepare(
-                        "SELECT hash, size FROM cache_outputs ORDER BY accessed_at ASC LIMIT 100",
+                        "SELECT hash, size FROM cache_outputs
+                         WHERE accessed_at <= datetime('now', ?1)
+                         ORDER BY accessed_at ASC LIMIT 100",
                     )?
-                    .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
+                    .query_map(params![used_before], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                    })?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
                 for (hash, size) in oldest {
                     cache_size -= size;
@@ -1193,6 +1205,7 @@ mod test {
                     &temp.path().join("cache"),
                 );
                 cache.max_cache_size = 500;
+                cache.min_eviction_age = Duration::ZERO;
                 cache
             })
             .collect();
@@ -1240,6 +1253,7 @@ mod test {
         let temp = TempDir::new().unwrap();
         let mut cache = cache_in(&temp);
         cache.max_cache_size = 1000;
+        cache.min_eviction_age = Duration::ZERO;
 
         record_task(&cache, "first");
         cache.record_to_cache("first".into(), 0, 100).unwrap();
@@ -1255,10 +1269,38 @@ mod test {
     }
 
     #[test]
+    fn eviction_skips_entries_used_within_the_minimum_age() {
+        let temp = TempDir::new().unwrap();
+        let mut cache = cache_in(&temp);
+        cache.max_cache_size = 1000;
+        record_task(&cache, "old");
+        cache.record_to_cache("old".into(), 0, 600).unwrap();
+        cache
+            .db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE cache_outputs SET accessed_at = datetime('now', '-1 hour') WHERE hash = 'old'",
+                [],
+            )
+            .unwrap();
+
+        record_task(&cache, "fresh");
+        cache.record_to_cache("fresh".into(), 0, 600).unwrap();
+        assert_eq!(record_for(&cache, "old"), None);
+
+        // Only fresh entries are left, so the cache stays over its limit.
+        record_task(&cache, "fresher");
+        cache.record_to_cache("fresher".into(), 0, 600).unwrap();
+        assert_eq!(cache.get_cache_size().unwrap(), 1200);
+    }
+
+    #[test]
     fn remove_old_cache_records_measures_the_cache_whatever_the_headroom() {
         let temp = TempDir::new().unwrap();
         let mut cache = cache_in(&temp);
         cache.max_cache_size = 1000;
+        cache.min_eviction_age = Duration::ZERO;
 
         record_task(&cache, "first");
         cache.record_to_cache("first".into(), 0, 100).unwrap();
