@@ -31,7 +31,8 @@ use super::messages::{
 };
 use crate::native::daemon::messages::EmitLogLevel;
 use crate::native::ipc::framing::{
-    Format, FrameError, describe_head, deserialize, format_of, is_map, read_frame, write_frame,
+    Format, FrameError, describe_head, deserialize, deserialize_seed, format_of, is_map,
+    read_frame, write_frame,
 };
 use crate::native::ipc::message_pack;
 use crate::native::ipc::value::DaemonValue;
@@ -99,7 +100,14 @@ pub struct PluginHostHooks {
     pub on_spawned: Option<SpawnedHandler>,
 }
 
-type Reply = Result<(String, Vec<u8>), Failure>;
+type Reply = Result<(String, Answer), Failure>;
+
+/// A result as the reader passes it on: decoded when its frame read in one
+/// pass, or the frame for the caller to read.
+enum Answer {
+    Frame(Vec<u8>),
+    Hook(Box<HookOutcome>),
+}
 type Connecting = Shared<BoxFuture<'static, Result<PluginWorkerLoadResult, Failure>>>;
 
 struct Worker {
@@ -336,8 +344,8 @@ impl PluginHost {
         let result = if offered {
             let sent = request.kind();
             match self.send_request(request, true).await {
-                Ok((kind, frame)) => expect_result(sent, &kind)
-                    .and_then(|()| self.hook_outcome(sent, &frame))
+                Ok((kind, answer)) => expect_result(sent, &kind)
+                    .and_then(|()| self.hook_outcome(sent, answer))
                     .map(Some),
                 Err(failure) => Err(failure),
             }
@@ -407,20 +415,27 @@ impl PluginHost {
             return Ok(());
         }
         let request = PluginWorkerRequest::SetWorkerEnv { payload: env };
-        let (kind, frame) = self.send_request(request, true).await?;
+        let (kind, answer) = self.send_request(request, true).await?;
         expect_result("setWorkerEnv", &kind)?;
-        self.hook_outcome("setWorkerEnv", &frame).map(drop)
+        self.hook_outcome("setWorkerEnv", answer).map(drop)
     }
 
     /// A hook's typed result. The error a plugin threw comes back as the
     /// value the worker sent; a result off its TS type is refused whole.
-    fn hook_outcome(&self, sent: &str, frame: &[u8]) -> Result<HookOutcome, Failure> {
-        let HookFrame { payload } = deserialize(frame).map_err(|e| {
-            PluginHostError::UnexpectedResult(format!(
-                "Plugin worker \"{}\" sent a {sent} result Nx could not read: {e}",
-                self.state().name,
-            ))
-        })?;
+    fn hook_outcome(&self, sent: &str, answer: Answer) -> Result<HookOutcome, Failure> {
+        let payload = match answer {
+            Answer::Hook(outcome) => *outcome,
+            Answer::Frame(frame) => {
+                deserialize::<HookFrame>(&frame)
+                    .map_err(|e| {
+                        PluginHostError::UnexpectedResult(format!(
+                            "Plugin worker \"{}\" sent a {sent} result Nx could not read: {e}",
+                            self.state().name,
+                        ))
+                    })?
+                    .payload
+            }
+        };
         if payload.success == Some(false) {
             return Err(Failure::Worker(payload.error.unwrap_or_default()));
         }
@@ -525,8 +540,11 @@ impl PluginHost {
                 should_register_ts_transpiler: self.inner.options.should_register_ts_transpiler,
             },
         };
-        let (kind, frame) = self.send_request(request, false).await?;
+        let (kind, answer) = self.send_request(request, false).await?;
         expect_result("load", &kind)?;
+        let Answer::Frame(frame) = answer else {
+            return Err(PluginHostError::UnexpectedResult("Expected loadResult".into()).into());
+        };
         let result = load_result(&frame)?;
         let mut state = self.state();
         if state
@@ -633,6 +651,17 @@ impl PluginHost {
     }
 
     fn on_frame(&self, worker: &Worker, frame: Vec<u8>) {
+        if let Ok(Some(read)) = deserialize_seed(&frame, OnePass) {
+            match read {
+                OnePassFrame::Hook { kind, tx, outcome } => {
+                    if let Some(sender) = lock(&worker.responses).remove(&tx) {
+                        let _ = sender.send(Ok((kind, Answer::Hook(outcome))));
+                    }
+                    return;
+                }
+                OnePassFrame::Other => {}
+            }
+        }
         let (kind, tx) = match skim(&frame) {
             Ok(Some(fields)) => fields,
             Ok(None) => return,
@@ -658,7 +687,7 @@ impl PluginHost {
         }
         let Some(tx) = tx else { return };
         if let Some(sender) = lock(&worker.responses).remove(&tx) {
-            let _ = sender.send(Ok((kind, frame)));
+            let _ = sender.send(Ok((kind, Answer::Frame(frame))));
         }
     }
 
@@ -724,7 +753,7 @@ impl PluginHost {
         &self,
         request: PluginWorkerRequest,
         counted: bool,
-    ) -> Result<(String, Vec<u8>), Failure> {
+    ) -> Result<(String, Answer), Failure> {
         let kind = request.kind();
         let (worker, tx, name) = {
             let mut state = self.state();
@@ -902,6 +931,75 @@ fn skim(frame: &[u8]) -> Result<Option<(String, Option<String>)>, String> {
     }
 }
 
+/// What one pass over a frame read. A hook result whose `type` precedes its
+/// `payload`, as the worker writes it, is decoded on the way; anything else
+/// is `Other`, and a frame the pass cannot read at all goes to `skim`.
+enum OnePassFrame {
+    Hook {
+        kind: String,
+        tx: String,
+        outcome: Box<HookOutcome>,
+    },
+    Other,
+}
+
+struct OnePass;
+
+impl<'de> serde::de::DeserializeSeed<'de> for OnePass {
+    type Value = Option<OnePassFrame>;
+
+    fn deserialize<D: serde::Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for OnePass {
+    type Value = Option<OnePassFrame>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a plugin worker message")
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut kind: Option<String> = None;
+        let mut tx = None;
+        let mut outcome = None;
+        while let Some(key) = map.next_key::<String>()? {
+            match key.as_str() {
+                "type" => {
+                    kind = map
+                        .next_value::<serde_json::Value>()?
+                        .as_str()
+                        .map(str::to_owned)
+                }
+                "tx" => {
+                    tx = map
+                        .next_value::<serde_json::Value>()?
+                        .as_str()
+                        .map(str::to_owned)
+                }
+                "payload" if kind.as_deref().is_some_and(is_hook_result_type) => {
+                    outcome = Some(Box::new(map.next_value::<HookOutcome>()?));
+                }
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(Some(match (kind, tx, outcome) {
+            (Some(kind), Some(tx), Some(outcome)) => OnePassFrame::Hook { kind, tx, outcome },
+            _ => OnePassFrame::Other,
+        }))
+    }
+}
+
+fn is_hook_result_type(kind: &str) -> bool {
+    kind != "loadResult" && is_result_type(kind)
+}
+
 fn expect_result(sent: &str, kind: &str) -> Result<(), Failure> {
     let expected = format!("{sent}Result");
     if kind == expected {
@@ -956,6 +1054,41 @@ fn offered_hooks(result: &PluginWorkerLoadResult) -> Vec<PluginHook> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn one_pass(frame: &[u8]) -> Option<OnePassFrame> {
+        deserialize_seed(frame, OnePass).ok().flatten()
+    }
+
+    #[test]
+    fn reads_a_hook_result_in_one_pass_when_its_type_comes_first() {
+        let json = br#"{"type":"createDependenciesResult","payload":{"success":true,"dependencies":[{"type":"implicit","source":"a","target":"b"}]},"tx":"p:1:createDependencies:3","workspaceRoot":"/"}"#;
+        let value: DaemonValue = serde_json::from_slice(json).unwrap();
+        for frame in [json.to_vec(), message_pack::encode(&value).unwrap()] {
+            match one_pass(&frame) {
+                Some(OnePassFrame::Hook { kind, tx, outcome }) => {
+                    assert_eq!(kind, "createDependenciesResult");
+                    assert_eq!(tx, "p:1:createDependencies:3");
+                    assert_eq!(outcome.dependencies.unwrap().len(), 1);
+                }
+                _ => panic!("not read in one pass"),
+            }
+        }
+    }
+
+    #[test]
+    fn leaves_other_frames_to_the_skim() {
+        for frame in [
+            &br#"{"payload":{"success":true},"tx":"t","type":"createNodesResult"}"#[..],
+            br#"{"type":"loadResult","payload":{"success":true,"name":"p"},"tx":"t"}"#,
+            br#"{"type":"emitLog","level":"warn","message":"m"}"#,
+        ] {
+            assert!(matches!(one_pass(frame), Some(OnePassFrame::Other)));
+        }
+        let off_type =
+            br#"{"type":"createNodesResult","payload":{"success":true,"result":{}},"tx":"t"}"#;
+        assert!(deserialize_seed(off_type, OnePass).is_err());
+        assert!(skim(off_type).unwrap().is_some());
+    }
 
     #[test]
     fn skims_type_and_tx_from_either_format() {
