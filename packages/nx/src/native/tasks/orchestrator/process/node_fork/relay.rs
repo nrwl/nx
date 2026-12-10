@@ -58,6 +58,8 @@ pub(crate) fn channel(
             .max_instances(1),
         &name,
     )?;
+    // One connect future serves both halves and wakes only its last poller,
+    // so drive `send` and `recv` from one task
     let (read, write) = tokio::io::split(PipeEnd::new(server));
     let mut env = env.clone();
     env.insert("NX_PSEUDO_IPC_PATH".into(), name);

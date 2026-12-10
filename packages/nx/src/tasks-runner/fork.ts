@@ -86,8 +86,10 @@ if (forNative) {
   // After the channel closes, so the child's last messages reach the parent
   childProcess.on('close', (code, signal) => end(code ?? signalToCode(signal)));
   childProcess.on('exit', (code, signal) => {
-    childExit = code ?? signalToCode(signal);
-    if (disconnected) end(childExit);
+    const exit = (childExit = code ?? signalToCode(signal));
+    if (disconnected) end(exit);
+    // A grandchild can hold the channel open: as Rust's `DRAIN_AFTER_EXIT`
+    else setTimeout(() => end(exit), 1000);
   });
 } else {
   childProcess.on('exit', (code, signal) => {
