@@ -275,9 +275,8 @@ pub struct OrchestratorOptions {
     pub run_tasks: Option<Vec<Task>>,
     /// Each run task's hash, if hashed before the run
     pub hashes: Vec<Option<String>>,
-    /// The overrides, lossy flag and schema of each producer outside the run
-    /// that a task here waits on
-    pub producer_inputs: HashMap<String, ProducerInputs>,
+    /// What JS reads of each producer outside the run that a task here waits on
+    pub producer_statics: HashMap<String, TaskStatic>,
     /// The executor schemas tasks name by index
     pub executor_schemas: Vec<String>,
 }
@@ -601,15 +600,6 @@ fn log_grouping_enabled() -> bool {
         && std::env::var_os("GITHUB_ACTIONS").is_some_and(|v| !v.is_empty())
 }
 
-/// What JS reads of a producer outside the run, as `TaskStatic`
-#[napi(object)]
-pub struct ProducerInputs {
-    pub overrides: Option<String>,
-    pub lossy: bool,
-    pub schema: Option<u32>,
-    pub error: Option<String>,
-}
-
 #[napi(object)]
 pub struct StartOutcome {
     pub started: bool,
@@ -802,7 +792,7 @@ impl TaskOrchestrator {
             inputs_of(&project_graph, &schemas, task, json)
         };
         let producer_ready_whens = options
-            .producer_inputs
+            .producer_statics
             .into_iter()
             .filter_map(|(id, p)| {
                 let task = full_graph.tasks.get(&id)?;
@@ -811,7 +801,7 @@ impl TaskOrchestrator {
                 let ready_when = core::ProducerReadyWhen {
                     has_config,
                     inputs,
-                    error: p.error,
+                    error: p.batch_info_error,
                 };
                 Some((id, ready_when))
             })
