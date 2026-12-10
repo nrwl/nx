@@ -1370,16 +1370,16 @@ fn a_server_whose_run_panics_before_it_starts_stops_the_run() {
         1,
         false,
     );
-    block_on(async {
-        o.init().await.unwrap();
-        let _ = tokio::time::timeout(Duration::from_secs(5), o.run_loops(1, 1))
+    let ran = block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), o.run())
             .await
-            .unwrap_or_else(|_| panic!("{:#?}", host.log.borrow()));
+            .unwrap_or_else(|_| panic!("{:#?}", host.log.borrow()))
     });
     assert_eq!(
-        o.state.borrow().panic.as_deref(),
-        Some("wrote echo serving")
+        ran.err().map(|e| e.to_string()).as_deref(),
+        Some("The task orchestrator panicked: wrote echo serving")
     );
+    assert!(o.stop_requested());
 }
 
 #[test]

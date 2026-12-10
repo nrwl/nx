@@ -445,7 +445,7 @@ impl Orchestrator {
         let id = self.id(task);
         // This branch never reads the hash, so a failure to compute it is dropped
         if let Some(processed) = self.state.borrow().processed.get(&task).cloned() {
-            self.spawn(async move {
+            self.spawn_task(async move {
                 let _ = processed.await;
             });
         }
@@ -494,7 +494,7 @@ impl Orchestrator {
                 // A row already settled settles before the next schedule pass, as
                 // the first poll does in JS
                 let (first_tx, first_pass) = tokio::sync::oneshot::channel::<()>();
-                self.spawn(async move {
+                self.spawn_task(async move {
                     let first_tx = RefCell::new(Some(first_tx));
                     let polled = this
                         .poll_readiness_row(
@@ -703,7 +703,7 @@ impl Orchestrator {
             .continuous_commands_left
             .insert(task, gone);
         let (this, handle) = (Rc::clone(self), Rc::clone(handle));
-        self.spawn(async move {
+        self.spawn_task(async move {
             handle.commands_gone().await;
             handle.output_drained().await;
             let mut st = this.state.borrow_mut();
@@ -896,7 +896,7 @@ impl Orchestrator {
         for t in unneeded {
             let this = Rc::clone(self);
             // Not awaited, as `runningTask.kill()` is not
-            self.spawn(async move {
+            self.spawn_task(async move {
                 let _ = this.kill(t).await;
             });
         }
@@ -925,7 +925,7 @@ impl Orchestrator {
             .borrow_mut()
             .js_handles
             .insert(task, Rc::clone(&js_handle));
-        self.spawn(async move {
+        self.spawn_task(async move {
             while let Some(forwarded) = chunks.recv().await {
                 match forwarded {
                     Forwarded::Chunk(output, header) => {
@@ -992,7 +992,7 @@ impl Orchestrator {
             .shared_tasks
             .insert(task, Rc::clone(&detached));
         let this = Rc::clone(self);
-        self.spawn(async move {
+        self.spawn_task(async move {
             let mut warned = false;
             loop {
                 tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1024,7 +1024,7 @@ impl Orchestrator {
         };
         detached.set(true);
         let this = Rc::clone(self);
-        self.spawn(async move { this.shared_task_exited(task).await });
+        self.spawn_task(async move { this.shared_task_exited(task).await });
         true
     }
 
