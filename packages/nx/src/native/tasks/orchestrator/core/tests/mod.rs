@@ -2207,6 +2207,9 @@ fn a_job_s_own_panic_is_recorded() {
     assert_eq!(o.job_panicked("in the job".into()), "in the job");
     assert_eq!(o.panic.borrow().as_deref(), Some("in the job"));
     assert!(o.stop_requested());
+    // A later job reports its own panic; `run()` keeps the first
+    assert_eq!(o.job_panicked("in another".into()), "in another");
+    assert_eq!(o.panic.borrow().as_deref(), Some("in the job"));
 }
 
 #[test]
