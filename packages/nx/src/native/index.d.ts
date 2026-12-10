@@ -158,12 +158,16 @@ export declare class LogMatcher {
 }
 
 export declare class NativeDaemonClient {
-  constructor(options: NativeDaemonClientOptions, spawnEnv?: () => Promise<Record<string, string>>, clientEnv?: () => Promise<Record<string, string>>, onLog?: (log: NativeDaemonLog) => void, onConnected?: (pid: number | null) => void)
+  /**
+   * `process_env` returns `process.env`, which is read on the JS thread
+   * whenever the client builds a daemon environment from it.
+   */
+  constructor(options: NativeDaemonClientOptions, processEnv: () => NodeJS.ProcessEnv, onConnected?: (pid: number | null) => void)
   /**
    * Sends a message, a JSON object without `workspaceRoot` or `env`, and
-   * resolves with the response bytes, which `parseMessage` reads.
+   * resolves with the parsed response.
    */
-  send(messageType: string, message: string, onProgress?: (message: string) => void): Promise<Buffer>
+  send(messageType: string, message: string, onProgress?: (message: string) => void): Promise<any>
   isServerAvailable(): Promise<boolean>
   startInBackground(): Promise<number>
   stop(): void
@@ -742,6 +746,12 @@ export declare function connectToNxDb(cacheDir: string, dbName?: string | undefi
 
 export declare function copy(src: string, dest: string): number
 
+/** `daemon_env` over `process.env`. */
+export declare function daemonEnv(env: NodeJS.ProcessEnv): Record<string, string>
+
+/** `daemon_spawn_env` over `process.env`. */
+export declare function daemonSpawnEnv(env: NodeJS.ProcessEnv): Record<string, string>
+
 export interface DepsOutputsInput {
   dependentTasksOutputFiles: string
   transitive?: boolean
@@ -1076,6 +1086,12 @@ export declare function isAiAgent(): boolean
 
 export declare function isEditorInstalled(editor: SupportedEditor): Promise<boolean>
 
+/**
+ * Whether a client's value for `key` is reflected into the daemon. Required
+ * settings are not: the daemon pins them itself.
+ */
+export declare function isReflectedDaemonEnvVar(key: string): boolean
+
 /** One entry of `jsonDiff`'s result: `type` is a `JsonDiffType` value. */
 export interface JsonChange {
   type: string
@@ -1176,44 +1192,25 @@ export interface MetricsUpdate {
   metadata: Metadata
 }
 
-/** What the client needs to know about its workspace. */
 export interface NativeDaemonClientOptions {
   workspaceRoot: string
-  /** `<workspace data>/d`, which holds `server-process.json`. */
-  daemonDir: string
   nxVersion: string
   /**
    * A plugin worker never starts a daemon or reflects its environment, and
    * a lost connection is final for it.
    */
   isPluginWorker: boolean
-  /**
-   * Whether this client runs under `NX_NATIVE_EXPERIMENT`; a daemon started
-   * in the other mode is refused.
-   */
-  nativeExperiment: boolean
-  /** How to start a daemon. Without one, the client only connects. */
-  launcher?: NativeDaemonLauncher
-}
-
-/** How to start a daemon. */
-export interface NativeDaemonLauncher {
-  program: string
-  args: Array<string>
-  cwd: string
-  logFile: string
-}
-
-export interface NativeDaemonLog {
-  level: string
-  message: string
+  /** The script this process's Node runs to start a daemon. */
+  daemonScript: string
+  /** Node arguments that precede the script. */
+  nodeArgs: Array<string>
 }
 
 export interface NativeDaemonSubscriptionEvent {
   /** `data`, `error`, `watcherFailed`, `reconnecting`, `reconnected` or `closed`. */
   kind: string
-  data?: Buffer
-  code?: string
+  data?: any
+  code?: DaemonErrorCode
   message?: string
 }
 

@@ -31,7 +31,6 @@ pub type ConnectedHandler = Arc<dyn Fn(Option<u32>) + Send + Sync>;
 pub type ProgressHandler = Box<dyn FnMut(String) + Send>;
 
 /// What the client needs to know about its workspace.
-#[napi(object, js_name = "NativeDaemonClientOptions")]
 pub struct DaemonClientOptions {
     pub workspace_root: String,
     /// `<workspace data>/d`, which holds `server-process.json`.
@@ -498,6 +497,19 @@ fn is_object(frame: &[u8]) -> bool {
     first_byte(frame).is_some_and(|i| frame[i] == b'{')
 }
 
+/// A response or subscription frame as JSON, which the daemon writes to a
+/// client that writes JSON.
+pub(crate) fn parse_frame(frame: &[u8]) -> Result<Value> {
+    serde_json::from_slice(frame).map_err(|e| deserialize_error(e, frame))
+}
+
+fn deserialize_error(error: serde_json::Error, frame: &[u8]) -> DaemonClientError {
+    DaemonClientError::Deserialize {
+        message: error.to_string(),
+        tail: String::from_utf8_lossy(&frame[frame.len().saturating_sub(300)..]).into_owned(),
+    }
+}
+
 /// Recognises the pushes the daemon streams during a request. Reads only the
 /// `type` field; a v8 frame is never a push, since pushes follow the format
 /// the client writes.
@@ -505,10 +517,7 @@ fn as_push(frame: &[u8]) -> Result<Option<DaemonPush>> {
     if !is_json(frame) || !is_object(frame) {
         return Ok(None);
     }
-    let failed = |e: serde_json::Error| DaemonClientError::Deserialize {
-        message: e.to_string(),
-        tail: String::from_utf8_lossy(&frame[frame.len().saturating_sub(300)..]).into_owned(),
-    };
+    let failed = |e| deserialize_error(e, frame);
     let probe: Probe = serde_json::from_slice(frame).map_err(failed)?;
     match probe.kind.as_ref().and_then(Value::as_str) {
         Some("UPDATE_PROGRESS_MESSAGE" | "EMIT_LOG") => {
@@ -687,6 +696,15 @@ mod tests {
         ] {
             assert!(as_push(response).unwrap().is_none());
         }
+    }
+
+    #[test]
+    fn a_frame_that_does_not_parse_reports_its_tail() {
+        let error = parse_frame(b"{nope").unwrap_err();
+
+        assert!(
+            matches!(error, DaemonClientError::Deserialize { ref tail, .. } if tail == "{nope")
+        );
     }
 
     #[test]

@@ -1,4 +1,3 @@
-import { serialize as v8Serialize } from 'v8';
 import { WatcherFailedError } from './client';
 import {
   DaemonModeMismatchError,
@@ -38,24 +37,19 @@ describe('NativeDaemonClient', () => {
   });
 
   describe('responses', () => {
-    it('parses a JSON response', async () => {
-      binding.send.mockResolvedValue(Buffer.from('["a.ts"]'));
+    it('returns the response the binding parsed', async () => {
+      binding.send.mockResolvedValue(['a.ts']);
 
       await expect(new NativeDaemonClient().glob(['*'])).resolves.toEqual([
         'a.ts',
       ]);
     });
 
-    it('parses a response the daemon fell back to v8 for', async () => {
-      binding.send.mockResolvedValue(v8Serialize([1n]));
-
-      await expect(new NativeDaemonClient().glob(['*'])).resolves.toEqual([1n]);
-    });
-
     it('rejects with the error the daemon answered with', async () => {
-      binding.send.mockResolvedValue(
-        Buffer.from('{ "error": {"message":"boom"}, "projectGraph": null }')
-      );
+      binding.send.mockResolvedValue({
+        error: { message: 'boom' },
+        projectGraph: null,
+      });
 
       await expect(new NativeDaemonClient().glob(['*'])).rejects.toEqual({
         message: 'boom',
@@ -63,11 +57,20 @@ describe('NativeDaemonClient', () => {
     });
 
     it('reports a response it cannot parse', async () => {
-      binding.send.mockResolvedValue(Buffer.from('{nope'));
+      binding.send.mockRejectedValue(
+        nativeError({
+          code: 'DAEMON_DESERIALIZE',
+          message: 'expected value',
+          tail: '{nope',
+        })
+      );
 
-      await expect(new NativeDaemonClient().glob(['*'])).rejects.toThrow(
+      const error = await new NativeDaemonClient().glob(['*']).catch((e) => e);
+
+      expect(error.message).toContain(
         'Could not deserialize response from Nx daemon.'
       );
+      expect(error.message).toContain('{nope');
     });
   });
 
@@ -176,29 +179,26 @@ describe('NativeDaemonClient', () => {
         await new NativeDaemonClient().registerProjectGraphRecomputationListener(
           callback
         );
-      emit({ kind: 'data', data: Buffer.from('{"projectGraph":{}}') });
+      emit({ kind: 'data', data: { projectGraph: {} } });
       emit({ kind: 'reconnecting' });
       emit({ kind: 'error', code: 'DAEMON_ERROR', message: 'lost' });
-      emit({ kind: 'data', data: Buffer.from('{nope') });
       emit({ kind: 'error', code: 'DAEMON_VERSION_MISMATCH', message: 'x' });
-      emit({ kind: 'data', data: v8Serialize({ projectGraph: 1n }) });
       emit({ kind: 'error', code: 'DAEMON_MODE_MISMATCH', message: 'x' });
       unregister();
 
       expect(callback.mock.calls[0]).toEqual([null, { projectGraph: {} }]);
       expect(callback.mock.calls[1]).toEqual(['reconnecting', null]);
       expect(callback.mock.calls[2][0]).toEqual(new Error('lost'));
-      expect(callback.mock.calls[3][0]).toBeInstanceOf(Error);
-      expect(callback.mock.calls[4][0]).toBeInstanceOf(VersionMismatchError);
-      expect(callback.mock.calls[5]).toEqual([null, { projectGraph: 1n }]);
-      expect(callback.mock.calls[6][0]).toBeInstanceOf(DaemonModeMismatchError);
+      expect(callback.mock.calls[3][0]).toBeInstanceOf(VersionMismatchError);
+      expect(callback.mock.calls[4][0]).toBeInstanceOf(DaemonModeMismatchError);
       expect(subscription.unsubscribe).toHaveBeenCalled();
     });
 
     it('checks the graph before watching and reports a dead watcher', async () => {
-      binding.send.mockResolvedValue(
-        Buffer.from('{"projectGraph":{"nodes":{}},"sourceMaps":{}}')
-      );
+      binding.send.mockResolvedValue({
+        projectGraph: { nodes: {} },
+        sourceMaps: {},
+      });
       let emit: (event: object) => void = () => {};
       binding.registerFileWatcher.mockImplementation(async (_config, cb) => {
         emit = cb;

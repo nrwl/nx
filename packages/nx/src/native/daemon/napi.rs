@@ -1,41 +1,52 @@
 //! `NativeDaemonClient`, the JS face of the Rust daemon client. Messages cross
-//! as JSON strings; responses and subscription data cross as the bytes the
-//! daemon sent, which `parseMessage` reads, so a project graph is not
-//! converted value by value. Errors carry their details as JSON in the
-//! message; see `daemon/client/native-client.ts`.
+//! as JSON strings, and responses and subscription data come back parsed.
+//! Errors carry their details as JSON in the message; see
+//! `daemon/client/native-client.ts`.
 
 use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
+use serde_json::Value;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::client::{
-    DaemonClient, DaemonClientHooks, DaemonClientOptions, EnvProvider, LogHandler,
+    DaemonClient, DaemonClientHooks, DaemonClientOptions, EnvProvider, LogHandler, parse_frame,
 };
 use super::error::DaemonClientError;
-use super::messages::{DaemonErrorDetails, EmitLogLevel};
+use super::launcher::DaemonLauncher;
+use super::messages::{DaemonErrorCode, DaemonErrorDetails, EmitLogLevel};
 use super::subscription::{SubscriptionEvent, SubscriptionHandle};
+use crate::native::daemon_environment::{daemon_env, daemon_spawn_env, defined};
+use crate::native::utils::native_experiment::native_experiment_enabled;
+use crate::native::utils::socket_path::workspace_data_directory;
 
 #[napi(object)]
-pub struct NativeDaemonLog {
-    pub level: String,
-    pub message: String,
+pub struct NativeDaemonClientOptions {
+    pub workspace_root: String,
+    pub nx_version: String,
+    /// A plugin worker never starts a daemon or reflects its environment, and
+    /// a lost connection is final for it.
+    pub is_plugin_worker: bool,
+    /// The script this process's Node runs to start a daemon.
+    pub daemon_script: String,
+    /// Node arguments that precede the script.
+    pub node_args: Vec<String>,
 }
 
 #[napi(object)]
 pub struct NativeDaemonSubscriptionEvent {
     /// `data`, `error`, `watcherFailed`, `reconnecting`, `reconnected` or `closed`.
     pub kind: String,
-    pub data: Option<Buffer>,
-    pub code: Option<String>,
+    pub data: Option<Value>,
+    pub code: Option<DaemonErrorCode>,
     pub message: Option<String>,
 }
 
 /// Held weakly: the client lives for the whole process and must not keep it
 /// alive.
 type Weak<T, R> = ThreadsafeFunction<T, R, T, Status, false, true>;
-type EnvCallback = Weak<(), Promise<HashMap<String, String>>>;
-type LogCallback = Weak<NativeDaemonLog, Unknown<'static>>;
+type EnvCallback = Weak<(), HashMap<String, Option<String>>>;
 type ConnectedCallback = Weak<Option<u32>, Unknown<'static>>;
 type ProgressCallback = ThreadsafeFunction<String, Unknown<'static>, String, Status, false>;
 type EventCallback = ThreadsafeFunction<
@@ -67,54 +78,52 @@ impl NativeDaemonSubscription {
 
 #[napi]
 impl NativeDaemonClient {
+    /// `process_env` returns `process.env`, which is read on the JS thread
+    /// whenever the client builds a daemon environment from it.
     #[napi(constructor)]
     pub fn new(
-        options: DaemonClientOptions,
-        #[napi(ts_arg_type = "() => Promise<Record<string, string>>")] spawn_env: Option<
-            EnvCallback,
-        >,
-        #[napi(ts_arg_type = "() => Promise<Record<string, string>>")] client_env: Option<
-            EnvCallback,
-        >,
-        #[napi(ts_arg_type = "(log: NativeDaemonLog) => void")] on_log: Option<LogCallback>,
+        options: NativeDaemonClientOptions,
+        #[napi(ts_arg_type = "() => NodeJS.ProcessEnv")] process_env: EnvCallback,
         #[napi(ts_arg_type = "(pid: number | null) => void")] on_connected: Option<
             ConnectedCallback,
         >,
-    ) -> Self {
+    ) -> Result<Self> {
+        let process_env = env_provider(process_env);
         let hooks = DaemonClientHooks {
-            spawn_env: spawn_env.map(env_provider),
-            client_env: client_env.map(env_provider),
-            on_log: on_log.map(log_handler),
+            spawn_env: Some(derived_env(&process_env, daemon_spawn_env)),
+            client_env: Some(derived_env(&process_env, daemon_env)),
+            on_log: Some(Arc::new(log_to_tracing) as LogHandler),
             on_connected: on_connected.map(|callback| {
                 Arc::new(move |pid: Option<u32>| {
                     callback.call(pid, ThreadsafeFunctionCallMode::NonBlocking);
                 }) as super::client::ConnectedHandler
             }),
         };
-        Self {
-            client: DaemonClient::new(options, hooks),
-        }
+        Ok(Self {
+            client: DaemonClient::new(client_options(options)?, hooks),
+        })
     }
 
     /// Sends a message, a JSON object without `workspaceRoot` or `env`, and
-    /// resolves with the response bytes, which `parseMessage` reads.
+    /// resolves with the parsed response.
     #[napi]
     pub async fn send(
         &self,
         message_type: String,
         message: String,
         #[napi(ts_arg_type = "(message: string) => void")] on_progress: Option<ProgressCallback>,
-    ) -> Result<Buffer> {
+    ) -> Result<Value> {
         let on_progress = on_progress.map(|callback| {
             Box::new(move |message: String| {
                 callback.call(message, ThreadsafeFunctionCallMode::NonBlocking);
             }) as super::client::ProgressHandler
         });
-        self.client
+        let response = self
+            .client
             .send(&message_type, message.into_bytes(), on_progress)
             .await
-            .map(Buffer::from)
-            .map_err(to_napi)
+            .map_err(to_napi)?;
+        parse_frame(&response).map_err(to_napi)
     }
 
     #[napi]
@@ -170,6 +179,31 @@ impl NativeDaemonClient {
     }
 }
 
+/// Options built from what JS passes: Node runs the daemon script from the
+/// workspace root, logging to `<daemon dir>/daemon.log`. Read on the JS
+/// thread, so reading this process's environment here is safe.
+fn client_options(options: NativeDaemonClientOptions) -> Result<DaemonClientOptions> {
+    let daemon_dir = workspace_data_directory(&options.workspace_root, None).join("d");
+    let launcher = DaemonLauncher {
+        program: std::env::current_exe()?,
+        args: options
+            .node_args
+            .into_iter()
+            .chain([options.daemon_script])
+            .collect(),
+        cwd: PathBuf::from(&options.workspace_root),
+        log_file: daemon_dir.join("daemon.log"),
+    };
+    Ok(DaemonClientOptions {
+        launcher: (!options.is_plugin_worker).then_some(launcher),
+        workspace_root: options.workspace_root,
+        daemon_dir,
+        nx_version: options.nx_version,
+        is_plugin_worker: options.is_plugin_worker,
+        native_experiment: native_experiment_enabled(),
+    })
+}
+
 fn env_provider(callback: EnvCallback) -> EnvProvider {
     let callback = Arc::new(callback);
     Arc::new(move || {
@@ -178,57 +212,57 @@ fn env_provider(callback: EnvCallback) -> EnvProvider {
             callback
                 .call_async(())
                 .await
-                .map_err(callback_error)?
-                .await
+                .map(defined)
                 .map_err(callback_error)
         })
     })
 }
 
-fn log_handler(callback: LogCallback) -> LogHandler {
-    Arc::new(move |level: EmitLogLevel, message: String| {
-        let level = match level {
-            EmitLogLevel::Log => "log",
-            EmitLogLevel::Warn => "warn",
-            EmitLogLevel::Error => "error",
-        };
-        callback.call(
-            NativeDaemonLog {
-                level: level.into(),
-                message,
-            },
-            ThreadsafeFunctionCallMode::NonBlocking,
-        );
+/// A daemon environment built from the current `process.env`.
+fn derived_env(
+    process_env: &EnvProvider,
+    build: fn(&HashMap<String, String>) -> HashMap<String, String>,
+) -> EnvProvider {
+    let process_env = process_env.clone();
+    Arc::new(move || {
+        let process_env = process_env.clone();
+        Box::pin(async move { Ok(build(&process_env().await?)) })
     })
+}
+
+fn log_to_tracing(level: EmitLogLevel, message: String) {
+    match level {
+        EmitLogLevel::Log => tracing::info!("{message}"),
+        EmitLogLevel::Warn => tracing::warn!("{message}"),
+        EmitLogLevel::Error => tracing::error!("{message}"),
+    }
 }
 
 fn forward(callback: EventCallback) -> super::subscription::SubscriptionCallback {
     Arc::new(move |event: SubscriptionEvent| {
-        let (kind, data, code, message) = match event {
-            SubscriptionEvent::Data(data) => ("data", Some(Buffer::from(data)), None, None),
-            SubscriptionEvent::Error { code, message } => (
-                "error",
-                None,
-                Some(<&str>::from(code).to_string()),
-                Some(message),
-            ),
-            SubscriptionEvent::WatcherFailed(message) => {
-                ("watcherFailed", None, None, Some(message))
-            }
-            SubscriptionEvent::Reconnecting => ("reconnecting", None, None, None),
-            SubscriptionEvent::Reconnected => ("reconnected", None, None, None),
-            SubscriptionEvent::Closed => ("closed", None, None, None),
-        };
-        callback.call(
-            NativeDaemonSubscriptionEvent {
-                kind: kind.into(),
-                data,
-                code,
-                message,
-            },
-            ThreadsafeFunctionCallMode::NonBlocking,
-        );
+        callback.call(to_js_event(event), ThreadsafeFunctionCallMode::NonBlocking);
     })
+}
+
+/// A data event's frame that does not parse becomes an error event.
+fn to_js_event(event: SubscriptionEvent) -> NativeDaemonSubscriptionEvent {
+    let (kind, data, code, message) = match event {
+        SubscriptionEvent::Data(data) => match parse_frame(&data) {
+            Ok(data) => ("data", Some(data), None, None),
+            Err(error) => ("error", None, Some(error.code()), Some(error.to_string())),
+        },
+        SubscriptionEvent::Error { code, message } => ("error", None, Some(code), Some(message)),
+        SubscriptionEvent::WatcherFailed(message) => ("watcherFailed", None, None, Some(message)),
+        SubscriptionEvent::Reconnecting => ("reconnecting", None, None, None),
+        SubscriptionEvent::Reconnected => ("reconnected", None, None, None),
+        SubscriptionEvent::Closed => ("closed", None, None, None),
+    };
+    NativeDaemonSubscriptionEvent {
+        kind: kind.into(),
+        data,
+        code,
+        message,
+    }
 }
 
 fn callback_error(error: napi::Error) -> DaemonClientError {
@@ -261,4 +295,57 @@ fn to_napi(error: DaemonClientError) -> napi::Error {
     }
     let details = serde_json::to_string(&details).expect("error details serialize");
     napi::Error::new(Status::GenericFailure, details)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn options(is_plugin_worker: bool) -> NativeDaemonClientOptions {
+        NativeDaemonClientOptions {
+            workspace_root: "/repo".into(),
+            nx_version: "1.0.0".into(),
+            is_plugin_worker,
+            daemon_script: "/nx/daemon/server/start.js".into(),
+            node_args: vec!["--conditions".into(), "dev".into()],
+        }
+    }
+
+    #[test]
+    fn starts_the_daemon_script_with_node_from_the_workspace_root() {
+        let options = client_options(options(false)).unwrap();
+        let launcher = options.launcher.unwrap();
+
+        assert_eq!(launcher.program, std::env::current_exe().unwrap());
+        assert_eq!(
+            launcher.args,
+            ["--conditions", "dev", "/nx/daemon/server/start.js"]
+        );
+        assert_eq!(launcher.cwd, PathBuf::from("/repo"));
+        assert_eq!(launcher.log_file, options.daemon_dir.join("daemon.log"));
+        assert!(options.daemon_dir.ends_with("d"));
+    }
+
+    #[test]
+    fn a_plugin_worker_gets_no_launcher() {
+        assert!(client_options(options(true)).unwrap().launcher.is_none());
+    }
+
+    #[test]
+    fn data_events_arrive_parsed() {
+        let event = to_js_event(SubscriptionEvent::Data(br#"{"projectGraph":{}}"#.to_vec()));
+
+        assert_eq!(event.kind, "data");
+        assert_eq!(event.data, Some(json!({ "projectGraph": {} })));
+    }
+
+    #[test]
+    fn a_data_event_that_does_not_parse_becomes_an_error() {
+        let event = to_js_event(SubscriptionEvent::Data(b"{nope".to_vec()));
+
+        assert_eq!(event.kind, "error");
+        assert_eq!(event.code, Some(DaemonErrorCode::DaemonDeserialize));
+        assert!(event.data.is_none());
+    }
 }

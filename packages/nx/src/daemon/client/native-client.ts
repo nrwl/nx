@@ -1,8 +1,4 @@
 import { ProjectGraphError } from '../../project-graph/error-types';
-import {
-  describeMessage,
-  parseMessage,
-} from '../../utils/consume-messages-from-socket';
 import type { DelayedSpinner } from '../../utils/delayed-spinner';
 import { isSandbox } from '../../utils/is-sandbox';
 import { output } from '../../utils/output';
@@ -10,16 +6,15 @@ import { getPluginResolveConditionNodeArgs } from '../../plugins/js/utils/typesc
 import { nxVersion } from '../../utils/versions';
 import { workspaceRoot } from '../../utils/workspace-root';
 import {
+  DaemonErrorCode,
   nativeExperimentEnabled,
   NativeDaemonClient as NativeBinding,
   type NativeDaemonSubscription,
-  type NativeDaemonLauncher,
   type NativeDaemonSubscriptionEvent,
 } from '../../native';
 import { join } from 'path';
 import type {
   DaemonEnvelope,
-  DaemonErrorCode,
   DaemonErrorDetails,
   DaemonRequestOf,
   DaemonRequestType,
@@ -29,14 +24,9 @@ import type {
 } from '../generated/daemon-messages';
 import { sandboxSocketHint } from '../sandbox-socket-hint';
 import {
-  DAEMON_DIR_FOR_CURRENT_WORKSPACE,
-  DAEMON_OUTPUT_LOG_FILE,
-} from '../tmp-dir';
-import {
   DaemonClient,
   daemonPermissionException,
   daemonProcessException,
-  errorMessage,
   type UnregisterCallback,
   WatcherFailedError,
 } from './client';
@@ -44,7 +34,6 @@ import {
   DaemonModeMismatchError,
   VersionMismatchError,
 } from './daemon-socket-messenger';
-import { getDaemonEnv, getDaemonSpawnEnv } from './daemon-environment';
 
 type SubscriptionCallback<T> = (
   error: Error | null | 'reconnecting' | 'reconnected' | 'closed',
@@ -63,16 +52,12 @@ export class NativeDaemonClient extends DaemonClient {
     this.native ??= new NativeBinding(
       {
         workspaceRoot,
-        daemonDir: DAEMON_DIR_FOR_CURRENT_WORKSPACE,
         nxVersion,
         isPluginWorker: !!global.NX_PLUGIN_WORKER,
-        nativeExperiment: nativeExperimentEnabled(),
-        launcher: global.NX_PLUGIN_WORKER ? undefined : daemonLauncher(),
+        daemonScript: join(__dirname, '../server/start.js'),
+        nodeArgs: getPluginResolveConditionNodeArgs(),
       },
-      async () => definedEntries(getDaemonSpawnEnv()),
-      async () => definedEntries(getDaemonEnv()),
-      ({ level, message }) =>
-        console[level as 'log' | 'warn' | 'error'](message),
+      () => process.env,
       (pid) => this.registerDaemonProcessWithMetricsService(pid ?? null)
     );
     return this.native;
@@ -82,7 +67,7 @@ export class NativeDaemonClient extends DaemonClient {
     messageToDaemon: DaemonRequestOf<K> & DaemonEnvelope,
     spinner?: DelayedSpinner
   ): Promise<DaemonResponseOf<K>> {
-    let response: Buffer;
+    let response: any;
     try {
       response = await this.binding().send(
         messageToDaemon.type,
@@ -92,25 +77,10 @@ export class NativeDaemonClient extends DaemonClient {
     } catch (e) {
       throw toClientError(e);
     }
-    let parsed: any;
-    try {
-      parsed = parseMessage<any>(response);
-    } catch (e) {
-      throw daemonProcessException(
-        [
-          'Could not deserialize response from Nx daemon.',
-          `Message: ${errorMessage(e)}`,
-          '\n',
-          'Received:',
-          describeMessage(response, { from: 'end' }),
-          '\n',
-        ].join('\n')
-      );
+    if (response?.error) {
+      throw response.error;
     }
-    if (parsed?.error) {
-      throw parsed.error;
-    }
-    return parsed;
+    return response;
   }
 
   override async registerFileWatcher(
@@ -190,41 +160,20 @@ export class NativeDaemonClient extends DaemonClient {
   }
 }
 
-/** How to start a daemon. None of it changes during a run. */
-function daemonLauncher(): NativeDaemonLauncher {
-  return {
-    program: process.execPath,
-    args: [
-      ...getPluginResolveConditionNodeArgs(),
-      join(__dirname, '../server/start.js'),
-    ],
-    cwd: workspaceRoot,
-    logFile: DAEMON_OUTPUT_LOG_FILE,
-  };
-}
-
 function forward<T>(
   event: NativeDaemonSubscriptionEvent,
   callback: SubscriptionCallback<T>
 ) {
   switch (event.kind) {
-    case 'data': {
-      let data: T;
-      try {
-        data = parseMessage<T>(event.data!);
-      } catch (e) {
-        return callback(e instanceof Error ? e : new Error(String(e)), null);
-      }
-      return callback(null, data);
-    }
+    case 'data':
+      return callback(null, event.data);
     case 'watcherFailed':
       return callback(new WatcherFailedError(event.message!), null);
     case 'error':
       // `nx watch` and `nx graph --watch` exit on a daemon mismatch only when
       // they see its type.
       return callback(
-        mismatchError(event.code as DaemonErrorCode | undefined) ??
-          new Error(event.message),
+        mismatchError(event.code) ?? new Error(event.message),
         null
       );
     case 'reconnecting':
@@ -234,21 +183,11 @@ function forward<T>(
   }
 }
 
-function definedEntries(env: NodeJS.ProcessEnv): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(env)) {
-    if (value !== undefined) {
-      out[key] = value;
-    }
-  }
-  return out;
-}
-
 function mismatchError(code: DaemonErrorCode | undefined): Error | undefined {
   switch (code) {
-    case 'DAEMON_VERSION_MISMATCH':
+    case DaemonErrorCode.DaemonVersionMismatch:
       return new VersionMismatchError();
-    case 'DAEMON_MODE_MISMATCH':
+    case DaemonErrorCode.DaemonModeMismatch:
       // The daemon runs in the other mode from this client.
       return new DaemonModeMismatchError(!nativeExperimentEnabled());
   }
@@ -267,30 +206,30 @@ function toClientError(e: unknown): unknown {
     return mismatch;
   }
   switch (details.code) {
-    case 'DAEMON_CONNECT_PERMISSION_DENIED':
+    case DaemonErrorCode.DaemonConnectPermissionDenied:
       return daemonPermissionException(details.socketPath!, details.detail!);
-    case 'DAEMON_CONNECT_NOT_FOUND':
+    case DaemonErrorCode.DaemonConnectNotFound:
       return daemonProcessException(
         [
           'The Daemon Server is not running',
           ...(isSandbox() ? sandboxSocketHint() : []),
         ].join('\n')
       );
-    case 'DAEMON_CONNECT_REFUSED':
+    case DaemonErrorCode.DaemonConnectRefused:
       return daemonProcessException(
         'A server instance had not been fully shut down. Please try running the command again.',
         { transient: true }
       );
-    case 'DAEMON_CONNECT_RESET':
+    case DaemonErrorCode.DaemonConnectReset:
       return daemonProcessException(
         'Unable to connect to the daemon process.',
         {
           transient: true,
         }
       );
-    case 'DAEMON_CONNECTION_CLOSED':
+    case DaemonErrorCode.DaemonConnectionClosed:
       return daemonProcessException(details.message, { transient: true });
-    case 'DAEMON_DESERIALIZE':
+    case DaemonErrorCode.DaemonDeserialize:
       return daemonProcessException(
         [
           'Could not deserialize response from Nx daemon.',
@@ -301,9 +240,9 @@ function toClientError(e: unknown): unknown {
           '\n',
         ].join('\n')
       );
-    case 'DAEMON_START_REFUSED_BIND':
-    case 'DAEMON_START_FAILED': {
-      const certain = details.code === 'DAEMON_START_REFUSED_BIND';
+    case DaemonErrorCode.DaemonStartRefusedBind:
+    case DaemonErrorCode.DaemonStartFailed: {
+      const certain = details.code === DaemonErrorCode.DaemonStartRefusedBind;
       return daemonProcessException(
         [
           details.message,
@@ -311,11 +250,11 @@ function toClientError(e: unknown): unknown {
         ].join('\n')
       );
     }
-    case 'DAEMON_NOT_RUNNING':
-    case 'DAEMON_CONNECT_FAILED':
-    case 'DAEMON_FRAMING':
-    case 'DAEMON_IO':
-    case 'DAEMON_PLUGIN_CONNECTION_LOST':
+    case DaemonErrorCode.DaemonNotRunning:
+    case DaemonErrorCode.DaemonConnectFailed:
+    case DaemonErrorCode.DaemonFraming:
+    case DaemonErrorCode.DaemonIo:
+    case DaemonErrorCode.DaemonPluginConnectionLost:
       return daemonProcessException(details.message);
     default:
       return new Error(details.message);
