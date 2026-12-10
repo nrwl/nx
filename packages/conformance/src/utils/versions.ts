@@ -3,4 +3,4 @@ export const nxVersion = require(
   join('@nx/conformance', 'package.json')
 ).version;
 
-export const esbuildVersion = '^0.25.0';
+export const esbuildVersion = '^0.27.0';
