@@ -2683,6 +2683,8 @@ export interface TaskStatic {
   directOutput: boolean
   /** What `getReadyWhenInputs` reads, as JSON, with its schema in `readyWhenSchemas` */
   readyWhenInputs?: string
+  /** `longRunningTask`'s read of `overrides.watch` */
+  watch: boolean
 }
 
 export declare const enum TaskStatus {
