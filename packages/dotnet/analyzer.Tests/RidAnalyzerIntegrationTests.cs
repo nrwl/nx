@@ -169,12 +169,11 @@ public class RidAnalyzerIntegrationTests : IDisposable
     }
 
     [Theory]
-    [InlineData("<UseArtifactsOutput>true</UseArtifactsOutput>", "UseArtifactsOutput")]
-    [InlineData("<AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>", "AppendTargetFrameworkToOutputPath")]
-    [InlineData("<AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>", "AppendRuntimeIdentifierToOutputPath")]
-    [InlineData("<PublishDir>dist/publish</PublishDir>", "PublishDir")]
-    [InlineData("<OutputPath>dist/custom/</OutputPath>", "output paths")]
-    [InlineData("<OutDir>dist/custom/</OutDir>", "OutDir")]
+    [InlineData("<AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>", "overlap those of 'netstandard2.1'/'linux-x64'")]
+    [InlineData("<AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>", "overlap those of 'net8.0'/'win-x64'")]
+    [InlineData("<PublishDir>dist/publish</PublishDir>", "directories overlap")]
+    [InlineData("<OutputPath>dist/custom/</OutputPath>", "in release")]
+    [InlineData("<OutDir>dist/custom/</OutDir>", "directories overlap")]
     [InlineData("<OpenApiDocumentsDirectory>api-spec</OpenApiDocumentsDirectory>", "OpenApiDocumentsDirectory")]
     [InlineData("<OpenApiDocumentsDirectory>bin/$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/publish</OpenApiDocumentsDirectory>", "OpenApiDocumentsDirectory")]
     public void UnsupportedLayouts_WarnAndSkipRidTargets(string properties, string expectedWarning)
@@ -186,6 +185,55 @@ public class RidAnalyzerIntegrationTests : IDisposable
             target => target.Name.Contains("linux-x64") || target.Name.Contains("win-x64"));
         Assert.Contains(expectedWarning, warnings);
     }
+
+    [Fact]
+    public void ArtifactsOutput_UsesTheEvaluatedRuntimeDirectories()
+    {
+        Directory.CreateDirectory(workspace);
+        File.WriteAllText(Path.Combine(workspace, "Directory.Build.props"),
+            "<Project><PropertyGroup><UseArtifactsOutput>true</UseArtifactsOutput></PropertyGroup></Project>");
+
+        var (project, warnings) = Analyze(frameworks: "<TargetFrameworks>net8.0;net9.0</TargetFrameworks>");
+        var targets = project.GetProperty("targets");
+
+        Assert.DoesNotContain("skipping RID variants", warnings);
+        Assert.Equal(
+            new[] { "artifacts/bin/App/debug_net8.0_linux-x64/**/*", "artifacts/obj/App/debug_net8.0_linux-x64/**/*" },
+            Outputs(targets.GetProperty("build:net8.0:linux-x64")).Where(output => !output.StartsWith('!')));
+        var publish = targets.GetProperty("publish:net8.0:linux-x64");
+        Assert.Contains("artifacts/publish/App/release_net8.0_linux-x64/**/*", Outputs(publish));
+        Assert.Equal("../artifacts/publish/App/release_net8.0_linux-x64",
+            publish.GetProperty("options").GetProperty("env").GetProperty("NX_DOTNET_PUBLISH_DIRECTORY").GetString());
+    }
+
+    [Fact]
+    public void CustomPublishDirectory_IsUsedWhenEachRuntimeHasItsOwn()
+    {
+        var (project, warnings) = Analyze(
+            "<PublishDir>dist/$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/</PublishDir>");
+        var targets = project.GetProperty("targets");
+
+        Assert.DoesNotContain("skipping RID variants", warnings);
+        Assert.Contains("App/dist/Release/net8.0/linux-x64/**/*", Outputs(targets.GetProperty("publish:net8.0:linux-x64")));
+        Assert.DoesNotContain(Outputs(targets.GetProperty("build:net8.0:linux-x64:release")), output => output.Contains("publish"));
+    }
+
+    [Fact]
+    public void FrameworkBuild_ExcludesTheEvaluatedRuntimeAndPublishDirectoriesInsideIt()
+    {
+        var (project, _) = Analyze();
+        var outputs = Outputs(project.GetProperty("targets").GetProperty("build:net8.0"));
+
+        Assert.Contains("!App/bin/Debug/net8.0/linux-x64/**/*", outputs);
+        Assert.Contains("!App/bin/Debug/net8.0/win-x64/**/*", outputs);
+        Assert.Contains("!App/bin/Debug/net8.0/publish/**/*", outputs);
+        Assert.Contains("!App/obj/Debug/net8.0/linux-x64/**/*", outputs);
+        Assert.DoesNotContain("!App/bin/Debug/net8.0/linux-x64/publish/**/*", outputs);
+    }
+
+    private static string[] Outputs(JsonElement target) =>
+        target.GetProperty("options").GetProperty("nxOutputs").EnumerateObject()
+            .Select(output => (output.Name.StartsWith("exclude") ? "!" : "") + output.Value.GetString()).ToArray();
 
     [Fact]
     public void PluralIdentifiers_ReplaceAnUnrelatedImplicitSingularInEveryOutput()
@@ -204,8 +252,8 @@ public class RidAnalyzerIntegrationTests : IDisposable
     }
 
     [Theory]
-    [InlineData("<PublishDir Condition=\"'$(RuntimeIdentifier)' == 'linux-x64'\">dist/publish</PublishDir>", "PublishDir")]
-    [InlineData("<OutputPath Condition=\"'$(RuntimeIdentifier)' == 'linux-x64'\">dist/custom/</OutputPath>", "output paths")]
+    [InlineData("<PublishDir Condition=\"'$(RuntimeIdentifier)' == 'linux-x64'\">dist/publish</PublishDir>", "directories overlap")]
+    [InlineData("<OutputPath Condition=\"'$(RuntimeIdentifier)' == 'linux-x64'\">dist/custom/</OutputPath>", "in release")]
     public void RidConditionedLayouts_AreEvaluatedBeforeDeclaringOutputs(string properties, string expectedWarning)
     {
         var (project, warnings) = Analyze(properties);

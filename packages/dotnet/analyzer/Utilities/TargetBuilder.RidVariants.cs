@@ -20,6 +20,18 @@ public static partial class TargetBuilder
             return groups;
         }
 
+        var layouts = variants.SelectMany(variant => variant.RidVariants.SelectMany(runtime =>
+            runtime.Configurations.Select(pair => new RidLayout(
+                variant.TargetFramework, runtime.RuntimeIdentifier, pair.Key,
+                ResolvePath(pair.Value.OutDir ?? pair.Value.OutputPath ?? "", projectDirectory, workspaceRoot),
+                ResolvePath(pair.Value.IntermediateOutputPath ?? "", projectDirectory, workspaceRoot),
+                ResolvePath(pair.Value.PublishDir ?? "", projectDirectory, workspaceRoot))))).ToList();
+        var basePaths = variants.SelectMany(variant => variant.Configurations.Values).SelectMany(properties => new[]
+            {
+                ResolvePath(properties.OutDir ?? properties.OutputPath ?? "", projectDirectory, workspaceRoot),
+                ResolvePath(properties.IntermediateOutputPath ?? "", projectDirectory, workspaceRoot),
+                ResolvePath(properties.PublishDir ?? "", projectDirectory, workspaceRoot)
+            }).OfType<string>().Distinct().ToList();
         var builds = new List<string>();
         var publishes = new List<string>();
         foreach (var variant in variants)
@@ -45,43 +57,24 @@ public static partial class TargetBuilder
                         break;
                     }
 
-                    if (!RidVariantUtilities.TryGetOutputPaths(
-                        variant.Configurations[configuration], variant.TargetFramework, rid, out _, out _, out var baseReason))
+                    var layout = layouts.First(entry => entry.Framework == variant.TargetFramework
+                        && entry.Runtime == rid && entry.Configuration == configuration);
+                    var conflict = FindRidLayoutConflict(layout, layouts, basePaths);
+                    if (conflict is not null)
                     {
                         Console.Error.WriteLine(
                             $"Warning: skipping RID variants for '{variant.TargetFramework}'/'{rid}' " +
-                            $"because {baseReason} ({configuration}).");
+                            $"because {conflict}.");
                         configurations.Clear();
                         break;
                     }
-
-                    if (!RidVariantUtilities.TryGetOutputPaths(
-                        properties, variant.TargetFramework, rid, out var bin, out var obj, out var reason))
-                    {
-                        Console.Error.WriteLine(
-                            $"Warning: skipping RID variants for '{variant.TargetFramework}'/'{rid}' " +
-                            $"because {reason} ({configuration}).");
-                        configurations.Clear();
-                        break;
-                    }
-
-                    var binPath = ResolvePath(bin, projectDirectory, workspaceRoot);
-                    var objPath = ResolvePath(obj, projectDirectory, workspaceRoot);
-                    if (binPath is null || objPath is null)
-                    {
-                        Console.Error.WriteLine(
-                            $"Warning: skipping RID variants for '{variant.TargetFramework}'/'{rid}' " +
-                            "because an evaluated output path is outside the workspace.");
-                        configurations.Clear();
-                        break;
-                    }
+                    var (binPath, objPath, publishPath) = (layout.Bin!, layout.Obj!, layout.Publish!);
 
                     var documents = GetOpenApiDocumentsDirectory(properties, projectDirectory, workspaceRoot);
                     if (!string.IsNullOrEmpty(properties.OpenApiDocumentsDirectory)
-                        && (documents is null || !new[] { binPath, objPath }.Any(path =>
-                            documents == path || documents.StartsWith($"{path}/", StringComparison.Ordinal))
-                            || documents == $"{binPath}/publish"
-                            || documents.StartsWith($"{binPath}/publish/", StringComparison.Ordinal)))
+                        && (documents is null
+                            || !new[] { binPath, objPath }.Any(path => IsSameOrUnder(documents, path))
+                            || IsSameOrUnder(documents, publishPath)))
                     {
                         Console.Error.WriteLine(
                             $"Warning: skipping RID variants for '{variant.TargetFramework}'/'{rid}' " +
@@ -98,20 +91,20 @@ public static partial class TargetBuilder
                     string[] outputs =
                     [
                         $"{binPath}/**/*",
-                        $"!{binPath}/publish/**/*",
+                        .. IsSameOrUnder(publishPath, binPath) ? new[] { $"!{publishPath}/**/*" } : [],
                         .. GetIntermediateOutputs(objPath)
                     ];
                     configurations[configuration] = CreateVariantOptions(
                         ["--no-restore", "--no-dependencies", .. args[1..]], outputs, workspaceRoot, projectDirectory);
                     publishConfigurations[configuration] = CreateVariantOptions(
                         ["--no-build", .. args],
-                        [$"{binPath}/publish/**/*", .. GetIntermediateOutputs(objPath)],
+                        [$"{publishPath}/**/*", .. GetIntermediateOutputs(objPath)],
                         workspaceRoot, projectDirectory) with
                     {
                         Env = new()
                         {
                             [RidPublishDirectoryVariable] = Path.GetRelativePath(projectDirectory,
-                                Path.GetFullPath(Path.Combine(projectDirectory, bin, "publish"))).Replace('\\', '/')
+                                Path.GetFullPath(Path.Combine(projectDirectory, properties.PublishDir!))).Replace('\\', '/').TrimEnd('/')
                         }
                     };
                 }
@@ -208,4 +201,37 @@ public static partial class TargetBuilder
                 Configuration = configuration
             }
         };
+
+    private sealed record RidLayout(string Framework, string Runtime, string Configuration, string? Bin, string? Obj, string? Publish)
+    {
+        public string?[] Paths => [Bin, Obj, Publish];
+    }
+
+    /// <summary>
+    /// A RID variant owns the output, intermediate and publish directories MSBuild evaluates
+    /// for its runtime. They may sit inside the build without a RID, as in the default layout,
+    /// but must not be or contain one of its directories, and must not touch another
+    /// runtime's or configuration's.
+    /// </summary>
+    private static string? FindRidLayoutConflict(RidLayout layout, List<RidLayout> layouts, List<string> basePaths)
+    {
+        if (layout.Paths.Any(path => path is null))
+        {
+            return $"an evaluated {layout.Configuration} output, intermediate or publish directory is outside the workspace";
+        }
+
+        var other = layouts.FirstOrDefault(entry => entry != layout && entry.Paths.Any(path =>
+            layout.Paths.Any(own => IsSameOrUnder(own!, path!) || IsSameOrUnder(path!, own!))));
+        if (other is not null)
+        {
+            return $"its evaluated {layout.Configuration} directories overlap those of '{other.Framework}'/'{other.Runtime}' in {other.Configuration}";
+        }
+
+        return layout.Paths.Any(own => basePaths.Any(path => IsSameOrUnder(path, own!)))
+            ? $"its evaluated {layout.Configuration} directories are or contain those of the build without a runtime identifier"
+            : null;
+    }
+
+    private static bool IsSameOrUnder(string path, string directory) =>
+        path == directory || path.StartsWith($"{directory}/", StringComparison.Ordinal);
 }

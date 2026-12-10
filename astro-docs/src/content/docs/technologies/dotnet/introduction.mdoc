@@ -556,13 +556,12 @@ Each publish depends on the build of the same configuration and runs with `--no-
 `build` and `publish` don't run RID targets.
 
 Test projects don't get RID targets.
-The plugin also skips them with a warning when the output layout can't be scoped to one framework
-and RID:
-
-- `UseArtifactsOutput` is on
-- `AppendTargetFrameworkToOutputPath` or `AppendRuntimeIdentifierToOutputPath` is `false`
-- `PublishDir` is customized
-- `OutDir` differs from `OutputPath`
+RID targets use the output, intermediate, and publish directories MSBuild evaluates for each RID,
+so they work with `UseArtifactsOutput` and a custom `PublishDir`.
+The plugin skips a RID with a warning when those directories are shared with another framework,
+RID, or configuration, or are the directories of the build without a RID.
+For example, setting `AppendRuntimeIdentifierToOutputPath` to `false` gives every RID the same
+output directory.
 
 The plugin also skips a framework's RID targets when a referenced project sets its own
 `RuntimeIdentifier` or `RuntimeIdentifiers`.

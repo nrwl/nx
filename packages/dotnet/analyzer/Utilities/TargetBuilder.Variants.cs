@@ -50,7 +50,7 @@ public static partial class TargetBuilder
 
             foreach (var (configuration, properties) in variant.Configurations)
             {
-                var outputs = GetVariantBuildOutputs(properties, fileName, projectDirectory, workspaceRoot);
+                var outputs = GetVariantBuildOutputs(variant, configuration, fileName, projectDirectory, workspaceRoot);
                 var targetName = VariantTargetName(options.BuildTargetName, "debug", configuration, variant.TargetFramework);
                 var targetOptions = CreateVariantOptions(
                     ["--no-restore", "--no-dependencies", "--framework", variant.TargetFramework, "--configuration", properties.Configuration!],
@@ -337,23 +337,40 @@ public static partial class TargetBuilder
         return false;
     }
 
+    /// <summary>
+    /// The framework build's directories, less the publish and RID directories MSBuild
+    /// evaluated inside them, which other targets own.
+    /// </summary>
     private static string[] GetVariantBuildOutputs(
-        EvaluatedProperties properties,
+        FrameworkVariant variant,
+        string configuration,
         string fileName,
         string projectDirectory,
         string workspaceRoot)
     {
+        var properties = variant.Configurations[configuration];
         var output = ResolvePath(properties.OutDir ?? properties.OutputPath ?? "", projectDirectory, workspaceRoot);
         var intermediate = ResolvePath(properties.IntermediateOutputPath ?? "", projectDirectory, workspaceRoot);
-        var runtimes = (properties.Get("RuntimeIdentifiers") ?? properties.Get("RuntimeIdentifier") ?? "")
-            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var runtimeExclusions = runtimes.SelectMany(runtime =>
-            new[] { output, intermediate }.Where(path => path is not null)
-                .Select(path => $"!{path}/{runtime}/**/*"));
-        return new[] { output is null ? null : $"{output}/**/*" }.Where(path => path is not null).Select(path => path!)
+        var owned = variant.RidVariants
+            .Select(runtime => runtime.Configurations.GetValueOrDefault(configuration))
+            .OfType<EvaluatedProperties>()
+            .SelectMany(runtime => new[]
+            {
+                runtime.OutDir ?? runtime.OutputPath, runtime.IntermediateOutputPath, runtime.PublishDir
+            })
+            .Append(properties.PublishDir)
+            .Select(path => ResolvePath(path ?? "", projectDirectory, workspaceRoot))
+            .OfType<string>()
+            .Where(path => new[] { output, intermediate }.Any(directory =>
+                directory is not null && path.StartsWith($"{directory}/", StringComparison.Ordinal)))
+            .Distinct()
+            .ToList();
+        var exclusions = owned
+            .Where(path => !owned.Any(other => path.StartsWith($"{other}/", StringComparison.Ordinal)))
+            .Select(path => $"!{path}/**/*");
+        return new[] { output is null ? null : $"{output}/**/*" }.OfType<string>()
             .Concat(GetIntermediateOutputs(intermediate))
-            .Concat(output is null ? [] : new[] { $"!{output}/**/publish/**/*" })
-            .Concat(runtimeExclusions)
+            .Concat(exclusions)
             .Concat(GetOpenApiDocumentsOutputs(properties, fileName, projectDirectory, workspaceRoot, output, intermediate))
             .Distinct().ToArray();
     }
