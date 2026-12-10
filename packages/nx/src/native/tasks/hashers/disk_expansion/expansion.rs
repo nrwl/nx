@@ -50,8 +50,8 @@ pub(crate) struct Source<'a> {
     /// The workspace a path the source does not track is stat'ed in. `None`
     /// when the source is the whole answer and the disk is never read.
     disk: Option<&'a Path>,
-    /// Directories a walk does not enter on top of the hardcoded ones: the
-    /// Nx cache and workspace-data directories, see `skipping`.
+    /// The Nx cache and workspace-data directories, for a source that walks
+    /// the disk without the ignored index, which skips them itself.
     skipped: &'a [String],
 }
 
