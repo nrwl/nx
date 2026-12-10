@@ -512,3 +512,20 @@ async fn refuses_a_hook_the_plugin_did_not_register() {
         "Hook \"postTasksExecution\" is not registered for this plugin. Registered phases: graph"
     );
 }
+
+#[tokio::test]
+async fn a_stopped_worker_is_never_restarted_from_an_old_spawn() {
+    let fake = Fake::new(loads(json!({ "hasPostTasksExecution": true })));
+    let host = PluginHost::new(options(), PluginHostHooks::default());
+    host.load(fake.worker()).await.unwrap();
+    assert!(!host.alive());
+
+    assert!(matches!(
+        host_error(
+            host.call_hook(PluginHook::PostTasksExecution, None, post_tasks())
+                .await
+        ),
+        PluginHostError::NeedsSpawn
+    ));
+    assert_eq!(fake.types(), ["load"]);
+}

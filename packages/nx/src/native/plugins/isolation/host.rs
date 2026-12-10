@@ -144,7 +144,6 @@ struct State {
     released: bool,
     connecting: Option<(u64, Connecting)>,
     generation: u64,
-    spawn: Option<WorkerSpawn>,
     worker_hooks: Vec<PluginHook>,
     lifecycle: Option<Lifecycle>,
     pending: usize,
@@ -192,7 +191,6 @@ impl PluginHost {
     /// Starts the first worker and reads what the plugin offers. A failure
     /// shuts the worker down: a timed-out one is still running.
     pub async fn load(&self, spawn: WorkerSpawn) -> Result<PluginWorkerLoadResult, Failure> {
-        self.state().spawn = Some(spawn.clone());
         let result = match self.spawn_and_connect(spawn).await {
             Ok(result) => result,
             Err(failure) => {
@@ -267,20 +265,18 @@ impl PluginHost {
     }
 
     /// Restarts a stopped worker. Concurrent callers share one restart, and a
-    /// failed one is retried by the next caller.
+    /// failed one is retried by the next caller. A spawn is never reused: a
+    /// caller that saw the worker up and passed none is asked for a fresh one.
     async fn ensure_alive(&self, spawn: Option<WorkerSpawn>) -> Result<(), Failure> {
         let connecting = {
             let mut state = self.state();
             if state.alive {
                 return Ok(());
             }
-            if let Some(spawn) = spawn {
-                state.spawn = Some(spawn);
-            }
             match &state.connecting {
                 Some((_, connecting)) => connecting.clone(),
                 None => {
-                    let spawn = state.spawn.clone().ok_or(PluginHostError::NotConnected)?;
+                    let spawn = spawn.ok_or(PluginHostError::NeedsSpawn)?;
                     debug!("[plugin-client] restarting worker for \"{}\"", state.name);
                     state.generation += 1;
                     let generation = state.generation;

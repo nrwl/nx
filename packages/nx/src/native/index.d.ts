@@ -2011,6 +2011,7 @@ export declare const enum PluginHostErrorCode {
   PluginWorkerTimeout = 'PLUGIN_WORKER_TIMEOUT',
   PluginWorkerUnexpectedResult = 'PLUGIN_WORKER_UNEXPECTED_RESULT',
   PluginWorkerNotConnected = 'PLUGIN_WORKER_NOT_CONNECTED',
+  PluginWorkerNeedsSpawn = 'PLUGIN_WORKER_NEEDS_SPAWN',
   PluginWorkerLifecycle = 'PLUGIN_WORKER_LIFECYCLE',
   PluginWorkerIo = 'PLUGIN_WORKER_IO',
 }
