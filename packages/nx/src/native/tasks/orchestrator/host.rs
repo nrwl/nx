@@ -495,7 +495,7 @@ impl HostCalls<'_> {
     }
 
     /// The TUI's estimated timings
-    pub async fn set_estimated_task_timings(
+    pub async fn show_estimated_timings(
         &self,
         timings: &HashMap<String, f64>,
     ) -> anyhow::Result<()> {
