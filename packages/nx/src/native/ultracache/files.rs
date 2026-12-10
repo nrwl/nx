@@ -5,6 +5,7 @@ use std::fs::OpenOptions;
 use std::io::Read;
 use std::marker::PhantomData;
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
 use rayon::prelude::*;
@@ -148,6 +149,45 @@ fn read_object(dir: &Path, checksum: &str, size: u64, budget: &mut u64) -> Resul
     Ok(bytes)
 }
 
+/// SHA-256 of the expanded config, fed in 64 KiB chunks so it is never held whole.
+struct ChunkedHash<'a> {
+    hash: Sha256,
+    buf: &'a mut Vec<u8>,
+    remaining: usize,
+}
+
+impl<'a> ChunkedHash<'a> {
+    const CHUNK: usize = 64 * 1024;
+
+    fn new(buf: &'a mut Vec<u8>) -> Self {
+        buf.clear();
+        ChunkedHash {
+            hash: Sha256::new(),
+            buf,
+            remaining: MAX_CONFIGURATION_BYTES as usize,
+        }
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<()> {
+        self.remaining = self
+            .remaining
+            .checked_sub(bytes.len())
+            .context("expanded Ultracache configuration exceeds size limit")?;
+        if self.buf.len() + bytes.len() > Self::CHUNK {
+            self.hash.update(&self.buf[..]);
+            self.buf.clear();
+        }
+        self.buf.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    fn finish(self) -> String {
+        let mut hash = self.hash;
+        hash.update(&self.buf[..]);
+        format!("{:x}", hash.finalize())
+    }
+}
+
 const NO_SYMBOL: u32 = u32::MAX;
 
 /// One dictionary page: wire id → interned glob. Dense when the page's ids
@@ -186,15 +226,16 @@ enum Inputs {
     Strings(Vec<String>),
 }
 
-/// What every artifact check reads: the interned dictionaries and each glob's
-/// JSON encoding, which the original string config's checksum is computed over.
-struct Dictionaries {
+/// What every artifact check reads: the interned dictionaries and globs.
+struct Dictionaries<'a> {
     pages: Vec<PageMap>,
     page_indices: HashMap<String, usize>,
-    encoded: Vec<Box<[u8]>>,
+    globs: &'a [Arc<str>],
+    /// JSON encodings of the few globs that need escaping.
+    escaped: HashMap<u32, Box<[u8]>>,
 }
 
-impl Dictionaries {
+impl Dictionaries<'_> {
     fn resolve(&self, id: u32, pages: &[usize]) -> Result<u32> {
         let mut matches = pages.iter().filter_map(|&page| self.pages[page].get(id));
         let symbol = matches
@@ -207,22 +248,23 @@ impl Dictionaries {
         Ok(symbol)
     }
 
-    /// Appends `ids` as the original JSON string list, refusing to pass `limit` bytes.
-    fn encode_list(&self, ids: &[u32], buf: &mut Vec<u8>, limit: usize) -> Result<()> {
-        buf.push(b'[');
+    /// Streams `ids` into `out` as the original JSON string list.
+    fn encode_list(&self, ids: &[u32], out: &mut ChunkedHash) -> Result<()> {
+        out.write(b"[")?;
         for (i, &id) in ids.iter().enumerate() {
-            let glob = &self.encoded[id as usize];
-            ensure!(
-                buf.len() + glob.len() + 3 <= limit,
-                "expanded Ultracache configuration exceeds size limit"
-            );
             if i > 0 {
-                buf.push(b',');
+                out.write(b",")?;
             }
-            buf.extend_from_slice(glob);
+            match self.escaped.get(&id) {
+                Some(encoded) => out.write(encoded)?,
+                None => {
+                    out.write(b"\"")?;
+                    out.write(self.globs[id as usize].as_bytes())?;
+                    out.write(b"\"")?;
+                }
+            }
         }
-        buf.push(b']');
-        Ok(())
+        out.write(b"]")
     }
 
     /// Verifies a v3 artifact by rebuilding the original config's JSON from the
@@ -252,19 +294,14 @@ impl Dictionaries {
         for id in config.inputs.iter_mut().chain(&mut config.outputs) {
             *id = self.resolve(*id, &pages)?;
         }
-        let limit = MAX_CONFIGURATION_BYTES as usize;
-        buf.clear();
-        buf.extend_from_slice(br#"{"inputs":"#);
-        self.encode_list(&config.inputs, buf, limit)?;
-        buf.extend_from_slice(br#","outputs":"#);
-        self.encode_list(&config.outputs, buf, limit)?;
-        buf.push(b'}');
+        let mut out = ChunkedHash::new(buf);
+        out.write(br#"{"inputs":"#)?;
+        self.encode_list(&config.inputs, &mut out)?;
+        out.write(br#","outputs":"#)?;
+        self.encode_list(&config.outputs, &mut out)?;
+        out.write(b"}")?;
         ensure!(
-            buf.len() <= limit,
-            "expanded Ultracache configuration exceeds size limit"
-        );
-        ensure!(
-            format!("{:x}", Sha256::digest(&buf[..])) == sha,
+            out.finish() == sha,
             "Ultracache logical artifact checksum mismatch: {sha}"
         );
         Ok(config.inputs)
@@ -369,24 +406,26 @@ fn read_with_budget(manifest_path: &Path, dir: &Path, mut budget: u64) -> Result
         .collect::<Result<_>>()?;
 
     let mut set = CompactSet::default();
-    let mut dictionaries = Dictionaries {
-        pages: Vec::with_capacity(parsed.len()),
-        page_indices,
-        encoded: Vec::new(),
-    };
+    let mut pages = Vec::with_capacity(parsed.len());
+    let mut escaped = HashMap::new();
     for entries in parsed {
         let mut symbols = Vec::with_capacity(entries.len());
         for (glob, id) in entries {
-            let before = set.globs.len();
-            let encoded = serde_json::to_vec(&glob)?.into_boxed_slice();
+            let encoded = serde_json::to_vec(&glob)?;
             let symbol = set.intern_glob(glob);
-            if symbol as usize == before {
-                dictionaries.encoded.push(encoded);
+            if encoded.len() != set.globs[symbol as usize].len() + 2 {
+                escaped.insert(symbol, encoded.into_boxed_slice());
             }
             symbols.push((id, symbol));
         }
-        dictionaries.pages.push(PageMap::new(&symbols));
+        pages.push(PageMap::new(&symbols));
     }
+    let dictionaries = Dictionaries {
+        pages,
+        page_indices,
+        globs: &set.globs,
+        escaped,
+    };
 
     let verified: Vec<Inputs> = artifacts
         .par_iter()
