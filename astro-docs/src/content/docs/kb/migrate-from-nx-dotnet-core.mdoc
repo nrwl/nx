@@ -166,14 +166,14 @@ Here's what changes in your day-to-day usage with the new `@nx/dotnet` plugin:
 
 The plugin automatically creates these targets for .NET projects:
 
-| Target    | When Created        | Command                                       |
-| --------- | ------------------- | --------------------------------------------- |
-| `build`   | All projects        | `dotnet build --no-restore --no-dependencies` |
-| `test`    | Test projects only  | `dotnet test --no-build --no-restore`         |
-| `restore` | All projects        | `dotnet restore`                              |
-| `clean`   | All projects        | `dotnet clean`                                |
-| `publish` | Executable projects | `dotnet publish`                              |
-| `pack`    | Library projects    | `dotnet pack`                                 |
+| Target    | When Created                    | Command                                       |
+| --------- | ------------------------------- | --------------------------------------------- |
+| `build`   | All projects                    | `dotnet build --no-restore --no-dependencies` |
+| `test`    | Test projects only              | `dotnet test --no-build --no-restore`         |
+| `restore` | Opt-in via the `restore` option | `dotnet restore`                              |
+| `clean`   | All projects                    | `dotnet clean`                                |
+| `publish` | Executable projects             | `dotnet publish`                              |
+| `pack`    | Library projects                | `dotnet pack`                                 |
 
 ### Adding back missing targets
 
