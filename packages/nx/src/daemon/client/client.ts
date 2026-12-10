@@ -5,36 +5,24 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'path';
 import { performance } from 'perf_hooks';
-import { readNxJson } from '../../config/configuration';
-import { hasNxJson, NxJsonConfiguration } from '../../config/nx-json';
 import { FileData, ProjectGraph } from '../../config/project-graph';
 import { Task, TaskGraph } from '../../config/task-graph';
-import { shareTaskEnvs } from '../message-types/task-envs';
-import { pruneTaskGraph } from '../../tasks-runner/prune-task-graph';
 import { Hash } from '../../hasher/task-hasher';
 import {
-  IS_WASM,
-  nativeExperimentEnabled,
   NxWorkspaceFiles,
   PluginGlobs,
   TaskOutputs,
   TaskRun,
   TaskTarget,
 } from '../../native';
-import {
-  coerceToError,
-  isDaemonProjectGraphError,
-  ProjectGraphError,
-} from '../../project-graph/error-types';
+import { coerceToError } from '../../project-graph/error-types';
 import { PreTasksExecutionContext } from '../../project-graph/plugins/public-api';
 import type { MaybeStubbedPostTasksExecutionContext } from '../../project-graph/plugins/task-results-stub';
 import { getPluginResolveConditionNodeArgs } from '../../plugins/js/utils/typescript';
-import { preventRecursionInGraphConstruction } from '../../project-graph/prevent-recursion';
 import { ConfigurationSourceMaps } from '../../project-graph/utils/project-configuration/source-maps';
 import {
   describeMessage,
@@ -42,8 +30,6 @@ import {
   parseMessage,
 } from '../../utils/consume-messages-from-socket';
 import type { DelayedSpinner } from '../../utils/delayed-spinner';
-import { handleImport } from '../../utils/handle-import';
-import { isCI } from '../../utils/is-ci';
 import { isSandbox } from '../../utils/is-sandbox';
 import { output } from '../../utils/output';
 import { isPermissionDenied } from '../../utils/permission-errors';
@@ -55,10 +41,8 @@ import type {
 import { waitForSocketConnection } from '../../utils/wait-for-socket-connection';
 import { workspaceRoot } from '../../utils/workspace-root';
 import { getDaemonProcessIdSync, readDaemonProcessJsonCache } from '../cache';
-import { isNxVersionMismatch } from '../is-nx-version-mismatch';
 import { clientLogger } from '../logger';
 import type {
-  ChangedFile,
   ConfigureAiAgentsStatusResponse,
   DaemonEnvelope,
   DaemonMessage,
@@ -67,7 +51,6 @@ import type {
   DaemonResponseOf,
   FileWatcherChanges,
   FileWatcherConfig,
-  HashTasksPayload,
   NxConsoleStatusResponse,
   SelectAffectedTasksResponse,
   SetNxConsolePreferenceAndInstallResponse,
@@ -80,8 +63,6 @@ import { isUpdateProgressMessage } from '../generated/message-types/update-progr
 import {
   DAEMON_DIR_FOR_CURRENT_WORKSPACE,
   DAEMON_OUTPUT_LOG_FILE,
-  isDaemonDisabledForThisProcess,
-  readDaemonDisabledMarker,
   removeSocketDir,
 } from '../tmp-dir';
 import { connectToDaemonSocket } from '../socket-utils';
@@ -93,6 +74,15 @@ import {
 } from './daemon-socket-messenger';
 
 import { getDaemonEnv, getDaemonSpawnEnv } from './daemon-environment';
+import type { DaemonClient, UnregisterCallback } from './daemon-client';
+import { DaemonEnablement } from './enablement';
+import {
+  ensureGraphForWatcher,
+  hashTasksPayload,
+  projectGraphFromDaemon,
+  registerDaemonProcessWithMetricsService,
+  withGraphSpinner,
+} from './requests';
 import {
   CLEAR_CACHED_SYNC_GENERATOR_CHANGES,
   type ClearCachedSyncGeneratorChangesRequest,
@@ -206,8 +196,6 @@ declare global {
   var NX_PLUGIN_WORKER: boolean | undefined;
 }
 
-export type UnregisterCallback = () => void;
-
 export enum DaemonStatus {
   CONNECTING,
   DISCONNECTED,
@@ -237,27 +225,10 @@ export class WatcherFailedError extends Error {
  */
 const MAX_CONSECUTIVE_FRAMING_FAILURES = 3;
 
-// Task results get written back onto these task objects as the run
-// progresses — hash/hashDetails/timestamps by hashing and the orchestrator,
-// terminalOutput by the Nx Cloud life cycle (untyped) — so a later message
-// would otherwise re-ship every earlier result.
-function withoutTaskResults(
-  tasks: Task[],
-  taskGraph: TaskGraph
-): { tasks: Task[]; taskGraph: TaskGraph } {
-  const pruned = pruneTaskGraph(taskGraph);
-  return { tasks: tasks.map((t) => pruned.tasks[t.id]), taskGraph: pruned };
-}
-
-export class DaemonClient {
-  private readonly nxJson: NxJsonConfiguration | null;
+export class TsDaemonClient implements DaemonClient {
+  private readonly enablement = new DaemonEnablement();
 
   constructor() {
-    try {
-      this.nxJson = readNxJson();
-    } catch (e) {
-      this.nxJson = null;
-    }
     this.reset();
   }
 
@@ -273,8 +244,6 @@ export class DaemonClient {
   // unrelated command).
   private currentSpinner: DelayedSpinner | null = null;
 
-  private _enabled: boolean | undefined;
-  private _disabledMarkerReason: string | undefined;
   private _daemonStatus: DaemonStatus = DaemonStatus.DISCONNECTED;
   private _waitForDaemonReady: Promise<void> | null = null;
   private _daemonReady: () => void = () => {};
@@ -316,67 +285,11 @@ export class DaemonClient {
   > = new Map();
 
   enabled() {
-    if (this._enabled === undefined) {
-      this._disabledMarkerReason = undefined;
-      const useDaemonProcessOption = this.nxJson?.useDaemonProcess;
-      const env = process.env.NX_DAEMON;
-
-      // env takes precedence
-      // option=true,env=false => no daemon
-      // option=false,env=undefined => no daemon
-      // option=false,env=false => no daemon
-
-      // option=undefined,env=undefined => daemon
-      // option=true,env=true => daemon
-      // option=false,env=true => daemon
-
-      // CI=true,env=undefined => no daemon
-      // CI=true,env=false => no daemon
-      // CI=true,env=true => daemon
-
-      // docker=true,env=undefined => no daemon
-      // docker=true,env=false => no daemon
-      // docker=true,env=true => daemon
-      // WASM => no daemon because file watching does not work
-      // version mismatch => no daemon because the installed nx version differs from the running one
-
-      // disabled marker,env=undefined => no daemon
-      // disabled marker,env=true => daemon
-      if (
-        isNxVersionMismatch() ||
-        ((isCI() || isDocker()) && env !== 'true') ||
-        isDaemonDisabledForThisProcess() ||
-        nxJsonIsNotPresent() ||
-        (useDaemonProcessOption === undefined && env === 'false') ||
-        (useDaemonProcessOption === true && env === 'false') ||
-        (useDaemonProcessOption === false && env === undefined) ||
-        (useDaemonProcessOption === false && env === 'false')
-      ) {
-        this._enabled = false;
-      } else if (IS_WASM) {
-        output.warn({
-          title:
-            'The Nx Daemon is unsupported in WebAssembly environments. Some things may be slower than or not function as expected.',
-        });
-        this._enabled = false;
-      } else {
-        this._disabledMarkerReason =
-          env === 'true' ? undefined : readDaemonDisabledMarker();
-        this._enabled = this._disabledMarkerReason === undefined;
-      }
-    }
-    return this._enabled;
+    return this.enablement.enabled();
   }
 
-  /**
-   * Says why the daemon is off when the on-disk marker is the cause. Kept out
-   * of `enabled()` so `nx reset`, which reads it to clear the marker, stays quiet.
-   */
   warnIfDisabledByMarker() {
-    this.enabled();
-    if (this._disabledMarkerReason !== undefined) {
-      warnDaemonDisabledByMarker(this._disabledMarkerReason);
-    }
+    this.enablement.warnIfDisabledByMarker();
   }
 
   reset() {
@@ -387,7 +300,7 @@ export class DaemonClient {
     this.currentMessage = null;
     this.currentResolve = null;
     this.currentReject = null;
-    this._enabled = undefined;
+    this.enablement.reset();
 
     // Clean up file watcher and project graph listener connections
     this.fileWatcherMessenger?.close();
@@ -438,26 +351,13 @@ export class DaemonClient {
     });
   }
 
-  async getProjectGraphAndSourceMaps(): Promise<{
+  getProjectGraphAndSourceMaps(): Promise<{
     projectGraph: ProjectGraph;
     sourceMaps: ConfigurationSourceMaps;
   }> {
-    preventRecursionInGraphConstruction();
-    try {
-      const response = await this.sendWithGraphSpinner({
-        type: REQUEST_PROJECT_GRAPH,
-      });
-      return {
-        projectGraph: response.projectGraph,
-        sourceMaps: response.sourceMaps,
-      };
-    } catch (e) {
-      if (isDaemonProjectGraphError(e)) {
-        throw ProjectGraphError.fromDaemonProjectGraphError(e);
-      } else {
-        throw e;
-      }
-    }
+    return projectGraphFromDaemon(() =>
+      this.sendWithGraphSpinner({ type: REQUEST_PROJECT_GRAPH })
+    );
   }
 
   hashTasks(
@@ -471,14 +371,15 @@ export class DaemonClient {
   ): Promise<Hash[]> {
     return this.sendToDaemonViaQueue({
       type: HASH_TASKS,
-      runnerOptions,
-      taskEnvs: shareTaskEnvs(perTaskEnvs) as HashTasksPayload['taskEnvs'],
-      ...withoutTaskResults(tasks, taskGraph),
-      cwd,
-      collectInputs,
-      // An External cannot cross the socket: the version names the stored set
-      // to hash from. Absent means native hashing.
-      ultracacheConfigurationsVersion,
+      ...hashTasksPayload(
+        runnerOptions,
+        tasks,
+        taskGraph,
+        perTaskEnvs,
+        cwd,
+        collectInputs,
+        ultracacheConfigurationsVersion
+      ),
     });
   }
 
@@ -493,12 +394,15 @@ export class DaemonClient {
   ): Promise<Record<string, Hash>> {
     return this.sendToDaemonViaQueue({
       type: HASH_TASKS_UPFRONT,
-      runnerOptions,
-      taskEnvs: shareTaskEnvs(perTaskEnvs) as HashTasksPayload['taskEnvs'],
-      ...withoutTaskResults(tasks, taskGraph),
-      cwd,
-      collectInputs,
-      ultracacheConfigurationsVersion,
+      ...hashTasksPayload(
+        runnerOptions,
+        tasks,
+        taskGraph,
+        perTaskEnvs,
+        cwd,
+        collectInputs,
+        ultracacheConfigurationsVersion
+      ),
     });
   }
 
@@ -509,15 +413,9 @@ export class DaemonClient {
       data: FileWatcherChanges | null
     ) => void
   ): Promise<UnregisterCallback> {
-    try {
-      await this.getProjectGraphAndSourceMaps();
-    } catch (e) {
-      if (config.allowPartialGraph && e instanceof ProjectGraphError) {
-        // we are fine with partial graph
-      } else {
-        throw e;
-      }
-    }
+    await ensureGraphForWatcher(config, () =>
+      this.getProjectGraphAndSourceMaps()
+    );
 
     // Generate unique ID for this callback
     const callbackId = Math.random().toString(36).substring(2, 11);
@@ -1412,33 +1310,24 @@ export class DaemonClient {
       // from here must not undo it.
       daemonPid ??= getDaemonProcessIdSync();
       // Fire-and-forget - don't block daemon connection by waiting for metrics registration
-      this.registerDaemonProcessWithMetricsService(daemonPid);
+      registerDaemonProcessWithMetricsService(daemonPid);
     } else if (this._daemonStatus == DaemonStatus.CONNECTING) {
       await this._waitForDaemonReady;
       const daemonPid = getDaemonProcessIdSync();
       // Fire-and-forget - don't block daemon connection by waiting for metrics registration
-      this.registerDaemonProcessWithMetricsService(daemonPid);
+      registerDaemonProcessWithMetricsService(daemonPid);
     }
   }
 
-  /** Shows the daemon's streamed graph and selection progress while waiting. */
-  private async sendWithGraphSpinner<K extends DaemonRequestType>(
+  private sendWithGraphSpinner<K extends DaemonRequestType>(
     messageToDaemon: DaemonRequestOf<K> & DaemonEnvelope
   ): Promise<DaemonResponseOf<K>> {
-    const { DelayedSpinner } = await handleImport<
-      typeof import('../../utils/delayed-spinner')
-    >('../../utils/delayed-spinner.js', __dirname);
-    const spinner = new DelayedSpinner(
-      'Calculating the project graph on the Nx Daemon'
+    return withGraphSpinner((spinner) =>
+      this.sendToDaemonViaQueue(messageToDaemon, spinner)
     );
-    try {
-      return await this.sendToDaemonViaQueue(messageToDaemon, spinner);
-    } finally {
-      spinner.cleanup();
-    }
   }
 
-  protected async sendToDaemonViaQueue<K extends DaemonRequestType>(
+  private async sendToDaemonViaQueue<K extends DaemonRequestType>(
     messageToDaemon: DaemonRequestOf<K> & DaemonEnvelope,
     spinner?: DelayedSpinner
   ): Promise<DaemonResponseOf<K>> {
@@ -1705,24 +1594,6 @@ export class DaemonClient {
     });
   }
 
-  protected async registerDaemonProcessWithMetricsService(
-    daemonPid: number | null
-  ) {
-    if (!daemonPid) {
-      return;
-    }
-
-    try {
-      const { getProcessMetricsService } = await handleImport(
-        '../../tasks-runner/process-metrics-service.js',
-        __dirname
-      );
-      getProcessMetricsService().registerDaemonProcess(daemonPid);
-    } catch {
-      // don't error, this is a secondary concern that should not break task execution
-    }
-  }
-
   private inFlightRequest() {
     const message = this.currentMessage;
     const resolve = this.currentResolve;
@@ -1923,52 +1794,6 @@ export class DaemonClient {
 
     removeSocketDir();
   }
-}
-
-let warnedAboutDisabledMarker = false;
-
-function warnDaemonDisabledByMarker(reason: string) {
-  // A task's stderr is cached with its output, and the command that owns a
-  // plugin worker prints this itself.
-  if (
-    warnedAboutDisabledMarker ||
-    process.env.NX_TASK_TARGET_PROJECT ||
-    global.NX_PLUGIN_WORKER
-  ) {
-    return;
-  }
-  warnedAboutDisabledMarker = true;
-  const [summary] = reason.trim().split('\n');
-  output.warn({
-    title:
-      'Nx Daemon is disabled for this workspace because of an earlier failure, so commands run slower.',
-    bodyLines: [
-      ...(summary ? [`Reason: ${summary}`] : []),
-      'Run "nx reset --only-daemon" to turn it back on, or set NX_DAEMON=true to use it regardless.',
-    ],
-  });
-}
-
-/** Exported for tests: the warning fires once per process. */
-export function resetDisabledMarkerWarningForTesting() {
-  warnedAboutDisabledMarker = false;
-}
-
-function isDocker() {
-  try {
-    statSync('/.dockerenv');
-    return true;
-  } catch {
-    try {
-      return readFileSync('/proc/self/cgroup', 'utf8')?.includes('docker');
-    } catch {}
-
-    return false;
-  }
-}
-
-function nxJsonIsNotPresent() {
-  return !hasNxJson(workspaceRoot);
 }
 
 /**

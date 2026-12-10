@@ -1,51 +1,73 @@
-import { ProjectGraphError } from '../../project-graph/error-types';
-import type { DelayedSpinner } from '../../utils/delayed-spinner';
-import { isSandbox } from '../../utils/is-sandbox';
-import { output } from '../../utils/output';
-import { getPluginResolveConditionNodeArgs } from '../../plugins/js/utils/typescript';
-import { nxVersion } from '../../utils/versions';
-import { workspaceRoot } from '../../utils/workspace-root';
+import type { FileData, ProjectGraph } from '../../config/project-graph';
+import type { Task, TaskGraph } from '../../config/task-graph';
+import type { Hash } from '../../hasher/task-hasher';
 import {
   DaemonErrorCode,
   nativeExperimentEnabled,
   NativeDaemonClient as NativeBinding,
   type NativeDaemonSubscription,
   type NativeDaemonSubscriptionEvent,
+  type NativeHashTasksRequest,
+  type NxWorkspaceFiles,
+  type PluginGlobs,
+  type TaskOutputs,
+  type TaskRun,
+  type TaskTarget,
 } from '../../native';
-import { join } from 'path';
+import type { AffectedTasksRequest } from '../../project-graph/affected/affected-tasks';
+import type { NxPluginCapabilities } from '../../project-graph/plugins/nx-plugin-capabilities';
+import type { PreTasksExecutionContext } from '../../project-graph/plugins/public-api';
+import type { MaybeStubbedPostTasksExecutionContext } from '../../project-graph/plugins/task-results-stub';
+import { getPluginResolveConditionNodeArgs } from '../../plugins/js/utils/typescript';
+import type { ConfigurationSourceMaps } from '../../project-graph/utils/project-configuration/source-maps';
+import { isSandbox } from '../../utils/is-sandbox';
+import { output } from '../../utils/output';
 import type {
-  DaemonEnvelope,
+  FlushSyncGeneratorChangesResult,
+  SyncGeneratorRunResult,
+} from '../../utils/sync-generators';
+import { nxVersion } from '../../utils/versions';
+import { workspaceRoot } from '../../utils/workspace-root';
+import type {
   DaemonErrorDetails,
-  DaemonRequestOf,
-  DaemonRequestType,
-  DaemonResponseOf,
   FileWatcherChanges,
   FileWatcherConfig,
+  SelectAffectedTasksResponse,
+  UltracacheConfigurationVersion,
 } from '../generated/daemon-messages';
 import { sandboxSocketHint } from '../sandbox-socket-hint';
+import { join } from 'path';
 import {
-  DaemonClient,
   daemonPermissionException,
   daemonProcessException,
-  type UnregisterCallback,
   WatcherFailedError,
 } from './client';
+import type {
+  DaemonClient,
+  ProjectGraphRecomputation,
+  SubscriptionCallback,
+  UnregisterCallback,
+} from './daemon-client';
 import {
   DaemonModeMismatchError,
   VersionMismatchError,
 } from './daemon-socket-messenger';
-
-type SubscriptionCallback<T> = (
-  error: Error | null | 'reconnecting' | 'reconnected' | 'closed',
-  data: T | null
-) => void;
+import { DaemonEnablement } from './enablement';
+import {
+  ensureGraphForWatcher,
+  hashTasksPayload,
+  projectGraphFromDaemon,
+  registerDaemonProcessWithMetricsService,
+  withGraphSpinner,
+} from './requests';
 
 /**
- * The daemon client behind `NX_NATIVE_EXPERIMENT`. Messages are built by
- * `DaemonClient`; connecting, starting, reconnecting and subscribing happen in
- * Rust (`native/daemon`).
+ * The daemon client behind `NX_NATIVE_EXPERIMENT`: each method calls its
+ * counterpart on the Rust client (`native/daemon`). TS domain objects cross as
+ * JSON, which this side writes and parses.
  */
-export class NativeDaemonClient extends DaemonClient {
+export class NativeDaemonClient implements DaemonClient {
+  private readonly enablement = new DaemonEnablement();
   private native: NativeBinding | undefined;
 
   private binding(): NativeBinding {
@@ -55,92 +77,54 @@ export class NativeDaemonClient extends DaemonClient {
         nxVersion,
         isPluginWorker: !!global.NX_PLUGIN_WORKER,
         daemonScript: join(__dirname, '../server/start.js'),
-        nodeArgs: getPluginResolveConditionNodeArgs(),
+        // A plugin worker never starts a daemon.
+        nodeArgs: global.NX_PLUGIN_WORKER
+          ? []
+          : getPluginResolveConditionNodeArgs(),
       },
-      (pid) => this.registerDaemonProcessWithMetricsService(pid ?? null)
+      (pid) => registerDaemonProcessWithMetricsService(pid)
     );
     return this.native;
   }
 
-  protected override async sendToDaemonViaQueue<K extends DaemonRequestType>(
-    messageToDaemon: DaemonRequestOf<K> & DaemonEnvelope,
-    spinner?: DelayedSpinner
-  ): Promise<DaemonResponseOf<K>> {
-    let response: any;
+  private async call<T>(
+    send: (binding: NativeBinding) => Promise<T>
+  ): Promise<T> {
     try {
-      response = await this.binding().send(
-        messageToDaemon.type,
-        JSON.stringify(messageToDaemon),
-        spinner ? (message) => spinner.setMessage(message) : undefined
-      );
-    } catch (e) {
-      throw toClientError(e);
-    }
-    if (response?.error) {
-      throw response.error;
-    }
-    return response;
-  }
-
-  override async registerFileWatcher(
-    config: FileWatcherConfig,
-    callback: SubscriptionCallback<FileWatcherChanges>
-  ): Promise<UnregisterCallback> {
-    try {
-      await this.getProjectGraphAndSourceMaps();
-    } catch (e) {
-      if (!(config.allowPartialGraph && e instanceof ProjectGraphError)) {
-        throw e;
-      }
-    }
-    return this.subscribe(() =>
-      this.binding().registerFileWatcher(JSON.stringify(config), (event) =>
-        forward(event, callback)
-      )
-    );
-  }
-
-  override async registerProjectGraphRecomputationListener(
-    callback: Parameters<
-      DaemonClient['registerProjectGraphRecomputationListener']
-    >[0]
-  ): Promise<UnregisterCallback> {
-    return this.subscribe(() =>
-      this.binding().registerProjectGraphListener((event) =>
-        forward(event, callback)
-      )
-    );
-  }
-
-  private async subscribe(
-    register: () => Promise<NativeDaemonSubscription>
-  ): Promise<UnregisterCallback> {
-    let subscription: NativeDaemonSubscription;
-    try {
-      subscription = await register();
-    } catch (e) {
-      throw toClientError(e);
-    }
-    return () => subscription.unsubscribe();
-  }
-
-  override async isServerAvailable(): Promise<boolean> {
-    try {
-      return await this.binding().isServerAvailable();
+      return await send(this.binding());
     } catch (e) {
       throw toClientError(e);
     }
   }
 
-  override async startInBackground(): Promise<number> {
-    try {
-      return await this.binding().startInBackground();
-    } catch (e) {
-      throw toClientError(e);
-    }
+  private async parsed<T>(
+    send: (binding: NativeBinding) => Promise<string>
+  ): Promise<T> {
+    return JSON.parse(await this.call(send));
   }
 
-  override async stop(): Promise<void> {
+  enabled(): boolean {
+    return this.enablement.enabled();
+  }
+
+  warnIfDisabledByMarker(): void {
+    this.enablement.warnIfDisabledByMarker();
+  }
+
+  reset(): void {
+    this.enablement.reset();
+    void this.native?.reset();
+  }
+
+  isServerAvailable(): Promise<boolean> {
+    return this.call((b) => b.isServerAvailable());
+  }
+
+  startInBackground(): Promise<number> {
+    return this.call((b) => b.startInBackground());
+  }
+
+  async stop(): Promise<void> {
     try {
       this.binding().stop();
     } catch (e) {
@@ -153,10 +137,247 @@ export class NativeDaemonClient extends DaemonClient {
     }
   }
 
-  override reset() {
-    super.reset();
-    void this.native?.reset();
+  requestShutdown(): Promise<void> {
+    return this.call((b) => b.requestShutdown());
   }
+
+  getProjectGraphAndSourceMaps(): Promise<{
+    projectGraph: ProjectGraph;
+    sourceMaps: ConfigurationSourceMaps;
+  }> {
+    return projectGraphFromDaemon(() =>
+      withGraphSpinner((spinner) =>
+        this.parsed((b) =>
+          b.getProjectGraphAndSourceMaps((m) => spinner.setMessage(m))
+        )
+      )
+    );
+  }
+
+  hashTasks(
+    runnerOptions: any,
+    tasks: Task[],
+    taskGraph: TaskGraph,
+    perTaskEnvs: Record<string, NodeJS.ProcessEnv>,
+    cwd: string,
+    collectInputs?: boolean,
+    ultracacheConfigurationsVersion?: UltracacheConfigurationVersion
+  ): Promise<Hash[]> {
+    const request = hashTasksRequest(
+      runnerOptions,
+      tasks,
+      taskGraph,
+      perTaskEnvs,
+      cwd,
+      collectInputs,
+      ultracacheConfigurationsVersion
+    );
+    return this.parsed((b) => b.hashTasks(request));
+  }
+
+  hashTasksUpfront(
+    runnerOptions: any,
+    tasks: Task[],
+    taskGraph: TaskGraph,
+    perTaskEnvs: Record<string, NodeJS.ProcessEnv>,
+    cwd: string,
+    collectInputs?: boolean,
+    ultracacheConfigurationsVersion?: UltracacheConfigurationVersion
+  ): Promise<Record<string, Hash>> {
+    const request = hashTasksRequest(
+      runnerOptions,
+      tasks,
+      taskGraph,
+      perTaskEnvs,
+      cwd,
+      collectInputs,
+      ultracacheConfigurationsVersion
+    );
+    return this.parsed((b) => b.hashTasksUpfront(request));
+  }
+
+  async registerFileWatcher(
+    config: FileWatcherConfig,
+    callback: SubscriptionCallback<FileWatcherChanges>
+  ): Promise<UnregisterCallback> {
+    await ensureGraphForWatcher(config, () =>
+      this.getProjectGraphAndSourceMaps()
+    );
+    return this.subscribe((b) =>
+      b.registerFileWatcher(JSON.stringify(config), (event) =>
+        forward(event, callback)
+      )
+    );
+  }
+
+  registerProjectGraphRecomputationListener(
+    callback: SubscriptionCallback<ProjectGraphRecomputation>
+  ): Promise<UnregisterCallback> {
+    return this.subscribe((b) =>
+      b.registerProjectGraphListener((event) => forward(event, callback))
+    );
+  }
+
+  private async subscribe(
+    register: (binding: NativeBinding) => Promise<NativeDaemonSubscription>
+  ): Promise<UnregisterCallback> {
+    const subscription = await this.call(register);
+    return () => subscription.unsubscribe();
+  }
+
+  processInBackground(requirePath: string, data: any): Promise<any> {
+    return this.parsed((b) =>
+      b.processInBackground(requirePath, JSON.stringify(data ?? null))
+    );
+  }
+
+  recordOutputsHashBatch(entries: TaskOutputs[]): Promise<void> {
+    return this.call((b) => b.recordOutputsHashBatch(JSON.stringify(entries)));
+  }
+
+  outputsHashesMatchBatch(entries: TaskOutputs[]): Promise<boolean[]> {
+    return this.call((b) => b.outputsHashesMatchBatch(JSON.stringify(entries)));
+  }
+
+  glob(globs: string[], exclude?: string[]): Promise<string[]> {
+    return this.call((b) => b.glob(globs, exclude));
+  }
+
+  multiGlob(globs: string[], exclude?: string[]): Promise<string[][]> {
+    return this.call((b) => b.multiGlob(globs, exclude));
+  }
+
+  globPluginFiles(plugins: PluginGlobs[]): Promise<string[][]> {
+    return this.call((b) => b.globPluginFiles(JSON.stringify(plugins)));
+  }
+
+  getWorkspaceContextFileData(): Promise<FileData[]> {
+    return this.parsed((b) => b.getWorkspaceContextFileData());
+  }
+
+  getWorkspaceFiles(
+    projectRootMap: Record<string, string>
+  ): Promise<NxWorkspaceFiles> {
+    return this.parsed((b) => b.getWorkspaceFiles(projectRootMap));
+  }
+
+  getFilesInDirectory(dir: string): Promise<string[]> {
+    return this.call((b) => b.getFilesInDirectory(dir));
+  }
+
+  hashGlob(globs: string[], exclude?: string[]): Promise<string> {
+    return this.call((b) => b.hashGlob(globs, exclude));
+  }
+
+  hashMultiGlob(globGroups: string[][]): Promise<string[]> {
+    return this.call((b) => b.hashMultiGlob(globGroups));
+  }
+
+  getFlakyTasks(hashes: string[]): Promise<string[]> {
+    return this.call((b) => b.getFlakyTasks(hashes));
+  }
+
+  getEstimatedTaskTimings(
+    targets: TaskTarget[]
+  ): Promise<Record<string, number>> {
+    return this.call((b) => b.getEstimatedTaskTimings(JSON.stringify(targets)));
+  }
+
+  recordTaskRuns(taskRuns: TaskRun[]): Promise<void> {
+    return this.call((b) => b.recordTaskRuns(JSON.stringify(taskRuns)));
+  }
+
+  getSyncGeneratorChanges(
+    generators: string[]
+  ): Promise<SyncGeneratorRunResult[]> {
+    return this.parsed((b) => b.getSyncGeneratorChanges(generators));
+  }
+
+  flushSyncGeneratorChangesToDisk(
+    generators: string[]
+  ): Promise<FlushSyncGeneratorChangesResult> {
+    return this.parsed((b) => b.flushSyncGeneratorChangesToDisk(generators));
+  }
+
+  getRegisteredSyncGenerators(): Promise<{
+    globalGenerators: string[];
+    taskGenerators: string[];
+  }> {
+    return this.call((b) => b.getRegisteredSyncGenerators());
+  }
+
+  getPluginCapabilities(): Promise<NxPluginCapabilities[]> {
+    return this.parsed((b) => b.getPluginCapabilities());
+  }
+
+  selectAffectedTasks(
+    request: AffectedTasksRequest
+  ): Promise<SelectAffectedTasksResponse> {
+    return withGraphSpinner((spinner) =>
+      this.parsed((b) =>
+        b.selectAffectedTasks(JSON.stringify(request), (m) =>
+          spinner.setMessage(m)
+        )
+      )
+    );
+  }
+
+  updateWorkspaceContext(
+    createdFiles: string[],
+    updatedFiles: string[],
+    deletedFiles: string[]
+  ): Promise<void> {
+    return this.call((b) =>
+      b.updateWorkspaceContext(createdFiles, updatedFiles, deletedFiles)
+    );
+  }
+
+  runPreTasksExecution(
+    context: PreTasksExecutionContext
+  ): Promise<NodeJS.ProcessEnv[]> {
+    return this.parsed((b) => b.runPreTasksExecution(JSON.stringify(context)));
+  }
+
+  shouldRunPostTasksExecution(): Promise<boolean> {
+    return this.call((b) => b.shouldRunPostTasksExecution());
+  }
+
+  runPostTasksExecution(
+    context: MaybeStubbedPostTasksExecutionContext
+  ): Promise<void> {
+    return this.call((b) => b.runPostTasksExecution(JSON.stringify(context)));
+  }
+
+  getNxConsoleStatus() {
+    return this.call((b) => b.getNxConsoleStatus());
+  }
+
+  setNxConsolePreferenceAndInstall(preference: boolean) {
+    return this.call((b) => b.setNxConsolePreferenceAndInstall(preference));
+  }
+
+  getConfigureAiAgentsStatus() {
+    return this.call((b) => b.getConfigureAiAgentsStatus());
+  }
+
+  resetConfigureAiAgentsStatus() {
+    return this.call((b) => b.resetConfigureAiAgentsStatus());
+  }
+}
+
+function hashTasksRequest(
+  ...args: Parameters<typeof hashTasksPayload>
+): NativeHashTasksRequest {
+  const payload = hashTasksPayload(...args);
+  return {
+    runnerOptions: JSON.stringify(payload.runnerOptions ?? null),
+    tasks: JSON.stringify(payload.tasks),
+    taskGraph: JSON.stringify(payload.taskGraph),
+    taskEnvs: payload.taskEnvs,
+    cwd: payload.cwd,
+    collectInputs: payload.collectInputs,
+    ultracacheConfigurationsVersion: payload.ultracacheConfigurationsVersion,
+  };
 }
 
 function forward<T>(
@@ -164,8 +385,15 @@ function forward<T>(
   callback: SubscriptionCallback<T>
 ) {
   switch (event.kind) {
-    case 'data':
-      return callback(null, event.data);
+    case 'data': {
+      let data: T;
+      try {
+        data = JSON.parse(event.data!);
+      } catch (e) {
+        return callback(e instanceof Error ? e : new Error(String(e)), null);
+      }
+      return callback(null, data);
+    }
     case 'watcherFailed':
       return callback(new WatcherFailedError(event.message!), null);
     case 'error':
@@ -205,6 +433,11 @@ function toClientError(e: unknown): unknown {
     return mismatch;
   }
   switch (details.code) {
+    case DaemonErrorCode.DaemonError:
+      // Callers read the daemon's error object, e.g. its graph error.
+      return details.detail
+        ? JSON.parse(details.detail)
+        : new Error(details.message);
     case DaemonErrorCode.DaemonConnectPermissionDenied:
       return daemonPermissionException(details.socketPath!, details.detail!);
     case DaemonErrorCode.DaemonConnectNotFound:

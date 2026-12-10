@@ -3,10 +3,10 @@
 //! `native/index.d.ts`; the nx build script renders the helpers in
 //! `packages/nx/src/daemon/generated/` from them (see `typescript`).
 //!
-//! The types only describe JSON on the wire, so napi renders their TS and
-//! converts none of them. Fields that carry a TS domain object (a project
-//! graph, a task graph, a plugin context) stay JSON and are named by their TS
-//! type.
+//! The types describe JSON on the wire. napi renders their TS, and converts
+//! only the few that cross the binding as values. Fields that carry a TS
+//! domain object (a project graph, a task graph, a plugin context) stay JSON
+//! and are named by their TS type.
 
 #[cfg(feature = "napi")]
 #[macro_use]
@@ -197,10 +197,7 @@ pub enum DaemonRequest {
 
 /// The env of every task, with each distinct env held once.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(
-    feature = "napi",
-    napi(object, object_to_js = false, object_from_js = false)
-)]
+#[cfg_attr(feature = "napi", napi(object, object_to_js = false))]
 #[serde(rename_all = "camelCase")]
 pub struct SharedTaskEnvs {
     pub envs: Vec<HashMap<String, String>>,
@@ -210,10 +207,7 @@ pub struct SharedTaskEnvs {
 /// One stored version of a commit's Ultracache configurations, sent in place
 /// of the handle that cannot cross the socket.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(
-    feature = "napi",
-    napi(object, object_to_js = false, object_from_js = false)
-)]
+#[cfg_attr(feature = "napi", napi(object, object_to_js = false))]
 #[serde(rename_all = "camelCase")]
 pub struct UltracacheConfigurationVersion {
     pub commit: String,
@@ -350,30 +344,21 @@ pub enum ChangeType {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(
-    feature = "napi",
-    napi(object, object_to_js = false, object_from_js = false)
-)]
+#[cfg_attr(feature = "napi", napi(object, object_from_js = false))]
 #[serde(rename_all = "camelCase")]
 pub struct NxConsoleStatusResponse {
     pub should_prompt: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(
-    feature = "napi",
-    napi(object, object_to_js = false, object_from_js = false)
-)]
+#[cfg_attr(feature = "napi", napi(object, object_from_js = false))]
 #[serde(rename_all = "camelCase")]
 pub struct SetNxConsolePreferenceAndInstallResponse {
     pub installed: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(
-    feature = "napi",
-    napi(object, object_to_js = false, object_from_js = false)
-)]
+#[cfg_attr(feature = "napi", napi(object, object_from_js = false))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentStatusInfo {
     pub name: String,
@@ -381,10 +366,7 @@ pub struct AgentStatusInfo {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(
-    feature = "napi",
-    napi(object, object_to_js = false, object_from_js = false)
-)]
+#[cfg_attr(feature = "napi", napi(object, object_from_js = false))]
 #[serde(rename_all = "camelCase")]
 pub struct ConfigureAiAgentsStatusResponse {
     pub fully_configured_agents: Vec<AgentStatusInfo>,
@@ -394,10 +376,7 @@ pub struct ConfigureAiAgentsStatusResponse {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(
-    feature = "napi",
-    napi(object, object_to_js = false, object_from_js = false)
-)]
+#[cfg_attr(feature = "napi", napi(object, object_from_js = false))]
 #[serde(rename_all = "camelCase")]
 pub struct RegisteredSyncGenerators {
     pub global_generators: Vec<String>,
@@ -436,10 +415,7 @@ pub struct SelectAffectedTasksResponse {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(
-    feature = "napi",
-    napi(object, object_to_js = false, object_from_js = false)
-)]
+#[cfg_attr(feature = "napi", napi(object, object_from_js = false))]
 #[serde(rename_all = "camelCase")]
 pub struct ResetConfigureAiAgentsStatusResponse {
     pub success: bool,
@@ -656,7 +632,8 @@ pub struct DaemonErrorDetails {
     /// The socket a connect failure was about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub socket_path: Option<String>,
-    /// The OS error behind a connect failure.
+    /// The OS error behind a connect failure, or the error the daemon
+    /// answered with, as JSON.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     /// The end of a response that could not be read.

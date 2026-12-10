@@ -170,12 +170,36 @@ impl DaemonClient {
         request: DaemonRequest,
         on_progress: Option<ProgressHandler>,
     ) -> Result<T> {
-        let message_type = request_type(&request);
+        let response = self.response(request, on_progress).await?;
+        Ok(serde_json::from_slice(&response)?)
+    }
+
+    /// Sends a typed request and returns its response as JSON text, for a
+    /// caller that parses it itself.
+    pub async fn request_json(
+        &self,
+        request: DaemonRequest,
+        on_progress: Option<ProgressHandler>,
+    ) -> Result<String> {
+        let response = self.response(request, on_progress).await?;
+        String::from_utf8(response).map_err(|e| DaemonClientError::Deserialize {
+            message: e.to_string(),
+            tail: String::new(),
+        })
+    }
+
+    /// The response to `request`, which is JSON and not an error.
+    async fn response(
+        &self,
+        request: DaemonRequest,
+        on_progress: Option<ProgressHandler>,
+    ) -> Result<Vec<u8>> {
+        let message_type = <&str>::from(&request);
         let body = serde_json::to_vec(&DaemonMessage {
             request,
             envelope: DaemonEnvelope::default(),
         })?;
-        let response = self.send(&message_type, body, on_progress).await?;
+        let response = self.send(message_type, body, on_progress).await?;
         if !is_json(&response) {
             return Err(DaemonClientError::Deserialize {
                 message: "The Nx daemon sent a v8-serialized response, which only Node can read"
@@ -186,13 +210,13 @@ impl DaemonClient {
         if let Some(error) = response_error(&response)? {
             return Err(DaemonClientError::Daemon(error));
         }
-        Ok(serde_json::from_slice(&response)?)
+        Ok(response)
     }
 
     /// Sends a JSON message without its envelope and returns the response
     /// bytes as the daemon sent them, error or not. The workspace root, and on
     /// the first message the client environment, are added here.
-    pub async fn send(
+    pub(crate) async fn send(
         &self,
         message_type: &str,
         message: Vec<u8>,
@@ -489,12 +513,6 @@ fn is_object(frame: &[u8]) -> bool {
     first_byte(frame).is_some_and(|i| frame[i] == b'{')
 }
 
-/// A response or subscription frame as JSON, which the daemon writes to a
-/// client that writes JSON.
-pub(crate) fn parse_frame(frame: &[u8]) -> Result<Value> {
-    serde_json::from_slice(frame).map_err(|e| deserialize_error(e, frame))
-}
-
 fn deserialize_error(error: serde_json::Error, frame: &[u8]) -> DaemonClientError {
     DaemonClientError::Deserialize {
         message: error.to_string(),
@@ -569,13 +587,6 @@ pub(crate) fn with_envelope(message: &[u8], envelope: &DaemonEnvelope) -> Result
     }
     out.extend_from_slice(body);
     Ok(out)
-}
-
-fn request_type(request: &DaemonRequest) -> String {
-    serde_json::to_value(request)
-        .ok()
-        .and_then(|value| value["type"].as_str().map(str::to_string))
-        .unwrap_or_default()
 }
 
 /// A recorded pid that is safe to signal. 0 or one past `i32::MAX` would
@@ -688,15 +699,6 @@ mod tests {
         ] {
             assert!(as_push(response).unwrap().is_none());
         }
-    }
-
-    #[test]
-    fn a_frame_that_does_not_parse_reports_its_tail() {
-        let error = parse_frame(b"{nope").unwrap_err();
-
-        assert!(
-            matches!(error, DaemonClientError::Deserialize { ref tail, .. } if tail == "{nope")
-        );
     }
 
     #[test]

@@ -19,6 +19,6 @@ describe('daemonClient under NX_NATIVE_EXPERIMENT', () => {
   });
 
   it('stays on the TypeScript client under WASM, which has no native daemon binding', async () => {
-    expect(await clientClassUnder(true)).toBe('DaemonClient');
+    expect(await clientClassUnder(true)).toBe('TsDaemonClient');
   });
 });

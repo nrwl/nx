@@ -1,5 +1,6 @@
 import { IS_WASM, nativeExperimentEnabled } from '../native';
-import { DaemonClient } from './client/client';
+import { TsDaemonClient } from './client/client';
+import type { DaemonClient } from './client/daemon-client';
 import { NativeDaemonClient } from './client/native-client';
 
 export const daemonClient: DaemonClient = createDaemonClient();
@@ -7,7 +8,7 @@ export const daemonClient: DaemonClient = createDaemonClient();
 function createDaemonClient(): DaemonClient {
   // The WASM build has no Rust daemon client.
   return IS_WASM || !nativeExperimentEnabled()
-    ? new DaemonClient()
+    ? new TsDaemonClient()
     : new NativeDaemonClient();
 }
 

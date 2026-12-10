@@ -6,7 +6,10 @@ import {
 import { NativeDaemonClient } from './native-client';
 
 const binding = {
-  send: vi.fn(),
+  glob: vi.fn(),
+  getWorkspaceContextFileData: vi.fn(),
+  getProjectGraphAndSourceMaps: vi.fn(),
+  hashTasks: vi.fn(),
   registerFileWatcher: vi.fn(),
   registerProjectGraphListener: vi.fn(),
   isServerAvailable: vi.fn(),
@@ -37,27 +40,60 @@ describe('NativeDaemonClient', () => {
   });
 
   describe('responses', () => {
-    it('returns the response the binding parsed', async () => {
-      binding.send.mockResolvedValue(['a.ts']);
+    it('returns what the binding returns', async () => {
+      binding.glob.mockResolvedValue(['a.ts']);
 
-      await expect(new NativeDaemonClient().glob(['*'])).resolves.toEqual([
-        'a.ts',
-      ]);
+      await expect(
+        new NativeDaemonClient().glob(['*'], ['b'])
+      ).resolves.toEqual(['a.ts']);
+      expect(binding.glob).toHaveBeenCalledWith(['*'], ['b']);
     });
 
-    it('rejects with the error the daemon answered with', async () => {
-      binding.send.mockResolvedValue({
-        error: { message: 'boom' },
-        projectGraph: null,
-      });
+    it('parses a result the binding returns as JSON', async () => {
+      binding.getWorkspaceContextFileData.mockResolvedValue(
+        '[{"file":"a.ts","hash":"1"}]'
+      );
+
+      await expect(
+        new NativeDaemonClient().getWorkspaceContextFileData()
+      ).resolves.toEqual([{ file: 'a.ts', hash: '1' }]);
+    });
+
+    it('sends the task graph as JSON without the results written onto it', async () => {
+      binding.hashTasks.mockResolvedValue('[]');
+      const task = { id: 'a:build', hash: 'stale' } as any;
+
+      await new NativeDaemonClient().hashTasks(
+        {},
+        [task],
+        { tasks: { 'a:build': task }, dependencies: {} } as any,
+        { 'a:build': { A: '1' } },
+        '/repo'
+      );
+
+      const request = binding.hashTasks.mock.calls[0][0];
+      expect(JSON.parse(request.tasks)[0].hash).toBeUndefined();
+      expect(JSON.parse(request.taskGraph).tasks['a:build']).toBeDefined();
+      expect(request.taskEnvs.envs).toEqual([{ A: '1' }]);
+      expect(request.cwd).toBe('/repo');
+    });
+
+    it('rejects with the error object the daemon answered with', async () => {
+      binding.glob.mockRejectedValue(
+        nativeError({
+          code: 'DAEMON_ERROR',
+          message: 'boom',
+          detail: '{"message":"boom"}',
+        })
+      );
 
       await expect(new NativeDaemonClient().glob(['*'])).rejects.toEqual({
         message: 'boom',
       });
     });
 
-    it('reports a response it cannot parse', async () => {
-      binding.send.mockRejectedValue(
+    it('reports a response it cannot read', async () => {
+      binding.glob.mockRejectedValue(
         nativeError({
           code: 'DAEMON_DESERIALIZE',
           message: 'expected value',
@@ -76,7 +112,7 @@ describe('NativeDaemonClient', () => {
 
   describe('errors', () => {
     async function rejection(details: Record<string, unknown>) {
-      binding.send.mockRejectedValue(nativeError(details));
+      binding.glob.mockRejectedValue(nativeError(details));
       return new NativeDaemonClient().glob(['*']).catch((e) => e);
     }
 
@@ -159,7 +195,7 @@ describe('NativeDaemonClient', () => {
 
     it('passes through an error that is not from the binding', async () => {
       const original = new Error('not json');
-      binding.send.mockRejectedValue(original);
+      binding.glob.mockRejectedValue(original);
 
       await expect(new NativeDaemonClient().glob(['*'])).rejects.toBe(original);
     });
@@ -179,7 +215,8 @@ describe('NativeDaemonClient', () => {
         await new NativeDaemonClient().registerProjectGraphRecomputationListener(
           callback
         );
-      emit({ kind: 'data', data: { projectGraph: {} } });
+      emit({ kind: 'data', data: '{"projectGraph":{}}' });
+      emit({ kind: 'data', data: '{nope' });
       emit({ kind: 'reconnecting' });
       emit({ kind: 'error', code: 'DAEMON_ERROR', message: 'lost' });
       emit({ kind: 'error', code: 'DAEMON_VERSION_MISMATCH', message: 'x' });
@@ -187,18 +224,18 @@ describe('NativeDaemonClient', () => {
       unregister();
 
       expect(callback.mock.calls[0]).toEqual([null, { projectGraph: {} }]);
-      expect(callback.mock.calls[1]).toEqual(['reconnecting', null]);
-      expect(callback.mock.calls[2][0]).toEqual(new Error('lost'));
-      expect(callback.mock.calls[3][0]).toBeInstanceOf(VersionMismatchError);
-      expect(callback.mock.calls[4][0]).toBeInstanceOf(DaemonModeMismatchError);
+      expect(callback.mock.calls[1][0]).toBeInstanceOf(SyntaxError);
+      expect(callback.mock.calls[2]).toEqual(['reconnecting', null]);
+      expect(callback.mock.calls[3][0]).toEqual(new Error('lost'));
+      expect(callback.mock.calls[4][0]).toBeInstanceOf(VersionMismatchError);
+      expect(callback.mock.calls[5][0]).toBeInstanceOf(DaemonModeMismatchError);
       expect(subscription.unsubscribe).toHaveBeenCalled();
     });
 
     it('checks the graph before watching and reports a dead watcher', async () => {
-      binding.send.mockResolvedValue({
-        projectGraph: { nodes: {} },
-        sourceMaps: {},
-      });
+      binding.getProjectGraphAndSourceMaps.mockResolvedValue(
+        '{"projectGraph":{"nodes":{}},"sourceMaps":{}}'
+      );
       let emit: (event: object) => void = () => {};
       binding.registerFileWatcher.mockImplementation(async (_config, cb) => {
         emit = cb;
@@ -212,14 +249,9 @@ describe('NativeDaemonClient', () => {
       );
       emit({ kind: 'watcherFailed', message: 'watcher died' });
 
-      expect(binding.send).toHaveBeenCalledWith(
-        'REQUEST_PROJECT_GRAPH',
-        expect.any(String),
-        expect.any(Function)
-      );
-      expect(binding.send.mock.invocationCallOrder[0]).toBeLessThan(
-        binding.registerFileWatcher.mock.invocationCallOrder[0]
-      );
+      expect(
+        binding.getProjectGraphAndSourceMaps.mock.invocationCallOrder[0]
+      ).toBeLessThan(binding.registerFileWatcher.mock.invocationCallOrder[0]);
       expect(callback.mock.calls[0][0]).toBeInstanceOf(WatcherFailedError);
     });
   });

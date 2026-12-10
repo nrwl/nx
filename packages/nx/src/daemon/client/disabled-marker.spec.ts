@@ -33,7 +33,8 @@ import {
   isDaemonDisabledForThisProcess,
   readDaemonDisabledMarker,
 } from '../tmp-dir';
-import { DaemonClient, resetDisabledMarkerWarningForTesting } from './client';
+import { TsDaemonClient } from './client';
+import { resetDisabledMarkerWarningForTesting } from './enablement';
 
 const mockDisabledForProcess = isDaemonDisabledForThisProcess as Mock;
 const mockMarker = readDaemonDisabledMarker as Mock;
@@ -41,7 +42,7 @@ const mockMarker = readDaemonDisabledMarker as Mock;
 const ENV_KEYS = ['NX_DAEMON', 'NX_TASK_TARGET_PROJECT'] as const;
 
 function createClient() {
-  const client = new DaemonClient();
+  const client = new TsDaemonClient();
   (client as unknown as { nxJson: object }).nxJson = {};
   return client;
 }
