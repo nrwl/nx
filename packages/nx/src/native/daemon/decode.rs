@@ -1,21 +1,13 @@
-//! Reads a JSON or MessagePack payload straight into a `Sink`: JS values for
-//! a JS caller, a `DaemonValue` for Rust. Neither goes through an
-//! intermediate tree.
+//! Reads a JSON or MessagePack payload straight into a `Sink`, so a JS caller
+//! gets its values without an intermediate tree. A MessagePack reference
+//! reaches the sink as the literal's index, so it can reuse what it built.
 
-use indexmap::IndexMap;
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use std::fmt;
 
-use super::message_pack::MESSAGE_PACK_MARKER;
-use super::value::DaemonValue;
+use super::message_pack::{MAX_DEPTH, MESSAGE_PACK_MARKER, Reader, Token, bigint_parts};
 
 pub type Result<T> = std::result::Result<T, String>;
-
-const BIGINT_EXTENSION: i8 = 1;
-const STRING_REF_EXTENSION: i8 = 2;
-
-/// Deeper than any message Nx sends, shallow enough to refuse a cycle.
-const MAX_DEPTH: usize = 512;
 
 /// Builds values as a payload is read. MessagePack numbers every string
 /// literal, keys included, in the order it is written; a reference names an
@@ -40,18 +32,9 @@ pub trait Sink {
 pub fn decode<S: Sink>(payload: &[u8], sink: &mut S) -> Result<S::Value> {
     match payload.first() {
         Some(&MESSAGE_PACK_MARKER) => {
-            let mut reader = Reader {
-                bytes: payload,
-                pos: 1,
-                depth: 0,
-            };
-            let value = reader.value(sink)?;
-            if reader.pos != payload.len() {
-                return Err(format!(
-                    "MessagePack payload has {} bytes after its value",
-                    payload.len() - reader.pos
-                ));
-            }
+            let mut reader = Reader::new(payload).map_err(|e| e.to_string())?;
+            let value = message_pack_value(&mut reader, sink, 0)?;
+            reader.finish().map_err(|e| e.to_string())?;
             Ok(value)
         }
         Some(0xff) => {
@@ -68,179 +51,48 @@ pub fn decode<S: Sink>(payload: &[u8], sink: &mut S) -> Result<S::Value> {
     }
 }
 
-struct Reader<'a> {
-    bytes: &'a [u8],
-    pos: usize,
+fn message_pack_value<S: Sink>(
+    reader: &mut Reader,
+    sink: &mut S,
     depth: usize,
-}
-
-impl<'a> Reader<'a> {
-    fn take(&mut self, n: usize) -> Result<&'a [u8]> {
-        let end = self
-            .pos
-            .checked_add(n)
-            .filter(|end| *end <= self.bytes.len())
-            .ok_or("MessagePack payload ended early")?;
-        let bytes = &self.bytes[self.pos..end];
-        self.pos = end;
-        Ok(bytes)
+) -> Result<S::Value> {
+    let token = reader.token().map_err(|e| e.to_string())?;
+    if matches!(token, Token::Array(_) | Token::Map(_)) && depth >= MAX_DEPTH {
+        return Err(format!(
+            "MessagePack payload is nested deeper than {MAX_DEPTH} levels"
+        ));
     }
-
-    fn uint(&mut self, n: usize) -> Result<u64> {
-        Ok(self
-            .take(n)?
-            .iter()
-            .fold(0u64, |acc, b| (acc << 8) | u64::from(*b)))
-    }
-
-    fn str(&mut self, len: usize) -> Result<&'a str> {
-        std::str::from_utf8(self.take(len)?)
-            .map_err(|_| "MessagePack string is not valid UTF-8".into())
-    }
-
-    fn value<S: Sink>(&mut self, sink: &mut S) -> Result<S::Value> {
-        let b = self.take(1)?[0];
-        match b {
-            0x00..=0x7f => sink.number(f64::from(b)),
-            0x80..=0x8f => self.map(sink, usize::from(b & 0x0f)),
-            0x90..=0x9f => self.array(sink, usize::from(b & 0x0f)),
-            0xa0..=0xbf => {
-                let s = self.str(usize::from(b & 0x1f))?;
-                sink.string(s, true)
-            }
-            0xc0 => sink.null(),
-            0xc2 => sink.bool(false),
-            0xc3 => sink.bool(true),
-            0xc4..=0xc6 => {
-                let len = self.uint(1 << (b - 0xc4))? as usize;
-                let bytes = self.take(len)?;
-                sink.binary(bytes)
-            }
-            0xc7..=0xc9 => {
-                let len = self.uint(1 << (b - 0xc7))? as usize;
-                self.ext(sink, len)
-            }
-            0xca => sink.number(f64::from(f32::from_be_bytes(
-                self.take(4)?.try_into().unwrap(),
-            ))),
-            0xcb => sink.number(f64::from_be_bytes(self.take(8)?.try_into().unwrap())),
-            0xcc..=0xcf => {
-                let n = self.uint(1 << (b - 0xcc))?;
-                sink.number(n as f64)
-            }
-            0xd0 => sink.number(f64::from(self.take(1)?[0] as i8)),
-            0xd1 => sink.number(f64::from(i16::from_be_bytes(
-                self.take(2)?.try_into().unwrap(),
-            ))),
-            0xd2 => sink.number(f64::from(i32::from_be_bytes(
-                self.take(4)?.try_into().unwrap(),
-            ))),
-            0xd3 => sink.number(i64::from_be_bytes(self.take(8)?.try_into().unwrap()) as f64),
-            0xd4..=0xd8 => self.ext(sink, 1 << (b - 0xd4)),
-            0xd9..=0xdb => {
-                let len = self.uint(1 << (b - 0xd9))? as usize;
-                let s = self.str(len)?;
-                sink.string(s, true)
-            }
-            0xdc | 0xdd => {
-                let len = self.uint(if b == 0xdc { 2 } else { 4 })? as usize;
-                self.array(sink, len)
-            }
-            0xde | 0xdf => {
-                let len = self.uint(if b == 0xde { 2 } else { 4 })? as usize;
-                self.map(sink, len)
-            }
-            0xe0..=0xff => sink.number(f64::from(b as i8)),
-            0xc1 => Err("Invalid MessagePack byte 0xc1".into()),
+    match token {
+        Token::Nil => sink.null(),
+        Token::Bool(b) => sink.bool(b),
+        Token::UInt(n) => sink.number(n as f64),
+        Token::Int(n) => sink.number(n as f64),
+        Token::Float(n) => sink.number(n),
+        Token::Str(s) => sink.string(s, true),
+        Token::Ref(index) => sink.reference(index),
+        Token::BigInt(bytes) => {
+            let (negative, words) = bigint_parts(bytes);
+            sink.bigint(negative, words)
         }
-    }
-
-    fn nested(&mut self) -> Result<()> {
-        self.depth += 1;
-        if self.depth > MAX_DEPTH {
-            return Err(format!(
-                "MessagePack payload is nested deeper than {MAX_DEPTH} levels"
-            ));
+        Token::Bin(bytes) => sink.binary(bytes),
+        Token::Array(len) => {
+            let mut items = Vec::with_capacity(len.min(reader.remaining()));
+            for _ in 0..len {
+                items.push(message_pack_value(reader, sink, depth + 1)?);
+            }
+            sink.array(items)
         }
-        Ok(())
-    }
-
-    fn array<S: Sink>(&mut self, sink: &mut S, len: usize) -> Result<S::Value> {
-        self.nested()?;
-        // Each item takes a byte at least, so a length past what remains is
-        // malformed, and is not allocated for.
-        let mut items = Vec::with_capacity(len.min(self.bytes.len() - self.pos));
-        for _ in 0..len {
-            items.push(self.value(sink)?);
-        }
-        self.depth -= 1;
-        sink.array(items)
-    }
-
-    fn map<S: Sink>(&mut self, sink: &mut S, len: usize) -> Result<S::Value> {
-        self.nested()?;
-        let mut entries = Vec::with_capacity(len.min(self.bytes.len() - self.pos));
-        for _ in 0..len {
-            let key = self.key(sink)?;
-            entries.push((key, self.value(sink)?));
-        }
-        self.depth -= 1;
-        sink.object(entries)
-    }
-
-    fn key<S: Sink>(&mut self, sink: &mut S) -> Result<S::Key> {
-        let b = self.take(1)?[0];
-        let len = match b {
-            0xa0..=0xbf => usize::from(b & 0x1f),
-            0xd9..=0xdb => self.uint(1 << (b - 0xd9))? as usize,
-            0xd4..=0xd8 | 0xc7..=0xc9 => {
-                let len = if b >= 0xd4 {
-                    1 << (b - 0xd4)
-                } else {
-                    self.uint(1 << (b - 0xc7))? as usize
+        Token::Map(len) => {
+            let mut entries = Vec::with_capacity(len.min(reader.remaining() / 2));
+            for _ in 0..len {
+                let key = match reader.token().map_err(|e| e.to_string())? {
+                    Token::Str(s) => sink.key(s, true)?,
+                    Token::Ref(index) => sink.key_reference(index)?,
+                    _ => return Err("A MessagePack map key must be a string".into()),
                 };
-                let kind = self.take(1)?[0] as i8;
-                if kind != STRING_REF_EXTENSION {
-                    return Err("A MessagePack map key must be a string".into());
-                }
-                let index = self.reference_index(len)?;
-                return sink.key_reference(index);
+                entries.push((key, message_pack_value(reader, sink, depth + 1)?));
             }
-            _ => return Err("A MessagePack map key must be a string".into()),
-        };
-        let s = self.str(len)?;
-        sink.key(s, true)
-    }
-
-    fn reference_index(&mut self, len: usize) -> Result<usize> {
-        match len {
-            1 | 2 | 4 => Ok(self.uint(len)? as usize),
-            _ => Err("Malformed string reference in MessagePack payload".into()),
-        }
-    }
-
-    fn ext<S: Sink>(&mut self, sink: &mut S, len: usize) -> Result<S::Value> {
-        let kind = self.take(1)?[0] as i8;
-        match kind {
-            STRING_REF_EXTENSION => {
-                let index = self.reference_index(len)?;
-                sink.reference(index)
-            }
-            BIGINT_EXTENSION => {
-                let bytes = self.take(len)?;
-                let (&sign, words) = bytes
-                    .split_first()
-                    .filter(|(_, words)| !words.is_empty() && words.len() % 8 == 0)
-                    .ok_or("Malformed BigInt in MessagePack payload")?;
-                sink.bigint(
-                    sign != 0,
-                    words
-                        .chunks_exact(8)
-                        .map(|w| u64::from_le_bytes(w.try_into().unwrap()))
-                        .collect(),
-                )
-            }
-            kind => Err(format!("Unknown MessagePack extension type {kind}")),
+            sink.object(entries)
         }
     }
 }
@@ -335,198 +187,108 @@ impl<'de, S: Sink> Visitor<'de> for SinkVisitor<'_, S> {
     }
 }
 
-/// Builds a `DaemonValue`, for a Rust caller. A reference copies its string,
-/// so `budget` caps the bytes references may add.
-pub struct ValueSink {
-    literals: Vec<String>,
-    budget: u64,
-}
-
-impl ValueSink {
-    pub fn new(max_expanded: Option<u64>) -> Self {
-        Self {
-            literals: Vec::new(),
-            budget: max_expanded.unwrap_or(u64::MAX),
-        }
-    }
-}
-
-impl Sink for ValueSink {
-    type Value = DaemonValue;
-    type Key = String;
-
-    fn null(&mut self) -> Result<DaemonValue> {
-        Ok(DaemonValue::Null)
-    }
-    fn bool(&mut self, b: bool) -> Result<DaemonValue> {
-        Ok(DaemonValue::Bool(b))
-    }
-    fn number(&mut self, n: f64) -> Result<DaemonValue> {
-        Ok(DaemonValue::Number(n))
-    }
-    fn bigint(&mut self, negative: bool, words: Vec<u64>) -> Result<DaemonValue> {
-        Ok(DaemonValue::BigInt { negative, words })
-    }
-    fn binary(&mut self, bytes: &[u8]) -> Result<DaemonValue> {
-        Ok(DaemonValue::Array(
-            bytes
-                .iter()
-                .map(|b| DaemonValue::Number(f64::from(*b)))
-                .collect(),
-        ))
-    }
-    fn string(&mut self, s: &str, literal: bool) -> Result<DaemonValue> {
-        if literal {
-            self.literals.push(s.to_owned());
-        }
-        Ok(DaemonValue::String(s.to_owned()))
-    }
-    fn reference(&mut self, index: usize) -> Result<DaemonValue> {
-        self.key_reference(index).map(DaemonValue::String)
-    }
-    fn key(&mut self, s: &str, literal: bool) -> Result<String> {
-        if literal {
-            self.literals.push(s.to_owned());
-        }
-        Ok(s.to_owned())
-    }
-    fn key_reference(&mut self, index: usize) -> Result<String> {
-        let s = self.literals.get(index).ok_or_else(|| {
-            format!(
-                "MessagePack string reference {index} points past the {} strings read so far",
-                self.literals.len()
-            )
-        })?;
-        self.budget = self
-            .budget
-            .checked_sub(s.len() as u64)
-            .ok_or("MessagePack string references expand past the maximum message size")?;
-        Ok(s.clone())
-    }
-    fn array(&mut self, items: Vec<DaemonValue>) -> Result<DaemonValue> {
-        Ok(DaemonValue::Array(items))
-    }
-    fn object(&mut self, entries: Vec<(String, DaemonValue)>) -> Result<DaemonValue> {
-        let mut object = IndexMap::with_capacity(entries.len());
-        object.extend(entries);
-        Ok(DaemonValue::Object(object))
-    }
-}
-
-pub fn decode_value(payload: &[u8], max_expanded: Option<u64>) -> Result<DaemonValue> {
-    decode(payload, &mut ValueSink::new(max_expanded))
-}
-
-/// Checks a payload decodes, without building anything.
-pub fn validate(payload: &[u8]) -> Result<()> {
-    decode(payload, &mut NoSink::default())
-}
-
-#[derive(Default)]
-struct NoSink {
-    literals: usize,
-}
-
-impl Sink for NoSink {
-    type Value = ();
-    type Key = ();
-    fn null(&mut self) -> Result<()> {
-        Ok(())
-    }
-    fn bool(&mut self, _: bool) -> Result<()> {
-        Ok(())
-    }
-    fn number(&mut self, _: f64) -> Result<()> {
-        Ok(())
-    }
-    fn bigint(&mut self, _: bool, _: Vec<u64>) -> Result<()> {
-        Ok(())
-    }
-    fn binary(&mut self, _: &[u8]) -> Result<()> {
-        Ok(())
-    }
-    fn string(&mut self, _: &str, literal: bool) -> Result<()> {
-        self.literals += usize::from(literal);
-        Ok(())
-    }
-    fn reference(&mut self, index: usize) -> Result<()> {
-        self.key_reference(index)
-    }
-    fn key(&mut self, _: &str, literal: bool) -> Result<()> {
-        self.literals += usize::from(literal);
-        Ok(())
-    }
-    fn key_reference(&mut self, index: usize) -> Result<()> {
-        if index < self.literals {
-            Ok(())
-        } else {
-            Err(format!(
-                "MessagePack string reference {index} points past the {} strings read so far",
-                self.literals
-            ))
-        }
-    }
-    fn array(&mut self, _: Vec<()>) -> Result<()> {
-        Ok(())
-    }
-    fn object(&mut self, _: Vec<((), ())>) -> Result<()> {
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::daemon::message_pack::encode;
+    use crate::native::daemon::message_pack::{deserialize, encode};
+    use crate::native::daemon::value::DaemonValue;
+    use indexmap::IndexMap;
+
+    /// Builds a `DaemonValue`, so the JS driver can be checked against the
+    /// serde reader Rust callers use.
+    #[derive(Default)]
+    struct ValueSink {
+        literals: Vec<String>,
+    }
+
+    impl Sink for ValueSink {
+        type Value = DaemonValue;
+        type Key = String;
+
+        fn null(&mut self) -> Result<DaemonValue> {
+            Ok(DaemonValue::Null)
+        }
+        fn bool(&mut self, b: bool) -> Result<DaemonValue> {
+            Ok(DaemonValue::Bool(b))
+        }
+        fn number(&mut self, n: f64) -> Result<DaemonValue> {
+            Ok(DaemonValue::Number(n))
+        }
+        fn bigint(&mut self, negative: bool, words: Vec<u64>) -> Result<DaemonValue> {
+            Ok(DaemonValue::BigInt { negative, words })
+        }
+        fn binary(&mut self, bytes: &[u8]) -> Result<DaemonValue> {
+            Ok(DaemonValue::Array(
+                bytes
+                    .iter()
+                    .map(|b| DaemonValue::Number(f64::from(*b)))
+                    .collect(),
+            ))
+        }
+        fn string(&mut self, s: &str, literal: bool) -> Result<DaemonValue> {
+            self.key(s, literal).map(DaemonValue::String)
+        }
+        fn reference(&mut self, index: usize) -> Result<DaemonValue> {
+            self.key_reference(index).map(DaemonValue::String)
+        }
+        fn key(&mut self, s: &str, literal: bool) -> Result<String> {
+            if literal {
+                self.literals.push(s.to_owned());
+            }
+            Ok(s.to_owned())
+        }
+        fn key_reference(&mut self, index: usize) -> Result<String> {
+            self.literals
+                .get(index)
+                .cloned()
+                .ok_or_else(|| format!("no string {index}"))
+        }
+        fn array(&mut self, items: Vec<DaemonValue>) -> Result<DaemonValue> {
+            Ok(DaemonValue::Array(items))
+        }
+        fn object(&mut self, entries: Vec<(String, DaemonValue)>) -> Result<DaemonValue> {
+            Ok(DaemonValue::Object(entries.into_iter().collect()))
+        }
+    }
+
+    fn sink_value(payload: &[u8]) -> Result<DaemonValue> {
+        decode(payload, &mut ValueSink::default())
+    }
 
     #[test]
-    fn reads_json_and_message_pack_into_the_same_value() {
+    fn reads_what_the_serde_reader_reads() {
         let value: DaemonValue = serde_json::from_str(
             r#"{"nodes":{"app":{"name":"app","root":"apps/app"}},"list":[1,-2,1.5,null,true,"x"],"name":"app"}"#,
         )
         .unwrap();
         let json = serde_json::to_vec(&value).unwrap();
+        let packed = encode(&value).unwrap();
 
-        assert_eq!(decode_value(&json, None).unwrap(), value);
-        assert_eq!(decode_value(&encode(&value).unwrap(), None).unwrap(), value);
+        assert_eq!(sink_value(&json).unwrap(), value);
+        assert_eq!(sink_value(&packed).unwrap(), value);
+        assert_eq!(deserialize::<DaemonValue>(&packed, None).unwrap(), value);
     }
 
     #[test]
-    fn resolves_string_references_and_bigints() {
-        // {"name": "a", "list": [ref 0, ref 1], "n": -5n}
+    fn hands_references_and_bigints_to_the_sink() {
+        // {"name": -5n, "list": [ref 0, ref 1]}, its first key read as "name".
         let mut payload = vec![
             MESSAGE_PACK_MARKER,
-            0x83,
+            0x82,
             0xa4,
             b'n',
             b'a',
             b'm',
             b'e',
-            0xa1,
-            b'a',
-            0xa4,
-            b'l',
-            b'i',
-            b's',
-            b't',
-            0x92,
-            0xd4,
-            0x02,
-            0x00,
-            0xd4,
-            0x02,
-            0x01,
-            0xd4,
-            0x02,
-            0x00,
             0xc7,
             9,
             0x01,
             1,
         ];
         payload.extend_from_slice(&5u64.to_le_bytes());
-        // The last key is a reference to "name".
-        let value = decode_value(&payload, None).unwrap();
+        payload.extend_from_slice(&[
+            0xa4, b'l', b'i', b's', b't', 0x92, 0xd4, 0x02, 0x00, 0xd4, 0x02, 0x01,
+        ]);
         let expected = DaemonValue::Object(IndexMap::from([
             (
                 "name".into(),
@@ -539,27 +301,28 @@ mod tests {
                 "list".into(),
                 DaemonValue::Array(vec![
                     DaemonValue::String("name".into()),
-                    DaemonValue::String("a".into()),
+                    DaemonValue::String("list".into()),
                 ]),
             ),
         ]));
-        assert_eq!(value, expected);
-        assert!(validate(&payload).is_ok());
+        assert_eq!(sink_value(&payload).unwrap(), expected);
+        assert_eq!(
+            deserialize::<DaemonValue>(&payload, None).unwrap(),
+            expected
+        );
     }
 
     #[test]
     fn refuses_malformed_payloads() {
         for payload in [
             &[MESSAGE_PACK_MARKER, 0x92, 0x01][..],
-            &[MESSAGE_PACK_MARKER, 0xd4, 0x02, 0x05],
             &[MESSAGE_PACK_MARKER, 0xc1],
             &[MESSAGE_PACK_MARKER, 0x81, 0x01, 0x01],
             &[MESSAGE_PACK_MARKER, 0xc0, 0xc0],
             b"{nope",
             &[0xff, 0x0f],
         ] {
-            assert!(decode_value(payload, None).is_err(), "{payload:02x?}");
-            assert!(validate(payload).is_err(), "{payload:02x?}");
+            assert!(sink_value(payload).is_err(), "{payload:02x?}");
         }
     }
 }

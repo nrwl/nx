@@ -1625,7 +1625,7 @@ async fn a_binary_client_writes_every_request_as_message_pack() {
     let server = fake.serve(vec![Box::new(move |s| {
         let payload = read_payload(s);
         assert_eq!(payload[0], super::message_pack::MESSAGE_PACK_MARKER);
-        let request = super::message_pack::decode(&payload, None).unwrap();
+        let request: DaemonValue = super::message_pack::deserialize(&payload, None).unwrap();
         record(serde_json::to_value(&request).unwrap());
         let reply: DaemonValue = serde_json::from_value(json!(["a.ts"])).unwrap();
         write_frame(s, &super::message_pack::encode(&reply).unwrap());

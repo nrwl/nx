@@ -1,13 +1,13 @@
 //! `NX_MSG_<length>:<payload>` framing, as `utils/consume-messages-from-socket.ts`
 //! reads and writes it.
 
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, DeserializeSeed};
+use std::marker::PhantomData;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use super::message_pack::{self, MESSAGE_PACK_MARKER};
 
 use super::error::{DaemonClientError, Result};
-use super::value::DaemonValue;
 
 const MESSAGE_HEADER_PREFIX: &[u8] = b"NX_MSG_";
 const MAX_LENGTH_DIGITS: usize = 16;
@@ -170,13 +170,25 @@ pub fn is_map(payload: &[u8]) -> bool {
 /// Reads a JSON or MessagePack payload. A v8 payload is refused: only Node
 /// can read it.
 pub fn deserialize<T: DeserializeOwned>(payload: &[u8]) -> Result<T> {
+    deserialize_seed(payload, PhantomData::<T>)
+}
+
+pub fn deserialize_seed<'a, S: DeserializeSeed<'a>>(
+    payload: &'a [u8],
+    seed: S,
+) -> Result<S::Value> {
     let failed = |message: String| DaemonClientError::Deserialize {
         message,
         tail: describe_tail(payload),
     };
     match format_of(payload) {
-        Format::Json => serde_json::from_slice(payload).map_err(|e| failed(e.to_string())),
-        Format::MessagePack => message_pack::deserialize(payload, max_message_size())
+        Format::Json => {
+            let mut deserializer = serde_json::Deserializer::from_slice(payload);
+            seed.deserialize(&mut deserializer)
+                .and_then(|value| deserializer.end().map(|()| value))
+                .map_err(|e| failed(e.to_string()))
+        }
+        Format::MessagePack => message_pack::deserialize_seed(payload, max_message_size(), seed)
             .map_err(|e| failed(e.to_string())),
         Format::V8 => Err(failed(
             "The Nx daemon sent a v8-serialized message, which only Node can read".into(),
@@ -184,15 +196,6 @@ pub fn deserialize<T: DeserializeOwned>(payload: &[u8]) -> Result<T> {
     }
 }
 
-/// Reads a JSON or MessagePack payload as a value, BigInts included.
-pub fn decode_value(payload: &[u8]) -> Result<DaemonValue> {
-    super::decode::decode_value(payload, max_message_size()).map_err(|message| {
-        DaemonClientError::Deserialize {
-            message,
-            tail: describe_tail(payload),
-        }
-    })
-}
 /// The last bytes of a payload, for an error message.
 pub fn describe_tail(payload: &[u8]) -> String {
     let tail = &payload[payload.len().saturating_sub(300)..];

@@ -17,14 +17,14 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use super::discovery;
 use super::error::{ConnectFailure, DaemonClientError, Result};
 use super::framing::{
-    Format, decode_value, describe_tail, deserialize, format_of, is_map, max_message_size,
+    Format, describe_tail, deserialize, deserialize_seed, format_of, is_map, max_message_size,
     read_frame, write_frame,
 };
 use super::launcher::DaemonLauncher;
 use super::message_pack;
 use super::messages::{DaemonEnvelope, DaemonMessage, DaemonPush, DaemonRequest, EmitLogLevel};
 use super::subscription::{SubscriptionKind, Subscriptions};
-use super::value::DaemonValue;
+use super::tap::{Tap, TapSeed};
 
 pub type LogHandler = Arc<dyn Fn(EmitLogLevel, String) + Send + Sync>;
 pub type ConnectedHandler = Arc<dyn Fn(Option<u32>) + Send + Sync>;
@@ -172,22 +172,15 @@ impl DaemonClient {
         }
     }
 
-    /// Sends a typed request and parses its response.
+    /// Sends a typed request and parses its response. Each frame is parsed
+    /// once, its `type` and `error` read on the way.
     pub async fn request<T: DeserializeOwned>(
         &self,
         request: DaemonRequest,
         on_progress: Option<ProgressHandler>,
     ) -> Result<T> {
-        deserialize(&self.response(request, on_progress).await?)
-    }
-
-    /// Sends a request and returns its response as a value, BigInts included.
-    pub async fn request_value(
-        &self,
-        request: DaemonRequest,
-        on_progress: Option<ProgressHandler>,
-    ) -> Result<DaemonValue> {
-        decode_value(&self.response(request, on_progress).await?)
+        self.round_trip(request, on_progress, typed_frame::<T>)
+            .await
     }
 
     /// Sends a request and returns its response as the daemon wrote it, JSON
@@ -197,17 +190,18 @@ impl DaemonClient {
         request: DaemonRequest,
         on_progress: Option<ProgressHandler>,
     ) -> Result<Vec<u8>> {
-        self.response(request, on_progress).await
+        self.round_trip(request, on_progress, raw_frame).await
     }
 
     /// The response to `request`, which is not an error. A request is written
     /// as JSON unless the client prefers binary or the request holds a BigInt,
     /// which JSON cannot carry; then it is MessagePack.
-    async fn response(
+    async fn round_trip<R>(
         &self,
         request: DaemonRequest,
         on_progress: Option<ProgressHandler>,
-    ) -> Result<Vec<u8>> {
+        classify: impl FnMut(Vec<u8>) -> Result<Frame<R>>,
+    ) -> Result<R> {
         let message_type = <&str>::from(&request);
         let message = DaemonMessage {
             request,
@@ -220,28 +214,23 @@ impl DaemonClient {
         };
         let body = match json {
             Some(body) => body,
-            None => message_pack::encode(
-                &DaemonValue::from_serialize(&message)
-                    .map_err(|e| DaemonClientError::Callback(e.to_string()))?,
-            )?,
+            None => message_pack::encode(&message)
+                .map_err(|e| DaemonClientError::Callback(e.to_string()))?,
         };
-        let (response, has_error) = self.send(message_type, body, on_progress).await?;
-        if has_error && let Some(error) = response_error(&response)? {
-            return Err(DaemonClientError::Daemon(error));
-        }
-        Ok(response)
+        self.send(message_type, body, on_progress, classify).await
     }
 
-    /// Sends a JSON or MessagePack message without its envelope and returns the response
-    /// bytes as the daemon sent them, error or not, with whether they carry an
-    /// `error` field. The workspace root, and on
-    /// the first message the client environment, are added here.
-    pub(crate) async fn send(
+    /// Sends a JSON or MessagePack message without its envelope and returns
+    /// the response `classify` makes of the frame that is not a push. The
+    /// workspace root, and on the first message the client environment, are
+    /// added here.
+    pub(crate) async fn send<R>(
         &self,
         message_type: &str,
         message: Vec<u8>,
         mut on_progress: Option<ProgressHandler>,
-    ) -> Result<(Vec<u8>, bool)> {
+        mut classify: impl FnMut(Vec<u8>) -> Result<Frame<R>>,
+    ) -> Result<R> {
         let mut state = self.inner.state.lock().await;
         if state.plugin_connection_lost {
             return Err(DaemonClientError::PluginConnectionLost);
@@ -275,7 +264,7 @@ impl DaemonClient {
             let connection = state.connection.as_mut().expect("written above");
             let result = tokio::time::timeout(
                 RESPONSE_TIMEOUT,
-                self.read_response(connection, &mut on_progress),
+                self.read_response(connection, &mut on_progress, &mut classify),
             )
             .await
             .unwrap_or_else(|_| Err(DaemonClientError::Timeout(message_type.to_string())));
@@ -296,30 +285,30 @@ impl DaemonClient {
         }
     }
 
-    async fn read_response(
+    async fn read_response<R>(
         &self,
         connection: &mut Connection,
         on_progress: &mut Option<ProgressHandler>,
-    ) -> Result<(Vec<u8>, bool)> {
+        classify: &mut impl FnMut(Vec<u8>) -> Result<Frame<R>>,
+    ) -> Result<R> {
         loop {
             let frame = connection
                 .read(self.inner.max_message_size)
                 .await?
                 .ok_or(DaemonClientError::ConnectionClosed)?;
-            let Probed { push, error } = probe(&frame)?;
-            match push {
-                Some(DaemonPush::UpdateProgressMessage { message }) => {
+            match classify(frame)? {
+                Frame::Response(response) => return Ok(response),
+                Frame::Push(DaemonPush::UpdateProgressMessage { message }) => {
                     if let Some(handler) = on_progress.as_mut() {
                         handler(message);
                     }
                 }
-                Some(DaemonPush::EmitLog { level, message }) => {
+                Frame::Push(DaemonPush::EmitLog { level, message }) => {
                     if let Some(handler) = &self.inner.hooks.on_log {
                         handler(level, message);
                     }
                 }
-                Some(_) => {}
-                None => return Ok((frame, error)),
+                Frame::Push(_) => {}
             }
         }
     }
@@ -530,11 +519,62 @@ fn first_byte(bytes: &[u8]) -> Option<usize> {
     bytes.iter().position(|b| !b.is_ascii_whitespace())
 }
 
-/// Recognises the pushes the daemon streams during a request. Reads only the
-/// `type` field, so a project graph response is not decoded here; a v8 frame
-/// is never a push, since pushes follow the format the client writes.
-/// What one pass over a frame finds: whether it is a push the daemon
-/// streams, and whether it carries an `error`.
+/// A frame read while a request waits: a push the daemon streams, or the
+/// response.
+pub(crate) enum Frame<R> {
+    Push(DaemonPush),
+    Response(R),
+}
+
+fn is_streamed_push(kind: &str) -> bool {
+    matches!(kind, "UPDATE_PROGRESS_MESSAGE" | "EMIT_LOG")
+}
+
+/// Classifies a frame for a caller that takes its bytes. A skim reads only
+/// the top-level `type` and `error`, so a JS caller's project graph is built
+/// once, on the JS thread.
+fn raw_frame(frame: Vec<u8>) -> Result<Frame<Vec<u8>>> {
+    let Probed { push, error } = probe(&frame)?;
+    if let Some(push) = push {
+        return Ok(Frame::Push(push));
+    }
+    if error && let Some(error) = response_error(&frame)? {
+        return Err(DaemonClientError::Daemon(error));
+    }
+    Ok(Frame::Response(frame))
+}
+
+/// Classifies a frame while parsing it as `T`. A frame `T` cannot read may
+/// still be a push or an error, so the skim decides those.
+fn typed_frame<T: DeserializeOwned>(frame: Vec<u8>) -> Result<Frame<T>> {
+    let mut tap = Tap::default();
+    match deserialize_seed(&frame, TapSeed::<T>::new(&mut tap)) {
+        Ok(response) => {
+            if tap
+                .kind
+                .as_ref()
+                .and_then(Value::as_str)
+                .is_some_and(is_streamed_push)
+            {
+                return Ok(Frame::Push(deserialize(&frame)?));
+            }
+            match tap.error {
+                Some(error) if is_truthy(&error) => {
+                    Err(DaemonClientError::Daemon(error.to_string()))
+                }
+                _ => Ok(Frame::Response(response)),
+            }
+        }
+        Err(error) => match raw_frame(frame)? {
+            Frame::Push(push) => Ok(Frame::Push(push)),
+            Frame::Response(_) => Err(error),
+        },
+    }
+}
+
+/// What a skim of a frame finds: whether it is a push the daemon streams, and
+/// whether it carries an `error`. A v8 frame is never a push, since pushes
+/// follow the format the client writes.
 struct Probed {
     push: Option<DaemonPush>,
     error: bool,
@@ -566,7 +606,7 @@ fn probe(frame: &[u8]) -> Result<Probed> {
         _ => (None, false),
     };
     let push = match kind.as_deref() {
-        Some("UPDATE_PROGRESS_MESSAGE" | "EMIT_LOG") => Some(deserialize(frame)?),
+        Some(kind) if is_streamed_push(kind) => Some(deserialize(frame)?),
         _ => None,
     };
     Ok(Probed { push, error })
@@ -644,8 +684,6 @@ fn with_json_envelope(message: &[u8], envelope: &DaemonEnvelope) -> Result<Vec<u
 /// reference in the message pointing at the same literal, and leaves the
 /// message's values, BigInts included, as the sender wrote them.
 fn with_message_pack_envelope(message: &[u8], envelope: &DaemonEnvelope) -> Result<Vec<u8>> {
-    use rmpv::Value as Mp;
-
     let not_a_map =
         || DaemonClientError::Callback("A daemon message must be a MessagePack map".into());
     let (count, header_len) = match message.get(1..) {
@@ -655,21 +693,12 @@ fn with_message_pack_envelope(message: &[u8], envelope: &DaemonEnvelope) -> Resu
         _ => return Err(not_a_map()),
     };
 
-    let mut fields = Vec::new();
-    if let Some(root) = &envelope.workspace_root {
-        fields.push((Mp::from("workspaceRoot"), Mp::from(root.as_str())));
-    }
-    if let Some(env) = &envelope.env {
-        let env = env
-            .iter()
-            .map(|(key, value)| (Mp::from(key.as_str()), Mp::from(value.as_str())))
-            .collect();
-        fields.push((Mp::from("env"), Mp::Map(env)));
-    }
+    let (fields, added) =
+        envelope_fields(envelope).map_err(|e| DaemonClientError::Callback(e.to_string()))?;
 
     let mut out = Vec::with_capacity(message.len() + 64);
     out.push(message_pack::MESSAGE_PACK_MARKER);
-    let total = u32::try_from(count + fields.len()).map_err(|_| not_a_map())?;
+    let total = u32::try_from(count + added).map_err(|_| not_a_map())?;
     match total {
         0..=15 => out.push(0x80 | total as u8),
         16..=0xffff => {
@@ -682,11 +711,27 @@ fn with_message_pack_envelope(message: &[u8], envelope: &DaemonEnvelope) -> Resu
         }
     }
     out.extend_from_slice(&message[1 + header_len..]);
-    for (key, value) in &fields {
-        rmpv::encode::write_value(&mut out, key).map_err(std::io::Error::other)?;
-        rmpv::encode::write_value(&mut out, value).map_err(std::io::Error::other)?;
-    }
+    out.extend_from_slice(&fields);
     Ok(out)
+}
+
+/// The envelope's set fields as MessagePack key-value pairs, and how many.
+fn envelope_fields(
+    envelope: &DaemonEnvelope,
+) -> std::result::Result<(Vec<u8>, usize), message_pack::Error> {
+    let mut fields = Vec::new();
+    let mut added = 0;
+    if let Some(root) = &envelope.workspace_root {
+        message_pack::write(&mut fields, "workspaceRoot")?;
+        message_pack::write(&mut fields, root)?;
+        added += 1;
+    }
+    if let Some(env) = &envelope.env {
+        message_pack::write(&mut fields, "env")?;
+        message_pack::write(&mut fields, env)?;
+        added += 1;
+    }
+    Ok((fields, added))
 }
 
 /// A recorded pid that is safe to signal. 0 or one past `i32::MAX` would
@@ -741,6 +786,7 @@ fn remove_socket_dir(workspace_root: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::daemon::value::DaemonValue;
 
     #[test]
     fn signalable_pid_refuses_pids_that_reach_more_than_one_process() {
@@ -824,7 +870,7 @@ mod tests {
             out.windows(bigint.len()).any(|w| w == bigint),
             "BigInt rewritten"
         );
-        let value = decode_value(&out).unwrap();
+        let value: DaemonValue = deserialize(&out).unwrap();
         assert_eq!(
             value.get("glob").and_then(DaemonValue::as_str),
             Some("GLOB")
@@ -879,6 +925,61 @@ mod tests {
         } else {
             Ok(None)
         }
+    }
+
+    #[test]
+    fn a_typed_read_finds_pushes_and_errors_in_the_same_pass() {
+        #[derive(serde::Deserialize, Debug)]
+        struct Loose {
+            #[allow(dead_code)]
+            message: Option<String>,
+        }
+        for frame in [
+            br#"{"type":"EMIT_LOG","level":"warn","message":"x"}"#.to_vec(),
+            message_pack(
+                serde_json::json!({ "type": "EMIT_LOG", "level": "warn", "message": "x" }),
+            ),
+        ] {
+            // `Loose` reads the push as a response, so only the tap tells.
+            assert!(matches!(
+                typed_frame::<Loose>(frame).unwrap(),
+                Frame::Push(DaemonPush::EmitLog { .. })
+            ));
+        }
+        for frame in [
+            br#"{"message":"m","error":{"message":"boom"}}"#.to_vec(),
+            message_pack(serde_json::json!({ "message": "m", "error": "boom" })),
+        ] {
+            let Err(DaemonClientError::Daemon(error)) = typed_frame::<Loose>(frame) else {
+                panic!("expected the daemon's error");
+            };
+            assert!(error.contains("boom"));
+        }
+    }
+
+    #[test]
+    fn a_typed_read_falls_back_when_the_type_cannot_read_the_frame() {
+        let Err(DaemonClientError::Daemon(error)) =
+            typed_frame::<Vec<String>>(br#"{"error":"boom"}"#.to_vec())
+        else {
+            panic!("expected the daemon's error");
+        };
+        assert!(error.contains("boom"));
+        assert!(matches!(
+            typed_frame::<Vec<String>>(
+                br#"{"type":"UPDATE_PROGRESS_MESSAGE","message":"Hashing"}"#.to_vec()
+            )
+            .unwrap(),
+            Frame::Push(DaemonPush::UpdateProgressMessage { .. })
+        ));
+        assert!(matches!(
+            typed_frame::<Vec<String>>(br#"{"a":1}"#.to_vec()),
+            Err(DaemonClientError::Deserialize { .. })
+        ));
+        assert!(matches!(
+            typed_frame::<Vec<String>>(br#"["a"]"#.to_vec()).unwrap(),
+            Frame::Response(v) if v == ["a"]
+        ));
     }
 
     #[test]

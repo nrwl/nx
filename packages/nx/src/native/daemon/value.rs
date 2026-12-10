@@ -171,6 +171,24 @@ impl<'de> Visitor<'de> for DaemonValueVisitor {
         Ok(DaemonValue::String(s))
     }
 
+    /// A BigInt, as a non-human-readable deserializer hands it over.
+    fn visit_newtype_struct<D: Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> std::result::Result<DaemonValue, D::Error> {
+        deserializer.deserialize_bytes(BigIntVisitor)
+    }
+
+    /// As the JS decoder reads binary into a Buffer, whose JSON is its bytes.
+    fn visit_bytes<E>(self, bytes: &[u8]) -> std::result::Result<DaemonValue, E> {
+        Ok(DaemonValue::Array(
+            bytes
+                .iter()
+                .map(|b| DaemonValue::Number(f64::from(*b)))
+                .collect(),
+        ))
+    }
+
     fn visit_seq<A: SeqAccess<'de>>(
         self,
         mut seq: A,
@@ -194,15 +212,21 @@ impl<'de> Visitor<'de> for DaemonValueVisitor {
     }
 }
 
-impl DaemonValue {
-    /// The value of a type `serde` can write, such as a protocol message,
-    /// BigInts included.
-    pub fn from_serialize<T: Serialize + ?Sized>(
-        value: &T,
-    ) -> std::result::Result<DaemonValue, ValueError> {
-        value.serialize(ValueSerializer)
+struct BigIntVisitor;
+
+impl<'de> Visitor<'de> for BigIntVisitor {
+    type Value = DaemonValue;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a BigInt's sign byte and little-endian words")
     }
 
+    fn visit_bytes<E: de::Error>(self, bytes: &[u8]) -> std::result::Result<DaemonValue, E> {
+        bigint_from_bytes(bytes).ok_or_else(|| E::custom("malformed BigInt"))
+    }
+}
+
+impl DaemonValue {
     /// Reads a type `serde` can read from the value.
     pub fn deserialize_into<T: de::DeserializeOwned>(&self) -> serde_json::Result<T> {
         serde_json::from_value(serde_json::to_value(self)?)
@@ -510,9 +534,10 @@ unsafe fn write(env: sys::napi_env, value: &DaemonValue) -> Result<sys::napi_val
     Ok(result)
 }
 
-/// Marks a BigInt for `ValueSerializer`: a sign byte, then little-endian
-/// 64-bit words, the layout of the MessagePack BigInt extension.
-const BIGINT: &str = "$nx::BigInt";
+/// Marks a BigInt for a serializer that is not human-readable: a sign byte,
+/// then little-endian 64-bit words, the layout of the MessagePack BigInt
+/// extension.
+pub(crate) const BIGINT: &str = "$nx::BigInt";
 
 pub fn bigint_bytes(negative: bool, words: &[u64]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(1 + words.len() * 8);
@@ -542,323 +567,6 @@ struct RawBytes<'a>(&'a [u8]);
 impl Serialize for RawBytes<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         serializer.serialize_bytes(self.0)
-    }
-}
-
-#[derive(Debug)]
-pub struct ValueError(String);
-
-impl fmt::Display for ValueError {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for ValueError {}
-
-impl ser::Error for ValueError {
-    fn custom<T: fmt::Display>(msg: T) -> Self {
-        ValueError(msg.to_string())
-    }
-}
-
-/// Writes a `serde` value as a `DaemonValue`: structs as objects, and a
-/// BigInt intact. Not human-readable, which is how `DaemonValue` knows to
-/// hand it a BigInt instead of refusing.
-struct ValueSerializer;
-
-type ValueResult = std::result::Result<DaemonValue, ValueError>;
-
-impl Serializer for ValueSerializer {
-    type Ok = DaemonValue;
-    type Error = ValueError;
-    type SerializeSeq = SeqBuilder;
-    type SerializeTuple = SeqBuilder;
-    type SerializeTupleStruct = SeqBuilder;
-    type SerializeTupleVariant = Variant<SeqBuilder>;
-    type SerializeMap = MapBuilder;
-    type SerializeStruct = MapBuilder;
-    type SerializeStructVariant = Variant<MapBuilder>;
-
-    fn is_human_readable(&self) -> bool {
-        false
-    }
-
-    fn serialize_bool(self, v: bool) -> ValueResult {
-        Ok(DaemonValue::Bool(v))
-    }
-    fn serialize_i8(self, v: i8) -> ValueResult {
-        Ok(DaemonValue::Number(v.into()))
-    }
-    fn serialize_i16(self, v: i16) -> ValueResult {
-        Ok(DaemonValue::Number(v.into()))
-    }
-    fn serialize_i32(self, v: i32) -> ValueResult {
-        Ok(DaemonValue::Number(v.into()))
-    }
-    fn serialize_i64(self, v: i64) -> ValueResult {
-        Ok(DaemonValue::Number(v as f64))
-    }
-    fn serialize_u8(self, v: u8) -> ValueResult {
-        Ok(DaemonValue::Number(v.into()))
-    }
-    fn serialize_u16(self, v: u16) -> ValueResult {
-        Ok(DaemonValue::Number(v.into()))
-    }
-    fn serialize_u32(self, v: u32) -> ValueResult {
-        Ok(DaemonValue::Number(v.into()))
-    }
-    fn serialize_u64(self, v: u64) -> ValueResult {
-        Ok(DaemonValue::Number(v as f64))
-    }
-    fn serialize_f32(self, v: f32) -> ValueResult {
-        Ok(DaemonValue::Number(v.into()))
-    }
-    fn serialize_f64(self, v: f64) -> ValueResult {
-        Ok(DaemonValue::Number(v))
-    }
-    fn serialize_char(self, v: char) -> ValueResult {
-        Ok(DaemonValue::String(v.to_string()))
-    }
-    fn serialize_str(self, v: &str) -> ValueResult {
-        Ok(DaemonValue::String(v.to_owned()))
-    }
-    fn serialize_bytes(self, v: &[u8]) -> ValueResult {
-        Ok(DaemonValue::Array(
-            v.iter().map(|b| DaemonValue::Number((*b).into())).collect(),
-        ))
-    }
-    fn serialize_none(self) -> ValueResult {
-        Ok(DaemonValue::Null)
-    }
-    fn serialize_some<T: Serialize + ?Sized>(self, value: &T) -> ValueResult {
-        value.serialize(self)
-    }
-    fn serialize_unit(self) -> ValueResult {
-        Ok(DaemonValue::Null)
-    }
-    fn serialize_unit_struct(self, _name: &'static str) -> ValueResult {
-        Ok(DaemonValue::Null)
-    }
-    fn serialize_unit_variant(
-        self,
-        _name: &'static str,
-        _index: u32,
-        variant: &'static str,
-    ) -> ValueResult {
-        Ok(DaemonValue::String(variant.to_owned()))
-    }
-    fn serialize_newtype_struct<T: Serialize + ?Sized>(
-        self,
-        name: &'static str,
-        value: &T,
-    ) -> ValueResult {
-        let inner = value.serialize(self)?;
-        if name != BIGINT {
-            return Ok(inner);
-        }
-        let bytes: Option<Vec<u8>> = inner
-            .as_array()
-            .unwrap_or_default()
-            .iter()
-            .map(|b| match b {
-                DaemonValue::Number(n) => Some(*n as u8),
-                _ => None,
-            })
-            .collect();
-        bytes
-            .as_deref()
-            .and_then(bigint_from_bytes)
-            .ok_or_else(|| ValueError("malformed BigInt".into()))
-    }
-    fn serialize_newtype_variant<T: Serialize + ?Sized>(
-        self,
-        _name: &'static str,
-        _index: u32,
-        variant: &'static str,
-        value: &T,
-    ) -> ValueResult {
-        Ok(DaemonValue::Object(IndexMap::from([(
-            variant.to_owned(),
-            value.serialize(self)?,
-        )])))
-    }
-    fn serialize_seq(self, len: Option<usize>) -> std::result::Result<SeqBuilder, ValueError> {
-        Ok(SeqBuilder(Vec::with_capacity(len.unwrap_or(0))))
-    }
-    fn serialize_tuple(self, len: usize) -> std::result::Result<SeqBuilder, ValueError> {
-        self.serialize_seq(Some(len))
-    }
-    fn serialize_tuple_struct(
-        self,
-        _name: &'static str,
-        len: usize,
-    ) -> std::result::Result<SeqBuilder, ValueError> {
-        self.serialize_seq(Some(len))
-    }
-    fn serialize_tuple_variant(
-        self,
-        _name: &'static str,
-        _index: u32,
-        variant: &'static str,
-        len: usize,
-    ) -> std::result::Result<Variant<SeqBuilder>, ValueError> {
-        Ok(Variant(variant, SeqBuilder(Vec::with_capacity(len))))
-    }
-    fn serialize_map(self, len: Option<usize>) -> std::result::Result<MapBuilder, ValueError> {
-        Ok(MapBuilder(IndexMap::with_capacity(len.unwrap_or(0)), None))
-    }
-    fn serialize_struct(
-        self,
-        _name: &'static str,
-        len: usize,
-    ) -> std::result::Result<MapBuilder, ValueError> {
-        self.serialize_map(Some(len))
-    }
-    fn serialize_struct_variant(
-        self,
-        _name: &'static str,
-        _index: u32,
-        variant: &'static str,
-        len: usize,
-    ) -> std::result::Result<Variant<MapBuilder>, ValueError> {
-        Ok(Variant(
-            variant,
-            MapBuilder(IndexMap::with_capacity(len), None),
-        ))
-    }
-}
-
-struct SeqBuilder(Vec<DaemonValue>);
-
-impl ser::SerializeSeq for SeqBuilder {
-    type Ok = DaemonValue;
-    type Error = ValueError;
-    fn serialize_element<T: Serialize + ?Sized>(
-        &mut self,
-        value: &T,
-    ) -> std::result::Result<(), ValueError> {
-        self.0.push(value.serialize(ValueSerializer)?);
-        Ok(())
-    }
-    fn end(self) -> ValueResult {
-        Ok(DaemonValue::Array(self.0))
-    }
-}
-
-impl ser::SerializeTuple for SeqBuilder {
-    type Ok = DaemonValue;
-    type Error = ValueError;
-    fn serialize_element<T: Serialize + ?Sized>(
-        &mut self,
-        value: &T,
-    ) -> std::result::Result<(), ValueError> {
-        ser::SerializeSeq::serialize_element(self, value)
-    }
-    fn end(self) -> ValueResult {
-        ser::SerializeSeq::end(self)
-    }
-}
-
-impl ser::SerializeTupleStruct for SeqBuilder {
-    type Ok = DaemonValue;
-    type Error = ValueError;
-    fn serialize_field<T: Serialize + ?Sized>(
-        &mut self,
-        value: &T,
-    ) -> std::result::Result<(), ValueError> {
-        ser::SerializeSeq::serialize_element(self, value)
-    }
-    fn end(self) -> ValueResult {
-        ser::SerializeSeq::end(self)
-    }
-}
-
-struct MapBuilder(IndexMap<String, DaemonValue>, Option<String>);
-
-impl ser::SerializeMap for MapBuilder {
-    type Ok = DaemonValue;
-    type Error = ValueError;
-    fn serialize_key<T: Serialize + ?Sized>(
-        &mut self,
-        key: &T,
-    ) -> std::result::Result<(), ValueError> {
-        self.1 = Some(match key.serialize(ValueSerializer)? {
-            DaemonValue::String(key) => key,
-            DaemonValue::Number(n) => n.to_string(),
-            DaemonValue::Bool(b) => b.to_string(),
-            _ => return Err(ValueError("map keys must be strings".into())),
-        });
-        Ok(())
-    }
-    fn serialize_value<T: Serialize + ?Sized>(
-        &mut self,
-        value: &T,
-    ) -> std::result::Result<(), ValueError> {
-        let key = self
-            .1
-            .take()
-            .ok_or_else(|| ValueError("value without a key".into()))?;
-        self.0.insert(key, value.serialize(ValueSerializer)?);
-        Ok(())
-    }
-    fn end(self) -> ValueResult {
-        Ok(DaemonValue::Object(self.0))
-    }
-}
-
-impl ser::SerializeStruct for MapBuilder {
-    type Ok = DaemonValue;
-    type Error = ValueError;
-    fn serialize_field<T: Serialize + ?Sized>(
-        &mut self,
-        key: &'static str,
-        value: &T,
-    ) -> std::result::Result<(), ValueError> {
-        self.0
-            .insert(key.to_owned(), value.serialize(ValueSerializer)?);
-        Ok(())
-    }
-    fn end(self) -> ValueResult {
-        Ok(DaemonValue::Object(self.0))
-    }
-}
-
-/// An enum variant with content, written as `{ variant: content }`.
-struct Variant<T>(&'static str, T);
-
-impl ser::SerializeTupleVariant for Variant<SeqBuilder> {
-    type Ok = DaemonValue;
-    type Error = ValueError;
-    fn serialize_field<T: Serialize + ?Sized>(
-        &mut self,
-        value: &T,
-    ) -> std::result::Result<(), ValueError> {
-        ser::SerializeSeq::serialize_element(&mut self.1, value)
-    }
-    fn end(self) -> ValueResult {
-        Ok(DaemonValue::Object(IndexMap::from([(
-            self.0.to_owned(),
-            ser::SerializeSeq::end(self.1)?,
-        )])))
-    }
-}
-
-impl ser::SerializeStructVariant for Variant<MapBuilder> {
-    type Ok = DaemonValue;
-    type Error = ValueError;
-    fn serialize_field<T: Serialize + ?Sized>(
-        &mut self,
-        key: &'static str,
-        value: &T,
-    ) -> std::result::Result<(), ValueError> {
-        ser::SerializeStruct::serialize_field(&mut self.1, key, value)
-    }
-    fn end(self) -> ValueResult {
-        Ok(DaemonValue::Object(IndexMap::from([(
-            self.0.to_owned(),
-            ser::SerializeStruct::end(self.1)?,
-        )])))
     }
 }
 
@@ -893,7 +601,7 @@ mod tests {
     }
 
     #[test]
-    fn writes_a_message_with_a_bigint_as_a_value() {
+    fn writes_a_message_with_a_bigint_as_message_pack() {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Message {
@@ -910,7 +618,8 @@ mod tests {
         };
 
         assert!(serde_json::to_string(&message).is_err());
-        let value = DaemonValue::from_serialize(&message).unwrap();
+        let payload = super::super::message_pack::encode(&message).unwrap();
+        let value: DaemonValue = super::super::message_pack::deserialize(&payload, None).unwrap();
         assert_eq!(value.get("runId").and_then(DaemonValue::as_str), Some("r"));
         assert_eq!(value.get("data"), Some(&DaemonValue::Array(vec![bigint])));
     }

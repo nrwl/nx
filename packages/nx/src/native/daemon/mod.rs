@@ -8,6 +8,7 @@ pub mod launcher;
 pub mod message_pack;
 pub mod messages;
 pub mod subscription;
+pub mod tap;
 pub mod to_js;
 pub mod value;
 

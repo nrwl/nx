@@ -14,9 +14,8 @@ use std::sync::Arc;
 use super::client::{
     DaemonClient, DaemonClientHooks, DaemonClientOptions, LogHandler, ProgressHandler,
 };
-use super::decode::validate;
 use super::error::DaemonClientError;
-use super::framing::{decode_value, describe_tail};
+use super::framing::{describe_tail, deserialize};
 use super::graph::hashing_graph;
 use super::launcher::DaemonLauncher;
 use super::messages::{
@@ -698,7 +697,8 @@ pub fn project_graph_for_hashing(
     graph: &External<DaemonProjectGraph>,
     executor_projects: HashMap<String, String>,
 ) -> Result<External<Arc<ProjectGraph>>> {
-    let response = decode_value(&graph.0).map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    let response: DaemonValue =
+        deserialize(&graph.0).map_err(|e| napi::Error::from_reason(e.to_string()))?;
     let project_graph = response
         .get("projectGraph")
         .ok_or_else(|| napi::Error::from_reason("The daemon sent no projectGraph"))?;
@@ -757,13 +757,13 @@ fn forward(callback: EventCallback) -> super::subscription::SubscriptionCallback
 fn to_js_event(event: SubscriptionEvent) -> NativeDaemonSubscriptionEvent {
     let (kind, data, code, message) = match event {
         // Checked here, off the JS thread, so its conversion there cannot fail.
-        SubscriptionEvent::Data(data) => match validate(&data) {
-            Ok(()) => ("data", Some(Payload(data)), None, None),
-            Err(message) => (
+        SubscriptionEvent::Data(data) => match deserialize::<serde::de::IgnoredAny>(&data) {
+            Ok(_) => ("data", Some(Payload(data)), None, None),
+            Err(error) => (
                 "error",
                 None,
                 Some(DaemonErrorCode::DaemonDeserialize),
-                Some(message),
+                Some(error.to_string()),
             ),
         },
         SubscriptionEvent::Error { code, message } => ("error", None, Some(code), Some(message)),

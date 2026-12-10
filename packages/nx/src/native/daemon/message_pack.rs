@@ -8,70 +8,877 @@
 //! and little-endian 64-bit words. Writing never emits references; a reader
 //! accepts plain MessagePack.
 
-use rmpv::Value;
-use serde::de::DeserializeOwned;
+use serde::de::{
+    self, DeserializeOwned, DeserializeSeed, EnumAccess, IntoDeserializer, MapAccess, SeqAccess,
+    VariantAccess, Visitor,
+};
+use serde::ser::{self, Serialize};
+use std::fmt;
 use std::io;
+use std::marker::PhantomData;
 
-use super::value::{DaemonValue, bigint_bytes};
+use super::value::BIGINT;
 
 pub const MESSAGE_PACK_MARKER: u8 = 0xC1;
 const BIGINT_EXTENSION: i8 = 1;
 const STRING_REF_EXTENSION: i8 = 2;
 
+/// Deeper than any message Nx sends, shallow enough to refuse a cycle.
+pub const MAX_DEPTH: usize = 512;
+
 fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 
-/// Reads a marked payload, resolving string references and BigInts. A
-/// reference copies its string, so `max_expanded` caps the bytes references
-/// may add. `None` leaves them uncapped, as `NX_MAX_MESSAGE_SIZE=0` does.
-pub fn decode(payload: &[u8], max_expanded: Option<u64>) -> io::Result<DaemonValue> {
-    if payload.first() != Some(&MESSAGE_PACK_MARKER) {
-        return Err(invalid(
-            "Not a MessagePack payload: it does not begin with the MessagePack marker",
-        ));
+#[derive(Debug)]
+pub struct Error(String);
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(&self.0)
     }
-    super::decode::decode_value(payload, max_expanded).map_err(invalid)
 }
 
-/// Reads a marked payload into `T`.
+impl std::error::Error for Error {}
+
+impl de::Error for Error {
+    fn custom<T: fmt::Display>(message: T) -> Self {
+        Error(message.to_string())
+    }
+}
+
+impl ser::Error for Error {
+    fn custom<T: fmt::Display>(message: T) -> Self {
+        Error(message.to_string())
+    }
+}
+
+fn error<T>(message: impl Into<String>) -> Result<T, Error> {
+    Err(Error(message.into()))
+}
+
+/// One value's header and the bytes it owns. A container's items follow it.
+#[derive(Clone, Copy)]
+pub enum Token<'a> {
+    Nil,
+    Bool(bool),
+    UInt(u64),
+    Int(i64),
+    Float(f64),
+    Str(&'a str),
+    Ref(usize),
+    /// A sign byte, then little-endian 64-bit words.
+    BigInt(&'a [u8]),
+    Bin(&'a [u8]),
+    Array(usize),
+    Map(usize),
+}
+
+/// The sign and words of a `Token::BigInt`.
+pub fn bigint_parts(bytes: &[u8]) -> (bool, Vec<u64>) {
+    (
+        bytes[0] != 0,
+        bytes[1..]
+            .chunks_exact(8)
+            .map(|word| u64::from_le_bytes(word.try_into().unwrap()))
+            .collect(),
+    )
+}
+
+pub struct Reader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    /// A reader past the marker.
+    pub fn new(payload: &'a [u8]) -> Result<Self, Error> {
+        match payload.first() {
+            Some(&MESSAGE_PACK_MARKER) => Ok(Self {
+                bytes: payload,
+                pos: 1,
+            }),
+            _ => error("Not a MessagePack payload: it does not begin with the MessagePack marker"),
+        }
+    }
+
+    /// Bytes left. Each value takes one at least, so a container claiming
+    /// more items than this is malformed and is not allocated for.
+    pub fn remaining(&self) -> usize {
+        self.bytes.len() - self.pos
+    }
+
+    pub fn finish(&self) -> Result<(), Error> {
+        match self.remaining() {
+            0 => Ok(()),
+            n => error(format!("MessagePack payload has {n} bytes after its value")),
+        }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn take(&mut self, n: usize) -> Result<&'a [u8], Error> {
+        let end = self
+            .pos
+            .checked_add(n)
+            .filter(|end| *end <= self.bytes.len())
+            .ok_or_else(|| Error("MessagePack payload ended early".into()))?;
+        let bytes = &self.bytes[self.pos..end];
+        self.pos = end;
+        Ok(bytes)
+    }
+
+    fn uint(&mut self, width: usize) -> Result<u64, Error> {
+        Ok(self
+            .take(width)?
+            .iter()
+            .fold(0, |acc, b| (acc << 8) | u64::from(*b)))
+    }
+
+    fn len(&mut self, width: usize) -> Result<usize, Error> {
+        Ok(self.uint(width)? as usize)
+    }
+
+    fn str(&mut self, len: usize) -> Result<&'a str, Error> {
+        std::str::from_utf8(self.take(len)?)
+            .map_err(|_| Error("MessagePack string is not valid UTF-8".into()))
+    }
+
+    fn fixed<const N: usize>(&mut self) -> Result<[u8; N], Error> {
+        Ok(self.take(N)?.try_into().unwrap())
+    }
+
+    pub fn token(&mut self) -> Result<Token<'a>, Error> {
+        let b = self.take(1)?[0];
+        Ok(match b {
+            0x00..=0x7f => Token::UInt(u64::from(b)),
+            0x80..=0x8f => Token::Map(usize::from(b & 0x0f)),
+            0x90..=0x9f => Token::Array(usize::from(b & 0x0f)),
+            0xa0..=0xbf => Token::Str(self.str(usize::from(b & 0x1f))?),
+            0xc0 => Token::Nil,
+            0xc1 => return error("Invalid MessagePack byte 0xc1"),
+            0xc2 => Token::Bool(false),
+            0xc3 => Token::Bool(true),
+            0xc4..=0xc6 => {
+                let len = self.len(1 << (b - 0xc4))?;
+                Token::Bin(self.take(len)?)
+            }
+            0xc7..=0xc9 => {
+                let len = self.len(1 << (b - 0xc7))?;
+                self.ext(len)?
+            }
+            0xca => Token::Float(f64::from(f32::from_be_bytes(self.fixed()?))),
+            0xcb => Token::Float(f64::from_be_bytes(self.fixed()?)),
+            0xcc..=0xcf => Token::UInt(self.uint(1 << (b - 0xcc))?),
+            0xd0 => Token::Int(i64::from(i8::from_be_bytes(self.fixed()?))),
+            0xd1 => Token::Int(i64::from(i16::from_be_bytes(self.fixed()?))),
+            0xd2 => Token::Int(i64::from(i32::from_be_bytes(self.fixed()?))),
+            0xd3 => Token::Int(i64::from_be_bytes(self.fixed()?)),
+            0xd4..=0xd8 => self.ext(1 << (b - 0xd4))?,
+            0xd9..=0xdb => {
+                let len = self.len(1 << (b - 0xd9))?;
+                Token::Str(self.str(len)?)
+            }
+            0xdc => Token::Array(self.len(2)?),
+            0xdd => Token::Array(self.len(4)?),
+            0xde => Token::Map(self.len(2)?),
+            0xdf => Token::Map(self.len(4)?),
+            0xe0..=0xff => Token::Int(i64::from(b as i8)),
+        })
+    }
+
+    fn ext(&mut self, len: usize) -> Result<Token<'a>, Error> {
+        let kind = self.take(1)?[0] as i8;
+        let data = self.take(len)?;
+        match kind {
+            STRING_REF_EXTENSION if matches!(len, 1 | 2 | 4) => Ok(Token::Ref(
+                data.iter().fold(0, |acc, b| (acc << 8) | usize::from(*b)),
+            )),
+            STRING_REF_EXTENSION => error("Malformed string reference in MessagePack payload"),
+            BIGINT_EXTENSION if len > 1 && (len - 1).is_multiple_of(8) => Ok(Token::BigInt(data)),
+            BIGINT_EXTENSION => error("Malformed BigInt in MessagePack payload"),
+            kind => error(format!("Unknown MessagePack extension type {kind}")),
+        }
+    }
+}
+
+/// Reads a marked payload into `T`. A reference copies its string when `T`
+/// owns it, so `max_expanded` caps the bytes references may add. `None`
+/// leaves them uncapped, as `NX_MAX_MESSAGE_SIZE=0` does.
 pub fn deserialize<T: DeserializeOwned>(
     payload: &[u8],
     max_expanded: Option<u64>,
-) -> io::Result<T> {
-    decode(payload, max_expanded)?
-        .deserialize_into()
-        .map_err(|e| invalid(e.to_string()))
+) -> Result<T, Error> {
+    deserialize_seed(payload, max_expanded, PhantomData::<T>)
+}
+
+pub fn deserialize_seed<'a, S: DeserializeSeed<'a>>(
+    payload: &'a [u8],
+    max_expanded: Option<u64>,
+    seed: S,
+) -> Result<S::Value, Error> {
+    let mut deserializer = Deserializer {
+        reader: Reader::new(payload)?,
+        literals: Vec::new(),
+        budget: max_expanded.unwrap_or(u64::MAX),
+        depth: 0,
+    };
+    let value = seed.deserialize(&mut deserializer)?;
+    deserializer.reader.finish()?;
+    Ok(value)
+}
+
+/// Reads a payload as serde values. Strings borrow from it. A BigInt arrives
+/// as a newtype struct around its extension bytes, which `DaemonValue` reads.
+pub struct Deserializer<'a> {
+    reader: Reader<'a>,
+    literals: Vec<&'a str>,
+    budget: u64,
+    depth: usize,
+}
+
+impl<'a> Deserializer<'a> {
+    fn reference(&mut self, index: usize) -> Result<&'a str, Error> {
+        let s = *self.literals.get(index).ok_or_else(|| {
+            Error(format!(
+                "MessagePack string reference {index} points past the {} strings read so far",
+                self.literals.len()
+            ))
+        })?;
+        self.budget = self.budget.checked_sub(s.len() as u64).ok_or_else(|| {
+            Error("MessagePack string references expand past the maximum message size".into())
+        })?;
+        Ok(s)
+    }
+
+    fn string(&mut self, token: Token<'a>) -> Result<Option<&'a str>, Error> {
+        match token {
+            Token::Str(s) => {
+                self.literals.push(s);
+                Ok(Some(s))
+            }
+            Token::Ref(index) => self.reference(index).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    fn nested<V>(&mut self, read: impl FnOnce(&mut Self) -> Result<V, Error>) -> Result<V, Error> {
+        if self.depth >= MAX_DEPTH {
+            return error(format!(
+                "MessagePack payload is nested deeper than {MAX_DEPTH} levels"
+            ));
+        }
+        self.depth += 1;
+        let value = read(self)?;
+        self.depth -= 1;
+        Ok(value)
+    }
+}
+
+impl<'de> de::Deserializer<'de> for &mut Deserializer<'de> {
+    type Error = Error;
+
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        let token = self.reader.token()?;
+        match token {
+            Token::Nil => visitor.visit_unit(),
+            Token::Bool(b) => visitor.visit_bool(b),
+            Token::UInt(n) => visitor.visit_u64(n),
+            Token::Int(n) => visitor.visit_i64(n),
+            Token::Float(n) => visitor.visit_f64(n),
+            Token::Str(_) | Token::Ref(_) => {
+                let s = self.string(token)?.unwrap();
+                visitor.visit_borrowed_str(s)
+            }
+            Token::BigInt(bytes) => visitor
+                .visit_newtype_struct(de::value::BorrowedBytesDeserializer::<Error>::new(bytes)),
+            Token::Bin(bytes) => visitor.visit_borrowed_bytes(bytes),
+            Token::Array(len) => self.nested(|de| {
+                let mut seq = Seq { de, left: len };
+                let value = visitor.visit_seq(&mut seq)?;
+                match seq.left {
+                    0 => Ok(value),
+                    _ => error("MessagePack array has more items than were read"),
+                }
+            }),
+            Token::Map(len) => self.nested(|de| {
+                let mut map = Map { de, left: len };
+                let value = visitor.visit_map(&mut map)?;
+                match map.left {
+                    0 => Ok(value),
+                    _ => error("MessagePack map has more entries than were read"),
+                }
+            }),
+        }
+    }
+
+    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if self.reader.peek() == Some(0xc0) {
+            self.reader.take(1)?;
+            visitor.visit_none()
+        } else {
+            visitor.visit_some(self)
+        }
+    }
+
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, Error> {
+        visitor.visit_newtype_struct(self)
+    }
+
+    /// A unit variant is its name; any other variant is a map of its name to
+    /// its content.
+    fn deserialize_enum<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        _variants: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Error> {
+        let token = self.reader.token()?;
+        if let Some(name) = self.string(token)? {
+            return visitor.visit_enum(name.into_deserializer());
+        }
+        match token {
+            Token::Map(1) => self.nested(|de| visitor.visit_enum(de)),
+            _ => error("A MessagePack enum must be a string or a map with one entry"),
+        }
+    }
+
+    fn is_human_readable(&self) -> bool {
+        false
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf unit unit_struct seq tuple tuple_struct map struct
+        identifier ignored_any
+    }
+}
+
+struct Seq<'d, 'de> {
+    de: &'d mut Deserializer<'de>,
+    left: usize,
+}
+
+impl<'de> SeqAccess<'de> for Seq<'_, 'de> {
+    type Error = Error;
+
+    fn next_element_seed<T: DeserializeSeed<'de>>(
+        &mut self,
+        seed: T,
+    ) -> Result<Option<T::Value>, Error> {
+        if self.left == 0 {
+            return Ok(None);
+        }
+        self.left -= 1;
+        seed.deserialize(&mut *self.de).map(Some)
+    }
+
+    fn size_hint(&self) -> Option<usize> {
+        Some(self.left.min(self.de.reader.remaining()))
+    }
+}
+
+struct Map<'d, 'de> {
+    de: &'d mut Deserializer<'de>,
+    left: usize,
+}
+
+impl<'de> MapAccess<'de> for Map<'_, 'de> {
+    type Error = Error;
+
+    fn next_key_seed<K: DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, Error> {
+        if self.left == 0 {
+            return Ok(None);
+        }
+        self.left -= 1;
+        seed.deserialize(&mut *self.de).map(Some)
+    }
+
+    fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, Error> {
+        seed.deserialize(&mut *self.de)
+    }
+
+    fn size_hint(&self) -> Option<usize> {
+        Some(self.left.min(self.de.reader.remaining() / 2))
+    }
+}
+
+impl<'de> EnumAccess<'de> for &mut Deserializer<'de> {
+    type Error = Error;
+    type Variant = Self;
+
+    fn variant_seed<V: DeserializeSeed<'de>>(self, seed: V) -> Result<(V::Value, Self), Error> {
+        let variant = seed.deserialize(&mut *self)?;
+        Ok((variant, self))
+    }
+}
+
+impl<'de> VariantAccess<'de> for &mut Deserializer<'de> {
+    type Error = Error;
+
+    fn unit_variant(self) -> Result<(), Error> {
+        de::Deserialize::deserialize(self)
+    }
+
+    fn newtype_variant_seed<T: DeserializeSeed<'de>>(self, seed: T) -> Result<T::Value, Error> {
+        seed.deserialize(self)
+    }
+
+    fn tuple_variant<V: Visitor<'de>>(self, _len: usize, visitor: V) -> Result<V::Value, Error> {
+        de::Deserializer::deserialize_seq(self, visitor)
+    }
+
+    fn struct_variant<V: Visitor<'de>>(
+        self,
+        _fields: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Error> {
+        de::Deserializer::deserialize_map(self, visitor)
+    }
 }
 
 /// Writes `value` as a marked payload.
-pub fn encode(value: &DaemonValue) -> io::Result<Vec<u8>> {
+pub fn encode<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Error> {
     let mut out = vec![MESSAGE_PACK_MARKER];
-    rmpv::encode::write_value(&mut out, &to_message_pack(value))?;
+    write(&mut out, value)?;
     Ok(out)
 }
 
-/// As the JS encoder writes it: integers that a number holds exactly as
-/// integers, other numbers as doubles.
-fn to_message_pack(value: &DaemonValue) -> Value {
-    match value {
-        DaemonValue::Null => Value::Nil,
-        DaemonValue::Bool(b) => Value::Boolean(*b),
-        DaemonValue::Number(n) if n.fract() == 0.0 && n.abs() < 9_007_199_254_740_992.0 => {
-            Value::from(*n as i64)
+/// Appends `value` with no marker.
+pub fn write<T: Serialize + ?Sized>(out: &mut Vec<u8>, value: &T) -> Result<(), Error> {
+    value.serialize(&mut Serializer { out, bigint: false })
+}
+
+/// Writes as the JS encoder does: numbers that are exact integers as
+/// integers, other numbers as doubles, and no string references.
+pub struct Serializer<'o> {
+    out: &'o mut Vec<u8>,
+    /// The next bytes are a BigInt's, so they become the extension.
+    bigint: bool,
+}
+
+impl Serializer<'_> {
+    fn uint(&mut self, n: u64) {
+        match n {
+            0..=0x7f => self.out.push(n as u8),
+            0x80..=0xff => self.out.extend_from_slice(&[0xcc, n as u8]),
+            0x100..=0xffff => {
+                self.out.push(0xcd);
+                self.out.extend_from_slice(&(n as u16).to_be_bytes());
+            }
+            0x1_0000..=0xffff_ffff => {
+                self.out.push(0xce);
+                self.out.extend_from_slice(&(n as u32).to_be_bytes());
+            }
+            _ => {
+                self.out.push(0xcf);
+                self.out.extend_from_slice(&n.to_be_bytes());
+            }
         }
-        DaemonValue::Number(n) => Value::F64(*n),
-        DaemonValue::BigInt { negative, words } => {
-            Value::Ext(BIGINT_EXTENSION, bigint_bytes(*negative, words))
+    }
+
+    fn int(&mut self, n: i64) {
+        match n {
+            0.. => self.uint(n as u64),
+            -32..=-1 => self.out.push(n as i8 as u8),
+            -0x80..=-33 => self.out.extend_from_slice(&[0xd0, n as i8 as u8]),
+            -0x8000..=-0x81 => {
+                self.out.push(0xd1);
+                self.out.extend_from_slice(&(n as i16).to_be_bytes());
+            }
+            -0x8000_0000..=-0x8001 => {
+                self.out.push(0xd2);
+                self.out.extend_from_slice(&(n as i32).to_be_bytes());
+            }
+            _ => {
+                self.out.push(0xd3);
+                self.out.extend_from_slice(&n.to_be_bytes());
+            }
         }
-        DaemonValue::String(s) => Value::from(s.as_str()),
-        DaemonValue::Array(items) => Value::Array(items.iter().map(to_message_pack).collect()),
-        DaemonValue::Object(entries) => Value::Map(
-            entries
-                .iter()
-                .map(|(key, value)| (Value::from(key.as_str()), to_message_pack(value)))
-                .collect(),
-        ),
+    }
+
+    fn float(&mut self, n: f64) {
+        if n.fract() == 0.0 && n.abs() < 9_007_199_254_740_992.0 {
+            self.int(n as i64);
+        } else {
+            self.out.push(0xcb);
+            self.out.extend_from_slice(&n.to_be_bytes());
+        }
+    }
+
+    fn sized(
+        &mut self,
+        len: usize,
+        fix: Option<(u8, usize)>,
+        markers: [u8; 3],
+    ) -> Result<(), Error> {
+        match (fix, len) {
+            (Some((base, max)), _) if len <= max => self.out.push(base | len as u8),
+            (_, 0..=0xff) if markers[0] != 0 => {
+                self.out.extend_from_slice(&[markers[0], len as u8])
+            }
+            (_, 0..=0xffff) => {
+                self.out.push(markers[1]);
+                self.out.extend_from_slice(&(len as u16).to_be_bytes());
+            }
+            _ => {
+                let len = u32::try_from(len).map_err(|_| {
+                    Error("MessagePack cannot hold more than 2^32 - 1 items".into())
+                })?;
+                self.out.push(markers[2]);
+                self.out.extend_from_slice(&len.to_be_bytes());
+            }
+        }
+        Ok(())
+    }
+
+    fn str(&mut self, s: &str) -> Result<(), Error> {
+        self.sized(s.len(), Some((0xa0, 31)), [0xd9, 0xda, 0xdb])?;
+        self.out.extend_from_slice(s.as_bytes());
+        Ok(())
+    }
+
+    fn bin(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        self.sized(bytes.len(), None, [0xc4, 0xc5, 0xc6])?;
+        self.out.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    fn ext(&mut self, kind: i8, data: &[u8]) -> Result<(), Error> {
+        match data.len() {
+            1 => self.out.push(0xd4),
+            2 => self.out.push(0xd5),
+            4 => self.out.push(0xd6),
+            8 => self.out.push(0xd7),
+            16 => self.out.push(0xd8),
+            len => self.sized(len, None, [0xc7, 0xc8, 0xc9])?,
+        }
+        self.out.push(kind as u8);
+        self.out.extend_from_slice(data);
+        Ok(())
+    }
+
+    fn container(&mut self, kind: Container, len: Option<usize>) -> Result<Compound<'_>, Error> {
+        let (fix, markers) = match kind {
+            Container::Array => (0x90, [0, 0xdc, 0xdd]),
+            Container::Map => (0x80, [0, 0xde, 0xdf]),
+        };
+        let patch_at = match len {
+            Some(len) => {
+                self.sized(len, Some((fix, 15)), markers)?;
+                None
+            }
+            // An unknown length takes the widest header, filled in at the end.
+            None => {
+                self.out.push(markers[2]);
+                self.out.extend_from_slice(&[0; 4]);
+                Some(self.out.len() - 4)
+            }
+        };
+        Ok(Compound {
+            ser: Serializer {
+                out: &mut *self.out,
+                bigint: false,
+            },
+            declared: len,
+            patch_at,
+            count: 0,
+        })
+    }
+
+    fn variant(&mut self, variant: &str) -> Result<(), Error> {
+        self.out.push(0x81);
+        self.str(variant)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Container {
+    Array,
+    Map,
+}
+
+pub struct Compound<'s> {
+    ser: Serializer<'s>,
+    declared: Option<usize>,
+    patch_at: Option<usize>,
+    count: usize,
+}
+
+impl Compound<'_> {
+    fn element<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
+        self.count += 1;
+        value.serialize(&mut self.ser)
+    }
+
+    fn end(self) -> Result<(), Error> {
+        if let Some(at) = self.patch_at {
+            let count = u32::try_from(self.count)
+                .map_err(|_| Error("MessagePack cannot hold more than 2^32 - 1 items".into()))?;
+            self.ser.out[at..at + 4].copy_from_slice(&count.to_be_bytes());
+        } else if self.declared != Some(self.count) {
+            return error(format!(
+                "Wrote {} items where {:?} were declared",
+                self.count, self.declared
+            ));
+        }
+        Ok(())
+    }
+}
+impl<'s> ser::Serializer for &'s mut Serializer<'_> {
+    type Ok = ();
+    type Error = Error;
+    type SerializeSeq = Compound<'s>;
+    type SerializeTuple = Compound<'s>;
+    type SerializeTupleStruct = Compound<'s>;
+    type SerializeTupleVariant = Compound<'s>;
+    type SerializeMap = Compound<'s>;
+    type SerializeStruct = Compound<'s>;
+    type SerializeStructVariant = Compound<'s>;
+
+    fn is_human_readable(&self) -> bool {
+        false
+    }
+
+    fn serialize_bool(self, b: bool) -> Result<(), Error> {
+        self.out.push(if b { 0xc3 } else { 0xc2 });
+        Ok(())
+    }
+    fn serialize_i8(self, n: i8) -> Result<(), Error> {
+        self.int(i64::from(n));
+        Ok(())
+    }
+    fn serialize_i16(self, n: i16) -> Result<(), Error> {
+        self.int(i64::from(n));
+        Ok(())
+    }
+    fn serialize_i32(self, n: i32) -> Result<(), Error> {
+        self.int(i64::from(n));
+        Ok(())
+    }
+    fn serialize_i64(self, n: i64) -> Result<(), Error> {
+        self.int(n);
+        Ok(())
+    }
+    fn serialize_u8(self, n: u8) -> Result<(), Error> {
+        self.uint(u64::from(n));
+        Ok(())
+    }
+    fn serialize_u16(self, n: u16) -> Result<(), Error> {
+        self.uint(u64::from(n));
+        Ok(())
+    }
+    fn serialize_u32(self, n: u32) -> Result<(), Error> {
+        self.uint(u64::from(n));
+        Ok(())
+    }
+    fn serialize_u64(self, n: u64) -> Result<(), Error> {
+        self.uint(n);
+        Ok(())
+    }
+    fn serialize_f32(self, n: f32) -> Result<(), Error> {
+        self.float(f64::from(n));
+        Ok(())
+    }
+    fn serialize_f64(self, n: f64) -> Result<(), Error> {
+        self.float(n);
+        Ok(())
+    }
+    fn serialize_char(self, c: char) -> Result<(), Error> {
+        self.str(c.encode_utf8(&mut [0; 4]))
+    }
+    fn serialize_str(self, s: &str) -> Result<(), Error> {
+        self.str(s)
+    }
+    fn serialize_bytes(self, bytes: &[u8]) -> Result<(), Error> {
+        if std::mem::take(&mut self.bigint) {
+            self.ext(BIGINT_EXTENSION, bytes)
+        } else {
+            self.bin(bytes)
+        }
+    }
+    fn serialize_none(self) -> Result<(), Error> {
+        self.out.push(0xc0);
+        Ok(())
+    }
+    fn serialize_some<T: Serialize + ?Sized>(self, value: &T) -> Result<(), Error> {
+        value.serialize(self)
+    }
+    fn serialize_unit(self) -> Result<(), Error> {
+        self.out.push(0xc0);
+        Ok(())
+    }
+    fn serialize_unit_struct(self, _name: &'static str) -> Result<(), Error> {
+        self.out.push(0xc0);
+        Ok(())
+    }
+    fn serialize_unit_variant(
+        self,
+        _name: &'static str,
+        _index: u32,
+        variant: &'static str,
+    ) -> Result<(), Error> {
+        self.str(variant)
+    }
+    fn serialize_newtype_struct<T: Serialize + ?Sized>(
+        self,
+        name: &'static str,
+        value: &T,
+    ) -> Result<(), Error> {
+        self.bigint = name == BIGINT;
+        value.serialize(&mut *self)?;
+        if std::mem::take(&mut self.bigint) {
+            return error("A BigInt must be written as its extension bytes");
+        }
+        Ok(())
+    }
+    fn serialize_newtype_variant<T: Serialize + ?Sized>(
+        self,
+        _name: &'static str,
+        _index: u32,
+        variant: &'static str,
+        value: &T,
+    ) -> Result<(), Error> {
+        self.variant(variant)?;
+        value.serialize(self)
+    }
+    fn serialize_seq(self, len: Option<usize>) -> Result<Compound<'s>, Error> {
+        self.container(Container::Array, len)
+    }
+    fn serialize_tuple(self, len: usize) -> Result<Compound<'s>, Error> {
+        self.container(Container::Array, Some(len))
+    }
+    fn serialize_tuple_struct(
+        self,
+        _name: &'static str,
+        len: usize,
+    ) -> Result<Compound<'s>, Error> {
+        self.container(Container::Array, Some(len))
+    }
+    fn serialize_tuple_variant(
+        self,
+        _name: &'static str,
+        _index: u32,
+        variant: &'static str,
+        len: usize,
+    ) -> Result<Compound<'s>, Error> {
+        self.variant(variant)?;
+        self.container(Container::Array, Some(len))
+    }
+    fn serialize_map(self, len: Option<usize>) -> Result<Compound<'s>, Error> {
+        self.container(Container::Map, len)
+    }
+    fn serialize_struct(self, _name: &'static str, len: usize) -> Result<Compound<'s>, Error> {
+        self.container(Container::Map, Some(len))
+    }
+    fn serialize_struct_variant(
+        self,
+        _name: &'static str,
+        _index: u32,
+        variant: &'static str,
+        len: usize,
+    ) -> Result<Compound<'s>, Error> {
+        self.variant(variant)?;
+        self.container(Container::Map, Some(len))
+    }
+}
+
+impl ser::SerializeSeq for Compound<'_> {
+    type Ok = ();
+    type Error = Error;
+    fn serialize_element<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
+        self.element(value)
+    }
+    fn end(self) -> Result<(), Error> {
+        Compound::end(self)
+    }
+}
+
+impl ser::SerializeTuple for Compound<'_> {
+    type Ok = ();
+    type Error = Error;
+    fn serialize_element<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
+        self.element(value)
+    }
+    fn end(self) -> Result<(), Error> {
+        Compound::end(self)
+    }
+}
+
+impl ser::SerializeTupleStruct for Compound<'_> {
+    type Ok = ();
+    type Error = Error;
+    fn serialize_field<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
+        self.element(value)
+    }
+    fn end(self) -> Result<(), Error> {
+        Compound::end(self)
+    }
+}
+
+impl ser::SerializeTupleVariant for Compound<'_> {
+    type Ok = ();
+    type Error = Error;
+    fn serialize_field<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
+        self.element(value)
+    }
+    fn end(self) -> Result<(), Error> {
+        Compound::end(self)
+    }
+}
+
+impl ser::SerializeMap for Compound<'_> {
+    type Ok = ();
+    type Error = Error;
+    fn serialize_key<T: Serialize + ?Sized>(&mut self, key: &T) -> Result<(), Error> {
+        self.element(key)
+    }
+    fn serialize_value<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
+        value.serialize(&mut self.ser)
+    }
+    fn end(self) -> Result<(), Error> {
+        Compound::end(self)
+    }
+}
+
+impl ser::SerializeStruct for Compound<'_> {
+    type Ok = ();
+    type Error = Error;
+    fn serialize_field<T: Serialize + ?Sized>(
+        &mut self,
+        key: &'static str,
+        value: &T,
+    ) -> Result<(), Error> {
+        self.element(key)?;
+        value.serialize(&mut self.ser)
+    }
+    fn end(self) -> Result<(), Error> {
+        Compound::end(self)
+    }
+}
+
+impl ser::SerializeStructVariant for Compound<'_> {
+    type Ok = ();
+    type Error = Error;
+    fn serialize_field<T: Serialize + ?Sized>(
+        &mut self,
+        key: &'static str,
+        value: &T,
+    ) -> Result<(), Error> {
+        self.element(key)?;
+        value.serialize(&mut self.ser)
+    }
+    fn end(self) -> Result<(), Error> {
+        Compound::end(self)
     }
 }
 
@@ -327,6 +1134,11 @@ impl<'a> Scanner<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::daemon::value::DaemonValue;
+
+    fn decode(payload: &[u8], max_expanded: Option<u64>) -> Result<DaemonValue, Error> {
+        deserialize(payload, max_expanded)
+    }
 
     fn marked(bytes: &[u8]) -> Vec<u8> {
         let mut out = vec![MESSAGE_PACK_MARKER];
@@ -546,6 +1358,81 @@ mod tests {
         assert!(
             decode(&marked(&[0xd4, 0x09, 0x00]), None).is_err(),
             "unknown extension"
+        );
+    }
+
+    #[test]
+    fn writes_numbers_as_the_js_encoder_does() {
+        assert_eq!(encode(&1.0f64).unwrap(), [MESSAGE_PACK_MARKER, 0x01]);
+        assert_eq!(encode(&-1i64).unwrap(), [MESSAGE_PACK_MARKER, 0xff]);
+        assert_eq!(
+            encode(&300u32).unwrap(),
+            [MESSAGE_PACK_MARKER, 0xcd, 0x01, 0x2c]
+        );
+        assert_eq!(
+            encode(&0.5f64).unwrap(),
+            [MESSAGE_PACK_MARKER, 0xcb, 0x3f, 0xe0, 0, 0, 0, 0, 0, 0]
+        );
+    }
+
+    #[test]
+    fn writes_a_map_of_unknown_length() {
+        #[derive(serde::Serialize, serde::Deserialize, PartialEq, Debug)]
+        struct Inner {
+            b: u8,
+        }
+        // `flatten` makes serde write a map without declaring its length.
+        #[derive(serde::Serialize, serde::Deserialize, PartialEq, Debug)]
+        struct Outer {
+            a: String,
+            #[serde(flatten)]
+            inner: Inner,
+        }
+        let outer = Outer {
+            a: "x".into(),
+            inner: Inner { b: 2 },
+        };
+        let payload = encode(&outer).unwrap();
+        assert_eq!(payload[1], 0xdf);
+        assert_eq!(deserialize::<Outer>(&payload, None).unwrap(), outer);
+    }
+
+    #[test]
+    fn reads_typed_values_without_an_intermediate_value() {
+        #[derive(serde::Deserialize, PartialEq, Debug)]
+        #[serde(rename_all = "camelCase")]
+        enum Kind {
+            Lib,
+            App,
+        }
+        #[derive(serde::Deserialize, PartialEq, Debug)]
+        struct Node<'a> {
+            name: &'a str,
+            kind: Kind,
+            tags: Option<Vec<String>>,
+        }
+        // [{"name":"a","kind":"lib","tags":null},{"name":ref "a"... }]
+        let payload = marked(&[
+            0x92, 0x83, 0xa4, b'n', b'a', b'm', b'e', 0xa1, b'a', 0xa4, b'k', b'i', b'n', b'd',
+            0xa3, b'l', b'i', b'b', 0xa4, b't', b'a', b'g', b's', 0xc0, 0x83, 0xd4, 0x02, 0x00,
+            0xd4, 0x02, 0x01, 0xd4, 0x02, 0x02, 0xa3, b'a', b'p', b'p', 0xd4, 0x02, 0x04, 0x91,
+            0xd4, 0x02, 0x03,
+        ]);
+        let nodes: Vec<Node> = deserialize_seed(&payload, None, PhantomData).unwrap();
+        assert_eq!(
+            nodes,
+            [
+                Node {
+                    name: "a",
+                    kind: Kind::Lib,
+                    tags: None
+                },
+                Node {
+                    name: "a",
+                    kind: Kind::App,
+                    tags: Some(vec!["lib".into()])
+                },
+            ]
         );
     }
 
