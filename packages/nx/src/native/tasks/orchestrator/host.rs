@@ -478,22 +478,10 @@ impl HostCalls<'_> {
             .await
     }
 
-    /// With `start`, fires `scheduleTask` for its schedule and `startTasks` for
-    /// every hit; then asks the daemon whether the outputs of `check` are on disk
-    pub async fn start_cache_hits(
-        &self,
-        task_ids: &[String],
-        start: Option<(usize, &[String], f64)>,
-        check: &[String],
-    ) -> anyhow::Result<Option<Vec<bool>>> {
-        let start = start.map(|(group_id, schedule, start_time)| {
-            json!({ "groupId": group_id, "schedule": schedule, "startTime": start_time })
-        });
-        self.call(
-            "startCacheHits",
-            json!({ "taskIds": task_ids, "start": start, "check": check }),
-        )
-        .await
+    /// Whether the daemon has each task's outputs on disk; none without a daemon
+    pub async fn outputs_match(&self, task_ids: &[String]) -> anyhow::Result<Option<Vec<bool>>> {
+        self.call("outputsMatch", json!({ "taskIds": task_ids }))
+            .await
     }
 
     /// The TUI's estimated timings
