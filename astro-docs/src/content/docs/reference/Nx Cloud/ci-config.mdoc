@@ -666,7 +666,7 @@ Step summaries work differently from GitHub Actions in these ways:
 
 Nx Cloud CI doesn't support these yet:
 
-- Events other than push, pull request, and merge group, including `schedule` and `workflow_dispatch`.
+- Events other than push, pull request, merge group, and schedule, such as `workflow_dispatch`.
 - `strategy.matrix`, `concurrency`, `services`, and job `outputs`.
 - Docker container actions. Actions using `node20`, `node24`, or `composite` work, see [use GitHub Actions in Nx Cloud CI](/docs/kb/nx-cloud-ci-github-actions).
 - Actions that need GitHub's artifact service, such as `actions/upload-artifact`.
