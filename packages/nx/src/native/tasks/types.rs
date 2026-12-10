@@ -282,11 +282,11 @@ pub(crate) const ALWAYS_ON_WORKSPACE_FILES: [&str; 3] = [
 /// instead of once per task that references it.
 #[derive(Default)]
 pub struct InstructionPool {
-    ids: DashMap<HashInstruction, u32>,
+    ids: DashMap<HashInstruction, u32, hashbrown::hash_map::DefaultHashBuilder>,
     items: DashMap<u32, HashInstruction>,
     /// Split brace alternatives, declared globs and records from different
     /// handles can all produce the same text in otherwise distinct groups.
-    disk_globs: DashMap<Arc<str>, ()>,
+    disk_globs: DashMap<Arc<str>, (), hashbrown::hash_map::DefaultHashBuilder>,
     /// Compact display labels shared by every task that references the instruction.
     labels: DashMap<u32, Arc<str>>,
     flags: DashMap<u32, InstructionFlags>,
@@ -307,12 +307,15 @@ impl InstructionPool {
         }
         if let HashInstruction::IgnoredFileSet { globs, .. } = &mut instruction {
             for glob in Arc::make_mut(globs) {
-                *glob = self
-                    .disk_globs
-                    .entry(glob.clone())
-                    .or_insert(())
-                    .key()
-                    .clone();
+                // Most globs are already pooled; `entry` would write-lock their shard.
+                let pooled = self.disk_globs.get(glob).map(|hit| hit.key().clone());
+                *glob = pooled.unwrap_or_else(|| {
+                    self.disk_globs
+                        .entry(glob.clone())
+                        .or_insert(())
+                        .key()
+                        .clone()
+                });
             }
         }
         match self.ids.entry(instruction) {

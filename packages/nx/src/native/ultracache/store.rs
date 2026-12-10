@@ -259,23 +259,30 @@ impl UltracacheConfigurationStore {
             let rows: Vec<(String, String)> = self.db.lock().unwrap().query_map(
                 "SELECT task_id, entry FROM io_snapshot_entries WHERE commit_sha = ?1 AND fetched_at = ?2 AND task_id IN rarray(?3)",
                 (&resolution.requested_commit, resolution.fetched_at, ids), |row| Ok((row.get(0)?, row.get(1)?)))?;
+            let mut lists = Vec::with_capacity(rows.len());
             for (id, json) in rows {
                 let entry: LegacyEntry = serde_json::from_str(&json).with_context(|| {
                     format!("parsing the stored Ultracache configuration of {id}")
                 })?;
-                let mut inputs: Vec<Arc<str>> = entry
+                let inputs: Vec<u32> = entry
                     .inputs
                     .into_iter()
                     .map(|glob| {
-                        if let Some(shared) = cache.legacy_globs.get(glob.as_str()) {
-                            return shared.clone();
+                        if let Some(&index) = cache.legacy_globs.get(glob.as_str()) {
+                            return index;
                         }
                         let shared: Arc<str> = glob.into();
-                        cache.legacy_globs.insert(shared.clone());
-                        shared
+                        let index = cache.globs.len() as u32;
+                        Arc::make_mut(&mut cache.globs).push(shared.clone());
+                        cache.legacy_globs.insert(shared, index);
+                        index
                     })
                     .collect();
-                inputs.sort_unstable();
+                lists.push((id, inputs));
+            }
+            let ranks = text_ranks(&cache.globs, &lists);
+            for (id, mut inputs) in lists {
+                inputs.sort_unstable_by_key(|&glob| ranks[glob as usize]);
                 inputs.dedup();
                 cache.tasks.insert(id, Some(inputs.into()));
             }
@@ -297,7 +304,7 @@ impl UltracacheConfigurationStore {
                 rows.len() == needed.len(),
                 "missing stored Ultracache artifact"
             );
-            let mut glob_ids = HashSet::new();
+            let mut glob_ids = hashbrown::HashSet::new();
             let mut artifacts = Vec::with_capacity(rows.len());
             for (id, bytes) in rows {
                 let (words, trailing) = bytes.as_chunks::<4>();
@@ -307,7 +314,7 @@ impl UltracacheConfigurationStore {
                     inputs
                         .iter()
                         .copied()
-                        .filter(|g| !cache.globs.contains_key(g)),
+                        .filter(|g| !cache.glob_ids.contains_key(g)),
                 );
                 artifacts.push((id, inputs));
             }
@@ -319,17 +326,22 @@ impl UltracacheConfigurationStore {
                     rows.len() == glob_ids.len(),
                     "missing stored Ultracache glob"
                 );
-                cache
-                    .globs
-                    .extend(rows.into_iter().map(|(id, glob)| (id, glob.into())));
+                let globs = Arc::make_mut(&mut cache.globs);
+                for (id, glob) in rows {
+                    cache.glob_ids.insert(id, globs.len() as u32);
+                    globs.push(glob.into());
+                }
             }
-            // Sort each newly requested artifact independently. Small or repeated
-            // requests never rebuild the glob dictionary already held by the handle.
+            artifacts.par_iter_mut().for_each(|(_, inputs)| {
+                for glob in inputs {
+                    *glob = cache.glob_ids[glob];
+                }
+            });
+            let ranks = text_ranks(&cache.globs, &artifacts);
             let lists: Vec<_> = artifacts
                 .into_par_iter()
-                .map(|(id, ids)| {
-                    let mut inputs: Vec<_> = ids.iter().map(|g| cache.globs[g].clone()).collect();
-                    inputs.sort_unstable();
+                .map(|(id, mut inputs)| {
+                    inputs.sort_unstable_by_key(|&glob| ranks[glob as usize]);
                     (id, Arc::<[_]>::from(inputs))
                 })
                 .collect();
@@ -342,6 +354,23 @@ impl UltracacheConfigurationStore {
         }
         Ok(())
     }
+}
+
+/// The text-order position of each glob `lists` use, so they sort on integers.
+fn text_ranks<K>(globs: &[Arc<str>], lists: &[(K, Vec<u32>)]) -> Vec<u32> {
+    const UNUSED: u32 = u32::MAX;
+    let mut ranks = vec![UNUSED; globs.len()];
+    for &glob in lists.iter().flat_map(|(_, inputs)| inputs) {
+        ranks[glob as usize] = 0;
+    }
+    let mut order: Vec<u32> = (0..globs.len() as u32)
+        .filter(|&glob| ranks[glob as usize] != UNUSED)
+        .collect();
+    order.par_sort_unstable_by(|&a, &b| globs[a as usize].cmp(&globs[b as usize]));
+    for (rank, glob) in order.into_iter().enumerate() {
+        ranks[glob as usize] = rank as u32;
+    }
+    ranks
 }
 
 #[cfg(test)]

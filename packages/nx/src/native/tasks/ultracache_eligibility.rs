@@ -5,6 +5,7 @@ use crate::native::glob::expand_literal_braces;
 use crate::native::tasks::hash_planner::walk_root;
 use crate::native::tasks::hashers::{parse_group, validate_files_glob};
 use crate::native::tasks::types::{TaskGraph, TaskUltracacheSettings, UltracacheMode};
+use crate::native::ultracache::Entries;
 use crate::native::ultracache::set::SharedInputs;
 use crate::native::ultracache::{UltracacheConfigurationResolution, UltracacheConfigurations};
 use rayon::prelude::*;
@@ -132,7 +133,10 @@ pub(crate) fn resolve<'a>(
 
     let ultracache_settings: Vec<_> = ultracache_settings.into_iter().collect();
     let task_ids: Vec<&str> = ultracache_settings.iter().map(|(id, _)| *id).collect();
-    let entries = match configurations.entries_for(&task_ids) {
+    let Entries {
+        globs,
+        tasks: entries,
+    } = match configurations.entries_for(&task_ids) {
         Ok(entries) => entries,
         Err(err) => {
             return Resolved {
@@ -164,30 +168,23 @@ pub(crate) fn resolve<'a>(
             diagnostics.push(UltracacheDiagnostic::task("missing", id));
         }
     }
-    // Give repeated reads one small ID. IDs are in text order so each task can
-    // retain the diagnostic and grouping order using only its integer list.
-    let unique = eligible
-        .par_iter()
-        .map(|(_, _, entry)| entry)
-        .fold(hashbrown::HashSet::new, |mut row, e| {
-            row.extend(e.iter());
-            row
-        })
-        .reduce(hashbrown::HashSet::new, |mut a, mut b| {
-            if a.len() < b.len() {
-                std::mem::swap(&mut a, &mut b);
-            }
-            a.extend(b);
-            a
-        });
-    let mut sorted: Vec<&Arc<str>> = unique.into_iter().collect();
-    sorted.par_sort_unstable();
-    let dictionary: SharedInputs = sorted.into_iter().cloned().collect();
-    let ids: hashbrown::HashMap<&str, u32> = dictionary
-        .iter()
-        .enumerate()
-        .map(|(i, g)| (g.as_ref(), i as u32))
+    // Dictionary ids are in glob-text order, like each task's list, so a task
+    // keeps its diagnostic and grouping order using only integers.
+    let mut used = vec![false; globs.len()];
+    for (_, _, entry) in &eligible {
+        for &glob in entry.iter() {
+            used[glob as usize] = true;
+        }
+    }
+    let mut sorted: Vec<u32> = (0..globs.len() as u32)
+        .filter(|&glob| used[glob as usize])
         .collect();
+    sorted.par_sort_unstable_by(|&a, &b| globs[a as usize].cmp(&globs[b as usize]));
+    let dictionary: SharedInputs = sorted.iter().map(|&g| globs[g as usize].clone()).collect();
+    let mut ids = vec![0u32; globs.len()];
+    for (id, &glob) in sorted.iter().enumerate() {
+        ids[glob as usize] = id as u32;
+    }
     #[derive(Clone, Copy, PartialEq)]
     enum Issue {
         Escapes,
@@ -217,7 +214,7 @@ pub(crate) fn resolve<'a>(
     let resolved: Vec<_> = eligible
         .into_par_iter()
         .map(|(task_id, ultracache, stored)| {
-            let mut files: Vec<u32> = stored.iter().map(|g| ids[g.as_ref()]).collect();
+            let mut files: Vec<u32> = stored.iter().map(|&g| ids[g as usize]).collect();
             // Stored input lists and dictionary IDs are both in glob-text order.
             files.dedup();
             if let Some((&id, reason)) = [
@@ -374,7 +371,12 @@ fn escapes_workspace(glob: &str) -> bool {
 
 /// Whether an observed read falls under a declared output of one of the task's
 /// direct or transitive dependencies.
-fn reads_dependency_outputs(task_id: &str, files: &SharedInputs, task_graph: &TaskGraph) -> bool {
+fn reads_dependency_outputs(
+    task_id: &str,
+    files: &[u32],
+    globs: &[Arc<str>],
+    task_graph: &TaskGraph,
+) -> bool {
     if task_graph
         .dependencies
         .get(task_id)
@@ -384,8 +386,8 @@ fn reads_dependency_outputs(task_id: &str, files: &SharedInputs, task_graph: &Ta
     }
     let candidates: Vec<&str> = files
         .iter()
+        .map(|&glob| globs[glob as usize].as_ref())
         .filter(|f| !f.starts_with('!'))
-        .map(AsRef::as_ref)
         .collect();
     if candidates.is_empty() {
         return false;
@@ -452,13 +454,16 @@ pub fn get_ultracache_deferred_task_ids(
     }
     // An unreadable set makes the whole eligibility check fall back together.
     let all_ids: Vec<_> = task_graph.tasks.keys().map(String::as_str).collect();
-    let entries = configurations.entries_for(&all_ids).unwrap_or_default();
+    let Entries {
+        globs,
+        tasks: entries,
+    } = configurations.entries_for(&all_ids).unwrap_or_default();
     let mut deferred: Vec<String> = ids
         .into_par_iter()
         .filter(|id| {
             entries
                 .get(*id)
-                .is_some_and(|stored| reads_dependency_outputs(id, stored, &task_graph))
+                .is_some_and(|stored| reads_dependency_outputs(id, stored, &globs, &task_graph))
         })
         .map(str::to_owned)
         .collect();
