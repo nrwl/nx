@@ -324,15 +324,36 @@ fn v2_inputs(dir: &Path, sha: &str, artifact: &Artifact) -> Result<Vec<String>> 
     Ok(config.inputs)
 }
 
-pub(super) fn read(manifest_path: &Path, dir: &Path) -> Result<CompactSet> {
+pub(super) struct ManifestFile {
+    bytes: Vec<u8>,
+    budget: u64,
+    /// Names the whole bundle: the manifest holds a checksum of every object.
+    pub sha: String,
+}
+
+pub(super) fn read_manifest(path: &Path) -> Result<ManifestFile> {
+    read_manifest_with_budget(path, MAX_BUNDLE_BYTES)
+}
+
+fn read_manifest_with_budget(path: &Path, mut budget: u64) -> Result<ManifestFile> {
+    let bytes = read_file(path, None, &mut budget)?;
+    Ok(ManifestFile {
+        sha: format!("{:x}", Sha256::digest(&bytes)),
+        bytes,
+        budget,
+    })
+}
+
+pub(super) fn read(manifest: &ManifestFile, dir: &Path) -> Result<CompactSet> {
     let start = crate::native::profiler::start();
-    let set = read_with_budget(manifest_path, dir, MAX_BUNDLE_BYTES);
+    let set = read_objects(manifest, dir);
     crate::native::profiler::record("ultracache::verify_files", start);
     set
 }
 
-fn read_with_budget(manifest_path: &Path, dir: &Path, mut budget: u64) -> Result<CompactSet> {
-    let manifest: Manifest = serde_json::from_slice(&read_file(manifest_path, None, &mut budget)?)?;
+fn read_objects(file: &ManifestFile, dir: &Path) -> Result<CompactSet> {
+    let budget = file.budget;
+    let manifest: Manifest = serde_json::from_slice(&file.bytes)?;
     if !manifest.enabled {
         ensure!(
             manifest.tasks.is_empty(),
@@ -456,6 +477,14 @@ fn read_with_budget(manifest_path: &Path, dir: &Path, mut budget: u64) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn read(manifest_path: &Path, dir: &Path) -> Result<CompactSet> {
+        super::read(&read_manifest(manifest_path)?, dir)
+    }
+
+    fn read_with_budget(manifest_path: &Path, dir: &Path, budget: u64) -> Result<CompactSet> {
+        super::read(&read_manifest_with_budget(manifest_path, budget)?, dir)
+    }
     use serde_json::json;
     use std::fs;
 
