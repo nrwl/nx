@@ -212,11 +212,11 @@ Changes that an init step makes to `PATH`, such as the Python that `actions/setu
 
 ## Setup actions and Nx Cloud steps
 
-`actions/checkout` and `actions/setup-node` work in `init-steps` as they are, on the job and on its workers:
+Setup actions from a GitHub Actions workflow, such as `actions/checkout` and `actions/setup-node`, work in `init-steps` as written. Init steps run on the job and on each of its workers, so both get the same setup. A few things work differently than on GitHub:
 
-- `actions/checkout` checks out the commit in `GITHUB_SHA`. Nx Cloud CI then fetches the history `nx affected` needs and sets `NX_BASE` and `NX_HEAD`, so `fetch-depth: 0` isn't needed.
-- Check out once, as the first init step. A second `actions/checkout` deletes the workspace, including `node_modules`, because its `clean` input defaults to `true`.
-- The `cache` input of `actions/setup-node` does nothing in Nx Cloud CI. The action logs a warning and skips caching. Cache `node_modules` with `nx-cloud/cache` or [`actions/cache`](#cache-with-actionscache) instead.
+- Nx Cloud CI fetches the history `nx affected` needs and sets `NX_BASE` and `NX_HEAD` after the init steps. A checkout action doesn't need options such as `fetch-depth: 0`.
+- Inputs that use GitHub's cache service do nothing. For example, the `cache` input of `actions/setup-node` logs a warning and skips caching. Cache with `nx-cloud/cache` or [`actions/cache`](#cache-with-actionscache) instead.
+- Check out the repository once, as the first init step. A later checkout can reset the workspace: `actions/checkout` deletes everything in it, including `node_modules`, because its `clean` input defaults to `true`.
 
 Each common setup action has an Nx Cloud step that does the same job:
 
