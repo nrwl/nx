@@ -288,10 +288,12 @@ describe('NativeTaskOrchestrator', () => {
     const orchestrator = orchestratorWith({
       projectGraph,
       options: {},
-      forkJson: {},
+      forkJsons: new Map(),
     });
 
-    expect(JSON.parse(orchestrator.projectGraphJson())).toEqual(projectGraph);
+    expect(JSON.parse(orchestrator.forkJson('projectGraph'))).toEqual(
+      projectGraph
+    );
   });
 });
 
@@ -307,10 +309,10 @@ describe("batches' tasks", () => {
     const orchestrator = orchestratorWith({
       taskGraph: graph(false),
       fullTaskGraph: graph(true),
-      forkJson: {},
+      forkJsons: new Map(),
     });
 
-    expect(JSON.parse(orchestrator.taskGraphJson()).tasks).toEqual({
+    expect(JSON.parse(orchestrator.forkJson('taskGraph')).tasks).toEqual({
       'a:t': { id: 'a:t', cache: false },
     });
   });
@@ -320,10 +322,12 @@ describe("batches' tasks", () => {
     const orchestrator = orchestratorWith({
       taskGraph,
       fullTaskGraph: taskGraph,
-      forkJson: {},
+      forkJsons: new Map(),
     });
 
-    expect(orchestrator.taskGraphJson()).toBe(orchestrator.fullTaskGraphJson());
+    expect(orchestrator.forkJson('taskGraph')).toBe(
+      orchestrator.forkJson('fullTaskGraph')
+    );
   });
 });
 
