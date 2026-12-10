@@ -154,6 +154,7 @@ export function toRustProjectGraph(
             : targetConfig.options
         ),
         configurations: JSON.stringify(targetConfig.configurations),
+        defaultConfiguration: targetConfig.defaultConfiguration,
         parallelism: targetConfig.parallelism,
         executorProject: findExecutorProject(targetConfig.executor),
         // Validated only where tasks read it

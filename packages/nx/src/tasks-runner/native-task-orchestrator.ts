@@ -1,4 +1,4 @@
-import { join, parse, relative } from 'path';
+import { join, parse } from 'path';
 import * as pc from 'picocolors';
 import { defaultMaxListeners } from 'events';
 import { performance } from 'perf_hooks';
@@ -58,16 +58,12 @@ import {
   type LifeCycle,
   type TaskResult,
 } from './life-cycle';
-import {
-  getReadyProducerIds,
-  getReadyWhenConfig,
-} from './readiness/ready-when';
+import { getReadyProducerIds } from './readiness/ready-when';
 import { NativeRunningTask } from './running-tasks/native-running-task';
 import { NoopChildProcess } from './running-tasks/noop-child-process';
 import type { RunningTask } from './running-tasks/running-task';
 import { SharedRunningTask } from './running-tasks/shared-running-task';
 import { getTaskSpecificEnv } from './task-env';
-import { pipeOutputCapture } from './task-orchestrator';
 import type { TaskStatus } from './tasks-runner';
 import type { Batch } from './tasks-schedule';
 import { pruneTask, pruneTaskGraph } from './prune-task-graph';
@@ -84,7 +80,6 @@ import {
 import { RustTuiSummaryLifeCycle } from './life-cycles/rust-tui-summary-life-cycle';
 import {
   getExecutorForTask,
-  getTargetConfigurationForTask,
   getTaskHash,
   hashTaskOverrides,
   // TODO(v25): remove custom hasher support (NXC-5052).
@@ -186,8 +181,9 @@ export class NativeTaskOrchestrator {
   );
   private readonly native: RustTaskOrchestrator;
 
-  // Deduplicated, for the readyWhen inputs Rust reads
-  private readonly readyWhenSchemas: string[] = [];
+  // Deduplicated; an executor's schema is read from JSON
+  private readonly executorSchemas: string[] = [];
+  private readonly schemaIndexes = new Map<object, number>();
   private disposed = false;
   private signalHandlers: Array<[NodeJS.Signals, () => void]> = [];
   private ownsTerminal = false;
@@ -281,7 +277,7 @@ export class NativeTaskOrchestrator {
         // Hashed before the run, as `hashTasksThatDoNotDependOnOutputsOfOtherTasks` does
         hashes: tasks.map((t) => t.hash ?? null),
         producerInputs,
-        readyWhenSchemas: this.readyWhenSchemas,
+        executorSchemas: this.executorSchemas,
       },
       nativeHashing?.hasher ?? null,
       nativeHashing?.planner ?? null,
@@ -307,30 +303,14 @@ export class NativeTaskOrchestrator {
       hasBatchImplementation: false,
       preferBatch: false,
       overridesHash: hashTaskOverrides(task),
-      watch: !!task.overrides['watch'] && task.overrides['watch'] !== 'false',
-      runCommandsOptions: runCommandsOptionsJson(this.projectGraph, task),
-      directOutput: !pipeOutputCapture(
-        task,
-        this.projectGraph,
-        this.projects,
-        this.tuiEnabled
-      ),
+      ...this.readOverrides(task),
     };
-    try {
-      result.forkMessage = forkMessage(
-        this.projectGraph,
-        task,
-        this.forkedProcessTaskRunner.verbose
-      );
-    } catch {
-      // Rust fails the task, as it cannot fork it
-    }
     try {
       const { batchImplementationFactory, preferBatch, schema } =
         getExecutorForTask(task, this.projects);
       result.hasBatchImplementation = !!batchImplementationFactory;
       result.preferBatch = !!preferBatch;
-      result.readyWhenInputs = this.readyWhenInputs(task, schema);
+      result.schema = this.schemaIndex(schema);
     } catch (e) {
       result.batchInfoError = errorMessage(e);
     }
@@ -347,44 +327,43 @@ export class NativeTaskOrchestrator {
     return result;
   }
 
-  // What `getReadyWhenInputs` reads, as JSON for Rust; undefined fails a task
-  // with a readyWhen
-  private readyWhenInputs(task: Task, schema: object): string | undefined {
-    const readyWhen = getReadyWhenConfig(task, this.projectGraph);
-    const node = this.projectGraph.nodes[task.target.project];
-    const target = node?.data.targets?.[task.target.target];
-    if (readyWhen == null || !target) {
-      return undefined;
+  private readProducerInputs(task: Task): ProducerInputs {
+    const result: ProducerInputs = this.readOverrides(task);
+    try {
+      result.schema = this.schemaIndex(
+        getExecutorForTask(task, this.projects).schema
+      );
+    } catch (e) {
+      result.error = errorMessage(e);
     }
-    const schemaJson = exactJson(schema);
-    if (schemaJson === undefined) {
-      return undefined;
-    }
-    let schemaIndex = this.readyWhenSchemas.indexOf(schemaJson);
-    if (schemaIndex === -1) {
-      schemaIndex = this.readyWhenSchemas.push(schemaJson) - 1;
-    }
-    return exactJson({
-      overrides: task.overrides,
-      configuration:
-        task.target.configuration ?? target.defaultConfiguration ?? '',
-      options: target.options,
-      configurations: target.configurations,
-      runCommands: target.executor === 'nx:run-commands',
-      schema: schemaIndex,
-      projectRoot: node.data.root,
-      projectName: node.name,
-      relativeCwd: relative(task.projectRoot ?? workspaceRoot, process.cwd()),
-    });
+    return result;
   }
 
-  private readProducerInputs(task: Task): ProducerInputs {
+  private readOverrides(task: Task) {
+    let overrides: string | undefined;
     try {
-      const { schema } = getExecutorForTask(task, this.projects);
-      return { readyWhenInputs: this.readyWhenInputs(task, schema) };
-    } catch (e) {
-      return { error: errorMessage(e) };
+      overrides = JSON.stringify(task.overrides);
+    } catch {
+      // Rust fails the tasks that need them
     }
+    const target =
+      this.projectGraph.nodes[task.target.project]?.data.targets?.[
+        task.target.target
+      ];
+    const lossy =
+      !isExactJson(task.overrides) ||
+      !isExactJson(target?.options) ||
+      !isExactJson(target?.configurations);
+    return { overrides, lossy };
+  }
+
+  private schemaIndex(schema: object): number {
+    let index = this.schemaIndexes.get(schema);
+    if (index === undefined) {
+      index = this.executorSchemas.push(JSON.stringify(schema)) - 1;
+      this.schemaIndexes.set(schema, index);
+    }
+    return index;
   }
 
   async init() {
@@ -1051,81 +1030,36 @@ export class NativeTaskOrchestrator {
   };
 }
 
-/**
- * The options `runTask` combines for a run-commands task, as JSON for the
- * native orchestrator. Undefined unless JSON carries them exactly.
- */
-export function runCommandsOptionsJson(
-  projectGraph: ProjectGraph,
-  task: Task
-): string | undefined {
-  const targetConfiguration = getTargetConfigurationForTask(task, projectGraph);
-  if (targetConfiguration?.executor !== 'nx:run-commands') {
-    return undefined;
-  }
-  const input = {
-    overrides: task.overrides,
-    configuration:
-      task.target.configuration ?? targetConfiguration.defaultConfiguration,
-    options: targetConfiguration.options,
-    configurations: targetConfiguration.configurations,
-  };
-  return exactJson(input);
-}
-
-/** `input` as JSON, unless JSON cannot carry it exactly */
-function exactJson(input: object): string | undefined {
-  let lossy = false;
-  let json: string;
-  try {
-    json = JSON.stringify(input, function (key, value) {
-      const raw = this[key];
-      // A missing part reads as unset on both sides
-      if (this === input && raw === undefined) return raw;
-      // `raw !== value` when a toJSON replaced it
-      lossy ||= raw !== value || !isJsonValue(raw);
-      return value;
-    });
-  } catch {
-    return undefined;
-  }
-  return lossy ? undefined : json;
-}
-
-// A value JSON.stringify writes as it is; it visits items of containers itself
-function isJsonValue(value: unknown): boolean {
+/** Whether JSON carries `value` exactly; undefined itself reads as unset */
+export function isExactJson(value: unknown, parents: object[] = []): boolean {
   switch (typeof value) {
+    case 'undefined':
+      return parents.length === 0;
     case 'string':
     case 'boolean':
       return true;
     case 'number':
       return Number.isFinite(value) && !Object.is(value, -0);
     case 'object': {
-      if (value === null || Array.isArray(value)) return true;
+      if (value === null) return true;
       const proto = Object.getPrototypeOf(value);
-      return proto === Object.prototype || proto === null;
+      if (
+        (!Array.isArray(value) &&
+          proto !== Object.prototype &&
+          proto !== null) ||
+        typeof (value as { toJSON?: unknown }).toJSON === 'function' ||
+        parents.includes(value)
+      ) {
+        return false;
+      }
+      parents.push(value);
+      const exact = Array.isArray(value)
+        ? Array.from(value).every((item) => isExactJson(item, parents))
+        : Object.values(value).every((item) => isExactJson(item, parents));
+      parents.pop();
+      return exact;
     }
     default:
       return false;
   }
-}
-
-/**
- * The executor message `run-executor.js` waits for, as JSON without the task
- * graph; undefined for a task that runs nothing. Rust picks which tasks fork.
- */
-function forkMessage(
-  projectGraph: ProjectGraph,
-  task: Task,
-  isVerbose: boolean
-): string | undefined {
-  const executor = getTargetConfigurationForTask(task, projectGraph)?.executor;
-  if (!executor || executor === 'nx:noop') {
-    return undefined;
-  }
-  return JSON.stringify({
-    targetDescription: task.target,
-    overrides: task.overrides,
-    isVerbose,
-  });
 }
