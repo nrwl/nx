@@ -17,7 +17,7 @@ pub struct HashPlanInspector {
     all_workspace_files: Arc<Vec<FileData>>,
     project_file_map: Arc<HashMap<String, Vec<FileData>>>,
     workspace_root: String,
-    /// The configured cache directories no disk walk here enters.
+    /// The Nx cache directories no disk walk here enters.
     skipped_directories: Vec<String>,
     // The workspace files indexed by path, so workspace filesets and
     // disk-backed groups resolve the same way here as in the hasher. Built on

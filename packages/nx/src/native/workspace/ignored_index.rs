@@ -67,7 +67,7 @@ pub struct IgnoredIndex {
     walk_ignores: OnceLock<Option<DiskWalkIgnores>>,
     /// The hashes the workspace files were gathered with.
     gathered: RwLock<Arc<GatheredHashes>>,
-    /// Directories never tracked, listed or remembered: the configured Nx
+    /// Directories never tracked, listed or remembered: the Nx
     /// cache and workspace-data locations, see `skipping`.
     skipped: BTreeSet<String>,
     /// Test seam: makes every walk fail to settle, which is otherwise only
@@ -283,7 +283,7 @@ impl IgnoredIndex {
     /// Starts keeping what is under `dir`: its file hashes always, and its
     /// listing if anyone asks for one. No directory is walked here. False,
     /// leaving the caller to walk instead, where the watch could miss a change
-    /// (a hardcoded ignore), `dir` is in a configured cache directory, or it
+    /// (a hardcoded ignore), `dir` is in an Nx cache directory, or it
     /// resolves outside the workspace. All cost only speed: the directory is
     /// read every run rather than remembered.
     ///
@@ -297,7 +297,7 @@ impl IgnoredIndex {
             Some(watch) if watch.may_miss_under(dir) => {
                 Some("the watch does not report everything under it")
             }
-            _ if self.is_skipped(dir) => Some("it is a configured cache directory"),
+            _ if self.is_skipped(dir) => Some("it is an Nx cache directory"),
             _ if self.leaves_the_workspace(workspace_root, dir) => {
                 Some("it resolves outside the workspace")
             }

@@ -51,7 +51,7 @@ pub(crate) struct Source<'a> {
     /// when the source is the whole answer and the disk is never read.
     disk: Option<&'a Path>,
     /// Directories a walk does not enter on top of the hardcoded ones: the
-    /// configured Nx cache and workspace-data locations, see `skipping`.
+    /// Nx cache and workspace-data directories, see `skipping`.
     skipped: &'a [String],
 }
 
