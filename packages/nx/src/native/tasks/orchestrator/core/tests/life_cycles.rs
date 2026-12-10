@@ -20,9 +20,9 @@ fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
     let profile = dir.path().join("profile.json");
     let life_cycles = LifeCycleSet::new(
         LifeCyclesOptions {
-            run_information_path: path.to_string_lossy().into(),
             command: "nx run-many -t t".into(),
         },
+        path.clone(),
         false,
         true,
         Some(profile.clone()),
@@ -283,9 +283,9 @@ fn throwing_life_cycles(
     std::fs::write(&blocker, "").unwrap();
     let life_cycles = LifeCycleSet::new(
         LifeCyclesOptions {
-            run_information_path: dir.join("run.json").to_string_lossy().into(),
             command: "nx run a:t".into(),
         },
+        dir.join("run.json"),
         false,
         true,
         Some(blocker.join("profile.json")),

@@ -14,17 +14,10 @@ pub(super) struct TaskReads<'a> {
     project_root: Option<&'a str>,
     /// `JSON.stringify(task.overrides)`, unless it threw
     overrides: Option<&'a str>,
-    /// JSON carries the overrides and the target's options exactly
-    exact: bool,
 }
 
 impl<'a> TaskReads<'a> {
-    pub fn new(
-        graph: &'a ProjectGraph,
-        task: &'a Task,
-        overrides: Option<&'a str>,
-        lossy: bool,
-    ) -> Self {
+    pub fn new(graph: &'a ProjectGraph, task: &'a Task, overrides: Option<&'a str>) -> Self {
         let target = graph.target_of(task).ok().flatten();
         Self {
             task,
@@ -34,7 +27,6 @@ impl<'a> TaskReads<'a> {
                 .get(&task.target.project)
                 .map(|p| p.root.as_str()),
             overrides,
-            exact: !lossy,
         }
     }
 
@@ -77,8 +69,7 @@ impl<'a> TaskReads<'a> {
         ))
     }
 
-    /// The options `runTask` combines for a run-commands task, when JSON
-    /// carries them exactly
+    /// The options `runTask` combines for a run-commands task
     pub fn run_commands_options(&self) -> Option<String> {
         if self.executor() != Some("nx:run-commands") {
             return None;
@@ -120,9 +111,6 @@ impl<'a> TaskReads<'a> {
 
     /// The overrides and the target's options, without the closing brace
     fn task_json(&self, configuration: Option<&str>) -> Option<String> {
-        if !self.exact {
-            return None;
-        }
         let mut json = format!(r#"{{"overrides":{}"#, self.overrides?);
         if let Some(configuration) = configuration {
             json += &format!(r#","configuration":{}"#, json_string(configuration));
@@ -239,16 +227,13 @@ mod tests {
     fn sends_what_run_commands_merges_with_the_default_configuration() {
         let graph = graph("nx:run-commands", Some(r#"{"b":1,"a":1}"#));
         let task = task(None);
-        let reads = TaskReads::new(&graph, &task, Some(r#"{"z":1,"y":2}"#), false);
+        let reads = TaskReads::new(&graph, &task, Some(r#"{"z":1,"y":2}"#));
         assert_eq!(
             reads.run_commands_options().unwrap(),
             r#"{"overrides":{"z":1,"y":2},"configuration":"prod","options":{"b":1,"a":1},"configurations":{"prod":{"a":2}}}"#
         );
-        // Nothing JSON would not carry exactly
-        let lossy = TaskReads::new(&graph, &task, Some("{}"), true);
-        assert_eq!(lossy.run_commands_options(), None);
         let other = super::tests::graph("nx:run-script", None);
-        let reads = TaskReads::new(&other, &task, Some("{}"), false);
+        let reads = TaskReads::new(&other, &task, Some("{}"));
         assert_eq!(reads.run_commands_options(), None);
     }
 
@@ -256,7 +241,7 @@ mod tests {
     fn sends_ready_when_inputs_with_a_script_target_s_own_options() {
         let graph = graph("nx:run-script", Some(r#"[{"script":"dev"},"vite"]"#));
         let task = task(Some("dev"));
-        let reads = TaskReads::new(&graph, &task, Some("{}"), false);
+        let reads = TaskReads::new(&graph, &task, Some("{}"));
         let cwd = Path::new("/ws/apps");
         let inputs: serde_json::Value =
             serde_json::from_str(&reads.ready_when_inputs(Some(1), cwd, cwd).unwrap()).unwrap();
@@ -276,7 +261,7 @@ mod tests {
     fn forks_with_the_overrides_js_sends() {
         let graph = graph("nx:run-commands", None);
         let task = task(Some("dev"));
-        let reads = TaskReads::new(&graph, &task, Some(r#"{"watch":"false"}"#), true);
+        let reads = TaskReads::new(&graph, &task, Some(r#"{"watch":"false"}"#));
         assert_eq!(
             reads.fork_message(true).unwrap(),
             r#"{"targetDescription":{"project":"app","target":"serve","configuration":"dev"},"overrides":{"watch":"false"},"isVerbose":true}"#
@@ -284,7 +269,7 @@ mod tests {
         assert!(!reads.watch());
         let noop = super::tests::graph("nx:noop", None);
         assert_eq!(
-            TaskReads::new(&noop, &task, Some("{}"), false).fork_message(false),
+            TaskReads::new(&noop, &task, Some("{}")).fork_message(false),
             None
         );
     }
@@ -293,7 +278,7 @@ mod tests {
     fn reads_the_watch_override_as_long_running_task_does() {
         let graph = graph("nx:run-commands", None);
         let task = task(None);
-        let watch = |o: &str| TaskReads::new(&graph, &task, Some(o), false).watch();
+        let watch = |o: &str| TaskReads::new(&graph, &task, Some(o)).watch();
         assert!(
             watch(r#"{"watch":true}"#) && watch(r#"{"watch":"true"}"#) && watch(r#"{"watch":1}"#)
         );

@@ -4,7 +4,6 @@ import { TaskStatus as NativeTaskStatus } from '../native';
 import { SchemaError } from '../utils/params';
 import {
   forkedNodeArgv,
-  isExactJson,
   NativeTaskOrchestrator,
   nxJsonForRust,
 } from './native-task-orchestrator';
@@ -53,11 +52,6 @@ describe('NativeTaskOrchestrator', () => {
 
     expect(read({ b: 1, a: 2 })).toMatchObject({
       overrides: '{"b":1,"a":2}',
-      lossy: false,
-      schema: 0,
-    });
-    expect(read({ at: new Date(0) })).toMatchObject({
-      lossy: true,
       schema: 0,
     });
     expect(orchestrator.executorSchemas).toEqual(['{"properties":{}}']);
@@ -364,36 +358,5 @@ describe('forkedNodeArgv', () => {
       ...process.execArgv,
       '/s.js',
     ]);
-  });
-});
-
-describe('isExactJson', () => {
-  it('accepts what JSON carries as it is', () => {
-    expect(isExactJson({ n: 1.5, list: [{ a: null }], s: '', b: false })).toBe(
-      true
-    );
-    expect(isExactJson(undefined)).toBe(true);
-  });
-
-  it('rejects what JSON would not carry exactly', () => {
-    class Instance {}
-    const cycle: Record<string, unknown> = {};
-    cycle.self = cycle;
-    for (const value of [
-      new Date(0),
-      NaN,
-      Infinity,
-      -0,
-      BigInt(1),
-      new Instance(),
-      undefined,
-      () => 1,
-      { toJSON: () => 1 },
-    ]) {
-      expect(isExactJson({ value })).toBe(false);
-      expect(isExactJson([value])).toBe(false);
-    }
-    expect(isExactJson(cycle)).toBe(false);
-    expect(isExactJson(new Array(1))).toBe(false);
   });
 });
