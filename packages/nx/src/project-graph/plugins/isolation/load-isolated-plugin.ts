@@ -1,17 +1,20 @@
 import { PluginConfiguration } from '../../../config/nx-json';
 
+import { IS_WASM, nativeExperimentEnabled } from '../../../native';
 import type { LoadedNxPlugin } from '../loaded-nx-plugin';
 
+import type { IsolatedNxPlugin } from './isolated-nx-plugin';
 import { IsolatedPlugin, type WorkerFallback } from './isolated-plugin';
+import { NativeIsolatedPlugin } from './native-isolated-plugin';
 
 declare global {
-  var nxLoadedPlugins: Map<string, Promise<IsolatedPlugin>> | undefined;
+  var nxLoadedPlugins: Map<string, Promise<IsolatedNxPlugin>> | undefined;
   var nxWantedPlugins: Map<string, Set<string>> | undefined;
 }
 
 const loadedPlugins: Map<
   string,
-  Promise<IsolatedPlugin>
+  Promise<IsolatedNxPlugin>
 > = (global.nxLoadedPlugins ??= new Map());
 
 /**
@@ -54,14 +57,26 @@ export function loadIsolatedNxPlugin(
 
   return (
     loadedPlugins.get(cacheKey) ??
-    register(cacheKey, IsolatedPlugin.load(plugin, root, index, fallBack))
+    register(cacheKey, loadPlugin(plugin, root, index, fallBack))
   );
+}
+
+function loadPlugin(
+  plugin: PluginConfiguration,
+  root: string,
+  index?: number,
+  fallBack?: WorkerFallback
+): Promise<IsolatedNxPlugin> {
+  // The WASM build has no Rust plugin host.
+  return !IS_WASM && nativeExperimentEnabled()
+    ? NativeIsolatedPlugin.load(plugin, root, index)
+    : IsolatedPlugin.load(plugin, root, index, fallBack);
 }
 
 function register(
   cacheKey: string,
-  loading: Promise<IsolatedPlugin>
-): Promise<IsolatedPlugin> {
+  loading: Promise<IsolatedNxPlugin>
+): Promise<IsolatedNxPlugin> {
   const entry = loading.then(
     (plugin) => {
       // Swept while loading: nothing names it any more.
@@ -114,7 +129,7 @@ function getCacheKey(
   return JSON.stringify({ plugin, root, index });
 }
 
-function forget(cacheKey: string, entry: Promise<IsolatedPlugin>): void {
+function forget(cacheKey: string, entry: Promise<IsolatedNxPlugin>): void {
   if (loadedPlugins.get(cacheKey) === entry) {
     loadedPlugins.delete(cacheKey);
   }
