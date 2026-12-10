@@ -349,12 +349,12 @@ describe('daemon environment', () => {
       expect(env.ELECTRON_NO_ASAR).toBeUndefined();
     });
 
-    it('should pass a perf logging report request on, and nothing else', () => {
+    it('should pass a perf logging report directory on, and nothing else', () => {
       process.env.NX_PERF_LOGGING = '/tmp/profile-out';
       expect(getDaemonSpawnEnv().NX_PERF_LOGGING).toBe('/tmp/profile-out');
 
       process.env.NX_PERF_LOGGING = 'true';
-      expect(getDaemonSpawnEnv().NX_PERF_LOGGING).toBe('true');
+      expect(getDaemonSpawnEnv().NX_PERF_LOGGING).toBe('log');
 
       process.env.NX_PERF_LOGGING = 'false';
       expect(getDaemonSpawnEnv().NX_PERF_LOGGING).toBe('log');
