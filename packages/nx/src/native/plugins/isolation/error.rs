@@ -15,6 +15,7 @@ pub enum PluginHostErrorCode {
     PluginWorkerTimeout,
     PluginWorkerUnexpectedResult,
     PluginWorkerNotConnected,
+    PluginWorkerNeedsSpawn,
     PluginWorkerLifecycle,
     PluginWorkerIo,
 }
@@ -91,6 +92,9 @@ pub enum PluginHostError {
     UnexpectedResult(String),
     #[error("The plugin worker socket is not connected")]
     NotConnected,
+    /// The worker stopped after the caller saw it up; call again with a spawn.
+    #[error("The plugin worker for this call has stopped and needs a new spawn")]
+    NeedsSpawn,
     #[error("{0}")]
     Lifecycle(String),
     #[error("{0}")]
@@ -109,6 +113,7 @@ impl PluginHostError {
             Self::Timeout(_) => Code::PluginWorkerTimeout,
             Self::UnexpectedResult(_) => Code::PluginWorkerUnexpectedResult,
             Self::NotConnected => Code::PluginWorkerNotConnected,
+            Self::NeedsSpawn => Code::PluginWorkerNeedsSpawn,
             Self::Lifecycle(_) => Code::PluginWorkerLifecycle,
             Self::Io(_) => Code::PluginWorkerIo,
         }

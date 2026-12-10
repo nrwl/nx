@@ -148,7 +148,7 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
         loaded.createNodesPattern,
         (configFiles, context) =>
           this.hook<'createNodes', CreateNodesResults>(
-            this.host.createNodes(configFiles, context, this.respawn()),
+            (spawn) => this.host.createNodes(configFiles, context, spawn),
             (payload) => payload.result,
             []
           ),
@@ -157,7 +157,7 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
     if (loaded.hasCreateDependencies) {
       self.createDependencies = (context) =>
         this.hook<'createDependencies', RawProjectGraphDependency[]>(
-          this.host.createDependencies(context, this.respawn()),
+          (spawn) => this.host.createDependencies(context, spawn),
           (payload) => payload.dependencies,
           []
         );
@@ -165,7 +165,7 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
     if (loaded.hasCreateMetadata) {
       self.createMetadata = (graph, context) =>
         this.hook<'createMetadata', ProjectsMetadata>(
-          this.host.createMetadata(graph, context, this.respawn()),
+          (spawn) => this.host.createMetadata(graph, context, spawn),
           (payload) => payload.metadata,
           {}
         );
@@ -173,7 +173,7 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
     if (loaded.hasPreTasksExecution) {
       self.preTasksExecution = (context) =>
         this.hook<'preTasksExecution', NodeJS.ProcessEnv>(
-          this.host.preTasksExecution(context, this.respawn()),
+          (spawn) => this.host.preTasksExecution(context, spawn),
           (payload) => payload.mutations,
           {}
         );
@@ -181,19 +181,22 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
     if (loaded.hasPostTasksExecution) {
       self.postTasksExecution = (context) =>
         this.hook<'postTasksExecution', void>(
-          this.host.postTasksExecution(
-            stubTerminalOutputs(context),
-            this.respawn()
-          ),
+          (spawn) =>
+            this.host.postTasksExecution(stubTerminalOutputs(context), spawn),
           () => undefined,
           undefined
         );
     }
   }
 
-  /** A `null` reply is a hook the worker withdrew on a respawn. */
+  /**
+   * A `null` reply is a hook the worker withdrew on a respawn. A worker that
+   * stopped after `respawn` saw it up is asked for once more, with a spawn.
+   */
   private async hook<TType extends Hook, TResult>(
-    reply: Promise<MessageResult<TType>['payload'] | null>,
+    send: (
+      spawn: PluginWorkerSpawn | undefined
+    ) => Promise<MessageResult<TType>['payload'] | null>,
     read: (
       payload: Extract<MessageResult<TType>['payload'], { success: true }>
     ) => TResult,
@@ -201,7 +204,12 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
   ): Promise<TResult> {
     let payload: MessageResult<TType>['payload'] | null;
     try {
-      payload = await reply;
+      payload = await send(this.respawn()).catch((e) => {
+        if (e?.code !== PluginHostErrorCode.PluginWorkerNeedsSpawn) {
+          throw e;
+        }
+        return send(this.spawn());
+      });
     } catch (e) {
       throw toPluginError(e);
     }
