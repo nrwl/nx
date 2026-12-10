@@ -7,7 +7,18 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use super::message_pack::{self, MESSAGE_PACK_MARKER};
 
-use super::error::{DaemonClientError, Result};
+/// Why a frame could not be read, or its payload not decoded.
+#[derive(Debug, thiserror::Error)]
+pub enum FrameError {
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+    #[error("{0}")]
+    Framing(String),
+    #[error("{message}")]
+    Deserialize { message: String, tail: String },
+}
+
+pub type Result<T> = std::result::Result<T, FrameError>;
 
 const MESSAGE_HEADER_PREFIX: &[u8] = b"NX_MSG_";
 const MAX_LENGTH_DIGITS: usize = 16;
@@ -79,7 +90,7 @@ pub async fn read_frame<R: AsyncRead + Unpin>(
         _ => reader.read_exact(&mut prefix[1..]).await?,
     };
     if prefix != MESSAGE_HEADER_PREFIX {
-        return Err(DaemonClientError::Framing(format!(
+        return Err(FrameError::Framing(format!(
             "Expected a message to begin with 'NX_MSG_' but received {:?}. The stream is out of sync.",
             String::from_utf8_lossy(&prefix)
         )));
@@ -96,13 +107,13 @@ pub async fn read_frame<R: AsyncRead + Unpin>(
                 digits += 1;
             }
             b'0'..=b'9' => {
-                return Err(DaemonClientError::Framing(format!(
+                return Err(FrameError::Framing(format!(
                     "Message header exceeded {} bytes without a ':'.",
                     MESSAGE_HEADER_PREFIX.len() + MAX_LENGTH_DIGITS + 1
                 )));
             }
             _ => {
-                return Err(DaemonClientError::Framing(
+                return Err(FrameError::Framing(
                     "Message header contained a non-digit length. The stream is out of sync."
                         .into(),
                 ));
@@ -110,25 +121,25 @@ pub async fn read_frame<R: AsyncRead + Unpin>(
         }
     }
     if digits == 0 {
-        return Err(DaemonClientError::Framing(
+        return Err(FrameError::Framing(
             "Message header carried no length.".into(),
         ));
     }
     if length == 0 {
-        return Err(DaemonClientError::Framing(
+        return Err(FrameError::Framing(
             "Message header declared a zero-length payload.".into(),
         ));
     }
     if let Some(max) = max_message_size
         && length > max
     {
-        return Err(DaemonClientError::Framing(format!(
+        return Err(FrameError::Framing(format!(
             "Message of {length} bytes exceeds the {max} byte limit. Set NX_MAX_MESSAGE_SIZE to raise it, or to 0 to remove it."
         )));
     }
 
     let length = usize::try_from(length).map_err(|_| {
-        DaemonClientError::Framing(format!("Message of {length} bytes cannot be addressed."))
+        FrameError::Framing(format!("Message of {length} bytes cannot be addressed."))
     })?;
     let mut payload = vec![0u8; length];
     reader.read_exact(&mut payload).await?;
@@ -177,7 +188,7 @@ pub fn deserialize_seed<'a, S: DeserializeSeed<'a>>(
     payload: &'a [u8],
     seed: S,
 ) -> Result<S::Value> {
-    let failed = |message: String| DaemonClientError::Deserialize {
+    let failed = |message: String| FrameError::Deserialize {
         message,
         tail: describe_tail(payload),
     };
@@ -191,7 +202,7 @@ pub fn deserialize_seed<'a, S: DeserializeSeed<'a>>(
         Format::MessagePack => message_pack::deserialize_seed(payload, max_message_size(), seed)
             .map_err(|e| failed(e.to_string())),
         Format::V8 => Err(failed(
-            "The Nx daemon sent a v8-serialized message, which only Node can read".into(),
+            "Received a v8-serialized message, which only Node can read".into(),
         )),
     }
 }
@@ -232,7 +243,7 @@ mod tests {
     async fn a_limit_below_one_byte_refuses_every_frame() {
         assert!(matches!(
             read(b"NX_MSG_1:1", parse_max_message_size(Some("0.5"))).await,
-            Err(DaemonClientError::Framing(_))
+            Err(FrameError::Framing(_))
         ));
     }
 
@@ -266,7 +277,7 @@ mod tests {
     async fn refuses_a_stream_that_is_out_of_sync() {
         assert!(matches!(
             read(b"garbage", None).await,
-            Err(DaemonClientError::Framing(_))
+            Err(FrameError::Framing(_))
         ));
     }
 
@@ -279,7 +290,7 @@ mod tests {
             b"NX_MSG_12345678901234567:",
         ] {
             assert!(
-                matches!(read(header, None).await, Err(DaemonClientError::Framing(_))),
+                matches!(read(header, None).await, Err(FrameError::Framing(_))),
                 "{}",
                 String::from_utf8_lossy(header)
             );
@@ -296,7 +307,7 @@ mod tests {
     async fn reports_a_frame_cut_short_as_io() {
         assert!(matches!(
             read(b"NX_MSG_10:[\"a", None).await,
-            Err(DaemonClientError::Io(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof
+            Err(FrameError::Io(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof
         ));
     }
 }

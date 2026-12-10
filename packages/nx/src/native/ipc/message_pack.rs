@@ -1134,7 +1134,7 @@ impl<'a> Scanner<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::daemon::value::DaemonValue;
+    use crate::native::ipc::value::DaemonValue;
 
     fn decode(payload: &[u8], max_expanded: Option<u64>) -> Result<DaemonValue, Error> {
         deserialize(payload, max_expanded)

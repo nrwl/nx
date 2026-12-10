@@ -16,15 +16,15 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 
 use super::discovery;
 use super::error::{ConnectFailure, DaemonClientError, Result};
-use super::framing::{
-    Format, describe_tail, deserialize, deserialize_seed, format_of, is_map, max_message_size,
-    read_frame, write_frame,
-};
 use super::launcher::DaemonLauncher;
-use super::message_pack;
 use super::messages::{DaemonEnvelope, DaemonMessage, DaemonPush, DaemonRequest, EmitLogLevel};
 use super::subscription::{SubscriptionKind, Subscriptions};
 use super::tap::{Tap, TapSeed};
+use crate::native::ipc::framing::{
+    Format, describe_tail, deserialize, deserialize_seed, format_of, is_map, max_message_size,
+    read_frame, write_frame,
+};
+use crate::native::ipc::message_pack;
 
 pub type LogHandler = Arc<dyn Fn(EmitLogLevel, String) + Send + Sync>;
 pub type ConnectedHandler = Arc<dyn Fn(Option<u32>) + Send + Sync>;
@@ -95,14 +95,14 @@ impl Connection {
     pub(crate) async fn write(&mut self, payload: &[u8]) -> Result<()> {
         write_frame(&mut self.writer, payload)
             .await
-            .map_err(|e| self.on_io(e))
+            .map_err(|e| self.on_io(e.into()))
     }
 
     /// `Ok(None)` is the daemon closing the connection between frames.
     pub(crate) async fn read(&mut self, max_message_size: Option<u64>) -> Result<Option<Vec<u8>>> {
         read_frame(&mut self.reader, max_message_size)
             .await
-            .map_err(|e| self.on_io(e))
+            .map_err(|e| self.on_io(e.into()))
     }
 
     /// A reset reads as the TS client's `read ECONNRESET`; EOF mid-frame
@@ -567,7 +567,7 @@ fn typed_frame<T: DeserializeOwned>(frame: Vec<u8>) -> Result<Frame<T>> {
         }
         Err(error) => match raw_frame(frame)? {
             Frame::Push(push) => Ok(Frame::Push(push)),
-            Frame::Response(_) => Err(error),
+            Frame::Response(_) => Err(error.into()),
         },
     }
 }
@@ -786,7 +786,7 @@ fn remove_socket_dir(workspace_root: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::daemon::value::DaemonValue;
+    use crate::native::ipc::value::DaemonValue;
 
     #[test]
     fn signalable_pid_refuses_pids_that_reach_more_than_one_process() {

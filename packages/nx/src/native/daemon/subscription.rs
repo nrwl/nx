@@ -11,8 +11,8 @@ use tokio::task::JoinHandle;
 
 use super::client::{Connection, DaemonClient, Inner, Poll, is_truthy};
 use super::error::{DaemonClientError, Result, error_message};
-use super::framing::{Format, deserialize, format_of, write_frame};
 use super::messages::{DaemonErrorCode, DaemonPush, DaemonRequest, FileWatcherConfig};
+use crate::native::ipc::framing::{Format, deserialize, format_of, write_frame};
 
 /// A framing failure repeats on every redial, so a channel stops re-dialing
 /// once this many land back to back without a message in between.
@@ -184,7 +184,9 @@ impl Subscriptions {
                 let Some(inner) = weak.upgrade() else { return };
                 let max = inner.max_message_size;
                 drop(inner);
-                let frame = super::framing::read_frame(&mut reader, max).await;
+                let frame = crate::native::ipc::framing::read_frame(&mut reader, max)
+                    .await
+                    .map_err(DaemonClientError::from);
                 let Some(inner) = weak.upgrade() else { return };
                 let channel = channel_of(&inner, kind);
                 match frame {
@@ -250,7 +252,7 @@ impl Subscriptions {
             });
             return;
         }
-        let value: Value = match deserialize(frame) {
+        let value: Value = match deserialize(frame).map_err(DaemonClientError::from) {
             Ok(value) => value,
             Err(e) => {
                 self.emit(SubscriptionEvent::Error {
@@ -490,7 +492,7 @@ async fn send(
     message: &Value,
 ) -> Result<()> {
     let payload = client.inner.stamp(&serde_json::to_vec(message)?, None)?;
-    write_frame(&mut *writer.lock().await, &payload).await
+    Ok(write_frame(&mut *writer.lock().await, &payload).await?)
 }
 
 /// Ends a subscription when unsubscribed.

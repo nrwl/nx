@@ -461,7 +461,7 @@ unsafe fn read_utf16(env: sys::napi_env, value: sys::napi_value) -> Result<Strin
     String::from_utf16(&units).map_err(|_| {
         Error::new(
             Status::InvalidArg,
-            "Cannot send a string with an unpaired UTF-16 surrogate to the Nx daemon",
+            "Cannot send a string with an unpaired UTF-16 surrogate",
         )
     })
 }

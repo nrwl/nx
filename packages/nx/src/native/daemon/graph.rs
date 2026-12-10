@@ -6,7 +6,7 @@ use napi::Either;
 use napi::bindgen_prelude::Either9;
 use std::collections::HashMap;
 
-use super::value::DaemonValue;
+use crate::native::ipc::value::DaemonValue;
 use crate::native::project_graph::types::{ExternalNode, Project, ProjectGraph, Target};
 use crate::native::types::{
     DepsOutputsInput, EnvironmentInput, ExternalDependenciesInput, FileSetInput, InputsInput,

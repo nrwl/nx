@@ -7,7 +7,7 @@
 //! domain object (a project graph, a task graph, a plugin context) stay JSON
 //! and are named by their TS type.
 
-use super::value::DaemonValue;
+use crate::native::ipc::value::DaemonValue;
 use crate::native::tasks::types::TaskTarget;
 use crate::native::workspace::outputs_tracking::TaskOutputs;
 use serde::{Deserialize, Serialize};

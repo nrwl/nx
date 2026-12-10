@@ -37,9 +37,7 @@ pub fn decode<S: Sink>(payload: &[u8], sink: &mut S) -> Result<S::Value> {
             reader.finish().map_err(|e| e.to_string())?;
             Ok(value)
         }
-        Some(0xff) => {
-            Err("The Nx daemon sent a v8-serialized message, which only Node can read".into())
-        }
+        Some(0xff) => Err("Received a v8-serialized message, which only Node can read".into()),
         _ => {
             let mut deserializer = serde_json::Deserializer::from_slice(payload);
             let value = SinkSeed(sink)
@@ -190,8 +188,8 @@ impl<'de, S: Sink> Visitor<'de> for SinkVisitor<'_, S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::daemon::message_pack::{deserialize, encode};
-    use crate::native::daemon::value::DaemonValue;
+    use crate::native::ipc::message_pack::{deserialize, encode};
+    use crate::native::ipc::value::DaemonValue;
     use indexmap::IndexMap;
 
     /// Builds a `DaemonValue`, so the JS driver can be checked against the

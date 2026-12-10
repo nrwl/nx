@@ -1,6 +1,7 @@
 use std::io;
 
 use super::messages::DaemonErrorCode;
+use crate::native::ipc::framing::FrameError;
 use std::path::PathBuf;
 
 /// Why a dial failed, in the terms `daemon/client/ts-client.ts` reports.
@@ -144,6 +145,16 @@ impl DaemonClientError {
 }
 
 pub type Result<T> = std::result::Result<T, DaemonClientError>;
+
+impl From<FrameError> for DaemonClientError {
+    fn from(error: FrameError) -> Self {
+        match error {
+            FrameError::Io(e) => Self::Io(e),
+            FrameError::Framing(message) => Self::Framing(message),
+            FrameError::Deserialize { message, tail } => Self::Deserialize { message, tail },
+        }
+    }
+}
 
 fn daemon_error_message(error: &str) -> String {
     serde_json::from_str::<serde_json::Value>(error)

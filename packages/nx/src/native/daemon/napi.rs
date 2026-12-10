@@ -15,7 +15,6 @@ use super::client::{
     DaemonClient, DaemonClientHooks, DaemonClientOptions, LogHandler, ProgressHandler,
 };
 use super::error::DaemonClientError;
-use super::framing::{describe_tail, deserialize};
 use super::graph::hashing_graph;
 use super::launcher::DaemonLauncher;
 use super::messages::{
@@ -25,9 +24,10 @@ use super::messages::{
     UltracacheConfigurationVersion,
 };
 use super::subscription::{SubscriptionEvent, SubscriptionHandle};
-use super::to_js::payload_to_js;
-use super::value::DaemonValue;
 use crate::native::daemon_environment::{daemon_env, daemon_spawn_env};
+use crate::native::ipc::framing::{describe_tail, deserialize};
+use crate::native::ipc::to_js::payload_to_js;
+use crate::native::ipc::value::DaemonValue;
 use crate::native::project_graph::types::ProjectGraph;
 use crate::native::tasks::types::TaskTarget;
 use crate::native::utils::native_experiment::native_experiment_enabled;

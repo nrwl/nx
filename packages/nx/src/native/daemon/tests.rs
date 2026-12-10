@@ -18,7 +18,7 @@ use super::error::{ConnectFailure, DaemonClientError};
 use super::launcher::DaemonLauncher;
 use super::messages::{DaemonErrorCode, DaemonRequest, EmitLogLevel};
 use super::subscription::{SubscriptionCallback, SubscriptionEvent};
-use super::value::DaemonValue;
+use crate::native::ipc::value::DaemonValue;
 
 const NX_VERSION: &str = "23.0.0";
 
@@ -1563,7 +1563,8 @@ async fn a_reply_whose_type_is_not_a_string_reaches_the_caller() {
 }
 
 fn message_pack(value: Value) -> Vec<u8> {
-    super::message_pack::encode(&serde_json::from_value::<DaemonValue>(value).unwrap()).unwrap()
+    crate::native::ipc::message_pack::encode(&serde_json::from_value::<DaemonValue>(value).unwrap())
+        .unwrap()
 }
 
 #[tokio::test]
@@ -1624,11 +1625,18 @@ async fn a_binary_client_writes_every_request_as_message_pack() {
     let (requests, record) = received();
     let server = fake.serve(vec![Box::new(move |s| {
         let payload = read_payload(s);
-        assert_eq!(payload[0], super::message_pack::MESSAGE_PACK_MARKER);
-        let request: DaemonValue = super::message_pack::deserialize(&payload, None).unwrap();
+        assert_eq!(
+            payload[0],
+            crate::native::ipc::message_pack::MESSAGE_PACK_MARKER
+        );
+        let request: DaemonValue =
+            crate::native::ipc::message_pack::deserialize(&payload, None).unwrap();
         record(serde_json::to_value(&request).unwrap());
         let reply: DaemonValue = serde_json::from_value(json!(["a.ts"])).unwrap();
-        write_frame(s, &super::message_pack::encode(&reply).unwrap());
+        write_frame(
+            s,
+            &crate::native::ipc::message_pack::encode(&reply).unwrap(),
+        );
     })]);
     let mut options = fake.options();
     options.binary = true;
