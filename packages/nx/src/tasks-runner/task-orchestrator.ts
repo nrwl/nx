@@ -526,18 +526,12 @@ export class TaskOrchestrator {
         const batch = this.nextBatch();
         if (!batch) break;
         const groupId = this.closeGroup();
-        const worker = this.applyFromCacheOrRunBatch(
-          doNotSkipCache,
-          batch,
+        this.trackWorker(
+          this.applyFromCacheOrRunBatch(doNotSkipCache, batch, groupId).catch(
+            (e) => batchErrors.push(e)
+          ),
           groupId
-        )
-          .catch((e) => batchErrors.push(e))
-          .finally(() => {
-            this.openGroup(groupId);
-            this.pendingDiscreteWorkers.delete(worker);
-            this.releaseThreads();
-          });
-        this.pendingDiscreteWorkers.add(worker);
+        );
       }
 
       // 5. Dispatch cache misses as individual workers
@@ -1586,18 +1580,23 @@ export class TaskOrchestrator {
     task: Task,
     groupId: number
   ): void {
-    const worker = this.runTaskDirectly(doNotSkipCache, task, groupId)
-      .catch((e) =>
+    this.trackWorker(
+      this.runTaskDirectly(doNotSkipCache, task, groupId).catch((e) =>
         this.handleDiscreteWorkerFailure(doNotSkipCache, task, groupId, e)
-      )
-      .finally(() => {
-        this.openGroup(groupId);
-        this.pendingDiscreteWorkers.delete(worker);
-        // Wake coordinator — the delete above may satisfy the exit condition
-        // (pendingDiscreteWorkers.size === 0) that was missed when
-        // scheduleNextTasksAndReleaseThreads fired earlier.
-        this.releaseThreads();
-      });
+      ),
+      groupId
+    );
+  }
+
+  private trackWorker(run: Promise<unknown>, groupId: number): void {
+    const worker = run.finally(() => {
+      this.openGroup(groupId);
+      this.pendingDiscreteWorkers.delete(worker);
+      // Wake coordinator — the delete above may satisfy the exit condition
+      // (pendingDiscreteWorkers.size === 0) that was missed when
+      // scheduleNextTasksAndReleaseThreads fired earlier.
+      this.releaseThreads();
+    });
     this.pendingDiscreteWorkers.add(worker);
   }
 
