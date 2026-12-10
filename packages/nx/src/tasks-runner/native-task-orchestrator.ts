@@ -38,7 +38,6 @@ import type { NxArgs } from '../utils/command-line-utils';
 import { sharedWorkspaceDataDirectory } from '../utils/db-connection';
 import { signalToCode } from '../utils/exit-codes';
 import { SchemaError } from '../utils/params';
-import { readPerfLoggingMode } from '../utils/perf-logging-mode';
 import { workspaceRoot } from '../utils/workspace-root';
 import { isFatalRemoteCacheError, loadRemoteCache } from './cache';
 import { cacheDir, workspaceDataDirectory } from '../utils/cache-directory';
@@ -263,15 +262,12 @@ export class NativeTaskOrchestrator {
         lifeCycles: {
           runInformationPath: join(cacheDir, 'run.json'),
           command: `${parse(process.argv[1]).name} ${process.argv.slice(2).join(' ')}`,
-          verbose: process.env.NX_VERBOSE_LOGGING === 'true',
-          timings: readPerfLoggingMode().enabled,
         },
         execPath: process.execPath,
         forkArgv: forkedNodeArgv(this.forkedProcessTaskRunner.cliPath),
         batchWorkerArgv: forkedNodeArgv(workerPath),
         bail: !!bail,
         colorSupported: pc.isColorSupported,
-        cacheFailures: process.env.NX_CACHE_FAILURES == 'true',
         initiatingTaskIds: initiatingTasks.map((t) => t.id),
         initiatingProject: this.initiatingProject ?? undefined,
         hashingDeferredTaskIds: [...(hashingDeferredTaskIds ?? [])],
