@@ -771,7 +771,7 @@ describe('CI Workflow generator', () => {
               # This enables task distribution via Nx Cloud
               # Run this command as early as possible, before dependencies are installed
               # Configure workers and task distribution in .nx/pipelines/ci.yaml
-              # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
+              # Learn more at https://nx.dev/docs/reference/nx-cloud/ci-commands#nx-cloud-start-workers
               # Connect your workspace by running "nx connect" and uncomment this line to enable task distribution
               # - run: npx nx-cloud start-workers
 
@@ -818,7 +818,7 @@ describe('CI Workflow generator', () => {
               # This enables task distribution via Nx Cloud
               # Run this command as early as possible, before dependencies are installed
               # Configure workers and task distribution in .nx/pipelines/ci.yaml
-              # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
+              # Learn more at https://nx.dev/docs/reference/nx-cloud/ci-commands#nx-cloud-start-workers
               # Connect your workspace by running "nx connect" and uncomment this line to enable task distribution
               # - run: npx nx-cloud start-workers
 
@@ -892,7 +892,7 @@ describe('CI Workflow generator', () => {
               # This enables task distribution via Nx Cloud
               # Run this command as early as possible, before dependencies are installed
               # Configure workers and task distribution in .nx/pipelines/ci.yaml
-              # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
+              # Learn more at https://nx.dev/docs/reference/nx-cloud/ci-commands#nx-cloud-start-workers
               # Connect your workspace by running "nx connect" and uncomment this line to enable task distribution
               # - script: npx nx-cloud start-workers
 
@@ -931,7 +931,7 @@ describe('CI Workflow generator', () => {
                       # This enables task distribution via Nx Cloud
                       # Run this command as early as possible, before dependencies are installed
                       # Configure workers and task distribution in .nx/pipelines/ci.yaml
-                      # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
+                      # Learn more at https://nx.dev/docs/reference/nx-cloud/ci-commands#nx-cloud-start-workers
                       # Connect your workspace by running "nx connect" and uncomment this line to enable task distribution
                       # - npx nx-cloud start-workers
 
@@ -950,7 +950,7 @@ describe('CI Workflow generator', () => {
                       # This enables task distribution via Nx Cloud
                       # Run this command as early as possible, before dependencies are installed
                       # Configure workers and task distribution in .nx/pipelines/ci.yaml
-                      # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
+                      # Learn more at https://nx.dev/docs/reference/nx-cloud/ci-commands#nx-cloud-start-workers
                       # Connect your workspace by running "nx connect" and uncomment this
                       # - npx nx-cloud start-workers
 
@@ -982,7 +982,7 @@ describe('CI Workflow generator', () => {
             # This enables task distribution via Nx Cloud
             # Run this command as early as possible, before dependencies are installed
             # Configure workers and task distribution in .nx/pipelines/ci.yaml
-            # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
+            # Learn more at https://nx.dev/docs/reference/nx-cloud/ci-commands#nx-cloud-start-workers
             # Connect your workspace by running "nx connect" and uncomment this line to enable task distribution
             # - npx nx-cloud start-workers
 
