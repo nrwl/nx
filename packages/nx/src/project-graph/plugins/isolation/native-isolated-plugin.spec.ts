@@ -84,7 +84,7 @@ describe('native plugin worker host binding', () => {
     });
   });
 
-  it('rejects with the error value the plugin threw', async () => {
+  it("resolves a plugin's thrown error as a failed payload", async () => {
     const native = host();
     await native.load(spawn());
 

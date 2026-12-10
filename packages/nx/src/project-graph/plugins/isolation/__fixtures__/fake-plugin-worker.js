@@ -1,14 +1,10 @@
 // A plugin worker that answers from a script instead of running a plugin:
-// `node fake-plugin-worker.js <socket path>`. Each request's result payload
-// echoes the request, plus `FAKE_WORKER_RESULT` (JSON) when it is set. A
-// request whose payload asks for `fail` answers with a plugin error.
+// `node fake-plugin-worker.js <socket path>`. Each result payload echoes its
+// request. A request whose `payload.context.fail` is set answers with a plugin
+// error, and one whose `payload.context.log` is set first emits a log.
 const { createServer } = require('net');
 
 const socketPath = process.argv[2];
-const extra = process.env.FAKE_WORKER_RESULT
-  ? JSON.parse(process.env.FAKE_WORKER_RESULT)
-  : undefined;
-
 function send(socket, message) {
   const payload = Buffer.from(JSON.stringify(message), 'utf8');
   socket.write(`NX_MSG_${payload.length}:`);
@@ -33,7 +29,7 @@ function answer(request) {
       error: { name: 'PluginError', message: request.payload.context.fail },
     };
   }
-  return { success: true, result: extra ?? request.payload };
+  return { success: true, result: request.payload };
 }
 
 const server = createServer((socket) => {
