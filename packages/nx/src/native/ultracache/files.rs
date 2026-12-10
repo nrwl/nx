@@ -226,7 +226,6 @@ enum Inputs {
     Strings(Vec<String>),
 }
 
-/// What every artifact check reads: the interned dictionaries and globs.
 struct Dictionaries<'a> {
     pages: Vec<PageMap>,
     page_indices: HashMap<String, usize>,
@@ -248,7 +247,6 @@ impl Dictionaries<'_> {
         Ok(symbol)
     }
 
-    /// Streams `ids` into `out` as the original JSON string list.
     fn encode_list(&self, ids: &[u32], out: &mut ChunkedHash) -> Result<()> {
         out.write(b"[")?;
         for (i, &id) in ids.iter().enumerate() {
@@ -327,7 +325,10 @@ fn v2_inputs(dir: &Path, sha: &str, artifact: &Artifact) -> Result<Vec<String>> 
 }
 
 pub(super) fn read(manifest_path: &Path, dir: &Path) -> Result<CompactSet> {
-    read_with_budget(manifest_path, dir, MAX_BUNDLE_BYTES)
+    let start = crate::native::profiler::start();
+    let set = read_with_budget(manifest_path, dir, MAX_BUNDLE_BYTES);
+    crate::native::profiler::record("ultracache::verify_files", start);
+    set
 }
 
 fn read_with_budget(manifest_path: &Path, dir: &Path, mut budget: u64) -> Result<CompactSet> {
@@ -539,24 +540,6 @@ mod tests {
                 err.to_string()
                     .contains("expanded Ultracache configuration exceeds size limit"),
                 "{err}"
-            );
-        }
-    }
-
-    /// `UC_BENCH_MANIFEST=… UC_BENCH_DIR=… cargo test --release --lib bench_read -- --ignored --nocapture`
-    #[test]
-    #[ignore]
-    fn bench_read() {
-        let manifest = std::env::var("UC_BENCH_MANIFEST").unwrap();
-        let dir = std::env::var("UC_BENCH_DIR").unwrap();
-        for run in 0..5 {
-            let start = std::time::Instant::now();
-            let set = read(Path::new(&manifest), Path::new(&dir)).unwrap();
-            eprintln!(
-                "run {run}: {:?} ({} tasks, {} globs)",
-                start.elapsed(),
-                set.tasks.len(),
-                set.globs.len()
             );
         }
     }

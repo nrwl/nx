@@ -83,11 +83,19 @@ export function importUltracacheConfigurationFiles(
   manifestPath: string,
   filesDirectory: string
 ): UltracacheConfigurations {
-  return getUltracacheConfigurationStore().importFiles(
+  performance.mark('importUltracacheConfigurationFiles:start');
+  const configurations = getUltracacheConfigurationStore().importFiles(
     requestedCommit,
     manifestPath,
     filesDirectory
   );
+  performance.mark('importUltracacheConfigurationFiles:end');
+  performance.measure(
+    'importUltracacheConfigurationFiles',
+    'importUltracacheConfigurationFiles:start',
+    'importUltracacheConfigurationFiles:end'
+  );
+  return configurations;
 }
 
 /**
@@ -123,6 +131,7 @@ export async function loadUltracacheConfigurationsForRun(
       skippedUltracacheOutcome('not-a-git-repo', 'Could not resolve HEAD')
     );
   }
+  performance.mark('loadUltracacheConfigurationsForRun:start');
   try {
     const store = getUltracacheConfigurationStore();
     const cached = () => {
@@ -162,6 +171,13 @@ export async function loadUltracacheConfigurationsForRun(
     // recording the run could not refresh, and CI can hash natively instead.
     return reportUltracacheConfigurationResolution(
       skippedUltracacheOutcome(reasonFromError(e), errorMessage(e))
+    );
+  } finally {
+    performance.mark('loadUltracacheConfigurationsForRun:end');
+    performance.measure(
+      'loadUltracacheConfigurationsForRun',
+      'loadUltracacheConfigurationsForRun:start',
+      'loadUltracacheConfigurationsForRun:end'
     );
   }
 }
