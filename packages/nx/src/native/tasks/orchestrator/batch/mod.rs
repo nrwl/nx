@@ -386,7 +386,7 @@ impl Orchestrator {
                     continue;
                 }
                 let pending = |d: &TaskIdx, cacheable: bool| {
-                    to_run_set.contains(d) && self.graph.tasks[*d].cache == cacheable
+                    to_run_set.contains(d) && self.graph[*d].cache == cacheable
                 };
                 let after_miss = deps
                     .iter()
@@ -534,7 +534,7 @@ impl Orchestrator {
         let cacheable: Vec<TaskIdx> = tasks
             .iter()
             .copied()
-            .filter(|&t| self.graph.tasks[t].cache)
+            .filter(|&t| self.graph[t].cache)
             .collect();
         if cacheable.is_empty() {
             return Ok(vec![]);

@@ -343,7 +343,7 @@ pub(in crate::native::tasks::orchestrator) struct CacheHit {
 
 impl Orchestrator {
     pub(super) fn should_cache_task_result(&self, idx: TaskIdx, code: i32) -> bool {
-        self.graph.tasks[idx].cache && (self.config.cache_failures || code == 0)
+        self.graph[idx].cache && (self.config.cache_failures || code == 0)
     }
 
     pub(in crate::native::tasks::orchestrator) async fn fetch_cache_hits(
@@ -416,9 +416,7 @@ impl Orchestrator {
         db_cache_enabled(self.config.color_supported, self.config.tui_enabled);
         let daemon = self.state.borrow().daemon;
         let checks: Vec<usize> = (0..hits.len())
-            .filter(|&i| {
-                hits[i].1.local.is_some() && !self.graph.tasks[hits[i].0].outputs.is_empty()
-            })
+            .filter(|&i| hits[i].1.local.is_some() && !self.graph[hits[i].0].outputs.is_empty())
             .collect();
         let matches = if start.is_some() || (daemon && !checks.is_empty()) {
             let check: Vec<String> = if daemon {
@@ -454,7 +452,7 @@ impl Orchestrator {
                 .iter()
                 .map(|&i| CacheRestore {
                     cached_result: hits[i].1.local.take().expect("checked hits are local"),
-                    outputs: self.graph.tasks[hits[i].0].outputs.clone(),
+                    outputs: self.graph[hits[i].0].outputs.clone(),
                 })
                 .collect();
             let files = restore_outputs(&self.cache, entries).await?;
@@ -499,7 +497,7 @@ impl Orchestrator {
                 .iter()
                 .copied()
                 .filter(|&t| {
-                    let task = &self.graph.tasks[t];
+                    let task = &self.graph[t];
                     st.hashes[t]
                         .as_ref()
                         .is_some_and(|h| !st.cache_missed_hashes.contains(h))
@@ -531,7 +529,7 @@ impl Orchestrator {
         let cacheable: Vec<TaskIdx> = tasks
             .iter()
             .copied()
-            .filter(|&t| self.graph.tasks[t].cache)
+            .filter(|&t| self.graph[t].cache)
             .collect();
         if cacheable.is_empty() {
             return Ok(vec![]);
@@ -578,7 +576,7 @@ impl Orchestrator {
                 .hash(t)
                 .ok_or_else(|| anyhow!("Task {} has no hash to cache under.", r.task_id))?;
             let cache = Arc::clone(&self.cache);
-            let outputs = self.graph.tasks[t].outputs.clone();
+            let outputs = self.graph[t].outputs.clone();
             let code = r.code as i16;
             let written = with_retries({
                 let (hash, terminal_output) = (hash.clone(), terminal_output.clone());
@@ -660,7 +658,7 @@ impl Orchestrator {
         let lookups = futures::stream::iter(misses).map(|&t| {
             let cache_directory = cache_directory.clone();
             async move {
-                let id = &self.graph.tasks[t].id;
+                let id = &self.graph[t].id;
                 let hash = self.hash(t).expect("queried tasks have hashes");
                 let result = match remote.retrieve(hash.clone(), cache_directory).await {
                     Ok(Some(result)) => result,
@@ -669,7 +667,7 @@ impl Orchestrator {
                 };
                 let code = result.code.into();
                 let cache = Arc::clone(&self.cache);
-                let outputs = self.graph.tasks[t].outputs.clone();
+                let outputs = self.graph[t].outputs.clone();
                 let applied = {
                     let _one = applying.lock().await;
                     blocking(move || cache.apply_remote(hash, result, outputs)).await?

@@ -1,22 +1,76 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use anyhow::bail;
+use fixedbitset::FixedBitSet;
+use petgraph::Direction::{Incoming, Outgoing};
+use petgraph::graph::DiGraph;
+use petgraph::visit::EdgeRef;
 
 use crate::native::tasks::types::{Task, TaskGraph, TaskGraphEdge, UltracacheMode};
 
-pub type TaskIdx = usize;
+pub type TaskIdx = petgraph::graph::NodeIndex;
 
+/// A value for each task, indexed by `TaskIdx`
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PerTask<T>(pub Vec<T>);
+
+impl<T> std::ops::Index<TaskIdx> for PerTask<T> {
+    type Output = T;
+
+    fn index(&self, idx: TaskIdx) -> &T {
+        &self.0[idx.index()]
+    }
+}
+
+impl<T> std::ops::IndexMut<TaskIdx> for PerTask<T> {
+    fn index_mut(&mut self, idx: TaskIdx) -> &mut T {
+        &mut self.0[idx.index()]
+    }
+}
+
+impl<T> std::ops::Deref for PerTask<T> {
+    type Target = Vec<T>;
+
+    fn deref(&self) -> &Vec<T> {
+        &self.0
+    }
+}
+
+impl<T> FromIterator<T> for PerTask<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        Self(iter.into_iter().collect())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EdgeKind {
+    Dependency,
+    Continuous,
+}
+
+/// An edge from a task to one it depends on
+#[derive(Debug)]
+pub struct Dependency {
+    pub kind: EdgeKind,
+    pub edge: TaskGraphEdge,
+}
+
+/// Petgraph lists a node's edges newest first, so walks that need JS's order
+/// reverse them: a task's edges come in its own order, and its dependents by
+/// task, dependency edges before continuous ones, as `calculateReverseDeps`.
 #[derive(Debug, Default)]
 pub struct IndexedTaskGraph {
-    pub tasks: Vec<Task>,
+    graph: DiGraph<Task, Dependency>,
     pub index: HashMap<String, TaskIdx>,
     pub roots: Vec<TaskIdx>,
-    pub deps: Vec<Vec<TaskGraphEdge>>,
-    pub continuous_deps: Vec<Vec<TaskGraphEdge>>,
-    pub dep_idx: Vec<Vec<TaskIdx>>,
-    pub continuous_dep_idx: Vec<Vec<TaskIdx>>,
-    /// `calculateReverseDeps`: dependents through either edge kind, one entry per edge
-    pub reverse_deps: Vec<Vec<TaskIdx>>,
+}
+
+impl std::ops::Index<TaskIdx> for IndexedTaskGraph {
+    type Output = Task;
+
+    fn index(&self, idx: TaskIdx) -> &Task {
+        &self.graph[idx]
+    }
 }
 
 impl IndexedTaskGraph {
@@ -51,37 +105,28 @@ impl IndexedTaskGraph {
         if dependencies.len() != tasks.len() || continuous_dependencies.len() != tasks.len() {
             bail!("Task graph dependencies are not aligned with its tasks");
         }
-        let index: HashMap<String, TaskIdx> = tasks
+        let edges = dependencies
             .iter()
-            .enumerate()
-            .map(|(i, t)| (t.id.clone(), i))
-            .collect();
-        let resolve = |edges: &[TaskGraphEdge]| -> anyhow::Result<Vec<TaskIdx>> {
-            edges
-                .iter()
-                .map(|e| match index.get(&e.id) {
-                    Some(i) => Ok(*i),
-                    None => bail!("Task graph has an edge to unknown task \"{}\"", e.id),
-                })
-                .collect()
-        };
-        let dep_idx = dependencies
-            .iter()
-            .map(|e| resolve(e))
-            .collect::<anyhow::Result<Vec<_>>>()?;
-        let continuous_dep_idx = continuous_dependencies
-            .iter()
-            .map(|e| resolve(e))
-            .collect::<anyhow::Result<Vec<_>>>()?;
-        let mut reverse_deps = vec![Vec::new(); tasks.len()];
-        for (task, deps) in dep_idx.iter().enumerate() {
-            for &d in deps {
-                reverse_deps[d].push(task);
-            }
+            .chain(&continuous_dependencies)
+            .map(Vec::len)
+            .sum();
+        let mut graph = DiGraph::with_capacity(tasks.len(), edges);
+        let mut index = HashMap::with_capacity(tasks.len());
+        for task in tasks {
+            index.insert(task.id.clone(), TaskIdx::new(graph.node_count()));
+            graph.add_node(task);
         }
-        for (task, deps) in continuous_dep_idx.iter().enumerate() {
-            for &d in deps {
-                reverse_deps[d].push(task);
+        for (kind, all) in [
+            (EdgeKind::Dependency, dependencies),
+            (EdgeKind::Continuous, continuous_dependencies),
+        ] {
+            for (task, edges) in all.into_iter().enumerate() {
+                for edge in edges {
+                    let Some(&dep) = index.get(&edge.id) else {
+                        bail!("Task graph has an edge to unknown task \"{}\"", edge.id);
+                    };
+                    graph.add_edge(TaskIdx::new(task), dep, Dependency { kind, edge });
+                }
             }
         }
         let roots = roots
@@ -92,19 +137,14 @@ impl IndexedTaskGraph {
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
         Ok(Self {
-            tasks,
+            graph,
             index,
             roots,
-            deps: dependencies,
-            continuous_deps: continuous_dependencies,
-            dep_idx,
-            continuous_dep_idx,
-            reverse_deps,
         })
     }
 
     pub fn len(&self) -> usize {
-        self.tasks.len()
+        self.graph.node_count()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -116,7 +156,53 @@ impl IndexedTaskGraph {
     }
 
     pub fn id(&self, idx: TaskIdx) -> &str {
-        &self.tasks[idx].id
+        &self.graph[idx].id
+    }
+
+    /// Every task, in order
+    pub fn tasks(&self) -> impl ExactSizeIterator<Item = &Task> + DoubleEndedIterator + Clone {
+        self.graph.raw_nodes().iter().map(|n| &n.weight)
+    }
+
+    /// Every task's index, in order
+    pub fn indices(&self) -> impl ExactSizeIterator<Item = TaskIdx> + DoubleEndedIterator + Clone {
+        self.graph.node_indices()
+    }
+
+    /// A task's edges of one kind, in its own order
+    pub fn edges(&self, idx: TaskIdx, kind: EdgeKind) -> Vec<(TaskIdx, &TaskGraphEdge)> {
+        let mut edges: Vec<_> = self
+            .graph
+            .edges_directed(idx, Outgoing)
+            .filter(|e| e.weight().kind == kind)
+            .map(|e| (e.target(), &e.weight().edge))
+            .collect();
+        edges.reverse();
+        edges
+    }
+
+    /// The tasks a task depends on through edges of one kind; order aside
+    pub fn deps(&self, idx: TaskIdx, kind: EdgeKind) -> impl Iterator<Item = TaskIdx> + '_ {
+        self.graph
+            .edges_directed(idx, Outgoing)
+            .filter(move |e| e.weight().kind == kind)
+            .map(|e| e.target())
+    }
+
+    /// `calculateReverseDeps`: dependents through either edge kind, one entry
+    /// per edge, in JS's order
+    pub fn dependents(&self, idx: TaskIdx) -> Vec<TaskIdx> {
+        let mut dependents: Vec<_> = self
+            .graph
+            .edges_directed(idx, Incoming)
+            .map(|e| e.source())
+            .collect();
+        dependents.reverse();
+        dependents
+    }
+
+    pub fn has_dependents(&self, idx: TaskIdx) -> bool {
+        self.graph.edges_directed(idx, Incoming).next().is_some()
     }
 
     /// `expandInitiatingTasksThroughNoop`: each noop gives way to its dependencies
@@ -133,9 +219,10 @@ impl IndexedTaskGraph {
                 continue;
             }
             let Some(task) = self.idx(&id) else { continue };
-            if is_noop(&self.tasks[task]) {
-                let edges = self.deps[task].iter().chain(&self.continuous_deps[task]);
-                queue.extend(edges.map(|e| e.id.clone()));
+            if is_noop(&self.graph[task]) {
+                let edges = self.edges(task, EdgeKind::Dependency).into_iter();
+                let edges = edges.chain(self.edges(task, EdgeKind::Continuous));
+                queue.extend(edges.map(|(_, e)| e.id.clone()));
             } else {
                 expanded.insert(id);
             }
@@ -162,7 +249,7 @@ impl Task {
 /// leaves it after each call. Removals only ever accumulate.
 #[derive(Debug, Clone)]
 pub struct RemainingGraph {
-    removed: Vec<bool>,
+    removed: FixedBitSet,
     remaining: usize,
     /// Edges of either kind to tasks not yet removed
     open_edges: Vec<usize>,
@@ -173,17 +260,18 @@ pub struct RemainingGraph {
 impl RemainingGraph {
     pub fn new(graph: &IndexedTaskGraph) -> Self {
         Self {
-            removed: vec![false; graph.len()],
+            removed: FixedBitSet::with_capacity(graph.len()),
             remaining: graph.len(),
-            open_edges: (0..graph.len())
-                .map(|i| graph.dep_idx[i].len() + graph.continuous_dep_idx[i].len())
+            open_edges: graph
+                .indices()
+                .map(|i| graph.graph.edges_directed(i, Outgoing).count())
                 .collect(),
             explicit_roots: Some(graph.roots.clone()),
         }
     }
 
     pub fn contains(&self, idx: TaskIdx) -> bool {
-        !self.removed[idx]
+        !self.removed[idx.index()]
     }
 
     pub fn len(&self) -> usize {
@@ -198,13 +286,12 @@ impl RemainingGraph {
         // Even a call that removes nothing recomputes the roots in JS
         self.explicit_roots = None;
         for &idx in ids {
-            if self.removed[idx] {
+            if self.removed.put(idx.index()) {
                 continue;
             }
-            self.removed[idx] = true;
             self.remaining -= 1;
-            for &dependent in &graph.reverse_deps[idx] {
-                self.open_edges[dependent] -= 1;
+            for e in graph.graph.edges_directed(idx, Incoming) {
+                self.open_edges[e.source().index()] -= 1;
             }
         }
     }
@@ -212,8 +299,11 @@ impl RemainingGraph {
     pub fn roots(&self) -> Vec<TaskIdx> {
         match &self.explicit_roots {
             Some(roots) => roots.clone(),
-            None => (0..self.removed.len())
-                .filter(|&i| !self.removed[i] && self.open_edges[i] == 0)
+            None => self
+                .removed
+                .zeroes()
+                .filter(|&i| self.open_edges[i] == 0)
+                .map(TaskIdx::new)
                 .collect(),
         }
     }
@@ -225,16 +315,16 @@ impl RemainingGraph {
         idx: TaskIdx,
         continuous: bool,
     ) -> Vec<TaskGraphEdge> {
-        let (edges, targets) = if continuous {
-            (&graph.continuous_deps[idx], &graph.continuous_dep_idx[idx])
+        let kind = if continuous {
+            EdgeKind::Continuous
         } else {
-            (&graph.deps[idx], &graph.dep_idx[idx])
+            EdgeKind::Dependency
         };
-        edges
-            .iter()
-            .zip(targets)
-            .filter(|(_, t)| !self.removed[**t])
-            .map(|(e, _)| e.clone())
+        graph
+            .edges(idx, kind)
+            .into_iter()
+            .filter(|(t, _)| self.contains(*t))
+            .map(|(_, e)| e.clone())
             .collect()
     }
 }

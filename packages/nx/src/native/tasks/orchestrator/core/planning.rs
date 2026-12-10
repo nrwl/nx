@@ -26,7 +26,7 @@ impl Orchestrator {
         extra_env: &HashMap<String, String>,
     ) -> (TaskPlan, Option<String>) {
         let id = self.id(task);
-        let t = &self.graph.tasks[task];
+        let t = &self.graph[task];
         // `createTask` already threw for a task without an executor
         let Some(json) = self.statics[task].fork_message.as_deref() else {
             let reason = "JSON cannot carry its overrides to a forked process";
@@ -84,7 +84,7 @@ impl Orchestrator {
     }
 
     pub(super) fn executor_name(&self, task: TaskIdx) -> Result<Option<&str>, String> {
-        self.project_graph.executor_name(&self.graph.tasks[task])
+        self.project_graph.executor_name(&self.graph[task])
     }
 
     /// `temporaryOutputPath`, where a fork `forkProcessLegacy` gives no pipes
@@ -121,7 +121,7 @@ impl Orchestrator {
         (self.statics[task].stream_output
             && self.config.process_env.is("NX_PREFIX_OUTPUT", "true")
             && !self.config.tui_enabled)
-            .then(|| self.graph.tasks[task].target.project.clone())
+            .then(|| self.graph[task].target.project.clone())
     }
 
     /// A task's env, once `load_task_envs` read it
@@ -163,7 +163,7 @@ impl Orchestrator {
         let root = self.config.workspace_root.to_string_lossy();
         let mut env = child_env(
             &task_env,
-            &self.graph.tasks[task],
+            &self.graph[task],
             hash.as_deref(),
             &root,
             !self.config.do_not_skip_cache,
@@ -214,7 +214,7 @@ impl Orchestrator {
             Err(PlanError::Unread(reason)) => return Some(cannot_run(&id, &reason)),
         };
         let logged = match self.statics[task].stream_output {
-            true => match printable_command(&self.graph.tasks[task], input) {
+            true => match printable_command(&self.graph[task], input) {
                 Some(command) => Some(command),
                 None => return Some(cannot_run(&id, UNPARSED_NOT_SPREAD)),
             },

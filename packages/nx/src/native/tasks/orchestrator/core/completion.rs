@@ -25,7 +25,7 @@ impl Orchestrator {
             }
         }
         if let Some(life_cycles) = &self.config.life_cycles {
-            let started: Vec<&Task> = tasks.iter().map(|&t| &self.graph.tasks[t]).collect();
+            let started: Vec<&Task> = tasks.iter().map(|&t| &self.graph[t]).collect();
             life_cycles.start_tasks(&started, group_id, now);
         }
         now
@@ -59,7 +59,7 @@ impl Orchestrator {
             .map(|(r, (t, hash))| {
                 let (start_time, end_time) = st.times.get(t).copied().unwrap_or_default();
                 EndedTask {
-                    task: &self.graph.tasks[*t],
+                    task: &self.graph[*t],
                     status: r.status,
                     code: r.code,
                     hash: hash.as_deref(),
@@ -137,7 +137,7 @@ impl Orchestrator {
                 let files = st.output_files.remove(&t);
                 if st.daemon
                     && !stop
-                    && !self.graph.tasks[t].outputs.is_empty()
+                    && !self.graph[t].outputs.is_empty()
                     && r.status != TaskStatus::LocalCacheKeptExisting
                 {
                     record.push(RecordedOutputs {
@@ -437,7 +437,7 @@ impl Orchestrator {
                         self.state.borrow_mut().bailed = true;
                         self.abort_all_readiness();
                     } else {
-                        for &dependent in &self.graph.reverse_deps[t] {
+                        for dependent in self.graph.dependents(t) {
                             let st = self.state.borrow();
                             // A running task's own exit sets its status
                             if st.running_discrete.contains_key(&dependent)
