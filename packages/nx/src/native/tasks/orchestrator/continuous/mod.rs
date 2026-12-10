@@ -29,7 +29,9 @@ use super::ready_when::{
 use napi::Either;
 use ready_signal::{ReadySignal, ReadySignalServer};
 
-use super::core::{Orchestrator, SharedUnit, TaskPlan, cannot_run_message, logged_command};
+use super::core::{
+    Orchestrator, SharedUnit, TaskPlan, cannot_run_message, logged_command, logger_warn,
+};
 use super::process::plan_commands::{self, PlanContext, PlanError};
 
 /// Exit codes of a task ended by SIGHUP, SIGINT, SIGQUIT or SIGTERM
@@ -376,7 +378,7 @@ impl Orchestrator {
                 self.calls().write_task_output(&line, false).await?;
             }
             for warning in self.logged_warnings(&plan) {
-                tracing::debug!("{warning}");
+                logger_warn(&warning, self.config.color_supported);
             }
             let handle = self.spawned_handle(task);
             // From its first header: JS keeps what comes before a caller subscribes
