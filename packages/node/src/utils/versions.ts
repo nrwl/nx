@@ -11,8 +11,8 @@ export const nxVersion = require(join('@nx/node', 'package.json')).version;
 export const tslibVersion = '^2.3.0';
 export const tsxVersion = '^4.20.5';
 
-// `@types/node` — supported window covers the active LTS majors (currently v22
-// and v24). Fresh installs default to the active LTS (v22).
+// Fresh installs get the `@types/node` major of the lowest Node version Nx
+// supports.
 export const minSupportedNodeTypesVersion = '22.0.0';
 export const typesNodeVersion = '^22.0.0';
 
