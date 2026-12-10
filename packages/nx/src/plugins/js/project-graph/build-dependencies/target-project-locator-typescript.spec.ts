@@ -1,9 +1,12 @@
 import { symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type {
-  ProjectGraphExternalNode,
-  ProjectGraphProjectNode,
+import {
+  DependencyType,
+  type ProjectGraphExternalNode,
+  type ProjectGraphProjectNode,
 } from '../../../../config/project-graph';
+import type { ProjectConfiguration } from '../../../../config/workspace-json-project-json';
+import type { RawProjectGraphDependency } from '../../../../project-graph/project-graph-builder';
 import { TempFs } from '../../../../internal-testing-utils/temp-fs';
 import { withEnvironmentVariables } from '../../../../internal-testing-utils/with-environment';
 
@@ -80,6 +83,50 @@ describe('TargetProjectLocator TypeScript resolution', () => {
     );
   }
 
+  async function buildDependencies(
+    backend: keyof typeof typescriptInstalls,
+    projects: Record<string, ProjectConfiguration>,
+    externalNodes: Record<string, ProjectGraphExternalNode>,
+    projectFiles: Record<string, string[]>
+  ): Promise<RawProjectGraphDependency[]> {
+    installTypescript(backend);
+    const fileMap = {
+      projectFileMap: Object.fromEntries(
+        Object.entries(projectFiles).map(([project, files]) => [
+          project,
+          files.map((file) => ({ file, hash: '' })),
+        ])
+      ),
+      nonProjectFiles: [],
+    };
+    return withEnvironmentVariables(
+      { NX_WORKSPACE_ROOT_PATH: tempFs.tempDir },
+      async () => {
+        vi.resetModules();
+        const { buildExplicitDependencies } =
+          await import('nx/src/plugins/js/project-graph/build-dependencies/build-dependencies');
+        // Only a plugin worker defers TypeScript lookups to the async server
+        const pluginWorker = global.NX_PLUGIN_WORKER;
+        global.NX_PLUGIN_WORKER = true;
+        try {
+          return await buildExplicitDependencies(
+            { analyzePackageJson: false },
+            {
+              projects,
+              externalNodes,
+              fileMap,
+              filesToProcess: fileMap,
+              nxJsonConfiguration: {},
+              workspaceRoot: tempFs.tempDir,
+            }
+          );
+        } finally {
+          global.NX_PLUGIN_WORKER = pluginWorker;
+        }
+      }
+    );
+  }
+
   it.each(['classic', 'api'] as const)(
     'should not reuse a resolution across directories that resolve the import differently with the %s TypeScript backend',
     async (backend) => {
@@ -149,6 +196,87 @@ describe('TargetProjectLocator TypeScript resolution', () => {
       expect(
         locator.findProjectFromImport('..\\dep-one', 'libs/proj/d/e.ts')
       ).toBe('proj');
+    }
+  );
+
+  it.each(['classic', 'api'] as const)(
+    'should keep the dependencies of imports that need TypeScript in import order with the %s TypeScript backend',
+    async (backend) => {
+      // Enough TypeScript lookups for the 7.1 backend to resolve them on its
+      // async server
+      const libCount = 210;
+      tempFs.createFilesSync({
+        'package.json': '{}',
+        'tsconfig.base.json': JSON.stringify({
+          compilerOptions: { module: 'esnext', moduleResolution: 'bundler' },
+        }),
+        'node_modules/npm-a/package.json': JSON.stringify({
+          name: 'npm-a',
+          version: '1.0.0',
+        }),
+        'node_modules/npm-b/package.json': JSON.stringify({
+          name: 'npm-b',
+          version: '1.0.0',
+        }),
+      });
+      const projects: Record<string, ProjectConfiguration> = {
+        proj: { root: 'libs/proj' },
+      };
+      const projectFiles: string[] = [];
+      const expected: RawProjectGraphDependency[] = [];
+      for (let i = 0; i < libCount; i++) {
+        const sourceFile = `libs/proj/file-${i}.ts`;
+        tempFs.createFilesSync({
+          [`libs/lib-${i}/index.ts`]: '',
+          [sourceFile]: `import 'npm-a';\nimport 'dep-${i}';\nimport('npm-b');\n`,
+        });
+        tempFs.createSymlinkSync(
+          `libs/lib-${i}`,
+          `node_modules/dep-${i}`,
+          'dir'
+        );
+        projects[`lib-${i}`] = { root: `libs/lib-${i}` };
+        projectFiles.push(sourceFile);
+        expected.push(
+          {
+            source: 'proj',
+            target: 'npm:npm-a',
+            sourceFile,
+            type: DependencyType.static,
+          },
+          {
+            source: 'proj',
+            target: `lib-${i}`,
+            sourceFile,
+            type: DependencyType.static,
+          },
+          {
+            source: 'proj',
+            target: 'npm:npm-b',
+            sourceFile,
+            type: DependencyType.dynamic,
+          }
+        );
+      }
+
+      const dependencies = await buildDependencies(
+        backend,
+        projects,
+        npmNodes(
+          ['npm:npm-a', 'npm-a', '1.0.0'],
+          ['npm:npm-b', 'npm-b', '1.0.0']
+        ),
+        { proj: projectFiles }
+      );
+
+      // Files come back in no fixed order; each file's dependencies keep theirs
+      const bySourceFile = (deps: RawProjectGraphDependency[]) =>
+        [...deps].sort((a, b) =>
+          (a as { sourceFile: string }).sourceFile.localeCompare(
+            (b as { sourceFile: string }).sourceFile
+          )
+        );
+      expect(bySourceFile(dependencies)).toEqual(bySourceFile(expected));
     }
   );
 

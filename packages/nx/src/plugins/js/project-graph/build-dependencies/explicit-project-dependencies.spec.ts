@@ -57,7 +57,7 @@ describe('explicit project dependencies', () => {
         new Map()
       );
 
-      const res = buildExplicitTypeScriptDependencies(
+      const res = await buildExplicitTypeScriptDependencies(
         ctx,
         targetProjectLocator
       );
@@ -119,11 +119,11 @@ describe('explicit project dependencies', () => {
         npmResolutionCache
       );
 
-      const resWithEmptyCache = buildExplicitTypeScriptDependencies(
+      const resWithEmptyCache = await buildExplicitTypeScriptDependencies(
         ctx,
         targetProjectLocatorWithEmptyCache
       );
-      const resWithCache = buildExplicitTypeScriptDependencies(
+      const resWithCache = await buildExplicitTypeScriptDependencies(
         ctx,
         targetProjectLocatorWithCache
       );
@@ -169,7 +169,7 @@ describe('explicit project dependencies', () => {
         new Map()
       );
 
-      const res = buildExplicitTypeScriptDependencies(
+      const res = await buildExplicitTypeScriptDependencies(
         ctx,
         targetProjectLocator
       );
@@ -217,7 +217,7 @@ describe('explicit project dependencies', () => {
         new Map()
       );
 
-      const res = buildExplicitTypeScriptDependencies(
+      const res = await buildExplicitTypeScriptDependencies(
         ctx,
         targetProjectLocator
       );
@@ -264,7 +264,7 @@ describe('explicit project dependencies', () => {
         new Map()
       );
 
-      const res = buildExplicitTypeScriptDependencies(
+      const res = await buildExplicitTypeScriptDependencies(
         ctx,
         targetProjectLocator
       );
@@ -333,7 +333,7 @@ describe('explicit project dependencies', () => {
         new Map()
       );
 
-      const res = buildExplicitTypeScriptDependencies(
+      const res = await buildExplicitTypeScriptDependencies(
         ctx,
         targetProjectLocator
       );
@@ -385,7 +385,7 @@ describe('explicit project dependencies', () => {
         new Map()
       );
 
-      const res = buildExplicitTypeScriptDependencies(
+      const res = await buildExplicitTypeScriptDependencies(
         ctx,
         targetProjectLocator
       );
@@ -508,7 +508,7 @@ describe('explicit project dependencies', () => {
         new Map()
       );
 
-      const res = buildExplicitTypeScriptDependencies(
+      const res = await buildExplicitTypeScriptDependencies(
         ctx,
         targetProjectLocator
       );
@@ -588,7 +588,7 @@ describe('explicit project dependencies', () => {
         new Map()
       );
 
-      const res = buildExplicitTypeScriptDependencies(
+      const res = await buildExplicitTypeScriptDependencies(
         ctx,
         targetProjectLocator
       );

@@ -39,8 +39,14 @@ import {
   getRootTsConfigFileName,
   isTypeScriptResolvable,
   resolveModuleByImport,
+  resolveModulesByImport,
   usesClassicModuleResolution,
 } from '../../utils/typescript';
+import {
+  getTypescriptBackend,
+  unhandledTypescriptBackend,
+  type ApiTypescriptBackend,
+} from '../../utils/typescript-backend';
 
 /**
  * The key is a combination of the package name and the workspace relative directory
@@ -144,6 +150,10 @@ function isNestedPackageName(
   return !!manifestName && manifestName.startsWith(`${packageName}/`);
 }
 
+// Thrown from a TypeScript lookup that findDependencyTargetsOrDeferTypescriptLookup
+// defers, and caught there
+const typescriptLookupDeferred = Symbol('typescriptLookupDeferred');
+
 function getNpmResolutionCacheKey(
   packageName: string,
   filePath: string
@@ -223,6 +233,13 @@ export class TargetProjectLocator {
   private typescriptResolutionCache = new Map<string, string | null>();
   private readonly typescriptResolutionScopes = new Map<string, string>();
   private typescriptResolvable: boolean | undefined;
+  private deferringTypescriptLookups = false;
+  private readonly deferredTypescriptLookups = new Map<
+    string,
+    { importExpr: string; filePath: string }
+  >();
+  // null when the workspace's TypeScript has no 7.1 API
+  private asyncTypescriptBackend: ApiTypescriptBackend | null | undefined;
   private linkedProjectCache = new Map<string, string | null>();
   private catalogManager: CatalogManager | null | undefined;
   private packagesMetadata:
@@ -321,6 +338,55 @@ export class TargetProjectLocator {
       return [target.project, target.externalNode];
     }
     return target ? [target] : [];
+  }
+
+  /**
+   * Like {@link findDependencyTargetsFromImport}, but returns `undefined`
+   * instead when the import needs a TypeScript 7.1 lookup that isn't cached.
+   * Resolve such an import with {@link findDependencyTargetsFromImport} after
+   * {@link resolveDeferredTypescriptLookups}.
+   */
+  findDependencyTargetsOrDeferTypescriptLookup(
+    importExpr: string,
+    filePath: string
+  ): string[] | undefined {
+    this.deferringTypescriptLookups = true;
+    try {
+      return this.findDependencyTargetsFromImport(importExpr, filePath);
+    } catch (e) {
+      if (e === typescriptLookupDeferred) {
+        return undefined;
+      }
+      throw e;
+    } finally {
+      this.deferringTypescriptLookups = false;
+    }
+  }
+
+  /**
+   * Resolves the lookups {@link findDependencyTargetsOrDeferTypescriptLookup}
+   * deferred and caches their results. A lookup that gets no result runs when
+   * its import resolves again.
+   */
+  async resolveDeferredTypescriptLookups(): Promise<void> {
+    const lookups = [...this.deferredTypescriptLookups];
+    this.deferredTypescriptLookups.clear();
+    const backend = this.asyncTypescriptBackend;
+    const tsConfigPath = this.tsConfig.absolutePath;
+    if (!lookups.length || !backend || !tsConfigPath) {
+      return;
+    }
+    await resolveModulesByImport(
+      backend,
+      lookups.map(([, lookup]) => lookup),
+      tsConfigPath,
+      (index, resolvedModule) => {
+        this.typescriptResolutionCache.set(
+          lookups[index][0],
+          resolvedModule ? resolvedModule : null
+        );
+      }
+    );
   }
 
   private resolveImportTarget(
@@ -1061,6 +1127,15 @@ export class TargetProjectLocator {
     if (this.typescriptResolutionCache.has(cacheKey)) {
       resolvedModule = this.typescriptResolutionCache.get(cacheKey);
     } else {
+      if (this.deferringTypescriptLookups && this.hasAsyncTypescriptApi()) {
+        // The walk resolves this import again after later imports, so every
+        // locator cache must hold a value that depends on its key alone
+        this.deferredTypescriptLookups.set(cacheKey, {
+          importExpr: normalizedImportExpr,
+          filePath,
+        });
+        throw typescriptLookupDeferred;
+      }
       resolvedModule = resolveModuleByImport(
         normalizedImportExpr,
         filePath,
@@ -1097,6 +1172,23 @@ export class TargetProjectLocator {
     }
 
     return externalProject;
+  }
+
+  private hasAsyncTypescriptApi(): boolean {
+    if (this.asyncTypescriptBackend === undefined) {
+      const backend = getTypescriptBackend();
+      switch (backend.kind) {
+        case 'classic':
+          this.asyncTypescriptBackend = null;
+          break;
+        case 'api':
+          this.asyncTypescriptBackend = backend;
+          break;
+        default:
+          unhandledTypescriptBackend(backend);
+      }
+    }
+    return this.asyncTypescriptBackend !== null;
   }
 
   // Outside classic resolution, TypeScript reads only the nearest package.json
