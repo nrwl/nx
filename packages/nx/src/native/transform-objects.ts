@@ -128,52 +128,6 @@ export function transformProjectGraphForProjectMatching(
   return ref;
 }
 
-const transferredForOrchestrator = new WeakMap<
-  ProjectGraph,
-  ExternalObject<RustProjectGraph>
->();
-
-/**
- * Only what the task orchestrator reads: each target's executor and
- * `readyWhen`, which the hasher's copy leaves out, and the edges between projects.
- */
-export function transformProjectGraphForOrchestrator(
-  graph: ProjectGraph
-): ExternalObject<RustProjectGraph> {
-  let ref = transferredForOrchestrator.get(graph);
-  if (!ref) {
-    const nodes: Record<string, Project> = {};
-    const dependencies: Record<string, string[]> = {};
-    for (const [name, node] of Object.entries(graph.nodes)) {
-      const targets: Record<string, Target> = {};
-      for (const [target, config] of Object.entries(node.data.targets ?? {})) {
-        const nonAtomizedTarget = config.metadata?.nonAtomizedTarget;
-        targets[target] = {
-          executor: config.executor,
-          readyWhen: config.readyWhen,
-          nonAtomizedTarget:
-            typeof nonAtomizedTarget === 'string'
-              ? nonAtomizedTarget
-              : undefined,
-        };
-      }
-      const targetGroups = node.data.metadata?.targetGroups;
-      nodes[name] = {
-        root: node.data.root,
-        targets,
-        targetGroups: targetGroups && Object.values(targetGroups),
-      };
-      dependencies[name] = [];
-      for (const dep of graph.dependencies[name] ?? []) {
-        if (graph.nodes[dep.target]) dependencies[name].push(dep.target);
-      }
-    }
-    ref = transferProjectGraph({ nodes, externalNodes: {}, dependencies });
-    transferredForOrchestrator.set(graph, ref);
-  }
-  return ref;
-}
-
 /** The graph in Rust's shape, still a JS object. Uncached, so safe to edit. */
 export function toRustProjectGraph(
   graph: ProjectGraph,
@@ -202,13 +156,19 @@ export function toRustProjectGraph(
         configurations: JSON.stringify(targetConfig.configurations),
         parallelism: targetConfig.parallelism,
         executorProject: findExecutorProject(targetConfig.executor),
+        readyWhen: knownReadyWhenKeys(targetConfig.readyWhen),
+        nonAtomizedTarget: stringOrUndefined(
+          targetConfig.metadata?.nonAtomizedTarget
+        ),
       };
     }
+    const targetGroups = projectNode.data.metadata?.targetGroups;
     nodes[projectName] = {
       root: projectNode.data.root,
       namedInputs: projectNode.data.namedInputs,
       targets,
       tags: projectNode.data.tags,
+      targetGroups: targetGroups && Object.values(targetGroups),
     };
     if (graph.dependencies[projectName]) {
       dependencies[projectName] = [];
@@ -239,6 +199,42 @@ export function toRustProjectGraph(
     externalNodes,
     dependencies,
   };
+}
+
+const READY_WHEN_KEYS = [
+  'url',
+  'port',
+  'host',
+  'command',
+  'logMatches',
+  'signal',
+  'timeout',
+  'interval',
+] as const;
+
+/**
+ * The graph validated these keys' types when it was built; any other key is
+ * dropped so copying it into Rust cannot throw.
+ */
+function knownReadyWhenKeys(readyWhen: unknown): Target['readyWhen'] {
+  if (readyWhen === null) {
+    return null;
+  }
+  if (typeof readyWhen !== 'object' || Array.isArray(readyWhen)) {
+    return undefined;
+  }
+  const config = readyWhen as Record<string, unknown>;
+  const known: Record<string, unknown> = {};
+  for (const key of READY_WHEN_KEYS) {
+    if (config[key] !== undefined) {
+      known[key] = config[key];
+    }
+  }
+  return known as Target['readyWhen'];
+}
+
+function stringOrUndefined(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
 }
 
 /**
