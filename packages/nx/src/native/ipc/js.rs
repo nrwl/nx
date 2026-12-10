@@ -11,6 +11,7 @@ use serde::de::{
     self, DeserializeOwned, DeserializeSeed, IntoDeserializer, MapAccess, SeqAccess, Visitor,
 };
 use serde::ser::{self, Serialize};
+use std::borrow::Cow;
 use std::fmt;
 use std::ptr;
 use std::sync::{OnceLock, mpsc};
@@ -386,10 +387,12 @@ impl<'de> MapAccess<'de> for JsMap<'_> {
                 continue;
             }
             self.pending = Some((item, ty));
-            let name = unsafe { self.reader.string(key) }.map_err(js_error)?;
-            return seed
-                .deserialize(StringDeserializer::<JsError>::new(name))
-                .map(Some);
+            // Field names only need a borrow; a map key that keeps it copies it.
+            return match unsafe { self.reader.str(key) }.map_err(js_error)? {
+                Cow::Borrowed(name) => seed.deserialize(name.into_deserializer()),
+                Cow::Owned(name) => seed.deserialize(StringDeserializer::<JsError>::new(name)),
+            }
+            .map(Some);
         }
         Ok(None)
     }
