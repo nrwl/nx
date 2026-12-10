@@ -8,7 +8,7 @@ import type {
 } from '../native';
 import { performance } from 'perf_hooks';
 import {
-  cacheDir,
+  cacheDirectoryForWorkspace,
   workspaceDataDirectoryForWorkspace,
 } from './cache-directory';
 import { isOnDaemon } from '../daemon/is-on-daemon';
@@ -30,6 +30,7 @@ let filesReady: Promise<void> | undefined;
 // recreate it, and that context must watch and report like the one before.
 let contextOptions: WorkspaceContextOptions | undefined;
 let contextRoot: string | undefined;
+let contextCacheDirectory: string | undefined;
 let contextGeneration = 0;
 const changeListeners = new Set<WorkspaceChangesListener>();
 const eventListeners = new Set<WatchEventsListener>();
@@ -43,24 +44,28 @@ export function setupWorkspaceContext(
   performance.mark('workspace-context');
   const workspaceDataDirectory =
     workspaceDataDirectoryForWorkspace(workspaceRoot);
+  // Not `cacheDir`, which is frozen for the process: a context rebuilt after
+  // the cache moved must skip the new folder. A shared one is not in the tree.
+  const cacheDirectory = cacheDirectoryForWorkspace(workspaceRoot);
   // A plugin worker is only asked for files after its host finished walking
   // and wrote the archive, so it loads that rather than walking again.
   const context = (global as any).NX_PLUGIN_WORKER
     ? WorkspaceContext.fromArchive(
         workspaceRoot,
         workspaceDataDirectory,
-        cacheDir,
+        cacheDirectory,
         options
       )
     : new WorkspaceContext(
         workspaceRoot,
         workspaceDataDirectory,
-        cacheDir,
+        cacheDirectory,
         options
       );
   workspaceContext = context;
   contextOptions = options;
   contextRoot = workspaceRoot;
+  contextCacheDirectory = cacheDirectory;
   contextGeneration++;
   filesReady = undefined;
   if (options?.watch) {
@@ -410,6 +415,18 @@ function ensureContextAvailable(workspaceRoot: string): WorkspaceContext {
     return setupWorkspaceContext(workspaceRoot, contextOptions);
   }
   return workspaceContext;
+}
+
+/**
+ * Whether the configured cache folder is no longer the one the context was
+ * built with, so it skips the wrong one until it is reset.
+ */
+export function workspaceContextCacheDirectoryMoved(): boolean {
+  return (
+    workspaceContext !== undefined &&
+    cacheDirectoryForWorkspace(workspaceContext.workspaceRoot) !==
+      contextCacheDirectory
+  );
 }
 
 export function resetWorkspaceContext() {

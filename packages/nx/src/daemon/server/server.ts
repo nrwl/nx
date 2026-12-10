@@ -171,6 +171,7 @@ import {
 } from './handle-watch-events';
 import {
   registerProjectGraphRecomputationListener,
+  resetIfCacheDirectoryMoved,
   routeAppliedChanges,
   scheduleInitialProjectGraphComputation,
 } from './project-graph-incremental-recomputation';
@@ -328,6 +329,7 @@ export async function handleMessage(socket: Socket, data: Buffer) {
   if (isDaemonMessage(payload) && payload.env) {
     await handleClientEnv(payload.env, socket);
   }
+  resetIfCacheDirectoryMoved();
 
   if (payload.type === 'PING') {
     await handleResult(

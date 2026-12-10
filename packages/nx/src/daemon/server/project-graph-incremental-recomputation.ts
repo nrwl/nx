@@ -41,6 +41,7 @@ import {
   settleWorkspaceContext,
   takeAppliedWorkspaceChanges,
   updateFilesInContext,
+  workspaceContextCacheDirectoryMoved,
 } from '../../utils/workspace-context';
 import { workspaceRoot } from '../../utils/workspace-root';
 import { ProgressTopics } from '../../utils/progress-topics';
@@ -400,8 +401,12 @@ function summarize(files: string[]): string {
  */
 export function routeAppliedChanges(batch: ChangeBatch): void {
   if (!isEmptyBatch(batch)) {
-    if (restartDaemonIfIgnoreFilesChanged(changedPaths(batch))) {
+    const paths = changedPaths(batch);
+    if (restartDaemonIfIgnoreFilesChanged(paths)) {
       return;
+    }
+    if (paths.includes('nx.json')) {
+      noteCacheDirectoryMayHaveMoved();
     }
     serverLogger.watcherLog(
       `File changes detected (seq ${batch.seq}):\n` +
@@ -926,6 +931,29 @@ async function createAndSerializeProjectGraph({
       sourceMaps: null,
       rustReferences: null,
     };
+  }
+}
+
+let cacheDirectoryMayHaveMoved = false;
+
+/** An input to the cache folder changed: nx.json or `NX_CACHE_DIRECTORY`. */
+export function noteCacheDirectoryMayHaveMoved(): void {
+  cacheDirectoryMayHaveMoved = true;
+}
+
+/**
+ * Starts over when the cache folder moved, so the rebuilt workspace context
+ * skips the new one. Run before a request, never inside the context's own
+ * change callback, which a reset would tear down under it.
+ */
+export function resetIfCacheDirectoryMoved(): void {
+  if (!cacheDirectoryMayHaveMoved) return;
+  cacheDirectoryMayHaveMoved = false;
+  if (workspaceContextCacheDirectoryMoved()) {
+    serverLogger.log(
+      'The cache directory moved; rebuilding the workspace context.'
+    );
+    resetInternalState();
   }
 }
 

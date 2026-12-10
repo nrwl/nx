@@ -26,7 +26,7 @@ cjsNative.getMainWorktreeRoot = vi.fn().mockReturnValue('/virtual');
 
 vi.mock('./cache-directory', () => ({
   workspaceDataDirectoryForWorkspace: vi.fn().mockReturnValue('/virtual/.nx'),
-  cacheDir: '/virtual/tmp/nx-cache',
+  cacheDirectoryForWorkspace: vi.fn().mockReturnValue('/virtual/tmp/nx-cache'),
 }));
 
 vi.mock('../daemon/client/client', () => ({
@@ -41,11 +41,14 @@ vi.mock('../daemon/is-on-daemon', () => ({
   isOnDaemon: () => mockIsOnDaemon(),
 }));
 
+import { cacheDirectoryForWorkspace } from './cache-directory';
 import {
   globWithWorkspaceContext,
   multiGlobWithWorkspaceContext,
   refreshWorkspaceContext,
   resetWorkspaceContext,
+  setupWorkspaceContext,
+  workspaceContextCacheDirectoryMoved,
 } from './workspace-context';
 
 describe('workspace-context /virtual short-circuit', () => {
@@ -216,5 +219,37 @@ describe('refreshing the context before a graph build', () => {
     refreshWorkspaceContext('/some/root');
 
     expect(cjsNative.WorkspaceContext).not.toHaveBeenCalled();
+  });
+});
+
+describe('a moved cache directory', () => {
+  afterEach(() => {
+    vi.mocked(cacheDirectoryForWorkspace).mockReturnValue(
+      '/virtual/tmp/nx-cache'
+    );
+    resetWorkspaceContext();
+  });
+
+  it('is measured against the folder the context was built with', () => {
+    setupWorkspaceContext('/virtual');
+    expect(workspaceContextCacheDirectoryMoved()).toBe(false);
+
+    vi.mocked(cacheDirectoryForWorkspace).mockReturnValue('/virtual/other');
+    expect(workspaceContextCacheDirectoryMoved()).toBe(true);
+
+    setupWorkspaceContext('/virtual');
+    expect(cjsNative.WorkspaceContext).toHaveBeenLastCalledWith(
+      '/virtual',
+      '/virtual/.nx',
+      '/virtual/other',
+      undefined
+    );
+    expect(workspaceContextCacheDirectoryMoved()).toBe(false);
+  });
+
+  it('is not moved when there is no context', () => {
+    resetWorkspaceContext();
+    vi.mocked(cacheDirectoryForWorkspace).mockReturnValue('/virtual/other');
+    expect(workspaceContextCacheDirectoryMoved()).toBe(false);
   });
 });

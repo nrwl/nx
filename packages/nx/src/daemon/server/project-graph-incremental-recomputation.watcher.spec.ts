@@ -25,6 +25,53 @@ describe('getCachedSerializedProjectGraphPromise — watcher race coverage', () 
     fs.cleanup();
   });
 
+  // The context skips the cache folder it was built with. A changed
+  // `cacheDirectory` rebuilds it before the next request, never inside the
+  // change callback that reported it.
+  it('rebuilds the workspace context once nx.json moves the cache folder', async () => {
+    fs.createFilesSync({
+      'nx.json': JSON.stringify({}),
+      'package.json': JSON.stringify({ name: 'root' }),
+    });
+
+    vi.resetModules();
+    const { setWorkspaceRoot } = await import('../../utils/workspace-root');
+    setWorkspaceRoot(fs.tempDir);
+
+    const {
+      setupWorkspaceContext,
+      stopWatchingWorkspaceContext,
+      workspaceContextCacheDirectoryMoved,
+    } = await import('../../utils/workspace-context');
+    const {
+      getCachedSerializedProjectGraphPromise,
+      resetIfCacheDirectoryMoved,
+      routeAppliedChanges,
+    } = await import('./project-graph-incremental-recomputation');
+
+    setupWorkspaceContext(fs.tempDir, { watch: true });
+    try {
+      await getCachedSerializedProjectGraphPromise();
+      writeFileSync(
+        join(fs.tempDir, 'nx.json'),
+        JSON.stringify({ cacheDirectory: 'tmp/nx-cache' })
+      );
+      routeAppliedChanges({
+        seq: 1,
+        createdFiles: [],
+        updatedFiles: [{ file: 'nx.json', hash: 'changed' }],
+        deletedFiles: [],
+      });
+      expect(workspaceContextCacheDirectoryMoved()).toBe(true);
+
+      resetIfCacheDirectoryMoved();
+      expect(workspaceContextCacheDirectoryMoved()).toBe(false);
+      await getCachedSerializedProjectGraphPromise();
+    } finally {
+      stopWatchingWorkspaceContext();
+    }
+  }, 60_000);
+
   // Reproduces the spread-test flake shape end-to-end: write a new
   // project.json, then poll the graph until the watcher event lands. If the
   // daemon serves a stale cache the project never appears and the poll
