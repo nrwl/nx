@@ -35,10 +35,10 @@ impl HashPlanInspector {
         >,
         #[napi(ts_arg_type = "ExternalObject<Record<string, Array<FileData>>>")]
         project_file_map: &External<Arc<HashMap<String, Vec<FileData>>>>,
-        workspace_root: String,
         #[napi(ts_arg_type = "ExternalObject<IgnoredIndexReader>")] ignored_index: &External<
             Arc<IgnoredIndexReader>,
         >,
+        workspace_root: String,
     ) -> Self {
         Self {
             all_workspace_files: Arc::clone(all_workspace_files),
