@@ -44,7 +44,7 @@ import {
 
 /**
  * The key is a combination of the package name and the workspace relative directory
- * containing the file importing it e.g. `lodash__packages/my-lib`, the value is the
+ * containing the file importing it e.g. `lodash\0packages/my-lib`, the value is the
  * resolved external node name from the project graph.
  */
 type NpmResolutionCache = Map<string, string | null>;
@@ -151,7 +151,9 @@ function getNpmResolutionCacheKey(
   const workspaceRelativeFilePath = filePath.startsWith(workspaceRoot)
     ? filePath.replace(workspaceRoot, '')
     : filePath;
-  return `${packageName}__${dirname(workspaceRelativeFilePath)}`;
+  // A path can't hold NUL, so no other package and directory pair builds this
+  // key
+  return `${packageName}\0${dirname(workspaceRelativeFilePath)}`;
 }
 
 function isInNodeModules(path: string): boolean {

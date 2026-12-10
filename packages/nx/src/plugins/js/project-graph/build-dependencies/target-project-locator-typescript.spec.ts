@@ -1,6 +1,9 @@
 import { symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { ProjectGraphProjectNode } from '../../../../config/project-graph';
+import type {
+  ProjectGraphExternalNode,
+  ProjectGraphProjectNode,
+} from '../../../../config/project-graph';
 import { TempFs } from '../../../../internal-testing-utils/temp-fs';
 import { withEnvironmentVariables } from '../../../../internal-testing-utils/with-environment';
 
@@ -21,18 +24,22 @@ describe('TargetProjectLocator TypeScript resolution', () => {
     tempFs.cleanup();
   });
 
-  // The TypeScript resolver keeps the first tsconfig it reads for the module
-  // registry's lifetime, so each test loads the locator into a new registry
-  async function createLocator(
-    backend: keyof typeof typescriptInstalls,
-    projectRoots: Record<string, string>
-  ) {
+  function installTypescript(backend: keyof typeof typescriptInstalls) {
     tempFs.createDirSync('node_modules');
     symlinkSync(
       typescriptInstalls[backend],
       join(tempFs.tempDir, 'node_modules/typescript'),
       'dir'
     );
+  }
+
+  // The TypeScript resolver keeps the first tsconfig it reads for the module
+  // registry's lifetime, so each locator loads into a new registry
+  async function loadLocator(
+    projectRoots: Record<string, string>,
+    externalNodes: Record<string, ProjectGraphExternalNode> = {},
+    installedLocalPathNodes: Record<string, Record<string, string>> = {}
+  ) {
     return withEnvironmentVariables(
       { NX_WORKSPACE_ROOT_PATH: tempFs.tempDir },
       async () => {
@@ -43,8 +50,33 @@ describe('TargetProjectLocator TypeScript resolution', () => {
         for (const [name, root] of Object.entries(projectRoots)) {
           nodes[name] = { name, type: 'lib', data: { root } };
         }
-        return new TargetProjectLocator(nodes, {}, new Map());
+        return new TargetProjectLocator(
+          nodes,
+          externalNodes,
+          new Map(),
+          undefined,
+          installedLocalPathNodes
+        );
       }
+    );
+  }
+
+  async function createLocator(
+    backend: keyof typeof typescriptInstalls,
+    projectRoots: Record<string, string>
+  ) {
+    installTypescript(backend);
+    return loadLocator(projectRoots);
+  }
+
+  function npmNodes(
+    ...nodes: [name: string, packageName: string, version: string][]
+  ): Record<string, ProjectGraphExternalNode> {
+    return Object.fromEntries(
+      nodes.map(([name, packageName, version]) => [
+        name,
+        { name, type: 'npm', data: { packageName, version } },
+      ])
     );
   }
 
@@ -117,6 +149,82 @@ describe('TargetProjectLocator TypeScript resolution', () => {
       expect(
         locator.findProjectFromImport('..\\dep-one', 'libs/proj/d/e.ts')
       ).toBe('proj');
+    }
+  );
+
+  it.each(['classic', 'api'] as const)(
+    'should resolve an import the same whatever was resolved before it with the %s TypeScript backend',
+    async (backend) => {
+      const manifest = (name: string, version: string, exportsOnly = false) =>
+        JSON.stringify({
+          name,
+          version,
+          ...(exportsOnly && { exports: { './sub': './sub.js' } }),
+        });
+      tempFs.createFilesSync({
+        'package.json': '{}',
+        'tsconfig.base.json': JSON.stringify({
+          compilerOptions: { module: 'esnext', moduleResolution: 'bundler' },
+        }),
+        'node_modules/p/package.json': manifest('p', '1.0.0'),
+        'node_modules/p__x/package.json': manifest('p__x', '1.0.0'),
+        'node_modules/q/package.json': manifest('q', '1.0.0'),
+        'libs/inner/node_modules/q/package.json': manifest('q', '2.0.0'),
+        // Only the node_modules walk reads these manifests
+        'node_modules/w/package.json': manifest('w', '1.0.0', true),
+        'libs/inner/node_modules/w/package.json': manifest('w', '3.0.0', true),
+        'node_modules/v/package.json': manifest('v', '1.0.0'),
+        'pkgs/l1/package.json': manifest('lnk', '0.0.0'),
+        'pkgs/l2/package.json': manifest('lnk', '0.0.0'),
+      });
+      tempFs.createSymlinkSync('pkgs/l1', 'node_modules/lnk', 'dir');
+      tempFs.createSymlinkSync('pkgs/l2', 'libs/inner/node_modules/lnk', 'dir');
+      installTypescript(backend);
+      const lookups: [
+        importExpr: string,
+        filePath: string,
+        targets: string[],
+      ][] = [
+        // `p` from `x__libs/y` and `p__x` from `libs/y` spell the same text
+        // when joined with `__`
+        ['p/missing', 'x__libs/y/a.ts', []],
+        ['p__x/missing', 'libs/y/b.ts', ['npm:p__x']],
+        ['q', 'libs/outer/a.ts', ['npm:q']],
+        ['q', 'libs/inner/b.ts', ['npm:q@2.0.0']],
+        ['w', 'libs/outer/a.ts', ['npm:w@1.0.0']],
+        ['w', 'libs/inner/b.ts', []],
+        ['lnk', 'libs/outer/a.ts', ['l1', 'npm:lnk']],
+        ['lnk', 'libs/inner/b.ts', ['l2', 'npm:lnk']],
+        // Both importers look `v` up in the root node_modules, and each
+        // records its own copy
+        ['v', 'libs/outer/a.ts', ['npm:v@file:vendor/v1']],
+        ['v', 'libs/other/c.ts', ['npm:v@file:vendor/v2']],
+      ];
+
+      for (const order of [lookups, [...lookups].reverse()]) {
+        const locator = await loadLocator(
+          { l1: 'pkgs/l1', l2: 'pkgs/l2' },
+          npmNodes(
+            ['npm:p__x', 'p__x', '1.0.0'],
+            ['npm:q', 'q', '1.0.0'],
+            ['npm:q@2.0.0', 'q', '2.0.0'],
+            ['npm:w@1.0.0', 'w', '1.0.0'],
+            ['npm:lnk', 'lnk', 'link:pkgs/l1'],
+            ['npm:v@file:vendor/v1', 'v', 'file:vendor/v1'],
+            ['npm:v@file:vendor/v2', 'v', 'file:vendor/v2']
+          ),
+          {
+            'libs/outer': { v: 'npm:v@file:vendor/v1' },
+            'libs/other': { v: 'npm:v@file:vendor/v2' },
+          }
+        );
+        const resolved = order.map(([importExpr, filePath]) => [
+          importExpr,
+          filePath,
+          locator.findDependencyTargetsFromImport(importExpr, filePath),
+        ]);
+        expect(resolved).toEqual(order);
+      }
     }
   );
 
