@@ -1128,6 +1128,15 @@ If connecting to a different Nx Cloud instance, you can define the `nxCloudUrl`:
 "nxCloudUrl": "https://nx.custom-company-domain.net"
 ```
 
+To make every attempt to connect the workspace to Nx Cloud fail, set `neverConnectToCloud` to `true`. For more information, see [disabling connections to Nx Cloud](/docs/kb/config#disabling-connections-to-nx-cloud).
+
+```json
+// nx.json
+{
+  "neverConnectToCloud": true
+}
+```
+
 For more details on configuring Nx Cloud, see the [Nx Cloud Configuration Options page](/docs/reference/nx-cloud-cli).
 
 ## Max cache size
@@ -1175,7 +1184,9 @@ The `tui` property in `nx.json` configures the [Terminal UI](/docs/kb/terminal-u
     "enabled": true,
     // Automatically exit the TUI when completed
     // Use a number to specify the seconds to keep the TUI open for after completion
-    "autoExit": true
+    "autoExit": true,
+    // Hide the hint popups shown when you press a key the TUI does not handle (defaults to false)
+    "suppressHints": true
   }
 }
 ```
