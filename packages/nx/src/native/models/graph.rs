@@ -76,14 +76,10 @@ pub struct ProjectGraphProjectNode {
     pub data: ProjectNodeData,
 }
 
-/// The `data` of a `ProjectGraphProjectNode`: `ProjectConfiguration & { description?: string }`.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub struct ProjectNodeData {
-    #[serde(flatten)]
-    pub configuration: ProjectConfiguration,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-}
+/// The `data` of a `ProjectGraphProjectNode`: `ProjectConfiguration & {
+/// description?: string }`. `description` sits in the rest bag; flattening a
+/// whole configuration under a struct makes serde buffer every node twice.
+pub type ProjectNodeData = ProjectConfiguration;
 
 /// `ProjectGraphExternalNode` in config/project-graph.ts.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
