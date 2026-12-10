@@ -750,12 +750,16 @@ export class IsolatedPlugin implements LoadedNxPlugin {
           const result = await this.callTraced(
             'createMetadata',
             metadataCache,
-            (trace) =>
-              this.sendRequest('createMetadata', {
+            async (trace) => {
+              if (nodesCache) {
+                await this.replayCreateNodes(trace);
+              }
+              return this.sendRequest('createMetadata', {
                 graph,
                 context: ctx,
                 ...trace,
-              }),
+              });
+            },
             cacheMetadata
               ? (result, call, startedNs, bypassed) =>
                   metadataCache.store(
@@ -929,7 +933,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
 
   /**
    * Runs createNodes in the worker when it was answered from cache, so a
-   * `createDependencies` that reads what createNodes computed finds it.
+   * later hook that reads what createNodes computed finds it.
    */
   private async replayCreateNodes(trace: {
     traceId?: string;
