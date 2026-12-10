@@ -42,6 +42,7 @@ use super::output::static_output::{TerminalOutput, TerminalOutputOptions, Termin
 use super::output::tui_summary::{SummaryStatuses, TuiSummary, TuiSummaryOptions};
 use super::output::{self, Entry};
 use super::ready_when::{self, ReadyWhen, ReadyWhenConfig};
+use super::task_reads::{self, TaskReads};
 use crate::native::tasks::running_tasks_service::RunningTasksService;
 use crate::native::tasks::task_history::NxTaskHistory;
 use crate::native::terminal;
@@ -206,18 +207,12 @@ pub struct TaskStatic {
     pub overrides_hash: String,
     /// `hashTaskCommand`, for a task without a custom hasher
     pub command_hash: Option<String>,
-    /// The options `runTask` combines for a run-commands task, as JSON, when
-    /// JSON carries them exactly
-    pub run_commands_options: Option<String>,
-    /// `forkMessage`, for any task that runs something
-    pub fork_message: Option<String>,
-    /// `!pipeOutputCapture`: under `NX_NATIVE_COMMAND_RUNNER=false`, its fork
-    /// writes its own output
-    pub direct_output: bool,
-    /// What `getReadyWhenInputs` reads, as JSON, with its schema in `readyWhenSchemas`
-    pub ready_when_inputs: Option<String>,
-    /// `longRunningTask`'s read of `overrides.watch`
-    pub watch: bool,
+    /// `JSON.stringify(task.overrides)`, unless it threw
+    pub overrides: Option<String>,
+    /// JSON cannot carry the overrides or the target's options exactly
+    pub lossy: bool,
+    /// The executor's schema in `executorSchemas`, unless its lookup threw
+    pub schema: Option<u32>,
 }
 
 /// A batch `nextBatch` hands JS
@@ -284,8 +279,8 @@ pub struct OrchestratorOptions {
     /// What `getReadyWhenInputs` reads of each producer outside the run that
     /// a task here waits on
     pub producer_inputs: HashMap<String, ProducerInputs>,
-    /// The executor schemas the tasks' `readyWhenInputs` name by index
-    pub ready_when_schemas: Vec<String>,
+    /// The executor schemas tasks name by index
+    pub executor_schemas: Vec<String>,
 }
 
 /// Who waits on whose readiness, from the full graph's continuous edges
@@ -363,21 +358,26 @@ fn ready_when_of(project_graph: &ProjectGraph, task: &Task) -> Option<ReadyWhenC
         .then(|| ReadyWhen::parse_for(config, &task.target.project, &task.target.target))
 }
 
-/// Whether a task has a readyWhen, and its inputs: JS sends what
-/// `getReadyWhenInputs` reads but the config, which comes from the graph
+/// Whether a task has a readyWhen, and what `getReadyWhenInputs` reads
 fn inputs_of(
     project_graph: &ProjectGraph,
     schemas: &[Option<Arc<JsValue>>],
     task: &Task,
-    json: Option<String>,
+    json: impl FnOnce() -> Option<String>,
 ) -> (bool, Option<Arc<ReadyWhenInputs>>) {
     let config = ready_when_of(project_graph, task);
     let has_config = config.is_some();
-    let inputs = json
-        .zip(config)
-        .and_then(|(json, config)| ReadyWhenInputs::parse(&json, schemas, config))
+    let inputs = config
+        .and_then(|config| ReadyWhenInputs::parse(&json()?, schemas, config))
         .map(Arc::new);
     (has_config, inputs)
+}
+
+/// `pipeOutputCapture`'s read: a log probe reads the captured output
+fn logs_ready(project_graph: &ProjectGraph, task: &Task) -> bool {
+    let target = project_graph.target_of(task).ok().flatten();
+    let ready_when = target.and_then(|t| t.ready_when.as_ref()?.as_object());
+    task.is_continuous() && ready_when.is_some_and(|r| r.contains_key("logMatches"))
 }
 
 /// `--batch` and `NX_BATCH_MODE`, as the schedule decides
@@ -602,10 +602,12 @@ fn log_grouping_enabled() -> bool {
         && std::env::var_os("GITHUB_ACTIONS").is_some_and(|v| !v.is_empty())
 }
 
-/// What `getReadyWhenInputs` reads of a producer, or what reading its executor threw
+/// What JS reads of a producer outside the run, as `TaskStatic`
 #[napi(object)]
 pub struct ProducerInputs {
-    pub ready_when_inputs: Option<String>,
+    pub overrides: Option<String>,
+    pub lossy: bool,
+    pub schema: Option<u32>,
     pub error: Option<String>,
 }
 
@@ -763,7 +765,7 @@ impl TaskOrchestrator {
             ));
         }
         let schemas: Vec<Option<Arc<JsValue>>> = options
-            .ready_when_schemas
+            .executor_schemas
             .iter()
             .map(|schema| serde_json::from_str(schema).ok().map(Arc::new))
             .collect();
@@ -773,6 +775,9 @@ impl TaskOrchestrator {
         let prints_full_task_output = prints_task_output
             && (run.verbose == Some(true) || options.output_style != "static-failures-only");
         let tui_enabled = std::env::var("NX_TUI").as_deref() == Ok("true");
+        let native_command_runner =
+            std::env::var("NX_NATIVE_COMMAND_RUNNER").as_deref() != Ok("false");
+        let verbose = std::env::var("NX_VERBOSE_LOGGING").as_deref() == Ok("true");
         let streams = Streams {
             static_style: matches!(
                 options.specified_output_style.as_deref(),
@@ -783,14 +788,18 @@ impl TaskOrchestrator {
             env: std::env::var("NX_STREAM_OUTPUT").ok(),
             initiating_project: options.initiating_project.as_deref(),
         };
-        let inputs_of =
-            |task: &Task, json: Option<String>| inputs_of(&project_graph, &schemas, task, json);
+        let root = PathBuf::from(&options.workspace_root);
+        let inputs_of = |task: &Task, reads: &TaskReads, schema: Option<u32>| {
+            let json = || reads.ready_when_inputs(schema, &cwd, &root);
+            inputs_of(&project_graph, &schemas, task, json)
+        };
         let producer_ready_whens = options
             .producer_inputs
             .into_iter()
             .filter_map(|(id, p)| {
-                let (has_config, inputs) =
-                    inputs_of(full_graph.tasks.get(&id)?, p.ready_when_inputs);
+                let task = full_graph.tasks.get(&id)?;
+                let reads = TaskReads::new(&project_graph, task, p.overrides.as_deref(), p.lossy);
+                let (has_config, inputs) = inputs_of(task, &reads, p.schema);
                 let ready_when = core::ProducerReadyWhen {
                     has_config,
                     inputs,
@@ -803,7 +812,16 @@ impl TaskOrchestrator {
             .into_iter()
             .zip(graph.tasks())
             .map(|(s, task)| {
-                let (has_ready_when_config, ready_when) = inputs_of(task, s.ready_when_inputs);
+                let reads = TaskReads::new(&project_graph, task, s.overrides.as_deref(), s.lossy);
+                let (has_ready_when_config, ready_when) = inputs_of(task, &reads, s.schema);
+                let schema = s.schema.and_then(|i| schemas.get(i as usize)?.as_deref());
+                let direct_output = task_reads::direct_output(
+                    native_command_runner,
+                    logs_ready(&project_graph, task),
+                    tui_enabled,
+                    schema,
+                    streams.env.as_deref() == Some("true"),
+                );
                 core::TaskStatic {
                     ready_when,
                     batch_info: match s.batch_info_error {
@@ -816,10 +834,10 @@ impl TaskOrchestrator {
                     env_owner_target: project_graph
                         .env_owner_target(task)
                         .map(|(target, non_atomized)| (target, Some(non_atomized))),
-                    stream_output: streams.of(task, s.watch),
-                    run_commands_options: s.run_commands_options,
-                    fork_message: s.fork_message,
-                    direct_output: s.direct_output,
+                    stream_output: streams.of(task, reads.watch()),
+                    run_commands_options: reads.run_commands_options(),
+                    fork_message: reads.fork_message(verbose),
+                    direct_output,
                 }
             })
             .collect();
@@ -1485,25 +1503,21 @@ mod tests {
         })
         .to_string();
 
-        let (has_config, inputs) = inputs_of(
-            &project_graph,
-            &schemas,
-            &task("app:serve", true),
-            Some(json.clone()),
-        );
+        let (has_config, inputs) =
+            inputs_of(&project_graph, &schemas, &task("app:serve", true), || {
+                Some(json.clone())
+            });
         assert!(has_config);
         assert!(matches!(inputs.unwrap().config, Ok(ReadyWhen::Port { .. })));
         // What JS could not send still has a config, for the error it reports
         let (has_config, inputs) =
-            inputs_of(&project_graph, &schemas, &task("app:serve", true), None);
+            inputs_of(&project_graph, &schemas, &task("app:serve", true), || None);
         assert!(has_config && inputs.is_none());
         // `getReadyWhenConfig` reads only continuous tasks
-        let (has_config, inputs) = inputs_of(
-            &project_graph,
-            &schemas,
-            &task("app:serve", false),
-            Some(json),
-        );
+        let (has_config, inputs) =
+            inputs_of(&project_graph, &schemas, &task("app:serve", false), || {
+                Some(json)
+            });
         assert!(!has_config && inputs.is_none());
     }
 

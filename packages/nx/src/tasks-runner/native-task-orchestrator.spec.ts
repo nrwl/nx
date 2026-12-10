@@ -1,20 +1,18 @@
-import { readFileSync } from 'fs';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { join } from 'path';
 import { TaskStatus as NativeTaskStatus } from '../native';
 import { SchemaError } from '../utils/params';
-import type { ProjectGraph } from '../config/project-graph';
-import type { Task } from '../config/task-graph';
 import {
   forkedNodeArgv,
+  isExactJson,
   NativeTaskOrchestrator,
   nxJsonForRust,
-  runCommandsOptionsJson,
 } from './native-task-orchestrator';
 import { performance } from 'perf_hooks';
 import { customDimensions } from '../analytics';
 import { NativeRunningTask } from './running-tasks/native-running-task';
 import { SharedRunningTask } from './running-tasks/shared-running-task';
+import * as utils from './utils';
 
 // Built without its constructor, which starts the Rust orchestrator
 const orchestratorWith = (fields: Record<string, unknown>) =>
@@ -39,49 +37,30 @@ describe('NativeTaskOrchestrator', () => {
     expect(String(error)).toBe(message);
   });
 
-  // Rust's `ReadyWhenInputs::parse` reads the same fixture
-  it('sends Rust the readyWhen inputs it parses', () => {
-    const fixture = JSON.parse(
-      readFileSync(
-        join(
-          __dirname,
-          '../native/tasks/orchestrator/fixtures/ready-when-inputs.json'
-        ),
-        'utf8'
-      )
-    );
+  it("sends the overrides and each executor's schema once", () => {
+    const schema = { properties: {} };
     const orchestrator = orchestratorWith({
-      readyWhenSchemas: [],
-      projectGraph: {
-        nodes: {
-          web: {
-            name: 'web',
-            data: {
-              root: 'apps/web',
-              targets: {
-                serve: {
-                  executor: 'nx:run-commands',
-                  options: fixture.options,
-                  configurations: fixture.configurations,
-                  readyWhen: { port: '{options.port}' },
-                },
-              },
-            },
-          },
-        },
-      },
+      projectGraph: { nodes: {} },
+      executorSchemas: [],
+      schemaIndexes: new Map(),
     });
-    const task = {
-      id: 'web:serve:production',
-      target: { project: 'web', target: 'serve', configuration: 'production' },
-      overrides: fixture.overrides,
-      continuous: true,
-      projectRoot: process.cwd(),
-    };
+    vi.spyOn(utils, 'getExecutorForTask').mockReturnValue({ schema } as any);
+    const read = (overrides: Record<string, unknown>) =>
+      orchestrator.readTaskStatic(
+        { id: 'a:b', target: { project: 'a', target: 'b' }, overrides },
+        false
+      );
 
-    const inputs = orchestrator.readyWhenInputs(task, { properties: {} });
-
-    expect(JSON.parse(inputs)).toEqual(fixture);
+    expect(read({ b: 1, a: 2 })).toMatchObject({
+      overrides: '{"b":1,"a":2}',
+      lossy: false,
+      schema: 0,
+    });
+    expect(read({ at: new Date(0) })).toMatchObject({
+      lossy: true,
+      schema: 0,
+    });
+    expect(orchestrator.executorSchemas).toEqual(['{"properties":{}}']);
   });
 
   describe('startContinuousTask', () => {
@@ -231,109 +210,6 @@ describe('NativeTaskOrchestrator', () => {
         code: 1,
         terminalOutput: 'no start',
       });
-    });
-  });
-
-  it('sends which forks write their own output under the legacy runner', () => {
-    const projects = {
-      web: {
-        root: 'web',
-        targets: {
-          build: { executor: '@nx/missing:build' },
-          lint: { executor: 'nx:run-commands', options: { command: 'x' } },
-        },
-      },
-    };
-    const projectGraph = {
-      nodes: { web: { name: 'web', type: 'lib', data: projects.web } },
-      dependencies: {},
-    };
-    const orchestrator = orchestratorWith({
-      projectGraph,
-      projects,
-      tuiEnabled: false,
-    });
-    const directOutput = (target: string) =>
-      orchestrator.readTaskStatic(
-        {
-          id: `web:${target}`,
-          target: { project: 'web', target },
-          outputs: [],
-          overrides: {},
-        },
-        false
-      ).directOutput;
-
-    expect(directOutput('build')).toBe(false);
-    vi.stubEnv('NX_NATIVE_COMMAND_RUNNER', 'false');
-    try {
-      // `pipeOutputCapture` pipes nothing whose executor it cannot read
-      expect(directOutput('build')).toBe(true);
-      expect(directOutput('lint')).toBe(false);
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
-
-  it('sends the watch override as longRunningTask reads it', () => {
-    const projects = { web: { root: 'web', targets: { build: {} } } };
-    const orchestrator = orchestratorWith({
-      projectGraph: {
-        nodes: { web: { name: 'web', type: 'lib', data: projects.web } },
-        dependencies: {},
-      },
-      projects,
-      tuiEnabled: false,
-    });
-    const watch = (overrides: Record<string, unknown>) =>
-      orchestrator.readTaskStatic(
-        {
-          id: 'web:build',
-          target: { project: 'web', target: 'build' },
-          outputs: [],
-          overrides,
-        },
-        false
-      ).watch;
-
-    expect(watch({ watch: true })).toBe(true);
-    expect(watch({ watch: 'false' })).toBe(false);
-    expect(watch({ watch: 0 })).toBe(false);
-    expect(watch({})).toBe(false);
-  });
-
-  it('sends a fork message for run-commands, as Rust picks what forks', () => {
-    const projects = {
-      web: {
-        root: 'web',
-        targets: {
-          lint: { executor: 'nx:run-commands', options: { command: 'x' } },
-        },
-      },
-    };
-    const projectGraph = {
-      nodes: { web: { name: 'web', type: 'lib', data: projects.web } },
-      dependencies: {},
-    };
-    const orchestrator = orchestratorWith({
-      projectGraph,
-      projects,
-      forkedProcessTaskRunner: { verbose: false },
-    });
-    const forkMessage = () =>
-      orchestrator.readTaskStatic(
-        {
-          id: 'web:lint',
-          target: { project: 'web', target: 'lint' },
-          outputs: [],
-          overrides: {},
-        },
-        false
-      ).forkMessage;
-    expect(JSON.parse(forkMessage())).toEqual({
-      targetDescription: { project: 'web', target: 'lint' },
-      overrides: {},
-      isVerbose: false,
     });
   });
 
@@ -487,53 +363,18 @@ describe('forkedNodeArgv', () => {
   });
 });
 
-describe('runCommandsOptionsJson', () => {
-  const task = {
-    id: 'proj:go',
-    target: { project: 'proj', target: 'go' },
-    overrides: { __overrides_unparsed__: [] },
-  } as unknown as Task;
-  const json = (options: unknown, executor = 'nx:run-commands') =>
-    runCommandsOptionsJson(
-      {
-        nodes: {
-          proj: {
-            name: 'proj',
-            type: 'lib',
-            data: {
-              root: 'libs/proj',
-              targets: {
-                go: {
-                  executor,
-                  options,
-                  defaultConfiguration: 'prod',
-                  configurations: { prod: { a: 1 } },
-                },
-              },
-            },
-          },
-        },
-        dependencies: {},
-      } as unknown as ProjectGraph,
-      task
+describe('isExactJson', () => {
+  it('accepts what JSON carries as it is', () => {
+    expect(isExactJson({ n: 1.5, list: [{ a: null }], s: '', b: false })).toBe(
+      true
     );
-
-  it('sends what run-commands merges, with the default configuration', () => {
-    const options = { command: 'echo', n: 1.5, list: [{ a: null }] };
-    expect(JSON.parse(json(options)!)).toEqual({
-      overrides: { __overrides_unparsed__: [] },
-      configuration: 'prod',
-      options,
-      configurations: { prod: { a: 1 } },
-    });
+    expect(isExactJson(undefined)).toBe(true);
   });
 
-  it('sends nothing for another executor', () => {
-    expect(json({ command: 'echo' }, 'nx:noop')).toBeUndefined();
-  });
-
-  it('sends nothing JSON would not carry exactly', () => {
+  it('rejects what JSON would not carry exactly', () => {
     class Instance {}
+    const cycle: Record<string, unknown> = {};
+    cycle.self = cycle;
     for (const value of [
       new Date(0),
       NaN,
@@ -545,8 +386,10 @@ describe('runCommandsOptionsJson', () => {
       () => 1,
       { toJSON: () => 1 },
     ]) {
-      expect(json({ command: 'echo', value })).toBeUndefined();
-      expect(json({ command: 'echo', list: [value] })).toBeUndefined();
+      expect(isExactJson({ value })).toBe(false);
+      expect(isExactJson([value])).toBe(false);
     }
+    expect(isExactJson(cycle)).toBe(false);
+    expect(isExactJson(new Array(1))).toBe(false);
   });
 });

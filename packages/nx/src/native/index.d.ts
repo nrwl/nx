@@ -1783,8 +1783,8 @@ export interface OrchestratorOptions {
    * a task here waits on
    */
   producerInputs: Record<string, ProducerInputs>
-  /** The executor schemas the tasks' `readyWhenInputs` name by index */
-  readyWhenSchemas: Array<string>
+  /** The executor schemas tasks name by index */
+  executorSchemas: Array<string>
 }
 
 export interface NativeOrchestratorTaskStatic {
@@ -2172,9 +2172,11 @@ export interface ProcessMetrics {
   memory: number
 }
 
-/** What `getReadyWhenInputs` reads of a producer, or what reading its executor threw */
+/** What JS reads of a producer outside the run, as `TaskStatic` */
 export interface ProducerInputs {
-  readyWhenInputs?: string
+  overrides?: string
+  lossy: boolean
+  schema?: number
   error?: string
 }
 
@@ -2462,6 +2464,7 @@ export interface Target {
   outputs?: Array<string>
   options?: string
   configurations?: string
+  defaultConfiguration?: string
   parallelism?: boolean
   /** The workspace project a local `@nx/*` executor loads from. */
   executorProject?: string
@@ -2637,22 +2640,12 @@ export interface TaskStatic {
   overridesHash: string
   /** `hashTaskCommand`, for a task without a custom hasher */
   commandHash?: string
-  /**
-   * The options `runTask` combines for a run-commands task, as JSON, when
-   * JSON carries them exactly
-   */
-  runCommandsOptions?: string
-  /** `forkMessage`, for any task that runs something */
-  forkMessage?: string
-  /**
-   * `!pipeOutputCapture`: under `NX_NATIVE_COMMAND_RUNNER=false`, its fork
-   * writes its own output
-   */
-  directOutput: boolean
-  /** What `getReadyWhenInputs` reads, as JSON, with its schema in `readyWhenSchemas` */
-  readyWhenInputs?: string
-  /** `longRunningTask`'s read of `overrides.watch` */
-  watch: boolean
+  /** `JSON.stringify(task.overrides)`, unless it threw */
+  overrides?: string
+  /** JSON cannot carry the overrides or the target's options exactly */
+  lossy: boolean
+  /** The executor's schema in `executorSchemas`, unless its lookup threw */
+  schema?: number
 }
 
 export declare const enum TaskStatus {
