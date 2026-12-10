@@ -5,7 +5,7 @@ import { withVerbose } from '../../yargs-utils/shared-options';
 export const yargsRecordCommand: CommandModule = {
   command: 'record [options]',
   describe:
-    'Records a command execution for distributed task execution. This command is an alias for [`nx-cloud record`](/docs/reference/nx-cloud-cli#nx-cloud-record).',
+    'Records a command execution for distributed task execution. This command is an alias for [`nx-cloud record`](/docs/reference/nx-cloud/ci-commands#nx-cloud-record).',
   builder: (yargs) =>
     withVerbose(yargs)
       .parserConfiguration({
