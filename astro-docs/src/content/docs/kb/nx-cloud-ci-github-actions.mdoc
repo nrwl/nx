@@ -11,7 +11,7 @@ topics:
 
 A step in [Nx Cloud CI](/docs/features/ci-features#run-ci-on-nx-cloud) can run an action written for GitHub Actions:
 
-- An action from another repository, with `uses: owner/repo@<sha>`.
+- An action from another repository, with `uses: owner/repo@<ref>`.
 - An action in your own repository, with `uses: ./path`.
 - `actions/cache`, `actions/cache/restore`, and `actions/cache/save`, which run as the Nx Cloud cache step.
 
@@ -19,8 +19,8 @@ Steps can also read the event that started the run, as they do on GitHub.
 
 ## Run an action from another repository
 
-Pin each action to a full 40-character commit SHA.
-The examples on this page pin the Nx Cloud checkout and install steps the same way, with the `nx-cloud/<step>@<sha>` form described in [use Nx Cloud steps](#use-nx-cloud-steps):
+Reference an action by a tag, a branch, or a commit SHA, as on GitHub.
+The examples on this page run the Nx Cloud checkout and install steps with the `nx-cloud/<step>@<ref>` form described in [use Nx Cloud steps](#use-nx-cloud-steps):
 
 ```yaml
 # .nx/pipelines/ci.yaml
@@ -30,16 +30,16 @@ jobs:
     image: ubuntu24.04-node24.22-v3
     init-steps:
       - name: Checkout
-        uses: nx-cloud/checkout@5655c2bc5ccb62a86fdb036daa9db961720e1bc9 # v6.1.1
+        uses: nx-cloud/checkout@v6.1
       - name: Install node modules
-        uses: nx-cloud/install-node-modules@5655c2bc5ccb62a86fdb036daa9db961720e1bc9 # v6.1.1
+        uses: nx-cloud/install-node-modules@v6.1
     steps:
       - id: go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        uses: actions/setup-go@v5
         with:
           go-version: '1.22'
       - id: filter
-        uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
+        uses: dorny/paths-filter@v3
         with:
           filters: |
             api:
@@ -48,13 +48,20 @@ jobs:
         run: echo "Go ${{ steps.go.outputs.go-version }}" && npx nx run api:test
 ```
 
-`uses` takes `owner/repo@<sha>`, or `owner/repo/path@<sha>` for an action in a folder of the repository.
-A tag or branch, such as `@v5`, fails the file's configuration check:
+`uses` takes `owner/repo@<ref>`, or `owner/repo/path@<ref>` for an action in a folder of the repository.
+A tag such as `@v5` follows whatever its owner points it to. A full 40-character commit SHA always runs the same code.
+
+### Require commit SHAs
+
+To make every action name a commit SHA, turn on **Require commit SHAs for actions** in the VCS integration settings of your workspace.
+The setting shows when Nx Cloud CI is on for the workspace.
+With it on, a job whose steps or init steps use a tag or branch fails when it starts:
 
 ```plaintext
 Pin `actions/setup-go` in 'uses: actions/setup-go@v5' to a full 40-character commit SHA.
 ```
 
+The setting also covers `nx-cloud/<step>@<ref>`.
 `actions/cache`, `actions/cache/restore`, and `actions/cache/save` accept any ref, because Nx Cloud CI never downloads them. See [cache with actions/cache](#cache-with-actionscache).
 Only the `uses` of your own pipeline files are checked. Actions that an action uses itself aren't.
 
@@ -67,7 +74,7 @@ Only the `uses` of your own pipeline files are checked. Actions that an action u
 - `${{ github.token }}` is the job's repository token, so an input that defaults to it works without setup. `nxcloud.token` is the same value.
 - The action gets `GITHUB_ACTION_PATH`, `GITHUB_ACTION_REPOSITORY`, and `GITHUB_ACTION_REF`. Steps inside a composite action can also read `${{ github.action_path }}`.
 - A step can't set both `run` and `uses`.
-- Each repository and SHA is downloaded once per job, when the job starts. Download time counts toward the job's `timeout-minutes`. A failed download fails the step that uses the action when the job reaches it.
+- Each repository and ref is downloaded once per job, when the job starts. Download time counts toward the job's `timeout-minutes`. A failed download fails the step that uses the action when the job reaches it.
 
 ### Private action repositories
 
@@ -82,7 +89,7 @@ Runs for pull requests from forks never get this token, so a private action fail
 | Download size of one repository                      | 250 MiB                                          |
 | Unpacked size of one repository                      | 1 GiB                                            |
 | Files and folders in one repository                  | 100,000                                          |
-| Different `owner/repo@<sha>` references in one job   | 100, counting references that failed to download |
+| Different `owner/repo@<ref>` references in one job   | 100, counting references that failed to download |
 | Size of an `action.yml`, `action.yaml`, or step file | 1 MiB                                            |
 
 ## Run an action from your repository
@@ -102,9 +109,9 @@ jobs:
     image: ubuntu24.04-node24.22-v3
     init-steps:
       - name: Checkout
-        uses: nx-cloud/checkout@5655c2bc5ccb62a86fdb036daa9db961720e1bc9 # v6.1.1
+        uses: nx-cloud/checkout@v6.1
       - name: Install node modules
-        uses: nx-cloud/install-node-modules@5655c2bc5ccb62a86fdb036daa9db961720e1bc9 # v6.1.1
+        uses: nx-cloud/install-node-modules@v6.1
     steps:
       - id: setup
         uses: ./.github/actions/setup
@@ -166,11 +173,11 @@ The steps in [`nrwl/nx-cloud-workflows`](https://github.com/nrwl/nx-cloud-workfl
 steps:
   # A versioned path, which follows what v6 points to
   - uses: nrwl/nx-cloud-workflows/v6/workflow-steps/install-node/main.yaml
-  # A pinned commit, with the nx-cloud/ prefix
-  - uses: nx-cloud/install-node@5655c2bc5ccb62a86fdb036daa9db961720e1bc9 # v6.1.1
+  # A tag, with the nx-cloud/ prefix
+  - uses: nx-cloud/install-node@v6.1
 ```
 
-`nx-cloud/<step>@<sha>` is short for `nrwl/nx-cloud-workflows/workflow-steps/<step>@<sha>`, and both follow the same SHA pinning rule as other remote actions.
+`nx-cloud/<step>@<ref>` is short for `nrwl/nx-cloud-workflows/workflow-steps/<step>@<ref>` and takes the same refs as other remote actions. `@v6.1` gets the 6.1 patch releases.
 Both forms keep working, so pipeline files that use the versioned path don't need to change.
 
 ## Use actions in init steps
@@ -178,7 +185,7 @@ Both forms keep working, so pipeline files that use the versioned path don't nee
 Actions also work in `init-steps`, both on a job and in a [`launch-templates`](/docs/reference/nx-cloud/ci-config#launch-templates) entry.
 They take the same `uses` forms and follow the same rules:
 
-- Pin an action from another repository to a full commit SHA.
+- With [Require commit SHAs](#require-commit-shas) on, an action from another repository needs a full commit SHA.
 - A `./` action needs an earlier init step to check out the repository.
 - `actions/cache` runs the Nx Cloud cache step, as described in [cache with actions/cache](#cache-with-actionscache).
 
@@ -190,13 +197,13 @@ jobs:
     image: ubuntu24.04-node24.22-v3
     init-steps:
       - name: Checkout
-        uses: nx-cloud/checkout@5655c2bc5ccb62a86fdb036daa9db961720e1bc9 # v6.1.1
+        uses: nx-cloud/checkout@v6.1
       - name: Install Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Install node modules
-        uses: nx-cloud/install-node-modules@5655c2bc5ccb62a86fdb036daa9db961720e1bc9 # v6.1.1
+        uses: nx-cloud/install-node-modules@v6.1
     steps:
       - run: python --version && npx nx affected -t lint test build
 ```

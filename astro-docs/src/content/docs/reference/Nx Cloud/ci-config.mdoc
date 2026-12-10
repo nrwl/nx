@@ -372,12 +372,14 @@ It can also set `name`, `id`, `if`, `env`, `shell`, `working-directory`, `contin
 
 | `uses` form                                                          | Runs                                                                                |
 | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `owner/repo@<sha>` or `owner/repo/path@<sha>`                        | A GitHub action from another repository, pinned to a full 40-character commit SHA   |
+| `owner/repo@<ref>` or `owner/repo/path@<ref>`                        | A GitHub action from another repository, at a tag, branch, or commit SHA            |
 | `./path`                                                             | An action or step template from the checked-out repository, read when the step runs |
 | `actions/cache@<ref>`, `actions/cache/restore`, `actions/cache/save` | The Nx Cloud cache step, with any ref                                               |
-| `nx-cloud/<step>@<sha>`                                              | A step from `nrwl/nx-cloud-workflows`, pinned to a commit                           |
+| `nx-cloud/<step>@<ref>`                                              | A step from `nrwl/nx-cloud-workflows`, such as `nx-cloud/checkout@v6.1`             |
 | `nrwl/nx-cloud-workflows/v6/workflow-steps/<step>/main.yaml`         | The same step from the `v6` path                                                    |
 | `file:///path`                                                       | A step template from the repository, read when the job starts                       |
+
+A workspace can require a full commit SHA for every action, see [require commit SHAs](/docs/kb/nx-cloud-ci-github-actions#require-commit-shas).
 
 For what each form supports, see [use GitHub Actions in Nx Cloud CI](/docs/kb/nx-cloud-ci-github-actions).
 For Nx Cloud step templates, see [custom steps](/docs/kb/custom-steps).
@@ -667,7 +669,6 @@ Nx Cloud CI doesn't support these yet:
 - Events other than push, pull request, and merge group, including `schedule` and `workflow_dispatch`.
 - `strategy.matrix`, `concurrency`, `services`, and job `outputs`.
 - Docker container actions. Actions using `node20`, `node24`, or `composite` work, see [use GitHub Actions in Nx Cloud CI](/docs/kb/nx-cloud-ci-github-actions).
-- Actions referenced by a tag or branch, such as `@v4`. Pin them to a full commit SHA.
 - Actions that need GitHub's artifact service, such as `actions/upload-artifact`.
 - OIDC identity tokens for cloud providers. Use secrets for now.
 - macOS and Windows. Jobs run on Linux.

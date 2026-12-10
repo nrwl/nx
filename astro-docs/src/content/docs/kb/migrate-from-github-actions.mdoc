@@ -66,19 +66,19 @@ jobs:
     image: ubuntu24.04-node24.22-v3
     init-steps:
       - name: Checkout
-        uses: nx-cloud/checkout@5655c2bc5ccb62a86fdb036daa9db961720e1bc9 # v6.1.1
+        uses: nx-cloud/checkout@v6.1
       - name: Restore Node Modules Cache
-        uses: nx-cloud/cache@5655c2bc5ccb62a86fdb036daa9db961720e1bc9 # v6.1.1
+        uses: nx-cloud/cache@v6.1
         inputs:
           key: 'package-lock.json|yarn.lock|pnpm-lock.yaml|patches/**|.yarn/patches/**'
           paths: 'node_modules'
           base-branch: main
       - name: Install Node
-        uses: nx-cloud/install-node@5655c2bc5ccb62a86fdb036daa9db961720e1bc9 # v6.1.1
+        uses: nx-cloud/install-node@v6.1
         inputs:
           node_version: '24'
       - name: Install Node Modules
-        uses: nx-cloud/install-node-modules@5655c2bc5ccb62a86fdb036daa9db961720e1bc9 # v6.1.1
+        uses: nx-cloud/install-node-modules@v6.1
     workers: 3
     steps:
       - run: npx nx affected -t lint test build
@@ -86,7 +86,7 @@ jobs:
 
 The checkout and install steps move to `init-steps`, which run on the job's machine and on each of its workers.
 `resource-class` and `image` pick the machine, as `runs-on` did. See [Nx Cloud CI images](/docs/kb/nx-cloud-ci-images).
-The `nx-cloud/<step>@<sha>` steps are explained in [use Nx Cloud steps](/docs/kb/nx-cloud-ci-github-actions#use-nx-cloud-steps).
+The `nx-cloud/<step>@<ref>` steps are explained in [use Nx Cloud steps](/docs/kb/nx-cloud-ci-github-actions#use-nx-cloud-steps).
 
 Drop `NX_CLOUD_ACCESS_TOKEN` from `env`.
 Nx Cloud CI sets it for you, and a value from a GitHub secret overrides the token of the run, usually with an empty value.
@@ -106,7 +106,7 @@ With **Show check runs for individual Nx Cloud CI jobs** on in the VCS integrati
 | `nrwl/nx-set-shas`                                               | Automatic                                                                                  |
 | `start-workers`                                                  | `workers` on the job                                                                       |
 | `nx fix-ci`                                                      | Automatic                                                                                  |
-| `uses: owner/repo@ref`                                           | Same, [pinned to a SHA](/docs/kb/nx-cloud-ci-github-actions)                               |
+| `uses: owner/repo@ref`                                           | [Same](/docs/kb/nx-cloud-ci-github-actions)                                                |
 | `uses: ./path`, `actions/cache`                                  | Work as written                                                                            |
 | `needs`, `if`, `env`, `timeout-minutes`                          | Same keys                                                                                  |
 | `${{ secrets.X }}`, `${{ vars.X }}`, `${{ needs.<job>.result }}` | Same [expressions](/docs/reference/nx-cloud/ci-config#expressions)                         |
