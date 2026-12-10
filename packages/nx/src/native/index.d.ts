@@ -227,13 +227,13 @@ export declare class NativePluginWorkerHost {
   get alive(): boolean
   get pid(): number | null
   load(spawn: PluginWorkerSpawn): Promise<PluginWorkerLoadResult>
-  createNodes(configFiles: Array<string>, context: import('../project-graph/plugins/public-api').CreateNodesContext, spawn?: PluginWorkerSpawn | undefined | null): Promise<any>
-  createDependencies(context: import('../project-graph/plugins/public-api').CreateDependenciesContext, spawn?: PluginWorkerSpawn | undefined | null): Promise<any>
-  createMetadata(graph: import('../config/project-graph').ProjectGraph, context: import('../project-graph/plugins/public-api').CreateMetadataContext, spawn?: PluginWorkerSpawn | undefined | null): Promise<any>
-  preTasksExecution(context: import('../project-graph/plugins/public-api').PreTasksExecutionContext, spawn?: PluginWorkerSpawn | undefined | null): Promise<any>
-  postTasksExecution(context: import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext, spawn?: PluginWorkerSpawn | undefined | null): Promise<any>
-  /** Resolves to `null` when no worker is running to take it. */
-  setWorkerEnv(env: Record<string, string>): Promise<any>
+  createNodes(configFiles: Array<string>, context: import('../project-graph/plugins/public-api').CreateNodesContext, spawn?: PluginWorkerSpawn | undefined | null): Promise<Array<readonly [plugin: string, file: string, result: import('../project-graph/plugins/public-api').CreateNodesResult]> | null>
+  createDependencies(context: import('../project-graph/plugins/public-api').CreateDependenciesContext, spawn?: PluginWorkerSpawn | undefined | null): Promise<Array<import('../project-graph/project-graph-builder').RawProjectGraphDependency> | null>
+  createMetadata(graph: import('../config/project-graph').ProjectGraph, context: import('../project-graph/plugins/public-api').CreateMetadataContext, spawn?: PluginWorkerSpawn | undefined | null): Promise<import('../project-graph/plugins/public-api').ProjectsMetadata | null>
+  preTasksExecution(context: import('../project-graph/plugins/public-api').PreTasksExecutionContext, spawn?: PluginWorkerSpawn | undefined | null): Promise<Record<string, string> | null>
+  postTasksExecution(context: import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext, spawn?: PluginWorkerSpawn | undefined | null): Promise<void>
+  /** Resolves without sending when no worker is running to take it. */
+  setWorkerEnv(env: Record<string, string>): Promise<void>
   notifyPhaseAborted(phase: string, lastCompletedHook: string): void
   dispose(): void
   shutdown(): void
@@ -818,11 +818,11 @@ export interface ConfigureAiAgentsStatusResponse {
 
 export declare function connectToNxDb(cacheDir: string, dbName?: string | undefined | null): ExternalObject<NxDbConnection>
 
-export interface ContextPayload {
-  context: any
-}
-
 export declare function copy(src: string, dest: string): number
+
+export interface CreateDependenciesPayload {
+  context: import('../project-graph/plugins/public-api').CreateDependenciesContext
+}
 
 export interface CreateMetadataPayload {
   graph: import('../config/project-graph').ProjectGraph
@@ -1616,8 +1616,8 @@ export interface PluginWorkerLoadPayload {
 /** What a plugin offers, from a successful `loadResult`. */
 export interface PluginWorkerLoadResult {
   name: string
-  include?: string[] | undefined
-  exclude?: string[] | undefined
+  include?: Array<string>
+  exclude?: Array<string>
   createNodesPattern?: string
   hasCreateDependencies: boolean
   hasProcessProjectGraph: boolean
@@ -1641,10 +1641,10 @@ export interface PluginWorkerOutput {
 export type PluginWorkerRequest =
   | { type: 'load'; payload: PluginWorkerLoadPayload }
   | { type: 'createNodes'; payload: CreateNodesPayload }
-  | { type: 'createDependencies'; payload: ContextPayload }
+  | { type: 'createDependencies'; payload: CreateDependenciesPayload }
   | { type: 'createMetadata'; payload: CreateMetadataPayload }
-  | { type: 'preTasksExecution'; payload: ContextPayload }
-  | { type: 'postTasksExecution'; payload: ContextPayload }
+  | { type: 'preTasksExecution'; payload: PreTasksExecutionPayload }
+  | { type: 'postTasksExecution'; payload: PostTasksExecutionPayload }
   | { type: 'setWorkerEnv'; payload: Record<string, string> }
 
 /**
@@ -1657,6 +1657,14 @@ export interface PluginWorkerSpawn {
   socketPath: string
   cwd: string
   env: Record<string, string>
+}
+
+export interface PostTasksExecutionPayload {
+  context: import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext
+}
+
+export interface PreTasksExecutionPayload {
+  context: import('../project-graph/plugins/public-api').PreTasksExecutionContext
 }
 
 /** Process metadata (static, doesn't change during process lifetime) */

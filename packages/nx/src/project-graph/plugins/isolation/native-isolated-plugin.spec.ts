@@ -61,7 +61,17 @@ describe('native plugin worker host binding', () => {
     };
   }
 
-  it('loads a plugin and passes contexts and results through as values', async () => {
+  const nxJsonConfiguration = {
+    namedInputs: { default: ['{projectRoot}/**/*'] },
+    // Undeclared keys survive the typed conversion.
+    custom: { unicode: 'café ☕', numbers: [0, -1.5, 1e21], nothing: null },
+  };
+
+  function preTasksContext(...argv: string[]) {
+    return { id: 'run', workspaceRoot: dir, nxJsonConfiguration, argv };
+  }
+
+  it('passes typed contexts and results through as values', async () => {
     const native = host();
     const loaded = await native.load(spawn());
     expect(loaded).toMatchObject({
@@ -70,29 +80,33 @@ describe('native plugin worker host binding', () => {
       hasCreateMetadata: true,
     });
 
-    const context = {
-      workspaceRoot: dir,
-      nxJsonConfiguration: { namedInputs: { default: ['{projectRoot}/**/*'] } },
-      unicode: 'café ☕',
-      numbers: [0, -1.5, 1e21],
-      nothing: null,
-    };
-    const payload = await native.createNodes(['a/project.json'], context);
-    expect(payload).toEqual({
-      success: true,
-      result: { configFiles: ['a/project.json'], context },
+    const context = { nxJsonConfiguration, workspaceRoot: dir };
+    expect(await native.createNodes(['a/project.json'], context)).toEqual([
+      [
+        'fake-plugin',
+        'a/project.json',
+        {
+          projects: {
+            'a/project.json': {
+              name: 'a/project.json',
+              metadata: { context },
+            },
+          },
+        },
+      ],
+    ]);
+    expect(await native.preTasksExecution(preTasksContext())).toEqual({
+      FAKE: '1',
     });
   });
 
-  it("resolves a plugin's thrown error as a failed payload", async () => {
+  it("rejects with the error value a plugin's hook threw", async () => {
     const native = host();
     await native.load(spawn());
 
-    const payload = await native.postTasksExecution({ fail: 'boom' } as any);
-    expect(payload).toEqual({
-      success: false,
-      error: { name: 'PluginError', message: 'boom' },
-    });
+    await expect(
+      native.preTasksExecution(preTasksContext('--fail=boom'))
+    ).rejects.toEqual({ name: 'PluginError', message: 'boom' });
   });
 
   it("forwards the worker's logs and output", async () => {
@@ -103,7 +117,7 @@ describe('native plugin worker host binding', () => {
       (o) => output.push(`${o.stream}:${o.chunk.toString()}`)
     );
     await native.load(spawn());
-    await native.preTasksExecution({ log: 'careful' } as any);
+    await native.preTasksExecution(preTasksContext('--log=careful'));
     await new Promise((resolve) => setTimeout(resolve, 50));
 
     expect(logs).toEqual([{ level: 'warn', message: 'careful' }]);
@@ -126,14 +140,19 @@ describe('native plugin worker host binding', () => {
     );
   });
 
-  it('restarts a stopped worker with the spawn it is given', async () => {
+  it('asks for a spawn to restart a stopped worker, and restarts with it', async () => {
     const native = host();
     await native.load(spawn());
     const first = native.pid;
     native.shutdown();
     expect(native.alive).toBe(false);
 
-    await native.preTasksExecution({}, spawn());
+    const refused = await native
+      .preTasksExecution(preTasksContext())
+      .catch((e) => e);
+    expect(refused.code).toBe(PluginHostErrorCode.PluginWorkerNeedsSpawn);
+
+    await native.preTasksExecution(preTasksContext(), spawn());
     expect(native.alive).toBe(true);
     expect(native.pid).not.toBe(first);
   });
@@ -156,7 +175,7 @@ describe('NativeIsolatedPlugin', () => {
         createNodes: ['**/project.json', (files, options) =>
           files.map((file) => [file, { projects: { [dirname(file)]: { name: dirname(file), tags: [options.tag] } } }])],
         createDependencies: (options, context) => {
-          if (context.fail) throw new Error('dependencies failed');
+          if (context.projects.fail) throw new Error('dependencies failed');
           return [{ source: 'a', target: 'b', type: 'static' }];
         },
         preTasksExecution: () => { process.env.PARITY = '1'; },
@@ -198,9 +217,19 @@ describe('NativeIsolatedPlugin', () => {
       filesToProcess: { projectFileMap: {}, nonProjectFiles: [] },
       workspaceRoot: root,
     });
+    // A graph session is open again, so the throw comes from the plugin.
+    await plugin.createNodes![1]([], {
+      nxJsonConfiguration: {},
+      workspaceRoot: root,
+    });
     const failure = await plugin.createDependencies!({
-      fail: true,
-    } as any).catch((e) => e);
+      externalNodes: {},
+      projects: { fail: { root: 'fail' } },
+      nxJsonConfiguration: {},
+      fileMap: { projectFileMap: {}, nonProjectFiles: [] },
+      filesToProcess: { projectFileMap: {}, nonProjectFiles: [] },
+      workspaceRoot: root,
+    }).catch((e) => e);
     const mutations = await plugin.preTasksExecution!({
       id: 'run',
       workspaceRoot: root,
@@ -230,5 +259,6 @@ describe('NativeIsolatedPlugin', () => {
       ],
     ]);
     expect(native.mutations).toEqual({ PARITY: '1' });
+    expect(native.failure.message).toBe('dependencies failed');
   }, 60_000);
 });
