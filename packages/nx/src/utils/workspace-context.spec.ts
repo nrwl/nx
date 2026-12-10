@@ -48,7 +48,6 @@ import {
   refreshWorkspaceContext,
   resetWorkspaceContext,
   setupWorkspaceContext,
-  workspaceContextCacheDirectoryMoved,
 } from './workspace-context';
 
 describe('workspace-context /virtual short-circuit', () => {
@@ -222,7 +221,7 @@ describe('refreshing the context before a graph build', () => {
   });
 });
 
-describe('a moved cache directory', () => {
+describe('the cache folder', () => {
   afterEach(() => {
     vi.mocked(cacheDirectoryForWorkspace).mockReturnValue(
       '/virtual/tmp/nx-cache'
@@ -230,26 +229,16 @@ describe('a moved cache directory', () => {
     resetWorkspaceContext();
   });
 
-  it('is measured against the folder the context was built with', () => {
+  it('is resolved again each time a context is built', () => {
     setupWorkspaceContext('/virtual');
-    expect(workspaceContextCacheDirectoryMoved()).toBe(false);
-
     vi.mocked(cacheDirectoryForWorkspace).mockReturnValue('/virtual/other');
-    expect(workspaceContextCacheDirectoryMoved()).toBe(true);
-
     setupWorkspaceContext('/virtual');
+
     expect(cjsNative.WorkspaceContext).toHaveBeenLastCalledWith(
       '/virtual',
       '/virtual/.nx',
       '/virtual/other',
       undefined
     );
-    expect(workspaceContextCacheDirectoryMoved()).toBe(false);
-  });
-
-  it('is not moved when there is no context', () => {
-    resetWorkspaceContext();
-    vi.mocked(cacheDirectoryForWorkspace).mockReturnValue('/virtual/other');
-    expect(workspaceContextCacheDirectoryMoved()).toBe(false);
   });
 });

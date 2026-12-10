@@ -181,9 +181,6 @@ vi.doMock(workspaceContextPath, async () => {
     updateFilesInContext: realFn('updateFilesInContext'),
     updateProjectFiles: realFn('updateProjectFiles'),
     resetWorkspaceContext: realFn('resetWorkspaceContext'),
-    workspaceContextCacheDirectoryMoved: realFn(
-      'workspaceContextCacheDirectoryMoved'
-    ),
   };
 });
 

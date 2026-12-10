@@ -32,6 +32,8 @@ describe('getCachedSerializedProjectGraphPromise — watcher race coverage', () 
     fs.createFilesSync({
       'nx.json': JSON.stringify({}),
       'package.json': JSON.stringify({ name: 'root' }),
+      'tmp/keep.txt': 'k',
+      'tmp/nx-cache/h1/code': 'c',
     });
 
     vi.resetModules();
@@ -39,19 +41,23 @@ describe('getCachedSerializedProjectGraphPromise — watcher race coverage', () 
     setWorkspaceRoot(fs.tempDir);
 
     const {
+      expandFilesInputUsingContext,
       setupWorkspaceContext,
       stopWatchingWorkspaceContext,
-      workspaceContextCacheDirectoryMoved,
     } = await import('../../utils/workspace-context');
     const {
       getCachedSerializedProjectGraphPromise,
       resetIfCacheDirectoryMoved,
       routeAppliedChanges,
     } = await import('./project-graph-incremental-recomputation');
+    const readTmp = async () =>
+      (await expandFilesInputUsingContext(fs.tempDir, ['tmp/**'], [])).sort();
 
     setupWorkspaceContext(fs.tempDir, { watch: true });
     try {
       await getCachedSerializedProjectGraphPromise();
+      expect(await readTmp()).toEqual(['tmp/keep.txt', 'tmp/nx-cache/h1/code']);
+
       writeFileSync(
         join(fs.tempDir, 'nx.json'),
         JSON.stringify({ cacheDirectory: 'tmp/nx-cache' })
@@ -62,10 +68,9 @@ describe('getCachedSerializedProjectGraphPromise — watcher race coverage', () 
         updatedFiles: [{ file: 'nx.json', hash: 'changed' }],
         deletedFiles: [],
       });
-      expect(workspaceContextCacheDirectoryMoved()).toBe(true);
-
       resetIfCacheDirectoryMoved();
-      expect(workspaceContextCacheDirectoryMoved()).toBe(false);
+
+      expect(await readTmp()).toEqual(['tmp/keep.txt']);
       await getCachedSerializedProjectGraphPromise();
     } finally {
       stopWatchingWorkspaceContext();

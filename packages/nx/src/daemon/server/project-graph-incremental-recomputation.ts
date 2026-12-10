@@ -41,8 +41,8 @@ import {
   settleWorkspaceContext,
   takeAppliedWorkspaceChanges,
   updateFilesInContext,
-  workspaceContextCacheDirectoryMoved,
 } from '../../utils/workspace-context';
+import { cacheDirectoryForWorkspace } from '../../utils/cache-directory';
 import { workspaceRoot } from '../../utils/workspace-root';
 import { ProgressTopics } from '../../utils/progress-topics';
 import {
@@ -935,6 +935,8 @@ async function createAndSerializeProjectGraph({
 }
 
 let cacheDirectoryMayHaveMoved = false;
+// The cache folder the daemon's workspace context was built to skip.
+let contextCacheDirectory = cacheDirectoryForWorkspace(workspaceRoot);
 
 /** An input to the cache folder changed: nx.json or `NX_CACHE_DIRECTORY`. */
 export function noteCacheDirectoryMayHaveMoved(): void {
@@ -949,12 +951,13 @@ export function noteCacheDirectoryMayHaveMoved(): void {
 export function resetIfCacheDirectoryMoved(): void {
   if (!cacheDirectoryMayHaveMoved) return;
   cacheDirectoryMayHaveMoved = false;
-  if (workspaceContextCacheDirectoryMoved()) {
-    serverLogger.log(
-      'The cache directory moved; rebuilding the workspace context.'
-    );
-    resetInternalState();
-  }
+  const cacheDirectory = cacheDirectoryForWorkspace(workspaceRoot);
+  if (cacheDirectory === contextCacheDirectory) return;
+  contextCacheDirectory = cacheDirectory;
+  serverLogger.log(
+    'The cache directory moved; rebuilding the workspace context.'
+  );
+  resetInternalState();
 }
 
 async function resetInternalState() {
