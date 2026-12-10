@@ -78,7 +78,10 @@ xxhash-rust = { version = '0.8.5', features = ['xxh3', 'xxh64'] }
 vt100-ctt = { git = "https://github.com/JamesHenry/vt100-rust", rev = "b15dc3b0f7db94167a9c584f1d403899c0cc871d", default-features = false }
 serde = "1.0.219"
 # `float_roundtrip`: options from JS parse to the doubles JS holds
-serde_json = { version = "1.0.140", features = ["float_roundtrip", "raw_value"] }
+serde_json = { version = "1.0.140", features = [
+  "float_roundtrip",
+  "raw_value",
+] }
 strum = { version = "0.28", features = ["derive"] }
 static_assertions = "1.1"
 wrap-ansi = "0.1"
