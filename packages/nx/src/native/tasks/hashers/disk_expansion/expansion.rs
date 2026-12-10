@@ -14,24 +14,26 @@ use super::file_map::PathIndex;
 use super::scope::ProjectScope;
 use crate::native::glob::{expand_literal_braces, normalize_glob};
 use crate::native::types::FileData;
-use crate::native::walker::{PathPredicate, read_directory};
+use crate::native::walker::PathPredicate;
 
 /// Expansion per `files:{project}:[...]` instruction, scoped to one `hash_plans`
 /// call: a group is listed or walked afresh for the next one.
 pub(crate) type FilesExpansionCache = DashMap<String, Arc<FilesExpansion>>;
 
 /// Lists a directory, asked of whoever knows: the ignored index answers from
-/// a listing it keeps or from the disk, a caller without one reads the disk,
-/// and a regular fileset lists the file map. `accept` is passed in so the
-/// answer is filtered as it is gathered, and a walk need not enter the
-/// directories in the last argument. `None` when the directory cannot be
+/// a listing it keeps or from the disk, and a regular fileset lists the file
+/// map. `accept` is passed in so the answer is filtered as it is gathered,
+/// and a walk need not enter the directories in the last argument. `None` when the directory cannot be
 /// read at all.
 pub(crate) type ListDirectory<'a> =
     Box<dyn Fn(&str, PathPredicate, &[String]) -> Option<Vec<String>> + Sync + 'a>;
 
-/// Reads the disk every time, for a caller with no index behind it.
+/// Reads the disk every time, for a test with no index behind it.
+#[cfg(test)]
 fn disk_files(workspace_root: &Path) -> ListDirectory<'_> {
-    Box::new(move |dir, accept, skip| read_directory(workspace_root, dir, accept, skip))
+    Box::new(move |dir, accept, skip| {
+        crate::native::walker::read_directory(workspace_root, dir, accept, skip)
+    })
 }
 
 /// For a caller with no workspace context: every path is checked on disk.
@@ -50,9 +52,6 @@ pub(crate) struct Source<'a> {
     /// The workspace a path the source does not track is stat'ed in. `None`
     /// when the source is the whole answer and the disk is never read.
     disk: Option<&'a Path>,
-    /// The Nx cache and workspace-data directories, for a source that walks
-    /// the disk without the ignored index, which skips them itself.
-    skipped: &'a [String],
 }
 
 impl<'a> Source<'a> {
@@ -67,11 +66,11 @@ impl<'a> Source<'a> {
             tracked_file: Box::new(tracked_file),
             list_directory: Box::new(list_directory),
             disk: Some(workspace_root),
-            skipped: &[],
         }
     }
 
     /// A fileset read straight from disk, with no index to ask.
+    #[cfg(test)]
     pub(crate) fn fileset_reading_disk(
         tracked_file: PathPredicate<'a>,
         workspace_root: &'a Path,
@@ -80,25 +79,13 @@ impl<'a> Source<'a> {
             tracked_file: Box::new(tracked_file),
             list_directory: disk_files(workspace_root),
             disk: Some(workspace_root),
-            skipped: &[],
         }
     }
 
-    /// Never walks into `skipped`, workspace-relative as `skippable_dirs`
-    /// gives them. A glob rooted inside one still reads it.
-    pub(crate) fn skipping(self, skipped: &'a [String]) -> Self {
-        Self { skipped, ..self }
-    }
-
     /// The same, for a caller with no workspace context either.
+    #[cfg(test)]
     pub(crate) fn fileset_from_disk(workspace_root: &'a Path) -> Self {
         Self::fileset_reading_disk(NOTHING_TRACKED, workspace_root)
-    }
-
-    /// A dependency's declared outputs. They were written by a task that has
-    /// run, so the file map predates them and nothing is taken on trust.
-    pub(crate) fn declared_outputs(workspace_root: &'a Path) -> Self {
-        Self::fileset_from_disk(workspace_root)
     }
 
     /// A regular fileset: `files` are all there is, and the disk is never
@@ -117,7 +104,6 @@ impl<'a> Source<'a> {
                 )
             }),
             disk: None,
-            skipped: &[],
         }
     }
 }
@@ -178,7 +164,6 @@ pub(crate) fn expand_entries(
         tracked_file,
         list_directory,
         disk,
-        skipped,
     } = source;
 
     // One question asked at every place a path joins `found`, so no entry
@@ -223,7 +208,6 @@ pub(crate) fn expand_entries(
                 .filter(|dir| root.is_empty() || dir.starts_with(&format!("{root}/")))
                 .map(str::to_string),
         );
-        skip.extend(skipped.iter().cloned());
         if let Some(under) = list_directory(root, &accept, &skip) {
             // Filtered again: a source is asked to apply `accept` so it can
             // skip work, not trusted to have done it.

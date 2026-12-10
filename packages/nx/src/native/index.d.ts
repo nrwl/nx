@@ -767,8 +767,8 @@ export declare const enum EventType {
  * The files an `includeIgnored` fileset group matches on disk, sorted.
  * Given the workspace's project roots, an entry skips projects nested below
  * the one it reads from, as hashing does. `skippedDirectories` are the
- * Nx cache and workspace-data directories, absolute, which this reads from
- * disk and so must skip itself.
+ * Nx cache and workspace-data directories, absolute: with no context here,
+ * an unwatched index skips them.
  */
 export declare function expandFilesInput(workspaceRoot: string, globs: Array<string>, projectRoots?: Array<string> | undefined | null, skippedDirectories?: Array<string> | undefined | null): Array<string>
 

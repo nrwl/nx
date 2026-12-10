@@ -16,7 +16,7 @@ use parking_lot::RwLock;
 use tracing::{debug, trace};
 
 use crate::native::hasher::hash_file_path;
-use crate::native::tasks::hashers::DiskListing;
+use crate::native::tasks::hashers::{DiskListing, Source};
 use crate::native::walker::{DiskWalkIgnores, PathPredicate, read_directory, seed_walk};
 use crate::native::workspace::files_hashing::GatheredHashes;
 
@@ -735,6 +735,18 @@ impl IgnoredIndex {
             );
         }
         Some(hash)
+    }
+
+    /// Reads straight from disk like `Source::fileset_reading_disk`, but never
+    /// enters a directory this index skips. Tracks nothing.
+    pub(crate) fn disk_source<'a>(
+        &'a self,
+        workspace_root: &'a Path,
+        tracked_file: PathPredicate<'a>,
+    ) -> Source<'a> {
+        Source::fileset(workspace_root, tracked_file, move |dir, accept, skip| {
+            self.files_under_in(workspace_root, dir, false, accept, skip, None)
+        })
     }
 
     /// The files under `roots`, found in one walk for one hash call that does

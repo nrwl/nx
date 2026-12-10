@@ -1,5 +1,5 @@
 use crate::native::tasks::hashers::{
-    ProjectFileIndicesCache, Source, WorkspaceFileIndex, collect_json_input_files,
+    ProjectFileIndicesCache, WorkspaceFileIndex, collect_json_input_files,
     collect_project_file_paths_cached, collect_workspace_file_paths, expand_globs,
     resolve_task_output_files,
 };
@@ -18,8 +18,8 @@ pub struct HashPlanInspector {
     all_workspace_files: Arc<Vec<FileData>>,
     project_file_map: Arc<HashMap<String, Vec<FileData>>>,
     workspace_root: String,
-    /// The Nx cache directories no disk walk here enters.
-    skipped_directories: Vec<String>,
+    /// Reads the disk without entering the directories the context skips.
+    ignored_index: Arc<IgnoredIndexReader>,
     // The workspace files indexed by path, so workspace filesets and
     // disk-backed groups resolve the same way here as in the hasher. Built on
     // first use.
@@ -43,7 +43,7 @@ impl HashPlanInspector {
         Self {
             all_workspace_files: Arc::clone(all_workspace_files),
             project_file_map: Arc::clone(project_file_map),
-            skipped_directories: ignored_index.index().skipped_dirs(),
+            ignored_index: Arc::clone(ignored_index),
             workspace_root,
             tracked: WorkspaceFileIndex::new(Arc::clone(all_workspace_files)),
         }
@@ -184,11 +184,10 @@ impl HashPlanInspector {
                 let files = expand_globs(
                     globs,
                     project_roots,
-                    &Source::fileset_reading_disk(
-                        &|path| self.tracked.tracks(path),
-                        workspace_root,
-                    )
-                    .skipping(&self.skipped_directories),
+                    &self
+                        .ignored_index
+                        .index()
+                        .disk_source(workspace_root, &|path| self.tracked.tracks(path)),
                 )?
                 .files;
                 Ok(HashInputsBuilder {
@@ -201,7 +200,7 @@ impl HashPlanInspector {
                     std::path::Path::new(&self.workspace_root),
                     glob,
                     dep_outputs,
-                    &self.skipped_directories,
+                    self.ignored_index.index(),
                 )
                 .map(|files| files.into_iter().collect())
                 .unwrap_or_else(|_| dep_outputs.iter().cloned().collect());

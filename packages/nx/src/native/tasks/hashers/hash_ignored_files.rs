@@ -17,7 +17,7 @@ use rayon::prelude::*;
 use xxhash_rust::xxh3;
 
 use super::disk_expansion::{
-    FilesExpansion, PathIndex, Source, expand_globs, parse_group, scope_roots,
+    FilesExpansion, NOTHING_TRACKED, PathIndex, Source, expand_globs, parse_group, scope_roots,
 };
 use crate::native::types::FileData;
 use crate::native::workspace::ignored_index::{IgnoredIndex, RunStage};
@@ -122,18 +122,18 @@ pub(crate) fn collect_ignored_file_paths(
 /// The files an `includeIgnored` fileset group matches on disk, sorted.
 /// Given the workspace's project roots, an entry skips projects nested below
 /// the one it reads from, as hashing does. `skippedDirectories` are the
-/// Nx cache and workspace-data directories, absolute, which this reads from
-/// disk and so must skip itself.
+/// Nx cache and workspace-data directories, absolute: with no context here,
+/// an unwatched index skips them.
 pub fn expand_files_input(
     workspace_root: PathBuf,
     globs: Vec<String>,
     project_roots: Option<Vec<String>>,
     skipped_directories: Option<Vec<String>>,
 ) -> Result<Vec<String>> {
-    let skipped = crate::native::walker::skippable_dirs(
+    let index = IgnoredIndex::new(None).skipping(&crate::native::walker::skippable_dirs(
         &workspace_root,
         &skipped_directories.unwrap_or_default(),
-    );
+    ));
     let roots = match project_roots {
         Some(all) => {
             let all: BTreeSet<String> = all
@@ -148,7 +148,7 @@ pub fn expand_files_input(
     collect_ignored_file_paths(
         &globs,
         &roots,
-        &Source::fileset_from_disk(&workspace_root).skipping(&skipped),
+        &index.disk_source(&workspace_root, NOTHING_TRACKED),
     )
 }
 

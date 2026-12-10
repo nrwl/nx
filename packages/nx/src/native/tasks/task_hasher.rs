@@ -561,7 +561,7 @@ impl TaskHasher {
                         &glob,
                         &outputs,
                         files_expansion_cache,
-                        &self.ignored_index.index().skipped_dirs(),
+                        self.ignored_index.index(),
                     )?),
                     HashInstruction::IgnoredFileSet {
                         globs,
@@ -2002,7 +2002,7 @@ mod tests {
                             "**/a.ts",
                             &["libs/app/a.ts".into()],
                             &FilesExpansionCache::new(),
-                            &[],
+                            &index,
                         )?
                         .files;
                         let lists = (

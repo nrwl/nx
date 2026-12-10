@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 
 use super::disk_expansion::{
-    FilesExpansion, FilesExpansionCache, Negation, Positive, ProjectScope, Source, expand_cached,
-    expand_entries,
+    FilesExpansion, FilesExpansionCache, NOTHING_TRACKED, Negation, Positive, ProjectScope,
+    expand_cached, expand_entries,
 };
 use super::hash_ignored_files::hash_files;
 use crate::native::glob::{build_glob_set, partition_glob};
@@ -21,13 +21,13 @@ pub struct TaskOutputHashResult {
 /// read from disk the way an `includeIgnored` fileset is, see
 /// `output_entries`. The outputs' expansion is shared by every task that
 /// reads them in one hashing call; `glob` then filters per task. A walk
-/// does not enter `skipped`, see `Source::skipping`.
+/// does not enter a directory `index` skips.
 pub fn expand_task_outputs(
     workspace_root: &Path,
     glob: &str,
     outputs: &[String],
     cache: &FilesExpansionCache,
-    skipped: &[String],
+    index: &IgnoredIndex,
 ) -> Result<FilesExpansion> {
     let key = format!("outputs:[{}]", outputs.join("\n"));
     let expansion = expand_cached(&key, cache, || {
@@ -37,7 +37,8 @@ pub fn expand_task_outputs(
             &positives,
             &negations,
             &ProjectScope::default(),
-            &Source::declared_outputs(workspace_root).skipping(skipped),
+            // Written by a task that has run, so nothing is taken on trust.
+            &index.disk_source(workspace_root, NOTHING_TRACKED),
         )
     })?;
     let selected = build_glob_set(&[glob])?;
@@ -58,8 +59,7 @@ pub fn hash_task_output(
     cache: &FilesExpansionCache,
     index: &IgnoredIndex,
 ) -> Result<TaskOutputHashResult> {
-    let expansion =
-        expand_task_outputs(workspace_root, glob, outputs, cache, &index.skipped_dirs())?;
+    let expansion = expand_task_outputs(workspace_root, glob, outputs, cache, index)?;
     // Written by a task that has run, so never taken on trust.
     let hash = hash_files(
         workspace_root,
@@ -79,14 +79,14 @@ pub fn resolve_task_output_files(
     workspace_root: &Path,
     glob: &str,
     outputs: &[String],
-    skipped: &[String],
+    index: &IgnoredIndex,
 ) -> Result<Vec<String>> {
     let expansion = expand_task_outputs(
         workspace_root,
         glob,
         outputs,
         &FilesExpansionCache::new(),
-        skipped,
+        index,
     )?;
     Ok(expansion.files)
 }
@@ -223,7 +223,13 @@ mod tests {
     }
 
     fn files(temp: &TempDir, glob: &str, outputs: &[&str]) -> Vec<String> {
-        resolve_task_output_files(temp.path(), glob, &strings(outputs), &[]).unwrap()
+        resolve_task_output_files(
+            temp.path(),
+            glob,
+            &strings(outputs),
+            &IgnoredIndex::new(None),
+        )
+        .unwrap()
     }
 
     fn hash(temp: &TempDir, glob: &str, outputs: &[&str], cache: &FilesExpansionCache) -> String {
@@ -385,6 +391,7 @@ mod tests {
         let temp = workspace();
         let aliases = TempDir::new().unwrap();
         let alias = aliases.path().join("ws");
+        let index = IgnoredIndex::new(None);
         std::os::unix::fs::symlink(temp.path(), &alias).unwrap();
         // The root spelled one way and the entries the other, both ways round.
         for (root, spelling) in [
@@ -393,12 +400,13 @@ mod tests {
         ] {
             let entry = |rest: &str| spelling.join(rest).to_string_lossy().to_string();
             assert_eq!(
-                resolve_task_output_files(root, "**/*.js", &[entry("dist/libs/lib")], &[]).unwrap(),
+                resolve_task_output_files(root, "**/*.js", &[entry("dist/libs/lib")], &index)
+                    .unwrap(),
                 vec!["dist/libs/lib/index.js"]
             );
             // A glob's tail does not exist; it resolves through its prefix.
             assert_eq!(
-                resolve_task_output_files(root, "**/*.js", &[entry("dist/libs/**/*.js")], &[])
+                resolve_task_output_files(root, "**/*.js", &[entry("dist/libs/**/*.js")], &index)
                     .unwrap(),
                 vec!["dist/libs/lib/index.js"]
             );

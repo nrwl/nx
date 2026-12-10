@@ -367,9 +367,10 @@ impl DiskListing {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Source, expand_globs};
+    use super::super::{NOTHING_TRACKED, Source, expand_globs};
     use super::*;
     use crate::native::walker::disk_relative_path;
+    use crate::native::workspace::ignored_index::IgnoredIndex;
     use assert_fs::TempDir;
 
     #[cfg(unix)]
@@ -588,7 +589,8 @@ mod tests {
             HashSet::new(),
             &skipped,
         )?;
-        let source = Source::fileset_from_disk(workspace).skipping(&skipped);
+        let index = IgnoredIndex::new(None).skipping(&skipped);
+        let source = index.disk_source(workspace, NOTHING_TRACKED);
         for (globs, expected) in [
             (["tmp/**"], vec!["tmp/keep.txt"]),
             (["tmp/nx-cache/**"], vec!["tmp/nx-cache/h1/code"]),

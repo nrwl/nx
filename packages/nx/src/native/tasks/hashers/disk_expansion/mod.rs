@@ -25,10 +25,8 @@ mod scope;
 pub(crate) use disk_batch::DiskBatch;
 pub(crate) use entries::{FileSet, Negation, Positive};
 pub use expansion::FilesExpansion;
-#[cfg(test)]
-use expansion::NOTHING_TRACKED;
 pub(crate) use expansion::{
-    FilesExpansionCache, Source, expand_cached, expand_entries, expand_globs,
+    FilesExpansionCache, NOTHING_TRACKED, Source, expand_cached, expand_entries, expand_globs,
 };
 pub(crate) use expansion::{parse_group, validate_files_glob, validate_files_globs};
 pub(crate) use file_map::{PathIndex, fold_files, match_file_map};
@@ -43,6 +41,7 @@ pub(crate) use scope::{ProjectScope, ScopedMatcher, scope_roots};
 pub(crate) mod tests {
     use super::*;
     use crate::native::walker::PathPredicate;
+    use crate::native::workspace::ignored_index::IgnoredIndex;
     use anyhow::Result;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
@@ -66,13 +65,10 @@ pub(crate) mod tests {
             .unwrap();
         let skipped = ["tmp/nx-cache".to_string(), "tmp/nx-data".to_string()];
         let expand = |globs: &[&str], skipped: &[String]| {
-            expand_globs(
-                globs,
-                &[],
-                &Source::fileset_from_disk(temp.path()).skipping(skipped),
-            )
-            .unwrap()
-            .files
+            let index = IgnoredIndex::new(None).skipping(skipped);
+            expand_globs(globs, &[], &index.disk_source(temp.path(), NOTHING_TRACKED))
+                .unwrap()
+                .files
         };
 
         assert_eq!(expand(&["tmp/**"], &skipped), vec!["tmp/keep.txt"]);
