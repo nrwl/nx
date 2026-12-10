@@ -282,11 +282,15 @@ const server = createServer((socket) => {
   );
 
   // When the host disconnects, clean up and exit.
-  socket.on('end', () => {
+  socket.on('end', async () => {
     socket.destroySoon();
     try {
       unlinkSync(socketPath);
     } catch (e) {}
+    // Required here to keep it out of the worker's startup.
+    const { output } =
+      require('../../../utils/output') as typeof import('../../../utils/output');
+    await output.drain();
     process.exit(0);
   });
 });
