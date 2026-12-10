@@ -1,9 +1,8 @@
 //! `NativePluginWorkerHost`, the JS face of the Rust plugin host: one method
-//! per worker request. Plugin contexts cross as napi values and results come
-//! back built from the worker's bytes. A hook resolves with the worker's
-//! payload, `{ success: false, error }` included; `load` rejects with the
-//! error value the plugin threw. Anything else the host cannot do rejects
-//! with an `Error` carrying a `PluginHostErrorCode`.
+//! per worker request. Contexts and results cross as their `native/models`
+//! types. A hook or `load` whose plugin threw rejects with the error value
+//! the worker sent; anything else the host cannot do rejects with an `Error`
+//! carrying a `PluginHostErrorCode`.
 
 use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
@@ -17,17 +16,23 @@ use super::host::{
 };
 use super::lifecycle::{PluginHook, PluginPhase};
 use super::messages::{
-    ContextPayload, CreateMetadataPayload, CreateNodesPayload, PluginWorkerLoadResult,
-    PluginWorkerRequest,
+    CreateNodesResults, MaybeStubbedPostTasksExecutionContext, PluginWorkerLoadResult,
 };
 use crate::native::ipc::framing::max_message_size;
-use crate::native::ipc::to_js::payload_to_js;
+use crate::native::ipc::js::Js;
 use crate::native::ipc::value::DaemonValue;
+use crate::native::models::graph::ProjectGraph;
+use crate::native::models::nx_json::PluginConfiguration;
+use crate::native::models::plugins::{
+    CreateDependenciesContext, CreateMetadataContext, CreateNodesContext, PreTasksExecutionContext,
+    ProjectsMetadata, RawProjectGraphDependency,
+};
+use indexmap::IndexMap;
 
 #[napi(object, object_to_js = false)]
 pub struct NativePluginWorkerHostOptions {
     #[napi(ts_type = "import('../config/nx-json').PluginConfiguration")]
-    pub plugin: DaemonValue,
+    pub plugin: Js<PluginConfiguration>,
     /// The resolved plugin name, until the worker reports its own.
     pub name: String,
     pub root: String,
@@ -137,7 +142,7 @@ impl NativePluginWorkerHost {
         };
         let options = PluginHostOptions {
             name: options.name,
-            plugin: options.plugin,
+            plugin: options.plugin.0,
             root: options.root,
             plugin_path: options.plugin_path,
             should_register_ts_transpiler: options.should_register_ts_transpiler,
@@ -172,91 +177,98 @@ impl NativePluginWorkerHost {
         Ok(Reply(self.host.load(spawn.into()).await))
     }
 
-    #[napi(ts_return_type = "Promise<any>")]
+    #[napi(
+        ts_return_type = "Promise<Array<readonly [plugin: string, file: string, result: import('../project-graph/plugins/public-api').CreateNodesResult]> | null>"
+    )]
     pub async fn create_nodes(
         &self,
         config_files: Vec<String>,
         #[napi(ts_arg_type = "import('../project-graph/plugins/public-api').CreateNodesContext")]
-        context: DaemonValue,
+        context: Js<CreateNodesContext>,
         spawn: Option<PluginWorkerSpawn>,
-    ) -> Result<Reply<HookResult>> {
-        let request = PluginWorkerRequest::CreateNodes {
-            payload: CreateNodesPayload {
-                config_files,
-                context,
-            },
-        };
-        self.call(PluginHook::CreateNodes, spawn, request).await
+    ) -> Result<Reply<Option<Js<CreateNodesResults>>>> {
+        let result = self
+            .host
+            .create_nodes(config_files, context.0, spawn.map(Into::into))
+            .await;
+        Ok(Reply(result.map(|r| r.map(Js))))
     }
 
-    #[napi(ts_return_type = "Promise<any>")]
+    #[napi(
+        ts_return_type = "Promise<Array<import('../project-graph/project-graph-builder').RawProjectGraphDependency> | null>"
+    )]
     pub async fn create_dependencies(
         &self,
         #[napi(
             ts_arg_type = "import('../project-graph/plugins/public-api').CreateDependenciesContext"
         )]
-        context: DaemonValue,
+        context: Js<CreateDependenciesContext>,
         spawn: Option<PluginWorkerSpawn>,
-    ) -> Result<Reply<HookResult>> {
-        let request = PluginWorkerRequest::CreateDependencies {
-            payload: ContextPayload { context },
-        };
-        self.call(PluginHook::CreateDependencies, spawn, request)
-            .await
+    ) -> Result<Reply<Option<Js<Vec<RawProjectGraphDependency>>>>> {
+        let result = self
+            .host
+            .create_dependencies(context.0, spawn.map(Into::into))
+            .await;
+        Ok(Reply(result.map(|r| r.map(Js))))
     }
 
-    #[napi(ts_return_type = "Promise<any>")]
+    #[napi(
+        ts_return_type = "Promise<import('../project-graph/plugins/public-api').ProjectsMetadata | null>"
+    )]
     pub async fn create_metadata(
         &self,
-        #[napi(ts_arg_type = "import('../config/project-graph').ProjectGraph")] graph: DaemonValue,
+        #[napi(ts_arg_type = "import('../config/project-graph').ProjectGraph")] graph: Js<
+            ProjectGraph,
+        >,
         #[napi(
             ts_arg_type = "import('../project-graph/plugins/public-api').CreateMetadataContext"
         )]
-        context: DaemonValue,
+        context: Js<CreateMetadataContext>,
         spawn: Option<PluginWorkerSpawn>,
-    ) -> Result<Reply<HookResult>> {
-        let request = PluginWorkerRequest::CreateMetadata {
-            payload: CreateMetadataPayload { graph, context },
-        };
-        self.call(PluginHook::CreateMetadata, spawn, request).await
+    ) -> Result<Reply<Option<Js<ProjectsMetadata>>>> {
+        let result = self
+            .host
+            .create_metadata(graph.0, context.0, spawn.map(Into::into))
+            .await;
+        Ok(Reply(result.map(|r| r.map(Js))))
     }
 
-    #[napi(ts_return_type = "Promise<any>")]
+    #[napi(ts_return_type = "Promise<Record<string, string> | null>")]
     pub async fn pre_tasks_execution(
         &self,
         #[napi(
             ts_arg_type = "import('../project-graph/plugins/public-api').PreTasksExecutionContext"
         )]
-        context: DaemonValue,
+        context: Js<PreTasksExecutionContext>,
         spawn: Option<PluginWorkerSpawn>,
-    ) -> Result<Reply<HookResult>> {
-        let request = PluginWorkerRequest::PreTasksExecution {
-            payload: ContextPayload { context },
-        };
-        self.call(PluginHook::PreTasksExecution, spawn, request)
-            .await
+    ) -> Result<Reply<Option<Js<IndexMap<String, String>>>>> {
+        let result = self
+            .host
+            .pre_tasks_execution(context.0, spawn.map(Into::into))
+            .await;
+        Ok(Reply(result.map(|r| r.map(Js))))
     }
 
-    #[napi(ts_return_type = "Promise<any>")]
+    #[napi(ts_return_type = "Promise<void>")]
     pub async fn post_tasks_execution(
         &self,
         #[napi(
             ts_arg_type = "import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext"
         )]
-        context: DaemonValue,
+        context: Js<MaybeStubbedPostTasksExecutionContext>,
         spawn: Option<PluginWorkerSpawn>,
-    ) -> Result<Reply<HookResult>> {
-        let request = PluginWorkerRequest::PostTasksExecution {
-            payload: ContextPayload { context },
-        };
-        self.call(PluginHook::PostTasksExecution, spawn, request)
-            .await
+    ) -> Result<Reply<()>> {
+        let result = self
+            .host
+            .post_tasks_execution(context.0, spawn.map(Into::into))
+            .await;
+        Ok(Reply(result))
     }
 
-    /// Resolves to `null` when no worker is running to take it.
-    #[napi(ts_return_type = "Promise<any>")]
-    pub async fn set_worker_env(&self, env: HashMap<String, String>) -> Result<Reply<HookResult>> {
-        Ok(Reply(self.host.set_worker_env(env).await.map(HookResult)))
+    /// Resolves without sending when no worker is running to take it.
+    #[napi(ts_return_type = "Promise<void>")]
+    pub async fn set_worker_env(&self, env: HashMap<String, String>) -> Result<Reply<()>> {
+        Ok(Reply(self.host.set_worker_env(env).await))
     }
 
     #[napi]
@@ -277,21 +289,6 @@ impl NativePluginWorkerHost {
     #[napi]
     pub fn shutdown(&self) {
         self.host.shutdown();
-    }
-}
-
-impl NativePluginWorkerHost {
-    async fn call(
-        &self,
-        hook: PluginHook,
-        spawn: Option<PluginWorkerSpawn>,
-        request: PluginWorkerRequest,
-    ) -> Result<Reply<HookResult>> {
-        let result = self
-            .host
-            .call_hook(hook, spawn.map(Into::into), request)
-            .await;
-        Ok(Reply(result.map(HookResult)))
     }
 }
 
@@ -324,44 +321,6 @@ impl<T: ToNapiValue> ToNapiValue for Reply<T> {
                 }))
             }
         }
-    }
-}
-
-/// A result's `payload`, or `null` for a hook the worker no longer offers.
-pub struct HookResult(Option<Vec<u8>>);
-
-impl TypeName for HookResult {
-    fn type_name() -> &'static str {
-        "HookResult"
-    }
-
-    fn value_type() -> ValueType {
-        ValueType::Unknown
-    }
-}
-
-impl ToNapiValue for HookResult {
-    unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
-        use napi::sys;
-        let Some(frame) = val.0 else {
-            return unsafe { Null::to_napi_value(env, Null) };
-        };
-        let message = match unsafe { payload_to_js(env, &frame) } {
-            Ok(message) => message,
-            Err(error) => {
-                return Err(unsafe {
-                    host_error(
-                        env,
-                        &PluginHostError::UnexpectedResult(error.reason.clone()),
-                    )?
-                });
-            }
-        };
-        let mut payload = std::ptr::null_mut();
-        check_status!(unsafe {
-            sys::napi_get_named_property(env, message, c"payload".as_ptr(), &mut payload)
-        })?;
-        Ok(payload)
     }
 }
 

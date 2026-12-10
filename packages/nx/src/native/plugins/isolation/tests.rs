@@ -16,10 +16,14 @@ use super::host::{
     MESSAGE_TIMEOUT, OutputStream, PluginHost, PluginHostHooks, PluginHostOptions, WorkerSpawn,
 };
 use super::lifecycle::{PluginHook, PluginPhase};
-use super::messages::{ContextPayload, CreateNodesPayload, PluginWorkerRequest};
+use super::messages::{CreateNodesResults, MaybeStubbedPostTasksExecutionContext};
 use crate::native::daemon::messages::EmitLogLevel;
 use crate::native::ipc::framing::{read_frame, write_frame};
 use crate::native::ipc::value::DaemonValue;
+use crate::native::models::nx_json::PluginConfiguration;
+use crate::native::models::plugins::{
+    CreateNodesContext, PostTasksExecutionContext, PreTasksExecutionContext,
+};
 
 enum Out {
     /// A message; a result gets the request's `tx` unless it names one.
@@ -115,7 +119,7 @@ impl Fake {
 fn options() -> PluginHostOptions {
     PluginHostOptions {
         name: "resolved-plugin".into(),
-        plugin: DaemonValue::String("my-plugin".into()),
+        plugin: PluginConfiguration::Name("my-plugin".into()),
         root: "/repo".into(),
         plugin_path: "/repo/plugin.js".into(),
         should_register_ts_transpiler: false,
@@ -140,40 +144,78 @@ fn loads(hooks: Value) -> impl Fn(&Value) -> Vec<Out> + Send + Sync {
         }
         kind => vec![Out::Message(json!({
             "type": format!("{kind}Result"),
-            "payload": { "success": true, "result": request["payload"].clone() },
+            "payload": answer(kind, &request["payload"]),
         }))],
     }
 }
 
-fn create_nodes() -> PluginWorkerRequest {
-    PluginWorkerRequest::CreateNodes {
-        payload: CreateNodesPayload {
-            config_files: vec!["a/project.json".into()],
-            context: serde_json::from_value(json!({ "workspaceRoot": "/repo" })).unwrap(),
-        },
+/// A typed answer for each hook, shaped as the worker sends it.
+fn answer(kind: &str, payload: &Value) -> Value {
+    match kind {
+        "createNodes" => {
+            let results: Vec<Value> = payload["configFiles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|file| json!(["my-plugin", file, { "projects": { "a": { "name": "a" } } }]))
+                .collect();
+            json!({ "success": true, "result": results })
+        }
+        "createDependencies" => json!({
+            "success": true,
+            "dependencies": [{ "type": "static", "source": "a", "target": "b" }],
+        }),
+        "createMetadata" => json!({ "success": true, "metadata": {} }),
+        "preTasksExecution" => json!({ "success": true, "mutations": { "A": "1" } }),
+        _ => json!({ "success": true }),
     }
 }
 
-fn post_tasks() -> PluginWorkerRequest {
-    PluginWorkerRequest::PostTasksExecution {
-        payload: ContextPayload {
-            context: DaemonValue::Null,
+async fn create_nodes(
+    host: &PluginHost,
+    spawn: Option<WorkerSpawn>,
+) -> Result<Option<CreateNodesResults>, Failure> {
+    let context = CreateNodesContext {
+        workspace_root: "/repo".into(),
+        ..Default::default()
+    };
+    host.create_nodes(vec!["a/project.json".into()], context, spawn)
+        .await
+}
+
+async fn pre_tasks(
+    host: &PluginHost,
+    spawn: Option<WorkerSpawn>,
+) -> Result<Option<indexmap::IndexMap<String, String>>, Failure> {
+    let context = PreTasksExecutionContext {
+        id: "run".into(),
+        workspace_root: "/repo".into(),
+        ..Default::default()
+    };
+    host.pre_tasks_execution(context, spawn).await
+}
+
+async fn post_tasks(host: &PluginHost, spawn: Option<WorkerSpawn>) -> Result<(), Failure> {
+    let context = MaybeStubbedPostTasksExecutionContext {
+        context: PostTasksExecutionContext {
+            id: "run".into(),
+            workspace_root: "/repo".into(),
+            ..Default::default()
         },
-    }
+        stubbed_terminal_outputs: None,
+    };
+    host.post_tasks_execution(context, spawn).await
 }
 
 fn host_error(result: Result<impl std::fmt::Debug, Failure>) -> PluginHostError {
     result.unwrap_err().host().expect("a host failure").clone()
 }
 
-fn payload(frame: &[u8]) -> Value {
-    serde_json::from_slice::<Value>(frame).unwrap()["payload"].clone()
-}
-
 #[tokio::test]
 async fn loads_the_plugin_and_answers_its_hooks() {
     let fake = Fake::new(loads(json!({
         "createNodesPattern": "**/project.json",
+        "hasPreTasksExecution": true,
         "hasPostTasksExecution": true,
     })));
     let host = PluginHost::new(options(), PluginHostHooks::default());
@@ -186,15 +228,13 @@ async fn loads_the_plugin_and_answers_its_hooks() {
     );
     assert!(host.alive());
 
-    let frame = host
-        .call_hook(PluginHook::CreateNodes, None, create_nodes())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        payload(&frame)["result"]["configFiles"],
-        json!(["a/project.json"])
-    );
+    let results = create_nodes(&host, None).await.unwrap().unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].0, "my-plugin");
+    assert_eq!(results[0].1, "a/project.json");
+    let projects = results[0].2.projects.as_ref().unwrap();
+    assert_eq!(projects["a"].name.as_deref(), Some("a"));
+    assert_eq!(pre_tasks(&host, None).await.unwrap().unwrap()["A"], "1");
 
     let requests = fake.requests();
     assert_eq!(requests[0]["type"], "load");
@@ -213,12 +253,10 @@ async fn a_graph_only_plugin_shuts_down_after_the_graph_and_restarts_when_called
     let host = PluginHost::new(options(), PluginHostHooks::default());
     host.load(fake.worker()).await.unwrap();
 
-    host.call_hook(PluginHook::CreateNodes, None, create_nodes())
-        .await
-        .unwrap();
+    create_nodes(&host, None).await.unwrap();
     assert!(!host.alive());
 
-    host.call_hook(PluginHook::CreateNodes, Some(fake.worker()), create_nodes())
+    create_nodes(&host, Some(fake.worker()))
         .await
         .unwrap()
         .unwrap();
@@ -243,15 +281,11 @@ async fn a_plugin_without_graph_hooks_stops_until_tasks_run() {
 
     // Concurrent callers share one restart.
     let (a, b) = tokio::join!(
-        host.call_hook(
-            PluginHook::PostTasksExecution,
-            Some(fake.worker()),
-            post_tasks()
-        ),
-        host.call_hook(PluginHook::PostTasksExecution, None, post_tasks()),
+        post_tasks(&host, Some(fake.worker())),
+        post_tasks(&host, None),
     );
-    a.unwrap().unwrap();
-    b.unwrap().unwrap();
+    a.unwrap();
+    b.unwrap();
     assert_eq!(*spawned.lock().unwrap(), 2);
     assert!(!host.alive());
 }
@@ -265,7 +299,7 @@ async fn a_respawned_worker_that_withdrew_a_hook_answers_with_nothing() {
             if request["type"] == "load" {
                 *loaded.lock().unwrap() += 1;
                 let has = *loaded.lock().unwrap() == 1;
-                return loads(json!({ "hasPostTasksExecution": has }))(request);
+                return loads(json!({ "hasPreTasksExecution": has }))(request);
             }
             loads(json!({}))(request)
         }
@@ -273,14 +307,7 @@ async fn a_respawned_worker_that_withdrew_a_hook_answers_with_nothing() {
     let host = PluginHost::new(options(), PluginHostHooks::default());
     host.load(fake.worker()).await.unwrap();
 
-    let answer = host
-        .call_hook(
-            PluginHook::PostTasksExecution,
-            Some(fake.worker()),
-            post_tasks(),
-        )
-        .await
-        .unwrap();
+    let answer = pre_tasks(&host, Some(fake.worker())).await.unwrap();
     assert!(answer.is_none());
     assert_eq!(fake.types(), ["load", "load"]);
 }
@@ -350,7 +377,7 @@ async fn a_worker_that_dies_fails_what_it_was_asked() {
     host.load(fake.worker()).await.unwrap();
     let pid = host.pid().unwrap();
 
-    let call = host.call_hook(PluginHook::CreateNodes, None, create_nodes());
+    let call = create_nodes(&host, None);
     let kill = async {
         tokio::time::sleep(Duration::from_millis(100)).await;
         nix::sys::signal::kill(
@@ -376,10 +403,7 @@ async fn a_frame_the_host_cannot_read_drops_the_connection() {
     let host = PluginHost::new(options(), PluginHostHooks::default());
     host.load(fake.worker()).await.unwrap();
 
-    let error = host_error(
-        host.call_hook(PluginHook::CreateNodes, None, create_nodes())
-            .await,
-    );
+    let error = host_error(create_nodes(&host, None).await);
     assert!(matches!(error, PluginHostError::Framing(_)));
     assert!(error.to_string().starts_with(
         "Plugin worker \"my-plugin\" sent a message the host could not read, so its connection was dropped. Expected a message to begin with 'NX_MSG_'"
@@ -403,11 +427,7 @@ async fn a_request_without_an_answer_times_out() {
     host.load(fake.worker()).await.unwrap();
 
     assert_eq!(
-        host_error(
-            host.call_hook(PluginHook::CreateNodes, None, create_nodes())
-                .await
-        )
-        .to_string(),
+        host_error(create_nodes(&host, None).await).to_string(),
         "my-plugin timed out after 10 minutes during createNodes. As a last resort, you can set NX_PLUGIN_NO_TIMEOUTS=true to bypass this timeout."
     );
 }
@@ -457,9 +477,10 @@ async fn env_reaches_only_a_running_worker() {
     host.load(fake.worker()).await.unwrap();
 
     let env = HashMap::from([("A".to_string(), "1".to_string())]);
-    assert!(host.set_worker_env(env.clone()).await.unwrap().is_some());
+    host.set_worker_env(env.clone()).await.unwrap();
     host.shutdown();
-    assert!(host.set_worker_env(env).await.unwrap().is_none());
+    host.set_worker_env(env).await.unwrap();
+    assert_eq!(fake.types(), ["load", "setWorkerEnv"]);
     assert_eq!(fake.requests()[1]["payload"], json!({ "A": "1" }));
 }
 
@@ -471,9 +492,7 @@ async fn an_aborted_graph_phase_releases_the_worker() {
     })));
     let host = PluginHost::new(options(), PluginHostHooks::default());
     host.load(fake.worker()).await.unwrap();
-    host.call_hook(PluginHook::CreateNodes, None, create_nodes())
-        .await
-        .unwrap();
+    create_nodes(&host, None).await.unwrap();
     assert!(host.alive());
 
     host.notify_phase_aborted(PluginPhase::Graph, PluginHook::CreateNodes);
@@ -490,7 +509,7 @@ async fn a_disposed_plugin_answers_then_stops_again() {
     host.load(fake.worker()).await.unwrap();
     host.dispose();
 
-    host.call_hook(PluginHook::CreateNodes, Some(fake.worker()), create_nodes())
+    create_nodes(&host, Some(fake.worker()))
         .await
         .unwrap()
         .unwrap();
@@ -504,11 +523,7 @@ async fn refuses_a_hook_the_plugin_did_not_register() {
     host.load(fake.worker()).await.unwrap();
 
     assert_eq!(
-        host_error(
-            host.call_hook(PluginHook::PostTasksExecution, None, post_tasks())
-                .await
-        )
-        .to_string(),
+        host_error(post_tasks(&host, None).await).to_string(),
         "Hook \"postTasksExecution\" is not registered for this plugin. Registered phases: graph"
     );
 }
@@ -521,11 +536,52 @@ async fn a_stopped_worker_is_never_restarted_from_an_old_spawn() {
     assert!(!host.alive());
 
     assert!(matches!(
-        host_error(
-            host.call_hook(PluginHook::PostTasksExecution, None, post_tasks())
-                .await
-        ),
+        host_error(post_tasks(&host, None).await),
         PluginHostError::NeedsSpawn
     ));
     assert_eq!(fake.types(), ["load"]);
+}
+
+#[tokio::test]
+async fn a_hook_whose_plugin_threw_rejects_with_its_error() {
+    let fake = Fake::new(|request| match request["type"].as_str().unwrap() {
+        "load" => loads(json!({ "createNodesPattern": "**/x" }))(request),
+        _ => vec![Out::Message(json!({
+            "type": "createNodesResult",
+            "payload": { "success": false, "error": { "message": "boom" } },
+        }))],
+    });
+    let host = PluginHost::new(options(), PluginHostHooks::default());
+    host.load(fake.worker()).await.unwrap();
+
+    match create_nodes(&host, None).await {
+        Err(Failure::Worker(error)) => {
+            assert_eq!(
+                error.get("message").and_then(DaemonValue::as_str),
+                Some("boom")
+            )
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_result_off_its_type_is_refused() {
+    let fake = Fake::new(|request| match request["type"].as_str().unwrap() {
+        "load" => loads(json!({ "createNodesPattern": "**/x" }))(request),
+        _ => vec![Out::Message(json!({
+            "type": "createNodesResult",
+            "payload": { "success": true, "result": { "not": "an array" } },
+        }))],
+    });
+    let host = PluginHost::new(options(), PluginHostHooks::default());
+    host.load(fake.worker()).await.unwrap();
+
+    let error = host_error(create_nodes(&host, None).await);
+    assert!(
+        error.to_string().starts_with(
+            "Plugin worker \"my-plugin\" sent a createNodes result Nx could not read:"
+        ),
+        "{error}"
+    );
 }
