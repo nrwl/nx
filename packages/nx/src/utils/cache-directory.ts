@@ -474,7 +474,7 @@ export const cacheDir = sharedDataDirectory(workspaceRoot, 'cache');
  * The configured cache directory, absolute, or `undefined` for the default.
  * Not trust-checked, see `cacheDirectoryForWorkspace`.
  */
-export function configuredCacheDirectory(root: string): string | undefined {
+function configuredCacheDirectory(root: string): string | undefined {
   const configured =
     process.env.NX_CACHE_DIRECTORY || readCacheDirectoryProperty(root);
   return configured ? absolutePath(root, configured) : undefined;
@@ -498,7 +498,7 @@ export const workspaceDataDirectory =
  * The configured workspace-data directory, absolute, or `undefined` for the
  * default. Not trust-checked, see `workspaceDataDirectoryForWorkspace`.
  */
-export function configuredWorkspaceDataDirectory(
+function configuredWorkspaceDataDirectory(
   workspaceRoot: string
 ): string | undefined {
   const configured =

@@ -11,6 +11,7 @@ import {
 } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { readNxJson } from '../config/nx-json';
 
 vi.mock('fs', async () => {
   const actual = await vi.importActual<typeof import('fs')>('fs');
@@ -28,8 +29,7 @@ vi.mock('../config/nx-json', async () => ({
 
 import {
   cacheDirectoryForWorkspace,
-  configuredCacheDirectory,
-  configuredWorkspaceDataDirectory,
+  diskWalkSkippedDirectories,
   resetSharedRootCacheForTesting,
   UntrustedDataDirectoryError,
   workspaceDataDirectoryForWorkspace,
@@ -88,36 +88,28 @@ posixOnly('configured data directories', () => {
   });
 
   const resolvers = [
-    [
-      'NX_CACHE_DIRECTORY',
-      cacheDirectoryForWorkspace,
-      configuredCacheDirectory,
-    ],
-    [
-      'NX_WORKSPACE_DATA_DIRECTORY',
-      workspaceDataDirectoryForWorkspace,
-      configuredWorkspaceDataDirectory,
-    ],
+    ['NX_CACHE_DIRECTORY', cacheDirectoryForWorkspace],
+    ['NX_WORKSPACE_DATA_DIRECTORY', workspaceDataDirectoryForWorkspace],
   ] as const;
 
-  describe.each(resolvers)('%s', (envVar, resolveDir, configuredDir) => {
+  describe.each(resolvers)('%s', (envVar, resolveDir) => {
     const configure = (dir: string) => {
       process.env[envVar] = dir;
     };
 
-    it('is configured without being checked or created', () => {
-      const shared = join(base, 'shared');
+    it('is skipped by disk walks without being checked or created', () => {
+      const shared = join(workspace, 'shared');
       mkdirSync(shared);
       chmodSync(shared, 0o1777);
       const dir = join(shared, 'mycache');
       configure(dir);
 
-      expect(configuredDir(workspace)).toBe(dir);
+      expect(diskWalkSkippedDirectories(workspace)).toEqual(['shared/mycache']);
       expect(existsSync(dir)).toBe(false);
 
       mkdirSync(dir);
       chmodSync(dir, 0o777);
-      expect(configuredDir(workspace)).toBe(dir);
+      expect(diskWalkSkippedDirectories(workspace)).toEqual(['shared/mycache']);
     });
 
     it('refuses a directory another user created first', () => {
@@ -255,6 +247,50 @@ posixOnly('configured data directories', () => {
       configure('cache');
 
       expect(resolveDir(workspace)).toBe(dir);
+    });
+  });
+
+  describe('where the configured directory comes from', () => {
+    beforeEach(() => mkdirSync(join(workspace, 'tmp')));
+    afterEach(() => vi.mocked(readNxJson).mockReturnValue({}));
+
+    it('reads nx.json cacheDirectory, relative to the workspace', () => {
+      vi.mocked(readNxJson).mockReturnValue({ cacheDirectory: 'tmp/nx.json' });
+
+      expect(cacheDirectoryForWorkspace(workspace)).toBe(
+        join(workspace, 'tmp', 'nx.json')
+      );
+    });
+
+    it('prefers NX_CACHE_DIRECTORY over nx.json', () => {
+      vi.mocked(readNxJson).mockReturnValue({ cacheDirectory: 'tmp/nx.json' });
+      process.env.NX_CACHE_DIRECTORY = 'tmp/env';
+
+      expect(cacheDirectoryForWorkspace(workspace)).toBe(
+        join(workspace, 'tmp', 'env')
+      );
+    });
+
+    it('falls through an empty NX_CACHE_DIRECTORY to nx.json', () => {
+      vi.mocked(readNxJson).mockReturnValue({ cacheDirectory: 'tmp/nx.json' });
+      process.env.NX_CACHE_DIRECTORY = '';
+
+      expect(cacheDirectoryForWorkspace(workspace)).toBe(
+        join(workspace, 'tmp', 'nx.json')
+      );
+    });
+
+    it('prefers NX_WORKSPACE_DATA_DIRECTORY over NX_PROJECT_GRAPH_CACHE_DIRECTORY', () => {
+      process.env.NX_PROJECT_GRAPH_CACHE_DIRECTORY = 'tmp/legacy';
+      expect(workspaceDataDirectoryForWorkspace(workspace)).toBe(
+        join(workspace, 'tmp', 'legacy')
+      );
+
+      process.env.NX_WORKSPACE_DATA_DIRECTORY = 'tmp/env';
+      expect(workspaceDataDirectoryForWorkspace(workspace)).toBe(
+        join(workspace, 'tmp', 'env')
+      );
+      delete process.env.NX_PROJECT_GRAPH_CACHE_DIRECTORY;
     });
   });
 });
