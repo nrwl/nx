@@ -61,4 +61,14 @@ describe('toRustProjectGraph', () => {
     expect(rust.nodes.app.targetGroups).toEqual([['e2e-ci'], ['e2e']]);
     expect(() => transferProjectGraph(rust)).not.toThrow();
   });
+
+  it('should drop a defaultConfiguration that is not a string', () => {
+    const rust = toRustProjectGraph(
+      withServe({ executor: 'nx:noop', defaultConfiguration: true }),
+      '/root'
+    );
+
+    expect(rust.nodes.app.targets.serve.defaultConfiguration).toBeUndefined();
+    expect(() => transferProjectGraph(rust)).not.toThrow();
+  });
 });
