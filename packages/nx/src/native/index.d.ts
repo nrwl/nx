@@ -1537,10 +1537,6 @@ export interface LifeCyclesOptions {
   /** Where `run.json` goes, and the command it records */
   runInformationPath: string
   command: string
-  /** `NX_VERBOSE_LOGGING`: a failed `run.json` write is printed */
-  verbose: boolean
-  /** `NX_PERF_LOGGING`: task timings are printed at the end */
-  timings: boolean
 }
 
 /** Text for JS to write, in order */
@@ -1768,7 +1764,6 @@ export interface OrchestratorOptions {
   bail: boolean
   /** `picocolors`' `isColorSupported` */
   colorSupported: boolean
-  cacheFailures: boolean
   /** Before `expandInitiatingTasksThroughNoop` */
   initiatingTaskIds: Array<string>
   /** `initiatingProject` */

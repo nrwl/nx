@@ -86,10 +86,6 @@ pub struct LifeCyclesOptions {
     /// Where `run.json` goes, and the command it records
     pub run_information_path: String,
     pub command: String,
-    /// `NX_VERBOSE_LOGGING`: a failed `run.json` write is printed
-    pub verbose: bool,
-    /// `NX_PERF_LOGGING`: task timings are printed at the end
-    pub timings: bool,
 }
 
 /// The set, shared by JS's thread and the orchestrator's
@@ -148,6 +144,10 @@ impl LifeCycleSet {
 impl LifeCycleSet {
     pub fn new(
         options: LifeCyclesOptions,
+        // `NX_VERBOSE_LOGGING`: a failed `run.json` write is printed
+        verbose: bool,
+        // `NX_PERF_LOGGING`: task timings are printed at the end
+        timings: bool,
         // Where `NX_PROFILE` writes the trace
         profile_file: Option<PathBuf>,
         history_db: Option<&Arc<Mutex<NxDbConnection>>>,
@@ -156,9 +156,9 @@ impl LifeCycleSet {
             vec![Box::new(run_information::RunInformation::new(
                 options.command,
                 options.run_information_path.into(),
-                options.verbose,
+                verbose,
             ))];
-        if options.timings {
+        if timings {
             set.push(Box::new(timings::Timings::default()));
         }
         if let Some(file) = profile_file {
