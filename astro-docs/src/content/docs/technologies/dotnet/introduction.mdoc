@@ -228,6 +228,7 @@ Publish targets that share a directory also run one at a time.
 Framework build targets build only their own project, as `build` does.
 They depend on `^build`, or on `^build:release` in Release, so referenced projects build all of
 their frameworks first.
+They run one at a time on each machine, because `build` writes to the same output folders.
 
 Your `build`, `test`, and `publish` settings in the plugin options also apply to the matching
 framework targets.

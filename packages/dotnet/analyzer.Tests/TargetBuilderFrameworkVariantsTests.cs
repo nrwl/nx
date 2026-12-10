@@ -143,6 +143,9 @@ public class TargetBuilderFrameworkVariantsTests
         Assert.Equal("release", release.Metadata.Configuration);
         Assert.Equal(new[] { "^build:release" }, release.DependsOn);
         Assert.Equal(new[] { "^build" }, debug.DependsOn);
+        // `build` writes the same output folders, so a leaf never runs beside it.
+        Assert.False(release.Parallelism);
+        Assert.False(debug.Parallelism);
         Assert.Contains("--framework", release.Options!.Args!);
         Assert.Contains("Release", release.Options.Args!);
         Assert.Contains("Debug", debug.Options!.Args!);

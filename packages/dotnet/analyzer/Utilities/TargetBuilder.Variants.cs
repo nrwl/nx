@@ -58,6 +58,7 @@ public static partial class TargetBuilder
                 if (TryAddVariant(targets, targetName, new Target
                 {
                     Command = "dotnet build {args.nxArgs}",
+                    Parallelism = false,
                     DependsOn = [DependencyBuildTarget(options, configuration)],
                     Options = targetOptions,
                     Cache = variant.Cacheable && !outputConflict,

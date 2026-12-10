@@ -195,6 +195,7 @@ public static partial class TargetBuilder
                 : "dotnet build {args.nxArgs}",
             Options = options,
             Cache = variant.Cacheable && runtime.Cacheable,
+            Parallelism = command == "publish" ? null : false,
             Inputs = inputs,
             Outputs = NxOutputReferences(options),
             Metadata = new TargetMetadata

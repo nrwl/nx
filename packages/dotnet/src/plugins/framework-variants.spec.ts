@@ -40,6 +40,7 @@ function project(): ProjectConfiguration {
     },
     outputs: ['{options.nxOutputs.output0}', '!{options.nxOutputs.exclude1}'],
     cache: true,
+    parallelism: false,
     inputs: ['default'],
     metadata: { variantOf: 'build', targetFramework: tfm, configuration },
   });
@@ -241,7 +242,7 @@ describe('TFM variant integration with Nx', () => {
       '{workspaceRoot}/custom-input.txt',
     ]);
     expect(leaf.dependsOn).toEqual(['codegen']);
-    expect(leaf.parallelism).toBeUndefined();
+    expect(leaf.parallelism).toBe(false);
   });
 
   it.each([
@@ -274,17 +275,17 @@ describe('TFM variant integration with Nx', () => {
   it.each([{ parallelism: true }, { outputs: ['{projectRoot}/bin'] }])(
     'skips variants for unsafe ownership overrides %j',
     (build) => {
-      const data = project();
-      data.targets!['build:net10.0'].parallelism = false;
       expectSkipped(
-        () => mergeUserTargetConfigurations(data, { build }),
+        () => mergeUserTargetConfigurations(project(), { build }),
         /execution\/cache safety/
       );
     }
   );
 
   it('passes the user parallelism to variants the analyzer left parallel', () => {
-    const result = mergeUserTargetConfigurations(project(), {
+    const data = project();
+    delete data.targets!['build:net10.0'].parallelism;
+    const result = mergeUserTargetConfigurations(data, {
       build: { parallelism: false },
     });
     expect(result.targets!['build:net10.0'].parallelism).toBe(false);
