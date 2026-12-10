@@ -274,6 +274,33 @@ describe('NativeTaskOrchestrator', () => {
     }
   });
 
+  it('sends the watch override as longRunningTask reads it', () => {
+    const projects = { web: { root: 'web', targets: { build: {} } } };
+    const orchestrator = orchestratorWith({
+      projectGraph: {
+        nodes: { web: { name: 'web', type: 'lib', data: projects.web } },
+        dependencies: {},
+      },
+      projects,
+      tuiEnabled: false,
+    });
+    const watch = (overrides: Record<string, unknown>) =>
+      orchestrator.readTaskStatic(
+        {
+          id: 'web:build',
+          target: { project: 'web', target: 'build' },
+          outputs: [],
+          overrides,
+        },
+        false
+      ).watch;
+
+    expect(watch({ watch: true })).toBe(true);
+    expect(watch({ watch: 'false' })).toBe(false);
+    expect(watch({ watch: 0 })).toBe(false);
+    expect(watch({})).toBe(false);
+  });
+
   it('sends a fork message for run-commands, as Rust picks what forks', () => {
     const projects = {
       web: {

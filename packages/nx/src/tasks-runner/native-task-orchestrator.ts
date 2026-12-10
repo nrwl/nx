@@ -31,6 +31,7 @@ import {
   type TaskOutputs,
   flushTerminal,
   silenceTerminal,
+  taskGraphReference,
 } from '../native';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
 import type { NxArgs } from '../utils/command-line-utils';
@@ -69,7 +70,7 @@ import { getTaskSpecificEnv } from './task-env';
 import { pipeOutputCapture } from './task-orchestrator';
 import type { TaskStatus } from './tasks-runner';
 import type { Batch } from './tasks-schedule';
-import { pruneTaskGraph } from './prune-task-graph';
+import { pruneTask, pruneTaskGraph } from './prune-task-graph';
 import { customDimensions } from '../analytics';
 import { performanceEnv } from './life-cycles/performance-analysis';
 import {
@@ -123,6 +124,12 @@ function toBatch(batch: ScheduledBatch, tasks: Record<string, Task>): Batch {
     taskGraph.continuousDependencies[id] = batch.continuousDependencies[i];
   });
   return { id: batch.id, executorName: batch.executorName, taskGraph };
+}
+
+// Rust reads overrides from each fork message, so values N-API cannot
+// convert never reach it
+function forRust(task: Task): Task {
+  return { ...pruneTask(task), overrides: {} };
 }
 
 function errorMessage(e: unknown): string {
@@ -223,8 +230,17 @@ export class NativeTaskOrchestrator {
     this.tui = this.tuiEnabled
       ? findLifeCycle(this.options.lifeCycle, AppLifeCycle)
       : null;
+    const graph = runsOnFullGraph ? fullTaskGraph : taskGraph;
     this.native = new RustTaskOrchestrator(
-      nativeTaskGraph(runsOnFullGraph ? fullTaskGraph : taskGraph),
+      // The hasher's, when it hashes here
+      nativeHashing
+        ? nativeTaskGraph(graph)
+        : taskGraphReference({
+            ...graph,
+            tasks: Object.fromEntries(
+              Object.entries(graph.tasks).map(([id, t]) => [id, forRust(t)])
+            ),
+          }),
       transformProjectGraphForRust(projectGraph),
       statics,
       {
@@ -282,6 +298,7 @@ export class NativeTaskOrchestrator {
       hasBatchImplementation: false,
       preferBatch: false,
       overridesHash: hashTaskOverrides(task),
+      watch: !!task.overrides['watch'] && task.overrides['watch'] !== 'false',
       runCommandsOptions: runCommandsOptionsJson(this.projectGraph, task),
       directOutput: !pipeOutputCapture(
         task,

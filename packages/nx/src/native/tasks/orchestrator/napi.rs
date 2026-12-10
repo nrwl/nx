@@ -216,6 +216,8 @@ pub struct TaskStatic {
     pub direct_output: bool,
     /// What `getReadyWhenInputs` reads, as JSON, with its schema in `readyWhenSchemas`
     pub ready_when_inputs: Option<String>,
+    /// `longRunningTask`'s read of `overrides.watch`
+    pub watch: bool,
 }
 
 /// A batch `nextBatch` hands JS
@@ -380,7 +382,7 @@ struct Streams<'a> {
 
 impl Streams<'_> {
     /// `summary` prints log paths, so only a server streams under it
-    fn of(&self, task: &Task) -> bool {
+    fn of(&self, task: &Task, watch: bool) -> bool {
         if self.static_style || !(task.is_continuous() || self.prints_task_output) {
             return false;
         }
@@ -394,25 +396,13 @@ impl Streams<'_> {
             _ => {}
         }
         // `longRunningTask`
-        let watch = task.overrides.get("watch");
         let target = task.target.target.as_str();
         task.is_continuous()
-            || watch.is_some_and(|w| truthy(w) && w.as_str() != Some("false"))
+            || watch
             || target.ends_with(":watch")
             || target.ends_with("-watch")
             || matches!(target, "serve" | "dev" | "start")
             || Some(task.target.project.as_str()) == self.initiating_project
-    }
-}
-
-/// `!!value`
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|n| n != 0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
     }
 }
 
@@ -812,7 +802,7 @@ impl TaskOrchestrator {
                     env_owner_target: project_graph
                         .env_owner_target(task)
                         .map(|(target, non_atomized)| (target, Some(non_atomized))),
-                    stream_output: streams.of(task),
+                    stream_output: streams.of(task, s.watch),
                     run_commands_options: s.run_commands_options,
                     fork_message: s.fork_message,
                     direct_output: s.direct_output,
@@ -1379,45 +1369,39 @@ mod tests {
             env: None,
             initiating_project: Some("app"),
         };
-        let with_watch = |watch: Value| Task {
-            overrides: serde_json::json!({ "watch": watch }),
-            ..task("lib:build", false)
-        };
-        assert!(streams.of(&task("app:build", false)));
-        assert!(!streams.of(&task("lib:build", false)));
-        assert!(streams.of(&task("lib:build", true)));
-        assert!(streams.of(&task("lib:serve", false)));
-        assert!(streams.of(&task("lib:build-watch", false)));
-        assert!(streams.of(&with_watch(Value::Bool(true))));
-        assert!(!streams.of(&with_watch("false".into())));
-        assert!(!streams.of(&with_watch(0.into())));
+        assert!(streams.of(&task("app:build", false), false));
+        assert!(!streams.of(&task("lib:build", false), false));
+        assert!(streams.of(&task("lib:build", true), false));
+        assert!(streams.of(&task("lib:serve", false), false));
+        assert!(streams.of(&task("lib:build-watch", false), false));
+        assert!(streams.of(&task("lib:build", false), true));
         let summary = Streams {
             prints_task_output: false,
             ..streams
         };
-        assert!(!summary.of(&task("app:build", false)));
-        assert!(summary.of(&task("lib:serve", true)));
+        assert!(!summary.of(&task("app:build", false), false));
+        assert!(summary.of(&task("lib:serve", true), false));
         let forced = Streams {
             env: Some("true".into()),
             ..summary
         };
-        assert!(!forced.of(&task("lib:build", false)));
+        assert!(!forced.of(&task("lib:build", false), false));
         let forced = Streams {
             prints_task_output: true,
             ..forced
         };
-        assert!(forced.of(&task("lib:build", false)));
+        assert!(forced.of(&task("lib:build", false), false));
         let tui = Streams {
             tui_enabled: true,
             ..forced
         };
-        assert!(!tui.of(&task("app:build", false)));
+        assert!(!tui.of(&task("app:build", false), false));
         let static_style = Streams {
             static_style: true,
             tui_enabled: false,
             ..tui
         };
-        assert!(!static_style.of(&task("lib:serve", true)));
+        assert!(!static_style.of(&task("lib:serve", true), false));
     }
 
     #[test]
