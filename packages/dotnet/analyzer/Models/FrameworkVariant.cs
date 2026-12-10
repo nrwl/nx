@@ -10,7 +10,7 @@ public sealed record FrameworkVariant
 
     public bool Cacheable { get; init; } = true;
 
-    public Dictionary<string, List<VariantReference>> References { get; init; } = new();
+    public List<string> ReferenceRoots { get; init; } = new();
 
     public List<RidVariant> RidVariants { get; init; } = new();
 

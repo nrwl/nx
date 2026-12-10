@@ -60,7 +60,6 @@ function project(): ProjectConfiguration {
     },
     outputs: ['{options.nxOutputs.output0}'],
     cache: true,
-    ...(command === 'build' && { parallelism: false }),
     ...(command === 'publish' && { dependsOn: [names.build[configuration]] }),
     inputs: [
       'default',

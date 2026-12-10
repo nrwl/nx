@@ -133,7 +133,7 @@ public class TargetBuilderFrameworkVariantsTests
     }
 
     [Fact]
-    public void Leaf_HasEvaluatedConfigurationOutputsAndBuildsCompatibleReferencesItself()
+    public void Leaf_HasEvaluatedConfigurationOutputsAndDependsOnReferencedBaseBuilds()
     {
         var result = Build();
         var debug = result.Targets["build:net10.0"];
@@ -141,11 +141,12 @@ public class TargetBuilderFrameworkVariantsTests
         Assert.Equal("build", release.Metadata!.VariantOf);
         Assert.Equal("net10.0", release.Metadata.TargetFramework);
         Assert.Equal("release", release.Metadata.Configuration);
-        Assert.Null(release.DependsOn);
+        Assert.Equal(new[] { "^build:release" }, release.DependsOn);
+        Assert.Equal(new[] { "^build" }, debug.DependsOn);
         Assert.Contains("--framework", release.Options!.Args!);
         Assert.Contains("Release", release.Options.Args!);
         Assert.Contains("Debug", debug.Options!.Args!);
-        Assert.DoesNotContain("--no-dependencies", release.Options.Args!);
+        Assert.Contains("--no-dependencies", release.Options.Args!);
         Assert.Contains("Debug/App/bin/release/net10.0/**/*", release.Options.NxOutputs!.Values);
         Assert.DoesNotContain(release.Options.NxOutputs!.Values, path => path.Contains("bin/debug"));
         Assert.Equal(Variant("net10.0").Inputs, release.Inputs);
@@ -169,6 +170,7 @@ public class TargetBuilderFrameworkVariantsTests
     {
         var renamed = Build(new() { BuildTargetName = "compile" });
         Assert.Equal("compile", renamed.Targets["compile:net10.0"].Metadata!.VariantOf);
+        Assert.Equal(new[] { "^compile:release" }, renamed.Targets["compile:net10.0:release"].DependsOn);
         var collision = Build(new() { PublishTargetName = "build:net10.0" });
         Assert.NotEqual("build", collision.Targets["build:net10.0"].Metadata!.VariantOf);
         Assert.False(collision.Targets.ContainsKey("build:net10.0:release"));

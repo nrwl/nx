@@ -1,4 +1,3 @@
-using Microsoft.Build.Evaluation;
 using Microsoft.Build.Execution;
 using Microsoft.Build.Graph;
 using MsbuildAnalyzer.Models;
@@ -16,10 +15,11 @@ public static partial class Analyzer
         NxJsonConfig? nxJson,
         Dictionary<string, HashSet<string>> directoryFilesByDir,
         SortedSet<string> evaluationInputs,
-        VariantEvaluator evaluator)
+        VariantEvaluator evaluator,
+        IReadOnlyDictionary<string, List<ProjectGraphNode>> nodesByPath)
     {
         var seed = nodes.First().ProjectInstance;
-        var graphs = new Dictionary<string, Dictionary<string, Dictionary<string, ProjectGraphNode>>>();
+        var evaluated = new Dictionary<string, Dictionary<string, Dictionary<string, ProjectInstance>>>();
         foreach (var framework in frameworks)
         {
             if (!framework.Configurations.Values.Any(properties => properties.IsExecutable))
@@ -38,24 +38,32 @@ public static partial class Analyzer
             {
                 continue;
             }
-            var runtimes = new Dictionary<string, Dictionary<string, ProjectGraphNode>>();
+            var runtimes = new Dictionary<string, Dictionary<string, ProjectInstance>>();
             foreach (var rid in rids)
             {
                 runtimes[rid] = framework.Configurations.ToDictionary(
                     pair => pair.Key,
-                    pair => EvaluateVariantGraph(
+                    pair => EvaluateVariant(
                         seed, framework.TargetFramework, pair.Value.Configuration!, evaluator, rid));
             }
-            graphs[framework.TargetFramework] = runtimes;
+            var ridSpecific = FindRidSpecificReference(runtimes.Values.SelectMany(pair => pair.Values), nodesByPath);
+            if (ridSpecific is not null)
+            {
+                Console.Error.WriteLine(
+                    $"Warning: skipping RID variants for '{framework.TargetFramework}' because the referenced project " +
+                    $"'{Path.GetRelativePath(workspaceRoot, ridSpecific)}' is not RID-agnostic, so its build output does not cover a RID build.");
+                continue;
+            }
+            evaluated[framework.TargetFramework] = runtimes;
         }
 
         var allItemFiles = nodes.Select(node => node.ProjectInstance).SelectMany(GetVariantItemFiles)
-            .Concat(graphs.Values.SelectMany(runtimes => runtimes.Values).SelectMany(configurations => configurations.Values)
-                .SelectMany(node => GetVariantItemFiles(node.ProjectInstance)))
+            .Concat(evaluated.Values.SelectMany(runtimes => runtimes.Values).SelectMany(configurations => configurations.Values)
+                .SelectMany(GetVariantItemFiles))
             .ToHashSet(StringComparer.Ordinal);
         return frameworks.Select(framework =>
         {
-            if (!graphs.TryGetValue(framework.TargetFramework, out var runtimes))
+            if (!evaluated.TryGetValue(framework.TargetFramework, out var runtimes))
             {
                 return framework;
             }
@@ -63,12 +71,8 @@ public static partial class Analyzer
             {
                 RidVariants = runtimes.Select(runtime =>
                 {
-                    var references = runtime.Value.ToDictionary(
-                        pair => pair.Key, pair => GetProjectReferenceClosure(pair.Value));
-                    var instances = runtime.Value.Values.Select(node => node.ProjectInstance).ToArray();
-                    var externalItems = instances.Concat(references.Values.SelectMany(reference =>
-                            reference.Select(node => node.ProjectInstance))).SelectMany(instance =>
-                            GetVariantItemFiles(instance).Append(instance.FullPath))
+                    var instances = runtime.Value.Values.ToArray();
+                    var externalItems = instances.SelectMany(GetVariantItemFiles)
                         .Where(path => !ProjectUtilities.IsUnderDirectory(path, workspaceRoot)).Distinct().ToArray();
                     if (externalItems.Length > 0)
                     {
@@ -80,19 +84,27 @@ public static partial class Analyzer
                     {
                         RuntimeIdentifier = runtime.Key,
                         Configurations = runtime.Value.ToDictionary(
-                            pair => pair.Key, pair => CollectProperties(pair.Value.ProjectInstance)),
-                        References = references.ToDictionary(pair => pair.Key, pair => pair.Value.Select(node => new VariantReference
-                        {
-                            ProjectFile = node.ProjectInstance.FullPath,
-                            Properties = CollectProperties(node.ProjectInstance)
-                        }).ToList()),
+                            pair => pair.Key, pair => CollectProperties(pair.Value)),
                         Cacheable = externalItems.Length == 0 && framework.Cacheable,
-                        Inputs = CollectVariantInputs(instances, allItemFiles, runtime.Value.Values,
-                            framework.TargetFramework, projectPath, workspaceRoot, nxJson, directoryFilesByDir, evaluationInputs,
-                            evaluator)
+                        ReferenceRoots = CollectVariantReferenceRoots(instances, projectPath, workspaceRoot),
+                        Inputs = CollectVariantInputs(instances, allItemFiles, projectPath, workspaceRoot, nxJson,
+                            directoryFilesByDir, evaluationInputs)
                     };
                 }).ToList()
             };
         }).ToList();
     }
+
+    /// <summary>
+    /// RID builds pass <c>--no-dependencies</c>, and a reference's base build has no RID output,
+    /// so a reference that is not RID-agnostic cannot be built against.
+    /// </summary>
+    private static string? FindRidSpecificReference(
+        IEnumerable<ProjectInstance> instances,
+        IReadOnlyDictionary<string, List<ProjectGraphNode>> nodesByPath) =>
+        instances.SelectMany(instance => instance.GetItems("ProjectReference"))
+            .Select(item => item.GetMetadataValue("FullPath"))
+            .Distinct(StringComparer.Ordinal)
+            .FirstOrDefault(path => nodesByPath.TryGetValue(path, out var referenced) && referenced.Any(node =>
+                node.ProjectInstance.GetPropertyValue("IsRidAgnostic").Equals("false", StringComparison.OrdinalIgnoreCase)));
 }

@@ -194,7 +194,7 @@ public class AnalyzerSmokeTests : IDisposable
     }
 
     [Fact]
-    public void MultiTfm_TracksReleaseOnlyCompatibleReferencesAndLinkedInputs()
+    public void MultiTfm_ReleaseOnlyReferenceIsADirectDependencyBuiltByItsOwnTarget()
     {
         var projectFile = WriteProject("App", "");
         var common = Path.Combine(_workspaceRoot, "apps", "Common");
@@ -223,14 +223,15 @@ public class AnalyzerSmokeTests : IDisposable
         var project = result.GetProperty("nodesByFile").GetProperty("apps/App/App.csproj");
         var leaf = project.GetProperty("targets").GetProperty("build:net10.0");
         var release = project.GetProperty("targets").GetProperty("build:net10.0:release");
-        Assert.Contains(release.GetProperty("options").GetProperty("nxOutputs").EnumerateObject(),
-            output => output.Value.GetString() == "apps/Common/bin/Release/netstandard2.1/**/*");
-        Assert.DoesNotContain(leaf.GetProperty("options").GetProperty("nxOutputs").EnumerateObject(),
-            output => output.Value.GetString()!.Contains("apps/Common"));
-        Assert.Contains(leaf.GetProperty("inputs").EnumerateArray(),
-            input => input.ValueKind == JsonValueKind.String && input.GetString() == "{workspaceRoot}/shared/Linked.cs");
-        Assert.Contains(leaf.GetProperty("inputs").EnumerateArray(),
-            input => input.ValueKind == JsonValueKind.String && input.GetString() == "{workspaceRoot}/shared/Linked.txt");
+        Assert.Equal(new[] { "^build:release" },
+            release.GetProperty("dependsOn").EnumerateArray().Select(value => value.GetString()));
+        foreach (var target in new[] { leaf, release })
+        {
+            Assert.DoesNotContain(target.GetProperty("options").GetProperty("nxOutputs").EnumerateObject(),
+                output => output.Value.GetString()!.Contains("apps/Common"));
+            Assert.DoesNotContain(target.GetProperty("inputs").EnumerateArray(),
+                input => input.ValueKind == JsonValueKind.String && input.GetString()!.Contains("shared/Linked"));
+        }
         Assert.Contains(result.GetProperty("referencesByRoot").GetProperty("apps/App").GetProperty("refs").EnumerateArray(),
             reference => reference.GetString() == "apps/Common");
     }
@@ -575,7 +576,7 @@ public class AnalyzerSmokeTests : IDisposable
     }
 
     [Fact]
-    public void VariantEvaluation_EvaluatesEachSharedReferenceOnce()
+    public void VariantEvaluation_EvaluatesOnlyTheProjectItself()
     {
         string Write(string name, params string[] references)
         {
@@ -596,9 +597,29 @@ public class AnalyzerSmokeTests : IDisposable
 
         var (_, stderr) = RunAnalyzer(null, perfLogging: true, core, mid, app);
 
-        // Core, Mid and App each evaluate once per framework and configuration. Core and
-        // Mid are also referenced, which adds their outer build once per configuration.
-        Assert.Contains("evaluated 16 variant project instances", stderr);
+        // Core, Mid and App each evaluate once per framework and configuration.
+        Assert.Contains("evaluated 12 variant project instances", stderr);
+    }
+
+    [Fact]
+    public void VariantReferences_AreDirectOnly()
+    {
+        string Write(string name, string? reference)
+        {
+            var file = WriteProject(name, "");
+            File.WriteAllText(file, $"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup><TargetFrameworks>net8.0;netstandard2.1</TargetFrameworks></PropertyGroup>
+                  <ItemGroup>{(reference is null ? "" : $"<ProjectReference Include=\"../{reference}/{reference}.csproj\" />")}</ItemGroup>
+                </Project>
+                """);
+            return file;
+        }
+
+        var result = AnalyzeWorkspace(Write("Core", null), Write("Mid", "Core"), Write("App", "Mid"));
+
+        Assert.Equal(new[] { "apps/Mid" }, result.GetProperty("referencesByRoot").GetProperty("apps/App")
+            .GetProperty("refs").EnumerateArray().Select(reference => reference.GetString()));
     }
 
     [Fact]
@@ -666,8 +687,10 @@ public class AnalyzerSmokeTests : IDisposable
             var target = result.GetProperty("nodesByFile").GetProperty("apps/Shop.Tests/Shop.Tests.csproj")
                 .GetProperty("targets").GetProperty(variant);
             var outputs = target.GetProperty("options").GetProperty("nxOutputs").GetRawText();
-            Assert.Contains("apps/Shop.Core/bin/Debug/net8.0", outputs, StringComparison.Ordinal);
+            Assert.DoesNotContain("Shop.Core", outputs, StringComparison.Ordinal);
             Assert.DoesNotContain("Shop.Missing", outputs, StringComparison.Ordinal);
+            Assert.Equal(new[] { "^build" },
+                target.GetProperty("dependsOn").EnumerateArray().Select(value => value.GetString()));
         }
     }
 }

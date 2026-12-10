@@ -543,7 +543,7 @@ function mergeVariantTarget(
     dependsOn: variantDependsOn(user, variant),
     inputs: [...(variant.inputs ?? []), ...(user.inputs ?? [])],
     outputs: variant.outputs,
-    parallelism: variant.parallelism,
+    parallelism: variant.parallelism === false ? false : user.parallelism,
     cache: variant.cache === false ? false : (user.cache ?? variant.cache),
     options: {
       ...options,

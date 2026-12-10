@@ -237,14 +237,13 @@ public static partial class Analyzer
                     if (ridVariants && frameworkVariants is not null)
                     {
                         frameworkVariants = CollectRidVariants(nodes, frameworkVariants, projectPath, workspaceRoot,
-                            nxJson, directoryFilesByDir, evaluationInputs, variantEvaluator);
+                            nxJson, directoryFilesByDir, evaluationInputs, variantEvaluator, nodesByPath);
                     }
                     if (frameworkVariants is not null)
                     {
+                        // A variant's configuration can add direct references the default evaluation lacks.
                         projectRefs = projectRefs.Concat(frameworkVariants.SelectMany(variant =>
-                                variant.References.Values.Concat(variant.RidVariants.SelectMany(runtime => runtime.References.Values)))
-                            .SelectMany(references => references)
-                            .Select(reference => ProjectUtilities.GetRelativeProjectRoot(reference.ProjectFile, workspaceRoot)))
+                                variant.ReferenceRoots.Concat(variant.RidVariants.SelectMany(runtime => runtime.ReferenceRoots))))
                             .Distinct().ToList();
                     }
 
@@ -356,7 +355,8 @@ public static partial class Analyzer
     private static List<string> CollectProjectReferences(
         ProjectInstance project,
         string projectPath,
-        string workspaceRoot)
+        string workspaceRoot,
+        bool warnOnMissing = true)
     {
         var projectRefs = new List<string>();
         var projectDir = Path.GetDirectoryName(projectPath)!;
@@ -376,6 +376,10 @@ public static partial class Analyzer
 
             if (!File.Exists(absoluteRefPath))
             {
+                if (!warnOnMissing)
+                {
+                    continue;
+                }
                 Console.Error.WriteLine(
                     $"Warning: {Path.GetRelativePath(workspaceRoot, projectPath)} has a ProjectReference to " +
                     $"{Path.GetRelativePath(workspaceRoot, absoluteRefPath)}, which does not exist. Skipping it.");

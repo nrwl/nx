@@ -225,10 +225,9 @@ Publish targets that share a directory also run one at a time.
 `test:<tfm>` writes its results to `TestResults/<tfm>/debug`, and `test:<tfm>:release` to
 `TestResults/<tfm>/release`.
 
-Framework build targets build their project references through MSBuild instead of depending on
-`^build`.
-They run one at a time on each machine, so two of them never write the same reference outputs
-at once.
+Framework build targets build only their own project, as `build` does.
+They depend on `^build`, or on `^build:release` in Release, so referenced projects build all of
+their frameworks first.
 
 Your `build`, `test`, and `publish` settings in the plugin options also apply to the matching
 framework targets.
@@ -375,7 +374,7 @@ Import `DotnetProjectMetadata`, `DotnetTargetFrameworkMetadata`, and `DotnetCapa
           "test": false,
           "executable": false,
           "packable": true,
-          "publishable": false,
+          "publishable": true,
           "tool": false
         }
       },
@@ -391,7 +390,7 @@ Import `DotnetProjectMetadata`, `DotnetTargetFrameworkMetadata`, and `DotnetCapa
           "test": false,
           "executable": false,
           "packable": true,
-          "publishable": false,
+          "publishable": true,
           "tool": false
         }
       }
@@ -413,7 +412,8 @@ list, and these capabilities:
   An explicit `IsTestProject=false` suppresses the package-reference fallback.
 - `executable` is `true` when `OutputType` is `Exe` or `WinExe`.
 - `packable` reads `IsPackable`, defaulting to `true` when unset.
-- `publishable` reads `IsPublishable`, falling back to `executable` when unset.
+- `publishable` reads `IsPublishable`. The .NET SDK sets it to `true` for libraries too, so set
+  `<IsPublishable>false</IsPublishable>` to mark a project as not publishable.
 - `tool` reads `PackAsTool`.
 
 Capabilities belong only to each target framework.
@@ -550,6 +550,7 @@ Projects with a single framework get them too.
 nx run my-app:publish:net10.0:linux-x64
 ```
 
+Each RID build depends on `^build`, or on `^build:release` in Release, like the framework builds.
 Each publish depends on the build of the same configuration and runs with `--no-build`.
 `build` and `publish` don't run RID targets.
 
@@ -561,6 +562,10 @@ and RID:
 - `AppendTargetFrameworkToOutputPath` or `AppendRuntimeIdentifierToOutputPath` is `false`
 - `PublishDir` is customized
 - `OutDir` differs from `OutputPath`
+
+The plugin also skips a framework's RID targets when a referenced project sets its own
+`RuntimeIdentifier` or `RuntimeIdentifiers`.
+That project's `build` has no output for the RID, so the RID build can't compile against it.
 
 Set `ridVariants` to `false` to keep framework targets without RID targets.
 `tfmVariants: false` turns off both.

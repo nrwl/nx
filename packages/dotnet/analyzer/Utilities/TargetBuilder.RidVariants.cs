@@ -34,7 +34,6 @@ public static partial class TargetBuilder
                 var rid = runtime.RuntimeIdentifier;
                 var configurations = new Dictionary<string, TargetOptions>();
                 var publishConfigurations = new Dictionary<string, TargetOptions>();
-                var cacheable = runtime.Cacheable;
                 foreach (var (configuration, properties) in runtime.Configurations)
                 {
                     if (!properties.IsExecutable)
@@ -96,31 +95,14 @@ public static partial class TargetBuilder
                         "--no-restore", "--framework", variant.TargetFramework,
                         "--runtime", rid, "--configuration", properties.Configuration!
                     ];
-                    var references = runtime.References.GetValueOrDefault(configuration, []);
-                    if (references.Any(reference =>
-                        ResolvePath(reference.Properties.OutDir ?? reference.Properties.OutputPath ?? "",
-                            Path.GetDirectoryName(reference.ProjectFile)!, workspaceRoot) is null
-                        || ResolvePath(reference.Properties.IntermediateOutputPath ?? "",
-                            Path.GetDirectoryName(reference.ProjectFile)!, workspaceRoot) is null))
-                    {
-                        cacheable = false;
-                        Console.Error.WriteLine(
-                            $"Warning: disabling cache for '{variant.TargetFramework}'/'{rid}' " +
-                            $"because a referenced project's {configuration} output paths are outside the workspace or underivable.");
-                    }
                     string[] outputs =
                     [
                         $"{binPath}/**/*",
                         $"!{binPath}/publish/**/*",
-                        .. GetIntermediateOutputs(objPath),
-                        .. references.SelectMany(reference =>
-                            GetVariantBuildOutputs(reference.Properties, Path.GetFileName(reference.ProjectFile),
-                                Path.GetDirectoryName(reference.ProjectFile)!, workspaceRoot)
-                                .Select(path => path.Replace("{projectRoot}",
-                                    $"{{workspaceRoot}}/{Path.GetRelativePath(workspaceRoot, Path.GetDirectoryName(reference.ProjectFile)!).Replace('\\', '/')}")))
+                        .. GetIntermediateOutputs(objPath)
                     ];
                     configurations[configuration] = CreateVariantOptions(
-                        args, outputs, workspaceRoot, projectDirectory);
+                        ["--no-restore", "--no-dependencies", .. args[1..]], outputs, workspaceRoot, projectDirectory);
                     publishConfigurations[configuration] = CreateVariantOptions(
                         ["--no-build", .. args],
                         [$"{binPath}/publish/**/*", .. GetIntermediateOutputs(objPath)],
@@ -159,8 +141,11 @@ public static partial class TargetBuilder
                     var buildName = VariantTargetName(options.BuildTargetName, "debug", configuration, variant.TargetFramework, rid);
                     var publishName = VariantTargetName(options.PublishTargetName, "release", configuration, variant.TargetFramework, rid);
                     if (!TryAddVariant(targets, buildName, CreateRidTarget(
-                        "build", variant, runtime, cacheable, options.BuildTargetName, configuration, properties,
-                        configurations[configuration], runtime.Inputs, fileName)))
+                        "build", variant, runtime, options.BuildTargetName, configuration, properties,
+                        configurations[configuration], runtime.Inputs, fileName) with
+                    {
+                        DependsOn = [DependencyBuildTarget(options, configuration)]
+                    }))
                     {
                         continue;
                     }
@@ -168,7 +153,7 @@ public static partial class TargetBuilder
 
                     var obj = ResolvePath(properties.IntermediateOutputPath ?? "", projectDirectory, workspaceRoot);
                     var publish = CreateRidTarget(
-                        "publish", variant, runtime, cacheable, options.PublishTargetName, configuration, properties,
+                        "publish", variant, runtime, options.PublishTargetName, configuration, properties,
                         publishConfigurations[configuration],
                         WithPublishDependencyOutputs(runtime.Inputs, properties, projectDirectory, workspaceRoot, obj),
                         fileName) with
@@ -198,7 +183,6 @@ public static partial class TargetBuilder
         string command,
         FrameworkVariant variant,
         RidVariant runtime,
-        bool cacheable,
         string baseTarget,
         string configuration,
         EvaluatedProperties properties,
@@ -210,8 +194,7 @@ public static partial class TargetBuilder
                 ? $"node -e \"require('node:fs').rmSync(process.env.{RidPublishDirectoryVariable}, {{recursive:true,force:true}})\" && dotnet publish {{args.nxArgs}}"
                 : "dotnet build {args.nxArgs}",
             Options = options,
-            Cache = variant.Cacheable && cacheable,
-            Parallelism = command == "publish" ? null : false,
+            Cache = variant.Cacheable && runtime.Cacheable,
             Inputs = inputs,
             Outputs = NxOutputReferences(options),
             Metadata = new TargetMetadata

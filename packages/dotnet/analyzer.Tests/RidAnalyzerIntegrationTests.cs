@@ -79,7 +79,7 @@ public class RidAnalyzerIntegrationTests : IDisposable
             Assert.False(buildTarget.TryGetProperty("configurations", out _));
             Assert.False(publishTarget.TryGetProperty("configurations", out _));
             Assert.Equal(
-                new[] { "--no-restore", "--framework", "net8.0", "--runtime", "linux-x64", "--configuration", configuration },
+                new[] { "--no-restore", "--no-dependencies", "--framework", "net8.0", "--runtime", "linux-x64", "--configuration", configuration },
                 Args(buildTarget));
             Assert.Equal(new[] { build }, publishTarget.GetProperty("dependsOn").EnumerateArray().Select(value => value.GetString()));
             Assert.Contains("--no-build", Args(publishTarget));
@@ -89,8 +89,8 @@ public class RidAnalyzerIntegrationTests : IDisposable
                 publishTarget.GetProperty("options").GetProperty("env").GetProperty("NX_DOTNET_PUBLISH_DIRECTORY").GetString());
             Assert.Equal(configuration.ToLowerInvariant(),
                 publishTarget.GetProperty("metadata").GetProperty("configuration").GetString());
-            Assert.False(buildTarget.TryGetProperty("dependsOn", out var buildDependencies)
-                && buildDependencies.GetArrayLength() > 0);
+            Assert.Equal(new[] { configuration == "Release" ? "^build:release" : "^build" },
+                buildTarget.GetProperty("dependsOn").EnumerateArray().Select(value => value.GetString()));
             Assert.Equal("build", buildTarget.GetProperty("metadata").GetProperty("variantOf").GetString());
             Assert.Equal("publish", publishTarget.GetProperty("metadata").GetProperty("variantOf").GetString());
             Assert.Equal("linux-x64", publishTarget.GetProperty("metadata").GetProperty("runtimeIdentifier").GetString());
@@ -214,6 +214,26 @@ public class RidAnalyzerIntegrationTests : IDisposable
         Assert.False(targets.TryGetProperty("publish:net8.0:linux-x64", out _));
         Assert.True(targets.TryGetProperty("build:net8.0:win-x64", out _));
         Assert.Contains(expectedWarning, warnings);
+    }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("<RuntimeIdentifiers>linux-x64;win-x64</RuntimeIdentifiers>", false)]
+    public void References_MustBeRidAgnosticBecauseRidBuildsSkipDependencies(string libraryProperties, bool ridAgnostic)
+    {
+        Directory.CreateDirectory(Path.Combine(workspace, "Lib"));
+        File.WriteAllText(Path.Combine(workspace, "Lib", "Lib.csproj"), $"""
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>net8.0</TargetFramework>{libraryProperties}</PropertyGroup>
+            </Project>
+            """);
+
+        var (project, warnings) = Analyze(
+            frameworks: "<TargetFramework>net8.0</TargetFramework>",
+            items: """<ItemGroup><ProjectReference Include="../Lib/Lib.csproj" /></ItemGroup>""");
+
+        Assert.Equal(ridAgnostic, project.GetProperty("targets").TryGetProperty("build:net8.0:linux-x64", out _));
+        Assert.Equal(!ridAgnostic, warnings.Contains("'Lib/Lib.csproj' is not RID-agnostic"));
     }
 
     [Fact]

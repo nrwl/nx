@@ -8,7 +8,7 @@ public sealed record RidVariant
 
     public required object[] Inputs { get; init; }
 
-    public required Dictionary<string, List<VariantReference>> References { get; init; }
+    public List<string> ReferenceRoots { get; init; } = new();
 
     public bool Cacheable { get; init; } = true;
 }

@@ -24,16 +24,7 @@ public static partial class TargetBuilder
                 ResolvePath(properties.IntermediateOutputPath ?? "", projectDirectory, workspaceRoot)
             }.Concat(string.IsNullOrEmpty(properties.OpenApiDocumentsDirectory) ? [] :
                 new[] { ResolvePath(properties.OpenApiDocumentsDirectory, projectDirectory, workspaceRoot) })).ToArray();
-            var referenceOutsideWorkspace = variant.References.Values.SelectMany(references => references)
-                .Any(reference =>
-                {
-                    var directory = Path.GetDirectoryName(reference.ProjectFile)!;
-                    return ResolvePath(reference.Properties.OutDir ?? reference.Properties.OutputPath ?? "", directory, workspaceRoot) is null ||
-                        ResolvePath(reference.Properties.IntermediateOutputPath ?? "", directory, workspaceRoot) is null ||
-                        (!string.IsNullOrEmpty(reference.Properties.OpenApiDocumentsDirectory) &&
-                            ResolvePath(reference.Properties.OpenApiDocumentsDirectory, directory, workspaceRoot) is null);
-                });
-            var outputConflict = referenceOutsideWorkspace || ownPaths.Any(path => path is null) || frameworkVariants
+            var outputConflict = ownPaths.Any(path => path is null) || frameworkVariants
                 .Where(other => other.TargetFramework != variant.TargetFramework)
                 .SelectMany(other => other.Configurations.Values)
                 .SelectMany(properties => new[]
@@ -59,21 +50,15 @@ public static partial class TargetBuilder
 
             foreach (var (configuration, properties) in variant.Configurations)
             {
-                var outputs = GetVariantBuildOutputs(properties, fileName, projectDirectory, workspaceRoot)
-                    .Concat(variant.References.GetValueOrDefault(configuration, []).SelectMany(reference =>
-                        GetVariantBuildOutputs(reference.Properties, Path.GetFileName(reference.ProjectFile),
-                            Path.GetDirectoryName(reference.ProjectFile)!, workspaceRoot)
-                            .Select(path => path.Replace("{projectRoot}",
-                                $"{{workspaceRoot}}/{Path.GetRelativePath(workspaceRoot, Path.GetDirectoryName(reference.ProjectFile)!).Replace('\\', '/')}"))))
-                    .Distinct().ToArray();
+                var outputs = GetVariantBuildOutputs(properties, fileName, projectDirectory, workspaceRoot);
                 var targetName = VariantTargetName(options.BuildTargetName, "debug", configuration, variant.TargetFramework);
                 var targetOptions = CreateVariantOptions(
-                    ["--no-restore", "--framework", variant.TargetFramework, "--configuration", properties.Configuration!],
+                    ["--no-restore", "--no-dependencies", "--framework", variant.TargetFramework, "--configuration", properties.Configuration!],
                     outputs, workspaceRoot, projectDirectory);
                 if (TryAddVariant(targets, targetName, new Target
                 {
                     Command = "dotnet build {args.nxArgs}",
-                    Parallelism = false,
+                    DependsOn = [DependencyBuildTarget(options, configuration)],
                     Options = targetOptions,
                     Cache = variant.Cacheable && !outputConflict,
                     Inputs = variant.Inputs,
@@ -306,6 +291,13 @@ public static partial class TargetBuilder
     /// </summary>
     private static string VariantTargetName(string baseName, string defaultConfiguration, string configuration, params string[] segments) =>
         BuildVariantName(baseName, configuration == defaultConfiguration ? segments : [.. segments, configuration]);
+
+    /// <summary>
+    /// Variant builds pass <c>--no-dependencies</c>, so referenced projects are built
+    /// by their base target in the same configuration.
+    /// </summary>
+    private static string DependencyBuildTarget(PluginOptions options, string configuration) =>
+        configuration == "release" ? $"^{options.BuildTargetName}:release" : $"^{options.BuildTargetName}";
 
     private static string[] NxOutputReferences(TargetOptions options) =>
         options.NxOutputs!.Keys
