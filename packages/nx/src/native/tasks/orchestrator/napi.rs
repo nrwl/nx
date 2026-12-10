@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use futures::FutureExt;
 use futures::future::LocalBoxFuture;
+use indexmap::IndexMap;
 use napi::bindgen_prelude::*;
 use napi::threadsafe_function::ThreadsafeFunction;
 use serde_json::Value;
@@ -215,14 +216,13 @@ pub struct TaskStatic {
     pub schema: Option<u32>,
 }
 
-/// A batch `nextBatch` hands JS
+/// A batch `nextBatch` hands JS, its edges keyed by task in batch order
 #[napi(object)]
 pub struct ScheduledBatch {
     pub id: String,
     pub executor_name: String,
-    pub task_ids: Vec<String>,
-    pub dependencies: Vec<Vec<crate::native::tasks::types::TaskGraphEdge>>,
-    pub continuous_dependencies: Vec<Vec<crate::native::tasks::types::TaskGraphEdge>>,
+    pub dependencies: IndexMap<String, Vec<crate::native::tasks::types::TaskGraphEdge>>,
+    pub continuous_dependencies: IndexMap<String, Vec<crate::native::tasks::types::TaskGraphEdge>>,
     pub roots: Vec<String>,
 }
 

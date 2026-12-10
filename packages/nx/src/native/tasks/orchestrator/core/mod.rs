@@ -857,14 +857,16 @@ impl Orchestrator {
     }
 
     pub fn to_native_batch(&self, batch: &BatchGraph) -> super::napi::ScheduledBatch {
-        let ids = |idxs: &[TaskIdx]| idxs.iter().map(|&i| self.id(i)).collect();
+        let by_task = |edges: &[Vec<_>]| {
+            let ids = batch.tasks.iter().map(|&i| self.id(i));
+            ids.zip(edges.iter().cloned()).collect()
+        };
         super::napi::ScheduledBatch {
             id: batch.id.clone(),
             executor_name: batch.executor_name.clone(),
-            task_ids: ids(&batch.tasks),
-            dependencies: batch.dependencies.clone(),
-            continuous_dependencies: batch.continuous_dependencies.clone(),
-            roots: ids(&batch.roots),
+            dependencies: by_task(&batch.dependencies),
+            continuous_dependencies: by_task(&batch.continuous_dependencies),
+            roots: batch.roots.iter().map(|&i| self.id(i)).collect(),
         }
     }
 

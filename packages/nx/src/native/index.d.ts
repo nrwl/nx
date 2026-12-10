@@ -2308,12 +2308,12 @@ export interface SharedTaskEnvs {
   envs: Array<Record<string, string>>
   envIndexByTask: Record<string, number>
 /** A batch `nextBatch` hands JS */
+/** A batch `nextBatch` hands JS, its edges keyed by task in batch order */
 export interface ScheduledBatch {
   id: string
   executorName: string
-  taskIds: Array<string>
-  dependencies: Array<Array<TaskGraphEdge>>
-  continuousDependencies: Array<Array<TaskGraphEdge>>
+  dependencies: Record<string, Array<TaskGraphEdge>>
+  continuousDependencies: Record<string, Array<TaskGraphEdge>>
   roots: Array<string>
 }
 
