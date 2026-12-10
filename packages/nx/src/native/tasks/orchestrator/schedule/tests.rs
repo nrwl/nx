@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use super::{BatchExecutorInfo, BatchMode, ScheduleOracle, ScheduledBatch, TasksSchedule};
-use crate::native::tasks::orchestrator::graph::IndexedTaskGraph;
+use crate::native::tasks::orchestrator::graph::{IndexedTaskGraph, TaskIdx};
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 use crate::native::tasks::task_history::test_history;
 use crate::native::tasks::types::{Task, TaskGraphEdge, TaskTarget};
@@ -370,11 +370,11 @@ impl Harness {
             .unwrap();
     }
 
-    fn idx(&self, id: &str) -> usize {
+    fn idx(&self, id: &str) -> TaskIdx {
         self.schedule.graph().idx(id).unwrap()
     }
 
-    fn id(&self, idx: usize) -> String {
+    fn id(&self, idx: TaskIdx) -> String {
         self.schedule.graph().id(idx).to_string()
     }
 
@@ -384,7 +384,7 @@ impl Harness {
 
     fn next_task_where(&mut self, filter: impl Fn(&Task) -> bool) -> Option<String> {
         let graph = Arc::clone(self.schedule.graph());
-        let keep = |idx: usize| filter(&graph.tasks[idx]);
+        let keep = |idx: TaskIdx| filter(&graph[idx]);
         self.schedule.next_task(Some(&keep)).map(|i| self.id(i))
     }
 
@@ -402,7 +402,7 @@ impl Harness {
     }
 
     fn to_batch(&self, batch: &ScheduledBatch) -> Batch {
-        let ids = |idxs: &[usize]| idxs.iter().map(|&i| self.id(i)).collect::<Vec<_>>();
+        let ids = |idxs: &[TaskIdx]| idxs.iter().map(|&i| self.id(i)).collect::<Vec<_>>();
         let edge_ids = |edges: &[TaskGraphEdge]| edges.iter().map(|e| e.id.clone()).collect();
         let tasks = ids(&batch.tasks);
         Batch {
@@ -426,7 +426,7 @@ impl Harness {
     }
 
     fn complete(&mut self, ids: &[&str]) {
-        let idxs: Vec<usize> = ids.iter().map(|id| self.idx(id)).collect();
+        let idxs: Vec<TaskIdx> = ids.iter().map(|id| self.idx(id)).collect();
         self.schedule.complete(&idxs);
     }
 
@@ -1060,7 +1060,7 @@ mod next_task_with_filter {
     fn should_return_first_matching_task_when_filter_is_provided() {
         let mut s = schedule();
         let task = s.next_continuous_task().unwrap();
-        assert!(s.schedule.graph().tasks[s.idx(&task)].is_continuous());
+        assert!(s.schedule.graph()[s.idx(&task)].is_continuous());
     }
 
     #[test]

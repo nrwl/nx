@@ -14,9 +14,10 @@ impl Orchestrator {
             .filter(|&t| {
                 st.hashes[t].is_none()
                     && !st.hash_requested.contains(&t)
-                    && self.graph.dep_idx[t]
-                        .iter()
-                        .all(|d| st.completed.contains_key(d))
+                    && self
+                        .graph
+                        .deps(t, EdgeKind::Dependency)
+                        .all(|d| st.completed.contains_key(&d))
             })
             .collect()
     }
@@ -25,7 +26,7 @@ impl Orchestrator {
         let schedule = self.schedule.borrow();
         let st = self.state.borrow();
         schedule.scheduled_tasks().iter().any(|&t| {
-            let task = &self.graph.tasks[t];
+            let task = &self.graph[t];
             !task.is_continuous()
                 && task.cache
                 && st.hashes[t]

@@ -10,7 +10,7 @@ use futures::{FutureExt, TryFutureExt};
 use serde_json::{Value, json};
 
 use super::super::graph::IndexedTaskGraph;
-use super::super::graph::TaskIdx;
+use super::super::graph::{PerTask, TaskIdx};
 use super::super::hashing::{PartialHash, TaskHashing};
 use super::super::host::{BatchEnd, BatchFork, Display, Host, JsHandle, TaskResult, TaskStatus};
 use super::super::output::{Entry, test_colors};
@@ -1132,7 +1132,7 @@ fn orchestrator(
         })
     };
     let project_graph = Arc::new(project_graph(
-        graph.tasks.iter().map(|t| (t, executor_name(&t.id))),
+        graph.tasks().map(|t| (t, executor_name(&t.id))),
     ));
     let statics = ids
         .iter()
@@ -1400,9 +1400,9 @@ fn planned_fork(
     configure(&mut Rc::get_mut(&mut o).unwrap().config);
     block_on(async {
         o.init().await.unwrap();
-        o.load_task_envs(&[0]).await;
+        o.load_task_envs(&[ix(0)]).await;
         // `plan_fork`: its TUI rows have no TUI handle
-        match o.plan_fork(0, &HashMap::new()).await {
+        match o.plan_fork(ix(0), &HashMap::new()).await {
             (TaskPlan::Fork(plan), logged) => (plan, logged),
             _ => panic!("Rust planned no fork for {id}"),
         }
@@ -1426,14 +1426,19 @@ fn cache_in(dir: &tempfile::TempDir) -> Arc<FakeCache> {
     })
 }
 
-fn batch_of(tasks: &[TaskIdx]) -> super::batch::BatchGraph {
+fn ix(i: usize) -> TaskIdx {
+    TaskIdx::new(i)
+}
+
+fn batch_of(tasks: &[usize]) -> super::batch::BatchGraph {
+    let tasks: Vec<TaskIdx> = tasks.iter().map(|&i| ix(i)).collect();
     super::batch::BatchGraph {
         id: "exec 1".into(),
         executor_name: "exec".into(),
-        tasks: tasks.to_vec(),
+        tasks: tasks.clone(),
         dependencies: vec![vec![]; tasks.len()],
         continuous_dependencies: vec![vec![]; tasks.len()],
-        roots: tasks.to_vec(),
+        roots: tasks,
     }
 }
 

@@ -7,8 +7,9 @@ use std::sync::Arc;
 use napi_derive::napi;
 
 use super::{EndedTask, LifeCycle};
-use crate::native::tasks::orchestrator::graph::IndexedTaskGraph;
+use crate::native::tasks::orchestrator::graph::{EdgeKind, IndexedTaskGraph};
 use crate::native::tasks::orchestrator::host::TaskStatus;
+use crate::native::tasks::types::TaskGraphEdge;
 
 /// Gap (ms) still counted as the same pre-dispatch hashing phase
 const PRE_DISPATCH_HASH_GAP: f64 = 1000.0;
@@ -112,7 +113,7 @@ impl Performance {
     fn continuous(&self, id: &str) -> bool {
         self.graph
             .as_ref()
-            .and_then(|g| g.idx(id).map(|t| g.tasks[t].is_continuous()))
+            .and_then(|g| g.idx(id).map(|t| g[t].is_continuous()))
             .unwrap_or(false)
     }
 
@@ -196,14 +197,9 @@ struct Analysis<'a> {
 }
 
 impl<'a> Analysis<'a> {
-    fn deps(&self, id: &str) -> &'a [crate::native::tasks::types::TaskGraphEdge] {
-        self.graph.idx(id).map_or(&[], |t| &self.graph.deps[t])
-    }
-
-    fn continuous_deps(&self, id: &str) -> &'a [crate::native::tasks::types::TaskGraphEdge] {
-        self.graph
-            .idx(id)
-            .map_or(&[], |t| &self.graph.continuous_deps[t])
+    fn deps(&self, id: &str, kind: EdgeKind) -> Vec<&'a TaskGraphEdge> {
+        let edges = self.graph.idx(id).map(|t| self.graph.edges(t, kind));
+        edges.into_iter().flatten().map(|(_, e)| e).collect()
     }
 
     /// The other tasks in `id`'s batch, in the batch's order
@@ -225,7 +221,7 @@ impl<'a> Analysis<'a> {
                     non_parallel: self
                         .graph
                         .idx(id)
-                        .is_some_and(|t| !self.graph.tasks[t].is_parallelizable()),
+                        .is_some_and(|t| !self.graph[t].is_parallelizable()),
                 }),
                 _ => None,
             })
@@ -239,8 +235,8 @@ impl<'a> Analysis<'a> {
             .timing(id)
             .and_then(|t| t.start)
             .unwrap_or(f64::INFINITY);
-        let deps = self
-            .deps(id)
+        let deps = self.deps(id, EdgeKind::Dependency);
+        let deps = deps
             .iter()
             .filter(|d| ctx.duration.contains_key(d.id.as_str()))
             .map(|d| d.id.as_str());
@@ -349,12 +345,12 @@ impl<'a> Analysis<'a> {
         let timing = |id: &str| self.perf.timing(id);
         let start = timing(id).and_then(|t| t.start);
         let mut result = run_start;
-        for dep in self.deps(id) {
+        for dep in self.deps(id, EdgeKind::Dependency) {
             if let Some(end) = timing(&dep.id).and_then(|t| t.end) {
                 result = result.max(end);
             }
         }
-        for dep in self.continuous_deps(id) {
+        for dep in self.deps(id, EdgeKind::Continuous) {
             let producer = timing(&dep.id);
             let usable = if dep.wait_for.as_deref() == Some("ready") {
                 producer.and_then(|p| p.ready.or(p.start))
@@ -633,6 +629,7 @@ mod tests {
     use serde::Deserialize;
 
     use super::*;
+    use crate::native::tasks::orchestrator::graph::TaskIdx;
     use crate::native::tasks::types::TaskGraphEdge;
     use crate::native::tasks::types::{Task, TaskTarget};
 
@@ -745,7 +742,7 @@ mod tests {
                     let ended: Vec<EndedTask> = results
                         .iter()
                         .map(|r| EndedTask {
-                            task: &graph.tasks[graph.idx(&r.id).unwrap()],
+                            task: &graph[graph.idx(&r.id).unwrap()],
                             status: r.status,
                             code: 0,
                             hash: None,
@@ -847,8 +844,8 @@ mod tests {
         perf.start_run(&graph, 1);
         perf.set_task_ready("server:t", 1000.0);
         perf.set_task_ready("server:t", 2500.0);
-        perf.end_tasks(&[ended(&graph.tasks[1], 0.0, 3000.0)], 0, 0.0);
-        perf.end_tasks(&[ended(&graph.tasks[2], 3000.0, 4000.0)], 0, 0.0);
+        perf.end_tasks(&[ended(&graph[TaskIdx::new(1)], 0.0, 3000.0)], 0, 0.0);
+        perf.end_tasks(&[ended(&graph[TaskIdx::new(2)], 3000.0, 4000.0)], 0, 0.0);
         // Queued from 1000, not 2500, to 3000: all 1000ms of overhead
         let summary = perf.summary(&env()).unwrap();
         assert_eq!(summary.recoverable_by_parallel, 1000.0);
@@ -881,8 +878,7 @@ mod tests {
         let mut perf = Performance::default();
         perf.start_run(graph, 1);
         let ended: Vec<EndedTask> = graph
-            .tasks
-            .iter()
+            .tasks()
             .enumerate()
             .map(|(i, t)| ended(t, start + i as f64 * each, start + (i + 1) as f64 * each))
             .collect();
@@ -941,7 +937,7 @@ mod tests {
         let mut perf = Performance::default();
         perf.start_run(&graph, 1);
         perf.hashed(500.0, 900.0);
-        perf.end_tasks(&[ended(&graph.tasks[0], 1000.0, 3000.0)], 0, 0.0);
+        perf.end_tasks(&[ended(&graph[TaskIdx::new(0)], 1000.0, 3000.0)], 0, 0.0);
         let env = PerformanceEnv {
             hash_windows: vec![vec![800.0, 950.0]],
             ..env()

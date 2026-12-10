@@ -409,7 +409,7 @@ fn estimates_come_from_task_history_not_the_host() {
         vec![vec![]],
     )
     .unwrap();
-    let statics = vec![TaskStatic {
+    let statics = PerTask(vec![TaskStatic {
         batch_info: Ok((false, false)),
         has_ready_when_config: false,
         overrides_hash: String::new(),
@@ -420,13 +420,10 @@ fn estimates_come_from_task_history_not_the_host() {
         fork_message: None,
         direct_output: false,
         ready_when: None,
-    }];
+    }]);
     let host = Rc::new(FakeHost::default());
     let project_graph = Arc::new(project_graph(
-        graph
-            .tasks
-            .iter()
-            .map(|t| (t, Some("nx:run-commands".into()))),
+        graph.tasks().map(|t| (t, Some("nx:run-commands".into()))),
     ));
     let o = Orchestrator::new(
         Rc::clone(&host) as Rc<dyn Host>,
