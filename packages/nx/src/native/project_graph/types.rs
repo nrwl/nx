@@ -23,6 +23,7 @@ pub struct Target {
     pub outputs: Option<Vec<String>>,
     pub options: Option<String>,
     pub configurations: Option<String>,
+    pub default_configuration: Option<String>,
     pub parallelism: Option<bool>,
     /// The workspace project a local `@nx/*` executor loads from.
     pub executor_project: Option<String>,
