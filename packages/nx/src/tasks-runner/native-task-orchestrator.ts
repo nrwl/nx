@@ -26,7 +26,6 @@ import {
   type TaskStatic,
   type OrchestratorTaskResult,
   type OutputFile,
-  type ProducerInputs,
   type ScheduledBatch,
   type TaskOutputs,
   flushTerminal,
@@ -222,14 +221,15 @@ export class NativeTaskOrchestrator {
         Object.values(fullTaskGraph.continuousDependencies).some((edges) =>
           edges.some((e) => e.waitFor === 'ready')
         ));
-    const producerInputs: Record<string, ProducerInputs> = {};
+    const producerStatics: Record<string, TaskStatic> = {};
     const producerIds = Object.values(taskGraph.tasks).flatMap((task) =>
       getReadyProducerIds(task, fullTaskGraph)
     );
     for (const producerId of new Set(producerIds)) {
       if (!taskGraph.tasks[producerId]) {
-        producerInputs[producerId] = this.readProducerInputs(
-          fullTaskGraph.tasks[producerId]
+        producerStatics[producerId] = this.readTaskStatic(
+          fullTaskGraph.tasks[producerId],
+          false
         );
       }
     }
@@ -274,7 +274,7 @@ export class NativeTaskOrchestrator {
         runTasks: runsOnFullGraph ? tasks.map(forRust) : undefined,
         // Hashed before the run, as `hashTasksThatDoNotDependOnOutputsOfOtherTasks` does
         hashes: tasks.map((t) => t.hash ?? null),
-        producerInputs,
+        producerStatics,
         executorSchemas: this.executorSchemas,
       },
       nativeHashing?.hasher ?? null,
@@ -297,12 +297,24 @@ export class NativeTaskOrchestrator {
   // What the schedule asks about a task, read once; a lookup that throws is
   // reported where the schedule asks, as `TasksSchedule` does
   private readTaskStatic(task: Task, hashesInRust: boolean): TaskStatic {
+    const target =
+      this.projectGraph.nodes[task.target.project]?.data.targets?.[
+        task.target.target
+      ];
     const result: TaskStatic = {
       hasBatchImplementation: false,
       preferBatch: false,
       overridesHash: hashTaskOverrides(task),
-      ...this.readOverrides(task),
+      lossy:
+        !isExactJson(task.overrides) ||
+        !isExactJson(target?.options) ||
+        !isExactJson(target?.configurations),
     };
+    try {
+      result.overrides = JSON.stringify(task.overrides);
+    } catch {
+      // Rust fails the tasks that need them
+    }
     try {
       const { batchImplementationFactory, preferBatch, schema } =
         getExecutorForTask(task, this.projects);
@@ -323,36 +335,6 @@ export class NativeTaskOrchestrator {
       }
     }
     return result;
-  }
-
-  private readProducerInputs(task: Task): ProducerInputs {
-    const result: ProducerInputs = this.readOverrides(task);
-    try {
-      result.schema = this.schemaIndex(
-        getExecutorForTask(task, this.projects).schema
-      );
-    } catch (e) {
-      result.error = errorMessage(e);
-    }
-    return result;
-  }
-
-  private readOverrides(task: Task) {
-    let overrides: string | undefined;
-    try {
-      overrides = JSON.stringify(task.overrides);
-    } catch {
-      // Rust fails the tasks that need them
-    }
-    const target =
-      this.projectGraph.nodes[task.target.project]?.data.targets?.[
-        task.target.target
-      ];
-    const lossy =
-      !isExactJson(task.overrides) ||
-      !isExactJson(target?.options) ||
-      !isExactJson(target?.configurations);
-    return { overrides, lossy };
   }
 
   private schemaIndex(schema: object): number {

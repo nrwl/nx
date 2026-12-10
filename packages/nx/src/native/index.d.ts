@@ -1773,11 +1773,8 @@ export interface OrchestratorOptions {
   runTasks?: Array<Task>
   /** Each run task's hash, if hashed before the run */
   hashes: Array<string | undefined | null>
-  /**
-   * The overrides, lossy flag and schema of each producer outside the run
-   * that a task here waits on
-   */
-  producerInputs: Record<string, ProducerInputs>
+  /** What JS reads of each producer outside the run that a task here waits on */
+  producerStatics: Record<string, TaskStatic>
   /** The executor schemas tasks name by index */
   executorSchemas: Array<string>
 }
@@ -2165,14 +2162,6 @@ export interface ProcessMetrics {
   pid: number
   cpu: number
   memory: number
-}
-
-/** What JS reads of a producer outside the run, as `TaskStatic` */
-export interface ProducerInputs {
-  overrides?: string
-  lossy: boolean
-  schema?: number
-  error?: string
 }
 
 export interface Project {
