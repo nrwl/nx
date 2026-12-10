@@ -23,8 +23,8 @@ pub(crate) type FilesExpansionCache = DashMap<String, Arc<FilesExpansion>>;
 /// Lists a directory, asked of whoever knows: the ignored index answers from
 /// a listing it keeps or from the disk, and a regular fileset lists the file
 /// map. `accept` is passed in so the answer is filtered as it is gathered,
-/// and a walk need not enter the directories in the last argument. `None` when the directory cannot be
-/// read at all.
+/// and a walk need not enter the directories in the last argument. `None`
+/// when the directory cannot be read at all.
 pub(crate) type ListDirectory<'a> =
     Box<dyn Fn(&str, PathPredicate, &[String]) -> Option<Vec<String>> + Sync + 'a>;
 
