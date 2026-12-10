@@ -226,7 +226,7 @@ fn dispatch(subscriptions: &RefCell<Subscriptions>, task_id: String, signal: Rea
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum Frame {
+pub(in crate::native::tasks::orchestrator) enum Frame {
     Incomplete,
     Broken,
     /// The payload's range in the buffer, and where the frame ends
@@ -237,7 +237,10 @@ enum Frame {
 }
 
 /// `consumeMessagesFromSocket`'s framing: `NX_MSG_<length>:<payload>`
-fn next_frame(buffered: &[u8], max_message_size: f64) -> Frame {
+pub(in crate::native::tasks::orchestrator) fn next_frame(
+    buffered: &[u8],
+    max_message_size: f64,
+) -> Frame {
     for (i, expected) in HEADER_PREFIX.iter().enumerate() {
         match buffered.get(i) {
             None => return Frame::Incomplete,

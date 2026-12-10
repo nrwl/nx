@@ -11,12 +11,17 @@ if (!pseudoIPCPath || !forkId) {
   throw new Error('NX_PSEUDO_IPC_PATH and NX_PSEUDO_IPC_FORK_ID must be set');
 }
 
-const script = join(__dirname, '../../bin/run-executor.js');
-
+let script = join(__dirname, '../../bin/run-executor.js');
 let execArgv: string[] | undefined;
 if (process.env['NX_PSEUDO_TERMINAL_EXEC_ARGV']) {
   execArgv = process.env['NX_PSEUDO_TERMINAL_EXEC_ARGV'].split('|');
   delete process.env['NX_PSEUDO_TERMINAL_EXEC_ARGV'];
+}
+// The native orchestrator's Windows forks: `fork.js ...execArgv script`
+const forNative = process.argv.length > 2;
+if (forNative) {
+  script = process.argv[process.argv.length - 1];
+  execArgv = process.argv.slice(2, -1);
 }
 
 const childProcess = fork(script, {
@@ -28,20 +33,43 @@ const childProcess = fork(script, {
 
 const pseudoIPC = new PseudoIPCClient(pseudoIPCPath);
 
+let disconnected = false;
+let childExit: number | null = null;
+let ended = false;
+// Once what the child sent is written, as its exit code
+function end(code: number) {
+  if (ended) return;
+  ended = true;
+  pseudoIPC.end(() =>
+    process.exit(interrupted ? signalToCode('SIGINT') : code)
+  );
+}
+
 pseudoIPC.onMessageFromParent(
   forkId,
   (message) => {
-    childProcess.send(message);
+    if (childProcess.connected) childProcess.send(message);
   },
   () => {
-    // IPC connection closed
+    // IPC connection closed; a disconnected child runs on until it exits
+    if (disconnected) return;
     cleanup();
     process.exit(0);
   },
-  () => {
+  (e) => {
     // IPC connection error
+    if (disconnected) return;
     cleanup();
-    process.exit(0);
+    if (forNative) {
+      console.error(`Nx could not reach the task's parent: ${e.message}`);
+    }
+    process.exit(forNative ? 1 : 0);
+  },
+  () => {
+    disconnected = true;
+    if (childProcess.connected) childProcess.disconnect();
+    // A grandchild can hold the channel open past the child's exit
+    if (childExit !== null) end(childExit);
   }
 );
 
@@ -51,11 +79,23 @@ process.on('message', (message: Serializable) => {
   pseudoIPC.sendMessageToParent(message);
 });
 
-childProcess.on('exit', (code, signal) => {
-  cleanup();
-  if (code === null) code = signalToCode(signal);
-  process.exit(code);
-});
+if (forNative) {
+  childProcess.on('message', (message) => {
+    pseudoIPC.sendMessageToParent(message);
+  });
+  // After the channel closes, so the child's last messages reach the parent
+  childProcess.on('close', (code, signal) => end(code ?? signalToCode(signal)));
+  childProcess.on('exit', (code, signal) => {
+    childExit = code ?? signalToCode(signal);
+    if (disconnected) end(childExit);
+  });
+} else {
+  childProcess.on('exit', (code, signal) => {
+    cleanup();
+    if (code === null) code = signalToCode(signal);
+    process.exit(code);
+  });
+}
 
 let isCleaningUp = false;
 function cleanup() {
@@ -81,7 +121,14 @@ function cleanup() {
 process.on('exit', () => {
   cleanup();
 });
+// The native orchestrator lets its child decide how Ctrl-C ends it, then
+// reports 130: Windows' Ctrl-C exit status would read as 1
+let interrupted = false;
 process.on('SIGINT', () => {
+  if (forNative) {
+    interrupted = true;
+    return;
+  }
   cleanup();
   process.exit(signalToCode('SIGINT'));
 });

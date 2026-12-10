@@ -1,6 +1,6 @@
-//! Forks a Node script with the IPC channel `child_process.fork` gives it,
-//! carrying one JSON message per line: a socket on fd 3, or on Windows, where
-//! Rust cannot hand a child that fd, the named pipes of a relay that forks it.
+//! Forks a Node script with the IPC channel `child_process.fork` gives it:
+//! JSON lines on a socket at fd 3, or on Windows, where Rust cannot hand a
+//! child that fd, frames on the named pipe of `fork.js`, which forks it.
 
 #[cfg(unix)]
 use std::collections::HashMap;
@@ -17,25 +17,28 @@ use serde::de::IgnoredAny;
 use serde_json::Value;
 #[cfg(unix)]
 use tokio::io::AsyncBufReadExt;
+#[cfg(unix)]
 use tokio::io::{AsyncWriteExt, BufReader, Lines};
 
 use super::plain_child::PlainChild;
 #[cfg(unix)]
 use super::plain_child::{self, Launch};
 
+#[cfg_attr(not(windows), allow(dead_code))]
+mod pseudo_ipc;
 #[cfg(windows)]
 mod relay;
 #[cfg(windows)]
 pub(in crate::native::tasks::orchestrator) use relay::{channel, fork};
 
 #[cfg(unix)]
-type ReadEnd = tokio::net::unix::OwnedReadHalf;
+type Incoming = Lines<BufReader<tokio::net::unix::OwnedReadHalf>>;
 #[cfg(unix)]
-type WriteEnd = tokio::net::unix::OwnedWriteHalf;
+type Outgoing = tokio::net::unix::OwnedWriteHalf;
 #[cfg(windows)]
-type ReadEnd = relay::PipeEnd;
+type Incoming = pseudo_ipc::Incoming<tokio::io::ReadHalf<relay::PipeEnd>>;
 #[cfg(windows)]
-type WriteEnd = relay::PipeEnd;
+type Outgoing = pseudo_ipc::Outgoing<tokio::io::WriteHalf<relay::PipeEnd>>;
 
 pub(in crate::native::tasks::orchestrator) struct NodeChild {
     pub child: PlainChild,
@@ -43,9 +46,9 @@ pub(in crate::native::tasks::orchestrator) struct NodeChild {
     pub sender: IpcSender,
 }
 
-pub(in crate::native::tasks::orchestrator) struct IpcReceiver(Option<Lines<BufReader<ReadEnd>>>);
+pub(in crate::native::tasks::orchestrator) struct IpcReceiver(Option<Incoming>);
 
-pub(in crate::native::tasks::orchestrator) struct IpcSender(Option<WriteEnd>);
+pub(in crate::native::tasks::orchestrator) struct IpcSender(Option<Outgoing>);
 
 /// A message from the child, kept as the JSON it sent: serde_json rejects a
 /// lone surrogate `JSON.parse` takes, and would sort its keys
@@ -159,8 +162,13 @@ impl IpcSender {
         let Some(write) = self.0.as_mut() else {
             return Ok(());
         };
-        write.write_all(json.as_bytes()).await?;
-        write.write_all(b"\n").await
+        #[cfg(windows)]
+        return write.send(json).await;
+        #[cfg(unix)]
+        {
+            write.write_all(json.as_bytes()).await?;
+            write.write_all(b"\n").await
+        }
     }
 
     /// `child.disconnect()`: the child sees the channel close

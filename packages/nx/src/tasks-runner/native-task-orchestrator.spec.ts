@@ -350,11 +350,11 @@ describe('forkedNodeArgv', () => {
     ]);
   });
 
-  it('forks it through the relay on Windows', () => {
+  it('forks it through fork.js on Windows', () => {
     Object.defineProperty(process, 'platform', { value: 'win32' });
     expect(forkedNodeArgv('/s.js')).toEqual([
       process.execPath,
-      join(__dirname, 'native-fork-relay.js'),
+      join(__dirname, 'fork.js'),
       ...process.execArgv,
       '/s.js',
     ]);
