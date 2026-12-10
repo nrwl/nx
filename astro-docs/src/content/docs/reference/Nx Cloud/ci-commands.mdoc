@@ -5,22 +5,25 @@ filter: 'type:References'
 ---
 
 These `nx-cloud` commands run inside a CI pipeline.
-On [Nx Cloud CI](/docs/features/ci-features#run-ci-on-nx-cloud), you need only two of them.
-The rest are for pipelines on your own CI provider, such as GitHub Actions.
+
+On [Nx Cloud CI](/docs/features/ci-features#run-ci-on-nx-cloud), there are no required commands to run.
+
+If you use another CI provider, such as GitHub Actions, there are required commands to start the run and its workers.
 
 ## On Nx Cloud CI
 
+Nx Cloud CI starts the run, starts the workers a job names with `workers:` in its [CI configuration file](/docs/reference/nx-cloud/ci-config), and runs [self-healing CI](/docs/features/ci-features/self-healing-ci) for you.
+
+These commands are optional. We recommend `validate` if you have [launch templates](/docs/kb/launch-templates): it fails the pipeline before a broken template gets merged.
+
 | Command    | What it does                                                          |
 | ---------- | --------------------------------------------------------------------- |
-| `record`   | Wraps a step that isn't an Nx task, so its output shows up in the run |
 | `validate` | Checks a launch template file, in CI or on your machine               |
-
-Nx Cloud CI starts the run, starts the workers a job names with `workers:` in its [CI configuration file](/docs/reference/nx-cloud/ci-config), and runs [self-healing CI](/docs/features/ci-features/self-healing-ci) for you.
-You don't need any other command on this page.
+| `record`   | Wraps a step that isn't an Nx task, so its output shows up in the run |
 
 ## On your own CI provider
 
-Your pipeline starts the run and the workers itself, so it needs these commands as well as `record` and `validate`.
+Your pipeline starts the run and the workers itself, so it needs these commands. `record` and `validate` are optional here too.
 `start-workers` reads its settings from the [CI configuration file](/docs/reference/nx-cloud/ci-config).
 
 | Command                               | When to use it                                                                                                           |
