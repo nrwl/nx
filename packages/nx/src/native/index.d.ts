@@ -217,6 +217,28 @@ export declare class NativeDaemonSubscription {
   unsubscribe(): void
 }
 
+export declare class NativePluginWorkerHost {
+  /** The environment is read here, on the JS thread. */
+  constructor(options: NativePluginWorkerHostOptions, onLog?: (log: PluginWorkerLog) => void, onOutput?: (output: PluginWorkerOutput) => void, onSpawned?: (pid: number) => void)
+  /**
+   * Whether a worker is up. A hook call on a host that is not up needs a
+   * spawn to restart it with.
+   */
+  get alive(): boolean
+  get pid(): number | null
+  load(spawn: PluginWorkerSpawn): Promise<PluginWorkerLoadResult>
+  createNodes(configFiles: Array<string>, context: import('../project-graph/plugins/public-api').CreateNodesContext, spawn?: PluginWorkerSpawn | undefined | null): Promise<any>
+  createDependencies(context: import('../project-graph/plugins/public-api').CreateDependenciesContext, spawn?: PluginWorkerSpawn | undefined | null): Promise<any>
+  createMetadata(graph: import('../config/project-graph').ProjectGraph, context: import('../project-graph/plugins/public-api').CreateMetadataContext, spawn?: PluginWorkerSpawn | undefined | null): Promise<any>
+  preTasksExecution(context: import('../project-graph/plugins/public-api').PreTasksExecutionContext, spawn?: PluginWorkerSpawn | undefined | null): Promise<any>
+  postTasksExecution(context: import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext, spawn?: PluginWorkerSpawn | undefined | null): Promise<any>
+  /** Resolves to `null` when no worker is running to take it. */
+  setWorkerEnv(env: Record<string, string>): Promise<any>
+  notifyPhaseAborted(phase: string, lastCompletedHook: string): void
+  dispose(): void
+  shutdown(): void
+}
+
 export declare class NxCache {
   cacheDirectory: string
   constructor(workspaceRoot: string, cachePath: string, dbConnection: ExternalObject<NxDbConnection>, linkTaskDetails?: boolean | undefined | null, maxCacheSize?: number | undefined | null)
@@ -796,7 +818,21 @@ export interface ConfigureAiAgentsStatusResponse {
 
 export declare function connectToNxDb(cacheDir: string, dbName?: string | undefined | null): ExternalObject<NxDbConnection>
 
+export interface ContextPayload {
+  context: any
+}
+
 export declare function copy(src: string, dest: string): number
+
+export interface CreateMetadataPayload {
+  graph: import('../config/project-graph').ProjectGraph
+  context: import('../project-graph/plugins/public-api').CreateMetadataContext
+}
+
+export interface CreateNodesPayload {
+  configFiles: Array<string>
+  context: import('../project-graph/plugins/public-api').CreateNodesContext
+}
 
 /** `daemon_env` over `process.env`. */
 export declare function daemonEnv(env: NodeJS.ProcessEnv): Record<string, string>
@@ -1455,6 +1491,16 @@ export interface NativeHashTasksRequest {
   ultracacheConfigurationsVersion?: UltracacheConfigurationVersion
 }
 
+export interface NativePluginWorkerHostOptions {
+  plugin: import('../config/nx-json').PluginConfiguration
+  /** The resolved plugin name, until the worker reports its own. */
+  name: string
+  root: string
+  pluginPath: string
+  shouldRegisterTSTranspiler: boolean
+  workspaceRoot: string
+}
+
 export interface NxConsoleStatusResponse {
   shouldPrompt: boolean
 }
@@ -1531,6 +1577,85 @@ export interface PluginGlobs {
   name?: string
   /** The plugin's position in `nx.json` `plugins`, for pattern errors. */
   index?: number
+}
+
+export declare const enum PluginHook {
+  CreateNodes = 'createNodes',
+  CreateDependencies = 'createDependencies',
+  CreateMetadata = 'createMetadata',
+  PreTasksExecution = 'preTasksExecution',
+  PostTasksExecution = 'postTasksExecution',
+}
+
+/**
+ * Lets `isolation/native-isolated-plugin.ts` tell failures apart, and mark
+ * the ones that kept a worker from starting.
+ */
+export declare const enum PluginHostErrorCode {
+  PluginWorkerExitedBeforeConnect = 'PLUGIN_WORKER_EXITED_BEFORE_CONNECT',
+  PluginWorkerConnectRefused = 'PLUGIN_WORKER_CONNECT_REFUSED',
+  PluginWorkerStartFailed = 'PLUGIN_WORKER_START_FAILED',
+  PluginWorkerExited = 'PLUGIN_WORKER_EXITED',
+  PluginWorkerFraming = 'PLUGIN_WORKER_FRAMING',
+  PluginWorkerTimeout = 'PLUGIN_WORKER_TIMEOUT',
+  PluginWorkerUnexpectedResult = 'PLUGIN_WORKER_UNEXPECTED_RESULT',
+  PluginWorkerNotConnected = 'PLUGIN_WORKER_NOT_CONNECTED',
+  PluginWorkerLifecycle = 'PLUGIN_WORKER_LIFECYCLE',
+  PluginWorkerIo = 'PLUGIN_WORKER_IO',
+}
+
+export interface PluginWorkerLoadPayload {
+  plugin: import('../config/nx-json').PluginConfiguration
+  root: string
+  name: string
+  pluginPath: string
+  shouldRegisterTsTranspiler: boolean
+}
+
+/** What a plugin offers, from a successful `loadResult`. */
+export interface PluginWorkerLoadResult {
+  name: string
+  include?: string[] | undefined
+  exclude?: string[] | undefined
+  createNodesPattern?: string
+  hasCreateDependencies: boolean
+  hasProcessProjectGraph: boolean
+  hasCreateMetadata: boolean
+  hasPreTasksExecution: boolean
+  hasPostTasksExecution: boolean
+}
+
+export interface PluginWorkerLog {
+  /** `log`, `warn` or `error`. */
+  level: string
+  message: string
+}
+
+export interface PluginWorkerOutput {
+  /** `stdout` or `stderr`. */
+  stream: string
+  chunk: Buffer
+}
+
+export type PluginWorkerRequest =
+  | { type: 'load'; payload: PluginWorkerLoadPayload }
+  | { type: 'createNodes'; payload: CreateNodesPayload }
+  | { type: 'createDependencies'; payload: ContextPayload }
+  | { type: 'createMetadata'; payload: CreateMetadataPayload }
+  | { type: 'preTasksExecution'; payload: ContextPayload }
+  | { type: 'postTasksExecution'; payload: ContextPayload }
+  | { type: 'setWorkerEnv'; payload: Record<string, string> }
+
+/**
+ * How to start a worker: the command, the socket it will listen on, and the
+ * environment it inherits.
+ */
+export interface PluginWorkerSpawn {
+  program: string
+  args: Array<string>
+  socketPath: string
+  cwd: string
+  env: Record<string, string>
 }
 
 /** Process metadata (static, doesn't change during process lifetime) */

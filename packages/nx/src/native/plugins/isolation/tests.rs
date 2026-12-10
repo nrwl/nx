@@ -1,0 +1,514 @@
+//! The TS host's cases against a fake worker on a real socket. The spawned
+//! process only stands in for the worker's lifetime; the test answers on the
+//! socket it would listen on.
+
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tempfile::TempDir;
+use tokio::net::UnixListener;
+
+use super::error::{Failure, PluginHostError};
+use super::host::{
+    MESSAGE_TIMEOUT, OutputStream, PluginHost, PluginHostHooks, PluginHostOptions, WorkerSpawn,
+};
+use super::lifecycle::{PluginHook, PluginPhase};
+use super::messages::{ContextPayload, CreateNodesPayload, PluginWorkerRequest};
+use crate::native::daemon::messages::EmitLogLevel;
+use crate::native::ipc::framing::{read_frame, write_frame};
+use crate::native::ipc::value::DaemonValue;
+
+enum Out {
+    /// A message; a result gets the request's `tx` unless it names one.
+    Message(Value),
+    Raw(&'static [u8]),
+}
+
+type Behavior = Arc<dyn Fn(&Value) -> Vec<Out> + Send + Sync>;
+
+struct Fake {
+    temp: TempDir,
+    socket_path: PathBuf,
+    requests: Arc<Mutex<Vec<Value>>>,
+    connections: Arc<Mutex<usize>>,
+}
+
+impl Fake {
+    fn new(behavior: impl Fn(&Value) -> Vec<Out> + Send + Sync + 'static) -> Self {
+        let temp = TempDir::new().unwrap();
+        let socket_path = temp.path().join("plugin.sock");
+        let fake = Self {
+            temp,
+            socket_path,
+            requests: Arc::default(),
+            connections: Arc::default(),
+        };
+        fake.listen(Arc::new(behavior));
+        fake
+    }
+
+    fn listen(&self, behavior: Behavior) {
+        let listener = UnixListener::bind(&self.socket_path).unwrap();
+        let requests = self.requests.clone();
+        let connections = self.connections.clone();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                *connections.lock().unwrap() += 1;
+                let (mut reader, mut writer) = stream.into_split();
+                let behavior = behavior.clone();
+                let requests = requests.clone();
+                tokio::spawn(async move {
+                    while let Ok(Some(frame)) = read_frame(&mut reader, None).await {
+                        let request: Value = serde_json::from_slice(&frame).unwrap();
+                        requests.lock().unwrap().push(request.clone());
+                        for out in behavior(&request) {
+                            let bytes = match out {
+                                Out::Message(mut message) => {
+                                    if message.get("tx").is_none() {
+                                        message["tx"] = request["tx"].clone();
+                                    }
+                                    serde_json::to_vec(&message).unwrap()
+                                }
+                                Out::Raw(bytes) => {
+                                    use tokio::io::AsyncWriteExt;
+                                    writer.write_all(bytes).await.unwrap();
+                                    continue;
+                                }
+                            };
+                            write_frame(&mut writer, &bytes).await.unwrap();
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    fn spawn(&self, program: &str, args: &[&str]) -> WorkerSpawn {
+        WorkerSpawn {
+            program: program.into(),
+            args: args.iter().map(|a| a.to_string()).collect(),
+            socket_path: self.socket_path.clone(),
+            cwd: self.temp.path().to_path_buf(),
+            env: HashMap::new(),
+        }
+    }
+
+    fn worker(&self) -> WorkerSpawn {
+        self.spawn("/bin/sleep", &["10"])
+    }
+
+    fn requests(&self) -> Vec<Value> {
+        self.requests.lock().unwrap().clone()
+    }
+
+    fn types(&self) -> Vec<String> {
+        self.requests()
+            .iter()
+            .map(|r| r["type"].as_str().unwrap().to_string())
+            .collect()
+    }
+}
+
+fn options() -> PluginHostOptions {
+    PluginHostOptions {
+        name: "resolved-plugin".into(),
+        plugin: DaemonValue::String("my-plugin".into()),
+        root: "/repo".into(),
+        plugin_path: "/repo/plugin.js".into(),
+        should_register_ts_transpiler: false,
+        workspace_root: "/repo".into(),
+        message_timeout: MESSAGE_TIMEOUT,
+        binary: false,
+        max_message_size: None,
+    }
+}
+
+fn loads(hooks: Value) -> impl Fn(&Value) -> Vec<Out> + Send + Sync {
+    move |request| match request["type"].as_str().unwrap() {
+        "load" => {
+            let mut payload = json!({ "name": "my-plugin", "success": true });
+            payload
+                .as_object_mut()
+                .unwrap()
+                .extend(hooks.as_object().unwrap().clone());
+            vec![Out::Message(
+                json!({ "type": "loadResult", "payload": payload }),
+            )]
+        }
+        kind => vec![Out::Message(json!({
+            "type": format!("{kind}Result"),
+            "payload": { "success": true, "result": request["payload"].clone() },
+        }))],
+    }
+}
+
+fn create_nodes() -> PluginWorkerRequest {
+    PluginWorkerRequest::CreateNodes {
+        payload: CreateNodesPayload {
+            config_files: vec!["a/project.json".into()],
+            context: serde_json::from_value(json!({ "workspaceRoot": "/repo" })).unwrap(),
+        },
+    }
+}
+
+fn post_tasks() -> PluginWorkerRequest {
+    PluginWorkerRequest::PostTasksExecution {
+        payload: ContextPayload {
+            context: DaemonValue::Null,
+        },
+    }
+}
+
+fn host_error(result: Result<impl std::fmt::Debug, Failure>) -> PluginHostError {
+    result.unwrap_err().host().expect("a host failure").clone()
+}
+
+fn payload(frame: &[u8]) -> Value {
+    serde_json::from_slice::<Value>(frame).unwrap()["payload"].clone()
+}
+
+#[tokio::test]
+async fn loads_the_plugin_and_answers_its_hooks() {
+    let fake = Fake::new(loads(json!({
+        "createNodesPattern": "**/project.json",
+        "hasPostTasksExecution": true,
+    })));
+    let host = PluginHost::new(options(), PluginHostHooks::default());
+
+    let result = host.load(fake.worker()).await.unwrap();
+    assert_eq!(result.name, "my-plugin");
+    assert_eq!(
+        result.create_nodes_pattern.as_deref(),
+        Some("**/project.json")
+    );
+    assert!(host.alive());
+
+    let frame = host
+        .call_hook(PluginHook::CreateNodes, None, create_nodes())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        payload(&frame)["result"]["configFiles"],
+        json!(["a/project.json"])
+    );
+
+    let requests = fake.requests();
+    assert_eq!(requests[0]["type"], "load");
+    assert_eq!(requests[0]["payload"]["plugin"], "my-plugin");
+    assert_eq!(requests[0]["payload"]["name"], "resolved-plugin");
+    assert_eq!(requests[1]["workspaceRoot"], "/repo");
+    let pid = host.pid().unwrap();
+    assert_eq!(requests[1]["tx"], format!("my-plugin:{pid}:createNodes:1"));
+    // Post-task hooks keep it up after the graph.
+    assert!(host.alive());
+}
+
+#[tokio::test]
+async fn a_graph_only_plugin_shuts_down_after_the_graph_and_restarts_when_called() {
+    let fake = Fake::new(loads(json!({ "createNodesPattern": "**/x" })));
+    let host = PluginHost::new(options(), PluginHostHooks::default());
+    host.load(fake.worker()).await.unwrap();
+
+    host.call_hook(PluginHook::CreateNodes, None, create_nodes())
+        .await
+        .unwrap();
+    assert!(!host.alive());
+
+    host.call_hook(PluginHook::CreateNodes, Some(fake.worker()), create_nodes())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(fake.types(), ["load", "createNodes", "load", "createNodes"]);
+    assert_eq!(*fake.connections.lock().unwrap(), 2);
+}
+
+#[tokio::test]
+async fn a_plugin_without_graph_hooks_stops_until_tasks_run() {
+    let fake = Fake::new(loads(json!({ "hasPostTasksExecution": true })));
+    let spawned = Arc::new(Mutex::new(0));
+    let hooks = PluginHostHooks {
+        on_spawned: Some({
+            let spawned = spawned.clone();
+            Arc::new(move |_| *spawned.lock().unwrap() += 1)
+        }),
+        ..Default::default()
+    };
+    let host = PluginHost::new(options(), hooks);
+    host.load(fake.worker()).await.unwrap();
+    assert!(!host.alive());
+
+    // Concurrent callers share one restart.
+    let (a, b) = tokio::join!(
+        host.call_hook(
+            PluginHook::PostTasksExecution,
+            Some(fake.worker()),
+            post_tasks()
+        ),
+        host.call_hook(PluginHook::PostTasksExecution, None, post_tasks()),
+    );
+    a.unwrap().unwrap();
+    b.unwrap().unwrap();
+    assert_eq!(*spawned.lock().unwrap(), 2);
+    assert!(!host.alive());
+}
+
+#[tokio::test]
+async fn a_respawned_worker_that_withdrew_a_hook_answers_with_nothing() {
+    let loaded = Arc::new(Mutex::new(0));
+    let fake = Fake::new({
+        let loaded = loaded.clone();
+        move |request| {
+            if request["type"] == "load" {
+                *loaded.lock().unwrap() += 1;
+                let has = *loaded.lock().unwrap() == 1;
+                return loads(json!({ "hasPostTasksExecution": has }))(request);
+            }
+            loads(json!({}))(request)
+        }
+    });
+    let host = PluginHost::new(options(), PluginHostHooks::default());
+    host.load(fake.worker()).await.unwrap();
+
+    let answer = host
+        .call_hook(
+            PluginHook::PostTasksExecution,
+            Some(fake.worker()),
+            post_tasks(),
+        )
+        .await
+        .unwrap();
+    assert!(answer.is_none());
+    assert_eq!(fake.types(), ["load", "load"]);
+}
+
+#[tokio::test]
+async fn a_failed_load_rejects_with_the_plugins_error_and_stops_the_worker() {
+    let fake = Fake::new(|_| {
+        vec![Out::Message(json!({
+            "type": "loadResult",
+            "payload": { "success": false, "error": { "message": "no such plugin" } },
+        }))]
+    });
+    let host = PluginHost::new(options(), PluginHostHooks::default());
+    match host.load(fake.worker()).await {
+        Err(Failure::Worker(error)) => assert_eq!(
+            error.get("message").and_then(DaemonValue::as_str),
+            Some("no such plugin")
+        ),
+        other => panic!("{other:?}"),
+    }
+    assert!(host.pid().is_none());
+}
+
+#[tokio::test]
+async fn a_worker_that_exits_before_connecting_says_how() {
+    let fake = Fake::new(|_| vec![]);
+    std::fs::remove_file(&fake.socket_path).unwrap();
+    let host = PluginHost::new(options(), PluginHostHooks::default());
+
+    let error = host_error(host.load(fake.spawn("/bin/sh", &["-c", "exit 78"])).await);
+    assert_eq!(
+        error.to_string(),
+        "Plugin worker for \"resolved-plugin\" exited (exit code 78) before the connection was established."
+    );
+    assert_eq!(error.exit().unwrap().code, Some(78));
+}
+
+#[tokio::test]
+async fn a_refused_connection_stops_polling_and_names_the_errno() {
+    let fake = Fake::new(|_| vec![]);
+    let dir = fake.temp.path();
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let host = PluginHost::new(options(), PluginHostHooks::default());
+    let spawn = WorkerSpawn {
+        cwd: "/".into(),
+        ..fake.worker()
+    };
+
+    let error = host_error(host.load(spawn).await);
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "The operating system refused the connection to the plugin worker for \"resolved-plugin\" (connect EACCES {}).",
+            fake.socket_path.display()
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_worker_that_dies_fails_what_it_was_asked() {
+    let fake = Fake::new(|request| match request["type"].as_str().unwrap() {
+        "load" => loads(json!({ "createNodesPattern": "**/x" }))(request),
+        _ => vec![],
+    });
+    let host = PluginHost::new(options(), PluginHostHooks::default());
+    host.load(fake.worker()).await.unwrap();
+    let pid = host.pid().unwrap();
+
+    let call = host.call_hook(PluginHook::CreateNodes, None, create_nodes());
+    let kill = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        nix::sys::signal::kill(
+            nix::unistd::Pid::from_raw(pid as i32),
+            nix::sys::signal::Signal::SIGTERM,
+        )
+        .unwrap();
+    };
+    let (result, ()) = tokio::join!(call, kill);
+    assert_eq!(
+        host_error(result).to_string(),
+        "Plugin worker \"my-plugin\" exited unexpectedly (killed by SIGTERM)."
+    );
+    assert!(!host.alive());
+}
+
+#[tokio::test]
+async fn a_frame_the_host_cannot_read_drops_the_connection() {
+    let fake = Fake::new(|request| match request["type"].as_str().unwrap() {
+        "load" => loads(json!({ "createNodesPattern": "**/x" }))(request),
+        _ => vec![Out::Raw(b"garbage")],
+    });
+    let host = PluginHost::new(options(), PluginHostHooks::default());
+    host.load(fake.worker()).await.unwrap();
+
+    let error = host_error(
+        host.call_hook(PluginHook::CreateNodes, None, create_nodes())
+            .await,
+    );
+    assert!(matches!(error, PluginHostError::Framing(_)));
+    assert!(error.to_string().starts_with(
+        "Plugin worker \"my-plugin\" sent a message the host could not read, so its connection was dropped. Expected a message to begin with 'NX_MSG_'"
+    ));
+    assert!(!host.alive());
+}
+
+#[tokio::test]
+async fn a_request_without_an_answer_times_out() {
+    let fake = Fake::new(|request| match request["type"].as_str().unwrap() {
+        "load" => loads(json!({ "createNodesPattern": "**/x" }))(request),
+        _ => vec![],
+    });
+    let host = PluginHost::new(
+        PluginHostOptions {
+            message_timeout: Duration::from_millis(100),
+            ..options()
+        },
+        PluginHostHooks::default(),
+    );
+    host.load(fake.worker()).await.unwrap();
+
+    assert_eq!(
+        host_error(
+            host.call_hook(PluginHook::CreateNodes, None, create_nodes())
+                .await
+        )
+        .to_string(),
+        "my-plugin timed out after 10 minutes during createNodes. As a last resort, you can set NX_PLUGIN_NO_TIMEOUTS=true to bypass this timeout."
+    );
+}
+
+#[tokio::test]
+async fn forwards_the_workers_logs_and_output() {
+    let fake = Fake::new(|request| {
+        let mut out = vec![Out::Message(json!({
+            "type": "emitLog", "level": "warn", "message": "careful",
+        }))];
+        out.extend(loads(json!({ "createNodesPattern": "**/x" }))(request));
+        out
+    });
+    let logs = Arc::new(Mutex::new(Vec::new()));
+    let output = Arc::new(Mutex::new(Vec::new()));
+    let hooks = PluginHostHooks {
+        on_log: Some({
+            let logs = logs.clone();
+            Arc::new(move |level, message| logs.lock().unwrap().push((level, message)))
+        }),
+        on_output: Some({
+            let output = output.clone();
+            Arc::new(move |stream, chunk| output.lock().unwrap().push((stream, chunk)))
+        }),
+        ..Default::default()
+    };
+    let host = PluginHost::new(options(), hooks);
+    host.load(fake.spawn("/bin/sh", &["-c", "echo hello; sleep 10"]))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    assert_eq!(
+        *logs.lock().unwrap(),
+        [(EmitLogLevel::Warn, "careful".to_string())]
+    );
+    assert_eq!(
+        *output.lock().unwrap(),
+        [(OutputStream::Stdout, b"hello\n".to_vec())]
+    );
+}
+
+#[tokio::test]
+async fn env_reaches_only_a_running_worker() {
+    let fake = Fake::new(loads(json!({ "createNodesPattern": "**/x" })));
+    let host = PluginHost::new(options(), PluginHostHooks::default());
+    host.load(fake.worker()).await.unwrap();
+
+    let env = HashMap::from([("A".to_string(), "1".to_string())]);
+    assert!(host.set_worker_env(env.clone()).await.unwrap().is_some());
+    host.shutdown();
+    assert!(host.set_worker_env(env).await.unwrap().is_none());
+    assert_eq!(fake.requests()[1]["payload"], json!({ "A": "1" }));
+}
+
+#[tokio::test]
+async fn an_aborted_graph_phase_releases_the_worker() {
+    let fake = Fake::new(loads(json!({
+        "createNodesPattern": "**/x",
+        "hasCreateDependencies": true,
+    })));
+    let host = PluginHost::new(options(), PluginHostHooks::default());
+    host.load(fake.worker()).await.unwrap();
+    host.call_hook(PluginHook::CreateNodes, None, create_nodes())
+        .await
+        .unwrap();
+    assert!(host.alive());
+
+    host.notify_phase_aborted(PluginPhase::Graph, PluginHook::CreateNodes);
+    assert!(!host.alive());
+}
+
+#[tokio::test]
+async fn a_disposed_plugin_answers_then_stops_again() {
+    let fake = Fake::new(loads(json!({
+        "createNodesPattern": "**/x",
+        "hasPostTasksExecution": true,
+    })));
+    let host = PluginHost::new(options(), PluginHostHooks::default());
+    host.load(fake.worker()).await.unwrap();
+    host.dispose();
+
+    host.call_hook(PluginHook::CreateNodes, Some(fake.worker()), create_nodes())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!host.alive());
+}
+
+#[tokio::test]
+async fn refuses_a_hook_the_plugin_did_not_register() {
+    let fake = Fake::new(loads(json!({ "createNodesPattern": "**/x" })));
+    let host = PluginHost::new(options(), PluginHostHooks::default());
+    host.load(fake.worker()).await.unwrap();
+
+    assert_eq!(
+        host_error(
+            host.call_hook(PluginHook::PostTasksExecution, None, post_tasks())
+                .await
+        )
+        .to_string(),
+        "Hook \"postTasksExecution\" is not registered for this plugin. Registered phases: graph"
+    );
+}
