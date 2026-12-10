@@ -263,12 +263,10 @@ impl IgnoredIndex {
         })
     }
 
-    /// Sets the directories that are never tracked, listed or remembered: the
-    /// configured Nx cache and workspace-data locations.
+    /// Sets the workspace-relative directories that are never tracked, listed
+    /// or remembered: the Nx cache and workspace-data directories.
     pub(crate) fn skipping(mut self, dirs: &[String]) -> Self {
-        self.skipped = crate::native::walker::skippable_dirs(dirs)
-            .into_iter()
-            .collect();
+        self.skipped = dirs.iter().cloned().collect();
         self
     }
 

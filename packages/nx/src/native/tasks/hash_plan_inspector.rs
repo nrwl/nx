@@ -40,10 +40,11 @@ impl HashPlanInspector {
         Self {
             all_workspace_files: Arc::clone(all_workspace_files),
             project_file_map: Arc::clone(project_file_map),
-            workspace_root,
             skipped_directories: crate::native::walker::skippable_dirs(
+                std::path::Path::new(&workspace_root),
                 &skipped_directories.unwrap_or_default(),
             ),
+            workspace_root,
             tracked: WorkspaceFileIndex::new(Arc::clone(all_workspace_files)),
         }
     }

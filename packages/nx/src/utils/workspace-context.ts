@@ -8,7 +8,7 @@ import type {
 } from '../native';
 import { performance } from 'perf_hooks';
 import {
-  diskWalkSkippedDirectories,
+  cacheDir as nxCacheDir,
   workspaceDataDirectoryForWorkspace,
 } from './cache-directory';
 import { isOnDaemon } from '../daemon/is-on-daemon';
@@ -42,10 +42,7 @@ export function setupWorkspaceContext(
     require('../native') as typeof import('../native');
   performance.mark('workspace-context');
   const cacheDir = workspaceDataDirectoryForWorkspace(workspaceRoot);
-  const nativeOptions = {
-    ...options,
-    skippedDirectories: diskWalkSkippedDirectories(workspaceRoot),
-  };
+  const nativeOptions = { ...options, skippedDirectories: [nxCacheDir] };
   // A plugin worker is only asked for files after its host finished walking
   // and wrote the archive, so it loads that rather than walking again.
   const context = (global as any).NX_PLUGIN_WORKER

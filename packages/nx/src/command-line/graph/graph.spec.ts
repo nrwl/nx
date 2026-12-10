@@ -9,6 +9,7 @@ import {
 } from '../../project-graph/project-graph';
 import { createTaskGraph } from '../../tasks-runner/create-task-graph';
 import { allFileData } from '../../utils/all-file-data';
+import { workspaceDataDirectory } from '../../utils/cache-directory';
 import {
   getExpandedTaskInputs,
   isSameOriginLocalRequest,
@@ -29,7 +30,7 @@ vi.mock('../../native', async (importOriginal) => ({
 }));
 vi.mock('../../utils/cache-directory', async () => ({
   ...(await vi.importActual('../../utils/cache-directory')),
-  diskWalkSkippedDirectories: vi.fn(() => ['tmp/nx-cache']),
+  cacheDir: '/root/tmp/nx-cache',
 }));
 vi.mock('../../native/transform-objects', () => ({
   transformProjectGraphForRust: vi.fn((g) => g),
@@ -235,7 +236,7 @@ describe('getExpandedTaskInputs', () => {
       expect.any(String),
       ['libs/myproj/generated/a.json', '!libs/myproj/generated/b.json'],
       ['libs/myproj'],
-      ['tmp/nx-cache']
+      ['/root/tmp/nx-cache', workspaceDataDirectory]
     );
     expect(result).toEqual({
       general: ['libs/myproj/generated/a.json'],
@@ -261,7 +262,7 @@ describe('getExpandedTaskInputs', () => {
         '!libs/myproj/gen/b/x.ts',
       ],
       ['libs/myproj'],
-      ['tmp/nx-cache']
+      ['/root/tmp/nx-cache', workspaceDataDirectory]
     );
   });
 
@@ -295,7 +296,7 @@ describe('getExpandedTaskInputs', () => {
       expect.any(String),
       ['libs/myproj/{a.json', 'libs/myproj/b.json'],
       ['libs/myproj'],
-      ['tmp/nx-cache']
+      ['/root/tmp/nx-cache', workspaceDataDirectory]
     );
   });
 

@@ -64,8 +64,8 @@ pub struct WorkspaceContextOptions {
     /// stream only, never the files: the workspace ignore rules still decide
     /// what enters those.
     pub always_watch: Option<Vec<String>>,
-    /// Workspace-relative directories no disk-backed walk enters, such as a
-    /// relocated Nx cache. Fixed for the context's life.
+    /// Absolute directories no disk-backed walk enters, such as the Nx cache.
+    /// The `cacheDir` argument is skipped too. Fixed for the context's life.
     pub skipped_directories: Option<Vec<String>>,
 }
 
@@ -1175,7 +1175,9 @@ impl WorkspaceContext {
         let batches = Publisher::default();
         #[cfg(not(target_arch = "wasm32"))]
         let events = Publisher::default();
-        let skipped = options.skipped_directories.clone().unwrap_or_default();
+        let mut skipped = options.skipped_directories.clone().unwrap_or_default();
+        skipped.push(cache_dir.clone());
+        let skipped = crate::native::walker::skippable_dirs(&workspace_root_path, &skipped);
 
         #[cfg(not(target_arch = "wasm32"))]
         let (files, ignored, watch) =
@@ -2637,22 +2639,24 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     fn the_index_skips_the_directories_the_context_was_given() {
         let temp = workspace_with(&["tmp/keep.txt", "tmp/nx-cache/h0/code"]);
-        let cache = TempDir::new().unwrap();
         let root = dunce::canonicalize(temp.path()).unwrap();
+        let data = root.join("tmp/data");
         for watch in [true, false] {
             let ctx = WorkspaceContext::new(
                 root.to_string_lossy().to_string(),
-                as_string(&cache),
+                data.to_string_lossy().to_string(),
                 Some(WorkspaceContextOptions {
                     watch: Some(watch),
-                    skipped_directories: Some(vec!["tmp/nx-cache".into()]),
+                    skipped_directories: Some(vec![
+                        root.join("tmp/nx-cache").to_string_lossy().into_owned(),
+                    ]),
                     ..Default::default()
                 }),
             )
             .unwrap();
             assert_eq!(
                 ctx.ignored.skipped_dirs(),
-                ["tmp/nx-cache"],
+                ["tmp/data", "tmp/nx-cache"],
                 "watch: {watch}"
             );
             if watch {

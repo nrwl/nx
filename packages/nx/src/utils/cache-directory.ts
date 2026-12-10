@@ -146,6 +146,22 @@ function absolutePath(root: string, path: string): string {
   }
 }
 
+function cacheDirectory(root: string, cacheDirectory: string | undefined) {
+  const cacheDirFromEnv = process.env.NX_CACHE_DIRECTORY;
+  if (cacheDirFromEnv) {
+    cacheDirectory = cacheDirFromEnv;
+  }
+  if (cacheDirectory) {
+    return ensureTrustedConfiguredDir(
+      absolutePath(root, cacheDirectory),
+      root,
+      'cache'
+    );
+  } else {
+    return defaultCacheDirectory(root);
+  }
+}
+
 function pickCacheDirectory(
   root: string,
   nonNxCacheDirectory: string,
@@ -470,21 +486,8 @@ export function sharedDataDirectory(
  */
 export const cacheDir = sharedDataDirectory(workspaceRoot, 'cache');
 
-/**
- * The configured cache directory, absolute, or `undefined` for the default.
- * Not trust-checked, see `cacheDirectoryForWorkspace`.
- */
-function configuredCacheDirectory(root: string): string | undefined {
-  const configured =
-    process.env.NX_CACHE_DIRECTORY || readCacheDirectoryProperty(root);
-  return configured ? absolutePath(root, configured) : undefined;
-}
-
 export function cacheDirectoryForWorkspace(root: string) {
-  const configured = configuredCacheDirectory(root);
-  return configured
-    ? ensureTrustedConfiguredDir(configured, root, 'cache')
-    : defaultCacheDirectory(root);
+  return cacheDirectory(root, readCacheDirectoryProperty(root));
 }
 
 /**
@@ -494,52 +497,15 @@ export function cacheDirectoryForWorkspace(root: string) {
 export const workspaceDataDirectory =
   workspaceDataDirectoryForWorkspace(workspaceRoot);
 
-/**
- * The configured workspace-data directory, absolute, or `undefined` for the
- * default. Not trust-checked, see `workspaceDataDirectoryForWorkspace`.
- */
-function configuredWorkspaceDataDirectory(
-  workspaceRoot: string
-): string | undefined {
+export function workspaceDataDirectoryForWorkspace(workspaceRoot: string) {
   const configured =
     process.env.NX_WORKSPACE_DATA_DIRECTORY ??
     process.env.NX_PROJECT_GRAPH_CACHE_DIRECTORY;
   return configured !== undefined
-    ? absolutePath(workspaceRoot, configured)
-    : undefined;
-}
-
-export function workspaceDataDirectoryForWorkspace(workspaceRoot: string) {
-  const configured = configuredWorkspaceDataDirectory(workspaceRoot);
-  return configured !== undefined
-    ? ensureTrustedConfiguredDir(configured, workspaceRoot, 'workspace data')
+    ? ensureTrustedConfiguredDir(
+        absolutePath(workspaceRoot, configured),
+        workspaceRoot,
+        'workspace data'
+      )
     : defaultWorkspaceDataDirectory(workspaceRoot);
-}
-
-/**
- * Workspace-relative directories a disk-backed fileset walk never enters: the
- * configured Nx cache and workspace-data locations inside the workspace. One
- * outside the workspace is left out, since no walk reaches it.
- */
-export function diskWalkSkippedDirectories(workspaceRoot: string): string[] {
-  const root = canonicalDir(workspaceRoot);
-  const inside = new Set<string>();
-  // The configured paths, not the trust-checked ones: the check can create
-  // and refuse directories, and this only compares paths.
-  for (const dir of [
-    configuredCacheDirectory(workspaceRoot),
-    configuredWorkspaceDataDirectory(workspaceRoot),
-  ]) {
-    if (dir === undefined) continue;
-    // As written for a dir under a symlinked subdirectory the walk enters,
-    // canonical for one spelled through a symlink to the workspace.
-    for (const [path, from] of [
-      [dir, workspaceRoot],
-      [canonicalDir(dir), root],
-    ]) {
-      const rel = relative(from, path);
-      if (rel && isWithin(path, from)) inside.add(rel.replace(/\\/g, '/'));
-    }
-  }
-  return [...inside];
 }

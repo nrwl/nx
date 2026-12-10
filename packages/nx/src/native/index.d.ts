@@ -767,7 +767,7 @@ export declare const enum EventType {
  * The files an `includeIgnored` fileset group matches on disk, sorted.
  * Given the workspace's project roots, an entry skips projects nested below
  * the one it reads from, as hashing does. `skippedDirectories` are the
- * configured Nx cache and workspace-data locations, which this reads from
+ * Nx cache and workspace-data directories, absolute, which this reads from
  * disk and so must skip itself.
  */
 export declare function expandFilesInput(workspaceRoot: string, globs: Array<string>, projectRoots?: Array<string> | undefined | null, skippedDirectories?: Array<string> | undefined | null): Array<string>
@@ -1714,8 +1714,8 @@ export interface WorkspaceContextOptions {
    */
   alwaysWatch?: Array<string>
   /**
-   * Workspace-relative directories no disk-backed walk enters, such as a
-   * relocated Nx cache. Fixed for the context's life.
+   * Absolute directories no disk-backed walk enters, such as the Nx cache.
+   * The `cacheDir` argument is skipped too. Fixed for the context's life.
    */
   skippedDirectories?: Array<string>
 }

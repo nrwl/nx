@@ -56,7 +56,7 @@ import { allFileData } from '../../utils/all-file-data';
 import { splitArgsIntoNxArgsAndOverrides } from '../../utils/command-line-utils';
 import { expandFilesInput, HashPlanner, openUrl } from '../../native';
 import { transformProjectGraphForRust } from '../../native/transform-objects';
-import { diskWalkSkippedDirectories } from '../../utils/cache-directory';
+import { cacheDir, workspaceDataDirectory } from '../../utils/cache-directory';
 import { getAffectedGraphNodes } from '../affected/affected';
 import { readFileMapCache } from '../../project-graph/nx-deps-cache';
 import { filterUsingGlobPatterns } from '../../hasher/task-hasher';
@@ -1683,9 +1683,11 @@ function expandInputs(
       )
     : expandWorkspaceRoots();
   const projectRoots = depGraphClientResponse.projects.map((p) => p.data.root);
-  const skippedDirectories = diskWalkSkippedDirectories(workspaceRoot);
   const filesExpanded = filesInputs.flatMap((globs) =>
-    expandFilesInput(workspaceRoot, globs, projectRoots, skippedDirectories)
+    expandFilesInput(workspaceRoot, globs, projectRoots, [
+      cacheDir,
+      workspaceDataDirectory,
+    ])
   );
 
   const otherInputsExpanded = otherInputs.map((input) => {

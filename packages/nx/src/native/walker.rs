@@ -388,15 +388,13 @@ where
 // Both want the same thing: every file under a directory, workspace-relative.
 // ---------------------------------------------------------------------------
 
-/// The configured skipped directories a walk can take: plain
-/// workspace-relative paths, as the index compares them by string. An empty,
-/// absolute, `.`, `..` or doubled-`/` entry would name the root, leave it, or
-/// never match, so it is dropped.
-pub(crate) fn skippable_dirs(dirs: &[String]) -> Vec<String> {
+/// The absolute `dirs` inside the workspace, named as a walk lists them, for
+/// a walk to skip. One outside it, or the root itself, is dropped.
+pub(crate) fn skippable_dirs(workspace_root: &Path, dirs: &[String]) -> Vec<String> {
     dirs.iter()
-        .map(|dir| dir.trim_end_matches('/'))
+        .filter_map(|dir| disk_relative_path(workspace_root, Path::new(dir)))
+        .map(|(dir, _)| dir.trim_end_matches('/').to_string())
         .filter(|dir| !dir.is_empty() && is_normalized_disk_root(dir))
-        .map(str::to_string)
         .collect()
 }
 
@@ -580,21 +578,21 @@ mod test {
     use super::*;
 
     #[test]
-    fn only_plain_relative_directories_are_skippable() {
-        let dirs: Vec<String> = [
-            "tmp/nx-cache/",
-            "",
-            ".",
-            "..",
-            "../x",
-            "/var/tmp/x",
-            "tmp/./c",
-            "tmp//c",
-            "a/../b",
-        ]
-        .map(String::from)
-        .to_vec();
-        assert_eq!(skippable_dirs(&dirs), vec!["tmp/nx-cache"]);
+    fn only_directories_inside_the_workspace_are_skippable() {
+        let root = std::env::temp_dir().join("w");
+        let inside = |rel: &str| root.join(rel).to_string_lossy().into_owned();
+        let dirs = vec![
+            inside("tmp/nx-cache"),
+            root.to_string_lossy().into_owned(),
+            inside("../x"),
+            inside("a/../b"),
+            std::env::temp_dir()
+                .join("x")
+                .to_string_lossy()
+                .into_owned(),
+            "tmp/relative".into(),
+        ];
+        assert_eq!(skippable_dirs(&root, &dirs), vec!["tmp/nx-cache"]);
     }
 
     ///
