@@ -1,8 +1,9 @@
 //! `NativePluginWorkerHost`, the JS face of the Rust plugin host: one method
 //! per worker request. Plugin contexts cross as napi values and results come
-//! back built from the worker's bytes. A failure rejects as
-//! `isolation/native-isolated-plugin.ts` expects: an `Error` carrying a
-//! `PluginHostErrorCode`, or the error value the plugin threw.
+//! back built from the worker's bytes. A hook resolves with the worker's
+//! payload, `{ success: false, error }` included; `load` rejects with the
+//! error value the plugin threw. Anything else the host cannot do rejects
+//! with an `Error` carrying a `PluginHostErrorCode`.
 
 use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
