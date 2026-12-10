@@ -422,14 +422,6 @@ fn estimates_come_from_task_history_not_the_host() {
         ready_when: None,
     }];
     let host = Rc::new(FakeHost::default());
-    let asked = Rc::new(RefCell::new(vec![]));
-    let source = {
-        let asked = Rc::clone(&asked);
-        Box::new(move |targets: Vec<TaskTarget>| {
-            asked.borrow_mut().extend(targets);
-            Ok(HashMap::from([("app:build:prod".to_string(), 42.0)]))
-        }) as EstimatesSource
-    };
     let project_graph = Arc::new(project_graph(
         graph
             .tasks
@@ -444,7 +436,7 @@ fn estimates_come_from_task_history_not_the_host() {
         statics,
         None,
         None,
-        Some(source),
+        test_history(&[("app:build:prod", 42.0), ("app:build", 7.0)]),
         Arc::new(FakeCache::default()),
         None,
         None,
@@ -455,14 +447,6 @@ fn estimates_come_from_task_history_not_the_host() {
         .unwrap();
     tokio::task::LocalSet::new().block_on(&runtime, async { o.init().await.unwrap() });
 
-    assert_eq!(
-        *asked.borrow(),
-        vec![TaskTarget {
-            project: "app".into(),
-            target: "build".into(),
-            configuration: Some("prod".into()),
-        }]
-    );
     assert_eq!(
         o.schedule.borrow().estimated_task_timings(),
         &HashMap::from([("app:build:prod".to_string(), 42.0)])
