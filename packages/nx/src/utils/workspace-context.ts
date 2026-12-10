@@ -43,19 +43,20 @@ export function setupWorkspaceContext(
   performance.mark('workspace-context');
   const workspaceDataDirectory =
     workspaceDataDirectoryForWorkspace(workspaceRoot);
-  const nativeOptions = { ...options, nxCacheDir: cacheDir };
   // A plugin worker is only asked for files after its host finished walking
   // and wrote the archive, so it loads that rather than walking again.
   const context = (global as any).NX_PLUGIN_WORKER
     ? WorkspaceContext.fromArchive(
         workspaceRoot,
         workspaceDataDirectory,
-        nativeOptions
+        cacheDir,
+        options
       )
     : new WorkspaceContext(
         workspaceRoot,
         workspaceDataDirectory,
-        nativeOptions
+        cacheDir,
+        options
       );
   workspaceContext = context;
   contextOptions = options;

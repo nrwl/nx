@@ -115,9 +115,12 @@ describe('which constructor a process uses', () => {
 
     await globWithWorkspaceContext('/virtual', ['**/*.ts']);
 
-    expect(fromArchive).toHaveBeenCalledWith('/virtual', '/virtual/.nx', {
-      nxCacheDir: '/virtual/tmp/nx-cache',
-    });
+    expect(fromArchive).toHaveBeenCalledWith(
+      '/virtual',
+      '/virtual/.nx',
+      '/virtual/tmp/nx-cache',
+      undefined
+    );
     expect(cjsNative.WorkspaceContext).not.toHaveBeenCalled();
   });
 
@@ -127,7 +130,8 @@ describe('which constructor a process uses', () => {
     expect(cjsNative.WorkspaceContext).toHaveBeenCalledWith(
       '/virtual',
       '/virtual/.nx',
-      { nxCacheDir: '/virtual/tmp/nx-cache' }
+      '/virtual/tmp/nx-cache',
+      undefined
     );
     expect(fromArchive).not.toHaveBeenCalled();
   });

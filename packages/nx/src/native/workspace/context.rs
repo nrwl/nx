@@ -64,9 +64,6 @@ pub struct WorkspaceContextOptions {
     /// stream only, never the files: the workspace ignore rules still decide
     /// what enters those.
     pub always_watch: Option<Vec<String>>,
-    /// The absolute Nx cache directory. No disk-backed walk enters it, nor
-    /// the `cacheDir` argument.
-    pub nx_cache_dir: Option<String>,
 }
 
 #[napi]
@@ -1135,16 +1132,20 @@ impl<T> Publisher<T> {
 
 #[napi]
 impl WorkspaceContext {
+    /// No disk-backed walk enters `workspace_data_dir` or the absolute
+    /// `cache_directory`, the Nx cache.
     #[napi(constructor)]
     pub fn new(
         workspace_root: String,
-        cache_dir: String,
+        workspace_data_dir: String,
+        cache_directory: Option<String>,
         options: Option<WorkspaceContextOptions>,
     ) -> napi::Result<Self> {
         trace!(?workspace_root);
         Self::build(
             workspace_root,
-            cache_dir,
+            workspace_data_dir,
+            cache_directory,
             options.unwrap_or_default(),
             false,
         )
@@ -1155,11 +1156,18 @@ impl WorkspaceContext {
     #[napi(factory)]
     pub fn from_archive(
         workspace_root: String,
-        cache_dir: String,
+        workspace_data_dir: String,
+        cache_directory: Option<String>,
         options: Option<WorkspaceContextOptions>,
     ) -> napi::Result<Self> {
         trace!(?workspace_root, "from archive");
-        Self::build(workspace_root, cache_dir, options.unwrap_or_default(), true)
+        Self::build(
+            workspace_root,
+            workspace_data_dir,
+            cache_directory,
+            options.unwrap_or_default(),
+            true,
+        )
     }
 
     /// Watching starts before the scan, in this order, on purpose: a write
@@ -1168,6 +1176,7 @@ impl WorkspaceContext {
     fn build(
         workspace_root: String,
         cache_dir: String,
+        nx_cache_dir: Option<String>,
         options: WorkspaceContextOptions,
         trust_archive: bool,
     ) -> napi::Result<Self> {
@@ -1176,7 +1185,7 @@ impl WorkspaceContext {
         #[cfg(not(target_arch = "wasm32"))]
         let events = Publisher::default();
         let mut skipped = vec![cache_dir.clone()];
-        skipped.extend(options.nx_cache_dir.clone());
+        skipped.extend(nx_cache_dir);
         let skipped = crate::native::walker::skippable_dirs(&workspace_root_path, &skipped);
 
         #[cfg(not(target_arch = "wasm32"))]
@@ -1945,7 +1954,7 @@ mod tests {
     }
 
     fn context(root: &TempDir, cache: &TempDir) -> WorkspaceContext {
-        WorkspaceContext::new(as_string(root), as_string(cache), None).unwrap()
+        WorkspaceContext::new(as_string(root), as_string(cache), None, None).unwrap()
     }
 
     fn files_of(ctx: &WorkspaceContext) -> Vec<(String, String)> {
@@ -2131,7 +2140,8 @@ mod tests {
         temp.child("src/c.ts").write_str("c").unwrap();
 
         let loaded =
-            WorkspaceContext::from_archive(as_string(&temp), as_string(&cache), None).unwrap();
+            WorkspaceContext::from_archive(as_string(&temp), as_string(&cache), None, None)
+                .unwrap();
         assert_eq!(files_of(&loaded), recorded);
         assert_eq!(
             loaded.glob(vec!["src/*.(ts|js)".into()], None).unwrap(),
@@ -2144,8 +2154,8 @@ mod tests {
         let temp = workspace_with(&["a.ts", "src/b.ts"]);
         let cache = TempDir::new().unwrap();
 
-        let ctx =
-            WorkspaceContext::from_archive(as_string(&temp), as_string(&cache), None).unwrap();
+        let ctx = WorkspaceContext::from_archive(as_string(&temp), as_string(&cache), None, None)
+            .unwrap();
         assert_eq!(names_of(&ctx), vec!["a.ts", "src/b.ts"]);
     }
 
@@ -2190,7 +2200,7 @@ mod tests {
         let root = as_string(temp);
         let cache_dir = as_string(cache);
         let handle = std::thread::spawn(move || {
-            files_of(&WorkspaceContext::new(root, cache_dir, None).unwrap())
+            files_of(&WorkspaceContext::new(root, cache_dir, None, None).unwrap())
         });
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while waits_started_on(&lock_path) == waits_before {
@@ -2391,7 +2401,8 @@ mod tests {
         assert_ne!(after[0].1, before[0].1);
         // A plugin worker loading the archive now sees the same files.
         let loaded =
-            WorkspaceContext::from_archive(as_string(&temp), as_string(&cache), None).unwrap();
+            WorkspaceContext::from_archive(as_string(&temp), as_string(&cache), None, None)
+                .unwrap();
         assert_eq!(files_of(&loaded), after);
     }
 
@@ -2626,10 +2637,10 @@ mod tests {
         WorkspaceContext::new(
             root.to_string_lossy().to_string(),
             as_string(cache),
+            None,
             Some(WorkspaceContextOptions {
                 watch: Some(true),
                 always_watch: None,
-                ..Default::default()
             }),
         )
         .unwrap()
@@ -2645,9 +2656,9 @@ mod tests {
             let ctx = WorkspaceContext::new(
                 root.to_string_lossy().to_string(),
                 data.to_string_lossy().to_string(),
+                Some(root.join("tmp/nx-cache").to_string_lossy().into_owned()),
                 Some(WorkspaceContextOptions {
                     watch: Some(watch),
-                    nx_cache_dir: Some(root.join("tmp/nx-cache").to_string_lossy().into_owned()),
                     ..Default::default()
                 }),
             )
@@ -3376,10 +3387,10 @@ mod tests {
         let ctx = WorkspaceContext::new(
             root.to_string_lossy().to_string(),
             as_string(&cache),
+            None,
             Some(WorkspaceContextOptions {
                 watch: Some(true),
                 always_watch: Some(vec![".nx/workspace-data/d/server-process.json".into()]),
-                ..Default::default()
             }),
         )
         .unwrap();

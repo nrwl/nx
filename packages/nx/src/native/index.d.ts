@@ -413,12 +413,16 @@ export declare class UltracacheConfigurationStore {
 }
 
 export declare class WorkspaceContext {
-  constructor(workspaceRoot: string, cacheDir: string, options?: WorkspaceContextOptions | undefined | null)
+  /**
+   * No disk-backed walk enters `workspace_data_dir` or the absolute
+   * `cache_directory`, the Nx cache.
+   */
+  constructor(workspaceRoot: string, workspaceDataDir: string, cacheDirectory?: string | undefined | null, options?: WorkspaceContextOptions | undefined | null)
   /**
    * Loads the files the last walk recorded instead of walking. For a
    * process whose host already walked, such as a plugin worker.
    */
-  static fromArchive(workspaceRoot: string, cacheDir: string, options?: WorkspaceContextOptions | undefined | null): WorkspaceContext
+  static fromArchive(workspaceRoot: string, workspaceDataDir: string, cacheDirectory?: string | undefined | null, options?: WorkspaceContextOptions | undefined | null): WorkspaceContext
   get workspaceRoot(): string
   /**
    * Bumped once per applied batch that changed anything. Equal values
@@ -1713,11 +1717,6 @@ export interface WorkspaceContextOptions {
    * what enters those.
    */
   alwaysWatch?: Array<string>
-  /**
-   * The absolute Nx cache directory. No disk-backed walk enters it, nor
-   * the `cacheDir` argument.
-   */
-  nxCacheDir?: string
 }
 
 /** Public NAPI error codes that are for Node */
