@@ -15,6 +15,7 @@ import {
   tmpProjPath,
   uniq,
   updateFile,
+  cypressTaskEnv,
   shouldRunCypressTests,
 } from '@nx/e2e-utils';
 
@@ -91,9 +92,11 @@ describe('Cypress E2E Test runner', () => {
       const { targets } = JSON.parse(runCLI(`show project ${app}-e2e --json`));
       expect(targets['e2e-ci--src/e2e/app.cy.ts'].dependsOn).toEqual([
         { projects: [app], target: 'preview', waitFor: 'ready' },
+        { projects: ['directory:.'], target: 'cypress-install' },
       ]);
       expect(targets['e2e-ci--src/e2e/feature.cy.ts'].dependsOn).toEqual([
         { projects: [app], target: 'preview', waitFor: 'ready', inputs: false },
+        { projects: ['directory:.'], target: 'cypress-install' },
       ]);
 
       expect(runCLI(`lint ${app}-e2e`)).toContain(
@@ -130,7 +133,7 @@ describe('Cypress E2E Test runner', () => {
         // runCLI sets CI, and an undefined value drops it from the child env.
         // Without CI and a TTY, an out-of-sync workspace fails the run.
         const result = runCLI(`e2e ${e2eProject} --skip-sync`, {
-          env: { CI: undefined },
+          env: { ...cypressTaskEnv(), CI: undefined },
         });
         expect(result).toContain(
           `Successfully ran target e2e for project ${e2eProject}`
@@ -184,7 +187,8 @@ describe('env vars', () => {
         );
         try {
           const run1 = runCLI(
-            `e2e ${myapp}-e2e --config \\'{\\"env\\":{\\"cliArg\\":\\"i am from the cli args\\"}}\\'`
+            `e2e ${myapp}-e2e --config \\'{\\"env\\":{\\"cliArg\\":\\"i am from the cli args\\"}}\\'`,
+            { env: cypressTaskEnv() }
           );
           expect(run1).toContain('All specs passed!');
           // tests should not fail because of a config change. The ESM
@@ -219,7 +223,8 @@ export default defineConfig({
           );
 
           const run2 = runCLI(
-            `e2e ${myapp}-e2e --config \\'{\\"env\\":{\\"cliArg\\":\\"i am from the cli args\\"}}\\'`
+            `e2e ${myapp}-e2e --config \\'{\\"env\\":{\\"cliArg\\":\\"i am from the cli args\\"}}\\'`,
+            { env: cypressTaskEnv() }
           );
           expect(run2).toContain('All specs passed!');
 
@@ -247,7 +252,7 @@ export default defineConfig({
           });
         });`
           );
-          const run3 = runCLI(`e2e ${myapp}-e2e`);
+          const run3 = runCLI(`e2e ${myapp}-e2e`, { env: cypressTaskEnv() });
           expect(run3).toContain('All specs passed!');
         } finally {
           restoreServerOptions();
@@ -282,9 +287,13 @@ export default defineConfig({
           `apps/${appName}/cypress.config.ts`
         );
         expect(
-          runCLI(`run ${appName}:component-test ${componentTestArgs}`)
+          runCLI(`run ${appName}:component-test ${componentTestArgs}`, {
+            env: cypressTaskEnv(),
+          })
         ).toContain('All specs passed!');
-        expect(runCLI(`run ${appName}:e2e`)).toContain('All specs passed!');
+        expect(
+          runCLI(`run ${appName}:e2e`, { env: cypressTaskEnv() })
+        ).toContain('All specs passed!');
       }
     },
     TEN_MINS_MS
@@ -316,9 +325,13 @@ export default defineConfig({
             `apps/${appName}/cypress.config.ts`
           );
           expect(
-            runCLI(`run ${appName}:component-test ${componentTestArgs}`)
+            runCLI(`run ${appName}:component-test ${componentTestArgs}`, {
+              env: cypressTaskEnv(),
+            })
           ).toContain('All specs passed!');
-          expect(runCLI(`run ${appName}:e2e`)).toContain('All specs passed!');
+          expect(
+            runCLI(`run ${appName}:e2e`, { env: cypressTaskEnv() })
+          ).toContain('All specs passed!');
         } finally {
           portReleased = await killPorts(port);
         }

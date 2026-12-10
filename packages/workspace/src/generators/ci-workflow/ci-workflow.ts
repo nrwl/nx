@@ -193,7 +193,8 @@ interface Substitutes {
   packageManagerPrefix: string;
   packageManagerPreInstallPrefix: string;
   nxCloudHost: string;
-  hasCypress: boolean;
+  needsCypressInstallStep: boolean;
+  cypressInstallInferred: boolean;
   hasE2E: boolean;
   hasTypecheck: boolean;
   needsPlaywrightInstallStep: boolean;
@@ -238,6 +239,9 @@ function normalizeOptions(
   const hasE2E = hasCypress || hasPlaywright;
   const hasTypecheck = isUsingTsSolutionSetup(tree);
 
+  const cypressInstallInferred =
+    !!hasCypress && inferredCypressInstallReplacesCiStep(nxJson);
+
   const connectedToCloud = isNxCloudUsed(readJson(tree, 'nx.json'));
 
   const mainBranch = deduceDefaultBase();
@@ -276,7 +280,8 @@ function normalizeOptions(
     packageManagerPreInstallPrefix,
     mainBranch,
     packageManagerVersion: packageJson?.packageManager?.split('@')[1],
-    hasCypress,
+    needsCypressInstallStep: hasCypress && !cypressInstallInferred,
+    cypressInstallInferred,
     hasE2E,
     needsPlaywrightInstallStep:
       hasPlaywright && !inferredInstallReplacesCiStep(tree, nxJson),
@@ -307,9 +312,7 @@ function inferredInstallReplacesCiStep(
     return false;
   }
 
-  const registrations = (nxJson.plugins ?? [])
-    .map((plugin) => (typeof plugin === 'string' ? { plugin } : plugin))
-    .filter(({ plugin }) => plugin === '@nx/playwright/plugin');
+  const registrations = getPluginRegistrations(nxJson, '@nx/playwright/plugin');
   return (
     registrations.length > 0 &&
     registrations.every(({ options }: ExpandedPluginConfiguration<any>) => {
@@ -321,6 +324,28 @@ function inferredInstallReplacesCiStep(
       );
     })
   );
+}
+
+function inferredCypressInstallReplacesCiStep(
+  nxJson: NxJsonConfiguration
+): boolean {
+  const registrations = getPluginRegistrations(nxJson, '@nx/cypress/plugin');
+  return (
+    registrations.length > 0 &&
+    registrations.every(
+      ({ options }: ExpandedPluginConfiguration<any>) =>
+        options?.installBinary !== false
+    )
+  );
+}
+
+function getPluginRegistrations(
+  nxJson: NxJsonConfiguration,
+  pluginName: string
+): ExpandedPluginConfiguration<any>[] {
+  return (nxJson.plugins ?? [])
+    .map((plugin) => (typeof plugin === 'string' ? { plugin } : plugin))
+    .filter(({ plugin }) => plugin === pluginName);
 }
 
 function defaultBranchNeedsOriginPrefix(nxJson: NxJsonConfiguration): boolean {
