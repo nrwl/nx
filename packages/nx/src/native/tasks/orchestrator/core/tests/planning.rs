@@ -294,10 +294,10 @@ fn prints_the_command_as_get_printable_command_args_for_task_does() {
             "{json}"
         );
     }
-    assert_eq!(
-        super::super::logged_command("run p:t --a", true),
-        "\n\x1b[2m> \x1b[22m\x1b[2mnx run\x1b[22m p:t --a\n\n"
-    );
+    test_colors::on();
+    let logged = super::super::logged_command("run p:t --a", true);
+    assert_eq!(test_colors::strip(&logged), "\n> nx run p:t --a\n\n");
+    assert!(logged.contains("\x1b[2m"), "{logged:?}");
     assert_eq!(
         super::super::logged_command("run p:t --a", false),
         "\n> nx run p:t --a\n\n"

@@ -69,6 +69,7 @@ mod task_rows;
 mod tests;
 #[cfg(any(windows, test))]
 mod windows_args;
+use super::output::paint;
 use crate::native::tasks::executor_options::run_commands_options;
 pub use batch::BatchGraph;
 use caching::*;
@@ -79,7 +80,6 @@ pub use continuous::{
     SharedCheck, StartOutcome,
 };
 use nx_dotenv::DotEnvFiles;
-use output_style::paint;
 pub(crate) use plan_commands::{JsError, PlanError};
 use plan_commands::{PlanContext, plan_plain_commands};
 pub use run_commands::{CommandsPlan, ForkPlan, LivePids, TaskPlan, kill_live_pids};

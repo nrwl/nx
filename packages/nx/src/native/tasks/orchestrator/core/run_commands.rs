@@ -36,6 +36,7 @@ use super::super::host::TaskStatus;
 use super::JsError;
 use super::Orchestrator;
 use super::output_style::{self, CommandStyle, Prefixer};
+use crate::native::tasks::orchestrator::output::paint;
 
 mod parallel;
 use super::{node_fork, plain_child};
@@ -1116,7 +1117,7 @@ impl Orchestrator {
             return;
         };
         for warning in &plan.warnings {
-            let line = output_style::paint("yellow", warning, self.config.color_supported);
+            let line = paint("yellow", warning, self.config.color_supported);
             tui.append_plain_task_output(id.to_string(), format!("{line}\r\n"));
         }
     }
