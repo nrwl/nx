@@ -304,7 +304,7 @@ impl Orchestrator {
             handle.pids.borrow_mut().insert(pid, false);
             let (this, handle, prefixer) = (Rc::clone(self), Rc::clone(handle), prefixer.clone());
             let (id, stream_output, has_pane) = (id.clone(), plan.stream_output, pane.is_some());
-            self.spawn(async move {
+            self.spawn_task(async move {
                 let stream = match &prefixer {
                     Some(prefixer) => Stream::Prefixed(prefixer),
                     None => Stream::of(stream_output),
@@ -348,7 +348,7 @@ impl Orchestrator {
 
     /// SIGTERM, not awaited, as `terminateRemainingProcesses` sends it
     fn kill_command(self: &Rc<Self>, pid: u32) {
-        self.spawn(async move {
+        self.spawn_task(async move {
             kill_process_tree_graceful(pid as i32, Some(Either::A("SIGTERM".into())), None).await;
         });
     }

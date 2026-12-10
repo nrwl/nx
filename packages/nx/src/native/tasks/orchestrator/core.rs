@@ -270,7 +270,6 @@ struct State {
     shared_tasks: HashMap<TaskIdx, Rc<Cell<bool>>>,
     continuous_tasks_started: usize,
     continuous_seq: usize,
-    panic: Option<String>,
     /// Resolves once the batch the coordinator is running has reported
     running_batch: Option<SharedUnit>,
     /// Tasks whose processes this thread spawns, from their plan until they end
@@ -311,7 +310,16 @@ pub struct Orchestrator {
     state: RefCell<State>,
     wake: Notify,
     stop: Notify,
+    /// Everything `spawn_task` started, which `watch_tasks` drains
+    tasks: RefCell<tokio::task::JoinSet<()>>,
+    /// Wakes `watch_tasks` when the set gains a task
+    spawned: Rc<Notify>,
+    watching: Cell<bool>,
+    /// The first panic among the spawned tasks
+    panic: RefCell<Option<String>>,
 }
+
+const AWAITED_PANIC: &str = "a task it awaited panicked";
 
 pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     payload
@@ -366,6 +374,10 @@ impl Orchestrator {
             batch_pids: LivePids::default(),
             wake: Notify::new(),
             stop: Notify::new(),
+            tasks: RefCell::default(),
+            spawned: Rc::default(),
+            watching: Cell::new(false),
+            panic: RefCell::default(),
         })
     }
 
@@ -416,48 +428,77 @@ impl Orchestrator {
         self.state.borrow().completed.contains_key(&idx)
     }
 
-    /// Spawned so it runs whether or not anything awaits it, like a promise.
-    /// A panic stops the run, and `run()` rejects with it.
-    pub(crate) fn spawn<T: 'static>(
+    /// Runs `f` on the orchestrator thread whether or not anything awaits it,
+    /// like a promise. A panic stops the run, and `run()` rejects with it.
+    pub(crate) fn spawn_task<T: 'static>(
         self: &Rc<Self>,
         f: impl std::future::Future<Output = T> + 'static,
-    ) -> tokio::task::JoinHandle<Result<T, String>> {
-        let this = Rc::clone(self);
-        tokio::task::spawn_local(async move {
-            std::panic::AssertUnwindSafe(f)
-                .catch_unwind()
-                .await
-                .map_err(|payload| {
-                    let message = panic_message(&*payload);
-                    this.record_panic(&message);
-                    message
-                })
-        })
+    ) -> tokio::sync::oneshot::Receiver<T> {
+        if !self.watching.replace(true) {
+            tokio::task::spawn_local(Self::watch_tasks(
+                Rc::downgrade(self),
+                Rc::clone(&self.spawned),
+            ));
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.tasks.borrow_mut().spawn_local(async move {
+            let _ = tx.send(f.await);
+        });
+        self.spawned.notify_one();
+        rx
     }
 
-    /// `spawn`, awaitable many times; awaiters re-panic with the message
+    /// `spawn_task`, awaitable many times. Awaiters panic too, after the task,
+    /// so `run()` sees the task's own message first.
     fn shared<T: Clone + 'static>(
         self: &Rc<Self>,
         f: impl std::future::Future<Output = T> + 'static,
     ) -> Shared<LocalBoxFuture<'static, T>> {
-        let handle = self.spawn(f);
-        async move {
-            match handle.await {
-                Ok(Ok(value)) => value,
-                Ok(Err(message)) => panic!("{message}"),
-                Err(e) => panic!("{e}"),
-            }
-        }
-        .boxed_local()
-        .shared()
+        let rx = self.spawn_task(f);
+        async move { rx.await.unwrap_or_else(|_| panic!("{AWAITED_PANIC}")) }
+            .boxed_local()
+            .shared()
     }
 
-    pub(crate) fn record_panic(&self, message: &str) {
-        self.state
-            .borrow_mut()
-            .panic
-            .get_or_insert_with(|| message.to_string());
-        self.request_stop();
+    /// Reaps spawned tasks, in or out of a run; a panic stops the run. The
+    /// set yields tasks in the order they end. Weak, so it ends with the
+    /// orchestrator.
+    async fn watch_tasks(this: std::rc::Weak<Self>, spawned: Rc<Notify>) {
+        loop {
+            let ended = std::future::poll_fn(|cx| match this.upgrade() {
+                None => std::task::Poll::Ready(None),
+                Some(o) => {
+                    let ended = o.tasks.borrow_mut().poll_join_next(cx);
+                    ended.map(Some)
+                }
+            })
+            .await;
+            match ended {
+                None => return,
+                Some(Some(ended)) => match this.upgrade() {
+                    Some(o) => o.reaped(ended),
+                    None => return,
+                },
+                Some(None) => spawned.notified().await,
+            }
+        }
+    }
+
+    /// Reaps the tasks that already ended
+    fn reap_tasks(&self) {
+        while let Some(ended) = self.tasks.borrow_mut().try_join_next() {
+            self.reaped(ended);
+        }
+    }
+
+    fn reaped(&self, ended: Result<(), tokio::task::JoinError>) {
+        if let Err(e) = ended
+            && e.is_panic()
+        {
+            let message = panic_message(&*e.into_panic());
+            self.panic.borrow_mut().get_or_insert(message);
+            self.request_stop();
+        }
     }
 
     /// Resolves once an in-flight batch has reported its results
@@ -466,11 +507,6 @@ impl Orchestrator {
         if let Some(batch) = batch {
             batch.await;
         }
-    }
-
-    /// The first panic in the run, if any
-    pub fn panic(&self) -> Option<String> {
-        self.state.borrow().panic.clone()
     }
 
     pub fn stop_requested(&self) -> bool {
@@ -504,14 +540,17 @@ impl Orchestrator {
             .filter(|t| t.is_continuous())
             .count();
         self.start_command(discrete + continuous, discrete).await?;
-        let ran = std::panic::AssertUnwindSafe(self.run_to_end(discrete, continuous))
-            .catch_unwind()
-            .await
-            .unwrap_or_else(|payload| {
-                let message = panic_message(&*payload);
-                self.record_panic(&message);
-                Err(anyhow::anyhow!("The task orchestrator panicked: {message}"))
-            });
+        let this = Rc::clone(self);
+        let ran = self
+            .spawn_task(async move { this.run_to_end(discrete, continuous).await })
+            .await;
+        // A panic the watcher has not reaped yet, `run_to_end`'s own included
+        self.reap_tasks();
+        let panic = self.panic.borrow().clone();
+        let ran = match panic {
+            Some(message) => Err(anyhow::anyhow!("The task orchestrator panicked: {message}")),
+            None => ran.expect("run_to_end ended"),
+        };
         let ended = self.end_command().await?;
         match ran {
             Ok(()) => Ok(ended),
@@ -525,13 +564,20 @@ impl Orchestrator {
         self.init().await?;
         let this = Rc::clone(self);
         // Spawned: a stop must not cancel a batch the coordinator awaits
-        let mut loops = self.spawn(async move { this.run_loops(discrete, continuous).await });
+        let mut loops = self.spawn_task(async move { this.run_loops(discrete, continuous).await });
         let stopped = tokio::select! {
             r = &mut loops => {
-                if let Ok(Ok(Err(e))) = r {
+                match r {
                     // The loops left running must start nothing more
-                    self.request_stop();
-                    return Err(e);
+                    Ok(Err(e)) => {
+                        self.request_stop();
+                        return Err(e);
+                    }
+                    // A panic, which `run()` reports
+                    Err(_) => {
+                        self.request_stop();
+                    }
+                    Ok(Ok(())) => {}
                 }
                 false
             }
@@ -543,9 +589,6 @@ impl Orchestrator {
             // A batch reports its stopped tasks; the rest of the loops
             // are left behind, as JS's Promise.race leaves them
             self.running_batch_done().await;
-        }
-        if let Some(message) = self.panic() {
-            anyhow::bail!("The task orchestrator panicked: {message}");
         }
         Ok(())
     }
@@ -661,24 +704,18 @@ impl Orchestrator {
         }
         self.state.borrow_mut().execution.0 = Some(Instant::now());
         let this = Rc::clone(self);
-        let coordinator = self.spawn(async move {
+        let coordinator = self.spawn_task(async move {
             this.execute_coordinator_loop(this.config.do_not_skip_cache, discrete)
                 .await
         });
         let continuous_loops = (0..continuous).map(|_| {
             let this = Rc::clone(self);
-            self.spawn(async move { this.execute_continuous_task_loop(continuous).await })
+            self.spawn_task(async move { this.execute_continuous_task_loop(continuous).await })
         });
         // As `Promise.all`, the first error ends the wait and the rest run on
         let loops = std::iter::once(coordinator)
             .chain(continuous_loops)
-            .map(|handle| async move {
-                match handle.await {
-                    Ok(Ok(result)) => result,
-                    Ok(Err(panic)) => panic!("{panic}"),
-                    Err(e) => Err(e.into()),
-                }
-            });
+            .map(|rx| async move { rx.await.unwrap_or_else(|_| panic!("{AWAITED_PANIC}")) });
         futures::future::try_join_all(loops).await?;
         Ok(())
     }

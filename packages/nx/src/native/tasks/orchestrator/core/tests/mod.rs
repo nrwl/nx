@@ -1850,7 +1850,7 @@ fn stop_a_server_around_its_probe(in_flight: bool) {
         *stop.borrow_mut() = Some(Box::new(move || {
             if in_flight {
                 let this = Rc::clone(&stopping);
-                *spawned.borrow_mut() = Some(stopping.spawn(async move {
+                *spawned.borrow_mut() = Some(stopping.spawn_task(async move {
                     this.request_stop();
                     this.cleanup().await.unwrap();
                 }));
@@ -1860,11 +1860,11 @@ fn stop_a_server_around_its_probe(in_flight: bool) {
         }));
         let this = Rc::clone(&o);
         // As napi's `run` cleans up on a stop while the loops still run
-        let loops = o.spawn(async move { this.run_loops(1, 1).await });
+        let loops = o.spawn_task(async move { this.run_loops(1, 1).await });
         logged(&host, "writeTaskOutput ").await;
         let spawned = cleanup.borrow_mut().take();
         match spawned {
-            Some(cleanup) => cleanup.await.unwrap().unwrap(),
+            Some(cleanup) => cleanup.await.unwrap(),
             None => o.cleanup().await.unwrap(),
         }
         let _ = loops.await;
@@ -2117,4 +2117,47 @@ pub(super) fn project_graph<'a>(
         );
     }
     graph
+}
+
+#[test]
+fn a_shared_task_s_panic_comes_before_its_awaiters() {
+    let (_, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE)],
+        1,
+        false,
+    );
+    block_on(async {
+        let shared = o.shared(async { panic!("boom") });
+        o.spawn_task(shared.clone());
+        o.spawn_task(shared);
+        tokio::time::timeout(Duration::from_secs(5), o.stopped())
+            .await
+            .unwrap();
+        o.reap_tasks();
+    });
+    assert_eq!(o.panic.borrow().as_deref(), Some("boom"));
+}
+
+#[test]
+fn a_panic_outside_a_run_requests_a_stop() {
+    let (_, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE)],
+        1,
+        false,
+    );
+    block_on(async {
+        o.spawn_task(async { panic!("after the run") });
+        tokio::time::timeout(Duration::from_secs(5), o.stopped())
+            .await
+            .unwrap();
+    });
+    assert_eq!(o.panic.borrow().as_deref(), Some("after the run"));
 }

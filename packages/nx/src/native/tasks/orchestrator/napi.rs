@@ -655,12 +655,15 @@ impl TaskOrchestrator {
         let (tx, rx) = oneshot::channel();
         let job: Job = Box::new(move |o| {
             async move {
-                let result = std::panic::AssertUnwindSafe(f(Rc::clone(&o)))
-                    .catch_unwind()
+                // Its own task, so a panic rejects the call rather than leaving it pending
+                let result = tokio::task::spawn_local(f(Rc::clone(&o)))
                     .await
-                    .unwrap_or_else(|payload| {
-                        let message = super::core::panic_message(&*payload);
-                        o.record_panic(&message);
+                    .unwrap_or_else(|e| {
+                        o.request_stop();
+                        let message = match e.try_into_panic() {
+                            Ok(payload) => super::core::panic_message(&*payload),
+                            Err(e) => e.to_string(),
+                        };
                         Err(anyhow::anyhow!("The task orchestrator panicked: {message}"))
                     });
                 let _ = tx.send(result);
