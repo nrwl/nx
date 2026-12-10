@@ -4,12 +4,12 @@
 
 use nx_js_value::is_js_whitespace;
 
-pub(super) enum Node {
+pub(in crate::native::tasks::orchestrator) enum Node {
     Text(String),
     Token(Token),
 }
 
-pub(super) struct Token {
+pub(in crate::native::tasks::orchestrator) struct Token {
     raw: String,
     parts: Vec<Part>,
 }
@@ -19,7 +19,7 @@ enum Part {
     Literal(Vec<Node>),
 }
 
-pub(super) trait Scope {
+pub(in crate::native::tasks::orchestrator) trait Scope {
     type Error;
 
     /// Whether `{name}` or `{name.path}` is a token. A fallback `env.` skips this check
@@ -40,7 +40,7 @@ pub(super) trait Scope {
 const MAX_TOKEN_DEPTH: usize = 64;
 
 #[derive(Debug)]
-pub(super) enum TokenError {
+pub(in crate::native::tasks::orchestrator) enum TokenError {
     /// Fallbacks nested deeper than Rust follows
     TooDeep,
     /// A fallback after a literal, which JS throws on
@@ -56,7 +56,10 @@ impl std::fmt::Display for TokenError {
     }
 }
 
-pub(super) fn parse_tokens(template: &str, scope: &impl Scope) -> Result<Vec<Node>, TokenError> {
+pub(in crate::native::tasks::orchestrator) fn parse_tokens(
+    template: &str,
+    scope: &impl Scope,
+) -> Result<Vec<Node>, TokenError> {
     parse_tokens_at(template, scope, 0)
 }
 
@@ -97,7 +100,10 @@ fn parse_tokens_at(
     Ok(nodes)
 }
 
-pub(super) fn render_tokens<S: Scope>(nodes: &[Node], scope: &S) -> Result<String, S::Error> {
+pub(in crate::native::tasks::orchestrator) fn render_tokens<S: Scope>(
+    nodes: &[Node],
+    scope: &S,
+) -> Result<String, S::Error> {
     let mut rendered = String::new();
     for node in nodes {
         match node {

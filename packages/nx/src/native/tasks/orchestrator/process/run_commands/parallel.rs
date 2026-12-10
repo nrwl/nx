@@ -14,10 +14,11 @@ use crate::native::pseudo_terminal::process_killer::kill_process_tree_graceful;
 use crate::native::tasks::readiness::LogMatcher;
 
 use super::{CommandsPlan, SpawnedTask, Stream};
-use crate::native::tasks::orchestrator::core::output_style::{self, CommandStyle, Prefixer};
-use crate::native::tasks::orchestrator::core::{Orchestrator, plain_child};
+use crate::native::tasks::orchestrator::core::Orchestrator;
 use crate::native::tasks::orchestrator::graph::TaskIdx;
 use crate::native::tasks::orchestrator::host::RunOutcome;
+use crate::native::tasks::orchestrator::output::output_style::{self, CommandStyle, Prefixer};
+use crate::native::tasks::orchestrator::process::plain_child;
 
 /// Each says whether a sibling had failed when it was sent, as JS reads it then
 enum Event {

@@ -4,7 +4,7 @@ use super::*;
 
 impl Orchestrator {
     /// `waitForReadyDependencies`
-    pub(in crate::native::tasks::orchestrator::core) async fn wait_for_ready_dependencies(
+    pub(in crate::native::tasks::orchestrator) async fn wait_for_ready_dependencies(
         self: &Rc<Self>,
         task: TaskIdx,
     ) -> Result<(), ReadinessError> {
@@ -57,7 +57,7 @@ impl Orchestrator {
     }
 
     /// A waiter learns the url of the one ready producer that reported it
-    pub(in crate::native::tasks::orchestrator::core) fn ready_url_env(
+    pub(in crate::native::tasks::orchestrator) fn ready_url_env(
         &self,
         task: TaskIdx,
     ) -> HashMap<String, String> {
@@ -249,7 +249,7 @@ impl Orchestrator {
     }
 
     /// `Waiting for "{producer}" to be ready...`, once per producer
-    pub(in crate::native::tasks::orchestrator::core) async fn log_readiness_holds(
+    pub(in crate::native::tasks::orchestrator) async fn log_readiness_holds(
         &self,
         producer_ids: &[String],
     ) -> anyhow::Result<()> {
@@ -276,7 +276,7 @@ impl Orchestrator {
     }
 
     /// In the task's pane under the TUI, otherwise on stderr
-    pub(in crate::native::tasks::orchestrator::core) async fn print_readiness_message(
+    pub(in crate::native::tasks::orchestrator) async fn print_readiness_message(
         &self,
         id: &str,
         message: &str,
@@ -300,7 +300,7 @@ impl Orchestrator {
     }
 
     /// The producer is outside this graph, so no skip reaches the waiter
-    pub(in crate::native::tasks::orchestrator::core) async fn skip_waiter(
+    pub(in crate::native::tasks::orchestrator) async fn skip_waiter(
         self: &Rc<Self>,
         task: TaskIdx,
         group_id: usize,
@@ -567,7 +567,7 @@ impl Orchestrator {
         }
     }
 
-    pub(in crate::native::tasks::orchestrator::core) fn abort_readiness(
+    pub(in crate::native::tasks::orchestrator) fn abort_readiness(
         &self,
         task: TaskIdx,
         reason: &str,
@@ -589,7 +589,7 @@ impl Orchestrator {
         self.cancel_probe(task);
     }
 
-    pub(in crate::native::tasks::orchestrator::core) fn abort_all_readiness(&self) {
+    pub(in crate::native::tasks::orchestrator) fn abort_all_readiness(&self) {
         let tasks: Vec<TaskIdx> = self.state.borrow().readiness.keys().copied().collect();
         for task in tasks {
             self.abort_readiness(task, "was stopped");
@@ -597,7 +597,7 @@ impl Orchestrator {
     }
 
     /// `failTaskBeforeStart`
-    pub(in crate::native::tasks::orchestrator::core) async fn fail_task_before_start(
+    pub(in crate::native::tasks::orchestrator) async fn fail_task_before_start(
         self: &Rc<Self>,
         task: TaskIdx,
         group_id: usize,
@@ -649,7 +649,7 @@ impl Orchestrator {
 
     /// Waits for the probes, which `abort_all_readiness` cancelled, then
     /// closes the ready-signal server
-    pub(in crate::native::tasks::orchestrator::core) async fn stop_readiness_probes(&self) {
+    pub(in crate::native::tasks::orchestrator) async fn stop_readiness_probes(&self) {
         let runs = std::mem::take(&mut self.state.borrow_mut().probe_runs);
         futures::future::join_all(runs).await;
         let server = self.state.borrow_mut().ready_signal.take();

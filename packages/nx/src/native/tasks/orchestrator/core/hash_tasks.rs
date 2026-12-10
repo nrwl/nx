@@ -34,7 +34,11 @@ impl Orchestrator {
         })
     }
 
-    pub(super) async fn hash_tasks(&self, tasks: &[TaskIdx], rehash: bool) -> anyhow::Result<()> {
+    pub(in crate::native::tasks::orchestrator) async fn hash_tasks(
+        &self,
+        tasks: &[TaskIdx],
+        rehash: bool,
+    ) -> anyhow::Result<()> {
         let start = now_ms();
         let hashed = self.hash_tasks_in_js_or_rust(tasks, rehash).await;
         if let Some(life_cycles) = &self.config.life_cycles {

@@ -13,6 +13,7 @@
 
 mod read;
 mod startup_host;
+pub(super) mod tokens;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -20,12 +21,12 @@ use std::fmt;
 
 use serde_json::Value;
 
-use super::tokens::{Scope, TokenError, parse_tokens, render_tokens};
 use crate::native::tasks::readiness::ReadinessProbeConfig;
 use crate::native::tui::utils::format_duration;
 use nx_js_value::number_to_string;
 use read::{read_env, read_path};
 pub use startup_host::resolve_startup_host;
+use tokens::{Scope, TokenError, parse_tokens, render_tokens};
 
 pub const DEFAULT_READY_TIMEOUT: u32 = 600_000;
 // Node timers take at most a signed 32-bit count of milliseconds

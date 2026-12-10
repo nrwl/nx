@@ -107,8 +107,10 @@ impl ReadySignalServer {
     fn listen(&self) -> std::io::Result<()> {
         use tokio::net::windows::named_pipe::ServerOptions;
         let path = self.path.clone();
-        let mut server =
-            super::pipe_security::create(ServerOptions::new().first_pipe_instance(true), &path)?;
+        let mut server = super::super::process::pipe_security::create(
+            ServerOptions::new().first_pipe_instance(true),
+            &path,
+        )?;
         self.started.set(true);
         let subscriptions = Rc::clone(&self.subscriptions);
         let tasks = Rc::clone(&self.tasks);
@@ -117,7 +119,8 @@ impl ReadySignalServer {
             loop {
                 let connected = server.connect().await;
                 let next = loop {
-                    match super::pipe_security::create(&ServerOptions::new(), &path) {
+                    match super::super::process::pipe_security::create(&ServerOptions::new(), &path)
+                    {
                         Ok(next) => break next,
                         Err(_) => tokio::time::sleep(ACCEPT_RETRY).await,
                     }

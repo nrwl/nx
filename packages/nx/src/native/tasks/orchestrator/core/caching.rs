@@ -266,7 +266,7 @@ impl RemoteCache for JsRemoteCache {
     }
 }
 
-pub(super) async fn blocking<T: Send + 'static>(
+pub(in crate::native::tasks::orchestrator) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
 ) -> anyhow::Result<T> {
     tokio::task::spawn_blocking(work).await?
@@ -334,7 +334,7 @@ pub(super) async fn restore_outputs(
 }
 
 /// A cache hit, before its outputs are restored
-pub(super) struct CacheHit {
+pub(in crate::native::tasks::orchestrator) struct CacheHit {
     code: i32,
     terminal_output: String,
     /// The entry to restore outputs from; remote hits come restored
@@ -346,7 +346,7 @@ impl Orchestrator {
         self.graph.tasks[idx].cache && (self.config.cache_failures || code == 0)
     }
 
-    pub(super) async fn fetch_cache_hits(
+    pub(in crate::native::tasks::orchestrator) async fn fetch_cache_hits(
         &self,
         tasks: &[TaskIdx],
     ) -> anyhow::Result<Vec<(TaskIdx, CacheHit)>> {
@@ -408,7 +408,7 @@ impl Orchestrator {
 
     /// Restores the hits' outputs. `start`: the group to fire `scheduleTask`
     /// (for `schedule`) and `startTasks` in first, in the same round trip
-    pub(super) async fn finalize_cache_hits(
+    pub(in crate::native::tasks::orchestrator) async fn finalize_cache_hits(
         &self,
         mut hits: Vec<(TaskIdx, CacheHit)>,
         start: Option<(usize, &[TaskIdx])>,

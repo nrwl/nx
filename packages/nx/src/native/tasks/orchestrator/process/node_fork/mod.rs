@@ -26,7 +26,7 @@ use super::plain_child::{self, Launch};
 #[cfg(windows)]
 mod relay;
 #[cfg(windows)]
-pub(super) use relay::{channel, fork};
+pub(in crate::native::tasks::orchestrator) use relay::{channel, fork};
 
 #[cfg(unix)]
 type ReadEnd = tokio::net::unix::OwnedReadHalf;
@@ -37,20 +37,20 @@ type ReadEnd = relay::PipeEnd;
 #[cfg(windows)]
 type WriteEnd = relay::PipeEnd;
 
-pub(super) struct NodeChild {
+pub(in crate::native::tasks::orchestrator) struct NodeChild {
     pub child: PlainChild,
     pub messages: IpcReceiver,
     pub sender: IpcSender,
 }
 
-pub(super) struct IpcReceiver(Option<Lines<BufReader<ReadEnd>>>);
+pub(in crate::native::tasks::orchestrator) struct IpcReceiver(Option<Lines<BufReader<ReadEnd>>>);
 
-pub(super) struct IpcSender(Option<WriteEnd>);
+pub(in crate::native::tasks::orchestrator) struct IpcSender(Option<WriteEnd>);
 
 /// A message from the child, kept as the JSON it sent: serde_json rejects a
 /// lone surrogate `JSON.parse` takes, and would sort its keys
 #[derive(Debug)]
-pub(super) struct Message {
+pub(in crate::native::tasks::orchestrator) struct Message {
     pub json: String,
     /// Its `type`, when that is a number
     pub kind: Option<u64>,
@@ -68,7 +68,7 @@ struct Head {
 /// or with all of its output `inherit`ed. Not in a session of its own, as
 /// Node's fork isn't detached.
 #[cfg(unix)]
-pub(super) fn fork(
+pub(in crate::native::tasks::orchestrator) fn fork(
     argv: &[String],
     cwd: &str,
     env: &HashMap<String, String>,

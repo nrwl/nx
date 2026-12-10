@@ -194,7 +194,9 @@ fn append_ancestor_pid(host: &HashMap<String, String>) -> String {
 /// `env` as Node spawns it on Windows: of keys that differ only in case, the
 /// first in sorted order
 #[cfg(any(windows, test))]
-pub(super) fn windows_env(env: &HashMap<String, String>) -> HashMap<String, String> {
+pub(in crate::native::tasks::orchestrator) fn windows_env(
+    env: &HashMap<String, String>,
+) -> HashMap<String, String> {
     let mut entries: Vec<_> = env.iter().collect();
     entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
     let mut seen = std::collections::HashSet::new();
