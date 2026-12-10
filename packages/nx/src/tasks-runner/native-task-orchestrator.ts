@@ -566,11 +566,8 @@ export class NativeTaskOrchestrator {
       if (this.stopRequested) return;
       this.stopRequested = true;
       if (!this.tuiEnabled) {
-        // Before the async cleanup, so new nx processes do not wait on them.
-        // Rust may have claimed any of them
-        for (const task of Object.values(this.taskGraph.tasks)) {
-          if (task.continuous) this.releaseRow(task.id);
-        }
+        // Before the async cleanup, so new nx processes do not wait on them
+        this.native.releaseContinuousRows();
       }
       if (signal === 'SIGINT' && !this.tuiEnabled) {
         // A wrapper like pnpm may return the prompt before cleanup finishes
@@ -622,11 +619,6 @@ export class NativeTaskOrchestrator {
       this.forkJsons.set(key, json);
     }
     return json;
-  }
-
-  // Rust claimed the row; a release only removes this process's claim
-  private releaseRow(taskId: string) {
-    this.native.releaseRow(taskId);
   }
 
   private task(taskId: string): Task {
