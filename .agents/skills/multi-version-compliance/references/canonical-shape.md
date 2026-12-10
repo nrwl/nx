@@ -432,7 +432,7 @@ Not a hand-rolled RegExp (avoid escape bugs). Reference: see how the shared `ass
 ```
 Unsupported version of `<pkg>` detected.
 
-  Installed: <declared-range-as-written-in-package.json>
+  Installed: <installed-version-or-declared-specifier>
   Supported: >= <floor>
 
 Update `<pkg>` to <floor> or higher.
@@ -440,7 +440,7 @@ Update `<pkg>` to <floor> or higher.
 
 Two notes:
 
-- The `Installed:` line preserves the **original declared range** (e.g., `~20.3.0`), not the cleaned semver. `assertSupportedPackageVersion` passes `declared` through to `throwForUnsupportedVersion`.
+- The `Installed:` line shows the installed version when the declaration admits it: the version satisfies the declared range, or the declaration has no range (a `file:`, `link:` or `workspace:` specifier). Otherwise it shows the declared specifier (e.g., `~20.3.0`), not the cleaned semver.
 - Do not add an "above ceiling" branch to this message. Above-ceiling is silent fallthrough.
 
 ## Peer dep alignment
