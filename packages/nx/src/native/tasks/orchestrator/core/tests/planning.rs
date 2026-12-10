@@ -305,7 +305,7 @@ fn prints_the_command_as_get_printable_command_args_for_task_does() {
 }
 
 #[test]
-fn rust_traces_run_commands_warnings() {
+fn rust_warns_of_run_commands_warnings_as_logger_warn_does() {
     let warning = |id: &str| {
         format!(
             "Option \"obj\" was not forwarded to the command for {id} because its value is an object or array. Use \"args\" to pass extra values to the command."
@@ -320,9 +320,8 @@ fn rust_traces_run_commands_warnings() {
             run_commands_options: HashMap::from([(id.to_string(), options.to_string())]),
             ..Default::default()
         };
-        let traced = Traced::default();
-        let _guard = traced.capture();
-        let host = run_on(host, Arc::default(), false, false, &[(id, NONE)], 1, false);
+        let (host, warned) =
+            warned(|| run_on(host, Arc::default(), false, false, &[(id, NONE)], 1, false));
         let calls: Vec<(String, Value)> = host.calls.borrow().clone();
         let printed: Vec<Value> = calls
             .iter()
@@ -343,7 +342,7 @@ fn rust_traces_run_commands_warnings() {
             ],
         };
         assert_eq!(printed, want, "{id}");
-        assert!(traced.messages().contains(&warning(id)), "{id}");
+        assert_eq!(warned, [warning(id)], "{id}");
     }
 }
 
@@ -377,9 +376,8 @@ fn a_run_commands_task_fails_with_what_js_throws() {
                 run_commands_options: HashMap::from([(id.to_string(), input)]),
                 ..Default::default()
             };
-            let traced = Traced::default();
-            let _guard = traced.capture();
-            let host = run_on(host, Arc::default(), false, false, &[(id, NONE)], 1, false);
+            let (host, warned) =
+                warned(|| run_on(host, Arc::default(), false, false, &[(id, NONE)], 1, false));
             let calls: Vec<(String, Value)> = host.calls.borrow().clone();
             let printed: Vec<Value> = calls
                 .iter()
@@ -394,7 +392,7 @@ fn a_run_commands_task_fails_with_what_js_throws() {
                 let warning = format!(
                     "Option \"obj\" was not forwarded to the command for {id} because its value is an object or array. Use \"args\" to pass extra values to the command."
                 );
-                assert!(traced.messages().contains(&warning), "{id}");
+                assert_eq!(warned, [warning], "{id}");
             }
             want.push(json!({ "message": message, "error": true }));
             assert_eq!(printed, want, "{id}");
@@ -486,8 +484,6 @@ fn a_run_commands_task_reports_a_missing_env_file_as_its_run_does() {
 
 #[test]
 fn a_missing_env_file_keeps_the_warnings_and_prefix_of_its_run() {
-    let traced = Traced::default();
-    let _guard = traced.capture();
     let printed = |parallel: bool, env: &[(&str, &str)]| {
         let workspace = tempfile::tempdir().unwrap();
         let missing = workspace.path().join("missing.env");
@@ -530,8 +526,8 @@ fn a_missing_env_file_keeps_the_warnings_and_prefix_of_its_run() {
         (calls, message)
     };
     // `runCommands` warns before its `try` builds the env
-    let (calls, message) = printed(true, &[]);
-    assert!(traced.messages().iter().any(|m| m.contains("obj")));
+    let ((calls, message), warned) = warned(|| printed(true, &[]));
+    assert!(warned.iter().any(|m| m.contains("obj")), "{warned:?}");
     let thrown = calls
         .iter()
         .any(|c| c["message"].as_str().is_some_and(|m| m.ends_with(&message)));

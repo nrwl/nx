@@ -751,11 +751,12 @@ pub fn db_cache_enabled(colors: bool, tui: bool) {
     if tui || !matches!(var.as_deref(), Ok("0" | "false")) {
         return;
     }
-    let text = paint(
-        "bold",
-        &paint("yellow", REJECT_UNKNOWN_LOCAL_CACHE, colors),
-        colors,
-    );
+    logger_warn(REJECT_UNKNOWN_LOCAL_CACHE, colors);
+}
+
+/// `logger.warn`
+pub fn logger_warn(message: &str, colors: bool) {
+    let text = paint("bold", &paint("yellow", message, colors), colors);
     crate::native::terminal::send(vec![crate::native::terminal::Piece::Text {
         text: format!("{text}\n").into_bytes(),
         stderr: true,
