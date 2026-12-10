@@ -17,7 +17,7 @@ use tracing::{debug, trace};
 
 use crate::native::hasher::hash_file_path;
 use crate::native::tasks::hashers::{DiskListing, Source};
-use crate::native::walker::{DiskWalkIgnores, PathPredicate, read_directory, seed_walk};
+use crate::native::walker::{DiskWalkIgnores, PathPredicate, read_directory};
 use crate::native::workspace::files_hashing::GatheredHashes;
 
 /// Whether the watch delivers events for a workspace-relative directory.
@@ -345,7 +345,7 @@ impl IgnoredIndex {
                 return false;
             }
             let generation = self.generation.load(Ordering::Acquire);
-            let Some(seeded) = seed_walk(workspace_root, dir, &self.skipped_dirs()) else {
+            let Some(seeded) = self.seed(workspace_root, dir) else {
                 trace!("not listing {dir:?}: it could not be read");
                 return false;
             };
@@ -382,7 +382,7 @@ impl IgnoredIndex {
             if self.leaves_the_workspace(workspace_root, dir) {
                 return None;
             }
-            let mut files = seed_walk(workspace_root, dir, &self.skipped_dirs())?;
+            let mut files = self.seed(workspace_root, dir)?;
             files.sort_unstable();
             files.dedup();
             return Some(files);
@@ -439,7 +439,7 @@ impl IgnoredIndex {
     /// first time and keeping it current from events after. Otherwise, and
     /// for a directory nothing tracks, the disk is read and not remembered.
     /// `None` only when `dir` cannot be read at all. A disk read does not
-    /// enter the directories in `skip`; no walk enters those `skip()` named.
+    /// enter the directories in `skip`, nor a directory this index skips.
     pub(crate) fn files_under(
         &self,
         workspace_root: &Path,
@@ -471,9 +471,31 @@ impl IgnoredIndex {
             }
             trace!("no listing for {dir:?}; reading it from disk instead");
         }
-        let mut skip = skip.to_vec();
-        skip.extend(self.skipped_dirs());
+        self.read(workspace_root, dir, accept, skip)
+    }
+
+    /// Every file under `dir` that `accept` admits, read from disk without
+    /// entering `skip` or a skipped directory. Every walk this index starts
+    /// goes through here, or through `listing` for a batch.
+    fn read(
+        &self,
+        workspace_root: &Path,
+        dir: &str,
+        accept: PathPredicate,
+        skip: &[String],
+    ) -> Option<Vec<String>> {
+        let skip: Vec<String> = skip.iter().chain(&self.skipped).cloned().collect();
         read_directory(workspace_root, dir, accept, &skip)
+    }
+
+    /// Every file under `dir`, for adopting it as a listing. A directory that
+    /// does not exist yet is empty rather than missing, so tracking one
+    /// before its task writes it is not an error.
+    fn seed(&self, workspace_root: &Path, dir: &str) -> Option<Vec<String>> {
+        if std::fs::symlink_metadata(workspace_root.join(dir)).is_err() {
+            return Some(Vec::new());
+        }
+        self.read(workspace_root, dir, &|_| true, &[])
     }
 
     /// A reported write or creation. Under a listed prefix a file becomes a
@@ -502,12 +524,9 @@ impl IgnoredIndex {
             // root event would re-walk everything on every report.
             if listed
                 && !path.is_empty()
-                && let Some(seeded) = seed_walk(workspace_root, path, &self.skipped_dirs())
+                && let Some(seeded) = self.seed(workspace_root, path)
             {
-                let mut members = self.members.write();
-                if self.is_listed(path) {
-                    self.replace_under(&mut members, path, seeded);
-                }
+                self.replace_under(&mut self.members.write(), path, seeded);
             }
             return;
         }
@@ -520,14 +539,8 @@ impl IgnoredIndex {
             self.forget(path);
             return;
         }
-        // Under its own path, so the delete event for it finds it. Checked
-        // again under the lock, since `skip` may have dropped the listing.
-        let mut members = self.members.write();
-        if listed
-            && self.is_listed(path)
-            && self.is_tracked(path)
-            && members.insert(path.to_string())
-        {
+        // Under its own path, so the delete event for it finds it.
+        if listed && self.members.write().insert(path.to_string()) {
             self.membership.fetch_add(1, Ordering::AcqRel);
         }
     }
@@ -585,11 +598,8 @@ impl IgnoredIndex {
         self.generation.fetch_add(1, Ordering::AcqRel);
         let listed: Vec<String> = self.listed.read().iter().cloned().collect();
         for prefix in listed {
-            if let Some(seeded) = seed_walk(workspace_root, &prefix, &self.skipped_dirs()) {
-                let mut members = self.members.write();
-                if self.is_listed(&prefix) {
-                    self.replace_under(&mut members, &prefix, seeded);
-                }
+            if let Some(seeded) = self.seed(workspace_root, &prefix) {
+                self.replace_under(&mut self.members.write(), &prefix, seeded);
             }
         }
         let tracked: Vec<String> = self.tracked.read().iter().cloned().collect();
@@ -737,8 +747,8 @@ impl IgnoredIndex {
         Some(hash)
     }
 
-    /// Reads straight from disk like `Source::fileset_reading_disk`, but never
-    /// enters a directory this index skips. Tracks nothing.
+    /// A source that reads the disk through `files_under_in` uncached, so it
+    /// never enters a directory this index skips and tracks nothing.
     pub(crate) fn disk_source<'a>(
         &'a self,
         workspace_root: &'a Path,

@@ -557,17 +557,6 @@ pub(crate) fn read_directory(
     walk_files(&start, workspace_root, accept, skip).ok()
 }
 
-/// Every file under `dir`, for the index adopting it as a listing. A
-/// directory that does not exist yet is empty rather than missing, so
-/// tracking one before its task writes it is not an error. Directories in
-/// `skip` are not entered.
-pub(crate) fn seed_walk(workspace_root: &Path, dir: &str, skip: &[String]) -> Option<Vec<String>> {
-    if std::fs::symlink_metadata(workspace_root.join(dir)).is_err() {
-        return Some(Vec::new());
-    }
-    read_directory(workspace_root, dir, &|_| true, skip)
-}
-
 #[cfg(test)]
 mod test {
     use std::{assert_eq, vec};
@@ -944,7 +933,7 @@ nested/child-two/
             temp.child(file).write_str("").unwrap();
         }
 
-        let mut files = seed_walk(temp.path(), "", &[]).unwrap();
+        let mut files = read_directory(temp.path(), "", &|_| true, &[]).unwrap();
         files.sort();
         assert_eq!(files, vec!["_tmp_notes.txt", "keep.ts"]);
     }
