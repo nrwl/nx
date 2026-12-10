@@ -115,9 +115,9 @@ pub struct ProjectConfiguration<R = String> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub release: Option<ProjectReleaseConfiguration>,
+    pub release: Option<Box<ProjectReleaseConfiguration>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub metadata: Option<ProjectMetadata>,
+    pub metadata: Option<Box<ProjectMetadata>>,
     /// Keys project.json files carry that the TS type does not declare,
     /// such as `$schema`.
     #[serde(flatten)]
@@ -476,9 +476,9 @@ pub struct TargetConfiguration {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ultracache: Option<TargetUltracacheSettings>,
+    pub ultracache: Option<Box<TargetUltracacheSettings>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub metadata: Option<TargetMetadata>,
+    pub metadata: Option<Box<TargetMetadata>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parallelism: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
