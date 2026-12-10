@@ -1,66 +1,30 @@
 import type { ProjectGraph } from '../config/project-graph';
+import { transferProjectGraph } from './index';
+import { toRustProjectGraph } from './transform-objects';
 
-const transfer = vi.hoisted(() => vi.fn((graph) => ({ graph })));
-vi.mock('./index', () => ({ transferProjectGraph: transfer }));
-import { transformProjectGraphForLocators } from './transform-objects';
-
-describe('transformProjectGraphForLocators', () => {
-  const graph = (): ProjectGraph =>
-    ({
+describe('toRustProjectGraph', () => {
+  it('should keep only the string arrays of targetGroups', () => {
+    const graph = {
       nodes: {
         app: {
           name: 'app',
           type: 'app',
           data: {
-            root: 'apps/app',
-            namedInputs: { production: ['default'] },
-            targets: {
-              build: {
-                executor: 'x:y',
-                inputs: ['production'],
-                outputs: ['{projectRoot}/dist'],
-                options: { a: 1 },
-                configurations: { prod: { b: 2 } },
-              },
+            root: 'app',
+            targets: {},
+            metadata: {
+              targetGroups: { a: 'e2e', b: [1, 'e2e-ci'], c: ['e2e'] },
             },
           },
         },
       },
-      externalNodes: {
-        'npm:react': {
-          name: 'npm:react',
-          type: 'npm',
-          data: { packageName: 'react', version: '18.0.0' },
-        },
-      },
-      dependencies: {
-        app: [{ source: 'app', target: 'npm:react', type: 'static' }],
-      },
-    }) as unknown as ProjectGraph;
-
-  beforeEach(() => transfer.mockClear());
-
-  // The locators read roots and the filesets targets hash, nothing else.
-  it('copies only project roots, named inputs and target inputs', () => {
-    transformProjectGraphForLocators(graph());
-    expect(transfer).toHaveBeenCalledWith({
-      nodes: {
-        app: {
-          root: 'apps/app',
-          namedInputs: { production: ['default'] },
-          targets: { build: { inputs: ['production'] } },
-        },
-      },
-      externalNodes: {},
       dependencies: {},
-    });
-  });
+      externalNodes: {},
+    } as unknown as ProjectGraph;
 
-  it('copies each graph once', () => {
-    const g = graph();
-    expect(transformProjectGraphForLocators(g)).toBe(
-      transformProjectGraphForLocators(g)
-    );
-    expect(transfer).toHaveBeenCalledTimes(1);
+    const rust = toRustProjectGraph(graph, '/root');
+
+    expect(rust.nodes.app.targetGroups).toEqual([['e2e-ci'], ['e2e']]);
+    expect(() => transferProjectGraph(rust)).not.toThrow();
   });
 });

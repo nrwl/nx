@@ -165,13 +165,12 @@ export function toRustProjectGraph(
         ),
       };
     }
-    const targetGroups = projectNode.data.metadata?.targetGroups;
     nodes[projectName] = {
       root: projectNode.data.root,
       namedInputs: projectNode.data.namedInputs,
       targets,
       tags: projectNode.data.tags,
-      targetGroups: targetGroups && Object.values(targetGroups),
+      targetGroups: stringArrays(projectNode.data.metadata?.targetGroups),
     };
     if (graph.dependencies[projectName]) {
       dependencies[projectName] = [];
@@ -234,6 +233,16 @@ function knownReadyWhenKeys(readyWhen: unknown): Target['readyWhen'] {
     }
   }
   return known as Target['readyWhen'];
+}
+
+/** Plugins write `targetGroups`, so a malformed group is dropped, not thrown on */
+function stringArrays(groups: unknown): string[][] | undefined {
+  if (typeof groups !== 'object' || groups === null) {
+    return undefined;
+  }
+  return Object.values(groups)
+    .filter(Array.isArray)
+    .map((group) => group.filter((t) => typeof t === 'string'));
 }
 
 function stringOrUndefined(value: unknown): string | undefined {
