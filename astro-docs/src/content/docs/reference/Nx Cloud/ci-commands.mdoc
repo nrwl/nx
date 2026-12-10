@@ -1,17 +1,33 @@
 ---
 title: 'Nx Cloud CI commands'
-description: 'Reference for the nx-cloud commands your CI pipeline runs: start-ci-run, start-workers, stop-all-workers, record, validate, and self-healing CI.'
+description: 'Reference for the nx-cloud commands that connect your own CI provider to Nx Cloud: start-ci-run, start-workers, stop-all-workers, record, validate, and self-healing CI.'
 filter: 'type:References'
 ---
 
-These `nx-cloud` commands run inside your CI pipeline, on [Nx Cloud CI](/docs/features/ci-features#run-ci-on-nx-cloud) or on your own CI provider.
-They start a CI run on Nx Cloud, start and stop the workers that run your [distributed tasks](/docs/features/ci-features/distribute-task-execution), record steps that aren't Nx tasks, and run [self-healing CI](/docs/features/ci-features/self-healing-ci).
+These `nx-cloud` commands connect a pipeline on your own CI provider, such as GitHub Actions, to Nx Cloud.
+They start a CI run, start and stop the workers that run your [distributed tasks](/docs/features/ci-features/distribute-task-execution), record steps that aren't Nx tasks, and run [self-healing CI](/docs/features/ci-features/self-healing-ci).
 Your CI configuration calls them, so you rarely run them on your own machine.
+
+On [Nx Cloud CI](/docs/features/ci-features#run-ci-on-nx-cloud), you don't need most of them.
+Nx Cloud starts the run, starts the workers a job names with `workers:` in its [CI configuration file](/docs/reference/nx-cloud/ci-config), and runs self-healing CI by itself.
+Only `record` is useful there too, plus `validate` for checking launch template files.
+
+| Command                               | Your own CI provider                                               | Nx Cloud CI                                        |
+| ------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------- |
+| `start-ci-run`, `start-workers`       | Run one of them at the start of the main job                       | Not needed                                         |
+| `start-worker`                        | Runs on each worker when you bring your own compute                | Not needed                                         |
+| `stop-all-workers`, `complete-ci-run` | Only with `start-ci-run --require-explicit-completion`             | Not needed                                         |
+| `cleanup`                             | After running `start-ci-run` or `start-workers` locally by mistake | Not needed                                         |
+| `record`                              | Wraps a step that isn't an Nx task                                 | Wraps a step that isn't an Nx task                 |
+| `validate`                            | Checks a launch template, in CI or on your machine                 | Checks a launch template, in CI or on your machine |
+| `fix-ci`                              | A last step that runs even when earlier steps fail                 | Not needed                                         |
 
 For the commands you run yourself, see the [Nx Cloud CLI reference](/docs/reference/nx-cloud-cli).
 `start-workers` reads its settings from the [CI configuration file](/docs/reference/nx-cloud/ci-config).
 
 ## `nx-cloud start-ci-run`
+
+Only on your own CI provider: on Nx Cloud CI, Nx Cloud starts the run itself.
 
 `start-ci-run` configures a CI run through CLI flags. To keep your configuration in a versioned file, use [`start-workers`](#nx-cloud-start-workers) with a [`.nx/pipelines/ci.yaml`](/docs/reference/nx-cloud/ci-config) file instead.
 
@@ -249,6 +265,8 @@ nx affected -t build --no-agents
 
 ## `nx-cloud start-workers`
 
+Only on your own CI provider: on Nx Cloud CI, a job starts its workers with `workers:` in the CI configuration file.
+
 Invoke `npx nx-cloud start-workers` at the beginning of your main job to provision the [Workers](/docs/features/ci-features/distribute-task-execution) that run your distributed tasks.
 `start-nx-agents` is a deprecated alias of this command.
 
@@ -462,6 +480,8 @@ npx nx-cloud validate io-violations .nx/workspace-data/sandbox-reports/<branch>/
 For the fix workflow, see [improve cache inputs and outputs](/docs/kb/improve-cache-inputs-outputs).
 
 ## `nx-cloud fix-ci`
+
+Only on your own CI provider: Nx Cloud CI runs self-healing CI without this step.
 
 Run [self-healing CI](/docs/features/ci-features/self-healing-ci) for the current CI pipeline execution.
 The command asks Nx Cloud which failures need fixing, runs the AI agent against them, and reports the resulting fix back to the pipeline.
