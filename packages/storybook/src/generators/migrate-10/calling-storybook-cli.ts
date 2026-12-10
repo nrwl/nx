@@ -8,6 +8,7 @@ import {
 } from '@nx/devkit';
 import { execSync } from 'child_process';
 import { join } from 'path';
+import { getStorybookDlxCommand } from '../../utils/storybook-cli';
 import { Schema } from './schema';
 
 export function callUpgrade(
@@ -29,7 +30,7 @@ export function callUpgrade(
     const nxVersions = readNxDependencyVersions();
     try {
       execSync(
-        `${pm.dlx} storybook@${storybookMajor} upgrade ${
+        `${getStorybookDlxCommand()} storybook@${storybookMajor} upgrade ${
           schema.autoAcceptAllPrompts ? '--yes' : ''
         }`,
         {
