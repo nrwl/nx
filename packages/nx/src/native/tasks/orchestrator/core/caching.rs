@@ -753,9 +753,9 @@ pub fn db_cache_enabled(colors: bool, tui: bool) {
     if tui || !matches!(var.as_deref(), Ok("0" | "false")) {
         return;
     }
-    let text = super::output_style::paint(
+    let text = paint(
         "bold",
-        &super::output_style::paint("yellow", REJECT_UNKNOWN_LOCAL_CACHE, colors),
+        &paint("yellow", REJECT_UNKNOWN_LOCAL_CACHE, colors),
         colors,
     );
     crate::native::terminal::send(vec![crate::native::terminal::Piece::Text {

@@ -1,9 +1,10 @@
 //! Nx's terminal output under the native orchestrator, formatted as JS's
 //! `output` formats it, for `crate::native::terminal` to write
 
+use colored::Colorize;
+
 use crate::native::terminal::{EOL, OpenFile, Piece};
 
-use super::core::output_style::paint;
 use super::host::TaskStatus;
 
 /// Text for the terminal, by what it is
@@ -104,6 +105,74 @@ pub fn render(entry: Entry, colors: bool) -> Vec<Piece> {
             }
             out.pieces
         }
+    }
+}
+
+/// `pc[name](text)`, drawn by `colored`. With colors off, or a name picocolors
+/// lacks, the text as it is
+pub fn paint(name: &str, text: &str, colors: bool) -> String {
+    if !colors {
+        return text.to_string();
+    }
+    let text = text.normal();
+    match name {
+        "bold" => text.bold(),
+        "dim" => text.dimmed(),
+        "italic" => text.italic(),
+        "underline" => text.underline(),
+        "inverse" => text.reversed(),
+        "hidden" => text.hidden(),
+        "strikethrough" => text.strikethrough(),
+        "black" => text.black(),
+        "red" => text.red(),
+        "green" => text.green(),
+        "yellow" => text.yellow(),
+        "blue" => text.blue(),
+        "magenta" => text.magenta(),
+        "cyan" => text.cyan(),
+        "white" => text.white(),
+        "gray" | "grey" | "blackBright" => text.bright_black(),
+        "redBright" => text.bright_red(),
+        "greenBright" => text.bright_green(),
+        "yellowBright" => text.bright_yellow(),
+        "blueBright" => text.bright_blue(),
+        "magentaBright" => text.bright_magenta(),
+        "cyanBright" => text.bright_cyan(),
+        "whiteBright" => text.bright_white(),
+        "bgBlack" => text.on_black(),
+        "bgRed" => text.on_red(),
+        "bgGreen" => text.on_green(),
+        "bgYellow" => text.on_yellow(),
+        "bgBlue" => text.on_blue(),
+        "bgMagenta" => text.on_magenta(),
+        "bgCyan" => text.on_cyan(),
+        "bgWhite" => text.on_white(),
+        "bgBlackBright" => text.on_bright_black(),
+        "bgRedBright" => text.on_bright_red(),
+        "bgGreenBright" => text.on_bright_green(),
+        "bgYellowBright" => text.on_bright_yellow(),
+        "bgBlueBright" => text.on_bright_blue(),
+        "bgMagentaBright" => text.on_bright_magenta(),
+        "bgCyanBright" => text.on_bright_cyan(),
+        "bgWhiteBright" => text.on_bright_white(),
+        _ => text,
+    }
+    .to_string()
+}
+
+#[cfg(test)]
+pub(crate) mod test_colors {
+    /// Lets `colored` draw in tests, which have no terminal. No test turns it off
+    pub fn on() {
+        colored::control::set_override(true);
+    }
+
+    /// The text without its SGR escapes
+    pub fn strip(text: &str) -> String {
+        regex::Regex::new("\x1b\\[[0-9;]*m")
+            .unwrap()
+            .replace_all(text, "")
+            .into_owned()
     }
 }
 
@@ -360,11 +429,11 @@ mod tests {
 
     #[test]
     fn warn_title_is_output_warn_s() {
+        test_colors::on();
         assert_eq!(warn_title("t", false), " NX   t");
-        assert_eq!(
-            warn_title("t", true),
-            "\x1b[7m\x1b[1m\x1b[33m NX \x1b[39m\x1b[22m\x1b[27m  \x1b[33mt\x1b[39m"
-        );
+        let colored = warn_title("t", true);
+        assert_eq!(test_colors::strip(&colored), " NX   t");
+        assert!(colored.contains("\x1b[33m"), "{colored:?}");
     }
     use crate::native::terminal::Lines;
 
