@@ -321,7 +321,8 @@ function normalizeTargets(
 
     targetErrorMessage.push(
       ...validateTargetReadyWhen(
-        target.readyWhen,
+        // Tasks of other targets never read it
+        target.continuous === true ? target.readyWhen : undefined,
         project.name ?? project.root,
         project.root,
         targetName,
