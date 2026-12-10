@@ -9,7 +9,7 @@ use crate::native::tasks::running_tasks_service::TaskReadiness;
 use crate::native::tasks::task_history::NxTaskHistory;
 use crate::native::tasks::types::TaskGraphEdge;
 
-use super::graph::{IndexedTaskGraph, RemainingGraph, TaskIdx};
+use super::graph::{EdgeKind, IndexedTaskGraph, PerTask, RemainingGraph, TaskIdx};
 use crate::native::tasks::types::Task;
 
 #[cfg(test)]
@@ -82,14 +82,14 @@ pub struct TasksSchedule {
     graph: Arc<IndexedTaskGraph>,
     not_scheduled: RemainingGraph,
     /// `reverseTaskDeps`: a completed task's own entry is dropped
-    reverse_deps: Vec<Option<Vec<TaskIdx>>>,
+    reverse_deps: PerTask<Option<Vec<TaskIdx>>>,
     scheduled_batches: VecDeque<ScheduledBatch>,
     scheduled_tasks: Vec<TaskIdx>,
     running: HashSet<TaskIdx>,
     /// Continuous tasks with ready edges, queued but not spawned; their
     /// dependents stay unreleased
     pending_start: HashSet<TaskIdx>,
-    completed: Vec<bool>,
+    completed: PerTask<bool>,
     readiness: HashMap<String, Readiness>,
     /// Probed producers by task id, read from the full graph
     probed_producers: HashMap<String, Vec<String>>,
@@ -109,12 +109,12 @@ impl TasksSchedule {
         let n = graph.len();
         Self {
             not_scheduled: RemainingGraph::new(&graph),
-            reverse_deps: graph.reverse_deps.iter().cloned().map(Some).collect(),
+            reverse_deps: graph.indices().map(|i| Some(graph.dependents(i))).collect(),
             scheduled_batches: VecDeque::new(),
             scheduled_tasks: vec![],
             running: HashSet::new(),
             pending_start: HashSet::new(),
-            completed: vec![false; n],
+            completed: PerTask(vec![false; n]),
             readiness: HashMap::new(),
             probed_producers,
             task_history,
@@ -131,7 +131,7 @@ impl TasksSchedule {
 
     /// What `init` reads: task history timings and project dependency counts
     pub fn init(&mut self, project_dependencies: HashMap<String, f64>) -> anyhow::Result<()> {
-        let targets = self.graph.tasks.iter().map(|t| t.target.clone()).collect();
+        let targets = self.graph.tasks().map(|t| t.target.clone()).collect();
         self.estimated_task_timings = self.task_history.get_estimated_task_timings(targets)?;
         self.project_dependencies = project_dependencies;
         Ok(())
@@ -173,10 +173,8 @@ impl TasksSchedule {
         // A task is only listed as a dependent of its own dependencies
         for &idx in ids {
             let graph = &self.graph;
-            for &dep in graph.dep_idx[idx]
-                .iter()
-                .chain(&graph.continuous_dep_idx[idx])
-            {
+            let deps = graph.deps(idx, EdgeKind::Dependency);
+            for dep in deps.chain(graph.deps(idx, EdgeKind::Continuous)) {
                 if let Some(dependents) = self.reverse_deps[dep].as_mut() {
                     dependents.retain(|d| !removed.contains(d));
                 }
@@ -213,7 +211,7 @@ impl TasksSchedule {
     }
 
     pub fn incomplete_tasks(&self) -> impl Iterator<Item = TaskIdx> + '_ {
-        (0..self.graph.len()).filter(|&i| !self.completed[i])
+        self.graph.indices().filter(|&i| !self.completed[i])
     }
 
     pub fn schedule_next_tasks(
@@ -244,7 +242,7 @@ impl TasksSchedule {
         for &idx in ids {
             self.scheduled_tasks.push(idx);
             self.running.insert(idx);
-            if self.graph.tasks[idx].is_continuous() && !self.probed_producers_of(idx).is_empty() {
+            if self.graph[idx].is_continuous() && !self.probed_producers_of(idx).is_empty() {
                 self.pending_start.insert(idx);
             }
         }
@@ -271,7 +269,7 @@ impl TasksSchedule {
         }
         let deps_of = |idx: TaskIdx| {
             self.project_dependencies
-                .get(&self.graph.tasks[idx].target.project)
+                .get(&self.graph[idx].target.project)
                 .copied()
         };
         match (deps_of(a), deps_of(b)) {
@@ -305,7 +303,7 @@ impl TasksSchedule {
     ) -> anyhow::Result<()> {
         let mut batches: Vec<ScheduledBatch> = vec![];
         for root in self.not_scheduled.roots() {
-            let task = &self.graph.tasks[root];
+            let task = &self.graph[root];
             // JS rejects an empty name too (`!executorName`)
             let Some(executor_name) = oracle.executor_name(task)?.filter(|n| !n.is_empty()) else {
                 anyhow::bail!(
@@ -367,7 +365,7 @@ impl TasksSchedule {
         // are ready. A continuous task that something waits on, or that
         // declares a probe, runs alone
         let graph = Arc::clone(&self.graph);
-        let task = &graph.tasks[idx];
+        let task = &graph[idx];
         if task.is_continuous()
             && (self.reverse_dep_count(idx) > 0 || oracle.has_ready_when_config(task)?)
         {
@@ -460,12 +458,13 @@ impl TasksSchedule {
         batch: Option<&ScheduledBatch>,
         oracle: &mut dyn ScheduleOracle,
     ) -> anyhow::Result<bool> {
-        if !self.graph.tasks[idx].is_parallelizable() {
+        if !self.graph[idx].is_parallelizable() {
             return Ok(false);
         }
-        let deps_done = self.graph.dep_idx[idx]
-            .iter()
-            .all(|&d| self.completed[d] || batch.is_some_and(|b| b.contains(d)));
+        let deps_done = self
+            .graph
+            .deps(idx, EdgeKind::Dependency)
+            .all(|d| self.completed[d] || batch.is_some_and(|b| b.contains(d)));
         if !deps_done {
             return Ok(false);
         }
@@ -478,9 +477,10 @@ impl TasksSchedule {
         idx: TaskIdx,
         oracle: &mut dyn ScheduleOracle,
     ) -> anyhow::Result<bool> {
-        let started = self.graph.continuous_dep_idx[idx]
-            .iter()
-            .all(|d| self.running.contains(d) && !self.pending_start.contains(d));
+        let started = self
+            .graph
+            .deps(idx, EdgeKind::Continuous)
+            .all(|d| self.running.contains(&d) && !self.pending_start.contains(&d));
         if !started {
             return Ok(false);
         }
@@ -500,7 +500,10 @@ impl TasksSchedule {
         idx: TaskIdx,
         oracle: &mut dyn ScheduleOracle,
     ) -> anyhow::Result<bool> {
-        let deps_done = self.graph.dep_idx[idx].iter().all(|&d| self.completed[d]);
+        let deps_done = self
+            .graph
+            .deps(idx, EdgeKind::Dependency)
+            .all(|d| self.completed[d]);
         let continuous_ready = self.are_continuous_dependencies_ready(idx, oracle)?;
         if !deps_done || !continuous_ready {
             return Ok(false);
@@ -511,7 +514,7 @@ impl TasksSchedule {
         let serial_running = self
             .running
             .iter()
-            .any(|&t| !self.graph.tasks[t].is_parallelizable());
-        Ok(!serial_running && self.graph.tasks[idx].is_parallelizable())
+            .any(|&t| !self.graph[t].is_parallelizable());
+        Ok(!serial_running && self.graph[idx].is_parallelizable())
     }
 }

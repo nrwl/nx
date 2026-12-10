@@ -1066,7 +1066,7 @@ fn a_task_whose_input_rust_cannot_read_fails_with_why() {
         };
         let (host, mut o) =
             orchestrator(host, Arc::default(), false, false, &[(id, NONE)], 1, false);
-        set(&mut Rc::get_mut(&mut o).unwrap().statics[0], unparsed);
+        set(&mut Rc::get_mut(&mut o).unwrap().statics[ix(0)], unparsed);
         block_on(async {
             o.init().await.unwrap();
             o.run_loops(1, 0).await.unwrap();
@@ -1108,7 +1108,7 @@ fn a_server_whose_ready_when_rust_cannot_read_fails_with_why() {
             1,
             false,
         );
-        let serve = &mut Rc::get_mut(&mut o).unwrap().statics[0];
+        let serve = &mut Rc::get_mut(&mut o).unwrap().statics[ix(0)];
         serve.ready_when = None;
         serve.batch_info = batch_info;
         block_on(async {
@@ -1286,10 +1286,10 @@ fn a_task_whose_env_never_settles_is_never_scheduled() {
     block_on(async {
         o.init().await.unwrap();
         // As the continuous loop does, before any hash
-        o.process_tasks(&[0, 1]);
-        o.processed(0).await.unwrap();
+        o.process_tasks(&[ix(0), ix(1)]);
+        o.processed(ix(0)).await.unwrap();
         assert_eq!(
-            o.processed(1).await.unwrap_err().to_string(),
+            o.processed(ix(1)).await.unwrap_err().to_string(),
             "Expanding AMP from its dotenv files never ends"
         );
     });
@@ -1315,14 +1315,14 @@ fn processing_hashes_a_task_with_no_hash_then_schedules_it() {
         );
         block_on(async {
             o.init().await.unwrap();
-            o.process_tasks(&[0, 1]);
-            let a = o.processed(0).await;
-            o.processed(1).await.unwrap();
+            o.process_tasks(&[ix(0), ix(1)]);
+            let a = o.processed(ix(0)).await;
+            o.processed(ix(1)).await.unwrap();
             if failing {
                 assert!(a.unwrap_err().to_string().contains("hashTasks"));
             } else {
                 a.unwrap();
-                assert_eq!(o.hash(0).as_deref(), Some("js-custom-a"));
+                assert_eq!(o.hash(ix(0)).as_deref(), Some("js-custom-a"));
             }
         });
         // `scheduleTask` hears only what processed, after its hash
@@ -1358,18 +1358,18 @@ fn a_task_that_fails_to_hash_or_schedule_fails_only_itself() {
     );
     block_on(async {
         o.init().await.unwrap();
-        o.process_tasks(&[0, 1, 2, 3]);
-        o.processed(0).await.unwrap();
-        assert_eq!(o.hash(0).as_deref(), Some("js-custom-ok"));
+        o.process_tasks(&[ix(0), ix(1), ix(2), ix(3)]);
+        o.processed(ix(0)).await.unwrap();
+        assert_eq!(o.hash(ix(0)).as_deref(), Some("js-custom-ok"));
         assert_eq!(
-            o.processed(1).await.unwrap_err().to_string(),
+            o.processed(ix(1)).await.unwrap_err().to_string(),
             "Hashing custom-bad failed"
         );
         assert_eq!(
-            o.processed(2).await.unwrap_err().to_string(),
+            o.processed(ix(2)).await.unwrap_err().to_string(),
             "Scheduling schedule-bad failed"
         );
-        o.processed(3).await.unwrap();
+        o.processed(ix(3)).await.unwrap();
     });
     // The group's hash fails, then each task still without one hashes alone
     let log = host.log.borrow();
@@ -1472,10 +1472,10 @@ fn a_hashed_task_hashes_in_rust_again_only_when_asked_to() {
     );
     block_on(async {
         o.init().await.unwrap();
-        o.hash_tasks(&[0], false).await.unwrap();
-        o.hash_tasks(&[0], false).await.unwrap();
+        o.hash_tasks(&[ix(0)], false).await.unwrap();
+        o.hash_tasks(&[ix(0)], false).await.unwrap();
         // As after a batch, once its dependencies' outputs are on disk
-        o.hash_tasks(&[0], true).await.unwrap();
+        o.hash_tasks(&[ix(0)], true).await.unwrap();
     });
     let hashed = host
         .log

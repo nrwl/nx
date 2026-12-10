@@ -19,7 +19,7 @@ use crate::native::tasks::readiness::ReadinessProbe;
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 use nx_js_value::JsValue;
 
-use super::graph::TaskIdx;
+use super::graph::{EdgeKind, TaskIdx};
 use super::host::{JsHandle, TaskResult, TaskStatus, TuiTaskStatus};
 use super::process::run_commands::{Forwarded, SpawnedTask};
 use super::ready_when::{
@@ -265,7 +265,7 @@ impl Orchestrator {
 
             let next = {
                 let graph = &self.graph;
-                let continuous = |t: TaskIdx| graph.tasks[t].is_continuous();
+                let continuous = |t: TaskIdx| graph[t].is_continuous();
                 self.schedule.borrow_mut().next_task(Some(&continuous))
             };
             if let Some(task) = next {
@@ -804,7 +804,7 @@ impl Orchestrator {
         self.schedule
             .borrow()
             .incomplete_tasks()
-            .any(|t| self.graph.continuous_dep_idx[t].contains(&task))
+            .any(|t| self.graph.deps(t, EdgeKind::Continuous).any(|d| d == task))
     }
 
     // Nothing kills a task the user asked for, so a non-zero exit before the
@@ -872,12 +872,12 @@ impl Orchestrator {
         }
         let mut needed: HashSet<TaskIdx> = HashSet::new();
         for t in self.schedule.borrow().incomplete_tasks() {
-            if self.graph.tasks[t].is_continuous()
+            if self.graph[t].is_continuous()
                 && self.config.initiating_task_ids.contains(self.graph.id(t))
             {
                 needed.insert(t);
             }
-            needed.extend(self.graph.continuous_dep_idx[t].iter().copied());
+            needed.extend(self.graph.deps(t, EdgeKind::Continuous));
         }
         let unneeded: Vec<TaskIdx> = {
             let mut st = self.state.borrow_mut();

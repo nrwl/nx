@@ -27,7 +27,7 @@ use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate};
 use crate::native::workspace::outputs_tracking::OutputFile;
 
-use super::graph::{IndexedTaskGraph, TaskIdx};
+use super::graph::{EdgeKind, IndexedTaskGraph, PerTask, TaskIdx};
 use super::hashing::TaskHashing;
 use super::host::{
     CachedTask, ForkJson, HashedTask, Host, HostCalls, JsHandle, PostRun, RecordedOutputs,
@@ -185,7 +185,7 @@ type SharedJson = Shared<LocalBoxFuture<'static, Result<Rc<String>, String>>>;
 
 #[derive(Default)]
 pub(super) struct State {
-    hashes: Vec<Option<String>>,
+    hashes: PerTask<Option<String>>,
     pub(super) processed: HashMap<TaskIdx, SharedHash>,
     /// Sent to step 1's `hashTasks`, so it asks once per task
     hash_requested: HashSet<TaskIdx>,
@@ -272,7 +272,7 @@ pub struct Orchestrator {
     pub(super) graph: Arc<IndexedTaskGraph>,
     pub(super) config: OrchestratorConfig,
     project_graph: Arc<ProjectGraph>,
-    pub(super) statics: Vec<TaskStatic>,
+    pub(super) statics: PerTask<TaskStatic>,
     tracker: Option<TaskInvocationTracker>,
     /// None where JS has no `RunningTasksService`
     pub(super) rows: Option<Box<dyn TaskRows>>,
@@ -319,7 +319,7 @@ impl Orchestrator {
         graph: Arc<IndexedTaskGraph>,
         config: OrchestratorConfig,
         project_graph: Arc<ProjectGraph>,
-        statics: Vec<TaskStatic>,
+        statics: PerTask<TaskStatic>,
         tracker: Option<TaskInvocationTracker>,
         rows: Option<Box<dyn TaskRows>>,
         task_history: NxTaskHistory,
@@ -337,7 +337,7 @@ impl Orchestrator {
         Rc::new(Self {
             host,
             state: RefCell::new(State {
-                hashes: graph.tasks.iter().map(|t| t.hash.clone()).collect(),
+                hashes: graph.tasks().map(|t| t.hash.clone()).collect(),
                 ..Default::default()
             }),
             schedule: RefCell::new(schedule),
@@ -386,7 +386,7 @@ impl Orchestrator {
             && self
                 .graph
                 .idx(id)
-                .is_some_and(|t| !self.graph.tasks[t].ultracache_off())
+                .is_some_and(|t| !self.graph[t].ultracache_off())
         {
             self.calls().task_process_started(id, pid).await?;
         }
@@ -516,12 +516,7 @@ impl Orchestrator {
     pub async fn run(self: &Rc<Self>) -> anyhow::Result<Option<CommandEnd>> {
         // `getThreadPoolSize`
         let discrete = self.config.parallel;
-        let continuous = self
-            .graph
-            .tasks
-            .iter()
-            .filter(|t| t.is_continuous())
-            .count();
+        let continuous = self.graph.tasks().filter(|t| t.is_continuous()).count();
         self.start_command(discrete + continuous, discrete).await?;
         let this = Rc::clone(self);
         let ran = self
@@ -738,8 +733,8 @@ impl Orchestrator {
                 if self.stop_requested() {
                     break;
                 }
-                for idx in 0..self.graph.len() {
-                    if !self.graph.tasks[idx].is_continuous() && !self.is_completed(idx) {
+                for idx in self.graph.indices() {
+                    if !self.graph[idx].is_continuous() && !self.is_completed(idx) {
                         self.record_completed(idx, TaskStatus::Skipped);
                         if self.config.tui_enabled {
                             self.calls()
@@ -807,16 +802,15 @@ impl Orchestrator {
             } {
                 let next = {
                     let graph = &self.graph;
-                    let discrete = |t: TaskIdx| !graph.tasks[t].is_continuous();
+                    let discrete = |t: TaskIdx| !graph[t].is_continuous();
                     self.schedule.borrow_mut().next_task(Some(&discrete))
                 };
                 let Some(task) = next else { break };
                 let group_id = self.close_group();
                 // Its slot frees at exit only if completing it can't change what
                 // starts next (no dependents, no bail) and tasks overlap anyway
-                let may_free_early = parallelism > 1
-                    && !self.config.bail
-                    && self.graph.reverse_deps[task].is_empty();
+                let may_free_early =
+                    parallelism > 1 && !self.config.bail && !self.graph.has_dependents(task);
                 // Read as it's dispatched: the schedule empties while it awaits
                 let is_last_task = self.is_last_task();
                 self.dispatch_discrete_worker(
@@ -896,7 +890,7 @@ impl Orchestrator {
     }
 
     fn project_dependents(&self) -> HashMap<String, f64> {
-        let projects = self.graph.tasks.iter().map(|t| t.target.project.as_str());
+        let projects = self.graph.tasks().map(|t| t.target.project.as_str());
         count_dependents(&self.project_graph, projects)
     }
 
@@ -910,7 +904,7 @@ impl Orchestrator {
         let missing: Vec<(TaskIdx, DotEnvTarget)> = (self.task_envs.missing(tasks).into_iter())
             .map(|t| {
                 let owner = self.statics[t].env_owner_target.as_ref();
-                (t, DotEnvTarget::new(&self.graph.tasks[t], owner))
+                (t, DotEnvTarget::new(&self.graph[t], owner))
             })
             .collect();
         if missing.is_empty() {
@@ -1048,7 +1042,7 @@ impl Orchestrator {
     pub(super) async fn check_task_invocation_loop(&self, idx: TaskIdx) -> anyhow::Result<()> {
         if let Some(chain) = self.detect_task_invocation_loop(idx) {
             self.calls()
-                .report_invocation_loop(&chain, &self.graph.tasks[idx])
+                .report_invocation_loop(&chain, &self.graph[idx])
                 .await?;
         }
         Ok(())
@@ -1247,7 +1241,7 @@ impl Orchestrator {
                 self.pre_run_steps(&starting, group_id).await?;
                 if let Some(chain) = &invocation_loop {
                     self.calls()
-                        .report_invocation_loop(chain, &self.graph.tasks[task])
+                        .report_invocation_loop(chain, &self.graph[task])
                         .await?;
                 }
                 if let Some(command) = logged {
@@ -1326,7 +1320,7 @@ impl Orchestrator {
     /// `getPrintableCommandArgsForTask(task).join(' ')`, without the overrides
     /// where JS could not read them
     pub(super) fn printed_command(&self, task: TaskIdx) -> String {
-        let t = &self.graph.tasks[task];
+        let t = &self.graph[task];
         let json = self.statics[task].fork_message.as_deref();
         json.and_then(|json| printable_command(t, json))
             .unwrap_or_else(|| format!("run {}:{}", t.target.project, t.target.target))

@@ -4,7 +4,7 @@ use super::*;
 pub struct StaticOracle<'a> {
     pub graph: &'a IndexedTaskGraph,
     pub project_graph: &'a ProjectGraph,
-    pub statics: &'a [TaskStatic],
+    pub statics: &'a PerTask<TaskStatic>,
     /// Readiness of a producer outside the task graph
     pub readiness_elsewhere: &'a dyn Fn(&str) -> Option<TaskReadiness>,
     pub holds: &'a mut Vec<String>,

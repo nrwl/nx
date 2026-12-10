@@ -31,7 +31,7 @@ use super::core::{
     self, BatchGraph, LivePids, Orchestrator, OrchestratorConfig, ProcessEnv, ReadyWhenInputs,
     RemoteCache, RemoteCacheSource, TaskRows, kill_live_pids,
 };
-use super::graph::IndexedTaskGraph;
+use super::graph::{IndexedTaskGraph, PerTask};
 use super::hashing::{NativeHasher, TaskHashing};
 use super::host::{Display, Host, JsHandle, OrchestratorTaskResult};
 use super::life_cycles::{
@@ -795,9 +795,9 @@ impl TaskOrchestrator {
                 Some((id, ready_when))
             })
             .collect();
-        let statics: Vec<core::TaskStatic> = statics
+        let statics: PerTask<core::TaskStatic> = statics
             .into_iter()
-            .zip(&graph.tasks)
+            .zip(graph.tasks())
             .map(|(s, task)| {
                 let (has_ready_when_config, ready_when) = inputs_of(task, s.ready_when_inputs);
                 core::TaskStatic {
@@ -827,8 +827,7 @@ impl TaskOrchestrator {
         });
         let readiness = Readiness::of(&graph, full_graph, &project_graph);
         let ready_signal_socket = graph
-            .tasks
-            .iter()
+            .tasks()
             .any(|t| ready_when::may_report_ready_url(readiness.ready_when(t).as_ref()))
             .then(|| {
                 static READY_SOCKETS: AtomicUsize = AtomicUsize::new(0);
