@@ -210,6 +210,32 @@ jobs:
 
 Changes that an init step makes to `PATH`, such as the Python that `actions/setup-python` installs, reach the job's later steps.
 
+## Setup actions and Nx Cloud steps
+
+`actions/checkout` and `actions/setup-node` work in `init-steps` as they are, on the job and on its workers:
+
+- `actions/checkout` checks out the commit in `GITHUB_SHA`. Nx Cloud CI then fetches the history `nx affected` needs and sets `NX_BASE` and `NX_HEAD`, so `fetch-depth: 0` isn't needed.
+- Check out once, as the first init step. A second `actions/checkout` deletes the workspace, including `node_modules`, because its `clean` input defaults to `true`.
+- The `cache` input of `actions/setup-node` does nothing in Nx Cloud CI. The action logs a warning and skips caching. Cache `node_modules` with `nx-cloud/cache` or [`actions/cache`](#cache-with-actionscache) instead.
+
+Each common setup action has an Nx Cloud step that does the same job:
+
+| GitHub Actions                                  | Nx Cloud step                                                |
+| ----------------------------------------------- | ------------------------------------------------------------ |
+| `actions/checkout`                              | `nx-cloud/checkout@v6.1`                                     |
+| `actions/setup-node`                            | `nx-cloud/install-node@v6.1`                                 |
+| `npm ci`, `pnpm install`, `yarn install`        | `nx-cloud/install-node-modules@v6.1`                         |
+| `actions/cache`                                 | `nx-cloud/cache@v6.1`, which `actions/cache` already runs as |
+| `npx playwright install`, `npx cypress install` | `nx-cloud/install-browsers@v6.1`                             |
+| `actions/setup-java`                            | `nx-cloud/install-java-if-present@v6.1`                      |
+| A Rust toolchain action                         | `nx-cloud/install-rust-if-present@v6.1`                      |
+| `jdx/mise-action`                               | `nx-cloud/install-mise@v6.1`                                 |
+| Installing the AWS CLI                          | `nx-cloud/install-aws-cli@v6.1`                              |
+| `docker/setup-buildx-action`                    | `nx-cloud/setup-docker-buildx@v6.1`                          |
+| `nrwl/nx-set-shas`                              | None. Nx Cloud CI sets `NX_BASE` and `NX_HEAD`               |
+
+An `-if-present` step does nothing when the repository doesn't use that tool. `install-node`, `install-node-modules`, and `install-mise` also have `-if-present` forms.
+
 ## Cache with actions/cache
 
 `actions/cache` runs the Nx Cloud cache step, and stores its entries in Nx Cloud:
