@@ -30,10 +30,9 @@ export function getDbConnection(
 ) {
   opts.directory ??= sharedWorkspaceDataDirectory(workspaceRoot);
   const directory = opts.directory;
-  const dbName = opts.dbName ?? (process.env.NX_DB_NAME || undefined);
-  const key = JSON.stringify([directory, dbName]);
+  const key = `${directory}:${opts.dbName ?? 'default'}`;
   const connection = getEntryOrSet(dbConnectionMap, key, () =>
-    connectToNxDb(directory, dbName)
+    connectToNxDb(directory, opts.dbName)
   );
   return connection;
 }
@@ -50,10 +49,9 @@ export function getLocalDbConnection(
   } = {}
 ) {
   const directory = workspaceDataDirectoryForWorkspace(workspaceRoot);
-  const dbName = opts.dbName ?? (process.env.NX_DB_NAME || undefined);
-  const key = JSON.stringify([directory, dbName]);
+  const key = `${directory}:${opts.dbName ?? 'default'}`;
   const connection = getEntryOrSet(dbConnectionMap, key, () =>
-    connectToNxDb(directory, dbName)
+    connectToNxDb(directory, opts.dbName)
   );
   return connection;
 }
