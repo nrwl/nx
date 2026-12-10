@@ -1062,21 +1062,35 @@ describe('selection with Ultracache configurations', () => {
 
     it('reports a dependency the skipped task would have run', async () => {
       const projectGraph = graphWithBuildDependency();
-      expect(
-        await skipped(['app:test', 'lib:build'], 'docs/other.md', {
-          projectGraph,
-        })
-      ).toEqual(['app:test', 'lib:build']);
+      const { taskSelection } = await select(
+        ['app:test', 'lib:build'],
+        'docs/other.md',
+        { projectGraph }
+      );
+      expect(taskSelection.ultracacheSkippedTaskIds).toEqual([
+        'app:test',
+        'lib:build',
+      ]);
+      // lib:test has no configuration, so only the full set has it.
+      expect([...(taskSelection.skippedTaskIds ?? [])].sort()).toEqual([
+        'app:test',
+        'lib:build',
+        'lib:test',
+      ]);
     });
 
     it('leaves out dependencies with --exclude-task-dependencies', async () => {
       const projectGraph = graphWithBuildDependency();
-      expect(
-        await skipped(['app:test', 'lib:build'], 'docs/other.md', {
-          projectGraph,
-          excludeTaskDependencies: true,
-        })
-      ).toEqual(['app:test']);
+      const { taskSelection } = await select(
+        ['app:test', 'lib:build'],
+        'docs/other.md',
+        { projectGraph, excludeTaskDependencies: true }
+      );
+      expect(taskSelection.ultracacheSkippedTaskIds).toEqual(['app:test']);
+      expect([...(taskSelection.skippedTaskIds ?? [])].sort()).toEqual([
+        'app:test',
+        'lib:test',
+      ]);
     });
   });
 
@@ -1092,6 +1106,76 @@ describe('selection with Ultracache configurations', () => {
       ] as any,
     });
     expect(result.taskSelection.ultracacheSkippedTaskIds).toEqual([]);
+  });
+
+  describe('reporting every task it skipped', () => {
+    const skipped = async (
+      file: string,
+      opts: { exclude?: string[]; configured?: string[] } = {}
+    ) => {
+      const commit = 'head'.padEnd(40, '3');
+      if (opts.configured) {
+        new UltracacheConfigurationStore(
+          connectToNxDb(dir, 'ultracache')
+        ).import({
+          requestedCommit: commit,
+          configurationsJson: JSON.stringify(
+            Object.fromEntries(
+              opts.configured.map((id) => [
+                id,
+                { commit, inputs: ['docs/recorded.md'], outputs: [] },
+              ])
+            )
+          ),
+        });
+      }
+      const { taskSelection } = await computeAffectedTasks({
+        projectGraph: graph(),
+        nxJson: {
+          namedInputs: { production: ['{projectRoot}/src/**/*'] },
+        } as any,
+        targets: ['test'],
+        touchedFiles: [
+          { file, getChanges: () => [new WholeFileChange()] },
+        ] as any,
+        exclude: opts.exclude,
+        ultracacheConfigurationOutcome: opts.configured && {
+          status: 'fetched',
+          configurations: new UltracacheConfigurationStore(
+            connectToNxDb(dir, 'ultracache')
+          ).get(commit),
+        },
+      } as any);
+      return {
+        all: [...(taskSelection.skippedTaskIds ?? [])].sort(),
+        ultracache: taskSelection.ultracacheSkippedTaskIds,
+      };
+    };
+
+    it('reports the tasks declared inputs dropped, without configurations', async () => {
+      expect(await skipped('docs/other.md')).toEqual({
+        all: ['app:test', 'lib:test'],
+        ultracache: [],
+      });
+    });
+
+    it('leaves out a task selection kept', async () => {
+      expect((await skipped('packages/js/src/index.ts')).all).toEqual([
+        'lib:test',
+      ]);
+    });
+
+    it('leaves out the tasks of an excluded project', async () => {
+      expect(
+        (await skipped('docs/other.md', { exclude: ['app'] })).all
+      ).toEqual(['lib:test']);
+    });
+
+    it('counts a task hashed from a configuration once, in both sets', async () => {
+      expect(
+        await skipped('docs/other.md', { configured: ['lib:test'] })
+      ).toEqual({ all: ['app:test', 'lib:test'], ultracache: ['lib:test'] });
+    });
   });
 });
 

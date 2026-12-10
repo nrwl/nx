@@ -74,7 +74,9 @@ export interface TaskSelection {
   planningContext?: TaskPlanningContext;
   /** The Ultracache configurations selection planned with; the run hashes with the same ones. */
   ultracacheConfigurationOutcome?: UltracacheConfigurationOutcome | null;
-  /** What `nx affected` dropped from tasks hashed from a configuration. Unset for commands that do not select. */
+  /** Every task `nx affected` dropped. Unset for commands that do not select tasks. */
+  skippedTaskIds?: string[];
+  /** The part of `skippedTaskIds` hashed from a configuration. Unset for commands that do not select. */
   ultracacheSkippedTaskIds?: string[];
 }
 import { isTuiEnabled, ORIGINAL_TUI_ENV_VALUE } from './is-tui-enabled';
@@ -653,6 +655,7 @@ export async function runTasksForCommand(
       planningContext: taskSelection.planningContext,
       ultracacheConfigurationOutcome:
         taskSelection.ultracacheConfigurationOutcome,
+      skippedTaskIds: taskSelection.skippedTaskIds,
       ultracacheSkippedTaskIds: taskSelection.ultracacheSkippedTaskIds,
     });
 
@@ -1026,6 +1029,7 @@ export async function invokeTasksRunner({
   initiatingTasks,
   planningContext,
   ultracacheConfigurationOutcome: loadedUltracacheConfigurationOutcome,
+  skippedTaskIds,
   ultracacheSkippedTaskIds,
 }: {
   tasks: Task[];
@@ -1039,6 +1043,7 @@ export async function invokeTasksRunner({
   planningContext?: TaskPlanningContext;
   /** Already loaded for this command; `undefined` loads it here. */
   ultracacheConfigurationOutcome?: UltracacheConfigurationOutcome | null;
+  skippedTaskIds?: string[];
   ultracacheSkippedTaskIds?: string[];
 }): Promise<{
   taskResults: { [id: string]: TaskResult };
@@ -1176,6 +1181,7 @@ export async function invokeTasksRunner({
       },
       daemon: daemonClient,
       hashingDeferredTaskIds,
+      skippedTaskIds: skippedTaskIds && new Set(skippedTaskIds),
       ultracacheSkippedTaskIds:
         ultracacheSkippedTaskIds && new Set(ultracacheSkippedTaskIds),
     }

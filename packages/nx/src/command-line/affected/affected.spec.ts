@@ -130,5 +130,7 @@ describe('nx affected --explain', () => {
       'exit'
     );
     expect(runCommand.mock.calls[0][0].ultracacheSkippedTaskIds).toEqual([]);
+    // Not computed for projects, so it reads as unknown.
+    expect(runCommand.mock.calls[0][0].skippedTaskIds).toBeUndefined();
   });
 });
