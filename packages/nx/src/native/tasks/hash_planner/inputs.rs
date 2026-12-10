@@ -605,13 +605,9 @@ impl FileSetStore {
 /// value is never read for tokens. A root-level project strips `{projectRoot}/`
 /// rather than producing `./**/*`.
 fn resolve_tokens(fileset: &str, project_root: &str, project_name: &str) -> String {
-    let (root_token, fileset) = match project_root {
-        // A trailing token names the root itself: `dist/{projectRoot}` is `dist`.
-        "." => (
-            "{projectRoot}/",
-            fileset.strip_suffix("/{projectRoot}").unwrap_or(fileset),
-        ),
-        _ => ("{projectRoot}", fileset),
+    let root_token = match project_root {
+        "." => "{projectRoot}/",
+        _ => "{projectRoot}",
     };
     let mut resolved = String::with_capacity(fileset.len());
     let mut rest = fileset;
@@ -699,27 +695,6 @@ mod tests {
     use crate::native::tasks::hashers::FileSet;
     use crate::native::types::NxJson;
     use napi::bindgen_prelude::External;
-
-    #[test]
-    fn a_trailing_project_root_on_a_root_project_is_the_parent_path() {
-        assert_eq!(
-            resolve_tokens("{workspaceRoot}/dist/{projectRoot}", ".", "root"),
-            "{workspaceRoot}/dist"
-        );
-        assert_eq!(
-            resolve_files_glob("{workspaceRoot}/dist/{projectRoot}", ".", "root"),
-            "dist"
-        );
-        assert_eq!(
-            resolve_files_glob("{workspaceRoot}/dist/{projectRoot}", "apps/web", "web"),
-            "dist/apps/web"
-        );
-        // Nothing but the root: the walk's guard rejects this bare token.
-        assert_eq!(
-            resolve_files_glob("{workspaceRoot}/{projectRoot}", ".", "root"),
-            "{workspaceRoot}"
-        );
-    }
 
     #[test]
     fn token_resolution_escapes_the_substituted_root_and_name() {

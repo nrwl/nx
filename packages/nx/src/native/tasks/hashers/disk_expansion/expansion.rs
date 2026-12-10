@@ -149,7 +149,6 @@ pub(crate) fn parse_group(globs: &[impl AsRef<str>]) -> Result<(Vec<Positive>, V
     let mut negations = Vec::new();
     for glob in globs {
         let glob = glob.as_ref();
-        reject_unresolved_token(glob)?;
         // Decided before the braces expand, so an alternative that begins
         // with `!` cannot turn a positive entry into an exclusion.
         let negated = glob.starts_with('!');
@@ -270,27 +269,6 @@ fn validate_shape(glob: &str) -> Result<()> {
                 "The fileset \"{glob}\" has a `.` segment; write it relative to the workspace root without `./`."
             );
         }
-    }
-    Ok(())
-}
-
-/// A token left in a resolved glob would be walked as a literal: a bare
-/// `{workspaceRoot}` reads a file of that name, and one left mid-glob
-/// (`{workspaceRoot}**/*.js`, `!{workspaceRoot}**/.env*`) walks or excludes
-/// the wrong path. Refused where entries are parsed, since every expansion
-/// path, `expandFilesInput` included, reaches it.
-fn reject_unresolved_token(glob: &str) -> Result<()> {
-    let body = glob.strip_prefix('!').unwrap_or(glob);
-    if body.contains("{workspaceRoot}") || body.contains("{projectRoot}") {
-        // Resolution leaves `{projectRoot}` behind only on a root project.
-        let root_project = if body.contains("{projectRoot}") {
-            " On a root project `{projectRoot}` is the workspace root, so name a directory under it instead, such as `{projectRoot}/dist/**`."
-        } else {
-            ""
-        };
-        bail!(
-            "The includeIgnored fileset \"{glob}\" still holds a root token after resolution: a bare root token is not allowed, `{{workspaceRoot}}` must start the glob (after any `!`) followed by `/`, and `{{projectRoot}}` must be a whole segment.{root_project}"
-        );
     }
     Ok(())
 }
