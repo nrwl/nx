@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema",
   "title": "Schema for Nx Unit Test Executor",
-  "description": "Run application unit tests. _Note: this is only supported in Angular versions >= 21.0.0_.",
+  "description": "Run application unit tests.",
   "outputCapture": "direct-nodejs",
   "type": "object",
   "properties": {

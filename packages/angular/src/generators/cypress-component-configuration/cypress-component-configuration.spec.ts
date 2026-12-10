@@ -911,7 +911,7 @@ describe('Cypress Component Testing Configuration', () => {
       bundler: 'webpack',
       skipFormat: true,
     });
-    // Apps are zoneless by default in v21+, no need to modify
+    // Apps are zoneless by default, no need to modify
 
     projectGraph = {
       nodes: {
@@ -1047,7 +1047,7 @@ describe('Cypress Component Testing Configuration', () => {
       bundler: 'webpack',
       skipFormat: true,
     });
-    // Apps are zoneless by default in v21+, no need to modify
+    // Apps are zoneless by default, no need to modify
 
     projectGraph = {
       nodes: {
@@ -1375,7 +1375,7 @@ describe('Cypress Component Testing Configuration', () => {
       bundler: 'webpack',
       skipFormat: true,
     });
-    // Apps are zoneless by default in v21+, no need to modify
+    // Apps are zoneless by default, no need to modify
 
     projectGraph = {
       nodes: {

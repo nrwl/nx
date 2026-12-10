@@ -423,7 +423,6 @@ describe('@nx/workspace:generateWorkspaceFiles', () => {
       allowBuilds:
         nx: true
         '@parcel/watcher': false
-        '@nx/angular-rspack-compiler': true
         core-js: false
         esbuild: false
         lmdb: false
@@ -474,7 +473,6 @@ describe('@nx/workspace:generateWorkspaceFiles', () => {
       "autoInstallPeers: true
       onlyBuiltDependencies:
         - nx
-        - '@nx/angular-rspack-compiler'
       "
     `);
   });

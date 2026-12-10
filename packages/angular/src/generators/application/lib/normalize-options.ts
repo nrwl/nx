@@ -5,7 +5,6 @@ import {
 } from '@nx/devkit/internal';
 import { normalizeLinterOption } from '@nx/js/internal';
 import { E2eTestRunner, UnitTestRunner } from '../../../utils/test-runners';
-import { getInstalledAngularVersionInfo } from '../../utils/version-utils';
 import type { Schema } from '../schema';
 import type { NormalizedSchema } from './normalized-schema';
 
@@ -41,15 +40,11 @@ export async function normalizeOptions(
 
   const bundler = validateBundler(options.bundler ?? 'esbuild');
 
-  const { major: angularMajorVersion } = getInstalledAngularVersionInfo(host);
-  const zonelessDefaultValue = angularMajorVersion >= 21 ? true : false;
   const unitTestRunner =
     options.unitTestRunner ??
-    (angularMajorVersion >= 21 && bundler === 'esbuild'
+    (bundler === 'esbuild'
       ? UnitTestRunner.VitestAngular
-      : angularMajorVersion >= 21
-        ? UnitTestRunner.VitestAnalog
-        : UnitTestRunner.Jest);
+      : UnitTestRunner.VitestAnalog);
 
   // Set defaults and then overwrite with user options
   return {
@@ -81,6 +76,6 @@ export async function normalizeOptions(
     ),
     ssr: options.ssr ?? false,
     unitTestRunner,
-    zoneless: options.zoneless ?? zonelessDefaultValue,
+    zoneless: options.zoneless ?? true,
   };
 }

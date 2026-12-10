@@ -50,17 +50,6 @@ describe('unitTestExecutor option validation', () => {
     vi.restoreAllMocks();
   });
 
-  it('throws when the Angular version is < 21', async () => {
-    getInstalledAngularVersionInfoSpy.mockReturnValue({
-      major: 20,
-      version: '20.1.0',
-    });
-
-    await expect(run({})).rejects.toThrow(
-      'The "unit-test" executor is only available for Angular versions >= 21.0.0. You are currently using version 20.1.0.'
-    );
-  });
-
   it('throws when "headless" is set on Angular < 21.2.0', async () => {
     getInstalledAngularVersionInfoSpy.mockReturnValue({
       major: 21,

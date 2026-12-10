@@ -14,7 +14,6 @@ import {
 } from '@nx/devkit';
 import { withPnpm } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { backwardCompatibleVersions } from '../../utils/backward-compatible-versions';
 import { createApp } from '../../utils/nx-devkit/testing';
 import { UnitTestRunner } from '../../utils/test-runners';
 import {
@@ -2195,53 +2194,6 @@ describe('lib', () => {
         export class MyLib {}
         "
       `);
-    });
-  });
-
-  describe('angular compat support', () => {
-    it('should set "typeCheckHostBindings" to true when strict is enabled for Angular v20 only', async () => {
-      updateJson(tree, 'package.json', (json) => ({
-        ...json,
-        dependencies: {
-          ...json.dependencies,
-          '@angular/core': '~20.0.0',
-        },
-      }));
-
-      await runLibraryGeneratorWithOpts();
-
-      expect(readJson(tree, 'my-lib/tsconfig.json').angularCompilerOptions)
-        .toMatchInlineSnapshot(`
-        {
-          "enableI18nLegacyMessageIdFormat": false,
-          "strictInjectionParameters": true,
-          "strictInputAccessModifiers": true,
-          "strictTemplates": true,
-          "typeCheckHostBindings": true,
-        }
-      `);
-    });
-
-    it('should install vitest v3 when using vitest-analog with Angular v20', async () => {
-      updateJson(tree, 'package.json', (json) => ({
-        ...json,
-        dependencies: {
-          ...json.dependencies,
-          '@angular/core': '~20.3.0',
-        },
-      }));
-
-      await runLibraryGeneratorWithOpts({
-        unitTestRunner: UnitTestRunner.VitestAnalog,
-      });
-
-      const { devDependencies } = readJson(tree, 'package.json');
-      expect(devDependencies['vitest']).toBe(
-        backwardCompatibleVersions[20].vitestVersion
-      );
-      expect(devDependencies['jsdom']).toBe(
-        backwardCompatibleVersions[20].jsdomVersion
-      );
     });
   });
 

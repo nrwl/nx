@@ -94,13 +94,9 @@ function getProjectGraph(): Promise<ProjectGraph> {
 }
 
 function getUndefinedDefaultsTransform(isAngularBuild: boolean) {
-  // `addUndefinedObjectDefaults` was introduced in @angular-devkit/core v20.
-  // `@nx/angular` supports Angular >=19, so fall back to `addUndefinedDefaults`
-  // when the object-specific transform is unavailable.
-  if (isAngularBuild && schema.transforms.addUndefinedObjectDefaults) {
-    return schema.transforms.addUndefinedObjectDefaults;
-  }
-  return schema.transforms.addUndefinedDefaults;
+  return isAngularBuild
+    ? schema.transforms.addUndefinedObjectDefaults
+    : schema.transforms.addUndefinedDefaults;
 }
 
 export async function createBuilderContext(

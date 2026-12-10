@@ -2,13 +2,11 @@ import type { Tree } from '@nx/devkit';
 import { generateFiles, readProjectConfiguration } from '@nx/devkit';
 import { getProjectSourceRoot } from '@nx/js/internal';
 import { join } from 'path';
-import { gte } from 'semver';
 import { getAppComponentInfo } from '../../utils/app-components-info';
 import {
   getComponentType,
   getModuleTypeSeparator,
 } from '../../utils/artifact-types';
-import { getInstalledAngularVersionInfo } from '../../utils/version-utils';
 import type { NormalizedGeneratorOptions } from '../schema';
 
 export function generateSSRFiles(
@@ -29,12 +27,10 @@ export function generateSSRFiles(
     return;
   }
 
-  const { version: angularVersion } = getInstalledAngularVersionInfo(tree);
   const pathToFiles = join(
     __dirname,
     '..',
     'files',
-    'v20+',
     options.isUsingApplicationBuilder || options.isRspack
       ? 'application-builder'
       : 'server-builder',
@@ -50,15 +46,12 @@ export function generateSSRFiles(
     project
   );
   const moduleTypeSeparator = getModuleTypeSeparator(tree);
-  // https://github.com/angular/angular-cli/releases/tag/20.3.0
-  const useBootstrapContext = gte(angularVersion, '20.3.0');
 
   generateFiles(tree, pathToFiles, sourceRoot, {
     ...options,
     appFileName: appComponentInfo.extensionlessFileName,
     appSymbolName: appComponentInfo.symbolName,
     moduleTypeSeparator,
-    useBootstrapContext,
     tpl: '',
   });
 }
