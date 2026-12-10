@@ -37,11 +37,11 @@ use super::host::{Display, Host, JsHandle, OrchestratorTaskResult};
 use super::life_cycles::{
     CommandEnd, LifeCycleSet, LifeCyclesOptions, PerformanceEnv, PerformanceSummary,
 };
+use super::output::dynamic::{DynamicOutput, DynamicOutputOptions, DynamicTask};
+use super::output::static_output::{TerminalOutput, TerminalOutputOptions, TerminalTask};
+use super::output::tui_summary::{SummaryStatuses, TuiSummary, TuiSummaryOptions};
 use super::output::{self, Entry};
 use super::ready_when::{self, ReadyWhen, ReadyWhenConfig};
-use super::terminal_dynamic::{DynamicOutput, DynamicOutputOptions, DynamicTask};
-use super::terminal_output::{TerminalOutput, TerminalOutputOptions, TerminalTask};
-use super::terminal_tui_summary::{SummaryStatuses, TuiSummary, TuiSummaryOptions};
 use crate::native::tasks::running_tasks_service::RunningTasksService;
 use crate::native::tasks::task_history::NxTaskHistory;
 use crate::native::terminal;

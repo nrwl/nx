@@ -7,10 +7,10 @@ use std::time::Instant;
 
 use napi_derive::napi;
 
-use super::host::TaskStatus;
-use super::output::{
-    self, CROSS, ELLIPSIS, EXTENDED_LEFT_PAD, FAILED_TO_PRINT, LEFT_PAD, NEXT_TRACK, Out, SPACER,
-    SQUARE, TICK, parse_status,
+use super::super::host::TaskStatus;
+use super::{
+    self as output, CROSS, ELLIPSIS, EXTENDED_LEFT_PAD, FAILED_TO_PRINT, LEFT_PAD, NEXT_TRACK, Out,
+    SPACER, SQUARE, TICK, parse_status,
 };
 use crate::native::terminal::{self, EOL};
 
@@ -291,7 +291,7 @@ impl TuiSummary {
     }
 
     fn elapsed(&self) -> String {
-        super::terminal_dynamic::pretty_time(self.start.elapsed())
+        super::dynamic::pretty_time(self.start.elapsed())
     }
 
     fn total(&self) -> usize {

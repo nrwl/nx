@@ -7,6 +7,13 @@ use crate::native::terminal::{EOL, OpenFile, Piece};
 
 use super::host::TaskStatus;
 
+#[cfg(all(test, not(windows)))]
+mod corpus;
+pub mod dynamic;
+pub(super) mod output_style;
+pub mod static_output;
+pub mod tui_summary;
+
 /// Text for the terminal, by what it is
 pub enum Entry<'a> {
     /// `writeTaskOutputChunk`: a task's streamed output

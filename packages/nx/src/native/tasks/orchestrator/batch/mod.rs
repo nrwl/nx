@@ -6,11 +6,14 @@ use std::rc::Rc;
 
 use crate::native::tasks::types::TaskGraphEdge;
 
-use super::super::graph::{IndexedTaskGraph, TaskIdx};
-use super::super::host::{BatchFork, EdgePayload, ForkJson, TaskResult, TaskStatus};
-use super::super::output::Entry;
-use super::super::schedule::ScheduledBatch;
-use super::Orchestrator;
+use super::core::Orchestrator;
+use super::graph::{IndexedTaskGraph, TaskIdx};
+use super::host::{BatchFork, EdgePayload, ForkJson, TaskResult, TaskStatus};
+use super::output::Entry;
+use super::schedule::ScheduledBatch;
+
+pub(super) mod output;
+pub(super) mod worker;
 use crate::native::tui::lifecycle::{BatchInfo, BatchStatus};
 
 /// `mintBatchCapturePath`'s key: unique within the process and across runs

@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 
 use napi_derive::napi;
 
-use super::host::TaskStatus;
-use super::output::{
-    self, CROSS, ELLIPSIS, EXTENDED_LEFT_PAD, FAILED_TO_PRINT, LEFT_PAD, NEXT_TRACK, Out, SPACER,
-    TICK, parse_status,
+use super::super::host::TaskStatus;
+use super::{
+    self as output, CROSS, ELLIPSIS, EXTENDED_LEFT_PAD, FAILED_TO_PRINT, LEFT_PAD, NEXT_TRACK, Out,
+    SPACER, TICK, parse_status,
 };
 use crate::native::terminal::{self, EOL};
 use crate::native::tui::status_icons::THROBBER_CHARS;

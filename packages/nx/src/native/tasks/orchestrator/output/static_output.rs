@@ -6,8 +6,8 @@ use std::collections::HashMap;
 
 use napi_derive::napi;
 
-use super::host::TaskStatus;
-use super::output::{CROSS, Out, parse_status};
+use super::super::host::TaskStatus;
+use super::{CROSS, Out, parse_status};
 use crate::native::terminal;
 
 #[napi(object)]

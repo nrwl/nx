@@ -3,7 +3,7 @@
 use super::*;
 
 impl Orchestrator {
-    pub(super) async fn pre_run_steps(
+    pub(in crate::native::tasks::orchestrator) async fn pre_run_steps(
         &self,
         tasks: &[TaskIdx],
         group_id: usize,
@@ -72,7 +72,7 @@ impl Orchestrator {
         life_cycles.end_tasks(&ended, group_id, now_ms());
     }
 
-    pub(super) async fn post_run_steps(
+    pub(in crate::native::tasks::orchestrator) async fn post_run_steps(
         self: &Rc<Self>,
         results: &[TaskResult],
         should_cache: bool,
@@ -278,7 +278,9 @@ impl Orchestrator {
         .await
     }
 
-    pub(super) async fn schedule_next_tasks_and_release_threads(&self) -> anyhow::Result<()> {
+    pub(in crate::native::tasks::orchestrator) async fn schedule_next_tasks_and_release_threads(
+        &self,
+    ) -> anyhow::Result<()> {
         if !self.stop_requested() {
             self.schedule_next_tasks().await?;
         }
@@ -293,7 +295,7 @@ impl Orchestrator {
         }
     }
 
-    pub(super) async fn complete(
+    pub(in crate::native::tasks::orchestrator) async fn complete(
         self: &Rc<Self>,
         results: &[TaskResult],
         group_id: usize,
@@ -303,7 +305,7 @@ impl Orchestrator {
         self.complete_with_display(with_display, group_id).await
     }
 
-    pub(super) async fn complete_with_display(
+    pub(in crate::native::tasks::orchestrator) async fn complete_with_display(
         self: &Rc<Self>,
         results: Vec<(TaskResult, Option<TuiTaskStatus>)>,
         group_id: usize,
@@ -338,7 +340,7 @@ impl Orchestrator {
 
     /// `printTaskTerminalOutput` for a planned task that did not stream, as
     /// `TaskOrchestrator` prints it once the task exits
-    pub(super) async fn print_planned_output(
+    pub(in crate::native::tasks::orchestrator) async fn print_planned_output(
         &self,
         task_id: &str,
         code: i32,

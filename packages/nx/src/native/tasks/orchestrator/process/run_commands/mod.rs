@@ -30,12 +30,12 @@ use crate::native::pseudo_terminal::utf8_carry::Utf8Carry;
 use crate::native::tasks::readiness::LogMatcher;
 use crate::native::terminal;
 
+use super::super::core::JsError;
+use super::super::core::Orchestrator;
 use super::super::graph::TaskIdx;
 use super::super::host::RunOutcome;
 use super::super::host::TaskStatus;
-use super::JsError;
-use super::Orchestrator;
-use super::output_style::{self, CommandStyle, Prefixer};
+use super::super::output::output_style::{self, CommandStyle, Prefixer};
 use crate::native::tasks::orchestrator::output::paint;
 
 mod parallel;
@@ -44,9 +44,11 @@ use parallel::ParallelChild;
 
 /// As `whenStdioClosed`: a descendant can hold the pipes open. JS waits on a
 /// fork's 'close' with no limit
-pub(super) const DRAIN_AFTER_EXIT: Duration = Duration::from_secs(1);
+pub(in crate::native::tasks::orchestrator) const DRAIN_AFTER_EXIT: Duration =
+    Duration::from_secs(1);
 /// Matches `RunningNodeProcess.kill`'s wait for the streams to close
-pub(super) const CLOSE_AFTER_KILL: Duration = Duration::from_secs(1);
+pub(in crate::native::tasks::orchestrator) const CLOSE_AFTER_KILL: Duration =
+    Duration::from_secs(1);
 
 pub struct CommandsPlan {
     pub commands: Vec<String>,
@@ -179,7 +181,7 @@ struct Ipc<'a> {
     message: &'a str,
 }
 
-pub(super) struct SpawnedTask {
+pub(in crate::native::tasks::orchestrator) struct SpawnedTask {
     /// The commands running now, each until it is reaped, and whether it was signaled
     pids: RefCell<HashMap<u32, bool>>,
     /// How many commands are still read: past its exit, until its pipes close
@@ -198,13 +200,13 @@ pub(super) struct SpawnedTask {
     /// receiver that settles once all reached JS
     output_watch: RefCell<Option<(OutputSender, oneshot::Receiver<()>)>>,
     /// Whether that output is sent on to JS, where a handle may read it
-    pub(super) output_wanted: Cell<bool>,
+    pub(in crate::native::tasks::orchestrator) output_wanted: Cell<bool>,
 }
 
 type OutputSender = mpsc::UnboundedSender<Forwarded>;
 type OutputChunks = mpsc::UnboundedReceiver<Forwarded>;
 
-pub(super) enum Forwarded {
+pub(in crate::native::tasks::orchestrator) enum Forwarded {
     /// A chunk, and whether it is a command header
     Chunk(String, bool),
     /// Settles once the chunks before it reached JS
@@ -237,7 +239,10 @@ impl Drop for Ended<'_> {
 
 impl SpawnedTask {
     /// Settles once the output tapped here shows every pattern
-    pub(super) fn watch_log(&self, patterns: Vec<String>) -> oneshot::Receiver<()> {
+    pub(in crate::native::tasks::orchestrator) fn watch_log(
+        &self,
+        patterns: Vec<String>,
+    ) -> oneshot::Receiver<()> {
         let (matched, receiver) = oneshot::channel();
         *self.log_check.borrow_mut() = Some((LogMatcher::new(patterns), matched));
         receiver
@@ -268,13 +273,15 @@ impl SpawnedTask {
         }
     }
 
-    pub(super) fn has_js_handle(&self) -> bool {
+    pub(in crate::native::tasks::orchestrator) fn has_js_handle(&self) -> bool {
         self.output_watch.borrow().is_some()
     }
 
     /// The chunks for a JS handle, and a sender to settle once all reached
     /// JS; `None` if it is already watched
-    pub(super) fn watch_output(&self) -> Option<(OutputChunks, oneshot::Sender<()>)> {
+    pub(in crate::native::tasks::orchestrator) fn watch_output(
+        &self,
+    ) -> Option<(OutputChunks, oneshot::Sender<()>)> {
         let mut watch = self.output_watch.borrow_mut();
         if watch.is_some() {
             return None;
@@ -295,7 +302,7 @@ impl SpawnedTask {
     }
 
     /// Once the output a JS handle reads so far has reached it
-    pub(super) async fn output_flushed(&self) {
+    pub(in crate::native::tasks::orchestrator) async fn output_flushed(&self) {
         let (flushed_tx, flushed) = oneshot::channel();
         let sent = match &*self.output_watch.borrow() {
             Some((sender, _)) => sender.send(Forwarded::Flush(flushed_tx)).is_ok(),
@@ -307,7 +314,7 @@ impl SpawnedTask {
     }
 
     /// Once the output a JS handle reads has reached it, and no more goes on
-    pub(super) async fn output_drained(&self) {
+    pub(in crate::native::tasks::orchestrator) async fn output_drained(&self) {
         let watch = self.output_watch.borrow_mut().take();
         if let Some((sender, drained)) = watch {
             drop(sender);
@@ -316,7 +323,10 @@ impl SpawnedTask {
     }
 
     /// Records a kill, `signal ?? 'SIGTERM'` as JS keeps it; the signal to send
-    pub(super) fn mark_killed(&self, signal: Option<&Either<String, i32>>) -> &'static str {
+    pub(in crate::native::tasks::orchestrator) fn mark_killed(
+        &self,
+        signal: Option<&Either<String, i32>>,
+    ) -> &'static str {
         let sent = normalize_signal(signal).unwrap_or("SIGTERM");
         let code = match signal {
             None => 143,
@@ -342,7 +352,7 @@ impl SpawnedTask {
         self.kill.get().map(|(signal, _)| signal)
     }
 
-    pub(super) async fn wait_started(&self) {
+    pub(in crate::native::tasks::orchestrator) async fn wait_started(&self) {
         let _ = self.started.subscribe().wait_for(|started| *started).await;
     }
 
@@ -353,12 +363,12 @@ impl SpawnedTask {
     }
 
     /// Whether a command is still running or read, as after a `readyWhen` match
-    pub(super) fn commands_left(&self) -> bool {
+    pub(in crate::native::tasks::orchestrator) fn commands_left(&self) -> bool {
         *self.watched.borrow() > 0 || !self.pids.borrow().is_empty()
     }
 
     /// Once no command is left
-    pub(super) async fn commands_gone(&self) {
+    pub(in crate::native::tasks::orchestrator) async fn commands_gone(&self) {
         let mut watched = self.watched.subscribe();
         let _ = watched.wait_for(|_| !self.commands_left()).await;
     }
@@ -433,12 +443,12 @@ fn signal_name(_: i32) -> &'static str {
 /// What JS reads as a child's code. Windows has no signals, and a code Node
 /// reads as unsigned stays signed here.
 #[cfg(windows)]
-pub(super) fn signal_to_code(status: &ExitStatus) -> i32 {
+pub(in crate::native::tasks::orchestrator) fn signal_to_code(status: &ExitStatus) -> i32 {
     status.code().unwrap_or(1)
 }
 
 #[cfg(unix)]
-pub(super) fn signal_to_code(status: &ExitStatus) -> i32 {
+pub(in crate::native::tasks::orchestrator) fn signal_to_code(status: &ExitStatus) -> i32 {
     if let Some(code) = status.code() {
         return code;
     }
@@ -452,7 +462,7 @@ pub(super) fn signal_to_code(status: &ExitStatus) -> i32 {
 }
 
 /// One of a child's output pipes, until it closes
-pub(super) struct Pipe<R> {
+pub(in crate::native::tasks::orchestrator) struct Pipe<R> {
     reader: Option<R>,
     pub carry: Utf8Carry,
     buf: Vec<u8>,
@@ -510,7 +520,7 @@ impl Orchestrator {
     /// `runCommands` builds the env inside its `try` for a lone pty command or
     /// parallel ones, so it throws the env's error, wrapped. Serial commands
     /// fail in their run instead
-    pub(super) fn throw_env_error(
+    pub(in crate::native::tasks::orchestrator) fn throw_env_error(
         &self,
         task: TaskIdx,
         plan: TaskPlan,
@@ -542,7 +552,7 @@ impl Orchestrator {
         }
     }
 
-    pub(super) async fn run_planned(
+    pub(in crate::native::tasks::orchestrator) async fn run_planned(
         self: &Rc<Self>,
         task: TaskIdx,
         plan: TaskPlan,
@@ -553,7 +563,10 @@ impl Orchestrator {
     }
 
     /// The handle a kill finds a task's processes by, from before they start
-    pub(super) fn spawned_handle(&self, task: TaskIdx) -> Rc<SpawnedTask> {
+    pub(in crate::native::tasks::orchestrator) fn spawned_handle(
+        &self,
+        task: TaskIdx,
+    ) -> Rc<SpawnedTask> {
         let handle = Rc::new(SpawnedTask {
             pids: RefCell::default(),
             watched: watch::Sender::new(0),
@@ -572,7 +585,7 @@ impl Orchestrator {
         handle
     }
 
-    pub(super) async fn run_spawned(
+    pub(in crate::native::tasks::orchestrator) async fn run_spawned(
         self: &Rc<Self>,
         task: TaskIdx,
         plan: TaskPlan,
@@ -866,7 +879,7 @@ impl Orchestrator {
         let id = self.id(task);
         let read = {
             let path = path.to_string();
-            super::blocking(move || Ok(std::fs::read(path))).await?
+            super::super::core::caching::blocking(move || Ok(std::fs::read(path))).await?
         };
         match read {
             Ok(bytes) => {
@@ -1210,7 +1223,7 @@ impl Orchestrator {
         #[cfg(windows)]
         let (messages, sender, start) = {
             let (messages, sender, env) = node_fork::channel(&plan.env)?;
-            let env = super::task_env::windows_env(&env);
+            let env = super::super::core::task_env::windows_env(&env);
             let start = move |terminal: &mut PseudoTerminal| {
                 terminal.run_argv(&argv, cwd, env, quiet, label)
             };
@@ -1386,7 +1399,7 @@ impl Orchestrator {
     }
 
     /// `RunningNodeProcess.kill`: `signal` to the tree, then wait briefly for the end
-    pub(super) async fn kill_spawned(
+    pub(in crate::native::tasks::orchestrator) async fn kill_spawned(
         &self,
         task: TaskIdx,
         signal: Option<&Either<String, i32>>,

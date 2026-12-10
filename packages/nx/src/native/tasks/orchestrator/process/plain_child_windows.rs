@@ -12,7 +12,7 @@ use tokio::sync::oneshot;
 use super::create_process::{self, Process, Spawn, Spawned};
 use super::windows_args::append_arg;
 
-pub(super) struct PlainChild {
+pub(in crate::native::tasks::orchestrator) struct PlainChild {
     pub pid: u32,
     process: Process,
     stdout: Option<Output>,
@@ -29,11 +29,11 @@ pub(super) struct Launch<'a> {
 }
 
 /// A child's output pipe
-pub(super) type Output = Box<dyn AsyncRead + Unpin + Send>;
+pub(in crate::native::tasks::orchestrator) type Output = Box<dyn AsyncRead + Unpin + Send>;
 
 /// A child's exit. Its process handle, held until [`Exit::reap`], keeps its
 /// pid from reuse.
-pub(super) struct Exit(Waited);
+pub(in crate::native::tasks::orchestrator) struct Exit(Waited);
 
 enum Waited {
     Running(oneshot::Receiver<(io::Result<ExitStatus>, Option<Process>)>),
@@ -118,7 +118,7 @@ fn application(program: &str) -> Option<&str> {
 }
 
 fn start(spawn: Spawn) -> io::Result<PlainChild> {
-    let env = super::task_env::windows_env(spawn.env);
+    let env = super::super::core::task_env::windows_env(spawn.env);
     let Spawned {
         pid,
         process,

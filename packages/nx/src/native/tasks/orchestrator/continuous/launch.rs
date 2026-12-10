@@ -108,7 +108,7 @@ impl Orchestrator {
 
     /// `getReadyWhenInputs`' data, having logged the warnings JS logs, or the
     /// error JS throws, or why Rust cannot read it as JS would
-    pub(in crate::native::tasks::orchestrator::core) async fn ready_when_data(
+    pub(in crate::native::tasks::orchestrator) async fn ready_when_data(
         &self,
         id: &str,
         inputs: &ReadyWhenInputs,
@@ -241,7 +241,7 @@ impl Orchestrator {
     }
 
     /// `getReadyWhenWait` for a producer, or what it threw
-    pub(in crate::native::tasks::orchestrator::core) async fn producer_wait(
+    pub(in crate::native::tasks::orchestrator) async fn producer_wait(
         &self,
         id: &str,
     ) -> ProducerWait {

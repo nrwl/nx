@@ -4,7 +4,7 @@ use std::cell::Cell;
 
 use serde::Deserialize;
 
-use super::super::output::paint;
+use super::paint;
 
 /// run-commands' `prefix`, `prefixColor`, `color` and `bgColor` for one command
 #[derive(Deserialize, Debug, Default, Clone)]
@@ -181,7 +181,7 @@ fn bold_project(project: &str, colors: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::output::test_colors;
+    use super::super::test_colors;
     use super::*;
 
     #[test]

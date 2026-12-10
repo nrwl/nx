@@ -5,10 +5,12 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::output_style::CommandStyle;
+use super::super::core::task_env::UNDEFINED_WHEN_UNSET;
+use super::super::output::output_style::CommandStyle;
 use super::run_commands::CommandsPlan;
-use super::task_env::UNDEFINED_WHEN_UNSET;
-use crate::native::tasks::orchestrator::tokens::{Scope, TokenError, parse_tokens, render_tokens};
+use crate::native::tasks::orchestrator::ready_when::tokens::{
+    Scope, TokenError, parse_tokens, render_tokens,
+};
 use nx_dotenv::{DotEnvError, DotEnvFiles, WithUndefined};
 use nx_js_value::strict_equals;
 use nx_js_value::{JsObject, JsValue, is_js_whitespace};
@@ -420,7 +422,7 @@ fn calculate_cwd(cwd: Option<&JsValue>, root: &str, windows: bool) -> Result<Str
 }
 
 /// `readEnv`: on Windows, also a name spelled in another case
-pub(super) fn read_env<'e>(
+pub(in crate::native::tasks::orchestrator) fn read_env<'e>(
     env: &'e HashMap<String, String>,
     name: &str,
     windows: bool,

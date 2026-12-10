@@ -10,12 +10,12 @@ use tokio::sync::oneshot;
 
 use crate::native::profiler;
 
+use super::super::core::Orchestrator;
 use super::super::host::{BatchEnd, BatchFork};
-use super::Orchestrator;
-use super::batch::BatchGraph;
-use super::node_fork::{self, NodeChild};
-use super::plain_child;
-use super::run_commands::{DRAIN_AFTER_EXIT, Pipe, signal_to_code};
+use super::super::process::node_fork::{self, NodeChild};
+use super::super::process::plain_child;
+use super::super::process::run_commands::{DRAIN_AFTER_EXIT, Pipe, signal_to_code};
+use super::BatchGraph;
 
 /// `BatchMessageType`
 const COMPLETE_TASK: u64 = 1;
@@ -68,7 +68,7 @@ struct WorkerBatch {
 impl Orchestrator {
     /// Resolves once the worker reports its results or ends without them. A
     /// worker that lingers is read until it exits, and killed at cleanup.
-    pub(super) async fn fork_batch_worker(
+    pub(in crate::native::tasks::orchestrator) async fn fork_batch_worker(
         self: &Rc<Self>,
         batch: &BatchGraph,
         fork: BatchFork,

@@ -26,7 +26,10 @@ unsafe impl Send for Descriptor {}
 unsafe impl Sync for Descriptor {}
 
 /// `options.create(name)`, with a DACL for this user and SYSTEM alone
-pub(super) fn create(options: &ServerOptions, name: &str) -> io::Result<NamedPipeServer> {
+pub(in crate::native::tasks::orchestrator) fn create(
+    options: &ServerOptions,
+    name: &str,
+) -> io::Result<NamedPipeServer> {
     static DESCRIPTOR: OnceLock<Result<Descriptor, String>> = OnceLock::new();
     let descriptor = DESCRIPTOR.get_or_init(|| descriptor().map_err(|e| e.to_string()));
     let descriptor = descriptor
