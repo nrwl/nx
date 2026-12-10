@@ -89,7 +89,8 @@ export class NativeDaemonClient implements DaemonClient {
           ? []
           : getPluginResolveConditionNodeArgs(),
       },
-      (pid) => registerDaemonProcessWithMetricsService(pid)
+      (pid) => registerDaemonProcessWithMetricsService(pid),
+      ({ level, message }) => console[level](message)
     );
     return this.native;
   }

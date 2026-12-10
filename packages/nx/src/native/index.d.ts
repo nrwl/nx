@@ -169,7 +169,7 @@ export declare class NativeDaemonClient {
    * describes this client to the daemon on its first message, so later
    * changes in this process do not need to reach it.
    */
-  constructor(options: NativeDaemonClientOptions, onConnected?: (pid: number | null) => void)
+  constructor(options: NativeDaemonClientOptions, onConnected?: (pid: number | null) => void, onLog?: (log: NativeDaemonLog) => void)
   requestShutdown(): Promise<void>
   /** `handle` keeps the graph in Rust for `projectGraphForHashing`. */
   getProjectGraphAndSourceMaps(onProgress?: (message: string) => void): Promise<{ projectGraph: import('../config/project-graph').ProjectGraph; sourceMaps: import('../project-graph/utils/project-configuration/source-maps').ConfigurationSourceMaps; handle: ExternalObject<DaemonProjectGraph> }>
@@ -1418,6 +1418,12 @@ export interface NativeDaemonClientOptions {
   daemonScript: string
   /** Node arguments that precede the script. */
   nodeArgs: Array<string>
+}
+
+/** A log line the daemon pushed while a request was in flight. */
+export interface NativeDaemonLog {
+  level: 'log' | 'warn' | 'error'
+  message: string
 }
 
 export interface NativeDaemonSubscriptionEvent {

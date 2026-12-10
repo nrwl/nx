@@ -76,6 +76,7 @@ pub struct NativeDaemonSubscriptionEvent {
 /// alive.
 type Weak<T, R> = ThreadsafeFunction<T, R, T, Status, false, true>;
 type ConnectedCallback = Weak<Option<u32>, Unknown<'static>>;
+type LogCallback = Weak<NativeDaemonLog, Unknown<'static>>;
 type ProgressCallback = ThreadsafeFunction<String, Unknown<'static>, String, Status, false>;
 type EventCallback = ThreadsafeFunction<
     NativeDaemonSubscriptionEvent,
@@ -84,6 +85,14 @@ type EventCallback = ThreadsafeFunction<
     Status,
     false,
 >;
+
+/// A log line the daemon pushed while a request was in flight.
+#[napi(object, object_from_js = false)]
+pub struct NativeDaemonLog {
+    #[napi(ts_type = "'log' | 'warn' | 'error'")]
+    pub level: String,
+    pub message: String,
+}
 
 #[napi]
 pub struct NativeDaemonClient {
@@ -117,6 +126,7 @@ impl NativeDaemonClient {
         #[napi(ts_arg_type = "(pid: number | null) => void")] on_connected: Option<
             ConnectedCallback,
         >,
+        #[napi(ts_arg_type = "(log: NativeDaemonLog) => void")] on_log: Option<LogCallback>,
     ) -> Result<Self> {
         let env: HashMap<String, String> = std::env::vars_os()
             .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
@@ -124,7 +134,24 @@ impl NativeDaemonClient {
         let hooks = DaemonClientHooks {
             spawn_env: Some(daemon_spawn_env(&env)),
             client_env: Some(daemon_env(&env)),
-            on_log: Some(Arc::new(print_log) as LogHandler),
+            // JS prints these, as the TS client does, so whatever patches the
+            // console or stdout (the TUI) sees them.
+            on_log: on_log.map(|callback| {
+                Arc::new(move |level: EmitLogLevel, message: String| {
+                    let level = match level {
+                        EmitLogLevel::Log => "log",
+                        EmitLogLevel::Warn => "warn",
+                        EmitLogLevel::Error => "error",
+                    };
+                    callback.call(
+                        NativeDaemonLog {
+                            level: level.into(),
+                            message,
+                        },
+                        ThreadsafeFunctionCallMode::NonBlocking,
+                    );
+                }) as LogHandler
+            }),
             on_connected: on_connected.map(|callback| {
                 Arc::new(move |pid: Option<u32>| {
                     callback.call(pid, ThreadsafeFunctionCallMode::NonBlocking);
@@ -731,18 +758,6 @@ fn client_options(options: NativeDaemonClientOptions) -> Result<DaemonClientOpti
 
 /// Printed as the TS client's `console[level]` does: past any log filter, and
 /// warnings and errors to stderr so they never mix into a command's output.
-fn print_log(level: EmitLogLevel, message: String) {
-    if to_stderr(level) {
-        eprintln!("{message}");
-    } else {
-        println!("{message}");
-    }
-}
-
-fn to_stderr(level: EmitLogLevel) -> bool {
-    !matches!(level, EmitLogLevel::Log)
-}
-
 fn forward(callback: EventCallback) -> super::subscription::SubscriptionCallback {
     Arc::new(move |event: SubscriptionEvent| {
         callback.call(to_js_event(event), ThreadsafeFunctionCallMode::NonBlocking);
@@ -857,12 +872,5 @@ mod tests {
                 .and_then(DaemonValue::as_str),
             Some("DaemonProjectGraphError")
         );
-    }
-
-    #[test]
-    fn daemon_warnings_and_errors_print_to_stderr() {
-        assert!(!to_stderr(EmitLogLevel::Log));
-        assert!(to_stderr(EmitLogLevel::Warn));
-        assert!(to_stderr(EmitLogLevel::Error));
     }
 }

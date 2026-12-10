@@ -32,6 +32,8 @@ describe('native daemon client binding', () => {
   let server: Server;
   let requests: any[];
   let reply: (request: any) => unknown;
+  let pushes: (request: any) => unknown[];
+  let logs: Array<{ level: string; message: string }>;
   let sockets: Socket[];
   let formats: string[];
 
@@ -55,6 +57,8 @@ describe('native daemon client binding', () => {
       })
     );
     requests = [];
+    pushes = () => [];
+    logs = [];
     sockets = [];
     formats = [];
     server = createServer((socket: Socket) => {
@@ -65,6 +69,9 @@ describe('native daemon client binding', () => {
           const request = parseMessage<any>(message);
           requests.push(request);
           formats.push(messageFormat(message));
+          for (const push of pushes(request)) {
+            writeMessage(socket, serialize(push));
+          }
           writeMessage(socket, serialize(reply(request)));
         })
       );
@@ -83,14 +90,32 @@ describe('native daemon client binding', () => {
   });
 
   function binding() {
-    return new NativeBinding({
-      workspaceRoot: join(dir, 'workspace'),
-      nxVersion,
-      isPluginWorker: false,
-      daemonScript: join(dir, 'missing.js'),
-      nodeArgs: [],
-    });
+    return new NativeBinding(
+      {
+        workspaceRoot: join(dir, 'workspace'),
+        nxVersion,
+        isPluginWorker: false,
+        daemonScript: join(dir, 'missing.js'),
+        nodeArgs: [],
+      },
+      undefined,
+      (log) => logs.push(log)
+    );
   }
+
+  it('hands the daemon its logs to JS before the reply', async () => {
+    pushes = () => [
+      { type: 'EMIT_LOG', level: 'warn', message: 'careful' },
+      { type: 'EMIT_LOG', level: 'log', message: 'hello' },
+    ];
+    reply = () => ['a.ts'];
+
+    expect(await binding().glob(['*'])).toEqual(['a.ts']);
+    expect(logs).toEqual([
+      { level: 'warn', message: 'careful' },
+      { level: 'log', message: 'hello' },
+    ]);
+  });
 
   it('sends and returns values as JSON.stringify and JSON.parse would', async () => {
     reply = (request) => request.data;

@@ -18,11 +18,14 @@ const binding = {
   reset: vi.fn(),
 };
 
+let bindingArgs: unknown[] = [];
+
 vi.mock('../../native', async () => ({
   ...(await vi.importActual('../../native')),
   nativeExperimentEnabled: () => true,
   NativeDaemonClient: class {
-    constructor() {
+    constructor(...args: unknown[]) {
+      bindingArgs = args;
       return binding;
     }
   },
@@ -40,6 +43,21 @@ describe('NativeDaemonClient', () => {
     for (const fn of Object.values(binding)) {
       fn.mockReset();
     }
+  });
+
+  it('prints the logs the daemon pushes through the console', async () => {
+    binding.glob.mockResolvedValue([]);
+    await new NativeDaemonClient().glob(['*']);
+    const onLog = bindingArgs[2] as (log: {
+      level: 'log' | 'warn' | 'error';
+      message: string;
+    }) => void;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    onLog({ level: 'warn', message: 'careful' });
+
+    expect(warn).toHaveBeenCalledWith('careful');
+    warn.mockRestore();
   });
 
   describe('responses', () => {
