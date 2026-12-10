@@ -17,28 +17,14 @@ public static partial class Analyzer
         bool ridVariants,
         VariantEvaluator evaluator)
     {
-        var outer = nodes.FirstOrDefault(node =>
-            !string.IsNullOrWhiteSpace(node.ProjectInstance.GetPropertyValue("TargetFrameworks")) &&
-            string.IsNullOrWhiteSpace(node.ProjectInstance.GetPropertyValue("TargetFramework")));
-        var seed = outer ?? nodes.First();
-
-        var frameworks = (outer is null
-                ? seed.ProjectInstance.GetPropertyValue("TargetFramework")
-                : outer.ProjectInstance.GetPropertyValue("TargetFrameworks"))
-            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-
-        // A single framework only needs evaluating when it fans out to RID variants.
-        if (frameworks.Length == 0 || (frameworks.Length == 1 && !(ridVariants &&
-            HasRidVariants(nodes.FirstOrDefault(node =>
-                node.ProjectInstance.GetPropertyValue("TargetFramework") == frameworks[0]) ?? seed))))
+        if (SelectVariantFrameworks(nodes, ridVariants) is not var (seed, frameworks))
         {
             return null;
         }
 
         var instances = frameworks.ToDictionary(tfm => tfm, tfm => new[] { "Debug", "Release" }.ToDictionary(
             configuration => configuration.ToLowerInvariant(),
-            configuration => EvaluateVariant(seed.ProjectInstance, tfm, configuration, evaluator)));
+            configuration => EvaluateVariant(seed, tfm, configuration, evaluator)));
 
         var allItemFiles = instances.Values.SelectMany(configs => configs.Values)
             .SelectMany(GetVariantItemFiles).ToHashSet(StringComparer.Ordinal);
@@ -62,6 +48,99 @@ public static partial class Analyzer
             });
         }
         return variants;
+    }
+
+    /// <summary>
+    /// The frameworks a project gets variants for, and the instance to evaluate them from.
+    /// A single framework only needs evaluating when it fans out to RID variants.
+    /// </summary>
+    private static (ProjectInstance Seed, string[] Frameworks)? SelectVariantFrameworks(
+        List<ProjectGraphNode> nodes,
+        bool ridVariants)
+    {
+        var outer = nodes.FirstOrDefault(node =>
+            !string.IsNullOrWhiteSpace(node.ProjectInstance.GetPropertyValue("TargetFrameworks")) &&
+            string.IsNullOrWhiteSpace(node.ProjectInstance.GetPropertyValue("TargetFramework")));
+        var seed = outer ?? nodes.First();
+
+        var frameworks = (outer is null
+                ? seed.ProjectInstance.GetPropertyValue("TargetFramework")
+                : outer.ProjectInstance.GetPropertyValue("TargetFrameworks"))
+            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+
+        if (frameworks.Length == 0 || (frameworks.Length == 1 && !(ridVariants &&
+            HasRidVariants(nodes.FirstOrDefault(node =>
+                node.ProjectInstance.GetPropertyValue("TargetFramework") == frameworks[0]) ?? seed))))
+        {
+            return null;
+        }
+        return (seed.ProjectInstance, frameworks);
+    }
+
+    /// <summary>
+    /// Evaluates, in parallel, every variant the per-project pass will ask for. That pass
+    /// then reads each one from the evaluator's cache, so it stays sequential and keeps its
+    /// output order. An evaluation that fails here fails again, in place, during that pass.
+    /// </summary>
+    private static void EvaluateVariantsInParallel(
+        IEnumerable<List<ProjectGraphNode>> projects,
+        bool ridVariants,
+        VariantEvaluator evaluator)
+    {
+        var parallelism = new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount };
+        var selections = projects.Select(OrderNodes)
+            .Select(nodes => (Nodes: nodes, Selection: SelectVariantFrameworks(nodes, ridVariants)))
+            .Where(project => project.Selection is not null)
+            .Select(project => (project.Nodes, Seed: project.Selection!.Value.Seed, Frameworks: project.Selection.Value.Frameworks))
+            .ToList();
+        string[] configurations = ["Debug", "Release"];
+
+        Parallel.ForEach(
+            selections.SelectMany(project => project.Frameworks.SelectMany(tfm =>
+                configurations.Select(configuration => (project.Seed, tfm, configuration)))),
+            parallelism,
+            request => TryEvaluate(() => EvaluateVariant(request.Seed, request.tfm, request.configuration, evaluator)));
+
+        if (!ridVariants)
+        {
+            return;
+        }
+        Parallel.ForEach(
+            selections.SelectMany(project => project.Frameworks.SelectMany(tfm =>
+            {
+                var evaluated = configurations.Select(configuration => TryEvaluate(() =>
+                    EvaluateVariant(project.Seed, tfm, configuration, evaluator))).ToArray();
+                if (evaluated.Any(instance => instance is null))
+                {
+                    return [];
+                }
+                var properties = evaluated.Select(instance => CollectProperties(instance!)).ToArray();
+                if (!properties.All(configuration => configuration.IsExecutable) ||
+                    ProjectUtilities.IsTestProject(properties[0], CollectPackageReferences(evaluated[0]!)))
+                {
+                    return [];
+                }
+                return RidVariantUtilities.ResolveRuntimeIdentifiers(properties[0]) is { Count: > 1 } rids
+                    ? rids.SelectMany(rid => configurations.Select(configuration =>
+                        (Seed: project.Nodes.First().ProjectInstance, tfm, configuration, rid)))
+                    : [];
+            })),
+            parallelism,
+            request => TryEvaluate(() =>
+                EvaluateVariant(request.Seed, request.tfm, request.configuration, evaluator, request.rid)));
+    }
+
+    private static ProjectInstance? TryEvaluate(Func<ProjectInstance> evaluate)
+    {
+        try
+        {
+            return evaluate();
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     private static bool HasRidVariants(ProjectGraphNode node)

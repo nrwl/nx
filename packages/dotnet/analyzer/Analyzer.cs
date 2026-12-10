@@ -139,7 +139,12 @@ public static partial class Analyzer
         using (var analyzeProjectsPerf = PerfLogger.Start($"analyze workspace > transform {nodesByPath.Count} projects"))
         {
             using var variantEvaluator = new VariantEvaluator();
-            foreach (var kvp in nodesByPath)
+            if (pluginOptions.TfmVariants)
+            {
+                using var variantsPerf = PerfLogger.Start("analyze workspace > evaluate variants");
+                EvaluateVariantsInParallel(nodesByPath.Values, pluginOptions.RidVariants, variantEvaluator);
+            }
+            foreach (var kvp in nodesByPath.OrderBy(pair => pair.Key, StringComparer.Ordinal))
             {
                 var projectPath = kvp.Key;
                 var nodes = OrderNodes(kvp.Value);
