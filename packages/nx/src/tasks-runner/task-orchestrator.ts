@@ -268,7 +268,7 @@ export class TaskOrchestrator {
 
   private completedTasks = new Map<string, TaskStatus>();
   private waitingForTasks: Function[] = [];
-  private pendingDiscreteWorkers = new Set<Promise<TaskResult | void>>();
+  private pendingDiscreteWorkers = new Set<Promise<unknown>>();
 
   private groups: boolean[] = [];
   private overflowGroupStart = 0;
@@ -434,20 +434,21 @@ export class TaskOrchestrator {
   }
 
   /**
-   * Coordinator loop. All batch operations (hashing, cache resolution)
-   * happen on this single thread — no races. Cache misses are dispatched
-   * as fire-and-forget workers. Workers signal completion via
+   * Coordinator loop. Hashing and cache resolution of the scheduled tasks
+   * happen on this single thread — no races. Batches and cache misses are
+   * dispatched as fire-and-forget workers. Workers signal completion via
    * scheduleNextTasksAndReleaseThreads which wakes all waiting loops.
    *
-   * Safety: the dispatch phase (step 5) is fully synchronous — no
+   * Safety: the dispatch phase (steps 4 and 5) is fully synchronous — no
    * worker can run during it. So all tasks picked up by nextTask()
-   * are guaranteed to be in processedTasks from step 1.
+   * are guaranteed to be in processedTasks from step 3.
    */
   private async executeCoordinatorLoop(
     doNotSkipCache: boolean,
     parallelism: number
   ) {
-    while (true) {
+    const batchErrors: unknown[] = [];
+    while (batchErrors.length === 0) {
       if (this.stopRequested) break;
       // On bail, start nothing new but let running tasks finish. Skip unstarted
       // discrete tasks unless stopped, so the run still reads as interrupted
@@ -517,17 +518,27 @@ export class TaskOrchestrator {
       // 3. Process remaining scheduled tasks (cache misses + non-cacheable).
       this.processAllScheduledTasks();
 
-      // 4. Handle batch executors
-      const batch = this.nextBatch();
-      if (batch) {
-        const groupId = this.closeGroup();
-        await this.applyFromCacheOrRunBatch(doNotSkipCache, batch, groupId);
-        this.openGroup(groupId);
-        continue;
-      }
+      // A task or a batch may have failed during one of the awaits above
+      if (this.bailed || batchErrors.length > 0) continue;
 
-      // A task may have failed during one of the awaits above
-      if (this.bailed) continue;
+      // 4. Dispatch batches as workers, one slot each
+      while (this.pendingDiscreteWorkers.size < parallelism) {
+        const batch = this.nextBatch();
+        if (!batch) break;
+        const groupId = this.closeGroup();
+        const worker = this.applyFromCacheOrRunBatch(
+          doNotSkipCache,
+          batch,
+          groupId
+        )
+          .catch((e) => batchErrors.push(e))
+          .finally(() => {
+            this.openGroup(groupId);
+            this.pendingDiscreteWorkers.delete(worker);
+            this.releaseThreads();
+          });
+        this.pendingDiscreteWorkers.add(worker);
+      }
 
       // 5. Dispatch cache misses as individual workers
       while (this.pendingDiscreteWorkers.size < parallelism) {
@@ -551,6 +562,7 @@ export class TaskOrchestrator {
       if (this.readinessSettled) continue;
       await new Promise((res) => this.waitingForTasks.push(res));
     }
+    if (batchErrors.length > 0) throw batchErrors[0];
   }
 
   private async executeContinuousTaskLoop(continuousTaskCount: number) {
@@ -607,7 +619,8 @@ export class TaskOrchestrator {
   }
 
   // A verdict releases tasks the schedule has not admitted yet. Whichever
-  // loop wakes first runs the pass; the coordinator may be inside a batch.
+  // loop wakes first runs the pass; the coordinator may be awaiting the
+  // hasher or the cache.
   private async scheduleAfterReadiness() {
     if (this.readinessSettled) {
       this.readinessSettled = false;

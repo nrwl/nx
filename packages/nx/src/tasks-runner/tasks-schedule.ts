@@ -298,6 +298,9 @@ export class TasksSchedule {
       Object.keys(taskGraph.tasks)
     );
 
+    for (const taskId of Object.keys(taskGraph.tasks)) {
+      this.runningTasks.add(taskId);
+    }
     this.scheduledBatches.push({ id: batchId, executorName, taskGraph });
   }
 
