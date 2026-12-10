@@ -158,6 +158,8 @@ impl DynamicOutput {
     #[napi]
     pub fn start_command(&self) -> bool {
         let mut state = self.lock();
+        // JS's renderer starts its clock after `getRunner`, not when this is built
+        state.start = Instant::now();
         let mut out = state.out();
         let done = state.start_command(&mut out);
         terminal::send(out.pieces);
@@ -862,9 +864,8 @@ mod tests {
         assert_eq!(pretty_time(Duration::ZERO), "");
     }
 
-    #[test]
-    fn leaves_no_gap_under_run_one_s_dependency_lines() {
-        let output = DynamicOutput::new(DynamicOutputOptions {
+    fn options() -> DynamicOutputOptions {
+        DynamicOutputOptions {
             run_one: true,
             tasks: vec![DynamicTask {
                 id: "b:t".into(),
@@ -881,7 +882,20 @@ mod tests {
             grouping: false,
             colors: false,
             columns: None,
-        });
+        }
+    }
+
+    #[test]
+    fn times_the_run_from_its_start_command() {
+        let output = DynamicOutput::new(options());
+        std::thread::sleep(Duration::from_millis(50));
+        output.start_command();
+        assert!(output.lock().start.elapsed() < Duration::from_millis(50));
+    }
+
+    #[test]
+    fn leaves_no_gap_under_run_one_s_dependency_lines() {
+        let output = DynamicOutput::new(options());
         let mut state = output.lock();
         let mut out = Out::new(false);
         state.render_dependent_targets(&mut out, false);
