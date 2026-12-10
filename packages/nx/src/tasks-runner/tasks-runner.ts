@@ -35,11 +35,11 @@ export type TasksRunner<T = unknown> = (
     hashingDeferredTaskIds?: ReadonlySet<string>;
     /**
      * Every task `nx affected` selection dropped. Empty when nothing was, unset
-     * for commands that do not select tasks.
+     * for other commands and for project-level affected.
      */
     skippedTaskIds?: ReadonlySet<string>;
     /**
-     * The part of `skippedTaskIds` hashed from an Ultracache configuration.
+     * The dropped tasks hashed from an Ultracache configuration.
      * Empty when nothing was, unset for commands that do not select.
      */
     ultracacheSkippedTaskIds?: ReadonlySet<string>;

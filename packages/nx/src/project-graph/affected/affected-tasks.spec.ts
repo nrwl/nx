@@ -1048,16 +1048,18 @@ describe('selection with Ultracache configurations', () => {
       );
       expect([...affectedTaskIds].sort()).toEqual(['app:test', 'lib:test']);
       expect(taskSelection.ultracacheSkippedTaskIds).toEqual([]);
+      expect(taskSelection.skippedTaskIds).toEqual([]);
     });
 
     it('leaves out the tasks of an excluded project and what only they depend on', async () => {
       const projectGraph = graphWithBuildDependency();
-      expect(
-        await skipped(['lib:test', 'app:test', 'lib:build'], 'docs/other.md', {
-          projectGraph,
-          exclude: ['app'],
-        })
-      ).toEqual(['lib:test']);
+      const { taskSelection } = await select(
+        ['lib:test', 'app:test', 'lib:build'],
+        'docs/other.md',
+        { projectGraph, exclude: ['app'] }
+      );
+      expect(taskSelection.ultracacheSkippedTaskIds).toEqual(['lib:test']);
+      expect(taskSelection.skippedTaskIds).toEqual(['lib:test']);
     });
 
     it('reports a dependency the skipped task would have run', async () => {
@@ -1072,7 +1074,24 @@ describe('selection with Ultracache configurations', () => {
         'lib:build',
       ]);
       // lib:test has no configuration, so only the full set has it.
-      expect([...(taskSelection.skippedTaskIds ?? [])].sort()).toEqual([
+      expect(taskSelection.skippedTaskIds).toEqual([
+        'app:test',
+        'lib:build',
+        'lib:test',
+      ]);
+    });
+
+    it('reports a continuous dependency the skipped task would have run', async () => {
+      const projectGraph = graphWithBuildDependency();
+      projectGraph.nodes.lib.data.targets.build.continuous = true;
+      const { taskSelection } = await select(
+        ['app:test', 'lib:build'],
+        'docs/other.md',
+        { projectGraph }
+      );
+      // A continuous task is never hashed from a configuration.
+      expect(taskSelection.ultracacheSkippedTaskIds).toEqual(['app:test']);
+      expect(taskSelection.skippedTaskIds).toEqual([
         'app:test',
         'lib:build',
         'lib:test',
@@ -1087,10 +1106,7 @@ describe('selection with Ultracache configurations', () => {
         { projectGraph, excludeTaskDependencies: true }
       );
       expect(taskSelection.ultracacheSkippedTaskIds).toEqual(['app:test']);
-      expect([...(taskSelection.skippedTaskIds ?? [])].sort()).toEqual([
-        'app:test',
-        'lib:test',
-      ]);
+      expect(taskSelection.skippedTaskIds).toEqual(['app:test', 'lib:test']);
     });
   });
 
@@ -1147,7 +1163,7 @@ describe('selection with Ultracache configurations', () => {
         },
       } as any);
       return {
-        all: [...(taskSelection.skippedTaskIds ?? [])].sort(),
+        all: taskSelection.skippedTaskIds,
         ultracache: taskSelection.ultracacheSkippedTaskIds,
       };
     };
@@ -1175,6 +1191,18 @@ describe('selection with Ultracache configurations', () => {
       expect(
         await skipped('docs/other.md', { configured: ['lib:test'] })
       ).toEqual({ all: ['app:test', 'lib:test'], ultracache: ['lib:test'] });
+    });
+
+    it('reports an empty set when no project has the target', async () => {
+      const { taskSelection } = await computeAffectedTasks({
+        projectGraph: graph(),
+        nxJson: {} as any,
+        targets: ['missing'],
+        touchedFiles: [
+          { file: 'docs/other.md', getChanges: () => [new WholeFileChange()] },
+        ] as any,
+      });
+      expect(taskSelection.skippedTaskIds).toEqual([]);
     });
   });
 });
@@ -1227,6 +1255,7 @@ describe('computeAffectedTasks with the daemon on', () => {
         taskGraph: empty,
         initiatingTaskIds: [],
         taskIds: [],
+        skippedTaskIds: ['app:test', 'lib:test'],
         ultracacheSkippedTaskIds: ['lib:test'],
       },
     });
@@ -1250,6 +1279,10 @@ describe('computeAffectedTasks with the daemon on', () => {
     expect(JSON.parse(JSON.stringify(request))).toEqual(request);
     expect(result.taskSelection.ultracacheConfigurationOutcome).toBe(outcome);
     expect(result.taskSelection.ultracacheSkippedTaskIds).toEqual(['lib:test']);
+    expect(result.taskSelection.skippedTaskIds).toEqual([
+      'app:test',
+      'lib:test',
+    ]);
   });
 
   it('asks the daemon to select, sending the request as plain data', async () => {
