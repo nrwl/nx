@@ -347,11 +347,11 @@ pub fn daemon_spawn_env(env: &HashMap<String, String>) -> HashMap<String, String
         }
     }
     // The daemon defaults to `log`, which logs and writes no report.
-    if let Some(dir) = env
+    if let Some(mode) = env
         .get("NX_PERF_LOGGING")
-        .filter(|value| !["", "false", "0", "log", "true", "1"].contains(&value.as_str()))
+        .filter(|value| !["", "false", "0", "log"].contains(&value.as_str()))
     {
-        out.insert("NX_PERF_LOGGING".into(), dir.clone());
+        out.insert("NX_PERF_LOGGING".into(), mode.clone());
     }
     out
 }
