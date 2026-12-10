@@ -99,6 +99,8 @@ The e2e and component-test tasks are cached and track Cypress screenshot and vid
 The `openTargetName` task opens the interactive Cypress application.
 The `ciTargetName` task uses the [Atomizer](/docs/kb/split-e2e-tasks).
 Set `ciComponentTestingTargetName` to atomize component tests as well.
+The `installBinary` option controls the task that installs the Cypress binary.
+See [installing the Cypress binary](#installing-the-cypress-binary).
 
 Use `include` and `exclude` glob patterns on the plugin entry to scope inference. A [target defaults](/docs/reference/nx-json#target-defaults) `plugin` filter must use the exact identifier `@nx/cypress/plugin`.
 
@@ -138,6 +140,7 @@ In a config without `nxE2EPreset`, add the dependency with `waitFor` set to `rea
   "targets": {
     "e2e": {
       "dependsOn": [
+        "...",
         { "projects": ["myapp"], "target": "serve", "waitFor": "ready" }
       ]
     }
@@ -145,6 +148,7 @@ In a config without `nxE2EPreset`, add the dependency with `waitFor` set to `rea
 }
 ```
 
+The `"..."` entry keeps the inferred dependencies, such as the [Cypress binary install](#installing-the-cypress-binary).
 Then pass `baseUrl` through `getReadyUrl` from `@nx/devkit`.
 It returns the address unchanged when Nx reports none, and otherwise moves it to the reported port:
 
@@ -218,6 +222,81 @@ The `@nx/cypress/plugin` can also automatically split your component testing tas
   ]
 }
 ```
+
+### Installing the Cypress binary
+
+The plugin infers one `cypress-install` task on the workspace root.
+The `e2e`, `component-test`, and `open-cypress` tasks depend on it, and so does every task that runs a
+single spec file, so the binary is in place before the tests start.
+The tasks for a single spec file are the `e2e-ci--*` tasks, and the atomized component testing tasks
+when `ciComponentTestingTargetName` is set.
+The `ciTargetName` and `ciComponentTestingTargetName` tasks run no tests themselves and don't depend
+on it.
+If the install fails, the tests don't run.
+
+The task runs `cypress install` from the workspace root.
+It installs the binary for the `cypress` version installed at the root, so your projects need to use
+that version.
+The task isn't cached, and Cypress downloads nothing when that version is already in its cache.
+
+Set the `installBinary` plugin option to `false` to stop inferring the task, or to an object to rename it:
+
+```json frame="none"
+// nx.json
+{
+  "plugins": [
+    {
+      "plugin": "@nx/cypress/plugin",
+      "options": {
+        "installBinary": {
+          "targetName": "install-cypress"
+        }
+      }
+    }
+  ]
+}
+```
+
+The option accepts `true` (the default), `false`, or an object with a `targetName` key.
+`targetName` sets the task name.
+The default is `cypress-install`.
+Plugin entries with the same task name share one task.
+
+If you migrated your workspace from a version before Nx 24.2, the migration set the option to `false`
+so your workspace keeps installing the binary as before.
+With the [agentic flow](/docs/features/automate-updating-dependencies), an AI agent then checks how
+your workspace installs the binary.
+The agent turns the task back on only when your workspace has no CI configuration, when your CI
+runs no Cypress tasks, or when the task would install the same binary as your CI does today.
+If the option is still `false` and you want Nx to install the binary, remove it.
+
+The task reads environment variables from the shell and from the `.env` files at the workspace root.
+It doesn't read the `.env` files of your Cypress projects.
+Set `CYPRESS_INSTALL_BINARY`, `CYPRESS_DOWNLOAD_MIRROR`, and any proxy in the shell or in the root
+`.env`, so the install and the tests use the same values.
+Set `CYPRESS_CACHE_FOLDER` as an absolute path.
+A relative path resolves against the folder a command runs from, and that is the workspace root for
+the task and the project folder for the tests.
+
+The task skips the install in these cases:
+
+- `CYPRESS_INSTALL_BINARY=0` is set.
+  Cypress itself skips the install.
+- `CYPRESS_RUN_BINARY` is set.
+  The tests run that binary.
+
+The installs of one user on a machine take turns through a lock, because Cypress doesn't lock its
+own install.
+
+When every `@nx/cypress/plugin` entry keeps the task on, the `@nx/workspace:ci-workflow` generator
+(`nx g ci-workflow`) doesn't add a `cypress install` step.
+It sets `CYPRESS_INSTALL_BINARY=0` on the package install step instead, so the generated job downloads
+the binary only when it runs a Cypress task.
+If your own CI workflow runs Cypress outside Nx tasks, keep a `cypress install` step there.
+
+A `dependsOn` list you set for the Cypress tasks in `targetDefaults` or in a project
+configuration replaces the inferred one, install task included, unless it contains the
+[spread token](/docs/reference/project-configuration#spread-token).
 
 ## E2E testing
 

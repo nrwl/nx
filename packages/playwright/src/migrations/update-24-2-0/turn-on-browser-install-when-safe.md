@@ -72,6 +72,7 @@ Pick the value that matches all of them:
 | Runs `playwright install` and doesn't install system packages with Playwright                                                         | Set it to `{ "withDeps": false }` |
 | Runs in the `mcr.microsoft.com/playwright` image, and the version in the image tag is the version of the installed `@playwright/test` | Set it to `{ "withDeps": false }` |
 | The workspace has no CI configuration                                                                                                 | Remove it                         |
+| No CI job or machine runs a Playwright target                                                                                         | Remove it                         |
 
 When the jobs or machines match rows with different values, set it to `{ "withDeps": false }`.
 
@@ -120,7 +121,7 @@ Save the graph again, as `after.json`, and compare `graph.nodes` in both files. 
 - Every project in `before.json` is in `after.json`, with the same name and root.
 - The project whose root is `.` has the `playwright-install` target. A new project for the root is expected when the root wasn't a project before.
 - The plugin's `targetName` target, such as `e2e`, and every target for a single test file, such as `e2e-ci--src/app.spec.ts`, have `{ "projects": ["directory:."], "target": "playwright-install" }` in their `dependsOn`. The `ciTargetName` target and its `--merge-reports` target run no tests and don't get it.
-- Nothing else changed in any project.
+- Nothing else changed in any project. Ignore changed line numbers that point into `nx.json`. Editing `nx.json` moves the lines below the edit, and `@nx/owners` records some of those lines in each project's metadata.
 - When the root is a new project and `nx.json` has a `release` section, the release doesn't include the root. It does when `release.projects`, or `projects` in a release group, matches the root's name. Without `release.projects` and groups, it does when the root `package.json` doesn't have `"private": true`.
 
 Otherwise, write `"installBrowsers": false` back into every entry you changed, and confirm that the graph matches `before.json`.

@@ -407,6 +407,81 @@ describe('CI Workflow generator', () => {
     });
   });
 
+  describe('cypress install step', () => {
+    const installStep = 'cypress install';
+
+    function setUpCypress(plugins: NxJsonConfiguration['plugins']) {
+      updateJson(tree, 'package.json', (json) => {
+        json.devDependencies = {
+          ...json.devDependencies,
+          '@nx/cypress': 'latest',
+        };
+        return json;
+      });
+      updateNxJson(tree, { ...readNxJson(tree), plugins });
+    }
+
+    it.each([
+      [
+        'github',
+        '.github/workflows/ci.yml',
+        `      - run: npm ci\n        env:\n          CYPRESS_INSTALL_BINARY: '0'\n`,
+      ],
+      [
+        'azure',
+        'azure-pipelines.yml',
+        `      - script: npm ci\n        env:\n          CYPRESS_INSTALL_BINARY: '0'\n`,
+      ],
+      [
+        'circleci',
+        '.circleci/config.yml',
+        `      - run:\n          command: npm ci\n          environment:\n            CYPRESS_INSTALL_BINARY: '0'\n`,
+      ],
+      ['gitlab', '.gitlab-ci.yml', `    - CYPRESS_INSTALL_BINARY=0 npm ci\n`],
+      [
+        'bitbucket-pipelines',
+        'bitbucket-pipelines.yml',
+        `            - CYPRESS_INSTALL_BINARY=0 npm ci\n`,
+      ],
+    ] as const)(
+      'should replace the %s cypress install step with the variable on the install step',
+      async (ci, file, expected) => {
+        setUpCypress([
+          {
+            plugin: '@nx/cypress/plugin',
+            options: { installBinary: { targetName: 'x' } },
+          },
+        ]);
+
+        await ciWorkflowGenerator(tree, { ci, name: 'CI' });
+
+        const content = tree.read(file, 'utf-8');
+        expect(content).not.toContain(installStep);
+        expect(content).toContain(expected);
+        expect(content.match(/CYPRESS_INSTALL_BINARY/g)).toHaveLength(
+          ci === 'bitbucket-pipelines' ? 2 : 1
+        );
+      }
+    );
+
+    it('should keep the step when one registration turns the install off', async () => {
+      setUpCypress([
+        { plugin: '@nx/cypress/plugin', include: ['apps/a-e2e/**'] },
+        {
+          plugin: '@nx/cypress/plugin',
+          exclude: ['apps/a-e2e/**'],
+          options: { installBinary: false },
+        },
+      ]);
+
+      await ciWorkflowGenerator(tree, { ci: 'github', name: 'CI' });
+
+      const content = tree.read('.github/workflows/ci.yml', 'utf-8');
+      expect(content).toContain(installStep);
+      expect(content).not.toContain('CYPRESS_INSTALL_BINARY');
+    });
+  });
+
   it('should run the bitbucket pipelines branch step on the git default branch', async () => {
     const gitConfigEnv = {
       GIT_CONFIG_COUNT: '1',
@@ -696,7 +771,7 @@ describe('CI Workflow generator', () => {
               # This enables task distribution via Nx Cloud
               # Run this command as early as possible, before dependencies are installed
               # Configure workers and task distribution in .nx/pipelines/ci.yaml
-              # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
+              # Learn more at https://nx.dev/docs/reference/nx-cloud/ci-commands#nx-cloud-start-workers
               # Connect your workspace by running "nx connect" and uncomment this line to enable task distribution
               # - run: npx nx-cloud start-workers
 
@@ -743,7 +818,7 @@ describe('CI Workflow generator', () => {
               # This enables task distribution via Nx Cloud
               # Run this command as early as possible, before dependencies are installed
               # Configure workers and task distribution in .nx/pipelines/ci.yaml
-              # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
+              # Learn more at https://nx.dev/docs/reference/nx-cloud/ci-commands#nx-cloud-start-workers
               # Connect your workspace by running "nx connect" and uncomment this line to enable task distribution
               # - run: npx nx-cloud start-workers
 
@@ -817,7 +892,7 @@ describe('CI Workflow generator', () => {
               # This enables task distribution via Nx Cloud
               # Run this command as early as possible, before dependencies are installed
               # Configure workers and task distribution in .nx/pipelines/ci.yaml
-              # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
+              # Learn more at https://nx.dev/docs/reference/nx-cloud/ci-commands#nx-cloud-start-workers
               # Connect your workspace by running "nx connect" and uncomment this line to enable task distribution
               # - script: npx nx-cloud start-workers
 
@@ -856,7 +931,7 @@ describe('CI Workflow generator', () => {
                       # This enables task distribution via Nx Cloud
                       # Run this command as early as possible, before dependencies are installed
                       # Configure workers and task distribution in .nx/pipelines/ci.yaml
-                      # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
+                      # Learn more at https://nx.dev/docs/reference/nx-cloud/ci-commands#nx-cloud-start-workers
                       # Connect your workspace by running "nx connect" and uncomment this line to enable task distribution
                       # - npx nx-cloud start-workers
 
@@ -875,7 +950,7 @@ describe('CI Workflow generator', () => {
                       # This enables task distribution via Nx Cloud
                       # Run this command as early as possible, before dependencies are installed
                       # Configure workers and task distribution in .nx/pipelines/ci.yaml
-                      # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
+                      # Learn more at https://nx.dev/docs/reference/nx-cloud/ci-commands#nx-cloud-start-workers
                       # Connect your workspace by running "nx connect" and uncomment this
                       # - npx nx-cloud start-workers
 
@@ -907,7 +982,7 @@ describe('CI Workflow generator', () => {
             # This enables task distribution via Nx Cloud
             # Run this command as early as possible, before dependencies are installed
             # Configure workers and task distribution in .nx/pipelines/ci.yaml
-            # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
+            # Learn more at https://nx.dev/docs/reference/nx-cloud/ci-commands#nx-cloud-start-workers
             # Connect your workspace by running "nx connect" and uncomment this line to enable task distribution
             # - npx nx-cloud start-workers
 

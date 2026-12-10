@@ -19,6 +19,7 @@ import {
   runCommand,
   tmpProjPath,
   reservePort,
+  cypressTaskEnv,
   shouldRunCypressTests,
 } from '@nx/e2e-utils';
 import { join } from 'path';
@@ -316,7 +317,7 @@ console.log(
 
   it('should run e2e for cypress', async () => {
     if (await shouldRunCypressTests()) {
-      const results = runCLI(`e2e ${appName}-e2e`);
+      const results = runCLI(`e2e ${appName}-e2e`, { env: cypressTaskEnv() });
       expect(results).toContain('Successfully ran target e2e');
     }
   });

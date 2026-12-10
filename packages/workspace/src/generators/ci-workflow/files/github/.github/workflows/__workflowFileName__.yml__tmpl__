@@ -35,7 +35,7 @@ jobs:
       # This enables task distribution via Nx Cloud
       # Run this command as early as possible, before dependencies are installed
       # Configure workers and task distribution in .nx/pipelines/ci.yaml
-      # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-start-workers
+      # Learn more at https://nx.dev/docs/reference/nx-cloud/ci-commands#nx-cloud-start-workers
       <% if (connectedToCloud) { %># Uncomment this line to enable task distribution<% } else { %># Connect your workspace by running "nx connect" and uncomment this line to enable task distribution<% } %>
       # - run: <%= packageManagerPreInstallPrefix %> nx-cloud start-workers
 
@@ -46,7 +46,9 @@ jobs:
           node-version: 24
           cache: '<%= packageManager %>'
        <% } %>
-      - run: <%= packageManagerInstall %><% if(hasCypress){ %>
+      - run: <%= packageManagerInstall %><% if(cypressInstallInferred){ %>
+        env:
+          CYPRESS_INSTALL_BINARY: '0'<% } %><% if(needsCypressInstallStep){ %>
       - run: <%= packageManagerPrefix %> cypress install<% } %><% if(needsPlaywrightInstallStep){ %>
       - run: <%= packageManagerPrefix %> playwright install --with-deps<% } %><% if(!useRunMany){ %>
       - uses: nrwl/nx-set-shas@v5<% } %>

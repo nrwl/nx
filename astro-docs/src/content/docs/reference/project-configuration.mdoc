@@ -31,9 +31,9 @@ nx show project myproject --web
       "targets": {
         "dev": {
           "executor": "nx:run-commands",
+          "continuous": true,
           "options": {
-            "command": "vite dev",
-            "continuous": true
+            "command": "vite dev"
           },
           "metadata": {
             "technologies": ["vite"]
@@ -889,7 +889,7 @@ Use `ignoreReads` and `ignoreWrites` to keep recording the target while excludin
     "build": {
       "ultracache": {
         "ignoreReads": ["tmp/**"],
-        "ignoreWrites": ["**/.cache/**"]
+        "ignoreWrites": ["node_modules/.cache/**"]
       }
     }
   }

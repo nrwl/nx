@@ -647,7 +647,7 @@ The legacy flat properties (`releaseTagPattern`, `releaseTagPatternRequireSemver
 | **pattern**              | string              | `v{version}` for fixed, `{projectName}@{version}` for independent | The git tag pattern to use. Supports interpolation of `{version}`, `{projectName}`, and `{releaseGroupName}`                                                                                                                                                                                          |
 | **requireSemver**        | boolean             | `true`                                                            | Whether to require that all tags match semantic versioning                                                                                                                                                                                                                                            |
 | **strictPreid**          | boolean             | `true`                                                            | Whether to ensure prerelease IDs are consistent across packages                                                                                                                                                                                                                                       |
-| **preferDockerVersion**  | boolean             | `false`                                                           | Whether to prefer Docker-compatible version format in git tags                                                                                                                                                                                                                                        |
+| **preferDockerVersion**  | boolean \| `'both'` | `false`, or `true` / `'both'` for groups with Docker projects     | Whether git tags and changelog entries use the Docker version (`true`), the semver version (`false`), or both (`'both'`)                                                                                                                                                                              |
 | **checkAllBranchesWhen** | boolean \| string[] | undefined                                                         | Controls whether to check all branches or only merged branches when resolving current versions from git tags. `true` = always check all branches, `false` = only check the current branch, `string[]` = check all branches when the current branch matches any of the provided names or glob patterns |
 
 #### Branch resolution for git tags
@@ -864,23 +864,7 @@ The `changelog.projectChangelogs` property configures the project changelogs. It
 
 #### Replace existing contents {% badge  text="Nx 22+" /%}
 
-By default, changelog entries are prepended to existing changelog files. To completely replace the entire changelog file contents instead, use the `replaceExistingContents` option:
-
-```jsonc
-// nx.json
-{
-  "release": {
-    "changelog": {
-      "workspaceChangelog": {
-        // Replaces the entire CHANGELOG.md file with the new content
-        "replaceExistingContents": true,
-      },
-    },
-  },
-}
-```
-
-This option is available for both `workspaceChangelog` and `projectChangelogs`. It's useful when you want to regenerate the entire changelog from scratch rather than maintaining a cumulative history.
+By default, changelog entries are prepended to existing changelog files. To completely replace the workspace changelog file contents instead, pass the `--replace-existing-contents` flag to `nx release changelog`. This is a CLI flag, not an `nx.json` option. It's useful when you want to regenerate the entire changelog from scratch rather than maintaining a cumulative history.
 
 ### Git
 
@@ -1128,6 +1112,15 @@ If connecting to a different Nx Cloud instance, you can define the `nxCloudUrl`:
 "nxCloudUrl": "https://nx.custom-company-domain.net"
 ```
 
+To make every attempt to connect the workspace to Nx Cloud fail, set `neverConnectToCloud` to `true`. For more information, see [disabling connections to Nx Cloud](/docs/kb/config#disabling-connections-to-nx-cloud).
+
+```json
+// nx.json
+{
+  "neverConnectToCloud": true
+}
+```
+
 For more details on configuring Nx Cloud, see the [Nx Cloud Configuration Options page](/docs/reference/nx-cloud-cli).
 
 ## Max cache size
@@ -1175,7 +1168,9 @@ The `tui` property in `nx.json` configures the [Terminal UI](/docs/kb/terminal-u
     "enabled": true,
     // Automatically exit the TUI when completed
     // Use a number to specify the seconds to keep the TUI open for after completion
-    "autoExit": true
+    "autoExit": true,
+    // Hide the hint popups shown when you press a key the TUI does not handle (defaults to false)
+    "suppressHints": true
   }
 }
 ```

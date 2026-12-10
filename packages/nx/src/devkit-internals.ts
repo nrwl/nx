@@ -370,18 +370,7 @@ export type {
 } from './utils/output';
 export { orange } from './utils/output';
 export { getNxCloudUrl, isNxCloudUsed } from './utils/nx-cloud-utils';
-export {
-  homeDirIsDistinctFromSharedTmp,
-  NX_HOME_TMP_DIR,
-  NX_TMP_DIR,
-  NX_USER_TMP_DIR,
-} from './utils/nx-tmp-dir';
-export {
-  describeRefusal,
-  ensureOwnedPrivateDir,
-  ensureSafeSharedRoot,
-  isSafeAncestry,
-} from './utils/owned-private-dir';
+export { openUserLock } from './utils/user-lock';
 export type {
   PackageJson,
   PackageJsonDependencySection,

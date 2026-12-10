@@ -49,8 +49,8 @@ RUN chown -R 10000:10001 /home/workflows
 ENV PATH=$PATH:/home/workflows/.npm-global/bin
 
 # Docker
-COPY --from=docker:24.0.2 /usr/local/bin /usr/local/bin
-COPY --from=docker:24.0.2 /usr/local/libexec /usr/local/libexec
+COPY --from=docker:28.3.1 /usr/local/bin /usr/local/bin
+COPY --from=docker:28.3.1 /usr/local/libexec /usr/local/libexec
 
 USER workflows
 
