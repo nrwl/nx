@@ -1132,19 +1132,19 @@ impl<T> Publisher<T> {
 
 #[napi]
 impl WorkspaceContext {
-    /// No disk-backed walk enters `workspace_data_dir` or the absolute
-    /// `cache_directory`, the Nx cache.
+    /// No disk-backed walk enters the workspace data directory or the Nx
+    /// cache directory, given as absolute paths.
     #[napi(constructor)]
     pub fn new(
         workspace_root: String,
-        workspace_data_dir: String,
+        workspace_data_directory: String,
         cache_directory: Option<String>,
         options: Option<WorkspaceContextOptions>,
     ) -> napi::Result<Self> {
         trace!(?workspace_root);
         Self::build(
             workspace_root,
-            workspace_data_dir,
+            workspace_data_directory,
             cache_directory,
             options.unwrap_or_default(),
             false,
@@ -1156,14 +1156,14 @@ impl WorkspaceContext {
     #[napi(factory)]
     pub fn from_archive(
         workspace_root: String,
-        workspace_data_dir: String,
+        workspace_data_directory: String,
         cache_directory: Option<String>,
         options: Option<WorkspaceContextOptions>,
     ) -> napi::Result<Self> {
         trace!(?workspace_root, "from archive");
         Self::build(
             workspace_root,
-            workspace_data_dir,
+            workspace_data_directory,
             cache_directory,
             options.unwrap_or_default(),
             true,

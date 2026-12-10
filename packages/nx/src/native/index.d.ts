@@ -414,15 +414,15 @@ export declare class UltracacheConfigurationStore {
 
 export declare class WorkspaceContext {
   /**
-   * No disk-backed walk enters `workspace_data_dir` or the absolute
-   * `cache_directory`, the Nx cache.
+   * No disk-backed walk enters the workspace data directory or the Nx
+   * cache directory, given as absolute paths.
    */
-  constructor(workspaceRoot: string, workspaceDataDir: string, cacheDirectory?: string | undefined | null, options?: WorkspaceContextOptions | undefined | null)
+  constructor(workspaceRoot: string, workspaceDataDirectory: string, cacheDirectory?: string | undefined | null, options?: WorkspaceContextOptions | undefined | null)
   /**
    * Loads the files the last walk recorded instead of walking. For a
    * process whose host already walked, such as a plugin worker.
    */
-  static fromArchive(workspaceRoot: string, workspaceDataDir: string, cacheDirectory?: string | undefined | null, options?: WorkspaceContextOptions | undefined | null): WorkspaceContext
+  static fromArchive(workspaceRoot: string, workspaceDataDirectory: string, cacheDirectory?: string | undefined | null, options?: WorkspaceContextOptions | undefined | null): WorkspaceContext
   get workspaceRoot(): string
   /**
    * Bumped once per applied batch that changed anything. Equal values
