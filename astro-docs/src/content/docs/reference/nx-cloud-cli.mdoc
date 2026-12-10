@@ -487,7 +487,7 @@ If you accidentally run this command locally, remove all generated marker files 
 | `--stop-workers-after`          | string  | Comma-separated list of targets after which agents should terminate                                                                                                    |         |
 | `--stop-workers-on-failure`     | boolean | Terminate all agents when a command fails. This flag does not interrupt the command itself. To cancel the command on failure use [nxBail](/docs/reference/nx-commands) | `true`  |
 | `--use-dte-by-default`          | boolean | Configure Nx to distribute all commands by default                                                                                                                     | `true`  |
-| `--with-env-vars`               | string  | Comma-separated list of environment variables to pass to Workers                                                                                                       |         |
+| `--with-env-vars`               | string  | Comma-separated list of environment variables to pass to Workers, or `auto` to pass all but shell and system variables                                                 |         |
 | `--fix-tasks`                   | string  | Comma-separated glob patterns for tasks to enable [AI self-healing](/docs/features/ci-features/self-healing-ci). Supports negation with `!` prefix                     |         |
 | `--auto-apply-fixes`            | string  | Comma-separated glob patterns for [self-healing](/docs/features/ci-features/self-healing-ci) tasks to auto-apply to PRs without manual review                          |         |
 | `--force`                       | boolean | Bypass CI environment check. Run [`nx-cloud cleanup`](#nx-cloud-cleanup) if accidentally ran locally.                                                                  |         |
@@ -628,6 +628,8 @@ main CI jobs and the Worker machines.
 If you want to pass other environment variables from the main job to Workers, you can do it as follows: `--with-env-vars="VAR1,VAR2"`.
 This will set `VAR1` and `VAR2` on Workers to the same values set on the main job before any steps run.
 
+To forward every environment variable set on the main job except shell and system variables such as `PATH`, `HOME`, and `PWD`, pass `--with-env-vars=auto`.
+
 > Note: none of the values passed to Workers are stored by Nx Cloud.
 
 ##### --fix-tasks
@@ -669,9 +671,6 @@ npx nx-cloud start-ci-run --auto-apply-fixes="*lint*,*format*" --no-distribution
 Invoking `npx nx-cloud start-ci-run` will tell Nx to distribute by default. You can enable/disable distribution for
 individual commands as follows:
 
-{% tabs %}
-{% tabitem  label="Nx >= 18" %}
-
 Explicitly enable distribution:
 
 ```shell
@@ -683,24 +682,6 @@ Explicitly disable distribution:
 ```shell
 nx affected -t build --no-agents
 ```
-
-{% /tabitem %}
-{% tabitem  label="Nx >= 14.7" %}
-
-Explicitly enable distribution:
-
-```shell
-nx affected -t build --dte
-```
-
-Explicitly disable distribution:
-
-```shell
-nx affected -t build --no-dte
-```
-
-{% /tabitem %}
-{% /tabs %}
 
 ### `nx-cloud start-worker`
 
@@ -987,6 +968,47 @@ Fall back to `main` for any task that has no report on the feature branch:
 
 ```shell
 npx nx-cloud get io-reports --branch my-feature --fallback-branch main
+```
+
+### `nx-cloud api`
+
+Query the Nx Cloud Public API from your workspace.
+To call an endpoint that takes an action, pass `--method POST`.
+Output is JSON on stdout. Errors are reported as JSON on stderr.
+For how the command authenticates, see [authenticate with the Nx Cloud Public API](/docs/kb/authenticate-public-api).
+
+**Usage:**
+
+```shell
+npx nx-cloud api <path | link> [options]
+npx nx-cloud api --list-operations
+npx nx-cloud api --describe <operationId | path | link>
+```
+
+#### Options
+
+| Option               | Type    | Description                                                                        | Default                  |
+| -------------------- | ------- | ---------------------------------------------------------------------------------- | ------------------------ |
+| `--print-api-spec`   | boolean | Print the OpenAPI document of the Nx Cloud Public API                              |                          |
+| `--list-operations`  | boolean | List every operation as JSON                                                       |                          |
+| `--describe`         | string  | Describe one operation, given as an operation ID, a path template, or a link       |                          |
+| `--method`, `-X`     | string  | `GET` reads. `POST` takes an action and sends your own login, not the access token | `GET`                    |
+| `--field`, `-f`      | string  | Add a query parameter as `key=value`. Repeat a key to send it more than once       |                          |
+| `--path-param`, `-p` | string  | Fill a `{name}` placeholder in the path as `name=value`                            |                          |
+| `--pages`            | number  | Fetch up to this many pages of a list                                              | `1`                      |
+| `--page-size`        | number  | Items per page                                                                     |                          |
+| `--cursor`           | string  | Start a list at a `nextCursor` from an earlier call                                |                          |
+| `--format`           | string  | Output format for lists: `json` or `ndjson`                                        | `json`                   |
+| `--output`, `-o`     | string  | Write the response body to a file                                                  |                          |
+| `--include`, `-i`    | boolean | Report each response's status and headers on stderr                                | `false`                  |
+| `--nxCloudId`        | string  | The Nx Cloud workspace to query                                                    | `nxCloudId` in `nx.json` |
+| `--org`              | string  | The Nx Cloud organization to query, for organization endpoints                     | workspace's organization |
+
+#### Examples
+
+```shell
+npx nx-cloud api cipes
+npx nx-cloud api runs/{runId}/tasks -p runId=<run-id>
 ```
 
 ### `nx-cloud record`
