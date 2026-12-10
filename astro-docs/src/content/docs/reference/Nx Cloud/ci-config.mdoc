@@ -77,7 +77,7 @@ The **Used by** column shows which setup uses each section. `Both` means the sec
 | `defaults`         | Defaults for the steps in every job.                 | Nx Cloud CI |
 | `jobs`             | The jobs and their steps.                            | Nx Cloud CI |
 
-Your own CI provider ignores the Nx Cloud CI sections, so one file can configure both. There, workers get environment variables from their launch template's `env` and from [`start-workers --forward-secrets` and `--forward-vars`](/docs/reference/nx-cloud-cli#nx-cloud-start-workers).
+Your own CI provider ignores the Nx Cloud CI sections, so one file can configure both. There, workers get environment variables from their launch template's `env` and from [`start-workers --forward-secrets` and `--forward-vars`](/docs/reference/nx-cloud/ci-commands#nx-cloud-start-workers).
 
 {% aside type="note" title="File name" %}
 Nx Cloud CI runs every `.yaml` or `.yml` file in `.nx/pipelines` that has an `on` section, so you can name the file something other than `ci.yaml`.
@@ -92,7 +92,7 @@ For editor validation, add the published schema to the first line of the file:
 ## `worker-templates`
 
 Named worker setups, at most 50 entries.
-On your own CI provider, [`start-workers`](/docs/reference/nx-cloud-cli#nx-cloud-start-workers) starts one entry.
+On your own CI provider, [`start-workers`](/docs/reference/nx-cloud/ci-commands#nx-cloud-start-workers) starts one entry.
 On Nx Cloud CI, a job picks one with `workers: <name>`.
 
 An entry is a count string or a map:
@@ -590,7 +590,7 @@ For a multi-line value, write to `$GITHUB_ENV` with `NAME<<EOF`.
     CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 ```
 
-On your own CI provider, [`start-workers --forward-secrets`](/docs/reference/nx-cloud-cli#nx-cloud-start-workers) forwards whatever the main job has, fork runs included, so your CI provider's settings decide whether forks get secrets.
+On your own CI provider, [`start-workers --forward-secrets`](/docs/reference/nx-cloud/ci-commands#nx-cloud-start-workers) forwards whatever the main job has, fork runs included, so your CI provider's settings decide whether forks get secrets.
 
 ## Checks on GitHub
 
