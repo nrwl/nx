@@ -788,31 +788,92 @@ mod renames {
     }
 }
 
-/// glibc's `realpath` reads each symlink past the shim's `readlink`. Every prefix of the path
-/// is logged as checked, as Node's own `realpath` does, so re-pointing any link along it is
-/// a change.
+/// glibc's `realpath` reads each symlink past the shim's `readlink`. The shim repeats its walk
+/// and logs every component as checked, including those of each link target it splices in, so
+/// re-pointing any link along the way is a change.
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 mod realpaths {
     use super::*;
     use std::sync::atomic::AtomicUsize;
 
-    unsafe fn record_prefixes(path: *const c_char) {
-        if path.is_null() || *path == 0 {
-            return;
+    const PATH_MAX: usize = 4096;
+    /// glibc's `__eloop_threshold`.
+    const MAXSYMLINKS: usize = 40;
+    const UNFOLLOWED: &[u8] = b"!untraced a symlink chain realpath could not follow\n";
+
+    /// Fills its buffer with a symlink's target and returns its length, or `None` for anything
+    /// else.
+    pub(crate) type Readlink<'a> = &'a mut dyn FnMut(&[u8], &mut [u8]) -> Option<usize>;
+
+    /// Walks `path` component by component as `realpath` does, passing each NUL-terminated
+    /// prefix to `probe`. Returns `false` when the walk cannot be followed to the end.
+    pub(crate) fn walk(path: &[u8], readlink: Readlink, probe: &mut dyn FnMut(&[u8])) -> bool {
+        if path.len() > PATH_MAX {
+            return false;
         }
-        let len = libc::strlen(path);
-        let mut buf = [0u8; 4097];
-        if len < buf.len() {
-            std::ptr::copy_nonoverlapping(path.cast::<u8>(), buf.as_mut_ptr(), len);
-            for i in 1..len {
-                if buf[i] == b'/' && buf[i - 1] != b'/' {
-                    buf[i] = 0;
-                    record(PROBED, libc::AT_FDCWD, buf.as_ptr().cast());
-                    buf[i] = b'/';
+        let mut cur = [0u8; PATH_MAX + 1];
+        cur[..path.len()].copy_from_slice(path);
+        let mut len = path.len();
+        let mut start = 1;
+        let mut hops = 0;
+        loop {
+            let mut end = start.min(len);
+            while end < len && !(cur[end] == b'/' && cur[end - 1] != b'/') {
+                end += 1;
+            }
+            let kept = cur[end];
+            cur[end] = 0;
+            probe(&cur[..=end]);
+            let mut target = [0u8; PATH_MAX];
+            let link = readlink(&cur[..=end], &mut target);
+            cur[end] = kept;
+            match link {
+                Some(n) => {
+                    hops += 1;
+                    if hops > MAXSYMLINKS || n == 0 || n >= PATH_MAX {
+                        return false;
+                    }
+                    let dir = if target[0] == b'/' {
+                        0
+                    } else {
+                        cur[..end]
+                            .iter()
+                            .rposition(|&b| b == b'/')
+                            .map_or(0, |i| i + 1)
+                    };
+                    let spliced = dir + n + (len - end);
+                    if spliced > PATH_MAX {
+                        return false;
+                    }
+                    cur.copy_within(end..len, dir + n);
+                    cur[dir..dir + n].copy_from_slice(&target[..n]);
+                    len = spliced;
+                    start = dir.max(1);
                 }
+                None if end >= len => return true,
+                None => start = end + 1,
             }
         }
-        record(PROBED, libc::AT_FDCWD, path);
+    }
+
+    unsafe fn record_walk(path: *const c_char) {
+        if path.is_null() || *path == 0 || log_fd() < 0 {
+            return;
+        }
+        let saved_errno = *errno_location();
+        let followed = walk(
+            std::ffi::CStr::from_ptr(path).to_bytes(),
+            &mut |p, buf| {
+                let n = raw_readlink(p.as_ptr().cast(), buf.as_mut_ptr().cast(), buf.len());
+                (n > 0).then_some(n as usize)
+            },
+            &mut |p| record(PROBED, libc::AT_FDCWD, p.as_ptr().cast()),
+        );
+        let fd = log_fd();
+        if !followed && fd >= 0 && !log_removed(fd) {
+            libc::write(fd, UNFOLLOWED.as_ptr() as *const c_void, UNFOLLOWED.len());
+        }
+        *errno_location() = saved_errno;
     }
 
     unsafe fn missing() -> *mut c_char {
@@ -824,7 +885,7 @@ mod realpaths {
     pub unsafe extern "C" fn realpath(path: *const c_char, out: *mut c_char) -> *mut c_char {
         type F = unsafe extern "C" fn(*const c_char, *mut c_char) -> *mut c_char;
         static REAL: AtomicUsize = AtomicUsize::new(0);
-        record_prefixes(path);
+        record_walk(path);
         match real::next(&REAL, c"realpath") {
             0 => missing(),
             p => std::mem::transmute::<usize, F>(p)(path, out),
@@ -838,7 +899,7 @@ mod realpaths {
     ) -> *mut c_char {
         type F = unsafe extern "C" fn(*const c_char, *mut c_char, usize) -> *mut c_char;
         static REAL: AtomicUsize = AtomicUsize::new(0);
-        record_prefixes(path);
+        record_walk(path);
         match real::next(&REAL, c"__realpath_chk") {
             0 => missing(),
             p => std::mem::transmute::<usize, F>(p)(path, out, size),
@@ -848,10 +909,98 @@ mod realpaths {
     pub unsafe extern "C" fn canonicalize_file_name(path: *const c_char) -> *mut c_char {
         type F = unsafe extern "C" fn(*const c_char) -> *mut c_char;
         static REAL: AtomicUsize = AtomicUsize::new(0);
-        record_prefixes(path);
+        record_walk(path);
         match real::next(&REAL, c"canonicalize_file_name") {
             0 => missing(),
             p => std::mem::transmute::<usize, F>(p)(path),
         }
+    }
+}
+
+#[cfg(all(test, any(target_arch = "x86_64", target_arch = "aarch64")))]
+mod tests {
+    use super::realpaths::walk;
+
+    fn probes(path: &str, links: &[(&str, &str)]) -> (bool, Vec<String>) {
+        let mut seen = Vec::new();
+        let followed = walk(
+            path.as_bytes(),
+            &mut |p, buf| {
+                let p = std::str::from_utf8(&p[..p.len() - 1]).unwrap();
+                let (_, target) = links.iter().find(|(link, _)| *link == p)?;
+                buf[..target.len()].copy_from_slice(target.as_bytes());
+                Some(target.len())
+            },
+            &mut |p| seen.push(String::from_utf8(p[..p.len() - 1].to_vec()).unwrap()),
+        );
+        (followed, seen)
+    }
+
+    #[test]
+    fn probes_each_prefix() {
+        assert_eq!(
+            probes("/a//b/", &[]),
+            (true, vec!["/a".into(), "/a//b".into(), "/a//b/".into()])
+        );
+        assert_eq!(probes("/", &[]), (true, vec!["/".into()]));
+        assert_eq!(probes("a/b", &[]), (true, vec!["a".into(), "a/b".into()]));
+    }
+
+    #[test]
+    fn probes_the_components_of_each_link_target() {
+        let (followed, seen) = probes(
+            "/usr/bin/java",
+            &[
+                ("/usr/bin/java", "/etc/alternatives/java"),
+                ("/etc/alternatives/java", "/usr/lib/jvm/a/bin/java"),
+            ],
+        );
+        assert!(followed);
+        assert_eq!(
+            seen,
+            [
+                "/usr",
+                "/usr/bin",
+                "/usr/bin/java",
+                "/etc",
+                "/etc/alternatives",
+                "/etc/alternatives/java",
+                "/usr",
+                "/usr/lib",
+                "/usr/lib/jvm",
+                "/usr/lib/jvm/a",
+                "/usr/lib/jvm/a/bin",
+                "/usr/lib/jvm/a/bin/java",
+            ]
+        );
+    }
+
+    #[test]
+    fn splices_a_relative_target_into_the_link_directory() {
+        let (followed, seen) = probes("/a/b/link/e", &[("/a/b/link", "../c")]);
+        assert!(followed);
+        assert_eq!(
+            seen,
+            [
+                "/a",
+                "/a/b",
+                "/a/b/link",
+                "/a/b/..",
+                "/a/b/../c",
+                "/a/b/../c/e"
+            ]
+        );
+    }
+
+    #[test]
+    fn gives_up_on_a_symlink_loop() {
+        let (followed, _) = probes("/x", &[("/x", "/y"), ("/y", "/x")]);
+        assert!(!followed);
+    }
+
+    #[test]
+    fn gives_up_on_a_path_too_long_to_follow() {
+        let long = format!("/{}", "a".repeat(4096));
+        assert!(!probes(&long, &[]).0);
     }
 }
