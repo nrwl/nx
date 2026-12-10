@@ -1269,6 +1269,23 @@ fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
     tokio::task::LocalSet::new().block_on(&runtime, future)
 }
 
+/// What `f` warned of through `logger_warn`, a line each
+fn warned<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
+    use crate::native::terminal::{Piece, capture};
+    let mut out = None;
+    let pieces = capture::sent(|| out = Some(f()));
+    let warned = pieces
+        .into_iter()
+        .filter_map(|p| match p {
+            Piece::Text { text, stderr: true } => {
+                Some(String::from_utf8_lossy(&text).trim_end().to_string())
+            }
+            _ => None,
+        })
+        .collect();
+    (out.unwrap(), warned)
+}
+
 /// The `tracing` debug messages on this thread while its guard lives
 #[derive(Clone, Default)]
 struct Traced(Arc<Mutex<Vec<u8>>>);

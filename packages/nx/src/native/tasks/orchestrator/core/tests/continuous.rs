@@ -367,20 +367,17 @@ fn a_command_check_here_reads_the_options_in_js_order_after_their_warnings() {
         json!({ "command": check, "interval": 20 }),
         r#"{ "command": "echo serving; sleep 30", "color": true, "cwd": "." }"#,
     );
-    let traced = Traced::default();
-    let _guard = traced.capture();
-    let host = run_server(host, async |host, _| {
-        logged(host, "publishReadiness serve").await
+    let (host, warned) = warned(|| {
+        run_server(host, async |host, _| {
+            logged(host, "publishReadiness serve").await
+        })
     });
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
         r#"{"command":"echo serving; sleep 30","color":true,"cwd":"."}"#
     );
     assert!(calls_of(&host, "log").is_empty());
-    assert_eq!(
-        traced.messages(),
-        ["Option \"color\" is deprecated: Use FORCE_COLOR."]
-    );
+    assert_eq!(warned, ["Option \"color\" is deprecated: Use FORCE_COLOR."]);
 }
 
 #[test]
@@ -631,6 +628,41 @@ fn parses_the_ready_when_inputs_js_sends() {
         matches!(check, ready_when::ReadyCheck::Port { port: 4300, .. }),
         "{check:?}"
     );
+}
+
+#[test]
+fn warns_of_a_producer_s_deprecated_options_for_each_waiter() {
+    let schema: JsValue = serde_json::from_str(
+        r#"{ "properties": { "color": { "type": "boolean", "x-deprecated": "Use FORCE_COLOR." } } }"#,
+    )
+    .unwrap();
+    let schemas = [Some(Arc::new(schema))];
+    let json = json!({
+        "overrides": {}, "configuration": "", "options": { "port": 4400, "color": true },
+        "readyWhen": { "port": "{options.port}" }, "runCommands": false, "schema": 0,
+        "projectRoot": "", "projectName": "app", "relativeCwd": "",
+    });
+    let host = FakeHost {
+        producer_ready_whens: HashMap::from([(
+            "app:serve".to_string(),
+            ProducerReadyWhen {
+                has_config: true,
+                inputs: parse_inputs(&json.to_string(), &schemas).map(Arc::new),
+                error: None,
+            },
+        )]),
+        ..Default::default()
+    };
+    let (_, o) = orchestrator(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
+    // `getReadyWhenWait` combines the options again for each waiter
+    let (_, warned) = warned(|| {
+        block_on(async {
+            o.producer_wait("app:serve").await;
+            o.producer_wait("app:serve").await;
+        })
+    });
+    let warning = "Option \"color\" is deprecated: Use FORCE_COLOR.";
+    assert_eq!(warned, [warning, warning]);
 }
 
 #[test]

@@ -143,8 +143,11 @@ impl Orchestrator {
             Err(CombineError::Thrown { message, warnings }) => (Err(message), warnings),
             Err(CombineError::Unmirrored(reason)) => return cannot_run(&reason),
         };
-        for warning in &warnings {
-            tracing::debug!("{warning}");
+        // The TUI drops what `logger.warn` writes
+        if !self.config.tui_enabled {
+            for warning in &warnings {
+                logger_warn(warning, self.config.color_supported);
+            }
         }
         Ok(data)
     }

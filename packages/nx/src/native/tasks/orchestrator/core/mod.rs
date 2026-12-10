@@ -56,7 +56,7 @@ use super::output::paint;
 use crate::native::tasks::executor_options::run_commands_options;
 pub use batch::BatchGraph;
 use caching::*;
-pub use caching::{LocalCache, RemoteCache, RemoteCacheSource, db_cache_enabled};
+pub use caching::{LocalCache, RemoteCache, RemoteCacheSource, db_cache_enabled, logger_warn};
 use continuous::{ContinuousEntry, Readiness, ReadinessError, StopReason, gate};
 pub use continuous::{
     LaunchCheck, ProbeVerdict, ProducerReadyWhen, ProducerWait, ReadyWait, ReadyWhenInputs,
@@ -1260,7 +1260,7 @@ impl Orchestrator {
                     self.calls().write_task_output(&line, false).await?;
                 }
                 for warning in &warnings {
-                    tracing::debug!("{warning}");
+                    logger_warn(warning, self.config.color_supported);
                 }
                 (self.run_planned(task, plan, is_last_task).await?, printed)
             } else {
