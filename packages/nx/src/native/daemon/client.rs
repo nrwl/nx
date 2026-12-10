@@ -271,7 +271,7 @@ impl DaemonClient {
                 .await?
                 .ok_or(DaemonClientError::ConnectionClosed)?;
             match as_push(&frame)? {
-                Some(DaemonPush::UpdateProgress { message }) => {
+                Some(DaemonPush::UpdateProgressMessage { message }) => {
                     if let Some(handler) = on_progress.as_mut() {
                         handler(message);
                     }
@@ -672,7 +672,7 @@ mod tests {
     fn as_push_recognises_only_the_pushes_the_daemon_streams() {
         assert!(matches!(
             as_push(br#"{"type":"UPDATE_PROGRESS_MESSAGE","message":"Hashing"}"#).unwrap(),
-            Some(DaemonPush::UpdateProgress { .. })
+            Some(DaemonPush::UpdateProgressMessage { .. })
         ));
         assert!(matches!(
             as_push(br#"{"type":"EMIT_LOG","level":"warn","message":"x"}"#).unwrap(),

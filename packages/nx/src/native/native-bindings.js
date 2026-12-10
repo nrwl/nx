@@ -926,3 +926,4 @@ module.exports.UltracacheMode = nativeBinding.UltracacheMode
 module.exports.unmatchedProjectPatterns = nativeBinding.unmatchedProjectPatterns
 module.exports.validateOutputs = nativeBinding.validateOutputs
 module.exports.WorkspaceErrors = nativeBinding.WorkspaceErrors
+module.exports.DaemonErrorCode = nativeBinding.DaemonErrorCode

@@ -288,7 +288,7 @@ impl Subscriptions {
                     }
                     return;
                 }
-                DaemonPush::UpdateProgress { .. } => {}
+                DaemonPush::UpdateProgressMessage { .. } => {}
             }
         }
         self.state.lock().unwrap().framing_failures = 0;

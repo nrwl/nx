@@ -1,5 +1,5 @@
-// Generated from packages/nx/daemon-protocol. Do not edit; building the nx
-// crate regenerates it.
+// Generated from packages/nx/src/native/crates/daemon-protocol. Do not edit;
+// building the nx crate regenerates it.
 
 import type { DaemonRequestOf } from '../daemon-messages';
 

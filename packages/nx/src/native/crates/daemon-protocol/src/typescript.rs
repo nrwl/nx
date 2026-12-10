@@ -1,44 +1,43 @@
-//! Renders the protocol as TS: `daemon-messages.ts` with the shared types,
-//! and one module per request and push type under `message-types/`.
+//! Renders the TS helpers for the protocol: `daemon-messages.ts`, which
+//! re-exports the types napi renders into `native/index.d.ts` beside the
+//! helpers built on them, and one module per request and push type under
+//! `message-types/`.
 
 use crate::*;
 use std::collections::BTreeSet;
 use std::path::Path;
-use strum::VariantNames;
-use ts_rs::{Config, TS};
+use strum::{IntoEnumIterator, VariantNames};
 
 const MESSAGES_DIR: &str = "message-types";
 
 const NOTICE: &str = "\
-// Generated from packages/nx/daemon-protocol. Do not edit; building the nx
-// crate regenerates it.
+// Generated from packages/nx/src/native/crates/daemon-protocol. Do not edit;
+// building the nx crate regenerates it.
 ";
 
-const IMPORTS: &str = "
-import type { TaskGraph, Task } from '../../config/task-graph';
-import type { FileData, ProjectGraph } from '../../config/project-graph';
-import type { Hash } from '../../hasher/task-hasher';
-import type {
-  NxWorkspaceFiles,
-  PluginGlobs,
-  TaskOutputs,
-  TaskRun,
-  TaskTarget,
-} from '../../native';
-import type { AffectedTasksRequest } from '../../project-graph/affected/affected-tasks';
-import type { InternedExplanation } from '../../project-graph/affected/affected-reasons';
-import type { NxPluginCapabilities } from '../../project-graph/plugins/nx-plugin-capabilities';
-import type { PreTasksExecutionContext } from '../../project-graph/plugins';
-import type { MaybeStubbedPostTasksExecutionContext } from '../../project-graph/plugins/task-results-stub';
-import type { ConfigurationSourceMaps } from '../../project-graph/utils/project-configuration/source-maps';
-import type { TaskSelection } from '../../tasks-runner/run-command';
-import type {
-  FlushSyncGeneratorChangesResult,
-  SyncGeneratorRunResult,
-} from '../../utils/sync-generators';
-";
+/// The protocol types napi renders, which `daemon-messages.ts` re-exports.
+const NATIVE_TYPES: &[&str] = &[
+    "AgentStatusInfo",
+    "ChangedFile",
+    "ConfigureAiAgentsStatusResponse",
+    "DaemonEnvelope",
+    "DaemonErrorCode",
+    "DaemonErrorDetails",
+    "DaemonPush",
+    "DaemonRequest",
+    "DaemonResponses",
+    "FileWatcherChanges",
+    "FileWatcherConfig",
+    "NxConsoleStatusResponse",
+    "RegisteredSyncGenerators",
+    "ResetConfigureAiAgentsStatusResponse",
+    "SelectAffectedTasksResponse",
+    "SetNxConsolePreferenceAndInstallResponse",
+    "SharedTaskEnvs",
+    "UltracacheConfigurationVersion",
+];
 
-const FOOTER: &str = "
+const HELPERS: &str = "
 export type DaemonMessage = DaemonRequest & DaemonEnvelope;
 
 export type DaemonRequestType = DaemonRequest['type'];
@@ -53,50 +52,75 @@ export type DaemonResponseOf<T extends DaemonRequestType> = DaemonResponses[T];
 export type DaemonPushType = DaemonPush['type'];
 
 export type DaemonPushOf<T extends DaemonPushType> = Extract<DaemonPush, { type: T }>;
+
+export type HashTasksPayload = Omit<DaemonRequestOf<'HASH_TASKS'>, 'type'>;
+
+export type EmitLogLevel = DaemonPushOf<'EMIT_LOG'>['level'];
+
+export type ChangeType = ChangedFile['type'];
 ";
 
-/// The shared file, and the names it declares.
+/// Names `daemon-messages.ts` declares, which a message module must not
+/// shadow.
+const HELPER_TYPES: &[&str] = &[
+    "DaemonMessage",
+    "DaemonRequestType",
+    "DaemonRequestOf",
+    "DaemonResponseOf",
+    "DaemonPushType",
+    "DaemonPushOf",
+    "HashTasksPayload",
+    "EmitLogLevel",
+    "ChangeType",
+];
+
+fn union(names: &[&str]) -> String {
+    names.iter().map(|name| format!("\n  | '{name}'")).collect()
+}
+
+/// The shared file, and the names it declares. The modules are named from
+/// strum and napi names the union members from the variants, so tsc fails
+/// when the two disagree.
 fn render_typescript() -> (String, BTreeSet<String>) {
-    let config = Config::default();
-    macro_rules! declared {
-        ($($t:ty),* $(,)?) => {
-            [$((<$t as TS>::ident(&config), <$t as TS>::decl(&config))),*]
-        };
+    let mut out = format!("{NOTICE}\nimport type {{\n");
+    for name in [
+        "ChangedFile",
+        "DaemonEnvelope",
+        "DaemonPush",
+        "DaemonRequest",
+        "DaemonResponses",
+    ] {
+        out.push_str(&format!("  {name},\n"));
     }
-    let declarations = declared![
-        DaemonRequest,
-        HashTasksPayload,
-        SharedTaskEnvs,
-        UltracacheConfigurationVersion,
-        FileWatcherConfig,
-        WatchProjects,
-        AllProjects,
-        DaemonPush,
-        EmitLogLevel,
-        FileWatcherChanges,
-        ChangedFile,
-        ChangeType,
-        NxConsoleStatusResponse,
-        SetNxConsolePreferenceAndInstallResponse,
-        AgentStatusInfo,
-        ConfigureAiAgentsStatusResponse,
-        RegisteredSyncGenerators,
-        SelectAffectedTasksResponse,
-        ResetConfigureAiAgentsStatusResponse,
-        DaemonResponses,
-        DaemonErrorCode,
-        DaemonErrorDetails,
-        DaemonEnvelope,
-    ];
-    let mut out = format!("{NOTICE}{IMPORTS}");
-    let mut names = BTreeSet::new();
-    for (name, declaration) in declarations {
-        out.push_str("\nexport ");
-        out.push_str(&declaration);
-        out.push('\n');
-        names.insert(name);
+    out.push_str("} from '../../native';\n\nexport type {\n");
+    for name in NATIVE_TYPES {
+        out.push_str(&format!("  {name},\n"));
     }
-    out.push_str(FOOTER);
+    out.push_str("} from '../../native';\n");
+    out.push_str(HELPERS);
+    out.push_str(&format!(
+        "
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+type Expect<T extends true> = T;
+
+/** Fails to compile when napi's request names differ from the modules'. */
+export type RequestTypesMatch = Expect<
+  Same<DaemonRequestType,{requests}>
+>;
+
+/** Fails to compile when napi's push names differ from the modules'. */
+export type PushTypesMatch = Expect<
+  Same<DaemonPushType,{pushes}>
+>;
+",
+        requests = union(DaemonRequest::VARIANTS),
+        pushes = union(DaemonPush::VARIANTS),
+    ));
+    let names = NATIVE_TYPES
+        .iter()
+        .chain(HELPER_TYPES)
+        .map(|name| name.to_string())
+        .collect();
     (out, names)
 }
 
@@ -263,30 +287,24 @@ pub fn sync(dir: &Path, check_only: bool) -> std::io::Result<Vec<String>> {
     Ok(stale)
 }
 
-/// The modules take their names from strum, the wire from serde; the
-/// declaration ts-rs renders carries the serde names.
+/// The modules take their names from strum, the wire from serde.
 fn check_wire_names() {
-    let config = Config::default();
-    let wire_names = |declaration: String| -> BTreeSet<String> {
-        declaration
-            .split("\"type\": \"")
-            .skip(1)
-            .map(|rest| rest.split('"').next().unwrap().to_string())
-            .collect()
-    };
-    let names = |variants: &[&str]| -> BTreeSet<String> {
-        variants.iter().map(|v| v.to_string()).collect()
-    };
-    assert_eq!(
-        wire_names(DaemonRequest::decl(&config)),
-        names(DaemonRequest::VARIANTS),
-        "a DaemonRequest strum name differs from its serde name"
-    );
-    assert_eq!(
-        wire_names(DaemonPush::decl(&config)),
-        names(DaemonPush::VARIANTS),
-        "a DaemonPush strum name differs from its serde name"
-    );
+    for request in DaemonRequest::iter() {
+        let wire = serde_json::to_value(&request).unwrap()["type"].clone();
+        assert_eq!(
+            wire.as_str(),
+            Some(<&str>::from(&request)),
+            "a DaemonRequest strum name differs from its serde name"
+        );
+    }
+    for push in DaemonPush::iter() {
+        let wire = serde_json::to_value(&push).unwrap()["type"].clone();
+        assert_eq!(
+            wire.as_str(),
+            Some(<&str>::from(&push)),
+            "a DaemonPush strum name differs from its serde name"
+        );
+    }
     // Subscription events stringify a code with strum, error details with
     // serde; both must give the same name.
     for name in DaemonErrorCode::VARIANTS {

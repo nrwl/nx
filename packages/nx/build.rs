@@ -34,8 +34,9 @@ fn main() {
     }
 }
 
-/// Renders the daemon protocol's TS types on every build. CI only checks
-/// them, so a change that was not regenerated and committed fails there.
+/// Renders the TS helpers for the daemon protocol on every build; napi renders
+/// the types themselves into `index.d.ts`. CI only checks the helpers, so a
+/// change that was not regenerated and committed fails there.
 fn generate_daemon_types() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/daemon/generated");
     println!("cargo:rerun-if-changed=src/daemon/generated");
