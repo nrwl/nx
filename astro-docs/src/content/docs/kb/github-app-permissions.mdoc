@@ -22,7 +22,8 @@ An organization owner accepts the update under **Organization settings** > **Git
 ## Required permissions
 
 Most of the permissions below are scoped to individual repositories.
-Two are scoped to the organization because the work they support isn't tied to a single repository: checking a user's role in GitHub, and finding the app's installation for the organization.
+Members and Administration are scoped to the organization.
+Nx Cloud uses them to list your GitHub organization's members and their roles and to find the app's installation for the organization, and neither task is tied to a single repository.
 Organization scope also means you don't have to re-grant access every time a repository is added.
 
 Repository permissions:
@@ -95,9 +96,9 @@ Organization permissions:
 
 ### Workflows (read & write)
 
-**Used for:** Automatically configuring GitHub Actions workflow files when you opt in to features like Self-Healing CI and distributed task execution.
+**Used for:** Automatically configuring GitHub Actions workflow files when you opt in to features like Self-Healing CI and distributed task execution, or disabling triggers on existing workflows you choose to move to Nx Cloud CI.
 
-**When it's used:** Only when you explicitly enable these features through the Nx Cloud interface.
+**When it's used:** Only when you explicitly enable these features or set up Nx Cloud CI through the Nx Cloud interface.
 
 ### Actions (read)
 
@@ -113,15 +114,25 @@ Organization permissions:
 
 ### Members (organization, read)
 
-**Used for:** Checking whether the signed-in user has the `admin` role in your GitHub organization.
-Nx Cloud reuses that role to decide who can manage the organization's version control connection instead of maintaining a separate list of administrators.
+**Used for:** For Nx Cloud organizations connected to GitHub, syncing your GitHub organization's members and their roles.
+Nx Cloud stores each member's GitHub user ID and role, and uses them to manage access to the Nx Cloud organization and who can administer it, instead of maintaining a separate list of administrators.
 
-**When it's used:** When loading the organization dashboard for a user whose GitHub membership hasn't been recorded yet.
+**When it's used:** When connecting your GitHub organization, verifying a member's access or role, or when membership changes in GitHub.
+
+## Webhook events
+
+The Nx Cloud GitHub App receives these webhook events:
+
+- **Pull request** and **Push:** Starting Nx Cloud CI runs, and tracking commits merged into a branch.
+- **Merge group:** Running Nx Cloud CI on merge queues.
+- **Check suite:** Re-running an Nx Cloud CI check when you request a re-run in GitHub.
+- **Organization:** Refreshing the member list when a member is added or removed, and disabling the Nx Cloud organization when its GitHub organization is deleted.
 
 ## Your data and security
 
 Most information accessed through these permissions is used transiently during operations and is not stored. Limited version control metadata (such as branch names, SHAs, and commit information) may be stored as part of your CI pipeline execution records for analytics and debugging purposes.
+For Nx Cloud organizations connected to GitHub, Nx Cloud also stores the GitHub user ID and role of each member of your GitHub organization (see [Members](#members-organization-read)).
 
 [Nx Cloud is SOC2 Type II certified](https://security.nx.app). We implement industry-standard security practices including encryption at rest and in transit, access logging, and regular security audits.
 
-You can revoke access to the Nx Cloud GitHub app at any time through your GitHub settings. Write operations (creating repos, posting comments, modifying workflows) only occur when explicitly triggered by your actions or when you opt in to specific features.
+You can revoke access to the Nx Cloud GitHub app at any time through your GitHub settings. Write operations (posting comments, modifying workflows) only occur when explicitly triggered by your actions or when you opt in to specific features.
