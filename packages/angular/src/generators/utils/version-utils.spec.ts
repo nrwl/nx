@@ -51,6 +51,31 @@ describe('angularVersionUtils', () => {
     expect(angularVersion).toEqual(expectedVersion);
   });
 
+  test.each([
+    ['>=21.0.0 <23.0.0', '22.3.0', '22.3.0'],
+    ['~22.3.0-rc.0', '22.3.0-rc.1', '22.3.0'],
+    ['22.3.0-next.2', '22.3.0-next.2', '22.3.0-next.2'],
+    ['~22.0.0', '21.2.0', '22.0.0'],
+    ['workspace:^22.1.0', 'custom', '22.1.0'],
+    ['workspace:^22.1.0', '21.2.0', '22.1.0'],
+    ['workspace:angular-core-fork@^22.1.0', '21.2.0', '22.1.0'],
+  ])(
+    'should resolve a declared %s with %s installed to %s',
+    (declared, installed, expectedVersion) => {
+      const tree = createTreeWithEmptyWorkspace();
+      updateJson(tree, 'package.json', (json) => ({
+        ...json,
+        dependencies: { '@angular/core': declared },
+      }));
+      writeJson(tree, 'node_modules/@angular/core/package.json', {
+        name: '@angular/core',
+        version: installed,
+      });
+
+      expect(getInstalledAngularVersion(tree)).toBe(expectedVersion);
+    }
+  );
+
   describe('with catalog references', () => {
     let tempFs: TempFs;
     let tree: Tree;
