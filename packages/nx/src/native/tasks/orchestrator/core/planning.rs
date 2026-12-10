@@ -193,7 +193,7 @@ impl Orchestrator {
         let id = self.id(task);
         let Some(input) = self.statics[task].run_commands_options.as_deref() else {
             return (self.executor_name(task) == Ok(Some("nx:run-commands")))
-                .then(|| cannot_run(&id, "JSON cannot carry its options exactly"));
+                .then(|| cannot_run(&id, "JSON cannot carry its overrides"));
         };
         let base_env = match self.planned_env(task, extra_env, None) {
             Ok(env) => env,

@@ -93,7 +93,7 @@ pub struct TaskStatic {
     /// `!pipeOutputCapture`: under `NX_NATIVE_COMMAND_RUNNER=false`, its fork
     /// writes its own output
     pub direct_output: bool,
-    /// What `getReadyWhenInputs` reads, when JSON carries it exactly
+    /// What `getReadyWhenInputs` reads, unless its overrides failed to stringify
     pub ready_when: Option<Arc<ReadyWhenInputs>>,
 }
 

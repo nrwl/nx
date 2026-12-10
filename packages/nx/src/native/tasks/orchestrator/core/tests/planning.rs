@@ -1041,7 +1041,7 @@ fn a_task_whose_input_rust_cannot_read_fails_with_why() {
         (
             "a",
             |s, _| s.run_commands_options = None,
-            "JSON cannot carry its options exactly",
+            "JSON cannot carry its overrides",
         ),
         (
             "a",
