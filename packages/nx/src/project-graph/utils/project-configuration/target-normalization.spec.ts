@@ -523,14 +523,15 @@ describe('validateAndNormalizeProjectRootMap', () => {
     describe('through the real merge pipeline', () => {
       const merge = async (
         readyWhen: unknown,
-        targetDefaults: NxJsonConfiguration['targetDefaults']
+        targetDefaults: NxJsonConfiguration['targetDefaults'],
+        continuous = true
       ) => {
         const { mergeCreateNodesResults } =
           await import('../project-configuration-utils');
         const errors: Error[] = [];
         const serve: Record<string, unknown> = {
           executor: 'nx:run-commands',
-          continuous: true,
+          continuous,
         };
         if (readyWhen !== undefined) {
           serve.readyWhen = readyWhen;
@@ -574,6 +575,15 @@ describe('validateAndNormalizeProjectRootMap', () => {
             'Target "serve" in project "a-ui" (defined in nx.json#targetDefaults.serve) has an invalid "readyWhen": expected exactly one of'
           ),
         ]);
+      });
+
+      it('should not validate the readyWhen of a target that is not continuous', async () => {
+        const { errors } = await merge(
+          undefined,
+          { serve: { readyWhen: { '...': true, timeout: 5000 } } },
+          false
+        );
+        expect(errors).toEqual([]);
       });
 
       it('should validate the merged readyWhen', async () => {

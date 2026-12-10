@@ -156,7 +156,10 @@ export function toRustProjectGraph(
         configurations: JSON.stringify(targetConfig.configurations),
         parallelism: targetConfig.parallelism,
         executorProject: findExecutorProject(targetConfig.executor),
-        readyWhen: knownReadyWhenKeys(targetConfig.readyWhen),
+        // Validated only where tasks read it
+        readyWhen: targetConfig.continuous
+          ? knownReadyWhenKeys(targetConfig.readyWhen)
+          : undefined,
         nonAtomizedTarget: stringOrUndefined(
           targetConfig.metadata?.nonAtomizedTarget
         ),
