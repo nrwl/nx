@@ -19,7 +19,7 @@ describe('toRustProjectGraph', () => {
   it('should copy only the readyWhen keys the graph validated', () => {
     const readyWhen = {
       url: 'http://localhost',
-      host: { not: 'checked' },
+      host: NaN,
       extra: () => {},
     };
     const copied = (continuous: unknown) =>
