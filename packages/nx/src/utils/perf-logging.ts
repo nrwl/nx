@@ -2,6 +2,7 @@ import {
   PerformanceMeasure,
   PerformanceObserver,
   monitorEventLoopDelay,
+  performance,
   constants as perfConstants,
 } from 'perf_hooks';
 import type { IntervalHistogram } from 'perf_hooks';
@@ -17,15 +18,12 @@ import {
 // ── Profile collection ────────────────────────────────────────────────────────
 // When NX_PERF_LOGGING asks for reports, every performance measure and native
 // span is also kept in memory and flushed to <dir>/<pid>_<role>.json on exit.
-const PERF_MODE = readPerfLoggingMode();
-if (PERF_MODE.reportDir) {
-  // Child processes run from other directories, so hand them an absolute path.
-  PERF_MODE.reportDir = (require('path') as typeof import('path')).resolve(
-    PERF_MODE.reportDir
-  );
-  process.env.NX_PERF_LOGGING = PERF_MODE.reportDir;
-}
-const REPORTING = PERF_MODE.report;
+let PERF_MODE = readPerfLoggingMode();
+let REPORTING = false;
+let logsNativeSpansOnExit = false;
+// Measures copied off the timeline when reporting started late, so the
+// observer does not record them a second time.
+const backfilledMeasures = new Set<string>();
 const profileEntries: Array<{
   name: string;
   duration: number;
@@ -71,12 +69,46 @@ function logNativeSpans() {
   logPerf(spans.map((s) => `Time taken for '${s.name}' ${s.durationMs}ms`));
 }
 
-// Native spans recorded after the last measure would otherwise never print.
-if (PERF_MODE.enabled) {
-  process.on('exit', logNativeSpans);
+function measureKey(entry: PerformanceMeasure): string {
+  return `${entry.name}\0${entry.startTime}\0${entry.duration}`;
 }
 
-if (REPORTING) {
+/**
+ * Starts logging and report collection as NX_PERF_LOGGING asks. The CLI calls
+ * it again once the workspace `.env` files, which can set the variable, load.
+ */
+export function startPerfReporting(): void {
+  if (REPORTING) return;
+  PERF_MODE = readPerfLoggingMode();
+
+  if (PERF_MODE.enabled && !logsNativeSpansOnExit) {
+    // Native spans recorded after the last measure would otherwise never print.
+    logsNativeSpansOnExit = true;
+    process.on('exit', logNativeSpans);
+  }
+  if (!PERF_MODE.report) return;
+  REPORTING = true;
+
+  if (PERF_MODE.reportDir) {
+    // Child processes run from other directories, so hand them an absolute path.
+    PERF_MODE.reportDir = (require('path') as typeof import('path')).resolve(
+      PERF_MODE.reportDir
+    );
+    process.env.NX_PERF_LOGGING = PERF_MODE.reportDir;
+  }
+
+  // Measures taken before reporting started are still on the timeline.
+  for (const entry of performance.getEntriesByType(
+    'measure'
+  ) as PerformanceMeasure[]) {
+    backfilledMeasures.add(measureKey(entry));
+    profileEntries.push({
+      name: entry.name,
+      duration: entry.duration,
+      startTime: entry.startTime,
+    });
+  }
+
   // ── GC tracking ────────────────────────────────────────────────────────────
   gcStats = { totalMs: 0, majorMs: 0, count: 0 };
   const gcObs = new PerformanceObserver((list) => {
@@ -175,6 +207,8 @@ if (REPORTING) {
   };
   process.on('SIGTERM', onSigterm);
 }
+
+startPerfReporting();
 // ─────────────────────────────────────────────────────────────────────────────
 
 function isTrackedDetail(detail: unknown): detail is TrackedDetail {
@@ -194,6 +228,7 @@ new PerformanceObserver((list) => {
   // Capture every measure for the profile report before any short-circuit.
   if (REPORTING) {
     for (const entry of entries) {
+      if (backfilledMeasures.delete(measureKey(entry))) continue;
       profileEntries.push({
         name: entry.name,
         duration: entry.duration,
