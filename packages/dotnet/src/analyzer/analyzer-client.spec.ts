@@ -149,6 +149,27 @@ describe('analyzeProjects', () => {
     }
   );
 
+  it('keys the item inventory on the analyzed project directories only', async () => {
+    const child = fakeChild();
+    mocks.safeSpawn.mockReturnValue(child);
+
+    const promise = analyzeProjects(
+      ['apps/a/a.csproj', 'apps/a/b.csproj', 'root.csproj'],
+      {
+        tfmVariants: true,
+      }
+    );
+    await new Promise(setImmediate);
+    child.stdout.emit('data', '{"nodesByFile":{},"referencesByRoot":{}}');
+    child.emit('close', 0);
+    await promise;
+
+    expect(mocks.globWithWorkspaceContext).toHaveBeenCalledWith(
+      expect.anything(),
+      ['apps/a/**/*', '**/*']
+    );
+  });
+
   it('should register the analyzer process to be killed on host exit', async () => {
     const child = fakeChild();
     mocks.safeSpawn.mockReturnValue(child);

@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import {
   logger,
   parseJson,
@@ -356,10 +356,19 @@ async function runAnalyzer(
   }
 }
 
+// Variant inputs exclude the inactive files under each project's directory,
+// so only a path added or removed there can change inference.
+async function globProjectDirectories(files: string[]): Promise<string[]> {
+  const patterns = [...new Set(files.map((file) => posix.dirname(file)))].map(
+    (directory) => (directory === '.' ? '**/*' : `${directory}/**/*`)
+  );
+  return (await globWithWorkspaceContext(workspaceRoot, patterns)).sort();
+}
+
 /**
  * Get project analysis results for the given project files.
  * Results are cached on the content of the glob-matched files, the analyzer binary,
- * the options and, with variants on, every workspace path.
+ * the options and, with variants on, every path under the analyzed project directories.
  * This should be called by createNodes to populate the cache.
  */
 export async function analyzeProjects(
@@ -371,13 +380,11 @@ export async function analyzeProjects(
     analyzer: hashFile(getAnalyzerPath()),
     options,
     itemPaths:
-      options?.tfmVariants === false
-        ? []
-        : (await globWithWorkspaceContext(workspaceRoot, ['**/*'])).sort(),
+      options?.tfmVariants === false ? [] : await globProjectDirectories(files),
   });
 
-  // Return cached results if the glob-matched files and the files the
-  // previous evaluation imported are both unchanged.
+  // Reuse the cached result while that key and every file the previous
+  // evaluation imported are unchanged.
   if (
     cache &&
     cache.hash === filesHash &&
