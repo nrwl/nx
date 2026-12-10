@@ -951,9 +951,9 @@ export function noteCacheDirectoryMayHaveMoved(): void {
 export function resetIfCacheDirectoryMoved(): void {
   if (!cacheDirectoryMayHaveMoved) return;
   cacheDirectoryMayHaveMoved = false;
-  const cacheDirectory = cacheDirectoryForWorkspace(workspaceRoot);
-  if (cacheDirectory === contextCacheDirectory) return;
-  contextCacheDirectory = cacheDirectory;
+  if (cacheDirectoryForWorkspace(workspaceRoot) === contextCacheDirectory) {
+    return;
+  }
   serverLogger.log(
     'The cache directory moved; rebuilding the workspace context.'
   );
@@ -971,6 +971,7 @@ async function resetInternalState() {
   collectedUpdatedFiles.clear();
   collectedDeletedFiles.clear();
   cacheHasBeenPersisted = false;
+  contextCacheDirectory = cacheDirectoryForWorkspace(workspaceRoot);
   resetWorkspaceContext();
 }
 
