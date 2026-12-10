@@ -225,6 +225,41 @@ Lastly, you can inspect the `nx.json` file to see a new `plugins` entry. For `@n
 
 You may change the target name options to change how Nx adds them to the project. For example, if you use `"serveTargetName": "dev"` then you would run `nx dev demo` rather than `nx serve demo` for your Vite project.
 
+### Scoped plugin registrations
+
+When the migrated projects need different plugin options, the generator registers the same
+plugin in `nx.json` once per set of options.
+Each entry's `include` lists the projects it applies to.
+A project appears as its root followed by `/**/*`, or as `*` for a project at the workspace root.
+For example, `@nx/eslint` sets `cwd` to the workspace root for nested projects but not for the
+root project, so a workspace with both gets two registrations:
+
+```json
+// nx.json
+{
+  "plugins": [
+    {
+      "plugin": "@nx/eslint/plugin",
+      "options": { "targetName": "lint", "cwd": "workspaceRoot" },
+      "include": ["app2/**/*"]
+    },
+    {
+      "plugin": "@nx/eslint/plugin",
+      "options": { "targetName": "lint" },
+      "include": ["*"]
+    }
+  ]
+}
+```
+
+An existing registration with the same options is reused, and the generator adds the migrated
+projects to its `include`.
+The generator drops `include` when it already lists every project with a configuration file the
+plugin detects.
+Otherwise it keeps `include` and prints a warning that lists the projects left outside it and why, such as projects that were not migrated.
+If the plugin would replace a target on a project that was not migrated, the generator adds that
+project's root to `exclude` and prints a warning.
+
 ### Centralize shared configuration in `targetDefaults`
 
 When you migrate the whole workspace (that is, without `--project`), the generator also looks for
@@ -410,5 +445,3 @@ To enable Atomizer, make sure that you are [connected to Nx Cloud](/docs/getting
 ## Troubleshooting
 
 If you run into any issues during the migration, refer to the [troubleshooting guide](/docs/kb/troubleshoot-convert-to-inferred).
-It also covers inferred ESLint and Vitest tasks, which run from the project root instead of the
-workspace root.
