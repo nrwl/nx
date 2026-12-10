@@ -100,7 +100,7 @@ impl Orchestrator {
         };
         let (end_tx, end_rx) = oneshot::channel();
         let this = Rc::clone(self);
-        self.spawn(async move {
+        self.spawn_task(async move {
             let mut end_tx = Some(end_tx);
             let mut capture = fork.capture_path.clone().map(Capture::new);
             let watched = this
