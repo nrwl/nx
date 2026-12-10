@@ -344,6 +344,38 @@ mod tests {
     }
 
     #[test]
+    fn lists_dependents_in_calculate_reverse_deps_order() {
+        let ids = ["app:c", "lib:build", "app:a", "app:b"];
+        let tasks = ids
+            .iter()
+            .map(|id| Task {
+                id: id.to_string(),
+                ..Default::default()
+            })
+            .collect();
+        let graph = IndexedTaskGraph::from_parts(
+            tasks,
+            vec![],
+            vec![
+                edges(&[]),
+                edges(&[]),
+                edges(&["lib:build"]),
+                edges(&["lib:build"]),
+            ],
+            vec![edges(&["lib:build"]), edges(&[]), edges(&[]), edges(&[])],
+        )
+        .unwrap();
+        // Discrete dependents in task order, then continuous ones: the order
+        // a failure skips them and the schedule frees them
+        let dependents: Vec<&str> = graph
+            .dependents(graph.idx("lib:build").unwrap())
+            .into_iter()
+            .map(|t| graph.id(t))
+            .collect();
+        assert_eq!(dependents, ["app:a", "app:b", "app:c"]);
+    }
+
+    #[test]
     fn expands_initiating_noops_as_expand_initiating_tasks_through_noop_does() {
         let ids = [
             "app:dev",
