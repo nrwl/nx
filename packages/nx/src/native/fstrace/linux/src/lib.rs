@@ -5,17 +5,23 @@
 //! process tree reports into the same file. `fstrace-linux` (src/launcher.rs) runs the tree
 //! under a seccomp filter that catches what bypasses libc. macOS uses `../macos.c`.
 #![cfg(target_os = "linux")]
+// Seccomp tracing and the path checks it pairs with exist only on x86_64 and aarch64.
+#![cfg_attr(
+    not(any(target_arch = "x86_64", target_arch = "aarch64")),
+    allow(dead_code, unused_imports)
+)]
 
 mod magic;
 
 use libc::{c_char, c_int, c_void};
-use std::sync::atomic::{AtomicI32, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicIsize, Ordering};
 
 const BUF: usize = 4096 * 2 + 2;
 const UNINIT: i32 = -1;
 const DISABLED: i32 = -2;
 static LOG_FD: AtomicI32 = AtomicI32::new(UNINIT);
-static LOG_CHECKED_AT: AtomicI64 = AtomicI64::new(0);
+/// `time_t` is as wide as `isize` on every target the shim builds for.
+static LOG_CHECKED_AT: AtomicIsize = AtomicIsize::new(0);
 
 /// Nx removes the log when the worker exits. A process that outlives it, such as a build
 /// tool's daemon, stops logging within a second instead of appending to the removed file for
@@ -23,9 +29,18 @@ static LOG_CHECKED_AT: AtomicI64 = AtomicI64::new(0);
 unsafe fn log_removed(fd: c_int) -> bool {
     let mut now: libc::timespec = std::mem::zeroed();
     libc::clock_gettime(libc::CLOCK_MONOTONIC_COARSE, &mut now);
-    if LOG_CHECKED_AT.swap(now.tv_sec, Ordering::Relaxed) == now.tv_sec {
+    let second = now.tv_sec as isize;
+    if LOG_CHECKED_AT.swap(second, Ordering::Relaxed) == second || still_linked(fd) {
         return false;
     }
+    // Left open: another thread may be writing to it, and a reused fd would take its lines.
+    LOG_FD.store(DISABLED, Ordering::Relaxed);
+    true
+}
+
+/// Marked, so the seccomp filter does not report the check.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+unsafe fn still_linked(fd: c_int) -> bool {
     let mut st: libc::stat = std::mem::zeroed();
     let ok = real::syscall(
         libc::SYS_newfstatat,
@@ -38,12 +53,14 @@ unsafe fn log_removed(fd: c_int) -> bool {
             magic::MAGIC as libc::c_long,
         ],
     ) == 0;
-    if !ok || st.st_nlink > 0 {
-        return false;
-    }
-    // Left open: another thread may be writing to it, and a reused fd would take its lines.
-    LOG_FD.store(DISABLED, Ordering::Relaxed);
-    true
+    !ok || st.st_nlink > 0
+}
+
+/// Elsewhere there is no filter, and the shim does not wrap `fstat`.
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+unsafe fn still_linked(fd: c_int) -> bool {
+    let mut st: libc::stat = std::mem::zeroed();
+    libc::fstat(fd, &mut st) != 0 || st.st_nlink > 0
 }
 
 unsafe fn log_fd() -> c_int {
