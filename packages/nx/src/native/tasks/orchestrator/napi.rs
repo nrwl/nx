@@ -266,7 +266,6 @@ pub struct OrchestratorOptions {
     pub bail: bool,
     /// `picocolors`' `isColorSupported`
     pub color_supported: bool,
-    pub cache_failures: bool,
     /// Before `expandInitiatingTasksThroughNoop`
     pub initiating_task_ids: Vec<String>,
     /// `initiatingProject`
@@ -752,7 +751,17 @@ impl TaskOrchestrator {
             .ok()
             .filter(|p| !p.is_empty())
             .map(|p| cwd.join(p));
-        let life_cycles = LifeCycleSet::new(options.life_cycles, profile_file, Some(&history_db));
+        let verbose = std::env::var("NX_VERBOSE_LOGGING").as_deref() == Ok("true");
+        // `readPerfLoggingMode().enabled`
+        let timings = std::env::var("NX_PERF_LOGGING")
+            .is_ok_and(|v| !matches!(v.as_str(), "" | "false" | "0"));
+        let life_cycles = LifeCycleSet::new(
+            options.life_cycles,
+            verbose,
+            timings,
+            profile_file,
+            Some(&history_db),
+        );
         let project_graph = Arc::clone(project_graph);
         let full_graph: &TaskGraph = graph;
         let graph = run_graph(full_graph, options.run_tasks, options.hashes)
@@ -777,7 +786,6 @@ impl TaskOrchestrator {
         let tui_enabled = std::env::var("NX_TUI").as_deref() == Ok("true");
         let native_command_runner =
             std::env::var("NX_NATIVE_COMMAND_RUNNER").as_deref() != Ok("false");
-        let verbose = std::env::var("NX_VERBOSE_LOGGING").as_deref() == Ok("true");
         let streams = Streams {
             static_style: matches!(
                 options.specified_output_style.as_deref(),
@@ -905,7 +913,7 @@ impl TaskOrchestrator {
             batch_worker,
             process_env,
             collect_task_inputs: task_io::has_task_input_subscribers(),
-            cache_failures: options.cache_failures,
+            cache_failures: std::env::var("NX_CACHE_FAILURES").as_deref() == Ok("true"),
             batch_option: run.batch,
             initiating_task_ids,
             // JS tests it for truth
