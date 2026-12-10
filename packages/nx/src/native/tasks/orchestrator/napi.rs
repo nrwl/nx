@@ -552,6 +552,7 @@ pub struct OutputSettings {
 pub fn create_output(
     settings: OutputSettings,
 ) -> napi::Result<Either3<TerminalOutput, DynamicOutput, TuiSummary>> {
+    colored::control::set_override(settings.colors);
     build_output(settings, log_grouping_enabled())
 }
 
@@ -879,6 +880,7 @@ impl TaskOrchestrator {
                     run.skip_nx_cache == Some(true),
                 ),
             });
+        colored::control::set_override(options.color_supported);
         let config = OrchestratorConfig {
             task_processes: (!forked_executor).then(|| process_metrics().task_process_registrar()),
             notify_task_pids: !forked_executor && task_io::has_task_pid_subscribers(),

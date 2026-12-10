@@ -96,11 +96,12 @@ fn a_parallel_command_prefixes_its_lines_that_are_not_blank() {
 
 #[test]
 fn a_parallel_command_colors_each_chunk_it_prints_and_nothing_else() {
+    test_colors::on();
     let (_, result) = run_one("par-colored");
     let output = output_of(&result);
-    assert!(output.contains("\x1b[32ma\n\x1b[39m"), "{output:?}");
+    assert!(output.contains("\x1b[32ma\n\x1b[0m"), "{output:?}");
     // Its end of output is not a chunk
-    assert!(!output.contains("\x1b[32m\x1b[39m"), "{output:?}");
+    assert!(!output.contains("\x1b[32m\x1b[0m"), "{output:?}");
     assert!(!output.contains("\x1b[31m"), "{output:?}");
 }
 

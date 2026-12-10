@@ -10,6 +10,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::napi::build_output;
+use super::output::test_colors;
 use super::terminal_dynamic::DynamicOutput;
 use super::terminal_output::TerminalOutput;
 use super::terminal_tui_summary::TuiSummary;
@@ -125,9 +126,18 @@ fn writes_what_the_js_life_cycles_write() {
     let corpus: BTreeMap<String, BTreeMap<String, Case>> =
         serde_json::from_str(include_str!("fixtures/terminal-corpus.json")).unwrap();
     let mut failed = vec![];
+    test_colors::on();
+    // `colored` writes other bytes than picocolors for the same look
+    let seen = |runs: &[(String, String)]| {
+        runs.iter()
+            .map(|(stream, text)| (stream.clone(), test_colors::strip(text)))
+            .collect::<Vec<_>>()
+    };
+    let colored = |runs: &[(String, String)]| runs.iter().any(|(_, text)| text.contains('\x1b'));
     for (variant, cases) in &corpus {
         for (name, case) in cases {
-            if written(&case.calls) != case.js {
+            let rust = written(&case.calls);
+            if seen(&rust) != seen(&case.js) || colored(&rust) != colored(&case.js) {
                 failed.push(format!("{variant} {name}"));
             }
         }

@@ -13,7 +13,7 @@ use super::super::graph::IndexedTaskGraph;
 use super::super::graph::TaskIdx;
 use super::super::hashing::{PartialHash, TaskHashing};
 use super::super::host::{BatchEnd, BatchFork, Display, Host, JsHandle, TaskResult, TaskStatus};
-use super::super::output::Entry;
+use super::super::output::{Entry, test_colors};
 use super::super::ready_when::{self, ReadyWhen};
 use super::{
     EstimatesSource, ForkPlan, LocalCache, Orchestrator, OrchestratorConfig, ProcessEnv,
