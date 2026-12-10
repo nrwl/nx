@@ -516,5 +516,18 @@ describe('IsolatedPlugin caches', () => {
       expect(mocks.metadataLookup).not.toHaveBeenCalled();
       expect(mocks.metadataStore).not.toHaveBeenCalled();
     });
+
+    it('replays a cached createNodes first', async () => {
+      vi.spyOn(CreateNodesCache.prototype, 'lookup').mockResolvedValue([]);
+      const plugin = await loadPlugin({ hasCreateMetadata: true });
+      const ctx = { nxJsonConfiguration: {}, workspaceRoot: '/root' } as any;
+      await plugin.createNodes![1](['a/config.js'], ctx);
+
+      await call(plugin);
+
+      expect(
+        (plugin as any).sendRequest.mock.calls.map(([type]) => type)
+      ).toEqual(['createNodes', 'createMetadata']);
+    });
   });
 });
