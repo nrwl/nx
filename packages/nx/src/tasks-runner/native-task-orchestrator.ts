@@ -1,6 +1,5 @@
 import { join, parse } from 'path';
 import * as pc from 'picocolors';
-import { defaultMaxListeners } from 'events';
 import { performance } from 'perf_hooks';
 import type { OutputStyle } from '../command-line/yargs-utils/shared-options';
 import type { NxJsonConfiguration } from '../config/nx-json';
@@ -651,9 +650,6 @@ export class NativeTaskOrchestrator {
       discrete: number;
     }) => {
       this.commandStarted = true;
-      process.stdout.setMaxListeners(total + defaultMaxListeners);
-      process.stderr.setMaxListeners(total + defaultMaxListeners);
-      process.setMaxListeners(total + defaultMaxListeners);
       await this.options.lifeCycle.startCommand?.(total, discrete);
       performance.mark('task-execution-lifecycle:start');
     },
