@@ -1,7 +1,7 @@
 use crate::native::metrics::collector::process_metrics;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -211,8 +211,6 @@ pub struct TaskStatic {
     pub command_hash: Option<String>,
     /// `JSON.stringify(task.overrides)`, unless it threw
     pub overrides: Option<String>,
-    /// JSON cannot carry the overrides or the target's options exactly
-    pub lossy: bool,
     /// The executor's schema in `executorSchemas`, unless its lookup threw
     pub schema: Option<u32>,
 }
@@ -750,6 +748,7 @@ impl TaskOrchestrator {
             .is_ok_and(|v| !matches!(v.as_str(), "" | "false" | "0"));
         let life_cycles = LifeCycleSet::new(
             options.life_cycles,
+            Path::new(&options.cache_directory).join("run.json"),
             verbose,
             timings,
             profile_file,
@@ -804,7 +803,7 @@ impl TaskOrchestrator {
             .into_iter()
             .filter_map(|(id, p)| {
                 let task = full_graph.tasks.get(&id)?;
-                let reads = TaskReads::new(&project_graph, task, p.overrides.as_deref(), p.lossy);
+                let reads = TaskReads::new(&project_graph, task, p.overrides.as_deref());
                 let (has_config, inputs) = inputs_of(task, &reads, p.schema);
                 let ready_when = core::ProducerReadyWhen {
                     has_config,
@@ -818,7 +817,7 @@ impl TaskOrchestrator {
             .into_iter()
             .zip(graph.tasks())
             .map(|(s, task)| {
-                let reads = TaskReads::new(&project_graph, task, s.overrides.as_deref(), s.lossy);
+                let reads = TaskReads::new(&project_graph, task, s.overrides.as_deref());
                 let (has_ready_when_config, ready_when) = inputs_of(task, &reads, s.schema);
                 let schema = s.schema.and_then(|i| schemas.get(i as usize)?.as_deref());
                 let direct_output = task_reads::direct_output(

@@ -46,10 +46,7 @@ import type {
   DefaultTasksRunnerOptions,
   RemoteCacheV2,
 } from './default-tasks-runner';
-import {
-  ForkedProcessTaskRunner,
-  workerPath,
-} from './forked-process-task-runner';
+import { workerPath } from './forked-process-task-runner';
 import { isTuiEnabled } from './is-tui-enabled';
 import {
   CompositeLifeCycle,
@@ -82,6 +79,7 @@ import {
   hashTaskOverrides,
   // TODO(v25): remove custom hasher support (NXC-5052).
   getCustomHasher,
+  getCliPath,
 } from './utils';
 
 /** `NX_NATIVE_EXPERIMENT=true` picks this orchestrator; WASM has no native half */
@@ -173,10 +171,6 @@ export class NativeTaskOrchestrator {
   ).projects;
   private remoteCache: RemoteCacheV2 | null = null;
   private readonly taskDetails = getTaskDetails();
-  private readonly forkedProcessTaskRunner = new ForkedProcessTaskRunner(
-    this.options,
-    this.tuiEnabled
-  );
   private readonly native: RustTaskOrchestrator;
 
   // Deduplicated; an executor's schema is read from JSON
@@ -258,11 +252,10 @@ export class NativeTaskOrchestrator {
         cacheDirectory: cacheDir,
         nxJson: nxJsonForRust(this.nxJson),
         lifeCycles: {
-          runInformationPath: join(cacheDir, 'run.json'),
           command: `${parse(process.argv[1]).name} ${process.argv.slice(2).join(' ')}`,
         },
         execPath: process.execPath,
-        forkArgv: forkedNodeArgv(this.forkedProcessTaskRunner.cliPath),
+        forkArgv: forkedNodeArgv(getCliPath()),
         batchWorkerArgv: forkedNodeArgv(workerPath),
         bail: !!bail,
         colorSupported: pc.isColorSupported,
@@ -295,18 +288,10 @@ export class NativeTaskOrchestrator {
   // What the schedule asks about a task, read once; a lookup that throws is
   // reported where the schedule asks, as `TasksSchedule` does
   private readTaskStatic(task: Task, hashesInRust: boolean): TaskStatic {
-    const target =
-      this.projectGraph.nodes[task.target.project]?.data.targets?.[
-        task.target.target
-      ];
     const result: TaskStatic = {
       hasBatchImplementation: false,
       preferBatch: false,
       overridesHash: hashTaskOverrides(task),
-      lossy:
-        !isExactJson(task.overrides) ||
-        !isExactJson(target?.options) ||
-        !isExactJson(target?.configurations),
     };
     try {
       result.overrides = JSON.stringify(task.overrides);
@@ -933,38 +918,4 @@ export class NativeTaskOrchestrator {
       process.exit(code);
     },
   };
-}
-
-/** Whether JSON carries `value` exactly; undefined itself reads as unset */
-export function isExactJson(value: unknown, parents: object[] = []): boolean {
-  switch (typeof value) {
-    case 'undefined':
-      return parents.length === 0;
-    case 'string':
-    case 'boolean':
-      return true;
-    case 'number':
-      return Number.isFinite(value) && !Object.is(value, -0);
-    case 'object': {
-      if (value === null) return true;
-      const proto = Object.getPrototypeOf(value);
-      if (
-        (!Array.isArray(value) &&
-          proto !== Object.prototype &&
-          proto !== null) ||
-        typeof (value as { toJSON?: unknown }).toJSON === 'function' ||
-        parents.includes(value)
-      ) {
-        return false;
-      }
-      parents.push(value);
-      const exact = Array.isArray(value)
-        ? Array.from(value).every((item) => isExactJson(item, parents))
-        : Object.values(value).every((item) => isExactJson(item, parents));
-      parents.pop();
-      return exact;
-    }
-    default:
-      return false;
-  }
 }
