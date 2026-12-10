@@ -17,7 +17,7 @@ const INSTALLS: Array<{ task: string; usage: RegExp }> = [
   },
   {
     task: '@nx/nx-source:cypress-install-e2e',
-    usage: /\b(?:shouldRunCypressTests|ensureCypressInstallation)\(/,
+    usage: /\bshouldRunCypressTests\(/,
   },
 ];
 

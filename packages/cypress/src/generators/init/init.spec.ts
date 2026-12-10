@@ -1,6 +1,15 @@
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
-import { NxJsonConfiguration, readJson, Tree, updateJson } from '@nx/devkit';
+import {
+  createProjectGraphAsync,
+  NxJsonConfiguration,
+  readJson,
+  readNxJson,
+  Tree,
+  updateJson,
+} from '@nx/devkit';
+import { FsTree } from '@nx/devkit/internal';
+import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 
 import { cypressVersion } from '../../utils/versions';
@@ -81,5 +90,63 @@ describe('init', () => {
         },
       }
     `);
+  });
+
+  // The plugin has to infer the targets from files on disk to find a conflict.
+  describe('in a workspace on disk', () => {
+    let tempFs: TempFs;
+    let cwd: string;
+
+    beforeEach(() => {
+      tempFs = new TempFs('cypress-init');
+      cwd = process.cwd();
+      process.chdir(tempFs.tempDir);
+      tempFs.createFilesSync({
+        'nx.json': JSON.stringify({ plugins: [] }),
+        'package.json': JSON.stringify({ name: 'ws', devDependencies: {} }),
+        'apps/app-e2e/project.json': JSON.stringify({ name: 'app-e2e' }),
+        'apps/app-e2e/cypress.config.js': 'module.exports = { e2e: {} };',
+      });
+    });
+
+    afterEach(() => {
+      process.chdir(cwd);
+      tempFs.cleanup();
+    });
+
+    it('names the install target differently when the root has a cypress-install target', async () => {
+      tree = new FsTree(tempFs.tempDir, false);
+      vi.mocked(createProjectGraphAsync).mockResolvedValueOnce({
+        nodes: {
+          ws: {
+            name: 'ws',
+            type: 'lib',
+            data: {
+              root: '.',
+              targets: { 'cypress-install': { command: 'echo install' } },
+            },
+          },
+        },
+        dependencies: {},
+      });
+
+      await cypressInitGenerator(tree, {
+        skipFormat: true,
+        skipPackageJson: true,
+      });
+
+      expect(readNxJson(tree)?.plugins).toEqual([
+        {
+          plugin: '@nx/cypress/plugin',
+          options: {
+            targetName: 'e2e',
+            openTargetName: 'open-cypress',
+            componentTestingTargetName: 'component-test',
+            ciTargetName: 'e2e-ci',
+            installBinary: { targetName: 'cypress:install' },
+          },
+        },
+      ]);
+    });
   });
 });

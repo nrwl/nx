@@ -46,7 +46,9 @@ jobs:
           node-version: 24
           cache: '<%= packageManager %>'
        <% } %>
-      - run: <%= packageManagerInstall %><% if(hasCypress){ %>
+      - run: <%= packageManagerInstall %><% if(cypressInstallInferred){ %>
+        env:
+          CYPRESS_INSTALL_BINARY: '0'<% } %><% if(needsCypressInstallStep){ %>
       - run: <%= packageManagerPrefix %> cypress install<% } %><% if(needsPlaywrightInstallStep){ %>
       - run: <%= packageManagerPrefix %> playwright install --with-deps<% } %><% if(!useRunMany){ %>
       - uses: nrwl/nx-set-shas@v5<% } %>
