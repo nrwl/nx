@@ -407,7 +407,7 @@ impl Orchestrator {
     }
 
     /// Restores the hits' outputs. `start`: the group to fire `scheduleTask`
-    /// (for `schedule`) and `startTasks` in first, in the same round trip
+    /// (for `schedule`) and `startTasks` in first
     pub(in crate::native::tasks::orchestrator) async fn finalize_cache_hits(
         &self,
         mut hits: Vec<(TaskIdx, CacheHit)>,
@@ -424,19 +424,21 @@ impl Orchestrator {
             } else {
                 vec![]
             };
-            let hit_ids: Vec<String> = hits.iter().map(|(t, _)| self.id(*t)).collect();
-            let start = start.map(|(group_id, schedule)| {
+            if let Some((group_id, schedule)) = start {
                 let hit_idxs: Vec<TaskIdx> = hits.iter().map(|(t, _)| *t).collect();
                 let now = self.start_life_cycle_tasks(&hit_idxs, group_id);
-                (group_id, self.ids(schedule), now)
-            });
-            self.calls()
-                .start_cache_hits(
-                    &hit_ids,
-                    start.as_ref().map(|(g, s, now)| (*g, s.as_slice(), *now)),
-                    &check,
-                )
-                .await?
+                let calls = self.calls();
+                if !schedule.is_empty() {
+                    calls.schedule_tasks(&self.ids(schedule)).await?;
+                }
+                calls
+                    .start_tasks(&self.ids(&hit_idxs), group_id, now)
+                    .await?;
+            }
+            match check.is_empty() {
+                true => None,
+                false => self.calls().outputs_match(&check).await?,
+            }
         } else {
             None
         };
