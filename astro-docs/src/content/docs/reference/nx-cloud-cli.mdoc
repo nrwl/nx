@@ -10,18 +10,13 @@ The Nx Cloud command line interface connects your workspace to Nx Cloud and logs
 It also reads your CI pipelines and their results.
 The commands your CI pipeline runs, such as `start-ci-run` and `start-workers`, have [their own reference page](/docs/reference/nx-cloud/ci-commands).
 
-{% aside type="caution" title="The Nx Cloud CLI is in beta" %}
+{% aside type="note" title="The Nx Cloud CLI is in beta" %}
 The CLI is built around [Nx Cloud CI](/docs/features/ci-features#run-ci-on-nx-cloud), which is also in beta.
 Commands marked Experimental CLI can still change before the beta ends.
 {% /aside %}
 
 Run a command with `npx nx-cloud <command>`.
-Some also run through Nx, such as `nx login` and `nx start-ci-run`.
 Add `--help` to a command to print its usage in your terminal.
-
-{% aside type="note" title="Generated from the CLI" %}
-Most command sections are generated from the Nx Cloud CLI's own help, so they list the arguments and options the CLI accepts.
-{% /aside %}
 
 ## Experimental CLI
 
@@ -50,125 +45,6 @@ Every command in the experimental CLI takes these options:
 <!-- nx-cloud-cli:end global-options -->
 
 ## Available commands
-
-### `nx-cloud login`
-
-Log in to Nx Cloud from your machine.
-The command shows a code, opens Nx Cloud in your browser for you to approve it, and saves the login
-in a local configuration file called `nxcloud.ini`.
-On an older self-hosted Nx Cloud release without browser login, it creates a personal access token instead.
-For the steps, see [log in to Nx Cloud from the CLI](/docs/kb/personal-access-tokens).
-
-This command is the same as running `nx login`.
-
-**Usage:**
-
-```shell
-npx nx-cloud login [nxCloudUrl]
-```
-
-#### Options
-
-| Option       | Type    | Description                                                        | Default                |
-| ------------ | ------- | ------------------------------------------------------------------ | ---------------------- |
-| `nxCloudUrl` | string  | The URL of the Nx Cloud instance to connect to                     | `https://cloud.nx.app` |
-| `--status`   | boolean | Report the current login status and exit without opening a browser | `false`                |
-
-With `--status`, the command reports whether you're logged in for the resolved Nx Cloud URL.
-On current Nx Cloud releases, it also reports the account you're logged in as.
-
-#### Configuration file location
-
-{% tabs %}
-{% tabitem label="macOS & Linux" %}
-
-We look for this file at the following locations, in order:
-
-- `$XDG_CONFIG_HOME/nxcloud/nxcloud.ini`
-- `$HOME/.nxcloud.ini`
-- `$HOME/.config/nxcloud/nxcloud.ini`
-
-If we don't find an existing config file, we create one at `$HOME/.config/nxcloud/nxcloud.ini`
-
-{% /tabitem %}
-{% tabitem label="Windows" %}
-
-We look for this file at the following locations, in order:
-
-- `%USERPROFILE%/.nxcloud.ini`
-- `%LOCALAPPDATA%/nxcloud/nxcloud.ini`
-
-If we don't find an existing config file, we create one at `%LOCALAPPDATA%/nxcloud/nxcloud.ini`
-
-{% /tabitem %}
-{% /tabs %}
-
-Each Nx Cloud instance you log in to, such as a self-hosted instance and `https://cloud.nx.app`, is
-saved in this file under its URL.
-
-### `nx-cloud logout`
-
-Log out of Nx Cloud on this machine.
-The command removes the stored login from `nxcloud.ini` and revokes it in Nx Cloud.
-If Nx Cloud can't revoke it, the command prints a warning, and the login is still removed.
-
-This command is the same as running `nx logout`.
-
-**Usage:**
-
-```shell
-npx nx-cloud logout [nxCloudUrl] [--all]
-```
-
-#### Options
-
-| Option       | Type    | Description                                               | Default |
-| ------------ | ------- | --------------------------------------------------------- | ------- |
-| `nxCloudUrl` | string  | The URL of the stored Nx Cloud instance to log out of     | None    |
-| `--all`      | boolean | Log out of every Nx Cloud instance stored on this machine | `false` |
-
-With one stored login, the command logs out of it.
-With logins for several instances, pass the URL of one or `--all`.
-In a terminal, the command asks which instance when you pass neither.
-In CI or without a terminal, it exits with code 1 and lists the stored instances.
-
-It also exits with code 1, without logging anything out, when you pass a URL that isn't stored, more
-than one URL, or a URL together with `--all`, and when you cancel the prompt.
-It exits with code 1 if it can't remove a login from this machine, and with code 0 otherwise.
-
-### `nx-cloud configure`
-
-Save a personal access token to `nxcloud.ini` on a machine where nobody can approve a browser login.
-In CI, use it only for `nx-cloud publish-conformance-rule` and
-`nx-cloud publish-conformance-rules`.
-They act as you, so they don't accept a CI access token.
-Other CI steps use a [CI access token](/docs/kb/access-tokens).
-Create the token in Nx Cloud under **Personal settings** > **Access tokens** first.
-
-**Usage:**
-
-```shell
-npx nx-cloud configure
-```
-
-#### Options
-
-| Option                    | Type   | Description                            | Default                                                                     |
-| ------------------------- | ------ | -------------------------------------- | --------------------------------------------------------------------------- |
-| `--personal-access-token` | string | The personal access token to configure | None                                                                        |
-| `--nx-cloud-url`          | string | The URL of the Nx Cloud instance       | `NX_CLOUD_API`, then `nxCloudUrl` in `nx.json`, then `https://cloud.nx.app` |
-
-#### Examples
-
-```shell
-npx nx-cloud configure --personal-access-token=SOME_ACCESS_TOKEN
-```
-
-To configure multiple tokens for different instances of the Nx Cloud app:
-
-```shell
-npx nx-cloud configure --personal-access-token=SOME_ACCESS_TOKEN --nx-cloud-url=https://nx-cloud.my-domain.app
-```
 
 <!-- nx-cloud-cli:start auth -->
 <!-- vale off -->
@@ -205,7 +81,7 @@ Log in to Nx Cloud by approving a code in the browser, and store the login local
 
 **Docs:**
 
-- [https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-login](https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-login)
+- [https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-auth-login](https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-auth-login)
 - [https://nx.dev/ci/recipes/security/personal-access-tokens](https://nx.dev/ci/recipes/security/personal-access-tokens)
 
 **Examples:**
@@ -237,13 +113,13 @@ With a URL, checks the login for that instance. Otherwise checks every login on 
 
 Exit codes: 0 when the login that matters was verified against Nx Cloud: the one for the URL you pass, else the current workspace's, else any login on this machine. 1 when there is no such login, it has expired or been revoked, or Nx Cloud could not be reached to check it.
 
-**JSON output (`--json`; the default for AI agents):**
+**JSON output (`--json`):**
 
 verified (as the exit code), logins: [{ nxCloudUrl, verified, credential? (oauth or personal-access-token), email?, message? (why the login is not verified), currentWorkspace? }]
 
 **Docs:**
 
-- [https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-login](https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-login)
+- [https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-auth-login](https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-auth-login)
 
 **Examples:**
 
@@ -280,7 +156,7 @@ With one stored login, logs out of it. With several, pass the URL of one instanc
 
 **Docs:**
 
-- [https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-logout](https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-logout)
+- [https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-auth-logout](https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-auth-logout)
 
 **Examples:**
 
@@ -309,7 +185,7 @@ npx nx-cloud auth configure --personal-access-token=<token> [--nx-cloud-url=<url
 
 **Docs:**
 
-- [https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-configure](https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-configure)
+- [https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-auth-configure](https://nx.dev/docs/reference/nx-cloud-cli#nx-cloud-auth-configure)
 - [https://nx.dev/ci/recipes/security/personal-access-tokens](https://nx.dev/ci/recipes/security/personal-access-tokens)
 
 **Examples:**
@@ -322,23 +198,12 @@ npx nx-cloud auth configure --personal-access-token=<token> --nx-cloud-url=https
 <!-- vale on -->
 <!-- nx-cloud-cli:end auth -->
 
-### `nx-cloud convert-to-nx-cloud-id`
-
-`nx login` doesn't run while your workspace connects with the older `nxCloudAccessToken`.
-Run `npx nx-cloud convert-to-nx-cloud-id` to update your configuration to use `nxCloudId`, which
-identifies your workspace.
-
-**Usage:**
-
-```shell
-npx nx-cloud convert-to-nx-cloud-id
-```
+<!-- nx-cloud-cli:start onboard -->
+<!-- vale off -->
 
 ### `nx-cloud onboard`
 
-Connect a workspace to Nx Cloud. This command supports an interactive onboarding wizard for humans and JSON-based subcommands for automation and AI agents.
-
-Authentication is required before using this command. Either run `nx login` first or configure a personal access token with `nx-cloud configure`.
+Connect this workspace to Nx Cloud.
 
 **Usage:**
 
@@ -346,230 +211,63 @@ Authentication is required before using this command. Either run `nx login` firs
 npx nx-cloud onboard [subcommand] [options]
 ```
 
-- Without flags, this starts the interactive onboarding wizard.
-- With `--no-interactive`, it runs an automation-friendly flow.
-- With `--no-interactive` and explicit workspace creation flags such as `--repo`, `--template`, or `--detect-repo`, it routes to `workspace create`.
-- With `--no-interactive` and no explicit creation flags, it routes to `connect-workspace` and defaults to JSON output.
+**Options:**
 
-#### Options
+| Option                       | Type    | Description                                                                        | Default |
+| ---------------------------- | ------- | ---------------------------------------------------------------------------------- | ------- |
+| `--token`                    | string  | Use a specific access token.                                                       |         |
+| `--org`                      | string  | Organization id (vcs status, repos list, workspace create)                         |         |
+| `--name`, `--workspace-name` | string  | Workspace or organization name.                                                    |         |
+| `--repo`                     | string  | Repository id to create the workspace for.                                         |         |
+| `--repo-full-name`           | string  | Repository to create the workspace for, as owner/name.                             |         |
+| `--default-branch`           | string  | Default branch of the new workspace.                                               |         |
+| `--template`                 | string  | Template to create the workspace from.                                             |         |
+| `--github-organization`      | string  | GitHub organization of the repository to create.                                   |         |
+| `--repo-name`                | string  | Name of the repository to create.                                                  |         |
+| `--installation-id`          | string  | GitHub App installation id.                                                        |         |
+| `--search`                   | string  | Only repositories matching this text.                                              |         |
+| `--page`                     | number  | Page of repositories to list.                                                      |         |
+| `--per-page`                 | number  | Repositories per page.                                                             |         |
+| `--device-code`              | string  | Device code for polling (with connect github poll)                                 |         |
+| `--private`                  | boolean | Whether the new workspace's repository is private; `--no-private` makes it public. | `true`  |
+| `--detect-repo`              | boolean | Auto-detect repository from git remote.                                            |         |
+| `--write-config`             | boolean | Write nxCloudId to nx.json after workspace creation.                               |         |
+| `--interactive`              | boolean | Prompt for input; `--no-interactive` disables prompts.                             | `true`  |
 
-| Option             | Type    | Description                                                          | Default |
-| ------------------ | ------- | -------------------------------------------------------------------- | ------- |
-| `--json`           | boolean | Output JSON for scripting                                            | `false` |
-| `--token`          | string  | Use a specific Nx Cloud access token for this invocation             |         |
-| `--no-interactive` | boolean | Disable interactive prompts                                          | `false` |
-| `--workspace-name` | string  | Alias for `--name`                                                   |         |
-| `--name`           | string  | Workspace or organization name, depending on the selected flow       |         |
-| `--org`            | string  | Organization ID to use                                               |         |
-| `--detect-repo`    | boolean | Auto-detect the current Git repository                               | `false` |
-| `--write-config`   | boolean | Write the returned `nxCloudId` to `nx.json` after workspace creation | `false` |
+Interactively onboard a new workspace to Nx Cloud, or use subcommands for scripted flows.
 
-#### Examples
+**Subcommands:**
 
-```shell
-npx nx-cloud onboard
-npx nx-cloud onboard --no-interactive --json
-npx nx-cloud onboard --no-interactive --org=org_123 --detect-repo --write-config
+```text
+status                          Show onboarding status
+connect-workspace               One-shot: detect repo, create workspace, write config (for agents)
+connect github                  Initiate GitHub device flow authentication
+connect github poll             Poll for device flow completion (for agents)
+vcs status --org <id>           Check GitHub App installation status
+orgs list                       List your organizations
+orgs create <name>              Create a new organization
+repos list --org <id>           List repositories for an organization
+templates list                  List available workspace templates
+workspace create                Create a new workspace
 ```
 
-#### Subcommands
+**Docs:**
 
-##### `nx-cloud onboard status`
+[https://nx.dev/ci/intro/connect-to-nx-cloud](https://nx.dev/ci/intro/connect-to-nx-cloud)
 
-Show onboarding status for the authenticated user, including organizations and GitHub connection state.
-
-**Usage:**
+**Examples:**
 
 ```shell
-npx nx-cloud onboard status
+npx nx-cloud onboard                                  # Interactive onboarding wizard
+npx nx-cloud onboard connect-workspace --json         # One-shot for agents (auto-detect repo)
+npx nx-cloud onboard --no-interactive --json          # Non-interactive one-shot
+npx nx-cloud onboard status --json                    # Get status as JSON
+npx nx-cloud onboard connect github --json            # Get device code for agent flow
+npx nx-cloud onboard workspace create --detect-repo --write-config  # Auto-detect and write config
 ```
 
-| Option   | Type    | Description               | Default |
-| -------- | ------- | ------------------------- | ------- |
-| `--json` | boolean | Output JSON for scripting | `false` |
-
-##### `nx-cloud onboard connect-workspace`
-
-One-shot command intended for agents and automated flows. It:
-
-1. Detects the current repository from git remotes.
-2. Selects or creates an organization.
-3. Checks GitHub connection status.
-4. Creates an Nx Cloud workspace from the repository.
-5. Writes `nxCloudId` to `nx.json` when possible.
-
-If GitHub authentication is required, JSON mode returns an `actionRequired` payload instead of failing the command.
-
-**Usage:**
-
-```shell
-npx nx-cloud onboard connect-workspace
-```
-
-| Option   | Type    | Description               | Default |
-| -------- | ------- | ------------------------- | ------- |
-| `--json` | boolean | Output JSON for scripting | `false` |
-| `--org`  | string  | Organization ID to use    |         |
-| `--name` | string  | Workspace name override   |         |
-
-```shell
-npx nx-cloud onboard connect-workspace --json
-npx nx-cloud onboard connect-workspace --org=org_123 --name=my-workspace
-```
-
-##### `nx-cloud onboard connect github`
-
-Start GitHub device-flow authentication.
-
-- In interactive mode, this prints instructions, attempts to open the browser, and polls until authorization completes.
-- In JSON mode, this returns the device-flow payload and leaves polling to the caller.
-
-**Usage:**
-
-```shell
-npx nx-cloud onboard connect github
-```
-
-| Option   | Type    | Description               | Default |
-| -------- | ------- | ------------------------- | ------- |
-| `--json` | boolean | Output JSON for scripting | `false` |
-
-##### `nx-cloud onboard connect github poll`
-
-Poll for completion of a GitHub device-flow authentication started with `connect github`.
-
-**Usage:**
-
-```shell
-npx nx-cloud onboard connect github poll --device-code <code>
-```
-
-| Option          | Type    | Description                       | Default |
-| --------------- | ------- | --------------------------------- | ------- |
-| `--device-code` | string  | Device code returned by `connect` |         |
-| `--json`        | boolean | Output JSON for scripting         | `false` |
-
-##### `nx-cloud onboard orgs list`
-
-List organizations available to the authenticated user.
-
-**Usage:**
-
-```shell
-npx nx-cloud onboard orgs list
-```
-
-| Option   | Type    | Description               | Default |
-| -------- | ------- | ------------------------- | ------- |
-| `--json` | boolean | Output JSON for scripting | `false` |
-
-##### `nx-cloud onboard orgs create`
-
-Create a new organization.
-
-**Usage:**
-
-```shell
-npx nx-cloud onboard orgs create <name>
-```
-
-| Option   | Type    | Description               | Default |
-| -------- | ------- | ------------------------- | ------- |
-| `--json` | boolean | Output JSON for scripting | `false` |
-
-##### `nx-cloud onboard repos list`
-
-List repositories available to an organization.
-
-**Usage:**
-
-```shell
-npx nx-cloud onboard repos list --org <org-id>
-```
-
-| Option       | Type    | Description                        | Default |
-| ------------ | ------- | ---------------------------------- | ------- |
-| `--org`      | string  | Organization ID                    |         |
-| `--search`   | string  | Filter repositories by search term |         |
-| `--page`     | number  | Page number to fetch               |         |
-| `--per-page` | number  | Number of repositories per page    |         |
-| `--json`     | boolean | Output JSON for scripting          | `false` |
-
-##### `nx-cloud onboard templates list`
-
-List available Nx Cloud workspace templates.
-
-**Usage:**
-
-```shell
-npx nx-cloud onboard templates list
-```
-
-| Option   | Type    | Description               | Default |
-| -------- | ------- | ------------------------- | ------- |
-| `--json` | boolean | Output JSON for scripting | `false` |
-
-##### `nx-cloud onboard vcs status`
-
-Show GitHub App connection status for an organization.
-
-**Usage:**
-
-```shell
-npx nx-cloud onboard vcs status --org <org-id>
-```
-
-| Option   | Type    | Description               | Default |
-| -------- | ------- | ------------------------- | ------- |
-| `--org`  | string  | Organization ID           |         |
-| `--json` | boolean | Output JSON for scripting | `false` |
-
-##### `nx-cloud onboard workspace create`
-
-Create a workspace either from an existing repository or from a template.
-
-Use exactly one of:
-
-- `--repo` with `--repo-full-name`
-- `--template`
-- `--detect-repo`
-
-When `--write-config` is provided, the command attempts to add the returned `nxCloudId` to `nx.json`.
-
-**Usage:**
-
-```shell
-npx nx-cloud onboard workspace create --org <org-id> [options]
-```
-
-| Option                  | Type    | Description                                                          | Default |
-| ----------------------- | ------- | -------------------------------------------------------------------- | ------- |
-| `--org`                 | string  | Organization ID                                                      |         |
-| `--name`                | string  | Workspace name                                                       |         |
-| `--workspace-name`      | string  | Alias for `--name`                                                   |         |
-| `--repo`                | string  | Repository ID for an existing repository                             |         |
-| `--repo-full-name`      | string  | Repository full name in `owner/repo` format                          |         |
-| `--default-branch`      | string  | Default branch for an existing repository                            | `main`  |
-| `--template`            | string  | Template ID for template-based workspace creation                    |         |
-| `--github-organization` | string  | GitHub organization for template-based workspace creation            |         |
-| `--repo-name`           | string  | Repository name override for template-based workspace creation       |         |
-| `--private`             | boolean | Mark the created workspace repository as private                     | `true`  |
-| `--installation-id`     | string  | GitHub App installation ID override for existing repositories        |         |
-| `--detect-repo`         | boolean | Auto-detect the current repository and populate repository arguments | `false` |
-| `--write-config`        | boolean | Write the returned `nxCloudId` to `nx.json`                          | `false` |
-| `--json`                | boolean | Output JSON for scripting                                            | `false` |
-
-```shell
-npx nx-cloud onboard workspace create --org=org_123 --repo=repo_456 --repo-full-name=acme/web --name=web
-npx nx-cloud onboard workspace create --org=org_123 --detect-repo --write-config
-npx nx-cloud onboard workspace create --org=org_123 --template=tmpl_react --name=demo
-```
-
-#### Automation notes
-
-- `--json` is supported across all onboarding subcommands intended for scripting.
-- `connect-workspace` is the best entry point for AI agents because it can detect the repository, create an organization when needed, and return actionable JSON when GitHub authorization is required.
-- `connect github --json` starts device flow, and `connect github poll --device-code ... --json` can be used to poll for completion.
+<!-- vale on -->
+<!-- nx-cloud-cli:end onboard -->
 
 <!-- nx-cloud-cli:start agents -->
 <!-- vale off -->
@@ -602,7 +300,7 @@ The plugin's MCP server connects to cloud.nx.app. When this CLI talks to another
 
 `--check` changes nothing: it reports which agents have the plugin, and which are not pointed at the Nx Cloud MCP server.
 
-**JSON output (`--json`; the default for AI agents):**
+**JSON output (`--json`):**
 
 ```text
 {plugin, agents: [{agent, status, message?, mcp?}], mcp: {url, source,
@@ -665,7 +363,7 @@ Lists pipelines newest first: by default the 20 newest of the workspace, on any 
 
 More pipelines may match than are listed: raise `--limit`, up to 100, or narrow the filters. Read one with pipeline get `<id>`.
 
-**JSON output (`--json`; the default for AI agents):**
+**JSON output (`--json`):**
 
 ```text
 {pipelines: [{id, status, complete, branch, ref, headSha, title, createdAt,
@@ -719,7 +417,7 @@ Once the pipeline has finished with failed tasks, it shows the last 20 non-empty
 
 Once something has failed, it shows Self-Healing's fix, or why Self-Healing was skipped; a fix counts over a skip reason left from an earlier attempt. Act on the fix with pipeline fix `<id>`. When Nx Cloud commits to the branch (applying a fix, or a rerun's empty commit), that commit gets its own pipeline: wait for it with pipeline wait `--sha`.
 
-**JSON output (`--json`; the default for AI agents):**
+**JSON output (`--json`):**
 
 ```text
 {pipeline: {id, status, complete, branch, ref, headSha, title, createdAt,
@@ -793,7 +491,7 @@ Once the pipeline has finished with failed tasks, it shows the last 20 non-empty
 
 Once something has failed, it shows Self-Healing's fix, or why Self-Healing was skipped; a fix counts over a skip reason left from an earlier attempt. Act on the fix with pipeline fix `<id>`. When Nx Cloud commits to the branch (applying a fix, or a rerun's empty commit), that commit gets its own pipeline: wait for it with pipeline wait `--sha`.
 
-**JSON output (`--json`; the default for AI agents):**
+**JSON output (`--json`):**
 
 ```text
 {pipeline: {id, status, complete, branch, ref, headSha, title, createdAt,
@@ -861,7 +559,7 @@ Saves the log of every failed task of a pipeline, or of one run with `--run`, to
 
 Logs are decrypted automatically when they are stored encrypted. The key is read like the task runner reads it: NX_CLOUD_ENCRYPTION_KEY, then nxCloudEncryptionKey (or tasksRunnerOptions.\*.options.encryptionKey) in nx.json.
 
-**JSON output (`--json`; the default for AI agents):**
+**JSON output (`--json`):**
 
 ```text
 {outputDirectory, pipeline?, logs: [{runId, taskId, projectName, target,
@@ -918,7 +616,7 @@ Only members of the workspace's organization can rerun its CI, with their own lo
 
 The command returns once the new attempt has a pipeline of its own, which pipeline wait `<id>` follows. Nx Cloud usually creates it while it starts the attempt. When it has not yet, the command reads the attempt every 2 seconds for up to 60 seconds, with a spinner on a terminal (a record per read with `--json`), and stops early when the attempt ends without a pipeline.
 
-**JSON output (`--json`; the default for AI agents):**
+**JSON output (`--json`):**
 
 ```text
 {started, pipelineId, branch?, ref?, title?, headSha?, ciExecution: {id,
@@ -973,7 +671,7 @@ Cancels a queued or running pipeline that Nx Cloud CI runs, as canceling it in t
 
 Only members of the workspace's organization can cancel or approve its CI, with their own login (npx nx-cloud login) or personal access token. A CI access token, even one set in NX_CLOUD_ACCESS_TOKEN, is never sent. Each request is recorded in the organization's audit log.
 
-**JSON output (`--json`; the default for AI agents):**
+**JSON output (`--json`):**
 
 ```text
 {action, changed, pipelineId, pipelineUrl, branch?, ref?, title?, headSha?,
@@ -1028,7 +726,7 @@ A pipeline starts once: approving one that no longer waits, because it was appro
 
 Only members of the workspace's organization can cancel or approve its CI, with their own login (npx nx-cloud login) or personal access token. A CI access token, even one set in NX_CLOUD_ACCESS_TOKEN, is never sent. Each request is recorded in the organization's audit log.
 
-**JSON output (`--json`; the default for AI agents):**
+**JSON output (`--json`):**
 
 ```text
 {action, changed, pipelineId, pipelineUrl, branch?, ref?, title?, headSha?,
@@ -1091,7 +789,7 @@ Lists the tasks of every finished run of a pipeline, or of one run with `--run`.
 
 RETRIES counts the failed attempts before the final one; `--attempts` lists them, numbered as pipeline task logs `--attempt` takes them.
 
-**JSON output (`--json`; the default for AI agents):**
+**JSON output (`--json`):**
 
 ```text
 {pipelineId?, tasks: [{runId, taskId, batchId, projectName, target,
@@ -1136,7 +834,7 @@ npx nx-cloud pipeline task get <runId> <taskId> [options]
 
 Prints one task of a run: its status, cache status, timing, worker, earlier attempts and asset links. `<runId>` and `<taskId>` are a task's runId and taskId in the output of pipeline task list or pipeline get.
 
-**JSON output (`--json`; the default for AI agents):**
+**JSON output (`--json`):**
 
 ```text
 {task: {runId, taskId, batchId, projectName, target, configuration,
@@ -1189,7 +887,7 @@ Prints the log of one task to stdout, or saves it to `--output` and says where. 
 
 Logs are decrypted automatically when they are stored encrypted. The key is read like the task runner reads it: NX_CLOUD_ENCRYPTION_KEY, then nxCloudEncryptionKey (or tasksRunnerOptions.\*.options.encryptionKey) in nx.json.
 
-**JSON output (`--json`; the default for AI agents):**
+**JSON output (`--json`):**
 
 With `--output`: {logs: [{runId, taskId, file, bytes, decrypted, tail?}], errors: []}.
 
@@ -1210,7 +908,7 @@ Read, apply, reject or rerun a Self-Healing CI fix.
 
 apply `--locally` reports its steps on stderr.
 
-**JSON output (`--json`; the default for AI agents):**
+**JSON output (`--json`):**
 
 ```text
 {action, fix}: the fix as the Public API serves it after the action,
@@ -1241,7 +939,7 @@ npx nx-cloud pipeline fix get <fix>
 
 apply `--locally` reports its steps on stderr.
 
-**JSON output (`--json`; the default for AI agents):**
+**JSON output (`--json`):**
 
 ```text
 {action, fix}: the fix as the Public API serves it after the action,
@@ -1285,7 +983,7 @@ npx nx-cloud pipeline fix apply <fix>
 
 apply `--locally` reports its steps on stderr.
 
-**JSON output (`--json`; the default for AI agents):**
+**JSON output (`--json`):**
 
 ```text
 {action, fix}: the fix as the Public API serves it after the action,
@@ -1324,7 +1022,7 @@ npx nx-cloud pipeline fix reject <fix>
 
 apply `--locally` reports its steps on stderr.
 
-**JSON output (`--json`; the default for AI agents):**
+**JSON output (`--json`):**
 
 ```text
 {action, fix}: the fix as the Public API serves it after the action,
@@ -1361,7 +1059,7 @@ npx nx-cloud pipeline fix rerun <fix>
 
 apply `--locally` reports its steps on stderr.
 
-**JSON output (`--json`; the default for AI agents):**
+**JSON output (`--json`):**
 
 ```text
 {action, fix}: the fix as the Public API serves it after the action,
@@ -1412,7 +1110,7 @@ Shows the organization's name, id and Nx Cloud URL.
 
 In a workspace connected to Nx Cloud, the commands read the workspace's organization. `--org` reads another one, and outside a workspace it is required. It takes the organization's id: 24 hexadecimal characters, the part after /orgs/ in its Nx Cloud URL. The commands send your own login (nx-cloud login), not the workspace's access token.
 
-**JSON output (`--json`; the default for AI agents):**
+**JSON output (`--json`):**
 
 ```text
 {id, name, url}.
@@ -1455,7 +1153,7 @@ While the month is open the figures are an estimate the aggregator refreshes reg
 
 In a workspace connected to Nx Cloud, the commands read the workspace's organization. `--org` reads another one, and outside a workspace it is required. It takes the organization's id: 24 hexadecimal characters, the part after /orgs/ in its Nx Cloud URL. The commands send your own login (nx-cloud login), not the workspace's access token.
 
-JSON output (`--json`; the default for AI agents): the response of /nx-cloud/data/v0/organization/usage, plus url, the Usage page: {organizationId, plan, period: {start, end}, dataAsOf, final, credits | dollars, url}. On a CI plan, dollars, with amounts in US cents: {totalCents, charges: [{meter, label, quantity, unit, unitPrice, amountCents, resourceClass}], allowanceCents, remainingCents, byDay: [{date, totalCents, charges}]}. allowanceCents and remainingCents are on CI_FREE and CI_OSS only. unitPrice is in dollars, as a string that keeps every digit. On any other plan, credits: {total, execution, compute, ai, addOns, allowance: {included, used, remaining, overage}, byResourceClass: [{resourceClass, credits}], byWorkspace: [{id, name, total, ...}], byDay: [{date, total, ...}]}. allowance is absent on Enterprise, whose credits come with the contract, and for prepaid organizations. On Enterprise, execution credits are always 0: the contract counts compute and AI credits only.
+JSON output (`--json`): the response of /nx-cloud/data/v0/organization/usage, plus url, the Usage page: {organizationId, plan, period: {start, end}, dataAsOf, final, credits | dollars, url}. On a CI plan, dollars, with amounts in US cents: {totalCents, charges: [{meter, label, quantity, unit, unitPrice, amountCents, resourceClass}], allowanceCents, remainingCents, byDay: [{date, totalCents, charges}]}. allowanceCents and remainingCents are on CI_FREE and CI_OSS only. unitPrice is in dollars, as a string that keeps every digit. On any other plan, credits: {total, execution, compute, ai, addOns, allowance: {included, used, remaining, overage}, byResourceClass: [{resourceClass, credits}], byWorkspace: [{id, name, total, ...}], byDay: [{date, total, ...}]}. allowance is absent on Enterprise, whose credits come with the contract, and for prepaid organizations. On Enterprise, execution credits are always 0: the contract counts compute and AI credits only.
 
 Exit codes: 0 when the usage was printed; 1 on any error, such as HTTP 403 when you are not an admin of the organization.
 
@@ -1497,7 +1195,7 @@ In a workspace connected to Nx Cloud, the commands read the workspace's organiza
 
 More workspaces may exist than are listed: raise `--limit`, up to 100. For more, page through them with nx-cloud api /nx-cloud/data/v0/organization/workspaces `--pages` `<n>`. A workspace's id is its Nx Cloud Id, which nx-cloud api takes as `--nxCloudId`.
 
-**JSON output (`--json`; the default for AI agents):**
+**JSON output (`--json`):**
 
 ```text
 {organization: {id}, workspaces: [{id, name, url}], truncated}.
@@ -1597,29 +1295,6 @@ npx nx-cloud api --describe runs/{runId}/tasks
 <!-- nx-cloud-cli:end api -->
 
 For how the command authenticates, see [authenticate with the Nx Cloud Public API](/docs/kb/authenticate-public-api).
-
-### `nx-cloud apply-locally`
-
-Apply a self-healing fix to your working copy instead of merging it from the pull request.
-Copy the fix identifier from the Nx Cloud UI or the pull request comment, then run the command from the root of your workspace.
-
-Nx Cloud downloads the diff, checks out the branch the fix was generated for, and applies it there.
-If that branch is checked out in another worktree, the fix is applied in that worktree. The command refuses to run when you have uncommitted changes, and it stops when your branch has diverged from the commit the fix was based on.
-
-**Usage:**
-
-```shell
-npx nx-cloud apply-locally <fix-identifier>
-```
-
-#### Options
-
-| Option             | Type    | Description                                                          | Default |
-| ------------------ | ------- | -------------------------------------------------------------------- | ------- |
-| `<fix-identifier>` | string  | The fix identifier, in `<id>-<id>` form, for example `abc123-def456` |         |
-| `--no-interactive` | boolean | Skip the prompts and take the default answer for each one            |         |
-
-For the walkthrough with screenshots, see [applying locally for fine-tuning](/docs/features/ci-features/self-healing-ci#applying-locally-for-fine-tuning).
 
 <!-- nx-cloud-cli:start conformance -->
 <!-- vale off -->
@@ -1770,72 +1445,6 @@ Rules configured in Nx Cloud take precedence over the same rule in `nx.json`, an
 Conformance requires `@nx/conformance` version 1.3.3 or later in the workspace.
 See [conformance](/docs/features/conformance) and [publish conformance rules to Nx Cloud](/docs/enterprise/publish-conformance-rules-to-nx-cloud).
 
-### `nx-cloud conformance:check`
-
-In the experimental CLI, this command is [`nx-cloud conformance check`](#nx-cloud-conformance-check).
-
-Same as [`nx-cloud conformance`](#nx-cloud-conformance), except that fix generators do not run and nothing is written to disk.
-Run this one in CI.
-
-**Usage:**
-
-```shell
-npx nx-cloud conformance:check
-```
-
-#### Options
-
-| Option          | Type    | Description                                                                        | Default |
-| --------------- | ------- | ---------------------------------------------------------------------------------- | ------- |
-| `--verbose`     | boolean | Print additional details while running                                             | `false` |
-| `--printConfig` | boolean | Print the resolved conformance configuration and exit. `--print-config` also works | `false` |
-
-### `nx-cloud publish-conformance-rule`
-
-In the experimental CLI, this command is [`nx-cloud conformance publish-rule`](#nx-cloud-conformance-publish-rule).
-
-Package one conformance rule directory into an archive and publish it to your Nx Cloud organization, where it becomes available to every connected workspace. Needs [Nx Cloud Enterprise](https://nx.dev/enterprise).
-The directory must contain the rule implementation and a `schema.json`.
-
-Your workspace needs an `nxCloudId` in `nx.json`, and you need to be logged in.
-Run `nx-cloud convert-to-nx-cloud-id` if you're still on an access token, then authenticate with
-`nx login` locally or `nx-cloud configure --personal-access-token=<pat>` in CI.
-
-**Usage:**
-
-```shell
-npx nx-cloud publish-conformance-rule <rule-directory>
-```
-
-#### Options
-
-| Option             | Type    | Description                                                | Default |
-| ------------------ | ------- | ---------------------------------------------------------- | ------- |
-| `<rule-directory>` | string  | Path to the rule directory, relative to the workspace root |         |
-| `--verbose`        | boolean | Print additional details while packaging and uploading     | `false` |
-
-See [publish conformance rules to Nx Cloud](/docs/enterprise/publish-conformance-rules-to-nx-cloud) for the rule layout and the full workflow.
-
-### `nx-cloud publish-conformance-rules`
-
-In the experimental CLI, this command is [`nx-cloud conformance publish-rules`](#nx-cloud-conformance-publish-rules).
-
-Publish every rule directory inside a parent directory, one after another.
-Each entry in the parent directory has to be a directory. The command errors and points you at [`publish-conformance-rule`](#nx-cloud-publish-conformance-rule) when it finds a file.
-
-**Usage:**
-
-```shell
-npx nx-cloud publish-conformance-rules <rules-parent-directory>
-```
-
-#### Options
-
-| Option                     | Type    | Description                                                                                  | Default |
-| -------------------------- | ------- | -------------------------------------------------------------------------------------------- | ------- |
-| `<rules-parent-directory>` | string  | Path to the directory holding the rule directories, relative to the workspace root           |         |
-| `--verbose`                | boolean | Print additional details while packaging and uploading, and print the stack trace on failure | `false` |
-
 <!-- nx-cloud-cli:start get -->
 <!-- vale off -->
 
@@ -1921,7 +1530,7 @@ Sends feedback on Nx Cloud, this CLI, the Public API or the Nx Cloud MCP server 
 
 It is sent as you, with your own login (npx nx-cloud login) or personal access token, from inside a workspace connected to Nx Cloud; you need to be a member of its organization. A CI access token is not used.
 
-**JSON output (`--json`; the default for AI agents):**
+**JSON output (`--json`):**
 
 ```text
 {id, status}.
@@ -1939,34 +1548,37 @@ npx nx-cloud feedback --message "I need task durations per branch" --category fe
 <!-- vale on -->
 <!-- nx-cloud-cli:end feedback -->
 
+<!-- nx-cloud-cli:start decrypt-artifact -->
+<!-- vale off -->
+
 ### `nx-cloud decrypt-artifact`
 
-Decrypt an artifact that Nx Cloud stored with your workspace [encryption key](/docs/kb/encryption).
-Point it at a single encrypted file or at a directory, in which case every file underneath is decrypted into a mirrored output tree.
-
-The key is read from `NX_CLOUD_ENCRYPTION_KEY`. Without that variable, the nearest `nx.json` is searched for `nxCloudEncryptionKey`.
+Decrypt an artifact encrypted with an Nx Cloud encryption key.
 
 **Usage:**
 
 ```shell
-npx nx-cloud decrypt-artifact <path> [--output-path <path>]
+npx nx-cloud decrypt-artifact
 ```
 
-#### Options
+<!-- vale on -->
+<!-- nx-cloud-cli:end decrypt-artifact -->
 
-| Option                | Type   | Description                                                                   | Default   |
-| --------------------- | ------ | ----------------------------------------------------------------------------- | --------- |
-| `<path>`              | string | Path to the encrypted file or directory                                       |           |
-| `--output-path`, `-o` | string | Output directory. A relative path resolves from the current working directory | see below |
+<!-- nx-cloud-cli:start convert-to-nx-cloud-id -->
+<!-- vale off -->
 
-For a single file, the output lands in the current directory, named after the input with the `.enc` or `.encrypted` wrapper removed and `-decrypted` appended.
-A `.tar.gz` or `.zip` extension is restored from the decrypted content when the name carries no extension of its own.
-For a directory, the output goes to `<directory-name>-decrypted` in the current directory, and each file inside keeps its own name minus the wrapper extension.
+### `nx-cloud convert-to-nx-cloud-id`
 
-{% aside type="caution" title="Relative paths and pnpm or yarn" %}
-Under `pnpm nx-cloud` and `yarn nx-cloud`, relative paths resolve from the workspace root rather than your current directory.
-Use `npx nx-cloud`, `./node_modules/.bin/nx-cloud`, or an absolute path.
-{% /aside %}
+Replace a legacy access token in nx.json with an nxCloudId.
+
+**Usage:**
+
+```shell
+npx nx-cloud convert-to-nx-cloud-id
+```
+
+<!-- vale on -->
+<!-- nx-cloud-cli:end convert-to-nx-cloud-id -->
 
 ## Commands that run in CI
 

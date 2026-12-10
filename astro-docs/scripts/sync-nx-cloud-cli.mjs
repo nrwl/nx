@@ -17,11 +17,10 @@
  *   ...generated...
  *   <!-- nx-cloud-cli:end pipeline -->
  *
- * Everything outside the markers is written by hand, so prose such as links to
- * guides can follow a generated block. A command can have a hand-written
- * `### \`nx-cloud <name>\`` section instead: the ones in HAND_WRITTEN must, and
- * one without option metadata gets a generated section with only its
- * description and usage unless it has one.
+ * Every command the reference has gets a block, in the reference's order; one
+ * without option metadata gets only its description and usage. Everything
+ * outside the markers is written by hand, so prose such as links to guides can
+ * follow a block.
  */
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -35,13 +34,8 @@ const WORKSPACE_ROOT = join(ROOT, '..');
 const REFERENCE = join(ROOT, 'src/content/nx-cloud-cli.json');
 const PAGE = join(ROOT, 'src/content/docs/reference/nx-cloud-cli.mdoc');
 
-// Commands whose generated reference would say less than their hand-written
-// section: onboard parses its subcommands itself, so its metadata has them
-// only as text.
-const HAND_WRITTEN = new Set(['onboard']);
-
 const GLOBAL_OPTIONS = 'global-options';
-const NEW_BLOCKS_BEFORE = '## Getting help';
+const NEW_BLOCKS_BEFORE = '## Commands that run in CI';
 
 /**
  * The page with its generated blocks rendered from `reference`. Problems that
@@ -53,18 +47,7 @@ export function syncPage(page, reference, { removeStale = false } = {}) {
   const errors = [];
   const generated = new Map([[GLOBAL_OPTIONS, renderGlobalOptions(reference)]]);
   for (const command of reference.commands) {
-    if (HAND_WRITTEN.has(command.command)) {
-      if (!hasHandWrittenSection(page, command.command)) {
-        errors.push(
-          `\`nx-cloud ${command.command}\` is documented by hand: add a "### \`nx-cloud ${command.command}\`" section.`
-        );
-      }
-    } else if (
-      command.optionsDocumented ||
-      !hasHandWrittenSection(page, command.command)
-    ) {
-      generated.set(command.command, renderCommand(command, 3, false));
-    }
+    generated.set(command.command, renderCommand(command, 3, false));
   }
 
   let out = page;
@@ -79,14 +62,21 @@ export function syncPage(page, reference, { removeStale = false } = {}) {
       );
     }
   }
-  for (const [name, content] of generated) {
+  const names = [...generated.keys()];
+  for (const [index, name] of names.entries()) {
     // The text comes from the CLI's help, so style fixes belong in the CLI.
-    const block = `${start(name)}\n<!-- vale off -->\n\n${content.trim()}\n\n<!-- vale on -->\n${end(name)}`;
+    const block = `${start(name)}\n<!-- vale off -->\n\n${generated.get(name).trim()}\n\n<!-- vale on -->\n${end(name)}`;
     const range = blockRange(out, name);
     if (range) {
       out = out.slice(0, range.from) + block + out.slice(range.to);
     } else {
-      const at = out.indexOf(NEW_BLOCKS_BEFORE);
+      // Before the next command that already has a block, so the page keeps
+      // the reference's order.
+      const next = names
+        .slice(index + 1)
+        .map((later) => out.indexOf(start(later)))
+        .find((at) => at >= 0);
+      const at = next ?? out.indexOf(NEW_BLOCKS_BEFORE);
       if (at < 0) {
         errors.push(
           `Cannot place \`${name}\`: the page has no "${NEW_BLOCKS_BEFORE}".`
@@ -119,10 +109,6 @@ function blockRange(page, name) {
   const to = page.indexOf(end(name), from);
   if (to < 0) throw new Error(`The block for \`${name}\` has no end marker.`);
   return { from, to: to + end(name).length };
-}
-
-function hasHandWrittenSection(page, command) {
-  return page.includes(`### \`nx-cloud ${command}\``);
 }
 
 function renderGlobalOptions(reference) {
