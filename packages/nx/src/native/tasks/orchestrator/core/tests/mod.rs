@@ -950,6 +950,9 @@ impl Host for FakeHost {
                     Value::Null
                 }
                 "forkJson" if payload["key"] == "projectGraph" => json!(r#"{"p":1}"#),
+                "forkJson" if payload["key"] == "taskGraph" => {
+                    json!(r#"{"tasks":{"a":{"id":"a","own":1},"b":{"id":"b","own":1}}}"#)
+                }
                 "forkJson" if self.batch_worker.is_some() => {
                     json!(r#"{"g":1,"tasks":{"a":{"id":"a"},"b":{"id":"b"}}}"#)
                 }

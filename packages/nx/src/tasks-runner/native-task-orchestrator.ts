@@ -268,7 +268,7 @@ export class NativeTaskOrchestrator {
         initiatingTaskIds: initiatingTasks.map((t) => t.id),
         initiatingProject: this.initiatingProject ?? undefined,
         hashingDeferredTaskIds: [...(hashingDeferredTaskIds ?? [])],
-        taskIds: runsOnFullGraph ? tasks.map((t) => t.id) : undefined,
+        runTasks: runsOnFullGraph ? tasks.map(forRust) : undefined,
         // Hashed before the run, as `hashTasksThatDoNotDependOnOutputsOfOtherTasks` does
         hashes: tasks.map((t) => t.hash ?? null),
         producerInputs,
@@ -634,7 +634,11 @@ export class NativeTaskOrchestrator {
   }
 
   /** Fixed for the run, and the bulk of every worker's first message */
-  private forkJson: { fullTaskGraph?: string; projectGraph?: string } = {};
+  private forkJson: {
+    fullTaskGraph?: string;
+    taskGraph?: string;
+    projectGraph?: string;
+  } = {};
 
   /** The project graph batch workers get, as JSON */
   private projectGraphJson() {
@@ -645,6 +649,14 @@ export class NativeTaskOrchestrator {
   private fullTaskGraphJson() {
     return (this.forkJson.fullTaskGraph ??= JSON.stringify(
       pruneTaskGraph(this.fullTaskGraph)
+    ));
+  }
+
+  /** The pruned run task graph batches take their tasks from, as JSON */
+  private taskGraphJson() {
+    if (this.taskGraph === this.fullTaskGraph) return this.fullTaskGraphJson();
+    return (this.forkJson.taskGraph ??= JSON.stringify(
+      pruneTaskGraph(this.taskGraph)
     ));
   }
 
@@ -1009,10 +1021,16 @@ export class NativeTaskOrchestrator {
       }
     },
 
-    forkJson: async ({ key }: { key: 'fullTaskGraph' | 'projectGraph' }) =>
+    forkJson: async ({
+      key,
+    }: {
+      key: 'fullTaskGraph' | 'taskGraph' | 'projectGraph';
+    }) =>
       key === 'projectGraph'
         ? this.projectGraphJson()
-        : this.fullTaskGraphJson(),
+        : key === 'taskGraph'
+          ? this.taskGraphJson()
+          : this.fullTaskGraphJson(),
 
     sendToParent: async ({ message }: { message: string }) => {
       process.send?.(JSON.parse(message));

@@ -62,7 +62,7 @@ fn a_batch_worker_gets_its_graphs_the_project_graph_and_its_env() {
             "executorName": "exec",
             "projectGraph": { "p": 1 },
             "batchTaskGraph": {
-                "tasks": { "a": { "id": "a" }, "b": { "id": "b" } },
+                "tasks": { "a": { "id": "a", "own": 1 }, "b": { "id": "b", "own": 1 } },
                 "dependencies": { "a": [], "b": [{ "id": "a" }] },
                 "continuousDependencies": { "a": [], "b": [] },
                 "roots": ["a"],

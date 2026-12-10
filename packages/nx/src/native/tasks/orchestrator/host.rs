@@ -293,11 +293,13 @@ pub struct BatchFold<'a> {
     pub redirects: Vec<(&'a str, TaskStatus)>,
 }
 
-/// What `forkJson` builds: the pruned full task graph, or a batch worker's project graph
+/// What `forkJson` builds: the pruned full or run task graph, or a batch
+/// worker's project graph
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase")]
 pub enum ForkJson {
     FullTaskGraph,
+    TaskGraph,
     ProjectGraph,
 }
 
