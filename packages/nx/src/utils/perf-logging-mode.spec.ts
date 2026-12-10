@@ -1,40 +1,70 @@
 import { join } from 'path';
-import { workspaceDataDirectory } from './cache-directory';
-import { getProcessRole, readPerfLoggingMode } from './perf-logging-mode';
+import {
+  getPerfReportDir,
+  getProcessRole,
+  readPerfLoggingMode,
+} from './perf-logging-mode';
+import { workspaceRoot } from './workspace-root';
 
 describe('readPerfLoggingMode', () => {
-  const defaultReportDir = () => '/ws/.nx/workspace-data/perf-reports';
-
   it.each([undefined, '', 'false', '0'])('is off for %j', (value) => {
-    expect(readPerfLoggingMode(value)).toEqual({ enabled: false });
+    expect(readPerfLoggingMode(value)).toEqual({
+      enabled: false,
+      report: false,
+    });
   });
 
   it('logs without a report for "log"', () => {
-    expect(readPerfLoggingMode('log', defaultReportDir)).toEqual({
+    expect(readPerfLoggingMode('log')).toEqual({
       enabled: true,
+      report: false,
     });
   });
 
   it.each(['true', '1'])(
-    'logs and reports into the default directory for %j',
+    'logs and reports without resolving a directory for %j',
     (value) => {
-      expect(readPerfLoggingMode(value, defaultReportDir)).toEqual({
+      expect(readPerfLoggingMode(value)).toEqual({
         enabled: true,
-        reportDir: '/ws/.nx/workspace-data/perf-reports',
+        report: true,
       });
     }
   );
 
-  it('reports into <workspaceData>/perf-reports by default', () => {
-    const { reportDir } = readPerfLoggingMode('true');
-    expect(reportDir).toBe(join(workspaceDataDirectory, 'perf-reports'));
-  });
-
   it('logs and reports into any other value as a directory', () => {
-    expect(readPerfLoggingMode('/tmp/profile-out', defaultReportDir)).toEqual({
+    expect(readPerfLoggingMode('/tmp/profile-out')).toEqual({
       enabled: true,
+      report: true,
       reportDir: '/tmp/profile-out',
     });
+  });
+});
+
+describe('getPerfReportDir', () => {
+  const original = process.env.NX_WORKSPACE_DATA_DIRECTORY;
+
+  afterEach(() => {
+    if (original === undefined) {
+      delete process.env.NX_WORKSPACE_DATA_DIRECTORY;
+    } else {
+      process.env.NX_WORKSPACE_DATA_DIRECTORY = original;
+    }
+  });
+
+  it('uses a directory the user named', () => {
+    expect(getPerfReportDir(readPerfLoggingMode('/tmp/profile-out'))).toBe(
+      '/tmp/profile-out'
+    );
+  });
+
+  it('reads the workspace data directory when called, not when the mode is read', () => {
+    // Loaded first, as the CLI does by the time a report is written.
+    require('./cache-directory');
+    const mode = readPerfLoggingMode('true');
+    const dataDir = join(workspaceRoot, 'tmp', 'perf-report-dir-spec');
+    process.env.NX_WORKSPACE_DATA_DIRECTORY = dataDir;
+
+    expect(getPerfReportDir(mode)).toBe(join(dataDir, 'perf-reports'));
   });
 });
 

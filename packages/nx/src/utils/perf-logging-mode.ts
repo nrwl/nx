@@ -3,7 +3,9 @@ import { join } from 'path';
 export interface PerfLoggingMode {
   /** Log each measure and native span as it completes. */
   enabled: boolean;
-  /** Also write a `<pid>_<role>.json` report here on exit. */
+  /** Also write a `<pid>_<role>.json` report on exit. */
+  report: boolean;
+  /** Where reports go, when set to a directory rather than `true`. */
   reportDir?: string;
 }
 
@@ -13,23 +15,32 @@ export interface PerfLoggingMode {
  * the reports there. Unset, empty, `false` and `0` are off.
  */
 export function readPerfLoggingMode(
-  value: string | undefined = process.env.NX_PERF_LOGGING,
-  defaultReportDir: () => string = workspacePerfReportDir
+  value: string | undefined = process.env.NX_PERF_LOGGING
 ): PerfLoggingMode {
-  if (!value || value === 'false' || value === '0') return { enabled: false };
-  if (value === 'log') return { enabled: true };
-  if (value === 'true' || value === '1') {
-    return { enabled: true, reportDir: defaultReportDir() };
+  if (!value || value === 'false' || value === '0') {
+    return { enabled: false, report: false };
   }
-  return { enabled: true, reportDir: value };
+  if (value === 'log') return { enabled: true, report: false };
+  if (value === 'true' || value === '1') return { enabled: true, report: true };
+  return { enabled: true, report: true, reportDir: value };
 }
 
-function workspacePerfReportDir(): string {
-  // Required lazily: cache-directory reads nx.json on load, and the CLI loads
-  // this module first.
-  const { workspaceDataDirectory } =
+/**
+ * The directory a report is written to. The default is read at call time, so
+ * it sees the workspace `.env` files once the CLI has loaded them.
+ */
+export function getPerfReportDir(mode: PerfLoggingMode): string {
+  if (mode.reportDir) return mode.reportDir;
+  // Required lazily: loading cache-directory fixes the cache directory, which
+  // must wait for the workspace `.env` files.
+  const { workspaceDataDirectoryForWorkspace } =
     require('./cache-directory') as typeof import('./cache-directory');
-  return join(workspaceDataDirectory, 'perf-reports');
+  const { workspaceRoot } =
+    require('./workspace-root') as typeof import('./workspace-root');
+  return join(
+    workspaceDataDirectoryForWorkspace(workspaceRoot),
+    'perf-reports'
+  );
 }
 
 export type ProcessRole = 'main' | 'plugin-worker' | 'task-worker' | 'daemon';

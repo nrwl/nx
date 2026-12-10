@@ -8,20 +8,24 @@ import type { IntervalHistogram } from 'perf_hooks';
 
 import type { TrackedDetail } from './perf-hooks';
 import type { NativeSpan } from './perf-report';
-import { getProcessRole, readPerfLoggingMode } from './perf-logging-mode';
+import {
+  getPerfReportDir,
+  getProcessRole,
+  readPerfLoggingMode,
+} from './perf-logging-mode';
 
 // ── Profile collection ────────────────────────────────────────────────────────
-// When NX_PERF_LOGGING names a report directory, every performance measure and
-// native span is also kept in memory and flushed to <dir>/<pid>_<role>.json on
-// exit.
-const { reportDir } = readPerfLoggingMode();
-const REPORT_DIR = reportDir
-  ? (require('path') as typeof import('path')).resolve(reportDir)
-  : undefined;
-if (REPORT_DIR) {
+// When NX_PERF_LOGGING asks for reports, every performance measure and native
+// span is also kept in memory and flushed to <dir>/<pid>_<role>.json on exit.
+const PERF_MODE = readPerfLoggingMode();
+if (PERF_MODE.reportDir) {
   // Child processes run from other directories, so hand them an absolute path.
-  process.env.NX_PERF_LOGGING = REPORT_DIR;
+  PERF_MODE.reportDir = (require('path') as typeof import('path')).resolve(
+    PERF_MODE.reportDir
+  );
+  process.env.NX_PERF_LOGGING = PERF_MODE.reportDir;
 }
+const REPORTING = PERF_MODE.report;
 const profileEntries: Array<{
   name: string;
   duration: number;
@@ -29,7 +33,7 @@ const profileEntries: Array<{
 }> = [];
 const nativeProfileEntries: NativeSpan[] = [];
 
-// GC stats and event-loop-delay monitor — only populated when REPORT_DIR is set
+// GC stats and event-loop-delay monitor — only populated when REPORTING
 let gcStats: { totalMs: number; majorMs: number; count: number } | null = null;
 let eldMonitor: IntervalHistogram | null = null;
 
@@ -63,16 +67,16 @@ function logPerf(lines: string[]) {
 
 function logNativeSpans() {
   const spans = drainNativeSpans();
-  if (REPORT_DIR) nativeProfileEntries.push(...spans);
+  if (REPORTING) nativeProfileEntries.push(...spans);
   logPerf(spans.map((s) => `Time taken for '${s.name}' ${s.durationMs}ms`));
 }
 
 // Native spans recorded after the last measure would otherwise never print.
-if (readPerfLoggingMode().enabled) {
+if (PERF_MODE.enabled) {
   process.on('exit', logNativeSpans);
 }
 
-if (REPORT_DIR) {
+if (REPORTING) {
   // ── GC tracking ────────────────────────────────────────────────────────────
   gcStats = { totalMs: 0, majorMs: 0, count: 0 };
   const gcObs = new PerformanceObserver((list) => {
@@ -138,7 +142,7 @@ if (REPORT_DIR) {
           role: getProcessRole(isOnDaemon()),
         }
       );
-      writePidReport(report, REPORT_DIR);
+      writePidReport(report, getPerfReportDir(PERF_MODE));
     } catch (e) {
       process.stderr.write(`[profile] failed to write report: ${e}\n`);
     }
@@ -188,7 +192,7 @@ new PerformanceObserver((list) => {
   const tracked = entries.filter((e) => isTrackedDetail(e.detail));
 
   // Capture every measure for the profile report before any short-circuit.
-  if (REPORT_DIR) {
+  if (REPORTING) {
     for (const entry of entries) {
       profileEntries.push({
         name: entry.name,
