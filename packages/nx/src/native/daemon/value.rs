@@ -227,7 +227,8 @@ impl ValidateNapiValue for DaemonValue {
 
 impl FromNapiValue for DaemonValue {
     unsafe fn from_napi_value(env: sys::napi_env, napi_val: sys::napi_value) -> Result<Self> {
-        Ok(unsafe { read(env, napi_val, "", 0)? }.unwrap_or_default())
+        let mut reader = unsafe { JsReader::new(env)? };
+        Ok(unsafe { reader.read(napi_val, Key::Root, 0)? }.unwrap_or_default())
     }
 }
 
@@ -249,117 +250,181 @@ unsafe fn type_of(env: sys::napi_env, value: sys::napi_value) -> Result<i32> {
     Ok(ty)
 }
 
-/// `None` is a value `JSON.stringify` leaves out of an object: undefined, a
-/// function or a symbol.
-unsafe fn read(
+/// What `toJSON` receives: the property or index the value sits under.
+#[derive(Clone, Copy)]
+enum Key {
+    Root,
+    Index(u32),
+    Name(sys::napi_value),
+}
+
+/// Reads JS values for one conversion, reusing what repeats across them.
+struct JsReader {
     env: sys::napi_env,
-    mut value: sys::napi_value,
-    key: &str,
-    depth: usize,
-) -> Result<Option<DaemonValue>> {
-    let mut ty = unsafe { type_of(env, value)? };
-    if ty == sys::ValueType::napi_object {
+    to_json: sys::napi_value,
+    buf: Vec<u8>,
+}
+
+impl JsReader {
+    unsafe fn new(env: sys::napi_env) -> Result<Self> {
         let mut to_json = ptr::null_mut();
         check_status!(unsafe {
-            sys::napi_get_named_property(env, value, c"toJSON".as_ptr(), &mut to_json)
+            sys::napi_create_string_utf8(env, c"toJSON".as_ptr(), 6, &mut to_json)
         })?;
-        if unsafe { type_of(env, to_json)? } == sys::ValueType::napi_function {
-            let arg = unsafe { String::to_napi_value(env, key.to_owned())? };
-            let mut result = ptr::null_mut();
-            check_status!(unsafe {
-                sys::napi_call_function(env, value, to_json, 1, &arg, &mut result)
-            })?;
-            value = result;
-            ty = unsafe { type_of(env, value)? };
-        }
-    }
-    Ok(Some(match ty {
-        sys::ValueType::napi_null => DaemonValue::Null,
-        sys::ValueType::napi_boolean => {
-            let mut b = false;
-            check_status!(unsafe { sys::napi_get_value_bool(env, value, &mut b) })?;
-            DaemonValue::Bool(b)
-        }
-        sys::ValueType::napi_number => {
-            let mut n = 0.0;
-            check_status!(unsafe { sys::napi_get_value_double(env, value, &mut n) })?;
-            DaemonValue::Number(n)
-        }
-        sys::ValueType::napi_bigint => unsafe { read_bigint(env, value)? },
-        sys::ValueType::napi_string => DaemonValue::String(unsafe { read_string(env, value)? }),
-        sys::ValueType::napi_object | sys::ValueType::napi_external => {
-            if depth >= MAX_DEPTH {
-                return Err(Error::new(
-                    Status::InvalidArg,
-                    format!(
-                        "Cannot send a value nested deeper than {MAX_DEPTH} levels; it may be circular"
-                    ),
-                ));
-            }
-            let mut is_array = false;
-            check_status!(unsafe { sys::napi_is_array(env, value, &mut is_array) })?;
-            if is_array {
-                unsafe { read_array(env, value, depth)? }
-            } else {
-                unsafe { read_object(env, value, depth)? }
-            }
-        }
-        _ => return Ok(None),
-    }))
-}
-
-unsafe fn read_array(
-    env: sys::napi_env,
-    value: sys::napi_value,
-    depth: usize,
-) -> Result<DaemonValue> {
-    let mut len = 0;
-    check_status!(unsafe { sys::napi_get_array_length(env, value, &mut len) })?;
-    let mut items = Vec::with_capacity(len as usize);
-    for i in 0..len {
-        let mut item = ptr::null_mut();
-        check_status!(unsafe { sys::napi_get_element(env, value, i, &mut item) })?;
-        // `JSON.stringify` writes what it leaves out of an object as null here.
-        items.push(unsafe { read(env, item, &i.to_string(), depth + 1)? }.unwrap_or_default());
-    }
-    Ok(DaemonValue::Array(items))
-}
-
-unsafe fn read_object(
-    env: sys::napi_env,
-    value: sys::napi_value,
-    depth: usize,
-) -> Result<DaemonValue> {
-    let mut keys = ptr::null_mut();
-    check_status!(unsafe {
-        sys::napi_get_all_property_names(
+        Ok(Self {
             env,
-            value,
-            sys::KeyCollectionMode::own_only,
-            sys::KeyFilter::enumerable | sys::KeyFilter::skip_symbols,
-            sys::KeyConversion::numbers_to_strings,
-            &mut keys,
-        )
-    })?;
-    let mut len = 0;
-    check_status!(unsafe { sys::napi_get_array_length(env, keys, &mut len) })?;
-    let mut entries = IndexMap::with_capacity(len as usize);
-    for i in 0..len {
-        let mut key = ptr::null_mut();
-        check_status!(unsafe { sys::napi_get_element(env, keys, i, &mut key) })?;
-        let mut item = ptr::null_mut();
-        check_status!(unsafe { sys::napi_get_property(env, value, key, &mut item) })?;
-        let key = unsafe { read_string(env, key)? };
-        if let Some(item) = unsafe { read(env, item, &key, depth + 1)? } {
-            entries.insert(key, item);
+            to_json,
+            buf: Vec::with_capacity(256),
+        })
+    }
+
+    unsafe fn key(&mut self, key: Key) -> Result<sys::napi_value> {
+        match key {
+            Key::Name(name) => Ok(name),
+            Key::Root => unsafe { <&str>::to_napi_value(self.env, "") },
+            Key::Index(i) => unsafe { String::to_napi_value(self.env, i.to_string()) },
         }
     }
-    Ok(DaemonValue::Object(entries))
+
+    /// `None` is a value `JSON.stringify` leaves out of an object: undefined,
+    /// a function or a symbol.
+    unsafe fn read(
+        &mut self,
+        mut value: sys::napi_value,
+        key: Key,
+        depth: usize,
+    ) -> Result<Option<DaemonValue>> {
+        let env = self.env;
+        let mut ty = unsafe { type_of(env, value)? };
+        if ty == sys::ValueType::napi_object {
+            let mut to_json = ptr::null_mut();
+            check_status!(unsafe {
+                sys::napi_get_property(env, value, self.to_json, &mut to_json)
+            })?;
+            if unsafe { type_of(env, to_json)? } == sys::ValueType::napi_function {
+                let arg = unsafe { self.key(key)? };
+                let mut result = ptr::null_mut();
+                check_status!(unsafe {
+                    sys::napi_call_function(env, value, to_json, 1, &arg, &mut result)
+                })?;
+                value = result;
+                ty = unsafe { type_of(env, value)? };
+            }
+        }
+        Ok(Some(match ty {
+            sys::ValueType::napi_null => DaemonValue::Null,
+            sys::ValueType::napi_boolean => {
+                let mut b = false;
+                check_status!(unsafe { sys::napi_get_value_bool(env, value, &mut b) })?;
+                DaemonValue::Bool(b)
+            }
+            sys::ValueType::napi_number => {
+                let mut n = 0.0;
+                check_status!(unsafe { sys::napi_get_value_double(env, value, &mut n) })?;
+                DaemonValue::Number(n)
+            }
+            sys::ValueType::napi_bigint => unsafe { read_bigint(env, value)? },
+            sys::ValueType::napi_string => DaemonValue::String(unsafe { self.string(value)? }),
+            sys::ValueType::napi_object | sys::ValueType::napi_external => {
+                if depth >= MAX_DEPTH {
+                    return Err(Error::new(
+                        Status::InvalidArg,
+                        format!(
+                            "Cannot send a value nested deeper than {MAX_DEPTH} levels; it may be circular"
+                        ),
+                    ));
+                }
+                let mut is_array = false;
+                check_status!(unsafe { sys::napi_is_array(env, value, &mut is_array) })?;
+                if is_array {
+                    unsafe { self.array(value, depth)? }
+                } else {
+                    unsafe { self.object(value, depth)? }
+                }
+            }
+            _ => return Ok(None),
+        }))
+    }
+
+    unsafe fn array(&mut self, value: sys::napi_value, depth: usize) -> Result<DaemonValue> {
+        let mut len = 0;
+        check_status!(unsafe { sys::napi_get_array_length(self.env, value, &mut len) })?;
+        let mut items = Vec::with_capacity(len as usize);
+        for i in 0..len {
+            let mut item = ptr::null_mut();
+            check_status!(unsafe { sys::napi_get_element(self.env, value, i, &mut item) })?;
+            // `JSON.stringify` writes what it leaves out of an object as null here.
+            items.push(unsafe { self.read(item, Key::Index(i), depth + 1)? }.unwrap_or_default());
+        }
+        Ok(DaemonValue::Array(items))
+    }
+
+    unsafe fn object(&mut self, value: sys::napi_value, depth: usize) -> Result<DaemonValue> {
+        let env = self.env;
+        let mut keys = ptr::null_mut();
+        check_status!(unsafe {
+            sys::napi_get_all_property_names(
+                env,
+                value,
+                sys::KeyCollectionMode::own_only,
+                sys::KeyFilter::enumerable | sys::KeyFilter::skip_symbols,
+                sys::KeyConversion::numbers_to_strings,
+                &mut keys,
+            )
+        })?;
+        let mut len = 0;
+        check_status!(unsafe { sys::napi_get_array_length(env, keys, &mut len) })?;
+        let mut entries = IndexMap::with_capacity(len as usize);
+        for i in 0..len {
+            let mut key = ptr::null_mut();
+            check_status!(unsafe { sys::napi_get_element(env, keys, i, &mut key) })?;
+            let mut item = ptr::null_mut();
+            check_status!(unsafe { sys::napi_get_property(env, value, key, &mut item) })?;
+            if let Some(item) = unsafe { self.read(item, Key::Name(key), depth + 1)? } {
+                entries.insert(unsafe { self.string(key)? }, item);
+            }
+        }
+        Ok(DaemonValue::Object(entries))
+    }
+
+    /// One call into the reused buffer when the string fits. UTF-8 output
+    /// writes an unpaired surrogate as U+FFFD, so a U+FFFD is checked against
+    /// the UTF-16, and a real unpaired surrogate refused rather than replaced.
+    unsafe fn string(&mut self, value: sys::napi_value) -> Result<String> {
+        let mut len = 0;
+        loop {
+            let cap = self.buf.capacity();
+            check_status!(unsafe {
+                sys::napi_get_value_string_utf8(
+                    self.env,
+                    value,
+                    self.buf.as_mut_ptr().cast(),
+                    cap,
+                    &mut len,
+                )
+            })?;
+            // A string that did not fit is cut at a character boundary, up to
+            // four bytes short of the buffer.
+            if len + 4 < cap {
+                break;
+            }
+            check_status!(unsafe {
+                sys::napi_get_value_string_utf8(self.env, value, ptr::null_mut(), 0, &mut len)
+            })?;
+            self.buf.reserve(len + 8);
+        }
+        // SAFETY: napi wrote `len` bytes of UTF-8.
+        let bytes = unsafe { std::slice::from_raw_parts(self.buf.as_ptr(), len) };
+        if bytes.windows(3).any(|w| w == [0xef, 0xbf, 0xbd]) {
+            return unsafe { read_utf16(self.env, value) };
+        }
+        Ok(unsafe { String::from_utf8_unchecked(bytes.to_vec()) })
+    }
 }
 
 /// A Rust string holds no unpaired UTF-16 surrogate, so one is refused rather
 /// than replaced.
-unsafe fn read_string(env: sys::napi_env, value: sys::napi_value) -> Result<String> {
+unsafe fn read_utf16(env: sys::napi_env, value: sys::napi_value) -> Result<String> {
     let mut len = 0;
     check_status!(unsafe {
         sys::napi_get_value_string_utf16(env, value, ptr::null_mut(), 0, &mut len)

@@ -190,6 +190,16 @@ impl DaemonClient {
         decode_value(&self.response(request, on_progress).await?)
     }
 
+    /// Sends a request and returns its response as the daemon wrote it, JSON
+    /// or MessagePack, for a caller that decodes it itself.
+    pub async fn request_raw(
+        &self,
+        request: DaemonRequest,
+        on_progress: Option<ProgressHandler>,
+    ) -> Result<Vec<u8>> {
+        self.response(request, on_progress).await
+    }
+
     /// The response to `request`, which is not an error. A request is written
     /// as JSON unless the client prefers binary or the request holds a BigInt,
     /// which JSON cannot carry; then it is MessagePack.
@@ -215,22 +225,23 @@ impl DaemonClient {
                     .map_err(|e| DaemonClientError::Callback(e.to_string()))?,
             )?,
         };
-        let response = self.send(message_type, body, on_progress).await?;
-        if let Some(error) = response_error(&response)? {
+        let (response, has_error) = self.send(message_type, body, on_progress).await?;
+        if has_error && let Some(error) = response_error(&response)? {
             return Err(DaemonClientError::Daemon(error));
         }
         Ok(response)
     }
 
     /// Sends a JSON or MessagePack message without its envelope and returns the response
-    /// bytes as the daemon sent them, error or not. The workspace root, and on
+    /// bytes as the daemon sent them, error or not, with whether they carry an
+    /// `error` field. The workspace root, and on
     /// the first message the client environment, are added here.
     pub(crate) async fn send(
         &self,
         message_type: &str,
         message: Vec<u8>,
         mut on_progress: Option<ProgressHandler>,
-    ) -> Result<Vec<u8>> {
+    ) -> Result<(Vec<u8>, bool)> {
         let mut state = self.inner.state.lock().await;
         if state.plugin_connection_lost {
             return Err(DaemonClientError::PluginConnectionLost);
@@ -289,13 +300,14 @@ impl DaemonClient {
         &self,
         connection: &mut Connection,
         on_progress: &mut Option<ProgressHandler>,
-    ) -> Result<Vec<u8>> {
+    ) -> Result<(Vec<u8>, bool)> {
         loop {
             let frame = connection
                 .read(self.inner.max_message_size)
                 .await?
                 .ok_or(DaemonClientError::ConnectionClosed)?;
-            match as_push(&frame)? {
+            let Probed { push, error } = probe(&frame)?;
+            match push {
                 Some(DaemonPush::UpdateProgressMessage { message }) => {
                     if let Some(handler) = on_progress.as_mut() {
                         handler(message);
@@ -307,7 +319,7 @@ impl DaemonClient {
                     }
                 }
                 Some(_) => {}
-                None => return Ok(frame),
+                None => return Ok((frame, error)),
             }
         }
     }
@@ -521,40 +533,47 @@ fn first_byte(bytes: &[u8]) -> Option<usize> {
 /// Recognises the pushes the daemon streams during a request. Reads only the
 /// `type` field, so a project graph response is not decoded here; a v8 frame
 /// is never a push, since pushes follow the format the client writes.
-fn as_push(frame: &[u8]) -> Result<Option<DaemonPush>> {
-    let kind = match format_of(frame) {
-        Format::Json if is_map(frame) => deserialize::<Probe>(frame)?
-            .kind
-            .and_then(|kind| kind.as_str().map(str::to_owned)),
-        Format::MessagePack => match message_pack::top_level_field(frame, "type")
-            .map_err(|e| message_pack_error(frame, e))?
-        {
-            message_pack::Field::String(kind) => Some(kind),
-            _ => None,
-        },
-        _ => None,
-    };
-    match kind.as_deref() {
-        Some("UPDATE_PROGRESS_MESSAGE" | "EMIT_LOG") => deserialize(frame).map(Some),
-        _ => Ok(None),
-    }
+/// What one pass over a frame finds: whether it is a push the daemon
+/// streams, and whether it carries an `error`.
+struct Probed {
+    push: Option<DaemonPush>,
+    error: bool,
 }
 
-/// The `error` a response carries, as the TS client reads it. Only a truthy
-/// error decodes the response.
-fn response_error(response: &[u8]) -> Result<Option<String>> {
-    let present = match format_of(response) {
-        Format::Json => is_map(response) && deserialize::<Probe>(response)?.error.is_some(),
-        Format::MessagePack => !matches!(
-            message_pack::top_level_field(response, "error")
-                .map_err(|e| message_pack_error(response, e))?,
-            message_pack::Field::Missing | message_pack::Field::Falsy
-        ),
-        Format::V8 => false,
+fn probe(frame: &[u8]) -> Result<Probed> {
+    let (kind, error) = match format_of(frame) {
+        Format::Json if is_map(frame) => {
+            let probe = deserialize::<Probe>(frame)?;
+            (
+                probe.kind.and_then(|kind| kind.as_str().map(str::to_owned)),
+                probe.error.is_some(),
+            )
+        }
+        Format::MessagePack => {
+            let [kind, error] = message_pack::top_level_fields(frame, ["type", "error"])
+                .map_err(|e| message_pack_error(frame, e))?;
+            (
+                match kind {
+                    message_pack::Field::String(kind) => Some(kind),
+                    _ => None,
+                },
+                !matches!(
+                    error,
+                    message_pack::Field::Missing | message_pack::Field::Falsy
+                ),
+            )
+        }
+        _ => (None, false),
     };
-    if !present {
-        return Ok(None);
-    }
+    let push = match kind.as_deref() {
+        Some("UPDATE_PROGRESS_MESSAGE" | "EMIT_LOG") => Some(deserialize(frame)?),
+        _ => None,
+    };
+    Ok(Probed { push, error })
+}
+
+/// The `error` a response carries, as the TS client reads it.
+fn response_error(response: &[u8]) -> Result<Option<String>> {
     let value: Value = deserialize(response)?;
     Ok(is_truthy(&value["error"]).then(|| value["error"].to_string()))
 }
@@ -849,22 +868,35 @@ mod tests {
         assert_eq!(value.as_object().unwrap().len(), 16);
     }
 
+    fn probe_push(frame: &[u8]) -> Result<Option<DaemonPush>> {
+        probe(frame).map(|probed| probed.push)
+    }
+
+    /// As `request` checks a response: probe, then decode only a flagged one.
+    fn checked_error(response: &[u8]) -> Result<Option<String>> {
+        if probe(response)?.error {
+            response_error(response)
+        } else {
+            Ok(None)
+        }
+    }
+
     #[test]
     fn reads_pushes_and_errors_sent_as_message_pack() {
         assert!(matches!(
-            as_push(&message_pack(
+            probe_push(&message_pack(
                 serde_json::json!({ "type": "UPDATE_PROGRESS_MESSAGE", "message": "Hashing" })
             ))
             .unwrap(),
             Some(DaemonPush::UpdateProgressMessage { .. })
         ));
         assert!(
-            as_push(&message_pack(serde_json::json!(["a"])))
+            probe_push(&message_pack(serde_json::json!(["a"])))
                 .unwrap()
                 .is_none()
         );
         assert!(
-            response_error(&message_pack(
+            checked_error(&message_pack(
                 serde_json::json!({ "error": { "message": "boom" } })
             ))
             .unwrap()
@@ -872,7 +904,7 @@ mod tests {
             .contains("boom")
         );
         assert_eq!(
-            response_error(&message_pack(
+            checked_error(&message_pack(
                 serde_json::json!({ "error": null, "projectGraph": {} })
             ))
             .unwrap(),
@@ -913,11 +945,11 @@ mod tests {
     #[test]
     fn as_push_recognises_only_the_pushes_the_daemon_streams() {
         assert!(matches!(
-            as_push(br#"{"type":"UPDATE_PROGRESS_MESSAGE","message":"Hashing"}"#).unwrap(),
+            probe_push(br#"{"type":"UPDATE_PROGRESS_MESSAGE","message":"Hashing"}"#).unwrap(),
             Some(DaemonPush::UpdateProgressMessage { .. })
         ));
         assert!(matches!(
-            as_push(br#"{"type":"EMIT_LOG","level":"warn","message":"x"}"#).unwrap(),
+            probe_push(br#"{"type":"EMIT_LOG","level":"warn","message":"x"}"#).unwrap(),
             Some(DaemonPush::EmitLog { .. })
         ));
         for response in [
@@ -927,14 +959,14 @@ mod tests {
             br#"{"type":1,"result":"ok"}"#,
             &[0xff, 0x0f],
         ] {
-            assert!(as_push(response).unwrap().is_none());
+            assert!(probe_push(response).unwrap().is_none());
         }
     }
 
     #[test]
     fn response_error_reads_a_truthy_error_only() {
         assert!(
-            response_error(br#"{ "error": {"message":"boom"} }"#)
+            checked_error(br#"{ "error": {"message":"boom"} }"#)
                 .unwrap()
                 .unwrap()
                 .contains("boom")
@@ -945,7 +977,7 @@ mod tests {
             br#"["a"]"#,
             br#""1234""#,
         ] {
-            assert_eq!(response_error(response).unwrap(), None);
+            assert_eq!(checked_error(response).unwrap(), None);
         }
     }
 }

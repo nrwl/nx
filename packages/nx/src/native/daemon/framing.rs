@@ -186,18 +186,13 @@ pub fn deserialize<T: DeserializeOwned>(payload: &[u8]) -> Result<T> {
 
 /// Reads a JSON or MessagePack payload as a value, BigInts included.
 pub fn decode_value(payload: &[u8]) -> Result<DaemonValue> {
-    let failed = |message: String| DaemonClientError::Deserialize {
-        message,
-        tail: describe_tail(payload),
-    };
-    match format_of(payload) {
-        Format::MessagePack => {
-            message_pack::decode(payload, max_message_size()).map_err(|e| failed(e.to_string()))
+    super::decode::decode_value(payload, max_message_size()).map_err(|message| {
+        DaemonClientError::Deserialize {
+            message,
+            tail: describe_tail(payload),
         }
-        _ => deserialize(payload),
-    }
+    })
 }
-
 /// The last bytes of a payload, for an error message.
 pub fn describe_tail(payload: &[u8]) -> String {
     let tail = &payload[payload.len().saturating_sub(300)..];

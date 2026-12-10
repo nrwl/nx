@@ -14,8 +14,9 @@ use std::sync::Arc;
 use super::client::{
     DaemonClient, DaemonClientHooks, DaemonClientOptions, LogHandler, ProgressHandler,
 };
+use super::decode::validate;
 use super::error::DaemonClientError;
-use super::framing::decode_value;
+use super::framing::{decode_value, describe_tail};
 use super::graph::hashing_graph;
 use super::launcher::DaemonLauncher;
 use super::messages::{
@@ -25,6 +26,7 @@ use super::messages::{
     UltracacheConfigurationVersion,
 };
 use super::subscription::{SubscriptionEvent, SubscriptionHandle};
+use super::to_js::payload_to_js;
 use super::value::DaemonValue;
 use crate::native::daemon_environment::{daemon_env, daemon_spawn_env};
 use crate::native::project_graph::types::ProjectGraph;
@@ -59,12 +61,12 @@ pub struct NativeHashTasksRequest {
     pub ultracache_configurations_version: Option<UltracacheConfigurationVersion>,
 }
 
-#[napi(object)]
+#[napi(object, object_from_js = false)]
 pub struct NativeDaemonSubscriptionEvent {
     /// `data`, `error`, `watcherFailed`, `reconnecting`, `reconnected` or `closed`.
     pub kind: String,
     #[napi(ts_type = "any")]
-    pub data: Option<DaemonValue>,
+    pub data: Option<Payload>,
     pub code: Option<DaemonErrorCode>,
     pub message: Option<String>,
 }
@@ -151,11 +153,11 @@ impl NativeDaemonClient {
         let reply = self
             .call_value(DaemonRequest::RequestProjectGraph, on_progress)
             .await?;
-        Ok(reply.map(|graph| GraphReply(Arc::new(graph))))
+        Ok(reply.map(|Payload(graph)| GraphReply(Arc::new(graph))))
     }
 
     #[napi(ts_return_type = "Promise<Array<import('../hasher/task-hasher').Hash>>")]
-    pub async fn hash_tasks(&self, request: NativeHashTasksRequest) -> Result<Reply<DaemonValue>> {
+    pub async fn hash_tasks(&self, request: NativeHashTasksRequest) -> Result<Reply<Payload>> {
         let request = DaemonRequest::HashTasks {
             runner_options: request.runner_options,
             task_envs: request.task_envs,
@@ -172,7 +174,7 @@ impl NativeDaemonClient {
     pub async fn hash_tasks_upfront(
         &self,
         request: NativeHashTasksRequest,
-    ) -> Result<Reply<DaemonValue>> {
+    ) -> Result<Reply<Payload>> {
         let request = DaemonRequest::HashTasksUpfront {
             runner_options: request.runner_options,
             task_envs: request.task_envs,
@@ -190,7 +192,7 @@ impl NativeDaemonClient {
         &self,
         require_path: String,
         #[napi(ts_arg_type = "any")] data: DaemonValue,
-    ) -> Result<Reply<DaemonValue>> {
+    ) -> Result<Reply<Payload>> {
         self.call_value(
             DaemonRequest::ProcessInBackground { require_path, data },
             None,
@@ -253,7 +255,7 @@ impl NativeDaemonClient {
     }
 
     #[napi(ts_return_type = "Promise<Array<import('../config/project-graph').FileData>>")]
-    pub async fn get_workspace_context_file_data(&self) -> Result<Reply<DaemonValue>> {
+    pub async fn get_workspace_context_file_data(&self) -> Result<Reply<Payload>> {
         self.call_value(DaemonRequest::GetContextFileData, None)
             .await
     }
@@ -262,7 +264,7 @@ impl NativeDaemonClient {
     pub async fn get_workspace_files(
         &self,
         project_root_map: HashMap<String, String>,
-    ) -> Result<Reply<DaemonValue>> {
+    ) -> Result<Reply<Payload>> {
         self.call_value(
             DaemonRequest::GetNxWorkspaceFiles { project_root_map },
             None,
@@ -326,7 +328,7 @@ impl NativeDaemonClient {
     pub async fn get_sync_generator_changes(
         &self,
         generators: Vec<String>,
-    ) -> Result<Reply<DaemonValue>> {
+    ) -> Result<Reply<Payload>> {
         self.call_value(DaemonRequest::GetSyncGeneratorChanges { generators }, None)
             .await
     }
@@ -337,7 +339,7 @@ impl NativeDaemonClient {
     pub async fn flush_sync_generator_changes_to_disk(
         &self,
         generators: Vec<String>,
-    ) -> Result<Reply<DaemonValue>> {
+    ) -> Result<Reply<Payload>> {
         self.call_value(
             DaemonRequest::ClearCachedSyncGeneratorChanges { generators },
             None,
@@ -354,7 +356,7 @@ impl NativeDaemonClient {
     #[napi(
         ts_return_type = "Promise<Array<import('../project-graph/plugins/nx-plugin-capabilities').NxPluginCapabilities>>"
     )]
-    pub async fn get_plugin_capabilities(&self) -> Result<Reply<DaemonValue>> {
+    pub async fn get_plugin_capabilities(&self) -> Result<Reply<Payload>> {
         self.call_value(DaemonRequest::GetPluginCapabilities, None)
             .await
     }
@@ -367,7 +369,7 @@ impl NativeDaemonClient {
         )]
         request: DaemonValue,
         #[napi(ts_arg_type = "(message: string) => void")] on_progress: Option<ProgressCallback>,
-    ) -> Result<Reply<DaemonValue>> {
+    ) -> Result<Reply<Payload>> {
         self.call_value(DaemonRequest::SelectAffectedTasks { request }, on_progress)
             .await
     }
@@ -394,7 +396,7 @@ impl NativeDaemonClient {
         &self,
         #[napi(ts_arg_type = "import('../project-graph/plugins').PreTasksExecutionContext")]
         context: DaemonValue,
-    ) -> Result<Reply<DaemonValue>> {
+    ) -> Result<Reply<Payload>> {
         self.call_value(DaemonRequest::PreTasksExecution { context }, None)
             .await
     }
@@ -505,16 +507,19 @@ impl NativeDaemonClient {
 }
 
 impl NativeDaemonClient {
+    /// A response JS reads, left as the daemon wrote it until it is
+    /// converted on the JS thread.
     async fn call_value(
         &self,
         request: DaemonRequest,
         on_progress: Option<ProgressCallback>,
-    ) -> Result<Reply<DaemonValue>> {
+    ) -> Result<Reply<Payload>> {
         Ok(Reply(
             self.client
-                .request_value(request, on_progress.map(progress_handler))
+                .request_raw(request, on_progress.map(progress_handler))
                 .await,
-        ))
+        )
+        .map(Payload))
     }
 
     async fn call<T: serde::de::DeserializeOwned>(
@@ -620,10 +625,10 @@ fn progress_handler(callback: ProgressCallback) -> ProgressHandler {
 }
 
 /// `{ projectGraph, sourceMaps }` the daemon sent, held in Rust.
-pub struct DaemonProjectGraph(Arc<DaemonValue>);
+pub struct DaemonProjectGraph(Arc<Vec<u8>>);
 
 /// The graph reply: its value, and a `handle` to the same graph in Rust.
-pub struct GraphReply(Arc<DaemonValue>);
+pub struct GraphReply(Arc<Vec<u8>>);
 
 impl TypeName for GraphReply {
     fn type_name() -> &'static str {
@@ -637,13 +642,51 @@ impl TypeName for GraphReply {
 
 impl ToNapiValue for GraphReply {
     unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
-        let object = unsafe { <&DaemonValue>::to_napi_value(env, &val.0)? };
+        let object = unsafe { payload_to_js_or_error(env, &val.0)? };
         let handle =
             unsafe { External::to_napi_value(env, External::new(DaemonProjectGraph(val.0)))? };
         check_status!(unsafe {
             napi::sys::napi_set_named_property(env, object, c"handle".as_ptr(), handle)
         })?;
         Ok(object)
+    }
+}
+
+/// A JSON or MessagePack payload, converted to JS on the JS thread.
+pub struct Payload(Vec<u8>);
+
+impl TypeName for Payload {
+    fn type_name() -> &'static str {
+        "Payload"
+    }
+
+    fn value_type() -> ValueType {
+        ValueType::Unknown
+    }
+}
+
+impl ToNapiValue for Payload {
+    unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
+        unsafe { payload_to_js_or_error(env, &val.0) }
+    }
+}
+
+/// A payload that does not decode rejects as `DAEMON_DESERIALIZE`.
+unsafe fn payload_to_js_or_error(
+    env: napi::sys::napi_env,
+    payload: &[u8],
+) -> Result<napi::sys::napi_value> {
+    match unsafe { payload_to_js(env, payload) } {
+        Ok(value) => Ok(value),
+        Err(error) => Err(unsafe {
+            js_error(
+                env,
+                error_details(DaemonClientError::Deserialize {
+                    message: error.reason.clone(),
+                    tail: describe_tail(payload),
+                }),
+            )?
+        }),
     }
 }
 
@@ -655,8 +698,8 @@ pub fn project_graph_for_hashing(
     graph: &External<DaemonProjectGraph>,
     executor_projects: HashMap<String, String>,
 ) -> Result<External<Arc<ProjectGraph>>> {
-    let project_graph = graph
-        .0
+    let response = decode_value(&graph.0).map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    let project_graph = response
         .get("projectGraph")
         .ok_or_else(|| napi::Error::from_reason("The daemon sent no projectGraph"))?;
     hashing_graph(project_graph, &executor_projects)
@@ -713,13 +756,14 @@ fn forward(callback: EventCallback) -> super::subscription::SubscriptionCallback
 /// A data event's frame that does not parse becomes an error event.
 fn to_js_event(event: SubscriptionEvent) -> NativeDaemonSubscriptionEvent {
     let (kind, data, code, message) = match event {
-        SubscriptionEvent::Data(data) => match decode_value(&data) {
-            Ok(data) => ("data", Some(data), None, None),
-            Err(error) => (
+        // Checked here, off the JS thread, so its conversion there cannot fail.
+        SubscriptionEvent::Data(data) => match validate(&data) {
+            Ok(()) => ("data", Some(Payload(data)), None, None),
+            Err(message) => (
                 "error",
                 None,
                 Some(DaemonErrorCode::DaemonDeserialize),
-                Some(error.to_string()),
+                Some(message),
             ),
         },
         SubscriptionEvent::Error { code, message } => ("error", None, Some(code), Some(message)),
@@ -772,19 +816,16 @@ mod tests {
     }
 
     #[test]
-    fn data_events_carry_the_json_the_daemon_sent() {
+    fn data_events_carry_what_the_daemon_sent() {
         let event = to_js_event(SubscriptionEvent::Data(br#"{"projectGraph":{}}"#.to_vec()));
 
         assert_eq!(event.kind, "data");
-        assert_eq!(
-            event.data.unwrap().get("projectGraph"),
-            Some(&DaemonValue::Object(Default::default()))
-        );
+        assert_eq!(event.data.unwrap().0, br#"{"projectGraph":{}}"#);
     }
 
     #[test]
-    fn a_data_event_that_is_not_text_becomes_an_error() {
-        let event = to_js_event(SubscriptionEvent::Data(vec![0xff, 0x0d]));
+    fn a_data_event_that_does_not_decode_becomes_an_error() {
+        let event = to_js_event(SubscriptionEvent::Data(br#"{"projectGraph":"#.to_vec()));
 
         assert_eq!(event.kind, "error");
         assert_eq!(event.code, Some(DaemonErrorCode::DaemonDeserialize));

@@ -8,12 +8,11 @@
 //! and little-endian 64-bit words. Writing never emits references; a reader
 //! accepts plain MessagePack.
 
-use indexmap::IndexMap;
 use rmpv::Value;
 use serde::de::DeserializeOwned;
 use std::io;
 
-use super::value::{DaemonValue, bigint_bytes, bigint_from_bytes};
+use super::value::{DaemonValue, bigint_bytes};
 
 pub const MESSAGE_PACK_MARKER: u8 = 0xC1;
 const BIGINT_EXTENSION: i8 = 1;
@@ -27,21 +26,12 @@ fn invalid(message: impl Into<String>) -> io::Error {
 /// reference copies its string, so `max_expanded` caps the bytes references
 /// may add. `None` leaves them uncapped, as `NX_MAX_MESSAGE_SIZE=0` does.
 pub fn decode(payload: &[u8], max_expanded: Option<u64>) -> io::Result<DaemonValue> {
-    let Some((&MESSAGE_PACK_MARKER, mut rest)) = payload.split_first() else {
+    if payload.first() != Some(&MESSAGE_PACK_MARKER) {
         return Err(invalid(
             "Not a MessagePack payload: it does not begin with the MessagePack marker",
         ));
-    };
-    let mut value = rmpv::decode::read_value(&mut rest).map_err(io::Error::other)?;
-    if !rest.is_empty() {
-        return Err(invalid(format!(
-            "MessagePack payload has {} bytes after its value",
-            rest.len()
-        )));
     }
-    let mut budget = max_expanded.unwrap_or(u64::MAX);
-    resolve(&mut value, &mut Vec::new(), &mut budget)?;
-    to_daemon_value(value)
+    super::decode::decode_value(payload, max_expanded).map_err(invalid)
 }
 
 /// Reads a marked payload into `T`.
@@ -85,56 +75,6 @@ fn to_message_pack(value: &DaemonValue) -> Value {
     }
 }
 
-/// As the JS decoder reads it: every integer and float as a number.
-fn to_daemon_value(value: Value) -> io::Result<DaemonValue> {
-    Ok(match value {
-        Value::Nil => DaemonValue::Null,
-        Value::Boolean(b) => DaemonValue::Bool(b),
-        Value::Integer(n) => DaemonValue::Number(
-            n.as_f64()
-                .ok_or_else(|| invalid("MessagePack integer out of range"))?,
-        ),
-        Value::F32(n) => DaemonValue::Number(n.into()),
-        Value::F64(n) => DaemonValue::Number(n),
-        Value::String(s) => DaemonValue::String(
-            s.into_str()
-                .ok_or_else(|| invalid("MessagePack string is not valid UTF-8"))?,
-        ),
-        Value::Binary(bytes) => DaemonValue::Array(
-            bytes
-                .into_iter()
-                .map(|b| DaemonValue::Number(b.into()))
-                .collect(),
-        ),
-        Value::Array(items) => DaemonValue::Array(
-            items
-                .into_iter()
-                .map(to_daemon_value)
-                .collect::<io::Result<_>>()?,
-        ),
-        Value::Map(entries) => {
-            let mut object = IndexMap::with_capacity(entries.len());
-            for (key, value) in entries {
-                let key = match key {
-                    Value::String(s) => s
-                        .into_str()
-                        .ok_or_else(|| invalid("MessagePack string is not valid UTF-8"))?,
-                    other => other.to_string(),
-                };
-                object.insert(key, to_daemon_value(value)?);
-            }
-            DaemonValue::Object(object)
-        }
-        Value::Ext(BIGINT_EXTENSION, bytes) => bigint_from_bytes(&bytes)
-            .ok_or_else(|| invalid("Malformed BigInt in MessagePack payload"))?,
-        Value::Ext(kind, _) => {
-            return Err(invalid(format!(
-                "Unknown MessagePack extension type {kind}"
-            )));
-        }
-    })
-}
-
 /// A top-level field of a map payload, read without decoding the rest.
 #[derive(Debug, PartialEq)]
 pub enum Field {
@@ -148,9 +88,12 @@ pub enum Field {
     Truthy,
 }
 
-/// Finds a top-level field by skipping over every other value, so probing a
-/// project graph response does not build it.
-pub fn top_level_field(payload: &[u8], name: &str) -> io::Result<Field> {
+/// Finds top-level fields in one pass, skipping over every value, so probing
+/// a project graph response does not build it.
+pub fn top_level_fields<const N: usize>(
+    payload: &[u8],
+    names: [&str; N],
+) -> io::Result<[Field; N]> {
     let Some((&MESSAGE_PACK_MARKER, rest)) = payload.split_first() else {
         return Err(invalid(
             "Not a MessagePack payload: it does not begin with the MessagePack marker",
@@ -161,16 +104,26 @@ pub fn top_level_field(payload: &[u8], name: &str) -> io::Result<Field> {
         pos: 0,
         literals: Vec::new(),
     };
-    let Some(entries) = scanner.map_len()? else {
-        return Ok(Field::Missing);
-    };
-    for _ in 0..entries {
-        if scanner.key()? == name.as_bytes() {
-            return scanner.field();
+    let mut found = [None; N];
+    if let Some(entries) = scanner.map_len()? {
+        for _ in 0..entries {
+            let key = scanner.key()?;
+            if let Some(i) = names.iter().position(|name| name.as_bytes() == key) {
+                found[i] = Some(scanner.pos);
+            }
+            scanner.skip_value()?;
         }
-        scanner.skip_value()?;
     }
-    Ok(Field::Missing)
+    // A reference only names an earlier literal, so the finished table
+    // resolves it as the table at that point would have.
+    let mut fields = [const { Field::Missing }; N];
+    for (field, pos) in fields.iter_mut().zip(found) {
+        if let Some(pos) = pos {
+            scanner.pos = pos;
+            *field = scanner.field()?;
+        }
+    }
+    Ok(fields)
 }
 
 /// Walks a payload, remembering where each string literal sits so a
@@ -371,56 +324,6 @@ impl<'a> Scanner<'a> {
     }
 }
 
-/// Replaces references and BigInts in the order the encoder wrote them: a
-/// map's key before its value, and items front to back.
-fn resolve(value: &mut Value, strings: &mut Vec<String>, budget: &mut u64) -> io::Result<()> {
-    match value {
-        Value::String(s) => {
-            let s = s
-                .as_str()
-                .ok_or_else(|| invalid("MessagePack string is not valid UTF-8"))?;
-            strings.push(s.to_string());
-        }
-        Value::Array(items) => {
-            for item in items {
-                resolve(item, strings, budget)?;
-            }
-        }
-        Value::Map(entries) => {
-            for (key, item) in entries {
-                resolve(key, strings, budget)?;
-                resolve(item, strings, budget)?;
-            }
-        }
-        Value::Ext(STRING_REF_EXTENSION, bytes) => {
-            let index = match bytes.as_slice() {
-                [a] => usize::from(*a),
-                [a, b] => usize::from(u16::from_be_bytes([*a, *b])),
-                [a, b, c, d] => u32::from_be_bytes([*a, *b, *c, *d]) as usize,
-                _ => return Err(invalid("Malformed string reference in MessagePack payload")),
-            };
-            let s = strings.get(index).ok_or_else(|| {
-                invalid(format!(
-                    "MessagePack string reference {index} points past the {} strings read so far",
-                    strings.len()
-                ))
-            })?;
-            *budget = budget.checked_sub(s.len() as u64).ok_or_else(|| {
-                invalid("MessagePack string references expand past the maximum message size")
-            })?;
-            *value = Value::from(s.as_str());
-        }
-        Value::Ext(BIGINT_EXTENSION, _) => {}
-        Value::Ext(kind, _) => {
-            return Err(invalid(format!(
-                "Unknown MessagePack extension type {kind}"
-            )));
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -505,25 +408,45 @@ mod tests {
         assert_eq!(value, DaemonValue::Object(expected));
     }
 
+    fn one(fields: io::Result<[Field; 1]>) -> Field {
+        let [field] = fields.unwrap();
+        field
+    }
+
+    #[test]
+    fn finds_both_fields_in_one_pass() {
+        let payload = encode(
+            &serde_json::from_str::<DaemonValue>(
+                r#"{"type":"EMIT_LOG","nodes":{"a":[1,2]},"error":"boom"}"#,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            top_level_fields(&payload, ["type", "error", "missing"]).unwrap(),
+            [
+                Field::String("EMIT_LOG".into()),
+                Field::String("boom".into()),
+                Field::Missing
+            ]
+        );
+    }
+
     #[test]
     fn finds_a_top_level_field_without_decoding_the_rest() {
         let payload = js_payload();
         // Skips nested maps, references, a uint64, a float and a BigInt first.
         assert_eq!(
-            top_level_field(&payload, "label").unwrap(),
+            one(top_level_fields(&payload, ["label"])),
             Field::String("café".into())
         );
-        assert_eq!(top_level_field(&payload, "nodes").unwrap(), Field::Truthy);
+        assert_eq!(one(top_level_fields(&payload, ["nodes"])), Field::Truthy);
+        assert_eq!(one(top_level_fields(&payload, ["missing"])), Field::Missing);
         assert_eq!(
-            top_level_field(&payload, "missing").unwrap(),
-            Field::Missing
-        );
-        assert_eq!(
-            top_level_field(
+            one(top_level_fields(
                 &encode(&DaemonValue::Array(vec![DaemonValue::Number(1.0)])).unwrap(),
-                "x"
-            )
-            .unwrap(),
+                ["x"]
+            )),
             Field::Missing
         );
     }
@@ -536,7 +459,7 @@ mod tests {
             0x82, 0xa1, b'a', 0xa4, b't', b'y', b'p', b'e', 0xd4, 0x02, 0x01, 0xa1, b'x',
         ]);
         assert_eq!(
-            top_level_field(&payload, "type").unwrap(),
+            one(top_level_fields(&payload, ["type"])),
             Field::String("x".into())
         );
     }
@@ -557,7 +480,7 @@ mod tests {
             let mut payload = vec![0x81, 0xa1, b'e'];
             payload.extend_from_slice(&value);
             assert_eq!(
-                top_level_field(&marked(&payload), "e").unwrap(),
+                one(top_level_fields(&marked(&payload), ["e"])),
                 Field::Falsy,
                 "{value:02x?}"
             );
@@ -566,7 +489,7 @@ mod tests {
             let mut payload = vec![0x81, 0xa1, b'e'];
             payload.extend_from_slice(&value);
             assert_eq!(
-                top_level_field(&marked(&payload), "e").unwrap(),
+                one(top_level_fields(&marked(&payload), ["e"])),
                 Field::Truthy,
                 "{value:02x?}"
             );
