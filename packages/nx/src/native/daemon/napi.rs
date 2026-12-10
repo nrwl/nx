@@ -7,10 +7,9 @@
 
 use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
-use serde_json::Value;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use super::client::{
     DaemonClient, DaemonClientHooks, DaemonClientOptions, LogHandler, ProgressHandler,
@@ -24,6 +23,7 @@ use super::messages::{
     UltracacheConfigurationVersion,
 };
 use super::subscription::{SubscriptionEvent, SubscriptionHandle};
+use super::value::DaemonValue;
 use crate::native::daemon_environment::{daemon_env, daemon_spawn_env};
 use crate::native::utils::native_experiment::native_experiment_enabled;
 use crate::native::utils::socket_path::workspace_data_directory;
@@ -41,13 +41,15 @@ pub struct NativeDaemonClientOptions {
     pub node_args: Vec<String>,
 }
 
-/// What `hashTasks` and `hashTasksUpfront` send. `runner_options`, `tasks`
-/// and `task_graph` are JSON.
+/// What `hashTasks` and `hashTasksUpfront` send.
 #[napi(object, object_to_js = false)]
 pub struct NativeHashTasksRequest {
-    pub runner_options: String,
-    pub tasks: String,
-    pub task_graph: String,
+    #[napi(ts_type = "any")]
+    pub runner_options: DaemonValue,
+    #[napi(ts_type = "Array<Task>")]
+    pub tasks: DaemonValue,
+    #[napi(ts_type = "TaskGraph")]
+    pub task_graph: DaemonValue,
     pub task_envs: SharedTaskEnvs,
     pub cwd: String,
     pub collect_inputs: Option<bool>,
@@ -58,8 +60,8 @@ pub struct NativeHashTasksRequest {
 pub struct NativeDaemonSubscriptionEvent {
     /// `data`, `error`, `watcherFailed`, `reconnecting`, `reconnected` or `closed`.
     pub kind: String,
-    /// The JSON the daemon sent.
-    pub data: Option<String>,
+    #[napi(ts_type = "any")]
+    pub data: Option<DaemonValue>,
     pub code: Option<DaemonErrorCode>,
     pub message: Option<String>,
 }
@@ -80,6 +82,8 @@ type EventCallback = ThreadsafeFunction<
 #[napi]
 pub struct NativeDaemonClient {
     client: DaemonClient,
+    /// The last `{ projectGraph, sourceMaps }` the daemon sent.
+    graph: Mutex<Option<Arc<DaemonValue>>>,
 }
 
 /// One registration; `unsubscribe` ends it.
@@ -125,281 +129,307 @@ impl NativeDaemonClient {
         };
         Ok(Self {
             client: DaemonClient::new(client_options(options)?, hooks),
+            graph: Mutex::new(None),
         })
     }
 
-    #[napi]
-    pub async fn request_shutdown(&self) -> Result<()> {
-        self.call::<Value>(DaemonRequest::RequestShutdown, None)
+    #[napi(ts_return_type = "Promise<void>")]
+    pub async fn request_shutdown(&self) -> Result<Reply<()>> {
+        self.call::<DaemonValue>(DaemonRequest::RequestShutdown, None)
             .await
-            .map(drop)
+            .map(|reply| reply.map(drop))
     }
 
-    /// `{ projectGraph, sourceMaps }` as JSON.
-    #[napi]
+    /// Kept until the next one, for hashing to read without a copy from JS.
+    #[napi(
+        ts_return_type = "Promise<{ projectGraph: import('../config/project-graph').ProjectGraph; sourceMaps: import('../project-graph/utils/project-configuration/source-maps').ConfigurationSourceMaps }>"
+    )]
     pub async fn get_project_graph_and_source_maps(
         &self,
         #[napi(ts_arg_type = "(message: string) => void")] on_progress: Option<ProgressCallback>,
-    ) -> Result<String> {
-        self.call_json(DaemonRequest::RequestProjectGraph, on_progress)
-            .await
+    ) -> Result<Reply<SharedValue>> {
+        let reply = self
+            .call::<DaemonValue>(DaemonRequest::RequestProjectGraph, on_progress)
+            .await?;
+        Ok(reply.map(|graph| {
+            let graph = Arc::new(graph);
+            *self.graph.lock().expect("graph lock") = Some(graph.clone());
+            SharedValue(graph)
+        }))
     }
 
-    /// The hashes as JSON.
-    #[napi]
-    pub async fn hash_tasks(&self, request: NativeHashTasksRequest) -> Result<String> {
+    #[napi(ts_return_type = "Promise<Array<import('../hasher/task-hasher').Hash>>")]
+    pub async fn hash_tasks(&self, request: NativeHashTasksRequest) -> Result<Reply<DaemonValue>> {
         let request = DaemonRequest::HashTasks {
-            runner_options: json(&request.runner_options)?,
+            runner_options: request.runner_options,
             task_envs: request.task_envs,
-            tasks: json(&request.tasks)?,
-            task_graph: json(&request.task_graph)?,
+            tasks: request.tasks,
+            task_graph: request.task_graph,
             cwd: request.cwd,
             collect_inputs: request.collect_inputs,
             ultracache_configurations_version: request.ultracache_configurations_version,
-        };
-        self.call_json(request, None).await
-    }
-
-    /// The hashes by task id as JSON.
-    #[napi]
-    pub async fn hash_tasks_upfront(&self, request: NativeHashTasksRequest) -> Result<String> {
-        let request = DaemonRequest::HashTasksUpfront {
-            runner_options: json(&request.runner_options)?,
-            task_envs: request.task_envs,
-            tasks: json(&request.tasks)?,
-            task_graph: json(&request.task_graph)?,
-            cwd: request.cwd,
-            collect_inputs: request.collect_inputs,
-            ultracache_configurations_version: request.ultracache_configurations_version,
-        };
-        self.call_json(request, None).await
-    }
-
-    /// `data` and the result are JSON.
-    #[napi]
-    pub async fn process_in_background(
-        &self,
-        require_path: String,
-        data: String,
-    ) -> Result<String> {
-        let request = DaemonRequest::ProcessInBackground {
-            require_path,
-            data: json(&data)?,
-        };
-        self.call_json(request, None).await
-    }
-
-    /// `entries` is JSON.
-    #[napi]
-    pub async fn record_outputs_hash_batch(&self, entries: String) -> Result<()> {
-        let request = DaemonRequest::RecordOutputsHashBatch {
-            data: json(&entries)?,
-        };
-        self.call::<Value>(request, None).await.map(drop)
-    }
-
-    /// `entries` is JSON.
-    #[napi]
-    pub async fn outputs_hashes_match_batch(&self, entries: String) -> Result<Vec<bool>> {
-        let request = DaemonRequest::OutputsHashesMatchBatch {
-            data: json(&entries)?,
         };
         self.call(request, None).await
     }
 
-    #[napi]
+    #[napi(ts_return_type = "Promise<Record<string, import('../hasher/task-hasher').Hash>>")]
+    pub async fn hash_tasks_upfront(
+        &self,
+        request: NativeHashTasksRequest,
+    ) -> Result<Reply<DaemonValue>> {
+        let request = DaemonRequest::HashTasksUpfront {
+            runner_options: request.runner_options,
+            task_envs: request.task_envs,
+            tasks: request.tasks,
+            task_graph: request.task_graph,
+            cwd: request.cwd,
+            collect_inputs: request.collect_inputs,
+            ultracache_configurations_version: request.ultracache_configurations_version,
+        };
+        self.call(request, None).await
+    }
+
+    #[napi(ts_return_type = "Promise<any>")]
+    pub async fn process_in_background(
+        &self,
+        require_path: String,
+        #[napi(ts_arg_type = "any")] data: DaemonValue,
+    ) -> Result<Reply<DaemonValue>> {
+        self.call(
+            DaemonRequest::ProcessInBackground { require_path, data },
+            None,
+        )
+        .await
+    }
+
+    #[napi(ts_return_type = "Promise<void>")]
+    pub async fn record_outputs_hash_batch(
+        &self,
+        #[napi(ts_arg_type = "Array<TaskOutputs>")] entries: DaemonValue,
+    ) -> Result<Reply<()>> {
+        self.call::<DaemonValue>(
+            DaemonRequest::RecordOutputsHashBatch { data: entries },
+            None,
+        )
+        .await
+        .map(|reply| reply.map(drop))
+    }
+
+    #[napi(ts_return_type = "Promise<Array<boolean>>")]
+    pub async fn outputs_hashes_match_batch(
+        &self,
+        #[napi(ts_arg_type = "Array<TaskOutputs>")] entries: DaemonValue,
+    ) -> Result<Reply<Vec<bool>>> {
+        self.call(
+            DaemonRequest::OutputsHashesMatchBatch { data: entries },
+            None,
+        )
+        .await
+    }
+
+    #[napi(ts_return_type = "Promise<Array<string>>")]
     pub async fn glob(
         &self,
         globs: Vec<String>,
         exclude: Option<Vec<String>>,
-    ) -> Result<Vec<String>> {
+    ) -> Result<Reply<Vec<String>>> {
         self.call(DaemonRequest::Glob { globs, exclude }, None)
             .await
     }
 
-    #[napi]
+    #[napi(ts_return_type = "Promise<Array<Array<string>>>")]
     pub async fn multi_glob(
         &self,
         globs: Vec<String>,
         exclude: Option<Vec<String>>,
-    ) -> Result<Vec<Vec<String>>> {
+    ) -> Result<Reply<Vec<Vec<String>>>> {
         self.call(DaemonRequest::MultiGlob { globs, exclude }, None)
             .await
     }
 
-    /// `plugins` is JSON.
-    #[napi]
-    pub async fn glob_plugin_files(&self, plugins: String) -> Result<Vec<Vec<String>>> {
-        let request = DaemonRequest::GlobPluginFiles {
-            plugins: json(&plugins)?,
-        };
-        self.call(request, None).await
-    }
-
-    /// The file data as JSON.
-    #[napi]
-    pub async fn get_workspace_context_file_data(&self) -> Result<String> {
-        self.call_json(DaemonRequest::GetContextFileData, None)
+    #[napi(ts_return_type = "Promise<Array<Array<string>>>")]
+    pub async fn glob_plugin_files(
+        &self,
+        #[napi(ts_arg_type = "Array<PluginGlobs>")] plugins: DaemonValue,
+    ) -> Result<Reply<Vec<Vec<String>>>> {
+        self.call(DaemonRequest::GlobPluginFiles { plugins }, None)
             .await
     }
 
-    /// The workspace files as JSON.
-    #[napi]
+    #[napi(ts_return_type = "Promise<Array<import('../config/project-graph').FileData>>")]
+    pub async fn get_workspace_context_file_data(&self) -> Result<Reply<DaemonValue>> {
+        self.call(DaemonRequest::GetContextFileData, None).await
+    }
+
+    #[napi(ts_return_type = "Promise<NxWorkspaceFiles>")]
     pub async fn get_workspace_files(
         &self,
         project_root_map: HashMap<String, String>,
-    ) -> Result<String> {
-        self.call_json(
+    ) -> Result<Reply<DaemonValue>> {
+        self.call(
             DaemonRequest::GetNxWorkspaceFiles { project_root_map },
             None,
         )
         .await
     }
 
-    #[napi]
-    pub async fn get_files_in_directory(&self, dir: String) -> Result<Vec<String>> {
+    #[napi(ts_return_type = "Promise<Array<string>>")]
+    pub async fn get_files_in_directory(&self, dir: String) -> Result<Reply<Vec<String>>> {
         self.call(DaemonRequest::GetFilesInDirectory { dir }, None)
             .await
     }
 
-    #[napi]
+    #[napi(ts_return_type = "Promise<string>")]
     pub async fn hash_glob(
         &self,
         globs: Vec<String>,
         exclude: Option<Vec<String>>,
-    ) -> Result<String> {
+    ) -> Result<Reply<String>> {
         self.call(DaemonRequest::HashGlob { globs, exclude }, None)
             .await
     }
 
-    #[napi]
-    pub async fn hash_multi_glob(&self, glob_groups: Vec<Vec<String>>) -> Result<Vec<String>> {
+    #[napi(ts_return_type = "Promise<Array<string>>")]
+    pub async fn hash_multi_glob(
+        &self,
+        glob_groups: Vec<Vec<String>>,
+    ) -> Result<Reply<Vec<String>>> {
         self.call(DaemonRequest::HashMultiGlob { glob_groups }, None)
             .await
     }
 
-    #[napi]
-    pub async fn get_flaky_tasks(&self, hashes: Vec<String>) -> Result<Vec<String>> {
+    #[napi(ts_return_type = "Promise<Array<string>>")]
+    pub async fn get_flaky_tasks(&self, hashes: Vec<String>) -> Result<Reply<Vec<String>>> {
         self.call(DaemonRequest::GetFlakyTasks { hashes }, None)
             .await
     }
 
-    /// `targets` is JSON.
-    #[napi]
+    #[napi(ts_return_type = "Promise<Record<string, number>>")]
     pub async fn get_estimated_task_timings(
         &self,
-        targets: String,
-    ) -> Result<HashMap<String, f64>> {
-        let request = DaemonRequest::GetEstimatedTaskTimings {
-            targets: json(&targets)?,
-        };
-        self.call(request, None).await
-    }
-
-    /// `task_runs` is JSON.
-    #[napi]
-    pub async fn record_task_runs(&self, task_runs: String) -> Result<()> {
-        let request = DaemonRequest::RecordTaskRuns {
-            task_runs: json(&task_runs)?,
-        };
-        self.call::<Value>(request, None).await.map(drop)
-    }
-
-    /// The changes as JSON.
-    #[napi]
-    pub async fn get_sync_generator_changes(&self, generators: Vec<String>) -> Result<String> {
-        self.call_json(DaemonRequest::GetSyncGeneratorChanges { generators }, None)
+        #[napi(ts_arg_type = "Array<TaskTarget>")] targets: DaemonValue,
+    ) -> Result<Reply<HashMap<String, f64>>> {
+        self.call(DaemonRequest::GetEstimatedTaskTimings { targets }, None)
             .await
     }
 
-    /// The result as JSON.
-    #[napi]
+    #[napi(ts_return_type = "Promise<void>")]
+    pub async fn record_task_runs(
+        &self,
+        #[napi(ts_arg_type = "Array<TaskRun>")] task_runs: DaemonValue,
+    ) -> Result<Reply<()>> {
+        self.call::<DaemonValue>(DaemonRequest::RecordTaskRuns { task_runs }, None)
+            .await
+            .map(|reply| reply.map(drop))
+    }
+
+    #[napi(
+        ts_return_type = "Promise<Array<import('../utils/sync-generators').SyncGeneratorRunResult>>"
+    )]
+    pub async fn get_sync_generator_changes(
+        &self,
+        generators: Vec<String>,
+    ) -> Result<Reply<DaemonValue>> {
+        self.call(DaemonRequest::GetSyncGeneratorChanges { generators }, None)
+            .await
+    }
+
+    #[napi(
+        ts_return_type = "Promise<import('../utils/sync-generators').FlushSyncGeneratorChangesResult>"
+    )]
     pub async fn flush_sync_generator_changes_to_disk(
         &self,
         generators: Vec<String>,
-    ) -> Result<String> {
-        self.call_json(
+    ) -> Result<Reply<DaemonValue>> {
+        self.call(
             DaemonRequest::ClearCachedSyncGeneratorChanges { generators },
             None,
         )
         .await
     }
 
-    #[napi]
-    pub async fn get_registered_sync_generators(&self) -> Result<RegisteredSyncGenerators> {
+    #[napi(ts_return_type = "Promise<RegisteredSyncGenerators>")]
+    pub async fn get_registered_sync_generators(&self) -> Result<Reply<RegisteredSyncGenerators>> {
         self.call(DaemonRequest::GetRegisteredSyncGenerators, None)
             .await
     }
 
-    /// The capabilities as JSON.
-    #[napi]
-    pub async fn get_plugin_capabilities(&self) -> Result<String> {
-        self.call_json(DaemonRequest::GetPluginCapabilities, None)
+    #[napi(
+        ts_return_type = "Promise<Array<import('../project-graph/plugins/nx-plugin-capabilities').NxPluginCapabilities>>"
+    )]
+    pub async fn get_plugin_capabilities(&self) -> Result<Reply<DaemonValue>> {
+        self.call(DaemonRequest::GetPluginCapabilities, None).await
+    }
+
+    #[napi(ts_return_type = "Promise<SelectAffectedTasksResponse>")]
+    pub async fn select_affected_tasks(
+        &self,
+        #[napi(
+            ts_arg_type = "import('../project-graph/affected/affected-tasks').AffectedTasksRequest"
+        )]
+        request: DaemonValue,
+        #[napi(ts_arg_type = "(message: string) => void")] on_progress: Option<ProgressCallback>,
+    ) -> Result<Reply<DaemonValue>> {
+        self.call(DaemonRequest::SelectAffectedTasks { request }, on_progress)
             .await
     }
 
-    /// `request` and the result are JSON.
-    #[napi]
-    pub async fn select_affected_tasks(
-        &self,
-        request: String,
-        #[napi(ts_arg_type = "(message: string) => void")] on_progress: Option<ProgressCallback>,
-    ) -> Result<String> {
-        let request = DaemonRequest::SelectAffectedTasks {
-            request: json(&request)?,
-        };
-        self.call_json(request, on_progress).await
-    }
-
-    #[napi]
+    #[napi(ts_return_type = "Promise<void>")]
     pub async fn update_workspace_context(
         &self,
         created_files: Vec<String>,
         updated_files: Vec<String>,
         deleted_files: Vec<String>,
-    ) -> Result<()> {
+    ) -> Result<Reply<()>> {
         let request = DaemonRequest::UpdateWorkspaceContext {
             created_files,
             updated_files,
             deleted_files,
         };
-        self.call::<Value>(request, None).await.map(drop)
+        self.call::<DaemonValue>(request, None)
+            .await
+            .map(|reply| reply.map(drop))
     }
 
-    /// `context` and the result are JSON.
-    #[napi]
-    pub async fn run_pre_tasks_execution(&self, context: String) -> Result<String> {
-        let request = DaemonRequest::PreTasksExecution {
-            context: json(&context)?,
-        };
-        self.call_json(request, None).await
+    #[napi(ts_return_type = "Promise<Array<NodeJS.ProcessEnv>>")]
+    pub async fn run_pre_tasks_execution(
+        &self,
+        #[napi(ts_arg_type = "import('../project-graph/plugins').PreTasksExecutionContext")]
+        context: DaemonValue,
+    ) -> Result<Reply<DaemonValue>> {
+        self.call(DaemonRequest::PreTasksExecution { context }, None)
+            .await
     }
 
-    #[napi]
-    pub async fn should_run_post_tasks_execution(&self) -> Result<bool> {
+    #[napi(ts_return_type = "Promise<boolean>")]
+    pub async fn should_run_post_tasks_execution(&self) -> Result<Reply<bool>> {
         self.call(DaemonRequest::ShouldRunPostTasksExecution, None)
             .await
     }
 
-    /// `context` is JSON.
-    #[napi]
-    pub async fn run_post_tasks_execution(&self, context: String) -> Result<()> {
-        let request = DaemonRequest::PostTasksExecution {
-            context: json(&context)?,
-        };
-        self.call::<Value>(request, None).await.map(drop)
+    #[napi(ts_return_type = "Promise<void>")]
+    pub async fn run_post_tasks_execution(
+        &self,
+        #[napi(
+            ts_arg_type = "import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext"
+        )]
+        context: DaemonValue,
+    ) -> Result<Reply<()>> {
+        self.call::<DaemonValue>(DaemonRequest::PostTasksExecution { context }, None)
+            .await
+            .map(|reply| reply.map(drop))
     }
 
-    #[napi]
-    pub async fn get_nx_console_status(&self) -> Result<NxConsoleStatusResponse> {
+    #[napi(ts_return_type = "Promise<NxConsoleStatusResponse>")]
+    pub async fn get_nx_console_status(&self) -> Result<Reply<NxConsoleStatusResponse>> {
         self.call(DaemonRequest::GetNxConsoleStatus, None).await
     }
 
-    #[napi]
+    #[napi(ts_return_type = "Promise<SetNxConsolePreferenceAndInstallResponse>")]
     pub async fn set_nx_console_preference_and_install(
         &self,
         preference: bool,
-    ) -> Result<SetNxConsolePreferenceAndInstallResponse> {
+    ) -> Result<Reply<SetNxConsolePreferenceAndInstallResponse>> {
         self.call(
             DaemonRequest::SetNxConsolePreferenceAndInstall { preference },
             None,
@@ -407,33 +437,35 @@ impl NativeDaemonClient {
         .await
     }
 
-    #[napi]
-    pub async fn get_configure_ai_agents_status(&self) -> Result<ConfigureAiAgentsStatusResponse> {
+    #[napi(ts_return_type = "Promise<ConfigureAiAgentsStatusResponse>")]
+    pub async fn get_configure_ai_agents_status(
+        &self,
+    ) -> Result<Reply<ConfigureAiAgentsStatusResponse>> {
         self.call(DaemonRequest::GetConfigureAiAgentsStatus, None)
             .await
     }
 
-    #[napi]
+    #[napi(ts_return_type = "Promise<ResetConfigureAiAgentsStatusResponse>")]
     pub async fn reset_configure_ai_agents_status(
         &self,
-    ) -> Result<ResetConfigureAiAgentsStatusResponse> {
+    ) -> Result<Reply<ResetConfigureAiAgentsStatusResponse>> {
         self.call(DaemonRequest::ResetConfigureAiAgentsStatus, None)
             .await
     }
 
-    #[napi]
-    pub async fn is_server_available(&self) -> Result<bool> {
-        self.client.is_server_available().await.map_err(to_napi)
+    #[napi(ts_return_type = "Promise<boolean>")]
+    pub async fn is_server_available(&self) -> Result<Reply<bool>> {
+        Ok(Reply(self.client.is_server_available().await))
     }
 
-    #[napi]
-    pub async fn start_in_background(&self) -> Result<u32> {
-        self.client.start_in_background().await.map_err(to_napi)
+    #[napi(ts_return_type = "Promise<number>")]
+    pub async fn start_in_background(&self) -> Result<Reply<u32>> {
+        Ok(Reply(self.client.start_in_background().await))
     }
 
-    #[napi]
-    pub fn stop(&self) -> Result<()> {
-        self.client.stop().map_err(to_napi)
+    #[napi(ts_return_type = "void")]
+    pub fn stop(&self) -> Reply<()> {
+        Reply(self.client.stop())
     }
 
     #[napi]
@@ -442,35 +474,35 @@ impl NativeDaemonClient {
     }
 
     /// Resolves once the daemon acknowledges the registration.
-    #[napi]
+    #[napi(ts_return_type = "Promise<NativeDaemonSubscription>")]
     pub async fn register_file_watcher(
         &self,
-        config: String,
+        #[napi(ts_arg_type = "FileWatcherConfig")] config: DaemonValue,
         #[napi(ts_arg_type = "(event: NativeDaemonSubscriptionEvent) => void")]
         callback: EventCallback,
-    ) -> Result<NativeDaemonSubscription> {
-        let config =
-            serde_json::from_str(&config).map_err(|e| to_napi(DaemonClientError::Json(e)))?;
+    ) -> Result<Reply<NativeDaemonSubscription>> {
+        let config = match config.deserialize_into() {
+            Ok(config) => config,
+            Err(e) => return Ok(Reply(Err(DaemonClientError::Json(e)))),
+        };
         let handle = self
             .client
             .register_file_watcher(config, forward(callback))
-            .await
-            .map_err(to_napi)?;
-        Ok(NativeDaemonSubscription { handle })
+            .await;
+        Ok(Reply(handle).map(|handle| NativeDaemonSubscription { handle }))
     }
 
-    #[napi]
+    #[napi(ts_return_type = "Promise<NativeDaemonSubscription>")]
     pub async fn register_project_graph_listener(
         &self,
         #[napi(ts_arg_type = "(event: NativeDaemonSubscriptionEvent) => void")]
         callback: EventCallback,
-    ) -> Result<NativeDaemonSubscription> {
+    ) -> Result<Reply<NativeDaemonSubscription>> {
         let handle = self
             .client
             .register_project_graph_listener(forward(callback))
-            .await
-            .map_err(to_napi)?;
-        Ok(NativeDaemonSubscription { handle })
+            .await;
+        Ok(Reply(handle).map(|handle| NativeDaemonSubscription { handle }))
     }
 }
 
@@ -479,23 +511,96 @@ impl NativeDaemonClient {
         &self,
         request: DaemonRequest,
         on_progress: Option<ProgressCallback>,
-    ) -> Result<T> {
-        self.client
-            .request(request, on_progress.map(progress_handler))
-            .await
-            .map_err(to_napi)
+    ) -> Result<Reply<T>> {
+        Ok(Reply(
+            self.client
+                .request(request, on_progress.map(progress_handler))
+                .await,
+        ))
+    }
+}
+
+/// What a call settles with. It is converted on the JS thread, so a failure
+/// rejects with an `Error` that carries its `DaemonErrorDetails` as fields.
+pub struct Reply<T>(std::result::Result<T, DaemonClientError>);
+
+impl<T> Reply<T> {
+    fn map<U>(self, f: impl FnOnce(T) -> U) -> Reply<U> {
+        Reply(self.0.map(f))
+    }
+}
+
+impl<T> TypeName for Reply<T> {
+    fn type_name() -> &'static str {
+        "Reply"
     }
 
-    async fn call_json(
-        &self,
-        request: DaemonRequest,
-        on_progress: Option<ProgressCallback>,
-    ) -> Result<String> {
-        self.client
-            .request_json(request, on_progress.map(progress_handler))
-            .await
-            .map_err(to_napi)
+    fn value_type() -> ValueType {
+        ValueType::Unknown
     }
+}
+
+impl<T: ToNapiValue> ToNapiValue for Reply<T> {
+    unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
+        match val.0 {
+            Ok(value) => unsafe { T::to_napi_value(env, value) },
+            Err(error) => Err(unsafe { js_error(env, error_details(error))? }),
+        }
+    }
+}
+
+/// What JS rebuilds the TS client's error from.
+fn error_details(error: DaemonClientError) -> DaemonErrorDetails {
+    let mut details = DaemonErrorDetails {
+        code: error.code(),
+        message: error.to_string(),
+        socket_path: None,
+        detail: None,
+        tail: None,
+        daemon_error: None,
+    };
+    match error {
+        DaemonClientError::Connect {
+            socket_path,
+            message,
+            ..
+        } => {
+            details.socket_path = Some(socket_path.to_string_lossy().into_owned());
+            details.detail = Some(message);
+        }
+        DaemonClientError::Deserialize { tail, .. } => details.tail = Some(tail),
+        DaemonClientError::Daemon(error) => {
+            details.daemon_error = serde_json::from_str(&error).ok();
+        }
+        _ => {}
+    }
+    details
+}
+
+/// An `Error` with the details as fields, wrapped so napi rejects with it.
+unsafe fn js_error(env: napi::sys::napi_env, details: DaemonErrorDetails) -> Result<napi::Error> {
+    use napi::sys;
+    let code = unsafe { <&str>::to_napi_value(env, <&str>::from(details.code))? };
+    let message = unsafe { String::to_napi_value(env, details.message)? };
+    let mut error = std::ptr::null_mut();
+    check_status!(unsafe { sys::napi_create_error(env, code, message, &mut error) })?;
+    let fields = [
+        (c"socketPath", details.socket_path.map(DaemonValue::String)),
+        (c"detail", details.detail.map(DaemonValue::String)),
+        (c"tail", details.tail.map(DaemonValue::String)),
+        (c"daemonError", details.daemon_error),
+    ];
+    for (name, value) in fields {
+        if let Some(value) = value {
+            let value = unsafe { DaemonValue::to_napi_value(env, value)? };
+            check_status!(unsafe {
+                sys::napi_set_named_property(env, error, name.as_ptr(), value)
+            })?;
+        }
+    }
+    Ok(napi::Error::from(unsafe {
+        Unknown::from_napi_value(env, error)?
+    }))
 }
 
 fn progress_handler(callback: ProgressCallback) -> ProgressHandler {
@@ -504,8 +609,23 @@ fn progress_handler(callback: ProgressCallback) -> ProgressHandler {
     })
 }
 
-fn json(text: &str) -> Result<Value> {
-    serde_json::from_str(text).map_err(|e| to_napi(DaemonClientError::Json(e)))
+/// A value the client keeps, converted to JS without a copy.
+pub struct SharedValue(Arc<DaemonValue>);
+
+impl TypeName for SharedValue {
+    fn type_name() -> &'static str {
+        "DaemonValue"
+    }
+
+    fn value_type() -> ValueType {
+        ValueType::Unknown
+    }
+}
+
+impl ToNapiValue for SharedValue {
+    unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
+        unsafe { <&DaemonValue>::to_napi_value(env, &val.0) }
+    }
 }
 
 /// Options built from what JS passes: Node runs the daemon script from the
@@ -556,7 +676,7 @@ fn forward(callback: EventCallback) -> super::subscription::SubscriptionCallback
 /// A data event's frame that does not parse becomes an error event.
 fn to_js_event(event: SubscriptionEvent) -> NativeDaemonSubscriptionEvent {
     let (kind, data, code, message) = match event {
-        SubscriptionEvent::Data(data) => match String::from_utf8(data) {
+        SubscriptionEvent::Data(data) => match serde_json::from_slice::<DaemonValue>(&data) {
             Ok(data) => ("data", Some(data), None, None),
             Err(error) => (
                 "error",
@@ -577,37 +697,6 @@ fn to_js_event(event: SubscriptionEvent) -> NativeDaemonSubscriptionEvent {
         code,
         message,
     }
-}
-
-/// The error's details as JSON, for `native-client.ts` to rebuild the error
-/// the TS client throws.
-fn to_napi(error: DaemonClientError) -> napi::Error {
-    let mut details = DaemonErrorDetails {
-        code: error.code(),
-        message: error.to_string(),
-        socket_path: None,
-        detail: None,
-        tail: None,
-    };
-    match &error {
-        DaemonClientError::Connect {
-            socket_path,
-            message,
-            ..
-        } => {
-            details.socket_path = Some(socket_path.to_string_lossy().into_owned());
-            details.detail = Some(message.clone());
-        }
-        DaemonClientError::Deserialize { tail, .. } => {
-            details.tail = Some(tail.clone());
-        }
-        DaemonClientError::Daemon(error) => {
-            details.detail = Some(error.clone());
-        }
-        _ => {}
-    }
-    let details = serde_json::to_string(&details).expect("error details serialize");
-    napi::Error::new(Status::GenericFailure, details)
 }
 
 #[cfg(test)]
@@ -650,7 +739,10 @@ mod tests {
         let event = to_js_event(SubscriptionEvent::Data(br#"{"projectGraph":{}}"#.to_vec()));
 
         assert_eq!(event.kind, "data");
-        assert_eq!(event.data.as_deref(), Some(r#"{"projectGraph":{}}"#));
+        assert_eq!(
+            event.data.unwrap().get("projectGraph"),
+            Some(&DaemonValue::Object(Default::default()))
+        );
     }
 
     #[test]
@@ -662,13 +754,9 @@ mod tests {
         assert!(event.data.is_none());
     }
 
-    fn details(error: DaemonClientError) -> DaemonErrorDetails {
-        serde_json::from_str(&to_napi(error).reason).unwrap()
-    }
-
     #[test]
     fn error_details_carry_what_the_ts_client_rebuilds_from() {
-        let refused = details(DaemonClientError::Connect {
+        let refused = error_details(DaemonClientError::Connect {
             socket_path: PathBuf::from("/s/d.sock"),
             failure: super::super::error::ConnectFailure::PermissionDenied,
             message: "EACCES".into(),
@@ -677,19 +765,23 @@ mod tests {
         assert_eq!(refused.socket_path.as_deref(), Some("/s/d.sock"));
         assert_eq!(refused.detail.as_deref(), Some("EACCES"));
 
-        let unreadable = details(DaemonClientError::Deserialize {
+        let unreadable = error_details(DaemonClientError::Deserialize {
             message: "expected value".into(),
             tail: "{nope".into(),
         });
         assert_eq!(unreadable.tail.as_deref(), Some("{nope"));
 
-        let answered = details(DaemonClientError::Daemon(
+        let answered = error_details(DaemonClientError::Daemon(
             json!({ "name": "DaemonProjectGraphError" }).to_string(),
         ));
         assert_eq!(answered.code, DaemonErrorCode::DaemonError);
         assert_eq!(
-            serde_json::from_str::<Value>(answered.detail.as_deref().unwrap()).unwrap(),
-            json!({ "name": "DaemonProjectGraphError" })
+            answered
+                .daemon_error
+                .unwrap()
+                .get("name")
+                .and_then(DaemonValue::as_str),
+            Some("DaemonProjectGraphError")
         );
     }
 

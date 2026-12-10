@@ -2595,6 +2595,7 @@ dependencies = [
  "hashbrown 0.14.5",
  "hickory-resolver",
  "ignore",
+ "indexmap",
  "insta",
  "interprocess",
  "itertools 0.10.5",

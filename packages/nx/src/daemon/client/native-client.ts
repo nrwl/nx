@@ -97,12 +97,6 @@ export class NativeDaemonClient implements DaemonClient {
     }
   }
 
-  private async parsed<T>(
-    send: (binding: NativeBinding) => Promise<string>
-  ): Promise<T> {
-    return JSON.parse(await this.call(send));
-  }
-
   enabled(): boolean {
     return this.enablement.enabled();
   }
@@ -147,7 +141,7 @@ export class NativeDaemonClient implements DaemonClient {
   }> {
     return projectGraphFromDaemon(() =>
       withGraphSpinner((spinner) =>
-        this.parsed((b) =>
+        this.call((b) =>
           b.getProjectGraphAndSourceMaps((m) => spinner.setMessage(m))
         )
       )
@@ -172,7 +166,7 @@ export class NativeDaemonClient implements DaemonClient {
       collectInputs,
       ultracacheConfigurationsVersion
     );
-    return this.parsed((b) => b.hashTasks(request));
+    return this.call((b) => b.hashTasks(request));
   }
 
   hashTasksUpfront(
@@ -193,7 +187,7 @@ export class NativeDaemonClient implements DaemonClient {
       collectInputs,
       ultracacheConfigurationsVersion
     );
-    return this.parsed((b) => b.hashTasksUpfront(request));
+    return this.call((b) => b.hashTasksUpfront(request));
   }
 
   async registerFileWatcher(
@@ -204,9 +198,7 @@ export class NativeDaemonClient implements DaemonClient {
       this.getProjectGraphAndSourceMaps()
     );
     return this.subscribe((b) =>
-      b.registerFileWatcher(JSON.stringify(config), (event) =>
-        forward(event, callback)
-      )
+      b.registerFileWatcher(config, (event) => forward(event, callback))
     );
   }
 
@@ -226,17 +218,15 @@ export class NativeDaemonClient implements DaemonClient {
   }
 
   processInBackground(requirePath: string, data: any): Promise<any> {
-    return this.parsed((b) =>
-      b.processInBackground(requirePath, JSON.stringify(data ?? null))
-    );
+    return this.call((b) => b.processInBackground(requirePath, data ?? null));
   }
 
   recordOutputsHashBatch(entries: TaskOutputs[]): Promise<void> {
-    return this.call((b) => b.recordOutputsHashBatch(JSON.stringify(entries)));
+    return this.call((b) => b.recordOutputsHashBatch(entries));
   }
 
   outputsHashesMatchBatch(entries: TaskOutputs[]): Promise<boolean[]> {
-    return this.call((b) => b.outputsHashesMatchBatch(JSON.stringify(entries)));
+    return this.call((b) => b.outputsHashesMatchBatch(entries));
   }
 
   glob(globs: string[], exclude?: string[]): Promise<string[]> {
@@ -248,17 +238,17 @@ export class NativeDaemonClient implements DaemonClient {
   }
 
   globPluginFiles(plugins: PluginGlobs[]): Promise<string[][]> {
-    return this.call((b) => b.globPluginFiles(JSON.stringify(plugins)));
+    return this.call((b) => b.globPluginFiles(plugins));
   }
 
   getWorkspaceContextFileData(): Promise<FileData[]> {
-    return this.parsed((b) => b.getWorkspaceContextFileData());
+    return this.call((b) => b.getWorkspaceContextFileData());
   }
 
   getWorkspaceFiles(
     projectRootMap: Record<string, string>
   ): Promise<NxWorkspaceFiles> {
-    return this.parsed((b) => b.getWorkspaceFiles(projectRootMap));
+    return this.call((b) => b.getWorkspaceFiles(projectRootMap));
   }
 
   getFilesInDirectory(dir: string): Promise<string[]> {
@@ -280,23 +270,23 @@ export class NativeDaemonClient implements DaemonClient {
   getEstimatedTaskTimings(
     targets: TaskTarget[]
   ): Promise<Record<string, number>> {
-    return this.call((b) => b.getEstimatedTaskTimings(JSON.stringify(targets)));
+    return this.call((b) => b.getEstimatedTaskTimings(targets));
   }
 
   recordTaskRuns(taskRuns: TaskRun[]): Promise<void> {
-    return this.call((b) => b.recordTaskRuns(JSON.stringify(taskRuns)));
+    return this.call((b) => b.recordTaskRuns(taskRuns));
   }
 
   getSyncGeneratorChanges(
     generators: string[]
   ): Promise<SyncGeneratorRunResult[]> {
-    return this.parsed((b) => b.getSyncGeneratorChanges(generators));
+    return this.call((b) => b.getSyncGeneratorChanges(generators));
   }
 
   flushSyncGeneratorChangesToDisk(
     generators: string[]
   ): Promise<FlushSyncGeneratorChangesResult> {
-    return this.parsed((b) => b.flushSyncGeneratorChangesToDisk(generators));
+    return this.call((b) => b.flushSyncGeneratorChangesToDisk(generators));
   }
 
   getRegisteredSyncGenerators(): Promise<{
@@ -307,17 +297,15 @@ export class NativeDaemonClient implements DaemonClient {
   }
 
   getPluginCapabilities(): Promise<NxPluginCapabilities[]> {
-    return this.parsed((b) => b.getPluginCapabilities());
+    return this.call((b) => b.getPluginCapabilities());
   }
 
   selectAffectedTasks(
     request: AffectedTasksRequest
   ): Promise<SelectAffectedTasksResponse> {
     return withGraphSpinner((spinner) =>
-      this.parsed((b) =>
-        b.selectAffectedTasks(JSON.stringify(request), (m) =>
-          spinner.setMessage(m)
-        )
+      this.call((b) =>
+        b.selectAffectedTasks(request, (m) => spinner.setMessage(m))
       )
     );
   }
@@ -335,7 +323,7 @@ export class NativeDaemonClient implements DaemonClient {
   runPreTasksExecution(
     context: PreTasksExecutionContext
   ): Promise<NodeJS.ProcessEnv[]> {
-    return this.parsed((b) => b.runPreTasksExecution(JSON.stringify(context)));
+    return this.call((b) => b.runPreTasksExecution(context));
   }
 
   shouldRunPostTasksExecution(): Promise<boolean> {
@@ -345,7 +333,7 @@ export class NativeDaemonClient implements DaemonClient {
   runPostTasksExecution(
     context: MaybeStubbedPostTasksExecutionContext
   ): Promise<void> {
-    return this.call((b) => b.runPostTasksExecution(JSON.stringify(context)));
+    return this.call((b) => b.runPostTasksExecution(context));
   }
 
   getNxConsoleStatus() {
@@ -370,9 +358,9 @@ function hashTasksRequest(
 ): NativeHashTasksRequest {
   const payload = hashTasksPayload(...args);
   return {
-    runnerOptions: JSON.stringify(payload.runnerOptions ?? null),
-    tasks: JSON.stringify(payload.tasks),
-    taskGraph: JSON.stringify(payload.taskGraph),
+    runnerOptions: payload.runnerOptions ?? null,
+    tasks: payload.tasks,
+    taskGraph: payload.taskGraph,
     taskEnvs: payload.taskEnvs,
     cwd: payload.cwd,
     collectInputs: payload.collectInputs,
@@ -385,15 +373,8 @@ function forward<T>(
   callback: SubscriptionCallback<T>
 ) {
   switch (event.kind) {
-    case 'data': {
-      let data: T;
-      try {
-        data = JSON.parse(event.data!);
-      } catch (e) {
-        return callback(e instanceof Error ? e : new Error(String(e)), null);
-      }
-      return callback(null, data);
-    }
+    case 'data':
+      return callback(null, event.data);
     case 'watcherFailed':
       return callback(new WatcherFailedError(event.message!), null);
     case 'error':
@@ -422,10 +403,13 @@ function mismatchError(code: DaemonErrorCode | undefined): Error | undefined {
 
 /** Rebuilds the error the TS client throws for the same failure. */
 function toClientError(e: unknown): unknown {
-  let details: DaemonErrorDetails;
-  try {
-    details = JSON.parse((e as Error).message);
-  } catch {
+  const details = e as
+    | (Error & Omit<Partial<DaemonErrorDetails>, 'message'>)
+    | undefined;
+  if (
+    typeof details?.code !== 'string' ||
+    !details.code.startsWith('DAEMON_')
+  ) {
     return e;
   }
   const mismatch = mismatchError(details.code);
@@ -435,9 +419,7 @@ function toClientError(e: unknown): unknown {
   switch (details.code) {
     case DaemonErrorCode.DaemonError:
       // Callers read the daemon's error object, e.g. its graph error.
-      return details.detail
-        ? JSON.parse(details.detail)
-        : new Error(details.message);
+      return details.daemonError ?? new Error(details.message);
     case DaemonErrorCode.DaemonConnectPermissionDenied:
       return daemonPermissionException(details.socketPath!, details.detail!);
     case DaemonErrorCode.DaemonConnectNotFound:

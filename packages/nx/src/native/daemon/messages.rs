@@ -7,8 +7,8 @@
 //! domain object (a project graph, a task graph, a plugin context) stay JSON
 //! and are named by their TS type.
 
+use super::value::DaemonValue;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::collections::HashMap;
 
 /// Every message a client sends the daemon, discriminated by `type`.
@@ -41,12 +41,12 @@ pub enum DaemonRequest {
     ForceShutdown,
     HashTasks {
         #[napi(ts_type = "any")]
-        runner_options: Value,
+        runner_options: DaemonValue,
         task_envs: SharedTaskEnvs,
         #[napi(ts_type = "import('../config/task-graph').Task[]")]
-        tasks: Value,
+        tasks: DaemonValue,
         #[napi(ts_type = "import('../config/task-graph').TaskGraph")]
-        task_graph: Value,
+        task_graph: DaemonValue,
         cwd: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         collect_inputs: Option<bool>,
@@ -55,12 +55,12 @@ pub enum DaemonRequest {
     },
     HashTasksUpfront {
         #[napi(ts_type = "any")]
-        runner_options: Value,
+        runner_options: DaemonValue,
         task_envs: SharedTaskEnvs,
         #[napi(ts_type = "import('../config/task-graph').Task[]")]
-        tasks: Value,
+        tasks: DaemonValue,
         #[napi(ts_type = "import('../config/task-graph').TaskGraph")]
-        task_graph: Value,
+        task_graph: DaemonValue,
         cwd: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         collect_inputs: Option<bool>,
@@ -70,15 +70,15 @@ pub enum DaemonRequest {
     ProcessInBackground {
         require_path: String,
         #[napi(ts_type = "any")]
-        data: Value,
+        data: DaemonValue,
     },
     RecordOutputsHashBatch {
         #[napi(ts_type = "TaskOutputs[]")]
-        data: Value,
+        data: DaemonValue,
     },
     OutputsHashesMatchBatch {
         #[napi(ts_type = "TaskOutputs[]")]
-        data: Value,
+        data: DaemonValue,
     },
     Glob {
         globs: Vec<String>,
@@ -92,7 +92,7 @@ pub enum DaemonRequest {
     },
     GlobPluginFiles {
         #[napi(ts_type = "PluginGlobs[]")]
-        plugins: Value,
+        plugins: DaemonValue,
     },
     GetContextFileData,
     GetNxWorkspaceFiles {
@@ -114,11 +114,11 @@ pub enum DaemonRequest {
     },
     GetEstimatedTaskTimings {
         #[napi(ts_type = "TaskTarget[]")]
-        targets: Value,
+        targets: DaemonValue,
     },
     RecordTaskRuns {
         #[napi(ts_type = "TaskRun[]")]
-        task_runs: Value,
+        task_runs: DaemonValue,
     },
     GetSyncGeneratorChanges {
         generators: Vec<String>,
@@ -132,7 +132,7 @@ pub enum DaemonRequest {
         #[napi(
             ts_type = "import('../project-graph/affected/affected-tasks').AffectedTasksRequest"
         )]
-        request: Value,
+        request: DaemonValue,
     },
     UpdateWorkspaceContext {
         created_files: Vec<String>,
@@ -141,13 +141,13 @@ pub enum DaemonRequest {
     },
     PreTasksExecution {
         #[napi(ts_type = "import('../project-graph/plugins').PreTasksExecutionContext")]
-        context: Value,
+        context: DaemonValue,
     },
     PostTasksExecution {
         #[napi(
             ts_type = "import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext"
         )]
-        context: Value,
+        context: DaemonValue,
     },
     ShouldRunPostTasksExecution,
     GetNxConsoleStatus,
@@ -342,15 +342,15 @@ pub struct RegisteredSyncGenerators {
 #[serde(rename_all = "camelCase")]
 pub struct SelectAffectedTasksResponse {
     #[napi(ts_type = "import('../config/project-graph').ProjectGraph")]
-    pub project_graph: Value,
+    pub project_graph: DaemonValue,
     pub affected_task_ids: Vec<String>,
     #[napi(ts_type = "import('../config/task-graph').TaskGraph")]
-    pub task_graph: Value,
+    pub task_graph: DaemonValue,
     #[napi(ts_type = "import('../tasks-runner/run-command').TaskSelection")]
-    pub task_selection: Value,
+    pub task_selection: DaemonValue,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[napi(ts_type = "import('../project-graph/affected/affected-reasons').InternedExplanation")]
-    pub explanation: Option<Value>,
+    pub explanation: Option<DaemonValue>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -372,7 +372,7 @@ pub struct DaemonResponses {
         js_name = "REQUEST_PROJECT_GRAPH",
         ts_type = "{ projectGraph: import('../config/project-graph').ProjectGraph, sourceMaps: import('../project-graph/utils/project-configuration/source-maps').ConfigurationSourceMaps }"
     )]
-    pub request_project_graph: Value,
+    pub request_project_graph: DaemonValue,
     #[napi(js_name = "REQUEST_SHUTDOWN", ts_type = "void")]
     pub request_shutdown: (),
     #[napi(js_name = "FORCE_SHUTDOWN", ts_type = "void")]
@@ -381,14 +381,14 @@ pub struct DaemonResponses {
         js_name = "HASH_TASKS",
         ts_type = "import('../hasher/task-hasher').Hash[]"
     )]
-    pub hash_tasks: Value,
+    pub hash_tasks: DaemonValue,
     #[napi(
         js_name = "HASH_TASKS_UPFRONT",
         ts_type = "Record<string, import('../hasher/task-hasher').Hash>"
     )]
-    pub hash_tasks_upfront: Value,
+    pub hash_tasks_upfront: DaemonValue,
     #[napi(js_name = "PROCESS_IN_BACKGROUND", ts_type = "unknown")]
-    pub process_in_background: Value,
+    pub process_in_background: DaemonValue,
     #[napi(js_name = "RECORD_OUTPUTS_HASH_BATCH", ts_type = "void")]
     pub record_outputs_hash_batch: (),
     #[napi(js_name = "OUTPUTS_HASHES_MATCH_BATCH")]
@@ -403,9 +403,9 @@ pub struct DaemonResponses {
         js_name = "GET_CONTEXT_FILE_DATA",
         ts_type = "import('../config/project-graph').FileData[]"
     )]
-    pub get_context_file_data: Value,
+    pub get_context_file_data: DaemonValue,
     #[napi(js_name = "GET_NX_WORKSPACE_FILES", ts_type = "NxWorkspaceFiles")]
-    pub get_nx_workspace_files: Value,
+    pub get_nx_workspace_files: DaemonValue,
     #[napi(js_name = "GET_FILES_IN_DIRECTORY")]
     pub get_files_in_directory: Vec<String>,
     #[napi(js_name = "HASH_GLOB")]
@@ -422,25 +422,25 @@ pub struct DaemonResponses {
         js_name = "GET_SYNC_GENERATOR_CHANGES",
         ts_type = "import('../utils/sync-generators').SyncGeneratorRunResult[]"
     )]
-    pub get_sync_generator_changes: Value,
+    pub get_sync_generator_changes: DaemonValue,
     #[napi(
         js_name = "CLEAR_CACHED_SYNC_GENERATOR_CHANGES",
         ts_type = "import('../utils/sync-generators').FlushSyncGeneratorChangesResult"
     )]
-    pub clear_cached_sync_generator_changes: Value,
+    pub clear_cached_sync_generator_changes: DaemonValue,
     #[napi(js_name = "GET_REGISTERED_SYNC_GENERATORS")]
     pub get_registered_sync_generators: RegisteredSyncGenerators,
     #[napi(
         js_name = "GET_PLUGIN_CAPABILITIES",
         ts_type = "import('../project-graph/plugins/nx-plugin-capabilities').NxPluginCapabilities[]"
     )]
-    pub get_plugin_capabilities: Value,
+    pub get_plugin_capabilities: DaemonValue,
     #[napi(js_name = "SELECT_AFFECTED_TASKS")]
     pub select_affected_tasks: SelectAffectedTasksResponse,
     #[napi(js_name = "UPDATE_WORKSPACE_CONTEXT", ts_type = "void")]
     pub update_workspace_context: (),
     #[napi(js_name = "PRE_TASKS_EXECUTION", ts_type = "NodeJS.ProcessEnv[]")]
-    pub pre_tasks_execution: Value,
+    pub pre_tasks_execution: DaemonValue,
     #[napi(js_name = "POST_TASKS_EXECUTION", ts_type = "void")]
     pub post_tasks_execution: (),
     #[napi(js_name = "SHOULD_RUN_POST_TASKS_EXECUTION")]
@@ -506,7 +506,7 @@ pub enum DaemonErrorCode {
     DaemonCallback,
 }
 
-/// A failed call, as the native binding reports it in its error message.
+/// The fields of the error a failed native daemon client call rejects with.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[napi(object, object_to_js = false, object_from_js = false)]
 #[serde(rename_all = "camelCase")]
@@ -516,13 +516,16 @@ pub struct DaemonErrorDetails {
     /// The socket a connect failure was about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub socket_path: Option<String>,
-    /// The OS error behind a connect failure, or the error the daemon
-    /// answered with, as JSON.
+    /// The OS error behind a connect failure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     /// The end of a response that could not be read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail: Option<String>,
+    /// The error the daemon answered with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[napi(ts_type = "unknown")]
+    pub daemon_error: Option<DaemonValue>,
 }
 
 /// The fields every message carries beside its `type`.

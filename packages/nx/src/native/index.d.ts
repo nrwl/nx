@@ -167,49 +167,33 @@ export declare class NativeDaemonClient {
    */
   constructor(options: NativeDaemonClientOptions, onConnected?: (pid: number | null) => void)
   requestShutdown(): Promise<void>
-  /** `{ projectGraph, sourceMaps }` as JSON. */
-  getProjectGraphAndSourceMaps(onProgress?: (message: string) => void): Promise<string>
-  /** The hashes as JSON. */
-  hashTasks(request: NativeHashTasksRequest): Promise<string>
-  /** The hashes by task id as JSON. */
-  hashTasksUpfront(request: NativeHashTasksRequest): Promise<string>
-  /** `data` and the result are JSON. */
-  processInBackground(requirePath: string, data: string): Promise<string>
-  /** `entries` is JSON. */
-  recordOutputsHashBatch(entries: string): Promise<void>
-  /** `entries` is JSON. */
-  outputsHashesMatchBatch(entries: string): Promise<Array<boolean>>
+  /** Kept until the next one, for hashing to read without a copy from JS. */
+  getProjectGraphAndSourceMaps(onProgress?: (message: string) => void): Promise<{ projectGraph: import('../config/project-graph').ProjectGraph; sourceMaps: import('../project-graph/utils/project-configuration/source-maps').ConfigurationSourceMaps }>
+  hashTasks(request: NativeHashTasksRequest): Promise<Array<import('../hasher/task-hasher').Hash>>
+  hashTasksUpfront(request: NativeHashTasksRequest): Promise<Record<string, import('../hasher/task-hasher').Hash>>
+  processInBackground(requirePath: string, data: any): Promise<any>
+  recordOutputsHashBatch(entries: Array<TaskOutputs>): Promise<void>
+  outputsHashesMatchBatch(entries: Array<TaskOutputs>): Promise<Array<boolean>>
   glob(globs: Array<string>, exclude?: Array<string> | undefined | null): Promise<Array<string>>
   multiGlob(globs: Array<string>, exclude?: Array<string> | undefined | null): Promise<Array<Array<string>>>
-  /** `plugins` is JSON. */
-  globPluginFiles(plugins: string): Promise<Array<Array<string>>>
-  /** The file data as JSON. */
-  getWorkspaceContextFileData(): Promise<string>
-  /** The workspace files as JSON. */
-  getWorkspaceFiles(projectRootMap: Record<string, string>): Promise<string>
+  globPluginFiles(plugins: Array<PluginGlobs>): Promise<Array<Array<string>>>
+  getWorkspaceContextFileData(): Promise<Array<import('../config/project-graph').FileData>>
+  getWorkspaceFiles(projectRootMap: Record<string, string>): Promise<NxWorkspaceFiles>
   getFilesInDirectory(dir: string): Promise<Array<string>>
   hashGlob(globs: Array<string>, exclude?: Array<string> | undefined | null): Promise<string>
   hashMultiGlob(globGroups: Array<Array<string>>): Promise<Array<string>>
   getFlakyTasks(hashes: Array<string>): Promise<Array<string>>
-  /** `targets` is JSON. */
-  getEstimatedTaskTimings(targets: string): Promise<Record<string, number>>
-  /** `task_runs` is JSON. */
-  recordTaskRuns(taskRuns: string): Promise<void>
-  /** The changes as JSON. */
-  getSyncGeneratorChanges(generators: Array<string>): Promise<string>
-  /** The result as JSON. */
-  flushSyncGeneratorChangesToDisk(generators: Array<string>): Promise<string>
+  getEstimatedTaskTimings(targets: Array<TaskTarget>): Promise<Record<string, number>>
+  recordTaskRuns(taskRuns: Array<TaskRun>): Promise<void>
+  getSyncGeneratorChanges(generators: Array<string>): Promise<Array<import('../utils/sync-generators').SyncGeneratorRunResult>>
+  flushSyncGeneratorChangesToDisk(generators: Array<string>): Promise<import('../utils/sync-generators').FlushSyncGeneratorChangesResult>
   getRegisteredSyncGenerators(): Promise<RegisteredSyncGenerators>
-  /** The capabilities as JSON. */
-  getPluginCapabilities(): Promise<string>
-  /** `request` and the result are JSON. */
-  selectAffectedTasks(request: string, onProgress?: (message: string) => void): Promise<string>
+  getPluginCapabilities(): Promise<Array<import('../project-graph/plugins/nx-plugin-capabilities').NxPluginCapabilities>>
+  selectAffectedTasks(request: import('../project-graph/affected/affected-tasks').AffectedTasksRequest, onProgress?: (message: string) => void): Promise<SelectAffectedTasksResponse>
   updateWorkspaceContext(createdFiles: Array<string>, updatedFiles: Array<string>, deletedFiles: Array<string>): Promise<void>
-  /** `context` and the result are JSON. */
-  runPreTasksExecution(context: string): Promise<string>
+  runPreTasksExecution(context: import('../project-graph/plugins').PreTasksExecutionContext): Promise<Array<NodeJS.ProcessEnv>>
   shouldRunPostTasksExecution(): Promise<boolean>
-  /** `context` is JSON. */
-  runPostTasksExecution(context: string): Promise<void>
+  runPostTasksExecution(context: import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext): Promise<void>
   getNxConsoleStatus(): Promise<NxConsoleStatusResponse>
   setNxConsolePreferenceAndInstall(preference: boolean): Promise<SetNxConsolePreferenceAndInstallResponse>
   getConfigureAiAgentsStatus(): Promise<ConfigureAiAgentsStatusResponse>
@@ -219,7 +203,7 @@ export declare class NativeDaemonClient {
   stop(): void
   reset(): Promise<void>
   /** Resolves once the daemon acknowledges the registration. */
-  registerFileWatcher(config: string, callback: (event: NativeDaemonSubscriptionEvent) => void): Promise<NativeDaemonSubscription>
+  registerFileWatcher(config: FileWatcherConfig, callback: (event: NativeDaemonSubscriptionEvent) => void): Promise<NativeDaemonSubscription>
   registerProjectGraphListener(callback: (event: NativeDaemonSubscriptionEvent) => void): Promise<NativeDaemonSubscription>
 }
 
@@ -851,19 +835,18 @@ export declare const enum DaemonErrorCode {
   DaemonCallback = 'DAEMON_CALLBACK',
 }
 
-/** A failed call, as the native binding reports it in its error message. */
+/** The fields of the error a failed native daemon client call rejects with. */
 export interface DaemonErrorDetails {
   code: DaemonErrorCode
   message: string
   /** The socket a connect failure was about. */
   socketPath?: string
-  /**
-   * The OS error behind a connect failure, or the error the daemon
-   * answered with, as JSON.
-   */
+  /** The OS error behind a connect failure. */
   detail?: string
   /** The end of a response that could not be read. */
   tail?: string
+  /** The error the daemon answered with. */
+  daemonError?: unknown
 }
 
 /**
@@ -1436,8 +1419,7 @@ export interface NativeDaemonClientOptions {
 export interface NativeDaemonSubscriptionEvent {
   /** `data`, `error`, `watcherFailed`, `reconnecting`, `reconnected` or `closed`. */
   kind: string
-  /** The JSON the daemon sent. */
-  data?: string
+  data?: any
   code?: DaemonErrorCode
   message?: string
 }
@@ -1449,14 +1431,11 @@ export interface NativeDaemonSubscriptionEvent {
  */
 export declare function nativeExperimentEnabled(): boolean
 
-/**
- * What `hashTasks` and `hashTasksUpfront` send. `runner_options`, `tasks`
- * and `task_graph` are JSON.
- */
+/** What `hashTasks` and `hashTasksUpfront` send. */
 export interface NativeHashTasksRequest {
-  runnerOptions: string
-  tasks: string
-  taskGraph: string
+  runnerOptions: any
+  tasks: Array<Task>
+  taskGraph: TaskGraph
   taskEnvs: SharedTaskEnvs
   cwd: string
   collectInputs?: boolean

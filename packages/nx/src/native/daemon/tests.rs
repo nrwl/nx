@@ -18,6 +18,7 @@ use super::error::{ConnectFailure, DaemonClientError};
 use super::launcher::DaemonLauncher;
 use super::messages::{DaemonErrorCode, DaemonRequest, EmitLogLevel};
 use super::subscription::{SubscriptionCallback, SubscriptionEvent};
+use super::value::DaemonValue;
 
 const NX_VERSION: &str = "23.0.0";
 
@@ -1545,7 +1546,7 @@ async fn a_reply_whose_type_is_not_a_string_reaches_the_caller() {
         .request(
             DaemonRequest::ProcessInBackground {
                 require_path: "./module".into(),
-                data: json!({}),
+                data: DaemonValue::Object(Default::default()),
             },
             None,
         )

@@ -5,6 +5,7 @@ pub mod framing;
 pub mod launcher;
 pub mod messages;
 pub mod subscription;
+pub mod value;
 
 pub mod napi;
 #[cfg(all(test, unix))]
