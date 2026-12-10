@@ -109,7 +109,7 @@ webpack-cli 7 doesn't accept `--node-env`, so the webpack target sets `NODE_ENV`
 `readyWhen` marks `build-watch` ready at the first line with `compiled`, which webpack and Rspack
 print when a build finishes, with or without errors.
 `serve-ssr` starts after that first build, so the browser bundle exists when the server reads it.
-If the first build takes longer than a minute, raise `timeout` in `readyWhen`, in milliseconds.
+If the first build takes longer than 10 minutes, raise `timeout` in `readyWhen`, in milliseconds.
 `readyWhen` on `serve-ssr` makes tasks that wait for it, such as e2e tasks, start once the server
 calls `emitReadySignal`.
 They get its address in `NX_READY_URL`.
