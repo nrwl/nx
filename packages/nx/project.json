@@ -43,7 +43,7 @@
         "{workspaceRoot}/scripts/build-fstrace-shim.mjs",
         "{workspaceRoot}/Cargo.lock",
         {
-          "runtime": "node -p process.platform"
+          "runtime": "node -p '`${process.platform}_${process.arch}`'"
         }
       ],
       "outputs": [
