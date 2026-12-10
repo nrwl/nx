@@ -373,6 +373,8 @@ function referenceFromCli() {
       {
         cwd: WORKSPACE_ROOT,
         encoding: 'utf-8',
+        // nx.json points this workspace at staging; document the CLI users get.
+        env: { ...process.env, NX_CLOUD_API: 'https://cloud.nx.app' },
         maxBuffer: 16 * 1024 * 1024,
         stdio: ['ignore', 'pipe', 'pipe'],
         timeout: 120_000,
