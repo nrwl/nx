@@ -123,10 +123,21 @@ pub(super) struct ListingCounts {
 }
 
 impl DiskListing {
-    /// One walk of `roots`, not entering the directories in `skip`. Each of
+    /// A walk that skips nothing, for tests.
+    #[cfg(test)]
+    pub(crate) fn walk(
+        workspace_root: &Path,
+        roots: HashSet<&str>,
+        tracked: HashSet<&str>,
+    ) -> Result<Self> {
+        Self::walk_skipping(workspace_root, roots, tracked, &[])
+    }
+
+    /// One walk of `roots`, not entering the ignored index's skipped
+    /// directories, so only `IgnoredIndex::listing` calls it. Each of
     /// `tracked` the walk does not find is kept too: an exact read the file
     /// map vouches for may be absent on disk.
-    pub(crate) fn walk(
+    pub(crate) fn walk_skipping(
         workspace_root: &Path,
         roots: HashSet<&str>,
         tracked: HashSet<&str>,
@@ -373,7 +384,6 @@ mod tests {
             workspace,
             ["pkg", "pkg/a/b"].into_iter().collect(),
             HashSet::new(),
-            &[],
         )?;
         let source = Source::fileset_from_disk(workspace);
         // The raw name lists as "pkg/a/b", so it must not count as a file
@@ -413,7 +423,6 @@ mod tests {
             workspace,
             ["pkg", "other"].into_iter().collect(),
             HashSet::new(),
-            &[],
         )?;
         let source = Source::fileset_from_disk(workspace);
         assert_eq!(
@@ -456,7 +465,7 @@ mod tests {
     fn a_vouched_path_missing_on_disk_counts_only_while_vouched_for() -> Result<()> {
         let temp = TempDir::new()?;
         let tracked = ["absent.ts"].into_iter().collect();
-        let listing = DiskListing::walk(temp.path(), HashSet::new(), tracked, &[])?;
+        let listing = DiskListing::walk(temp.path(), HashSet::new(), tracked)?;
         assert_eq!(
             listing.paths(&["absent.ts"], &[], &|_| true)?.files,
             ["absent.ts"]
@@ -528,7 +537,6 @@ mod tests {
             workspace,
             ["packages"].into_iter().collect(),
             HashSet::new(),
-            &[],
         )?;
         let mut scope = projects;
         for extra_root in ["other/project-a", "other/project-b"] {
@@ -549,12 +557,7 @@ mod tests {
         for file in ["pkg/a/index.js", "pkg/a/nested/index.js", "pkg/b/index.js"] {
             std::fs::write(workspace.join(file), "sample")?;
         }
-        let listing = DiskListing::walk(
-            workspace,
-            ["pkg"].into_iter().collect(),
-            HashSet::new(),
-            &[],
-        )?;
+        let listing = DiskListing::walk(workspace, ["pkg"].into_iter().collect(), HashSet::new())?;
         let globs = ["pkg/{a,b}/**/*.js"];
         let source = Source::fileset_from_disk(workspace);
         let scopes = [vec![], vec!["pkg/a".into(), "pkg/a/nested".into()]];
@@ -579,7 +582,7 @@ mod tests {
             std::fs::write(workspace.join(file), "sample")?;
         }
         let skipped = ["tmp/nx-cache".to_string()];
-        let listing = DiskListing::walk(
+        let listing = DiskListing::walk_skipping(
             workspace,
             ["tmp", "tmp/nx-cache"].into_iter().collect(),
             HashSet::new(),
@@ -606,8 +609,7 @@ mod tests {
             if exists {
                 std::fs::create_dir(root.join("new"))?;
             }
-            let listing =
-                DiskListing::walk(root, ["new"].into_iter().collect(), HashSet::new(), &[])?;
+            let listing = DiskListing::walk(root, ["new"].into_iter().collect(), HashSet::new())?;
             let old = expand_globs(&group, &[], &source);
             let indexed = listing.paths(&group, &[], &|_| false);
             assert!(old.is_err());
@@ -625,12 +627,7 @@ mod tests {
         let workspace = temp.path();
         std::fs::create_dir(workspace.join("pkg"))?;
         let source = Source::fileset_from_disk(workspace);
-        let listing = DiskListing::walk(
-            workspace,
-            ["pkg"].into_iter().collect(),
-            HashSet::new(),
-            &[],
-        )?;
+        let listing = DiskListing::walk(workspace, ["pkg"].into_iter().collect(), HashSet::new())?;
         for globs in [["pkg/[z-a]", "!other/[9-1]"], ["!other/[9-1]", "pkg/[z-a]"]] {
             assert_eq!(
                 listing
@@ -689,8 +686,7 @@ mod tests {
             "missing",
         ];
         let scope_roots = vec!["pkg".into(), "pkg/nested".into()];
-        let listing =
-            DiskListing::walk(workspace, roots.into_iter().collect(), HashSet::new(), &[])?;
+        let listing = DiskListing::walk(workspace, roots.into_iter().collect(), HashSet::new())?;
         let patterns = [
             "pkg/**/*.ts",
             "pkg/src",

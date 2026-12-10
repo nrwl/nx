@@ -6,6 +6,7 @@ use crate::native::tasks::hashers::{
 use crate::native::tasks::task_hasher::{HashInputs, HashInputsBuilder};
 use crate::native::tasks::types::{HashInstruction, HashPlans};
 use crate::native::types::FileData;
+use crate::native::workspace::ignored_index::IgnoredIndexReader;
 use hashbrown::HashSet;
 use napi::bindgen_prelude::External;
 use rayon::prelude::*;
@@ -35,15 +36,14 @@ impl HashPlanInspector {
         #[napi(ts_arg_type = "ExternalObject<Record<string, Array<FileData>>>")]
         project_file_map: &External<Arc<HashMap<String, Vec<FileData>>>>,
         workspace_root: String,
-        skipped_directories: Option<Vec<String>>,
+        #[napi(ts_arg_type = "ExternalObject<IgnoredIndexReader>")] ignored_index: &External<
+            Arc<IgnoredIndexReader>,
+        >,
     ) -> Self {
         Self {
             all_workspace_files: Arc::clone(all_workspace_files),
             project_file_map: Arc::clone(project_file_map),
-            skipped_directories: crate::native::walker::skippable_dirs(
-                std::path::Path::new(&workspace_root),
-                &skipped_directories.unwrap_or_default(),
-            ),
+            skipped_directories: ignored_index.index().skipped_dirs(),
             workspace_root,
             tracked: WorkspaceFileIndex::new(Arc::clone(all_workspace_files)),
         }

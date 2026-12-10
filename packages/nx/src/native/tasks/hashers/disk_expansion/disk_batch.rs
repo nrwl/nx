@@ -424,12 +424,8 @@ mod tests {
 
     /// A batch over one walk of `roots`, answering for each of them.
     fn walked(workspace: &Path, roots: &[&str]) -> Result<DiskBatch> {
-        let listing = DiskListing::walk(
-            workspace,
-            roots.iter().copied().collect(),
-            HashSet::new(),
-            &[],
-        )?;
+        let listing =
+            DiskListing::walk(workspace, roots.iter().copied().collect(), HashSet::new())?;
         let states = roots
             .iter()
             .filter_map(|root| Some((root.to_string(), listing.walked_state(root)?)))

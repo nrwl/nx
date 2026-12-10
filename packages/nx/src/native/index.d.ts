@@ -106,7 +106,7 @@ export declare class FileLock {
 }
 
 export declare class HashPlanInspector {
-  constructor(allWorkspaceFiles: ExternalObject<Array<FileData>>, projectFileMap: ExternalObject<Record<string, Array<FileData>>>, workspaceRoot: string, skippedDirectories?: Array<string> | undefined | null)
+  constructor(allWorkspaceFiles: ExternalObject<Array<FileData>>, projectFileMap: ExternalObject<Record<string, Array<FileData>>>, workspaceRoot: string, ignoredIndex: ExternalObject<IgnoredIndexReader>)
   /** @deprecated Use `inspectInputs()` instead for structured output. */
   inspect(hashPlans: ExternalObject<Record<string, Array<HashInstruction>>>): Record<string, string[]>
   /**
@@ -1714,10 +1714,10 @@ export interface WorkspaceContextOptions {
    */
   alwaysWatch?: Array<string>
   /**
-   * Absolute directories no disk-backed walk enters, such as the Nx cache.
-   * The `cacheDir` argument is skipped too. Fixed for the context's life.
+   * The absolute Nx cache directory. No disk-backed walk enters it, nor
+   * the `cacheDir` argument.
    */
-  skippedDirectories?: Array<string>
+  nxCacheDir?: string
 }
 
 /** Public NAPI error codes that are for Node */

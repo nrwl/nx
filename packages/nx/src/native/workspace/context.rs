@@ -64,9 +64,9 @@ pub struct WorkspaceContextOptions {
     /// stream only, never the files: the workspace ignore rules still decide
     /// what enters those.
     pub always_watch: Option<Vec<String>>,
-    /// Absolute directories no disk-backed walk enters, such as the Nx cache.
-    /// The `cacheDir` argument is skipped too. Fixed for the context's life.
-    pub skipped_directories: Option<Vec<String>>,
+    /// The absolute Nx cache directory. No disk-backed walk enters it, nor
+    /// the `cacheDir` argument.
+    pub nx_cache_dir: Option<String>,
 }
 
 #[napi]
@@ -1175,8 +1175,8 @@ impl WorkspaceContext {
         let batches = Publisher::default();
         #[cfg(not(target_arch = "wasm32"))]
         let events = Publisher::default();
-        let mut skipped = options.skipped_directories.clone().unwrap_or_default();
-        skipped.push(cache_dir.clone());
+        let mut skipped = vec![cache_dir.clone()];
+        skipped.extend(options.nx_cache_dir.clone());
         let skipped = crate::native::walker::skippable_dirs(&workspace_root_path, &skipped);
 
         #[cfg(not(target_arch = "wasm32"))]
@@ -2647,9 +2647,7 @@ mod tests {
                 data.to_string_lossy().to_string(),
                 Some(WorkspaceContextOptions {
                     watch: Some(watch),
-                    skipped_directories: Some(vec![
-                        root.join("tmp/nx-cache").to_string_lossy().into_owned(),
-                    ]),
+                    nx_cache_dir: Some(root.join("tmp/nx-cache").to_string_lossy().into_owned()),
                     ..Default::default()
                 }),
             )

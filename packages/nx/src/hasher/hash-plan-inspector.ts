@@ -14,7 +14,6 @@ import {
   ProjectGraph as NativeProjectGraph,
 } from '../native';
 import { transformProjectGraphForRust } from '../native/transform-objects';
-import { cacheDir, workspaceDataDirectory } from '../utils/cache-directory';
 import { createProjectRootMappings } from '../project-graph/utils/find-project-for-path';
 import { createTaskGraph } from '../tasks-runner/create-task-graph';
 import { splitArgsIntoNxArgsAndOverrides } from '../utils/command-line-utils';
@@ -52,7 +51,7 @@ export class HashPlanInspector {
       externalReferences.allWorkspaceFiles,
       externalReferences.projectFiles,
       this.workspaceRootPath,
-      [cacheDir, workspaceDataDirectory]
+      externalReferences.ignoredIndex
     );
   }
 

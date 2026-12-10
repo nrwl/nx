@@ -746,7 +746,7 @@ impl IgnoredIndex {
         roots: hashbrown::HashSet<&str>,
         tracked: hashbrown::HashSet<&str>,
     ) -> anyhow::Result<Arc<DiskListing>> {
-        Ok(Arc::new(DiskListing::walk(
+        Ok(Arc::new(DiskListing::walk_skipping(
             workspace_root,
             roots,
             tracked,
