@@ -1754,7 +1754,7 @@ export interface OrchestratorOptions {
   /** `process.execPath` */
   execPath: string
   /**
-   * `forkedNodeArgv(cli)`, which forked executors run: the relay follows
+   * `forkedNodeArgv(cli)`, which forked executors run: `fork.js` follows
    * `execPath` on Windows
    */
   forkArgv: Array<string>

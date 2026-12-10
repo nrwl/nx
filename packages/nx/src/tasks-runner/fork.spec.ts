@@ -147,6 +147,27 @@ describe('fork.js for the native orchestrator', () => {
     }
   });
 
+  it('should exit a second after its child, though a grandchild holds the channel', async () => {
+    const [path, accepted] = listen();
+    const child = script(`
+      const { spawn } = require('child_process');
+      const holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
+        stdio: ['ignore', 'ignore', 'ignore', 3],
+      });
+      process.send(holder.pid, () => process.exit(6));
+    `);
+
+    const { exit } = forkJs(path, [child]);
+    const messages = received(await accepted);
+    try {
+      expect(await exit).toBe(6);
+    } finally {
+      const holder = messages[1]?.message as number;
+      // 0 would signal this whole process group
+      if (holder > 0) process.kill(holder);
+    }
+  });
+
   it('should kill its child and fail when it cannot reach the parent', async () => {
     const child = script(`setInterval(() => {}, 1000);`);
 

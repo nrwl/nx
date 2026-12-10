@@ -1198,8 +1198,7 @@ impl Orchestrator {
     }
 
     /// `forkProcessWithPseudoTerminal`: the executor's Node runs on the pty
-    /// with its channel on fd 3, or on Windows behind the relay, as JS's runs
-    /// behind `fork.js`
+    /// with its channel on fd 3, or on Windows behind `fork.js`, as JS's runs
     async fn run_pty_fork(
         &self,
         id: &str,

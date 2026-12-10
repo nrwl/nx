@@ -257,7 +257,7 @@ pub struct OrchestratorOptions {
     pub life_cycles: LifeCyclesOptions,
     /// `process.execPath`
     pub exec_path: String,
-    /// `forkedNodeArgv(cli)`, which forked executors run: the relay follows
+    /// `forkedNodeArgv(cli)`, which forked executors run: `fork.js` follows
     /// `execPath` on Windows
     pub fork_argv: Vec<String>,
     /// `forkedNodeArgv(workerPath)`, which batch workers run
