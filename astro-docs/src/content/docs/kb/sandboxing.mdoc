@@ -113,10 +113,10 @@ You get an audit trail of every file each task touched during execution, warning
 undeclared dependencies, and confidence that your cache configuration is correct rather than only
 appearing to work.
 
-In **Warning** mode (recommended when getting started), violations are reported in the Nx Cloud UI
-but tasks continue to completion.
-In **Strict** mode, tasks fail immediately when a violation is detected.
-See [Cloud settings](#cloud-settings) to configure the enforcement mode.
+In the legacy **Warn** mode, violations are reported in the Nx Cloud UI and tasks continue to
+completion.
+In the legacy **Error** mode, the run fails on undeclared reads.
+See [Cloud settings](#cloud-settings) for the workspace setting.
 
 ## Investigating violations
 
@@ -292,15 +292,19 @@ Its patterns add to the ones here rather than replacing them.
 
 ## Cloud settings
 
-Once sandboxing is enabled, configure the enforcement mode in the [Nx Cloud workspace settings](https://cloud.nx.app/go/workspace/settings) under
+Once sandboxing is enabled, configure it in the **Ultracache** section of the [Nx Cloud workspace settings](https://cloud.nx.app/go/workspace/settings) under
 **Settings > General**.
 
 ![Nx Cloud settings sidebar showing General settings](../../../assets/features/sandboxing-settings-sidebar.png)
 
-Three enforcement modes are available:
+The setting has two options:
 
-- **Strict** - tasks that violate sandbox isolation fail immediately.
-- **Warning** - tasks complete but violations are reported in the Nx Cloud UI.
-- **Off** - sandboxing is disabled.
+- **Off** - Nx Cloud uses the declared inputs and outputs, and doesn't trace tasks.
+- **On** - on Workers, Nx Cloud learns the files each task reads and uses them as cache inputs on later runs.
 
-![Sandboxing enforcement mode setting with Strict, Warning, and Off options](../../../assets/features/sandboxing-settings.png)
+Workspaces that used the earlier enforcement modes see **Task Sandboxing mode (legacy)** instead:
+
+- **Warn** - reports undeclared reads.
+- **Error** - fails the run on undeclared reads.
+- **None** - doesn't trace tasks.
+  Saving **None** leaves the legacy modes, and the setting then shows **Off** and **On**.
