@@ -231,6 +231,16 @@ public class RidAnalyzerIntegrationTests : IDisposable
         Assert.DoesNotContain("!App/bin/Debug/net8.0/linux-x64/publish/**/*", outputs);
     }
 
+    [Fact]
+    public void FrameworkBuild_ExcludesTheDefaultDirectoriesOfRuntimesWithoutTargets()
+    {
+        var (project, _) = Analyze("<OutputType>Library</OutputType>");
+        var outputs = Outputs(project.GetProperty("targets").GetProperty("build:net8.0"));
+
+        Assert.Contains("!App/bin/Debug/net8.0/linux-x64/**/*", outputs);
+        Assert.Contains("!App/obj/Debug/net8.0/win-x64/**/*", outputs);
+    }
+
     private static string[] Outputs(JsonElement target) =>
         target.GetProperty("options").GetProperty("nxOutputs").EnumerateObject()
             .Select(output => (output.Name.StartsWith("exclude") ? "!" : "") + output.Value.GetString()).ToArray();

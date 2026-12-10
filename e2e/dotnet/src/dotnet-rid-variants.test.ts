@@ -117,19 +117,34 @@ describe('.NET Plugin - RID variants', () => {
   });
 
   it.each([
-    ['Debug', 'publish:net8.0:linux-x64:debug', 'build:net8.0:linux-x64'],
-    ['Release', 'publish:net8.0:linux-x64', 'build:net8.0:linux-x64:release'],
+    [
+      'Debug',
+      'publish:net8.0:linux-x64:debug',
+      'build:net8.0:linux-x64',
+      'Common:build',
+    ],
+    [
+      'Release',
+      'publish:net8.0:linux-x64',
+      'build:net8.0:linux-x64:release',
+      'Common:build:release',
+    ],
   ])(
     'pins the %s publish to the build of the same configuration',
-    (msbuildConfiguration, publishTarget, buildTarget) => {
+    (msbuildConfiguration, publishTarget, buildTarget, reference) => {
       const tasks = graph(publishTarget);
       const publish = `RidApp:${publishTarget}`;
       const build = `RidApp:${buildTarget}`;
 
-      expect(Object.keys(tasks.tasks).sort()).toEqual([build, publish].sort());
+      expect(Object.keys(tasks.tasks).sort()).toEqual(
+        [build, publish, reference].sort()
+      );
       expect(
         tasks.dependencies[publish].map((dependency) => dependency.id)
       ).toEqual([build]);
+      expect(
+        tasks.dependencies[build].map((dependency) => dependency.id)
+      ).toEqual([reference]);
       expect(tasks.tasks[build].outputs).toEqual(
         expect.arrayContaining([
           expect.stringContaining(
@@ -296,8 +311,9 @@ describe('.NET Plugin - RID variants', () => {
       const publish = project.targets!['deploy:net8.0:linux-x64'];
 
       expect(publish.dependsOn).toEqual(['compile:net8.0:linux-x64:release']);
+      expect(build.dependsOn).toEqual(['^compile:release']);
       expect(build.options!.nxArgs).toBe(
-        '--no-restore --framework net8.0 --runtime linux-x64 --configuration Release --verbosity minimal --nologo'
+        '--no-restore --no-dependencies --framework net8.0 --runtime linux-x64 --configuration Release --verbosity minimal --nologo'
       );
       expect(build.metadata!.variantOf).toBe('compile');
       expect(publish.metadata!.variantOf).toBe('deploy');

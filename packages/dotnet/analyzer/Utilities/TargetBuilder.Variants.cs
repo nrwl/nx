@@ -338,8 +338,9 @@ public static partial class TargetBuilder
     }
 
     /// <summary>
-    /// The framework build's directories, less the publish and RID directories MSBuild
-    /// evaluated inside them, which other targets own.
+    /// The framework build's directories, less the publish and RID directories inside them,
+    /// which other builds own. A listed RID without RID targets is not evaluated, so its
+    /// directories follow the SDK default of <c>&lt;output&gt;/&lt;rid&gt;</c>.
     /// </summary>
     private static string[] GetVariantBuildOutputs(
         FrameworkVariant variant,
@@ -351,6 +352,9 @@ public static partial class TargetBuilder
         var properties = variant.Configurations[configuration];
         var output = ResolvePath(properties.OutDir ?? properties.OutputPath ?? "", projectDirectory, workspaceRoot);
         var intermediate = ResolvePath(properties.IntermediateOutputPath ?? "", projectDirectory, workspaceRoot);
+        var unevaluated = RidVariantUtilities.ResolveRuntimeIdentifiers(properties)
+            .Where(rid => variant.RidVariants.All(runtime => runtime.RuntimeIdentifier != rid))
+            .SelectMany(rid => new[] { output, intermediate }.OfType<string>().Select(directory => $"{directory}/{rid}"));
         var owned = variant.RidVariants
             .Select(runtime => runtime.Configurations.GetValueOrDefault(configuration))
             .OfType<EvaluatedProperties>()
@@ -361,6 +365,7 @@ public static partial class TargetBuilder
             .Append(properties.PublishDir)
             .Select(path => ResolvePath(path ?? "", projectDirectory, workspaceRoot))
             .OfType<string>()
+            .Concat(unevaluated)
             .Where(path => new[] { output, intermediate }.Any(directory =>
                 directory is not null && path.StartsWith($"{directory}/", StringComparison.Ordinal)))
             .Distinct()
