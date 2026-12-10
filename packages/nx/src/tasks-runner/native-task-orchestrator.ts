@@ -770,12 +770,6 @@ export class NativeTaskOrchestrator {
           runtime: {},
         };
       }
-      this.taskDetails?.recordTaskDetails(
-        hashes.map(({ taskId, value }) => {
-          const { project, target, configuration } = this.task(taskId).target;
-          return { hash: value, project, target, configuration };
-        })
-      );
     },
 
     // Rust applies, retries and warns. A fatal failure is thrown to stop the run

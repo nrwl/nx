@@ -43,6 +43,12 @@ fn tasks_without_a_custom_hasher_hash_in_rust() {
             "details": { "node": "v" },
         })]
     );
+    // As JS's `recordTaskDetails` did, for what Rust hashed
+    let (project, target) = ("unhashed".to_string(), "t".to_string());
+    assert_eq!(
+        *hashing.details.lock().unwrap(),
+        [(value.clone(), project, target)]
+    );
     // The root `.env` is unloaded, then loaded again as one of the task's
     assert_eq!(
         hashing.envs.lock().unwrap()["unhashed"],

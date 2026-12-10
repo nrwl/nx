@@ -2,6 +2,8 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
+pub use crate::native::tasks::details::HashedTask as DetailsRow;
+use crate::native::tasks::details::TaskDetails;
 use crate::native::tasks::hash_planner::HashPlanner;
 use crate::native::tasks::task_hasher::{HashDetails, HashInputs, TaskHasher};
 use crate::native::tasks::types::TaskGraph;
@@ -22,6 +24,9 @@ pub trait TaskHashing: Send + Sync {
         envs: HashMap<String, HashMap<String, String>>,
         collect_inputs: bool,
     ) -> anyhow::Result<HashMap<String, PartialHash>>;
+
+    /// `TaskDetails.recordTaskDetails`, as JS's hasher records them
+    fn record_details(&self, tasks: Vec<DetailsRow>) -> anyhow::Result<()>;
 }
 
 /// `NativeTaskHasherImpl.hashTasks` with JS's hasher and planner, sharing their caches
@@ -31,6 +36,8 @@ pub struct NativeHasher {
     /// `nativeTaskGraph(fullTaskGraph)`
     pub graph: TaskGraph,
     pub cwd: String,
+    /// `getTaskDetails()`'s, on the shared db
+    pub details: TaskDetails,
 }
 
 impl TaskHashing for NativeHasher {
@@ -57,6 +64,10 @@ impl TaskHashing for NativeHasher {
                 ))
             })
             .collect()
+    }
+
+    fn record_details(&self, tasks: Vec<DetailsRow>) -> anyhow::Result<()> {
+        self.details.record_task_details(tasks)
     }
 }
 

@@ -17,6 +17,7 @@ use crate::native::cache::cache::NxCache;
 use crate::native::cache::http_remote_cache::HttpRemoteCache;
 use crate::native::db::connection::NxDbConnection;
 use crate::native::project_graph::types::ProjectGraph;
+use crate::native::tasks::details::TaskDetails;
 use crate::native::tasks::hash_planner::HashPlanner;
 use crate::native::tasks::task_hasher::TaskHasher;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
@@ -944,6 +945,7 @@ impl TaskOrchestrator {
             )
             .map_err(|e| Error::from_reason(e.to_string()))?,
         );
+        let details = TaskDetails::new(&External::new(Arc::clone(&history_db)))?;
         let task_history = NxTaskHistory::new(&External::new(history_db))?;
         let hashing = match (hasher, planner) {
             (Some(hasher), Some(planner)) => Some(Arc::new(NativeHasher {
@@ -951,6 +953,7 @@ impl TaskOrchestrator {
                 planner: planner.clone(),
                 graph: full_graph.clone(),
                 cwd: cwd.to_string_lossy().into_owned(),
+                details,
             }) as Arc<dyn TaskHashing>),
             _ => None,
         };

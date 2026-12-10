@@ -1,6 +1,7 @@
 //! Hashing tasks, in Rust or through the host
 
 use super::*;
+use crate::native::tasks::orchestrator::hashing::DetailsRow;
 
 impl Orchestrator {
     /// Scheduled tasks with no hash yet whose dependencies have all completed
@@ -92,6 +93,7 @@ impl Orchestrator {
             .collect::<anyhow::Result<Vec<_>>>()?;
         let ids = self.ids(&to_hash);
         let collect_inputs = self.config.collect_task_inputs;
+        let details = Arc::clone(&hashing);
         let mut partial = blocking(move || {
             let envs = ids
                 .iter()
@@ -126,6 +128,20 @@ impl Orchestrator {
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
         self.calls().set_task_hashes(&hashed).await?;
+        let rows = to_hash
+            .iter()
+            .zip(&hashed)
+            .map(|(&t, h)| {
+                let target = &self.graph[t].target;
+                DetailsRow {
+                    hash: h.value.clone(),
+                    project: target.project.clone(),
+                    target: target.target.clone(),
+                    configuration: target.configuration.clone(),
+                }
+            })
+            .collect();
+        blocking(move || details.record_details(rows)).await?;
         for info in inputs {
             self.host.task_inputs(info).await?;
         }
