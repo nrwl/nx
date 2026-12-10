@@ -5,7 +5,8 @@
  * writes a single JSON file named `<pid>_<role>.json` into the run directory.
  * `benchmarks/profile-run.mts` renders them as markdown.
  *
- * Activated by the perf-logging observer when `NX_PERF_LOGGING` is a directory.
+ * Activated by the perf-logging observer when `NX_PERF_LOGGING` is `true` or a
+ * directory.
  */
 import { writeFileSync, mkdirSync } from 'fs';
 import { join } from 'path';

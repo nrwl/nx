@@ -1,16 +1,37 @@
+import { join } from 'path';
+import { workspaceDataDirectory } from './cache-directory';
 import { getProcessRole, readPerfLoggingMode } from './perf-logging-mode';
 
 describe('readPerfLoggingMode', () => {
+  const defaultReportDir = () => '/ws/.nx/workspace-data/perf-reports';
+
   it.each([undefined, '', 'false', '0'])('is off for %j', (value) => {
     expect(readPerfLoggingMode(value)).toEqual({ enabled: false });
   });
 
-  it.each(['true', '1'])('logs without a report for %j', (value) => {
-    expect(readPerfLoggingMode(value)).toEqual({ enabled: true });
+  it('logs without a report for "log"', () => {
+    expect(readPerfLoggingMode('log', defaultReportDir)).toEqual({
+      enabled: true,
+    });
+  });
+
+  it.each(['true', '1'])(
+    'logs and reports into the default directory for %j',
+    (value) => {
+      expect(readPerfLoggingMode(value, defaultReportDir)).toEqual({
+        enabled: true,
+        reportDir: '/ws/.nx/workspace-data/perf-reports',
+      });
+    }
+  );
+
+  it('reports into <workspaceData>/perf-reports by default', () => {
+    const { reportDir } = readPerfLoggingMode('true');
+    expect(reportDir).toBe(join(workspaceDataDirectory, 'perf-reports'));
   });
 
   it('logs and reports into any other value as a directory', () => {
-    expect(readPerfLoggingMode('/tmp/profile-out')).toEqual({
+    expect(readPerfLoggingMode('/tmp/profile-out', defaultReportDir)).toEqual({
       enabled: true,
       reportDir: '/tmp/profile-out',
     });
