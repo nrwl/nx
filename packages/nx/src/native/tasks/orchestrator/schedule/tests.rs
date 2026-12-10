@@ -4,6 +4,7 @@ use std::sync::Arc;
 use super::{BatchExecutorInfo, BatchMode, ScheduleOracle, ScheduledBatch, TasksSchedule};
 use crate::native::tasks::orchestrator::graph::IndexedTaskGraph;
 use crate::native::tasks::running_tasks_service::TaskReadiness;
+use crate::native::tasks::task_history::test_history;
 use crate::native::tasks::types::{Task, TaskGraphEdge, TaskTarget};
 
 const BUILD: &str = "awesome-executors:build";
@@ -249,8 +250,13 @@ impl Fixture {
     ) -> Harness {
         let project_dependencies = self.project_dependencies();
         let probed = self.probed_producers();
-        let mut schedule = TasksSchedule::new(Arc::new(graph), probed);
-        schedule.init(self.timings.clone(), project_dependencies);
+        let timings: Vec<(&str, f64)> = self
+            .timings
+            .iter()
+            .map(|(id, t)| (id.as_str(), *t))
+            .collect();
+        let mut schedule = TasksSchedule::new(Arc::new(graph), probed, test_history(&timings));
+        schedule.init(project_dependencies).unwrap();
         let ready_when = self
             .tasks
             .iter()

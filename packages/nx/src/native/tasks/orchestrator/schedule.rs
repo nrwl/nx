@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use crate::native::tasks::running_tasks_service::TaskReadiness;
+use crate::native::tasks::task_history::NxTaskHistory;
 use crate::native::tasks::types::TaskGraphEdge;
 
 use super::graph::{IndexedTaskGraph, RemainingGraph, TaskIdx};
@@ -92,6 +93,7 @@ pub struct TasksSchedule {
     readiness: HashMap<String, Readiness>,
     /// Probed producers by task id, read from the full graph
     probed_producers: HashMap<String, Vec<String>>,
+    task_history: NxTaskHistory,
     estimated_task_timings: HashMap<String, f64>,
     /// Count of project dependencies by project; absent until `init`
     project_dependencies: HashMap<String, f64>,
@@ -102,6 +104,7 @@ impl TasksSchedule {
     pub fn new(
         graph: Arc<IndexedTaskGraph>,
         probed_producers: HashMap<String, Vec<String>>,
+        task_history: NxTaskHistory,
     ) -> Self {
         let n = graph.len();
         Self {
@@ -114,6 +117,7 @@ impl TasksSchedule {
             completed: vec![false; n],
             readiness: HashMap::new(),
             probed_producers,
+            task_history,
             estimated_task_timings: HashMap::new(),
             project_dependencies: HashMap::new(),
             batch_counters: HashMap::new(),
@@ -126,13 +130,11 @@ impl TasksSchedule {
     }
 
     /// What `init` reads: task history timings and project dependency counts
-    pub fn init(
-        &mut self,
-        estimated_task_timings: HashMap<String, f64>,
-        project_dependencies: HashMap<String, f64>,
-    ) {
-        self.estimated_task_timings = estimated_task_timings;
+    pub fn init(&mut self, project_dependencies: HashMap<String, f64>) -> anyhow::Result<()> {
+        let targets = self.graph.tasks.iter().map(|t| t.target.clone()).collect();
+        self.estimated_task_timings = self.task_history.get_estimated_task_timings(targets)?;
         self.project_dependencies = project_dependencies;
+        Ok(())
     }
 
     pub fn estimated_task_timings(&self) -> &HashMap<String, f64> {

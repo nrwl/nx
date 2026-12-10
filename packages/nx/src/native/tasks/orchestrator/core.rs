@@ -22,9 +22,9 @@ use crate::native::cache::cache::{
 use crate::native::cache::http_remote_cache::HttpRemoteCache;
 use crate::native::hasher::hash_array;
 use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
+use crate::native::tasks::task_history::NxTaskHistory;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate};
-use crate::native::tasks::types::TaskTarget;
 use crate::native::workspace::outputs_tracking::OutputFile;
 
 use super::graph::{IndexedTaskGraph, TaskIdx};
@@ -285,8 +285,6 @@ struct State {
     batch_fold_renders: HashMap<String, usize>,
 }
 
-pub type EstimatesSource = Box<dyn Fn(Vec<TaskTarget>) -> anyhow::Result<HashMap<String, f64>>>;
-
 pub struct Orchestrator {
     host: Rc<dyn Host>,
     graph: Arc<IndexedTaskGraph>,
@@ -296,7 +294,6 @@ pub struct Orchestrator {
     tracker: Option<TaskInvocationTracker>,
     /// None where JS has no `RunningTasksService`
     rows: Option<Box<dyn TaskRows>>,
-    estimates_source: Option<EstimatesSource>,
     cache: Arc<dyn LocalCache>,
     /// Without one, the HTTP cache is reached through the host
     http_cache_source: Option<RemoteCacheSource>,
@@ -334,12 +331,16 @@ impl Orchestrator {
         statics: Vec<TaskStatic>,
         tracker: Option<TaskInvocationTracker>,
         rows: Option<Box<dyn TaskRows>>,
-        estimates_source: Option<EstimatesSource>,
+        task_history: NxTaskHistory,
         cache: Arc<dyn LocalCache>,
         http_cache_source: Option<RemoteCacheSource>,
         hashing: Option<Arc<dyn TaskHashing>>,
     ) -> Rc<Self> {
-        let schedule = TasksSchedule::new(Arc::clone(&graph), config.probed_producers.clone());
+        let schedule = TasksSchedule::new(
+            Arc::clone(&graph),
+            config.probed_producers.clone(),
+            task_history,
+        );
         let task_envs = TaskEnvs::new(config.workspace_root.clone(), config.process_env.clone());
         let env_files = RefCell::new(DotEnvFiles::new(&config.process_env.0));
         Rc::new(Self {
@@ -355,7 +356,6 @@ impl Orchestrator {
             statics,
             tracker,
             rows,
-            estimates_source,
             cache,
             http_cache_source,
             hashing,
@@ -617,9 +617,11 @@ impl Orchestrator {
         }
         let calls = self.calls();
         // `init` is polled first, so JS works on it while the query runs
-        let (data, estimates) =
-            futures::join!(calls.init(), async { self.estimated_task_timings() });
+        let (data, schedule) = futures::join!(calls.init(), async {
+            self.schedule.borrow_mut().init(self.project_dependents())
+        });
         let data = data?;
+        schedule?;
         let remote = data
             .remote_cache
             .map(|kind| match (kind, &self.http_cache_source) {
@@ -639,32 +641,12 @@ impl Orchestrator {
             st.remote = remote;
             st.daemon = data.daemon;
         }
-        self.schedule
-            .borrow_mut()
-            .init(estimates?, self.project_dependents());
         self.schedule_next_tasks().await?;
         if self.config.tui_enabled {
             let timings = self.schedule.borrow().estimated_task_timings().clone();
-            self.calls().set_estimated_task_timings(&timings).await?;
+            self.calls().show_estimated_timings(&timings).await?;
         }
         Ok(())
-    }
-
-    fn estimated_task_timings(&self) -> anyhow::Result<HashMap<String, f64>> {
-        let Some(source) = &self.estimates_source else {
-            return Ok(HashMap::new());
-        };
-        source(
-            self.graph
-                .tasks
-                .iter()
-                .map(|t| TaskTarget {
-                    project: t.target.project.clone(),
-                    target: t.target.target.clone(),
-                    configuration: t.target.configuration.clone(),
-                })
-                .collect(),
-        )
     }
 
     /// `run()` after `init()`, up to cleanup. The caller races it with a stop.

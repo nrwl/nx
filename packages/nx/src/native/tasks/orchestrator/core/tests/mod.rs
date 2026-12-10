@@ -16,14 +16,15 @@ use super::super::host::{BatchEnd, BatchFork, Display, Host, JsHandle, TaskResul
 use super::super::output::{Entry, test_colors};
 use super::super::ready_when::{self, ReadyWhen};
 use super::{
-    EstimatesSource, ForkPlan, LocalCache, Orchestrator, OrchestratorConfig, ProcessEnv,
-    ProducerReadyWhen, ProducerWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskPlan,
-    TaskRows, TaskStatic, cannot_run_message,
+    ForkPlan, LocalCache, Orchestrator, OrchestratorConfig, ProcessEnv, ProducerReadyWhen,
+    ProducerWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskPlan, TaskRows, TaskStatic,
+    cannot_run_message,
 };
 use crate::native::cache::cache::{CacheRestore, CachedOutputs, CachedResult};
 use crate::native::db::initialize::initialize_db;
 use crate::native::project_graph::types::{ProjectGraph, Target};
 use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
+use crate::native::tasks::task_history::test_history;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate};
 use crate::native::tasks::types::Task;
@@ -1247,7 +1248,7 @@ fn orchestrator(
         statics,
         tracker,
         Some(rows),
-        None,
+        test_history(&[]),
         cache,
         http_cache_source,
         hashing,

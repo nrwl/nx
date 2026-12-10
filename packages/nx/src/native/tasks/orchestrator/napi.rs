@@ -28,8 +28,8 @@ use crate::native::utils::socket_path::forked_process_socket_path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::core::{
-    self, BatchGraph, EstimatesSource, LivePids, Orchestrator, OrchestratorConfig, ProcessEnv,
-    ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskRows, kill_live_pids,
+    self, BatchGraph, LivePids, Orchestrator, OrchestratorConfig, ProcessEnv, ReadyWhenInputs,
+    RemoteCache, RemoteCacheSource, TaskRows, kill_live_pids,
 };
 use super::graph::IndexedTaskGraph;
 use super::hashing::{NativeHasher, TaskHashing};
@@ -44,7 +44,6 @@ use super::terminal_output::{TerminalOutput, TerminalOutputOptions, TerminalTask
 use super::terminal_tui_summary::{SummaryStatuses, TuiSummary, TuiSummaryOptions};
 use crate::native::tasks::running_tasks_service::RunningTasksService;
 use crate::native::tasks::task_history::NxTaskHistory;
-use crate::native::tasks::types::TaskTarget;
 use crate::native::terminal;
 use crate::native::tui::components::tasks_list::TaskStatus as TuiTaskStatus;
 use crate::native::tui::lifecycle::AppLifeCycle;
@@ -916,6 +915,7 @@ impl TaskOrchestrator {
             )
             .map_err(|e| Error::from_reason(e.to_string()))?,
         );
+        let task_history = NxTaskHistory::new(&External::new(history_db))?;
         let hashing = match (hasher, planner) {
             (Some(hasher), Some(planner)) => Some(Arc::new(NativeHasher {
                 hasher: hasher.clone(),
@@ -953,14 +953,6 @@ impl TaskOrchestrator {
                         invocation_ancestor_pids,
                     )
                     .ok();
-                    let estimates_source =
-                        NxTaskHistory::new(&External::new(history_db))
-                            .ok()
-                            .map(|history| {
-                                Box::new(move |targets: Vec<TaskTarget>| {
-                                    history.get_estimated_task_timings(targets)
-                                }) as EstimatesSource
-                            });
                     let rows = RunningTasksService::new(&External::new(db))
                         .ok()
                         .map(|rows| Box::new(RefCell::new(rows)) as Box<dyn TaskRows>);
@@ -979,7 +971,7 @@ impl TaskOrchestrator {
                         statics,
                         tracker,
                         rows,
-                        estimates_source,
+                        task_history,
                         cache,
                         Some(Box::new(|| {
                             Rc::new(Arc::new(HttpRemoteCache::new())) as Rc<dyn RemoteCache>
