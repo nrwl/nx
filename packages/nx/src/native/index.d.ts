@@ -159,10 +159,13 @@ export declare class LogMatcher {
 
 export declare class NativeDaemonClient {
   /**
-   * `process_env` returns `process.env`, which is read on the JS thread
-   * whenever the client builds a daemon environment from it.
+   * The environment is read once, here on the JS thread: Node writes
+   * `process.env` into the C environment without the lock Rust's env reads
+   * take, so reading it from a tokio thread can race a write and crash. It
+   * describes this client to the daemon on its first message, so later
+   * changes in this process do not need to reach it.
    */
-  constructor(options: NativeDaemonClientOptions, processEnv: () => NodeJS.ProcessEnv, onConnected?: (pid: number | null) => void)
+  constructor(options: NativeDaemonClientOptions, onConnected?: (pid: number | null) => void)
   /**
    * Sends a message, a JSON object without `workspaceRoot` or `env`, and
    * resolves with the parsed response.

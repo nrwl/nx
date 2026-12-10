@@ -11,13 +11,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::client::{
-    DaemonClient, DaemonClientHooks, DaemonClientOptions, EnvProvider, LogHandler, parse_frame,
+    DaemonClient, DaemonClientHooks, DaemonClientOptions, LogHandler, parse_frame,
 };
 use super::error::DaemonClientError;
 use super::launcher::DaemonLauncher;
 use super::messages::{DaemonErrorCode, DaemonErrorDetails, EmitLogLevel};
 use super::subscription::{SubscriptionEvent, SubscriptionHandle};
-use crate::native::daemon_environment::{daemon_env, daemon_spawn_env, defined};
+use crate::native::daemon_environment::{daemon_env, daemon_spawn_env};
 use crate::native::utils::native_experiment::native_experiment_enabled;
 use crate::native::utils::socket_path::workspace_data_directory;
 
@@ -46,7 +46,6 @@ pub struct NativeDaemonSubscriptionEvent {
 /// Held weakly: the client lives for the whole process and must not keep it
 /// alive.
 type Weak<T, R> = ThreadsafeFunction<T, R, T, Status, false, true>;
-type EnvCallback = Weak<(), HashMap<String, Option<String>>>;
 type ConnectedCallback = Weak<Option<u32>, Unknown<'static>>;
 type ProgressCallback = ThreadsafeFunction<String, Unknown<'static>, String, Status, false>;
 type EventCallback = ThreadsafeFunction<
@@ -78,20 +77,24 @@ impl NativeDaemonSubscription {
 
 #[napi]
 impl NativeDaemonClient {
-    /// `process_env` returns `process.env`, which is read on the JS thread
-    /// whenever the client builds a daemon environment from it.
+    /// The environment is read once, here on the JS thread: Node writes
+    /// `process.env` into the C environment without the lock Rust's env reads
+    /// take, so reading it from a tokio thread can race a write and crash. It
+    /// describes this client to the daemon on its first message, so later
+    /// changes in this process do not need to reach it.
     #[napi(constructor)]
     pub fn new(
         options: NativeDaemonClientOptions,
-        #[napi(ts_arg_type = "() => NodeJS.ProcessEnv")] process_env: EnvCallback,
         #[napi(ts_arg_type = "(pid: number | null) => void")] on_connected: Option<
             ConnectedCallback,
         >,
     ) -> Result<Self> {
-        let process_env = env_provider(process_env);
+        let env: HashMap<String, String> = std::env::vars_os()
+            .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+            .collect();
         let hooks = DaemonClientHooks {
-            spawn_env: Some(derived_env(&process_env, daemon_spawn_env)),
-            client_env: Some(derived_env(&process_env, daemon_env)),
+            spawn_env: Some(daemon_spawn_env(&env)),
+            client_env: Some(daemon_env(&env)),
             on_log: Some(Arc::new(log_to_tracing) as LogHandler),
             on_connected: on_connected.map(|callback| {
                 Arc::new(move |pid: Option<u32>| {
@@ -204,32 +207,6 @@ fn client_options(options: NativeDaemonClientOptions) -> Result<DaemonClientOpti
     })
 }
 
-fn env_provider(callback: EnvCallback) -> EnvProvider {
-    let callback = Arc::new(callback);
-    Arc::new(move || {
-        let callback = callback.clone();
-        Box::pin(async move {
-            callback
-                .call_async(())
-                .await
-                .map(defined)
-                .map_err(callback_error)
-        })
-    })
-}
-
-/// A daemon environment built from the current `process.env`.
-fn derived_env(
-    process_env: &EnvProvider,
-    build: fn(&HashMap<String, String>) -> HashMap<String, String>,
-) -> EnvProvider {
-    let process_env = process_env.clone();
-    Arc::new(move || {
-        let process_env = process_env.clone();
-        Box::pin(async move { Ok(build(&process_env().await?)) })
-    })
-}
-
 fn log_to_tracing(level: EmitLogLevel, message: String) {
     match level {
         EmitLogLevel::Log => tracing::info!("{message}"),
@@ -263,10 +240,6 @@ fn to_js_event(event: SubscriptionEvent) -> NativeDaemonSubscriptionEvent {
         code,
         message,
     }
-}
-
-fn callback_error(error: napi::Error) -> DaemonClientError {
-    DaemonClientError::Callback(error.reason.clone())
 }
 
 /// The error's details as JSON, for `native-client.ts` to rebuild the error

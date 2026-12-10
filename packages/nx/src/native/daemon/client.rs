@@ -9,9 +9,7 @@ use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -23,9 +21,6 @@ use super::launcher::DaemonLauncher;
 use super::messages::{DaemonEnvelope, DaemonMessage, DaemonPush, DaemonRequest, EmitLogLevel};
 use super::subscription::{SubscriptionKind, Subscriptions};
 
-pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
-
-pub type EnvProvider = Arc<dyn Fn() -> BoxFuture<Result<HashMap<String, String>>> + Send + Sync>;
 pub type LogHandler = Arc<dyn Fn(EmitLogLevel, String) + Send + Sync>;
 pub type ConnectedHandler = Arc<dyn Fn(Option<u32>) + Send + Sync>;
 pub type ProgressHandler = Box<dyn FnMut(String) + Send>;
@@ -49,11 +44,11 @@ pub struct DaemonClientOptions {
 /// Callbacks into the embedding process.
 #[derive(Default)]
 pub struct DaemonClientHooks {
-    /// The environment a started daemon gets, asked for at start time.
-    /// Without it the daemon inherits this process's environment.
-    pub spawn_env: Option<EnvProvider>,
+    /// The environment a started daemon gets. Without it the daemon inherits
+    /// this process's environment.
+    pub spawn_env: Option<HashMap<String, String>>,
     /// The environment reflected into the daemon on this client's first message.
-    pub client_env: Option<EnvProvider>,
+    pub client_env: Option<HashMap<String, String>>,
     pub on_log: Option<LogHandler>,
     pub on_connected: Option<ConnectedHandler>,
 }
@@ -210,9 +205,7 @@ impl DaemonClient {
 
         let mut env = None;
         if !state.env_reflected && !self.inner.options.is_plugin_worker {
-            if let Some(provider) = &self.inner.hooks.client_env {
-                env = Some(provider().await?);
-            }
+            env = self.inner.hooks.client_env.clone();
             state.env_reflected = true;
         }
         let payload = self.inner.stamp(&message, env)?;
@@ -389,11 +382,10 @@ impl DaemonClient {
                 refused_bind: false,
             });
         };
-        let env = match &self.inner.hooks.spawn_env {
-            Some(provider) => Some(provider().await?),
-            None => None,
-        };
-        let mut child = launcher.spawn(env.as_ref(), &self.inner.options.daemon_dir)?;
+        let mut child = launcher.spawn(
+            self.inner.hooks.spawn_env.as_ref(),
+            &self.inner.options.daemon_dir,
+        )?;
         let pid = child.id();
 
         let poll = self.wait_for_server(Some(&mut child)).await?;

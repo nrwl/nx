@@ -57,7 +57,6 @@ export class NativeDaemonClient extends DaemonClient {
         daemonScript: join(__dirname, '../server/start.js'),
         nodeArgs: getPluginResolveConditionNodeArgs(),
       },
-      () => process.env,
       (pid) => this.registerDaemonProcessWithMetricsService(pid ?? null)
     );
     return this.native;

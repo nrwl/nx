@@ -166,9 +166,7 @@ async fn stamps_the_workspace_root_and_reflects_the_env_on_the_first_message_onl
     })]);
     let options = fake.options();
     let hooks = DaemonClientHooks {
-        client_env: Some(Arc::new(|| {
-            Box::pin(async { Ok(HashMap::from([("PATH".to_string(), "/bin".to_string())])) })
-        })),
+        client_env: Some(HashMap::from([("PATH".to_string(), "/bin".to_string())])),
         ..Default::default()
     };
     let client = DaemonClient::new(options, hooks);
@@ -198,7 +196,7 @@ async fn a_plugin_worker_never_reflects_its_env() {
     options.is_plugin_worker = true;
 
     let hooks = DaemonClientHooks {
-        client_env: Some(Arc::new(|| Box::pin(async { Ok(HashMap::new()) }))),
+        client_env: Some(HashMap::new()),
         ..Default::default()
     };
     let _: Vec<String> = DaemonClient::new(options, hooks)
@@ -668,10 +666,7 @@ async fn starts_a_daemon_with_the_spawn_env_and_waits_for_it() {
     let sink = connected.clone();
 
     let hooks = DaemonClientHooks {
-        spawn_env: Some(Arc::new(move || {
-            let env = spawn_env.clone();
-            Box::pin(async move { Ok(env) })
-        })),
+        spawn_env: Some(spawn_env),
         on_connected: Some(Arc::new(move |pid| sink.lock().unwrap().push(pid))),
         ..Default::default()
     };
