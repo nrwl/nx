@@ -9,7 +9,7 @@ import type { Task, TaskGraph } from '../config/task-graph';
 import type { DaemonClient } from '../daemon/client/client';
 import { getTaskDetails, hashTasks } from '../hasher/hash-task';
 import { nativeTaskGraph } from '../hasher/native-task-hasher-impl';
-import { transformProjectGraphForOrchestrator } from '../native/transform-objects';
+import { transformProjectGraphForRust } from '../native/transform-objects';
 import {
   hashTaskCommand,
   nativeHashingOf,
@@ -225,7 +225,7 @@ export class NativeTaskOrchestrator {
       : null;
     this.native = new RustTaskOrchestrator(
       nativeTaskGraph(runsOnFullGraph ? fullTaskGraph : taskGraph),
-      transformProjectGraphForOrchestrator(projectGraph),
+      transformProjectGraphForRust(projectGraph),
       statics,
       {
         options,
