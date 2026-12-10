@@ -354,7 +354,10 @@ describe('daemon environment', () => {
       expect(getDaemonSpawnEnv().NX_PERF_LOGGING).toBe('/tmp/profile-out');
 
       process.env.NX_PERF_LOGGING = 'false';
-      expect(getDaemonSpawnEnv().NX_PERF_LOGGING).toBe('true');
+      expect(getDaemonSpawnEnv().NX_PERF_LOGGING).toBe('log');
+
+      process.env.NX_PERF_LOGGING = 'log';
+      expect(getDaemonSpawnEnv().NX_PERF_LOGGING).toBe('log');
     });
 
     it('should not add ELECTRON_RUN_AS_NODE when the client does not have it', () => {

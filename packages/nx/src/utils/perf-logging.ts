@@ -11,8 +11,9 @@ import type { NativeSpan } from './perf-report';
 import { getProcessRole, readPerfLoggingMode } from './perf-logging-mode';
 
 // ── Profile collection ────────────────────────────────────────────────────────
-// When NX_PERF_LOGGING is a directory, every performance measure and native
-// span is also kept in memory and flushed to <dir>/<pid>_<role>.json on exit.
+// When NX_PERF_LOGGING names a report directory, every performance measure and
+// native span is also kept in memory and flushed to <dir>/<pid>_<role>.json on
+// exit.
 const { reportDir } = readPerfLoggingMode();
 const REPORT_DIR = reportDir
   ? (require('path') as typeof import('path')).resolve(reportDir)
