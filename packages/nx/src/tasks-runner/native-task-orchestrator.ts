@@ -623,29 +623,6 @@ export class NativeTaskOrchestrator {
     return this.taskGraph.tasks[taskId];
   }
 
-  private printPlannedTaskOutput({
-    taskId,
-    code,
-    terminalOutput,
-  }: Pick<OrchestratorTaskResult, 'taskId' | 'code' | 'terminalOutput'>) {
-    // Rust sends only a task that did not stream
-    this.options.lifeCycle.printTaskTerminalOutput?.(
-      this.task(taskId),
-      code === 0 ? 'success' : 'failure',
-      terminalOutput ?? ''
-    );
-  }
-
-  private printCacheHits(results: OrchestratorTaskResult[]) {
-    for (const r of results) {
-      this.options.lifeCycle.printTaskTerminalOutput?.(
-        this.task(r.taskId),
-        r.status as TaskStatus,
-        r.terminalOutput ?? ''
-      );
-    }
-  }
-
   private async recordOutputs(
     record: { taskId: string; files?: OutputFile[] }[]
   ) {
@@ -911,8 +888,7 @@ export class NativeTaskOrchestrator {
 
     postRunSteps: async ({
       results,
-      exited,
-      replayed,
+      print,
       endedAt,
       record,
       end,
@@ -920,19 +896,21 @@ export class NativeTaskOrchestrator {
       groupId,
     }: {
       results: OrchestratorTaskResult[];
-      exited: string | null;
-      replayed: boolean;
+      print: { taskId: string; status: TaskStatus }[];
       endedAt: number;
       record: { taskId: string; files?: OutputFile[] }[];
       end: OrchestratorTaskResult[];
       times: ReportedTimes;
       groupId: number;
     }) => {
-      if (replayed) {
-        this.printCacheHits(results);
-      }
-      if (exited !== null) {
-        this.printPlannedTaskOutput(results.find((r) => r.taskId === exited)!);
+      // Rust sends each output once, in `results`
+      const outputs = new Map(results.map((r) => [r.taskId, r.terminalOutput]));
+      for (const { taskId, status } of print) {
+        this.options.lifeCycle.printTaskTerminalOutput?.(
+          this.task(taskId),
+          status,
+          outputs.get(taskId) ?? ''
+        );
       }
       for (const { taskId } of results) {
         // A batch's times, and a stop's, come with `endTasks`
@@ -940,10 +918,6 @@ export class NativeTaskOrchestrator {
       }
       await this.recordOutputs(record);
       if (end.length > 0) {
-        // Rust sends each output once, in `results`
-        const outputs = new Map(
-          results.map((r) => [r.taskId, r.terminalOutput])
-        );
         await this.handlers.endTasks({
           results: end.map((r) => ({
             ...r,
