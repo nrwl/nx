@@ -639,6 +639,8 @@ pub struct TaskOrchestrator {
     jobs: Option<mpsc::UnboundedSender<Job>>,
     /// For the JS thread's own reads and releases of the checkout's rows
     rows: RunningTasksService,
+    /// The run's continuous tasks, whose rows a signal releases
+    continuous_ids: Vec<String>,
     live_pids: LivePids,
     life_cycles: LifeCycleSet,
     terminal: Option<terminal::Owner>,
@@ -758,6 +760,11 @@ impl TaskOrchestrator {
             .and_then(IndexedTaskGraph::new)
             .map(Arc::new)
             .map_err(|e| Error::from_reason(e.to_string()))?;
+        let continuous_ids = graph
+            .tasks()
+            .filter(|t| t.is_continuous())
+            .map(|t| t.id.clone())
+            .collect();
         if statics.len() != graph.len() {
             return Err(Error::from_reason(
                 "Task statics are not aligned with the task graph",
@@ -1010,6 +1017,7 @@ impl TaskOrchestrator {
         Ok(Self {
             jobs: Some(jobs_tx),
             rows: js_rows,
+            continuous_ids,
             live_pids,
             life_cycles,
             terminal: Some(terminal),
@@ -1267,10 +1275,13 @@ impl TaskOrchestrator {
         self.rows.get_running_tasks(ids)
     }
 
-    /// Removes this process's claim on the task's row, if it holds one
+    /// Removes this process's claims on the run's continuous tasks' rows
     #[napi]
-    pub fn release_row(&self, task_id: String) -> anyhow::Result<()> {
-        self.rows.remove_running_task(task_id)
+    pub fn release_continuous_rows(&self) -> anyhow::Result<()> {
+        for id in &self.continuous_ids {
+            self.rows.remove_running_task(id.clone())?;
+        }
+        Ok(())
     }
 
     /// Kills the children this orchestrator spawned, for a process exit hook
