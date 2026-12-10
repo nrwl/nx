@@ -145,6 +145,8 @@ function remoteCacheFailure(e: unknown): { error: string } {
   return { error: errorMessage(e) };
 }
 
+type ForkJsonKey = 'fullTaskGraph' | 'taskGraph' | 'projectGraph';
+
 /** Rust's times for batch tasks and tasks Rust stopped; `startTime` only once a batch reported it */
 type ReportedTimes = {
   taskId: string;
@@ -622,30 +624,26 @@ export class NativeTaskOrchestrator {
   }
 
   /** Fixed for the run, and the bulk of every worker's first message */
-  private forkJson: {
-    fullTaskGraph?: string;
-    taskGraph?: string;
-    projectGraph?: string;
-  } = {};
+  private readonly forkJsons = new Map<ForkJsonKey, string>();
 
-  /** The project graph batch workers get, as JSON */
-  private projectGraphJson() {
-    return (this.forkJson.projectGraph ??= JSON.stringify(this.projectGraph));
-  }
-
-  /** The pruned full task graph forked executors get, as JSON */
-  private fullTaskGraphJson() {
-    return (this.forkJson.fullTaskGraph ??= JSON.stringify(
-      pruneTaskGraph(this.fullTaskGraph)
-    ));
-  }
-
-  /** The pruned run task graph batches take their tasks from, as JSON */
-  private taskGraphJson() {
-    if (this.taskGraph === this.fullTaskGraph) return this.fullTaskGraphJson();
-    return (this.forkJson.taskGraph ??= JSON.stringify(
-      pruneTaskGraph(this.taskGraph)
-    ));
+  /** The pruned full or run task graph, or batch workers' project graph */
+  private forkJson(key: ForkJsonKey): string {
+    // The run's graph is the full one when it is not an agent's
+    if (key === 'taskGraph' && this.taskGraph === this.fullTaskGraph) {
+      key = 'fullTaskGraph';
+    }
+    let json = this.forkJsons.get(key);
+    if (json === undefined) {
+      json = JSON.stringify(
+        key === 'projectGraph'
+          ? this.projectGraph
+          : pruneTaskGraph(
+              key === 'taskGraph' ? this.taskGraph : this.fullTaskGraph
+            )
+      );
+      this.forkJsons.set(key, json);
+    }
+    return json;
   }
 
   // Rust claimed the row; a release only removes this process's claim
@@ -1009,16 +1007,7 @@ export class NativeTaskOrchestrator {
       }
     },
 
-    forkJson: async ({
-      key,
-    }: {
-      key: 'fullTaskGraph' | 'taskGraph' | 'projectGraph';
-    }) =>
-      key === 'projectGraph'
-        ? this.projectGraphJson()
-        : key === 'taskGraph'
-          ? this.taskGraphJson()
-          : this.fullTaskGraphJson(),
+    forkJson: async ({ key }: { key: ForkJsonKey }) => this.forkJson(key),
 
     sendToParent: async ({ message }: { message: string }) => {
       process.send?.(JSON.parse(message));
