@@ -235,6 +235,92 @@ describe('NativeDaemonClient', () => {
       expect(subscription.unsubscribe).toHaveBeenCalled();
     });
 
+    it('parses a graph once for every listener and unsubscribes after the last', async () => {
+      let emit: (event: object) => void = () => {};
+      const subscription = { unsubscribe: vi.fn() };
+      binding.registerProjectGraphListener.mockImplementation(async (cb) => {
+        emit = cb;
+        return subscription;
+      });
+      const client = new NativeDaemonClient();
+      const first = vi.fn();
+      const second = vi.fn();
+
+      const unregisterFirst =
+        await client.registerProjectGraphRecomputationListener(first);
+      const unregisterSecond =
+        await client.registerProjectGraphRecomputationListener(second);
+      emit({ kind: 'data', data: { projectGraph: {} } });
+
+      expect(binding.registerProjectGraphListener).toHaveBeenCalledTimes(1);
+      expect(first.mock.calls[0][1]).toBe(second.mock.calls[0][1]);
+      unregisterFirst();
+      expect(subscription.unsubscribe).not.toHaveBeenCalled();
+      unregisterSecond();
+      expect(subscription.unsubscribe).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['closed', 'error'])(
+      'subscribes again for a listener registered after a %s event',
+      async (kind) => {
+        const emits: ((event: object) => void)[] = [];
+        const subscriptions: { unsubscribe: ReturnType<typeof vi.fn> }[] = [];
+        binding.registerProjectGraphListener.mockImplementation(async (cb) => {
+          emits.push(cb);
+          const subscription = { unsubscribe: vi.fn() };
+          subscriptions.push(subscription);
+          return subscription;
+        });
+        const client = new NativeDaemonClient();
+        const first = vi.fn();
+        const second = vi.fn();
+
+        await client.registerProjectGraphRecomputationListener(first);
+        emits[0]({ kind, code: 'DAEMON_ERROR', message: 'gone' });
+        const unregisterSecond =
+          await client.registerProjectGraphRecomputationListener(second);
+        emits[1]({ kind: 'data', data: { projectGraph: {} } });
+
+        expect(binding.registerProjectGraphListener).toHaveBeenCalledTimes(2);
+        expect(second).toHaveBeenCalledWith(null, { projectGraph: {} });
+        expect(first).toHaveBeenCalledTimes(1);
+        unregisterSecond();
+        expect(subscriptions[1].unsubscribe).toHaveBeenCalledTimes(1);
+        expect(subscriptions[0].unsubscribe).not.toHaveBeenCalled();
+      }
+    );
+
+    it('keeps the subscription for a callback registered twice until both unregister', async () => {
+      const subscription = { unsubscribe: vi.fn() };
+      binding.registerProjectGraphListener.mockResolvedValue(subscription);
+      const client = new NativeDaemonClient();
+      const callback = vi.fn();
+
+      const unregisterFirst =
+        await client.registerProjectGraphRecomputationListener(callback);
+      const unregisterSecond =
+        await client.registerProjectGraphRecomputationListener(callback);
+      unregisterFirst();
+      expect(subscription.unsubscribe).not.toHaveBeenCalled();
+      unregisterSecond();
+      expect(subscription.unsubscribe).toHaveBeenCalledTimes(1);
+    });
+
+    it('registers again after a failed registration', async () => {
+      const subscription = { unsubscribe: vi.fn() };
+      binding.registerProjectGraphListener
+        .mockRejectedValueOnce(new Error('refused'))
+        .mockResolvedValueOnce(subscription);
+      const client = new NativeDaemonClient();
+
+      await expect(
+        client.registerProjectGraphRecomputationListener(vi.fn())
+      ).rejects.toThrow('refused');
+      (await client.registerProjectGraphRecomputationListener(vi.fn()))();
+
+      expect(subscription.unsubscribe).toHaveBeenCalledTimes(1);
+    });
+
     it('checks the graph before watching and reports a dead watcher', async () => {
       binding.getProjectGraphAndSourceMaps.mockResolvedValue({
         projectGraph: { nodes: {} },

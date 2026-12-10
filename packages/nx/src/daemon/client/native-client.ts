@@ -62,6 +62,11 @@ import {
   withGraphSpinner,
 } from './requests';
 
+interface GraphSubscription {
+  listeners: Map<symbol, SubscriptionCallback<ProjectGraphRecomputation>>;
+  registered: Promise<UnregisterCallback>;
+}
+
 /**
  * The daemon client behind `NX_NATIVE_EXPERIMENT`: each method calls its
  * counterpart on the Rust client (`native/daemon`). TS domain objects cross as
@@ -70,6 +75,7 @@ import {
 export class NativeDaemonClient implements DaemonClient {
   private readonly enablement = new DaemonEnablement();
   private native: NativeBinding | undefined;
+  private graphSubscription: GraphSubscription | undefined;
 
   private binding(): NativeBinding {
     this.native ??= new NativeBinding(
@@ -108,6 +114,7 @@ export class NativeDaemonClient implements DaemonClient {
 
   reset(): void {
     this.enablement.reset();
+    this.graphSubscription = undefined;
     void this.native?.reset();
   }
 
@@ -205,12 +212,61 @@ export class NativeDaemonClient implements DaemonClient {
     );
   }
 
-  registerProjectGraphRecomputationListener(
+  /**
+   * Graph listeners share one native subscription, so a recomputed graph is
+   * converted to JS once, however many listeners there are.
+   */
+  async registerProjectGraphRecomputationListener(
     callback: SubscriptionCallback<ProjectGraphRecomputation>
   ): Promise<UnregisterCallback> {
-    return this.subscribe((b) =>
-      b.registerProjectGraphListener((event) => forward(event, callback))
-    );
+    const subscription = (this.graphSubscription ??= this.subscribeToGraph());
+    const id = Symbol();
+    subscription.listeners.set(id, callback);
+    let unsubscribe: UnregisterCallback;
+    try {
+      unsubscribe = await subscription.registered;
+    } catch (e) {
+      subscription.listeners.delete(id);
+      this.retireGraphSubscription(subscription);
+      throw e;
+    }
+    return () => {
+      if (
+        subscription.listeners.delete(id) &&
+        subscription.listeners.size === 0
+      ) {
+        this.retireGraphSubscription(subscription);
+        unsubscribe();
+      }
+    };
+  }
+
+  private subscribeToGraph(): GraphSubscription {
+    const subscription: GraphSubscription = {
+      listeners: new Map(),
+      registered: this.subscribe((b) =>
+        b.registerProjectGraphListener((event) => {
+          // Rust ends the subscription after `closed`, and after an error while
+          // reconnecting, which looks like any other error here. Later
+          // listeners get a new subscription; these keep this one.
+          if (event.kind === 'closed' || event.kind === 'error') {
+            this.retireGraphSubscription(subscription);
+          }
+          forward<ProjectGraphRecomputation>(event, (error, data) => {
+            for (const listener of subscription.listeners.values()) {
+              listener(error, data);
+            }
+          });
+        })
+      ),
+    };
+    return subscription;
+  }
+
+  private retireGraphSubscription(subscription: GraphSubscription): void {
+    if (this.graphSubscription === subscription) {
+      this.graphSubscription = undefined;
+    }
   }
 
   private async subscribe(

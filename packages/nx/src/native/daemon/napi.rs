@@ -15,6 +15,7 @@ use super::client::{
     DaemonClient, DaemonClientHooks, DaemonClientOptions, LogHandler, ProgressHandler,
 };
 use super::error::DaemonClientError;
+use super::framing::decode_value;
 use super::graph::hashing_graph;
 use super::launcher::DaemonLauncher;
 use super::messages::{
@@ -134,7 +135,7 @@ impl NativeDaemonClient {
 
     #[napi(ts_return_type = "Promise<void>")]
     pub async fn request_shutdown(&self) -> Result<Reply<()>> {
-        self.call::<DaemonValue>(DaemonRequest::RequestShutdown, None)
+        self.call_value(DaemonRequest::RequestShutdown, None)
             .await
             .map(|reply| reply.map(drop))
     }
@@ -148,7 +149,7 @@ impl NativeDaemonClient {
         #[napi(ts_arg_type = "(message: string) => void")] on_progress: Option<ProgressCallback>,
     ) -> Result<Reply<GraphReply>> {
         let reply = self
-            .call::<DaemonValue>(DaemonRequest::RequestProjectGraph, on_progress)
+            .call_value(DaemonRequest::RequestProjectGraph, on_progress)
             .await?;
         Ok(reply.map(|graph| GraphReply(Arc::new(graph))))
     }
@@ -164,7 +165,7 @@ impl NativeDaemonClient {
             collect_inputs: request.collect_inputs,
             ultracache_configurations_version: request.ultracache_configurations_version,
         };
-        self.call(request, None).await
+        self.call_value(request, None).await
     }
 
     #[napi(ts_return_type = "Promise<Record<string, import('../hasher/task-hasher').Hash>>")]
@@ -181,7 +182,7 @@ impl NativeDaemonClient {
             collect_inputs: request.collect_inputs,
             ultracache_configurations_version: request.ultracache_configurations_version,
         };
-        self.call(request, None).await
+        self.call_value(request, None).await
     }
 
     #[napi(ts_return_type = "Promise<any>")]
@@ -190,7 +191,7 @@ impl NativeDaemonClient {
         require_path: String,
         #[napi(ts_arg_type = "any")] data: DaemonValue,
     ) -> Result<Reply<DaemonValue>> {
-        self.call(
+        self.call_value(
             DaemonRequest::ProcessInBackground { require_path, data },
             None,
         )
@@ -202,7 +203,7 @@ impl NativeDaemonClient {
         &self,
         #[napi(ts_arg_type = "Array<TaskOutputs>")] entries: DaemonValue,
     ) -> Result<Reply<()>> {
-        self.call::<DaemonValue>(
+        self.call_value(
             DaemonRequest::RecordOutputsHashBatch { data: entries },
             None,
         )
@@ -253,7 +254,8 @@ impl NativeDaemonClient {
 
     #[napi(ts_return_type = "Promise<Array<import('../config/project-graph').FileData>>")]
     pub async fn get_workspace_context_file_data(&self) -> Result<Reply<DaemonValue>> {
-        self.call(DaemonRequest::GetContextFileData, None).await
+        self.call_value(DaemonRequest::GetContextFileData, None)
+            .await
     }
 
     #[napi(ts_return_type = "Promise<NxWorkspaceFiles>")]
@@ -261,7 +263,7 @@ impl NativeDaemonClient {
         &self,
         project_root_map: HashMap<String, String>,
     ) -> Result<Reply<DaemonValue>> {
-        self.call(
+        self.call_value(
             DaemonRequest::GetNxWorkspaceFiles { project_root_map },
             None,
         )
@@ -313,7 +315,7 @@ impl NativeDaemonClient {
         &self,
         #[napi(ts_arg_type = "Array<TaskRun>")] task_runs: DaemonValue,
     ) -> Result<Reply<()>> {
-        self.call::<DaemonValue>(DaemonRequest::RecordTaskRuns { task_runs }, None)
+        self.call_value(DaemonRequest::RecordTaskRuns { task_runs }, None)
             .await
             .map(|reply| reply.map(drop))
     }
@@ -325,7 +327,7 @@ impl NativeDaemonClient {
         &self,
         generators: Vec<String>,
     ) -> Result<Reply<DaemonValue>> {
-        self.call(DaemonRequest::GetSyncGeneratorChanges { generators }, None)
+        self.call_value(DaemonRequest::GetSyncGeneratorChanges { generators }, None)
             .await
     }
 
@@ -336,7 +338,7 @@ impl NativeDaemonClient {
         &self,
         generators: Vec<String>,
     ) -> Result<Reply<DaemonValue>> {
-        self.call(
+        self.call_value(
             DaemonRequest::ClearCachedSyncGeneratorChanges { generators },
             None,
         )
@@ -353,7 +355,8 @@ impl NativeDaemonClient {
         ts_return_type = "Promise<Array<import('../project-graph/plugins/nx-plugin-capabilities').NxPluginCapabilities>>"
     )]
     pub async fn get_plugin_capabilities(&self) -> Result<Reply<DaemonValue>> {
-        self.call(DaemonRequest::GetPluginCapabilities, None).await
+        self.call_value(DaemonRequest::GetPluginCapabilities, None)
+            .await
     }
 
     #[napi(ts_return_type = "Promise<SelectAffectedTasksResponse>")]
@@ -365,7 +368,7 @@ impl NativeDaemonClient {
         request: DaemonValue,
         #[napi(ts_arg_type = "(message: string) => void")] on_progress: Option<ProgressCallback>,
     ) -> Result<Reply<DaemonValue>> {
-        self.call(DaemonRequest::SelectAffectedTasks { request }, on_progress)
+        self.call_value(DaemonRequest::SelectAffectedTasks { request }, on_progress)
             .await
     }
 
@@ -381,7 +384,7 @@ impl NativeDaemonClient {
             updated_files,
             deleted_files,
         };
-        self.call::<DaemonValue>(request, None)
+        self.call_value(request, None)
             .await
             .map(|reply| reply.map(drop))
     }
@@ -392,7 +395,7 @@ impl NativeDaemonClient {
         #[napi(ts_arg_type = "import('../project-graph/plugins').PreTasksExecutionContext")]
         context: DaemonValue,
     ) -> Result<Reply<DaemonValue>> {
-        self.call(DaemonRequest::PreTasksExecution { context }, None)
+        self.call_value(DaemonRequest::PreTasksExecution { context }, None)
             .await
     }
 
@@ -410,7 +413,7 @@ impl NativeDaemonClient {
         )]
         context: DaemonValue,
     ) -> Result<Reply<()>> {
-        self.call::<DaemonValue>(DaemonRequest::PostTasksExecution { context }, None)
+        self.call_value(DaemonRequest::PostTasksExecution { context }, None)
             .await
             .map(|reply| reply.map(drop))
     }
@@ -502,6 +505,18 @@ impl NativeDaemonClient {
 }
 
 impl NativeDaemonClient {
+    async fn call_value(
+        &self,
+        request: DaemonRequest,
+        on_progress: Option<ProgressCallback>,
+    ) -> Result<Reply<DaemonValue>> {
+        Ok(Reply(
+            self.client
+                .request_value(request, on_progress.map(progress_handler))
+                .await,
+        ))
+    }
+
     async fn call<T: serde::de::DeserializeOwned>(
         &self,
         request: DaemonRequest,
@@ -697,7 +712,7 @@ fn forward(callback: EventCallback) -> super::subscription::SubscriptionCallback
 /// A data event's frame that does not parse becomes an error event.
 fn to_js_event(event: SubscriptionEvent) -> NativeDaemonSubscriptionEvent {
     let (kind, data, code, message) = match event {
-        SubscriptionEvent::Data(data) => match serde_json::from_slice::<DaemonValue>(&data) {
+        SubscriptionEvent::Data(data) => match decode_value(&data) {
             Ok(data) => ("data", Some(data), None, None),
             Err(error) => (
                 "error",

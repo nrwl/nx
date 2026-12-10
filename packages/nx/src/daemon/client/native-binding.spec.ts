@@ -18,10 +18,12 @@ import { ProjectGraphBuilder } from '../../project-graph/project-graph-builder';
 import { createTaskGraph } from '../../tasks-runner/create-task-graph';
 import {
   consumeMessagesFromSocket,
+  messageFormat,
   parseMessage,
   writeMessage,
 } from '../../utils/consume-messages-from-socket';
 import { nxVersion } from '../../utils/versions';
+import { serialize } from '../socket-utils';
 
 // The real binding against a fake daemon: values cross napi in both
 // directions and only the socket carries a serialized form.
@@ -31,6 +33,7 @@ describe('native daemon client binding', () => {
   let requests: any[];
   let reply: (request: any) => unknown;
   let sockets: Socket[];
+  let formats: string[];
 
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'nx-native-binding-'));
@@ -53,6 +56,7 @@ describe('native daemon client binding', () => {
     );
     requests = [];
     sockets = [];
+    formats = [];
     server = createServer((socket: Socket) => {
       sockets.push(socket);
       socket.on(
@@ -60,7 +64,8 @@ describe('native daemon client binding', () => {
         consumeMessagesFromSocket((message) => {
           const request = parseMessage<any>(message);
           requests.push(request);
-          writeMessage(socket, Buffer.from(JSON.stringify(reply(request))));
+          formats.push(messageFormat(message));
+          writeMessage(socket, serialize(reply(request)));
         })
       );
     });
@@ -229,5 +234,29 @@ describe('native daemon client binding', () => {
       );
 
     expect(hash(received)).toEqual(hash(copied));
+  });
+
+  it('carries a BigInt both ways as MessagePack', async () => {
+    reply = (request) => ({ echoed: request.data, wide: 2n ** 70n });
+
+    const result = await binding().processInBackground('./module', {
+      size: -(2n ** 65n),
+      name: 'x',
+    });
+
+    expect(formats).toEqual(['msgpack']);
+    expect(requests[0].data).toEqual({ size: -(2n ** 65n), name: 'x' });
+    expect(result).toEqual({
+      echoed: { size: -(2n ** 65n), name: 'x' },
+      wide: 2n ** 70n,
+    });
+  });
+
+  it('sends a request without a BigInt as JSON', async () => {
+    reply = () => [];
+
+    await binding().glob(['*']);
+
+    expect(formats).toEqual(['json']);
   });
 });

@@ -3,7 +3,11 @@ import { ProgressTopic } from '../../utils/progress-topics';
 import { isOnDaemon } from '../is-on-daemon';
 import { serverLogger } from '../logger';
 import type { DaemonPushOf, EmitLogLevel } from '../message-types/messages';
-import { isV8SerializerEnabled } from '../is-v8-serializer-enabled';
+import {
+  binaryFormat,
+  isBinarySerializerEnabled,
+  type SerializationFormat,
+} from '../is-binary-serializer-enabled';
 import { serializeWithFallback } from '../socket-utils';
 import { writeMessage } from '../../utils/consume-messages-from-socket';
 
@@ -40,18 +44,24 @@ export function getTopicSubscribers(topic: ProgressTopic): Set<Socket> {
   return subscribers;
 }
 
-const clientFormats = new WeakMap<Socket, 'v8' | 'json'>();
+const clientFormats = new WeakMap<Socket, SerializationFormat>();
 
 /**
- * Pushes to a client use the format it last wrote in, so a client that only
- * reads JSON, such as the native daemon client, can read them.
+ * Pushes to a client use the format it last wrote in, so a client that cannot
+ * read v8, such as the native daemon client, can read them.
  */
-export function recordClientFormat(socket: Socket, format: 'v8' | 'json') {
+export function recordClientFormat(
+  socket: Socket,
+  format: SerializationFormat
+) {
   clientFormats.set(socket, format);
 }
 
-export function clientFormat(socket: Socket): 'v8' | 'json' {
-  return clientFormats.get(socket) ?? (isV8SerializerEnabled() ? 'v8' : 'json');
+export function clientFormat(socket: Socket): SerializationFormat {
+  return (
+    clientFormats.get(socket) ??
+    (isBinarySerializerEnabled() ? binaryFormat() : 'json')
+  );
 }
 
 export function assertOnDaemon(helperName: string) {
