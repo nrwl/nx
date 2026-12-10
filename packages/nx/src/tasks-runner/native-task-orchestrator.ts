@@ -110,7 +110,7 @@ function findLifeCycle<T>(
   return (found as unknown as T | undefined) ?? null;
 }
 
-/** `taskGraph` without the run results the orchestrator does not read */
+/** The `Batch` JS runs: Rust's batch, holding the run's own tasks */
 function toBatch(batch: ScheduledBatch, tasks: Record<string, Task>): Batch {
   const taskGraph: TaskGraph = {
     tasks: {},

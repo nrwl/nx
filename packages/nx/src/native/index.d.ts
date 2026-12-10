@@ -518,8 +518,8 @@ export declare class TaskOrchestrator {
   /** A JS handle's `kill`, for a continuous task this thread runs or watches */
   killContinuousTask(taskId: string, signal?: string | number | undefined | null): Promise<undefined>
   /**
-   * Whether a JS handle's task sends its output to `continuousOutput`;
-   * blocking, so a subscribe misses nothing printed after it
+   * Whether a JS handle reads its task's output; blocking, so a subscribe
+   * misses nothing printed after it
    */
   watchContinuousOutput(taskId: string, watch: boolean): void
   /**
