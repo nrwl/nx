@@ -1779,8 +1779,8 @@ export interface OrchestratorOptions {
   /** Each run task's hash, if hashed before the run */
   hashes: Array<string | undefined | null>
   /**
-   * What `getReadyWhenInputs` reads of each producer outside the run that
-   * a task here waits on
+   * The overrides, lossy flag and schema of each producer outside the run
+   * that a task here waits on
    */
   producerInputs: Record<string, ProducerInputs>
   /** The executor schemas tasks name by index */

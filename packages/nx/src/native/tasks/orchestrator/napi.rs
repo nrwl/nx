@@ -276,8 +276,8 @@ pub struct OrchestratorOptions {
     pub run_tasks: Option<Vec<Task>>,
     /// Each run task's hash, if hashed before the run
     pub hashes: Vec<Option<String>>,
-    /// What `getReadyWhenInputs` reads of each producer outside the run that
-    /// a task here waits on
+    /// The overrides, lossy flag and schema of each producer outside the run
+    /// that a task here waits on
     pub producer_inputs: HashMap<String, ProducerInputs>,
     /// The executor schemas tasks name by index
     pub executor_schemas: Vec<String>,
@@ -1380,6 +1380,31 @@ mod tests {
         );
         assert_eq!(graph.env_owner_target(&task("app:other", false)), None);
         assert_eq!(graph.env_owner_target(&task("gone:x", false)), None);
+    }
+
+    #[test]
+    fn reads_a_log_probe_as_pipe_output_capture_does() {
+        let graph = |ready_when: serde_json::Value| ProjectGraph {
+            nodes: HashMap::from([(
+                "app".to_string(),
+                Project {
+                    targets: HashMap::from([(
+                        "serve".into(),
+                        Target {
+                            ready_when: Some(ready_when),
+                            ..Default::default()
+                        },
+                    )]),
+                    ..Default::default()
+                },
+            )]),
+            ..Default::default()
+        };
+        let logs = graph(serde_json::json!({ "logMatches": null }));
+        assert!(logs_ready(&logs, &task("app:serve", true)));
+        assert!(!logs_ready(&logs, &task("app:serve", false)));
+        let url = graph(serde_json::json!({ "url": "http://localhost" }));
+        assert!(!logs_ready(&url, &task("app:serve", true)));
     }
 
     #[test]
