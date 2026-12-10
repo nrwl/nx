@@ -363,6 +363,23 @@ fn ready_when_of(project_graph: &ProjectGraph, task: &Task) -> Option<ReadyWhenC
         .then(|| ReadyWhen::parse_for(config, &task.target.project, &task.target.target))
 }
 
+/// Whether a task has a readyWhen, and its inputs: JS sends what
+/// `getReadyWhenInputs` reads but the config, which comes from the graph
+fn inputs_of(
+    project_graph: &ProjectGraph,
+    schemas: &[Option<Arc<JsValue>>],
+    task: &Task,
+    json: Option<String>,
+) -> (bool, Option<Arc<ReadyWhenInputs>>) {
+    let config = ready_when_of(project_graph, task);
+    let has_config = config.is_some();
+    let inputs = json
+        .zip(config)
+        .and_then(|(json, config)| ReadyWhenInputs::parse(&json, schemas, config))
+        .map(Arc::new);
+    (has_config, inputs)
+}
+
 /// `--batch` and `NX_BATCH_MODE`, as the schedule decides
 fn may_batch(batch: Option<bool>, mode: Option<&str>, prefer_batch: bool) -> bool {
     batch != Some(false)
@@ -766,15 +783,8 @@ impl TaskOrchestrator {
             env: std::env::var("NX_STREAM_OUTPUT").ok(),
             initiating_project: options.initiating_project.as_deref(),
         };
-        let inputs_of = |task: &Task, json: Option<String>| {
-            let config = ready_when_of(&project_graph, task);
-            let has_config = config.is_some();
-            let inputs = json
-                .zip(config)
-                .and_then(|(json, config)| ReadyWhenInputs::parse(&json, &schemas, config))
-                .map(Arc::new);
-            (has_config, inputs)
-        };
+        let inputs_of =
+            |task: &Task, json: Option<String>| inputs_of(&project_graph, &schemas, task, json);
         let producer_ready_whens = options
             .producer_inputs
             .into_iter()
@@ -1452,6 +1462,49 @@ mod tests {
             run_graph(&full, None, vec![None; 3]).unwrap().roots,
             ["a:b"]
         );
+    }
+
+    #[test]
+    fn pairs_the_inputs_js_sends_with_the_graph_s_ready_when() {
+        let mut project_graph = ProjectGraph::default();
+        let project = project_graph.nodes.entry("app".into()).or_default();
+        project.targets.insert(
+            "serve".into(),
+            Target {
+                ready_when: Some(serde_json::json!({ "port": "{options.port}" })),
+                ..Default::default()
+            },
+        );
+        let schemas = [Some(Arc::new(
+            serde_json::from_str::<JsValue>(r#"{ "properties": {} }"#).unwrap(),
+        ))];
+        let json = serde_json::json!({
+            "overrides": {}, "configuration": "", "options": { "port": 4400 },
+            "runCommands": false, "schema": 0,
+            "projectRoot": "", "projectName": "app", "relativeCwd": "",
+        })
+        .to_string();
+
+        let (has_config, inputs) = inputs_of(
+            &project_graph,
+            &schemas,
+            &task("app:serve", true),
+            Some(json.clone()),
+        );
+        assert!(has_config);
+        assert!(matches!(inputs.unwrap().config, Ok(ReadyWhen::Port { .. })));
+        // What JS could not send still has a config, for the error it reports
+        let (has_config, inputs) =
+            inputs_of(&project_graph, &schemas, &task("app:serve", true), None);
+        assert!(has_config && inputs.is_none());
+        // `getReadyWhenConfig` reads only continuous tasks
+        let (has_config, inputs) = inputs_of(
+            &project_graph,
+            &schemas,
+            &task("app:serve", false),
+            Some(json),
+        );
+        assert!(!has_config && inputs.is_none());
     }
 
     #[test]

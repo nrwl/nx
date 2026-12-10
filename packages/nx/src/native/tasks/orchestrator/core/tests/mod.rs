@@ -433,9 +433,14 @@ pub(super) fn parse_inputs(
     json: &str,
     schemas: &[Option<Arc<JsValue>>],
 ) -> Option<ReadyWhenInputs> {
+    // JS sends no `readyWhen`: napi pairs the graph's config, as here
     let value: Value = serde_json::from_str(json).ok()?;
     let config = ReadyWhen::parse_for(&value["readyWhen"], "app", "serve");
-    ReadyWhenInputs::parse(json, schemas, config)
+    let JsValue::Object(mut sent) = serde_json::from_str(json).ok()? else {
+        return None;
+    };
+    sent.remove("readyWhen");
+    ReadyWhenInputs::parse(&JsValue::Object(sent).stringify(), schemas, config)
 }
 
 /// Producers outside the graph whose executor threw `error`
