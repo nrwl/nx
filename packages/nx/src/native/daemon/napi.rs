@@ -9,12 +9,13 @@ use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use super::client::{
     DaemonClient, DaemonClientHooks, DaemonClientOptions, LogHandler, ProgressHandler,
 };
 use super::error::DaemonClientError;
+use super::graph::hashing_graph;
 use super::launcher::DaemonLauncher;
 use super::messages::{
     ConfigureAiAgentsStatusResponse, DaemonErrorCode, DaemonErrorDetails, DaemonRequest,
@@ -25,6 +26,7 @@ use super::messages::{
 use super::subscription::{SubscriptionEvent, SubscriptionHandle};
 use super::value::DaemonValue;
 use crate::native::daemon_environment::{daemon_env, daemon_spawn_env};
+use crate::native::project_graph::types::ProjectGraph;
 use crate::native::utils::native_experiment::native_experiment_enabled;
 use crate::native::utils::socket_path::workspace_data_directory;
 
@@ -82,8 +84,6 @@ type EventCallback = ThreadsafeFunction<
 #[napi]
 pub struct NativeDaemonClient {
     client: DaemonClient,
-    /// The last `{ projectGraph, sourceMaps }` the daemon sent.
-    graph: Mutex<Option<Arc<DaemonValue>>>,
 }
 
 /// One registration; `unsubscribe` ends it.
@@ -129,7 +129,6 @@ impl NativeDaemonClient {
         };
         Ok(Self {
             client: DaemonClient::new(client_options(options)?, hooks),
-            graph: Mutex::new(None),
         })
     }
 
@@ -140,22 +139,18 @@ impl NativeDaemonClient {
             .map(|reply| reply.map(drop))
     }
 
-    /// Kept until the next one, for hashing to read without a copy from JS.
+    /// `handle` keeps the graph in Rust for `projectGraphForHashing`.
     #[napi(
-        ts_return_type = "Promise<{ projectGraph: import('../config/project-graph').ProjectGraph; sourceMaps: import('../project-graph/utils/project-configuration/source-maps').ConfigurationSourceMaps }>"
+        ts_return_type = "Promise<{ projectGraph: import('../config/project-graph').ProjectGraph; sourceMaps: import('../project-graph/utils/project-configuration/source-maps').ConfigurationSourceMaps; handle: ExternalObject<DaemonProjectGraph> }>"
     )]
     pub async fn get_project_graph_and_source_maps(
         &self,
         #[napi(ts_arg_type = "(message: string) => void")] on_progress: Option<ProgressCallback>,
-    ) -> Result<Reply<SharedValue>> {
+    ) -> Result<Reply<GraphReply>> {
         let reply = self
             .call::<DaemonValue>(DaemonRequest::RequestProjectGraph, on_progress)
             .await?;
-        Ok(reply.map(|graph| {
-            let graph = Arc::new(graph);
-            *self.graph.lock().expect("graph lock") = Some(graph.clone());
-            SharedValue(graph)
-        }))
+        Ok(reply.map(|graph| GraphReply(Arc::new(graph))))
     }
 
     #[napi(ts_return_type = "Promise<Array<import('../hasher/task-hasher').Hash>>")]
@@ -609,23 +604,49 @@ fn progress_handler(callback: ProgressCallback) -> ProgressHandler {
     })
 }
 
-/// A value the client keeps, converted to JS without a copy.
-pub struct SharedValue(Arc<DaemonValue>);
+/// `{ projectGraph, sourceMaps }` the daemon sent, held in Rust.
+pub struct DaemonProjectGraph(Arc<DaemonValue>);
 
-impl TypeName for SharedValue {
+/// The graph reply: its value, and a `handle` to the same graph in Rust.
+pub struct GraphReply(Arc<DaemonValue>);
+
+impl TypeName for GraphReply {
     fn type_name() -> &'static str {
-        "DaemonValue"
+        "GraphReply"
     }
 
     fn value_type() -> ValueType {
-        ValueType::Unknown
+        ValueType::Object
     }
 }
 
-impl ToNapiValue for SharedValue {
+impl ToNapiValue for GraphReply {
     unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
-        unsafe { <&DaemonValue>::to_napi_value(env, &val.0) }
+        let object = unsafe { <&DaemonValue>::to_napi_value(env, &val.0)? };
+        let handle =
+            unsafe { External::to_napi_value(env, External::new(DaemonProjectGraph(val.0)))? };
+        check_status!(unsafe {
+            napi::sys::napi_set_named_property(env, object, c"handle".as_ptr(), handle)
+        })?;
+        Ok(object)
     }
+}
+
+/// The hasher's graph, built from a graph the native client received instead
+/// of copied from JS. `executorProjects` maps each local `@nx/*` executor
+/// package to the project it loads from.
+#[napi]
+pub fn project_graph_for_hashing(
+    graph: &External<DaemonProjectGraph>,
+    executor_projects: HashMap<String, String>,
+) -> Result<External<Arc<ProjectGraph>>> {
+    let project_graph = graph
+        .0
+        .get("projectGraph")
+        .ok_or_else(|| napi::Error::from_reason("The daemon sent no projectGraph"))?;
+    hashing_graph(project_graph, &executor_projects)
+        .map(|graph| External::new(Arc::new(graph)))
+        .map_err(napi::Error::from_reason)
 }
 
 /// Options built from what JS passes: Node runs the daemon script from the

@@ -19,6 +19,7 @@ import type { NxPluginCapabilities } from '../../project-graph/plugins/nx-plugin
 import type { PreTasksExecutionContext } from '../../project-graph/plugins/public-api';
 import type { MaybeStubbedPostTasksExecutionContext } from '../../project-graph/plugins/task-results-stub';
 import { getPluginResolveConditionNodeArgs } from '../../plugins/js/utils/typescript';
+import { adoptDaemonProjectGraph } from '../../native/transform-objects';
 import type { ConfigurationSourceMaps } from '../../project-graph/utils/project-configuration/source-maps';
 import { isSandbox } from '../../utils/is-sandbox';
 import { output } from '../../utils/output';
@@ -139,13 +140,15 @@ export class NativeDaemonClient implements DaemonClient {
     projectGraph: ProjectGraph;
     sourceMaps: ConfigurationSourceMaps;
   }> {
-    return projectGraphFromDaemon(() =>
-      withGraphSpinner((spinner) =>
+    return projectGraphFromDaemon(async () => {
+      const { handle, ...graph } = await withGraphSpinner((spinner) =>
         this.call((b) =>
           b.getProjectGraphAndSourceMaps((m) => spinner.setMessage(m))
         )
-      )
-    );
+      );
+      adoptDaemonProjectGraph(graph.projectGraph, handle);
+      return graph;
+    });
   }
 
   hashTasks(

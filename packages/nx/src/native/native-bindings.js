@@ -910,6 +910,7 @@ module.exports.matchPluginFiles = nativeBinding.matchPluginFiles
 module.exports.nativeExperimentEnabled = nativeBinding.nativeExperimentEnabled
 module.exports.openUrl = nativeBinding.openUrl
 module.exports.parseTaskStatus = nativeBinding.parseTaskStatus
+module.exports.projectGraphForHashing = nativeBinding.projectGraphForHashing
 module.exports.readShebangHeaders = nativeBinding.readShebangHeaders
 module.exports.remove = nativeBinding.remove
 module.exports.resolveDaemonSocketPath = nativeBinding.resolveDaemonSocketPath

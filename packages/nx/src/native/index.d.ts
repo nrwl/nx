@@ -25,6 +25,10 @@ interface HashInstruction {
   readonly __brand: unique symbol;
 }
 
+interface DaemonProjectGraph {
+  readonly __brand: unique symbol;
+}
+
 export declare class ExternalObject<T> {
   readonly '': {
     readonly '': unique symbol
@@ -167,8 +171,8 @@ export declare class NativeDaemonClient {
    */
   constructor(options: NativeDaemonClientOptions, onConnected?: (pid: number | null) => void)
   requestShutdown(): Promise<void>
-  /** Kept until the next one, for hashing to read without a copy from JS. */
-  getProjectGraphAndSourceMaps(onProgress?: (message: string) => void): Promise<{ projectGraph: import('../config/project-graph').ProjectGraph; sourceMaps: import('../project-graph/utils/project-configuration/source-maps').ConfigurationSourceMaps }>
+  /** `handle` keeps the graph in Rust for `projectGraphForHashing`. */
+  getProjectGraphAndSourceMaps(onProgress?: (message: string) => void): Promise<{ projectGraph: import('../config/project-graph').ProjectGraph; sourceMaps: import('../project-graph/utils/project-configuration/source-maps').ConfigurationSourceMaps; handle: ExternalObject<DaemonProjectGraph> }>
   hashTasks(request: NativeHashTasksRequest): Promise<Array<import('../hasher/task-hasher').Hash>>
   hashTasksUpfront(request: NativeHashTasksRequest): Promise<Record<string, import('../hasher/task-hasher').Hash>>
   processInBackground(requirePath: string, data: any): Promise<any>
@@ -1551,6 +1555,13 @@ export interface ProjectGraph {
   dependencies: Record<string, Array<string>>
   externalNodes: Record<string, ExternalNode>
 }
+
+/**
+ * The hasher's graph, built from a graph the native client received instead
+ * of copied from JS. `executorProjects` maps each local `@nx/*` executor
+ * package to the project it loads from.
+ */
+export declare function projectGraphForHashing(graph: ExternalObject<DaemonProjectGraph>, executorProjects: Record<string, string>): ExternalObject<ProjectGraph>
 
 /** Exactly one of `url`, `port` or `command` is set. */
 export interface ReadinessProbeConfig {

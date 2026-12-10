@@ -2,7 +2,20 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { createServer, type Server, type Socket } from 'net';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { NativeDaemonClient as NativeBinding } from '../../native';
+import {
+  HashPlanner,
+  NativeDaemonClient as NativeBinding,
+  TaskHasher,
+  testOnlyTransferFileMap,
+  transferProjectGraph,
+} from '../../native';
+import {
+  adoptDaemonProjectGraph,
+  toRustProjectGraph,
+  transformProjectGraphForRust,
+} from '../../native/transform-objects';
+import { ProjectGraphBuilder } from '../../project-graph/project-graph-builder';
+import { createTaskGraph } from '../../tasks-runner/create-task-graph';
 import {
   consumeMessagesFromSocket,
   parseMessage,
@@ -125,5 +138,96 @@ describe('native daemon client binding', () => {
     expect(() =>
       binding().processInBackground('./module', { s: '\ud800' })
     ).toThrow('unpaired UTF-16 surrogate');
+  });
+
+  it('hashes a graph it received as one copied from JS', async () => {
+    const builder = new ProjectGraphBuilder();
+    builder.addNode({
+      name: 'app',
+      type: 'app',
+      data: {
+        root: 'apps/app',
+        tags: ['web'],
+        namedInputs: {
+          prod: ['default', { fileset: '{projectRoot}/**/*.ts' }],
+        },
+        targets: {
+          build: {
+            executor: '@nx/my-plugin:build',
+            inputs: ['prod', '^prod', { env: 'CI' }, { runtime: 'echo 1' }],
+            outputs: ['{projectRoot}/dist'],
+            options: { main: 'main.ts', retries: 2, ratio: 0.5, nested: {} },
+            configurations: { production: { optimize: true } },
+            parallelism: false,
+          },
+          lint: {
+            executor: 'nx:run-script',
+            options: { script: 'lint' },
+            metadata: { scriptContent: 'eslint .' },
+          },
+        },
+      },
+    });
+    builder.addNode({
+      name: 'my-plugin',
+      type: 'lib',
+      data: {
+        root: 'libs/my-plugin',
+        namedInputs: { prod: ['default'] },
+        metadata: { js: { packageName: '@nx/my-plugin' } } as any,
+        targets: { build: {} },
+      },
+    });
+    builder.addExternalNode({
+      type: 'npm',
+      name: 'npm:react',
+      data: { version: '19.0.0', packageName: 'react' },
+    });
+    builder.addImplicitDependency('app', 'npm:react');
+    builder.addImplicitDependency('app', 'my-plugin');
+    const sent = builder.getUpdatedProjectGraph();
+    reply = () => ({ projectGraph: sent, sourceMaps: {} });
+
+    const { handle, projectGraph } =
+      await binding().getProjectGraphAndSourceMaps();
+    adoptDaemonProjectGraph(projectGraph, handle);
+    const received = transformProjectGraphForRust(projectGraph);
+    const copied = transferProjectGraph(toRustProjectGraph(projectGraph));
+
+    const tasks = createTaskGraph(
+      projectGraph,
+      {},
+      ['app'],
+      ['build', 'lint'],
+      undefined,
+      {}
+    );
+    const ids = Object.keys(tasks.tasks);
+    const files = testOnlyTransferFileMap(
+      {
+        app: [{ file: 'apps/app/main.ts', hash: 'a' }],
+        'my-plugin': [{ file: 'libs/my-plugin/index.ts', hash: 'p' }],
+      },
+      []
+    );
+    const hash = (graphRef: typeof copied) =>
+      new TaskHasher(
+        join(dir, 'workspace'),
+        graphRef,
+        files.projectFiles,
+        files.allWorkspaceFiles,
+        Buffer.from('{}'),
+        {},
+        undefined,
+        { selectivelyHashTsConfig: false },
+        files.ignoredIndex
+      ).hashPlans(
+        new HashPlanner({}, graphRef).getPlansReference(ids, tasks),
+        Object.fromEntries(ids.map((id) => [id, {}])),
+        join(dir, 'workspace'),
+        true
+      );
+
+    expect(hash(received)).toEqual(hash(copied));
   });
 });

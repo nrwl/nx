@@ -24,3 +24,7 @@ interface MasterArc {
 interface HashInstruction {
   readonly __brand: unique symbol;
 }
+
+interface DaemonProjectGraph {
+  readonly __brand: unique symbol;
+}
