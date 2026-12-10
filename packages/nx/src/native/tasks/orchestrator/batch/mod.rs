@@ -147,8 +147,8 @@ impl BatchGraph {
             .collect()
     }
 
-    /// The `batchTaskGraph` `forkProcessForBatch` sends, as JSON, with each
-    /// task as `run_task_graph`, the pruned run task graph's JSON, has it
+    /// The `batchTaskGraph` `forkProcessForBatch` sends, as JSON: each task as
+    /// `run_task_graph`, the pruned run task graph's JSON, holds it
     fn task_graph_json(
         &self,
         graph: &IndexedTaskGraph,
