@@ -334,9 +334,10 @@ impl PluginHost {
         self.ensure_alive(spawn).await?;
         let offered = self.state().worker_hooks.contains(&hook);
         let result = if offered {
-            match self.send_request(&request, true).await {
-                Ok((kind, frame)) => expect_result(&request, &kind)
-                    .and_then(|()| self.hook_outcome(&request, &frame))
+            let sent = request.kind();
+            match self.send_request(request, true).await {
+                Ok((kind, frame)) => expect_result(sent, &kind)
+                    .and_then(|()| self.hook_outcome(sent, &frame))
                     .map(Some),
                 Err(failure) => Err(failure),
             }
@@ -406,23 +407,18 @@ impl PluginHost {
             return Ok(());
         }
         let request = PluginWorkerRequest::SetWorkerEnv { payload: env };
-        let (kind, frame) = self.send_request(&request, true).await?;
-        expect_result(&request, &kind)?;
-        self.hook_outcome(&request, &frame).map(drop)
+        let (kind, frame) = self.send_request(request, true).await?;
+        expect_result("setWorkerEnv", &kind)?;
+        self.hook_outcome("setWorkerEnv", &frame).map(drop)
     }
 
     /// A hook's typed result. The error a plugin threw comes back as the
     /// value the worker sent; a result off its TS type is refused whole.
-    fn hook_outcome(
-        &self,
-        request: &PluginWorkerRequest,
-        frame: &[u8],
-    ) -> Result<HookOutcome, Failure> {
+    fn hook_outcome(&self, sent: &str, frame: &[u8]) -> Result<HookOutcome, Failure> {
         let HookFrame { payload } = deserialize(frame).map_err(|e| {
             PluginHostError::UnexpectedResult(format!(
-                "Plugin worker \"{}\" sent a {} result Nx could not read: {e}",
+                "Plugin worker \"{}\" sent a {sent} result Nx could not read: {e}",
                 self.state().name,
-                request.kind()
             ))
         })?;
         if payload.success == Some(false) {
@@ -529,8 +525,8 @@ impl PluginHost {
                 should_register_ts_transpiler: self.inner.options.should_register_ts_transpiler,
             },
         };
-        let (kind, frame) = self.send_request(&request, false).await?;
-        expect_result(&request, &kind)?;
+        let (kind, frame) = self.send_request(request, false).await?;
+        expect_result("load", &kind)?;
         let result = load_result(&frame)?;
         let mut state = self.state();
         if state
@@ -722,10 +718,11 @@ impl PluginHost {
     }
 
     /// Sends `request` and waits for its result. `counted` requests hold the
-    /// worker up: one is not shut down while they are pending.
+    /// worker up: one is not shut down while they are pending. The request is
+    /// freed while the worker works, not after it answers.
     async fn send_request(
         &self,
-        request: &PluginWorkerRequest,
+        request: PluginWorkerRequest,
         counted: bool,
     ) -> Result<(String, Vec<u8>), Failure> {
         let kind = request.kind();
@@ -744,14 +741,14 @@ impl PluginHost {
         lock(&worker.responses).insert(tx.clone(), sender);
 
         let result = async {
-            let payload = self.encode(request, &tx)?;
+            let payload = self.encode(&request, &tx)?;
             self.write(&worker, &payload).await?;
+            drop(request);
+            drop(payload);
             match tokio::time::timeout(self.inner.options.message_timeout, receiver).await {
                 Ok(Ok(reply)) => reply,
                 Ok(Err(_)) => Err(PluginHostError::NotConnected.into()),
-                Err(_) => {
-                    Err(PluginHostError::Timeout(self.timeout_message(request, &name)).into())
-                }
+                Err(_) => Err(PluginHostError::Timeout(self.timeout_message(kind, &name)).into()),
             }
         }
         .await;
@@ -791,9 +788,9 @@ impl PluginHost {
         }
     }
 
-    fn timeout_message(&self, request: &PluginWorkerRequest, name: &str) -> String {
-        match request {
-            PluginWorkerRequest::Load { .. } => {
+    fn timeout_message(&self, kind: &str, name: &str) -> String {
+        match kind {
+            "load" => {
                 let module = match &self.inner.options.plugin {
                     PluginConfiguration::Name(module) => module,
                     PluginConfiguration::Expanded(expanded) => &expanded.plugin,
@@ -803,8 +800,7 @@ impl PluginHost {
                 )
             }
             _ => format!(
-                "{name} timed out after {TIMEOUT_MINUTES} minutes during {}. {TIMEOUT_HINT}",
-                request.kind()
+                "{name} timed out after {TIMEOUT_MINUTES} minutes during {kind}. {TIMEOUT_HINT}"
             ),
         }
     }
@@ -906,8 +902,8 @@ fn skim(frame: &[u8]) -> Result<Option<(String, Option<String>)>, String> {
     }
 }
 
-fn expect_result(request: &PluginWorkerRequest, kind: &str) -> Result<(), Failure> {
-    let expected = format!("{}Result", request.kind());
+fn expect_result(sent: &str, kind: &str) -> Result<(), Failure> {
+    let expected = format!("{sent}Result");
     if kind == expected {
         Ok(())
     } else {
