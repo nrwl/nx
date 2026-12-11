@@ -375,7 +375,12 @@ describe('LoadResultCache', () => {
     dir = mkdtempSync(join(tmpdir(), 'load-result-cache-'));
     pluginFile = join(dir, 'plugin.js');
     writeFileSync(pluginFile, 'module.exports = {}');
-    cache = new LoadResultCache(`plugin-${Math.random()}`, 0, 'plugin');
+    cache = new LoadResultCache(
+      `plugin-${Math.random()}`,
+      0,
+      'plugin',
+      'plugin.js'
+    );
   });
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
@@ -495,7 +500,12 @@ describe('CreateNodesCache', () => {
     b = join(dir, 'b.txt');
     writeFileSync(a, 'a');
     writeFileSync(b, 'b');
-    cache = new CreateNodesCache(`plugin-${Math.random()}`, 0, 'plugin');
+    cache = new CreateNodesCache(
+      `plugin-${Math.random()}`,
+      0,
+      'plugin',
+      'plugin.js'
+    );
   });
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
@@ -1565,7 +1575,12 @@ describe('stored results', () => {
     writeFileSync(input, 'a');
     mkdirSync(cacheDir, { recursive: true });
     before = new Set(readdirSync(cacheDir));
-    cache = new CreateNodesCache(`plugin-${Math.random()}`, 0, 'plugin');
+    cache = new CreateNodesCache(
+      `plugin-${Math.random()}`,
+      0,
+      'plugin',
+      'plugin.js'
+    );
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -1641,7 +1656,12 @@ describe('CreateNodesCache stamp', () => {
     dir = mkdtempSync(join(tmpdir(), 'nodes-stamp-'));
     input = join(dir, 'input.txt');
     writeFileSync(input, 'a');
-    cache = new CreateNodesCache(`plugin-${Math.random()}`, 0, 'plugin');
+    cache = new CreateNodesCache(
+      `plugin-${Math.random()}`,
+      0,
+      'plugin',
+      'plugin.js'
+    );
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -1742,7 +1762,12 @@ describe('CreateDependenciesCache', () => {
     dir = mkdtempSync(join(tmpdir(), 'deps-cache-'));
     input = join(dir, 'input.ts');
     writeFileSync(input, 'import "b";');
-    cache = new CreateDependenciesCache(`plugin-${Math.random()}`, 0, 'plugin');
+    cache = new CreateDependenciesCache(
+      `plugin-${Math.random()}`,
+      0,
+      'plugin',
+      'plugin.js'
+    );
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -2192,7 +2217,12 @@ describe('CreateDependenciesCache', () => {
     const afterOnePlugin = enumerations;
 
     await cache.lookup({ ...context });
-    await new CreateDependenciesCache('other', undefined, 'other').lookup({
+    await new CreateDependenciesCache(
+      'other',
+      undefined,
+      'other',
+      'plugin.js'
+    ).lookup({
       ...context,
     });
 
@@ -2220,7 +2250,8 @@ describe('CreateMetadataCache', () => {
       const cache = new CreateMetadataCache(
         `plugin-${Math.random()}`,
         0,
-        'plugin'
+        'plugin',
+        'plugin.js'
       );
       const metadata = { a: { metadata: { owners: ['x'] } } } as any;
       await cache.store(
@@ -2255,7 +2286,12 @@ describe('CreateMetadataCache', () => {
       });
       const [first, second] = [0, 1].map(
         (index) =>
-          new CreateMetadataCache(`plugin-${Math.random()}`, index, 'plugin')
+          new CreateMetadataCache(
+            `plugin-${Math.random()}`,
+            index,
+            'plugin',
+            'plugin.js'
+          )
       );
 
       expect(await first.lookup(shared, context)).toBeNull();
@@ -2281,13 +2317,58 @@ describe('portable entries', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it('should miss once the plugin resolves to another entry', async () => {
+    root.current = dir;
+    writeFileSync(join(dir, 'config.js'), 'one');
+    const name = `plugin-${Math.random()}`;
+    const at = (entry: string) =>
+      new CreateNodesCache(name, 0, 'plugin', join(dir, entry, 'index.js'));
+    await at('a').store(
+      ['config.js'],
+      context,
+      [],
+      reads([join(dir, 'config.js')]),
+      later(),
+      true
+    );
+    expect(await at('a').lookup(['config.js'], context)).toEqual([]);
+    expect(await at('b').lookup(['config.js'], context)).toBeNull();
+  });
+
+  it('should miss under another runtime', async () => {
+    root.current = dir;
+    writeFileSync(join(dir, 'config.js'), 'one');
+    const name = `plugin-${Math.random()}`;
+    const open = () => new CreateNodesCache(name, 0, 'plugin', 'plugin.js');
+    await open().store(
+      ['config.js'],
+      context,
+      [],
+      reads([join(dir, 'config.js')]),
+      later(),
+      true
+    );
+    expect(await open().lookup(['config.js'], context)).toEqual([]);
+
+    const versions = Object.getOwnPropertyDescriptor(process, 'versions')!;
+    Object.defineProperty(process, 'versions', {
+      ...versions,
+      value: { ...process.versions, node: '0.0.0' },
+    });
+    try {
+      expect(await open().lookup(['config.js'], context)).toBeNull();
+    } finally {
+      Object.defineProperty(process, 'versions', versions);
+    }
+  });
+
   it('should hit in a copy of the workspace, by content', async () => {
     const original = join(dir, 'original');
     mkdirSync(join(original, 'a'), { recursive: true });
     writeFileSync(join(original, 'a', 'config.js'), 'one');
     root.current = original;
     const name = `plugin-${Math.random()}`;
-    await new CreateNodesCache(name, 0, 'plugin').store(
+    await new CreateNodesCache(name, 0, 'plugin', 'plugin.js').store(
       ['a/config.js'],
       context,
       [],
@@ -2300,7 +2381,7 @@ describe('portable entries', () => {
     cpSync(original, copy, { recursive: true });
     utimesSync(join(copy, 'a', 'config.js'), new Date(0), new Date(0));
     root.current = copy;
-    const cache = new CreateNodesCache(name, 0, 'plugin');
+    const cache = new CreateNodesCache(name, 0, 'plugin', 'plugin.js');
     expect(await cache.lookup(['a/config.js'], context)).toEqual([]);
 
     writeFileSync(join(copy, 'a', 'config.js'), 'two');
@@ -2326,7 +2407,7 @@ describe('portable entries', () => {
         },
       ],
     ] as any;
-    await new CreateNodesCache(name, 0, 'plugin').store(
+    await new CreateNodesCache(name, 0, 'plugin', 'plugin.js').store(
       ['a/config.js'],
       context,
       results,
@@ -2335,7 +2416,7 @@ describe('portable entries', () => {
       true
     );
     expect(
-      await new CreateNodesCache(name, 0, 'plugin').lookup(
+      await new CreateNodesCache(name, 0, 'plugin', 'plugin.js').lookup(
         ['a/config.js'],
         context
       )
@@ -2345,7 +2426,7 @@ describe('portable entries', () => {
     cpSync(original, copy, { recursive: true });
     root.current = copy;
     expect(
-      await new CreateNodesCache(name, 0, 'plugin').lookup(
+      await new CreateNodesCache(name, 0, 'plugin', 'plugin.js').lookup(
         ['a/config.js'],
         context
       )
@@ -2358,7 +2439,7 @@ describe('portable entries', () => {
     writeFileSync(join(original, 'config.js'), 'one');
     root.current = original;
     const name = `plugin-${Math.random()}`;
-    await new CreateNodesCache(name, 0, 'plugin').store(
+    await new CreateNodesCache(name, 0, 'plugin', 'plugin.js').store(
       ['config.js'],
       context,
       [],
@@ -2370,7 +2451,7 @@ describe('portable entries', () => {
     const copy = join(dir, 'copy');
     cpSync(original, copy, { recursive: true });
     root.current = copy;
-    const cache = new CreateNodesCache(name, 0, 'plugin');
+    const cache = new CreateNodesCache(name, 0, 'plugin', 'plugin.js');
     expect(await cache.lookup(['config.js'], context)).toEqual([]);
 
     writeFileSync(join(copy, 'FLAG'), '');
@@ -2382,7 +2463,7 @@ describe('portable entries', () => {
     const file = join(dir, 'config.js');
     writeFileSync(file, 'one');
     const name = `plugin-${Math.random()}`;
-    await new CreateNodesCache(name, 0, 'plugin').store(
+    await new CreateNodesCache(name, 0, 'plugin', 'plugin.js').store(
       ['config.js'],
       context,
       [],
@@ -2391,7 +2472,7 @@ describe('portable entries', () => {
       true
     );
     utimesSync(file, new Date(0), new Date(0));
-    const cache = new CreateNodesCache(name, 0, 'plugin');
+    const cache = new CreateNodesCache(name, 0, 'plugin', 'plugin.js');
     expect(await cache.lookup(['config.js'], context)).toEqual([]);
 
     vi.mocked(hashFile).mockClear();
@@ -2406,7 +2487,7 @@ describe('portable entries', () => {
     mkdirSync(cacheDir, { recursive: true });
     const before = new Set(readdirSync(cacheDir));
     const name = `plugin-${Math.random()}`;
-    await new CreateNodesCache(name, 0, 'plugin').store(
+    await new CreateNodesCache(name, 0, 'plugin', 'plugin.js').store(
       ['config.js'],
       context,
       [],
@@ -2435,7 +2516,12 @@ describe('portable entries', () => {
       JSON.stringify({ name: 'tool', version: '1.0.0' })
     );
     writeFileSync(join(pkg, 'index.js'), 'one');
-    const cache = new CreateNodesCache(`plugin-${Math.random()}`, 0, 'plugin');
+    const cache = new CreateNodesCache(
+      `plugin-${Math.random()}`,
+      0,
+      'plugin',
+      'plugin.js'
+    );
     await cache.store(
       [],
       context,
