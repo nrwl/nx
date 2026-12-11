@@ -25,7 +25,7 @@ use super::messages::{
 use super::subscription::{SubscriptionEvent, SubscriptionHandle};
 use crate::native::daemon_environment::{daemon_env, daemon_spawn_env};
 use crate::native::ipc::framing::{describe_tail, deserialize};
-use crate::native::ipc::to_js::payload_to_js;
+use crate::native::ipc::to_js::{parsed_payload_to_js, payload_to_js};
 use crate::native::ipc::value::DaemonValue;
 use crate::native::project_graph::types::ProjectGraph;
 use crate::native::tasks::types::TaskTarget;
@@ -279,9 +279,11 @@ impl NativeDaemonClient {
     }
 
     #[napi(ts_return_type = "Promise<Array<import('../config/project-graph').FileData>>")]
-    pub async fn get_workspace_context_file_data(&self) -> Result<Reply<Payload>> {
-        self.call_value(DaemonRequest::GetContextFileData, None)
-            .await
+    pub async fn get_workspace_context_file_data(&self) -> Result<Reply<ParsedPayload>> {
+        let reply = self
+            .call_value(DaemonRequest::GetContextFileData, None)
+            .await?;
+        Ok(reply.map(|Payload(data)| ParsedPayload(data)))
     }
 
     #[napi(ts_return_type = "Promise<NxWorkspaceFiles>")]
@@ -663,7 +665,7 @@ impl TypeName for GraphReply {
 
 impl ToNapiValue for GraphReply {
     unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
-        let object = unsafe { payload_to_js_or_error(env, &val.0)? };
+        let object = unsafe { payload_to_js_or_error(env, &val.0, parsed_payload_to_js)? };
         let handle =
             unsafe { External::to_napi_value(env, External::new(DaemonProjectGraph(val.0)))? };
         check_status!(unsafe {
@@ -688,7 +690,26 @@ impl TypeName for Payload {
 
 impl ToNapiValue for Payload {
     unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
-        unsafe { payload_to_js_or_error(env, &val.0) }
+        unsafe { payload_to_js_or_error(env, &val.0, payload_to_js) }
+    }
+}
+
+/// A payload converted with `parsed_payload_to_js`.
+pub struct ParsedPayload(Vec<u8>);
+
+impl TypeName for ParsedPayload {
+    fn type_name() -> &'static str {
+        "ParsedPayload"
+    }
+
+    fn value_type() -> ValueType {
+        ValueType::Unknown
+    }
+}
+
+impl ToNapiValue for ParsedPayload {
+    unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
+        unsafe { payload_to_js_or_error(env, &val.0, parsed_payload_to_js) }
     }
 }
 
@@ -696,8 +717,9 @@ impl ToNapiValue for Payload {
 unsafe fn payload_to_js_or_error(
     env: napi::sys::napi_env,
     payload: &[u8],
+    to_js: unsafe fn(napi::sys::napi_env, &[u8]) -> Result<napi::sys::napi_value>,
 ) -> Result<napi::sys::napi_value> {
-    match unsafe { payload_to_js(env, payload) } {
+    match unsafe { to_js(env, payload) } {
         Ok(value) => Ok(value),
         Err(error) => Err(unsafe {
             js_error(

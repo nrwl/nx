@@ -147,6 +147,13 @@ describe('native daemon client binding', () => {
     expect(result[599_999]).toEqual({ file: 'f599999', hash: '599999' });
   });
 
+  it('parses file data with JSON.parse, as the TS client does', async () => {
+    const files = [{ file: 'a\ud800.ts', hash: '1' }];
+    reply = () => files;
+
+    expect(await binding().getWorkspaceContextFileData()).toEqual(files);
+  });
+
   it('rejects with the error object the daemon answered with', async () => {
     reply = () => ({ error: { name: 'SomeError', message: 'boom', n: 1 } });
 
