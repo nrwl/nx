@@ -77,9 +77,16 @@ function measureKey(entry: PerformanceMeasure): string {
 
 /**
  * Starts logging and report collection as NX_PERF_LOGGING asks. The CLI calls
- * it again once the workspace `.env` files, which can set the variable, load.
+ * it once the workspace `.env` files, which can set the variable, load.
  */
 export function startPerfReporting(): void {
+  beginPerfReporting();
+  // Set once `.env` could have supplied it, and before any child process
+  // starts, so they inherit it.
+  if (REPORTING && !PERF_MODE.reportDir) getPerfRunId();
+}
+
+function beginPerfReporting(): void {
   if (REPORTING) return;
   PERF_MODE = readPerfLoggingMode();
 
@@ -97,9 +104,6 @@ export function startPerfReporting(): void {
       PERF_MODE.reportDir
     );
     process.env.NX_PERF_LOGGING = PERF_MODE.reportDir;
-  } else {
-    // Set before any child process starts, so they inherit it.
-    getPerfRunId();
   }
 
   // Measures taken before reporting started are still on the timeline.
@@ -286,4 +290,4 @@ const measureObserver = new PerformanceObserver((list) =>
 );
 measureObserver.observe({ entryTypes: ['measure'] });
 
-startPerfReporting();
+beginPerfReporting();

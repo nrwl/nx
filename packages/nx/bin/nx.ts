@@ -85,8 +85,8 @@ async function main() {
   // loading (and the heavy modules it would pull in).
   if (workspace && process.argv[2] !== '--version') {
     await loadWorkspaceEnv(workspace.dir);
-    startPerfReporting();
   }
+  startPerfReporting();
 
   // new is a special case because there is no local workspace to load
   if (
