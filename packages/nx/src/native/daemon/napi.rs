@@ -26,7 +26,7 @@ use super::subscription::{SubscriptionEvent, SubscriptionHandle};
 use crate::native::daemon_environment::{daemon_env, daemon_spawn_env};
 use crate::native::ipc::framing::{describe_tail, deserialize};
 use crate::native::ipc::to_js::{parsed_payload_to_js, payload_to_js};
-use crate::native::ipc::value::DaemonValue;
+use crate::native::ipc::value::{DaemonValue, type_of};
 use crate::native::project_graph::types::ProjectGraph;
 use crate::native::tasks::types::TaskTarget;
 use crate::native::utils::native_experiment::native_experiment_enabled;
@@ -218,10 +218,13 @@ impl NativeDaemonClient {
     pub async fn process_in_background(
         &self,
         require_path: String,
-        #[napi(ts_arg_type = "any")] data: DaemonValue,
+        #[napi(ts_arg_type = "any")] data: Omittable,
     ) -> Result<Reply<Payload>> {
         self.call_value(
-            DaemonRequest::ProcessInBackground { require_path, data },
+            DaemonRequest::ProcessInBackground {
+                require_path,
+                data: data.0,
+            },
             None,
         )
         .await
@@ -565,6 +568,35 @@ pub struct Reply<T>(std::result::Result<T, DaemonClientError>);
 impl<T> Reply<T> {
     fn map<U>(self, f: impl FnOnce(T) -> U) -> Reply<U> {
         Reply(self.0.map(f))
+    }
+}
+
+/// A value, or `None` for `undefined`, which JSON leaves out of a request
+/// where napi's `Option` would also take `null`.
+pub struct Omittable(Option<DaemonValue>);
+
+impl TypeName for Omittable {
+    fn type_name() -> &'static str {
+        DaemonValue::type_name()
+    }
+
+    fn value_type() -> ValueType {
+        DaemonValue::value_type()
+    }
+}
+
+impl ValidateNapiValue for Omittable {
+    unsafe fn validate(env: sys::napi_env, napi_val: sys::napi_value) -> Result<sys::napi_value> {
+        unsafe { DaemonValue::validate(env, napi_val) }
+    }
+}
+
+impl FromNapiValue for Omittable {
+    unsafe fn from_napi_value(env: sys::napi_env, napi_val: sys::napi_value) -> Result<Self> {
+        if unsafe { type_of(env, napi_val)? } == sys::ValueType::napi_undefined {
+            return Ok(Self(None));
+        }
+        unsafe { DaemonValue::from_napi_value(env, napi_val) }.map(|value| Self(Some(value)))
     }
 }
 

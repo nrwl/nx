@@ -287,18 +287,41 @@ pub(crate) enum Key {
 pub(crate) struct JsReader {
     pub(crate) env: sys::napi_env,
     to_json: sys::napi_value,
+    value_of: sys::napi_value,
+    /// `Object.prototype` and `Array.prototype`, whose instances need no
+    /// unboxing check.
+    plain: [sys::napi_value; 2],
+    /// `Number`, `String` and `Boolean`, whose instances JSON unboxes.
+    wrappers: [sys::napi_value; 3],
     buf: Vec<u8>,
 }
 
 impl JsReader {
     pub(crate) unsafe fn new(env: sys::napi_env) -> Result<Self> {
-        let mut to_json = ptr::null_mut();
-        check_status!(unsafe {
-            sys::napi_create_string_utf8(env, c"toJSON".as_ptr(), 6, &mut to_json)
-        })?;
+        let mut global = ptr::null_mut();
+        check_status!(unsafe { sys::napi_get_global(env, &mut global) })?;
+        let mut wrappers = [ptr::null_mut(); 3];
+        for (wrapper, name) in wrappers.iter_mut().zip([c"Number", c"String", c"Boolean"]) {
+            check_status!(unsafe {
+                sys::napi_get_named_property(env, global, name.as_ptr(), wrapper)
+            })?;
+        }
+        let mut plain = [ptr::null_mut(); 2];
+        for (prototype, name) in plain.iter_mut().zip([c"Object", c"Array"]) {
+            let mut constructor = ptr::null_mut();
+            check_status!(unsafe {
+                sys::napi_get_named_property(env, global, name.as_ptr(), &mut constructor)
+            })?;
+            check_status!(unsafe {
+                sys::napi_get_named_property(env, constructor, c"prototype".as_ptr(), prototype)
+            })?;
+        }
         Ok(Self {
             env,
-            to_json,
+            to_json: unsafe { <&str>::to_napi_value(env, "toJSON")? },
+            value_of: unsafe { <&str>::to_napi_value(env, "valueOf")? },
+            plain,
+            wrappers,
             buf: Vec::with_capacity(256),
         })
     }
@@ -312,7 +335,7 @@ impl JsReader {
     }
 
     /// The value `JSON.stringify` would write in place of `value`, after its
-    /// `toJSON`, and that value's type.
+    /// `toJSON` and unboxing, and that value's type.
     pub(crate) unsafe fn resolve(
         &mut self,
         value: sys::napi_value,
@@ -326,14 +349,50 @@ impl JsReader {
         let mut to_json = ptr::null_mut();
         check_status!(unsafe { sys::napi_get_property(env, value, self.to_json, &mut to_json) })?;
         if unsafe { type_of(env, to_json)? } != sys::ValueType::napi_function {
-            return Ok((value, ty));
+            return unsafe { self.unbox(value) };
         }
         let arg = unsafe { self.key(key)? };
         let mut result = ptr::null_mut();
         check_status!(unsafe {
             sys::napi_call_function(env, value, to_json, 1, &arg, &mut result)
         })?;
-        Ok((result, unsafe { type_of(env, result)? }))
+        let ty = unsafe { type_of(env, result)? };
+        if ty != sys::ValueType::napi_object {
+            return Ok((result, ty));
+        }
+        unsafe { self.unbox(result) }
+    }
+
+    /// An object's primitive when it is a `Number`, `String` or `Boolean`.
+    unsafe fn unbox(&mut self, object: sys::napi_value) -> Result<(sys::napi_value, i32)> {
+        let env = self.env;
+        let mut prototype = ptr::null_mut();
+        check_status!(unsafe { sys::napi_get_prototype(env, object, &mut prototype) })?;
+        for plain in self.plain {
+            let mut is_plain = false;
+            check_status!(unsafe {
+                sys::napi_strict_equals(env, prototype, plain, &mut is_plain)
+            })?;
+            if is_plain {
+                return Ok((object, sys::ValueType::napi_object));
+            }
+        }
+        for wrapper in self.wrappers {
+            let mut is_wrapper = false;
+            check_status!(unsafe { sys::napi_instanceof(env, object, wrapper, &mut is_wrapper) })?;
+            if is_wrapper {
+                let mut value_of = ptr::null_mut();
+                check_status!(unsafe {
+                    sys::napi_get_property(env, object, self.value_of, &mut value_of)
+                })?;
+                let mut result = ptr::null_mut();
+                check_status!(unsafe {
+                    sys::napi_call_function(env, object, value_of, 0, ptr::null(), &mut result)
+                })?;
+                return Ok((result, unsafe { type_of(env, result)? }));
+            }
+        }
+        Ok((object, sys::ValueType::napi_object))
     }
 
     /// One call into the reused buffer when the string fits. UTF-8 output

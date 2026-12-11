@@ -7,6 +7,7 @@ import { NativeDaemonClient } from './native-client';
 
 const binding = {
   glob: vi.fn(),
+  processInBackground: vi.fn(),
   getWorkspaceContextFileData: vi.fn(),
   getProjectGraphAndSourceMaps: vi.fn(),
   hashTasks: vi.fn(),
@@ -68,6 +69,17 @@ describe('NativeDaemonClient', () => {
         new NativeDaemonClient().glob(['*'], ['b'])
       ).resolves.toEqual(['a.ts']);
       expect(binding.glob).toHaveBeenCalledWith(['*'], ['b']);
+    });
+
+    it('passes omitted background data on as undefined', async () => {
+      binding.processInBackground.mockResolvedValue(null);
+
+      await new NativeDaemonClient().processInBackground('./module', undefined);
+
+      expect(binding.processInBackground).toHaveBeenCalledWith(
+        './module',
+        undefined
+      );
     });
 
     it('returns a domain object the binding returns', async () => {

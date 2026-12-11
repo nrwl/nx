@@ -134,6 +134,38 @@ describe('native daemon client binding', () => {
     expect(result).toEqual(expected);
   });
 
+  it('leaves undefined background data out of the request, as JSON does', async () => {
+    reply = () => null;
+
+    await binding().processInBackground('./module', undefined);
+    await binding().processInBackground('./module', null);
+
+    expect('data' in requests[0]).toBe(false);
+    expect(requests[1].data).toBeNull();
+  });
+
+  it('unboxes Number, String and Boolean objects, as JSON.stringify does', async () => {
+    reply = (request) => request.data;
+    const data = {
+      n: new Number(3),
+      b: new Boolean(false),
+      s: new String('ab'),
+      viaToJson: { toJSON: () => new Number(5) },
+      list: [new String('x')],
+      subclass: new (class extends Number {})(7),
+      bare: Object.assign(Object.create(null), { k: 1 }),
+    };
+    const expected = JSON.parse(JSON.stringify(data));
+
+    expect(await binding().processInBackground('./module', data)).toEqual(
+      expected
+    );
+    expect(
+      await binding().processInBackground('./module', { ...data, big: 1n })
+    ).toEqual({ ...expected, big: 1n });
+    expect(formats).toEqual(['json', 'msgpack']);
+  });
+
   it('returns results larger than napi converts as JSON', async () => {
     const files = Array.from({ length: 600_000 }, (_, i) => ({
       file: `f${i}`,

@@ -278,7 +278,7 @@ export class NativeDaemonClient implements DaemonClient {
   }
 
   processInBackground(requirePath: string, data: any): Promise<any> {
-    return this.call((b) => b.processInBackground(requirePath, data ?? null));
+    return this.call((b) => b.processInBackground(requirePath, data));
   }
 
   recordOutputsHashBatch(entries: TaskOutputs[]): Promise<void> {

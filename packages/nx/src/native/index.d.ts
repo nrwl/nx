@@ -871,7 +871,7 @@ export type DaemonRequest =
   | { type: 'FORCE_SHUTDOWN' }
   | { type: 'HASH_TASKS'; runnerOptions: any; taskEnvs: SharedTaskEnvs; tasks: import('../config/task-graph').Task[]; taskGraph: import('../config/task-graph').TaskGraph; cwd: string; collectInputs?: boolean; ultracacheConfigurationsVersion?: UltracacheConfigurationVersion }
   | { type: 'HASH_TASKS_UPFRONT'; runnerOptions: any; taskEnvs: SharedTaskEnvs; tasks: import('../config/task-graph').Task[]; taskGraph: import('../config/task-graph').TaskGraph; cwd: string; collectInputs?: boolean; ultracacheConfigurationsVersion?: UltracacheConfigurationVersion }
-  | { type: 'PROCESS_IN_BACKGROUND'; requirePath: string; data: any }
+  | { type: 'PROCESS_IN_BACKGROUND'; requirePath: string; data?: any }
   | { type: 'RECORD_OUTPUTS_HASH_BATCH'; data: Array<TaskOutputs> }
   | { type: 'OUTPUTS_HASHES_MATCH_BATCH'; data: Array<TaskOutputs> }
   | { type: 'GLOB'; globs: Array<string>; exclude?: Array<string> }

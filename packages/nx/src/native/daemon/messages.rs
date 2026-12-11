@@ -72,7 +72,8 @@ pub enum DaemonRequest {
     ProcessInBackground {
         require_path: String,
         #[napi(ts_type = "any")]
-        data: DaemonValue,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        data: Option<DaemonValue>,
     },
     RecordOutputsHashBatch {
         data: Vec<TaskOutputs>,

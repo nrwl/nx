@@ -1551,7 +1551,7 @@ async fn a_reply_whose_type_is_not_a_string_reaches_the_caller() {
         .request(
             DaemonRequest::ProcessInBackground {
                 require_path: "./module".into(),
-                data: DaemonValue::Object(Default::default()),
+                data: Some(DaemonValue::Object(Default::default())),
             },
             None,
         )
@@ -1620,7 +1620,7 @@ async fn a_file_watcher_reads_a_notification_sent_as_message_pack() {
 }
 
 #[tokio::test]
-async fn a_binary_client_writes_every_request_as_message_pack() {
+async fn a_binary_client_writes_requests_as_message_pack() {
     let fake = Fake::new();
     let (requests, record) = received();
     let server = fake.serve(vec![Box::new(move |s| {
