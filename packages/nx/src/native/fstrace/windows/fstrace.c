@@ -1,6 +1,6 @@
 // Loaded into every process in the traced tree. Rebinds import-table entries for ntdll's
 // file opens, renames, attribute and directory queries and for the CreateProcess family,
-// records read-opens of files, including ones that found nothing, writes, existence checks
+// records read-opens of files, including ones that failed, writes, existence checks
 // and directory listings to %FSTRACE_OUT%, and injects itself into child processes.
 #include "fstrace.h"
 #include <winternl.h>
@@ -206,11 +206,12 @@ static void record_command_a(const char *prefix, LPCSTR app, LPSTR cmd) {
 // Marks a child whose subtree is not traced, so a consumer can distrust the read list.
 static void record_untraced(LPCWSTR app, LPWSTR cmd) { record_command("!untraced ", app, cmd); }
 
-// An open that found nothing, or that the file's permissions refused, is a read: the path
-// appearing or becoming readable later changes what the run would see. A read refused because
-// another process holds the file depends on nothing the cache sees, so it is logged as
-// `!failed`. An open that asks for neither reading nor writing only checks what is there. A
-// file opened to change its contents is one the tree wrote, whether or not it was also read.
+// An open that found nothing, or that the file's permissions refused, is a read, or a listing
+// for a directory: the path appearing or becoming readable later changes what the run would
+// see. A read refused because another process holds the file depends on nothing the cache
+// sees, so it is logged as `!failed`. An open that asks for neither reading nor writing only
+// checks what is there. A file opened to change its contents is one the tree wrote, whether
+// or not it was also read.
 static void maybe_record(NTSTATUS s, HANDLE *h, ACCESS_MASK access, POBJECT_ATTRIBUTES oa, ULONG opts) {
   int missing = s == STATUS_OBJECT_NAME_NOT_FOUND || s == STATUS_OBJECT_PATH_NOT_FOUND || s == STATUS_ACCESS_DENIED;
   int probe = !(access & (READS | WRITES));
@@ -225,7 +226,7 @@ static void maybe_record(NTSTATUS s, HANDLE *h, ACCESS_MASK access, POBJECT_ATTR
   if (failed)
     write_name("!failed ", oa);
   else if (missing)
-    write_name(probe ? "!probe " : "", oa);
+    write_name(probe ? "!probe " : (opts & FILE_DIRECTORY_FILE) ? "!list " : "", oa);
   else if (probe)
     write_path("!probe ", *h, oa);
   else if (reads)
