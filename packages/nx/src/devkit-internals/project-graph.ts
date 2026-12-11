@@ -26,9 +26,10 @@ export {
   isProjectGraphProjectNode,
 } from '../config/project-graph';
 
-export type { ChangedFile, UnregisterCallback } from '../daemon/client/client';
+export type { UnregisterCallback } from '../daemon/client/daemon-client';
+export type { ChangedFile } from '../daemon/message-types/messages';
 
-export { daemonClient } from '../daemon/client/client';
+export { daemonClient } from '../daemon/client';
 
 export { transformProjectGraphForProjectMatching } from '../native/transform-objects';
 

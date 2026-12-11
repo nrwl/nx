@@ -33,4 +33,4 @@ export {
  */
 export { createProjectFileMapUsingProjectGraph } from '../project-graph/file-map-utils';
 
-export { isDaemonEnabled } from '../daemon/client/client';
+export { isDaemonEnabled } from '../daemon/client';
