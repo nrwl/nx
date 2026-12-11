@@ -153,6 +153,11 @@ describe('native daemon client binding', () => {
       viaToJson: { toJSON: () => new Number(5) },
       list: [new String('x')],
       subclass: new (class extends Number {})(7),
+      ownConversions: [
+        Object.assign(new Boolean(false), { valueOf: () => true }),
+        Object.assign(new Number(1), { valueOf: () => 2 }),
+        Object.assign(new String('a'), { toString: () => 'b' }),
+      ],
       bare: Object.assign(Object.create(null), { k: 1 }),
     };
     const expected = JSON.parse(JSON.stringify(data));

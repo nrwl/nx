@@ -287,7 +287,9 @@ pub(crate) enum Key {
 pub(crate) struct JsReader {
     pub(crate) env: sys::napi_env,
     to_json: sys::napi_value,
-    value_of: sys::napi_value,
+    /// `Boolean.prototype.valueOf`, which reads a Boolean's own value as JSON
+    /// does, whatever the object's `valueOf` is.
+    boolean_value_of: sys::napi_value,
     /// `Object.prototype` and `Array.prototype`, whose instances need no
     /// unboxing check.
     plain: [sys::napi_value; 2],
@@ -306,6 +308,24 @@ impl JsReader {
                 sys::napi_get_named_property(env, global, name.as_ptr(), wrapper)
             })?;
         }
+        let mut boolean_prototype = ptr::null_mut();
+        check_status!(unsafe {
+            sys::napi_get_named_property(
+                env,
+                wrappers[2],
+                c"prototype".as_ptr(),
+                &mut boolean_prototype,
+            )
+        })?;
+        let mut boolean_value_of = ptr::null_mut();
+        check_status!(unsafe {
+            sys::napi_get_named_property(
+                env,
+                boolean_prototype,
+                c"valueOf".as_ptr(),
+                &mut boolean_value_of,
+            )
+        })?;
         let mut plain = [ptr::null_mut(); 2];
         for (prototype, name) in plain.iter_mut().zip([c"Object", c"Array"]) {
             let mut constructor = ptr::null_mut();
@@ -319,7 +339,7 @@ impl JsReader {
         Ok(Self {
             env,
             to_json: unsafe { <&str>::to_napi_value(env, "toJSON")? },
-            value_of: unsafe { <&str>::to_napi_value(env, "valueOf")? },
+            boolean_value_of,
             plain,
             wrappers,
             buf: Vec::with_capacity(256),
@@ -363,7 +383,8 @@ impl JsReader {
         unsafe { self.unbox(result) }
     }
 
-    /// An object's primitive when it is a `Number`, `String` or `Boolean`.
+    /// An object's primitive when it is a `Number`, `String` or `Boolean`,
+    /// converted as `JSON.stringify` converts it.
     unsafe fn unbox(&mut self, object: sys::napi_value) -> Result<(sys::napi_value, i32)> {
         let env = self.env;
         let mut prototype = ptr::null_mut();
@@ -377,20 +398,38 @@ impl JsReader {
                 return Ok((object, sys::ValueType::napi_object));
             }
         }
-        for wrapper in self.wrappers {
+        for (i, wrapper) in self.wrappers.into_iter().enumerate() {
             let mut is_wrapper = false;
             check_status!(unsafe { sys::napi_instanceof(env, object, wrapper, &mut is_wrapper) })?;
-            if is_wrapper {
-                let mut value_of = ptr::null_mut();
-                check_status!(unsafe {
-                    sys::napi_get_property(env, object, self.value_of, &mut value_of)
-                })?;
-                let mut result = ptr::null_mut();
-                check_status!(unsafe {
-                    sys::napi_call_function(env, object, value_of, 0, ptr::null(), &mut result)
-                })?;
-                return Ok((result, unsafe { type_of(env, result)? }));
+            if !is_wrapper {
+                continue;
             }
+            let mut result = ptr::null_mut();
+            let (status, ty) = match i {
+                0 => (
+                    unsafe { sys::napi_coerce_to_number(env, object, &mut result) },
+                    sys::ValueType::napi_number,
+                ),
+                1 => (
+                    unsafe { sys::napi_coerce_to_string(env, object, &mut result) },
+                    sys::ValueType::napi_string,
+                ),
+                _ => (
+                    unsafe {
+                        sys::napi_call_function(
+                            env,
+                            object,
+                            self.boolean_value_of,
+                            0,
+                            ptr::null(),
+                            &mut result,
+                        )
+                    },
+                    sys::ValueType::napi_boolean,
+                ),
+            };
+            check_status!(status)?;
+            return Ok((result, ty));
         }
         Ok((object, sys::ValueType::napi_object))
     }

@@ -29,6 +29,17 @@ describe('MessagePack codec', () => {
       [new String('ab'), new Number(3), new Boolean(false)],
     ],
     [
+      'boxed primitives with their own conversions',
+      [
+        // eslint-disable-next-line no-new-wrappers
+        Object.assign(new Boolean(false), { valueOf: () => true }),
+        // eslint-disable-next-line no-new-wrappers
+        Object.assign(new Number(1), { valueOf: () => 2 }),
+        // eslint-disable-next-line no-new-wrappers
+        Object.assign(new String('a'), { toString: () => 'b' }),
+      ],
+    ],
+    [
       'undefined, functions and symbols in an object',
       { a: undefined, b: () => 1, c: Symbol('c'), d: 1 },
     ],

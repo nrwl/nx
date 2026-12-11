@@ -330,10 +330,14 @@ function toJson(value: unknown, key: string): unknown {
   if (typeof (value as { toJSON?: unknown }).toJSON === 'function') {
     value = (value as { toJSON(key: string): unknown }).toJSON(key);
   }
-  return value instanceof String ||
-    value instanceof Number ||
-    value instanceof Boolean
-    ? value.valueOf()
+  if (value instanceof Number) {
+    return Number(value);
+  }
+  if (value instanceof String) {
+    return String(value);
+  }
+  return value instanceof Boolean
+    ? Boolean.prototype.valueOf.call(value)
     : value;
 }
 
