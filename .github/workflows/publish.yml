@@ -582,6 +582,10 @@ jobs:
             # Disable core dumps - OOM'd Node processes write multi-GB core files that fill the disk
             ulimit -c 0
 
+            # The @nx/vitest plugin loads vite, whose rolldown binding needs FreeBSD 15 libc.
+            # This job only builds native bindings, so the vitest targets aren't needed.
+            node -e "const fs=require('fs');const c=JSON.parse(fs.readFileSync('nx.json','utf8'));c.plugins=c.plugins.filter(p=>(p.plugin??p)!=='@nx/vitest');fs.writeFileSync('nx.json',JSON.stringify(c,null,2))"
+
             echo "Building FreeBSD bindings"
             BUILD_EXIT=0
             pnpm nx run-many --verbose --outputStyle stream --target=build-native -- --target=x86_64-unknown-freebsd || BUILD_EXIT=$?
