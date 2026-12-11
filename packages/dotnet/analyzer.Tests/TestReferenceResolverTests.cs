@@ -86,6 +86,28 @@ public class TestReferenceResolverTests : IDisposable
     }
 
     [Fact]
+    public void NetFrameworkReferences_IncludeTheFacades()
+    {
+        var mscorlib = Touch("refasm/build/.NETFramework/v4.8/mscorlib.dll");
+        var facade = Touch("refasm/build/.NETFramework/v4.8/Facades/System.Runtime.dll");
+        Touch("refasm/build/.NETFramework/v4.8/mscorlib.xml");
+
+        var paths = TestReferenceResolver.NetFrameworkReferencePaths(
+            Path.Combine(_packages, "refasm", "build"), "v4.8");
+
+        Assert.Equal(new[] { mscorlib, facade }.Order(StringComparer.Ordinal), paths.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void NetFrameworkReferences_ForAMissingVersion_AreEmpty()
+    {
+        Touch("refasm/build/.NETFramework/v4.8/mscorlib.dll");
+
+        Assert.Empty(TestReferenceResolver.NetFrameworkReferencePaths(
+            Path.Combine(_packages, "refasm", "build"), "v4.7.2"));
+    }
+
+    [Fact]
     public void AssetFilesMissingFromThePackageFolder_AreSkipped()
     {
         Assert.Equal([], TestReferenceResolver.PackageCompileAssets(

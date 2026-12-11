@@ -52,8 +52,12 @@ public static partial class TestClassScanner
         ProjectInstance project,
         SplitBy splitBy,
         string projectDirectory,
-        string workspaceRoot)
+        string workspaceRoot,
+        Func<IEnumerable<string>>? referencedSources = null)
     {
+        var span = $"discover tests in {Path.GetFileNameWithoutExtension(project.FullPath)}";
+        using var discoverPerf = PerfLogger.Start(span);
+
         var paths = project
             .GetItems("Compile")
             .Select(item => item.GetMetadataValue("FullPath"))
@@ -62,30 +66,37 @@ public static partial class TestClassScanner
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        var externalSources = CollectExternalSources(paths, projectDirectory, workspaceRoot);
-
         var sources = new ConcurrentBag<string>();
-        Parallel.ForEach(paths, path =>
+        using (PerfLogger.Start($"{span} > read sources"))
         {
-            try
+            Parallel.ForEach(paths, path =>
             {
-                sources.Add(File.ReadAllText(path));
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // A Compile item can point at a file that is not readable: a
-                // generated source not yet produced, or a stale link. Tests in a
-                // skipped file still run under the non-atomized target.
-                Console.Error.WriteLine(
-                    $"@nx/dotnet: could not read '{path}' while discovering tests: {ex.Message}");
-            }
-        });
+                try
+                {
+                    sources.Add(File.ReadAllText(path));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // A Compile item can point at a file that is not readable: a
+                    // generated source not yet produced, or a stale link. Tests in a
+                    // skipped file still run under the non-atomized target.
+                    Console.Error.WriteLine(
+                        $"@nx/dotnet: could not read '{path}' while discovering tests: {ex.Message}");
+                }
+            });
+        }
 
         var parseOptions = ParseOptionsFor(project.GetPropertyValue("DefineConstants"));
-        var result = TryScanSemantically(project, [.. sources], splitBy, parseOptions) ??
+        var pulledSources = new List<string>();
+        var result = TryScanSemantically(project, [.. sources], splitBy, parseOptions, span, referencedSources, pulledSources) ??
                      ScanSources(sources, splitBy, parseOptions);
 
-        return result with { ExternalSources = externalSources };
+        // Base classes pulled in from referenced projects decide which tests
+        // exist, so they are hashed with the project's own sources.
+        return result with
+        {
+            ExternalSources = CollectExternalSources(paths.Concat(pulledSources), projectDirectory, workspaceRoot)
+        };
     }
 
     /// <summary>
