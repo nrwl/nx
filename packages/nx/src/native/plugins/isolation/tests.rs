@@ -26,6 +26,7 @@ use super::lifecycle::{PluginHook, PluginPhase};
 use super::messages::{CreateNodesResults, MaybeStubbedPostTasksExecutionContext};
 use crate::native::daemon::messages::EmitLogLevel;
 use crate::native::ipc::framing::{read_frame, write_frame};
+use crate::native::ipc::message_pack;
 use crate::native::ipc::value::DaemonValue;
 use crate::native::models::nx_json::PluginConfiguration;
 use crate::native::models::plugins::{
@@ -73,7 +74,7 @@ impl Fake {
                 let requests = requests.clone();
                 tokio::spawn(async move {
                     while let Ok(Some(frame)) = read_frame(&mut reader, None).await {
-                        let request: Value = serde_json::from_slice(&frame).unwrap();
+                        let request: Value = message_pack::deserialize(&frame, None).unwrap();
                         requests.lock().unwrap().push(request.clone());
                         for out in behavior(&request) {
                             let bytes = match out {
@@ -81,7 +82,7 @@ impl Fake {
                                     if message.get("tx").is_none() {
                                         message["tx"] = request["tx"].clone();
                                     }
-                                    serde_json::to_vec(&message).unwrap()
+                                    message_pack::encode(&message).unwrap()
                                 }
                                 Out::Raw(bytes) => {
                                     use tokio::io::AsyncWriteExt;
@@ -132,7 +133,6 @@ fn options() -> PluginHostOptions {
         should_register_ts_transpiler: false,
         workspace_root: "/repo".into(),
         message_timeout: MESSAGE_TIMEOUT,
-        binary: false,
         max_message_size: None,
         shutdown_grace: GRACE,
     }
@@ -406,6 +406,25 @@ async fn a_worker_that_dies_fails_what_it_was_asked() {
 }
 
 #[tokio::test]
+async fn a_json_message_drops_the_connection() {
+    let fake = Fake::new(|request| match request["type"].as_str().unwrap() {
+        "load" => loads(json!({ "createNodesPattern": "**/x" }))(request),
+        _ => vec![Out::Raw(
+            br#"NX_MSG_50:{"type":"createNodesResult","tx":"x","payload":{}}"#,
+        )],
+    });
+    let host = PluginHost::new(options(), PluginHostHooks::default());
+    host.load(fake.worker()).await.unwrap();
+
+    let error = host_error(create_nodes(&host, None).await);
+    assert_eq!(
+        error.to_string(),
+        "Plugin worker \"my-plugin\" sent a message the host could not read, so its connection was dropped. It sent a JSON message; the native plugin host reads only MessagePack."
+    );
+    assert!(!host.alive());
+}
+
+#[tokio::test]
 async fn a_frame_the_host_cannot_read_drops_the_connection() {
     let fake = Fake::new(|request| match request["type"].as_str().unwrap() {
         "load" => loads(json!({ "createNodesPattern": "**/x" }))(request),
@@ -492,7 +511,38 @@ async fn env_reaches_only_a_running_worker() {
     host.shutdown();
     host.set_worker_env(env).await.unwrap();
     assert_eq!(fake.types(), ["load", "setWorkerEnv"]);
-    assert_eq!(fake.requests()[1]["payload"], json!({ "A": "1" }));
+    assert_eq!(
+        fake.requests()[1]["payload"],
+        json!({ "A": "1", "NX_NATIVE_EXPERIMENT": "true", "NX_USE_BINARY_SERIALIZER": "true" })
+    );
+}
+
+#[tokio::test]
+async fn a_worker_starts_asking_for_message_pack() {
+    let fake = Fake::new(loads(json!({ "createNodesPattern": "**/x" })));
+    let output = Arc::new(Mutex::new(Vec::new()));
+    let hooks = PluginHostHooks {
+        on_output: Some({
+            let output = output.clone();
+            Arc::new(move |_, chunk| output.lock().unwrap().push(chunk))
+        }),
+        ..Default::default()
+    };
+    let host = PluginHost::new(options(), hooks);
+    let mut spawn = fake.spawn(
+        "/bin/sh",
+        &[
+            "-c",
+            "echo $NX_NATIVE_EXPERIMENT $NX_USE_BINARY_SERIALIZER; sleep 10",
+        ],
+    );
+    spawn
+        .env
+        .insert("NX_USE_BINARY_SERIALIZER".into(), "false".into());
+    host.load(spawn).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    assert_eq!(*output.lock().unwrap(), [b"true true\n".to_vec()]);
 }
 
 #[tokio::test]

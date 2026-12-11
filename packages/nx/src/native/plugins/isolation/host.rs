@@ -7,7 +7,6 @@ use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
 use interprocess::local_socket::tokio::{RecvHalf, SendHalf, prelude::*};
 use interprocess::local_socket::{GenericFilePath, ToFsName};
-use serde::Deserialize;
 use serde::de::IgnoredAny;
 use std::collections::HashMap;
 use std::io;
@@ -31,7 +30,7 @@ use super::messages::{
 };
 use crate::native::daemon::messages::EmitLogLevel;
 use crate::native::ipc::framing::{
-    Format, FrameError, describe_head, deserialize, deserialize_seed, format_of, is_map, read_frame,
+    Format, FrameError, describe_head, deserialize, deserialize_seed, format_of, read_frame,
 };
 use crate::native::ipc::message_pack;
 use crate::native::ipc::value::DaemonValue;
@@ -63,8 +62,6 @@ pub struct PluginHostOptions {
     /// Stamped on every message; the worker drops messages from another root.
     pub workspace_root: String,
     pub message_timeout: Duration,
-    /// `NX_USE_BINARY_SERIALIZER`: write MessagePack rather than JSON.
-    pub binary: bool,
     pub max_message_size: Option<u64>,
     /// How long a worker no session needs stays up, so two hook calls of one
     /// command share it.
@@ -424,7 +421,9 @@ impl PluginHost {
         if !self.alive() {
             return Ok(());
         }
-        let request = PluginWorkerRequest::SetWorkerEnv { payload: env };
+        let request = PluginWorkerRequest::SetWorkerEnv {
+            payload: with_message_pack_env(env),
+        };
         let (kind, answer) = self.send_request(request, true).await?;
         expect_result("setWorkerEnv", &kind)?;
         self.hook_outcome("setWorkerEnv", answer).map(drop)
@@ -690,7 +689,13 @@ impl PluginHost {
                     return;
                 };
                 match frame {
-                    Ok(Some(frame)) => host.on_frame(&worker, frame),
+                    Ok(Some(frame)) => {
+                        if let Err(error) = require_message_pack(&frame) {
+                            host.on_framing_failure(&worker, error);
+                            return;
+                        }
+                        host.on_frame(&worker, frame)
+                    }
                     Ok(None) | Err(FrameError::Io(_)) => return,
                     Err(error) => {
                         host.on_framing_failure(&worker, error);
@@ -854,8 +859,6 @@ impl PluginHost {
             .map_err(|e| PluginHostError::Io(e.to_string()).into())
     }
 
-    /// JSON unless the host prefers MessagePack or the request holds a
-    /// BigInt, which JSON cannot carry.
     fn encode(&self, request: &PluginWorkerRequest, tx: &str) -> Result<Frame, Failure> {
         let envelope = Envelope {
             request,
@@ -863,14 +866,9 @@ impl PluginHost {
             workspace_root: &self.inner.options.workspace_root,
         };
         let mut bytes = vec![0u8; HEADER_ROOM];
-        let json =
-            !self.inner.options.binary && serde_json::to_writer(&mut bytes, &envelope).is_ok();
-        if !json {
-            bytes.truncate(HEADER_ROOM);
-            bytes.push(message_pack::MESSAGE_PACK_MARKER);
-            message_pack::write(&mut bytes, &envelope)
-                .map_err(|e| PluginHostError::Io(e.to_string()))?;
-        }
+        bytes.push(message_pack::MESSAGE_PACK_MARKER);
+        message_pack::write(&mut bytes, &envelope)
+            .map_err(|e| PluginHostError::Io(e.to_string()))?;
         Ok(Frame::new(bytes))
     }
 
@@ -919,12 +917,39 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Makes the worker write MessagePack, the only format the host reads.
+const MESSAGE_PACK_ENV: [(&str, &str); 2] = [
+    ("NX_NATIVE_EXPERIMENT", "true"),
+    ("NX_USE_BINARY_SERIALIZER", "true"),
+];
+
+/// The worker replaces its environment with this one, so it must keep
+/// asking for MessagePack.
+fn with_message_pack_env(mut env: HashMap<String, String>) -> HashMap<String, String> {
+    env.extend(MESSAGE_PACK_ENV.map(|(k, v)| (k.to_owned(), v.to_owned())));
+    env
+}
+
+/// The host reads only MessagePack, so a frame in another format comes from
+/// a worker it cannot talk to.
+fn require_message_pack(frame: &[u8]) -> Result<(), FrameError> {
+    let format = match format_of(frame) {
+        Format::MessagePack => return Ok(()),
+        Format::Json => "JSON",
+        Format::V8 => "v8-serialized",
+    };
+    Err(FrameError::Framing(format!(
+        "It sent a {format} message; the native plugin host reads only MessagePack."
+    )))
+}
+
 fn command(spawn: &WorkerSpawn) -> tokio::process::Command {
     let mut command = tokio::process::Command::new(&spawn.program);
     command
         .args(&spawn.args)
         .env_clear()
         .envs(&spawn.env)
+        .envs(MESSAGE_PACK_ENV)
         .current_dir(&spawn.cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -994,36 +1019,13 @@ fn describe_connect_error(error: &io::Error, socket_path: &std::path::Path) -> S
 /// A frame's top-level `type` and `tx`, or `None` for a frame that is no
 /// message at all.
 fn skim(frame: &[u8]) -> Result<Option<(String, Option<String>)>, String> {
-    #[derive(Deserialize)]
-    struct Probe {
-        #[serde(rename = "type")]
-        kind: Option<serde_json::Value>,
-        tx: Option<serde_json::Value>,
-    }
-    let as_string = |value: Option<serde_json::Value>| match value {
-        Some(serde_json::Value::String(s)) => Some(s),
+    let [kind, tx] =
+        message_pack::top_level_fields(frame, ["type", "tx"]).map_err(|e| e.to_string())?;
+    let string = |field| match field {
+        message_pack::Field::String(s) => Some(s),
         _ => None,
     };
-    match format_of(frame) {
-        Format::Json if is_map(frame) => {
-            let probe: Probe = deserialize(frame, None).map_err(|e| e.to_string())?;
-            Ok(as_string(probe.kind).map(|kind| (kind, as_string(probe.tx))))
-        }
-        Format::Json => {
-            deserialize::<IgnoredAny>(frame, None).map_err(|e| e.to_string())?;
-            Ok(None)
-        }
-        Format::MessagePack => {
-            let [kind, tx] =
-                message_pack::top_level_fields(frame, ["type", "tx"]).map_err(|e| e.to_string())?;
-            let string = |field| match field {
-                message_pack::Field::String(s) => Some(s),
-                _ => None,
-            };
-            Ok(string(kind).map(|kind| (kind, string(tx))))
-        }
-        Format::V8 => Err("Received a v8-serialized message, which only Node can read".into()),
-    }
+    Ok(string(kind).map(|kind| (kind, string(tx))))
 }
 
 /// What one pass over a frame read. A hook result whose `type` precedes its
@@ -1164,19 +1166,23 @@ mod tests {
         deserialize_seed(frame, None, OnePass).ok().flatten()
     }
 
+    fn packed(json: &[u8]) -> Vec<u8> {
+        let value: DaemonValue = serde_json::from_slice(json).unwrap();
+        message_pack::encode(&value).unwrap()
+    }
+
     #[test]
     fn reads_a_hook_result_in_one_pass_when_its_type_comes_first() {
-        let json = br#"{"type":"createDependenciesResult","payload":{"success":true,"dependencies":[{"type":"implicit","source":"a","target":"b"}]},"tx":"p:1:createDependencies:3","workspaceRoot":"/"}"#;
-        let value: DaemonValue = serde_json::from_slice(json).unwrap();
-        for frame in [json.to_vec(), message_pack::encode(&value).unwrap()] {
-            match one_pass(&frame) {
-                Some(OnePassFrame::Hook { kind, tx, outcome }) => {
-                    assert_eq!(kind, "createDependenciesResult");
-                    assert_eq!(tx, "p:1:createDependencies:3");
-                    assert_eq!(outcome.dependencies.unwrap().len(), 1);
-                }
-                _ => panic!("not read in one pass"),
+        let frame = packed(
+            br#"{"type":"createDependenciesResult","payload":{"success":true,"dependencies":[{"type":"implicit","source":"a","target":"b"}]},"tx":"p:1:createDependencies:3","workspaceRoot":"/"}"#,
+        );
+        match one_pass(&frame) {
+            Some(OnePassFrame::Hook { kind, tx, outcome }) => {
+                assert_eq!(kind, "createDependenciesResult");
+                assert_eq!(tx, "p:1:createDependencies:3");
+                assert_eq!(outcome.dependencies.unwrap().len(), 1);
             }
+            _ => panic!("not read in one pass"),
         }
     }
 
@@ -1187,38 +1193,50 @@ mod tests {
             br#"{"type":"loadResult","payload":{"success":true,"name":"p"},"tx":"t"}"#,
             br#"{"type":"emitLog","level":"warn","message":"m"}"#,
         ] {
-            assert!(matches!(one_pass(frame), Some(OnePassFrame::Other)));
+            assert!(matches!(
+                one_pass(&packed(frame)),
+                Some(OnePassFrame::Other)
+            ));
         }
-        let off_type =
-            br#"{"type":"createNodesResult","payload":{"success":true,"result":{}},"tx":"t"}"#;
-        assert!(deserialize_seed(off_type, None, OnePass).is_err());
-        assert!(skim(off_type).unwrap().is_some());
+        let off_type = packed(
+            br#"{"type":"createNodesResult","payload":{"success":true,"result":{}},"tx":"t"}"#,
+        );
+        assert!(deserialize_seed(&off_type, None, OnePass).is_err());
+        assert!(skim(&off_type).unwrap().is_some());
     }
 
     #[test]
-    fn skims_type_and_tx_from_either_format() {
-        let json = br#"{"type":"loadResult","payload":{"success":true},"tx":"a:1:load:0"}"#;
+    fn skims_type_and_tx() {
         assert_eq!(
-            skim(json),
+            skim(&packed(
+                br#"{"type":"loadResult","payload":{"success":true},"tx":"a:1:load:0"}"#
+            )),
             Ok(Some(("loadResult".into(), Some("a:1:load:0".into()))))
         );
-        let value: DaemonValue = serde_json::from_slice(json).unwrap();
-        let packed = message_pack::encode(&value).unwrap();
-        assert_eq!(skim(&packed), skim(json));
     }
 
     #[test]
     fn a_frame_that_is_not_a_message_is_skipped_and_one_that_does_not_parse_is_an_error() {
-        assert_eq!(skim(b"[1,2]"), Ok(None));
-        assert_eq!(skim(br#"{"tx":"a"}"#), Ok(None));
-        assert!(skim(b"{not json").is_err());
+        assert_eq!(skim(&packed(b"[1,2]")), Ok(None));
+        assert_eq!(skim(&packed(br#"{"tx":"a"}"#)), Ok(None));
+        assert!(skim(&[message_pack::MESSAGE_PACK_MARKER, 0x82]).is_err());
+    }
+
+    #[test]
+    fn refuses_a_frame_that_is_not_message_pack() {
+        assert!(require_message_pack(&packed(br#"{"a":1}"#)).is_ok());
+        assert_eq!(
+            require_message_pack(br#"{"a":1}"#).unwrap_err().to_string(),
+            "It sent a JSON message; the native plugin host reads only MessagePack."
+        );
     }
 
     #[test]
     fn a_failed_load_carries_the_workers_error() {
-        let frame =
-            br#"{"type":"loadResult","payload":{"success":false,"error":{"message":"boom"}}}"#;
-        match load_result(frame, None) {
+        let frame = packed(
+            br#"{"type":"loadResult","payload":{"success":false,"error":{"message":"boom"}}}"#,
+        );
+        match load_result(&frame, None) {
             Err(Failure::Worker(error)) => {
                 assert_eq!(
                     error.get("message").and_then(DaemonValue::as_str),
