@@ -520,6 +520,7 @@ impl NativeDaemonClient {
         #[napi(ts_arg_type = "FileWatcherConfig")] config: DaemonValue,
         #[napi(ts_arg_type = "(event: NativeDaemonSubscriptionEvent) => void")]
         callback: EventCallback,
+        #[napi(ts_arg_type = "(message: string) => void")] on_progress: Option<ProgressCallback>,
     ) -> Result<Reply<NativeDaemonSubscription>> {
         let config = match config.deserialize_into() {
             Ok(config) => config,
@@ -530,6 +531,7 @@ impl NativeDaemonClient {
             .register_file_watcher(
                 config,
                 forward(callback, self.client.inner.options.max_message_size),
+                on_progress.map(progress_handler),
             )
             .await;
         Ok(Reply(handle).map(|handle| NativeDaemonSubscription { handle }))

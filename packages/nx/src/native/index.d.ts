@@ -208,7 +208,7 @@ export declare class NativeDaemonClient {
   stop(): void
   reset(): Promise<void>
   /** Resolves once the daemon acknowledges the registration. */
-  registerFileWatcher(config: FileWatcherConfig, callback: (event: NativeDaemonSubscriptionEvent) => void): Promise<NativeDaemonSubscription>
+  registerFileWatcher(config: FileWatcherConfig, callback: (event: NativeDaemonSubscriptionEvent) => void, onProgress?: (message: string) => void): Promise<NativeDaemonSubscription>
   registerProjectGraphListener(callback: (event: NativeDaemonSubscriptionEvent) => void): Promise<NativeDaemonSubscription>
 }
 

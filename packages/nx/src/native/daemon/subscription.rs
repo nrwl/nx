@@ -11,7 +11,8 @@ use tokio::task::JoinHandle;
 use tracing::debug;
 
 use super::client::{
-    Connection, DaemonClient, Inner, Poll, describe_frame, is_truthy, require_message_pack,
+    Connection, DaemonClient, Inner, Poll, ProgressHandler, describe_frame, is_truthy,
+    require_message_pack,
 };
 use super::error::{DaemonClientError, Result, error_message};
 use super::messages::{DaemonErrorCode, DaemonPush, DaemonRequest, FileWatcherConfig};
@@ -531,7 +532,32 @@ impl SubscriptionHandle {
 impl DaemonClient {
     /// `registerFileWatcher` after its graph check: the daemon has
     /// acknowledged the registration when this returns.
+    /// Registers a file watcher once the daemon has a project graph to map
+    /// changes to projects with. A graph error stands unless the config allows
+    /// a partial graph.
     pub async fn register_file_watcher(
+        &self,
+        config: FileWatcherConfig,
+        callback: SubscriptionCallback,
+        on_progress: Option<ProgressHandler>,
+    ) -> Result<SubscriptionHandle> {
+        match self
+            .request_raw(DaemonRequest::RequestProjectGraph, on_progress)
+            .await
+        {
+            Err(error)
+                if !(config.allow_partial_graph == Some(true)
+                    && error.is_project_graph_error()) =>
+            {
+                return Err(error);
+            }
+            _ => {}
+        }
+        self.watch_files(config, callback).await
+    }
+
+    /// Registers a file watcher without asking for a graph first.
+    pub(crate) async fn watch_files(
         &self,
         config: FileWatcherConfig,
         callback: SubscriptionCallback,

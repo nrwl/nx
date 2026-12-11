@@ -82,11 +82,15 @@ export async function projectGraphFromDaemon(
     const { projectGraph, sourceMaps } = await fetch();
     return { projectGraph, sourceMaps };
   } catch (e) {
-    if (isDaemonProjectGraphError(e)) {
-      throw ProjectGraphError.fromDaemonProjectGraphError(e);
-    }
-    throw e;
+    throw asProjectGraphError(e);
   }
+}
+
+/** The daemon's graph error as a `ProjectGraphError`; any other error as is. */
+export function asProjectGraphError(e: unknown): unknown {
+  return isDaemonProjectGraphError(e)
+    ? ProjectGraphError.fromDaemonProjectGraphError(e)
+    : e;
 }
 
 /**

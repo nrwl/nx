@@ -1,3 +1,4 @@
+import { ProjectGraphError } from '../../project-graph/error-types';
 import { WatcherFailedError } from './ts-client';
 import {
   DaemonModeMismatchError,
@@ -351,11 +352,7 @@ describe('NativeDaemonClient', () => {
       expect(subscription.unsubscribe).toHaveBeenCalledTimes(1);
     });
 
-    it('checks the graph before watching and reports a dead watcher', async () => {
-      binding.getProjectGraphAndSourceMaps.mockResolvedValue({
-        projectGraph: { nodes: {} },
-        sourceMaps: {},
-      });
+    it('leaves the graph check to Rust and reports a dead watcher', async () => {
       let emit: (event: object) => void = () => {};
       binding.registerFileWatcher.mockImplementation(async (_config, cb) => {
         emit = cb;
@@ -369,10 +366,31 @@ describe('NativeDaemonClient', () => {
       );
       emit({ kind: 'watcherFailed', message: 'watcher died' });
 
-      expect(
-        binding.getProjectGraphAndSourceMaps.mock.invocationCallOrder[0]
-      ).toBeLessThan(binding.registerFileWatcher.mock.invocationCallOrder[0]);
+      expect(binding.getProjectGraphAndSourceMaps).not.toHaveBeenCalled();
       expect(callback.mock.calls[0][0]).toBeInstanceOf(WatcherFailedError);
+    });
+
+    it('rejects a watcher with a ProjectGraphError when the daemon cannot build the graph', async () => {
+      binding.registerFileWatcher.mockRejectedValue(
+        nativeError({
+          code: 'DAEMON_ERROR',
+          message: 'graph failed',
+          daemonError: {
+            name: 'DaemonProjectGraphError',
+            message: 'graph failed',
+            errors: [],
+            projectGraph: null,
+            sourceMaps: {},
+          },
+        })
+      );
+
+      await expect(
+        new NativeDaemonClient().registerFileWatcher(
+          { watchProjects: 'all' },
+          vi.fn()
+        )
+      ).rejects.toBeInstanceOf(ProjectGraphError);
     });
   });
 });

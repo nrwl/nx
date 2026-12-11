@@ -112,6 +112,15 @@ impl DaemonClientError {
     }
 
     /// The recorded daemon cannot serve this client and has to be replaced.
+    /// The daemon could not build the project graph.
+    pub fn is_project_graph_error(&self) -> bool {
+        let Self::Daemon(error) = self else {
+            return false;
+        };
+        serde_json::from_str::<serde_json::Value>(error)
+            .is_ok_and(|error| error["name"] == "DaemonProjectGraphError")
+    }
+
     pub(crate) fn is_mismatch(&self) -> bool {
         matches!(self, Self::VersionMismatch | Self::ModeMismatch)
     }

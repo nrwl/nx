@@ -878,7 +878,7 @@ async fn a_file_watcher_is_registered_and_sorts_what_the_watch_socket_carries() 
     let (log, callback) = events();
 
     let handle = client
-        .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
+        .watch_files(watch(json!({ "watchProjects": "all" })), callback)
         .await
         .unwrap();
     wait_for(&log, 3).await;
@@ -917,7 +917,7 @@ async fn a_refused_file_watcher_registration_fails() {
 
     let error = fake
         .client()
-        .register_file_watcher(watch(json!({ "watchProjects": ["app"] })), callback)
+        .watch_files(watch(json!({ "watchProjects": ["app"] })), callback)
         .await
         .err()
         .unwrap();
@@ -943,7 +943,7 @@ async fn a_dropped_watch_socket_reconnects_and_registers_every_config_again() {
     let client = fake.client();
 
     let handle = client
-        .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
+        .watch_files(watch(json!({ "watchProjects": "all" })), callback)
         .await
         .unwrap();
     wait_for(&log, 3).await;
@@ -980,7 +980,7 @@ async fn repeated_framing_failures_close_the_watch_channel() {
     let client = fake.client();
 
     let _handle = client
-        .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
+        .watch_files(watch(json!({ "watchProjects": "all" })), callback)
         .await
         .unwrap();
     join(server).await;
@@ -1080,11 +1080,11 @@ async fn a_refused_registration_leaves_the_other_watchers_registered() {
     let (_, refused_callback) = events();
 
     let kept = client
-        .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
+        .watch_files(watch(json!({ "watchProjects": "all" })), callback)
         .await
         .unwrap();
     let refused = client
-        .register_file_watcher(watch(json!({ "watchProjects": ["app"] })), refused_callback)
+        .watch_files(watch(json!({ "watchProjects": ["app"] })), refused_callback)
         .await;
     wait_for(&log, 1).await;
 
@@ -1107,7 +1107,7 @@ async fn a_pending_registration_fails_when_the_daemon_disconnects() {
 
     let result = fake
         .client()
-        .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
+        .watch_files(watch(json!({ "watchProjects": "all" })), callback)
         .await;
 
     join(server).await;
@@ -1133,7 +1133,7 @@ async fn a_pending_registration_fails_when_the_client_resets() {
         let client = client.clone();
         tokio::spawn(async move {
             client
-                .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
+                .watch_files(watch(json!({ "watchProjects": "all" })), callback)
                 .await
         })
     };
@@ -1163,7 +1163,7 @@ async fn a_registration_the_daemon_never_acknowledges_times_out() {
     let (_, callback) = events();
 
     let result = client
-        .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
+        .watch_files(watch(json!({ "watchProjects": "all" })), callback)
         .await;
 
     join(server).await;
@@ -1232,12 +1232,12 @@ async fn a_registration_that_replaces_a_reconnect_registers_every_watcher() {
     let (_, second) = events();
 
     let first_handle = client
-        .register_file_watcher(watch(json!({ "watchProjects": ["one"] })), first)
+        .watch_files(watch(json!({ "watchProjects": ["one"] })), first)
         .await
         .unwrap();
     client.inner.file_watchers.drop_connection();
     let second_handle = client
-        .register_file_watcher(watch(json!({ "watchProjects": ["two"] })), second)
+        .watch_files(watch(json!({ "watchProjects": ["two"] })), second)
         .await
         .unwrap();
 
@@ -1274,12 +1274,12 @@ async fn a_new_registration_fails_when_a_reconnected_socket_closes() {
     let (_, second) = events();
 
     let _first_handle = client
-        .register_file_watcher(watch(json!({ "watchProjects": ["one"] })), first)
+        .watch_files(watch(json!({ "watchProjects": ["one"] })), first)
         .await
         .unwrap();
     wait_for(&log, 2).await;
     let result = client
-        .register_file_watcher(watch(json!({ "watchProjects": ["two"] })), second)
+        .watch_files(watch(json!({ "watchProjects": ["two"] })), second)
         .await;
 
     join(server).await;
@@ -1320,7 +1320,7 @@ async fn a_watcher_that_starts_the_daemon_reports_it_for_metrics() {
     let (_, callback) = events();
 
     let handle = client
-        .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
+        .watch_files(watch(json!({ "watchProjects": "all" })), callback)
         .await
         .unwrap();
 
@@ -1529,12 +1529,10 @@ async fn overlapping_watch_registrations_register_each_config_once() {
 
     // Hold the queue so both registrations are subscribed before either connects.
     let queue = client.queue().await;
-    let mut first = Box::pin(
-        client.register_file_watcher(watch(json!({ "watchProjects": ["one"] })), first_callback),
-    );
-    let mut second = Box::pin(
-        client.register_file_watcher(watch(json!({ "watchProjects": ["two"] })), second_callback),
-    );
+    let mut first =
+        Box::pin(client.watch_files(watch(json!({ "watchProjects": ["one"] })), first_callback));
+    let mut second =
+        Box::pin(client.watch_files(watch(json!({ "watchProjects": ["two"] })), second_callback));
     assert!(futures::poll!(first.as_mut()).is_pending());
     assert!(futures::poll!(second.as_mut()).is_pending());
     drop(queue);
@@ -1636,7 +1634,7 @@ async fn a_file_watcher_reads_a_notification_sent_as_message_pack() {
     let client = fake.client();
 
     let handle = client
-        .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback)
+        .watch_files(watch(json!({ "watchProjects": "all" })), callback)
         .await
         .unwrap();
     wait_for(&log, 1).await;
@@ -1758,4 +1756,136 @@ async fn the_debug_log_leaves_out_the_reflected_env() {
     let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
     assert!(log.contains("daemon message out"), "{log}");
     assert!(!log.contains("secret-token"), "{log}");
+}
+
+fn graph_error() -> Value {
+    json!({
+        "error": { "name": "DaemonProjectGraphError", "message": "a plugin failed" },
+        "projectGraph": null,
+        "sourceMaps": null,
+    })
+}
+
+#[tokio::test]
+async fn a_file_watcher_registers_once_the_daemon_has_a_graph() {
+    let fake = Fake::new();
+    let (requests, record) = received();
+    let again = record.clone();
+    let server = fake.serve(vec![
+        Box::new(move |s| {
+            record(read_request(s));
+            respond(s, json!({ "projectGraph": {}, "sourceMaps": {} }));
+        }),
+        Box::new(move |s| {
+            again(ack(s));
+            std::thread::sleep(Duration::from_millis(100));
+        }),
+    ]);
+    let (_, callback) = events();
+
+    let handle = fake
+        .client()
+        .register_file_watcher(watch(json!({ "watchProjects": "all" })), callback, None)
+        .await
+        .unwrap();
+
+    let types: Vec<Value> = requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|r| r["type"].clone())
+        .collect();
+    assert_eq!(
+        types,
+        vec![
+            json!("REQUEST_PROJECT_GRAPH"),
+            json!("REGISTER_FILE_WATCHER")
+        ]
+    );
+    handle.unsubscribe();
+    join(server).await;
+}
+
+#[tokio::test]
+async fn a_file_watcher_that_allows_a_partial_graph_registers_despite_a_graph_error() {
+    let fake = Fake::new();
+    let (requests, record) = received();
+    let server = fake.serve(vec![
+        Box::new(|s| {
+            read_request(s);
+            respond(s, graph_error());
+        }),
+        Box::new(move |s| {
+            record(ack(s));
+            std::thread::sleep(Duration::from_millis(100));
+        }),
+    ]);
+    let (_, callback) = events();
+
+    let handle = fake
+        .client()
+        .register_file_watcher(
+            watch(json!({ "watchProjects": "all", "allowPartialGraph": true })),
+            callback,
+            None,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(requests.lock().unwrap()[0]["type"], "REGISTER_FILE_WATCHER");
+    handle.unsubscribe();
+    join(server).await;
+}
+
+#[tokio::test]
+async fn a_file_watcher_fails_on_a_graph_error_unless_it_allows_a_partial_graph() {
+    for config in [
+        json!({ "watchProjects": "all" }),
+        json!({ "watchProjects": "all", "allowPartialGraph": false }),
+    ] {
+        let fake = Fake::new();
+        let server = fake.serve(vec![Box::new(|s| {
+            read_request(s);
+            respond(s, graph_error());
+        })]);
+        let (_, callback) = events();
+
+        let Err(error) = fake
+            .client()
+            .register_file_watcher(watch(config), callback, None)
+            .await
+        else {
+            panic!("expected the graph check to fail");
+        };
+
+        join(server).await;
+        assert!(error.is_project_graph_error(), "{error}");
+        assert_eq!(error.to_string(), "a plugin failed");
+    }
+}
+
+#[tokio::test]
+async fn a_file_watcher_fails_on_a_daemon_error_that_is_not_a_graph_error() {
+    let fake = Fake::new();
+    let server = fake.serve(vec![Box::new(|s| {
+        read_request(s);
+        respond(s, json!({ "error": { "message": "boom" } }));
+    })]);
+    let (_, callback) = events();
+
+    let Err(error) = fake
+        .client()
+        .register_file_watcher(
+            watch(json!({ "watchProjects": "all", "allowPartialGraph": true })),
+            callback,
+            None,
+        )
+        .await
+    else {
+        panic!("expected the graph check to fail");
+    };
+
+    join(server).await;
+    assert!(!error.is_project_graph_error(), "{error}");
+    assert_eq!(error.to_string(), "boom");
 }

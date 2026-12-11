@@ -55,7 +55,7 @@ import {
 } from './daemon-socket-messenger';
 import { DaemonEnablement } from './enablement';
 import {
-  ensureGraphForWatcher,
+  asProjectGraphError,
   hashTasksPayload,
   projectGraphFromDaemon,
   registerDaemonProcessWithMetricsService,
@@ -205,12 +205,19 @@ export class NativeDaemonClient implements DaemonClient {
     config: FileWatcherConfig,
     callback: SubscriptionCallback<FileWatcherChanges>
   ): Promise<UnregisterCallback> {
-    await ensureGraphForWatcher(config, () =>
-      this.getProjectGraphAndSourceMaps()
-    );
-    return this.subscribe((b) =>
-      b.registerFileWatcher(config, (event) => forward(event, callback))
-    );
+    try {
+      return await withGraphSpinner((spinner) =>
+        this.subscribe((b) =>
+          b.registerFileWatcher(
+            config,
+            (event) => forward(event, callback),
+            (message) => spinner.setMessage(message)
+          )
+        )
+      );
+    } catch (e) {
+      throw asProjectGraphError(e);
+    }
   }
 
   /**
