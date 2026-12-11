@@ -154,7 +154,12 @@ describe('analyzeProjects', () => {
     mocks.safeSpawn.mockReturnValue(child);
 
     const promise = analyzeProjects(
-      ['apps/a/a.csproj', 'apps/a/b.csproj', 'root.csproj'],
+      [
+        'apps/a/a.csproj',
+        'apps/a/b.csproj',
+        'apps/b/Directory.Build.props',
+        'root.csproj',
+      ],
       {
         tfmVariants: true,
       }
@@ -167,6 +172,31 @@ describe('analyzeProjects', () => {
     expect(mocks.globWithWorkspaceContext).toHaveBeenCalledWith(
       expect.anything(),
       ['apps/a/**/*', '**/*'],
+      ['**/*.{cs,fs,vb,resx}']
+    );
+  });
+
+  it('does not widen the item inventory for configuration files at the root', async () => {
+    const child = fakeChild();
+    mocks.safeSpawn.mockReturnValue(child);
+
+    const promise = analyzeProjects(
+      [
+        '.editorconfig',
+        'global.json',
+        'Directory.Build.props',
+        'apps/a/a.csproj',
+      ],
+      { tfmVariants: true }
+    );
+    await new Promise(setImmediate);
+    child.stdout.emit('data', '{"nodesByFile":{},"referencesByRoot":{}}');
+    child.emit('close', 0);
+    await promise;
+
+    expect(mocks.globWithWorkspaceContext).toHaveBeenCalledWith(
+      expect.anything(),
+      ['apps/a/**/*'],
       ['**/*.{cs,fs,vb,resx}']
     );
   });

@@ -362,11 +362,20 @@ async function runAnalyzer(
 // project directory re-runs the analysis. Source paths stay out so a new source
 // file doesn't re-run MSBuild. Not tracked: an `Exists()` probe on a source path,
 // a gitignored path or a path outside the project directories. Such a probe can
-// leave a compiled file excluded until the next analysis.
+// leave a compiled file excluded until the next analysis. Only project files
+// set the directories, so a root .editorconfig or global.json does not widen
+// the inventory to the whole workspace.
 async function globProjectDirectories(files: string[]): Promise<string[]> {
-  const patterns = [...new Set(files.map((file) => posix.dirname(file)))].map(
-    (directory) => (directory === '.' ? '**/*' : `${directory}/**/*`)
-  );
+  const patterns = [
+    ...new Set(
+      files
+        .filter((file) => /\.(cs|fs|vb)proj$/.test(file))
+        .map((file) => posix.dirname(file))
+    ),
+  ].map((directory) => (directory === '.' ? '**/*' : `${directory}/**/*`));
+  if (patterns.length === 0) {
+    return [];
+  }
   return (
     await globWithWorkspaceContext(workspaceRoot, patterns, [
       '**/*.{cs,fs,vb,resx}',
