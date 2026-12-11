@@ -204,6 +204,43 @@ describe('readCallTrace', () => {
     });
   });
 
+  it.skipIf(process.platform === 'win32')(
+    'should distrust a trace that steps out of a symlink with ..',
+    () => {
+      mkdirSync(join(dir, 'projects', 'pkg'), { recursive: true });
+      symlinkSync(join(dir, 'projects', 'pkg'), join(dir, 'alias'));
+      write(
+        workerScript,
+        '!begin a',
+        `${dir}/alias/../settings.json`,
+        '!end a'
+      );
+      expect(readCallTrace(markers(), 'a')).toBeNull();
+    }
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should probe the real directory a .. steps out of',
+    () => {
+      mkdirSync(join(dir, 'real'));
+      write(
+        workerScript,
+        '!begin a',
+        `${dir}/real/../settings.json`,
+        `!probe ${dir}/real/../other`,
+        `!exec ${dir}/real/../tool`,
+        '!end a'
+      );
+      expect(readCallTrace(markers(), 'a')).toEqual({
+        reads: [workerScript, join(dir, 'settings.json')],
+        listings: [],
+        probes: [join(dir, 'real'), join(dir, 'other')],
+        writes: [],
+        spawned: true,
+      });
+    }
+  );
+
   it('should mark a call that started a child process', () => {
     write(workerScript, '!begin a', '!exec /usr/bin/mvn', '!end a');
     expect(readCallTrace(markers(), 'a')).toEqual({
