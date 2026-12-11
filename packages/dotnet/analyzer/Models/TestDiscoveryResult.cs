@@ -22,21 +22,18 @@ public sealed record TestDiscoveryResult
     /// <summary>
     /// Test classes and methods that would never produce a passing result:
     /// <c>[Ignore]</c>d, not public without <c>[assembly: DiscoverInternals]</c>,
-    /// or (in class mode) a class with no local test method and no base class
-    /// that might carry inherited ones. Excluded so a filter matching zero
-    /// tests can't turn a previously-green suite red.
+    /// or a class with no local test method and no base class that might
+    /// carry inherited ones. Excluded so a filter matching zero tests can't
+    /// turn a previously-green suite red.
     /// </summary>
     public int SkippedUnrunnable { get; init; }
 
     /// <summary>
-    /// Method mode only: test classes with no <c>[TestMethod]</c>/
-    /// <c>[DataTestMethod]</c> declared directly on them. Commonly a subclass
-    /// whose tests all live on a base class — class mode can still atomize it
-    /// via the base list, but method mode has no way to attribute inherited
-    /// methods to the subclass that runs them, so it produces nothing for the
-    /// class at all.
+    /// Method mode only: test classes that inherit tests from a base class, or
+    /// whose base class is declared outside the project and might. Method units
+    /// cannot name inherited tests.
     /// </summary>
-    public int SkippedNoOwnMethod { get; init; }
+    public int SkippedInherited { get; init; }
 
     /// <summary>
     /// Workspace-relative paths of scanned sources that lie outside the project
