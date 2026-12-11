@@ -717,6 +717,24 @@ describe('TFM variant integration with Nx', () => {
       ]);
     });
 
+    it('applies the publish config to the single publish a rejected build config restores', () => {
+      const { result } = merge({
+        build: {
+          configurations: {
+            release: { args: ['-p:ContinuousIntegrationBuild=true'] },
+          },
+        },
+        publish: { options: { args: ['--framework', 'net10.0'] } },
+      });
+
+      expect(result.targets!['publish:net10.0']).toBeUndefined();
+      expect(result.targets!.publish.command).toBe('dotnet publish');
+      expect(result.targets!.publish.options.args).toEqual([
+        '--framework',
+        'net10.0',
+      ]);
+    });
+
     it('removes the test and publish targets that would run without a build the user config rejects', () => {
       const { result, warnings } = merge({
         build: {
