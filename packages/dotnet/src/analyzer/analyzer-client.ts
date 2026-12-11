@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import {
   logger,
   parseJson,
@@ -8,6 +8,7 @@ import {
 } from '@nx/devkit';
 import {
   hashWithWorkspaceContext,
+  globWithWorkspaceContext,
   workspaceDataDirectory,
   hashObject,
   hashFile,
@@ -355,12 +356,27 @@ async function runAnalyzer(
   }
 }
 
+// Variant inputs exclude files a framework does not compile. Whether a file is
+// compiled can depend on another file existing (an `Exists()` condition), which
+// no import records, so adding or removing any other path under a project
+// directory re-runs the analysis. A new source file only misses the exclusions
+// until then, which over-hashes, so source paths stay out of the key.
+async function globProjectDirectories(files: string[]): Promise<string[]> {
+  const patterns = [...new Set(files.map((file) => posix.dirname(file)))].map(
+    (directory) => (directory === '.' ? '**/*' : `${directory}/**/*`)
+  );
+  return (
+    await globWithWorkspaceContext(workspaceRoot, patterns, [
+      '**/*.{cs,fs,vb,resx}',
+    ])
+  ).sort();
+}
+
 /**
  * Get project analysis results for the given project files.
- * Results are cached on the content of the glob-matched files, the analyzer binary
- * and the options. A source file added later is missing from the inactive-file
- * exclusions in variant inputs until the next analysis, so it can only cause a cache miss.
- * This should be called by createNodes to populate the cache.
+ * Results are cached on the content of the glob-matched files, the analyzer binary,
+ * the options and, with variants on, the non-source paths under the analyzed
+ * project directories. This should be called by createNodes to populate the cache.
  */
 export async function analyzeProjects(
   files: string[],
@@ -370,6 +386,8 @@ export async function analyzeProjects(
     files: await calculateProjectFilesHash(files),
     analyzer: hashFile(getAnalyzerPath()),
     options,
+    itemPaths:
+      options?.tfmVariants === false ? [] : await globProjectDirectories(files),
   });
 
   // Reuse the cached result while that key and every file the previous
