@@ -132,10 +132,12 @@ It finds test methods marked with custom attributes derived from the MSTest ones
 attribute, and test methods a class inherits from a base class in the project or in a package.
 Method mode gives an inherited test a task under the class that runs it.
 
-A base class from another project in the workspace has no compiled output while the project graph is
-built, so the plugin can't read it.
-Under `ciSplitBy: class` the deriving class still gets a task.
-Under `ciSplitBy: method` it stops the split.
+A base class from another project in the workspace, such as a shared test-utilities project, has no
+compiled output while the project graph is built.
+Under `ciSplitBy: method` the plugin reads the file that declares it from the referenced project, and
+editing that file updates the split.
+Under `ciSplitBy: class` the deriving class gets a task without that lookup.
+A base class the plugin can't find in any referenced project stops a method split.
 
 Before a restore, the plugin matches attributes by name and only follows base classes declared in
 the project, so custom attributes go unrecognized.
