@@ -8,6 +8,7 @@ use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::error::{Failure, PluginHostError, PluginHostErrorCode};
 use super::host::{
@@ -28,6 +29,17 @@ use crate::native::models::plugins::{
     ProjectsMetadata, RawProjectGraphDependency,
 };
 use indexmap::IndexMap;
+
+// Long enough to bridge two hook calls of one command, such as resolving a
+// local plugin and then building the graph.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(1);
+
+#[napi(object, object_to_js = false)]
+pub struct PluginHookCallOptions {
+    /// Run the hook as a phase session of its own, for when the phase's other
+    /// hooks will not follow.
+    pub standalone: Option<bool>,
+}
 
 #[napi(object, object_to_js = false)]
 pub struct NativePluginWorkerHostOptions {
@@ -154,6 +166,7 @@ impl NativePluginWorkerHost {
             },
             binary: env_is_true("NX_USE_BINARY_SERIALIZER"),
             max_message_size: max_message_size(),
+            shutdown_grace: SHUTDOWN_GRACE,
         };
         Self {
             host: PluginHost::new(options, hooks),
@@ -185,11 +198,13 @@ impl NativePluginWorkerHost {
         config_files: Vec<String>,
         #[napi(ts_arg_type = "import('../project-graph/plugins/public-api').CreateNodesContext")]
         context: Js<CreateNodesContext>,
+        options: Option<PluginHookCallOptions>,
         spawn: Option<PluginWorkerSpawn>,
     ) -> Result<Reply<Option<Js<CreateNodesResults>>>> {
+        let standalone = options.and_then(|o| o.standalone).unwrap_or(false);
         let result = self
             .host
-            .create_nodes(config_files, context.0, spawn.map(Into::into))
+            .create_nodes(config_files, context.0, standalone, spawn.map(Into::into))
             .await;
         Ok(Reply(result.map(|r| r.map(Js))))
     }
