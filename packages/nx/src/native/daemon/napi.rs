@@ -1,9 +1,8 @@
 //! `NativeDaemonClient`, the JS face of the Rust daemon client: one method
-//! per daemon request. Small arguments and results cross as napi values. TS
-//! domain objects (graphs, tasks, plugin contexts) cross as JSON text, which
-//! the side that owns them parses; napi converts a parsed value field by
-//! field and refuses one over a million values. Errors carry their details as
-//! JSON in the message; see `daemon/client/native-client.ts`.
+//! per daemon request. Arguments are read from napi values, and a reply's
+//! frame is decoded straight into JS values on the JS thread
+//! (`ipc/to_js.rs`). A failure rejects with an `Error` that carries its
+//! `DaemonErrorDetails` as fields; see `daemon/client/native-client.ts`.
 
 use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
@@ -756,8 +755,7 @@ fn client_options(options: NativeDaemonClientOptions) -> Result<DaemonClientOpti
     })
 }
 
-/// Printed as the TS client's `console[level]` does: past any log filter, and
-/// warnings and errors to stderr so they never mix into a command's output.
+/// Hands subscription events to JS on its thread.
 fn forward(callback: EventCallback) -> super::subscription::SubscriptionCallback {
     Arc::new(move |event: SubscriptionEvent| {
         callback.call(to_js_event(event), ThreadsafeFunctionCallMode::NonBlocking);

@@ -69,8 +69,8 @@ interface GraphSubscription {
 
 /**
  * The daemon client behind `NX_NATIVE_EXPERIMENT`: each method calls its
- * counterpart on the Rust client (`native/daemon`). TS domain objects cross as
- * JSON, which this side writes and parses.
+ * counterpart on the Rust client (`native/daemon`). Arguments and results cross
+ * the binding as JS values; only the socket carries a serialized form.
  */
 export class NativeDaemonClient implements DaemonClient {
   private readonly enablement = new DaemonEnablement();
