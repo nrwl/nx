@@ -74,8 +74,8 @@ import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
  * - whether each path they checked with `stat` or `access` exists, as what,
  *   and with which permissions, and for a file its fingerprint as if it were
  *   read, since a `stat` also reports its size and times;
- * - the entry names of every directory they listed, but not those entries'
- *   contents unless they were also read.
+ * - the entry names of every directory they listed or opened, but not those
+ *   entries' contents unless they were also read.
  *
  * A plugin's own result cache answers unchanged projects without reading
  * their inputs, so one call's reads cover only what it re-evaluated. Inputs
@@ -617,12 +617,18 @@ function fingerprintTrace(
   );
 
   const inputs: Fingerprints['inputs'] = [];
+  const listed = new Set(dirs);
   for (const path of [...paths, ...probedFiles].sort()) {
     let fp = '-';
     try {
       const s = statSync(path, { bigint: true });
-      // Opening a directory is not reading its entries. Listing it is.
-      if (s.isDirectory()) continue;
+      // A tracer can log a directory open as a read, as Windows does for the
+      // open behind readdir. Checking it as a listing makes one the call could
+      // not open miss once it can be listed.
+      if (s.isDirectory()) {
+        if (!isUnder(path, workspaceDataDirectory)) listed.add(path);
+        continue;
+      }
       if (changedDuringCall(s)) return changed(path);
       const stat = describe(s);
       const before = known.get(toStored(path));
@@ -638,7 +644,7 @@ function fingerprintTrace(
   }
 
   const listings: Fingerprints['listings'] = [];
-  for (const dir of [...dirs].sort()) {
+  for (const dir of [...listed].sort()) {
     // Fingerprint before stat, so an entry added in between moves the mtime.
     const fp = listingFingerprint(dir);
     try {

@@ -201,9 +201,9 @@ unsafe fn errno_location() -> *mut c_int {
 }
 
 /// Logs a readable open as a read, or as a listing when it opened a directory, since that is
-/// where listing one starts. A failed open is logged by `record_failed_read`. Files the traced
-/// tree wrote are its own output, and one it wrote and then removed was a temporary file, not
-/// an input that went missing.
+/// where listing one starts. A failed readable open is logged by `record_failed_read`. Files
+/// the traced tree wrote are its own output, and one it wrote and then removed was a temporary
+/// file, not an input that went missing.
 unsafe fn record_open(fd: c_int, dirfd: c_int, path: *const c_char, flags: c_int) {
     if flags & libc::O_PATH != 0 {
         return;
