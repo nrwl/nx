@@ -719,6 +719,68 @@ mod tests {
     }
 
     #[test]
+    fn the_folder_state_reads_whether_a_change_added_edited_or_deleted_a_file() {
+        use crate::native::affected::tasks::changed_contents::ChangedFileStatus::{
+            self, Added, Deleted, Modified,
+        };
+        let g = graph(&[("a", "libs/a")]);
+        let project_files: ProjectFiles = HashMap::from([(
+            "a".to_string(),
+            [
+                "libs/a/eslint.config.mjs",
+                "libs/a/src/a.ts",
+                "libs/a/src/b.ts",
+                "libs/a/new/c.ts",
+                "libs/a/new/d.ts",
+            ]
+            .iter()
+            .map(|file| FileData {
+                file: file.to_string(),
+                hash: String::new(),
+            })
+            .collect(),
+        )]);
+        let p = plans(
+            "a:build",
+            vec![HashInstruction::FolderState("libs/a".into())],
+        );
+        let touched = |changed: &[(&str, ChangedFileStatus)]| {
+            let statuses: HashMap<String, ChangedFileStatus> = changed
+                .iter()
+                .map(|(file, status)| (file.to_string(), *status))
+                .collect();
+            let changed: Vec<String> = changed.iter().map(|(file, _)| file.to_string()).collect();
+            let contents =
+                ChangedContents::new(&g, "", None, &changed, Some(&project_files), false)
+                    .with_statuses(Some(&statuses));
+            sorted(touched_tasks(&g, &p, &changed, &[], &no_externals(), &contents).unwrap())
+        };
+
+        // An edit never moves it, even to the only file of its kind.
+        assert!(touched(&[("libs/a/eslint.config.mjs", Modified)]).is_empty());
+        // Added: only when the kind is new to the folder.
+        assert_eq!(
+            touched(&[("libs/a/eslint.config.mjs", Added)]),
+            vec!["a:build"]
+        );
+        assert!(touched(&[("libs/a/src/b.ts", Added)]).is_empty());
+        assert_eq!(
+            touched(&[("libs/a/new/c.ts", Added), ("libs/a/new/d.ts", Added)]),
+            vec!["a:build"]
+        );
+        // Deleted: only when none of its kind is left.
+        assert_eq!(
+            touched(&[("libs/a/src/gone.tsx", Deleted)]),
+            vec!["a:build"]
+        );
+        assert!(touched(&[("libs/a/src/a.ts", Deleted)]).is_empty());
+        assert_eq!(
+            touched(&[("libs/a/src/a.ts", Deleted), ("libs/a/src/b.ts", Deleted)]),
+            vec!["a:build"]
+        );
+    }
+
+    #[test]
     fn project_fileset_matches_only_inside_its_own_project() {
         let g = graph(&[("a", "libs/a"), ("b", "libs/b")]);
         let instruction = HashInstruction::ProjectFileSet("a".into(), strings(&["libs/**/*.ts"]));

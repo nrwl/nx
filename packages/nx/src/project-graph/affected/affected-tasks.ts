@@ -39,7 +39,7 @@ import {
   FileChange,
   readPackageJson,
 } from '../file-utils';
-import type { NxArgs } from '../../utils/command-line-utils';
+import type { ChangedFileStatus, NxArgs } from '../../utils/command-line-utils';
 import { findMatchingProjects } from '../../utils/find-matching-projects';
 import { logger } from '../../utils/logger';
 import { isDaemonProjectGraphError, ProjectGraphError } from '../error-types';
@@ -109,6 +109,8 @@ export interface ComputeAffectedTasksOptions {
   nxJson: NxJsonConfiguration;
   targets: string[];
   touchedFiles: FileChange[];
+  /** Whether each touched file was added, edited or deleted, when it was diffed. */
+  changedFileStatuses?: Record<string, ChangedFileStatus>;
   /** What `touchedFiles` was computed from, so the daemon reads the same diff. */
   fileChangeArgs?: FileChangeArgs;
   configuration?: string;
@@ -135,6 +137,11 @@ export type FileChangeArgs = Pick<NxArgs, 'base' | 'head' | 'files'>;
 export interface AffectedTasksRequest {
   targets: string[];
   changedFiles: string[];
+  /**
+   * Whether each changed file was added, edited or deleted. Unset for
+   * `--files` and `--stdin`, which name files without a diff.
+   */
+  changedFileStatuses?: Record<string, ChangedFileStatus>;
   fileChangeArgs?: FileChangeArgs;
   configuration?: string;
   overrides: Record<string, unknown>;
@@ -162,6 +169,7 @@ export async function computeAffectedTasks(
   const request: AffectedTasksRequest = {
     targets: opts.targets,
     changedFiles: opts.touchedFiles.map((f) => f.file),
+    changedFileStatuses: opts.changedFileStatuses,
     fileChangeArgs: opts.fileChangeArgs,
     configuration: opts.configuration,
     overrides: opts.overrides ?? {},
@@ -363,6 +371,7 @@ async function matchAffectedTasks(
     revisions: fileRevisions(request.fileChangeArgs),
     selectivelyHashTsConfig: request.selectivelyHashTsConfig ?? false,
     explain: request.explain ?? false,
+    changedFileStatuses: request.changedFileStatuses,
   };
   const selection = nativeAffectedTasks(
     planningContext.projectGraphRef,

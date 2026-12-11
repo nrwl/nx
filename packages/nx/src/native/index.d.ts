@@ -623,6 +623,12 @@ export interface AffectedTasksOptions {
   selectivelyHashTsConfig: boolean
   /** Whether to return why each task was reached, for `--explain`. */
   explain: boolean
+  /**
+   * Whether each changed file was added, edited or deleted, keyed by its
+   * path as in the changed files. Unset when the files were named rather
+   * than diffed (`--files`, `--stdin`): the folder-state check then guesses.
+   */
+  changedFileStatuses?: Record<string, 'added' | 'modified' | 'deleted'>
 }
 
 export interface BatchInfo {
@@ -689,6 +695,13 @@ export interface ChangeBatch {
   createdFiles: Array<FileData>
   updatedFiles: Array<FileData>
   deletedFiles: Array<string>
+}
+
+/** How git saw a changed file between the two ends of the diff. */
+export declare const enum ChangedFileStatus {
+  Added = 'added',
+  Modified = 'modified',
+  Deleted = 'deleted',
 }
 
 export declare function closeDbConnection(connection: ExternalObject<NxDbConnection>): void

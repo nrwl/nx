@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use tracing::{debug, trace};
 
-use super::changed_contents::{ChangedContents, FileRevisions};
+use super::changed_contents::{ChangedContents, ChangedFileStatus, FileRevisions};
 use super::dependency_closure::dependency_closure;
 use super::dependent_outputs::compute_dependent_output_edges;
 use super::touched::{ChangedExternals, InputMatches, TaskInputMatches, compute_input_matches};
@@ -50,6 +50,11 @@ pub struct AffectedTasksOptions {
     pub selectively_hash_ts_config: bool,
     /// Whether to return why each task was reached, for `--explain`.
     pub explain: bool,
+    /// Whether each changed file was added, edited or deleted, keyed by its
+    /// path as in the changed files. Unset when the files were named rather
+    /// than diffed (`--files`, `--stdin`): the folder-state check then guesses.
+    #[napi(ts_type = "Record<string, 'added' | 'modified' | 'deleted'>")]
+    pub changed_file_statuses: Option<HashMap<String, ChangedFileStatus>>,
 }
 
 #[napi(object)]
@@ -128,7 +133,8 @@ pub(crate) fn compute_affected_task_selection(
         changed_files,
         project_files,
         options.selectively_hash_ts_config,
-    );
+    )
+    .with_statuses(options.changed_file_statuses.as_ref());
     let input_matches = compute_input_matches(
         graph,
         hash_plans,
@@ -389,6 +395,7 @@ mod tests {
             revisions: None,
             selectively_hash_ts_config: false,
             explain: true,
+            changed_file_statuses: None,
         }
     }
 
