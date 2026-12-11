@@ -73,11 +73,9 @@ public static partial class Analyzer
             string.IsNullOrWhiteSpace(node.ProjectInstance.GetPropertyValue("TargetFramework")));
         var seed = outer ?? nodes.First();
 
-        var frameworks = (outer is null
-                ? seed.ProjectInstance.GetPropertyValue("TargetFramework")
-                : outer.ProjectInstance.GetPropertyValue("TargetFrameworks"))
-            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        var frameworks = SplitFrameworks(outer is null
+            ? seed.ProjectInstance.GetPropertyValue("TargetFramework")
+            : outer.ProjectInstance.GetPropertyValue("TargetFrameworks"));
 
         if (frameworks.Length == 0 || (frameworks.Length == 1 && !referenced && !(ridVariants &&
             HasRidVariants(nodes.FirstOrDefault(node =>
@@ -87,6 +85,10 @@ public static partial class Analyzer
         }
         return (seed.ProjectInstance, frameworks);
     }
+
+    private static string[] SplitFrameworks(string value) =>
+        value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
 
     /// <summary>
     /// Decides which projects get variants and evaluates them in parallel, following each
@@ -281,20 +283,31 @@ public static partial class Analyzer
             .Concat(ProjectUtilities.GetWorkspaceRelativePaths(workspaceRoot, imports.Append(projectPath))
                 .Select(path => $"{{workspaceRoot}}/{path}"))
             .Concat(ProjectUtilities.GetSharedInputs(projectDirectory, workspaceRoot, imports.Concat(activeFiles)));
-        var inactiveFiles = ProjectUtilities.GetWorkspaceRelativePaths(workspaceRoot,
-            allItemFiles.Except(activeFiles).Where(path => ProjectUtilities.IsUnderDirectory(path, projectDirectory)));
         return
         [
             productionInput,
             $"^{productionInput}",
-            .. inactiveFiles.Select(path =>
-                $"!{{projectRoot}}/{Path.GetRelativePath(projectDirectory, Path.Combine(workspaceRoot, path)).Replace('\\', '/')}"),
+            .. VariantExclusions(activeFiles, allItemFiles, projectDirectory, workspaceRoot),
             .. sharedInputs.Distinct().Order(StringComparer.Ordinal),
             new { workingDirectory = "absolute" },
             new { dependentTasksOutputFiles = "**/*" },
             new { env = "NUGET_PACKAGES" }
         ];
     }
+
+    /// <summary>
+    /// Negated inputs for the items under the project directory that another variant
+    /// builds and this one does not.
+    /// </summary>
+    private static IEnumerable<string> VariantExclusions(
+        IReadOnlySet<string> activeFiles,
+        IEnumerable<string> allItemFiles,
+        string projectDirectory,
+        string workspaceRoot) =>
+        ProjectUtilities.GetWorkspaceRelativePaths(workspaceRoot,
+                allItemFiles.Except(activeFiles).Where(path => ProjectUtilities.IsUnderDirectory(path, projectDirectory)))
+            .Select(path =>
+                $"!{{projectRoot}}/{Path.GetRelativePath(projectDirectory, Path.Combine(workspaceRoot, path)).Replace('\\', '/')}");
 
     private static IEnumerable<string> GetVariantItemFiles(ProjectInstance instance) =>
         LinkedItemTypes.SelectMany(instance.GetItems)

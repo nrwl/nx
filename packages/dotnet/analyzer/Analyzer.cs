@@ -84,17 +84,11 @@ public static partial class Analyzer
             // which per-class test splitting needs; it costs a few milliseconds per
             // project. Variant evaluations switch the globs back on. The shared context
             // caches SDK resolution and directory listings across the projects.
-            var globalProperties = new Dictionary<string, string>
-            {
-                ["EnableDefaultEmbeddedResourceItems"] = "false",
-                ["EnableDefaultNoneItems"] = "false",
-                ["EnableDefaultContentItems"] = "false",
-            };
             var evaluationContext = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared);
             using var projectCollection = new ProjectCollection();
             // A dangling ProjectReference gets an empty stand-in so the graph still builds.
             projectGraph = new ProjectGraph(
-                absoluteProjectFiles.Select(p => new ProjectGraphEntryPoint(p, globalProperties)),
+                absoluteProjectFiles.Select(p => new ProjectGraphEntryPoint(p, GraphGlobalProperties)),
                 projectCollection,
                 (path, properties, collection) => File.Exists(path)
                     ? ProjectInstance.FromFile(
@@ -318,6 +312,13 @@ public static partial class Analyzer
                 .ToList()
         };
     }
+
+    private static readonly Dictionary<string, string> GraphGlobalProperties = new()
+    {
+        ["EnableDefaultEmbeddedResourceItems"] = "false",
+        ["EnableDefaultNoneItems"] = "false",
+        ["EnableDefaultContentItems"] = "false",
+    };
 
     /// <summary>
     /// Inner builds carry the project references, so one of them is primary for

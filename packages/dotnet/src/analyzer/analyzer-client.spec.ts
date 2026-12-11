@@ -6,6 +6,7 @@ import {
   cancelPendingAnalysis,
   clearCache,
   getAnalysisTimeoutMs,
+  isAnalysisSuccessResult,
   readCachedAnalysisResult,
 } from './analyzer-client';
 
@@ -153,9 +154,13 @@ describe('analyzeProjects', () => {
     }
   );
 
-  it('keys the item inventory on non-source paths under the analyzed project directories', async () => {
+  it('keys the analysis on non-source paths under the analyzed project directories', async () => {
     const child = fakeChild();
     mocks.safeSpawn.mockReturnValue(child);
+    mocks.globWithWorkspaceContext.mockResolvedValue([
+      'apps/a/appsettings.json',
+      'apps/a/Program.cs',
+    ]);
 
     const promise = analyzeProjects(
       [
@@ -175,12 +180,14 @@ describe('analyzeProjects', () => {
 
     expect(mocks.globWithWorkspaceContext).toHaveBeenCalledWith(
       expect.anything(),
-      ['apps/a/**/*', '**/*'],
-      ['**/*.{cs,fs,vb,resx}']
+      ['apps/a/**/*', '**/*']
     );
+    const key = mocks.pluginCacheGet.mock.calls[0][0];
+    expect(key).toContain('apps/a/appsettings.json');
+    expect(key).not.toContain('Program.cs');
   });
 
-  it('does not widen the item inventory for configuration files at the root', async () => {
+  it('does not widen the inventory for configuration files at the root', async () => {
     const child = fakeChild();
     mocks.safeSpawn.mockReturnValue(child);
 
@@ -200,9 +207,132 @@ describe('analyzeProjects', () => {
 
     expect(mocks.globWithWorkspaceContext).toHaveBeenCalledWith(
       expect.anything(),
-      ['apps/a/**/*'],
-      ['**/*.{cs,fs,vb,resx}']
+      ['apps/a/**/*']
     );
+  });
+
+  describe('source path changes', () => {
+    const variantTarget = (metadata: object, inputs: unknown[]) => ({
+      command: 'dotnet build',
+      inputs,
+      metadata,
+    });
+    const analysis = {
+      nodesByFile: {
+        'app/app.csproj': {
+          root: 'app',
+          targets: {
+            build: { command: 'dotnet build', inputs: ['production'] },
+            'build:net8.0': variantTarget({ targetFramework: 'net8.0' }, [
+              'production',
+              '^production',
+              '!{projectRoot}/Old.cs',
+              '{workspaceRoot}/Directory.Build.props',
+            ]),
+            'build:net8.0:linux-x64': variantTarget(
+              { targetFramework: 'net8.0', runtimeIdentifier: 'linux-x64' },
+              ['production', '^production', { env: 'NUGET_PACKAGES' }]
+            ),
+          },
+        },
+        'lib/lib.csproj': {
+          root: 'lib',
+          targets: {
+            'build:net8.0': variantTarget({ targetFramework: 'net8.0' }, [
+              'production',
+              '^production',
+              '!{projectRoot}/Lib.cs',
+            ]),
+          },
+        },
+      },
+      referencesByRoot: {},
+    };
+    const files = ['app/app.csproj', 'lib/lib.csproj'];
+
+    async function analyzeThenAddSource(refresh: (child: any) => void) {
+      const first = fakeChild();
+      const second = fakeChild();
+      mocks.safeSpawn.mockReturnValueOnce(first).mockReturnValueOnce(second);
+      mocks.globWithWorkspaceContext.mockResolvedValue([
+        'app/Old.cs',
+        'lib/Lib.cs',
+      ]);
+      const initial = analyzeProjects(files, { tfmVariants: true });
+      await new Promise(setImmediate);
+      first.stdout.emit('data', JSON.stringify(analysis));
+      first.emit('close', 0);
+      await initial;
+
+      mocks.globWithWorkspaceContext.mockResolvedValue([
+        'app/Feature.cs',
+        'app/Old.cs',
+        'lib/Lib.cs',
+      ]);
+      const next = analyzeProjects(files, { tfmVariants: true });
+      await new Promise(setImmediate);
+      refresh(second);
+      return { second, next };
+    }
+
+    it('re-evaluates only the exclusions of the project whose source paths changed', async () => {
+      const { second, next } = await analyzeThenAddSource((child) => {
+        child.stdout.emit(
+          'data',
+          JSON.stringify({
+            exclusions: {
+              'app/app.csproj': {
+                'net8.0': [],
+                'net8.0|linux-x64': ['!{projectRoot}/Rid.cs'],
+              },
+            },
+          })
+        );
+        child.emit('close', 0);
+      });
+      const result = await next;
+
+      expect(mocks.safeSpawn).toHaveBeenCalledTimes(2);
+      expect(mocks.safeSpawn.mock.calls[1][1]).toContain('--exclusions');
+      expect(JSON.parse(second.stdin.end.mock.calls[0][0])).toEqual([
+        {
+          projectFile: 'app/app.csproj',
+          runtimes: { 'net8.0': ['linux-x64'] },
+        },
+      ]);
+      if (!isAnalysisSuccessResult(result)) throw result.error;
+      const targets = result.nodesByFile['app/app.csproj'].targets!;
+      expect(targets['build:net8.0'].inputs).toEqual([
+        'production',
+        '^production',
+        '{workspaceRoot}/Directory.Build.props',
+      ]);
+      expect(targets['build:net8.0:linux-x64'].inputs).toEqual([
+        'production',
+        '^production',
+        '!{projectRoot}/Rid.cs',
+        { env: 'NUGET_PACKAGES' },
+      ]);
+      expect(targets.build.inputs).toEqual(['production']);
+      expect(result.nodesByFile['lib/lib.csproj']).toEqual(
+        analysis.nodesByFile['lib/lib.csproj']
+      );
+    });
+
+    it('re-runs the whole analysis when the refresh fails', async () => {
+      const third = fakeChild();
+      const { next } = await analyzeThenAddSource((child) => {
+        mocks.safeSpawn.mockReturnValueOnce(third);
+        child.emit('close', 1);
+      });
+      await new Promise(setImmediate);
+      third.stdout.emit('data', JSON.stringify(analysis));
+      third.emit('close', 0);
+      await next;
+
+      expect(mocks.safeSpawn).toHaveBeenCalledTimes(3);
+      expect(mocks.safeSpawn.mock.calls[2][1]).not.toContain('--exclusions');
+    });
   });
 
   it('should register the analyzer process to be killed on host exit', async () => {
@@ -375,10 +505,33 @@ describe('analyzeProjects', () => {
       mocks.pluginCacheGet.mockReturnValue({
         result,
         inputsHash: 'build/Common.Build.props',
+        sourcesByProject: { 'a/a.csproj': '[]' },
       });
 
       await expect(analyzeProjects(['a/a.csproj'])).resolves.toEqual(result);
       expect(mocks.safeSpawn).not.toHaveBeenCalled();
+    });
+
+    it('re-runs a cached result that predates the per-project source hashes', async () => {
+      mocks.hashWithWorkspaceContext.mockImplementation(hashFileList);
+      mocks.pluginCacheGet.mockReturnValue({
+        result: {
+          nodesByFile: {},
+          referencesByRoot: {},
+          evaluationInputs: ['build/Common.Build.props'],
+        },
+        inputsHash: 'build/Common.Build.props',
+      });
+      const child = fakeChild();
+      mocks.safeSpawn.mockReturnValue(child);
+
+      const promise = analyzeProjects(['a/a.csproj']);
+      await new Promise(setImmediate);
+      child.stdout.emit('data', '{"nodesByFile":{},"referencesByRoot":{}}');
+      child.emit('close', 0);
+      await promise;
+
+      expect(mocks.safeSpawn).toHaveBeenCalledTimes(1);
     });
 
     describe('restore markers', () => {
