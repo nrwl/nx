@@ -1817,11 +1817,16 @@ describe('lib', () => {
           unitTestRunner: UnitTestRunner.VitestAnalog,
         });
 
-        const eslintConfig = tree.read('my-lib/eslint.config.mjs', 'utf-8');
-        expect(eslintConfig).toContain(
-          '"{projectRoot}/vite.config.{js,ts,mjs,mts}"'
-        );
-        expect(eslintConfig).toContain('"{projectRoot}/src/test-setup.ts"');
+        const ignoredFiles = tree
+          .read('my-lib/eslint.config.mjs', 'utf-8')
+          ?.match(
+            /"@nx\/dependency-checks":[^\]]*?"ignoredFiles": \[([^\]]*)\]/
+          )?.[1];
+        expect(ignoredFiles?.match(/"[^"]+"/g)?.sort()).toEqual([
+          '"{projectRoot}/eslint.config.{js,cjs,mjs,ts,cts,mts}"',
+          '"{projectRoot}/src/test-setup.ts"',
+          '"{projectRoot}/vite.config.{js,ts,mjs,mts}"',
+        ]);
       });
     });
 
