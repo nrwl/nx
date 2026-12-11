@@ -129,8 +129,8 @@ export async function configurationGeneratorInternal(
 
   tasks.push(await jsInitGenerator(tree, { ...schema, skipFormat: true }));
 
-  // Written before init so version selection sees it: analog peers vitest 4,
-  // and init is what picks the vitest version.
+  // Written before init, whose vitest version selection reads the declared
+  // Analog version.
   if (uiFramework === 'angular' && !schema.skipPackageJson) {
     tasks.push(
       addDependenciesToPackageJson(
