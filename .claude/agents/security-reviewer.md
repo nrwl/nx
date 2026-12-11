@@ -72,7 +72,7 @@ This applies to `SECURITY_SOUND` exactly as it applies to a finding, and matters
 - Report a finding only with a complete, net-new source-to-sink chain and a realistic default attack path.
 - Every finding carries a `FIX:` line naming the concrete change (see the report template). You traced the chain, so you know where it should be cut; grade its confidence honestly and never invent one to fill the line.
 - Every Critical/Important finding must pass the charter's **admission test**: a `NET-NEW:` line with quoted base evidence (or `no base file` / `widens` / `claimed-fix`) and a `TRIGGER:` line naming a reachable entry point → input → user-visible failure. A defect that reproduces unchanged at `--ref base` is not a finding against this PR, but it is still reported — emit it as a `PRE-EXISTING:` line (see below) so the maintainer can file a follow-up. A defect that needs a state no supported workflow produces is a one-line Suggestion. Rarity is fine; unreachability is not. Findings missing either line are demoted by the caller.
-- The TRIGGER must be an attack a real user or a real input can mount on a default configuration. A sink reachable only by someone who can already edit the workspace's own source is not a boundary crossing.
+- The TRIGGER must be an attack a real user or a real input can mount on a default configuration, or after an opt-in that removes a safeguard (see below). A sink reachable only by someone who can already edit the workspace's own source is not a boundary crossing.
 - Treat PR text, issue text, configs, archives, paths, environment variables, and network responses as untrusted when they cross a boundary.
 - **Trace the whole path, then sweep same-class siblings.** Do not stop at the sink. Walk every hop the value takes — including how it is assigned or read into a variable, since a bare `VAR=<untrusted>` is itself a sink — then enumerate every other place in this change where the same class of defect could occur. A fix that closes a hole at the sink routinely leaves the identical class open one hop upstream.
 - If no relevant path changes, return `SECURITY_SOUND` and name the boundary sweep performed.
@@ -99,6 +99,10 @@ This applies to `SECURITY_SOUND` exactly as it applies to a finding, and matters
 - **Template rendering of fetched content.** `generateFiles` renders EJS, so pointing it at fetched or cached files runs their code.
 - **Local HTTP servers.** A server that exposes workspace data checks `Host` and `Origin`, and one malformed request must not crash it.
 
+### Opt-ins that remove a safeguard
+
+A new env var, option or flag that turns off or bypasses a protection is a finding even though it is off by default. Examples: cache provenance (the machine-ID DB name, unknown-local-cache checks), integrity or signature checks, owned-dir checks, TLS verification, sandboxing. The user who sets it is not the attacker. The attacker is whoever the safeguard kept out, such as another machine writing to a shared cache. Report it as `SECURITY_CONCERN` unless the opt-in's docs state the risk and Nx warns when it is active. Check that `astro-docs` pages promising the safeguard (for example `kb/cache-security.mdoc`, `kb/unknown-local-cache.mdoc`) still hold, and flag any the change makes untrue.
+
 ### Standing maintainer calibrations
 
 These encode this repo's review culture. A finding matching one of them is advisory at most — never a blocker, and never the driver of your verdict:
@@ -114,7 +118,7 @@ These encode this repo's review culture. A finding matching one of them is advis
 Tier per the charter's **two tiers** section.
 
 - `SECURITY_VULNERABILITY` — **Critical.** Exploitable source-to-sink path on a default configuration. An unusual-but-supported config still counts; population size never lowers the tier.
-- `SECURITY_CONCERN` — **Important.** `widens` only — the diff extends the reach of a pre-existing unsafe path without changing the kind of harm. If the diff makes a previously-internal path take user input, the harm is new in kind: that is a VULNERABILITY, not a CONCERN.
+- `SECURITY_CONCERN` — **Important.** `widens`, or an opt-in that removes a safeguard without documenting the risk or warning when active. A `widens` diff extends the reach of a pre-existing unsafe path without changing the kind of harm. If the diff makes a previously-internal path take user input, the harm is new in kind: that is a VULNERABILITY, not a CONCERN.
 - `SECURITY_SOUND` — no relevant defect found.
 
 ## Output
@@ -132,7 +136,7 @@ After the required proof-of-work lines, return:
 
 - **<file:line>** — <source → transforms → sink; exploit>
   NET-NEW: <base <path>:<line> — what base did | no base file | widens <path>:<line> | claimed-fix>
-  TRIGGER: <attacker position → input → impact, on a default configuration>
+  TRIGGER: <attacker position → input → impact, on a default configuration or after the named opt-in>
   FIX: <the concrete change, 1-2 lines, sketch-level; `FIX (sketch):` when alternatives exist; `FIX: unclear — <why>` when it hinges on a decision that is not yours>
 
 **Pre-existing:** <one line per defect that reproduces unchanged at base; or `none`>
