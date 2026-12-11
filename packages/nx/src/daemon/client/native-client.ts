@@ -18,6 +18,10 @@ import {
 import { join } from 'path';
 import type { DaemonMessage } from '../message-types/daemon-message';
 import type {
+  DaemonEnvelope,
+  DaemonRequestOf,
+  DaemonRequestType,
+  DaemonResponseOf,
   FileWatcherChanges,
   FileWatcherConfig,
 } from '../message-types/generated/daemon-messages';
@@ -80,10 +84,10 @@ export class NativeDaemonClient extends DaemonClient {
     return this.native;
   }
 
-  protected override async sendToDaemonViaQueue(
-    messageToDaemon: DaemonMessage,
+  protected override async sendToDaemonViaQueue<K extends DaemonRequestType>(
+    messageToDaemon: DaemonRequestOf<K> & DaemonEnvelope,
     spinner?: DelayedSpinner
-  ): Promise<any> {
+  ): Promise<DaemonResponseOf<K>> {
     let response: Buffer;
     try {
       response = await this.binding().send(

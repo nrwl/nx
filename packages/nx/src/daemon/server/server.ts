@@ -22,93 +22,14 @@ import { isNxVersionMismatch } from '../is-nx-version-mismatch';
 import { getInstalledNxVersion } from '../../utils/installed-nx-version';
 import { serverLogger } from '../logger';
 import {
-  GET_CONFIGURE_AI_AGENTS_STATUS,
-  isHandleGetConfigureAiAgentsStatusMessage,
-  isHandleResetConfigureAiAgentsStatusMessage,
-  RESET_CONFIGURE_AI_AGENTS_STATUS,
-} from '../message-types/configure-ai-agents';
-import {
   assertNotForeignWorkspaceMessage,
   type DaemonMessage,
   isDaemonMessage,
 } from '../message-types/daemon-message';
-import {
-  FLUSH_SYNC_GENERATOR_CHANGES_TO_DISK,
-  isHandleFlushSyncGeneratorChangesToDiskMessage,
-} from '../message-types/flush-sync-generator-changes-to-disk';
-import { isHandleForceShutdownMessage } from '../message-types/force-shutdown';
-import {
-  GET_CONTEXT_FILE_DATA,
-  isHandleContextFileDataMessage,
-} from '../message-types/get-context-file-data';
-import {
-  EXPAND_FILES_INPUT,
-  isHandleExpandFilesInputMessage,
-} from '../message-types/expand-files-input';
-import {
-  GET_FILES_IN_DIRECTORY,
-  isHandleGetFilesInDirectoryMessage,
-} from '../message-types/get-files-in-directory';
-import {
-  GET_NX_WORKSPACE_FILES,
-  isHandleNxWorkspaceFilesMessage,
-} from '../message-types/get-nx-workspace-files';
-import {
-  GET_REGISTERED_SYNC_GENERATORS,
-  isHandleGetRegisteredSyncGeneratorsMessage,
-} from '../message-types/get-registered-sync-generators';
-import {
-  GET_PLUGIN_CAPABILITIES,
-  isHandleGetPluginCapabilitiesMessage,
-} from '../message-types/get-plugin-capabilities';
-import {
-  SELECT_AFFECTED_TASKS,
-  isHandleSelectAffectedTasksMessage,
-} from '../message-types/select-affected-tasks';
-import {
-  GET_SYNC_GENERATOR_CHANGES,
-  isHandleGetSyncGeneratorChangesMessage,
-} from '../message-types/get-sync-generator-changes';
-import {
-  GLOB,
-  GLOB_PLUGIN_FILES,
-  isHandleGlobMessage,
-  isHandleGlobPluginFilesMessage,
-  isHandleMultiGlobMessage,
-  MULTI_GLOB,
-} from '../message-types/glob';
-import {
-  HASH_GLOB,
-  isHandleHashGlobMessage,
-  isHandleHashMultiGlobMessage,
-} from '../message-types/hash-glob';
-import {
-  GET_NX_CONSOLE_STATUS,
-  isHandleGetNxConsoleStatusMessage,
-  isHandleSetNxConsolePreferenceAndInstallMessage,
-  SET_NX_CONSOLE_PREFERENCE_AND_INSTALL,
-} from '../message-types/nx-console';
-import { isRegisterProjectGraphListenerMessage } from '../message-types/register-project-graph-listener';
-import {
-  isHandlePostTasksExecutionMessage,
-  isHandlePreTasksExecutionMessage,
-  isHandleShouldRunPostTasksExecutionMessage,
-  POST_TASKS_EXECUTION,
-  PRE_TASKS_EXECUTION,
-  SHOULD_RUN_POST_TASKS_EXECUTION,
-} from '../message-types/run-tasks-execution-hooks';
-import {
-  GET_ESTIMATED_TASK_TIMINGS,
-  GET_FLAKY_TASKS,
-  isHandleGetEstimatedTaskTimings,
-  isHandleGetFlakyTasksMessage,
-  isHandleWriteTaskRunsToHistoryMessage,
-  RECORD_TASK_RUNS,
-} from '../message-types/task-history';
-import {
-  isHandleUpdateWorkspaceContextMessage,
-  UPDATE_WORKSPACE_CONTEXT,
-} from '../message-types/update-workspace-context';
+import type {
+  DaemonRequestOf,
+  DaemonRequestType,
+} from '../message-types/generated/daemon-messages';
 import {
   getFullOsSocketPath,
   isWindows,
@@ -131,6 +52,7 @@ import { handleFlushSyncGeneratorChangesToDisk } from './handle-flush-sync-gener
 import { handleForceShutdown } from './handle-force-shutdown';
 import { handleClientEnv } from './handle-client-env';
 import { recordClientFormat } from './client-socket-context';
+import type { HandlerResult, RequestResult } from './handler-result';
 import { handleGetFilesInDirectory } from './handle-get-files-in-directory';
 import { handleExpandFilesInput } from './handle-expand-files-input';
 import { handleGetRegisteredSyncGenerators } from './handle-get-registered-sync-generators';
@@ -214,12 +136,6 @@ let workspaceWatcherError: Error | undefined;
 
 global.NX_DAEMON = true;
 process.env.NX_DAEMON_PROCESS = 'true';
-
-export type HandlerResult = {
-  description: string;
-  error?: any;
-  response?: string | object | boolean;
-};
 
 let numberOfOpenConnections = 0;
 export const openSockets: Set<Socket> = new Set();
@@ -335,316 +251,333 @@ export async function handleMessage(socket: Socket, data: Buffer) {
   }
   resetIfCacheDirectoryMoved();
 
-  if (payload.type === 'PING') {
-    await handleResult(
-      socket,
-      'PING',
-      () => Promise.resolve({ response: true, description: 'ping' }),
-      mode
-    );
-  } else if (payload.type === 'REQUEST_PROJECT_GRAPH') {
-    await handleResult(
-      socket,
-      'REQUEST_PROJECT_GRAPH',
-      () => handleRequestProjectGraph(socket),
-      mode
-    );
-  } else if (payload.type === 'HASH_TASKS') {
-    await handleResult(
-      socket,
-      'HASH_TASKS',
-      () => handleHashTasks(payload),
-      mode
-    );
-  } else if (payload.type === 'HASH_TASKS_UPFRONT') {
-    await handleResult(
-      socket,
-      'HASH_TASKS_UPFRONT',
-      () => handleHashTasksUpfront(payload),
-      mode
-    );
-  } else if (payload.type === 'PROCESS_IN_BACKGROUND') {
-    // The client names the module to run, so its failure says nothing about
-    // the daemon's health. Respond, but stay alive for other clients.
-    await handleResult(
-      socket,
-      'PROCESS_IN_BACKGROUND',
-      () => handleProcessInBackground(payload),
-      mode,
-      respondWithError
-    );
-  } else if (payload.type === 'RECORD_OUTPUTS_HASH_BATCH') {
-    await handleResult(
-      socket,
-      'RECORD_OUTPUTS_HASH_BATCH',
-      () => handleRecordOutputsHashBatch(payload),
-      mode
-    );
-  } else if (payload.type === 'OUTPUTS_HASHES_MATCH_BATCH') {
-    await handleResult(
-      socket,
-      'OUTPUTS_HASHES_MATCH_BATCH',
-      () => handleOutputsHashesMatchBatch(payload),
-      mode
-    );
-  } else if (payload.type === 'REQUEST_SHUTDOWN') {
-    await handleResult(
-      socket,
-      'REQUEST_SHUTDOWN',
-      () => handleRequestShutdown(server, numberOfOpenConnections),
-      mode
-    );
-  } else if (payload.type === 'REGISTER_FILE_WATCHER') {
-    // Registration throws on an invalid include/exclude glob. That is the
-    // client's mistake, so report it to that client and keep the daemon alive
-    // for every other watcher.
-    try {
-      registerFileWatcherSocket({ socket, config: payload.config });
-      // A client must not announce readiness until this socket is subscribed.
-      // Older clients do not request an acknowledgement and expect only changes.
-      if (payload.registrationId) {
-        await handleResult(
-          socket,
-          'REGISTER_FILE_WATCHER',
-          async () => ({
-            description: 'File watcher registered',
-            response: {
-              type: 'FILE_WATCHER_REGISTERED',
-              registrationId: payload.registrationId,
-            },
-          }),
-          mode
-        );
-      }
-    } catch (error) {
-      const normalizedError =
-        error instanceof Error ? error : new Error(String(error));
-      if (payload.registrationId) {
-        serverLogger.requestLog(
-          `Rejecting file watcher registration.`,
-          normalizedError.message
-        );
-        await handleResult(
-          socket,
-          'REGISTER_FILE_WATCHER',
-          async () => ({
-            description: 'File watcher registration failed',
-            response: {
-              type: 'FILE_WATCHER_REGISTRATION_FAILED',
-              registrationId: payload.registrationId,
-              message: normalizedError.message,
-            },
-          }),
-          mode
-        );
-      } else {
-        await respondWithError(
-          socket,
-          '[REGISTER_FILE_WATCHER]',
-          normalizedError
-        );
-      }
+  switch (payload.type) {
+    case 'PING':
+      return handleRequest(
+        socket,
+        'PING',
+        async () => ({ response: true, description: 'ping' }),
+        mode
+      );
+    case 'REQUEST_PROJECT_GRAPH':
+      return handleRequest(
+        socket,
+        'REQUEST_PROJECT_GRAPH',
+        () => handleRequestProjectGraph(socket),
+        mode
+      );
+    case 'HASH_TASKS':
+      return handleRequest(
+        socket,
+        'HASH_TASKS',
+        () => handleHashTasks(payload),
+        mode
+      );
+    case 'HASH_TASKS_UPFRONT':
+      return handleRequest(
+        socket,
+        'HASH_TASKS_UPFRONT',
+        () => handleHashTasksUpfront(payload),
+        mode
+      );
+    case 'PROCESS_IN_BACKGROUND':
+      // The client names the module to run, so its failure says nothing about
+      // the daemon's health. Respond, but stay alive for other clients.
+      return handleRequest(
+        socket,
+        'PROCESS_IN_BACKGROUND',
+        () => handleProcessInBackground(payload),
+        mode,
+        respondWithError
+      );
+    case 'RECORD_OUTPUTS_HASH_BATCH':
+      return handleRequest(
+        socket,
+        'RECORD_OUTPUTS_HASH_BATCH',
+        () => handleRecordOutputsHashBatch(payload),
+        mode
+      );
+    case 'OUTPUTS_HASHES_MATCH_BATCH':
+      return handleRequest(
+        socket,
+        'OUTPUTS_HASHES_MATCH_BATCH',
+        () => handleOutputsHashesMatchBatch(payload),
+        mode
+      );
+    case 'REQUEST_SHUTDOWN':
+      return handleRequest(
+        socket,
+        'REQUEST_SHUTDOWN',
+        () => handleRequestShutdown(server, numberOfOpenConnections),
+        mode
+      );
+    case 'REGISTER_FILE_WATCHER':
+      return handleRegisterFileWatcher(socket, payload, mode);
+    case 'REGISTER_PROJECT_GRAPH_LISTENER':
+      registeredProjectGraphListenerSockets.push(socket);
+      return;
+    case 'GLOB':
+      return handleRequest(
+        socket,
+        'GLOB',
+        () => handleGlob(payload.globs, payload.exclude),
+        mode
+      );
+    case 'MULTI_GLOB':
+      return handleRequest(
+        socket,
+        'MULTI_GLOB',
+        () => handleMultiGlob(payload.globs, payload.exclude),
+        mode
+      );
+    case 'GLOB_PLUGIN_FILES':
+      return handleRequest(
+        socket,
+        'GLOB_PLUGIN_FILES',
+        () => handleGlobPluginFiles(payload.plugins),
+        mode
+      );
+    case 'GET_NX_WORKSPACE_FILES':
+      return handleRequest(
+        socket,
+        'GET_NX_WORKSPACE_FILES',
+        () => handleNxWorkspaceFiles(payload.projectRootMap),
+        mode
+      );
+    case 'GET_FILES_IN_DIRECTORY':
+      return handleRequest(
+        socket,
+        'GET_FILES_IN_DIRECTORY',
+        () => handleGetFilesInDirectory(payload.dir),
+        mode
+      );
+    case 'GET_CONTEXT_FILE_DATA':
+      return handleRequest(
+        socket,
+        'GET_CONTEXT_FILE_DATA',
+        () => handleContextFileData(),
+        mode
+      );
+    case 'HASH_GLOB':
+      return handleRequest(
+        socket,
+        'HASH_GLOB',
+        () => handleHashGlob(payload.globs, payload.exclude),
+        mode
+      );
+    case 'HASH_MULTI_GLOB':
+      return handleRequest(
+        socket,
+        'HASH_MULTI_GLOB',
+        () => handleHashMultiGlob(payload.globGroups),
+        mode
+      );
+    case 'GET_FLAKY_TASKS':
+      return handleRequest(
+        socket,
+        'GET_FLAKY_TASKS',
+        () => handleGetFlakyTasks(payload.hashes),
+        mode
+      );
+    case 'GET_ESTIMATED_TASK_TIMINGS':
+      return handleRequest(
+        socket,
+        'GET_ESTIMATED_TASK_TIMINGS',
+        () => handleGetEstimatedTaskTimings(payload.targets),
+        mode
+      );
+    case 'RECORD_TASK_RUNS':
+      return handleRequest(
+        socket,
+        'RECORD_TASK_RUNS',
+        () => handleRecordTaskRuns(payload.taskRuns),
+        mode
+      );
+    case 'FORCE_SHUTDOWN':
+      return handleRequest(
+        socket,
+        'FORCE_SHUTDOWN',
+        () => handleForceShutdown(server),
+        mode
+      );
+    case 'GET_SYNC_GENERATOR_CHANGES':
+      return handleRequest(
+        socket,
+        'GET_SYNC_GENERATOR_CHANGES',
+        () => handleGetSyncGeneratorChanges(payload.generators),
+        mode
+      );
+    case 'CLEAR_CACHED_SYNC_GENERATOR_CHANGES':
+      return handleRequest(
+        socket,
+        'CLEAR_CACHED_SYNC_GENERATOR_CHANGES',
+        () => handleFlushSyncGeneratorChangesToDisk(payload.generators),
+        mode
+      );
+    case 'GET_REGISTERED_SYNC_GENERATORS':
+      return handleRequest(
+        socket,
+        'GET_REGISTERED_SYNC_GENERATORS',
+        () => handleGetRegisteredSyncGenerators(),
+        mode
+      );
+    case 'GET_PLUGIN_CAPABILITIES':
+      return handleRequest(
+        socket,
+        'GET_PLUGIN_CAPABILITIES',
+        () => handleGetPluginCapabilities(),
+        mode
+      );
+    case 'SELECT_AFFECTED_TASKS':
+      return handleRequest(
+        socket,
+        'SELECT_AFFECTED_TASKS',
+        () => handleSelectAffectedTasks(payload.request, socket),
+        mode
+      );
+    case 'UPDATE_WORKSPACE_CONTEXT':
+      return handleRequest(
+        socket,
+        'UPDATE_WORKSPACE_CONTEXT',
+        () =>
+          handleUpdateWorkspaceContext(
+            payload.createdFiles,
+            payload.updatedFiles,
+            payload.deletedFiles
+          ),
+        mode
+      );
+    case 'PRE_TASKS_EXECUTION':
+      return handleRequest(
+        socket,
+        'PRE_TASKS_EXECUTION',
+        () => handleRunPreTasksExecution(payload.context),
+        mode
+      );
+    case 'POST_TASKS_EXECUTION':
+      return handleRequest(
+        socket,
+        'POST_TASKS_EXECUTION',
+        () => handleRunPostTasksExecution(payload.context),
+        mode
+      );
+    case 'SHOULD_RUN_POST_TASKS_EXECUTION':
+      return handleRequest(
+        socket,
+        'SHOULD_RUN_POST_TASKS_EXECUTION',
+        () => handleShouldRunPostTasksExecution(),
+        mode
+      );
+    case 'GET_NX_CONSOLE_STATUS':
+      return handleRequest(
+        socket,
+        'GET_NX_CONSOLE_STATUS',
+        () => handleGetNxConsoleStatus(),
+        mode
+      );
+    case 'SET_NX_CONSOLE_PREFERENCE_AND_INSTALL':
+      return handleRequest(
+        socket,
+        'SET_NX_CONSOLE_PREFERENCE_AND_INSTALL',
+        () => handleSetNxConsolePreferenceAndInstall(payload.preference),
+        mode
+      );
+    case 'GET_CONFIGURE_AI_AGENTS_STATUS':
+      return handleRequest(
+        socket,
+        'GET_CONFIGURE_AI_AGENTS_STATUS',
+        () => handleGetConfigureAiAgentsStatus(),
+        mode
+      );
+    case 'RESET_CONFIGURE_AI_AGENTS_STATUS':
+      return handleRequest(
+        socket,
+        'RESET_CONFIGURE_AI_AGENTS_STATUS',
+        () => handleResetConfigureAiAgentsStatus(),
+        mode
+      );
+    default:
+      // Every request type has a case; only a malformed message lands here.
+      payload satisfies never;
+      return respondWithErrorAndExit(
+        socket,
+        `Invalid payload from the client`,
+        new Error(
+          `Unsupported payload sent to daemon server: ${describeMessage(
+            unparsedPayload,
+            { maxBytes: 200 }
+          )}`
+        )
+      );
+  }
+}
+
+/** `handleResult` for a request: the handler must produce its response type. */
+function handleRequest<K extends DaemonRequestType>(
+  socket: Socket,
+  type: K,
+  hrFn: () => Promise<RequestResult<K>>,
+  mode: 'json' | 'v8',
+  respondToError = respondWithErrorAndExit
+) {
+  return handleResult(socket, type, hrFn, mode, respondToError);
+}
+
+async function handleRegisterFileWatcher(
+  socket: Socket,
+  payload: DaemonRequestOf<'REGISTER_FILE_WATCHER'>,
+  mode: 'json' | 'v8'
+) {
+  const { registrationId } = payload;
+  // Registration throws on an invalid include/exclude glob. That is the
+  // client's mistake, so report it to that client and keep the daemon alive
+  // for every other watcher.
+  try {
+    registerFileWatcherSocket({ socket, config: payload.config });
+    // A client must not announce readiness until this socket is subscribed.
+    // Older clients do not request an acknowledgement and expect only changes.
+    if (registrationId) {
+      await handleRequest(
+        socket,
+        'REGISTER_FILE_WATCHER',
+        async () => ({
+          description: 'File watcher registered',
+          response: {
+            type: 'FILE_WATCHER_REGISTERED' as const,
+            registrationId,
+          },
+        }),
+        mode
+      );
     }
-  } else if (isRegisterProjectGraphListenerMessage(payload)) {
-    registeredProjectGraphListenerSockets.push(socket);
-  } else if (isHandleGlobMessage(payload)) {
-    await handleResult(
-      socket,
-      GLOB,
-      () => handleGlob(payload.globs, payload.exclude),
-      mode
-    );
-  } else if (isHandleMultiGlobMessage(payload)) {
-    await handleResult(
-      socket,
-      MULTI_GLOB,
-      () => handleMultiGlob(payload.globs, payload.exclude),
-      mode
-    );
-  } else if (isHandleGlobPluginFilesMessage(payload)) {
-    await handleResult(
-      socket,
-      GLOB_PLUGIN_FILES,
-      () => handleGlobPluginFiles(payload.plugins),
-      mode
-    );
-  } else if (isHandleNxWorkspaceFilesMessage(payload)) {
-    await handleResult(
-      socket,
-      GET_NX_WORKSPACE_FILES,
-      () => handleNxWorkspaceFiles(payload.projectRootMap),
-      mode
-    );
-  } else if (isHandleGetFilesInDirectoryMessage(payload)) {
-    await handleResult(
-      socket,
-      GET_FILES_IN_DIRECTORY,
-      () => handleGetFilesInDirectory(payload.dir),
-      mode
-    );
-  } else if (isHandleExpandFilesInputMessage(payload)) {
-    await handleResult(
-      socket,
-      EXPAND_FILES_INPUT,
-      () => handleExpandFilesInput(payload.globs, payload.projectRoots),
-      mode
-    );
-  } else if (isHandleContextFileDataMessage(payload)) {
-    await handleResult(
-      socket,
-      GET_CONTEXT_FILE_DATA,
-      () => handleContextFileData(),
-      mode
-    );
-  } else if (isHandleHashGlobMessage(payload)) {
-    await handleResult(
-      socket,
-      HASH_GLOB,
-      () => handleHashGlob(payload.globs, payload.exclude),
-      mode
-    );
-  } else if (isHandleHashMultiGlobMessage(payload)) {
-    await handleResult(
-      socket,
-      HASH_GLOB,
-      () => handleHashMultiGlob(payload.globGroups),
-      mode
-    );
-  } else if (isHandleGetFlakyTasksMessage(payload)) {
-    await handleResult(
-      socket,
-      GET_FLAKY_TASKS,
-      () => handleGetFlakyTasks(payload.hashes),
-      mode
-    );
-  } else if (isHandleGetEstimatedTaskTimings(payload)) {
-    await handleResult(
-      socket,
-      GET_ESTIMATED_TASK_TIMINGS,
-      () => handleGetEstimatedTaskTimings(payload.targets),
-      mode
-    );
-  } else if (isHandleWriteTaskRunsToHistoryMessage(payload)) {
-    await handleResult(
-      socket,
-      RECORD_TASK_RUNS,
-      () => handleRecordTaskRuns(payload.taskRuns),
-      mode
-    );
-  } else if (isHandleForceShutdownMessage(payload)) {
-    await handleResult(
-      socket,
-      'FORCE_SHUTDOWN',
-      () => handleForceShutdown(server),
-      mode
-    );
-  } else if (isHandleGetSyncGeneratorChangesMessage(payload)) {
-    await handleResult(
-      socket,
-      GET_SYNC_GENERATOR_CHANGES,
-      () => handleGetSyncGeneratorChanges(payload.generators),
-      mode
-    );
-  } else if (isHandleFlushSyncGeneratorChangesToDiskMessage(payload)) {
-    await handleResult(
-      socket,
-      FLUSH_SYNC_GENERATOR_CHANGES_TO_DISK,
-      () => handleFlushSyncGeneratorChangesToDisk(payload.generators),
-      mode
-    );
-  } else if (isHandleGetRegisteredSyncGeneratorsMessage(payload)) {
-    await handleResult(
-      socket,
-      GET_REGISTERED_SYNC_GENERATORS,
-      () => handleGetRegisteredSyncGenerators(),
-      mode
-    );
-  } else if (isHandleGetPluginCapabilitiesMessage(payload)) {
-    await handleResult(
-      socket,
-      GET_PLUGIN_CAPABILITIES,
-      () => handleGetPluginCapabilities(),
-      mode
-    );
-  } else if (isHandleSelectAffectedTasksMessage(payload)) {
-    await handleResult(
-      socket,
-      SELECT_AFFECTED_TASKS,
-      () => handleSelectAffectedTasks(payload.request, socket),
-      mode
-    );
-  } else if (isHandleUpdateWorkspaceContextMessage(payload)) {
-    await handleResult(
-      socket,
-      UPDATE_WORKSPACE_CONTEXT,
-      () =>
-        handleUpdateWorkspaceContext(
-          payload.createdFiles,
-          payload.updatedFiles,
-          payload.deletedFiles
-        ),
-      mode
-    );
-  } else if (isHandlePreTasksExecutionMessage(payload)) {
-    await handleResult(
-      socket,
-      PRE_TASKS_EXECUTION,
-      () => handleRunPreTasksExecution(payload.context),
-      mode
-    );
-  } else if (isHandlePostTasksExecutionMessage(payload)) {
-    await handleResult(
-      socket,
-      POST_TASKS_EXECUTION,
-      () => handleRunPostTasksExecution(payload.context),
-      mode
-    );
-  } else if (isHandleShouldRunPostTasksExecutionMessage(payload)) {
-    await handleResult(
-      socket,
-      SHOULD_RUN_POST_TASKS_EXECUTION,
-      () => handleShouldRunPostTasksExecution(),
-      mode
-    );
-  } else if (isHandleGetNxConsoleStatusMessage(payload)) {
-    await handleResult(
-      socket,
-      GET_NX_CONSOLE_STATUS,
-      () => handleGetNxConsoleStatus(),
-      mode
-    );
-  } else if (isHandleSetNxConsolePreferenceAndInstallMessage(payload)) {
-    await handleResult(
-      socket,
-      SET_NX_CONSOLE_PREFERENCE_AND_INSTALL,
-      () => handleSetNxConsolePreferenceAndInstall(payload.preference),
-      mode
-    );
-  } else if (isHandleGetConfigureAiAgentsStatusMessage(payload)) {
-    await handleResult(
-      socket,
-      GET_CONFIGURE_AI_AGENTS_STATUS,
-      () => handleGetConfigureAiAgentsStatus(),
-      mode
-    );
-  } else if (isHandleResetConfigureAiAgentsStatusMessage(payload)) {
-    await handleResult(
-      socket,
-      RESET_CONFIGURE_AI_AGENTS_STATUS,
-      () => handleResetConfigureAiAgentsStatus(),
-      mode
-    );
-  } else {
-    await respondWithErrorAndExit(
-      socket,
-      `Invalid payload from the client`,
-      new Error(
-        `Unsupported payload sent to daemon server: ${describeMessage(
-          unparsedPayload,
-          { maxBytes: 200 }
-        )}`
-      )
-    );
+  } catch (error) {
+    const normalizedError =
+      error instanceof Error ? error : new Error(String(error));
+    if (registrationId) {
+      serverLogger.requestLog(
+        `Rejecting file watcher registration.`,
+        normalizedError.message
+      );
+      await handleRequest(
+        socket,
+        'REGISTER_FILE_WATCHER',
+        async () => ({
+          description: 'File watcher registration failed',
+          response: {
+            type: 'FILE_WATCHER_REGISTRATION_FAILED' as const,
+            registrationId,
+            message: normalizedError.message,
+          },
+        }),
+        mode
+      );
+    } else {
+      await respondWithError(
+        socket,
+        '[REGISTER_FILE_WATCHER]',
+        normalizedError
+      );
+    }
   }
 }
 

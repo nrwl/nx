@@ -5,6 +5,7 @@ import type { HashTasksRequest } from '../message-types/generated/daemon-message
 import { getUltracacheConfigurationsForVersion } from './ultracache-configuration-state';
 import { planningContextFor } from './planning-context';
 import { expandTaskEnvs } from '../message-types/task-envs';
+import type { RequestResult } from './handler-result';
 
 /**
  * We use this not to recreated hasher for every hash operation
@@ -36,7 +37,9 @@ async function getHasher(runnerOptions: any): Promise<InProcessTaskHasher> {
   return storedHasher;
 }
 
-export async function handleHashTasks(payload: HashTasksRequest) {
+export async function handleHashTasks(
+  payload: HashTasksRequest
+): Promise<RequestResult<'HASH_TASKS'>> {
   const hasher = await getHasher(payload.runnerOptions);
   const response = await hasher.hashTasks(
     payload.tasks,
@@ -54,7 +57,9 @@ export async function handleHashTasks(payload: HashTasksRequest) {
   };
 }
 
-export async function handleHashTasksUpfront(payload: HashTasksRequest) {
+export async function handleHashTasksUpfront(
+  payload: HashTasksRequest
+): Promise<RequestResult<'HASH_TASKS_UPFRONT'>> {
   const hasher = await getHasher(payload.runnerOptions);
   const response = await hasher.hashTasksUpfront(
     payload.tasks,

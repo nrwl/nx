@@ -5,10 +5,11 @@ import {
   runPreTasksExecution,
   shouldRunPostTasksExecution,
 } from '../../project-graph/plugins/tasks-execution-hooks';
+import { EMPTY_RESPONSE, type RequestResult } from './handler-result';
 
 export async function handleRunPreTasksExecution(
   context: PreTasksExecutionContext
-) {
+): Promise<RequestResult<'PRE_TASKS_EXECUTION'>> {
   try {
     const envs = await runPreTasksExecution(context);
     return {
@@ -24,11 +25,11 @@ export async function handleRunPreTasksExecution(
 }
 export async function handleRunPostTasksExecution(
   context: MaybeStubbedPostTasksExecutionContext
-) {
+): Promise<RequestResult<'POST_TASKS_EXECUTION'>> {
   try {
     await runPostTasksExecution(context);
     return {
-      response: 'true',
+      response: EMPTY_RESPONSE,
       description: 'handleRunPostTasksExecution',
     };
   } catch (e) {
@@ -38,7 +39,9 @@ export async function handleRunPostTasksExecution(
     };
   }
 }
-export async function handleShouldRunPostTasksExecution() {
+export async function handleShouldRunPostTasksExecution(): Promise<
+  RequestResult<'SHOULD_RUN_POST_TASKS_EXECUTION'>
+> {
   try {
     return {
       response: await shouldRunPostTasksExecution(),

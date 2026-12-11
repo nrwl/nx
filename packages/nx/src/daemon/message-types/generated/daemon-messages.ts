@@ -2,8 +2,10 @@
 // Regenerate: NX_UPDATE_GENERATED_TYPES=true cargo test -p nx daemon::messages
 
 import type { TaskGraph, Task } from '../../../config/task-graph';
-import type { ProjectGraph } from '../../../config/project-graph';
+import type { FileData, ProjectGraph } from '../../../config/project-graph';
+import type { Hash } from '../../../hasher/task-hasher';
 import type {
+  NxWorkspaceFiles,
   PluginGlobs,
   TaskOutputs,
   TaskRun,
@@ -11,9 +13,15 @@ import type {
 } from '../../../native';
 import type { AffectedTasksRequest } from '../../../project-graph/affected/affected-tasks';
 import type { InternedExplanation } from '../../../project-graph/affected/affected-reasons';
+import type { NxPluginCapabilities } from '../../../project-graph/plugins/nx-plugin-capabilities';
 import type { PreTasksExecutionContext } from '../../../project-graph/plugins';
 import type { MaybeStubbedPostTasksExecutionContext } from '../../../project-graph/plugins/task-results-stub';
+import type { ConfigurationSourceMaps } from '../../../project-graph/utils/project-configuration/source-maps';
 import type { TaskSelection } from '../../../tasks-runner/run-command';
+import type {
+  FlushSyncGeneratorChangesResult,
+  SyncGeneratorRunResult,
+} from '../../../utils/sync-generators';
 
 export type DaemonRequest = { "type": "PING" } | { "type": "REQUEST_PROJECT_GRAPH" } | { "type": "REQUEST_SHUTDOWN" } | { "type": "FORCE_SHUTDOWN" } | { "type": "HASH_TASKS" } & HashTasksRequest | { "type": "HASH_TASKS_UPFRONT" } & HashTasksRequest | { "type": "PROCESS_IN_BACKGROUND", requirePath: string, data: any, } | { "type": "RECORD_OUTPUTS_HASH_BATCH", data: TaskOutputs[], } | { "type": "OUTPUTS_HASHES_MATCH_BATCH", data: TaskOutputs[], } | { "type": "GLOB", globs: Array<string>, exclude?: Array<string>, } | { "type": "MULTI_GLOB", globs: Array<string>, exclude?: Array<string>, } | { "type": "GLOB_PLUGIN_FILES", plugins: PluginGlobs[], } | { "type": "GET_CONTEXT_FILE_DATA" } | { "type": "GET_NX_WORKSPACE_FILES", projectRootMap: { [key in string]: string }, } | { "type": "GET_FILES_IN_DIRECTORY", dir: string, } | { "type": "HASH_GLOB", globs: Array<string>, exclude?: Array<string>, } | { "type": "HASH_MULTI_GLOB", globGroups: Array<Array<string>>, } | { "type": "GET_FLAKY_TASKS", hashes: Array<string>, } | { "type": "GET_ESTIMATED_TASK_TIMINGS", targets: TaskTarget[], } | { "type": "RECORD_TASK_RUNS", taskRuns: TaskRun[], } | { "type": "GET_SYNC_GENERATOR_CHANGES", generators: Array<string>, } | { "type": "CLEAR_CACHED_SYNC_GENERATOR_CHANGES", generators: Array<string>, } | { "type": "GET_REGISTERED_SYNC_GENERATORS" } | { "type": "GET_PLUGIN_CAPABILITIES" } | { "type": "SELECT_AFFECTED_TASKS", request: AffectedTasksRequest, } | { "type": "UPDATE_WORKSPACE_CONTEXT", createdFiles: Array<string>, updatedFiles: Array<string>, deletedFiles: Array<string>, } | { "type": "PRE_TASKS_EXECUTION", context: PreTasksExecutionContext, } | { "type": "POST_TASKS_EXECUTION", context: MaybeStubbedPostTasksExecutionContext, } | { "type": "SHOULD_RUN_POST_TASKS_EXECUTION" } | { "type": "GET_NX_CONSOLE_STATUS" } | { "type": "SET_NX_CONSOLE_PREFERENCE_AND_INSTALL", preference: boolean, } | { "type": "GET_CONFIGURE_AI_AGENTS_STATUS" } | { "type": "RESET_CONFIGURE_AI_AGENTS_STATUS" } | { "type": "REGISTER_FILE_WATCHER", config: FileWatcherConfig, registrationId?: string, } | { "type": "REGISTER_PROJECT_GRAPH_LISTENER" };
 
@@ -51,6 +59,19 @@ export type RegisteredSyncGenerators = { globalGenerators: Array<string>, taskGe
 
 export type SelectAffectedTasksResponse = { projectGraph: ProjectGraph, affectedTaskIds: Array<string>, taskGraph: TaskGraph, taskSelection: TaskSelection, explanation?: InternedExplanation, };
 
+export type ResetConfigureAiAgentsStatusResponse = { success: boolean, };
+
+export type DaemonResponses = { PING: boolean, REQUEST_PROJECT_GRAPH: { projectGraph: ProjectGraph, sourceMaps: ConfigurationSourceMaps }, REQUEST_SHUTDOWN: void, FORCE_SHUTDOWN: void, HASH_TASKS: Hash[], HASH_TASKS_UPFRONT: Record<string, Hash>, PROCESS_IN_BACKGROUND: unknown, RECORD_OUTPUTS_HASH_BATCH: void, OUTPUTS_HASHES_MATCH_BATCH: Array<boolean>, GLOB: Array<string>, MULTI_GLOB: Array<Array<string>>, GLOB_PLUGIN_FILES: Array<Array<string>>, GET_CONTEXT_FILE_DATA: FileData[], GET_NX_WORKSPACE_FILES: NxWorkspaceFiles, GET_FILES_IN_DIRECTORY: Array<string>, HASH_GLOB: string, HASH_MULTI_GLOB: Array<string>, GET_FLAKY_TASKS: Array<string>, GET_ESTIMATED_TASK_TIMINGS: { [key in string]: number }, RECORD_TASK_RUNS: void, GET_SYNC_GENERATOR_CHANGES: SyncGeneratorRunResult[], CLEAR_CACHED_SYNC_GENERATOR_CHANGES: FlushSyncGeneratorChangesResult, GET_REGISTERED_SYNC_GENERATORS: RegisteredSyncGenerators, GET_PLUGIN_CAPABILITIES: NxPluginCapabilities[], SELECT_AFFECTED_TASKS: SelectAffectedTasksResponse, UPDATE_WORKSPACE_CONTEXT: void, PRE_TASKS_EXECUTION: NodeJS.ProcessEnv[], POST_TASKS_EXECUTION: void, SHOULD_RUN_POST_TASKS_EXECUTION: boolean, GET_NX_CONSOLE_STATUS: NxConsoleStatusResponse, SET_NX_CONSOLE_PREFERENCE_AND_INSTALL: SetNxConsolePreferenceAndInstallResponse, GET_CONFIGURE_AI_AGENTS_STATUS: ConfigureAiAgentsStatusResponse, RESET_CONFIGURE_AI_AGENTS_STATUS: ResetConfigureAiAgentsStatusResponse, 
+/**
+ * The acknowledgement, when the registration asks for one. Changes then
+ * arrive as pushes.
+ */
+REGISTER_FILE_WATCHER: Extract<DaemonPush, { type: 'FILE_WATCHER_REGISTERED' | 'FILE_WATCHER_REGISTRATION_FAILED' }>, 
+/**
+ * Never answered; graph updates arrive as pushes.
+ */
+REGISTER_PROJECT_GRAPH_LISTENER: never, };
+
 export type DaemonEnvelope = { 
 /**
  * The sender's workspace root. The daemon refuses a message from another
@@ -63,3 +84,12 @@ workspaceRoot?: string,
 env?: { [key in string]: string }, };
 
 export type DaemonMessage = DaemonRequest & DaemonEnvelope;
+
+export type DaemonRequestType = DaemonRequest['type'];
+
+export type DaemonRequestOf<T extends DaemonRequestType> = Extract<
+  DaemonRequest,
+  { type: T }
+>;
+
+export type DaemonResponseOf<T extends DaemonRequestType> = DaemonResponses[T];

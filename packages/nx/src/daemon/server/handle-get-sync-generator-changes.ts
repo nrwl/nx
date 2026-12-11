@@ -1,9 +1,9 @@
-import type { HandlerResult } from './server';
 import { getCachedSyncGeneratorChanges } from './sync-generators';
+import type { RequestResult } from './handler-result';
 
 export async function handleGetSyncGeneratorChanges(
   generators: string[]
-): Promise<HandlerResult> {
+): Promise<RequestResult<'GET_SYNC_GENERATOR_CHANGES'>> {
   const changes = await getCachedSyncGeneratorChanges(generators);
 
   const result = changes.map((change) =>
