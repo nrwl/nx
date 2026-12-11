@@ -6,9 +6,9 @@ import { logger } from '../../../utils/logger';
 import type { LoadResultPayload } from './isolated-plugin';
 
 /**
- * What a plugin entry point declares about itself in its package's
- * `nx-plugin.json`, keyed by subpath (`.`, `./plugin`), so Nx can set up its
- * hooks without loading it:
+ * What a plugin entry point declares about itself in the manifest its
+ * `package.json` points to with `nx-plugins`, keyed by subpath (`.`,
+ * `./plugin`), so Nx can set up its hooks without loading it:
  *
  * ```json
  * { "plugins": { "./plugin": { "name": "@nx/vite/plugin", "createNodes": "**\/vite.config.{js,ts,mjs,mts,cjs,cts}" } } }
@@ -33,17 +33,28 @@ export interface NxPluginManifestEntry {
   dependenciesFromCreateNodes?: boolean;
 }
 
-export const MANIFEST_FILE = 'nx-plugin.json';
+/** The `package.json` field naming a package's plugin manifest. */
+export const MANIFEST_FIELD = 'nx-plugins';
+
+/** The manifest `packageJson` points to, relative to the package `root`. */
+export function manifestPathOf(
+  root: string,
+  packageJson: Record<string, unknown>
+): string | null {
+  const manifest = packageJson[MANIFEST_FIELD];
+  return typeof manifest === 'string' ? join(root, manifest) : null;
+}
 
 /**
- * The package root and subpath a bare plugin specifier names. The root must sit
- * in the workspace or under a `node_modules` directory, which may be above it.
+ * The manifest and subpath a bare plugin specifier names. The package root
+ * must sit in the workspace or under a `node_modules` directory, which may be
+ * above it.
  */
 function packageEntryOf(
   moduleName: string,
   pluginPath: string,
   workspaceRoot: string
-): { root: string; subpath: string } | null {
+): { manifest: string | null; subpath: string } | null {
   if (moduleName.startsWith('.') || isAbsolute(moduleName)) return null;
   for (
     let dir = dirname(pluginPath);
@@ -52,12 +63,13 @@ function packageEntryOf(
   ) {
     const packageJson = join(dir, 'package.json');
     if (!existsSync(packageJson)) continue;
-    let name: string | undefined;
+    let pkg: Record<string, unknown>;
     try {
-      name = readJsonFile<{ name?: string }>(packageJson).name;
+      pkg = readJsonFile(packageJson);
     } catch {
       return null;
     }
+    const name = typeof pkg.name === 'string' ? pkg.name : undefined;
     if (!name || (moduleName !== name && !moduleName.startsWith(`${name}/`))) {
       return null;
     }
@@ -67,7 +79,10 @@ function packageEntryOf(
     ) {
       return null;
     }
-    return { root: dir, subpath: `.${moduleName.slice(name.length)}` };
+    return {
+      manifest: manifestPathOf(dir, pkg),
+      subpath: `.${moduleName.slice(name.length)}`,
+    };
   }
   return null;
 }
@@ -91,9 +106,8 @@ export function readDeclaredManifest(
   workspaceRoot: string
 ): LoadResultPayload | null {
   const entry = packageEntryOf(moduleName, pluginPath, workspaceRoot);
-  if (!entry) return null;
-  const manifestPath = join(entry.root, MANIFEST_FILE);
-  if (!existsSync(manifestPath)) return null;
+  const manifestPath = entry?.manifest;
+  if (!manifestPath || !existsSync(manifestPath)) return null;
   let declared: NxPluginManifestEntry | undefined;
   try {
     declared = readJsonFile<{

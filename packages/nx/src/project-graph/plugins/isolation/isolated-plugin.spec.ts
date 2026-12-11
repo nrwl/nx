@@ -1077,7 +1077,7 @@ describe('IsolatedPlugin', () => {
       plugin.checkExpectedHooks(declared({ hasCreateMetadata: true }));
 
       expect(warn).toHaveBeenCalledWith(
-        expect.stringContaining('nx-plugin.json')
+        expect.stringContaining('"nx-plugins"')
       );
     });
   });

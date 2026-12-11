@@ -191,7 +191,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     | null = null;
 
   /**
-   * Creates an isolated plugin. When its package's `nx-plugin.json` or an
+   * Creates an isolated plugin. When its package's plugin manifest or an
    * earlier load still describes it, it is set up without a worker, which
    * starts on the first hook call, or right away when `createDependencies` has
    * nothing cached.
@@ -375,7 +375,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     }
     if (expected.declared) {
       logger.warn(
-        `The Nx plugin "${this.name}" registers different hooks than its nx-plugin.json declares. Nx calls only the declared hooks.`
+        `The Nx plugin "${this.name}" registers different hooks than the manifest its package.json points to with "nx-plugins" declares. Nx calls only the declared hooks.`
       );
     } else {
       logger.verbose(

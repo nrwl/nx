@@ -20,7 +20,7 @@ describe('readDeclaredManifest', () => {
     mkdirSync(root, { recursive: true });
     writeFileSync(
       join(root, 'package.json'),
-      JSON.stringify({ name: '@scope/pkg' })
+      JSON.stringify({ name: '@scope/pkg', 'nx-plugins': './nx-plugin.json' })
     );
     pluginPath = join(root, 'plugin.js');
     writeFileSync(pluginPath, '');
@@ -81,7 +81,10 @@ describe('readDeclaredManifest', () => {
   });
 
   it('should declare nothing for a relative specifier, whatever package.json is above it', () => {
-    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: '.' }));
+    writeFileSync(
+      join(root, 'package.json'),
+      JSON.stringify({ name: '.', 'nx-plugins': './nx-plugin.json' })
+    );
     writeFileSync(
       join(root, 'nx-plugin.json'),
       JSON.stringify({ plugins: { './plugin.js': { name: 'planted' } } })
@@ -139,6 +142,38 @@ describe('readDeclaredManifest', () => {
         workspace
       )?.name
     ).toBe('@scope/pkg');
+  });
+
+  it('should read the manifest from wherever package.json points', () => {
+    mkdirSync(join(root, 'dist'));
+    renameSync(join(root, 'nx-plugin.json'), join(root, 'dist', 'nx.json'));
+    writeFileSync(
+      join(root, 'package.json'),
+      JSON.stringify({ name: '@scope/pkg', 'nx-plugins': './dist/nx.json' })
+    );
+    expect(
+      readDeclaredManifest(
+        '@scope/pkg/plugin',
+        '@scope/pkg/plugin',
+        pluginPath,
+        workspace
+      )?.name
+    ).toBe('@scope/pkg');
+  });
+
+  it('should declare nothing when package.json does not point to a manifest', () => {
+    writeFileSync(
+      join(root, 'package.json'),
+      JSON.stringify({ name: '@scope/pkg' })
+    );
+    expect(
+      readDeclaredManifest(
+        '@scope/pkg/plugin',
+        '@scope/pkg/plugin',
+        pluginPath,
+        workspace
+      )
+    ).toBeNull();
   });
 
   it('should declare nothing when the package ships no manifest', () => {

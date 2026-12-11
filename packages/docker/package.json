@@ -84,6 +84,7 @@
     "supportsOptionalMigrations": true
   },
   "executors": "./executors.json",
+  "nx-plugins": "./nx-plugin.json",
   "generators": "./generators.json",
   "dependencies": {
     "@nx/devkit": "workspace:*",

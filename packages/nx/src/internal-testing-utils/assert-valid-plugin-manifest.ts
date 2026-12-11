@@ -1,7 +1,8 @@
 import { join } from 'node:path';
 import { readJsonFile } from '../utils/fileutils';
 import {
-  MANIFEST_FILE,
+  MANIFEST_FIELD,
+  manifestPathOf,
   type NxPluginManifestEntry,
 } from '../project-graph/plugins/isolation/plugin-manifest';
 
@@ -19,22 +20,28 @@ type PluginModule = {
 } & Partial<Record<(typeof HOOKS)[number], unknown>>;
 
 /**
- * Checks that `<root>/nx-plugin.json` declares exactly `entryPoints`, keyed by
- * subpath, and that each entry matches what its module exports.
+ * Checks that the manifest `<root>/package.json` points to declares exactly
+ * `entryPoints`, keyed by subpath, and that each entry matches what its module
+ * exports.
  */
 export function assertValidPluginManifest(
   root: string,
   entryPoints: Record<string, () => Promise<unknown>>
 ) {
-  const packageName = readJsonFile<{ name: string }>(
-    join(root, 'package.json')
-  ).name;
+  const packageJson = readJsonFile(join(root, 'package.json'));
+  const packageName = packageJson.name as string;
+  const manifestPath = manifestPathOf(root, packageJson);
+  if (!manifestPath) {
+    throw new Error(
+      `${packageName}'s package.json does not point to a manifest with "${MANIFEST_FIELD}"`
+    );
+  }
   const declared =
     readJsonFile<{ plugins?: Record<string, NxPluginManifestEntry> }>(
-      join(root, MANIFEST_FILE)
+      manifestPath
     ).plugins ?? {};
 
-  it(`should declare every plugin entry point in ${MANIFEST_FILE}`, () => {
+  it(`should declare every plugin entry point in its manifest`, () => {
     expect(Object.keys(declared).sort()).toEqual(
       Object.keys(entryPoints).sort()
     );

@@ -48,6 +48,7 @@
     }
   },
   "generators": "./generators.json",
+  "nx-plugins": "./nx-plugin.json",
   "nx-migrations": {
     "migrations": "./migrations.json",
     "supportsOptionalMigrations": true

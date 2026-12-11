@@ -65,6 +65,7 @@
   "homepage": "https://nx.dev",
   "generators": "./generators.json",
   "executors": "./executors.json",
+  "nx-plugins": "./nx-plugin.json",
   "ng-update": {
     "requirements": {},
     "migrations": "./migrations.json",

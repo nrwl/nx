@@ -65,6 +65,7 @@
     }
   },
   "generators": "./generators.json",
+  "nx-plugins": "./nx-plugin.json",
   "dependencies": {
     "@nx/devkit": "workspace:*",
     "jsonc-parser": "catalog:",
