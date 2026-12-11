@@ -241,6 +241,19 @@ describe('readCallTrace', () => {
     }
   );
 
+  it('should distrust a trace where an open failed for a reason no fingerprint covers', () => {
+    write(workerScript, '!begin a', '!failed /ws/libs/a/config.json', '!end a');
+    expect(readCallTrace(markers(), 'a')).toBeNull();
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'should ignore a failed open of a path that is noise',
+    () => {
+      write(workerScript, '!begin a', '!failed /dev/tty', '!end a');
+      expect(readCallTrace(markers(), 'a')?.reads).toEqual([workerScript]);
+    }
+  );
+
   it('should mark a call that started a child process', () => {
     write(workerScript, '!begin a', '!exec /usr/bin/mvn', '!end a');
     expect(readCallTrace(markers(), 'a')).toEqual({
