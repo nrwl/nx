@@ -375,7 +375,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     }
     if (expected.declared) {
       logger.warn(
-        `The Nx plugin "${this.name}" registers different hooks than the manifest its package.json points to with "nx-plugins" declares. Nx calls only the declared hooks.`
+        `The Nx plugin "${this.name}" registers different hooks than its plugin manifest ("nx-plugins" in package.json) declares. Nx calls only the declared hooks.`
       );
     } else {
       logger.verbose(
