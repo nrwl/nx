@@ -25,18 +25,6 @@ import {
 import type { NxPluginCapabilities } from './nx-plugin-capabilities';
 import type { HookCallOptions } from './isolation/plugin-lifecycle-manager';
 
-export type CreateNodesResultEntries = Array<
-  readonly [plugin: string, file: string, result: CreateNodesResult]
->;
-
-export interface CreateNodesCallOptions extends HookCallOptions {
-  /**
-   * Results of an earlier call with the same inputs. Returned instead of
-   * running the plugin again.
-   */
-  reuse?: CreateNodesResultEntries;
-}
-
 /**
  * NOTE: Avoid using `import type` with this class. It causes issues with
  * jest's module resolution when running tests in projects that import
@@ -51,8 +39,10 @@ export class LoadedNxPlugin {
     fn: (
       matchedFiles: string[],
       context: CreateNodesContext,
-      options?: CreateNodesCallOptions
-    ) => Promise<CreateNodesResultEntries>,
+      options?: HookCallOptions
+    ) => Promise<
+      Array<readonly [plugin: string, file: string, result: CreateNodesResult]>
+    >,
   ];
   readonly createDependencies?: (
     context: CreateDependenciesContext
@@ -122,14 +112,11 @@ export class LoadedNxPlugin {
 
     if (this.createNodes) {
       const inner = this.createNodes[1];
-      this.createNodes[1] = async (configFiles, context, options) => {
-        if (options?.reuse) {
-          return options.reuse;
-        }
+      this.createNodes[1] = async (...args) => {
         performance.mark(`${plugin.name}:createNodes - start`);
         let projectCount = 0;
         try {
-          const result = (await inner(configFiles, context)).map(
+          const result = (await inner(...args)).map(
             ([pluginName, file, r]) =>
               [pluginName, file, withoutUndefinedValues(r)] as const
           );

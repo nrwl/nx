@@ -54,6 +54,7 @@ vi.mock('../../project-graph/utils/find-project-for-path', () => ({
 import {
   getPluginPathAndName,
   resetResolvePluginCache,
+  resolveNxPlugin,
 } from './resolve-plugin';
 import type { ProjectConfiguration } from '../../config/workspace-json-project-json';
 
@@ -237,5 +238,37 @@ describe('resolveSubpathFromExports (via getPluginPathAndName)', () => {
         root
       )
     ).toThrow(/Unable to resolve local plugin/);
+  });
+});
+
+describe('resolveNxPlugin', () => {
+  afterEach(() => {
+    vi.clearAllMocks();
+    resetResolvePluginCache();
+  });
+
+  it('offers the default plugins it reads to the graph build that follows', async () => {
+    // resolveNxPlugin requires this lazily, which neither vi.mock nor
+    // vi.spyOn reaches, so stub the module where require looks it up.
+    const modulePath = require.resolve('../utils/retrieve-workspace-files');
+    const cached = require.cache[modulePath];
+    const readProjects = vi.fn().mockResolvedValue({});
+    require.cache[modulePath] = {
+      exports: {
+        retrieveProjectConfigurationsWithoutPluginInference: readProjects,
+      },
+    } as NodeJS.Module;
+
+    try {
+      await resolveNxPlugin('./tools/local-plugin.js', root, [root]).catch(
+        () => {}
+      );
+    } finally {
+      require.cache[modulePath] = cached;
+    }
+
+    expect(readProjects).toHaveBeenCalledWith(root, {
+      holdForGraphBuild: true,
+    });
   });
 });

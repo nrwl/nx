@@ -218,42 +218,63 @@ describe('getPluginsSeparated', () => {
     expect(resetResolvePluginCache).toHaveBeenCalled();
   });
 
-  describe('default plugin createNodes results recorded during a load', () => {
-    let recordDefaultPluginsCreateNodes: typeof import('./get-plugins').recordDefaultPluginsCreateNodes;
+  describe('default plugin createNodes calls offered during a load', () => {
+    let offerDefaultPluginsCreateNodes: typeof import('./get-plugins').offerDefaultPluginsCreateNodes;
+    let getPlugins: typeof import('./get-plugins').getPlugins;
 
     beforeEach(async () => {
-      ({ recordDefaultPluginsCreateNodes } = await import('./get-plugins'));
+      ({ offerDefaultPluginsCreateNodes, getPlugins } =
+        await import('./get-plugins'));
     });
+
+    function createHandoff() {
+      return { release: vi.fn() } as any;
+    }
 
     it('hands them to the callers of that load', async () => {
-      const recorded = new Map();
+      const handoff = createHandoff();
       const first = getPluginsSeparated({ plugins: ['test-a'] });
       const second = getPluginsSeparated({ plugins: ['test-a'] });
-      recordDefaultPluginsCreateNodes(recorded);
+      offerDefaultPluginsCreateNodes(handoff);
       finishLoading('test-a');
 
-      expect((await first).defaultPluginsCreateNodes).toBe(recorded);
-      expect((await second).defaultPluginsCreateNodes).toBe(recorded);
+      expect((await first).defaultPluginsCreateNodes).toBe(handoff);
+      expect((await second).defaultPluginsCreateNodes).toBe(handoff);
+      expect(handoff.release).not.toHaveBeenCalled();
     });
 
-    it('does not hand them to a caller served from the cache', async () => {
+    it('releases them on the next call, which is served from the cache', async () => {
+      const handoff = createHandoff();
       const load = getPluginsSeparated({ plugins: ['test-a'] });
-      recordDefaultPluginsCreateNodes(new Map());
+      offerDefaultPluginsCreateNodes(handoff);
       finishLoading('test-a');
       await load;
 
       const cached = await getPluginsSeparated({ plugins: ['test-a'] });
 
       expect(cached.defaultPluginsCreateNodes).toBeUndefined();
+      expect(handoff.release).toHaveBeenCalled();
     });
 
-    it('does not hand a load results recorded before it started', async () => {
-      recordDefaultPluginsCreateNodes(new Map());
+    it('releases what was offered before the load started', async () => {
+      const handoff = createHandoff();
+      offerDefaultPluginsCreateNodes(handoff);
 
       const load = getPluginsSeparated({ plugins: ['test-a'] });
       finishLoading('test-a');
 
       expect((await load).defaultPluginsCreateNodes).toBeUndefined();
+      expect(handoff.release).toHaveBeenCalled();
+    });
+
+    it('releases them for a caller that only wants the plugin list', async () => {
+      const handoff = createHandoff();
+      const load = getPlugins({ plugins: ['test-a'] });
+      offerDefaultPluginsCreateNodes(handoff);
+      finishLoading('test-a');
+      await load;
+
+      expect(handoff.release).toHaveBeenCalled();
     });
   });
 

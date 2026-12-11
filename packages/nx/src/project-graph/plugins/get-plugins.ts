@@ -34,7 +34,7 @@ import { isSandbox } from '../../utils/is-sandbox';
 import { isAiAgent } from '../../native';
 import { output } from '../../utils/output';
 import type { LoadedNxPlugin } from './loaded-nx-plugin';
-import type { RecordedCreateNodesByPlugin } from '../utils/project-configuration-utils';
+import type { CreateNodesHandoff } from './create-nodes-handoff';
 import {
   cleanupPluginTSTranspiler,
   pluginTranspilerIsRegistered,
@@ -68,19 +68,30 @@ export interface SeparatedPlugins {
   specifiedPlugins: LoadedNxPlugin[];
   defaultPlugins: LoadedNxPlugin[];
   /**
-   * Default plugins' createNodes results from resolving local plugins during
-   * this load. Only the load's own callers get them; a cached set never does,
-   * since they describe the workspace at load time.
+   * The default plugins' createNodes calls made while resolving local plugins
+   * during this load, held for the graph build. Only the load's own callers
+   * get it; it is released by the next call for plugins.
    */
-  defaultPluginsCreateNodes?: RecordedCreateNodesByPlugin;
+  defaultPluginsCreateNodes?: CreateNodesHandoff;
 }
 
-let defaultPluginsCreateNodes: RecordedCreateNodesByPlugin | undefined;
+// Offered by a resolution pass, then attached to the load that ran it.
+let offeredHandoff: CreateNodesHandoff | undefined;
+// Attached to the last load's result and not yet released.
+let outstandingHandoff: CreateNodesHandoff | undefined;
 
-export function recordDefaultPluginsCreateNodes(
-  results: RecordedCreateNodesByPlugin
+export function offerDefaultPluginsCreateNodes(
+  handoff: CreateNodesHandoff
 ): void {
-  defaultPluginsCreateNodes = results;
+  offeredHandoff?.release();
+  offeredHandoff = handoff;
+}
+
+function releaseHandoffs(): void {
+  offeredHandoff?.release();
+  offeredHandoff = undefined;
+  outstandingHandoff?.release();
+  outstandingHandoff = undefined;
 }
 
 /**
@@ -208,10 +219,10 @@ export async function getPlugins(
   nxJson: NxJsonConfiguration,
   root = workspaceRoot
 ): Promise<LoadedNxPlugin[]> {
-  const { specifiedPlugins, defaultPlugins } = await getPluginsSeparated(
-    nxJson,
-    root
-  );
+  const { specifiedPlugins, defaultPlugins, defaultPluginsCreateNodes } =
+    await getPluginsSeparated(nxJson, root);
+  // No graph build follows here.
+  defaultPluginsCreateNodes?.release();
   return specifiedPlugins.concat(defaultPlugins);
 }
 
@@ -231,6 +242,9 @@ export async function getPluginsSeparated(
 ): Promise<SeparatedPlugins> {
   const pluginsConfiguration = nxJson.plugins ?? [];
   const pluginsConfigurationHash = hashObject(pluginsConfiguration);
+
+  outstandingHandoff?.release();
+  outstandingHandoff = undefined;
 
   // If the plugins configuration has not changed, reuse the current plugins
   if (
@@ -252,7 +266,8 @@ export async function getPluginsSeparated(
   forgetSpecifiedPlugins();
 
   const load = async (): Promise<SeparatedPlugins> => {
-    defaultPluginsCreateNodes = undefined;
+    offeredHandoff?.release();
+    offeredHandoff = undefined;
     const results = await Promise.allSettled([
       getOnlyDefaultPlugins(root),
       (pendingPluginsPromise ??= loadSpecifiedNxPlugins(
@@ -290,11 +305,14 @@ export async function getPluginsSeparated(
       currentPluginsConfigurationHash = pluginsConfigurationHash;
     }
 
-    const recorded = defaultPluginsCreateNodes;
-    defaultPluginsCreateNodes = undefined;
-    return recorded
-      ? { ...separatedPlugins, defaultPluginsCreateNodes: recorded }
-      : separatedPlugins;
+    const handoff = offeredHandoff;
+    offeredHandoff = undefined;
+    if (!handoff) {
+      return separatedPlugins;
+    }
+    outstandingHandoff?.release();
+    outstandingHandoff = handoff;
+    return { ...separatedPlugins, defaultPluginsCreateNodes: handoff };
   };
   const loadPromise = load();
 
@@ -370,7 +388,7 @@ export function cleanupPlugins() {
   loadedDefaultPlugins = undefined;
   pendingDefaultPluginPromise = undefined;
   cachedSeparatedPlugins = undefined;
-  defaultPluginsCreateNodes = undefined;
+  releaseHandoffs();
   // Drop the in-flight load too: clearing the marker flips its commit gate to
   // false, so a load resolving after teardown can't repopulate the torn-down cache.
   pendingSeparatedPlugins = undefined;

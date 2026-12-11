@@ -733,6 +733,27 @@ describe('IsolatedPlugin', () => {
       expect(shutdown).toHaveBeenCalledTimes(1);
     });
 
+    it('keeps the worker while a graph build holds its session, however long that takes', async () => {
+      const { plugin, shutdown, spawnAndConnect } = createTestPlugin(
+        createLoadResult({
+          createNodesPattern: '**/*.json',
+          hasCreateDependencies: true,
+        })
+      );
+
+      await plugin.createNodes![1]([], {} as any);
+      // e.g. local plugins still loading after this createNodes ran early
+      vi.advanceTimersByTime(60_000);
+      await plugin.createDependencies!({} as any);
+
+      expect(shutdown).not.toHaveBeenCalled();
+      expect(spawnAndConnect).not.toHaveBeenCalled();
+
+      vi.runOnlyPendingTimers();
+
+      expect(shutdown).toHaveBeenCalledTimes(1);
+    });
+
     it('does not hold the process open while waiting to shut down', async () => {
       const { plugin } = createTestPlugin(
         createLoadResult({ createNodesPattern: '**/*.json' })
@@ -797,54 +818,6 @@ describe('IsolatedPlugin', () => {
 
       expect(shutdown).toHaveBeenCalledTimes(1);
       expect(spawnAndConnect).not.toHaveBeenCalled();
-    });
-
-    it('reuses its results in the graph build that follows', async () => {
-      const { plugin, shutdown, sendRequest, spawnAndConnect } =
-        createTestPlugin(createLoadResult(graphHooks));
-      const results = [['test-plugin', 'a/project.json', { projects: {} }]];
-
-      await plugin.createNodes![1]([], {} as any, { standalone: true });
-      sendRequest.mockClear();
-      const reused = await plugin.createNodes![1]([], {} as any, {
-        reuse: results,
-      });
-      vi.runOnlyPendingTimers();
-
-      expect(reused).toBe(results);
-      expect(sendRequest).not.toHaveBeenCalled();
-      expect(shutdown).not.toHaveBeenCalled();
-
-      await plugin.createDependencies!({} as any);
-      vi.runOnlyPendingTimers();
-
-      expect(shutdown).toHaveBeenCalledTimes(1);
-      expect(spawnAndConnect).not.toHaveBeenCalled();
-    });
-
-    it('does not restart a stopped worker to reuse results', async () => {
-      const { plugin, spawnAndConnect } = createTestPlugin(
-        createLoadResult(graphHooks)
-      );
-      await plugin.shutdown();
-
-      await plugin.createNodes![1]([], {} as any, { reuse: [] });
-
-      expect(spawnAndConnect).not.toHaveBeenCalled();
-    });
-
-    it('closes the session of a standalone reuse', async () => {
-      const { plugin, shutdown } = createTestPlugin(
-        createLoadResult(graphHooks)
-      );
-
-      await plugin.createNodes![1]([], {} as any, {
-        standalone: true,
-        reuse: [],
-      });
-      vi.runOnlyPendingTimers();
-
-      expect(shutdown).toHaveBeenCalledTimes(1);
     });
 
     it('leaves a graph build that is in progress running', async () => {

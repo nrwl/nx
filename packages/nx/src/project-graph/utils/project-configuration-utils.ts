@@ -30,10 +30,13 @@ import {
   WorkspaceValidityError,
 } from '../error-types';
 import type {
-  CreateNodesResultEntries,
   LoadedNxPlugin,
   LoadedNxPluginWith,
 } from '../plugins/loaded-nx-plugin';
+import {
+  type CreateNodesHandoff,
+  releaseSession,
+} from '../plugins/create-nodes-handoff';
 import { CreateNodesResult } from '../plugins/public-api';
 
 import type {
@@ -73,25 +76,13 @@ export type ConfigurationResult = {
   matchingProjectFiles: string[];
 };
 
-/** A plugin's createNodes results, with the inputs that produced them. */
-export interface RecordedCreateNodes {
-  configFiles: string[];
-  nxJson: string;
-  results: CreateNodesResultEntries;
-}
-
-export type RecordedCreateNodesByPlugin = Map<
-  LoadedNxPlugin,
-  RecordedCreateNodes
->;
-
 export interface CreateNodesRunOptions {
   /** See `HookCallOptions.standalone`. */
   standalone?: boolean;
-  /** Receives each plugin's successful results. */
-  record?: RecordedCreateNodesByPlugin;
-  /** Results to return instead of running a plugin with the same inputs. */
-  reuse?: ReadonlyMap<LoadedNxPlugin, RecordedCreateNodes>;
+  /** Holds each plugin's results and graph session for a graph build to take. */
+  holdFor?: CreateNodesHandoff;
+  /** A handoff whose results stand in for running those plugins again. */
+  takeFrom?: CreateNodesHandoff;
 }
 
 /**
@@ -183,32 +174,41 @@ export async function createProjectConfigurationsWithPlugins(
       name: pluginName,
     } = plugin;
     const matchingConfigFiles = allProjectFiles[index];
-    const recorded = options.reuse?.get(plugin);
-    const reuse =
-      recorded &&
-      recorded.nxJson === nxJsonKey &&
-      sameFiles(recorded.configFiles, matchingConfigFiles)
-        ? deepClone(recorded.results)
-        : undefined;
+    const taken = options.takeFrom?.take(
+      plugin,
+      matchingConfigFiles,
+      nxJsonKey
+    );
 
     inProgressPlugins.add(pluginName);
-    let r = createNodes(
-      matchingConfigFiles,
-      {
-        nxJsonConfiguration: nxJson,
-        workspaceRoot: root,
-      },
-      { standalone: options.standalone, reuse }
+    let r = (
+      taken
+        ? Promise.resolve(taken)
+        : createNodes(
+            matchingConfigFiles,
+            {
+              nxJsonConfiguration: nxJson,
+              workspaceRoot: root,
+            },
+            { standalone: options.standalone }
+          ).then(
+            (results) => {
+              options.holdFor?.hold(
+                plugin,
+                matchingConfigFiles,
+                nxJsonKey,
+                results
+              );
+              return results;
+            },
+            (e) => {
+              if (options.holdFor) {
+                releaseSession(plugin);
+              }
+              throw e;
+            }
+          )
     )
-      .then((results) => {
-        // Merging mutates results in place, so records and reuses are copies.
-        options.record?.set(plugin, {
-          configFiles: matchingConfigFiles,
-          nxJson: nxJsonKey,
-          results: deepClone(results),
-        });
-        return results;
-      })
       .catch((e: Error) => {
         const error: AggregateCreateNodesError = isAggregateCreateNodesError(e)
           ? // This is an expected error if something goes wrong while processing files.
@@ -567,10 +567,6 @@ export function findMatchingConfigFiles(
   exclude: string[] | undefined
 ): string[] {
   return matchPluginFiles(projectFiles, { include, exclude });
-}
-
-function sameFiles(a: string[], b: string[]): boolean {
-  return a.length === b.length && a.every((file, i) => file === b[i]);
 }
 
 function hasCreateNodesPattern(

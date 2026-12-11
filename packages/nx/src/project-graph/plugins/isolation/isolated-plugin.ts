@@ -32,16 +32,13 @@ import { stubTerminalOutputs } from '../task-results-stub';
 import { waitForSocketConnection } from '../../../utils/wait-for-socket-connection';
 import { workspaceRoot } from '../../../utils/workspace-root';
 import type { RawProjectGraphDependency } from '../../project-graph-builder';
-import {
-  type CreateNodesCallOptions,
-  type CreateNodesResultEntries,
-  LoadedNxPlugin,
-} from '../loaded-nx-plugin';
+import { LoadedNxPlugin } from '../loaded-nx-plugin';
 import type { NxPluginCapabilities } from '../nx-plugin-capabilities';
 import type {
   CreateDependenciesContext,
   CreateMetadataContext,
   CreateNodesContext,
+  CreateNodesResult,
   PostTasksExecutionContext,
   PreTasksExecutionContext,
   ProjectsMetadata,
@@ -100,8 +97,10 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     fn: (
       matchedFiles: string[],
       context: CreateNodesContext,
-      options?: CreateNodesCallOptions
-    ) => Promise<CreateNodesResultEntries>,
+      options?: HookCallOptions
+    ) => Promise<
+      Array<readonly [plugin: string, file: string, result: CreateNodesResult]>
+    >,
   ];
   readonly createDependencies?: (
     context: CreateDependenciesContext
@@ -451,37 +450,19 @@ export class IsolatedPlugin implements LoadedNxPlugin {
         }
         return result.result;
       };
-      const reuseResult = async (result: CreateNodesResultEntries) => {
-        this.cancelScheduledShutdown();
-        return result;
-      };
-      const reuseCreateNodes = (options: HookCallOptions) =>
-        lifecycle.wrapHook(
-          'createNodes',
-          reuseResult,
-          () => this.scheduleShutdown('createNodes'),
-          options
-        );
-      const calls = {
-        run: wrap('createNodes', sendCreateNodes, () => []),
-        runStandalone: wrap('createNodes', sendCreateNodes, () => [], {
-          standalone: true,
-        }),
-        reuse: reuseCreateNodes({}),
-        reuseStandalone: reuseCreateNodes({ standalone: true }),
-      };
+      const createNodes = wrap('createNodes', sendCreateNodes, () => []);
+      const createNodesStandalone = wrap(
+        'createNodes',
+        sendCreateNodes,
+        () => [],
+        { standalone: true }
+      );
       (this as { createNodes: IsolatedPlugin['createNodes'] }).createNodes = [
         loadResult.createNodesPattern,
-        (configFiles, ctx, options) => {
-          if (options?.reuse) {
-            return options.standalone
-              ? calls.reuseStandalone(options.reuse)
-              : calls.reuse(options.reuse);
-          }
-          return options?.standalone
-            ? calls.runStandalone(configFiles, ctx)
-            : calls.run(configFiles, ctx);
-        },
+        (configFiles, ctx, options) =>
+          options?.standalone
+            ? createNodesStandalone(configFiles, ctx)
+            : createNodes(configFiles, ctx),
       ];
     }
 
