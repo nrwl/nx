@@ -22,6 +22,14 @@ const binding = {
 
 let bindingArgs: unknown[] = [];
 
+const recursion = vi.hoisted(() => ({ error: null as Error | null }));
+vi.mock('../../project-graph/prevent-recursion', () => ({
+  preventRecursionInGraphConstruction: () => {
+    if (recursion.error) {
+      throw recursion.error;
+    }
+  },
+}));
 vi.mock('../../native', async () => ({
   ...(await vi.importActual('../../native')),
   nativeExperimentEnabled: () => true,
@@ -368,6 +376,20 @@ describe('NativeDaemonClient', () => {
 
       expect(binding.getProjectGraphAndSourceMaps).not.toHaveBeenCalled();
       expect(callback.mock.calls[0][0]).toBeInstanceOf(WatcherFailedError);
+    });
+
+    it('refuses a watcher registered while the graph is being built', async () => {
+      recursion.error = new Error('graph construction loop');
+
+      await expect(
+        new NativeDaemonClient().registerFileWatcher(
+          { watchProjects: 'all' },
+          vi.fn()
+        )
+      ).rejects.toThrow('graph construction loop');
+      recursion.error = null;
+
+      expect(binding.registerFileWatcher).not.toHaveBeenCalled();
     });
 
     it('rejects a watcher with a ProjectGraphError when the daemon cannot build the graph', async () => {
