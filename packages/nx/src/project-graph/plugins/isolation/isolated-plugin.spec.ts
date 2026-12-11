@@ -123,6 +123,7 @@ describe('IsolatedPlugin', () => {
     const plugin: any = Object.create(IsolatedPlugin.prototype);
 
     // Initialize required state
+    plugin.pluginPath = 'plugin.js';
     plugin._alive = true;
     plugin.pendingCount = 0;
     plugin.spawnAndConnectCount = 0;

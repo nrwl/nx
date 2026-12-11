@@ -480,10 +480,16 @@ function readTrace(
     : null;
 }
 
+/**
+ * What decides which plugin code runs and on what: the plugin and its options,
+ * the entry Nx resolved for it, which the worker imports without resolving it
+ * again, and the runtime that starts the worker.
+ */
 function identityOf(
   name: string,
   index: number | undefined,
-  plugin: PluginConfiguration
+  plugin: PluginConfiguration,
+  pluginPath: string
 ): string[] {
   const config = typeof plugin === 'string' ? { plugin } : plugin;
   // Default plugins are named by absolute path, which differs between checkouts.
@@ -500,6 +506,8 @@ function identityOf(
       config?.exclude,
     ]),
     process.arch,
+    portable(pluginPath),
+    JSON.stringify(process.versions),
   ];
 }
 
@@ -722,9 +730,10 @@ export class LoadResultCache<T> {
   constructor(
     name: string,
     index: number | undefined,
-    plugin: PluginConfiguration
+    plugin: PluginConfiguration,
+    pluginPath: string
   ) {
-    this.identity = ['load', ...identityOf(name, index, plugin)];
+    this.identity = ['load', ...identityOf(name, index, plugin, pluginPath)];
     this.cachePath = join(CACHE_DIR, `${hashArray(this.identity)}.json`);
   }
 
@@ -814,9 +823,10 @@ class HookCache<T, Extra extends object = object> {
     readonly hook: CachedHook,
     name: string,
     index: number | undefined,
-    plugin: PluginConfiguration
+    plugin: PluginConfiguration,
+    pluginPath: string
   ) {
-    this.identity = identityOf(name, index, plugin);
+    this.identity = identityOf(name, index, plugin, pluginPath);
     this.cachePath = join(
       CACHE_DIR,
       `${hashArray([hook, ...this.identity])}.json`
@@ -1155,9 +1165,10 @@ export class CreateNodesCache extends HookCache<
   constructor(
     name: string,
     index: number | undefined,
-    plugin: PluginConfiguration
+    plugin: PluginConfiguration,
+    pluginPath: string
   ) {
-    super('createNodes', name, index, plugin);
+    super('createNodes', name, index, plugin, pluginPath);
   }
 
   private async listingHash(
@@ -1427,9 +1438,10 @@ export class CreateDependenciesCache extends HookCache<
   constructor(
     name: string,
     index: number | undefined,
-    plugin: PluginConfiguration
+    plugin: PluginConfiguration,
+    pluginPath: string
   ) {
-    super('createDependencies', name, index, plugin);
+    super('createDependencies', name, index, plugin, pluginPath);
   }
 
   /**
@@ -1563,9 +1575,10 @@ export class CreateMetadataCache extends HookCache<ProjectsMetadata> {
   constructor(
     name: string,
     index: number | undefined,
-    plugin: PluginConfiguration
+    plugin: PluginConfiguration,
+    pluginPath: string
   ) {
-    super('createMetadata', name, index, plugin);
+    super('createMetadata', name, index, plugin, pluginPath);
   }
 
   private scope(graph: ProjectGraph, context: CreateMetadataContext): string[] {
