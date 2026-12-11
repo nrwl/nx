@@ -193,6 +193,12 @@ export declare class NxCache {
    */
   recordTerminalOutputs(records: Array<TerminalOutputRecord>): void
   getTaskOutputsPath(hash: string): string
+  /**
+   * Keeps `hash` out of size eviction until `unpin`, so a remote cache
+   * upload reading `<cacheDir>/<hash>` does not lose it midway.
+   */
+  pin(hash: string): void
+  unpin(hash: string): void
   getCacheSize(): number
   /**
    * Restores `outputs`. Returns each file written, stamped as it is now,
