@@ -16,7 +16,6 @@ vi.mock('node:fs', async () => ({
 
 const mocks = {
   hashWithWorkspaceContext: vi.fn(async () => 'files-hash'),
-  globWithWorkspaceContext: vi.fn(async () => ['app/a.cs']),
   hashFile: vi.fn(() => 'analyzer-hash'),
   safeSpawn: vi.fn(),
   killChildOnHostExit: vi.fn(),
@@ -30,8 +29,6 @@ vi.mock('@nx/devkit/internal', async () => ({
   hashWithWorkspaceContext: (...args: unknown[]) =>
     mocks.hashWithWorkspaceContext(...args),
   hashObject: (value: unknown) => JSON.stringify(value),
-  globWithWorkspaceContext: (...args: unknown[]) =>
-    mocks.globWithWorkspaceContext(...args),
   hashFile: (...args: unknown[]) => mocks.hashFile(...args),
   workspaceDataDirectory: '/tmp/workspace-data',
   PluginCache: vi.fn(function () {
@@ -66,7 +63,6 @@ describe('analyzeProjects', () => {
     clearCache();
     vi.clearAllMocks();
     mocks.hashWithWorkspaceContext.mockImplementation(async () => 'files-hash');
-    mocks.globWithWorkspaceContext.mockResolvedValue(['app/a.cs']);
     mocks.hashFile.mockReturnValue('analyzer-hash');
     mocks.pluginCacheGet.mockReturnValue(undefined);
     vi.mocked(existsSync).mockImplementation(() => true);
@@ -120,7 +116,7 @@ describe('analyzeProjects', () => {
     expect(child.stdin.end).toHaveBeenCalledWith('\na/a.csproj');
   });
 
-  it.each(['options', 'item inventory', 'analyzer binary'])(
+  it.each(['options', 'analyzer binary'])(
     'does not reuse inference after %s changes',
     async (change) => {
       const first = fakeChild();
@@ -131,11 +127,6 @@ describe('analyzeProjects', () => {
       first.stdout.emit('data', '{"nodesByFile":{},"referencesByRoot":{}}');
       first.emit('close', 0);
       await initial;
-      if (change === 'item inventory')
-        mocks.globWithWorkspaceContext.mockResolvedValue([
-          'app/a.cs',
-          'app/added.cs',
-        ]);
       if (change === 'analyzer binary')
         mocks.hashFile.mockReturnValue('updated-analyzer-hash');
       const next = analyzeProjects(['a/a.csproj'], {
@@ -148,27 +139,6 @@ describe('analyzeProjects', () => {
       await next;
     }
   );
-
-  it('keys the item inventory on the analyzed project directories only', async () => {
-    const child = fakeChild();
-    mocks.safeSpawn.mockReturnValue(child);
-
-    const promise = analyzeProjects(
-      ['apps/a/a.csproj', 'apps/a/b.csproj', 'root.csproj'],
-      {
-        tfmVariants: true,
-      }
-    );
-    await new Promise(setImmediate);
-    child.stdout.emit('data', '{"nodesByFile":{},"referencesByRoot":{}}');
-    child.emit('close', 0);
-    await promise;
-
-    expect(mocks.globWithWorkspaceContext).toHaveBeenCalledWith(
-      expect.anything(),
-      ['apps/a/**/*', '**/*']
-    );
-  });
 
   it('should register the analyzer process to be killed on host exit', async () => {
     const child = fakeChild();

@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { join } from 'node:path';
 import {
   logger,
   parseJson,
@@ -8,7 +8,6 @@ import {
 } from '@nx/devkit';
 import {
   hashWithWorkspaceContext,
-  globWithWorkspaceContext,
   workspaceDataDirectory,
   hashObject,
   hashFile,
@@ -356,19 +355,11 @@ async function runAnalyzer(
   }
 }
 
-// Variant inputs exclude the inactive files under each project's directory,
-// so only a path added or removed there can change inference.
-async function globProjectDirectories(files: string[]): Promise<string[]> {
-  const patterns = [...new Set(files.map((file) => posix.dirname(file)))].map(
-    (directory) => (directory === '.' ? '**/*' : `${directory}/**/*`)
-  );
-  return (await globWithWorkspaceContext(workspaceRoot, patterns)).sort();
-}
-
 /**
  * Get project analysis results for the given project files.
- * Results are cached on the content of the glob-matched files, the analyzer binary,
- * the options and, with variants on, every path under the analyzed project directories.
+ * Results are cached on the content of the glob-matched files, the analyzer binary
+ * and the options. A source file added later is missing from the inactive-file
+ * exclusions in variant inputs until the next analysis, so it can only cause a cache miss.
  * This should be called by createNodes to populate the cache.
  */
 export async function analyzeProjects(
@@ -379,8 +370,6 @@ export async function analyzeProjects(
     files: await calculateProjectFilesHash(files),
     analyzer: hashFile(getAnalyzerPath()),
     options,
-    itemPaths:
-      options?.tfmVariants === false ? [] : await globProjectDirectories(files),
   });
 
   // Reuse the cached result while that key and every file the previous

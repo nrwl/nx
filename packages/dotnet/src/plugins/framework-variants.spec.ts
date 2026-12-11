@@ -707,13 +707,43 @@ describe('TFM variant integration with Nx', () => {
       },
     };
 
-    removeVariantsWithMissingReferences([lib, app]);
+    removeVariantsWithMissingReferences(
+      [lib, app],
+      structuredClone([lib, app])
+    );
 
     expect(Object.keys(app.targets!)).toEqual(['build:net8.0']);
     expect(app.metadata!.targetGroups).toEqual({ Build: ['build:net8.0'] });
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining("'lib:build:net9.0' does not exist")
     );
+    warn.mockRestore();
+  });
+
+  it('keeps variants whose user prerequisites name targets from other sources', () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    const analyzed: ProjectConfiguration[] = [
+      { name: 'api-spec', root: 'api-spec', targets: {} },
+      { ...project(), name: 'app', root: 'app' },
+    ];
+    const merged = analyzed.map((node) =>
+      mergeUserTargetConfigurations(structuredClone(node), {
+        build: {
+          dependsOn: ['^build', { projects: ['api-spec'], target: 'generate' }],
+        },
+      })
+    );
+
+    removeVariantsWithMissingReferences(merged, analyzed);
+
+    expect(merged[1].targets!['build:net10.0'].dependsOn).toContainEqual({
+      projects: ['api-spec'],
+      target: 'generate',
+    });
+    expect(Object.keys(merged[1].targets!)).toEqual(
+      Object.keys(analyzed[1].targets!)
+    );
+    expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
   });
 });

@@ -71,9 +71,14 @@ export type TargetConfigurationWithName = Partial<TargetConfiguration> & {
  * ```
  */
 export interface DotNetPluginOptions {
+  /**
+   * Infer per-runtime build and publish targets for executables that list several
+   * runtime identifiers. Requires `tfmVariants`. Defaults to true.
+   */
   ridVariants?: boolean;
   /**
-   * Infer per-TFM build targets for multi-targeted projects. Defaults to true.
+   * Infer per-framework build, test and publish targets for multi-targeted projects,
+   * and build targets for projects they reference. Defaults to true.
    */
   tfmVariants?: boolean;
   /**
@@ -128,8 +133,7 @@ export interface DotNetPluginOptions {
 // name invalidates the graph; the analyzer discovers which ones matter by evaluating and
 // reports them back as evaluationInputs, which covers imports with other extensions.
 // The analyzer partitions matched paths by filename, so nothing is classified here.
-// Source files stay out because their contents never change evaluation. With
-// variants on, the analyzer's cache key tracks added and removed paths.
+// Source files stay out because their contents never change evaluation.
 const dotnetProjectGlob =
   '**/{*.{csproj,fsproj,vbproj,props,targets},Directory.Build.rsp,global.json,nuget.config,NuGet.config,NuGet.Config,.editorconfig}';
 
@@ -305,12 +309,15 @@ export function mergeUserTargetConfigurations(
  * Removes each variant whose reference build is gone, with the targets that run it, until
  * none is left. A variant depends on a referenced project's framework build by name, and Nx
  * skips a dependency on a missing target without error, so the variant would otherwise run
- * without building the reference it compiles against.
+ * without building the reference it compiles against. Only the analyzer's reference builds
+ * in `analyzed` are checked, because user prerequisites may name targets from other sources.
  */
 export function removeVariantsWithMissingReferences(
-  nodes: ProjectConfiguration[]
+  nodes: ProjectConfiguration[],
+  analyzed: ProjectConfiguration[]
 ): void {
   const byName = new Map(nodes.map((node) => [node.name, node]));
+  const analyzedByName = new Map(analyzed.map((node) => [node.name, node]));
   let removed = true;
   while (removed) {
     removed = false;
@@ -320,7 +327,9 @@ export function removeVariantsWithMissingReferences(
         if (!targets[name] || !target.metadata?.variantOf) {
           continue;
         }
-        const missing = target.dependsOn?.flatMap((dependency) =>
+        const referenceBuilds = analyzedByName.get(node.name)?.targets?.[name]
+          ?.dependsOn;
+        const missing = referenceBuilds?.flatMap((dependency) =>
           typeof dependency === 'string' || dependency.dependencies
             ? []
             : [dependency.projects ?? []]
@@ -439,8 +448,9 @@ function userConfigForVariant(
 }
 
 /**
- * The variant's pinned build plus the user's prerequisites. Dependency builds are
- * dropped because MSBuild builds project references inside the variant itself.
+ * The variant's reference builds plus the user's prerequisites. The user's dependency
+ * builds are dropped because the variant already depends on each reference's matching
+ * framework build, and its `--no-dependencies` build needs nothing else.
  */
 function variantDependsOn(
   user: Partial<TargetConfiguration>,
@@ -735,7 +745,10 @@ export const createNodes: CreateNodes<DotNetPluginOptions> = [
             ),
           ])
       );
-      removeVariantsWithMissingReferences([...mergedNodes.values()]);
+      removeVariantsWithMissingReferences(
+        [...mergedNodes.values()],
+        Object.values(nodesByFile)
+      );
 
       // Return array of [configFile, result] tuples
       return configFilePaths.map((configFile) => {
