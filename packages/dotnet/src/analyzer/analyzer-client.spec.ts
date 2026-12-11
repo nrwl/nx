@@ -139,7 +139,8 @@ describe('analyzeProjects', () => {
       if (change === 'analyzer binary')
         mocks.hashFile.mockReturnValue('updated-analyzer-hash');
       const next = analyzeProjects(['a/a.csproj'], {
-        tfmVariants: change !== 'options',
+        tfmVariants: true,
+        ridVariants: change !== 'options',
       });
       await new Promise(setImmediate);
       expect(mocks.safeSpawn).toHaveBeenCalledTimes(2);
