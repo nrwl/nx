@@ -42,8 +42,8 @@ pub struct DaemonClientOptions {
     /// Whether this client runs under `NX_NATIVE_EXPERIMENT`; a daemon started
     /// in the other mode is refused.
     pub native_experiment: bool,
-    /// `NX_USE_BINARY_SERIALIZER`: write every request as MessagePack, so the
-    /// daemon answers in it too.
+    /// `NX_USE_BINARY_SERIALIZER`: write requests as MessagePack, so the daemon
+    /// answers in it too. Subscription registrations stay JSON.
     pub binary: bool,
     /// How to start a daemon. Without one, the client only connects.
     pub launcher: Option<DaemonLauncher>,

@@ -132,7 +132,8 @@ fn target(config: &DaemonValue, executor_projects: &HashMap<String, String>) -> 
     })
 }
 
-/// As `JSON.stringify` writes it; the hasher hashes the text.
+/// JSON text for the hasher. Some numbers are spelled differently from
+/// `JSON.stringify`, which writes `0.000001` where this writes `1e-6`.
 fn json(value: &DaemonValue) -> Result<String> {
     serde_json::to_string(value).map_err(|e| e.to_string())
 }
