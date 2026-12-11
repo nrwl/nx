@@ -174,14 +174,15 @@ public static partial class Analyzer
                     : [];
             });
 
-        return new VariantPlan(selections, referenced, selections.Keys.ToDictionary(
+        return new VariantPlan(selections, referenced, ordered.Keys.ToDictionary(
             path => path, path => ProjectUtilities.GetProjectName(SelectPrimaryNode(ordered[path]).ProjectInstance),
             StringComparer.Ordinal));
     }
 
     /// <summary>
-    /// The framework build each direct reference resolves to, per configuration. References to
-    /// projects outside the plan are not Nx projects with variants and get no dependency.
+    /// The framework build each direct reference resolves to, per configuration. An analyzed
+    /// project without variants resolves to its base build. References outside the analyzed
+    /// projects are not Nx projects and get no dependency.
     /// </summary>
     private static Dictionary<string, List<VariantDependency>> ResolveVariantDependencies(
         IReadOnlyDictionary<string, ProjectInstance> configurations,
@@ -199,6 +200,10 @@ public static partial class Analyzer
                 var path = item.GetMetadataValue("FullPath");
                 if (!plan.Selections.TryGetValue(path, out var selection))
                 {
+                    if (plan.ProjectNames.TryGetValue(path, out var name))
+                    {
+                        resolved.Add(new VariantDependency(name, null));
+                    }
                     continue;
                 }
                 var referenceFramework = ProjectUtilities.SelectReferenceFramework(

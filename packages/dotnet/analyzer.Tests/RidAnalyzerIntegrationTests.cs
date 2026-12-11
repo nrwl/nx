@@ -369,6 +369,56 @@ public class RidAnalyzerIntegrationTests : IDisposable
     }
 
     [Fact]
+    public void RuntimeConditionedIncompatibleReference_SkipsOnlyThatRuntime()
+    {
+        Directory.CreateDirectory(Path.Combine(workspace, "Lib"));
+        File.WriteAllText(Path.Combine(workspace, "Lib", "Lib.csproj"), """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+            </Project>
+            """);
+
+        var (project, warnings) = Analyze(
+            frameworks: "<TargetFramework>net8.0</TargetFramework>",
+            items: """<ItemGroup><ProjectReference Include="../Lib/Lib.csproj" Condition="'$(RuntimeIdentifier)' == 'linux-x64'" /></ItemGroup>""",
+            alsoAnalyze: "Lib/Lib.csproj");
+        var targets = project.GetProperty("targets");
+
+        Assert.Contains("skipping RID variant 'linux-x64'", warnings);
+        Assert.False(targets.TryGetProperty("build:net8.0:linux-x64", out _));
+        Assert.True(targets.TryGetProperty("build:net8.0:win-x64", out _));
+    }
+
+    [Fact]
+    public void ReferenceWithoutVariants_IsBuiltByItsBaseBuildOfTheSameConfiguration()
+    {
+        Directory.CreateDirectory(Path.Combine(workspace, "Legacy"));
+        File.WriteAllText(Path.Combine(workspace, "Legacy", "Legacy.csproj"), """
+            <Project>
+              <PropertyGroup><TargetFrameworkVersion>v4.8</TargetFrameworkVersion></PropertyGroup>
+            </Project>
+            """);
+
+        var (project, _) = Analyze(
+            items: """<ItemGroup><ProjectReference Include="../Legacy/Legacy.csproj" /></ItemGroup>""",
+            alsoAnalyze: "Legacy/Legacy.csproj");
+        var targets = project.GetProperty("targets");
+        var legacy = nodesByFile.GetProperty("Legacy/Legacy.csproj").GetProperty("targets");
+
+        Assert.True(legacy.TryGetProperty("build", out _));
+        Assert.True(legacy.TryGetProperty("build:release", out _));
+        Assert.Equal(
+            """[{"projects":["Legacy"],"target":"build"}]""",
+            targets.GetProperty("build:net8.0").GetProperty("dependsOn").GetRawText());
+        Assert.Equal(
+            """[{"projects":["Legacy"],"target":"build:release"}]""",
+            targets.GetProperty("build:net8.0:release").GetProperty("dependsOn").GetRawText());
+        Assert.Equal(
+            """[{"projects":["Legacy"],"target":"build"}]""",
+            targets.GetProperty("build:net8.0:linux-x64").GetProperty("dependsOn").GetRawText());
+    }
+
+    [Fact]
     public void FrameworkWithAnIncompatibleReference_KeepsTheBasePublish()
     {
         Directory.CreateDirectory(Path.Combine(workspace, "Lib"));

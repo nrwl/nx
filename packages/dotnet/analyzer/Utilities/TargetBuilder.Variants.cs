@@ -304,7 +304,8 @@ public static partial class TargetBuilder
 
     /// <summary>
     /// Variant builds pass <c>--no-dependencies</c>, so each referenced project is built by
-    /// its own variant of the framework and configuration this build compiles against.
+    /// its own variant of the framework and configuration this build compiles against, or by
+    /// its base build of that configuration when it has no variants.
     /// </summary>
     private static object[] DependencyBuildTargets(
         PluginOptions options,
@@ -313,7 +314,9 @@ public static partial class TargetBuilder
         [.. dependencies.GetValueOrDefault(configuration, []).Select(dependency => new
         {
             projects = new[] { dependency.ProjectName },
-            target = VariantTargetName(options.BuildTargetName, "debug", configuration, dependency.TargetFramework)
+            target = dependency.TargetFramework is null
+                ? configuration == "debug" ? options.BuildTargetName : $"{options.BuildTargetName}:release"
+                : VariantTargetName(options.BuildTargetName, "debug", configuration, dependency.TargetFramework)
         })];
 
     private static string[] NxOutputReferences(TargetOptions options) =>

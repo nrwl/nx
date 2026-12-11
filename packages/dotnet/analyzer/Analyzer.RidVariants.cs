@@ -79,8 +79,16 @@ public static partial class Analyzer
             }
             return framework with
             {
-                RidVariants = runtimes.Select(runtime =>
+                RidVariants = runtimes.SelectMany(runtime =>
                 {
+                    var dependencies = ResolveVariantDependencies(runtime.Value, framework.TargetFramework, plan, out var unresolved);
+                    if (unresolved is not null)
+                    {
+                        Console.Error.WriteLine(
+                            $"Warning: skipping RID variant '{runtime.Key}' of '{projectPath}' framework '{framework.TargetFramework}' " +
+                            $"because the referenced project '{unresolved}' has no framework compatible with it.");
+                        return Array.Empty<RidVariant>();
+                    }
                     var instances = runtime.Value.Values.ToArray();
                     var externalItems = instances.SelectMany(GetVariantItemFiles)
                         .Where(path => !ProjectUtilities.IsUnderDirectory(path, workspaceRoot)).Distinct().ToArray();
@@ -90,17 +98,19 @@ public static partial class Analyzer
                             $"Warning: disabling cache for '{projectPath}' framework '{framework.TargetFramework}' RID '{runtime.Key}' " +
                             $"because evaluated build items are outside the workspace: {string.Join(", ", externalItems)}");
                     }
-                    var dependencies = ResolveVariantDependencies(runtime.Value, framework.TargetFramework, plan, out _);
-                    return new RidVariant
+                    return new[]
                     {
-                        RuntimeIdentifier = runtime.Key,
-                        Dependencies = dependencies,
-                        Configurations = runtime.Value.ToDictionary(
-                            pair => pair.Key, pair => CollectProperties(pair.Value)),
-                        Cacheable = externalItems.Length == 0 && framework.Cacheable,
-                        ReferenceRoots = CollectVariantReferenceRoots(instances, projectPath, workspaceRoot),
-                        Inputs = CollectVariantInputs(instances, allItemFiles, projectPath, workspaceRoot, nxJson,
-                            directoryFilesByDir, evaluationInputs)
+                        new RidVariant
+                        {
+                            RuntimeIdentifier = runtime.Key,
+                            Dependencies = dependencies,
+                            Configurations = runtime.Value.ToDictionary(
+                                pair => pair.Key, pair => CollectProperties(pair.Value)),
+                            Cacheable = externalItems.Length == 0 && framework.Cacheable,
+                            ReferenceRoots = CollectVariantReferenceRoots(instances, projectPath, workspaceRoot),
+                            Inputs = CollectVariantInputs(instances, allItemFiles, projectPath, workspaceRoot, nxJson,
+                                directoryFilesByDir, evaluationInputs)
+                        }
                     };
                 }).ToList()
             };
