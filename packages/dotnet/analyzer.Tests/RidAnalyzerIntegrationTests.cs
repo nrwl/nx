@@ -362,6 +362,9 @@ public class RidAnalyzerIntegrationTests : IDisposable
         Assert.Equal(
             """[{"projects":["App"],"target":"build:net8.0"}]""",
             consumer.GetProperty("build:net9.0").GetProperty("dependsOn").GetRawText());
+        Assert.Equal(
+            """[{"projects":["App"],"target":"build:net8.0:release"}]""",
+            consumer.GetProperty("build:net9.0:release").GetProperty("dependsOn").GetRawText());
         Assert.DoesNotContain("skipping framework variants", warnings);
     }
 
