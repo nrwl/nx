@@ -2,13 +2,19 @@
 // `node fake-plugin-worker.js <socket path>`. Each hook answers in its typed
 // shape; `createNodes` puts the context it received into each project's
 // metadata. A context whose `argv` holds `--fail=<message>` answers with a
-// plugin error, and one holding `--log=<message>` first emits a log.
+// plugin error, and one holding `--log=<message>` first emits a log. It
+// speaks MessagePack, as the native host requires, so it runs under
+// `@swc-node/register` to load Nx's encoder.
 const { createServer } = require('net');
+const {
+  decodeMessagePack,
+  encodeMessagePack,
+} = require('../../../../utils/message-pack');
 
 const socketPath = process.argv[2];
 
 function send(socket, message) {
-  const payload = Buffer.from(JSON.stringify(message), 'utf8');
+  const payload = encodeMessagePack(message);
   socket.write(`NX_MSG_${payload.length}:`);
   socket.write(payload);
 }
@@ -74,8 +80,8 @@ const server = createServer((socket) => {
       if (colon === -1) return;
       const length = Number(buffer.subarray(7, colon).toString('ascii'));
       if (buffer.length < colon + 1 + length) return;
-      const request = JSON.parse(
-        buffer.subarray(colon + 1, colon + 1 + length).toString('utf8')
+      const request = decodeMessagePack(
+        buffer.subarray(colon + 1, colon + 1 + length)
       );
       buffer = buffer.subarray(colon + 1 + length);
       const log = flag(request, 'log');

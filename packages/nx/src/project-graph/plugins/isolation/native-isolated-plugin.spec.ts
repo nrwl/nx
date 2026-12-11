@@ -12,6 +12,7 @@ import { IsolatedPlugin, type PluginWorkerSpawn } from './isolated-plugin';
 import { NativeIsolatedPlugin } from './native-isolated-plugin';
 
 const fakeWorker = join(__dirname, '__fixtures__', 'fake-plugin-worker.js');
+const swcRegister = require.resolve('@swc-node/register');
 
 // The real binding against a fake worker: values cross napi in both
 // directions and only the socket carries JSON.
@@ -50,14 +51,19 @@ describe('native plugin worker host binding', () => {
     return created;
   }
 
-  function spawn(args = [fakeWorker]): PluginWorkerSpawn {
+  function spawn(
+    args = ['--require', swcRegister, fakeWorker]
+  ): PluginWorkerSpawn {
     const socketPath = join(dir, `worker-${workers++}.sock`);
     return {
       program: process.execPath,
       args: [...args, socketPath],
       socketPath,
       cwd: dir,
-      env: { PATH: process.env.PATH ?? '' },
+      env: {
+        PATH: process.env.PATH ?? '',
+        SWC_NODE_PROJECT: join(__dirname, '../../../../tsconfig.lib.json'),
+      },
     };
   }
 
