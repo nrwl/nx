@@ -835,6 +835,7 @@ fn client_options(options: NativeDaemonClientOptions) -> Result<DaemonClientOpti
 
 /// As `isBinarySerializerEnabled`: `NX_USE_V8_SERIALIZER`, the former name,
 /// still counts until Nx 25. The TS side warns about it.
+// TODO(v25): remove the NX_USE_V8_SERIALIZER fallback.
 fn binary_serializer_requested(read: impl Fn(&str) -> Option<String>) -> bool {
     ["NX_USE_BINARY_SERIALIZER", "NX_USE_V8_SERIALIZER"]
         .iter()

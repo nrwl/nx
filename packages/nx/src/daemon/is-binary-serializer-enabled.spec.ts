@@ -1,5 +1,3 @@
-import { logger } from '../utils/logger';
-
 describe('isBinarySerializerEnabled', () => {
   const names = ['NX_USE_BINARY_SERIALIZER', 'NX_USE_V8_SERIALIZER'];
   let saved: Record<string, string | undefined>;
@@ -30,6 +28,7 @@ describe('isBinarySerializerEnabled', () => {
   });
 
   it('is on for NX_USE_BINARY_SERIALIZER without a warning', async () => {
+    const { logger } = await import('../utils/logger');
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
     process.env.NX_USE_BINARY_SERIALIZER = 'true';
     expect((await enabled())()).toBe(true);

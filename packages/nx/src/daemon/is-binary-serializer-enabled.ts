@@ -16,6 +16,7 @@ export function isBinarySerializerEnabled(): boolean {
   if (process.env.NX_USE_BINARY_SERIALIZER === 'true') {
     return true;
   }
+  // TODO(v25): remove the NX_USE_V8_SERIALIZER fallback and its warning.
   if (process.env.NX_USE_V8_SERIALIZER !== 'true') {
     return false;
   }
