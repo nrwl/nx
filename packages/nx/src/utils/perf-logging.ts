@@ -141,8 +141,8 @@ export function startPerfReporting(): void {
 
   let flushed = false;
   const flushProfile = () => {
-    // A SIGTERM flush is followed by 'exit', which must not write a second
-    // report over the first.
+    // A SIGTERM or `flushPerfReport()` flush is followed by 'exit', which must
+    // not write a second report over the first.
     if (flushed) return;
     try {
       nativeProfileEntries.push(...drainNativeSpans());
@@ -192,11 +192,12 @@ export function startPerfReporting(): void {
   // SIGTERM needs care: registering *any* listener suppresses Node's default
   // termination, so we must not simply return (the process would become
   // unkillable by SIGTERM). Equally we must not `process.exit()` here — this
-  // listener registers at module load, so it runs before every other SIGTERM
-  // handler in the process, and exiting would starve them: the orchestrator's
-  // task cleanup (task-orchestrator.ts), the daemon's shutdown (server.ts) and
-  // the plugin worker's socket unlink would all be skipped, and a signalled
-  // death would report exit code 0.
+  // listener registers early (at module load, or right after the workspace
+  // `.env` loads), so it usually runs before other SIGTERM handlers, and
+  // exiting would starve them: the orchestrator's task cleanup
+  // (task-orchestrator.ts), the daemon's shutdown (server.ts) and the plugin
+  // worker's socket unlink would all be skipped, and a signalled death would
+  // report exit code 0.
   //
   // So: defer to any other handler if one exists — they own shutdown, and the
   // 'exit' flush above will still run (and will capture measures emitted during

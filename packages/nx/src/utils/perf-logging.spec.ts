@@ -31,7 +31,13 @@ describe('startPerfReporting', () => {
     vi.resetModules();
     const { startPerfReporting } = await import('./perf-logging');
 
-    performance.measure('perf-logging-spec measure', { start: 0, end: 1 });
+    // The observer sees this one while reporting is off, so only the
+    // timeline can still supply it.
+    performance.measure('perf-logging-spec early', { start: 0, end: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The observer sees this one after reporting starts, and the timeline
+    // already supplied it.
+    performance.measure('perf-logging-spec pending', { start: 0, end: 1 });
 
     // What loading a workspace `.env` file does.
     process.env.NX_WORKSPACE_DATA_DIRECTORY = dataDir;
@@ -42,7 +48,7 @@ describe('startPerfReporting', () => {
     const runId = process.env.NX_PERF_RUN_ID;
     expect(runId).toBeTruthy();
 
-    // Lets the observer see the measure the timeline already handed over.
+    // Lets the observer deliver the pending measure.
     await new Promise((resolve) => setTimeout(resolve, 20));
     exitHandlers.find((handler) => handler.name === 'flushProfile')!();
 
@@ -51,11 +57,10 @@ describe('startPerfReporting', () => {
       name.startsWith(`${process.pid}_`)
     );
     const report = JSON.parse(readFileSync(join(reportDir, file), 'utf-8'));
+    const names = report.entries.map((entry: { name: string }) => entry.name);
     expect(
-      report.entries.filter(
-        (entry: { name: string }) => entry.name === 'perf-logging-spec measure'
-      )
-    ).toHaveLength(1);
+      names.filter((name: string) => name.startsWith('perf-logging-spec '))
+    ).toEqual(['perf-logging-spec early', 'perf-logging-spec pending']);
   });
 
   it('writes the report on demand and returns its directory', async () => {
