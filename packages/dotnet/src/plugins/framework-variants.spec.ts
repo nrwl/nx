@@ -477,6 +477,73 @@ describe('TFM variant integration with Nx', () => {
     }
   );
 
+  describe('test leaf execution options', () => {
+    const withTestLeaf = () => {
+      const node = project();
+      node.targets!['test:net10.0:release'] = {
+        executor: 'nx:run-commands',
+        command: 'dotnet test',
+        options: {
+          cwd: '{projectRoot}',
+          args: [
+            '--no-build',
+            '--framework',
+            'net10.0',
+            '--results-directory',
+            './TestResults/net10.0/release',
+          ],
+        },
+        dependsOn: ['build:net10.0:release'],
+        metadata: {
+          variantOf: 'test',
+          targetFramework: 'net10.0',
+          configuration: 'release',
+        },
+      };
+      return node;
+    };
+
+    it.each([
+      { options: { forwardAllArgs: false } },
+      { configurations: { release: { forwardAllArgs: false } } },
+      { options: { cwd: 'tests' } },
+    ])(
+      'skips test leaves whose pinned arguments the user config would not deliver: %j',
+      (test) => {
+        const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+        try {
+          const result = mergeUserTargetConfigurations(withTestLeaf(), {
+            test,
+          });
+          expect(result.targets!['test:net10.0:release']).toBeUndefined();
+          expect(result.targets!.test).toBeDefined();
+          expect(warn).toHaveBeenCalledWith(
+            expect.stringMatching(
+              /Cannot change how \.NET variant 'test:net10\.0:release' receives its arguments/
+            )
+          );
+        } finally {
+          warn.mockRestore();
+        }
+      }
+    );
+
+    it('keeps test leaves when the user config forwards arguments from the same directory', () => {
+      const result = mergeUserTargetConfigurations(withTestLeaf(), {
+        test: { options: { forwardAllArgs: true, cwd: '{projectRoot}' } },
+      });
+      const leaf = result.targets!['test:net10.0:release'];
+      const command = interpolateArgsIntoCommand(
+        leaf.command!,
+        normalizeRunCommandsArgs({ ...leaf.options, __unparsed__: [] }),
+        leaf.options.forwardAllArgs ?? true
+      );
+      expect(command).toBe(
+        'dotnet test --no-build --framework net10.0 --results-directory ./TestResults/net10.0/release'
+      );
+    });
+  });
+
   it('removes disabled variants and keeps independent target groups', () => {
     const result = mergeUserTargetConfigurations(project(), { build: false });
     expect(Object.keys(result.targets!)).toEqual(['test']);
@@ -717,6 +784,45 @@ describe('TFM variant integration with Nx', () => {
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining("'lib:build:net9.0' does not exist")
     );
+    warn.mockRestore();
+  });
+
+  it('propagates a removal up a chain listed consumer first', () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    const chain: ProjectConfiguration[] = ['a', 'b', 'c', 'd'].map(
+      (name, index, names) => ({
+        name,
+        root: name,
+        targets: {
+          build: { command: 'dotnet build' },
+          'build:net8.0': {
+            command: 'dotnet build {args.nxArgs}',
+            dependsOn: [
+              {
+                projects: [names[index + 1] ?? 'tail'],
+                target: 'build:net8.0',
+              },
+            ],
+            metadata: { variantOf: 'build' },
+          },
+        },
+      })
+    );
+    const tail: ProjectConfiguration = {
+      name: 'tail',
+      root: 'tail',
+      targets: { build: { command: 'dotnet build' } },
+    };
+
+    removeVariantsWithMissingReferences(
+      [...chain, tail],
+      structuredClone([...chain, tail])
+    );
+
+    for (const node of chain) {
+      expect(Object.keys(node.targets!)).toEqual(['build']);
+    }
+    expect(warn).toHaveBeenCalledTimes(4);
     warn.mockRestore();
   });
 

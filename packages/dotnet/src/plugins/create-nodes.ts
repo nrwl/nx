@@ -313,6 +313,7 @@ export function mergeUserTargetConfigurations(
  * skips a dependency on a missing target without error, so the variant would otherwise run
  * without building the reference it compiles against. Only the analyzer's reference builds
  * in `analyzed` are checked, because user prerequisites may name targets from other sources.
+ * Each removal re-checks only the variants that name a removed target.
  */
 export function removeVariantsWithMissingReferences(
   nodes: ProjectConfiguration[],
@@ -320,52 +321,75 @@ export function removeVariantsWithMissingReferences(
 ): void {
   const byName = new Map(nodes.map((node) => [node.name, node]));
   const analyzedByName = new Map(analyzed.map((node) => [node.name, node]));
-  let removed = true;
-  while (removed) {
-    removed = false;
-    for (const node of nodes) {
-      const targets = node.targets ?? {};
-      for (const [name, target] of Object.entries(targets)) {
-        if (!targets[name] || !target.metadata?.variantOf) {
-          continue;
-        }
-        const referenceBuilds = analyzedByName.get(node.name)?.targets?.[name]
-          ?.dependsOn;
-        const missing = referenceBuilds?.flatMap((dependency) =>
-          typeof dependency === 'string' || dependency.dependencies
-            ? []
-            : [dependency.projects ?? []]
-                .flat()
-                .filter(
-                  (project) =>
-                    byName.has(project) &&
-                    !byName.get(project)!.targets?.[dependency.target]
-                )
-                .map((project) => `${project}:${dependency.target}`)
-        );
-        if (!missing?.length) {
-          continue;
-        }
-        const dependents = removeWithDependents(targets, name);
-        logger.warn(
-          [
-            `Skipping '${name}' on ${node.root} because ${quoteList(missing)} does not exist.`,
-            dependents.length > 0 &&
-              `Also removed ${quoteList(dependents)} because each runs it.`,
-          ]
-            .filter(Boolean)
-            .join(' ')
-        );
-        removed = true;
+  const referenceBuilds = (node: ProjectConfiguration, name: string) =>
+    (analyzedByName.get(node.name)?.targets?.[name]?.dependsOn ?? []).flatMap(
+      (dependency) =>
+        typeof dependency === 'string' || dependency.dependencies
+          ? []
+          : [dependency.projects ?? []]
+              .flat()
+              .filter((project) => byName.has(project))
+              .map((project) => ({ project, target: dependency.target }))
+    );
+
+  const consumers = new Map<
+    string,
+    { node: ProjectConfiguration; name: string }[]
+  >();
+  const queue: { node: ProjectConfiguration; name: string }[] = [];
+  for (const node of nodes) {
+    for (const [name, target] of Object.entries(node.targets ?? {})) {
+      if (!target.metadata?.variantOf) {
+        continue;
       }
-      if (removed && node.metadata?.targetGroups) {
-        node.metadata.targetGroups = Object.fromEntries(
-          Object.entries(node.metadata.targetGroups).map(([group, names]) => [
-            group,
-            names.filter((name) => targets[name]),
-          ])
-        );
+      for (const { project, target: build } of referenceBuilds(node, name)) {
+        const key = `${project}:${build}`;
+        if (!consumers.has(key)) {
+          consumers.set(key, []);
+        }
+        consumers.get(key)!.push({ node, name });
       }
+      queue.push({ node, name });
+    }
+  }
+
+  const changed = new Set<ProjectConfiguration>();
+  for (let next = 0; next < queue.length; next++) {
+    const { node, name } = queue[next];
+    const targets = node.targets ?? {};
+    if (!targets[name]) {
+      continue;
+    }
+    const missing = referenceBuilds(node, name)
+      .filter(({ project, target }) => !byName.get(project)!.targets?.[target])
+      .map(({ project, target }) => `${project}:${target}`);
+    if (missing.length === 0) {
+      continue;
+    }
+    const dependents = removeWithDependents(targets, name);
+    logger.warn(
+      [
+        `Skipping '${name}' on ${node.root} because ${quoteList(missing)} does not exist.`,
+        dependents.length > 0 &&
+          `Also removed ${quoteList(dependents)} because each runs it.`,
+      ]
+        .filter(Boolean)
+        .join(' ')
+    );
+    changed.add(node);
+    for (const removed of [name, ...dependents]) {
+      queue.push(...(consumers.get(`${node.name}:${removed}`) ?? []));
+    }
+  }
+
+  for (const node of changed) {
+    if (node.metadata?.targetGroups) {
+      node.metadata.targetGroups = Object.fromEntries(
+        Object.entries(node.metadata.targetGroups).map(([group, names]) => [
+          group,
+          names.filter((name) => node.targets?.[name]),
+        ])
+      );
     }
   }
 }
@@ -515,6 +539,16 @@ function mergeArgsVariantTarget(
   if (replacesCommand) {
     throw new Error(
       `Cannot replace the command or executor of .NET variant '${name}'. Set tfmVariants: false to use a custom command.`
+    );
+  }
+  const changesDelivery = [options, configuration].some(
+    (values) =>
+      values?.forwardAllArgs === false ||
+      (values?.cwd !== undefined && values.cwd !== variant.options?.cwd)
+  );
+  if (changesDelivery) {
+    throw new Error(
+      `Cannot change how .NET variant '${name}' receives its arguments. Set tfmVariants: false to keep a custom forwardAllArgs or cwd.`
     );
   }
   const userArgs = [
