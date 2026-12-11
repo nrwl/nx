@@ -17,7 +17,9 @@ import { findCommandsContaining } from '../../../utils/command-references';
 import {
   findStorybookVitestConfig,
   isViteBuilderFramework,
+  minimumAddonVersion,
   setUpVitestAddon,
+  vitestAddonName,
 } from '../../../utils/vitest-addon';
 import { getConfigFilePath } from '../../convert-to-inferred/lib/utils';
 import {
@@ -115,7 +117,7 @@ export function convertProject(
     };
   }
 
-  const localVitest = findProjectLocalVitest(tree, project.root);
+  const localVitest = findProjectLocalPackage(tree, project.root, 'vitest');
   if (
     localVitest &&
     (!localVitest.version ||
@@ -125,6 +127,23 @@ export function convertProject(
     return {
       kind: 'skipped',
       reason: `@storybook/addon-vitest needs Vitest 4 or later, and the project's tests would run vitest ${localVitest.version ?? 'of an unknown version'} from "${localVitest.path}".`,
+    };
+  }
+
+  const localAddon = findProjectLocalPackage(
+    tree,
+    project.root,
+    vitestAddonName
+  );
+  if (
+    localAddon &&
+    (!localAddon.version ||
+      !valid(localAddon.version) ||
+      lt(localAddon.version, minimumAddonVersion))
+  ) {
+    return {
+      kind: 'skipped',
+      reason: `${vitestAddonName} applies ".storybook/preview" to the tests from version ${minimumAddonVersion}, and the project's tests would load ${vitestAddonName} ${localAddon.version ?? 'of an unknown version'} from "${localAddon.path}". Upgrade it to ${minimumAddonVersion} or later.`,
     };
   }
 
@@ -139,12 +158,13 @@ export function convertProject(
 
 // The copy a command run in the project root resolves before the workspace
 // root's, which the declared range covers.
-function findProjectLocalVitest(
+function findProjectLocalPackage(
   tree: Tree,
-  projectRoot: string
+  projectRoot: string,
+  packageName: string
 ): { path: string; version: string | undefined } | undefined {
   for (const directory of ancestorDirectories(projectRoot)) {
-    const path = joinPathFragments(directory, 'node_modules/vitest');
+    const path = joinPathFragments(directory, 'node_modules', packageName);
     const packageJsonPath = joinPathFragments(path, 'package.json');
     if (directory !== '' && tree.exists(packageJsonPath)) {
       const { version } = readJson(tree, packageJsonPath);

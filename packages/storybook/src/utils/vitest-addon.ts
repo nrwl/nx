@@ -37,6 +37,11 @@ import {
 
 export const vitestAddonName = '@storybook/addon-vitest';
 
+// The first addon version that applies `.storybook/preview` to the tests
+// without a setup file calling `setProjectAnnotations`. It peers the same
+// Storybook version.
+export const minimumAddonVersion = '10.3.0';
+
 // The first addon version that peers Vitest 5. The addon follows the Storybook
 // version it is installed at.
 const minimumAddonVersionForVitest5 = '10.6.1';
@@ -105,6 +110,16 @@ export function setUpVitestAddon(
       kind: 'unsupported',
       reason: 'Storybook is not installed in the workspace.',
     };
+  }
+
+  for (const packageName of ['storybook', vitestAddonName]) {
+    const version = getResolvedPackageVersion(tree, packageName);
+    if (version && lt(version, minimumAddonVersion)) {
+      return {
+        kind: 'unsupported',
+        reason: `${vitestAddonName} applies ".storybook/preview" to the tests from version ${minimumAddonVersion}, and the workspace uses ${packageName} ${version}. Upgrade ${packageName} to ${minimumAddonVersion} or later.`,
+      };
+    }
   }
 
   const declaredVitestVersion = getDependencyVersionFromPackageJson(

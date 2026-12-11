@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/schema",
   "$id": "NxStorybookConvertToVitestAddon",
   "title": "Convert Storybook interaction tests to the Vitest addon",
-  "description": "Move the interaction tests of Storybook projects that use the Vite builder from `@storybook/test-runner` to `@storybook/addon-vitest`. Leaves `@storybook/test-runner` installed. Requires Storybook 10 or later. Converts all Storybook projects by default. Pass `--project` to convert one.",
+  "description": "Move the interaction tests of Storybook projects that use the Vite builder from `@storybook/test-runner` to `@storybook/addon-vitest`. Leaves `@storybook/test-runner` installed. Requires Storybook 10.3 or later. Converts all Storybook projects by default. Pass `--project` to convert one.",
   "type": "object",
   "properties": {
     "project": {

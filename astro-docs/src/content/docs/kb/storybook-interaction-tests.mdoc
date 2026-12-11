@@ -108,7 +108,7 @@ Storybook 11 removed [`@storybook/test-runner`](https://storybook.js.org/docs/wr
 When `nx migrate` moves a workspace that uses it to Storybook 11, the migration first converts every Storybook project to `@storybook/addon-vitest`, removes `@storybook/test-runner`, and installs.
 If any project can't be converted, the migration changes no files, keeps Storybook on version 10, and lists the projects with the reason.
 
-To convert on Storybook 10 before you upgrade, run:
+To convert on Storybook 10.3 or later before you upgrade, run:
 
 ```shell
 nx g @nx/storybook:convert-to-vitest-addon
@@ -136,6 +136,9 @@ The generator and the migration skip projects they can't convert and print the r
   Convert those projects by hand.
 - Projects that would run a Vitest older than 4 from a `node_modules` folder below the workspace root.
   Upgrade that Vitest, or remove it so the workspace's Vitest runs.
+- Projects on Storybook below 10.3, or with `@storybook/addon-vitest` below 10.3.
+  Before 10.3, the addon applies `.storybook/preview` to the tests only through a setup file, which Nx doesn't write.
+  Upgrade `storybook` or `@storybook/addon-vitest`, whichever is below 10.3, to 10.3 or later.
 
 To convert a skipped project by hand, register `@storybook/addon-vitest` in its `.storybook/main.*`, add a Vitest config for its stories, and point its test target at it.
 When no project runs the test runner any more, remove `@storybook/test-runner` from `package.json` and run `nx g @nx/storybook:migrate-11`.

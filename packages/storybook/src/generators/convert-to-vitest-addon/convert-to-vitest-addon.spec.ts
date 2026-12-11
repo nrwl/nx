@@ -76,6 +76,22 @@ describe('convert-to-vitest-addon generator', () => {
   });
 
   it.each(['storybook', '@storybook/addon-vitest'])(
+    'should not convert when %s is below 10.3',
+    async (packageName) => {
+      updateJson(tree, 'package.json', (json) => {
+        json.devDependencies[packageName] = '10.2.0';
+        return json;
+      });
+      addStorybookProject('ui', '@storybook/react-vite');
+
+      await expect(convertToVitestAddonGenerator(tree, {})).rejects.toThrow(
+        `- ui: @storybook/addon-vitest applies ".storybook/preview" to the tests from version 10.3.0, and the workspace uses ${packageName} 10.2.0. Upgrade ${packageName} to 10.3.0 or later.`
+      );
+      expect(tree.exists('libs/ui/vitest.storybook.config.mts')).toBe(false);
+    }
+  );
+
+  it.each(['storybook', '@storybook/addon-vitest'])(
     'should not convert when Vitest 5 is used with %s below 10.6.1',
     async (packageName) => {
       updateJson(tree, 'package.json', (json) => {
@@ -94,7 +110,7 @@ describe('convert-to-vitest-addon generator', () => {
 
   it.each([
     { vitest: '^5.0.0', storybook: '^10.6.2' },
-    { vitest: '^4.1.0', storybook: '10.5.0' },
+    { vitest: '^4.1.0', storybook: '10.3.0' },
   ])(
     'should convert when vitest $vitest is used with storybook $storybook',
     async ({ vitest, storybook }) => {
@@ -617,6 +633,34 @@ function getAbsolutePath(_value) {
         await expect(conversion).rejects.toThrow(
           reason ??
             '- ui: @storybook/addon-vitest needs Vitest 4 or later, and the workspace uses vitest "^3.2.0 || ^4.0.0".'
+        );
+      }
+      expect(tree.exists('libs/ui/vitest.storybook.config.mts')).toBe(
+        converted
+      );
+    }
+  );
+
+  it.each([
+    { version: '10.2.0', converted: false },
+    { version: '10.3.0', converted: true },
+  ])(
+    "should convert only when the project's own @storybook/addon-vitest is 10.3 or later ($version)",
+    async ({ version, converted }) => {
+      writeJson(
+        tree,
+        'libs/ui/node_modules/@storybook/addon-vitest/package.json',
+        { version }
+      );
+      addStorybookProject('ui', '@storybook/react-vite');
+
+      const conversion = convertToVitestAddonGenerator(tree, {});
+
+      if (converted) {
+        await conversion;
+      } else {
+        await expect(conversion).rejects.toThrow(
+          `- ui: @storybook/addon-vitest applies ".storybook/preview" to the tests from version 10.3.0, and the project's tests would load @storybook/addon-vitest ${version} from "libs/ui/node_modules/@storybook/addon-vitest". Upgrade it to 10.3.0 or later.`
         );
       }
       expect(tree.exists('libs/ui/vitest.storybook.config.mts')).toBe(
