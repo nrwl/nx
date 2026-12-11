@@ -192,6 +192,10 @@ const server = createServer(async (socket) => {
 registerProcessTerminationListeners();
 
 export async function handleMessage(socket: Socket, data: Buffer) {
+  // Reply in the format the client used, errors included.
+  const mode = messageFormat(data);
+  recordClientFormat(socket, mode);
+
   if (workspaceWatcherError) {
     await respondWithErrorAndExit(
       socket,
@@ -211,9 +215,6 @@ export async function handleMessage(socket: Socket, data: Buffer) {
   resetInactivityTimeout(handleInactivityTimeout);
 
   const unparsedPayload = data;
-  // Reply in the format the client used.
-  const mode = messageFormat(unparsedPayload);
-  recordClientFormat(socket, mode);
 
   serverLogger.log(`Received raw message of length ${unparsedPayload.length}`);
 

@@ -94,8 +94,8 @@ export function serializeResult(
 }
 
 /**
- * A reply a handler serialized to JSON itself, in the client's format. The
- * native daemon client reads only MessagePack.
+ * A reply a handler serialized to JSON itself: MessagePack for a MessagePack
+ * client, which the native daemon client requires, and JSON otherwise.
  */
 export function serializedReply(
   json: string,

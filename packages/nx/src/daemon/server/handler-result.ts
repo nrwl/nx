@@ -5,7 +5,10 @@ import type {
 
 declare const serializedJson: unique symbol;
 
-/** JSON text serialized from a `T`; `handleResult` sends a string as is. */
+/**
+ * JSON text serialized from a `T`. `handleResult` sends it as is to a JSON or
+ * v8 client and re-encodes it for a MessagePack one.
+ */
 export type Serialized<T> = string & { readonly [serializedJson]: T };
 
 export function serialized<T>(value: T): Serialized<T> {

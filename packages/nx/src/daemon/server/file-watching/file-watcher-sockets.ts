@@ -5,7 +5,10 @@ import { findAllProjectNodeDependencies } from '../../../utils/project-graph-uti
 import { PromisedBasedQueue } from '../../../utils/promised-based-queue';
 import { serverLogger } from '../../logger';
 import type { FileWatcherConfig } from '../../message-types/messages';
-import { sendEmitLogMessageToSocket } from '../client-socket-context';
+import {
+  clientFormat,
+  sendEmitLogMessageToSocket,
+} from '../client-socket-context';
 import { currentProjectGraph } from '../project-graph-incremental-recomputation';
 import { handleResult } from '../server';
 import type { ChangedFile } from './changed-projects';
@@ -85,9 +88,9 @@ export function notifyFileWatcherSocketsOfError(error: Error) {
           () =>
             Promise.resolve({
               description: 'File watch error',
-              response: JSON.stringify({ watcherError: error.message }),
+              response: { watcherError: error.message },
             }),
-          'json'
+          clientFormat(socket)
         )
       )
     );
@@ -188,12 +191,9 @@ export function notifyFileWatcherSockets(
             () =>
               Promise.resolve({
                 description: 'File watch changed',
-                response: JSON.stringify({
-                  changedProjects,
-                  changedFiles,
-                }),
+                response: { changedProjects, changedFiles },
               }),
-            'json'
+            clientFormat(socket)
           );
         }
 
