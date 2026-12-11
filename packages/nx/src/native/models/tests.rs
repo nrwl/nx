@@ -27,11 +27,10 @@ fn whole_numbers_as_integers(value: Value) -> Value {
 }
 
 fn assert_round_trips<T: DeserializeOwned + Serialize>(file: &Path) {
-    let Ok(Ok(value)) =
-        std::fs::read_to_string(file).map(|text| serde_json::from_str::<Value>(&text))
-    else {
-        return;
-    };
+    let text = std::fs::read_to_string(file)
+        .unwrap_or_else(|e| panic!("{} cannot be read: {e}", file.display()));
+    let value: Value = serde_json::from_str(&text)
+        .unwrap_or_else(|e| panic!("{} is not strict JSON: {e}", file.display()));
     let typed: T = serde_json::from_value(value.clone())
         .unwrap_or_else(|e| panic!("{} does not read: {e}", file.display()));
     assert_eq!(
