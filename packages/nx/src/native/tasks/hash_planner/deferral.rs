@@ -3,9 +3,9 @@ use crate::native::tasks::hashers::{Positive, ProjectScope};
 use crate::native::tasks::plan::{Plan, kind};
 use crate::native::tasks::types::{HashInstruction, InstructionPool, TaskGraph};
 use crate::native::utils::path::parent_dirs;
+use dashmap::DashMap;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 
 /// Tasks the up-front batch must leave out because they read what a task
 /// they depend on, directly or through the chain, writes: any task with a
@@ -21,68 +21,73 @@ pub(super) fn deferred_tasks(
     pool: &InstructionPool,
     task_graph: &TaskGraph,
 ) -> HashSet<String> {
-    // The common declared plan only reads tracked files. The class mask also
-    // answers this for an entire shared dependency closure in constant time.
+    let mut outputs_by_task = HashMap::new();
+    for (id, task) in &task_graph.tasks {
+        let roots: Vec<_> = task
+            .outputs
+            .iter()
+            .filter(|o| !o.starts_with('!'))
+            .map(|o| walk_root(o))
+            .collect();
+        if !roots.is_empty() {
+            outputs_by_task.insert(id.as_str(), roots);
+        }
+    }
+    // The common declared plan only reads tracked files, and a task with no
+    // producer upstream has no output to read. The class mask also answers
+    // the first for an entire shared dependency closure in constant time.
     let disk_plans: Vec<_> = plans
-        .values()
-        .filter(|p| p.has(kind::DISK) && !p.has(kind::ALWAYS_DEFERRED))
-        .map(|p| p.only(kind::DISK))
+        .par_iter()
+        .filter(|(task_id, p)| {
+            p.has(kind::DISK)
+                && !p.has(kind::ALWAYS_DEFERRED)
+                && any_upstream_task(task_graph, task_id, |upstream| {
+                    outputs_by_task.contains_key(upstream)
+                })
+        })
+        .map(|(_, p)| p.only(kind::DISK))
         .collect();
     let mut disk_roots = HashMap::new();
-    let mut outputs_by_task = HashMap::new();
     if !disk_plans.is_empty() {
-        for (id, task) in &task_graph.tasks {
-            let roots: Vec<_> = task
-                .outputs
-                .iter()
-                .filter(|o| !o.starts_with('!'))
-                .map(|o| walk_root(o))
-                .collect();
-            if !roots.is_empty() {
-                outputs_by_task.insert(id.as_str(), roots);
-            }
-        }
         let mut all_outputs: Vec<_> = outputs_by_task.values().flatten().cloned().collect();
         all_outputs.sort_unstable();
         all_outputs.dedup();
-        if !all_outputs.is_empty() {
-            // Groups share interned globs, so resolve each glob's root once.
-            let mut overlapping: hashbrown::HashMap<*const str, Option<String>> =
-                hashbrown::HashMap::new();
-            for id in Plan::union_ids(&disk_plans) {
+        // Groups share interned globs, so resolve each glob's root once.
+        let overlapping: DashMap<(usize, usize), Option<String>> = DashMap::new();
+        disk_roots = Plan::union_ids(&disk_plans)
+            .into_par_iter()
+            .filter_map(|id| {
                 let instruction = pool.get(id);
-                if let HashInstruction::IgnoredFileSet {
+                let HashInstruction::IgnoredFileSet {
                     globs,
                     project_roots,
                     ..
                 } = instruction.value()
-                {
-                    let mut scope = None;
-                    let roots: Vec<_> = globs
-                        .iter()
-                        .filter(|g| !g.starts_with('!'))
-                        .filter_map(|g| {
-                            let root = overlapping
-                                .entry(Arc::as_ptr(g))
-                                .or_insert_with(|| {
-                                    let root = walk_root(g);
-                                    overlaps_any(&all_outputs, &root).then_some(root)
-                                })
-                                .clone()?;
-                            let scope =
-                                scope.get_or_insert_with(|| ProjectScope::new(project_roots));
-                            let skipped = Positive::parse(g)
-                                .map(|p| scope.nested_below(&p))
-                                .unwrap_or_default();
-                            Some((root, skipped))
-                        })
-                        .collect();
-                    if !roots.is_empty() {
-                        disk_roots.insert(id, roots);
-                    }
-                }
-            }
-        }
+                else {
+                    return None;
+                };
+                let mut scope = None;
+                let roots: Vec<_> = globs
+                    .iter()
+                    .filter(|g| !g.starts_with('!'))
+                    .filter_map(|g| {
+                        let root = overlapping
+                            .entry((g.as_ptr() as usize, g.len()))
+                            .or_insert_with(|| {
+                                let root = walk_root(g);
+                                overlaps_any(&all_outputs, &root).then_some(root)
+                            })
+                            .clone()?;
+                        let scope = scope.get_or_insert_with(|| ProjectScope::new(project_roots));
+                        let skipped = Positive::parse(g)
+                            .map(|p| scope.nested_below(&p))
+                            .unwrap_or_default();
+                        Some((root, skipped))
+                    })
+                    .collect();
+                (!roots.is_empty()).then_some((id, roots))
+            })
+            .collect();
     }
     plans
         .par_iter()
@@ -255,6 +260,7 @@ mod tests {
             ("web:dotdist", vec![disk("web", "dist/legacy/**")]),
             ("web:outside", vec![disk("web", "apps/web/.env.generated")]),
             ("web:outslash", vec![disk("web", "dist/apps/web/**")]),
+            ("web:alone", vec![disk("web", "dist/**")]),
             ("lib:build", vec![tracked]),
             (
                 "web:e2e",
@@ -279,6 +285,7 @@ mod tests {
             ("web:dotdist", vec![]),
             ("web:outside", vec![]),
             ("web:outslash", vec![]),
+            ("web:alone", vec![]),
             ("web:e2e", vec![]),
             ("web:codegen", vec!["apps/web/generated"]),
             ("web:serve", vec!["apps/web/d"]),
@@ -332,8 +339,9 @@ mod tests {
         // is `dist`, so it holds `dist/legacy` but not `apps/web`; an output
         // the parser rejects (`../outside`) counts as the workspace root.
         // web:lint reads a file no upstream task writes, and a `!` entry on
-        // either side is neither a read nor a write. web:e2e reads dependent
-        // task outputs, which always wait.
+        // either side is neither a read nor a write. web:alone reads `dist`
+        // but depends on no task, so nothing it reads is still to be written.
+        // web:e2e reads dependent task outputs, which always wait.
         assert_eq!(
             deferred,
             vec![
