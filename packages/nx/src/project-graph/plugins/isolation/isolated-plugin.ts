@@ -215,7 +215,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     );
 
     if (isReadTracingEnabled()) {
-      instance.loadCache = new LoadResultCache(name, index, plugin);
+      instance.loadCache = new LoadResultCache(name, index, plugin, pluginPath);
       const declared = readDeclaredManifest(
         plugin,
         moduleName,
@@ -255,7 +255,8 @@ export class IsolatedPlugin implements LoadedNxPlugin {
         new CreateDependenciesCache(
           this.name,
           this.index,
-          this.plugin
+          this.plugin,
+          this.pluginPath
         ).hasEntry())
     ) {
       return;
@@ -599,7 +600,12 @@ export class IsolatedPlugin implements LoadedNxPlugin {
 
     // Each cache is looked up and stored only while the cache is enabled, which
     // is checked per call so turning it off reaches a running daemon.
-    const cacheArgs = [this.name, this.index, this.plugin] as const;
+    const cacheArgs = [
+      this.name,
+      this.index,
+      this.plugin,
+      this.pluginPath,
+    ] as const;
     const nodesCache = loadResult.createNodesPattern
       ? new CreateNodesCache(...cacheArgs)
       : null;
