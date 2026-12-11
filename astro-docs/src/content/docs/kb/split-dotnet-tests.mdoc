@@ -72,12 +72,15 @@ what `MSTest.Sdk` 4 expects there:
 Without one of the two routes, `dotnet test` runs the project through its VSTest bridge, which
 ignores `--filter`, so every task would run the whole suite.
 
-A project that asks to split without meeting these requirements keeps its ordinary `test` target,
-and the plugin prints a message saying why.
-Other frameworks on the platform are left alone rather than given tasks that would fail when their
+A project that asks to split without meeting these requirements isn't split, and the plugin prints
+a message saying why.
+Its `test-ci` target runs the whole suite as one task, the same as `test`, so a pipeline that runs
+`test-ci` everywhere still runs every test that `test` runs.
+Other frameworks on the platform get the same treatment rather than tasks that would fail when their
 runner rejects the option.
+Discovery reads C# sources, so F# and Visual Basic test projects aren't split either.
 
-Running the whole group needs [Nx Cloud](/docs/getting-started/intro).
+Running the whole group of a split project needs [Nx Cloud](/docs/getting-started/intro).
 Nx refuses `nx test-ci` without it, because on one machine you pay process startup for every task
 without gaining agents to spread them over.
 Use the `test` target for a full local run.
@@ -110,22 +113,25 @@ It produces a task graph with thousands of entries, each running a test measured
 
 ## What still runs in one task
 
-Nested and generic test classes aren't split out, because their names have no stable command-line
-form to filter on.
-Generic test methods are excluded for the same reason under `ciSplitBy: method`.
-Those tests still run as part of the ordinary `test` target, and the plugin reports how many it left
-out while building the project graph.
+A project isn't split at all when some of its tests would have no task of their own to run in, and
+the plugin prints which tests stopped the split while building the project graph.
+These tests stop it:
 
-An abstract test class isn't split either.
-Under `ciSplitBy: class` that costs nothing, because each concrete class that derives from it gets
-its own task and runs the inherited tests.
+- Nested and generic test classes, because their names have no stable command-line form to filter on
+- Generic test methods under `ciSplitBy: method`, for the same reason
+- Under `ciSplitBy: method`, a class that inherits tests from a base class
 
-Method mode splits only the `[TestMethod]`s a class declares directly, so tests a subclass inherits
-from a base get no task of their own.
-They still run under `test`, just not in the split run.
-A subclass declaring no test method of its own is counted and reported.
-One that declares some and inherits the rest loses the inherited ones silently, so use
-`ciSplitBy: class` if your suite leans on inheritance.
+An abstract test class doesn't get a task, and doesn't stop the split.
+Under `ciSplitBy: class` each concrete class that derives from it gets its own task and runs the
+inherited tests.
+
+Method mode only gives a task to each `[TestMethod]` a class declares directly, so inherited tests
+would run in none of them.
+The plugin follows base classes through the project's own sources.
+A base class declared in another project or package could hold tests it can't see, so a class
+deriving from one stops a method split too.
+A base class in the project with no test methods of its own, such as a shared setup helper, doesn't.
+Use `ciSplitBy: class` if your suite leans on inheritance.
 
 ## What never runs
 
@@ -133,7 +139,8 @@ Some classes marked `[TestClass]` never run under any target, because MSTest its
 
 - Classes marked `[Ignore]`, and under `ciSplitBy: method`, methods marked `[Ignore]`
 - Classes that aren't `public`, unless the assembly declares `[assembly: DiscoverInternals]`
-- Classes with no test method and no base class to inherit one from
+- Classes that neither declare nor inherit a test method, such as one whose only base types are
+  interfaces
 
 The plugin gives these no task, because a task whose filter matches nothing fails.
 It reports how many it left out, so a class you expected to run shows up in that count.
@@ -233,6 +240,9 @@ The rest of the line names the cause:
 | Message says                                         | Fix                                                                     |
 | ---------------------------------------------------- | ----------------------------------------------------------------------- |
 | Splitting needs MSTest on Microsoft.Testing.Platform | Meet the [requirements](#requirements)                                  |
+| Is not a C# project                                  | None. Discovery reads C# sources only                                   |
+| No [TestClass] with tests was found                  | Check that the project's test classes are marked `[TestClass]`          |
+| Test classes or methods that the split cannot cover  | See [what still runs in one task](#what-still-runs-in-one-task)         |
 | The .NET SDK in use does not provide the C# parser   | Use an SDK that has a `Roslyn/bincore` directory                        |
 | Discovering test classes failed                      | Check the error at the end of the message                               |
 | Its test results directory resolves outside          | Move the results directory inside the workspace                         |
