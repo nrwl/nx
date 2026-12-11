@@ -4565,6 +4565,9 @@ snapshots:
                   "dependsOn": [
                     "build-deps",
                   ],
+                  "readyWhen": {
+                    "signal": true,
+                  },
                 },
               },
             },
@@ -4643,6 +4646,9 @@ snapshots:
                   "dependsOn": [
                     "build-deps",
                   ],
+                  "readyWhen": {
+                    "signal": true,
+                  },
                 },
               },
             },
@@ -4736,6 +4742,9 @@ snapshots:
                   "dependsOn": [
                     "build-deps",
                   ],
+                  "readyWhen": {
+                    "signal": true,
+                  },
                 },
               },
             },
@@ -4815,6 +4824,9 @@ snapshots:
                   "dependsOn": [
                     "build-deps",
                   ],
+                  "readyWhen": {
+                    "signal": true,
+                  },
                 },
               },
             },

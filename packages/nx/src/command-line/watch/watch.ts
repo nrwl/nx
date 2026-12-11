@@ -8,6 +8,8 @@ import { DaemonMismatchError } from '../../daemon/client/daemon-socket-messenger
 import { normalizeWatchGlobs } from '../../daemon/server/file-watching/glob-filter';
 import { output } from '../../utils/output';
 import { isErrorLike } from '../../utils/is-error-like';
+import { emitReadySignal } from '../../tasks-runner/readiness/ready-signal';
+import { CONTINUOUS_DEPENDENCY_ENV } from '../../tasks-runner/task-env';
 
 export interface WatchArguments {
   projects?: string[];
@@ -189,6 +191,17 @@ export async function watch(args: WatchArguments) {
   const command = args.command ?? '';
 
   if (!daemonClient.enabled()) {
+    // With --initialRun, dependents expect the command to have run.
+    if (process.env[CONTINUOUS_DEPENDENCY_ENV] && !args.initialRun) {
+      output.warn({
+        title:
+          'The Nx Daemon is not running, so file changes will not be watched.',
+      });
+      // Exiting would fail the tasks that depend on this one.
+      emitReadySignal();
+      setInterval(() => {}, 2 ** 30);
+      return new Promise<void>(() => {});
+    }
     output.error({
       title:
         'Daemon is not running. The watch command is not supported without the Nx Daemon.',
@@ -323,6 +336,7 @@ export async function watch(args: WatchArguments) {
       }
     }
   );
+  emitReadySignal();
   args.verbose && output.logSingleLine('watch process waiting...');
 
   // Keep the process alive while watching for file changes

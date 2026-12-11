@@ -16,11 +16,10 @@ export interface NodeScriptsPluginOptions extends ScriptPluginOptions {
    */
   binDependsOn?: string[];
   /**
-   * Target that rebuilds a project's workspace dependencies when they change.
-   * Scripts in watch mode depend on it where the project has one. Defaults to
-   * `watch-deps`.
+   * `dependsOn` for scripts in watch mode. Targets the project does not have
+   * are skipped. Defaults to `[{ "target": "watch-deps", "waitFor": "ready" }]`.
    */
-  watchDepsTargetName?: string;
+  watchDependsOn?: TargetConfiguration['dependsOn'];
 }
 
 export const createNodes = createScriptNodes<NodeScriptsPluginOptions>({
@@ -31,7 +30,10 @@ export const createNodes = createScriptNodes<NodeScriptsPluginOptions>({
     ['node', ...(watch ? ['--watch'] : []), ...shebang.args, file].join(' '),
   // `node --watch` restarts on rebuilt output, not on a dependency's sources.
   watchTarget: (options) => ({
-    dependsOn: [options?.watchDepsTargetName ?? 'watch-deps'],
+    // Waiting for the watcher keeps an edit made right after startup.
+    dependsOn: options?.watchDependsOn ?? [
+      { target: 'watch-deps', waitFor: 'ready' },
+    ],
   }),
   extraTargets: createBinTargets,
 });

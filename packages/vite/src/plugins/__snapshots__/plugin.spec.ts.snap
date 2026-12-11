@@ -63,6 +63,9 @@ exports[`@nx/vite/plugin > Library mode > should exclude serve and preview targe
               "dependsOn": [
                 "build-deps",
               ],
+              "readyWhen": {
+                "signal": true,
+              },
             },
           },
         },
@@ -264,6 +267,9 @@ exports[`@nx/vite/plugin > not root project > should create nodes 1`] = `
               "dependsOn": [
                 "build-deps",
               ],
+              "readyWhen": {
+                "signal": true,
+              },
             },
           },
         },
