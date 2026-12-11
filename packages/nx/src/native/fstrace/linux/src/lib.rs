@@ -1,6 +1,6 @@
 //! Injected into traced processes through LD_PRELOAD. Wraps libc's open family, `opendir`,
 //! `scandir`, `syscall`, the `stat`, `access`, `readlink` and `realpath` families and
-//! `rename`, and appends one line per read-open (including one that found nothing), directory
+//! `rename`, and appends one line per read-open (including one that failed), directory
 //! open, path check or rename target to $FSTRACE_OUT. Children inherit the env vars, so the whole
 //! process tree reports into the same file. `fstrace-linux` (src/launcher.rs) runs the tree
 //! under a seccomp filter that catches what bypasses libc. macOS uses `../macos.c`.
@@ -201,16 +201,16 @@ unsafe fn errno_location() -> *mut c_int {
 }
 
 /// Logs a readable open as a read, or as a listing when it opened a directory, since that is
-/// where listing one starts. An open that found nothing is a read too: the path appearing
-/// later changes what the run would see. Files the traced tree wrote are its own output, and
-/// one it wrote and then removed was a temporary file, not an input that went missing.
+/// where listing one starts. A failed open is logged by `record_failed_read`. Files the traced
+/// tree wrote are its own output, and one it wrote and then removed was a temporary file, not
+/// an input that went missing.
 unsafe fn record_open(fd: c_int, dirfd: c_int, path: *const c_char, flags: c_int) {
     if flags & libc::O_PATH != 0 {
         return;
     }
     if fd < 0 {
         if flags & libc::O_ACCMODE != libc::O_WRONLY {
-            record_failed_read(dirfd, path);
+            record_failed_read(dirfd, path, flags & libc::O_DIRECTORY != 0);
         }
         return;
     }
@@ -224,17 +224,24 @@ unsafe fn record_open(fd: c_int, dirfd: c_int, path: *const c_char, flags: c_int
     record(if listed { LISTED } else { b"" }, dirfd, path);
 }
 
-/// A readable open that failed is a read when its error is one the cache can see change: the
-/// path is missing, is not a directory, loops, is too long, exists, or is not readable by its
-/// permissions. Any other failure, such as running out of descriptors, is logged as `!failed`.
-unsafe fn record_failed_read(dirfd: c_int, path: *const c_char) {
+/// A readable open that failed is a read, or a listing when it opened a directory, when its
+/// error is one the cache can see change: the path is missing, is not a directory, loops, is
+/// too long, exists, or is not readable by its permissions. Any other failure, such as running
+/// out of descriptors, is logged as `!failed`.
+unsafe fn record_failed_read(dirfd: c_int, path: *const c_char, listing: bool) {
     let prefix = match *errno_location() {
         libc::ENOENT
         | libc::ENOTDIR
         | libc::ELOOP
         | libc::ENAMETOOLONG
         | libc::EEXIST
-        | libc::EACCES => b"" as &[u8],
+        | libc::EACCES => {
+            if listing {
+                LISTED
+            } else {
+                b"" as &[u8]
+            }
+        }
         _ => FAILED,
     };
     record(prefix, dirfd, path);
@@ -372,7 +379,7 @@ unsafe fn traced_openat(
 unsafe fn traced_fopen(path: *const c_char, mode: *const c_char) -> *mut libc::FILE {
     let f = real::fopen(path, mode);
     if f.is_null() && fopen_reads(mode) {
-        record_failed_read(libc::AT_FDCWD, path);
+        record_failed_read(libc::AT_FDCWD, path, false);
     }
     if !f.is_null() && fopen_writes(mode) {
         record(WRITTEN, libc::AT_FDCWD, path);
@@ -398,7 +405,7 @@ unsafe fn traced_opendir(path: *const c_char) -> *mut libc::DIR {
     let flags = libc::O_RDONLY | libc::O_NONBLOCK | libc::O_DIRECTORY | libc::O_CLOEXEC;
     let fd = real::open(path, flags, 0);
     if fd < 0 {
-        record_failed_read(libc::AT_FDCWD, path);
+        record_failed_read(libc::AT_FDCWD, path, true);
         return std::ptr::null_mut();
     }
     record(LISTED, libc::AT_FDCWD, path);

@@ -1,5 +1,5 @@
-// Injected through DYLD_INSERT_LIBRARIES. Records read-opens, including ones that found
-// nothing, path checks, writes and directory listings to $FSTRACE_OUT.
+// Injected through DYLD_INSERT_LIBRARIES. Records read-opens, including ones that failed,
+// path checks, writes and directory listings to $FSTRACE_OUT.
 // Binaries dyld would strip the variable from are started as ad-hoc re-signed copies kept
 // in $FSTRACE_SIP_DIR, so tracing continues below them.
 //
@@ -8,6 +8,7 @@
 // tier 3 and builds only on nightly with -Zbuild-std. Hooking open and openat also means
 // defining C-variadic functions, which stable Rust cannot do.
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <libkern/OSByteOrder.h>
@@ -128,21 +129,21 @@ static void record_listing(int fd) {
 
 static int reads(int flags) { return (flags & O_ACCMODE) != O_WRONLY && !(flags & O_DIRECTORY); }
 
-// A readable open that failed is a read when its error is one the cache can see change: the
-// path is missing, is not a directory, loops, is too long, exists, or is not readable by its
-// permissions. Any other failure, such as running out of descriptors or a privacy denial, is
-// logged as `!failed`.
-static void record_failed_read(int dirfd, const char *path) {
+// A readable open that failed is a read, or a listing when it opened a directory, when its
+// error is one the cache can see change: the path is missing, is not a directory, loops, is
+// too long, exists, or is not readable by its permissions. Any other failure, such as running
+// out of descriptors or a privacy denial, is logged as `!failed`.
+static void record_failed_read(int dirfd, const char *path, int listing) {
   int e = errno;
   int seen = e == ENOENT || e == ENOTDIR || e == ELOOP || e == ENAMETOOLONG || e == EEXIST || e == EACCES;
-  record_as(seen ? "" : "!failed ", dirfd, path);
+  record_as(!seen ? "!failed " : listing ? "!list " : "", dirfd, path);
 }
 
 // Files the traced tree wrote are its own output. One it wrote and then removed was a
 // temporary file, not an input that went missing.
 static void record_open(int fd, int dirfd, const char *path, int flags) {
   if (fd < 0) {
-    if ((flags & O_ACCMODE) != O_WRONLY) record_failed_read(dirfd, path);
+    if ((flags & O_ACCMODE) != O_WRONLY) record_failed_read(dirfd, path, (flags & O_DIRECTORY) != 0);
     return;
   }
   if (reads(flags)) record(dirfd, path);
@@ -512,10 +513,25 @@ static int my_openat(int dirfd, const char *path, int flags, ...) {
 
 static FILE *my_fopen(const char *path, const char *mode) {
   FILE *f = fopen(path, mode);
-  if (!f && mode && (mode[0] == 'r' || strchr(mode, '+'))) record_failed_read(AT_FDCWD, path);
+  if (!f && mode && (mode[0] == 'r' || strchr(mode, '+'))) record_failed_read(AT_FDCWD, path, 0);
   if (f && mode && (mode[0] == 'r' || strchr(mode, '+'))) record(AT_FDCWD, path);
   if (f && mode && (mode[0] != 'r' || strchr(mode, '+'))) record_as("!write ", AT_FDCWD, path);
   return f;
+}
+
+// libc opens the directory for opendir and scandir inside its own image, past `my_open`, so a
+// listing refused at the open is logged here. One that opens is logged as its entries are read.
+static DIR *my_opendir(const char *path) {
+  DIR *d = opendir(path);
+  if (!d) record_failed_read(AT_FDCWD, path, 1);
+  return d;
+}
+
+static int my_scandir(const char *path, struct dirent ***out, int (*select)(const struct dirent *),
+                      int (*compare)(const struct dirent **, const struct dirent **)) {
+  int n = scandir(path, out, select, compare);
+  if (n < 0) record_failed_read(AT_FDCWD, path, 1);
+  return n;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -657,6 +673,8 @@ __attribute__((used, section("__DATA,__interpose"))) static const interpose_t in
     {(const void *)my_open, (const void *)open},
     {(const void *)my_openat, (const void *)openat},
     {(const void *)my_fopen, (const void *)fopen},
+    {(const void *)my_opendir, (const void *)opendir},
+    {(const void *)my_scandir, (const void *)scandir},
     {(const void *)my_execve, (const void *)execve},
     {(const void *)my_posix_spawn, (const void *)posix_spawn},
     {(const void *)my_posix_spawnp, (const void *)posix_spawnp},
