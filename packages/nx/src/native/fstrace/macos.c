@@ -338,6 +338,13 @@ static const char *exec_source(const char *path, char *buf, size_t n) {
   return buf;
 }
 
+// The kernel checks `path` when it execs it, but not when the exec is redirected to a copy,
+// so a redirect asks first and fingerprints the permission it depends on.
+static int executable(const char *path) {
+  record_as("!probe ", AT_FDCWD, path);
+  return access(path, X_OK) == 0;
+}
+
 typedef struct {
   char target[PATH_MAX];
   char interp[PATH_MAX];
@@ -353,7 +360,7 @@ static int plan_exec(const char *path, char *const argv[], exec_plan *plan) {
   size_t tn = sizeof plan->target;
   if (read_shebang(path, interp, sizeof plan->interp, arg, sizeof plan->arg)) {
     record(AT_FDCWD, path);
-    if (!is_restricted(interp)) return 0;
+    if (!is_restricted(interp) || !executable(path)) return 0;
     char shell[PATH_MAX];
     if (sip_copy(exec_source(interp, shell, sizeof shell), target, tn) != 0) {
       record_untraced(interp);
@@ -371,7 +378,7 @@ static int plan_exec(const char *path, char *const argv[], exec_plan *plan) {
     plan->argv = v;
     return 1;
   }
-  if (!is_restricted(path)) return 0;
+  if (!is_restricted(path) || !executable(path)) return 0;
   struct stat st;
   // A copy drops setuid, which would change what the program does, so it runs untraced.
   char shell[PATH_MAX];
