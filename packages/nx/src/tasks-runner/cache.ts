@@ -109,6 +109,10 @@ export function batchOutputPathForKey(key: string): string {
 const DEFAULT_REMOTE_CACHE_RETRIEVE_CONCURRENCY = 10;
 const MAX_REMOTE_CACHE_RETRIEVE_CONCURRENCY = 16;
 
+// Names this process's cache pins, so its unpins leave pins held by another
+// process, such as an upload the Nx daemon finishes after the run.
+const PIN_HOLDER = `nx:${process.pid}`;
+
 export function remoteCacheRetrieveConcurrency(
   parallel: number | undefined
 ): number {
@@ -306,9 +310,9 @@ export class DbCache {
     code: number
   ) {
     const hash = getTaskHash(task);
-    // Pin before the write, because another task's put can evict this entry
-    // for size while its upload is still reading it.
-    this.cache.pin(hash);
+    // Pin before the write, because a put in this or another Nx process can
+    // evict this entry for size while its upload is still reading it.
+    this.cache.pin([hash], PIN_HOLDER);
     try {
       const { expandedOutputs, files, outputsBelowALink } = await tryAndRetry(
         async () => this.cache.put(hash, terminalOutput, outputs, code)
@@ -353,7 +357,7 @@ export class DbCache {
 
       return files;
     } finally {
-      this.cache.unpin(hash);
+      this.cache.unpin([hash], PIN_HOLDER);
     }
   }
 

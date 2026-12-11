@@ -167,8 +167,9 @@ describe('remote cache failures', () => {
     await cache.put(task, 'output', [], 0);
 
     expect(calls).toEqual(['pin', 'put', 'store', 'unpin']);
-    expect(nativeCache.pin).toHaveBeenCalledWith('hash1');
-    expect(nativeCache.unpin).toHaveBeenCalledWith('hash1');
+    const [[hashes, holder]] = nativeCache.pin.mock.calls;
+    expect(hashes).toEqual(['hash1']);
+    expect(nativeCache.unpin).toHaveBeenCalledWith(['hash1'], holder);
   });
 
   it('should unpin the entry when the local write fails', async () => {
@@ -179,7 +180,10 @@ describe('remote cache failures', () => {
 
     await expect(cache.put(task, 'output', [], 0)).rejects.toThrow();
 
-    expect(nativeCache.unpin).toHaveBeenCalledWith('hash1');
+    expect(nativeCache.unpin).toHaveBeenCalledWith(
+      ['hash1'],
+      expect.any(String)
+    );
   });
 });
 
