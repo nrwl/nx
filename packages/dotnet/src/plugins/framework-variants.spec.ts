@@ -724,14 +724,15 @@ describe('TFM variant integration with Nx', () => {
             release: { args: ['-p:ContinuousIntegrationBuild=true'] },
           },
         },
-        publish: { options: { args: ['--framework', 'net10.0'] } },
+        publish: { options: { args: ['--verbosity', 'minimal'] } },
       });
 
       expect(result.targets!['publish:net10.0']).toBeUndefined();
+      expect(result.targets!['publish:netstandard2.1']).toBeUndefined();
       expect(result.targets!.publish.command).toBe('dotnet publish');
       expect(result.targets!.publish.options.args).toEqual([
-        '--framework',
-        'net10.0',
+        '--verbosity',
+        'minimal',
       ]);
     });
 
