@@ -20,6 +20,7 @@ import type { PreTasksExecutionContext } from '../../project-graph/plugins/publi
 import type { MaybeStubbedPostTasksExecutionContext } from '../../project-graph/plugins/task-results-stub';
 import { getPluginResolveConditionNodeArgs } from '../../plugins/js/utils/typescript';
 import { adoptDaemonProjectGraph } from '../../native/transform-objects';
+import { preventRecursionInGraphConstruction } from '../../project-graph/prevent-recursion';
 import type { ConfigurationSourceMaps } from '../../project-graph/utils/project-configuration/source-maps';
 import { isSandbox } from '../../utils/is-sandbox';
 import { output } from '../../utils/output';
@@ -205,6 +206,7 @@ export class NativeDaemonClient implements DaemonClient {
     config: FileWatcherConfig,
     callback: SubscriptionCallback<FileWatcherChanges>
   ): Promise<UnregisterCallback> {
+    preventRecursionInGraphConstruction();
     try {
       return await withGraphSpinner((spinner) =>
         this.subscribe((b) =>
