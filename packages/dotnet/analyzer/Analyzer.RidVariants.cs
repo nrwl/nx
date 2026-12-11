@@ -58,6 +58,11 @@ public static partial class Analyzer
             evaluated[framework.TargetFramework] = runtimes;
         }
 
+        if (evaluated.Count == 0)
+        {
+            return frameworks;
+        }
+
         var selection = plan.Selections[projectPath];
         var allItemFiles = selection.Frameworks
             .SelectMany(tfm => new[] { "Debug", "Release" }.Select(configuration =>

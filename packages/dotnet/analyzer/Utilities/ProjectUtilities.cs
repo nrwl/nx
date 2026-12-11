@@ -36,7 +36,7 @@ public static class ProjectUtilities
     }
 
     /// <summary>
-    /// Picks the inner build that supplies a project's shared properties: the first
+    /// Picks the framework whose inner build supplies a project's shared properties: the first
     /// <c>TargetFrameworks</c> entry as written, else the ordinally lowest evaluated
     /// framework. MSBuild's graph node order differs between processes, so it must
     /// not decide this.
