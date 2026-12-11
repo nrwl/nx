@@ -1,11 +1,11 @@
 import {
   getProjects,
-  joinPathFragments,
   readJson,
   readNxJson,
-  type TargetConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
 
 /**
  * Names the targets, `targetDefaults` entries and package.json scripts whose

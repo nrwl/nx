@@ -1,13 +1,14 @@
 import {
   addDependenciesToPackageJson,
-  detectPackageManager,
   formatFiles,
+} from '@nx/devkit/generators';
+import {
+  detectPackageManager,
   getPackageManagerCommand,
-  joinPathFragments,
-  logger,
   type ProjectConfiguration,
-} from '@nx/devkit';
-import { FsTree, flushChanges } from '@nx/devkit/internal';
+} from '@nx/devkit/workspace';
+import { joinPathFragments, logger } from '@nx/devkit/utils';
+import { FsTree, flushChanges } from '@nx/devkit/internals/generators';
 import { execSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';

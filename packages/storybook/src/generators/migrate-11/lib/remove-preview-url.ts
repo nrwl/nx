@@ -1,15 +1,16 @@
 import {
   getProjects,
-  joinPathFragments,
-  logger,
-  type PluginConfiguration,
   readNxJson,
-  type TargetConfiguration,
   type Tree,
   updateNxJson,
   updateProjectConfiguration,
-} from '@nx/devkit';
-import { findPluginForConfigFile } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { joinPathFragments, logger } from '@nx/devkit/utils';
+import {
+  type PluginConfiguration,
+  type TargetConfiguration,
+} from '@nx/devkit/workspace';
+import { findPluginForConfigFile } from '@nx/devkit/internals/graph-plugins';
 import { findCommandsContaining } from '../../../utils/command-references';
 import { getConfigFilePath } from '../../convert-to-inferred/lib/utils';
 

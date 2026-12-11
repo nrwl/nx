@@ -1,4 +1,5 @@
-import { output, type Tree } from '@nx/devkit';
+import { output } from '@nx/devkit/utils';
+import { type Tree } from '@nx/devkit/generators';
 import { migrateToStorybook11 } from '../../generators/migrate-11/migrate-11';
 
 // Storybook picks automigrations by comparing the installed version with its

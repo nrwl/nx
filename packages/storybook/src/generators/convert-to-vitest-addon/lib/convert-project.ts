@@ -1,16 +1,17 @@
 import {
   getProjects,
   globAsync,
-  joinPathFragments,
-  logger,
   readJson,
-  type ProjectConfiguration,
-  type TargetConfiguration,
   type Tree,
   updateJson,
   updateProjectConfiguration,
-} from '@nx/devkit';
-import { findPluginForConfigFile } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { joinPathFragments, logger } from '@nx/devkit/utils';
+import {
+  type ProjectConfiguration,
+  type TargetConfiguration,
+} from '@nx/devkit/workspace';
+import { findPluginForConfigFile } from '@nx/devkit/internals/graph-plugins';
 import { lt, valid } from 'semver';
 import { parseStorybookFramework } from '../../../utils/utilities';
 import { findCommandsContaining } from '../../../utils/command-references';
