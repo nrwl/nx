@@ -101,25 +101,27 @@ impl Lifecycle {
         )
     }
 
-    pub fn enter(&mut self, hook: PluginHook) -> Result<(), String> {
+    /// A standalone call opens a session of its own, for a hook whose phase's
+    /// other hooks will not follow.
+    pub fn enter(&mut self, hook: PluginHook, standalone: bool) -> Result<(), String> {
         let phase = hook.phase();
         let first = match self.hooks_in(phase) {
             Some(hooks) if hooks.contains(&hook) => hooks[0],
             _ => return Err(self.not_registered(hook)),
         };
-        if hook == first {
+        if standalone || hook == first {
             *self.sessions.entry(phase).or_default() += 1;
         }
         Ok(())
     }
 
     /// Whether the worker should shut down now that `hook` returned.
-    pub fn exit(&mut self, hook: PluginHook) -> Result<bool, String> {
+    pub fn exit(&mut self, hook: PluginHook, standalone: bool) -> Result<bool, String> {
         let phase = hook.phase();
         let Some(hooks) = self.hooks_in(phase) else {
             return Err(self.not_registered(hook));
         };
-        if hooks.last() != Some(&hook) {
+        if !standalone && hooks.last() != Some(&hook) {
             return Ok(false);
         }
         let count = self.sessions.entry(phase).or_default();
@@ -175,49 +177,49 @@ mod tests {
     #[test]
     fn a_graph_only_plugin_shuts_down_after_its_last_graph_hook() {
         let mut lifecycle = Lifecycle::new(&[CreateNodes, CreateDependencies]);
-        lifecycle.enter(CreateNodes).unwrap();
-        assert_eq!(lifecycle.exit(CreateNodes), Ok(false));
-        lifecycle.enter(CreateDependencies).unwrap();
-        assert_eq!(lifecycle.exit(CreateDependencies), Ok(true));
+        lifecycle.enter(CreateNodes, false).unwrap();
+        assert_eq!(lifecycle.exit(CreateNodes, false), Ok(false));
+        lifecycle.enter(CreateDependencies, false).unwrap();
+        assert_eq!(lifecycle.exit(CreateDependencies, false), Ok(true));
     }
 
     #[test]
     fn a_plugin_with_task_hooks_stays_up_after_the_graph() {
         let mut lifecycle = Lifecycle::new(&[CreateNodes, PostTasksExecution]);
-        lifecycle.enter(CreateNodes).unwrap();
-        assert_eq!(lifecycle.exit(CreateNodes), Ok(false));
-        lifecycle.enter(PostTasksExecution).unwrap();
-        assert_eq!(lifecycle.exit(PostTasksExecution), Ok(true));
+        lifecycle.enter(CreateNodes, false).unwrap();
+        assert_eq!(lifecycle.exit(CreateNodes, false), Ok(false));
+        lifecycle.enter(PostTasksExecution, false).unwrap();
+        assert_eq!(lifecycle.exit(PostTasksExecution, false), Ok(true));
     }
 
     #[test]
     fn overlapping_sessions_wait_for_the_last_caller() {
         let mut lifecycle = Lifecycle::new(&[CreateNodes]);
-        lifecycle.enter(CreateNodes).unwrap();
-        lifecycle.enter(CreateNodes).unwrap();
+        lifecycle.enter(CreateNodes, false).unwrap();
+        lifecycle.enter(CreateNodes, false).unwrap();
         assert_eq!(lifecycle.sessions(PluginPhase::Graph), 2);
-        assert_eq!(lifecycle.exit(CreateNodes), Ok(false));
-        assert_eq!(lifecycle.exit(CreateNodes), Ok(true));
+        assert_eq!(lifecycle.exit(CreateNodes, false), Ok(false));
+        assert_eq!(lifecycle.exit(CreateNodes, false), Ok(true));
     }
 
     #[test]
     fn refuses_hooks_the_plugin_did_not_register() {
         let mut lifecycle = Lifecycle::new(&[CreateNodes]);
         assert_eq!(
-            lifecycle.enter(CreateMetadata),
+            lifecycle.enter(CreateMetadata, false),
             Err(
                 "Hook \"createMetadata\" is not registered for this plugin. Registered phases: graph"
                     .into()
             )
         );
-        assert!(lifecycle.exit(PreTasksExecution).is_err());
+        assert!(lifecycle.exit(PreTasksExecution, false).is_err());
     }
 
     #[test]
     fn refuses_an_exit_without_an_entry() {
         let mut lifecycle = Lifecycle::new(&[CreateNodes]);
         assert_eq!(
-            lifecycle.exit(CreateNodes),
+            lifecycle.exit(CreateNodes, false),
             Err("Mismatched exitHook call for phase \"graph\". No active sessions.".into())
         );
     }
@@ -231,16 +233,49 @@ mod tests {
     #[test]
     fn an_aborted_phase_closes_only_an_open_session() {
         let mut lifecycle = Lifecycle::new(&[CreateNodes, CreateDependencies]);
-        lifecycle.enter(CreateNodes).unwrap();
-        lifecycle.exit(CreateNodes).unwrap();
+        lifecycle.enter(CreateNodes, false).unwrap();
+        lifecycle.exit(CreateNodes, false).unwrap();
         assert!(lifecycle.notify_phase_aborted(PluginPhase::Graph, CreateNodes));
         assert_eq!(lifecycle.sessions(PluginPhase::Graph), 0);
 
         // The last hook already closed its session.
-        lifecycle.enter(CreateNodes).unwrap();
-        lifecycle.enter(CreateDependencies).unwrap();
-        lifecycle.exit(CreateDependencies).unwrap();
+        lifecycle.enter(CreateNodes, false).unwrap();
+        lifecycle.enter(CreateDependencies, false).unwrap();
+        lifecycle.exit(CreateDependencies, false).unwrap();
         assert!(!lifecycle.notify_phase_aborted(PluginPhase::Graph, CreateDependencies));
         assert!(!lifecycle.notify_phase_aborted(PluginPhase::PreTask, CreateNodes));
+    }
+
+    #[test]
+    fn a_standalone_call_opens_and_closes_its_own_session() {
+        let mut lifecycle = Lifecycle::new(&[CreateNodes, CreateDependencies, CreateMetadata]);
+        lifecycle.enter(CreateNodes, true).unwrap();
+        assert_eq!(lifecycle.sessions(PluginPhase::Graph), 1);
+        assert_eq!(lifecycle.exit(CreateNodes, true), Ok(true));
+        assert_eq!(lifecycle.sessions(PluginPhase::Graph), 0);
+
+        lifecycle.enter(CreateDependencies, true).unwrap();
+        assert_eq!(lifecycle.sessions(PluginPhase::Graph), 1);
+        assert_eq!(lifecycle.exit(CreateDependencies, true), Ok(true));
+    }
+
+    #[test]
+    fn a_standalone_call_leaves_another_session_open() {
+        let mut lifecycle = Lifecycle::new(&[CreateNodes, CreateDependencies]);
+        lifecycle.enter(CreateNodes, false).unwrap();
+        lifecycle.exit(CreateNodes, false).unwrap();
+        lifecycle.enter(CreateNodes, true).unwrap();
+        assert_eq!(lifecycle.exit(CreateNodes, true), Ok(false));
+        assert_eq!(lifecycle.sessions(PluginPhase::Graph), 1);
+        lifecycle.enter(CreateDependencies, false).unwrap();
+        assert_eq!(lifecycle.exit(CreateDependencies, false), Ok(true));
+    }
+
+    #[test]
+    fn a_standalone_call_keeps_a_worker_a_later_phase_needs() {
+        let mut lifecycle = Lifecycle::new(&[CreateNodes, CreateDependencies, PostTasksExecution]);
+        lifecycle.enter(CreateNodes, true).unwrap();
+        assert_eq!(lifecycle.exit(CreateNodes, true), Ok(false));
+        assert_eq!(lifecycle.sessions(PluginPhase::Graph), 0);
     }
 }

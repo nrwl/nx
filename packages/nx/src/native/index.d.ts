@@ -227,7 +227,7 @@ export declare class NativePluginWorkerHost {
   get alive(): boolean
   get pid(): number | null
   load(spawn: PluginWorkerSpawn): Promise<PluginWorkerLoadResult>
-  createNodes(configFiles: Array<string>, context: import('../project-graph/plugins/public-api').CreateNodesContext, spawn?: PluginWorkerSpawn | undefined | null): Promise<Array<readonly [plugin: string, file: string, result: import('../project-graph/plugins/public-api').CreateNodesResult]> | null>
+  createNodes(configFiles: Array<string>, context: import('../project-graph/plugins/public-api').CreateNodesContext, options?: PluginHookCallOptions | undefined | null, spawn?: PluginWorkerSpawn | undefined | null): Promise<Array<readonly [plugin: string, file: string, result: import('../project-graph/plugins/public-api').CreateNodesResult]> | null>
   createDependencies(context: import('../project-graph/plugins/public-api').CreateDependenciesContext, spawn?: PluginWorkerSpawn | undefined | null): Promise<Array<import('../project-graph/project-graph-builder').RawProjectGraphDependency> | null>
   createMetadata(graph: import('../config/project-graph').ProjectGraph, context: import('../project-graph/plugins/public-api').CreateMetadataContext, spawn?: PluginWorkerSpawn | undefined | null): Promise<import('../project-graph/plugins/public-api').ProjectsMetadata | null>
   preTasksExecution(context: import('../project-graph/plugins/public-api').PreTasksExecutionContext, spawn?: PluginWorkerSpawn | undefined | null): Promise<Record<string, string> | null>
@@ -1585,6 +1585,14 @@ export declare const enum PluginHook {
   CreateMetadata = 'createMetadata',
   PreTasksExecution = 'preTasksExecution',
   PostTasksExecution = 'postTasksExecution',
+}
+
+export interface PluginHookCallOptions {
+  /**
+   * Run the hook as a phase session of its own, for when the phase's other
+   * hooks will not follow.
+   */
+  standalone?: boolean
 }
 
 /**

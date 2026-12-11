@@ -139,9 +139,10 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
     if (loaded.createNodesPattern) {
       self.createNodes = [
         loaded.createNodesPattern,
-        (configFiles, context) =>
+        (configFiles, context, options) =>
           this.hook(
-            (spawn) => this.host.createNodes(configFiles, context, spawn),
+            (spawn) =>
+              this.host.createNodes(configFiles, context, options, spawn),
             []
           ),
       ];
