@@ -60,6 +60,7 @@ impl UltracacheConfigurationStore {
         for (id, entry) in entries {
             set.add_legacy(id, entry.inputs);
         }
+        set.hash_folder_state = options.hash_folder_state.unwrap_or(false);
         self.publish(options.requested_commit, set, None)
     }
 
@@ -134,6 +135,10 @@ impl UltracacheConfigurationStore {
 
 // Older Nx clients keep reading and writing the two original tables. Keeping
 // compact versions separate prevents those clients from opening a partial set.
+// A version in the original tables never hashes the folder state: those
+// clients predate it. The switch belongs to a compact version, and each
+// import publishes a new one with its own `fetched_at`, so one
+// (commit, fetched_at) pin never mixes the two.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS io_snapshot_versions (
     commit_sha TEXT NOT NULL, fetched_at INTEGER NOT NULL, tasks INTEGER NOT NULL,
@@ -162,20 +167,30 @@ CREATE TABLE IF NOT EXISTS io_snapshot_compact_globs (
 CREATE TABLE IF NOT EXISTS io_snapshot_compact_manifests (
     version INTEGER PRIMARY KEY, manifest_sha TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS io_snapshot_compact_features (
+    version INTEGER NOT NULL, feature TEXT NOT NULL,
+    PRIMARY KEY (version, feature)
+) WITHOUT ROWID;
 ";
 
 // `get` hands out a set for the first half of this, which leaves a run the rest.
 const RETENTION_MILLIS: i64 = 24 * 60 * 60 * 1000;
 
-const DELETE_EXPIRED: [&str; 7] = [
+const DELETE_EXPIRED: [&str; 8] = [
     "DELETE FROM io_snapshot_compact_globs WHERE version IN (SELECT id FROM io_snapshot_compact_versions WHERE fetched_at < ?1)",
     "DELETE FROM io_snapshot_compact_artifacts WHERE version IN (SELECT id FROM io_snapshot_compact_versions WHERE fetched_at < ?1)",
     "DELETE FROM io_snapshot_compact_tasks WHERE version IN (SELECT id FROM io_snapshot_compact_versions WHERE fetched_at < ?1)",
+    "DELETE FROM io_snapshot_compact_features WHERE version IN (SELECT id FROM io_snapshot_compact_versions WHERE fetched_at < ?1)",
     "DELETE FROM io_snapshot_compact_manifests WHERE version IN (SELECT id FROM io_snapshot_compact_versions WHERE fetched_at < ?1)",
     "DELETE FROM io_snapshot_compact_versions WHERE fetched_at < ?1",
     "DELETE FROM io_snapshot_entries WHERE (commit_sha, fetched_at) IN (SELECT commit_sha, fetched_at FROM io_snapshot_versions WHERE fetched_at < ?1)",
     "DELETE FROM io_snapshot_versions WHERE fetched_at < ?1",
 ];
+
+/// The `io_snapshot_compact_features` row of a version whose manifest set
+/// `hashFolderState`. A separate table, so older Nx versions sharing the
+/// database keep reading and writing versions as before.
+const FOLDER_STATE: &str = "hashFolderState";
 
 fn integers(ids: impl Iterator<Item = u32>) -> Rc<Vec<Value>> {
     Rc::new(ids.map(|id| Value::Integer(id.into())).collect())
@@ -252,6 +267,12 @@ impl UltracacheConfigurationStore {
             for (task, artifact) in &set.tasks {
                 insert_task.execute(params![version, task, artifact])?;
             }
+            if set.hash_folder_state {
+                conn.execute(
+                    "INSERT INTO io_snapshot_compact_features VALUES (?1, ?2)",
+                    params![version, FOLDER_STATE],
+                )?;
+            }
             // The clock, not `fetched_at`: a row dated in the future pushes that past now.
             let expired = now - RETENTION_MILLIS;
             for delete in DELETE_EXPIRED {
@@ -268,11 +289,12 @@ impl UltracacheConfigurationStore {
             },
             self.clone(),
             Some(version),
+            set.hash_folder_state,
         ))
     }
 
     fn open(&self, commit: String, fetched_at: Option<i64>) -> Option<UltracacheConfigurations> {
-        let (version, fetched_at, tasks, ambiguous) = self.db.lock().unwrap().query_row(
+        let (version, fetched_at, tasks, ambiguous, folder_state) = self.db.lock().unwrap().query_row(
             "WITH newest AS (
                 SELECT id, fetched_at, tasks FROM (
                     SELECT id, fetched_at, tasks FROM io_snapshot_compact_versions WHERE commit_sha = ?1
@@ -281,9 +303,11 @@ impl UltracacheConfigurationStore {
              )
              SELECT id, fetched_at, tasks, id IS NOT NULL AND EXISTS (
                 SELECT 1 FROM io_snapshot_versions WHERE commit_sha = ?1 AND fetched_at = newest.fetched_at
+             ), EXISTS (
+                SELECT 1 FROM io_snapshot_compact_features WHERE version = newest.id AND feature = ?3
              ) FROM newest",
-            params![commit, fetched_at],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get::<_, bool>(3)?)),
+            params![commit, fetched_at, FOLDER_STATE],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get::<_, bool>(3)?, row.get::<_, bool>(4)?)),
         ).inspect_err(|err| debug!("ultracache: unreadable configurations for {commit}: {err}")).ok()??;
         // An older writer can still pick its own timestamp. A worker cannot
         // distinguish two versions with the same public pin.
@@ -299,6 +323,7 @@ impl UltracacheConfigurationStore {
             },
             self.clone(),
             version,
+            folder_state,
         ))
     }
 

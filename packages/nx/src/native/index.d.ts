@@ -564,7 +564,7 @@ export interface AffectedTaskExplanation {
   taskInputMatches: Record<string, Array<number>>
 }
 
-export declare function affectedTasks(projectGraph: ExternalObject<ProjectGraph>, hashPlans: ExternalObject<Record<string, Array<HashInstruction>>>, taskGraph: TaskGraph, changedFiles: Array<string>, options: AffectedTasksOptions): AffectedTaskSelection
+export declare function affectedTasks(projectGraph: ExternalObject<ProjectGraph>, hashPlans: ExternalObject<Record<string, Array<HashInstruction>>>, taskGraph: TaskGraph, changedFiles: Array<string>, options: AffectedTasksOptions, projectFiles?: ExternalObject<Record<string, Array<FileData>>> | undefined | null): AffectedTaskSelection
 
 export interface AffectedTaskSelection {
   /** Every affected task, sorted. */
@@ -623,6 +623,12 @@ export interface AffectedTasksOptions {
   selectivelyHashTsConfig: boolean
   /** Whether to return why each task was reached, for `--explain`. */
   explain: boolean
+  /**
+   * Whether each changed file was added, edited or deleted, keyed by its
+   * path as in the changed files. Unset when the files were named rather
+   * than diffed (`--files`, `--stdin`): the folder-state check then guesses.
+   */
+  changedFileStatuses?: Record<string, 'added' | 'modified' | 'deleted'>
 }
 
 export interface BatchInfo {
@@ -689,6 +695,13 @@ export interface ChangeBatch {
   createdFiles: Array<FileData>
   updatedFiles: Array<FileData>
   deletedFiles: Array<string>
+}
+
+/** How git saw a changed file between the two ends of the diff. */
+export declare const enum ChangedFileStatus {
+  Added = 'added',
+  Modified = 'modified',
+  Deleted = 'deleted',
 }
 
 export declare function closeDbConnection(connection: ExternalObject<NxDbConnection>): void
@@ -1587,6 +1600,13 @@ export interface TaskUltracacheSettings {
    * `.nxignore` exclude, such as dependency outputs. Defaults to `true`.
    */
   includeUnstableFiles?: boolean
+  /**
+   * Never hash the folder state of the task's project beside its
+   * Ultracache configuration, even when Nx Cloud asks for it. For projects
+   * where files come and go without changing what the task does. Defaults
+   * to `false`.
+   */
+  excludeFolderStateHash?: boolean
 }
 
 export interface TerminalOutputRecord {
@@ -1627,6 +1647,11 @@ export interface UltracacheConfigurationImportOptions {
   requestedCommit: string
   /** `Record<taskId, { commit, inputs, outputs }>` as JSON. */
   configurationsJson: string
+  /**
+   * Hash the folder state of each task's project beside its configuration, as a
+   * manifest's `hashFolderState` does. Defaults to `false`.
+   */
+  hashFolderState?: boolean
 }
 
 /** What was resolved for a commit; stored beside its entries. */

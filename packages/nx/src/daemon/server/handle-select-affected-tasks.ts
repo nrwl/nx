@@ -19,7 +19,7 @@ export async function handleSelectAffectedTasks(
   request: AffectedTasksRequest,
   socket: Socket
 ): Promise<HandlerResult> {
-  const { error, projectGraph } =
+  const { error, projectGraph, rustReferences } =
     await getCachedSerializedProjectGraphPromise(socket);
   if (error) {
     throw error;
@@ -37,6 +37,7 @@ export async function handleSelectAffectedTasks(
         ultracacheConfigurations: getUltracacheConfigurationsForVersion(
           request.ultracacheConfigurationsVersion
         ),
+        projectFiles: rustReferences?.projectFiles,
       }
     );
 
