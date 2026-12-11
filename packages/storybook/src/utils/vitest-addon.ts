@@ -8,6 +8,7 @@ import {
 } from '@nx/devkit';
 import {
   getResolvedPackageVersion,
+  getSatisfyingInstalledPackageVersion,
   hasParseErrors,
   type SourceFileChecker,
   type SourceFileSymbol,
@@ -130,6 +131,18 @@ export function setUpVitestAddon(
     }
   }
 
+  // The provider peers the exact Vitest version, which an `npm:` alias, a tag
+  // or a URL spec doesn't give.
+  const providerVersion = validRange(vitestVersion)
+    ? vitestVersion
+    : getSatisfyingInstalledPackageVersion(tree, 'vitest', vitestVersion);
+  if (!providerVersion) {
+    return {
+      kind: 'unsupported',
+      reason: `@vitest/browser-playwright must match the installed Vitest version, and no installed vitest matches the workspace's "${vitestVersion}". Install your dependencies first.`,
+    };
+  }
+
   const mainConfig = tree.read(mainConfigPath, 'utf-8')!;
   const viteConfigPath = readViteConfigPath(mainConfig);
   if (viteConfigPath === undefined) {
@@ -167,8 +180,7 @@ export function setUpVitestAddon(
     devDependencies: {
       [vitestAddonName]: storybookVersion,
       vitest: vitestVersion,
-      // Peers the exact vitest version, so it follows vitest's range.
-      '@vitest/browser-playwright': vitestVersion,
+      '@vitest/browser-playwright': providerVersion,
       playwright: playwrightVersion,
     },
   };

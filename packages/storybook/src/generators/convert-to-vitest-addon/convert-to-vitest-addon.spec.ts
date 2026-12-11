@@ -110,6 +110,33 @@ describe('convert-to-vitest-addon generator', () => {
     }
   );
 
+  it('should install the browser provider at the installed Vitest version when vitest is an npm alias', async () => {
+    updateJson(tree, 'package.json', (json) => {
+      json.devDependencies.vitest = 'npm:vitest@^4.1.0';
+      return json;
+    });
+    writeJson(tree, 'node_modules/vitest/package.json', { version: '4.1.3' });
+    addStorybookProject('ui', '@storybook/react-vite');
+
+    await convertToVitestAddonGenerator(tree, {});
+
+    const { devDependencies } = readJson(tree, 'package.json');
+    expect(devDependencies['@vitest/browser-playwright']).toBe('4.1.3');
+  });
+
+  it('should not convert when vitest is an npm alias that is not installed', async () => {
+    updateJson(tree, 'package.json', (json) => {
+      json.devDependencies.vitest = 'npm:vitest@^4.1.0';
+      return json;
+    });
+    addStorybookProject('ui', '@storybook/react-vite');
+
+    await expect(convertToVitestAddonGenerator(tree, {})).rejects.toThrow(
+      `- ui: @vitest/browser-playwright must match the installed Vitest version, and no installed vitest matches the workspace's "npm:vitest@^4.1.0". Install your dependencies first.`
+    );
+    expect(tree.exists('libs/ui/vitest.storybook.config.mts')).toBe(false);
+  });
+
   it('should leave a project on a webpack-based framework unchanged', async () => {
     addStorybookProject('ui', '@storybook/react-vite');
     addStorybookProject('legacy', '@storybook/react-webpack5');
