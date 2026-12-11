@@ -829,8 +829,16 @@ fn client_options(options: NativeDaemonClientOptions) -> Result<DaemonClientOpti
         is_plugin_worker: options.is_plugin_worker,
         native_experiment: native_experiment_enabled(),
         max_message_size: max_message_size(),
-        binary: std::env::var("NX_USE_BINARY_SERIALIZER").is_ok_and(|value| value == "true"),
+        binary: binary_serializer_requested(|name| std::env::var(name).ok()),
     })
+}
+
+/// As `isBinarySerializerEnabled`: `NX_USE_V8_SERIALIZER`, the former name,
+/// still counts until Nx 25. The TS side warns about it.
+fn binary_serializer_requested(read: impl Fn(&str) -> Option<String>) -> bool {
+    ["NX_USE_BINARY_SERIALIZER", "NX_USE_V8_SERIALIZER"]
+        .iter()
+        .any(|name| read(name).as_deref() == Some("true"))
 }
 
 /// Hands subscription events to JS on its thread.
@@ -965,5 +973,29 @@ mod tests {
                 .and_then(DaemonValue::as_str),
             Some("DaemonProjectGraphError")
         );
+    }
+
+    #[test]
+    fn either_serializer_name_turns_binary_on() {
+        let env = |set: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                set.iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| value.to_string())
+            }
+        };
+        assert!(!binary_serializer_requested(env(&[])));
+        assert!(!binary_serializer_requested(env(&[(
+            "NX_USE_BINARY_SERIALIZER",
+            "false"
+        )])));
+        assert!(binary_serializer_requested(env(&[(
+            "NX_USE_BINARY_SERIALIZER",
+            "true"
+        )])));
+        assert!(binary_serializer_requested(env(&[(
+            "NX_USE_V8_SERIALIZER",
+            "true"
+        )])));
     }
 }
