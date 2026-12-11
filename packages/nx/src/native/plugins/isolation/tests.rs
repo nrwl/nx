@@ -11,6 +11,13 @@ use std::time::Duration;
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 
+const GRACE: Duration = Duration::from_millis(50);
+
+/// Waits out the grace period a worker no session needs stays up for.
+async fn past_grace() {
+    tokio::time::sleep(GRACE * 4).await;
+}
+
 use super::error::{Failure, PluginHostError};
 use super::host::{
     MESSAGE_TIMEOUT, OutputStream, PluginHost, PluginHostHooks, PluginHostOptions, WorkerSpawn,
@@ -127,6 +134,7 @@ fn options() -> PluginHostOptions {
         message_timeout: MESSAGE_TIMEOUT,
         binary: false,
         max_message_size: None,
+        shutdown_grace: GRACE,
     }
 }
 
@@ -179,7 +187,7 @@ async fn create_nodes(
         workspace_root: "/repo".into(),
         ..Default::default()
     };
-    host.create_nodes(vec!["a/project.json".into()], context, spawn)
+    host.create_nodes(vec!["a/project.json".into()], context, false, spawn)
         .await
 }
 
@@ -254,6 +262,8 @@ async fn a_graph_only_plugin_shuts_down_after_the_graph_and_restarts_when_called
     host.load(fake.worker()).await.unwrap();
 
     create_nodes(&host, None).await.unwrap();
+    assert!(host.alive());
+    past_grace().await;
     assert!(!host.alive());
 
     create_nodes(&host, Some(fake.worker()))
@@ -287,6 +297,7 @@ async fn a_plugin_without_graph_hooks_stops_until_tasks_run() {
     a.unwrap();
     b.unwrap();
     assert_eq!(*spawned.lock().unwrap(), 2);
+    past_grace().await;
     assert!(!host.alive());
 }
 
@@ -496,7 +507,60 @@ async fn an_aborted_graph_phase_releases_the_worker() {
     assert!(host.alive());
 
     host.notify_phase_aborted(PluginPhase::Graph, PluginHook::CreateNodes);
+    assert!(host.alive());
+    past_grace().await;
     assert!(!host.alive());
+}
+
+#[tokio::test]
+async fn a_hook_call_within_the_grace_period_keeps_the_worker() {
+    let fake = Fake::new(loads(json!({ "createNodesPattern": "**/x" })));
+    let host = PluginHost::new(options(), PluginHostHooks::default());
+    host.load(fake.worker()).await.unwrap();
+
+    create_nodes(&host, None).await.unwrap();
+    tokio::time::sleep(GRACE / 2).await;
+    create_nodes(&host, None).await.unwrap();
+    tokio::time::sleep(GRACE / 2).await;
+    assert!(host.alive());
+
+    past_grace().await;
+    assert!(!host.alive());
+    assert_eq!(*fake.connections.lock().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn a_standalone_create_nodes_releases_the_worker_without_create_dependencies() {
+    let fake = Fake::new(loads(json!({
+        "createNodesPattern": "**/x",
+        "hasCreateDependencies": true,
+    })));
+    let host = PluginHost::new(options(), PluginHostHooks::default());
+    host.load(fake.worker()).await.unwrap();
+    let context = CreateNodesContext {
+        workspace_root: "/repo".into(),
+        ..Default::default()
+    };
+
+    host.create_nodes(vec!["a/project.json".into()], context, true, None)
+        .await
+        .unwrap();
+    past_grace().await;
+    assert!(!host.alive());
+}
+
+#[tokio::test]
+async fn a_graph_build_that_holds_its_session_keeps_the_worker() {
+    let fake = Fake::new(loads(json!({
+        "createNodesPattern": "**/x",
+        "hasCreateDependencies": true,
+    })));
+    let host = PluginHost::new(options(), PluginHostHooks::default());
+    host.load(fake.worker()).await.unwrap();
+
+    create_nodes(&host, None).await.unwrap();
+    past_grace().await;
+    assert!(host.alive());
 }
 
 #[tokio::test]

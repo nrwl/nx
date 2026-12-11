@@ -66,6 +66,9 @@ pub struct PluginHostOptions {
     /// `NX_USE_BINARY_SERIALIZER`: write MessagePack rather than JSON.
     pub binary: bool,
     pub max_message_size: Option<u64>,
+    /// How long a worker no session needs stays up, so two hook calls of one
+    /// command share it.
+    pub shutdown_grace: Duration,
 }
 
 /// How to start a worker. The caller builds it each time the host needs one,
@@ -164,6 +167,9 @@ struct State {
     lifecycle: Option<Lifecycle>,
     pending: usize,
     next_tx: u64,
+    runtime: Option<tokio::runtime::Handle>,
+    shutdown_timer: Option<(u64, AbortHandle)>,
+    next_timer: u64,
 }
 
 struct Inner {
@@ -222,6 +228,7 @@ impl PluginHost {
             state.name = result.name.clone();
             state.worker_hooks = hooks;
             state.lifecycle = Some(lifecycle);
+            state.runtime = Some(tokio::runtime::Handle::current());
         }
         if shutdown_now {
             self.shutdown();
@@ -230,11 +237,13 @@ impl PluginHost {
     }
 
     /// `None` from a hook means the worker no longer offers it, as a respawn
-    /// under a changed env can do.
+    /// under a changed env can do. A `standalone` call opens and closes a
+    /// graph session of its own, for when no `createDependencies` follows.
     pub async fn create_nodes(
         &self,
         config_files: Vec<String>,
         context: CreateNodesContext,
+        standalone: bool,
         spawn: Option<WorkerSpawn>,
     ) -> Result<Option<CreateNodesResults>, Failure> {
         let request = PluginWorkerRequest::CreateNodes {
@@ -244,7 +253,7 @@ impl PluginHost {
             },
         };
         let outcome = self
-            .call_hook(PluginHook::CreateNodes, spawn, request)
+            .call_hook(PluginHook::CreateNodes, standalone, spawn, request)
             .await?;
         Ok(outcome.map(|o| o.result.unwrap_or_default()))
     }
@@ -258,7 +267,7 @@ impl PluginHost {
             payload: CreateDependenciesPayload { context },
         };
         let outcome = self
-            .call_hook(PluginHook::CreateDependencies, spawn, request)
+            .call_hook(PluginHook::CreateDependencies, false, spawn, request)
             .await?;
         Ok(outcome.map(|o| o.dependencies.unwrap_or_default()))
     }
@@ -273,7 +282,7 @@ impl PluginHost {
             payload: CreateMetadataPayload { graph, context },
         };
         let outcome = self
-            .call_hook(PluginHook::CreateMetadata, spawn, request)
+            .call_hook(PluginHook::CreateMetadata, false, spawn, request)
             .await?;
         Ok(outcome.map(|o| o.metadata.unwrap_or_default()))
     }
@@ -287,7 +296,7 @@ impl PluginHost {
             payload: PreTasksExecutionPayload { context },
         };
         let outcome = self
-            .call_hook(PluginHook::PreTasksExecution, spawn, request)
+            .call_hook(PluginHook::PreTasksExecution, false, spawn, request)
             .await?;
         Ok(outcome.map(|o| o.mutations.unwrap_or_default()))
     }
@@ -300,7 +309,7 @@ impl PluginHost {
         let request = PluginWorkerRequest::PostTasksExecution {
             payload: PostTasksExecutionPayload { context },
         };
-        self.call_hook(PluginHook::PostTasksExecution, spawn, request)
+        self.call_hook(PluginHook::PostTasksExecution, false, spawn, request)
             .await
             .map(drop)
     }
@@ -309,13 +318,15 @@ impl PluginHost {
     async fn call_hook(
         &self,
         hook: PluginHook,
+        standalone: bool,
         spawn: Option<WorkerSpawn>,
         request: PluginWorkerRequest,
     ) -> Result<Option<HookOutcome>, Failure> {
-        self.with_lifecycle(|lifecycle| lifecycle.enter(hook))?;
+        self.with_lifecycle(|lifecycle| lifecycle.enter(hook, standalone))?;
+        self.cancel_scheduled_shutdown();
         let result = self.run_hook(hook, spawn, request).await;
-        if self.with_lifecycle(|lifecycle| lifecycle.exit(hook))? {
-            self.shutdown_if_inactive(hook);
+        if self.with_lifecycle(|lifecycle| lifecycle.exit(hook, standalone))? {
+            self.schedule_shutdown(hook);
         }
         result
     }
@@ -448,7 +459,7 @@ impl PluginHost {
             .as_mut()
             .is_some_and(|lifecycle| lifecycle.notify_phase_aborted(phase, last_completed));
         if shut_down {
-            self.shutdown_if_inactive(last_completed);
+            self.schedule_shutdown(last_completed);
         }
     }
 
@@ -462,6 +473,7 @@ impl PluginHost {
     /// Ends the connection, which the worker exits on, and stops forwarding
     /// its output. Requests in flight still take a reply that arrives.
     pub fn shutdown(&self) {
+        self.cancel_scheduled_shutdown();
         let worker = {
             let mut state = self.state();
             state.alive = false;
@@ -475,6 +487,46 @@ impl PluginHost {
         // A named pipe stays open until both halves are gone.
         #[cfg(windows)]
         worker.disconnect();
+    }
+
+    /// Shuts the worker down after the grace period, unless a hook call comes
+    /// first. The timer does not keep Node running: the worker exits on its
+    /// own once this process closes its socket.
+    fn schedule_shutdown(&self, hook: PluginHook) {
+        let mut state = self.state();
+        if let Some((_, timer)) = state.shutdown_timer.take() {
+            timer.abort();
+        }
+        let Some(runtime) = state.runtime.clone() else {
+            drop(state);
+            self.shutdown_if_inactive(hook);
+            return;
+        };
+        state.next_timer += 1;
+        let id = state.next_timer;
+        let host = self.clone();
+        let grace = self.inner.options.shutdown_grace;
+        let timer = runtime.spawn(async move {
+            tokio::time::sleep(grace).await;
+            let due = {
+                let mut state = host.state();
+                let due = matches!(state.shutdown_timer, Some((current, _)) if current == id);
+                if due {
+                    state.shutdown_timer = None;
+                }
+                due
+            };
+            if due {
+                host.shutdown_if_inactive(hook);
+            }
+        });
+        state.shutdown_timer = Some((id, timer.abort_handle()));
+    }
+
+    fn cancel_scheduled_shutdown(&self) {
+        if let Some((_, timer)) = self.state().shutdown_timer.take() {
+            timer.abort();
+        }
     }
 
     fn shutdown_if_inactive(&self, hook: PluginHook) {
