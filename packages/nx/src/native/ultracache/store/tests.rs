@@ -1,5 +1,6 @@
 use super::*;
 use crate::native::db::initialize::initialize_db;
+use crate::native::ultracache::Entries;
 use serde_json::{Value as Json, json};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -42,6 +43,13 @@ fn import_files(
     )
 }
 
+fn inputs<'a>(entries: &'a Entries, task: &str) -> Vec<&'a str> {
+    entries.tasks[task]
+        .iter()
+        .map(|&glob| &*entries.globs[glob as usize])
+        .collect()
+}
+
 fn task(artifact: &str) -> Json {
     json!({"project":"p","commit":"parent","artifactId":artifact})
 }
@@ -79,10 +87,10 @@ fn legacy_imports_share_lists_and_each_version_stays_pinned() {
     assert_eq!(latest.resolution().fetched_at, pinned + 1001);
     assert_eq!(db.get("head".into()).unwrap().resolution().tasks, 1);
     let old = reopened.entries_for(&["a", "b", "c"]).unwrap();
-    assert_eq!(old.len(), 2);
-    assert!(Arc::ptr_eq(&old["a"], &old["b"]));
-    assert_eq!(&*old["a"], &[Arc::from("a"), Arc::from("shared")]);
-    assert!(latest.entries_for(&["b"]).unwrap().is_empty());
+    assert_eq!(old.tasks.len(), 2);
+    assert!(Arc::ptr_eq(&old.tasks["a"], &old.tasks["b"]));
+    assert_eq!(inputs(&old, "a"), ["a", "shared"]);
+    assert!(latest.entries_for(&["b"]).unwrap().tasks.is_empty());
     assert!(db.get_version("other".into(), pinned + 1000).is_none());
 
     // Missing ids and hydrated artifacts are cached per handle.
@@ -92,10 +100,28 @@ fn legacy_imports_share_lists_and_each_version_stays_pinned() {
         .execute("DELETE FROM io_snapshot_compact_tasks", [])
         .unwrap();
     assert!(Arc::ptr_eq(
-        &reopened.entries_for(&["b"]).unwrap()["b"],
-        &old["a"]
+        &reopened.entries_for(&["b"]).unwrap().tasks["b"],
+        &old.tasks["a"]
     ));
     assert_eq!(reopened.cached_counts(), (3, 1, 2));
+}
+
+#[test]
+fn a_glob_loaded_later_still_sorts_before_an_earlier_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = store(&dir);
+    let stored = import(
+        &db,
+        "head",
+        r#"{"first":{"commit":"head","inputs":["b"]},"second":{"commit":"head","inputs":["b","!a"]}}"#,
+    )
+    .unwrap();
+    let first = stored.entries_for(&["first"]).unwrap();
+    let second = stored.entries_for(&["second"]).unwrap();
+    // "b" got the lower index by loading first; "!a" has the lower text order.
+    assert_eq!(first.tasks["first"][0], second.tasks["second"][1]);
+    assert!(second.tasks["second"][0] > second.tasks["second"][1]);
+    assert_eq!(inputs(&second, "second"), ["!a", "b"]);
 }
 
 #[test]
@@ -125,7 +151,8 @@ fn reads_pre_dictionary_json_rows_and_reports_corruption() {
     assert_eq!(old.resolution().fetched_at, pin);
     let first = old.entries_for(&["a"]).unwrap();
     let next = old.entries_for(&["b"]).unwrap();
-    assert!(Arc::ptr_eq(&first["a"][1], &next["b"][0]));
+    assert_eq!(inputs(&first, "a"), ["a", "shared"]);
+    assert_eq!(first.tasks["a"][1], next.tasks["b"][0]);
     assert!(old.entries_for(&["bad"]).is_err());
     let fresh = import(&db, "head", "{}").unwrap();
     assert!(fresh.resolution().fetched_at > pin);
@@ -207,19 +234,21 @@ fn imports_a_large_mixed_bundle_once_and_reopens_only_the_requested_globs() {
         .get_version("head".into(), imported.resolution().fetched_at)
         .unwrap();
     let one = worker.entries_for(&["p0:build"]).unwrap();
-    assert_eq!(&*one["p0:build"], &[Arc::from("!*.bad"), Arc::from("a")]);
+    assert_eq!(inputs(&one, "p0:build"), ["!*.bad", "a"]);
     assert_eq!(worker.cached_counts(), (1, 1, 2));
     let other = worker.entries_for(&["v2", "empty"]).unwrap();
-    assert!(other["empty"].is_empty());
-    assert!(Arc::ptr_eq(&one["p0:build"][1], &other["v2"][0]));
+    assert!(other.tasks["empty"].is_empty());
+    assert_eq!(inputs(&other, "v2"), ["a", "unrelated"]);
+    assert_eq!(one.tasks["p0:build"][1], other.tasks["v2"][0]);
     assert_eq!(worker.cached_counts(), (3, 3, 3));
     let many = worker
         .entries_for(&ids.iter().map(String::as_str).collect::<Vec<_>>())
         .unwrap();
-    assert_eq!(many.len(), 40_000);
+    assert_eq!(many.tasks.len(), 40_000);
     assert!(
-        many.values()
-            .all(|inputs| Arc::ptr_eq(inputs, &one["p0:build"]))
+        many.tasks
+            .values()
+            .all(|inputs| Arc::ptr_eq(inputs, &one.tasks["p0:build"]))
     );
     assert_eq!(worker.cached_counts(), (40_002, 3, 3));
 }
@@ -492,10 +521,8 @@ fn verifies_sparse_pages_conflicting_ids_and_configurations_longer_than_a_chunk(
         &dir,
         &v3(&glob, &[5_000_000], &[br#"{"glob":5000000}"#]),
     );
-    assert_eq!(
-        *far.unwrap().entries_for(&["p"]).unwrap()["p"],
-        ["glob".into()]
-    );
+    let far = far.unwrap().entries_for(&["p"]).unwrap();
+    assert_eq!(inputs(&far, "p"), ["glob"]);
 
     let conflict = v3(&glob, &[0], &[br#"{"glob":0}"#, br#"{"other":0}"#]);
     assert!(
@@ -515,7 +542,7 @@ fn verifies_sparse_pages_conflicting_ids_and_configurations_longer_than_a_chunk(
     let ids: Vec<u32> = (0..8_000).collect();
     let long = v3(&names, &ids, &[Json::Object(page).to_string().as_bytes()]);
     let stored = import_files(&db, &dir, &long).unwrap();
-    assert_eq!(stored.entries_for(&["p"]).unwrap()["p"].len(), 8_000);
+    assert_eq!(stored.entries_for(&["p"]).unwrap().tasks["p"].len(), 8_000);
 }
 
 #[test]
@@ -586,7 +613,7 @@ fn distinct_artifacts_intern_shared_page_strings_on_disk_and_in_the_worker() {
     let b = reopened.entries_for(&["p1"]).unwrap();
     assert_eq!(reopened.cached_counts(), (2, 2, SHARED + 2));
     for i in 0..SHARED {
-        assert!(Arc::ptr_eq(&a["p0"][i], &b["p1"][i]));
+        assert_eq!(a.tasks["p0"][i], b.tasks["p1"][i]);
     }
 }
 

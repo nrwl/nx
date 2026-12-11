@@ -5,7 +5,7 @@ use super::types::{HashInstruction, InstructionPool};
 use super::ultracache_eligibility::UltracacheTask;
 use crate::native::glob::{expand_literal_braces, normalize_glob};
 use crate::native::utils::path::parent_dirs;
-use dashmap::{DashMap, mapref::entry::Entry};
+use dashmap::DashMap;
 use hashbrown::{HashMap, HashSet};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
@@ -217,7 +217,7 @@ impl<'a> RecordedGlobs<'a> {
         );
         // Id order is glob-text order. Sort and key groups on integers, including
         // split brace alternatives, without changing their diagnostic labels.
-        texts.sort_unstable();
+        texts.par_sort_unstable();
         texts.dedup();
         let ids: HashMap<_, _> = texts
             .iter()
@@ -225,7 +225,7 @@ impl<'a> RecordedGlobs<'a> {
             .map(|(i, t)| (t.clone(), i as u32))
             .collect();
         let entries: Vec<_> = texts
-            .into_iter()
+            .into_par_iter()
             .map(|text| {
                 let body = text.strip_prefix('!').unwrap_or(&text);
                 let root = walk_root(body);
@@ -237,9 +237,9 @@ impl<'a> RecordedGlobs<'a> {
                     .find_map(|dir| projects.get(dir))
                     .map(String::as_str);
                 let alternatives = alternatives
-                    .remove(&text)
-                    .unwrap_or_default()
-                    .iter()
+                    .get(&text)
+                    .into_iter()
+                    .flatten()
                     .map(|s| ids[s.as_str()])
                     .collect();
                 ReadGlob {
@@ -464,51 +464,51 @@ impl<'a> RecordedGlobs<'a> {
         project: Option<&str>,
     ) -> u32 {
         let key = (disk, project.filter(|_| !disk).map(str::to_string), group);
-        match self.groups.entry(key) {
-            Entry::Occupied(hit) => *hit.get(),
-            Entry::Vacant(slot) => {
-                let ids = &slot.key().2;
-                let globs = || ids.iter().map(|&i| &self.entries[i as usize]);
-                let instruction = if disk {
-                    let mut roots = BTreeSet::new();
-                    for glob in globs() {
-                        // parse_group returning an error makes the complete group
-                        // unscoped. Expansion will still report the original error.
-                        let scope = glob.scope.get_or_init(|| {
-                            parse_group(std::slice::from_ref(&glob.text))
-                                .ok()
-                                .map(|(positives, _)| scope_roots(&positives, self.project_roots))
-                        });
-                        let Some(scope) = scope else {
-                            roots.clear();
-                            break;
-                        };
-                        roots.extend(scope.iter().cloned());
-                    }
-                    HashInstruction::IgnoredFileSet {
-                        globs: globs().map(|g| g.text.clone()).collect(),
-                        project_roots: roots.into_iter().collect(),
-                        from_ultracache: true,
-                    }
-                } else {
-                    let normalized = globs().map(|g| normalize_glob(&g.text));
-                    match project {
-                        Some(p) => HashInstruction::ProjectFileSet(p.into(), normalized.collect()),
-                        None => HashInstruction::WorkspaceFileSet(
-                            normalized
-                                .map(|g| match g.strip_prefix('!') {
-                                    Some(rest) => format!("!{{workspaceRoot}}/{rest}"),
-                                    None => format!("{{workspaceRoot}}/{g}"),
-                                })
-                                .collect(),
-                        ),
-                    }
-                };
-                let id = pool.intern(instruction);
-                slot.insert(id);
-                id
-            }
+        if let Some(hit) = self.groups.get(&key) {
+            return *hit;
         }
+        // Built without holding the map's shard: threads planning other
+        // groups would wait on it. A group raced here interns to the same id.
+        let ids = &key.2;
+        let globs = || ids.iter().map(|&i| &self.entries[i as usize]);
+        let instruction = if disk {
+            let mut roots = BTreeSet::new();
+            for glob in globs() {
+                // parse_group returning an error makes the complete group
+                // unscoped. Expansion will still report the original error.
+                let scope = glob.scope.get_or_init(|| {
+                    parse_group(std::slice::from_ref(&glob.text))
+                        .ok()
+                        .map(|(positives, _)| scope_roots(&positives, self.project_roots))
+                });
+                let Some(scope) = scope else {
+                    roots.clear();
+                    break;
+                };
+                roots.extend(scope.iter().cloned());
+            }
+            HashInstruction::IgnoredFileSet {
+                globs: globs().map(|g| g.text.clone()).collect(),
+                project_roots: roots.into_iter().collect(),
+                from_ultracache: true,
+            }
+        } else {
+            let normalized = globs().map(|g| normalize_glob(&g.text));
+            match project {
+                Some(p) => HashInstruction::ProjectFileSet(p.into(), normalized.collect()),
+                None => HashInstruction::WorkspaceFileSet(
+                    normalized
+                        .map(|g| match g.strip_prefix('!') {
+                            Some(rest) => format!("!{{workspaceRoot}}/{rest}"),
+                            None => format!("{{workspaceRoot}}/{g}"),
+                        })
+                        .collect(),
+                ),
+            }
+        };
+        let id = pool.intern(instruction);
+        self.groups.insert(key, id);
+        id
     }
 }
 #[cfg(test)]

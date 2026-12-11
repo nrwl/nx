@@ -1,8 +1,8 @@
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use super::UltracacheConfigurationResolution;
-use super::set::SharedInputs;
+use super::set::InputIds;
 
 /// One pinned version of a commit's configurations. Reads and caches only the
 /// requested tasks, their distinct input lists, and the globs those lists use.
@@ -22,13 +22,23 @@ pub struct UltracacheConfigurations {
 
 #[derive(Default)]
 pub(super) struct EntryCache {
-    pub tasks: HashMap<String, Option<SharedInputs>>,
+    pub tasks: HashMap<String, Option<InputIds>>,
     #[cfg(not(target_arch = "wasm32"))]
-    pub artifacts: HashMap<u32, SharedInputs>,
+    pub artifacts: HashMap<u32, InputIds>,
+    /// Append-only, so the indices input lists hold stay valid.
+    pub globs: Arc<Vec<Arc<str>>>,
+    /// A stored glob id's index in `globs`.
     #[cfg(not(target_arch = "wasm32"))]
-    pub globs: HashMap<u32, std::sync::Arc<str>>,
+    pub glob_ids: hashbrown::HashMap<u32, u32>,
     #[cfg(not(target_arch = "wasm32"))]
-    pub legacy_globs: std::collections::HashSet<std::sync::Arc<str>>,
+    pub legacy_globs: HashMap<Arc<str>, u32>,
+}
+
+/// The requested tasks that have a configuration, and the globs their ids index.
+#[derive(Default)]
+pub(crate) struct Entries {
+    pub globs: Arc<Vec<Arc<str>>>,
+    pub tasks: HashMap<String, InputIds>,
 }
 
 impl UltracacheConfigurations {
@@ -81,10 +91,7 @@ impl UltracacheConfigurations {
         self.hash_folder_state
     }
 
-    pub(crate) fn entries_for(
-        &self,
-        task_ids: &[&str],
-    ) -> anyhow::Result<HashMap<String, SharedInputs>> {
+    pub(crate) fn entries_for(&self, task_ids: &[&str]) -> anyhow::Result<Entries> {
         let mut cache = self.cache.lock().unwrap();
         let missing: Vec<&str> = task_ids
             .iter()
@@ -99,15 +106,18 @@ impl UltracacheConfigurations {
                 cache.tasks.entry(id.to_string()).or_insert(None);
             }
         }
-        Ok(task_ids
-            .iter()
-            .filter_map(|id| {
-                cache
-                    .tasks
-                    .get(*id)?
-                    .as_ref()
-                    .map(|inputs| ((*id).to_string(), inputs.clone()))
-            })
-            .collect())
+        Ok(Entries {
+            tasks: task_ids
+                .iter()
+                .filter_map(|id| {
+                    cache
+                        .tasks
+                        .get(*id)?
+                        .as_ref()
+                        .map(|inputs| ((*id).to_string(), inputs.clone()))
+                })
+                .collect(),
+            globs: cache.globs.clone(),
+        })
     }
 }
