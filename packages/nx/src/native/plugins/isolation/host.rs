@@ -16,7 +16,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{oneshot, watch};
 use tokio::task::AbortHandle;
 use tracing::debug;
@@ -31,8 +31,7 @@ use super::messages::{
 };
 use crate::native::daemon::messages::EmitLogLevel;
 use crate::native::ipc::framing::{
-    Format, FrameError, describe_head, deserialize, deserialize_seed, format_of, is_map,
-    read_frame, write_frame,
+    Format, FrameError, describe_head, deserialize, deserialize_seed, format_of, is_map, read_frame,
 };
 use crate::native::ipc::message_pack;
 use crate::native::ipc::value::DaemonValue;
@@ -526,6 +525,7 @@ impl PluginHost {
         let stream = self.connect(&spawn, &name, exited.clone(), kill).await?;
         debug!("[isolated-plugin] connected to worker for \"{name}\" (pid: {pid:?})");
         let (reader, writer) = stream.split();
+        widen_socket_buffers(&writer);
         *lock(&worker.writer) = Some(Arc::new(writer));
         self.state().worker = Some(worker.clone());
         self.read_frames(reader, &worker);
@@ -770,10 +770,10 @@ impl PluginHost {
         lock(&worker.responses).insert(tx.clone(), sender);
 
         let result = async {
-            let payload = self.encode(&request, &tx)?;
-            self.write(&worker, &payload).await?;
+            let frame = self.encode(&request, &tx)?;
+            self.write(&worker, &frame).await?;
             drop(request);
-            drop(payload);
+            drop(frame);
             match tokio::time::timeout(self.inner.options.message_timeout, receiver).await {
                 Ok(Ok(reply)) => reply,
                 Ok(Err(_)) => Err(PluginHostError::NotConnected.into()),
@@ -789,32 +789,35 @@ impl PluginHost {
         result
     }
 
-    async fn write(&self, worker: &Worker, payload: &[u8]) -> Result<(), Failure> {
+    async fn write(&self, worker: &Worker, frame: &Frame) -> Result<(), Failure> {
         let _turn = worker.write_lock.lock().await;
         let writer = lock(&worker.writer)
             .clone()
             .ok_or(PluginHostError::NotConnected)?;
-        write_frame(&mut &*writer, payload)
+        (&*writer)
+            .write_all(frame.bytes())
             .await
             .map_err(|e| PluginHostError::Io(e.to_string()).into())
     }
 
     /// JSON unless the host prefers MessagePack or the request holds a
     /// BigInt, which JSON cannot carry.
-    fn encode(&self, request: &PluginWorkerRequest, tx: &str) -> Result<Vec<u8>, Failure> {
+    fn encode(&self, request: &PluginWorkerRequest, tx: &str) -> Result<Frame, Failure> {
         let envelope = Envelope {
             request,
             tx,
             workspace_root: &self.inner.options.workspace_root,
         };
-        let json = (!self.inner.options.binary)
-            .then(|| serde_json::to_vec(&envelope).ok())
-            .flatten();
-        match json {
-            Some(json) => Ok(json),
-            None => message_pack::encode(&envelope)
-                .map_err(|e| PluginHostError::Io(e.to_string()).into()),
+        let mut bytes = vec![0u8; HEADER_ROOM];
+        let json =
+            !self.inner.options.binary && serde_json::to_writer(&mut bytes, &envelope).is_ok();
+        if !json {
+            bytes.truncate(HEADER_ROOM);
+            bytes.push(message_pack::MESSAGE_PACK_MARKER);
+            message_pack::write(&mut bytes, &envelope)
+                .map_err(|e| PluginHostError::Io(e.to_string()))?;
         }
+        Ok(Frame::new(bytes))
     }
 
     fn timeout_message(&self, kind: &str, name: &str) -> String {
@@ -832,6 +835,29 @@ impl PluginHost {
                 "{name} timed out after {TIMEOUT_MINUTES} minutes during {kind}. {TIMEOUT_HINT}"
             ),
         }
+    }
+}
+
+/// Room ahead of a payload for its `NX_MSG_<length>:` header, so a frame
+/// goes out in one write without copying the payload.
+const HEADER_ROOM: usize = 32;
+
+struct Frame {
+    bytes: Vec<u8>,
+    start: usize,
+}
+
+impl Frame {
+    /// `bytes` is `HEADER_ROOM` bytes of room, then the payload.
+    fn new(mut bytes: Vec<u8>) -> Self {
+        let header = format!("NX_MSG_{}:", bytes.len() - HEADER_ROOM);
+        let start = HEADER_ROOM - header.len();
+        bytes[start..HEADER_ROOM].copy_from_slice(header.as_bytes());
+        Self { bytes, start }
+    }
+
+    fn bytes(&self) -> &[u8] {
+        &self.bytes[self.start..]
     }
 }
 
@@ -881,6 +907,21 @@ fn watch_exit(
     });
     (exit_rx, kill_tx)
 }
+
+/// A unix socket's buffers default to 8 KiB on macOS, so a large message
+/// crosses in thousands of writes, each a wakeup for the task. Best effort:
+/// the defaults still work.
+#[cfg(unix)]
+fn widen_socket_buffers(socket: &SendHalf) {
+    use nix::sys::socket::{setsockopt, sockopt};
+    const SOCKET_BUFFER: usize = 4 * 1024 * 1024;
+    let SendHalf::UdSocket(socket) = socket;
+    let _ = setsockopt(socket, sockopt::SndBuf, &SOCKET_BUFFER);
+    let _ = setsockopt(socket, sockopt::RcvBuf, &SOCKET_BUFFER);
+}
+
+#[cfg(not(unix))]
+fn widen_socket_buffers(_: &SendHalf) {}
 
 async fn dial(socket_path: &std::path::Path) -> io::Result<LocalSocketStream> {
     let name = socket_path.to_fs_name::<GenericFilePath>()?;
@@ -1054,6 +1095,13 @@ fn offered_hooks(result: &PluginWorkerLoadResult) -> Vec<PluginHook> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frames_a_payload_in_place() {
+        let mut bytes = vec![0u8; HEADER_ROOM];
+        bytes.extend_from_slice(br#"{"a":1}"#);
+        assert_eq!(Frame::new(bytes).bytes(), br#"NX_MSG_7:{"a":1}"#);
+    }
 
     fn one_pass(frame: &[u8]) -> Option<OnePassFrame> {
         deserialize_seed(frame, OnePass).ok().flatten()
