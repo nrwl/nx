@@ -24,7 +24,7 @@ public static partial class TargetBuilder
         List<string> directoryBuildInputs,
         List<FrameworkVariant>? frameworkVariants = null,
         bool referencedByVariants = false,
-        int? declaredFrameworks = null)
+        IReadOnlyList<string>? declaredFrameworks = null)
     {
         var targets = new Dictionary<string, Target>();
 
@@ -59,9 +59,11 @@ public static partial class TargetBuilder
 
         // A project with one framework gets build variants only when another project's variants
         // build against it; otherwise its variant exists to carry RID variants.
-        var multiTargeted = (declaredFrameworks ?? frameworkVariants?.Count ?? 0) > 1;
+        var multiTargeted = (declaredFrameworks?.Count ?? frameworkVariants?.Count ?? 0) > 1;
         var groups = options.TfmVariants && frameworkVariants is { Count: > 0 } && (multiTargeted || referencedByVariants)
-            ? AddFrameworkVariantTargets(targets, projectName, isTest, fileName, frameworkVariants, projectDirectory, workspaceRoot, options, buildOnly: !multiTargeted)
+            ? AddFrameworkVariantTargets(targets, projectName, isTest, fileName, frameworkVariants,
+                declaredFrameworks ?? frameworkVariants.Select(variant => variant.TargetFramework).ToArray(),
+                projectDirectory, workspaceRoot, options, buildOnly: !multiTargeted)
             : new Dictionary<string, List<string>>();
         if (!isTest && options.TfmVariants && options.RidVariants && frameworkVariants is not null)
         {

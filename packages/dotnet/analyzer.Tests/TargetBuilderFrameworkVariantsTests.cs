@@ -26,10 +26,11 @@ public class TargetBuilderFrameworkVariantsTests
     };
 
     private static BuildTargetsResult Build(
-        PluginOptions? options = null, List<FrameworkVariant>? variants = null, bool isTest = false, bool referenced = false) =>
+        PluginOptions? options = null, List<FrameworkVariant>? variants = null, bool isTest = false, bool referenced = false,
+        string[]? declared = null) =>
         TargetBuilder.BuildTargets("App", "App.csproj", isTest, true, [], new Dictionary<string, string>(),
             "/workspace/Debug/App", "/workspace", options ?? new(), null, [],
-            variants ?? [Variant("net10.0"), Variant("netstandard2.1")], referenced);
+            variants ?? [Variant("net10.0"), Variant("netstandard2.1")], referenced, declared);
 
     private static string Json(object? value) => System.Text.Json.JsonSerializer.Serialize(value);
 
@@ -112,6 +113,16 @@ public class TargetBuilderFrameworkVariantsTests
 
         Assert.True(result.Targets.ContainsKey("publish:net10.0"));
         Assert.False(result.Targets.ContainsKey("publish:netstandard2.1"));
+        Assert.NotEqual("nx:noop", result.Targets["publish"].Executor);
+        Assert.Equal("dotnet publish", result.Targets["publish"].Command);
+    }
+
+    [Fact]
+    public void BasePublish_StaysASinglePublishWhenADeclaredFrameworkHasNoVariant()
+    {
+        var result = Build(declared: ["net10.0", "net8.0", "netstandard2.1"]);
+
+        Assert.True(result.Targets.ContainsKey("publish:net10.0"));
         Assert.NotEqual("nx:noop", result.Targets["publish"].Executor);
         Assert.Equal("dotnet publish", result.Targets["publish"].Command);
     }

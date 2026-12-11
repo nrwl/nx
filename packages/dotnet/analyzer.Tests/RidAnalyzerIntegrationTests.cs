@@ -369,6 +369,28 @@ public class RidAnalyzerIntegrationTests : IDisposable
     }
 
     [Fact]
+    public void FrameworkWithAnIncompatibleReference_KeepsTheBasePublish()
+    {
+        Directory.CreateDirectory(Path.Combine(workspace, "Lib"));
+        File.WriteAllText(Path.Combine(workspace, "Lib", "Lib.csproj"), """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+            </Project>
+            """);
+
+        var (project, warnings) = Analyze(
+            frameworks: "<TargetFrameworks>net8.0;net9.0</TargetFrameworks>",
+            items: """<ItemGroup><ProjectReference Include="../Lib/Lib.csproj" /></ItemGroup>""",
+            alsoAnalyze: "Lib/Lib.csproj");
+        var targets = project.GetProperty("targets");
+
+        Assert.Contains("framework 'net8.0' because the referenced project", warnings);
+        Assert.True(targets.TryGetProperty("publish:net9.0", out _));
+        Assert.False(targets.TryGetProperty("publish:net8.0", out _));
+        Assert.Equal("dotnet publish", targets.GetProperty("publish").GetProperty("command").GetString());
+    }
+
+    [Fact]
     public void Collision_DoesNotOverwriteABaseTargetOrCreateAPublishWithAnUnrelatedBuild()
     {
         var (project, warnings) = Analyze(options: """{"publishTargetName":"build:net8.0:linux-x64"}""");

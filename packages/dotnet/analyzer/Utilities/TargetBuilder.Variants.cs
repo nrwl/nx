@@ -10,6 +10,7 @@ public static partial class TargetBuilder
         bool isTest,
         string fileName,
         List<FrameworkVariant> frameworkVariants,
+        IReadOnlyList<string> declaredFrameworks,
         string projectDirectory,
         string workspaceRoot,
         PluginOptions options,
@@ -99,7 +100,7 @@ public static partial class TargetBuilder
 
         if (targets.ContainsKey(options.PublishTargetName))
         {
-            var publishes = AddFrameworkPublishTargets(targets, fileName, frameworkVariants, projectDirectory, workspaceRoot, options);
+            var publishes = AddFrameworkPublishTargets(targets, fileName, frameworkVariants, declaredFrameworks, projectDirectory, workspaceRoot, options);
             groups["Publish"] = [options.PublishTargetName, .. publishes];
         }
 
@@ -194,6 +195,7 @@ public static partial class TargetBuilder
         Dictionary<string, Target> targets,
         string fileName,
         List<FrameworkVariant> frameworkVariants,
+        IReadOnlyList<string> declaredFrameworks,
         string projectDirectory,
         string workspaceRoot,
         PluginOptions options)
@@ -266,11 +268,11 @@ public static partial class TargetBuilder
             }
         }
 
-        // An aggregate missing a framework would succeed without publishing it.
-        var missing = frameworkVariants
-            .Where(variant => variant.Configurations.ContainsKey("release") &&
-                !releaseLeaves.Contains(VariantTargetName(options.PublishTargetName, "release", "release", variant.TargetFramework)))
-            .Select(variant => variant.TargetFramework).ToArray();
+        // An aggregate missing a declared framework would succeed without publishing it,
+        // including one dropped before its variant was built.
+        var missing = declaredFrameworks
+            .Where(tfm => !releaseLeaves.Contains(VariantTargetName(options.PublishTargetName, "release", "release", tfm)))
+            .ToArray();
         if (missing.Length > 0 && releaseLeaves.Count > 0)
         {
             Console.Error.WriteLine($"Warning: keeping '{options.PublishTargetName}' as a single 'dotnet publish' because {string.Join(", ", missing.Select(tfm => $"'{tfm}'"))} has no Release framework publish target.");

@@ -267,7 +267,7 @@ public static partial class Analyzer
                         directoryBuildInputs,
                         frameworkVariants,
                         variantPlan?.Referenced.Contains(projectPath) == true,
-                        variantPlan?.Selections.GetValueOrDefault(projectPath).Frameworks?.Length);
+                        variantPlan?.Selections.GetValueOrDefault(projectPath).Frameworks);
 
                     // Reuse every grouped inner-build node without re-evaluating MSBuild.
                     var frameworkEvaluations = CollectTargetFrameworkEvaluations(nodes, primaryNode);
