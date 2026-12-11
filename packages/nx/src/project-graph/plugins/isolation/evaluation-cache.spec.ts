@@ -660,6 +660,25 @@ describe('CreateNodesCache', () => {
       }
     );
 
+    it.skipIf(process.platform === 'win32')(
+      'should miss when a file it read and probed becomes executable',
+      async () => {
+        chmodSync(b, 0o644);
+        await cache.store(
+          configFiles,
+          context,
+          [...results],
+          t([a, b], [], [], [b]),
+          later(),
+          true
+        );
+        expect(await cache.lookup(configFiles, context)).toEqual(results);
+
+        chmodSync(b, 0o755);
+        expect(await cache.lookup(configFiles, context)).toBeNull();
+      }
+    );
+
     it('should miss when a probed symlink is pointed elsewhere', async () => {
       const link = join(dir, 'link.js');
       symlinkSync(a, link);
