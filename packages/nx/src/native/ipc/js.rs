@@ -1,7 +1,8 @@
 //! Converts serde types to and from JS values with `JSON.stringify`'s rules:
 //! `toJSON` is honored, undefined, functions and symbols are left out of
-//! objects and read as null in arrays, and BigInts survive. Values are built
-//! through `JsSink`, so they get its key cache and batched properties.
+//! objects and read as null in arrays, and BigInts survive. A string with an
+//! unpaired UTF-16 surrogate is refused, since Rust cannot hold it. Values are
+//! built through `JsSink`, so they get its key cache and batched properties.
 
 use napi::bindgen_prelude::*;
 use napi::sys;

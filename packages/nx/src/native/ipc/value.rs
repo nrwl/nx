@@ -1,7 +1,8 @@
-//! A JS value as `JSON.stringify` sees it, plus BigInt. It converts to and
-//! from JS directly, so values cross the binding without a serialization
-//! format and at any size; napi's own JSON value conversion refuses more than
-//! a million values.
+//! A JS value as `JSON.stringify` sees it, plus BigInt, except that a string
+//! with an unpaired UTF-16 surrogate is refused. It converts to and from JS
+//! directly, so values cross the binding without a serialization format and
+//! at any size; napi's own JSON value conversion refuses more than a million
+//! values.
 
 use indexmap::IndexMap;
 use napi::bindgen_prelude::*;
@@ -469,9 +470,9 @@ impl JsReader {
     }
 }
 
-/// A Rust string holds no unpaired UTF-16 surrogate, so one is refused rather
-/// than replaced. Replies replace it with U+FFFD, but a request built on a
-/// changed string, such as a file path, would act on the wrong thing.
+/// A Rust string holds no unpaired UTF-16 surrogate, so a value read here
+/// refuses one rather than change it. Plain `String` parameters go through
+/// napi's own conversion, which writes U+FFFD, as replies do.
 unsafe fn read_utf16(env: sys::napi_env, value: sys::napi_value) -> Result<String> {
     let mut len = 0;
     check_status!(unsafe {
