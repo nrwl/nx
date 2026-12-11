@@ -490,7 +490,7 @@ jobs:
 
       - name: Build
         id: build
-        uses: cross-platform-actions/action@462ed697694d2ac9aa49e1225f395f7bb6dd49fe # v0.29.0
+        uses: cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360 # v1.8.0
         env:
           DEBUG: napi:*
           RUSTUP_IO_THREADS: 1
@@ -504,14 +504,15 @@ jobs:
           NODE_OPTIONS: '--max-old-space-size=4096'
         with:
           operating_system: freebsd
-          version: '14.0'
+          version: '15.1'
           architecture: x86-64
           environment_variables: DEBUG RUSTUP_IO_THREADS CARGO_INCREMENTAL CARGO_PROFILE_RELEASE_LTO CI PLAYWRIGHT_BROWSERS_PATH NODE_VERSION NX_GRADLE_DISABLE NX_DOTNET_DISABLE NX_MAVEN_DISABLE NODE_OPTIONS PNPM_VERSION
           shell: bash
           run: |
             env
             whoami
-            sudo pkg install -y -f node libnghttp2 www/npm git ca_root_nss
+            # compat14x provides libutil.so.9, which the nx binding from npm needs on FreeBSD 15
+            sudo pkg install -y -f node libnghttp2 www/npm git ca_root_nss compat14x-amd64
             sudo npm install --location=global --ignore-scripts pnpm@${PNPM_VERSION}
             curl https://sh.rustup.rs -sSf --output rustup.sh
             sh rustup.sh -y --profile minimal --default-toolchain stable
@@ -581,10 +582,6 @@ jobs:
             
             # Disable core dumps - OOM'd Node processes write multi-GB core files that fill the disk
             ulimit -c 0
-
-            # The @nx/vitest plugin loads vite, whose rolldown binding needs FreeBSD 15 libc.
-            # This job only builds native bindings, so the vitest targets aren't needed.
-            node -e "const fs=require('fs');const c=JSON.parse(fs.readFileSync('nx.json','utf8'));c.plugins=c.plugins.filter(p=>(p.plugin??p)!=='@nx/vitest');fs.writeFileSync('nx.json',JSON.stringify(c,null,2))"
 
             echo "Building FreeBSD bindings"
             BUILD_EXIT=0
