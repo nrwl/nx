@@ -713,7 +713,8 @@ describe('CreateNodesCache', () => {
       expect(await cache.lookup(configFiles, context)).toBeNull();
     });
 
-    it('should ignore content changes to a path that was only probed', async () => {
+    it('should miss when an empty file that was only probed gets content', async () => {
+      writeFileSync(b, '');
       await cache.store(
         configFiles,
         context,
@@ -722,7 +723,23 @@ describe('CreateNodesCache', () => {
         later(),
         true
       );
-      writeFileSync(b, 'changed');
+      expect(await cache.lookup(configFiles, context)).toEqual(results);
+
+      writeFileSync(b, 'name: app');
+      expect(await cache.lookup(configFiles, context)).toBeNull();
+    });
+
+    it('should hit when a file that was only probed is touched without changing', async () => {
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        t([a], [], [], [b]),
+        later(),
+        true
+      );
+      const future = new Date(Date.now() + 60_000);
+      utimesSync(b, future, future);
       expect(await cache.lookup(configFiles, context)).toEqual(results);
     });
 
