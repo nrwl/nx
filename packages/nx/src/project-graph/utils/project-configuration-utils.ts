@@ -33,6 +33,10 @@ import type {
   LoadedNxPlugin,
   LoadedNxPluginWith,
 } from '../plugins/loaded-nx-plugin';
+import {
+  type CreateNodesHandoff,
+  releaseSession,
+} from '../plugins/create-nodes-handoff';
 import { CreateNodesResult } from '../plugins/public-api';
 
 import type {
@@ -72,6 +76,15 @@ export type ConfigurationResult = {
   matchingProjectFiles: string[];
 };
 
+export interface CreateNodesRunOptions {
+  /** See `HookCallOptions.standalone`. */
+  standalone?: boolean;
+  /** Holds each plugin's results and graph session for a graph build to take. */
+  holdFor?: CreateNodesHandoff;
+  /** A handoff whose results stand in for running those plugins again. */
+  takeFrom?: CreateNodesHandoff;
+}
+
 /**
  * Transforms a list of project paths into a map of project configurations.
  *
@@ -97,7 +110,8 @@ export async function createProjectConfigurationsWithPlugins(
   plugins: {
     specifiedPlugins: LoadedNxPlugin[];
     defaultPlugins: LoadedNxPlugin[];
-  }
+  },
+  options: CreateNodesRunOptions = {}
 ): Promise<ConfigurationResult> {
   performance.mark('build-project-configs:start');
 
@@ -150,19 +164,51 @@ export async function createProjectConfigurationsWithPlugins(
     | WorkspaceValidityError
   > = [];
 
+  const nxJsonKey = JSON.stringify(nxJson);
+
   // We iterate over plugins first - this ensures that plugins specified first take precedence.
-  for (const [
-    index,
-    { index: pluginIndex, createNodes: createNodesTuple, name: pluginName },
-  ] of allCreateNodesPlugins.entries()) {
-    const [, createNodes] = createNodesTuple;
+  for (const [index, plugin] of allCreateNodesPlugins.entries()) {
+    const {
+      index: pluginIndex,
+      createNodes: [, createNodes],
+      name: pluginName,
+    } = plugin;
     const matchingConfigFiles = allProjectFiles[index];
+    const taken = options.takeFrom?.take(
+      plugin,
+      matchingConfigFiles,
+      nxJsonKey
+    );
 
     inProgressPlugins.add(pluginName);
-    let r = createNodes(matchingConfigFiles, {
-      nxJsonConfiguration: nxJson,
-      workspaceRoot: root,
-    })
+    let r = (
+      taken
+        ? Promise.resolve(taken)
+        : createNodes(
+            matchingConfigFiles,
+            {
+              nxJsonConfiguration: nxJson,
+              workspaceRoot: root,
+            },
+            { standalone: options.standalone }
+          ).then(
+            (results) => {
+              options.holdFor?.hold(
+                plugin,
+                matchingConfigFiles,
+                nxJsonKey,
+                results
+              );
+              return results;
+            },
+            (e) => {
+              if (options.holdFor) {
+                releaseSession(plugin);
+              }
+              throw e;
+            }
+          )
+    )
       .catch((e: Error) => {
         const error: AggregateCreateNodesError = isAggregateCreateNodesError(e)
           ? // This is an expected error if something goes wrong while processing files.

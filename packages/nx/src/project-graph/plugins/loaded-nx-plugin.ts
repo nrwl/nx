@@ -23,6 +23,7 @@ import {
   type MaybeStubbedPostTasksExecutionContext,
 } from './task-results-stub';
 import type { NxPluginCapabilities } from './nx-plugin-capabilities';
+import type { HookCallOptions } from './isolation/plugin-lifecycle-manager';
 
 /**
  * NOTE: Avoid using `import type` with this class. It causes issues with
@@ -37,7 +38,8 @@ export class LoadedNxPlugin {
     // the result's context.
     fn: (
       matchedFiles: string[],
-      context: CreateNodesContext
+      context: CreateNodesContext,
+      options?: HookCallOptions
     ) => Promise<
       Array<readonly [plugin: string, file: string, result: CreateNodesResult]>
     >,
