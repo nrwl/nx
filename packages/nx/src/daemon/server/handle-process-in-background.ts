@@ -1,13 +1,17 @@
-import type { DaemonRequestOf } from '../message-types/generated/daemon-messages';
+import type { DaemonRequestOf } from '../generated/daemon-messages';
 import { serverLogger } from '../logger';
 import { getNxRequirePaths } from '../../utils/installation-directory';
 import { serializeResult } from '../socket-utils';
 import { requireWithNativeJsLoader } from './native-js-loader';
-import type { RequestResult } from './handler-result';
+import type { HandlerResult } from './handler-result';
+import type {
+  ProcessInBackgroundRequest,
+  ProcessInBackgroundResponse,
+} from '../generated/message-types/process-in-background';
 
 export async function handleProcessInBackground(
-  payload: DaemonRequestOf<'PROCESS_IN_BACKGROUND'>
-): Promise<RequestResult<'PROCESS_IN_BACKGROUND'>> {
+  payload: ProcessInBackgroundRequest
+): Promise<HandlerResult<ProcessInBackgroundResponse>> {
   let fn;
   try {
     fn = requireWithNativeJsLoader(

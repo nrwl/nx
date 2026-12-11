@@ -2,18 +2,17 @@ import {
   getNxConsoleStatus,
   handleNxConsolePreferenceAndInstall,
 } from './nx-console-operations';
-import type { RequestResult } from './handler-result';
-import type {
-  NxConsoleStatusResponse,
-  SetNxConsolePreferenceAndInstallResponse,
-} from '../message-types/generated/daemon-messages';
+import type { HandlerResult } from './handler-result';
+import type { NxConsoleStatusResponse } from '../generated/daemon-messages';
+import type { GetNxConsoleStatusResponse } from '../generated/message-types/get-nx-console-status';
+import type { SetNxConsolePreferenceAndInstallResponse } from '../generated/message-types/set-nx-console-preference-and-install';
 
 // Module-level state for caching
 let cachedShouldPrompt: boolean | null = null;
 let isComputing = false;
 
 export async function handleGetNxConsoleStatus(): Promise<
-  RequestResult<'GET_NX_CONSOLE_STATUS'>
+  HandlerResult<GetNxConsoleStatusResponse>
 > {
   // Return cached result if available
   if (cachedShouldPrompt !== null) {
@@ -53,7 +52,7 @@ export async function handleGetNxConsoleStatus(): Promise<
 
 export async function handleSetNxConsolePreferenceAndInstall(
   preference: boolean
-): Promise<RequestResult<'SET_NX_CONSOLE_PREFERENCE_AND_INSTALL'>> {
+): Promise<HandlerResult<SetNxConsolePreferenceAndInstallResponse>> {
   // Immediately update cache - we know the answer now!
   // User answered the prompt, so we won't prompt again
   cachedShouldPrompt = false;

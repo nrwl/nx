@@ -5,12 +5,15 @@ import {
   globWithWorkspaceContext,
   multiGlobWithWorkspaceContext,
 } from '../../utils/workspace-context';
-import type { RequestResult } from './handler-result';
+import type { HandlerResult } from './handler-result';
+import type { GlobResponse } from '../generated/message-types/glob';
+import type { GlobPluginFilesResponse } from '../generated/message-types/glob-plugin-files';
+import type { MultiGlobResponse } from '../generated/message-types/multi-glob';
 
 export async function handleGlob(
   globs: string[],
   exclude?: string[]
-): Promise<RequestResult<'GLOB'>> {
+): Promise<HandlerResult<GlobResponse>> {
   const files = await globWithWorkspaceContext(workspaceRoot, globs, exclude);
   return {
     response: files,
@@ -21,7 +24,7 @@ export async function handleGlob(
 export async function handleMultiGlob(
   globs: string[],
   exclude?: string[]
-): Promise<RequestResult<'MULTI_GLOB'>> {
+): Promise<HandlerResult<MultiGlobResponse>> {
   const files = await multiGlobWithWorkspaceContext(
     workspaceRoot,
     globs,
@@ -35,7 +38,7 @@ export async function handleMultiGlob(
 
 export async function handleGlobPluginFiles(
   plugins: PluginGlobs[]
-): Promise<RequestResult<'GLOB_PLUGIN_FILES'>> {
+): Promise<HandlerResult<GlobPluginFilesResponse>> {
   const files = await globPluginFilesWithWorkspaceContext(
     workspaceRoot,
     plugins

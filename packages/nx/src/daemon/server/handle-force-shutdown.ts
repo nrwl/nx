@@ -1,11 +1,12 @@
 import { Server } from 'net';
 import { handleServerProcessTermination } from './shutdown-utils';
 import { openSockets } from './server';
-import { EMPTY_RESPONSE, type RequestResult } from './handler-result';
+import { EMPTY_RESPONSE, type HandlerResult } from './handler-result';
+import type { ForceShutdownResponse } from '../generated/message-types/force-shutdown';
 
 export async function handleForceShutdown(
   server: Server
-): Promise<RequestResult<'FORCE_SHUTDOWN'>> {
+): Promise<HandlerResult<ForceShutdownResponse>> {
   setTimeout(async () => {
     await handleServerProcessTermination({
       server,

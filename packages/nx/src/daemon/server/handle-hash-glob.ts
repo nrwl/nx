@@ -3,12 +3,14 @@ import {
   hashMultiGlobWithWorkspaceContext,
   hashWithWorkspaceContext,
 } from '../../utils/workspace-context';
-import { serialized, type RequestResult } from './handler-result';
+import { serialized, type HandlerResult } from './handler-result';
+import type { HashGlobResponse } from '../generated/message-types/hash-glob';
+import type { HashMultiGlobResponse } from '../generated/message-types/hash-multi-glob';
 
 export async function handleHashGlob(
   globs: string[],
   exclude?: string[]
-): Promise<RequestResult<'HASH_GLOB'>> {
+): Promise<HandlerResult<HashGlobResponse>> {
   const files = await hashWithWorkspaceContext(workspaceRoot, globs, exclude);
   return {
     response: serialized(files),
@@ -18,7 +20,7 @@ export async function handleHashGlob(
 
 export async function handleHashMultiGlob(
   globs: string[][]
-): Promise<RequestResult<'HASH_MULTI_GLOB'>> {
+): Promise<HandlerResult<HashMultiGlobResponse>> {
   const files = await hashMultiGlobWithWorkspaceContext(workspaceRoot, globs);
   return {
     response: serialized(files),

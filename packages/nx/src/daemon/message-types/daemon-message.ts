@@ -1,7 +1,7 @@
 import { posix, win32 } from 'node:path';
-import type { DaemonMessage } from './generated/daemon-messages';
+import type { DaemonMessage } from '../generated/daemon-messages';
 
-export type { DaemonMessage } from './generated/daemon-messages';
+export type { DaemonMessage } from '../generated/daemon-messages';
 
 export function isDaemonMessage(msg: unknown): msg is DaemonMessage {
   return typeof msg === 'object' && msg !== null && 'type' in msg;
