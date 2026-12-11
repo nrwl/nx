@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
+import { PluginCache } from '@nx/devkit/internal';
 import {
   ANALYZER_CANCELLED_MESSAGE,
   analyzeProjects,
@@ -119,6 +120,22 @@ describe('analyzeProjects', () => {
     await promise;
 
     expect(child.stdin.end).toHaveBeenCalledWith('\na/a.csproj');
+  });
+
+  it('reads the persisted cache only after an in-memory miss', async () => {
+    const child = fakeChild();
+    mocks.safeSpawn.mockReturnValue(child);
+    const initial = analyzeProjects(['a/a.csproj'], { tfmVariants: true });
+    await new Promise(setImmediate);
+    child.stdout.emit('data', '{"nodesByFile":{},"referencesByRoot":{}}');
+    child.emit('close', 0);
+    await initial;
+    vi.mocked(PluginCache).mockClear();
+
+    await analyzeProjects(['a/a.csproj'], { tfmVariants: true });
+
+    expect(PluginCache).not.toHaveBeenCalled();
+    expect(mocks.safeSpawn).toHaveBeenCalledTimes(1);
   });
 
   it.each(['options', 'item inventory', 'analyzer binary'])(
@@ -247,8 +264,22 @@ describe('analyzeProjects', () => {
         },
       },
       referencesByRoot: {},
+      variantFingerprints: {
+        'app/app.csproj': { 'net8.0': 'f1', 'net8.0|linux-x64': 'r1' },
+        'lib/lib.csproj': { 'net8.0': 'l1' },
+      },
     };
     const files = ['app/app.csproj', 'lib/lib.csproj'];
+    const refresh = (fingerprints: Record<string, string>) =>
+      JSON.stringify({
+        exclusions: {
+          'app/app.csproj': {
+            'net8.0': [],
+            'net8.0|linux-x64': ['!{projectRoot}/Rid.cs'],
+          },
+        },
+        fingerprints: { 'app/app.csproj': fingerprints },
+      });
 
     async function analyzeThenAddSource(refresh: (child: any) => void) {
       const first = fakeChild();
@@ -279,14 +310,7 @@ describe('analyzeProjects', () => {
       const { second, next } = await analyzeThenAddSource((child) => {
         child.stdout.emit(
           'data',
-          JSON.stringify({
-            exclusions: {
-              'app/app.csproj': {
-                'net8.0': [],
-                'net8.0|linux-x64': ['!{projectRoot}/Rid.cs'],
-              },
-            },
-          })
+          refresh({ 'net8.0': 'f1', 'net8.0|linux-x64': 'r1' })
         );
         child.emit('close', 0);
       });
@@ -318,6 +342,31 @@ describe('analyzeProjects', () => {
         analysis.nodesByFile['lib/lib.csproj']
       );
     });
+
+    it.each([
+      ['a changed fingerprint', { 'net8.0': 'f2', 'net8.0|linux-x64': 'r1' }],
+      [
+        'an added framework',
+        { 'net8.0': 'f1', 'net8.0|linux-x64': 'r1', 'net9.0': 'n1' },
+      ],
+    ])(
+      're-runs the whole analysis when the refresh finds %s',
+      async (_, fingerprints) => {
+        const third = fakeChild();
+        const { next } = await analyzeThenAddSource((child) => {
+          mocks.safeSpawn.mockReturnValueOnce(third);
+          child.stdout.emit('data', refresh(fingerprints));
+          child.emit('close', 0);
+        });
+        await new Promise(setImmediate);
+        third.stdout.emit('data', JSON.stringify(analysis));
+        third.emit('close', 0);
+        await next;
+
+        expect(mocks.safeSpawn).toHaveBeenCalledTimes(3);
+        expect(mocks.safeSpawn.mock.calls[2][1]).not.toContain('--exclusions');
+      }
+    );
 
     it('re-runs the whole analysis when the refresh fails', async () => {
       const third = fakeChild();

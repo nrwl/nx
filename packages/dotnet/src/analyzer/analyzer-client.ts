@@ -84,6 +84,9 @@ export interface AnalysisSuccessResult {
   // restore output. Restore output is gitignored, so the workspace context cannot hash
   // it, yet restoring changes what evaluation reports.
   restoreMarkers?: RestoreMarker[];
+  // Each project's variant fingerprints, keyed by framework or `framework|rid`. A refresh
+  // whose fingerprints differ means more than the exclusions changed.
+  variantFingerprints?: Record<string, Record<string, string>>;
 }
 export interface RestoreMarker {
   path: string;
@@ -125,6 +128,11 @@ interface PersistedAnalysis {
 interface ExclusionRequest {
   projectFile: string;
   runtimes: Record<string, string[]>;
+}
+
+interface ExclusionRefresh {
+  exclusions: Record<string, Record<string, string[]>>;
+  fingerprints: Record<string, Record<string, string>>;
 }
 
 interface ProjectInventory {
@@ -229,12 +237,11 @@ async function runAnalyzer(
  */
 async function refreshExclusions(
   requests: ExclusionRequest[]
-): Promise<Record<string, Record<string, string[]>>> {
-  return (
-    await spawnAnalyzer<{
-      exclusions: Record<string, Record<string, string[]>>;
-    }>(['--exclusions'], JSON.stringify(requests))
-  ).exclusions;
+): Promise<ExclusionRefresh> {
+  return spawnAnalyzer<ExclusionRefresh>(
+    ['--exclusions'],
+    JSON.stringify(requests)
+  );
 }
 
 async function spawnAnalyzer<T extends object = AnalysisSuccessResult>(
@@ -397,9 +404,9 @@ const EXCLUSION_PREFIX = '!{projectRoot}/';
 // compiled can depend on another file existing (an `Exists()` condition), which
 // no import records. Adding or removing a non-source path under a project
 // directory re-runs the analysis. Adding or removing a source path re-evaluates
-// only that project's exclusions, so a new source file doesn't re-run the whole
-// analysis. Not tracked: a gitignored path or a path outside the project
-// directories. Only project files set the directories, so a root .editorconfig
+// only that project's variants, and re-runs the whole analysis only when more
+// than their exclusions changed. Not tracked: a gitignored path or a path outside
+// the project directories. Only project files set the directories, so a root .editorconfig
 // or global.json does not widen the inventory to the whole workspace.
 async function inventoryProjectDirectories(
   files: string[]
@@ -478,14 +485,43 @@ function exclusionRequests(
   });
 }
 
+// The refresh stands in for a full analysis only when every variant it re-evaluated
+// still has the facts its targets were built from, and no framework came or went.
+function assertOnlyExclusionsChanged(
+  result: AnalysisSuccessResult,
+  projectFile: string,
+  fresh: Record<string, string> | undefined
+): void {
+  const cached = result.variantFingerprints?.[projectFile] ?? {};
+  const frameworks = (fingerprints: Record<string, string>) =>
+    Object.keys(fingerprints)
+      .filter((key) => !key.includes('|'))
+      .sort()
+      .join(';');
+  if (
+    !fresh ||
+    frameworks(fresh) !== frameworks(cached) ||
+    Object.entries(fresh).some(([key, value]) => cached[key] !== value)
+  ) {
+    throw new Error(
+      `More than the variant exclusions of ${projectFile} changed`
+    );
+  }
+}
+
 function applyExclusions(
   result: AnalysisSuccessResult,
   requests: ExclusionRequest[],
-  exclusions: Record<string, Record<string, string[]>>
+  refresh: ExclusionRefresh
 ): AnalysisSuccessResult {
   const nodesByFile = { ...result.nodesByFile };
   for (const { projectFile } of requests) {
-    const byVariant = exclusions[projectFile];
+    assertOnlyExclusionsChanged(
+      result,
+      projectFile,
+      refresh.fingerprints[projectFile]
+    );
+    const byVariant = refresh.exclusions[projectFile];
     if (!byVariant) {
       throw new Error(`No exclusions were refreshed for ${projectFile}`);
     }
@@ -539,8 +575,9 @@ function withExclusions<T>(inputs: T[], exclusions: string[]): T[] {
  * Get project analysis results for the given project files.
  * Results are cached on the content of the glob-matched files, the analyzer binary,
  * the options and, with variants on, the non-source paths under the analyzed
- * project directories. A project whose source paths changed since then gets only
- * its variant exclusions re-evaluated. This should be called by createNodes to
+ * project directories. A project whose source paths changed since then has its
+ * variants re-evaluated, and only their exclusions are patched when nothing else
+ * they were built from changed. This should be called by createNodes to
  * populate the cache.
  */
 export async function analyzeProjects(
@@ -558,14 +595,16 @@ export async function analyzeProjects(
     itemPaths: inventory.paths,
   });
 
-  const optionsHash = hashObject(options);
-  const analyzerCache = new PluginCache<PersistedAnalysis>(
-    join(workspaceDataDirectory, `dotnet-${optionsHash}.hash`)
-  );
+  // Reading the persisted cache parses every stored analysis, so wait for a memory miss.
+  let persistedCache: PluginCache<PersistedAnalysis> | undefined;
+  const analyzerCache = () =>
+    (persistedCache ??= new PluginCache<PersistedAnalysis>(
+      join(workspaceDataDirectory, `dotnet-${hashObject(options)}.hash`)
+    ));
   const remember = (entry: PersistedAnalysis) => {
     cache = { hash: filesHash, ...entry };
-    analyzerCache.set(filesHash, entry);
-    analyzerCache.writeToDisk();
+    analyzerCache().set(filesHash, entry);
+    analyzerCache().writeToDisk();
   };
 
   // Reuse the cached result while that key and every file the previous
@@ -644,7 +683,7 @@ export async function analyzeProjects(
 
 async function findReusableAnalysis(
   filesHash: string,
-  analyzerCache: PluginCache<PersistedAnalysis>
+  analyzerCache: () => PluginCache<PersistedAnalysis>
 ): Promise<PersistedAnalysis | undefined> {
   // NOTE: We don't read from the cache here if it's an error result,
   // to allow retrying analysis in case of transient errors or errors fixed
@@ -663,7 +702,7 @@ async function findReusableAnalysis(
       return entry;
     }
   }
-  const persisted = analyzerCache.get(filesHash);
+  const persisted = analyzerCache().get(filesHash);
   return persisted?.sourcesByProject && (await isStillValid(persisted))
     ? persisted
     : undefined;
