@@ -177,9 +177,9 @@ public class TargetBuilderAtomizerTests
     }
 
     [Theory]
-    [InlineData(1, 0, 0, "1 nested")]
-    [InlineData(0, 2, 0, "2 generic")]
-    [InlineData(0, 0, 1, "1 that inherit, or may inherit, tests from a base class")]
+    [InlineData(1, 0, 0, "1 nested test class")]
+    [InlineData(0, 2, 0, "2 generic test classes or methods")]
+    [InlineData(0, 0, 1, "1 test class that may inherit tests it cannot see")]
     public void AnyTestTheSplitCannotCover_TheCiTargetRunsTheWholeSuite(
         int nested, int generic, int inherited, string reason)
     {
@@ -195,7 +195,7 @@ public class TargetBuilderAtomizerTests
 
         AssertUnsplit(result);
         Assert.True(result.DerivedFromSources);
-        Assert.Contains($"It has {reason} test classes or methods that the split cannot cover", output);
+        Assert.Contains($"The split cannot cover its {reason}.", output);
     }
 
     [Fact]
@@ -229,7 +229,7 @@ public class TargetBuilderAtomizerTests
 
         AssertUnsplit(result);
         Assert.Contains("skipping 'Acme.Weird Name'", output);
-        Assert.Contains("1 with names that are not plain identifiers", output);
+        Assert.Contains("The split cannot cover its 1 test name that is not a plain identifier.", output);
     }
 
     [Fact]
