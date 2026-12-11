@@ -95,6 +95,7 @@ export interface DaemonClient {
     projectRootMap: Record<string, string>
   ): Promise<NxWorkspaceFiles>;
   getFilesInDirectory(dir: string): Promise<string[]>;
+  expandFilesInput(globs: string[], projectRoots: string[]): Promise<string[]>;
   hashGlob(globs: string[], exclude?: string[]): Promise<string>;
   hashMultiGlob(globGroups: string[][]): Promise<string[]>;
   getFlakyTasks(hashes: string[]): Promise<string[]>;

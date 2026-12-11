@@ -102,6 +102,10 @@ pub enum DaemonRequest {
     GetFilesInDirectory {
         dir: String,
     },
+    ExpandFilesInput {
+        globs: Vec<String>,
+        project_roots: Vec<String>,
+    },
     HashGlob {
         globs: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -408,6 +412,8 @@ pub struct DaemonResponses {
     pub get_nx_workspace_files: DaemonValue,
     #[napi(js_name = "GET_FILES_IN_DIRECTORY")]
     pub get_files_in_directory: Vec<String>,
+    #[napi(js_name = "EXPAND_FILES_INPUT")]
+    pub expand_files_input: Vec<String>,
     #[napi(js_name = "HASH_GLOB")]
     pub hash_glob: String,
     #[napi(js_name = "HASH_MULTI_GLOB")]

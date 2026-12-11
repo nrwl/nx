@@ -347,6 +347,13 @@ export async function handleMessage(socket: Socket, data: Buffer) {
       () => handleGetFilesInDirectory(payload.dir),
       mode
     );
+  } else if (isDaemonRequest(payload, 'EXPAND_FILES_INPUT')) {
+    return handleRequest(
+      socket,
+      payload,
+      () => handleExpandFilesInput(payload.globs, payload.projectRoots),
+      mode
+    );
   } else if (isDaemonRequest(payload, 'GET_CONTEXT_FILE_DATA')) {
     return handleRequest(socket, payload, () => handleContextFileData(), mode);
   } else if (isDaemonRequest(payload, 'HASH_GLOB')) {

@@ -949,6 +949,15 @@ export class TsDaemonClient implements DaemonClient {
     return this.sendToDaemonViaQueue(message);
   }
 
+  expandFilesInput(globs: string[], projectRoots: string[]): Promise<string[]> {
+    const message: DaemonRequestOf<'EXPAND_FILES_INPUT'> = {
+      type: 'EXPAND_FILES_INPUT',
+      globs,
+      projectRoots,
+    };
+    return this.sendToDaemonViaQueue(message);
+  }
+
   hashGlob(globs: string[], exclude?: string[]): Promise<string> {
     const message: DaemonRequestOf<'HASH_GLOB'> = {
       type: 'HASH_GLOB',

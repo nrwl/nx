@@ -184,6 +184,7 @@ export declare class NativeDaemonClient {
   getWorkspaceContextFileData(): Promise<Array<import('../config/project-graph').FileData>>
   getWorkspaceFiles(projectRootMap: Record<string, string>): Promise<NxWorkspaceFiles>
   getFilesInDirectory(dir: string): Promise<Array<string>>
+  expandFilesInput(globs: Array<string>, projectRoots: Array<string>): Promise<Array<string>>
   hashGlob(globs: Array<string>, exclude?: Array<string> | undefined | null): Promise<string>
   hashMultiGlob(globGroups: Array<Array<string>>): Promise<Array<string>>
   getFlakyTasks(hashes: Array<string>): Promise<Array<string>>
@@ -880,6 +881,7 @@ export type DaemonRequest =
   | { type: 'GET_CONTEXT_FILE_DATA' }
   | { type: 'GET_NX_WORKSPACE_FILES'; projectRootMap: Record<string, string> }
   | { type: 'GET_FILES_IN_DIRECTORY'; dir: string }
+  | { type: 'EXPAND_FILES_INPUT'; globs: Array<string>; projectRoots: Array<string> }
   | { type: 'HASH_GLOB'; globs: Array<string>; exclude?: Array<string> }
   | { type: 'HASH_MULTI_GLOB'; globGroups: Array<Array<string>> }
   | { type: 'GET_FLAKY_TASKS'; hashes: Array<string> }
@@ -921,6 +923,7 @@ export interface DaemonResponses {
   GET_CONTEXT_FILE_DATA: import('../config/project-graph').FileData[]
   GET_NX_WORKSPACE_FILES: NxWorkspaceFiles
   GET_FILES_IN_DIRECTORY: Array<string>
+  EXPAND_FILES_INPUT: Array<string>
   HASH_GLOB: string
   HASH_MULTI_GLOB: Array<string>
   GET_FLAKY_TASKS: Array<string>

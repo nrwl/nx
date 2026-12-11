@@ -315,6 +315,10 @@ export class NativeDaemonClient implements DaemonClient {
     return this.call((b) => b.getFilesInDirectory(dir));
   }
 
+  expandFilesInput(globs: string[], projectRoots: string[]): Promise<string[]> {
+    return this.call((b) => b.expandFilesInput(globs, projectRoots));
+  }
+
   hashGlob(globs: string[], exclude?: string[]): Promise<string> {
     return this.call((b) => b.hashGlob(globs, exclude));
   }

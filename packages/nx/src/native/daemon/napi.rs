@@ -307,6 +307,22 @@ impl NativeDaemonClient {
             .await
     }
 
+    #[napi(ts_return_type = "Promise<Array<string>>")]
+    pub async fn expand_files_input(
+        &self,
+        globs: Vec<String>,
+        project_roots: Vec<String>,
+    ) -> Result<Reply<Payload>> {
+        self.call_value(
+            DaemonRequest::ExpandFilesInput {
+                globs,
+                project_roots,
+            },
+            None,
+        )
+        .await
+    }
+
     #[napi(ts_return_type = "Promise<string>")]
     pub async fn hash_glob(
         &self,
