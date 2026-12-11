@@ -190,6 +190,10 @@ jobs:
     timeout-minutes: 200 # <- cap each job to 200 minutes
     env:
       NODE_VERSION: ${{ matrix.node_version }}
+      # Keep in sync with the projects that get e2e-macos-local in nx.json.
+      USES_IOS_SIMULATOR: >-
+        ${{ matrix.os == 'macos-latest' &&
+        contains(fromJSON('["e2e-detox", "e2e-expo", "e2e-react-native"]'), matrix.project) }}
     strategy:
       matrix: ${{fromJson(needs.prepare-matrix.outputs.matrix)}} # Load matrix from previous job
       fail-fast: false
@@ -248,12 +252,12 @@ jobs:
           echo fs.inotify.max_user_watches=524288 | sudo tee -a /etc/sysctl.conf && sudo sysctl -p
 
       - name: Homebrew cache directory path
-        if: ${{ matrix.os == 'macos-latest' }}
+        if: ${{ env.USES_IOS_SIMULATOR == 'true' }}
         id: homebrew-cache-dir-path
         run: echo "dir=$(brew --cache)" >> $GITHUB_OUTPUT
 
       - name: Cache Homebrew
-        if: ${{ matrix.os == 'macos-latest' }}
+        if: ${{ env.USES_IOS_SIMULATOR == 'true' }}
         uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: ${{ steps.homebrew-cache-dir-path.outputs.dir }}
@@ -262,7 +266,7 @@ jobs:
             brew-
 
       - name: Configure Detox Environment, Install applesimutils
-        if: ${{ matrix.os == 'macos-latest' }}
+        if: ${{ env.USES_IOS_SIMULATOR == 'true' }}
         run: |
           # Ensure Xcode command line tools are installed and configured
           xcode-select --print-path || sudo xcode-select --reset
@@ -303,7 +307,7 @@ jobs:
         continue-on-error: false
 
       - name: Reset iOS Simulators
-        if: ${{ matrix.os == 'macos-latest' }}
+        if: ${{ env.USES_IOS_SIMULATOR == 'true' }}
         id: reset-simulators
         run: |
           echo 'Resetting iOS Simulators...'
@@ -339,7 +343,7 @@ jobs:
         continue-on-error: true
 
       - name: Verify Simulator Reset
-        if: ${{ matrix.os == 'macos-latest' && steps.reset-simulators.outcome == 'success' }}
+        if: ${{ env.USES_IOS_SIMULATOR == 'true' && steps.reset-simulators.outcome == 'success' }}
         run: |
           # Verify CoreSimulator service restarted
           pgrep -fl 'CoreSimulator' || (echo 'CoreSimulator service not running' && exit 1)
@@ -351,7 +355,7 @@ jobs:
         timeout-minutes: 5
 
       - name: Diagnose Simulator Reset Failure
-        if: ${{ matrix.os == 'macos-latest' && steps.reset-simulators.outcome == 'failure' }}
+        if: ${{ env.USES_IOS_SIMULATOR == 'true' && steps.reset-simulators.outcome == 'failure' }}
         run: |
           echo 'Simulator reset failed. Collecting diagnostic information...'
           xcrun simctl list
@@ -359,7 +363,7 @@ jobs:
           ls -la ~/Library/Logs/CoreSimulator/ || echo 'No simulator logs found'
 
       - name: Configure git metadata (needed for lerna smoke tests)
-        if: ${{ (matrix.os != 'macos-latest') || (matrix.os == 'macos-latest' && steps.reset-simulators.outcome == 'success') }}
+        if: ${{ env.USES_IOS_SIMULATOR != 'true' || steps.reset-simulators.outcome == 'success' }}
         run: |
           git config --global user.email test@users.noreply.github.com
           git config --global user.name 'Test Test'
@@ -369,7 +373,8 @@ jobs:
           ${{ github.repository == 'nrwl/nx' &&
           github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
           (matrix.os == 'ubuntu-latest' ||
-          (matrix.os == 'macos-latest' && steps.reset-simulators.outcome == 'success')) }}
+          (matrix.os == 'macos-latest' &&
+          (env.USES_IOS_SIMULATOR != 'true' || steps.reset-simulators.outcome == 'success'))) }}
         continue-on-error: true
         timeout-minutes: 3
         uses: ./.github/actions/nightly-gradle-cache
@@ -377,7 +382,7 @@ jobs:
           mode: restore
 
       - name: Set starting timestamp
-        if: ${{ (matrix.os != 'macos-latest') || (matrix.os == 'macos-latest' && steps.reset-simulators.outcome == 'success') }}
+        if: ${{ env.USES_IOS_SIMULATOR != 'true' || steps.reset-simulators.outcome == 'success' }}
         id: before-e2e
         shell: bash
         run: |
@@ -406,10 +411,10 @@ jobs:
 
       - name: Run e2e tests with npm (macOS)
         id: e2e-run-npm
-        if: ${{ matrix.os == 'macos-latest' && steps.reset-simulators.outcome == 'success' }}
+        if: ${{ matrix.os == 'macos-latest' && (env.USES_IOS_SIMULATOR != 'true' || steps.reset-simulators.outcome == 'success') }}
         run: |
           # Run the tests
-          if [[ '${{ matrix.project }}' == 'e2e-detox' ]] || [[ '${{ matrix.project }}' == 'e2e-react-native' ]] || [[ '${{ matrix.project }}' == 'e2e-expo' ]]; then
+          if [[ "$USES_IOS_SIMULATOR" == 'true' ]]; then
             NX_E2E_VERBOSE_DEBUG=1 pnpm nx run ${{ matrix.project }}:e2e-macos-local
           else
             NX_E2E_VERBOSE_DEBUG=1 pnpm nx run ${{ matrix.project }}:e2e-local
