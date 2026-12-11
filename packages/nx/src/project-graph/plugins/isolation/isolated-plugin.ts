@@ -386,7 +386,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
 
   /**
    * Drops the worker from service without judging why. The next hook call
-   * respawns it through `ensureAlive`.
+   * that needs the worker respawns it through `ensureAlive`.
    */
   private markUnusable(): void {
     this._alive = false;
