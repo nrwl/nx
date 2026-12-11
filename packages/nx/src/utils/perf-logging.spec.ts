@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, rmSync } from 'fs';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'fs';
 import { join } from 'path';
 import { performance } from 'perf_hooks';
 import { workspaceRoot } from './workspace-root';
@@ -12,6 +12,7 @@ describe('startPerfReporting', () => {
   const originalEnv = { ...process.env };
 
   afterEach(() => {
+    performance.clearMeasures();
     vi.restoreAllMocks();
     process.env = { ...originalEnv };
     rmSync(dataDir, { recursive: true, force: true });
@@ -73,8 +74,8 @@ describe('startPerfReporting', () => {
     vi.resetModules();
     const { flushPerfReport } = await import('./perf-logging');
 
+    // Still queued for the observer when the flush runs.
     performance.measure('perf-logging-spec flushed', { start: 0, end: 1 });
-    await new Promise((resolve) => setTimeout(resolve, 20));
     const reportDir = flushPerfReport();
 
     expect(reportDir).toBe(
@@ -86,6 +87,34 @@ describe('startPerfReporting', () => {
     expect(report.entries.map((e: { name: string }) => e.name)).toContain(
       'perf-logging-spec flushed'
     );
+  });
+
+  it('reports nothing measured after an empty flush', async () => {
+    delete process.env.NX_PERF_RUN_ID;
+    process.env.NX_WORKSPACE_DATA_DIRECTORY = dataDir;
+    process.env.NX_PERF_LOGGING = 'true';
+    const exitHandlers: Function[] = [];
+    vi.spyOn(process, 'on').mockImplementation(((
+      event: string,
+      handler: Function
+    ) => {
+      if (event === 'exit') exitHandlers.push(handler);
+      return process;
+    }) as typeof process.on);
+    vi.resetModules();
+    const { flushPerfReport } = await import('./perf-logging');
+
+    const reportDir = flushPerfReport()!;
+    performance.measure('perf-logging-spec late', { start: 0, end: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    exitHandlers.find((handler) => handler.name === 'flushProfile')!();
+
+    const reports = existsSync(reportDir)
+      ? readdirSync(reportDir).map((name) =>
+          readFileSync(join(reportDir, name), 'utf-8')
+        )
+      : [];
+    expect(reports.join('\n')).not.toContain('perf-logging-spec late');
   });
 
   it('returns nothing when reports are off', async () => {
