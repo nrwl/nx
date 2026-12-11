@@ -211,7 +211,8 @@ public static partial class TargetBuilder
     /// A RID variant owns the output, intermediate and publish directories MSBuild evaluates
     /// for its runtime. They may sit inside the build without a RID, as in the default layout,
     /// but must not be or contain one of its directories, and must not touch another
-    /// runtime's or configuration's.
+    /// runtime's or configuration's. Publish clears its directory first, so that directory
+    /// must not be or contain the variant's own output or intermediate directory.
     /// </summary>
     private static string? FindRidLayoutConflict(RidLayout layout, List<RidLayout> layouts, List<string> basePaths)
     {
@@ -220,8 +221,13 @@ public static partial class TargetBuilder
             return $"an evaluated {layout.Configuration} output, intermediate or publish directory is outside the workspace";
         }
 
-        var other = layouts.FirstOrDefault(entry => entry != layout && entry.Paths.Any(path =>
-            layout.Paths.Any(own => IsSameOrUnder(own!, path!) || IsSameOrUnder(path!, own!))));
+        if (IsSameOrUnder(layout.Bin!, layout.Publish!) || IsSameOrUnder(layout.Obj!, layout.Publish!))
+        {
+            return $"its evaluated {layout.Configuration} publish directory is or contains its output or intermediate directory";
+        }
+
+        var other = layouts.FirstOrDefault(entry => entry != layout && entry.Paths.OfType<string>().Any(path =>
+            layout.Paths.Any(own => IsSameOrUnder(own!, path) || IsSameOrUnder(path, own!))));
         if (other is not null)
         {
             return $"its evaluated {layout.Configuration} directories overlap those of '{other.Framework}'/'{other.Runtime}' in {other.Configuration}";

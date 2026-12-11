@@ -567,6 +567,8 @@ The plugin skips a RID with a warning when those directories are shared with ano
 RID, or configuration, or are the directories of the build without a RID.
 For example, setting `AppendRuntimeIdentifierToOutputPath` to `false` gives every RID the same
 output directory.
+The plugin skips a RID the same way when its publish directory is or contains its own output or
+intermediate directory, because publish clears that directory first.
 
 The plugin also skips a framework's RID targets when a referenced project sets its own
 `RuntimeIdentifier` or `RuntimeIdentifiers`.

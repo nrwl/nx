@@ -115,15 +115,17 @@ public static partial class Analyzer
             }
         }
 
+        // RID evaluations can add references of their own, so they join the closure.
         var pending = selections.Keys.ToList();
         while (pending.Count > 0)
         {
-            var instances = pending.SelectMany(path => selections[path].Frameworks.SelectMany(tfm =>
-                    configurations.Select(configuration => (selections[path].Seed, tfm, configuration))))
-                .AsParallel().WithDegreeOfParallelism(parallelism.MaxDegreeOfParallelism)
-                .Select(request => TryEvaluate(() => EvaluateVariant(request.Seed, request.tfm, request.configuration, evaluator)))
-                .ToList();
-            pending = instances.OfType<ProjectInstance>()
+            var instances = EvaluateAll(pending.SelectMany(path => selections[path].Frameworks.SelectMany(tfm =>
+                configurations.Select(configuration => (selections[path].Seed, tfm, configuration, (string?)null)))));
+            if (ridVariants)
+            {
+                instances.AddRange(EvaluateAll(pending.SelectMany(path => RidRequests(path, selections[path]))));
+            }
+            pending = instances
                 .SelectMany(instance => instance.GetItems("ProjectReference"))
                 .Select(item => item.GetMetadataValue("FullPath"))
                 .Where(path => ordered.ContainsKey(path) && !selections.ContainsKey(path))
@@ -137,32 +139,34 @@ public static partial class Analyzer
             }
         }
 
-        if (ridVariants)
-        {
-            Parallel.ForEach(
-                selections.SelectMany(project => project.Value.Frameworks.SelectMany(tfm =>
+        List<ProjectInstance> EvaluateAll(IEnumerable<(ProjectInstance Seed, string Tfm, string Configuration, string? Rid)> requests) =>
+            requests.AsParallel().WithDegreeOfParallelism(parallelism.MaxDegreeOfParallelism)
+                .Select(request => TryEvaluate(() =>
+                    EvaluateVariant(request.Seed, request.Tfm, request.Configuration, evaluator, request.Rid)))
+                .OfType<ProjectInstance>()
+                .ToList();
+
+        IEnumerable<(ProjectInstance Seed, string Tfm, string Configuration, string? Rid)> RidRequests(
+            string path, (ProjectInstance Seed, string[] Frameworks) selection) =>
+            selection.Frameworks.SelectMany(tfm =>
+            {
+                var evaluated = configurations.Select(configuration => TryEvaluate(() =>
+                    EvaluateVariant(selection.Seed, tfm, configuration, evaluator))).ToArray();
+                if (evaluated.Any(instance => instance is null))
                 {
-                    var evaluated = configurations.Select(configuration => TryEvaluate(() =>
-                        EvaluateVariant(project.Value.Seed, tfm, configuration, evaluator))).ToArray();
-                    if (evaluated.Any(instance => instance is null))
-                    {
-                        return [];
-                    }
-                    var properties = evaluated.Select(instance => CollectProperties(instance!)).ToArray();
-                    if (!properties.All(configuration => configuration.IsExecutable) ||
-                        ProjectUtilities.IsTestProject(properties[0], CollectPackageReferences(evaluated[0]!)))
-                    {
-                        return [];
-                    }
-                    return RidVariantUtilities.ResolveRuntimeIdentifiers(properties[0]) is { Count: > 1 } rids
-                        ? rids.SelectMany(rid => configurations.Select(configuration =>
-                            (Seed: ordered[project.Key].First().ProjectInstance, tfm, configuration, rid)))
-                        : [];
-                })),
-                parallelism,
-                request => TryEvaluate(() =>
-                    EvaluateVariant(request.Seed, request.tfm, request.configuration, evaluator, request.rid)));
-        }
+                    return [];
+                }
+                var properties = evaluated.Select(instance => CollectProperties(instance!)).ToArray();
+                if (!properties.All(configuration => configuration.IsExecutable) ||
+                    ProjectUtilities.IsTestProject(properties[0], CollectPackageReferences(evaluated[0]!)))
+                {
+                    return [];
+                }
+                return RidVariantUtilities.ResolveRuntimeIdentifiers(properties[0]) is { Count: > 1 } rids
+                    ? rids.SelectMany(rid => configurations.Select(configuration =>
+                        (ordered[path].First().ProjectInstance, tfm, configuration, (string?)rid)))
+                    : [];
+            });
 
         return new VariantPlan(selections, referenced, selections.Keys.ToDictionary(
             path => path, path => ProjectUtilities.GetProjectName(SelectPrimaryNode(ordered[path]).ProjectInstance),

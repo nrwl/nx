@@ -9,6 +9,8 @@ public class RidAnalyzerIntegrationTests : IDisposable
     private readonly string workspace = Path.Combine(
         Path.GetTempPath(), "nx-dotnet-rid-" + Guid.NewGuid().ToString("n"));
 
+    private JsonElement nodesByFile;
+
     public void Dispose()
     {
         if (Directory.Exists(workspace))
@@ -22,7 +24,8 @@ public class RidAnalyzerIntegrationTests : IDisposable
         string properties = "",
         string options = "{}",
         string frameworks = "<TargetFrameworks>net8.0;netstandard2.1</TargetFrameworks>",
-        string items = "")
+        string items = "",
+        params string[] alsoAnalyze)
     {
         Directory.CreateDirectory(Path.Combine(workspace, "App"));
         File.WriteAllText(Path.Combine(workspace, "App", "App.csproj"), $"""
@@ -48,6 +51,10 @@ public class RidAnalyzerIntegrationTests : IDisposable
         using var process = Process.Start(start)!;
         process.StandardInput.WriteLine(options);
         process.StandardInput.WriteLine("App/App.csproj");
+        foreach (var path in alsoAnalyze)
+        {
+            process.StandardInput.WriteLine(path);
+        }
         process.StandardInput.Close();
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
@@ -55,7 +62,8 @@ public class RidAnalyzerIntegrationTests : IDisposable
         var warnings = stderr.GetAwaiter().GetResult();
         Assert.True(process.ExitCode == 0, $"Analyzer failed: {warnings}");
         using var document = JsonDocument.Parse(stdout.GetAwaiter().GetResult());
-        return (document.RootElement.GetProperty("nodesByFile").GetProperty("App/App.csproj").Clone(), warnings);
+        nodesByFile = document.RootElement.GetProperty("nodesByFile").Clone();
+        return (nodesByFile.GetProperty("App/App.csproj"), warnings);
     }
 
     private static string[] Args(JsonElement target) =>
@@ -173,6 +181,7 @@ public class RidAnalyzerIntegrationTests : IDisposable
     [InlineData("<PublishDir>dist/publish</PublishDir>", "directories overlap")]
     [InlineData("<OutputPath>dist/custom/</OutputPath>", "in release")]
     [InlineData("<OutDir>dist/custom/</OutDir>", "directories overlap")]
+    [InlineData("<PublishDir>bin/$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/</PublishDir>", "publish directory is or contains its output")]
     [InlineData("<OpenApiDocumentsDirectory>api-spec</OpenApiDocumentsDirectory>", "OpenApiDocumentsDirectory")]
     [InlineData("<OpenApiDocumentsDirectory>bin/$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/publish</OpenApiDocumentsDirectory>", "OpenApiDocumentsDirectory")]
     public void UnsupportedLayouts_WarnAndSkipRidTargets(string properties, string expectedWarning)
@@ -183,6 +192,19 @@ public class RidAnalyzerIntegrationTests : IDisposable
             project.GetProperty("targets").EnumerateObject(),
             target => target.Name.Contains("linux-x64") || target.Name.Contains("win-x64"));
         Assert.Contains(expectedWarning, warnings);
+    }
+
+    [Fact]
+    public void RuntimeWithAnOutsideDirectory_IsSkippedWithoutDroppingItsSiblings()
+    {
+        var (project, warnings) = Analyze(
+            "<PublishDir Condition=\"'$(RuntimeIdentifier)' == 'linux-x64'\">/outside-the-workspace/</PublishDir>",
+            frameworks: "<TargetFramework>net8.0</TargetFramework>");
+        var targets = project.GetProperty("targets");
+
+        Assert.False(targets.TryGetProperty("build:net8.0:linux-x64", out _));
+        Assert.True(targets.TryGetProperty("build:net8.0:win-x64", out _));
+        Assert.Contains("outside the workspace", warnings);
     }
 
     [Fact]
@@ -292,6 +314,29 @@ public class RidAnalyzerIntegrationTests : IDisposable
 
         Assert.Equal(ridAgnostic, project.GetProperty("targets").TryGetProperty("build:net8.0:linux-x64", out _));
         Assert.Equal(!ridAgnostic, warnings.Contains("'Lib/Lib.csproj' is not RID-agnostic"));
+    }
+
+    [Fact]
+    public void RuntimeConditionedReference_GetsAFrameworkBuildToDependOn()
+    {
+        Directory.CreateDirectory(Path.Combine(workspace, "Lib"));
+        File.WriteAllText(Path.Combine(workspace, "Lib", "Lib.csproj"), """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>netstandard2.0</TargetFramework></PropertyGroup>
+            </Project>
+            """);
+
+        var (project, _) = Analyze(
+            frameworks: "<TargetFramework>net8.0</TargetFramework>",
+            items: """<ItemGroup><ProjectReference Include="../Lib/Lib.csproj" Condition="'$(RuntimeIdentifier)' == 'linux-x64'" /></ItemGroup>""",
+            alsoAnalyze: "Lib/Lib.csproj");
+        var targets = project.GetProperty("targets");
+
+        Assert.Equal(
+            """[{"projects":["Lib"],"target":"build:netstandard2.0"}]""",
+            targets.GetProperty("build:net8.0:linux-x64").GetProperty("dependsOn").GetRawText());
+        Assert.Equal(0, targets.GetProperty("build:net8.0:win-x64").GetProperty("dependsOn").GetArrayLength());
+        Assert.True(nodesByFile.GetProperty("Lib/Lib.csproj").GetProperty("targets").TryGetProperty("build:netstandard2.0", out _));
     }
 
     [Fact]
