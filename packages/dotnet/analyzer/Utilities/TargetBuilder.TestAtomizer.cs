@@ -156,23 +156,28 @@ public static partial class TargetBuilder
 
         if (discovery.SkippedNested > 0)
         {
-            unsplitReasons.Add($"{discovery.SkippedNested} nested");
+            unsplitReasons.Add(Count(discovery.SkippedNested, "nested test class", "nested test classes"));
         }
 
         if (discovery.SkippedGeneric > 0)
         {
-            unsplitReasons.Add($"{discovery.SkippedGeneric} generic");
+            unsplitReasons.Add(Count(discovery.SkippedGeneric, "generic test class or method", "generic test classes or methods"));
         }
 
         if (discovery.SkippedInherited > 0)
         {
-            unsplitReasons.Add(
-                $"{discovery.SkippedInherited} that inherit, or may inherit, tests from a base class");
+            unsplitReasons.Add(Count(
+                discovery.SkippedInherited,
+                "test class that may inherit tests it cannot see",
+                "test classes that may inherit tests they cannot see"));
         }
 
         if (rejectedCount > 0)
         {
-            unsplitReasons.Add($"{rejectedCount} with names that are not plain identifiers");
+            unsplitReasons.Add(Count(
+                rejectedCount,
+                "test name that is not a plain identifier",
+                "test names that are not plain identifiers"));
         }
 
         if (unsplitReasons.Count > 0)
@@ -182,8 +187,8 @@ public static partial class TargetBuilder
                 : string.Join(", ", unsplitReasons.Take(unsplitReasons.Count - 1)) + " and " + unsplitReasons[^1];
 
             Console.Error.WriteLine(
-                $"@nx/dotnet: cannot split tests for '{projectName}'. It has {reasonsText} " +
-                $"test classes or methods that the split cannot cover. {UnsplitNote(options)}");
+                $"@nx/dotnet: cannot split tests for '{projectName}'. The split cannot cover its " +
+                $"{reasonsText}. {UnsplitNote(options)}");
             return false;
         }
 
@@ -206,6 +211,9 @@ public static partial class TargetBuilder
 
         return splitCount > 0;
     }
+
+    private static string Count(int count, string singular, string plural) =>
+        $"{count} {(count == 1 ? singular : plural)}";
 
     private static string UnsplitNote(PluginOptions options) =>
         $"'{options.TestCiTargetName}' runs the whole suite as one task instead.";
