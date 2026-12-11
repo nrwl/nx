@@ -126,7 +126,10 @@ describe('analyzeProjects', () => {
       const first = fakeChild();
       const second = fakeChild();
       mocks.safeSpawn.mockReturnValueOnce(first).mockReturnValueOnce(second);
-      const initial = analyzeProjects(['a/a.csproj'], { tfmVariants: true });
+      const initial = analyzeProjects(['a/a.csproj'], {
+        tfmVariants: true,
+        ridVariants: true,
+      });
       await new Promise(setImmediate);
       first.stdout.emit('data', '{"nodesByFile":{},"referencesByRoot":{}}');
       first.emit('close', 0);
