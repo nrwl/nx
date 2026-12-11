@@ -4,7 +4,8 @@
 // macOS: one dylib with every slice a traced process tree can need, because an inserted
 // library dyld cannot load kills the process. arm64 for native programs, arm64e for
 // re-signed copies of Apple's binaries, x86_64 for Intel Macs and Rosetta.
-// Linux: the LD_PRELOAD shim and the seccomp launcher for the requested target.
+// Linux: the LD_PRELOAD shim and the seccomp launcher for the requested target, on x86_64
+// and aarch64 only, the arches the launcher has a seccomp filter for.
 // Windows: the DLL and its launcher for arm64, x64 and x86, because a traced process can
 // start a child of any of them and injecting it needs that architecture's build.
 import { execFileSync } from 'node:child_process';
@@ -52,6 +53,11 @@ function buildMacos() {
 }
 
 function buildLinux() {
+  const arch = target?.split('-')[0] ?? process.arch;
+  if (!['x86_64', 'aarch64', 'x64', 'arm64'].includes(arch)) {
+    console.log(`No file-read tracer for ${arch}: it has no seccomp filter.`);
+    return;
+  }
   // The artifact path comes from cargo, because .cargo/config.toml and CARGO_TARGET_DIR
   // both move the target directory.
   const out = execFileSync(

@@ -15,9 +15,7 @@
   ],
   "main": "nx.linux-arm-gnueabihf.node",
   "files": [
-    "nx.linux-arm-gnueabihf.node",
-    "fstrace.linux.so",
-    "fstrace-linux"
+    "nx.linux-arm-gnueabihf.node"
   ],
   "publishConfig": {
     "access": "public"
