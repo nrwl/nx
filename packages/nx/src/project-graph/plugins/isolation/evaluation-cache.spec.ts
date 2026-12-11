@@ -729,6 +729,23 @@ describe('CreateNodesCache', () => {
     });
   });
 
+  it('should not store when an input is edited between its stat and its hash', async () => {
+    const real = vi.mocked(hashFile).getMockImplementation()!;
+    vi.mocked(hashFile).mockImplementationOnce((path) => {
+      writeFileSync(path, 'edited after the stat');
+      return real(path);
+    });
+    await cache.store(
+      configFiles,
+      context,
+      [...results],
+      t([a]),
+      later(),
+      true
+    );
+    expect(await cache.lookup(configFiles, context)).toBeNull();
+  });
+
   it('should reuse results until an input changes', async () => {
     await cache.store(
       configFiles,
