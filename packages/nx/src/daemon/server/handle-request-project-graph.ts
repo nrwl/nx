@@ -2,6 +2,7 @@ import { Socket } from 'net';
 import { performance } from 'perf_hooks';
 import { serializeResult } from '../socket-utils';
 import { serverLogger } from '../logger';
+import { clientFormat } from './client-socket-context';
 import { getCachedSerializedProjectGraphPromise } from './project-graph-incremental-recomputation';
 import type { HandlerResult, Serialized } from './handler-result';
 import type { DaemonResponseOf } from '../message-types/messages';
@@ -18,6 +19,18 @@ export async function handleRequestProjectGraph(
       return {
         description: `Error when preparing serialized project graph.`,
         error: result.error,
+      };
+    }
+
+    // Decoding the cached JSON for a MessagePack client would cost more than
+    // encoding the graph it was built from.
+    if (clientFormat(socket) === 'msgpack') {
+      return {
+        response: {
+          projectGraph: result.projectGraph,
+          sourceMaps: result.sourceMaps,
+        },
+        description: 'project-graph',
       };
     }
 

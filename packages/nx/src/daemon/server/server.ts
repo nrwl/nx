@@ -35,6 +35,7 @@ import {
   getFullOsSocketPath,
   isWindows,
   killSocketOrPath,
+  serializedReply,
   serializeWithFallback,
 } from '../socket-utils';
 import { registerFileChangeListener } from './file-watching/file-change-events';
@@ -607,7 +608,7 @@ export async function handleResult(
     );
     const response =
       typeof hr.response === 'string'
-        ? Buffer.from(hr.response, 'utf8')
+        ? serializedReply(hr.response, mode)
         : serializeWithFallback(hr.response, mode);
     serverLogger.log(`Responding to ${type} message`);
     await respondToClient(socket, response, hr.description);

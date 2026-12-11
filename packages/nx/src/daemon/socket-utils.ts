@@ -93,6 +93,19 @@ export function serializeResult(
   )}, "projectGraph": ${serializedProjectGraph}, "sourceMaps": ${serializedSourceMaps} }`;
 }
 
+/**
+ * A reply a handler serialized to JSON itself, in the client's format. The
+ * native daemon client reads only MessagePack.
+ */
+export function serializedReply(
+  json: string,
+  format: SerializationFormat
+): Buffer {
+  return format === 'msgpack'
+    ? serializeWithFallback(JSON.parse(json), format)
+    : Buffer.from(json, 'utf8');
+}
+
 function stackOf(e: unknown): string {
   return e instanceof Error ? (e.stack ?? String(e)) : String(e);
 }
