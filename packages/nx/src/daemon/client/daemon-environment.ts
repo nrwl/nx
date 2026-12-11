@@ -27,6 +27,18 @@ export function hashDaemonClientEnv(): string {
 }
 
 /**
+ * Digest of this process's whole environment, which a plugin worker started
+ * without the daemon inherits. `NX_LOAD_DOT_ENV_FILES` counts by its meaning,
+ * as in `hashDaemonClientEnv`.
+ */
+export function hashProcessEnv(): string {
+  return hashObject({
+    ...process.env,
+    NX_LOAD_DOT_ENV_FILES: normalizedLoadDotEnvFiles(),
+  });
+}
+
+/**
  * `NX_LOAD_DOT_ENV_FILES` as its meaning rather than its spelling. `run-command`
  * stamps `'true'` once the graph exists, so a task child sends it where its
  * parent sent nothing; every reader outside the task runner treats both alike

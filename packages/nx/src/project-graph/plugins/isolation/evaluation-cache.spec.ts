@@ -502,6 +502,7 @@ describe('CreateNodesCache', () => {
     delete process.env.EVAL_CACHE_READ;
     delete process.env.EVAL_CACHE_UNREAD;
     delete process.env.TERM_SESSION_ID;
+    delete process.env.GITHUB_REF;
   });
   afterAll(() => rmSync(dataDir, { recursive: true, force: true }));
 
@@ -631,18 +632,91 @@ describe('CreateNodesCache', () => {
     expect(await cache.lookup(configFiles, context)).toBeNull();
   });
 
-  it('should ignore variables that never reach the daemon', async () => {
-    process.env.TERM_SESSION_ID = 'one';
-    await cache.store(
-      configFiles,
-      context,
-      [...results],
-      withEnv(['TERM_SESSION_ID']),
-      later(),
-      true
-    );
-    process.env.TERM_SESSION_ID = 'two';
-    expect(await cache.lookup(configFiles, context)).toEqual(results);
+  describe('on the daemon', () => {
+    beforeEach(() => {
+      global.NX_DAEMON = true;
+    });
+    afterEach(() => {
+      delete global.NX_DAEMON;
+    });
+
+    it('should ignore variables that never reach the daemon', async () => {
+      process.env.TERM_SESSION_ID = 'one';
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        withEnv(['TERM_SESSION_ID']),
+        later(),
+        true
+      );
+      process.env.TERM_SESSION_ID = 'two';
+      expect(await cache.lookup(configFiles, context)).toEqual(results);
+    });
+
+    it('should ignore them when the plugin enumerated variables', async () => {
+      process.env.TERM_SESSION_ID = 'one';
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        withEnv([], true),
+        later(),
+        true
+      );
+      process.env.TERM_SESSION_ID = 'two';
+      expect(await cache.lookup(configFiles, context)).toEqual(results);
+    });
+  });
+
+  describe('without the daemon', () => {
+    it('should miss when a variable that never reaches the daemon changes', async () => {
+      process.env.GITHUB_REF = 'refs/heads/one';
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        withEnv(['GITHUB_REF']),
+        later(),
+        true
+      );
+      expect(await cache.lookup(configFiles, context)).toEqual(results);
+
+      process.env.GITHUB_REF = 'refs/heads/two';
+      expect(await cache.lookup(configFiles, context)).toBeNull();
+    });
+
+    it('should miss on such a change when the plugin enumerated variables', async () => {
+      process.env.GITHUB_REF = 'refs/heads/one';
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        withEnv([], true),
+        later(),
+        true
+      );
+      expect(await cache.lookup(configFiles, context)).toEqual(results);
+
+      process.env.GITHUB_REF = 'refs/heads/two';
+      expect(await cache.lookup(configFiles, context)).toBeNull();
+    });
+
+    it('should miss on such a change when the plugin started a child', async () => {
+      process.env.GITHUB_REF = 'refs/heads/one';
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        { ...withEnv([]), spawned: true },
+        later(),
+        true
+      );
+      expect(await cache.lookup(configFiles, context)).toEqual(results);
+
+      process.env.GITHUB_REF = 'refs/heads/two';
+      expect(await cache.lookup(configFiles, context)).toBeNull();
+    });
   });
 
   it('should reuse results until an input changes', async () => {
