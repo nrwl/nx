@@ -23,7 +23,7 @@ import {
   writeMessage,
 } from '../../utils/consume-messages-from-socket';
 import { nxVersion } from '../../utils/versions';
-import { serialize } from '../socket-utils';
+import { serializeWithFallback } from '../socket-utils';
 
 // The real binding against a fake daemon: values cross napi in both
 // directions and only the socket carries a serialized form.
@@ -68,11 +68,12 @@ describe('native daemon client binding', () => {
         consumeMessagesFromSocket((message) => {
           const request = parseMessage<any>(message);
           requests.push(request);
-          formats.push(messageFormat(message));
+          const format = messageFormat(message);
+          formats.push(format);
           for (const push of pushes(request)) {
-            writeMessage(socket, serialize(push));
+            writeMessage(socket, serializeWithFallback(push, format));
           }
-          writeMessage(socket, serialize(reply(request)));
+          writeMessage(socket, serializeWithFallback(reply(request), format));
         })
       );
     });
@@ -168,7 +169,7 @@ describe('native daemon client binding', () => {
     expect(
       await binding().processInBackground('./module', { ...data, big: 1n })
     ).toEqual({ ...expected, big: 1n });
-    expect(formats).toEqual(['json', 'msgpack']);
+    expect(formats).toEqual(['msgpack', 'msgpack']);
   });
 
   it('returns results larger than napi converts as JSON', async () => {
@@ -182,13 +183,6 @@ describe('native daemon client binding', () => {
 
     expect(result).toHaveLength(files.length);
     expect(result[599_999]).toEqual({ file: 'f599999', hash: '599999' });
-  });
-
-  it('parses file data with JSON.parse, as the TS client does', async () => {
-    const files = [{ file: 'a\ud800.ts', hash: '1' }];
-    reply = () => files;
-
-    expect(await binding().getWorkspaceContextFileData()).toEqual(files);
   });
 
   it('rejects with the error object the daemon answered with', async () => {
@@ -327,11 +321,11 @@ describe('native daemon client binding', () => {
     });
   });
 
-  it('sends a request without a BigInt as JSON', async () => {
+  it('sends every request as MessagePack', async () => {
     reply = () => [];
 
     await binding().glob(['*']);
 
-    expect(formats).toEqual(['json']);
+    expect(formats).toEqual(['msgpack']);
   });
 });

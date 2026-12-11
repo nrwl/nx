@@ -8,11 +8,15 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
+use tracing::debug;
 
-use super::client::{Connection, DaemonClient, Inner, Poll, is_truthy};
+use super::client::{
+    Connection, DaemonClient, Inner, Poll, describe_frame, is_truthy, require_message_pack,
+};
 use super::error::{DaemonClientError, Result, error_message};
 use super::messages::{DaemonErrorCode, DaemonPush, DaemonRequest, FileWatcherConfig};
-use crate::native::ipc::framing::{Format, deserialize, format_of, write_frame};
+use crate::native::ipc::framing::{deserialize, write_frame};
+use crate::native::ipc::message_pack;
 
 /// A framing failure repeats on every redial, so a channel stops re-dialing
 /// once this many land back to back without a message in between.
@@ -27,8 +31,7 @@ pub enum SubscriptionKind {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SubscriptionEvent {
-    /// A notification, as the bytes the daemon sent: JSON, or MessagePack when
-    /// the daemon falls back to it.
+    /// A notification, as the MessagePack the daemon sent.
     Data(Vec<u8>),
     Error {
         code: DaemonErrorCode,
@@ -238,18 +241,24 @@ impl Subscriptions {
     }
 
     fn on_frame(&self, inner: &Inner, frame: &[u8]) {
+        debug!(
+            kind = ?self.kind,
+            bytes = frame.len(),
+            body = %describe_frame(frame),
+            "daemon subscription message in"
+        );
+        if let Err(e) = require_message_pack(frame) {
+            self.emit(SubscriptionEvent::Error {
+                code: e.code(),
+                message: e.to_string(),
+            });
+            return;
+        }
         // A recomputed graph is only forwarded, so it is not parsed here; JS
         // reads it, including when the daemon fell back to MessagePack for it.
         if self.kind == SubscriptionKind::ProjectGraphListener {
             self.state.lock().unwrap().framing_failures = 0;
             self.emit(SubscriptionEvent::Data(frame.to_vec()));
-            return;
-        }
-        if format_of(frame) == Format::V8 {
-            self.emit(SubscriptionEvent::Error {
-                code: DaemonErrorCode::DaemonDeserialize,
-                message: "The Nx daemon sent a v8-serialized message, which the native client cannot read.".into(),
-            });
             return;
         }
         let value: Value = match deserialize(frame, inner.options.max_message_size)
@@ -493,7 +502,14 @@ async fn send(
     client: &DaemonClient,
     message: &Value,
 ) -> Result<()> {
-    let payload = client.inner.stamp(&serde_json::to_vec(message)?, None)?;
+    let body =
+        message_pack::encode(message).map_err(|e| DaemonClientError::Callback(e.to_string()))?;
+    let payload = client.inner.stamp(&body, None)?;
+    debug!(
+        bytes = payload.len(),
+        body = %describe_frame(&payload),
+        "daemon subscription message out"
+    );
     Ok(write_frame(&mut *writer.lock().await, &payload).await?)
 }
 

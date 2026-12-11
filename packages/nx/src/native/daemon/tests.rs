@@ -85,7 +85,6 @@ impl Fake {
             is_plugin_worker: false,
             native_experiment: false,
             max_message_size: Some(DEFAULT_MAX_MESSAGE_SIZE),
-            binary: false,
             launcher: None,
         }
     }
@@ -118,8 +117,11 @@ fn watch(config: Value) -> super::messages::FileWatcherConfig {
     serde_json::from_value(config).unwrap()
 }
 
+/// The native client writes MessagePack, and the daemon answers in it.
 fn read_request(stream: &mut UnixStream) -> Value {
-    serde_json::from_slice(&read_payload(stream)).unwrap()
+    let request: crate::native::ipc::value::DaemonValue =
+        crate::native::ipc::message_pack::deserialize(&read_payload(stream), None).unwrap();
+    serde_json::to_value(request).unwrap()
 }
 
 fn read_payload(stream: &mut UnixStream) -> Vec<u8> {
@@ -145,8 +147,18 @@ fn write_frame(stream: &mut UnixStream, payload: &[u8]) {
     stream.write_all(payload).unwrap();
 }
 
+/// A data event's MessagePack as a JSON value.
+fn decoded(data: &[u8]) -> Value {
+    let value: crate::native::ipc::value::DaemonValue =
+        crate::native::ipc::message_pack::deserialize(data, None).unwrap();
+    serde_json::to_value(value).unwrap()
+}
+
 fn respond(stream: &mut UnixStream, value: Value) {
-    write_frame(stream, value.to_string().as_bytes());
+    write_frame(
+        stream,
+        &crate::native::ipc::message_pack::encode(&value).unwrap(),
+    );
 }
 
 fn glob(globs: &[&str]) -> DaemonRequest {
@@ -265,9 +277,9 @@ async fn returns_the_daemon_error_and_keeps_the_connection() {
     let fake = Fake::new();
     let server = fake.serve(vec![Box::new(|s| {
         read_request(s);
-        write_frame(
+        respond(
             s,
-            br#"{ "error": {"message":"Workspace root mismatch"}, "projectGraph": null, "sourceMaps": null }"#,
+            json!({ "error": { "message": "Workspace root mismatch" }, "projectGraph": null, "sourceMaps": null }),
         );
         read_request(s);
         respond(s, json!({ "error": null, "projectGraph": {} }));
@@ -402,8 +414,11 @@ async fn reads_a_response_split_across_writes() {
     let fake = Fake::new();
     let server = fake.serve(vec![Box::new(|s| {
         read_request(s);
-        for byte in b"NX_MSG_9:[\"split\"]" {
-            s.write_all(&[*byte]).unwrap();
+        let payload = crate::native::ipc::message_pack::encode(&json!(["split"])).unwrap();
+        let mut frame = format!("NX_MSG_{}:", payload.len()).into_bytes();
+        frame.extend_from_slice(&payload);
+        for byte in frame {
+            s.write_all(&[byte]).unwrap();
             s.flush().unwrap();
         }
     })]);
@@ -863,7 +878,7 @@ async fn a_file_watcher_is_registered_and_sorts_what_the_watch_socket_carries() 
 
     let events = log.lock().unwrap().clone();
     assert!(
-        matches!(&events[0], SubscriptionEvent::Data(d) if serde_json::from_slice::<Value>(d).unwrap()["changedProjects"] == json!(["app"]))
+        matches!(&events[0], SubscriptionEvent::Data(d) if decoded(d)["changedProjects"] == json!(["app"]))
     );
     assert!(
         matches!(&events[1], SubscriptionEvent::Error { message, .. } if message == "handler failed")
@@ -1167,7 +1182,9 @@ fn try_read_request(stream: &mut UnixStream) -> Option<Value> {
         .ok()?;
     let mut payload = vec![0u8; length];
     stream.read_exact(&mut payload).ok()?;
-    serde_json::from_slice(&payload).ok()
+    let request: crate::native::ipc::value::DaemonValue =
+        crate::native::ipc::message_pack::deserialize(&payload, None).ok()?;
+    serde_json::to_value(request).ok()
 }
 
 /// Records a daemon on a fresh socket that serves every connection on its
@@ -1376,7 +1393,7 @@ async fn does_not_report_a_refusal_an_earlier_attempt_produced() {
 }
 
 #[tokio::test]
-async fn a_project_graph_listener_forwards_a_graph_the_daemon_sent_as_v8() {
+async fn a_project_graph_listener_refuses_a_graph_that_is_not_message_pack() {
     let fake = Fake::new();
     let v8_graph = [0xff, 0x0f, 0x6f, 0x22, 0x00];
     let server = fake.serve(vec![Box::new(move |s| {
@@ -1393,10 +1410,11 @@ async fn a_project_graph_listener_forwards_a_graph_the_daemon_sent_as_v8() {
         .unwrap();
     wait_for(&log, 1).await;
 
-    assert_eq!(
-        log.lock().unwrap()[0],
-        SubscriptionEvent::Data(v8_graph.to_vec())
-    );
+    assert!(matches!(
+        &log.lock().unwrap()[0],
+        SubscriptionEvent::Error { code: DaemonErrorCode::DaemonDeserialize, message }
+            if message.contains("v8-serialized")
+    ));
     handle.unsubscribe();
     join(server).await;
 }
@@ -1669,13 +1687,13 @@ async fn a_binary_client_writes_requests_as_message_pack() {
             &crate::native::ipc::message_pack::encode(&reply).unwrap(),
         );
     })]);
-    let mut options = fake.options();
-    options.binary = true;
-
-    let files: Vec<String> = quick(DaemonClient::new(options, DaemonClientHooks::default()))
-        .request(glob(&["*"]), None)
-        .await
-        .unwrap();
+    let files: Vec<String> = quick(DaemonClient::new(
+        fake.options(),
+        DaemonClientHooks::default(),
+    ))
+    .request(glob(&["*"]), None)
+    .await
+    .unwrap();
 
     join(server).await;
     assert_eq!(files, vec!["a.ts"]);

@@ -25,7 +25,7 @@ use super::messages::{
 use super::subscription::{SubscriptionEvent, SubscriptionHandle};
 use crate::native::daemon_environment::{daemon_env, daemon_spawn_env};
 use crate::native::ipc::framing::{describe_tail, deserialize, max_message_size};
-use crate::native::ipc::to_js::{parsed_payload_to_js, payload_to_js};
+use crate::native::ipc::to_js::payload_to_js;
 use crate::native::ipc::value::{DaemonValue, type_of};
 use crate::native::project_graph::types::ProjectGraph;
 use crate::native::tasks::types::TaskTarget;
@@ -282,11 +282,9 @@ impl NativeDaemonClient {
     }
 
     #[napi(ts_return_type = "Promise<Array<import('../config/project-graph').FileData>>")]
-    pub async fn get_workspace_context_file_data(&self) -> Result<Reply<ParsedPayload>> {
-        let reply = self
-            .call_value(DaemonRequest::GetContextFileData, None)
-            .await?;
-        Ok(reply.map(|Payload(data)| ParsedPayload(data)))
+    pub async fn get_workspace_context_file_data(&self) -> Result<Reply<Payload>> {
+        self.call_value(DaemonRequest::GetContextFileData, None)
+            .await
     }
 
     #[napi(ts_return_type = "Promise<NxWorkspaceFiles>")]
@@ -719,7 +717,7 @@ impl TypeName for GraphReply {
 
 impl ToNapiValue for GraphReply {
     unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
-        let object = unsafe { payload_to_js_or_error(env, &val.0, parsed_payload_to_js)? };
+        let object = unsafe { payload_to_js_or_error(env, &val.0)? };
         let handle =
             unsafe { External::to_napi_value(env, External::new(DaemonProjectGraph(val.0)))? };
         check_status!(unsafe {
@@ -729,7 +727,7 @@ impl ToNapiValue for GraphReply {
     }
 }
 
-/// A JSON or MessagePack payload, converted to JS on the JS thread.
+/// A MessagePack payload, converted to JS on the JS thread.
 pub struct Payload(Vec<u8>);
 
 impl TypeName for Payload {
@@ -744,26 +742,7 @@ impl TypeName for Payload {
 
 impl ToNapiValue for Payload {
     unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
-        unsafe { payload_to_js_or_error(env, &val.0, payload_to_js) }
-    }
-}
-
-/// A payload converted with `parsed_payload_to_js`.
-pub struct ParsedPayload(Vec<u8>);
-
-impl TypeName for ParsedPayload {
-    fn type_name() -> &'static str {
-        "ParsedPayload"
-    }
-
-    fn value_type() -> ValueType {
-        ValueType::Unknown
-    }
-}
-
-impl ToNapiValue for ParsedPayload {
-    unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
-        unsafe { payload_to_js_or_error(env, &val.0, parsed_payload_to_js) }
+        unsafe { payload_to_js_or_error(env, &val.0) }
     }
 }
 
@@ -771,9 +750,8 @@ impl ToNapiValue for ParsedPayload {
 unsafe fn payload_to_js_or_error(
     env: napi::sys::napi_env,
     payload: &[u8],
-    to_js: unsafe fn(napi::sys::napi_env, &[u8]) -> Result<napi::sys::napi_value>,
 ) -> Result<napi::sys::napi_value> {
-    match unsafe { to_js(env, payload) } {
+    match unsafe { payload_to_js(env, payload) } {
         Ok(value) => Ok(value),
         Err(error) => Err(unsafe {
             js_error(
@@ -829,17 +807,7 @@ fn client_options(options: NativeDaemonClientOptions) -> Result<DaemonClientOpti
         is_plugin_worker: options.is_plugin_worker,
         native_experiment: native_experiment_enabled(),
         max_message_size: max_message_size(),
-        binary: binary_serializer_requested(|name| std::env::var(name).ok()),
     })
-}
-
-/// As `isBinarySerializerEnabled`: `NX_USE_V8_SERIALIZER`, the former name,
-/// still counts until Nx 25. The TS side warns about it.
-// TODO(v25): remove the NX_USE_V8_SERIALIZER fallback.
-fn binary_serializer_requested(read: impl Fn(&str) -> Option<String>) -> bool {
-    ["NX_USE_BINARY_SERIALIZER", "NX_USE_V8_SERIALIZER"]
-        .iter()
-        .any(|name| read(name).as_deref() == Some("true"))
 }
 
 /// Hands subscription events to JS on its thread.
@@ -974,29 +942,5 @@ mod tests {
                 .and_then(DaemonValue::as_str),
             Some("DaemonProjectGraphError")
         );
-    }
-
-    #[test]
-    fn either_serializer_name_turns_binary_on() {
-        let env = |set: &'static [(&'static str, &'static str)]| {
-            move |name: &str| {
-                set.iter()
-                    .find(|(key, _)| *key == name)
-                    .map(|(_, value)| value.to_string())
-            }
-        };
-        assert!(!binary_serializer_requested(env(&[])));
-        assert!(!binary_serializer_requested(env(&[(
-            "NX_USE_BINARY_SERIALIZER",
-            "false"
-        )])));
-        assert!(binary_serializer_requested(env(&[(
-            "NX_USE_BINARY_SERIALIZER",
-            "true"
-        )])));
-        assert!(binary_serializer_requested(env(&[(
-            "NX_USE_V8_SERIALIZER",
-            "true"
-        )])));
     }
 }

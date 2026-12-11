@@ -8,7 +8,6 @@ use napi::sys;
 use std::ptr;
 
 use super::decode::{Sink, decode};
-use super::message_pack::MESSAGE_PACK_MARKER;
 
 /// An object with this many properties starts in dictionary mode, as
 /// `JSON.parse` builds one. Added one at a time to a fast-mode object, each
@@ -315,48 +314,4 @@ impl Sink for JsSink {
 pub unsafe fn payload_to_js(env: sys::napi_env, payload: &[u8]) -> Result<sys::napi_value> {
     let mut sink = unsafe { JsSink::new(env) };
     decode(payload, &mut sink).map_err(napi::Error::from_reason)
-}
-
-/// As `payload_to_js`, but a JSON payload goes through `JSON.parse`. That is
-/// faster for a large payload whose strings rarely repeat, such as a project
-/// graph; `JsSink`'s string cache wins when they do, as in task hashes.
-///
-/// # Safety
-/// `env` must be the current JS thread's env.
-pub unsafe fn parsed_payload_to_js(env: sys::napi_env, payload: &[u8]) -> Result<sys::napi_value> {
-    match payload.first() {
-        Some(&b) if b != MESSAGE_PACK_MARKER && b != 0xff => unsafe { json_parse(env, payload) },
-        _ => unsafe { payload_to_js(env, payload) },
-    }
-}
-
-unsafe fn json_parse(env: sys::napi_env, payload: &[u8]) -> Result<sys::napi_value> {
-    let text = std::str::from_utf8(payload).map_err(|e| napi::Error::from_reason(e.to_string()))?;
-    let mut string = ptr::null_mut();
-    check_status!(unsafe {
-        sys::napi_create_string_utf8(env, text.as_ptr().cast(), text.len() as isize, &mut string)
-    })?;
-    let mut global = ptr::null_mut();
-    check_status!(unsafe { sys::napi_get_global(env, &mut global) })?;
-    let mut json = ptr::null_mut();
-    check_status!(unsafe {
-        sys::napi_get_named_property(env, global, c"JSON".as_ptr(), &mut json)
-    })?;
-    let mut parse = ptr::null_mut();
-    check_status!(unsafe {
-        sys::napi_get_named_property(env, json, c"parse".as_ptr(), &mut parse)
-    })?;
-    let mut value = ptr::null_mut();
-    let status = unsafe { sys::napi_call_function(env, json, parse, 1, &string, &mut value) };
-    if status == sys::Status::napi_pending_exception {
-        let mut exception = ptr::null_mut();
-        check_status!(unsafe { sys::napi_get_and_clear_last_exception(env, &mut exception) })?;
-        let mut message = ptr::null_mut();
-        check_status!(unsafe { sys::napi_coerce_to_string(env, exception, &mut message) })?;
-        return Err(napi::Error::from_reason(unsafe {
-            String::from_napi_value(env, message)?
-        }));
-    }
-    check_status!(status)?;
-    Ok(value)
 }
