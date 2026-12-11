@@ -17,6 +17,9 @@ import type {
   ProjectsMetadata,
 } from './public-api';
 import { isIsolationEnabled } from './isolation/enabled';
+import { emitPluginWorkerLog } from './isolation/worker-streaming';
+import { forwardHookOutput } from './forward-hook-output';
+import { isOnDaemon } from '../../daemon/is-on-daemon';
 import { handleImport } from '../../utils/handle-import';
 import {
   rehydrateTerminalOutputs,
@@ -195,7 +198,9 @@ export class LoadedNxPlugin {
             },
           });
         }
-        await preTasksExecution.call(plugin, this.options, context);
+        await runTasksExecutionHook(context.id, () =>
+          preTasksExecution.call(plugin, this.options, context)
+        );
         // This doesn't revert env changes, as the proxy still updates
         // originalEnv, rather it removes the proxy.
         process.env = originalEnv;
@@ -211,12 +216,12 @@ export class LoadedNxPlugin {
       // across that second hop rather than being read and re-stubbed.
       this.postTasksExecution = async (
         context: MaybeStubbedPostTasksExecutionContext
-      ) =>
-        postTasksExecution.call(
-          plugin,
-          this.options,
-          await rehydrateTerminalOutputs(context)
+      ) => {
+        const rehydrated = await rehydrateTerminalOutputs(context);
+        await runTasksExecutionHook(context.id, () =>
+          postTasksExecution.call(plugin, this.options, rehydrated)
         );
+      };
     }
   }
 
@@ -274,4 +279,36 @@ function withoutUndefinedValues<T>(value: T): T {
   // `Object.fromEntries` defines own properties, so a `__proto__` key stays
   // a key instead of setting the copy's prototype.
   return (entries ? Object.fromEntries(entries) : value) as T;
+}
+
+/**
+ * Runs a task execution hook of the run `id`. In the daemon and in its
+ * plugin workers, the hook's stdout and stderr are the daemon log file,
+ * so its output is forwarded as log lines to the client that asked for
+ * the hooks. A plugin worker of the CLI is left alone: its stdout and
+ * stderr are already piped to the terminal.
+ */
+async function runTasksExecutionHook(
+  id: string,
+  hook: () => void | Promise<void>
+): Promise<void> {
+  if (global.NX_PLUGIN_WORKER && process.env.NX_DAEMON_PROCESS === 'true') {
+    return forwardHookOutput(
+      (level, message) => emitPluginWorkerLog(level, message, id),
+      hook
+    );
+  }
+  if (isOnDaemon()) {
+    // Imported on use: a plugin worker loads this file too, and the
+    // daemon's server modules have no place in its startup.
+    const { serverLogger } = await handleImport<
+      typeof import('../../daemon/logger')
+    >('../../daemon/logger.js', __dirname);
+    return forwardHookOutput(
+      (level, message) =>
+        serverLogger.logToTasksExecutionClient(id, message, level),
+      hook
+    );
+  }
+  await hook();
 }

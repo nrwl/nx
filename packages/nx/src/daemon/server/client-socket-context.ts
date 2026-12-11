@@ -43,6 +43,29 @@ export function getTopicSubscribers(topic: ProgressTopic): Set<Socket> {
   return subscribers;
 }
 
+const tasksExecutionClients = new Map<string, Socket>();
+
+/**
+ * Records the client that asked for the task execution hooks of the run
+ * `id`, so that what those hooks print can go to that client's terminal.
+ */
+export function registerTasksExecutionClient(id: string, socket: Socket): void {
+  tasksExecutionClients.set(id, socket);
+}
+
+export function unregisterTasksExecutionClient(
+  id: string,
+  socket: Socket
+): void {
+  if (tasksExecutionClients.get(id) === socket) {
+    tasksExecutionClients.delete(id);
+  }
+}
+
+export function getTasksExecutionClient(id: string): Socket | undefined {
+  return tasksExecutionClients.get(id);
+}
+
 export function assertOnDaemon(helperName: string) {
   if (!isOnDaemon()) {
     throw new Error(

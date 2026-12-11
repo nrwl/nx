@@ -571,14 +571,14 @@ export async function handleMessage(socket: Socket, data: Buffer) {
     await handleResult(
       socket,
       PRE_TASKS_EXECUTION,
-      () => handleRunPreTasksExecution(payload.context),
+      () => handleRunPreTasksExecution(payload.context, socket),
       mode
     );
   } else if (isHandlePostTasksExecutionMessage(payload)) {
     await handleResult(
       socket,
       POST_TASKS_EXECUTION,
-      () => handleRunPostTasksExecution(payload.context),
+      () => handleRunPostTasksExecution(payload.context, socket),
       mode
     );
   } else if (isHandleShouldRunPostTasksExecutionMessage(payload)) {

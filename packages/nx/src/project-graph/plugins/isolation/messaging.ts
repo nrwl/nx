@@ -199,6 +199,8 @@ export type PluginWorkerEmitLogNotification = {
   type: 'emitLog';
   level: 'log' | 'warn' | 'error';
   message: string;
+  // Set for a line that a task execution hook wrote: the id of its run.
+  tasksExecutionId?: string;
 } & WorkspaceStampedMessage;
 
 export type PluginWorkerNotification = PluginWorkerEmitLogNotification;

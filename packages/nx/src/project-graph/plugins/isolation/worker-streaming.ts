@@ -27,10 +27,15 @@ export function setPluginWorkerHostSocket(socket: Socket): void {
  * When plugin isolation is turned off, or this is otherwise called
  * outside of a connected plugin worker, the message is written
  * directly to stdout/stderr so the log line isn't silently dropped.
+ *
+ * A line that a task execution hook wrote carries the id of its run as
+ * `tasksExecutionId`. Under the daemon, the host then forwards it to
+ * the one client that asked for the hooks of that run.
  */
 export function emitPluginWorkerLog(
   level: PluginWorkerEmitLogNotification['level'],
-  message: string
+  message: string,
+  tasksExecutionId?: string
 ): void {
   if (!hostSocket) {
     console[level](message);
@@ -40,5 +45,6 @@ export function emitPluginWorkerLog(
     type: 'emitLog',
     level,
     message,
+    tasksExecutionId,
   });
 }
