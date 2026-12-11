@@ -425,7 +425,7 @@ impl PluginHost {
         let payload = match answer {
             Answer::Hook(outcome) => *outcome,
             Answer::Frame(frame) => {
-                deserialize::<HookFrame>(&frame)
+                deserialize::<HookFrame>(&frame, self.inner.options.max_message_size)
                     .map_err(|e| {
                         PluginHostError::UnexpectedResult(format!(
                             "Plugin worker \"{}\" sent a {sent} result Nx could not read: {e}",
@@ -545,7 +545,7 @@ impl PluginHost {
         let Answer::Frame(frame) = answer else {
             return Err(PluginHostError::UnexpectedResult("Expected loadResult".into()).into());
         };
-        let result = load_result(&frame)?;
+        let result = load_result(&frame, self.inner.options.max_message_size)?;
         let mut state = self.state();
         if state
             .worker
@@ -651,7 +651,8 @@ impl PluginHost {
     }
 
     fn on_frame(&self, worker: &Worker, frame: Vec<u8>) {
-        if let Ok(Some(read)) = deserialize_seed(&frame, OnePass) {
+        let max = self.inner.options.max_message_size;
+        if let Ok(Some(read)) = deserialize_seed(&frame, max, OnePass) {
             match read {
                 OnePassFrame::Hook { kind, tx, outcome } => {
                     if let Some(sender) = lock(&worker.responses).remove(&tx) {
@@ -675,9 +676,10 @@ impl PluginHost {
             }
         };
         if kind == EMIT_LOG {
-            if let (Ok(log), Some(on_log)) =
-                (deserialize::<EmitLog>(&frame), &self.inner.hooks.on_log)
-            {
+            if let (Ok(log), Some(on_log)) = (
+                deserialize::<EmitLog>(&frame, max),
+                &self.inner.hooks.on_log,
+            ) {
                 on_log(log.level, log.message);
             }
             return;
@@ -952,11 +954,11 @@ fn skim(frame: &[u8]) -> Result<Option<(String, Option<String>)>, String> {
     };
     match format_of(frame) {
         Format::Json if is_map(frame) => {
-            let probe: Probe = deserialize(frame).map_err(|e| e.to_string())?;
+            let probe: Probe = deserialize(frame, None).map_err(|e| e.to_string())?;
             Ok(as_string(probe.kind).map(|kind| (kind, as_string(probe.tx))))
         }
         Format::Json => {
-            deserialize::<IgnoredAny>(frame).map_err(|e| e.to_string())?;
+            deserialize::<IgnoredAny>(frame, None).map_err(|e| e.to_string())?;
             Ok(None)
         }
         Format::MessagePack => {
@@ -1051,8 +1053,11 @@ fn expect_result(sent: &str, kind: &str) -> Result<(), Failure> {
 }
 
 /// A failed load rejects with the error the worker sent.
-fn load_result(frame: &[u8]) -> Result<PluginWorkerLoadResult, Failure> {
-    let ResultFrame { payload } = deserialize(frame)
+fn load_result(
+    frame: &[u8],
+    max_message_size: Option<u64>,
+) -> Result<PluginWorkerLoadResult, Failure> {
+    let ResultFrame { payload } = deserialize(frame, max_message_size)
         .map_err(|e| Failure::Host(PluginHostError::UnexpectedResult(e.to_string())))?;
     if payload.get("success").and_then(DaemonValue::as_bool) == Some(false) {
         return Err(Failure::Worker(
@@ -1104,7 +1109,7 @@ mod tests {
     }
 
     fn one_pass(frame: &[u8]) -> Option<OnePassFrame> {
-        deserialize_seed(frame, OnePass).ok().flatten()
+        deserialize_seed(frame, None, OnePass).ok().flatten()
     }
 
     #[test]
@@ -1134,7 +1139,7 @@ mod tests {
         }
         let off_type =
             br#"{"type":"createNodesResult","payload":{"success":true,"result":{}},"tx":"t"}"#;
-        assert!(deserialize_seed(off_type, OnePass).is_err());
+        assert!(deserialize_seed(off_type, None, OnePass).is_err());
         assert!(skim(off_type).unwrap().is_some());
     }
 
@@ -1161,7 +1166,7 @@ mod tests {
     fn a_failed_load_carries_the_workers_error() {
         let frame =
             br#"{"type":"loadResult","payload":{"success":false,"error":{"message":"boom"}}}"#;
-        match load_result(frame) {
+        match load_result(frame, None) {
             Err(Failure::Worker(error)) => {
                 assert_eq!(
                     error.get("message").and_then(DaemonValue::as_str),
