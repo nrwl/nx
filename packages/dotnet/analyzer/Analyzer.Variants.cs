@@ -125,12 +125,16 @@ public static partial class Analyzer
             {
                 instances.AddRange(EvaluateAll(pending.SelectMany(path => RidRequests(path, selections[path]))));
             }
-            pending = instances
+            var references = instances
                 .SelectMany(instance => instance.GetItems("ProjectReference"))
                 .Select(item => item.GetMetadataValue("FullPath"))
-                .Where(path => ordered.ContainsKey(path) && !selections.ContainsKey(path))
+                .Where(ordered.ContainsKey)
                 .Distinct(StringComparer.Ordinal)
-                .Where(path => SelectVariantFrameworks(ordered[path], ridVariants, referenced: true) is not null)
+                .ToList();
+            referenced.UnionWith(references.Where(selections.ContainsKey));
+            pending = references
+                .Where(path => !selections.ContainsKey(path) &&
+                    SelectVariantFrameworks(ordered[path], ridVariants, referenced: true) is not null)
                 .ToList();
             foreach (var path in pending)
             {

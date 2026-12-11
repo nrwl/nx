@@ -340,6 +340,32 @@ public class RidAnalyzerIntegrationTests : IDisposable
     }
 
     [Fact]
+    public void SingleFrameworkRidExecutable_GetsAFrameworkBuildForAMultiTargetedConsumer()
+    {
+        Directory.CreateDirectory(Path.Combine(workspace, "Consumer"));
+        File.WriteAllText(Path.Combine(workspace, "Consumer", "Consumer.csproj"), """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFrameworks>net8.0;net9.0</TargetFrameworks></PropertyGroup>
+              <ItemGroup><ProjectReference Include="../App/App.csproj" /></ItemGroup>
+            </Project>
+            """);
+
+        var (project, warnings) = Analyze(
+            frameworks: "<TargetFramework>net8.0</TargetFramework>",
+            alsoAnalyze: "Consumer/Consumer.csproj");
+        var targets = project.GetProperty("targets");
+        var consumer = nodesByFile.GetProperty("Consumer/Consumer.csproj").GetProperty("targets");
+
+        Assert.True(targets.TryGetProperty("build:net8.0", out _));
+        Assert.True(targets.TryGetProperty("build:net8.0:release", out _));
+        Assert.True(targets.TryGetProperty("build:net8.0:linux-x64", out _));
+        Assert.Equal(
+            """[{"projects":["App"],"target":"build:net8.0"}]""",
+            consumer.GetProperty("build:net9.0").GetProperty("dependsOn").GetRawText());
+        Assert.DoesNotContain("skipping framework variants", warnings);
+    }
+
+    [Fact]
     public void Collision_DoesNotOverwriteABaseTargetOrCreateAPublishWithAnUnrelatedBuild()
     {
         var (project, warnings) = Analyze(options: """{"publishTargetName":"build:net8.0:linux-x64"}""");
