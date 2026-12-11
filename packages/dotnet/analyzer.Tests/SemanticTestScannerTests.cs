@@ -76,6 +76,56 @@ public class SemanticTestScannerTests
         Assert.Null(result);
     }
 
+    [Fact]
+    public void WithoutACoreLibrary_ReturnsNullSoTheCallerFallsBack()
+    {
+        // System.Object would not resolve, so every base chain would look like
+        // it hides tests.
+        var result = TestClassScanner.ScanSemantically(
+            ["namespace Acme; [TestClass] public class LoginTests { [TestMethod] public void A() { } }"],
+            [MsTest],
+            UsingMsTest,
+            SplitBy.Method);
+
+        Assert.Null(result);
+    }
+
+    [Theory]
+    [InlineData("[method: TestMethod]")]
+    [InlineData("[Microsoft.VisualStudio.TestTools.UnitTesting.TestMethod]")]
+    [InlineData("[global::Microsoft.VisualStudio.TestTools.UnitTesting.TestMethodAttribute]")]
+    public void AttributeSpellings_AllResolve(string attribute)
+    {
+        var ids = Ids(SplitBy.Method,
+            $"namespace Acme; [TestClass] public class LoginTests {{ {attribute} public void A() {{ }} }}");
+
+        Assert.Equal(["Acme.LoginTests.A"], ids);
+    }
+
+    [Fact]
+    public void ReturnTargetedAttributes_AreNotTheMethods()
+    {
+        var result = Discover(SplitBy.Method,
+            "namespace Acme; [TestClass] public class LoginTests " +
+            "{ [TestMethod] public void A() { } [return: TestMethod] public int B() => 0; }");
+
+        Assert.Equal(["Acme.LoginTests.A"], result.Units.Select(unit => unit.Id));
+    }
+
+    [Fact]
+    public void SameNameResolvingDifferentlyPerNamespace_IsResolvedPerScope()
+    {
+        // One file, two namespace scopes: the cache must not carry Retry from
+        // one into the other.
+        var ids = Ids(SplitBy.Method,
+            "namespace Acme { public class RetryAttribute : TestMethodAttribute { } " +
+            "[TestClass] public class A { [Retry] public void T() { } } }\n" +
+            "namespace Other { public class RetryAttribute : System.Attribute { } " +
+            "[TestClass] public class B { [Retry] public void T() { } [TestMethod] public void U() { } } }");
+
+        Assert.Equal(["Acme.A.T", "Other.B.U"], ids);
+    }
+
     [Theory]
     [InlineData(SplitBy.Class, new[] { "Acme.LoginTests" })]
     [InlineData(SplitBy.Method, new[] { "Acme.LoginTests.A", "Acme.LoginTests.B" })]

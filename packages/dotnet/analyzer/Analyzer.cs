@@ -300,7 +300,8 @@ public static partial class Analyzer
                         // Passed as a callback so the sources are only read and
                         // parsed for projects that actually opt into splitting.
                         splitBy => TestClassScanner.Scan(
-                            primaryNode.ProjectInstance!, splitBy, projectDirectory, workspaceRoot),
+                            primaryNode.ProjectInstance!, splitBy, projectDirectory, workspaceRoot,
+                            () => ReferencedSources(primaryNode)),
                         roslynAvailable);
 
                     // Reuse every grouped inner-build node without re-evaluating MSBuild.
@@ -429,6 +430,37 @@ public static partial class Analyzer
     /// MSBuild evaluates glob patterns during project loading, so EvaluatedInclude contains
     /// resolved paths even when the original ProjectReference used globs.
     /// </summary>
+    /// <summary>
+    /// The C# sources of every project a node references, directly or not.
+    /// </summary>
+    private static IEnumerable<string> ReferencedSources(ProjectGraphNode node)
+    {
+        var seen = new HashSet<ProjectGraphNode>();
+        var pending = new Queue<ProjectGraphNode>(node.ProjectReferences);
+
+        while (pending.TryDequeue(out var current))
+        {
+            if (!seen.Add(current))
+            {
+                continue;
+            }
+
+            foreach (var reference in current.ProjectReferences)
+            {
+                pending.Enqueue(reference);
+            }
+
+            foreach (var item in current.ProjectInstance.GetItems("Compile"))
+            {
+                var path = item.GetMetadataValue("FullPath");
+                if (path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+                {
+                    yield return path;
+                }
+            }
+        }
+    }
+
     private static List<string> CollectProjectReferences(
         ProjectInstance project,
         string projectPath,

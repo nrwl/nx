@@ -182,9 +182,9 @@ try
     // instance is in hand and before any syntax type is touched.
     roslynAvailable = RoslynResolver.TryRegister(selectedInstance.MSBuildPath);
 
-    if (roslynAvailable && pluginOptions?.TestCiTargetName is not null)
+    if (roslynAvailable && pluginOptions.TestCiTargetName is not null)
     {
-        TestClassScanner.WarmUp();
+        TestClassScanner.WarmUp(selectedInstance.MSBuildPath);
     }
 }
 catch (Exception ex)

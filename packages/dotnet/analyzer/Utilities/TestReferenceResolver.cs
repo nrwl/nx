@@ -30,8 +30,36 @@ public static class TestReferenceResolver
     public static List<MetadataReference>? Resolve(ProjectInstance project)
     {
         var paths = ResolvePaths(project);
-        return paths?.Select(path => Cache.GetOrAdd(path, p => MetadataReference.CreateFromFile(p))).ToList();
+        return paths?.Select(Reference).ToList();
     }
+
+    /// <summary>
+    /// The newest framework reference pack the SDK ships, through the shared
+    /// cache, or nothing when there is none.
+    /// </summary>
+    /// <param name="msbuildPath">The SDK directory, <c>&lt;dotnet&gt;/sdk/&lt;version&gt;</c>.</param>
+    public static List<MetadataReference> SdkFrameworkPack(string msbuildPath)
+    {
+        var packs = Path.Combine(msbuildPath, "..", "..", "packs", "Microsoft.NETCore.App.Ref");
+        if (!Directory.Exists(packs))
+        {
+            return [];
+        }
+
+        var refDirectory = Directory.EnumerateDirectories(packs)
+            .Select(version => (Version: Version.TryParse(Path.GetFileName(version).Split('-')[0], out var parsed) ? parsed : null, Path: version))
+            .Where(pack => pack.Version is not null)
+            .OrderByDescending(pack => pack.Version)
+            .Select(pack => Path.Combine(pack.Path, "ref", $"net{pack.Version!.Major}.0"))
+            .FirstOrDefault(Directory.Exists);
+
+        return refDirectory is null
+            ? []
+            : [.. Directory.EnumerateFiles(Path.GetFullPath(refDirectory), "*.dll").Select(Reference)];
+    }
+
+    private static MetadataReference Reference(string path) =>
+        Cache.GetOrAdd(path, p => MetadataReference.CreateFromFile(p));
 
     /// <summary>
     /// The project's <c>Using</c> items as source. The SDK writes them to
@@ -70,7 +98,13 @@ public static class TestReferenceResolver
             return null;
         }
 
-        if (FindTargetingPack(project, targetFramework, assets.RootElement) is { } pack)
+        if (project.GetPropertyValue("TargetFrameworkIdentifier") == ".NETFramework")
+        {
+            paths.AddRange(NetFrameworkReferencePaths(
+                project.GetPropertyValue("TargetFrameworkRootPath"),
+                project.GetPropertyValue("TargetFrameworkVersion")));
+        }
+        else if (FindTargetingPack(project, targetFramework, assets.RootElement) is { } pack)
         {
             paths.AddRange(Directory.EnumerateFiles(pack, "*.dll"));
         }
@@ -89,6 +123,35 @@ public static class TestReferenceResolver
         }
 
         return [.. paths.Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
+
+    /// <summary>
+    /// .NET Framework reference assemblies and their facades.
+    /// </summary>
+    /// <remarks>
+    /// They come from <c>TargetFrameworkRootPath</c>, which the
+    /// Microsoft.NETFramework.ReferenceAssemblies package sets, or on Windows
+    /// from the installed targeting packs. Restore lists them as build assets,
+    /// not compile assets.
+    /// </remarks>
+    internal static IEnumerable<string> NetFrameworkReferencePaths(string rootPath, string version)
+    {
+        if (string.IsNullOrEmpty(rootPath) && OperatingSystem.IsWindows())
+        {
+            rootPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                "Reference Assemblies", "Microsoft", "Framework");
+        }
+
+        var directory = Path.Combine(rootPath, ".NETFramework", version);
+        if (string.IsNullOrEmpty(rootPath) || string.IsNullOrEmpty(version) || !Directory.Exists(directory))
+        {
+            return [];
+        }
+
+        var facades = Path.Combine(directory, "Facades");
+        return Directory.EnumerateFiles(directory, "*.dll")
+            .Concat(Directory.Exists(facades) ? Directory.EnumerateFiles(facades, "*.dll") : []);
     }
 
     /// <summary>
