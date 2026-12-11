@@ -11,6 +11,7 @@ import type { TrackedDetail } from './perf-hooks';
 import type { NativeSpan } from './perf-report';
 import {
   getPerfReportDir,
+  getPerfRunId,
   getProcessRole,
   readPerfLoggingMode,
 } from './perf-logging-mode';
@@ -95,6 +96,9 @@ export function startPerfReporting(): void {
       PERF_MODE.reportDir
     );
     process.env.NX_PERF_LOGGING = PERF_MODE.reportDir;
+  } else {
+    // Set before any child process starts, so they inherit it.
+    getPerfRunId();
   }
 
   // Measures taken before reporting started are still on the timeline.

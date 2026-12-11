@@ -102,6 +102,12 @@ describe('daemon environment', () => {
       expect(env.GIT_COMMITTER_DATE).toBeUndefined();
     });
 
+    it('should exclude NX_PERF_RUN_ID, which changes every run', () => {
+      process.env.NX_PERF_RUN_ID = 'run-1';
+
+      expect(getDaemonEnv().NX_PERF_RUN_ID).toBeUndefined();
+    });
+
     it('should exclude NX_CONSOLE', () => {
       process.env.NX_CONSOLE = 'true';
 
