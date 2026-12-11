@@ -27,9 +27,6 @@ const RETAINED_BUFFER_LIMIT = 1024 * 1024;
 /** Short ASCII strings are copied by hand; `Buffer.write` costs more below this. */
 const INLINE_STRING_LENGTH = 32;
 
-/** `String.prototype.isWellFormed` is ES2024, past the lib this package targets. */
-type WellFormedString = string & { isWellFormed(): boolean };
-
 class Encoder {
   busy = false;
   private buf = Buffer.allocUnsafe(BUFFER_SIZE);
@@ -126,15 +123,8 @@ class Encoder {
       }
     }
 
-    // UTF-8 would write a lone surrogate as U+FFFD. Refusing it falls back to
-    // JSON, which escapes it; when JSON already failed, the send fails rather
-    // than change the string.
-    if (!(s as WellFormedString).isWellFormed()) {
-      throw new Error(
-        'Cannot encode a string with an unpaired UTF-16 surrogate as MessagePack'
-      );
-    }
-
+    // UTF-8 writes a lone surrogate as U+FFFD, which is also all a Rust
+    // reader could hold.
     // Write after the largest header, then move the bytes down if a smaller
     // header fits.
     this.reserve(5 + length * 3);

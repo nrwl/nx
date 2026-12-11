@@ -185,6 +185,14 @@ describe('native daemon client binding', () => {
     expect(result[599_999]).toEqual({ file: 'f599999', hash: '599999' });
   });
 
+  it('reads a file name with an unpaired surrogate as U+FFFD', async () => {
+    reply = () => [{ file: 'a\ud800.ts', hash: '1' }];
+
+    expect(await binding().getWorkspaceContextFileData()).toEqual([
+      { file: 'a\ufffd.ts', hash: '1' },
+    ]);
+  });
+
   it('rejects with the error object the daemon answered with', async () => {
     reply = () => ({ error: { name: 'SomeError', message: 'boom', n: 1 } });
 

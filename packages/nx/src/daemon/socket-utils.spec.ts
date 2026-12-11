@@ -293,18 +293,16 @@ describe('serialize', () => {
       expect(decodeMessagePack(payload)).toEqual({ value: 1n });
     });
 
-    it('falls back to JSON, which escapes it, for an unpaired surrogate', () => {
+    it('writes an unpaired surrogate as U+FFFD rather than fall back to JSON', () => {
       vi.stubEnv('NX_USE_BINARY_SERIALIZER', 'true');
 
-      expect(JSON.parse(serialize({ path: 'a\uD800b' }).toString())).toEqual({
-        path: 'a\uD800b',
-      });
-    });
+      const payload = serialize({ value: 1n, path: 'a\uD800b' });
 
-    it('refuses a BigInt alongside an unpaired surrogate rather than change it', () => {
-      expect(() => serialize({ value: 1n, path: 'a\uD800b' })).toThrow(
-        /either json or msgpack/
-      );
+      expect(payload[0]).toBe(MESSAGE_PACK_MARKER);
+      expect(decodeMessagePack(payload)).toEqual({
+        value: 1n,
+        path: 'a\uFFFDb',
+      });
     });
 
     it('falls back to JSON when MessagePack cannot encode the data', () => {

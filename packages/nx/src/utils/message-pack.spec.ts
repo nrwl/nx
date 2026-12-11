@@ -158,12 +158,12 @@ describe('MessagePack codec', () => {
   });
 
   it.each([
-    ['a value', { path: 'a\uD800b' }],
-    ['a key', { ['\uDC00'.repeat(40)]: 1 }],
+    ['a value', { path: 'a\uD800b' }, { path: 'a\uFFFDb' }],
+    ['a key', { ['\uDC00'.repeat(40)]: 1 }, { ['\uFFFD'.repeat(40)]: 1 }],
   ])(
-    'refuses an unpaired surrogate in %s rather than replace it',
-    (_, value) => {
-      expect(() => encodeMessagePack(value)).toThrow(/surrogate/);
+    'writes an unpaired surrogate in %s as U+FFFD, as UTF-8 does',
+    (_, value, expected) => {
+      expect(roundTrip(value)).toEqual(expected);
     }
   );
 
