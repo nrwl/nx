@@ -1125,7 +1125,6 @@ describe('@nx/storybook:configuration', () => {
           references: [],
         });
 
-        // force v9
         updateJson(tree, 'package.json', (json) => {
           json.devDependencies ??= {};
           json.devDependencies['storybook'] = storybook10Version;
