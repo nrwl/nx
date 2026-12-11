@@ -15,6 +15,7 @@ import {
   type TypescriptApi,
   type TypescriptApiFileSystem,
 } from './typescript-backend';
+import { resolveModuleNames } from './typescript-async-resolution';
 
 const normalizedAppRoot = workspaceRoot.replace(/\\/g, '/');
 
@@ -141,7 +142,13 @@ export function readTsConfigOptions(tsConfigPath: string): ts.CompilerOptions {
   return options;
 }
 
-let moduleResolver: { resolve: TsModuleResolver; classic: boolean } | undefined;
+let moduleResolver:
+  | {
+      resolve: TsModuleResolver;
+      classic: boolean;
+      options: ts.CompilerOptions;
+    }
+  | undefined;
 
 function getModuleResolver(tsConfigPath: string) {
   if (!moduleResolver) {
@@ -149,6 +156,7 @@ function getModuleResolver(tsConfigPath: string) {
     moduleResolver = {
       resolve: createTsModuleResolver(options),
       classic: isClassicModuleResolution(options),
+      options,
     };
   }
   return moduleResolver;
@@ -166,15 +174,42 @@ export function resolveModuleByImport(
   filePath: string,
   tsConfigPath: string
 ) {
-  const resolvedFileName = getModuleResolver(tsConfigPath).resolve(
-    importExpr,
-    filePath
+  return toResolvedModule(
+    getModuleResolver(tsConfigPath).resolve(importExpr, filePath)
   );
-  if (!resolvedFileName) {
-    return;
-  } else {
-    return resolvedFileName.replace(`${normalizedAppRoot}/`, '');
-  }
+}
+
+/**
+ * Resolves each import as {@link resolveModuleByImport} does, on a TypeScript
+ * 7.1 API server that answers them in parallel, and passes each result to
+ * `onResolved` as it arrives. An import can get no result, such as when there
+ * are too few to pay for starting the server or when it stops answering.
+ * `filePath` must be absolute.
+ */
+export function resolveModulesByImport(
+  backend: ApiTypescriptBackend,
+  imports: readonly { importExpr: string; filePath: string }[],
+  tsConfigPath: string,
+  onResolved: (index: number, resolvedModule: string | undefined) => void
+): Promise<void> {
+  return resolveModuleNames(
+    backend,
+    toApiCompilerOptions(getModuleResolver(tsConfigPath).options),
+    imports.map(({ importExpr, filePath }) => ({
+      moduleName: importExpr,
+      containingDirectory: dirname(filePath),
+    })),
+    (index, resolvedFileName) =>
+      onResolved(index, toResolvedModule(resolvedFileName))
+  );
+}
+
+function toResolvedModule(
+  resolvedFileName: string | undefined
+): string | undefined {
+  return resolvedFileName
+    ? resolvedFileName.replace(`${normalizedAppRoot}/`, '')
+    : undefined;
 }
 
 /**
@@ -245,16 +280,7 @@ export function createTsModuleResolver(
         ).resolvedModule?.resolvedFileName;
     }
     case 'api': {
-      // TypeScript 6 resolves a relative `pathsBasePath` against the working
-      // directory, the 7.1 server against the workspace root.
-      const { pathsBasePath } = compilerOptions;
-      const options = {
-        ...compilerOptions,
-        pathsBasePath:
-          typeof pathsBasePath === 'string'
-            ? resolve(pathsBasePath)
-            : pathsBasePath,
-      } as unknown as ApiCompilerOptions;
+      const options = toApiCompilerOptions(compilerOptions);
       let api: TypescriptApi | undefined;
       let resolver: ApiModuleResolver | undefined;
       return (moduleName, containingFile) =>
@@ -273,6 +299,21 @@ export function createTsModuleResolver(
     default:
       return unhandledTypescriptBackend(backend);
   }
+}
+
+// TypeScript 6 resolves a relative `pathsBasePath` against the working
+// directory, the 7.1 server against the workspace root.
+function toApiCompilerOptions(
+  compilerOptions: ts.CompilerOptions
+): ApiCompilerOptions {
+  const { pathsBasePath } = compilerOptions;
+  return {
+    ...compilerOptions,
+    pathsBasePath:
+      typeof pathsBasePath === 'string'
+        ? resolve(pathsBasePath)
+        : pathsBasePath,
+  } as unknown as ApiCompilerOptions;
 }
 
 /**
