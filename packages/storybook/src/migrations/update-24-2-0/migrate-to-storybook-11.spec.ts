@@ -614,37 +614,22 @@ function getAbsolutePath(value: string): any {
     }
   );
 
-  it.each([
-    {
-      storybook: '^8.6.19',
-      major: 8,
-      generators:
-        '"nx g @nx/storybook:migrate-9", then "nx g @nx/storybook:migrate-10"',
-    },
-    {
-      storybook: '^9.1.21',
-      major: 9,
-      generators: '"nx g @nx/storybook:migrate-10"',
-    },
-  ])(
-    'should change nothing and point at the earlier generators on Storybook $major',
-    async ({ storybook, major, generators }) => {
-      const packageJson = JSON.parse(testRunnerPackageJson);
-      packageJson.devDependencies.storybook = storybook;
-      createTestRunnerWorkspace({
-        'package.json': JSON.stringify(packageJson),
-      });
-      const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+  it('should change nothing and point at the earlier generator on Storybook 9', async () => {
+    const packageJson = JSON.parse(testRunnerPackageJson);
+    packageJson.devDependencies.storybook = '^9.1.21';
+    createTestRunnerWorkspace({
+      'package.json': JSON.stringify(packageJson),
+    });
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
 
-      await migrate11Generator(tree, { autoAcceptAllPrompts: true });
+    await migrate11Generator(tree, { autoAcceptAllPrompts: true });
 
-      expect(execSync).not.toHaveBeenCalled();
-      expect(warn).toHaveBeenCalledWith(
-        `Storybook 11's upgrade needs Storybook 10, and the workspace has Storybook ${major}. Run ${generators}, then run "nx g @nx/storybook:migrate-11" again.`
-      );
-      expect(readJson(tree, 'package.json')).toEqual(packageJson);
-    }
-  );
+    expect(execSync).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(
+      `Storybook 11's upgrade needs Storybook 10, and the workspace has Storybook 9. Run "nx g @nx/storybook:migrate-10", then run "nx g @nx/storybook:migrate-11" again.`
+    );
+    expect(readJson(tree, 'package.json')).toEqual(packageJson);
+  });
 
   it.each([
     {

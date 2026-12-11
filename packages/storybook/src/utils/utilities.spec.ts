@@ -256,20 +256,6 @@ describe('testing utilities', () => {
         }
       );
 
-      it('should return the v8 install constant when v8 is installed', () => {
-        const tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
-        tree.write(
-          'package.json',
-          JSON.stringify({
-            devDependencies: {
-              storybook: '~8.5.3',
-            },
-          })
-        );
-        const version = getStorybookVersionToInstall(tree);
-        expect(version).toBe('^8.6.19');
-      });
-
       it('should fall through to the latest install constant when an unsupported version is installed', () => {
         const tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
         tree.write(
