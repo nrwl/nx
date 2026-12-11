@@ -106,6 +106,24 @@ fn legacy_imports_share_lists_and_each_version_stays_pinned() {
 }
 
 #[test]
+fn a_glob_loaded_later_still_sorts_before_an_earlier_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = store(&dir);
+    let stored = import(
+        &db,
+        "head",
+        r#"{"first":{"commit":"head","inputs":["b"]},"second":{"commit":"head","inputs":["b","!a"]}}"#,
+    )
+    .unwrap();
+    let first = stored.entries_for(&["first"]).unwrap();
+    let second = stored.entries_for(&["second"]).unwrap();
+    // "b" got the lower index by loading first; "!a" has the lower text order.
+    assert_eq!(first.tasks["first"][0], second.tasks["second"][1]);
+    assert!(second.tasks["second"][0] > second.tasks["second"][1]);
+    assert_eq!(inputs(&second, "second"), ["!a", "b"]);
+}
+
+#[test]
 fn reads_pre_dictionary_json_rows_and_reports_corruption() {
     let dir = tempfile::tempdir().unwrap();
     let db = store(&dir);
