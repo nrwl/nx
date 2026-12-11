@@ -89,6 +89,24 @@ describe('startPerfReporting', () => {
     );
   });
 
+  it('uses a run ID from the workspace .env', async () => {
+    delete process.env.NX_PERF_RUN_ID;
+    delete process.env.NX_TASK_TARGET_PROJECT;
+    process.env.NX_WORKSPACE_DATA_DIRECTORY = dataDir;
+    process.env.NX_PERF_LOGGING = 'true';
+    vi.spyOn(process, 'on').mockImplementation((() => process) as any);
+    vi.resetModules();
+    const { flushPerfReport, startPerfReporting } =
+      await import('./perf-logging');
+
+    // What loading a workspace `.env` file does; it keeps values already set.
+    process.env.NX_PERF_RUN_ID ??= 'ci-run-42';
+    startPerfReporting();
+    performance.measure('perf-logging-spec env', { start: 0, end: 1 });
+
+    expect(flushPerfReport()).toBe(join(dataDir, 'perf-reports', 'ci-run-42'));
+  });
+
   it('reports nothing measured after an empty flush', async () => {
     delete process.env.NX_PERF_RUN_ID;
     process.env.NX_WORKSPACE_DATA_DIRECTORY = dataDir;
