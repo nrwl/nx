@@ -45,7 +45,9 @@ Concrete instructions. Show code shapes:
 
 Concrete commands and the loop to run them until green:
 
-1. `npx nx run-many -t build,test,lint -p <affected projects>`
+1. Check the changed projects. How depends on where you run:
+   - When your instructions forbid `nx run-many`, or a validation step follows yours in the same `nx migrate` run, run each changed project's tool on one file the change covers (`npx eslint <file>`, one spec file). Leave the full runs to the validation step, or list them in your report when none follows.
+   - Otherwise: `npx nx run-many -t build,test,lint -p <affected projects>`
 2. Fix failures caused by this migration and re-run until green.
 3. <manual checks that commands cannot cover>
 
@@ -61,4 +63,5 @@ Rules:
 - Hybrid prompts additionally instruct the agent to verify (not redo) the deterministic pre-pass: review the changed files, and treat every `impl.agentContext` item as pending work.
 - When upstream publishes an npx-runnable codemod, instruct the agent to run it and verify the result rather than reimplementing the transform.
 - Scope statements are load-bearing: state explicitly what the agent must not touch.
+- Keep both validation branches. Inside `nx migrate`, nx forbids `nx run-many` while the agent applies a prompt (`packages/nx/src/command-line/migrate/agentic/prompts/fragments.ts`), and `--run-migrations` ends with a final validation step unless the user opts out, while `--run-migration` has none. Outside `nx migrate`, nothing else validates the change.
 - The filename must differ from any implementation basename in the same directory (the `documentation` .md owns that name; SKILL.md section 4).
