@@ -418,18 +418,21 @@ static char **carry_env(char *const envp[]) {
   return out;
 }
 
+// Searches PATH in order, where an empty entry, including a leading or trailing `:`, is the
+// current directory. An empty PATH is left to libc.
 static int resolve_in_path(const char *file, char *out, size_t n) {
   if (strchr(file, '/')) return snprintf(out, n, "%s", file) > 0;
   const char *path = getenv("PATH");
   if (!path) path = "/usr/bin:/bin";
-  while (*path) {
+  if (!*path) return 0;
+  for (;;) {
     const char *colon = strchr(path, ':');
     size_t len = colon ? (size_t)(colon - path) : strlen(path);
-    snprintf(out, n, "%.*s/%s", (int)len, len ? path : ".", file);
-    if (access(out, X_OK) == 0) return 1;
-    path += len + (colon ? 1 : 0);
+    int w = len ? snprintf(out, n, "%.*s/%s", (int)len, path, file) : snprintf(out, n, "./%s", file);
+    if (w > 0 && (size_t)w < n && access(out, X_OK) == 0) return 1;
+    if (!colon) return 0;
+    path = colon + 1;
   }
-  return 0;
 }
 
 static int my_execve(const char *path, char *const argv[], char *const envp[]) {
