@@ -49,6 +49,10 @@ function nativeError({
 }
 
 describe('NativeDaemonClient', () => {
+  afterEach(() => {
+    recursion.error = null;
+  });
+
   beforeEach(() => {
     for (const fn of Object.values(binding)) {
       fn.mockReset();
@@ -387,7 +391,6 @@ describe('NativeDaemonClient', () => {
           vi.fn()
         )
       ).rejects.toThrow('graph construction loop');
-      recursion.error = null;
 
       expect(binding.registerFileWatcher).not.toHaveBeenCalled();
     });
