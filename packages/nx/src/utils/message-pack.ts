@@ -4,8 +4,10 @@
  *
  * A payload begins with `MESSAGE_PACK_MARKER`, a byte MessagePack never uses
  * and JSON and v8 never begin with. Values convert with `JSON.stringify`'s
- * rules, except that a BigInt survives as extension `BIGINT_EXTENSION`: a sign
- * byte, then its 64-bit words, little-endian.
+ * rules, with two exceptions. A BigInt survives as extension
+ * `BIGINT_EXTENSION`: a sign byte, then its 64-bit words, little-endian. An
+ * unpaired UTF-16 surrogate is written as U+FFFD, as UTF-8 writes it, so two
+ * keys that differ only there decode as one.
  *
  * Every string literal takes the next index, and a repeat of an earlier
  * string is written as extension `STRING_REF_EXTENSION` holding that index.
@@ -123,8 +125,6 @@ class Encoder {
       }
     }
 
-    // UTF-8 writes a lone surrogate as U+FFFD, which is also all a Rust
-    // reader could hold.
     // Write after the largest header, then move the bytes down if a smaller
     // header fits.
     this.reserve(5 + length * 3);

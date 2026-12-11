@@ -470,7 +470,8 @@ impl JsReader {
 }
 
 /// A Rust string holds no unpaired UTF-16 surrogate, so one is refused rather
-/// than replaced.
+/// than replaced. Replies replace it with U+FFFD, but a request built on a
+/// changed string, such as a file path, would act on the wrong thing.
 unsafe fn read_utf16(env: sys::napi_env, value: sys::napi_value) -> Result<String> {
     let mut len = 0;
     check_status!(unsafe {
