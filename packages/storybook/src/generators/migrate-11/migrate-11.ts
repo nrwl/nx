@@ -24,6 +24,7 @@ import {
 } from './lib/replace-test-runner';
 import {
   findTestRunnerManifests,
+  getStorybookProjectManifests,
   getStorybookProjects,
   testRunnerPackage,
 } from '../convert-to-vitest-addon/lib/convert-project';
@@ -80,7 +81,7 @@ export async function migrateToStorybook11(
     return [];
   }
 
-  const storybookProjects = getStorybookProjects(tree);
+  const storybookProjects = await getStorybookProjects(tree);
   const testRunnerManifests = findTestRunnerManifests(tree, storybookProjects);
   if (isDryRun()) {
     return [
@@ -109,7 +110,7 @@ export async function migrateToStorybook11(
   const nextSteps: string[] = [];
 
   // The upgrade's eslintPlugin automigration adds eslint-plugin-storybook.
-  const eslintConfigsBefore = findStorybookEslintConfigs(tree);
+  const eslintConfigsBefore = await findStorybookEslintConfigs(tree);
   const { success } = callUpgrade(schema, 11);
   // The upgrade writes to disk, so the tree reads the version it left behind.
   // Blockers stop it before any change; failed automigrations stop it after.
@@ -123,13 +124,16 @@ export async function migrateToStorybook11(
   }
 
   if (upgraded) {
-    const previewUrlReferences = await removePreviewUrl(tree);
+    const previewUrlReferences = await removePreviewUrl(
+      tree,
+      getStorybookProjectManifests(storybookProjects)
+    );
     if (previewUrlReferences.length) {
       nextSteps.push(
         `Storybook 11 fails on the --preview-url flag and the "previewUrl" option, which Nx did not remove from ${previewUrlReferences.join(', ')}. Remove them from the ones that run Storybook. Check CI configuration and scripts outside package.json too.`
       );
     }
-    const eslintConfigsNotUpdated = disableUninstalledAddonsRule(
+    const eslintConfigsNotUpdated = await disableUninstalledAddonsRule(
       tree,
       eslintConfigsBefore
     );

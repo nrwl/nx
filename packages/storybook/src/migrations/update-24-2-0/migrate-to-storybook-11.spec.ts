@@ -183,6 +183,11 @@ describe('migrate-to-storybook-11 migration', () => {
         targets: { sb: inferredTarget },
       }),
       'apps/excluded/.storybook/main.ts': storybookMainFile,
+      'tools/gallery/package.json': JSON.stringify({
+        name: '@proj/gallery',
+        scripts: { storybook: `storybook dev --preview-url ${previewUrl}` },
+      }),
+      'tools/gallery/.storybook/main.ts': storybookMainFile,
       'apps/ng-app/project.json': JSON.stringify({
         name: 'ng-app',
         root: 'apps/ng-app',
@@ -203,7 +208,7 @@ describe('migrate-to-storybook-11 migration', () => {
       expect.anything()
     );
     expect(result.nextSteps).toEqual([
-      'Storybook 11 fails on the --preview-url flag and the "previewUrl" option, which Nx did not remove from the "app1:storybook-dev" target, the "app1:storybook-parts" target, the "storybook" script in apps/app1/package.json, the "app1:build-storybook" target, the "excluded:sb" target, targetDefaults["build-storybook"] in nx.json, targetDefaults["storybook"] in nx.json. Remove them from the ones that run Storybook. Check CI configuration and scripts outside package.json too.',
+      'Storybook 11 fails on the --preview-url flag and the "previewUrl" option, which Nx did not remove from the "app1:storybook-dev" target, the "app1:storybook-parts" target, the "storybook" script in apps/app1/package.json, the "storybook" script in tools/gallery/package.json, the "app1:build-storybook" target, the "excluded:sb" target, targetDefaults["build-storybook"] in nx.json, targetDefaults["storybook"] in nx.json. Remove them from the ones that run Storybook. Check CI configuration and scripts outside package.json too.',
     ]);
     expect(readJson(tree, 'apps/app1/project.json').targets).toEqual({
       sb: { options: { port: 4400 }, configurations: { ci: {} } },
@@ -412,11 +417,79 @@ export default [
     ]);
   });
 
+  it("should name the scripts that still run the test runner in the manifests it was removed from that getProjects doesn't list", async () => {
+    createTestRunnerWorkspace({
+      'nx.json': JSON.stringify({ plugins: ['@nx/storybook/plugin'] }),
+      'apps/package.json': JSON.stringify({
+        scripts: { 'check-apps': 'test-storybook' },
+        devDependencies: { '@storybook/test-runner': '^0.24.0' },
+      }),
+      'tools/gallery/package.json': JSON.stringify({
+        name: '@proj/gallery',
+        scripts: { 'check-gallery': 'test-storybook' },
+        devDependencies: { '@storybook/test-runner': '^0.24.0' },
+      }),
+      'tools/gallery/.storybook/main.ts': viteMainFile,
+    });
+    vi.mocked(execSync)
+      .mockImplementationOnce(() => Buffer.from(''))
+      .mockImplementationOnce(() => {
+        const packageJson = readJson(tree, 'package.json');
+        packageJson.devDependencies.storybook = '^11.0.2';
+        tempFs.writeFile('package.json', JSON.stringify(packageJson));
+        return Buffer.from('');
+      });
+
+    const result = await migrateToStorybook11(tree);
+
+    expect(readJson(tree, 'apps/package.json').devDependencies).toEqual({});
+    expect(
+      readJson(tree, 'tools/gallery/package.json').devDependencies
+    ).toEqual({});
+    expect(result.nextSteps?.[0]).toContain(
+      'the "check-apps" script in apps/package.json'
+    );
+    expect(result.nextSteps?.[0]).toContain(
+      'the "check-gallery" script in tools/gallery/package.json'
+    );
+  });
+
   it.each([
     {
       scenario: 'a Storybook project cannot use the Vitest addon',
       setUp: () =>
         createTestRunnerWorkspace({
+          'apps/app2/project.json': JSON.stringify({ name: 'app2' }),
+          'apps/app2/.storybook/main.ts': viteMainFile.replace(
+            '@storybook/react-vite',
+            '@storybook/react-webpack5'
+          ),
+        }),
+      reason:
+        '- app2: @storybook/addon-vitest needs a Vite-based framework, and the project uses "@storybook/react-webpack5".',
+    },
+    {
+      // Nx core skips a package.json outside the package manager workspaces,
+      // and the Storybook plugin infers the project from its config.
+      scenario:
+        'a project only the Storybook plugin infers cannot use the Vitest addon',
+      setUp: () =>
+        createTestRunnerWorkspace({
+          'nx.json': JSON.stringify({ plugins: ['@nx/storybook/plugin'] }),
+          'tools/ui/package.json': JSON.stringify({ name: '@proj/ui' }),
+          'tools/ui/.storybook/main.ts': viteMainFile.replace(
+            '@storybook/react-vite',
+            '@storybook/react-webpack5'
+          ),
+        }),
+      reason:
+        '- @proj/ui: @storybook/addon-vitest needs a Vite-based framework, and the project uses "@storybook/react-webpack5".',
+    },
+    {
+      scenario: "a project's Storybook config is in .nxignore",
+      setUp: () =>
+        createTestRunnerWorkspace({
+          '.nxignore': 'apps/app2/.storybook/main.ts\n',
           'apps/app2/project.json': JSON.stringify({ name: 'app2' }),
           'apps/app2/.storybook/main.ts': viteMainFile.replace(
             '@storybook/react-vite',
@@ -486,6 +559,23 @@ function getAbsolutePath(value: string): any {
   it('should leave unsupported packages for the Storybook upgrade to report', async () => {
     createTestRunnerWorkspace({
       'node_modules/react/package.json': JSON.stringify({ version: '17.0.2' }),
+    });
+
+    await migrateToStorybook11(tree);
+
+    expect(vi.mocked(execSync).mock.calls.map(([command]) => command)).toEqual([
+      'npm install',
+      'npx storybook@11 upgrade --yes',
+    ]);
+  });
+
+  it('should ignore a Storybook config in a directory no plugin makes a project of', async () => {
+    createTestRunnerWorkspace({
+      'tools/ui/package.json': JSON.stringify({ name: '@proj/ui' }),
+      'tools/ui/.storybook/main.ts': viteMainFile.replace(
+        '@storybook/react-vite',
+        '@storybook/react-webpack5'
+      ),
     });
 
     await migrateToStorybook11(tree);

@@ -1,5 +1,6 @@
 import {
   getProjects,
+  globAsync,
   joinPathFragments,
   logger,
   readJson,
@@ -9,6 +10,7 @@ import {
   updateJson,
   updateProjectConfiguration,
 } from '@nx/devkit';
+import { findPluginForConfigFile } from '@nx/devkit/internal';
 import { lt, valid } from 'semver';
 import { parseStorybookFramework } from '../../../utils/utilities';
 import { findCommandsContaining } from '../../../utils/command-references';
@@ -18,6 +20,11 @@ import {
   setUpVitestAddon,
 } from '../../../utils/vitest-addon';
 import { getConfigFilePath } from '../../convert-to-inferred/lib/utils';
+import {
+  getProjectRootFromConfigPath,
+  nameFromRoot,
+  storybookConfigGlob,
+} from '../../../utils/storybook-project-root';
 
 export const testRunnerPackage = '@storybook/test-runner';
 
@@ -36,15 +43,40 @@ export type ProjectConversion =
   | { kind: 'converted'; devDependencies: Record<string, string> }
   | { kind: 'skipped'; reason: string };
 
-export function getStorybookProjects(
+/**
+ * Finds the projects with a `.storybook/main.*` config: those `getProjects`
+ * lists, and the package.json directories the Storybook plugin infers.
+ */
+export async function getStorybookProjects(
   tree: Tree
-): Map<string, ProjectConfiguration> {
+): Promise<Map<string, ProjectConfiguration>> {
   const storybookProjects = new Map<string, ProjectConfiguration>();
+  const listedRoots = new Set<string>();
   for (const [name, project] of getProjects(tree)) {
+    listedRoots.add(project.root);
+    // The glob below skips ignored files, which a listed project's targets
+    // can still use.
     if (
       getConfigFilePath(tree, joinPathFragments(project.root, '.storybook'))
     ) {
       storybookProjects.set(name, project);
+    }
+  }
+  for (const configFile of await globAsync(tree, [storybookConfigGlob])) {
+    const root = getProjectRootFromConfigPath(configFile);
+    if (listedRoots.has(root)) {
+      continue;
+    }
+    // Like `getProjects`, ignore the `nx` field of a package.json outside the
+    // package manager workspaces.
+    const packageJsonPath = joinPathFragments(root, 'package.json');
+    if (
+      tree.exists(packageJsonPath) &&
+      (await findPluginForConfigFile(tree, '@nx/storybook/plugin', configFile))
+    ) {
+      const name =
+        readJson(tree, packageJsonPath).name ?? nameFromRoot(root) ?? root;
+      storybookProjects.set(name, { root, name });
     }
   }
   return storybookProjects;
@@ -183,12 +215,30 @@ export function ancestorDirectories(directory: string): string[] {
     .concat('');
 }
 
+/** The package.json files at the roots of the Storybook projects. */
+export function getStorybookProjectManifests(
+  storybookProjects: Map<string, ProjectConfiguration>
+): string[] {
+  return [...storybookProjects.values()].map((project) =>
+    joinPathFragments(project.root, 'package.json')
+  );
+}
+
 /**
  * Targets and package.json scripts whose commands mention `test-storybook`.
  * Some only run the target of that name, so the list is for the user to check.
+ * Also reads the scripts of `testRunnerManifests` and of the Storybook
+ * projects' package.json files, which `getProjects` may not list.
  */
-export function findTestRunnerReferences(tree: Tree): string[] {
-  return findCommandsContaining(tree, 'test-storybook');
+export function findTestRunnerReferences(
+  tree: Tree,
+  storybookProjects: Map<string, ProjectConfiguration>,
+  testRunnerManifests: string[]
+): string[] {
+  return findCommandsContaining(tree, 'test-storybook', [
+    ...testRunnerManifests,
+    ...getStorybookProjectManifests(storybookProjects),
+  ]);
 }
 
 // Targets written before the plugin inferred `test-storybook` call the test

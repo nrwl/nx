@@ -9,9 +9,14 @@ import {
 
 /**
  * Names the targets, `targetDefaults` entries and package.json scripts whose
- * commands or arguments contain `text`.
+ * commands or arguments contain `text`. Reads the scripts of the root
+ * package.json, of each project `getProjects` lists and of `extraManifests`.
  */
-export function findCommandsContaining(tree: Tree, text: string): string[] {
+export function findCommandsContaining(
+  tree: Tree,
+  text: string,
+  extraManifests: string[] = []
+): string[] {
   const contains = (command: string) => command.includes(text);
   const references: string[] = [];
   const manifests = new Set(['package.json']);
@@ -30,6 +35,9 @@ export function findCommandsContaining(tree: Tree, text: string): string[] {
     if (entries.some((entry) => getCommands(entry).some(contains))) {
       references.push(`targetDefaults["${key}"] in nx.json`);
     }
+  }
+  for (const path of extraManifests) {
+    manifests.add(path);
   }
   for (const path of manifests) {
     if (!tree.exists(path)) {

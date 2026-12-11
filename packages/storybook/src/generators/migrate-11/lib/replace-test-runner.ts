@@ -41,7 +41,7 @@ export async function replaceTestRunner(
   manifests: string[]
 ): Promise<TestRunnerReplacement> {
   const tree = new FsTree(root, false);
-  const storybookProjects = getStorybookProjects(tree);
+  const storybookProjects = await getStorybookProjects(tree);
   if (!storybookProjects.size) {
     return {
       upgradable: false,
@@ -80,7 +80,11 @@ export async function replaceTestRunner(
   );
 
   const nextSteps: string[] = [];
-  const references = findTestRunnerReferences(tree);
+  const references = findTestRunnerReferences(
+    tree,
+    storybookProjects,
+    manifests
+  );
   if (references.length) {
     nextSteps.push(
       `These still mention "test-storybook": ${references.join(', ')}. The test runner is removed, so the ones that run it fail until you update them, for example to run the project's "test-storybook" target. Check CI configuration and scripts outside package.json too.`

@@ -19,10 +19,12 @@ const rule = 'storybook/no-uninstalled-addons';
  * it sits in. Checks the workspace root, each Storybook project's root and
  * the directories between them.
  */
-export function findStorybookEslintConfigs(tree: Tree): Map<string, string> {
+export async function findStorybookEslintConfigs(
+  tree: Tree
+): Promise<Map<string, string>> {
   const roots = new Set([
     '',
-    ...[...getStorybookProjects(tree).values()].flatMap((project) =>
+    ...[...(await getStorybookProjects(tree)).values()].flatMap((project) =>
       ancestorDirectories(project.root)
     ),
   ]);
@@ -50,12 +52,12 @@ export function findStorybookEslintConfigs(tree: Tree): Map<string, string> {
  * `./package.json` from where ESLint runs and throws in projects without one.
  * Returns the configs it could not update.
  */
-export function disableUninstalledAddonsRule(
+export async function disableUninstalledAddonsRule(
   tree: Tree,
   configsBefore: Map<string, string>
-): string[] {
+): Promise<string[]> {
   const notUpdated: string[] = [];
-  for (const [path, root] of findStorybookEslintConfigs(tree)) {
+  for (const [path, root] of await findStorybookEslintConfigs(tree)) {
     if (configsBefore.has(path)) {
       continue;
     }

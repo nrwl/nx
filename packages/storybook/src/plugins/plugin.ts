@@ -31,6 +31,11 @@ import {
 } from '../utils/utilities';
 import { getStartStorybookReadyWhen } from '../utils/dev-server-ready-check';
 import {
+  getProjectRootFromConfigPath,
+  nameFromRoot,
+  storybookConfigGlob,
+} from '../utils/storybook-project-root';
+import {
   findStorybookVitestConfig,
   isViteBuilderFramework,
 } from '../utils/vitest-addon';
@@ -46,8 +51,6 @@ export interface StorybookPluginOptions {
 
 type StorybookTargets = Record<string, TargetConfiguration>;
 type StorybookInputs = NonNullable<TargetConfiguration['inputs']>;
-
-const storybookConfigGlob = '**/.storybook/main.{js,ts,mjs,mts,cjs,cts}';
 
 // `production` usually excludes these files. Its `!{projectRoot}/` exclusions
 // don't filter `{workspaceRoot}/` filesets, so these keep the files hashed.
@@ -127,19 +130,6 @@ export const createNodes: CreateNodes<StorybookPluginOptions> = [
 ];
 
 export const createNodesV2 = createNodes;
-
-function getProjectRootFromConfigPath(configFilePath: string): string {
-  let projectRoot = '';
-  if (configFilePath.includes('/.storybook')) {
-    projectRoot = dirname(configFilePath).replace('/.storybook', '');
-  } else {
-    projectRoot = dirname(configFilePath).replace('.storybook', '');
-  }
-  if (projectRoot === '') {
-    projectRoot = '.';
-  }
-  return projectRoot;
-}
 
 async function createNodesInternal(
   configFilePath: string,
@@ -562,13 +552,6 @@ function getProjectMetadata(
     angularBuildTarget:
       findStorybookAndBuildTargetsAndCompiler(targets).ngBuildTarget,
   };
-}
-
-// Same derivation as Nx's `toProjectName`. The workspace root has no directory
-// segment to name it after, so leave it undefined and let the caller complain.
-function nameFromRoot(projectRoot: string): string | undefined {
-  const segment = projectRoot.split(/[\/\\]/g).pop();
-  return !segment || segment === '.' ? undefined : segment.toLowerCase();
 }
 
 async function registersVitestAddon(

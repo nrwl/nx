@@ -28,9 +28,12 @@ type PreviewUrlOption = 'previewUrl' | 'preview-url';
  * `preview-url` option where `convert-to-inferred` wrote it: the targets the
  * plugin infers and the `targetDefaults` entries filtered to the plugin.
  * Returns the targets, `targetDefaults` entries and scripts that still set
- * either.
+ * either, reading the scripts of `extraManifests` too.
  */
-export async function removePreviewUrl(tree: Tree): Promise<string[]> {
+export async function removePreviewUrl(
+  tree: Tree,
+  extraManifests: string[]
+): Promise<string[]> {
   const nxJson = readNxJson(tree);
   const updatedTargets: string[] = [];
 
@@ -100,7 +103,7 @@ export async function removePreviewUrl(tree: Tree): Promise<string[]> {
 
   return [
     ...new Set([
-      ...findCommandsContaining(tree, '--preview-url'),
+      ...findCommandsContaining(tree, '--preview-url', extraManifests),
       ...findPreviewUrlOptions(tree),
     ]),
   ];

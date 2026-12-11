@@ -30,7 +30,7 @@ export async function convertToVitestAddonGenerator(
     );
   }
 
-  const storybookProjects = getStorybookProjects(tree);
+  const storybookProjects = await getStorybookProjects(tree);
   if (options.project && !storybookProjects.has(options.project)) {
     throw new Error(
       `The project "${options.project}" has no Storybook configuration.`
@@ -89,7 +89,11 @@ export async function convertToVitestAddonGenerator(
       `Remove ${testRunnerPackage} from ${testRunnerManifests.join(', ')} once nothing runs it. Storybook 11 doesn't upgrade while it is declared.`
     );
   }
-  const testRunnerReferences = findTestRunnerReferences(tree);
+  const testRunnerReferences = findTestRunnerReferences(
+    tree,
+    storybookProjects,
+    testRunnerManifests
+  );
   if (testRunnerReferences.length) {
     nextSteps.push(
       `These still mention "test-storybook": ${testRunnerReferences.join(', ')}. Update the ones that run the test runner before you remove it. Check CI configuration and scripts outside package.json too.`
