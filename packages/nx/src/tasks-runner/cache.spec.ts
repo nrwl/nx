@@ -20,6 +20,8 @@ const { cachedOutputs, nativeCache } = vi.hoisted(() => {
     get: vi.fn(),
     getBatch: vi.fn(),
     put: vi.fn().mockReturnValue(cachedOutputs),
+    pin: vi.fn(),
+    unpin: vi.fn(),
     applyRemoteCacheResults: vi.fn(),
   };
   return { cachedOutputs, nativeCache };
@@ -147,6 +149,37 @@ describe('remote cache failures', () => {
     await cache.put(task, 'output', [], 0);
 
     expect(nativeCache.put).toHaveBeenCalledTimes(1);
+  });
+
+  it('should keep the entry pinned from the local write until the upload ends', async () => {
+    const calls: string[] = [];
+    nativeCache.pin.mockImplementation(() => calls.push('pin'));
+    nativeCache.unpin.mockImplementation(() => calls.push('unpin'));
+    nativeCache.put.mockImplementation(() => {
+      calls.push('put');
+      return cachedOutputs;
+    });
+    const store = vi.fn(async () => {
+      calls.push('store');
+    });
+    const cache = cacheWithRemote({ retrieve: vi.fn(), store });
+
+    await cache.put(task, 'output', [], 0);
+
+    expect(calls).toEqual(['pin', 'put', 'store', 'unpin']);
+    expect(nativeCache.pin).toHaveBeenCalledWith('hash1');
+    expect(nativeCache.unpin).toHaveBeenCalledWith('hash1');
+  });
+
+  it('should unpin the entry when the local write fails', async () => {
+    nativeCache.put.mockImplementation(() => {
+      throw fatalError('disk full');
+    });
+    const cache = cacheWithRemote({ retrieve: vi.fn(), store: vi.fn() });
+
+    await expect(cache.put(task, 'output', [], 0)).rejects.toThrow();
+
+    expect(nativeCache.unpin).toHaveBeenCalledWith('hash1');
   });
 });
 
