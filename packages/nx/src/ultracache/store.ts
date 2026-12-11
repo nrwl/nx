@@ -113,9 +113,10 @@ export function openUltracacheConfigurations(
 /**
  * This run's Ultracache configurations for HEAD, in the process that owns the
  * fetch: the newest stored set, otherwise what Nx Cloud reads, imported into
- * the store. The store returns a set for 12 hours and keeps it for 24, so the
- * run's set outlasts the run. Returns `null` when Ultracache is not enabled
- * for this workspace; never throws.
+ * the store. The store stops returning a set well before it deletes it (see
+ * `RETENTION_MILLIS` in `native/ultracache/store.rs`), so the run's set
+ * outlasts the run. Returns `null` when Ultracache is not enabled for this
+ * workspace; never throws.
  */
 export async function loadUltracacheConfigurationsForRun(
   nxJson: NxJsonConfiguration,
