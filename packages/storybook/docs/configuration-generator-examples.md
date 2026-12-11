@@ -9,8 +9,8 @@ This is a framework-agnostic generator for setting up Storybook configuration fo
 nx g @nx/storybook:configuration
 ```
 
-:::tip[Nx uses Storybook 10]
-Nx will configure your project to use Storybook v10. If you are not on Storybook 10 yet, please migrate. Please follow our [Storybook 10 migration generator](/docs/technologies/test-tools/storybook/generators#migrate-10) guide.
+:::tip[Storybook version]
+New setups use Storybook 11. Workspaces with a dependency below what Storybook 11 supports, such as Angular 20 or Next.js 14, get Storybook 10. A workspace that already has Storybook keeps its major version. To upgrade it, follow the [Storybook 11 migration generator](/docs/technologies/test-tools/storybook/generators#migrate-11) guide.
 :::
 
 If you are using Angular, React, Next.js, Vue or React Native in your project, it's best to use the framework specific Storybook configuration generator:

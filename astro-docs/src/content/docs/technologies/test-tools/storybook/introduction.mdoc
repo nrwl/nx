@@ -212,6 +212,7 @@ nx test-storybook project-name
 
 On Storybook 11, the configuration generator sets up `@storybook/addon-vitest` for frameworks that use the Vite builder.
 This target then runs the stories through Vitest, with no serving Storybook.
+For webpack frameworks, such as `@storybook/angular`, the generator sets up no interaction tests on Storybook 11.
 Projects set up with `@storybook/test-runner`, the default on Storybook 10 and earlier, run it against a Storybook that's already serving.
 Start `nx storybook project-name` first, or point the runner at a published URL.
 For the setup, see [Setting up Storybook interaction tests](/docs/kb/storybook-interaction-tests).

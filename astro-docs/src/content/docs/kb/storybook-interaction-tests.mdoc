@@ -131,7 +131,7 @@ The generator and the migration skip projects they can't convert and print the r
 - Projects whose `.storybook/main.*` has an `addons` list Nx can't read.
   Nx reads `export default {...}`, `const config = {...}; export default config;` with the `config` variable used only in the export, and `export default defineMain({...})` with `defineMain` imported from the framework's `/node` entry.
   Nx recognizes the addon by its package name, as a plain string or through the `getAbsolutePath()` function that Nx and Storybook generate.
-  Storybook's upgrade wraps addon names with any `getAbsolutePath()` or `wrapForPnp()` function in the file.
+  The Storybook upgrade wraps addon names with any `getAbsolutePath()` or `wrapForPnp()` function in the file.
   Nx skips a project whose function differs from the generated one.
   Convert those projects by hand.
 - Projects that would run a Vitest older than 4 from a `node_modules` folder below the workspace root.
