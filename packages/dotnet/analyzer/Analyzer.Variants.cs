@@ -286,7 +286,7 @@ public static partial class Analyzer
         evaluationInputs.UnionWith(ProjectUtilities.GetWorkspaceRelativePaths(workspaceRoot, imports));
         var sharedInputs = ProjectUtilities.GetDirectoryBuildInputs(projectPath, workspaceRoot, directoryFilesByDir)
             .Concat(ProjectUtilities.GetWorkspaceRelativePaths(workspaceRoot, imports.Append(projectPath))
-                .Select(path => $"{{workspaceRoot}}/{path}"))
+                .Select(path => $"{{workspaceRoot}}/{ProjectUtilities.EscapeGlob(path)}"))
             .Concat(ProjectUtilities.GetSharedInputs(projectDirectory, workspaceRoot, imports.Concat(activeFiles)));
         return
         [
@@ -312,7 +312,7 @@ public static partial class Analyzer
         ProjectUtilities.GetWorkspaceRelativePaths(workspaceRoot,
                 allItemFiles.Except(activeFiles).Where(path => ProjectUtilities.IsUnderDirectory(path, projectDirectory)))
             .Select(path =>
-                $"!{{projectRoot}}/{Path.GetRelativePath(projectDirectory, Path.Combine(workspaceRoot, path)).Replace('\\', '/')}");
+                $"!{{projectRoot}}/{ProjectUtilities.EscapeGlob(Path.GetRelativePath(projectDirectory, Path.Combine(workspaceRoot, path)).Replace('\\', '/'))}");
 
     private static IEnumerable<string> GetVariantItemFiles(ProjectInstance instance) =>
         LinkedItemTypes.SelectMany(instance.GetItems)

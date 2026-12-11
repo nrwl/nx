@@ -240,6 +240,30 @@ public class AnalyzerSmokeTests : IDisposable
     }
 
     [Fact]
+    public void VariantExclusion_EscapesGlobCharactersInTheExcludedFileName()
+    {
+        var projectFile = WriteProject("Brackets", "");
+        var directory = Path.GetDirectoryName(projectFile)!;
+        File.WriteAllText(Path.Combine(directory, "Foo[1].cs"), "class FooOne {}");
+        File.WriteAllText(Path.Combine(directory, "Foo1.cs"), "class Foo1 {}");
+        File.WriteAllText(projectFile, """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFrameworks>net8.0;netstandard2.1</TargetFrameworks>
+              </PropertyGroup>
+              <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.1'">
+                <Compile Remove="Foo[1].cs" />
+              </ItemGroup>
+            </Project>
+            """);
+
+        var exclusions = StringInputs(Analyze(projectFile), "build:netstandard2.1")
+            .Where(input => input.StartsWith('!')).ToArray();
+
+        Assert.Equal(new[] { @"!{projectRoot}/Foo\[1\].cs" }, exclusions);
+    }
+
+    [Fact]
     public void UserGlobalProperty_CanReintroduceAnExcludedConditionalSource()
     {
         var projectFile = WriteProject("Conditional", "");

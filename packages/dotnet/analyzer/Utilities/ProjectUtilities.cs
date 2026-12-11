@@ -215,7 +215,7 @@ public static class ProjectUtilities
                             ? onDiskName
                             : $"{relativeDir}/{onDiskName}";
                         found[fileName] = path;
-                        inputs.Add($"{{workspaceRoot}}/{path}");
+                        inputs.Add($"{{workspaceRoot}}/{EscapeGlob(path)}");
                     }
                 }
 
@@ -226,7 +226,7 @@ public static class ProjectUtilities
                         var path = relativeDir == "."
                             ? onDiskName
                             : $"{relativeDir}/{onDiskName}";
-                        inputs.Add($"{{workspaceRoot}}/{path}");
+                        inputs.Add($"{{workspaceRoot}}/{EscapeGlob(path)}");
                     }
                 }
             }
@@ -278,9 +278,30 @@ public static class ProjectUtilities
         var outsideProject = absolutePaths.Where(p => !IsSameOrUnder(Path.GetFullPath(p), project));
 
         return GetWorkspaceRelativePaths(workspaceRoot, outsideProject)
-            .Select(relative => $"{{workspaceRoot}}/{relative}")
+            .Select(relative => $"{{workspaceRoot}}/{EscapeGlob(relative)}")
             .ToList();
     }
+
+    /// <summary>
+    /// Escapes Nx glob syntax in a forward-slashed path, as <c>escapeGlob</c> in
+    /// <c>@nx/devkit</c> does, so an input names that file alone. Unescaped,
+    /// <c>Foo[1].cs</c> would match <c>Foo1.cs</c> instead.
+    /// </summary>
+    public static string EscapeGlob(string path)
+    {
+        var escaped = new System.Text.StringBuilder(path.Length);
+        foreach (var c in path)
+        {
+            if (GlobSyntax.Contains(c))
+            {
+                escaped.Append('\\');
+            }
+            escaped.Append(c);
+        }
+        return escaped.ToString();
+    }
+
+    private const string GlobSyntax = "\\*?[]{}()!";
 
     /// <summary>
     /// True when <paramref name="absolutePath"/> is <paramref name="directory"/> or lies

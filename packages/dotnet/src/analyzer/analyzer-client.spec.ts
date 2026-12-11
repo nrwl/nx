@@ -204,6 +204,24 @@ describe('analyzeProjects', () => {
     expect(key).not.toContain('Program.cs');
   });
 
+  it('inventories a project directory with glob characters literally', async () => {
+    const child = fakeChild();
+    mocks.safeSpawn.mockReturnValue(child);
+
+    const promise = analyzeProjects(['apps/[legacy]/a.csproj'], {
+      tfmVariants: true,
+    });
+    await new Promise(setImmediate);
+    child.stdout.emit('data', '{"nodesByFile":{},"referencesByRoot":{}}');
+    child.emit('close', 0);
+    await promise;
+
+    expect(mocks.globWithWorkspaceContext).toHaveBeenCalledWith(
+      expect.anything(),
+      ['apps/\\[legacy\\]/**/*']
+    );
+  });
+
   it('does not widen the inventory for configuration files at the root', async () => {
     const child = fakeChild();
     mocks.safeSpawn.mockReturnValue(child);
@@ -645,6 +663,7 @@ describe('analyzeProjects', () => {
           evaluationInputs: ['build/Common.Build.props'],
         },
         inputsHash: 'stale',
+        sourcesByProject: { 'a/a.csproj': '[]' },
       });
       const child = fakeChild();
       mocks.safeSpawn.mockReturnValue(child);

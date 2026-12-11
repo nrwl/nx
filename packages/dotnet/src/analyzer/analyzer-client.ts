@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import {
+  escapeGlob,
   logger,
   parseJson,
   workspaceRoot,
@@ -422,7 +423,7 @@ async function inventoryProjectDirectories(
     await globWithWorkspaceContext(
       workspaceRoot,
       directories.map((directory) =>
-        directory === '.' ? '**/*' : `${directory}/**/*`
+        directory === '.' ? '**/*' : `${escapeGlob(directory)}/**/*`
       )
     )
   ).sort();
