@@ -234,13 +234,15 @@ impl DaemonClient {
             env = self.inner.hooks.client_env.clone();
             state.env_reflected = true;
         }
-        let payload = self.inner.stamp(&message, env)?;
+        // Logged before stamping, so the reflected env never reaches the log.
         debug!(
             message_type,
-            bytes = payload.len(),
-            body = %describe_frame(&payload),
+            bytes = message.len(),
+            reflected_env_vars = env.as_ref().map_or(0, HashMap::len),
+            body = %describe_frame(&message),
             "daemon message out"
         );
+        let payload = self.inner.stamp(&message, env)?;
 
         self.ensure_connected(&mut state).await?;
         let mut redialed = false;
@@ -318,17 +320,13 @@ impl DaemonClient {
         }
     }
 
-    /// `handleConnectionError`: a plugin worker's loss is final. A daemon whose
-    /// process file is gone has shut down and is replaced, as the TS client
-    /// does after resetting on an idle close; one still recorded is waited
-    /// for.
+    /// `handleConnectionError`: a plugin worker's loss is final. Anything else
+    /// waits for a daemon to answer and starts none, since a restarting daemon
+    /// removes its process file before its replacement records one.
     async fn reconnect(&self, state: &mut RequestState) -> Result<()> {
         if self.inner.options.is_plugin_worker {
             state.plugin_connection_lost = true;
             return Err(DaemonClientError::PluginConnectionLost);
-        }
-        if matches!(self.socket_path(), Err(DaemonClientError::NotRunning)) {
-            return self.ensure_connected(state).await;
         }
         match self.wait_for_server(None).await? {
             Poll::Connected(connection) => {

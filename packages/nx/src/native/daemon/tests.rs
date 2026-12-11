@@ -541,25 +541,31 @@ async fn starts_a_new_daemon_when_the_last_one_exited_while_idle() {
 }
 
 #[tokio::test]
-async fn starts_a_new_daemon_when_the_daemon_shuts_down_under_a_request() {
+async fn waits_for_the_daemon_that_replaces_one_restarting_under_a_request() {
     let fake = Fake::new();
     let daemon_dir = fake.daemon_dir.clone();
     let server = fake.serve(vec![Box::new(move |s| {
         read_request(s);
-        // The daemon shuts down: by the time the client reconnects, its
-        // process file is gone.
+        // A restarting daemon removes its process file before its
+        // replacement writes one.
         std::fs::remove_file(daemon_dir.join("server-process.json")).unwrap();
     })]);
-    let (launcher, marker) = marking_launcher(&fake);
+    let replaced = fake.daemon_dir.join("replaced");
+    let replace = replaced.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        std::fs::write(replace, "").unwrap();
+    });
     let (requests, record) = received();
-    let restarted = daemon_after_launch(
+    let replacement = daemon_after_launch(
         &fake,
-        marker,
+        replaced,
         Box::new(move |s| {
             record(read_request(s));
             respond(s, json!(["replayed"]));
         }),
     );
+    let (launcher, launched) = marking_launcher(&fake);
     let mut options = fake.options();
     options.launcher = Some(launcher);
 
@@ -569,9 +575,10 @@ async fn starts_a_new_daemon_when_the_daemon_shuts_down_under_a_request() {
         .unwrap();
 
     join(server).await;
-    join(restarted).await;
+    join(replacement).await;
     assert_eq!(files, vec!["replayed"]);
     assert_eq!(requests.lock().unwrap()[0]["globs"], json!(["x"]));
+    assert!(!launched.exists(), "the client started a second daemon");
 }
 
 #[tokio::test]
@@ -1698,4 +1705,57 @@ async fn a_binary_client_writes_requests_as_message_pack() {
     join(server).await;
     assert_eq!(files, vec!["a.ts"]);
     assert_eq!(requests.lock().unwrap()[0]["type"], "GLOB");
+}
+
+#[derive(Clone, Default)]
+struct LogBuffer(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogBuffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn the_debug_log_leaves_out_the_reflected_env() {
+    let log = LogBuffer::default();
+    let writer = log.clone();
+    let _subscriber = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(move || writer.clone())
+            .finish(),
+    );
+    let fake = Fake::new();
+    let (requests, record) = received();
+    let server = fake.serve(vec![Box::new(move |s| {
+        record(read_request(s));
+        respond(s, json!([]));
+    })]);
+    let hooks = DaemonClientHooks {
+        client_env: Some(HashMap::from([(
+            "NX_CLOUD_ACCESS_TOKEN".to_string(),
+            "secret-token".to_string(),
+        )])),
+        ..Default::default()
+    };
+
+    let _: Vec<String> = DaemonClient::new(fake.options(), hooks)
+        .request(glob(&["*"]), None)
+        .await
+        .unwrap();
+
+    join(server).await;
+    assert_eq!(
+        requests.lock().unwrap()[0]["env"]["NX_CLOUD_ACCESS_TOKEN"],
+        "secret-token"
+    );
+    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(log.contains("daemon message out"), "{log}");
+    assert!(!log.contains("secret-token"), "{log}");
 }
