@@ -98,7 +98,8 @@ impl UltracacheConfigurationStore {
         self.publish(requested_commit, set, None)
     }
 
-    /// Verifies and imports the immutable manifest and its referenced objects.
+    /// Verifies and imports the immutable manifest and its referenced objects,
+    /// unless `get` already returns the set this manifest stored.
     #[napi]
     pub fn import_files(
         &self,
@@ -114,10 +115,14 @@ impl UltracacheConfigurationStore {
         self.publish(requested_commit, set, Some(&manifest.sha))
     }
 
-    /// The newest stored set for this commit, reading only its summary.
+    /// The newest stored set for this commit, reading only its summary. A set
+    /// in the second half of its retention is not returned, so a run that
+    /// starts from this has the other half before a publish deletes its set.
     #[napi]
     pub fn get(&self, commit: String) -> Option<UltracacheConfigurations> {
+        let fresh = current_timestamp_millis() - RETENTION_MILLIS / 2;
         self.open(commit, None)
+            .filter(|stored| stored.resolution_ref().fetched_at >= fresh)
     }
 
     /// The exact version handed to the worker by its coordinator.
@@ -159,7 +164,7 @@ CREATE TABLE IF NOT EXISTS io_snapshot_compact_manifests (
 );
 ";
 
-// No CI run reads a set a day after it was fetched.
+// `get` hands out a set for the first half of this, which leaves a run the rest.
 const RETENTION_MILLIS: i64 = 24 * 60 * 60 * 1000;
 
 const DELETE_EXPIRED: [&str; 7] = [
@@ -177,8 +182,8 @@ fn integers(ids: impl Iterator<Item = u32>) -> Rc<Vec<Value>> {
 }
 
 impl UltracacheConfigurationStore {
-    /// The stored version of this bundle, if it is still the commit's newest:
-    /// `get` keeps returning what was imported last.
+    /// The stored version of this bundle, if `get` returns it: the commit's
+    /// newest set, and not one about to expire.
     fn stored_bundle(&self, commit: &str, manifest_sha: &str) -> Option<UltracacheConfigurations> {
         let fetched_at: i64 = self
             .db
@@ -193,7 +198,7 @@ impl UltracacheConfigurationStore {
                 |row| row.get(0),
             )
             .ok()??;
-        let newest = self.open(commit.to_string(), None)?;
+        let newest = self.get(commit.to_string())?;
         (newest.resolution_ref().fetched_at == fetched_at).then_some(newest)
     }
 
@@ -212,12 +217,13 @@ impl UltracacheConfigurationStore {
             used[glob as usize] = true;
         }
         let (version, fetched_at) = self.db.lock().unwrap().transaction_immediate(|conn| {
+            let now = current_timestamp_millis();
             // Serialize allocation across processes, including two imports in the same millisecond.
             let fetched_at: i64 = conn.query_row(
                 "SELECT MAX(?2, COALESCE(MAX(fetched_at) + 1, 0)) FROM (
                     SELECT MAX(fetched_at) AS fetched_at FROM io_snapshot_versions WHERE commit_sha = ?1
                     UNION ALL SELECT MAX(fetched_at) FROM io_snapshot_compact_versions WHERE commit_sha = ?1)",
-                params![commit, current_timestamp_millis()],
+                params![commit, now],
                 |row| row.get(0),
             )?;
             conn.execute(
@@ -246,7 +252,8 @@ impl UltracacheConfigurationStore {
             for (task, artifact) in &set.tasks {
                 insert_task.execute(params![version, task, artifact])?;
             }
-            let expired = fetched_at - RETENTION_MILLIS;
+            // The clock, not `fetched_at`: a row dated in the future pushes that past now.
+            let expired = now - RETENTION_MILLIS;
             for delete in DELETE_EXPIRED {
                 conn.execute(delete, [expired])?;
             }

@@ -282,7 +282,11 @@ fn publishing_deletes_the_versions_fetched_more_than_a_day_before() {
     let id = object(&dir, config);
     let manifest = json!({"enabled":true,"updatedAt":1,
         "tasks":{"p":task(&id)},"artifacts":{&id:{"sizeBytes":config.len()}}});
-    import_files(&db, &dir, &manifest).unwrap();
+    let pin = import_files(&db, &dir, &manifest)
+        .unwrap()
+        .resolution()
+        .fetched_at
+        - (RETENTION_MILLIS + 1);
     import(&db, "kept", r#"{"p":{"commit":"kept","inputs":["a"]}}"#).unwrap();
     {
         let conn = db.db.lock().unwrap();
@@ -302,12 +306,14 @@ fn publishing_deletes_the_versions_fetched_more_than_a_day_before() {
         )
         .unwrap();
     }
-    assert!(db.get("head".into()).is_some());
-    assert!(db.get("legacy".into()).is_some());
+    // Too old to start a run from, and still there for a run that pinned it.
+    assert!(db.get("head".into()).is_none());
+    assert!(db.get_version("head".into(), pin).is_some());
+    assert!(db.get_version("legacy".into(), 3).is_some());
 
     import(&db, "next", "{}").unwrap();
-    assert!(db.get("head".into()).is_none());
-    assert!(db.get("legacy".into()).is_none());
+    assert!(db.get_version("head".into(), pin).is_none());
+    assert!(db.get_version("legacy".into(), 3).is_none());
     let rows: Vec<i64> = [
         "io_snapshot_compact_versions",
         "io_snapshot_compact_tasks",
@@ -330,6 +336,57 @@ fn publishing_deletes_the_versions_fetched_more_than_a_day_before() {
     })
     .collect();
     assert_eq!(rows, [2, 1, 1, 1, 0, 0, 0]);
+}
+
+#[test]
+fn imports_a_bundle_again_once_its_stored_set_is_half_way_to_expiring() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = store(&dir);
+    let config = br#"{"inputs":["a"],"outputs":[]}"#;
+    let id = object(&dir, config);
+    let manifest = json!({"enabled":true,"updatedAt":1,
+        "tasks":{"p":task(&id)},"artifacts":{&id:{"sizeBytes":config.len()}}});
+    let first = import_files(&db, &dir, &manifest)
+        .unwrap()
+        .resolution()
+        .fetched_at;
+    let age = |millis: i64| {
+        db.db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE io_snapshot_compact_versions SET fetched_at = ?1",
+                [first - millis],
+            )
+            .unwrap();
+    };
+    age(RETENTION_MILLIS / 2 - 60_000);
+    let reused = import_files(&db, &dir, &manifest).unwrap();
+    assert_eq!(
+        reused.resolution().fetched_at,
+        first - (RETENTION_MILLIS / 2 - 60_000)
+    );
+    age(RETENTION_MILLIS / 2 + 1);
+    let fresh = import_files(&db, &dir, &manifest).unwrap();
+    assert!(fresh.resolution().fetched_at >= first);
+}
+
+#[test]
+fn a_version_dated_in_the_future_does_not_expire_other_commits() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = store(&dir);
+    import(&db, "kept", r#"{"p":{"commit":"kept","inputs":["a"]}}"#).unwrap();
+    import(&db, "skewed", "{}").unwrap();
+    db.db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE io_snapshot_compact_versions SET fetched_at = fetched_at + ?1 WHERE commit_sha = 'skewed'",
+            [RETENTION_MILLIS * 2],
+        )
+        .unwrap();
+    import(&db, "skewed", "{}").unwrap();
+    assert!(db.get("kept".into()).is_some());
 }
 
 #[test]
@@ -404,6 +461,60 @@ fn rejects_corrupt_objects_references_and_versions_atomically() {
     reject(&base);
     object(&dir, page);
     assert!(import_files(&db, &dir, &base).is_ok());
+}
+
+#[test]
+fn verifies_sparse_pages_conflicting_ids_and_configurations_longer_than_a_chunk() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = store(&dir);
+    let v3 = |names: &[String], wire_ids: &[u32], pages: &[&[u8]]| {
+        let logical = format!(
+            "{:x}",
+            Sha256::digest(json!({"inputs":names,"outputs":[]}).to_string())
+        );
+        let wire = json!({"inputs":wire_ids,"outputs":[]}).to_string();
+        let page_ids: Vec<String> = pages.iter().map(|page| object(&dir, page)).collect();
+        let sizes: serde_json::Map<String, Json> = page_ids
+            .iter()
+            .zip(pages)
+            .map(|(id, page)| (id.clone(), json!({"sizeBytes":page.len()})))
+            .collect();
+        json!({"enabled":true,"updatedAt":1,"tasks":{"p":task(&logical)},
+            "artifacts":{&logical:{"storageVersion":3,"objectChecksum":object(&dir, wire.as_bytes()),
+                "sizeBytes":wire.len(),"dictionaryPageIds":page_ids}},
+            "dictionaryPages":sizes})
+    };
+    let glob = ["glob".to_string()];
+
+    let far = import_files(
+        &db,
+        &dir,
+        &v3(&glob, &[5_000_000], &[br#"{"glob":5000000}"#]),
+    );
+    assert_eq!(
+        *far.unwrap().entries_for(&["p"]).unwrap()["p"],
+        ["glob".into()]
+    );
+
+    let conflict = v3(&glob, &[0], &[br#"{"glob":0}"#, br#"{"other":0}"#]);
+    assert!(
+        import_files(&db, &dir, &conflict)
+            .err()
+            .unwrap()
+            .reason
+            .contains("conflicting Ultracache dictionary id")
+    );
+
+    let names: Vec<String> = (0..8_000).map(|i| format!("libs/p{i:05}/src/**")).collect();
+    let page: serde_json::Map<String, Json> = names
+        .iter()
+        .enumerate()
+        .map(|(id, name)| (name.clone(), json!(id)))
+        .collect();
+    let ids: Vec<u32> = (0..8_000).collect();
+    let long = v3(&names, &ids, &[Json::Object(page).to_string().as_bytes()]);
+    let stored = import_files(&db, &dir, &long).unwrap();
+    assert_eq!(stored.entries_for(&["p"]).unwrap()["p"].len(), 8_000);
 }
 
 #[test]

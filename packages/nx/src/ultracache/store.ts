@@ -113,9 +113,9 @@ export function openUltracacheConfigurations(
 /**
  * This run's Ultracache configurations for HEAD, in the process that owns the
  * fetch: the newest stored set, otherwise what Nx Cloud reads, imported into
- * the store. The Nx Cloud client imports a fresh set when each CI run starts,
- * so a stored set is never older than its run. Returns `null` when Ultracache
- * is not enabled for this workspace; never throws.
+ * the store. The store returns a set for 12 hours and keeps it for 24, so the
+ * run's set outlasts the run. Returns `null` when Ultracache is not enabled
+ * for this workspace; never throws.
  */
 export async function loadUltracacheConfigurationsForRun(
   nxJson: NxJsonConfiguration,
