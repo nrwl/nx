@@ -12,6 +12,9 @@ public sealed record FrameworkVariant
 
     public List<string> ReferenceRoots { get; init; } = new();
 
+    /// <summary>The framework build of each referenced project, per configuration.</summary>
+    public Dictionary<string, List<VariantDependency>> Dependencies { get; init; } = new();
+
     public List<RidVariant> RidVariants { get; init; } = new();
 
     public EvaluatedProperties Properties => Configurations["debug"];

@@ -10,5 +10,8 @@ public sealed record RidVariant
 
     public List<string> ReferenceRoots { get; init; } = new();
 
+    /// <summary>The framework build of each referenced project, per configuration.</summary>
+    public Dictionary<string, List<VariantDependency>> Dependencies { get; init; } = new();
+
     public bool Cacheable { get; init; } = true;
 }

@@ -1,4 +1,4 @@
-import { ProjectConfiguration, TargetConfiguration } from '@nx/devkit';
+import { ProjectConfiguration, TargetConfiguration, logger } from '@nx/devkit';
 import { mergeTargetConfigurations } from '@nx/devkit/internal';
 import { minimatch } from 'minimatch';
 import { vi } from 'vitest';
@@ -155,6 +155,49 @@ describe('@nx/dotnet - createNodes', () => {
       expect(results[0][1].projects['apps/my-app'].metadata).not.toHaveProperty(
         'targetGroups'
       );
+    });
+    it('drops a variant whose referenced framework build no other project provides', async () => {
+      const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+      const variant = (target: string) => ({
+        command: 'dotnet build {args.nxArgs}',
+        dependsOn: [{ projects: ['lib'], target }],
+        metadata: { variantOf: 'build' },
+      });
+      vi.mocked(analyzerClient.analyzeProjects).mockResolvedValue({
+        nodesByFile: {
+          'lib/Lib.csproj': {
+            root: 'lib',
+            name: 'lib',
+            targets: {
+              'build:net8.0': {
+                command: 'dotnet build {args.nxArgs}',
+                dependsOn: [],
+                metadata: { variantOf: 'build' },
+              },
+            },
+          },
+          'app/App.csproj': {
+            root: 'app',
+            name: 'app',
+            targets: {
+              'build:net8.0': variant('build:net8.0'),
+              'build:net9.0': variant('build:net9.0'),
+            },
+          },
+        },
+        referencesByRoot: {},
+      });
+
+      const results = await createNodes[1](
+        ['lib/Lib.csproj', 'app/App.csproj'],
+        undefined,
+        { workspaceRoot: '/workspace', nxJsonConfiguration: {} }
+      );
+
+      expect(Object.keys(results[1][1].projects['app'].targets)).toEqual([
+        'build:net8.0',
+      ]);
+      warn.mockRestore();
     });
   });
 

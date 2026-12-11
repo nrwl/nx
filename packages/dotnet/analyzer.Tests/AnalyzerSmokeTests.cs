@@ -194,7 +194,7 @@ public class AnalyzerSmokeTests : IDisposable
     }
 
     [Fact]
-    public void MultiTfm_ReleaseOnlyReferenceIsADirectDependencyBuiltByItsOwnTarget()
+    public void MultiTfm_ReleaseOnlyReferenceGetsAFrameworkBuildToDependOn()
     {
         var projectFile = WriteProject("App", "");
         var common = Path.Combine(_workspaceRoot, "apps", "Common");
@@ -219,12 +219,15 @@ public class AnalyzerSmokeTests : IDisposable
               </ItemGroup>
             </Project>
             """);
-        var result = AnalyzeWorkspace(projectFile);
+        var result = AnalyzeWorkspace(projectFile, Path.Combine(common, "Common.csproj"));
         var project = result.GetProperty("nodesByFile").GetProperty("apps/App/App.csproj");
         var leaf = project.GetProperty("targets").GetProperty("build:net10.0");
         var release = project.GetProperty("targets").GetProperty("build:net10.0:release");
-        Assert.Equal(new[] { "^build:release" },
-            release.GetProperty("dependsOn").EnumerateArray().Select(value => value.GetString()));
+        Assert.Equal("""[{"projects":["Common"],"target":"build:netstandard2.1:release"}]""",
+            release.GetProperty("dependsOn").GetRawText());
+        Assert.Equal(0, leaf.GetProperty("dependsOn").GetArrayLength());
+        Assert.True(result.GetProperty("nodesByFile").GetProperty("apps/Common/Common.csproj")
+            .GetProperty("targets").TryGetProperty("build:netstandard2.1:release", out _));
         foreach (var target in new[] { leaf, release })
         {
             Assert.DoesNotContain(target.GetProperty("options").GetProperty("nxOutputs").EnumerateObject(),
@@ -623,6 +626,37 @@ public class AnalyzerSmokeTests : IDisposable
     }
 
     [Fact]
+    public void FrameworkBuilds_DependOnTheFrameworkBuildEachReferenceCompilesAgainst()
+    {
+        string Write(string name, string frameworks, string? reference)
+        {
+            var file = WriteProject(name, "");
+            File.WriteAllText(file, $"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>{frameworks}</PropertyGroup>
+                  <ItemGroup>{(reference is null ? "" : $"<ProjectReference Include=\"../{reference}/{reference}.csproj\" />")}</ItemGroup>
+                </Project>
+                """);
+            return file;
+        }
+
+        var result = AnalyzeWorkspace(
+            Write("Core", "<TargetFramework>netstandard2.0</TargetFramework>", null),
+            Write("Lib", "<TargetFrameworks>netstandard2.0;net8.0</TargetFrameworks>", "Core"),
+            Write("App", "<TargetFrameworks>net8.0;net9.0</TargetFrameworks>", "Lib"));
+        var nodes = result.GetProperty("nodesByFile");
+        string DependsOn(string project, string target) =>
+            nodes.GetProperty($"apps/{project}/{project}.csproj").GetProperty("targets").GetProperty(target)
+                .GetProperty("dependsOn").GetRawText();
+
+        Assert.Equal("""[{"projects":["Lib"],"target":"build:net8.0"}]""", DependsOn("App", "build:net9.0"));
+        Assert.Equal("""[{"projects":["Lib"],"target":"build:net8.0:release"}]""", DependsOn("App", "build:net9.0:release"));
+        Assert.Equal("""[{"projects":["Core"],"target":"build:netstandard2.0"}]""", DependsOn("Lib", "build:net8.0"));
+        Assert.Equal("[]", DependsOn("Core", "build:netstandard2.0"));
+        Assert.False(nodes.GetProperty("apps/Core/Core.csproj").GetProperty("targets").TryGetProperty("pack:netstandard2.0", out _));
+    }
+
+    [Fact]
     public void DuplicateTargetFrameworks_KeepTheProject()
     {
         var project = WriteProject("Dupes", "<TargetFramework /><TargetFrameworks>net8.0;netstandard2.1;net8.0</TargetFrameworks>");
@@ -689,8 +723,8 @@ public class AnalyzerSmokeTests : IDisposable
             var outputs = target.GetProperty("options").GetProperty("nxOutputs").GetRawText();
             Assert.DoesNotContain("Shop.Core", outputs, StringComparison.Ordinal);
             Assert.DoesNotContain("Shop.Missing", outputs, StringComparison.Ordinal);
-            Assert.Equal(new[] { "^build" },
-                target.GetProperty("dependsOn").EnumerateArray().Select(value => value.GetString()));
+            Assert.Equal("""[{"projects":["Shop.Core"],"target":"build:net8.0"}]""",
+                target.GetProperty("dependsOn").GetRawText());
         }
     }
 }

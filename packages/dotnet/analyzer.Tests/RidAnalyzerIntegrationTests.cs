@@ -89,8 +89,7 @@ public class RidAnalyzerIntegrationTests : IDisposable
                 publishTarget.GetProperty("options").GetProperty("env").GetProperty("NX_DOTNET_PUBLISH_DIRECTORY").GetString());
             Assert.Equal(configuration.ToLowerInvariant(),
                 publishTarget.GetProperty("metadata").GetProperty("configuration").GetString());
-            Assert.Equal(new[] { configuration == "Release" ? "^build:release" : "^build" },
-                buildTarget.GetProperty("dependsOn").EnumerateArray().Select(value => value.GetString()));
+            Assert.Equal(0, buildTarget.GetProperty("dependsOn").GetArrayLength());
             Assert.False(buildTarget.GetProperty("parallelism").GetBoolean());
             Assert.Equal("build", buildTarget.GetProperty("metadata").GetProperty("variantOf").GetString());
             Assert.Equal("publish", publishTarget.GetProperty("metadata").GetProperty("variantOf").GetString());

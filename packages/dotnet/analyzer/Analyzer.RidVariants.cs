@@ -16,7 +16,8 @@ public static partial class Analyzer
         Dictionary<string, HashSet<string>> directoryFilesByDir,
         SortedSet<string> evaluationInputs,
         VariantEvaluator evaluator,
-        IReadOnlyDictionary<string, List<ProjectGraphNode>> nodesByPath)
+        IReadOnlyDictionary<string, List<ProjectGraphNode>> nodesByPath,
+        VariantPlan plan)
     {
         var seed = nodes.First().ProjectInstance;
         var evaluated = new Dictionary<string, Dictionary<string, Dictionary<string, ProjectInstance>>>();
@@ -80,9 +81,11 @@ public static partial class Analyzer
                             $"Warning: disabling cache for '{projectPath}' framework '{framework.TargetFramework}' RID '{runtime.Key}' " +
                             $"because evaluated build items are outside the workspace: {string.Join(", ", externalItems)}");
                     }
+                    var dependencies = ResolveVariantDependencies(runtime.Value, framework.TargetFramework, plan, out _);
                     return new RidVariant
                     {
                         RuntimeIdentifier = runtime.Key,
+                        Dependencies = dependencies,
                         Configurations = runtime.Value.ToDictionary(
                             pair => pair.Key, pair => CollectProperties(pair.Value)),
                         Cacheable = externalItems.Length == 0 && framework.Cacheable,

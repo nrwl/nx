@@ -9,6 +9,11 @@ public class TargetBuilderFrameworkVariantsTests
     private static FrameworkVariant Variant(string tfm) => new()
     {
         TargetFramework = tfm,
+        Dependencies = new()
+        {
+            ["debug"] = [new VariantDependency("Common", "netstandard2.0")],
+            ["release"] = [new VariantDependency("Common", "netstandard2.0")]
+        },
         Inputs = ["production", $"!{{projectRoot}}/{tfm}-excluded.cs", new { dependentTasksOutputFiles = "**/*", transitive = true }],
         Configurations = new[] { "debug", "release" }.ToDictionary(configuration => configuration, configuration =>
             new EvaluatedProperties(new()
@@ -20,10 +25,13 @@ public class TargetBuilderFrameworkVariantsTests
             }))
     };
 
-    private static BuildTargetsResult Build(PluginOptions? options = null, List<FrameworkVariant>? variants = null, bool isTest = false) =>
+    private static BuildTargetsResult Build(
+        PluginOptions? options = null, List<FrameworkVariant>? variants = null, bool isTest = false, bool referenced = false) =>
         TargetBuilder.BuildTargets("App", "App.csproj", isTest, true, [], new Dictionary<string, string>(),
             "/workspace/Debug/App", "/workspace", options ?? new(), null, [],
-            variants ?? [Variant("net10.0"), Variant("netstandard2.1")]);
+            variants ?? [Variant("net10.0"), Variant("netstandard2.1")], referenced);
+
+    private static string Json(object? value) => System.Text.Json.JsonSerializer.Serialize(value);
 
     [Fact]
     public void BaseBuild_StaysAnAllFrameworkBuildBesideOneLeafPerConfiguration()
@@ -133,7 +141,7 @@ public class TargetBuilderFrameworkVariantsTests
     }
 
     [Fact]
-    public void Leaf_HasEvaluatedConfigurationOutputsAndDependsOnReferencedBaseBuilds()
+    public void Leaf_HasEvaluatedConfigurationOutputsAndDependsOnTheReferencedFrameworkBuild()
     {
         var result = Build();
         var debug = result.Targets["build:net10.0"];
@@ -141,8 +149,8 @@ public class TargetBuilderFrameworkVariantsTests
         Assert.Equal("build", release.Metadata!.VariantOf);
         Assert.Equal("net10.0", release.Metadata.TargetFramework);
         Assert.Equal("release", release.Metadata.Configuration);
-        Assert.Equal(new[] { "^build:release" }, release.DependsOn);
-        Assert.Equal(new[] { "^build" }, debug.DependsOn);
+        Assert.Equal("""[{"projects":["Common"],"target":"build:netstandard2.0:release"}]""", Json(release.DependsOn));
+        Assert.Equal("""[{"projects":["Common"],"target":"build:netstandard2.0"}]""", Json(debug.DependsOn));
         // `build` writes the same output folders, so a leaf never runs beside it.
         Assert.False(release.Parallelism);
         Assert.False(debug.Parallelism);
@@ -169,11 +177,24 @@ public class TargetBuilderFrameworkVariantsTests
     }
 
     [Fact]
+    public void SingleFramework_GetsBuildLeavesOnlyWhenAVariantReferencesIt()
+    {
+        Assert.False(Build(variants: [Variant("netstandard2.0")]).Targets.ContainsKey("build:netstandard2.0"));
+
+        var referenced = Build(variants: [Variant("netstandard2.0")], referenced: true);
+        Assert.Equal(new[] { "build", "build:release", "build:netstandard2.0", "build:netstandard2.0:release" },
+            referenced.TargetGroups!["Build"]);
+        Assert.False(referenced.Targets.ContainsKey("publish:netstandard2.0"));
+        Assert.Equal("dotnet publish", referenced.Targets["publish"].Command);
+    }
+
+    [Fact]
     public void RenameAndCollision_DoNotOverwriteExistingTargetsOrEmitIncompleteAggregate()
     {
         var renamed = Build(new() { BuildTargetName = "compile" });
         Assert.Equal("compile", renamed.Targets["compile:net10.0"].Metadata!.VariantOf);
-        Assert.Equal(new[] { "^compile:release" }, renamed.Targets["compile:net10.0:release"].DependsOn);
+        Assert.Equal("""[{"projects":["Common"],"target":"compile:netstandard2.0:release"}]""",
+            Json(renamed.Targets["compile:net10.0:release"].DependsOn));
         var collision = Build(new() { PublishTargetName = "build:net10.0" });
         Assert.NotEqual("build", collision.Targets["build:net10.0"].Metadata!.VariantOf);
         Assert.False(collision.Targets.ContainsKey("build:net10.0:release"));

@@ -14,6 +14,33 @@ public static class ProjectUtilities
     /// framework. MSBuild's graph node order differs between processes, so it must
     /// not decide this.
     /// </summary>
+    /// <summary>
+    /// The framework of a referenced project that a build for <paramref name="consumerFramework"/>
+    /// compiles against: the <c>SetTargetFramework</c> on the reference when it names one,
+    /// otherwise NuGet's nearest compatible framework, as the SDK picks it. Returns <c>null</c>
+    /// when no framework of the reference is compatible.
+    /// </summary>
+    public static string? SelectReferenceFramework(
+        string consumerFramework,
+        IEnumerable<string> referenceFrameworks,
+        string? setTargetFramework)
+    {
+        var forced = (setTargetFramework ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(assignment => assignment.Split('=', 2))
+            .FirstOrDefault(pair => pair.Length == 2 && pair[0].Trim().Equals("TargetFramework", StringComparison.OrdinalIgnoreCase))?[1].Trim();
+        if (!string.IsNullOrEmpty(forced))
+        {
+            return forced;
+        }
+
+        var candidates = referenceFrameworks
+            .Select(name => Tuple.Create(name, NuGet.Frameworks.NuGetFramework.Parse(name)))
+            .Where(candidate => !candidate.Item2.IsUnsupported)
+            .ToList();
+        return NuGet.Frameworks.NuGetFrameworkUtility.GetNearest(
+            candidates, NuGet.Frameworks.NuGetFramework.Parse(consumerFramework), candidate => candidate.Item2)?.Item1;
+    }
+
     public static string? SelectPrimaryTargetFramework(
         string? declaredTargetFrameworks,
         IEnumerable<string> evaluatedTargetFrameworks)

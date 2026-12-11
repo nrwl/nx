@@ -121,13 +121,13 @@ describe('.NET Plugin - RID variants', () => {
       'Debug',
       'publish:net8.0:linux-x64:debug',
       'build:net8.0:linux-x64',
-      'Common:build',
+      'Common:build:netstandard2.1',
     ],
     [
       'Release',
       'publish:net8.0:linux-x64',
       'build:net8.0:linux-x64:release',
-      'Common:build:release',
+      'Common:build:netstandard2.1:release',
     ],
   ])(
     'pins the %s publish to the build of the same configuration',
@@ -311,7 +311,9 @@ describe('.NET Plugin - RID variants', () => {
       const publish = project.targets!['deploy:net8.0:linux-x64'];
 
       expect(publish.dependsOn).toEqual(['compile:net8.0:linux-x64:release']);
-      expect(build.dependsOn).toEqual(['^compile:release']);
+      expect(build.dependsOn).toEqual([
+        { projects: ['Common'], target: 'compile:netstandard2.1:release' },
+      ]);
       expect(build.options!.nxArgs).toBe(
         '--no-restore --no-dependencies --framework net8.0 --runtime linux-x64 --configuration Release --verbosity minimal --nologo'
       );

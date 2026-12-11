@@ -13,6 +13,7 @@ import {
 import {
   DotNetPluginOptions,
   mergeUserTargetConfigurations,
+  removeVariantsWithMissingReferences,
 } from './create-nodes';
 
 const leafName = (tfm: string, configuration: string) =>
@@ -671,5 +672,48 @@ describe('TFM variant integration with Nx', () => {
       { name: 'app', type: 'lib', data }
     );
     expect(outputs[0]).toBe('Debug/app/bin/release/net10.0/**/*');
+  });
+
+  it('removes a variant whose reference build is gone, with what runs it', () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    const variant = (dependsOn: TargetConfiguration['dependsOn']) => ({
+      command: 'dotnet build {args.nxArgs}',
+      dependsOn,
+      metadata: { variantOf: 'build' },
+    });
+    const lib: ProjectConfiguration = {
+      name: 'lib',
+      root: 'lib',
+      targets: { 'build:net8.0': variant([]) },
+    };
+    const app: ProjectConfiguration = {
+      name: 'app',
+      root: 'app',
+      targets: {
+        'build:net8.0': variant([
+          { projects: ['lib'], target: 'build:net8.0' },
+        ]),
+        'build:net9.0': variant([
+          { projects: ['lib'], target: 'build:net9.0' },
+        ]),
+        'publish:net9.0:debug': {
+          command: 'dotnet publish',
+          dependsOn: ['build:net9.0'],
+          metadata: { variantOf: 'publish' },
+        },
+      },
+      metadata: {
+        targetGroups: { Build: ['build:net8.0', 'build:net9.0'] },
+      },
+    };
+
+    removeVariantsWithMissingReferences([lib, app]);
+
+    expect(Object.keys(app.targets!)).toEqual(['build:net8.0']);
+    expect(app.metadata!.targetGroups).toEqual({ Build: ['build:net8.0'] });
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("'lib:build:net9.0' does not exist")
+    );
+    warn.mockRestore();
   });
 });

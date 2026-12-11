@@ -139,10 +139,13 @@ public static partial class Analyzer
         using (var analyzeProjectsPerf = PerfLogger.Start($"analyze workspace > transform {nodesByPath.Count} projects"))
         {
             using var variantEvaluator = new VariantEvaluator();
+            VariantPlan? variantPlan = null;
             if (pluginOptions.TfmVariants)
             {
                 using var variantsPerf = PerfLogger.Start("analyze workspace > evaluate variants");
-                EvaluateVariantsInParallel(nodesByPath.Values, pluginOptions.RidVariants, variantEvaluator);
+                variantPlan = PlanVariants(nodesByPath,
+                    absoluteProjectFiles.Select(Path.GetFullPath).ToHashSet(StringComparer.Ordinal),
+                    pluginOptions.RidVariants, variantEvaluator);
             }
             foreach (var kvp in nodesByPath.OrderBy(pair => pair.Key, StringComparer.Ordinal))
             {
@@ -151,16 +154,7 @@ public static partial class Analyzer
 
                 try
                 {
-                    // Inner builds carry the project references, so one of them is primary
-                    // for multi-targeting projects.
-                    var primaryTargetFramework = ProjectUtilities.SelectPrimaryTargetFramework(
-                        nodes.First().ProjectInstance.GetPropertyValue("TargetFrameworks"),
-                        nodes.Select(n => n.ProjectInstance.GetPropertyValue("TargetFramework")));
-                    var primaryNode = nodes.FirstOrDefault(n => string.Equals(
-                            n.ProjectInstance.GetPropertyValue("TargetFramework"),
-                            primaryTargetFramework,
-                            StringComparison.OrdinalIgnoreCase))
-                        ?? nodes.First();
+                    var primaryNode = SelectPrimaryNode(nodes);
 
                     if (primaryNode.ProjectInstance is null)
                     {
@@ -235,14 +229,14 @@ public static partial class Analyzer
                         .Any(path => ProjectUtilities.IsUnderDirectory(path, extensionsDirectory));
 
                     var ridVariants = !isTest && pluginOptions.RidVariants;
-                    var frameworkVariants = pluginOptions.TfmVariants
+                    var frameworkVariants = variantPlan is not null
                         ? CollectFrameworkVariants(nodes, projectPath, workspaceRoot, nxJson, directoryFilesByDir,
-                            evaluationInputs, ridVariants, variantEvaluator)
+                            evaluationInputs, variantPlan, variantEvaluator)
                         : null;
                     if (ridVariants && frameworkVariants is not null)
                     {
                         frameworkVariants = CollectRidVariants(nodes, frameworkVariants, projectPath, workspaceRoot,
-                            nxJson, directoryFilesByDir, evaluationInputs, variantEvaluator, nodesByPath);
+                            nxJson, directoryFilesByDir, evaluationInputs, variantEvaluator, nodesByPath, variantPlan!);
                     }
                     if (frameworkVariants is not null)
                     {
@@ -264,8 +258,9 @@ public static partial class Analyzer
                         pluginOptions,
                         nxJson,
                         directoryBuildInputs,
-                        frameworkVariants
-                    );
+                        frameworkVariants,
+                        variantPlan?.Referenced.Contains(projectPath) == true,
+                        variantPlan?.Selections.GetValueOrDefault(projectPath).Frameworks?.Length);
 
                     // Reuse every grouped inner-build node without re-evaluating MSBuild.
                     var frameworkEvaluations = CollectTargetFrameworkEvaluations(nodes, primaryNode);
@@ -322,6 +317,22 @@ public static partial class Analyzer
     /// processes. Sorting puts the outer build first, then inner builds by
     /// framework and global properties, so every union and first-pick is stable.
     /// </summary>
+    /// <summary>
+    /// Inner builds carry the project references, so one of them is primary for
+    /// multi-targeting projects: the first declared framework, as the SDK orders them.
+    /// </summary>
+    private static ProjectGraphNode SelectPrimaryNode(List<ProjectGraphNode> nodes)
+    {
+        var primaryTargetFramework = ProjectUtilities.SelectPrimaryTargetFramework(
+            nodes.First().ProjectInstance.GetPropertyValue("TargetFrameworks"),
+            nodes.Select(n => n.ProjectInstance.GetPropertyValue("TargetFramework")));
+        return nodes.FirstOrDefault(n => string.Equals(
+                n.ProjectInstance.GetPropertyValue("TargetFramework"),
+                primaryTargetFramework,
+                StringComparison.OrdinalIgnoreCase))
+            ?? nodes.First();
+    }
+
     private static List<ProjectGraphNode> OrderNodes(List<ProjectGraphNode> nodes) =>
         nodes
             .OrderBy(n => n.ProjectInstance.GetPropertyValue("TargetFramework"), StringComparer.Ordinal)

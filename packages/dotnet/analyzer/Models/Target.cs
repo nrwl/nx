@@ -29,7 +29,7 @@ public record Target
     /// <summary>
     /// Other targets this target depends on.
     /// </summary>
-    public string[]? DependsOn { get; init; }
+    public object[]? DependsOn { get; init; }
 
     /// <summary>
     /// Whether this target should be cached.

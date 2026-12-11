@@ -226,8 +226,13 @@ Publish targets that share a directory also run one at a time.
 `TestResults/<tfm>/release`.
 
 Framework build targets build only their own project, as `build` does.
-They depend on `^build`, or on `^build:release` in Release, so referenced projects build all of
-their frameworks first.
+Each one depends on the framework build of every project it references, in the same
+configuration: `build:<tfm>` on `build:<ref-tfm>`, and `build:<tfm>:release` on
+`build:<ref-tfm>:release`.
+`<ref-tfm>` is the framework the .NET SDK picks for that reference, or the one its
+`SetTargetFramework` names.
+A referenced project with a single framework gets `build:<tfm>` and `build:<tfm>:release` for it.
+The plugin skips a framework with a warning when a reference has no framework compatible with it.
 They run one at a time on each machine, because `build` writes to the same output folders.
 
 Your `build`, `test`, and `publish` settings in the plugin options also apply to the matching
@@ -551,7 +556,7 @@ Projects with a single framework get them too.
 nx run my-app:publish:net10.0:linux-x64
 ```
 
-Each RID build depends on `^build`, or on `^build:release` in Release, like the framework builds.
+Each RID build depends on the same framework builds of its references as the framework build does.
 Each publish depends on the build of the same configuration and runs with `--no-build`.
 `build` and `publish` don't run RID targets.
 

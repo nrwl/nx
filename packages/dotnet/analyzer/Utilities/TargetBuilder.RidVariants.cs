@@ -137,7 +137,7 @@ public static partial class TargetBuilder
                         "build", variant, runtime, options.BuildTargetName, configuration, properties,
                         configurations[configuration], runtime.Inputs, fileName) with
                     {
-                        DependsOn = [DependencyBuildTarget(options, configuration)]
+                        DependsOn = DependencyBuildTargets(options, runtime.Dependencies, configuration)
                     }))
                     {
                         continue;

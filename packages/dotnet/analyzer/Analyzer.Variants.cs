@@ -14,13 +14,14 @@ public static partial class Analyzer
         NxJsonConfig? nxJson,
         Dictionary<string, HashSet<string>> directoryFilesByDir,
         SortedSet<string> evaluationInputs,
-        bool ridVariants,
+        VariantPlan plan,
         VariantEvaluator evaluator)
     {
-        if (SelectVariantFrameworks(nodes, ridVariants) is not var (seed, frameworks))
+        if (!plan.Selections.TryGetValue(projectPath, out var selection))
         {
             return null;
         }
+        var (seed, frameworks) = selection;
 
         var instances = frameworks.ToDictionary(tfm => tfm, tfm => new[] { "Debug", "Release" }.ToDictionary(
             configuration => configuration.ToLowerInvariant(),
@@ -31,6 +32,12 @@ public static partial class Analyzer
         var variants = new List<FrameworkVariant>();
         foreach (var (tfm, configurations) in instances)
         {
+            var dependencies = ResolveVariantDependencies(configurations, tfm, plan, out var unresolved);
+            if (unresolved is not null)
+            {
+                Console.Error.WriteLine($"Warning: skipping framework variants for '{projectPath}' framework '{tfm}' because the referenced project '{unresolved}' has no framework compatible with it.");
+                continue;
+            }
             var externalItems = configurations.Values.SelectMany(GetVariantItemFiles)
                 .Where(path => !ProjectUtilities.IsUnderDirectory(path, workspaceRoot)).Distinct().ToArray();
             if (externalItems.Length > 0)
@@ -42,6 +49,7 @@ public static partial class Analyzer
                 TargetFramework = tfm,
                 Configurations = configurations.ToDictionary(pair => pair.Key, pair => CollectProperties(pair.Value)),
                 Cacheable = externalItems.Length == 0,
+                Dependencies = dependencies,
                 ReferenceRoots = CollectVariantReferenceRoots(configurations.Values, projectPath, workspaceRoot),
                 Inputs = CollectVariantInputs(configurations.Values, allItemFiles, projectPath, workspaceRoot, nxJson,
                     directoryFilesByDir, evaluationInputs)
@@ -52,11 +60,13 @@ public static partial class Analyzer
 
     /// <summary>
     /// The frameworks a project gets variants for, and the instance to evaluate them from.
-    /// A single framework only needs evaluating when it fans out to RID variants.
+    /// A single framework needs variants when it fans out to RID variants, or when
+    /// <paramref name="referenced"/> because another project's variant builds against it.
     /// </summary>
     private static (ProjectInstance Seed, string[] Frameworks)? SelectVariantFrameworks(
         List<ProjectGraphNode> nodes,
-        bool ridVariants)
+        bool ridVariants,
+        bool referenced = false)
     {
         var outer = nodes.FirstOrDefault(node =>
             !string.IsNullOrWhiteSpace(node.ProjectInstance.GetPropertyValue("TargetFrameworks")) &&
@@ -69,7 +79,7 @@ public static partial class Analyzer
             .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
 
-        if (frameworks.Length == 0 || (frameworks.Length == 1 && !(ridVariants &&
+        if (frameworks.Length == 0 || (frameworks.Length == 1 && !referenced && !(ridVariants &&
             HasRidVariants(nodes.FirstOrDefault(node =>
                 node.ProjectInstance.GetPropertyValue("TargetFramework") == frameworks[0]) ?? seed))))
         {
@@ -79,56 +89,120 @@ public static partial class Analyzer
     }
 
     /// <summary>
-    /// Evaluates, in parallel, every variant the per-project pass will ask for. That pass
-    /// then reads each one from the evaluator's cache, so it stays sequential and keeps its
-    /// output order. An evaluation that fails here fails again, in place, during that pass.
+    /// Decides which projects get variants and evaluates them in parallel, following each
+    /// variant's references until every referenced project has variants of its own. The
+    /// per-project pass then reads each evaluation from the evaluator's cache, so it stays
+    /// sequential and keeps its output order. An evaluation that fails here fails again, in
+    /// place, during that pass.
     /// </summary>
-    private static void EvaluateVariantsInParallel(
-        IEnumerable<List<ProjectGraphNode>> projects,
+    private static VariantPlan PlanVariants(
+        IReadOnlyDictionary<string, List<ProjectGraphNode>> nodesByPath,
+        IReadOnlySet<string> projectPaths,
         bool ridVariants,
         VariantEvaluator evaluator)
     {
         var parallelism = new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount };
-        var selections = projects.Select(OrderNodes)
-            .Select(nodes => (Nodes: nodes, Selection: SelectVariantFrameworks(nodes, ridVariants)))
-            .Where(project => project.Selection is not null)
-            .Select(project => (project.Nodes, Seed: project.Selection!.Value.Seed, Frameworks: project.Selection.Value.Frameworks))
-            .ToList();
         string[] configurations = ["Debug", "Release"];
-
-        Parallel.ForEach(
-            selections.SelectMany(project => project.Frameworks.SelectMany(tfm =>
-                configurations.Select(configuration => (project.Seed, tfm, configuration)))),
-            parallelism,
-            request => TryEvaluate(() => EvaluateVariant(request.Seed, request.tfm, request.configuration, evaluator)));
-
-        if (!ridVariants)
+        var ordered = projectPaths.Where(nodesByPath.ContainsKey)
+            .ToDictionary(path => path, path => OrderNodes(nodesByPath[path]), StringComparer.Ordinal);
+        var selections = new Dictionary<string, (ProjectInstance Seed, string[] Frameworks)>(StringComparer.Ordinal);
+        var referenced = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (path, nodes) in ordered)
         {
-            return;
-        }
-        Parallel.ForEach(
-            selections.SelectMany(project => project.Frameworks.SelectMany(tfm =>
+            if (SelectVariantFrameworks(nodes, ridVariants) is { } selection)
             {
-                var evaluated = configurations.Select(configuration => TryEvaluate(() =>
-                    EvaluateVariant(project.Seed, tfm, configuration, evaluator))).ToArray();
-                if (evaluated.Any(instance => instance is null))
+                selections[path] = selection;
+            }
+        }
+
+        var pending = selections.Keys.ToList();
+        while (pending.Count > 0)
+        {
+            var instances = pending.SelectMany(path => selections[path].Frameworks.SelectMany(tfm =>
+                    configurations.Select(configuration => (selections[path].Seed, tfm, configuration))))
+                .AsParallel().WithDegreeOfParallelism(parallelism.MaxDegreeOfParallelism)
+                .Select(request => TryEvaluate(() => EvaluateVariant(request.Seed, request.tfm, request.configuration, evaluator)))
+                .ToList();
+            pending = instances.OfType<ProjectInstance>()
+                .SelectMany(instance => instance.GetItems("ProjectReference"))
+                .Select(item => item.GetMetadataValue("FullPath"))
+                .Where(path => ordered.ContainsKey(path) && !selections.ContainsKey(path))
+                .Distinct(StringComparer.Ordinal)
+                .Where(path => SelectVariantFrameworks(ordered[path], ridVariants, referenced: true) is not null)
+                .ToList();
+            foreach (var path in pending)
+            {
+                selections[path] = SelectVariantFrameworks(ordered[path], ridVariants, referenced: true)!.Value;
+                referenced.Add(path);
+            }
+        }
+
+        if (ridVariants)
+        {
+            Parallel.ForEach(
+                selections.SelectMany(project => project.Value.Frameworks.SelectMany(tfm =>
                 {
-                    return [];
-                }
-                var properties = evaluated.Select(instance => CollectProperties(instance!)).ToArray();
-                if (!properties.All(configuration => configuration.IsExecutable) ||
-                    ProjectUtilities.IsTestProject(properties[0], CollectPackageReferences(evaluated[0]!)))
+                    var evaluated = configurations.Select(configuration => TryEvaluate(() =>
+                        EvaluateVariant(project.Value.Seed, tfm, configuration, evaluator))).ToArray();
+                    if (evaluated.Any(instance => instance is null))
+                    {
+                        return [];
+                    }
+                    var properties = evaluated.Select(instance => CollectProperties(instance!)).ToArray();
+                    if (!properties.All(configuration => configuration.IsExecutable) ||
+                        ProjectUtilities.IsTestProject(properties[0], CollectPackageReferences(evaluated[0]!)))
+                    {
+                        return [];
+                    }
+                    return RidVariantUtilities.ResolveRuntimeIdentifiers(properties[0]) is { Count: > 1 } rids
+                        ? rids.SelectMany(rid => configurations.Select(configuration =>
+                            (Seed: ordered[project.Key].First().ProjectInstance, tfm, configuration, rid)))
+                        : [];
+                })),
+                parallelism,
+                request => TryEvaluate(() =>
+                    EvaluateVariant(request.Seed, request.tfm, request.configuration, evaluator, request.rid)));
+        }
+
+        return new VariantPlan(selections, referenced, selections.Keys.ToDictionary(
+            path => path, path => ProjectUtilities.GetProjectName(SelectPrimaryNode(ordered[path]).ProjectInstance),
+            StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// The framework build each direct reference resolves to, per configuration. References to
+    /// projects outside the plan are not Nx projects with variants and get no dependency.
+    /// </summary>
+    private static Dictionary<string, List<VariantDependency>> ResolveVariantDependencies(
+        IReadOnlyDictionary<string, ProjectInstance> configurations,
+        string framework,
+        VariantPlan plan,
+        out string? unresolved)
+    {
+        unresolved = null;
+        var dependencies = new Dictionary<string, List<VariantDependency>>();
+        foreach (var (configuration, instance) in configurations)
+        {
+            var resolved = new List<VariantDependency>();
+            foreach (var item in instance.GetItems("ProjectReference"))
+            {
+                var path = item.GetMetadataValue("FullPath");
+                if (!plan.Selections.TryGetValue(path, out var selection))
                 {
-                    return [];
+                    continue;
                 }
-                return RidVariantUtilities.ResolveRuntimeIdentifiers(properties[0]) is { Count: > 1 } rids
-                    ? rids.SelectMany(rid => configurations.Select(configuration =>
-                        (Seed: project.Nodes.First().ProjectInstance, tfm, configuration, rid)))
-                    : [];
-            })),
-            parallelism,
-            request => TryEvaluate(() =>
-                EvaluateVariant(request.Seed, request.tfm, request.configuration, evaluator, request.rid)));
+                var referenceFramework = ProjectUtilities.SelectReferenceFramework(
+                    framework, selection.Frameworks, item.GetMetadataValue("SetTargetFramework"));
+                if (referenceFramework is null)
+                {
+                    unresolved = path;
+                    return dependencies;
+                }
+                resolved.Add(new VariantDependency(plan.ProjectNames[path], referenceFramework));
+            }
+            dependencies[configuration] = resolved.Distinct().OrderBy(dependency => dependency.ProjectName, StringComparer.Ordinal).ToList();
+        }
+        return dependencies;
     }
 
     private static ProjectInstance? TryEvaluate(Func<ProjectInstance> evaluate)

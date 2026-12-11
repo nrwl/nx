@@ -301,6 +301,64 @@ export function mergeUserTargetConfigurations(
   };
 }
 
+/**
+ * Removes each variant whose reference build is gone, with the targets that run it, until
+ * none is left. A variant depends on a referenced project's framework build by name, and Nx
+ * skips a dependency on a missing target without error, so the variant would otherwise run
+ * without building the reference it compiles against.
+ */
+export function removeVariantsWithMissingReferences(
+  nodes: ProjectConfiguration[]
+): void {
+  const byName = new Map(nodes.map((node) => [node.name, node]));
+  let removed = true;
+  while (removed) {
+    removed = false;
+    for (const node of nodes) {
+      const targets = node.targets ?? {};
+      for (const [name, target] of Object.entries(targets)) {
+        if (!targets[name] || !target.metadata?.variantOf) {
+          continue;
+        }
+        const missing = target.dependsOn?.flatMap((dependency) =>
+          typeof dependency === 'string' || dependency.dependencies
+            ? []
+            : [dependency.projects ?? []]
+                .flat()
+                .filter(
+                  (project) =>
+                    byName.has(project) &&
+                    !byName.get(project)!.targets?.[dependency.target]
+                )
+                .map((project) => `${project}:${dependency.target}`)
+        );
+        if (!missing?.length) {
+          continue;
+        }
+        const dependents = removeWithDependents(targets, name);
+        logger.warn(
+          [
+            `Skipping '${name}' on ${node.root} because ${quoteList(missing)} does not exist.`,
+            dependents.length > 0 &&
+              `Also removed ${quoteList(dependents)} because each runs it.`,
+          ]
+            .filter(Boolean)
+            .join(' ')
+        );
+        removed = true;
+      }
+      if (removed && node.metadata?.targetGroups) {
+        node.metadata.targetGroups = Object.fromEntries(
+          Object.entries(node.metadata.targetGroups).map(([group, names]) => [
+            group,
+            names.filter((name) => targets[name]),
+          ])
+        );
+      }
+    }
+  }
+}
+
 function removeTarget(
   targets: Record<string, TargetConfiguration>,
   name: string
@@ -664,21 +722,29 @@ export const createNodes: CreateNodes<DotNetPluginOptions> = [
 
       const { nodesByFile } = result;
 
+      // Merge user-specified target configurations with generated targets. The analyzer
+      // has already written the Directory.* inputs onto each cacheable target's Inputs.
+      const mergedNodes = new Map(
+        configFilePaths
+          .filter((configFile) => nodesByFile[configFile])
+          .map((configFile) => [
+            configFile,
+            mergeUserTargetConfigurations(
+              nodesByFile[configFile],
+              normalizedOptions
+            ),
+          ])
+      );
+      removeVariantsWithMissingReferences([...mergedNodes.values()]);
+
       // Return array of [configFile, result] tuples
       return configFilePaths.map((configFile) => {
-        const node = nodesByFile[configFile];
-        if (!node) {
+        const mergedNode = mergedNodes.get(configFile);
+        if (!mergedNode) {
           // Directory.Build.* / Directory.Solution.* files contribute no projects of
           // their own; returning an empty config is the conventional "skip" response.
           return [configFile, {}];
         }
-
-        // Merge user-specified target configurations with generated targets. The analyzer
-        // has already written the Directory.* inputs onto each cacheable target's Inputs.
-        const mergedNode = mergeUserTargetConfigurations(
-          node,
-          normalizedOptions
-        );
 
         return [
           configFile,

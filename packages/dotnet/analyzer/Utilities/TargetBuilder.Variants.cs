@@ -12,7 +12,8 @@ public static partial class TargetBuilder
         List<FrameworkVariant> frameworkVariants,
         string projectDirectory,
         string workspaceRoot,
-        PluginOptions options)
+        PluginOptions options,
+        bool buildOnly)
     {
         var leaves = new List<string>();
         foreach (var variant in frameworkVariants)
@@ -59,7 +60,7 @@ public static partial class TargetBuilder
                 {
                     Command = "dotnet build {args.nxArgs}",
                     Parallelism = false,
-                    DependsOn = [DependencyBuildTarget(options, configuration)],
+                    DependsOn = DependencyBuildTargets(options, variant.Dependencies, configuration),
                     Options = targetOptions,
                     Cache = variant.Cacheable && !outputConflict,
                     Inputs = variant.Inputs,
@@ -83,6 +84,12 @@ public static partial class TargetBuilder
         {
             ["Build"] = [options.BuildTargetName, $"{options.BuildTargetName}:release", .. leaves]
         };
+
+        // A single-framework project's build variants exist for the projects that reference it.
+        if (buildOnly)
+        {
+            return groups;
+        }
 
         if (isTest && targets.ContainsKey(options.TestTargetName))
         {
@@ -294,11 +301,18 @@ public static partial class TargetBuilder
         BuildVariantName(baseName, configuration == defaultConfiguration ? segments : [.. segments, configuration]);
 
     /// <summary>
-    /// Variant builds pass <c>--no-dependencies</c>, so referenced projects are built
-    /// by their base target in the same configuration.
+    /// Variant builds pass <c>--no-dependencies</c>, so each referenced project is built by
+    /// its own variant of the framework and configuration this build compiles against.
     /// </summary>
-    private static string DependencyBuildTarget(PluginOptions options, string configuration) =>
-        configuration == "release" ? $"^{options.BuildTargetName}:release" : $"^{options.BuildTargetName}";
+    private static object[] DependencyBuildTargets(
+        PluginOptions options,
+        Dictionary<string, List<VariantDependency>> dependencies,
+        string configuration) =>
+        [.. dependencies.GetValueOrDefault(configuration, []).Select(dependency => new
+        {
+            projects = new[] { dependency.ProjectName },
+            target = VariantTargetName(options.BuildTargetName, "debug", configuration, dependency.TargetFramework)
+        })];
 
     private static string[] NxOutputReferences(TargetOptions options) =>
         options.NxOutputs!.Keys
