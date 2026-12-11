@@ -194,8 +194,10 @@ export declare class NxCache {
   recordTerminalOutputs(records: Array<TerminalOutputRecord>): void
   getTaskOutputsPath(hash: string): string
   /**
-   * Keeps `hash` out of size eviction until `unpin`, so a remote cache
-   * upload reading `<cacheDir>/<hash>` does not lose it midway.
+   * Keeps `hash` out of size eviction by every cache on this db until
+   * `unpin`, so a remote cache upload reading `<cacheDir>/<hash>` does not
+   * lose it midway. Before `put` records the entry, the pin holds a row that
+   * is not yet a cache entry.
    */
   pin(hash: string): void
   unpin(hash: string): void

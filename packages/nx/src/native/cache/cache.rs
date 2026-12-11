@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::fs::{
     create_dir_all, metadata, read_dir, read_to_string, remove_file, symlink_metadata, write,
 };
@@ -205,7 +204,6 @@ pub struct NxCache {
     /// `max_cache_size`, as last measured. Starts at zero, so the first record
     /// measures.
     headroom: AtomicI64,
-    pinned: Mutex<HashSet<String>>,
 }
 
 #[napi]
@@ -234,7 +232,6 @@ impl NxCache {
             link_task_details: link_task_details.unwrap_or(true),
             max_cache_size,
             headroom: AtomicI64::new(0),
-            pinned: Mutex::new(HashSet::new()),
         };
 
         r.setup()?;
@@ -256,6 +253,7 @@ impl NxCache {
                 is_cache_entry BOOLEAN NOT NULL DEFAULT TRUE CHECK (is_cache_entry IN (0, 1)),
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 accessed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                pinned BOOLEAN NOT NULL DEFAULT FALSE CHECK (pinned IN (0, 1)),
                 FOREIGN KEY (hash) REFERENCES task_details (hash)
             );
             "
@@ -266,7 +264,8 @@ impl NxCache {
                 size   INTEGER NOT NULL,
                 is_cache_entry BOOLEAN NOT NULL DEFAULT TRUE CHECK (is_cache_entry IN (0, 1)),
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                accessed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                accessed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                pinned BOOLEAN NOT NULL DEFAULT FALSE CHECK (pinned IN (0, 1))
             );
             "
         };
@@ -620,16 +619,27 @@ impl NxCache {
         self.ensure_cache_size_within_limit()
     }
 
-    /// Keeps `hash` out of size eviction until `unpin`, so a remote cache
-    /// upload reading `<cacheDir>/<hash>` does not lose it midway.
+    /// Keeps `hash` out of size eviction by every cache on this db until
+    /// `unpin`, so a remote cache upload reading `<cacheDir>/<hash>` does not
+    /// lose it midway. Before `put` records the entry, the pin holds a row that
+    /// is not yet a cache entry.
     #[napi]
-    pub fn pin(&self, hash: String) {
-        self.pinned.lock().unwrap().insert(hash);
+    pub fn pin(&self, hash: String) -> anyhow::Result<()> {
+        self.db.lock().unwrap().execute(
+            "INSERT INTO cache_outputs (hash, code, size, is_cache_entry, pinned) VALUES (?1, 0, 0, FALSE, TRUE)
+             ON CONFLICT(hash) DO UPDATE SET pinned = TRUE",
+            params![hash],
+        )?;
+        Ok(())
     }
 
     #[napi]
-    pub fn unpin(&self, hash: String) {
-        self.pinned.lock().unwrap().remove(&hash);
+    pub fn unpin(&self, hash: String) -> anyhow::Result<()> {
+        self.db.lock().unwrap().execute(
+            "UPDATE cache_outputs SET pinned = FALSE WHERE hash = ?1",
+            params![hash],
+        )?;
+        Ok(())
     }
 
     #[napi]
@@ -670,7 +680,6 @@ impl NxCache {
             );
             return Ok(());
         }
-        let pinned = self.pinned.lock().unwrap().clone();
         let mut db = self.db.lock().unwrap();
         loop {
             // Size, batch and delete under one write lock, so caches sharing the
@@ -687,14 +696,11 @@ impl NxCache {
                 }
                 let oldest = conn
                     .prepare(
-                        "SELECT hash, size FROM cache_outputs ORDER BY accessed_at ASC LIMIT 100",
+                        "SELECT hash, size FROM cache_outputs WHERE NOT pinned ORDER BY accessed_at ASC LIMIT 100",
                     )?
                     .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
                 for (hash, size) in oldest {
-                    if pinned.contains(&hash) {
-                        continue;
-                    }
                     cache_size -= size;
                     evicted.push(hash);
                     if cache_size <= target_cache_size {
@@ -1981,19 +1987,23 @@ mod test {
     }
 
     #[test]
-    fn size_eviction_skips_an_entry_pinned_for_upload() {
+    fn size_eviction_skips_an_entry_another_process_pinned_for_upload() {
         let temp = TempDir::new().unwrap();
-        let mut cache = cache_in(&temp);
-        cache.max_cache_size = 3000;
+        let workspace = temp.path().join("workspace");
+        let db = temp.path().join("test.db");
+        let cache_dir = temp.path().join("cache");
+        let uploader = cache_with(&workspace, &db, &cache_dir);
+        let mut other = cache_with(&workspace, &db, &cache_dir);
+        other.max_cache_size = 3000;
         for hash in ["uploading", "next"] {
-            let output = cache.workspace_root.join("apps").join(hash);
+            let output = workspace.join("apps").join(hash);
             create_dir_all(&output).unwrap();
             std::fs::write(output.join("app.dll"), vec![0u8; 2000]).unwrap();
-            record_task(&cache, hash);
-            cache.pin(hash.into());
+            record_task(&uploader, hash);
         }
 
-        cache
+        uploader.pin("uploading".into()).unwrap();
+        uploader
             .put(
                 "uploading".into(),
                 "log".into(),
@@ -2001,7 +2011,7 @@ mod test {
                 0,
             )
             .unwrap();
-        cache
+        uploader
             .db
             .lock()
             .unwrap()
@@ -2010,24 +2020,25 @@ mod test {
                 [],
             )
             .unwrap();
-        let uploaded = cache.cache_path.join("uploading");
+        let uploaded = cache_dir.join("uploading");
         let listed: Vec<_> = read_dir(&uploaded)
             .unwrap()
             .map(|entry| entry.unwrap().path())
             .collect();
 
-        cache
+        other.pin("next".into()).unwrap();
+        other
             .put("next".into(), "log".into(), vec!["apps/next".into()], 0)
             .unwrap();
         for path in &listed {
             assert!(symlink_metadata(path).is_ok(), "{path:?} was evicted");
         }
-        assert!(cache.cache_path.join("next").exists());
+        assert!(cache_dir.join("next").exists());
 
-        cache.unpin("uploading".into());
-        cache.unpin("next".into());
-        cache.remove_old_cache_records().unwrap();
+        uploader.unpin("uploading".into()).unwrap();
+        other.unpin("next".into()).unwrap();
+        other.remove_old_cache_records().unwrap();
         assert!(!uploaded.exists());
-        assert!(cache.cache_path.join("next").exists());
+        assert!(cache_dir.join("next").exists());
     }
 }
