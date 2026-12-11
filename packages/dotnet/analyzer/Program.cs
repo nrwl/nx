@@ -181,6 +181,11 @@ try
     // Roslyn is resolved from the same SDK, so it has to be wired up while the
     // instance is in hand and before any syntax type is touched.
     roslynAvailable = RoslynResolver.TryRegister(selectedInstance.MSBuildPath);
+
+    if (roslynAvailable && pluginOptions?.TestCiTargetName is not null)
+    {
+        TestClassScanner.WarmUp();
+    }
 }
 catch (Exception ex)
 {

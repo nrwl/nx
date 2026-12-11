@@ -12,13 +12,13 @@ namespace MsbuildAnalyzer.Utilities;
 /// its own Nx target.
 /// </summary>
 /// <remarks>
-/// A syntax-only pass: sources are parsed but never compiled, so it runs during
-/// project-graph construction without needing a build. Base classes are
-/// followed only through the project's own sources, and attributes are
-/// matched by name. <c>#if</c> regions are evaluated against the project's
-/// own DefineConstants.
+/// Attributes are resolved by type against the project's restored references
+/// when they can be (see <c>TestClassScanner.Semantic.cs</c>). Otherwise a
+/// syntax-only pass matches them by name and follows base classes through the
+/// project's own sources. Neither compiles method bodies or needs a build.
+/// <c>#if</c> regions are evaluated against the project's own DefineConstants.
 /// </remarks>
-public static class TestClassScanner
+public static partial class TestClassScanner
 {
     private static readonly CSharpParseOptions DefaultParseOptions =
         new(LanguageVersion.Preview, DocumentationMode.None);
@@ -81,9 +81,11 @@ public static class TestClassScanner
             }
         });
 
-        return ScanSources(sources, splitBy, ParseOptionsFor(project.GetPropertyValue("DefineConstants")))
-            with
-        { ExternalSources = externalSources };
+        var parseOptions = ParseOptionsFor(project.GetPropertyValue("DefineConstants"));
+        var result = TryScanSemantically(project, [.. sources], splitBy, parseOptions) ??
+                     ScanSources(sources, splitBy, parseOptions);
+
+        return result with { ExternalSources = externalSources };
     }
 
     /// <summary>
@@ -213,6 +215,11 @@ public static class TestClassScanner
         // method unit. Ordering must be deterministic: target names derive from
         // these, and an unstable order would change the project graph hash on
         // every run.
+        return Result(classUnits, exclusions);
+    }
+
+    private static TestDiscoveryResult Result(IEnumerable<TestUnit> classUnits, Exclusions exclusions)
+    {
         var units = classUnits
             .GroupBy(unit => unit.Id, StringComparer.Ordinal)
             .Select(group => group.First() with
@@ -241,6 +248,14 @@ public static class TestClassScanner
 
         /// <summary>Method mode only.</summary>
         public int Inherited;
+
+        public void Add(Exclusions other)
+        {
+            Nested += other.Nested;
+            Generic += other.Generic;
+            Unrunnable += other.Unrunnable;
+            Inherited += other.Inherited;
+        }
     }
 
     /// <summary>Whether a class can inherit test methods from its base class.</summary>
@@ -527,21 +542,23 @@ public static class TestClassScanner
     /// are all recognized.
     /// </summary>
     private static bool HasAttribute(AttributeListSyntax list, params string[] names) =>
-        list.Attributes.Any(attribute =>
-        {
-            var name = attribute.Name switch
+        list.Attributes.Any(attribute => AttributeNameMatches(
+            attribute.Name switch
             {
                 QualifiedNameSyntax qualified => qualified.Right.Identifier.ValueText,
                 AliasQualifiedNameSyntax aliased => aliased.Name.Identifier.ValueText,
                 SimpleNameSyntax simple => simple.Identifier.ValueText,
                 _ => attribute.Name.ToString()
-            };
+            },
+            names));
 
-            if (name.EndsWith("Attribute", StringComparison.Ordinal) && name.Length > "Attribute".Length)
-            {
-                name = name[..^"Attribute".Length];
-            }
+    private static bool AttributeNameMatches(string name, params string[] names)
+    {
+        if (name.EndsWith("Attribute", StringComparison.Ordinal) && name.Length > "Attribute".Length)
+        {
+            name = name[..^"Attribute".Length];
+        }
 
-            return names.Contains(name, StringComparer.Ordinal);
-        });
+        return names.Contains(name, StringComparer.Ordinal);
+    }
 }
