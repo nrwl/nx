@@ -35,7 +35,8 @@ public static partial class TargetBuilder
         {
             Console.Error.WriteLine(
                 $"@nx/dotnet: cannot split tests for '{projectName}'. Its test results directory " +
-                "resolves outside the workspace, so per-class results cannot be declared as Nx outputs.");
+                "resolves outside the workspace, so per-class results cannot be declared as Nx outputs. " +
+                UnsplitNote(options));
             return null;
         }
 
@@ -47,18 +48,15 @@ public static partial class TargetBuilder
         {
             Console.Error.WriteLine(
                 $"@nx/dotnet: cannot split tests for '{projectName}'. Its test results directory " +
-                "is not a plain path, so it is not safe to use in the test command.");
+                "is not a plain path, so it is not safe to use in the test command. " +
+                UnsplitNote(options));
             return null;
         }
 
         var units = AcceptedUnits(discovery.Units, projectName);
 
-        // Before the early return below: a project whose classes were all
-        // excluded splits nothing and still needs the explanation.
-        ReportExclusions(discovery, units.Count, projectName, options.TestTargetName);
-
-        // A no-op parent with no dependencies would pass while running nothing.
-        if (units.Count == 0)
+        // Anything discovered but not split would run under no CI target.
+        if (!ReportExclusions(discovery, units.Count, discovery.Units.Count - units.Count, projectName, options))
         {
             return null;
         }
@@ -136,23 +134,24 @@ public static partial class TargetBuilder
     }
 
     /// <summary>
-    /// Reports test classes and methods that were found but deliberately left
-    /// out of the split.
+    /// Explains what discovery left out, and decides whether the split can go
+    /// ahead.
     /// </summary>
+    /// <returns>
+    /// False when a test would run under the unsplit target but under no split
+    /// one, or when nothing was found to split.
+    /// </returns>
     /// <remarks>
-    /// Nested, generic and inherited tests still run under the ordinary test
-    /// target; ignored, non-public and empty classes run under no target at all.
-    /// Fires even when nothing split, which is the case most worth explaining.
+    /// Ignored, non-public and empty classes run under no target at all, so
+    /// they are reported without blocking the split.
     /// </remarks>
-    private static void ReportExclusions(
+    private static bool ReportExclusions(
         TestDiscoveryResult discovery,
         int splitCount,
+        int rejectedCount,
         string projectName,
-        string testTargetName)
+        PluginOptions options)
     {
-        // Split by what happens to the class, not just why it was left out: a
-        // nested or generic class still runs unsplit, an ignored or non-public
-        // one is never run by MSTest at all, so one sentence cannot cover both.
         var unsplitReasons = new List<string>();
 
         if (discovery.SkippedNested > 0)
@@ -165,44 +164,76 @@ public static partial class TargetBuilder
             unsplitReasons.Add($"{discovery.SkippedGeneric} generic");
         }
 
-        if (discovery.SkippedNoOwnMethod > 0)
+        if (discovery.SkippedInherited > 0)
         {
-            unsplitReasons.Add($"{discovery.SkippedNoOwnMethod} with no test method of their own");
+            unsplitReasons.Add(
+                $"{discovery.SkippedInherited} that inherit, or may inherit, tests from a base class");
         }
 
-        if (unsplitReasons.Count == 0 && discovery.SkippedUnrunnable == 0)
+        if (rejectedCount > 0)
         {
-            return;
+            unsplitReasons.Add($"{rejectedCount} with names that are not plain identifiers");
         }
-
-        var summary = splitCount > 0
-            ? $"split '{projectName}' into {splitCount} test targets"
-            : $"could not split any tests for '{projectName}'";
 
         if (unsplitReasons.Count > 0)
         {
-            var total = discovery.SkippedNested + discovery.SkippedGeneric + discovery.SkippedNoOwnMethod;
             var reasonsText = unsplitReasons.Count == 1
                 ? unsplitReasons[0]
                 : string.Join(", ", unsplitReasons.Take(unsplitReasons.Count - 1)) + " and " + unsplitReasons[^1];
-            var testWord = total == 1 ? "test" : "tests";
 
             Console.Error.WriteLine(
-                $"@nx/dotnet: {summary}, leaving out {reasonsText} " +
-                $"({testWord} the split does not cover). " +
-                $"They still run as part of the '{testTargetName}' target.");
+                $"@nx/dotnet: cannot split tests for '{projectName}'. It has {reasonsText} " +
+                $"test classes or methods that the split cannot cover. {UnsplitNote(options)}");
+            return false;
+        }
+
+        if (splitCount == 0)
+        {
+            Console.Error.WriteLine(
+                $"@nx/dotnet: cannot split tests for '{projectName}'. No [TestClass] with tests was found. " +
+                UnsplitNote(options));
         }
 
         if (discovery.SkippedUnrunnable > 0)
         {
             var classWord = discovery.SkippedUnrunnable == 1 ? "class" : "classes";
-            var prefix = unsplitReasons.Count > 0 ? "@nx/dotnet: also left out" : $"@nx/dotnet: {summary}, leaving out";
 
             Console.Error.WriteLine(
-                $"{prefix} {discovery.SkippedUnrunnable} ignored, non-public, or empty test " +
-                $"{classWord}. MSTest would not run {(discovery.SkippedUnrunnable == 1 ? "it" : "them")} " +
-                "under any target.");
+                $"@nx/dotnet: left out {discovery.SkippedUnrunnable} ignored, non-public, or empty test " +
+                $"{classWord} in '{projectName}'. MSTest would not run " +
+                $"{(discovery.SkippedUnrunnable == 1 ? "it" : "them")} under any target.");
         }
+
+        return splitCount > 0;
+    }
+
+    private static string UnsplitNote(PluginOptions options) =>
+        $"'{options.TestCiTargetName}' runs the whole suite as one task instead.";
+
+    /// <summary>
+    /// Adds the CI target as a copy of the test target, for a project whose
+    /// tests are not split.
+    /// </summary>
+    private static Dictionary<string, List<string>>? AddUnsplitCiTarget(
+        Dictionary<string, Target> targets,
+        Target baseTestTarget,
+        PluginOptions options,
+        string fileName)
+    {
+        var ciTargetName = options.TestCiTargetName!;
+
+        targets[ciTargetName] = baseTestTarget with
+        {
+            Metadata = new TargetMetadata
+            {
+                Description = "Run .NET tests in CI",
+                Technologies = ProjectUtilities.GetTechnologies(fileName)
+            }
+        };
+
+        return options.TestCiGroupName is { } groupName
+            ? new Dictionary<string, List<string>> { [groupName] = [ciTargetName] }
+            : null;
     }
 
     /// <summary>

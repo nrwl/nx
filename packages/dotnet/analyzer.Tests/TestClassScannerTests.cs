@@ -160,10 +160,9 @@ public class TestClassScannerTests
     public void ConcreteSubclassOfAbstractBase_IsAtomized()
     {
         // No local test method: everything it runs is inherited from
-        // BaseTests, invisible to this syntax-only pass. The base list is what
-        // keeps it from looking empty.
+        // BaseTests, found by following the base list through the sources.
         var ids = Ids(SplitBy.Class,
-            "namespace Acme; [TestClass] public abstract class BaseTests { }",
+            "namespace Acme; [TestClass] public abstract class BaseTests { [TestMethod] public void A() { } }",
             "namespace Acme; [TestClass] public class LoginTests : BaseTests { }");
 
         Assert.Equal(["Acme.LoginTests"], ids);
@@ -308,7 +307,7 @@ public class TestClassScannerTests
 
         Assert.Equal([id], result.Units.Select(unit => unit.Id));
         Assert.Equal(0, result.SkippedUnrunnable);
-        Assert.Equal(0, result.SkippedNoOwnMethod);
+        Assert.Equal(0, result.SkippedInherited);
     }
 
     [Fact]
@@ -341,7 +340,8 @@ public class TestClassScannerTests
             "namespace Acme; public partial class LoginTests { }");
 
         Assert.Empty(result.Units);
-        Assert.Equal(1, result.SkippedNoOwnMethod);
+        Assert.Equal(1, result.SkippedUnrunnable);
+        Assert.Equal(0, result.SkippedInherited);
     }
 
     [Fact]
@@ -482,31 +482,134 @@ public class TestClassScannerTests
     [Fact]
     public void MethodMode_SubclassWithOnlyInheritedTests_IsCountedNotSilentlyDropped()
     {
-        // The base's tests are invisible to a syntax-only scan of the
-        // subclass's own declaration, so method mode has nothing to yield for
-        // it — unlike class mode, where the base list is enough to keep the
-        // whole class as one unit. Neither SkippedNested nor SkippedGeneric
-        // moves; without this category the gap would be silent.
+        // Method units name methods declared on the class, so the inherited
+        // ones would run under no split target.
         var result = Discover(SplitBy.Method,
             "namespace Acme; [TestClass] public abstract class BaseTests { [TestMethod] public void A() { } }",
             "namespace Acme; [TestClass] public class LoginTests : BaseTests { }");
 
         Assert.Empty(result.Units);
-        Assert.Equal(1, result.SkippedNoOwnMethod);
+        Assert.Equal(1, result.SkippedInherited);
         Assert.Equal(0, result.SkippedNested);
         Assert.Equal(0, result.SkippedGeneric);
     }
 
     [Fact]
-    public void MethodMode_SubclassWithItsOwnMethodIsNotCounted()
+    public void MethodMode_SubclassWithOwnAndInheritedTests_IsCounted()
     {
+        // B alone would split, and A would silently run under no split target.
         var result = Discover(SplitBy.Method,
             "namespace Acme; [TestClass] public abstract class BaseTests { [TestMethod] public void A() { } }",
             "namespace Acme; [TestClass] public class LoginTests : BaseTests " +
             "{ [TestMethod] public void B() { } }");
 
+        Assert.Empty(result.Units);
+        Assert.Equal(1, result.SkippedInherited);
+    }
+
+    [Fact]
+    public void MethodMode_BaseWithoutTests_DoesNotBlockTheSplit()
+    {
+        // The common helper base: setup code, no tests of its own.
+        var result = Discover(SplitBy.Method,
+            "namespace Acme; public abstract class TestBase { protected void Seed() { } }",
+            "namespace Acme; [TestClass] public class LoginTests : TestBase, IDisposable " +
+            "{ [TestMethod] public void B() { } public void Dispose() { } }");
+
         Assert.Equal(["Acme.LoginTests.B"], result.Units.Select(u => u.Id));
-        Assert.Equal(0, result.SkippedNoOwnMethod);
+        Assert.Equal(0, result.SkippedInherited);
+    }
+
+    [Fact]
+    public void MethodMode_BaseFromOutsideTheProject_IsCounted()
+    {
+        // Its tests, if any, cannot be seen, and assuming none would drop them.
+        var result = Discover(SplitBy.Method,
+            "namespace Acme; [TestClass] public class LoginTests : Shared.ContractTests " +
+            "{ [TestMethod] public void B() { } }");
+
+        Assert.Empty(result.Units);
+        Assert.Equal(1, result.SkippedInherited);
+    }
+
+    [Fact]
+    public void MethodMode_InterfaceOnlyBaseList_DoesNotBlockTheSplit()
+    {
+        var result = Discover(SplitBy.Method,
+            "namespace Acme; [TestClass] public class LoginTests : IDisposable, IAsyncLifetime " +
+            "{ [TestMethod] public void B() { } public void Dispose() { } }");
+
+        Assert.Equal(["Acme.LoginTests.B"], result.Units.Select(u => u.Id));
+    }
+
+    [Fact]
+    public void ClassMode_InterfaceOnlyBaseList_WithNoTests_IsNotAtomized()
+    {
+        // An interface carries no test methods, so a target here would match
+        // nothing and fail on --minimum-expected-tests every run.
+        var result = Discover(SplitBy.Class,
+            "namespace Acme; [TestClass] public class Empty : IDisposable { public void Dispose() { } }");
+
+        Assert.Empty(result.Units);
+        Assert.Equal(1, result.SkippedUnrunnable);
+    }
+
+    [Fact]
+    public void ClassMode_BaseWithoutTests_AndNoOwnTests_IsNotAtomized()
+    {
+        var result = Discover(SplitBy.Class,
+            "namespace Acme; public abstract class TestBase { protected void Seed() { } }",
+            "namespace Acme; [TestClass] public class Empty : TestBase { }");
+
+        Assert.Empty(result.Units);
+        Assert.Equal(1, result.SkippedUnrunnable);
+    }
+
+    [Fact]
+    public void ClassMode_BaseFromOutsideTheProject_IsAtomized()
+    {
+        // A shared contract-test base in another project is a real pattern. If
+        // it has no tests, the task fails loudly rather than passing silently.
+        var ids = Ids(SplitBy.Class,
+            "namespace Acme; [TestClass] public class SqlRepositoryTests : Shared.RepositoryContractTests { }");
+
+        Assert.Equal(["Acme.SqlRepositoryTests"], ids);
+    }
+
+    [Fact]
+    public void ClassMode_TestsInheritedThroughSeveralLevels_AreFound()
+    {
+        var ids = Ids(SplitBy.Class,
+            "namespace Acme; public abstract class Root { [TestMethod] public void A() { } }",
+            "namespace Acme; public abstract class Middle : Root { }",
+            "namespace Acme; [TestClass] public class LoginTests : Middle { }");
+
+        Assert.Equal(["Acme.LoginTests"], ids);
+    }
+
+    [Fact]
+    public void ClassMode_GenericBase_IsMatchedByArity()
+    {
+        // Base<T> and a non-generic Base are different classes.
+        var ids = Ids(SplitBy.Class,
+            "namespace Acme; public abstract class Base { }",
+            "namespace Acme; public abstract class Base<T> { [TestMethod] public void A() { } }",
+            "namespace Acme; [TestClass] public class LoginTests : Base<int> { }");
+
+        Assert.Equal(["Acme.LoginTests"], ids);
+    }
+
+    [Fact]
+    public void ClassMode_CyclicBaseNames_DoNotHang()
+    {
+        // Two namespaces declaring the same simple name can look like a cycle.
+        var result = Discover(SplitBy.Class,
+            "namespace A { public class Base : B.Base { } }",
+            "namespace B { public class Base : A.Base { } }",
+            "namespace Acme { [TestClass] public class Empty : Base { } }");
+
+        Assert.Empty(result.Units);
+        Assert.Equal(1, result.SkippedUnrunnable);
     }
 
     // --- DoNotParallelize ---------------------------------------------------
@@ -649,7 +752,7 @@ public class TestClassScannerTests
         // A shared abstract test base is the normal shape of inheritance, not
         // something withheld — reporting it would be noise on every run.
         var result = Discover(SplitBy.Class,
-            "namespace Acme; [TestClass] public abstract class BaseTests { }",
+            "namespace Acme; [TestClass] public abstract class BaseTests { [TestMethod] public void A() { } }",
             "namespace Acme; [TestClass] public class LoginTests : BaseTests { }");
 
         Assert.Equal(0, result.SkippedNested);
