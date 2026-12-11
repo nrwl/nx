@@ -236,6 +236,9 @@ A referenced project that sets neither `TargetFramework` nor `TargetFrameworks`,
 project that sets only `TargetFrameworkVersion`, has no framework targets.
 Framework builds depend on its `build` or `build:release` instead.
 The plugin skips a framework with a warning when a reference has no framework compatible with it.
+If a framework or configuration fails to evaluate, for example because a Release-only import is
+missing, the plugin skips that project's framework targets with a warning and keeps its base
+targets.
 They run one at a time on each machine, because `build` writes to the same output folders.
 
 Your `build`, `test`, and `publish` settings in the plugin options also apply to the matching
@@ -580,6 +583,8 @@ The plugin also skips a framework's RID targets when a referenced project sets i
 That project's `build` has no output for the RID, so the RID build can't compile against it.
 The plugin skips a single RID with a warning when a reference that applies only to that RID has
 no framework compatible with it.
+If a RID fails to evaluate, the plugin skips that project's RID targets with a warning and keeps
+its framework targets.
 
 `ridVariants` defaults to `true`.
 Set it to `false` to keep framework targets without RID targets.
