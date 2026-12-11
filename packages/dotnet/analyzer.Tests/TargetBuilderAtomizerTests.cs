@@ -56,6 +56,57 @@ public class TargetBuilderAtomizerTests
 
     private static string[] Args(Target target) => target.Options?.Args ?? [];
 
+    private static (BuildTargetsResult Result, string Output) BuildCapturingErrors(
+        List<TestUnit>? units = null,
+        bool supportsSplitting = true,
+        string fileName = "IntegrationTests.csproj",
+        Func<SplitBy, TestDiscoveryResult>? discover = null)
+    {
+        var originalError = Console.Error;
+        var writer = new StringWriter();
+        Console.SetError(writer);
+        try
+        {
+            var result = TargetBuilder.BuildTargets(
+                projectName: "IntegrationTests",
+                fileName: fileName,
+                isTest: true,
+                isExe: true,
+                packageRefs: [],
+                properties: new Dictionary<string, string>(),
+                projectDirectory: ProjectDirectory,
+                workspaceRoot: WorkspaceRoot,
+                options: Options(),
+                nxJson: null,
+                directoryBuildInputs: [],
+                supportsSplitting: supportsSplitting,
+                discoverTestUnits: discover ?? (_ => new TestDiscoveryResult { Units = units ?? TwoClasses }));
+            return (result, writer.ToString());
+        }
+        finally
+        {
+            Console.SetError(originalError);
+        }
+    }
+
+    /// <summary>
+    /// The CI target exists and runs exactly what the test target runs, with no
+    /// split targets beside it.
+    /// </summary>
+    private static void AssertUnsplit(BuildTargetsResult result)
+    {
+        var test = result.Targets["test"];
+        var ci = result.Targets["test-ci"];
+
+        Assert.DoesNotContain(result.Targets.Keys, name => name.StartsWith("test-ci--"));
+        Assert.Equal(test.Command, ci.Command);
+        Assert.Equal(test.Executor, ci.Executor);
+        Assert.Equal(Args(test), Args(ci));
+        Assert.Equal(test.Outputs, ci.Outputs);
+        Assert.NotNull(result.TargetGroups);
+        Assert.Equal(["test-ci"], result.TargetGroups!["TEST (CI)"]);
+    }
+
     // --- Opt-in gating ------------------------------------------------------
 
     [Fact]
@@ -71,26 +122,40 @@ public class TargetBuilderAtomizerTests
     }
 
     [Fact]
-    public void WithoutMsTestOnThePlatform_NoSplitTargetsAreEmitted()
+    public void WithoutMsTestOnThePlatform_TheCiTargetRunsTheWholeSuite()
     {
         // The filters come from MSTest's contribution to the platform, so a
         // project without it cannot be split even when asked, and says why.
-        var originalError = Console.Error;
-        var writer = new StringWriter();
-        Console.SetError(writer);
-        BuildTargetsResult result;
-        try
-        {
-            result = Build(supportsSplitting: false);
-        }
-        finally
-        {
-            Console.SetError(originalError);
-        }
+        var (result, output) = BuildCapturingErrors(supportsSplitting: false);
 
-        Assert.DoesNotContain(result.Targets.Keys, name => name.StartsWith("test-ci"));
+        AssertUnsplit(result);
         Assert.False(result.DerivedFromSources);
-        Assert.Contains("cannot split tests for 'IntegrationTests'. Splitting needs MSTest", writer.ToString());
+        Assert.Contains("cannot split tests for 'IntegrationTests'. Splitting needs MSTest", output);
+        Assert.Contains("'test-ci' runs the whole suite as one task instead", output);
+    }
+
+    [Theory]
+    [InlineData("IntegrationTests.fsproj")]
+    [InlineData("IntegrationTests.vbproj")]
+    public void NonCSharpProject_TheCiTargetRunsTheWholeSuite(string fileName)
+    {
+        // Discovery reads only .cs sources, so it would find nothing here.
+        var (result, output) = BuildCapturingErrors(fileName: fileName);
+
+        AssertUnsplit(result);
+        Assert.False(result.DerivedFromSources);
+        Assert.Contains($"'{fileName}' is not a C# project", output);
+    }
+
+    [Fact]
+    public void WhenDiscoveryThrows_TheCiTargetRunsTheWholeSuite()
+    {
+        var (result, output) = BuildCapturingErrors(
+            discover: _ => throw new InvalidOperationException("parser mismatch"));
+
+        AssertUnsplit(result);
+        Assert.False(result.DerivedFromSources);
+        Assert.EndsWith("Discovering test classes failed: parser mismatch", output.TrimEnd());
     }
 
     [Fact]
@@ -102,211 +167,80 @@ public class TargetBuilderAtomizerTests
     }
 
     [Fact]
-    public void WithNoDiscoveredUnits_EmitsNoParentEither()
+    public void WithNoDiscoveredUnits_TheCiTargetRunsTheWholeSuite()
     {
-        // An empty group would show in the UI, and a no-op parent with no
-        // dependencies would pass while running nothing.
-        var result = Build(units: []);
+        // A no-op parent with no dependencies would pass while running nothing.
+        var (result, output) = BuildCapturingErrors(units: []);
 
-        Assert.DoesNotContain(result.Targets.Keys, name => name.StartsWith("test-ci"));
-        Assert.Null(result.TargetGroups);
+        AssertUnsplit(result);
+        Assert.Contains("No [TestClass] with tests was found", output);
+    }
+
+    [Theory]
+    [InlineData(1, 0, 0, "1 nested")]
+    [InlineData(0, 2, 0, "2 generic")]
+    [InlineData(0, 0, 1, "1 that inherit, or may inherit, tests from a base class")]
+    public void AnyTestTheSplitCannotCover_TheCiTargetRunsTheWholeSuite(
+        int nested, int generic, int inherited, string reason)
+    {
+        // Every other class could split, but the left-out tests would then run
+        // under no CI target at all.
+        var (result, output) = BuildCapturingErrors(discover: _ => new TestDiscoveryResult
+        {
+            Units = TwoClasses,
+            SkippedNested = nested,
+            SkippedGeneric = generic,
+            SkippedInherited = inherited
+        });
+
+        AssertUnsplit(result);
+        Assert.True(result.DerivedFromSources);
+        Assert.Contains($"It has {reason} test classes or methods that the split cannot cover", output);
     }
 
     [Fact]
-    public void WithNoDiscoveredUnits_StillReportsWhySkippedClassesWereLeftOut()
+    public void UnrunnableClasses_DoNotStopTheSplit()
     {
-        // A project whose only test classes were all nested or generic gets
-        // nothing from opting in, and that is exactly the case worth
-        // explaining rather than leaving silent.
-        var originalError = Console.Error;
-        var writer = new StringWriter();
-        Console.SetError(writer);
-        try
+        // An ignored, non-public or empty [TestClass] is not run by MSTest
+        // under any target, so leaving it out loses nothing.
+        var (result, output) = BuildCapturingErrors(discover: _ => new TestDiscoveryResult
         {
-            TargetBuilder.BuildTargets(
-                projectName: "IntegrationTests",
-                fileName: "IntegrationTests.csproj",
-                isTest: true,
-                isExe: true,
-                packageRefs: [],
-                properties: new Dictionary<string, string>(),
-                projectDirectory: ProjectDirectory,
-                workspaceRoot: WorkspaceRoot,
-                options: Options(),
-                nxJson: null,
-                directoryBuildInputs: [],
-                supportsSplitting: true,
-                discoverTestUnits: _ => new TestDiscoveryResult
-                {
-                    Units = [],
-                    SkippedNested = 2
-                });
-        }
-        finally
-        {
-            Console.SetError(originalError);
-        }
+            Units = TwoClasses,
+            SkippedUnrunnable = 2
+        });
 
-        Assert.Contains("could not split any tests", writer.ToString());
-        Assert.Contains("2 nested", writer.ToString());
-    }
-
-    [Fact]
-    public void WithOnlyInheritedTests_ReportsWhyMethodModeSplitNothing()
-    {
-        // A class can pass discovery (a real, atomizable [TestClass]) yet
-        // produce zero units in method mode because every test it runs is
-        // inherited from a base class — SkippedNested and SkippedGeneric both
-        // stay 0, so without this category there is nothing to report at all.
-        var originalError = Console.Error;
-        var writer = new StringWriter();
-        Console.SetError(writer);
-        try
-        {
-            TargetBuilder.BuildTargets(
-                projectName: "IntegrationTests",
-                fileName: "IntegrationTests.csproj",
-                isTest: true,
-                isExe: true,
-                packageRefs: [],
-                properties: new Dictionary<string, string>(),
-                projectDirectory: ProjectDirectory,
-                workspaceRoot: WorkspaceRoot,
-                options: Options(splitBy: SplitBy.Method),
-                nxJson: null,
-                directoryBuildInputs: [],
-                supportsSplitting: true,
-                discoverTestUnits: _ => new TestDiscoveryResult
-                {
-                    Units = [],
-                    SkippedNoOwnMethod = 1
-                });
-        }
-        finally
-        {
-            Console.SetError(originalError);
-        }
-
-        Assert.Contains("could not split any tests", writer.ToString());
-        Assert.Contains("1 with no test method of their own", writer.ToString());
-    }
-
-    [Fact]
-    public void UnrunnableClasses_AreNotDescribedAsStillRunningUnderTheTestTarget()
-    {
-        // An ignored, non-public or empty [TestClass] is not run by MSTest at
-        // all, so it must not be folded into the sentence that promises the
-        // unsplit target still covers what was left out.
-        var originalError = Console.Error;
-        var writer = new StringWriter();
-        Console.SetError(writer);
-        try
-        {
-            TargetBuilder.BuildTargets(
-                projectName: "IntegrationTests",
-                fileName: "IntegrationTests.csproj",
-                isTest: true,
-                isExe: true,
-                packageRefs: [],
-                properties: new Dictionary<string, string>(),
-                projectDirectory: ProjectDirectory,
-                workspaceRoot: WorkspaceRoot,
-                options: Options(),
-                nxJson: null,
-                directoryBuildInputs: [],
-                supportsSplitting: true,
-                discoverTestUnits: _ => new TestDiscoveryResult
-                {
-                    Units = TwoClasses,
-                    SkippedUnrunnable = 2
-                });
-        }
-        finally
-        {
-            Console.SetError(originalError);
-        }
-
-        var output = writer.ToString();
-        Assert.Contains("2 ignored, non-public, or empty test classes", output);
+        Assert.Equal("nx:noop", result.Targets["test-ci"].Executor);
+        Assert.Contains("left out 2 ignored, non-public, or empty test classes", output);
         Assert.Contains("would not run them under any target", output);
-        Assert.DoesNotContain("still run as part of", output);
+        Assert.DoesNotContain("runs the whole suite", output);
     }
 
     [Fact]
-    public void NoOwnMethod_IsNotExplainedAsInheritance()
+    public void UnitWithAnIdThatIsNotADottedIdentifierSequence_FallsBackToTheWholeSuite()
     {
-        // The count covers any class declaring no [TestMethod] in method mode,
-        // including one with no base type at all, so it cannot claim the tests
-        // were inherited.
-        var originalError = Console.Error;
-        var writer = new StringWriter();
-        Console.SetError(writer);
-        try
-        {
-            TargetBuilder.BuildTargets(
-                projectName: "IntegrationTests",
-                fileName: "IntegrationTests.csproj",
-                isTest: true,
-                isExe: true,
-                packageRefs: [],
-                properties: new Dictionary<string, string>(),
-                projectDirectory: ProjectDirectory,
-                workspaceRoot: WorkspaceRoot,
-                options: Options(splitBy: SplitBy.Method),
-                nxJson: null,
-                directoryBuildInputs: [],
-                supportsSplitting: true,
-                discoverTestUnits: _ => new TestDiscoveryResult
-                {
-                    Units = [],
-                    SkippedNoOwnMethod = 1
-                });
-        }
-        finally
-        {
-            Console.SetError(originalError);
-        }
+        // Id feeds a target name, a filter, and a results-directory path, so
+        // an unexpected shape is refused rather than trusted. Its tests would
+        // then run under no split target, so nothing splits.
+        var (result, output) = BuildCapturingErrors(units:
+        [
+            new() { Namespace = "Acme", ClassName = "Weird Name" },
+            new() { Namespace = "Acme", ClassName = "Fine" }
+        ]);
 
-        var output = writer.ToString();
-        Assert.Contains("1 with no test method of their own", output);
-        Assert.DoesNotContain("inherited", output);
-    }
-
-    [Fact]
-    public void WhenEveryUnitIsRejected_NoParentTargetIsEmitted()
-    {
-        // The units.Count == 0 return cannot cover this: discovery found units,
-        // and the id guard emptied them afterwards. A parent with no
-        // dependencies would pass while running nothing.
-        var originalError = Console.Error;
-        var writer = new StringWriter();
-        Console.SetError(writer);
-        BuildTargetsResult result;
-        try
-        {
-            result = Build(units:
-            [
-                new() { Namespace = "Acme", ClassName = "Weird Name" },
-                new() { Namespace = "Acme", ClassName = "Also Weird" }
-            ]);
-        }
-        finally
-        {
-            Console.SetError(originalError);
-        }
-
-        Assert.DoesNotContain(result.Targets.Keys, name => name.StartsWith("test-ci"));
-        Assert.Null(result.TargetGroups);
+        AssertUnsplit(result);
+        Assert.Contains("skipping 'Acme.Weird Name'", output);
+        Assert.Contains("1 with names that are not plain identifiers", output);
     }
 
     [Fact]
     public void WithNoDiscoveredUnits_StillReportsBeingDerivedFromSources()
     {
         // Regression test. A project that opts in but declares no test classes
-        // yet emits no targets, but its sources still have to be hashed: nothing
-        // about its project file changes when the first test class is added, so
-        // treating "no targets" as "does not depend on sources" would leave that
-        // first class invisible until an unrelated change or `nx reset`.
+        // yet emits no split targets, but its sources still have to be hashed:
+        // nothing about its project file changes when the first test class is
+        // added, so treating "no split" as "does not depend on sources" would
+        // leave that first class invisible until an unrelated change or
+        // `nx reset`.
         var result = Build(units: []);
 
         Assert.True(result.DerivedFromSources);
@@ -320,83 +254,6 @@ public class TargetBuilderAtomizerTests
         Assert.False(Build(Options(ciTargetName: null)).DerivedFromSources);
         Assert.False(Build(supportsSplitting: false).DerivedFromSources);
         Assert.False(Build(isTest: false).DerivedFromSources);
-    }
-
-    [Fact]
-    public void UnitWithAnIdThatIsNotADottedIdentifierSequence_IsSkipped()
-    {
-        // Id feeds a target name, a filter, and a results-directory path, so
-        // an unexpected shape must be refused rather than trusted. The rest
-        // of the units still get their targets.
-        var originalError = Console.Error;
-        var writer = new StringWriter();
-        Console.SetError(writer);
-        BuildTargetsResult result;
-        try
-        {
-            result = Build(units:
-            [
-                new() { Namespace = "Acme", ClassName = "Weird Name" },
-                new() { Namespace = "Acme", ClassName = "Fine" }
-            ]);
-        }
-        finally
-        {
-            Console.SetError(originalError);
-        }
-
-        Assert.False(result.Targets.ContainsKey("test-ci--Acme.Weird Name"));
-        Assert.True(result.Targets.ContainsKey("test-ci--Acme.Fine"));
-        Assert.Contains("not a plain dotted identifier sequence", writer.ToString());
-
-        var dependencies = (result.Targets["test-ci"].DependsOn ?? [])
-            .OfType<TargetDependency>()
-            .ToList();
-        Assert.Single(dependencies);
-        Assert.Equal("test-ci--Acme.Fine", dependencies[0].Target);
-    }
-
-    [Fact]
-    public void RejectedUnits_AreNotCountedOrConsulted()
-    {
-        // The summary and the parent's parallelism describe the targets that
-        // exist, not every unit discovery handed over.
-        var originalError = Console.Error;
-        var writer = new StringWriter();
-        Console.SetError(writer);
-        BuildTargetsResult result;
-        try
-        {
-            result = TargetBuilder.BuildTargets(
-                projectName: "IntegrationTests",
-                fileName: "IntegrationTests.csproj",
-                isTest: true,
-                isExe: true,
-                packageRefs: [],
-                properties: new Dictionary<string, string>(),
-                projectDirectory: ProjectDirectory,
-                workspaceRoot: WorkspaceRoot,
-                options: Options(),
-                nxJson: null,
-                directoryBuildInputs: [],
-                supportsSplitting: true,
-                discoverTestUnits: _ => new TestDiscoveryResult
-                {
-                    Units =
-                    [
-                        new() { Namespace = "Acme", ClassName = "Weird Name" },
-                        new() { Namespace = "Acme", ClassName = "Fine", DoNotParallelize = true }
-                    ],
-                    SkippedNested = 1
-                });
-        }
-        finally
-        {
-            Console.SetError(originalError);
-        }
-
-        Assert.Contains("split 'IntegrationTests' into 1 test targets", writer.ToString());
-        Assert.False(result.Targets["test-ci"].Parallelism);
     }
 
     // --- Shape of the emitted targets --------------------------------------
@@ -762,8 +619,7 @@ public class TargetBuilderAtomizerTests
             Console.SetError(originalError);
         }
 
-        Assert.DoesNotContain(result.Targets.Keys, name => name.StartsWith("test-ci"));
-        Assert.Null(result.TargetGroups);
+        AssertUnsplit(result);
         Assert.Contains("cannot split tests", writer.ToString());
     }
 
@@ -807,8 +663,7 @@ public class TargetBuilderAtomizerTests
             Console.SetError(originalError);
         }
 
-        Assert.DoesNotContain(result.Targets.Keys, name => name.StartsWith("test-ci"));
-        Assert.Null(result.TargetGroups);
+        AssertUnsplit(result);
         Assert.Contains("cannot split tests", writer.ToString());
         Assert.Contains("outside the workspace", writer.ToString());
     }

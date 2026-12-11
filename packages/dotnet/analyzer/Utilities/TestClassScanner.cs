@@ -13,9 +13,10 @@ namespace MsbuildAnalyzer.Utilities;
 /// </summary>
 /// <remarks>
 /// A syntax-only pass: sources are parsed but never compiled, so it runs during
-/// project-graph construction without needing a build. The cost is one blind
-/// spot, tests inherited from a base class. <c>#if</c> regions are evaluated
-/// against the project's own DefineConstants.
+/// project-graph construction without needing a build. Base classes are
+/// followed only through the project's own sources, and attributes are
+/// matched by name. <c>#if</c> regions are evaluated against the project's
+/// own DefineConstants.
 /// </remarks>
 public static class TestClassScanner
 {
@@ -196,11 +197,16 @@ public static class TestClassScanner
         // C# merges a partial class's attributes, modifiers and members across
         // all of its declarations, so each class is judged as a whole: one half
         // may carry [TestClass] or `public` while another declares the tests.
-        var exclusions = new Exclusions();
-        var classUnits = declarations
+        var classes = declarations
             .GroupBy(ClassKey, StringComparer.Ordinal)
-            .SelectMany(group => ScanClass(
-                [.. group], splitBy, assemblyDoNotParallelize, assemblyDiscoverInternals, exclusions))
+            .Select(group => (IReadOnlyList<ClassDeclarationSyntax>)[.. group])
+            .ToList();
+        var bases = new BaseClassResolver(classes);
+
+        var exclusions = new Exclusions();
+        var classUnits = classes
+            .SelectMany(parts => ScanClass(
+                parts, splitBy, assemblyDoNotParallelize, assemblyDiscoverInternals, bases, exclusions))
             .ToList();
 
         // Overloads share a FullyQualifiedName filter, so they collapse into one
@@ -222,7 +228,7 @@ public static class TestClassScanner
             SkippedNested = exclusions.Nested,
             SkippedGeneric = exclusions.Generic,
             SkippedUnrunnable = exclusions.Unrunnable,
-            SkippedNoOwnMethod = exclusions.NoOwnMethod
+            SkippedInherited = exclusions.Inherited
         };
     }
 
@@ -234,8 +240,99 @@ public static class TestClassScanner
         public int Unrunnable;
 
         /// <summary>Method mode only.</summary>
-        public int NoOwnMethod;
+        public int Inherited;
     }
+
+    /// <summary>Whether a class can inherit test methods from its base class.</summary>
+    private enum InheritedTests
+    {
+        None,
+        Some,
+
+        /// <summary>The base class is declared outside the scanned sources.</summary>
+        Unknown
+    }
+
+    /// <summary>
+    /// Follows base classes through the project's own sources by name.
+    /// </summary>
+    /// <remarks>
+    /// Syntax gives no types, so a base is matched by simple name and arity
+    /// against every class the sources declare. A base list may start with an
+    /// interface rather than a class; an unmatched name following the
+    /// <c>IName</c> convention is read as one.
+    /// </remarks>
+    private sealed class BaseClassResolver(IReadOnlyList<IReadOnlyList<ClassDeclarationSyntax>> classes)
+    {
+        private readonly ILookup<string, IReadOnlyList<ClassDeclarationSyntax>> _byName =
+            classes.ToLookup(
+                parts => $"{parts[0].Identifier.ValueText}`{parts[0].Arity}",
+                StringComparer.Ordinal);
+
+        public InheritedTests Inherited(IReadOnlyList<ClassDeclarationSyntax> parts) =>
+            Inherited(parts, new HashSet<IReadOnlyList<ClassDeclarationSyntax>>(ReferenceEqualityComparer.Instance));
+
+        private InheritedTests Inherited(
+            IReadOnlyList<ClassDeclarationSyntax> parts,
+            HashSet<IReadOnlyList<ClassDeclarationSyntax>> visited)
+        {
+            if (!visited.Add(parts))
+            {
+                return InheritedTests.None;
+            }
+
+            // Only the first entry can be a class, and any part may hold the list.
+            var baseType = parts
+                .Select(part => part.BaseList?.Types.FirstOrDefault()?.Type)
+                .FirstOrDefault(type => type is not null);
+            if (baseType is null || SimpleName(baseType) is not { } name)
+            {
+                return InheritedTests.None;
+            }
+
+            var arity = name is GenericNameSyntax generic ? generic.TypeArgumentList.Arguments.Count : 0;
+            var candidates = _byName[$"{name.Identifier.ValueText}`{arity}"].ToList();
+            if (candidates.Count == 0)
+            {
+                return LooksLikeInterface(name.Identifier.ValueText) ? InheritedTests.None : InheritedTests.Unknown;
+            }
+
+            var result = InheritedTests.None;
+            foreach (var candidate in candidates)
+            {
+                var inherited = TestMethods(candidate).Any()
+                    ? InheritedTests.Some
+                    : Inherited(candidate, visited);
+                if (inherited == InheritedTests.Some)
+                {
+                    return InheritedTests.Some;
+                }
+
+                if (inherited == InheritedTests.Unknown)
+                {
+                    result = InheritedTests.Unknown;
+                }
+            }
+
+            return result;
+        }
+
+        private static SimpleNameSyntax? SimpleName(TypeSyntax type) => type switch
+        {
+            QualifiedNameSyntax qualified => qualified.Right,
+            AliasQualifiedNameSyntax aliased => aliased.Name,
+            SimpleNameSyntax simple => simple,
+            _ => null
+        };
+
+        private static bool LooksLikeInterface(string name) =>
+            name.Length > 1 && name[0] == 'I' && char.IsUpper(name[1]);
+    }
+
+    private static IEnumerable<MethodDeclarationSyntax> TestMethods(IReadOnlyList<ClassDeclarationSyntax> parts) =>
+        parts
+            .SelectMany(part => part.Members.OfType<MethodDeclarationSyntax>())
+            .Where(method => HasAttribute(method.AttributeLists, "TestMethod", "DataTestMethod"));
 
     /// <summary>
     /// Identifies a class across its partial declarations: namespace,
@@ -277,6 +374,7 @@ public static class TestClassScanner
         SplitBy splitBy,
         bool assemblyDoNotParallelize,
         bool assemblyDiscoverInternals,
+        BaseClassResolver bases,
         Exclusions exclusions)
     {
         // Checked first so the exclusion tallies below only count classes that
@@ -334,17 +432,15 @@ public static class TestClassScanner
             parts.Any(part => HasAttribute(part.AttributeLists, "DoNotParallelize"));
         var ns = GetNamespace(declaration);
         var className = declaration.Identifier.ValueText;
-        var testMethods = parts
-            .SelectMany(part => part.Members.OfType<MethodDeclarationSyntax>())
-            .Where(method => HasAttribute(method.AttributeLists, "TestMethod", "DataTestMethod"))
-            .ToList();
+        var testMethods = TestMethods(parts).ToList();
+        var inherited = bases.Inherited(parts);
 
         if (splitBy == SplitBy.Class)
         {
-            // A local test method is direct evidence; a base list is the only
-            // signal available for tests inherited from a shared base, which
-            // this syntax-only pass cannot see into.
-            if (testMethods.Count == 0 && parts.All(part => part.BaseList is null))
+            // A base declared outside the project may carry tests. Assuming it
+            // does is safe here: if it does not, the task's filter matches
+            // nothing and fails loudly on --minimum-expected-tests.
+            if (testMethods.Count == 0 && inherited == InheritedTests.None)
             {
                 exclusions.Unrunnable++;
                 yield break;
@@ -359,9 +455,17 @@ public static class TestClassScanner
             yield break;
         }
 
-        if (testMethods.Count == 0)
+        if (testMethods.Count == 0 && inherited == InheritedTests.None)
         {
-            exclusions.NoOwnMethod++;
+            exclusions.Unrunnable++;
+            yield break;
+        }
+
+        // Method units cannot name inherited tests, which would then run under
+        // no split target. Assuming an unknown base carries none is not safe.
+        if (inherited != InheritedTests.None)
+        {
+            exclusions.Inherited++;
             yield break;
         }
 

@@ -46,20 +46,26 @@ public static partial class TargetBuilder
 
             if (options.TestCiTargetName is not null && discoverTestUnits is not null)
             {
-                if (!supportsSplitting)
+                if (!string.Equals(Path.GetExtension(fileName), ".csproj", StringComparison.OrdinalIgnoreCase))
+                {
+                    Console.Error.WriteLine(
+                        $"@nx/dotnet: cannot split tests for '{projectName}'. Test discovery reads C# " +
+                        $"sources, and '{fileName}' is not a C# project. {UnsplitNote(options)}");
+                }
+                else if (!supportsSplitting)
                 {
                     Console.Error.WriteLine(
                         $"@nx/dotnet: cannot split tests for '{projectName}'. Splitting needs MSTest on " +
                         "Microsoft.Testing.Platform, with `dotnet test` routed to it. Set EnableMSTestRunner " +
                         "and TestingPlatformDotnetTestSupport, or on the .NET 10 SDK select Microsoft.Testing.Platform " +
-                        "as the test runner in global.json.");
+                        $"as the test runner in global.json. {UnsplitNote(options)}");
                 }
                 else if (!canDiscover)
                 {
                     // Nothing the project can change, so it is worth saying.
                     Console.Error.WriteLine(
                         $"@nx/dotnet: cannot split tests for '{projectName}'. The .NET SDK in use does " +
-                        "not provide the C# parser the analyzer needs to discover test classes.");
+                        $"not provide the C# parser the analyzer needs to discover test classes. {UnsplitNote(options)}");
                 }
                 else
                 {
@@ -95,10 +101,14 @@ public static partial class TargetBuilder
                         // to the per-project catch in Analyzer.cs.
                         derivedFromSources = false;
                         Console.Error.WriteLine(
-                            $"@nx/dotnet: cannot split tests for '{projectName}'. Discovering test classes " +
-                            $"failed: {ex.Message}");
+                            $"@nx/dotnet: cannot split tests for '{projectName}'. {UnsplitNote(options)} " +
+                            $"Discovering test classes failed: {ex.Message}");
                     }
                 }
+
+                // A pipeline that runs the CI target must run every test, so a
+                // project that did not split still gets one.
+                targetGroups ??= AddUnsplitCiTarget(targets, targets[options.TestTargetName], options, fileName);
             }
         }
 
