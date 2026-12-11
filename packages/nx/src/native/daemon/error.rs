@@ -47,7 +47,7 @@ pub enum DaemonClientError {
     Framing(String),
     #[error("Could not deserialize response from Nx daemon: {message}")]
     Deserialize { message: String, tail: String },
-    /// The daemon answered with an error; carries it as the JSON it sent.
+    /// The daemon answered with an error; carries it as JSON text.
     #[error("{}", daemon_error_message(.0))]
     Daemon(String),
     #[error("The daemon timed out while processing {0}")]

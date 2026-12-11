@@ -2,10 +2,11 @@
 //! napi renders the types into `native/index.d.ts`; the TS helpers over them
 //! are in `daemon/message-types/messages.ts`.
 //!
-//! The types describe JSON on the wire. napi renders their TS, and converts
-//! only the few that cross the binding as values. Fields that carry a TS
-//! domain object (a project graph, a task graph, a plugin context) stay JSON
-//! and are named by their TS type.
+//! The types describe JSON-shaped values, which the native client sends as
+//! MessagePack. napi renders their TS, and converts only the few that cross
+//! the binding as values. Fields that carry a TS domain object (a project
+//! graph, a task graph, a plugin context) stay untyped and are named by their
+//! TS type.
 
 use crate::native::ipc::value::DaemonValue;
 use crate::native::tasks::types::TaskTarget;
