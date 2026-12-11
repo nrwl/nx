@@ -77,12 +77,12 @@ If you have any other missing features or limitations, please [let us know](http
 {% aside type="note" title="Application engine host validation" %}
 
 - Host validation is available from `@angular/ssr` 21.2.0.
-  It is also available from 20.3.17 within Angular 20 and from 21.1.5 within Angular 21.1.
-  Earlier versions do not validate hosts.
+  It is also available from 21.1.5 within Angular 21.1.
+  Earlier Angular 21 versions don't validate hosts.
 - With an allowlist configured, requests from unlisted hosts get a 400 response.
 - With an empty allowlist, version 22 and later reject every request.
   The earlier validating versions log an error and fall back to client-side rendering.
-- Disabling the check requires `@angular/ssr` 21.2.1, or 20.3.25 within Angular 20.3.
+- Disabling the check requires `@angular/ssr` 21.2.1.
 
 Configure the allowed hosts for production with the `security.allowedHosts` option.
 The `AngularNodeAppEngine` API from `@angular/ssr/node` also reads `NG_ALLOWED_HOSTS`.

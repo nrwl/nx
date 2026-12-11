@@ -220,34 +220,34 @@ catalogs:
       version: 0.16.2
   angular-supported-versions:
     '@angular-devkit/build-angular':
-      specifier: '>= 20.0.0 < 23.0.0'
+      specifier: '>= 21.0.0 < 23.0.0'
       version: 22.3.0
     '@angular-devkit/core':
-      specifier: '>= 20.0.0 < 23.0.0'
+      specifier: '>= 21.0.0 < 23.0.0'
       version: 22.3.0
     '@angular-devkit/schematics':
-      specifier: '>= 20.0.0 < 23.0.0'
+      specifier: '>= 21.0.0 < 23.0.0'
       version: 22.3.0
     '@angular/build':
-      specifier: '>= 20.0.0 < 23.0.0'
+      specifier: '>= 21.0.0 < 23.0.0'
       version: 22.3.0
     '@angular/compiler-cli':
-      specifier: '>= 20.0.0 < 23.0.0'
+      specifier: '>= 21.0.0 < 23.0.0'
       version: 22.3.0
     '@angular/localize':
-      specifier: '>= 20.0.0 < 23.0.0'
+      specifier: '>= 21.0.0 < 23.0.0'
       version: 22.3.0
     '@angular/platform-server':
-      specifier: '>= 20.0.0 < 23.0.0'
+      specifier: '>= 21.0.0 < 23.0.0'
       version: 22.3.0
     '@angular/ssr':
-      specifier: '>= 20.0.0 < 23.0.0'
+      specifier: '>= 21.0.0 < 23.0.0'
       version: 22.3.0
     '@schematics/angular':
-      specifier: '>= 20.0.0 < 23.0.0'
+      specifier: '>= 21.0.0 < 23.0.0'
       version: 22.3.0
     ng-packagr:
-      specifier: '>= 20.0.0 < 23.0.0'
+      specifier: '>= 21.0.0 < 23.0.0'
       version: 22.3.0
     rxjs:
       specifier: ^6.5.3 || ^7.5.0
@@ -2585,7 +2585,7 @@ importers:
         specifier: catalog:eslint
         version: 8.73.0(eslint@10.15.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)(typescript@7.1.1-rc)
       angular-eslint:
-        specifier: ^20.3.0 || ^21.0.0 || ^22.0.0
+        specifier: ^21.0.0 || ^22.0.0
         version: 22.6.0(chokidar@6.0.0)(eslint@10.15.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript-eslint@8.73.0(eslint@10.15.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)(typescript@7.1.1-rc))(typescript@6.0.3)(typescript@7.1.1-rc)
       confusing-browser-globals:
         specifier: ^1.0.9
@@ -2627,7 +2627,7 @@ importers:
         specifier: catalog:typescript
         version: 2.9.1
       typescript:
-        specifier: ^5.8.0 || ^6.0.0
+        specifier: ^5.9.0 || ^6.0.0
         version: 6.0.3
       typescript-eslint:
         specifier: ^8.0.0
@@ -2775,7 +2775,7 @@ importers:
         specifier: catalog:typescript
         version: 2.9.1
       typescript:
-        specifier: ^5.8.0 || ^6.0.0
+        specifier: ^5.9.0 || ^6.0.0
         version: 6.0.3
       yargs-parser:
         specifier: 'catalog:'
@@ -2878,7 +2878,7 @@ importers:
         specifier: catalog:typescript
         version: 2.9.1
       typescript:
-        specifier: ^5.8.0 || ^6.0.0
+        specifier: ^5.9.0 || ^6.0.0
         version: 6.0.3
       verdaccio:
         specifier: ^6.0.5 || ^7.0.0
@@ -3220,7 +3220,7 @@ importers:
         specifier: catalog:typescript
         version: 2.9.1
       typescript:
-        specifier: ^5.8.0 || ^6.0.0
+        specifier: ^5.9.0 || ^6.0.0
         version: 6.0.3
       undici:
         specifier: ^7.30.1
@@ -3428,7 +3428,7 @@ importers:
         specifier: catalog:typescript
         version: 2.9.1
       typescript:
-        specifier: ^5.8.0 || ^6.0.0
+        specifier: ^5.9.0 || ^6.0.0
         version: 6.0.3
     devDependencies:
       '@nx/cypress':
@@ -3767,7 +3767,7 @@ importers:
         specifier: catalog:typescript
         version: 2.9.1
       typescript:
-        specifier: ^5.8.0 || ^6.0.0
+        specifier: ^5.9.0 || ^6.0.0
         version: 6.0.3
     devDependencies:
       nx:
@@ -3801,7 +3801,7 @@ importers:
         specifier: catalog:typescript
         version: 2.9.1
       typescript:
-        specifier: ^5.8.0 || ^6.0.0
+        specifier: ^5.9.0 || ^6.0.0
         version: 6.0.3
       vite:
         specifier: ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0
@@ -3832,7 +3832,7 @@ importers:
         specifier: catalog:typescript
         version: 2.9.1
       typescript:
-        specifier: ^5.8.0 || ^6.0.0
+        specifier: ^5.9.0 || ^6.0.0
         version: 6.0.3
       vite:
         specifier: ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0
@@ -4250,6 +4250,7 @@ packages:
   '@angular-devkit/build-angular@22.3.0':
     resolution: {integrity: sha512-cx5Ew8DvzQzSflYbJB4IAn1OLsyeDW7k89k2ux6g7n6HdEpU7DqVdF8hfLbA5TaHmtxEQalOk01l5Vk4y9AHlw==}
     engines: {node: ^22.22.3 || ^24.15.0 || >=26.0.0, npm: ^6.11.0 || ^7.5.6 || >=8.0.0, yarn: '>= 1.13.0'}
+    deprecated: Angular's Webpack support is deprecated. Use the esbuild and Vite-based "@angular/build" package instead.
     peerDependencies:
       '@angular/compiler-cli': ^22.0.0
       '@angular/core': ^22.0.0
@@ -9493,6 +9494,7 @@ packages:
   '@ngtools/webpack@22.3.0':
     resolution: {integrity: sha512-heXwMJ03ztjUNzOePhdYWEeCdFG+8fQtOrC8Vdx0Q6zbfl6dkHWgooRepytGi85LyCw/8SWEQc3+miQkZ3+Owg==}
     engines: {node: ^22.22.3 || ^24.15.0 || >=26.0.0, npm: ^6.11.0 || ^7.5.6 || >=8.0.0, yarn: '>= 1.13.0'}
+    deprecated: Angular's Webpack support is deprecated. Use the esbuild and Vite-based "@angular/build" package instead.
     peerDependencies:
       '@angular/compiler-cli': ^22.0.0
       typescript: '>=6.0 <6.1'
@@ -43779,7 +43781,6 @@ snapshots:
   dtrace-provider@0.8.8:
     dependencies:
       nan: 2.23.0
-    optional: true
 
   dts-resolver@3.0.0(oxc-resolver@11.24.2):
     optionalDependencies:
@@ -45730,7 +45731,6 @@ snapshots:
       minimatch: 10.2.5
       once: 1.4.0
       path-is-absolute: 1.0.1
-    optional: true
 
   glob@7.2.3:
     dependencies:
@@ -50590,8 +50590,7 @@ snapshots:
 
   module-details-from-path@1.0.4: {}
 
-  moment@2.30.1:
-    optional: true
+  moment@2.30.1: {}
 
   motion-dom@11.18.1:
     dependencies:
@@ -50669,10 +50668,8 @@ snapshots:
       mkdirp: 0.5.6
       ncp: 2.0.0
       rimraf: 2.4.5
-    optional: true
 
-  nan@2.23.0:
-    optional: true
+  nan@2.23.0: {}
 
   nanoid@3.3.20: {}
 
@@ -50684,8 +50681,7 @@ snapshots:
 
   natural-compare@1.4.0: {}
 
-  ncp@2.0.0:
-    optional: true
+  ncp@2.0.0: {}
 
   needle@2.9.1(supports-color@10.2.2):
     dependencies:
@@ -54358,7 +54354,6 @@ snapshots:
   rimraf@2.4.5:
     dependencies:
       glob: 6.0.4
-    optional: true
 
   rimraf@3.0.2:
     dependencies:
@@ -54566,8 +54561,7 @@ snapshots:
 
   safe-buffer@5.2.1: {}
 
-  safe-json-stringify@1.2.0:
-    optional: true
+  safe-json-stringify@1.2.0: {}
 
   safe-push-apply@1.0.0:
     dependencies:
