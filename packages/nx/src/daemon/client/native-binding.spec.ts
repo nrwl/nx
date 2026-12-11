@@ -269,18 +269,24 @@ describe('native daemon client binding', () => {
   });
 
   it('carries a BigInt both ways as MessagePack', async () => {
-    reply = (request) => ({ echoed: request.data, wide: 2n ** 70n });
+    reply = (request) => ({ echoed: request.data, wide: 2n ** 70n, zero: 0n });
 
     const result = await binding().processInBackground('./module', {
       size: -(2n ** 65n),
+      zero: 0n,
       name: 'x',
     });
 
     expect(formats).toEqual(['msgpack']);
-    expect(requests[0].data).toEqual({ size: -(2n ** 65n), name: 'x' });
+    expect(requests[0].data).toEqual({
+      size: -(2n ** 65n),
+      zero: 0n,
+      name: 'x',
+    });
     expect(result).toEqual({
-      echoed: { size: -(2n ** 65n), name: 'x' },
+      echoed: { size: -(2n ** 65n), zero: 0n, name: 'x' },
       wide: 2n ** 70n,
+      zero: 0n,
     });
   });
 

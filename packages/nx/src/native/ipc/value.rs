@@ -400,8 +400,9 @@ pub(crate) unsafe fn read_bigint(
     check_status!(unsafe {
         sys::napi_get_value_bigint_words(env, value, ptr::null_mut(), &mut count, ptr::null_mut())
     })?;
+    // N-API reports zero with no words; the wire format needs at least one.
     let mut sign = 0;
-    let mut words = vec![0u64; count];
+    let mut words = vec![0u64; count.max(1)];
     check_status!(unsafe {
         sys::napi_get_value_bigint_words(env, value, &mut sign, &mut count, words.as_mut_ptr())
     })?;
