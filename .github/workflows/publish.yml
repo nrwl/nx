@@ -477,7 +477,7 @@ jobs:
 
       - name: Build
         id: build
-        uses: cross-platform-actions/action@462ed697694d2ac9aa49e1225f395f7bb6dd49fe # v0.29.0
+        uses: cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360 # v1.8.0
         env:
           DEBUG: napi:*
           RUSTUP_IO_THREADS: 1
@@ -491,7 +491,7 @@ jobs:
           NODE_OPTIONS: '--max-old-space-size=4096'
         with:
           operating_system: freebsd
-          version: '14.0'
+          version: '15.1'
           architecture: x86-64
           environment_variables: DEBUG RUSTUP_IO_THREADS CARGO_INCREMENTAL CARGO_PROFILE_RELEASE_LTO CI PLAYWRIGHT_BROWSERS_PATH NODE_VERSION NX_GRADLE_DISABLE NX_DOTNET_DISABLE NX_MAVEN_DISABLE NODE_OPTIONS PNPM_VERSION
           shell: bash
@@ -594,6 +594,19 @@ jobs:
             fi
 
             echo "Build succeeded"
+
+            # The VM runs FreeBSD 15, but the binding must still load on FreeBSD 14.
+            # FreeBSD 14's libc tops out at symbol version FBSD_1.7.
+            echo "Checking libc symbol versions"
+            for f in packages/nx/src/native/*.node; do
+              [ -e "$f" ] || { echo "No native binding was built"; exit 1; }
+              strings "$f" | grep -E '^FBSD_1\.[0-9]+$' | sort -uV | tr '\n' ' '
+              echo "<- $f"
+              if strings "$f" | grep -qE '^FBSD_1\.([89]|[1-9][0-9])$'; then
+                echo "$f needs libc symbols newer than FreeBSD 14 provides"
+                exit 1
+              fi
+            done
             
             echo "Cleaning up"
             pnpm nx reset
