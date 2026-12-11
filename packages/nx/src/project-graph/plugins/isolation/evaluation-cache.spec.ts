@@ -729,6 +729,30 @@ describe('CreateNodesCache', () => {
     });
   });
 
+  it('should compare the content of an input edited in the timestamp tick it was stored in', async () => {
+    writeFileSync(a, 'one');
+    const before = statSync(a, { bigint: true });
+    await cache.store(
+      configFiles,
+      context,
+      [...results],
+      t([a]),
+      later(),
+      true
+    );
+
+    // A same-size edit in the same tick leaves the stat as it was.
+    writeFileSync(a, 'two');
+    const real = vi.mocked(statSync).getMockImplementation()!;
+    vi.mocked(statSync).mockImplementation(((path, options) =>
+      path === a ? before : real(path, options)) as typeof statSync);
+    try {
+      expect(await cache.lookup(configFiles, context)).toBeNull();
+    } finally {
+      vi.mocked(statSync).mockImplementation(real);
+    }
+  });
+
   it('should not store when an input is edited between its stat and its hash', async () => {
     const real = vi.mocked(hashFile).getMockImplementation()!;
     vi.mocked(hashFile).mockImplementationOnce((path) => {
