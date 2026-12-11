@@ -847,6 +847,29 @@ export default config;
     ).toBe('vitest run --project=storybook --passWithNoTests');
   });
 
+  it("should run the project's own Vitest config for the addon when it has one", async () => {
+    installPackage('.', '@storybook/addon-vitest');
+    tempFs.createFileSync(
+      'my-object-app/.storybook/main.ts',
+      `export default {
+  framework: '@storybook/react-vite',
+  addons: ['@storybook/addon-vitest'],
+};
+`
+    );
+    tempFs.createFileSync('my-object-app/vitest.storybook.config.mts', '');
+
+    const nodes = await createNodesFunction(
+      ['my-object-app/.storybook/main.ts'],
+      targetNames,
+      context
+    );
+
+    expect(
+      nodes[0][1].projects['my-object-app'].targets['test-storybook'].command
+    ).toBe('vitest run --config vitest.storybook.config.mts --passWithNoTests');
+  });
+
   it('should infer test-storybook from an inherited addon entry', async () => {
     installPackage('.', '@storybook/addon-vitest');
     tempFs.createFileSync(

@@ -5,7 +5,7 @@
 The following command was ran to upgrade the Storybook packages:
 
 ```bash
-npx storybook@latest upgrade
+npx storybook@9 upgrade
 ```
 
 ## The Storybook automigration scripts were ran

@@ -56,6 +56,21 @@
       "implementation": "./dist/src/migrations/update-24-0-1/add-highlight-ids",
       "prompt": "./dist/src/migrations/update-24-0-1/adapt-highlight-usage.md",
       "documentation": "./dist/src/migrations/update-24-0-1/add-highlight-ids.md"
+    },
+    "update-24-2-0-ignore-storybook-logs": {
+      "version": "24.2.0-beta.5",
+      "description": "Adds `*storybook.log` to the root `.gitignore`, so Git ignores the `debug-storybook.log` file Storybook writes when a command fails, such as the Storybook 11 upgrade.",
+      "implementation": "./dist/src/migrations/update-24-2-0/ignore-storybook-logs",
+      "documentation": "./dist/src/migrations/update-24-2-0/ignore-storybook-logs.md"
+    },
+    "update-24-2-0-migrate-storybook-v11": {
+      "version": "24.2.0-beta.5",
+      "requires": {
+        "storybook": ">=10.0.0 <11.0.0"
+      },
+      "description": "Moves the interaction tests from `@storybook/test-runner`, which Storybook 11 removed, to `@storybook/addon-vitest` when every Storybook project can use it. Runs Storybook's `upgrade` command to move Storybook 10 to 11 and run its automigrations, then removes the `preview-url` option and Angular `previewUrl` option Storybook 11 rejects from the targets Nx configured, and turns off the `storybook/no-uninstalled-addons` ESLint rule, which fails in projects without their own `package.json`.",
+      "implementation": "./dist/src/migrations/update-24-2-0/migrate-to-storybook-11",
+      "documentation": "./dist/src/migrations/update-24-2-0/migrate-to-storybook-11.md"
     }
   },
   "packageJsonUpdates": {

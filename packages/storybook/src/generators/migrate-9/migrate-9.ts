@@ -9,6 +9,7 @@ import {
   onlyShowGuide,
 } from './helper-functions';
 import { Schema } from './schema';
+import { isDryRun } from '../../utils/utilities';
 import { assertSupportedStorybookVersion } from '../../utils/assert-supported-storybook-version';
 
 export async function migrate9Generator(tree: Tree, schema: Schema) {
@@ -33,7 +34,7 @@ export async function migrate9Generator(tree: Tree, schema: Schema) {
     };
   } = getAllStorybookInfo(tree);
 
-  if (schema.onlyShowListOfCommands) {
+  if (schema.onlyShowListOfCommands || isDryRun()) {
     onlyShowGuide(allStorybookProjects);
     return;
   }

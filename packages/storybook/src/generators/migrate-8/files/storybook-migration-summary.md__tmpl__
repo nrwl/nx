@@ -5,13 +5,13 @@
 The following command was ran to upgrade the Storybook packages:
 
 ```bash
-npx storybook@latest upgrade
+npx storybook@8 upgrade
 ```
 
 ## The Storybook automigration scripts were ran
 
 <% if ( hasSuccessfulProjects ) { %>
-The following commands ran successfully and your Storybook configuration was successfully migrated to the latest version 7:
+The following commands ran successfully and your Storybook configuration was successfully migrated to the latest version 8:
 
 <% for (let command of successfulProjects) { %>
 - `<%= command %>`
@@ -24,7 +24,7 @@ Please make sure to check the results yourself and make sure that everything is 
 ### Some migrations failed
 
 The following commands failed and your Storybook configuration for these projects was not
-migrated to the latest version 7:
+migrated to the latest version 8:
 
 <% for (let command of failedProjects) { %>
 - `<%= command %>`
