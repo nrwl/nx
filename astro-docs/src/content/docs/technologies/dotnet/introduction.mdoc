@@ -225,7 +225,8 @@ Publish targets that share a directory also run one at a time.
 `test:<tfm>` writes its results to `TestResults/<tfm>/debug`, and `test:<tfm>:release` to
 `TestResults/<tfm>/release`.
 
-Framework build targets build only their own project, as `build` does.
+Framework build targets build only their own project, as `build` does, and run one at a time on
+each machine, because `build` writes to the same output folders.
 Each one depends on the framework build of every project it references, in the same
 configuration: `build:<tfm>` on `build:<ref-tfm>`, and `build:<tfm>:release` on
 `build:<ref-tfm>:release`.
@@ -239,7 +240,6 @@ The plugin skips a framework with a warning when a reference has no framework co
 If a framework or configuration fails to evaluate, for example because a Release-only import is
 missing, the plugin skips that project's framework targets with a warning and keeps its base
 targets.
-They run one at a time on each machine, because `build` writes to the same output folders.
 
 Your `build`, `test`, and `publish` settings in the plugin options also apply to the matching
 framework targets.
