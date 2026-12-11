@@ -7,7 +7,10 @@ import type {
   WorkspaceContextOptions,
 } from '../native';
 import { performance } from 'perf_hooks';
-import { workspaceDataDirectoryForWorkspace } from './cache-directory';
+import {
+  cacheDirectoryForWorkspace,
+  workspaceDataDirectoryForWorkspace,
+} from './cache-directory';
 import { isOnDaemon } from '../daemon/is-on-daemon';
 import { daemonClient } from '../daemon/client/client';
 import { handleImport } from './handle-import';
@@ -38,12 +41,25 @@ export function setupWorkspaceContext(
   const { WorkspaceContext } =
     require('../native') as typeof import('../native');
   performance.mark('workspace-context');
-  const cacheDir = workspaceDataDirectoryForWorkspace(workspaceRoot);
+  const workspaceDataDirectory =
+    workspaceDataDirectoryForWorkspace(workspaceRoot);
+  // Not the process-wide `cacheDir`, so a rebuilt context follows a moved cache.
+  const cacheDirectory = cacheDirectoryForWorkspace(workspaceRoot);
   // A plugin worker is only asked for files after its host finished walking
   // and wrote the archive, so it loads that rather than walking again.
   const context = (global as any).NX_PLUGIN_WORKER
-    ? WorkspaceContext.fromArchive(workspaceRoot, cacheDir, options)
-    : new WorkspaceContext(workspaceRoot, cacheDir, options);
+    ? WorkspaceContext.fromArchive(
+        workspaceRoot,
+        workspaceDataDirectory,
+        cacheDirectory,
+        options
+      )
+    : new WorkspaceContext(
+        workspaceRoot,
+        workspaceDataDirectory,
+        cacheDirectory,
+        options
+      );
   workspaceContext = context;
   contextOptions = options;
   contextRoot = workspaceRoot;
@@ -325,6 +341,20 @@ export async function getFilesInDirectoryUsingContext(
     return context.getFilesInDirectory(dir);
   }
   return daemonClient.getFilesInDirectory(dir);
+}
+
+/** The files an `includeIgnored` fileset group matches on disk, skipping
+ * the directories the context's index skips. */
+export async function expandFilesInputUsingContext(
+  workspaceRoot: string,
+  globs: string[],
+  projectRoots: string[]
+): Promise<string[]> {
+  if (isOnDaemon() || !daemonClient.enabled()) {
+    const context = await ensureFilesReady(workspaceRoot);
+    return context.expandFilesInput(globs, projectRoots);
+  }
+  return daemonClient.expandFilesInput(globs, projectRoots);
 }
 
 export function updateProjectFiles(

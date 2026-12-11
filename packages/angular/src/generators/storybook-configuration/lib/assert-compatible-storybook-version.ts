@@ -8,9 +8,9 @@ export function assertCompatibleStorybookVersion() {
     ).version;
   } catch {}
 
-  if (storybookVersion && lt(storybookVersion, '8.0.0')) {
+  if (storybookVersion && lt(storybookVersion, '9.0.0')) {
     throw new Error(
-      'Incompatible Storybook Version: Please use a version 8.0.0 or higher of @storybook/angular'
+      'Incompatible Storybook Version: Please use a version 9.0.0 or higher of @storybook/angular'
     );
   }
 }

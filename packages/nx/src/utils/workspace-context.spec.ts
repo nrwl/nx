@@ -26,6 +26,7 @@ cjsNative.getMainWorktreeRoot = vi.fn().mockReturnValue('/virtual');
 
 vi.mock('./cache-directory', () => ({
   workspaceDataDirectoryForWorkspace: vi.fn().mockReturnValue('/virtual/.nx'),
+  cacheDirectoryForWorkspace: vi.fn().mockReturnValue('/virtual/tmp/nx-cache'),
 }));
 
 vi.mock('../daemon/client/client', () => ({
@@ -40,11 +41,13 @@ vi.mock('../daemon/is-on-daemon', () => ({
   isOnDaemon: () => mockIsOnDaemon(),
 }));
 
+import { cacheDirectoryForWorkspace } from './cache-directory';
 import {
   globWithWorkspaceContext,
   multiGlobWithWorkspaceContext,
   refreshWorkspaceContext,
   resetWorkspaceContext,
+  setupWorkspaceContext,
 } from './workspace-context';
 
 describe('workspace-context /virtual short-circuit', () => {
@@ -117,6 +120,7 @@ describe('which constructor a process uses', () => {
     expect(fromArchive).toHaveBeenCalledWith(
       '/virtual',
       '/virtual/.nx',
+      '/virtual/tmp/nx-cache',
       undefined
     );
     expect(cjsNative.WorkspaceContext).not.toHaveBeenCalled();
@@ -128,6 +132,7 @@ describe('which constructor a process uses', () => {
     expect(cjsNative.WorkspaceContext).toHaveBeenCalledWith(
       '/virtual',
       '/virtual/.nx',
+      '/virtual/tmp/nx-cache',
       undefined
     );
     expect(fromArchive).not.toHaveBeenCalled();
@@ -213,5 +218,27 @@ describe('refreshing the context before a graph build', () => {
     refreshWorkspaceContext('/some/root');
 
     expect(cjsNative.WorkspaceContext).not.toHaveBeenCalled();
+  });
+});
+
+describe('the cache folder', () => {
+  afterEach(() => {
+    vi.mocked(cacheDirectoryForWorkspace).mockReturnValue(
+      '/virtual/tmp/nx-cache'
+    );
+    resetWorkspaceContext();
+  });
+
+  it('is resolved again each time a context is built', () => {
+    setupWorkspaceContext('/virtual');
+    vi.mocked(cacheDirectoryForWorkspace).mockReturnValue('/virtual/other');
+    setupWorkspaceContext('/virtual');
+
+    expect(cjsNative.WorkspaceContext).toHaveBeenLastCalledWith(
+      '/virtual',
+      '/virtual/.nx',
+      '/virtual/other',
+      undefined
+    );
   });
 });

@@ -106,7 +106,7 @@ export declare class FileLock {
 }
 
 export declare class HashPlanInspector {
-  constructor(allWorkspaceFiles: ExternalObject<Array<FileData>>, projectFileMap: ExternalObject<Record<string, Array<FileData>>>, workspaceRoot: string)
+  constructor(allWorkspaceFiles: ExternalObject<Array<FileData>>, projectFileMap: ExternalObject<Record<string, Array<FileData>>>, ignoredIndex: ExternalObject<IgnoredIndexReader>, workspaceRoot: string)
   /** @deprecated Use `inspectInputs()` instead for structured output. */
   inspect(hashPlans: ExternalObject<Record<string, Array<HashInstruction>>>): Record<string, string[]>
   /**
@@ -404,21 +404,32 @@ export declare class UltracacheConfigurationStore {
   import(options: UltracacheConfigurationImportOptions): UltracacheConfigurations
   /** Imports the older Cloud API one JS property at a time. */
   importEntries(requestedCommit: string, configurations: Readonly<Record<string, { commit: string; inputs: readonly string[] }>>): UltracacheConfigurations
-  /** Verifies and imports the immutable manifest and its referenced objects. */
+  /**
+   * Verifies and imports the immutable manifest and its referenced objects,
+   * unless `get` already returns the set this manifest stored.
+   */
   importFiles(requestedCommit: string, manifestPath: string, filesDirectory: string): UltracacheConfigurations
-  /** The newest stored set for this commit, reading only its summary. */
+  /**
+   * The newest stored set for this commit, reading only its summary. A set
+   * in the second half of its retention is not returned, so a run that
+   * starts from this has the other half before a publish deletes its set.
+   */
   get(commit: string): UltracacheConfigurations | null
   /** The exact version handed to the worker by its coordinator. */
   getVersion(commit: string, fetchedAt: number): UltracacheConfigurations | null
 }
 
 export declare class WorkspaceContext {
-  constructor(workspaceRoot: string, cacheDir: string, options?: WorkspaceContextOptions | undefined | null)
+  /**
+   * No disk-backed walk enters the workspace data directory or the Nx
+   * cache directory, given as absolute paths.
+   */
+  constructor(workspaceRoot: string, workspaceDataDirectory: string, cacheDirectory?: string | undefined | null, options?: WorkspaceContextOptions | undefined | null)
   /**
    * Loads the files the last walk recorded instead of walking. For a
    * process whose host already walked, such as a plugin worker.
    */
-  static fromArchive(workspaceRoot: string, cacheDir: string, options?: WorkspaceContextOptions | undefined | null): WorkspaceContext
+  static fromArchive(workspaceRoot: string, workspaceDataDirectory: string, cacheDirectory?: string | undefined | null, options?: WorkspaceContextOptions | undefined | null): WorkspaceContext
   get workspaceRoot(): string
   /**
    * Bumped once per applied batch that changed anything. Equal values
@@ -490,6 +501,13 @@ export declare class WorkspaceContext {
   recordOutputs(entries: Array<TaskOutputs>): void
   /** Whether each task's outputs are still as last recorded for its hash. */
   outputsUnchanged(entries: Array<TaskOutputs>): Array<boolean>
+  /**
+   * The files an `includeIgnored` fileset group matches on disk, sorted,
+   * skipping what this context's index skips. Given the workspace's
+   * project roots, an entry skips projects nested below the one it reads
+   * from, as hashing does.
+   */
+  expandFilesInput(globs: Array<string>, projectRoots?: Array<string> | undefined | null): Array<string>
   getFilesInDirectory(directory: string): Array<string>
   /**
    * Subscribes to the context's changes: the callback is called whenever
@@ -557,7 +575,7 @@ export interface AffectedTaskExplanation {
   taskInputMatches: Record<string, Array<number>>
 }
 
-export declare function affectedTasks(projectGraph: ExternalObject<ProjectGraph>, hashPlans: ExternalObject<Record<string, Array<HashInstruction>>>, taskGraph: TaskGraph, changedFiles: Array<string>, options: AffectedTasksOptions): AffectedTaskSelection
+export declare function affectedTasks(projectGraph: ExternalObject<ProjectGraph>, hashPlans: ExternalObject<Record<string, Array<HashInstruction>>>, taskGraph: TaskGraph, changedFiles: Array<string>, options: AffectedTasksOptions, projectFiles?: ExternalObject<Record<string, Array<FileData>>> | undefined | null): AffectedTaskSelection
 
 export interface AffectedTaskSelection {
   /** Every affected task, sorted. */
@@ -616,6 +634,12 @@ export interface AffectedTasksOptions {
   selectivelyHashTsConfig: boolean
   /** Whether to return why each task was reached, for `--explain`. */
   explain: boolean
+  /**
+   * Whether each changed file was added, edited or deleted, keyed by its
+   * path as in the changed files. Unset when the files were named rather
+   * than diffed (`--files`, `--stdin`): the folder-state check then guesses.
+   */
+  changedFileStatuses?: Record<string, 'added' | 'modified' | 'deleted'>
 }
 
 export interface BatchInfo {
@@ -682,6 +706,13 @@ export interface ChangeBatch {
   createdFiles: Array<FileData>
   updatedFiles: Array<FileData>
   deletedFiles: Array<string>
+}
+
+/** How git saw a changed file between the two ends of the diff. */
+export declare const enum ChangedFileStatus {
+  Added = 'added',
+  Modified = 'modified',
+  Deleted = 'deleted',
 }
 
 export declare function closeDbConnection(connection: ExternalObject<NxDbConnection>): void
@@ -762,13 +793,6 @@ export declare const enum EventType {
    */
   rescan = 'rescan',
 }
-
-/**
- * The files an `includeIgnored` fileset group matches on disk, sorted.
- * Given the workspace's project roots, an entry skips projects nested below
- * the one it reads from, as hashing does.
- */
-export declare function expandFilesInput(workspaceRoot: string, globs: Array<string>, projectRoots?: Array<string> | undefined | null): Array<string>
 
 export declare function expandOutputs(directory: string, entries: Array<string>): Array<string>
 
@@ -1580,6 +1604,13 @@ export interface TaskUltracacheSettings {
    * `.nxignore` exclude, such as dependency outputs. Defaults to `true`.
    */
   includeUnstableFiles?: boolean
+  /**
+   * Never hash the folder state of the task's project beside its
+   * Ultracache configuration, even when Nx Cloud asks for it. For projects
+   * where files come and go without changing what the task does. Defaults
+   * to `false`.
+   */
+  excludeFolderStateHash?: boolean
 }
 
 export interface TerminalOutputRecord {
@@ -1620,6 +1651,11 @@ export interface UltracacheConfigurationImportOptions {
   requestedCommit: string
   /** `Record<taskId, { commit, inputs, outputs }>` as JSON. */
   configurationsJson: string
+  /**
+   * Hash the folder state of each task's project beside its configuration, as a
+   * manifest's `hashFolderState` does. Defaults to `false`.
+   */
+  hashFolderState?: boolean
 }
 
 /** What was resolved for a commit; stored beside its entries. */

@@ -29,6 +29,35 @@ vi.mock('../../tasks-runner/utils', async (importOriginal) => {
         : actual.getExecutorForTask(task, projects),
   };
 });
+// The real native selection, recording the file map it is handed. A test can
+// set the in-process file map's project files; the selection still runs
+// without them.
+const fileMap = vi.hoisted(() => ({ projectFiles: undefined as unknown }));
+vi.mock('../build-project-graph', async (importOriginal) => {
+  const actual = await importOriginal<any>();
+  return {
+    ...actual,
+    getFileMap: () => ({
+      ...actual.getFileMap(),
+      rustReferences: fileMap.projectFiles
+        ? { projectFiles: fileMap.projectFiles }
+        : null,
+    }),
+  };
+});
+const nativeAffectedTasks = vi.hoisted(() => ({
+  projectFiles: [] as unknown[],
+}));
+vi.mock('../../native', async (importOriginal) => {
+  const actual = await importOriginal<any>();
+  return {
+    ...actual,
+    affectedTasks: (...args: any[]) => {
+      nativeAffectedTasks.projectFiles.push(args[5]);
+      return actual.affectedTasks(...args.slice(0, 5));
+    },
+  };
+});
 import {
   computeAffectedTasks,
   selectsAffectedTasks,
@@ -108,6 +137,20 @@ async function affectedFor(files: string[]): Promise<string[]> {
 }
 
 describe('computeAffectedTasks', () => {
+  // `nx affected` reads folder contents from the file map the hash uses.
+  it("hands the native selection the in-process file map's project files", async () => {
+    const projectFiles = {};
+    fileMap.projectFiles = projectFiles;
+    nativeAffectedTasks.projectFiles = [];
+    try {
+      await affectedFor(['packages/nx/src/index.ts']);
+    } finally {
+      fileMap.projectFiles = undefined;
+    }
+    expect(nativeAffectedTasks.projectFiles).toEqual([projectFiles]);
+    expect(nativeAffectedTasks.projectFiles[0]).toBe(projectFiles);
+  });
+
   it('selects a task whose own files changed, and its dependents', async () => {
     expect(await affectedFor(['packages/nx/src/index.ts'])).toEqual([
       'app:test',

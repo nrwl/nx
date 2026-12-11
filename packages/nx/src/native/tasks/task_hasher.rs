@@ -18,13 +18,14 @@ use crate::native::{
 };
 use crate::native::{
     tasks::hashers::{
-        DiskBatch, FilesExpansion, FilesExpansionCache, JsonHashResult, ProjectFileIndicesCache,
-        ProjectFileSetCache, Source, TrackedBatch, WorkspaceFileIndex, WorkspaceFileIndicesCache,
-        WorkspaceFileSetCache, collect_project_file_paths_cached, collect_project_files,
-        collect_workspace_file_paths_cached, expand_cached, expand_globs, expand_task_outputs,
-        file_hashes, fold_file_hashes, hash_all_externals, hash_external, hash_files,
-        hash_json_files, hash_project_config, hash_project_files_cached, hash_task_output,
-        hash_tsconfig_selectively, hash_workspace_files_cached, output_prefixes,
+        DiskBatch, FilesExpansion, FilesExpansionCache, FolderStateCache, JsonHashResult,
+        ProjectFileIndicesCache, ProjectFileSetCache, Source, TrackedBatch, WorkspaceFileIndex,
+        WorkspaceFileIndicesCache, WorkspaceFileSetCache, collect_project_file_paths_cached,
+        collect_project_files, collect_workspace_file_paths_cached, expand_cached, expand_globs,
+        expand_task_outputs, file_hashes, fold_file_hashes, hash_all_externals, hash_external,
+        hash_files, hash_folder_state_cached, hash_json_files, hash_project_config,
+        hash_project_files_cached, hash_task_output, hash_tsconfig_selectively,
+        hash_workspace_files_cached, output_prefixes,
     },
     types::FileData,
     walker::{PathPredicate, is_normalized_disk_root},
@@ -100,7 +101,10 @@ impl From<&HashInstruction> for HashInputsBuilder {
                 external: HashSet::from(["AllExternalDependencies".to_string()]),
                 ..Default::default()
             },
+            // The folder state hashes file names only; listing every file of
+            // the project as an input would drown the task's real reads.
             HashInstruction::UltracacheConfiguration(_)
+            | HashInstruction::FolderState(_)
             | HashInstruction::ProjectConfiguration(_)
             | HashInstruction::Cwd(_) => HashInputsBuilder::default(),
             // These variants require external context — callers must match on them
@@ -307,6 +311,9 @@ pub struct TaskHasher {
     // Tracked fileset hashes by pool id, reused by later calls on the same
     // pool. Like the caches above, they only fold the immutable snapshot.
     tracked_values: parking_lot::Mutex<(std::sync::Weak<InstructionPool>, Vec<Option<SharedStr>>)>,
+    // One folder-state digest per folder, shared by every task of the project
+    // rooted there.
+    folder_state_cache: FolderStateCache,
     // Fold over all externals; identical for every task, so computed once.
     all_externals_hash: OnceCell<String>,
     // A path index over the workspace files, built on first use. Workspace
@@ -353,6 +360,7 @@ impl TaskHasher {
             project_file_indices_cache: ProjectFileIndicesCache::new(),
             tracked_scopes: TrackedScopes::default(),
             tracked_values: Default::default(),
+            folder_state_cache: FolderStateCache::new(),
             all_externals_hash: OnceCell::new(),
             workspace_file_index: WorkspaceFileIndex::new(Arc::clone(&all_workspace_files)),
         }
@@ -561,6 +569,7 @@ impl TaskHasher {
                         &glob,
                         &outputs,
                         files_expansion_cache,
+                        self.ignored_index.index(),
                     )?),
                     HashInstruction::IgnoredFileSet {
                         globs,
@@ -1308,6 +1317,16 @@ impl TaskHasher {
                 // The rendered text, so the prefix lives in one place.
                 (hash(instruction.to_string().as_bytes()), inputs)
             }
+            HashInstruction::FolderState(root) => {
+                let digest = hash_folder_state_cached(
+                    root,
+                    project_root_mappings,
+                    &self.project_file_map,
+                    &self.folder_state_cache,
+                );
+                trace!(parent: &span, "hash_folder_state: {:?}", now.elapsed());
+                ((*digest).clone(), empty)
+            }
             HashInstruction::AllExternalDependencies => {
                 // Identical for every task, so fold once and reuse (individual externals
                 // are already cached in external_cache).
@@ -1464,6 +1483,18 @@ mod tests {
             .iter()
             .filter_map(|(file, _)| file.split('/').nth(1))
             .collect();
+        let nodes = projects
+            .iter()
+            .map(|project| {
+                (
+                    project.to_string(),
+                    crate::native::project_graph::types::Project {
+                        root: format!("libs/{project}"),
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect();
         let project_file_map: HashMap<String, Vec<FileData>> = projects
             .into_iter()
             .map(|project| {
@@ -1475,7 +1506,7 @@ mod tests {
             ignored_index: Arc::new(ignored_index),
             workspace_root: workspace_root.to_string_lossy().to_string(),
             project_graph: Arc::new(ProjectGraph {
-                nodes: HashMap::new(),
+                nodes,
                 dependencies: HashMap::new(),
                 external_nodes: HashMap::new(),
             }),
@@ -1492,6 +1523,7 @@ mod tests {
             project_file_indices_cache: ProjectFileIndicesCache::new(),
             tracked_scopes: TrackedScopes::default(),
             tracked_values: Default::default(),
+            folder_state_cache: FolderStateCache::new(),
             all_externals_hash: OnceCell::new(),
             workspace_file_index: WorkspaceFileIndex::new(all_workspace_files),
         }
@@ -1721,6 +1753,71 @@ mod tests {
     }
 
     #[test]
+    fn a_configured_cache_write_never_changes_an_up_front_hash() -> anyhow::Result<()> {
+        use crate::native::test_utils::hash_plans;
+        use crate::native::workspace::ignored_index::Watch;
+
+        let temp = assert_fs::TempDir::new()?;
+        let root = temp.path();
+        std::fs::create_dir_all(root.join("tmp/nx-cache/h0"))?;
+        std::fs::write(root.join("tmp/keep.txt"), "keep")?;
+        std::fs::write(root.join("tmp/nx-cache/h0/code"), "0")?;
+        let index = Arc::new(
+            IgnoredIndex::new(Some(Watch {
+                delivers_under: Arc::new(|_| true),
+            }))
+            .skipping(&["tmp/nx-cache".into()]),
+        );
+        let reader = Arc::new(IgnoredIndexReader::new(Arc::clone(&index), Arc::new(|| {})));
+        let hasher = TaskHasher::new(
+            root.to_string_lossy().into_owned(),
+            &External::new(Arc::new(ProjectGraph {
+                nodes: HashMap::new(),
+                dependencies: HashMap::new(),
+                external_nodes: HashMap::new(),
+            })),
+            &External::new(Arc::new(HashMap::new())),
+            &External::new(Arc::new(Vec::new())),
+            Vec::new().into(),
+            HashMap::new(),
+            None,
+            Some(HasherOptions {
+                selectively_hash_ts_config: false,
+            }),
+            &External::new(reader),
+        );
+        let plans = hash_plans(&[(
+            "task",
+            vec![
+                HashInstruction::ignored_files(vec!["tmp/**".into()]),
+                HashInstruction::TaskOutput("**/*".into(), vec!["tmp".into()]),
+            ],
+        )]);
+        let env = HashMap::new();
+        let hash = || -> anyhow::Result<(String, Vec<String>)> {
+            let hashes = hasher.hash_plans_impl(
+                &plans,
+                root.to_string_lossy().into_owned(),
+                Some(true),
+                RunStage::NothingRan,
+                |_| &env,
+            )?;
+            let details = hashes.0.get("task").unwrap();
+            Ok((details.value.clone(), details.inputs.files.clone()))
+        };
+        let (before, files) = hash()?;
+        assert_eq!(files, ["tmp/keep.txt"]);
+        assert!(!index.track(root, "tmp/nx-cache"));
+
+        std::fs::create_dir_all(root.join("tmp/nx-cache/h1"))?;
+        std::fs::write(root.join("tmp/nx-cache/h1/code"), "1")?;
+        index.note_written(root, "tmp/nx-cache/h1");
+        index.note_written(root, "tmp/nx-cache/h1/code");
+        assert_eq!(hash()?.0, before);
+        Ok(())
+    }
+
+    #[test]
     fn watched_batches_reuse_listings_up_front_and_read_live_disk_after_tasks() -> anyhow::Result<()>
     {
         use crate::native::test_utils::hash_plans;
@@ -1936,6 +2033,7 @@ mod tests {
                             "**/a.ts",
                             &["libs/app/a.ts".into()],
                             &FilesExpansionCache::new(),
+                            &index,
                         )?
                         .files;
                         let lists = (
@@ -2147,6 +2245,72 @@ mod tests {
             )
             .unwrap();
         hashes.0.get("e2e:typecheck").unwrap().value.clone()
+    }
+
+    #[test]
+    fn a_new_kind_of_file_the_reads_miss_changes_a_folder_state_plan() {
+        let base = [
+            ("libs/app/project.json", "p"),
+            ("libs/app/src/a.ts", "a"),
+            ("libs/app/src/b.ts", "b"),
+            ("libs/e2e/project.json", "e"),
+        ];
+        let with = |extra: &[(&'static str, &'static str)]| {
+            let mut files = base.to_vec();
+            files.extend_from_slice(extra);
+            files
+        };
+        // With and without a declared group, which makes the plan fold its reads.
+        for fold in [false, true] {
+            let plan = || {
+                let mut plan = vec![
+                    HashInstruction::UltracacheConfiguration("digest".into()),
+                    HashInstruction::ProjectFileSet("app".into(), vec!["libs/app/src/a.ts".into()]),
+                    HashInstruction::FolderState("libs/app".into()),
+                ];
+                if fold {
+                    plan.push(HashInstruction::ignored_files(vec![
+                        "libs/app/generated".to_string(),
+                    ]));
+                }
+                plan
+            };
+            let before = tracked_hash(&base, plan());
+            assert_ne!(
+                tracked_hash(&with(&[("libs/app/eslint.config.mjs", "x")]), plan()),
+                before,
+                "fold: {fold}"
+            );
+            assert_ne!(
+                tracked_hash(&with(&[("libs/app/src/lib/c.ts", "c")]), plan()),
+                before,
+                "fold: {fold}"
+            );
+            assert_eq!(
+                tracked_hash(&with(&[("libs/app/src/c.ts", "c")]), plan()),
+                before,
+                "fold: {fold}"
+            );
+            assert_eq!(
+                tracked_hash(&with(&[("libs/e2e/eslint.config.mjs", "x")]), plan()),
+                before,
+                "fold: {fold}"
+            );
+            let mut edited = base.to_vec();
+            edited[2].1 = "b edited";
+            assert_eq!(tracked_hash(&edited, plan()), before, "fold: {fold}");
+        }
+        // Without the instruction, the same new file goes unnoticed.
+        let plan = || {
+            vec![
+                HashInstruction::UltracacheConfiguration("digest".into()),
+                HashInstruction::ProjectFileSet("app".into(), vec!["libs/app/src/a.ts".into()]),
+            ]
+        };
+        assert_eq!(
+            tracked_hash(&with(&[("libs/app/eslint.config.mjs", "x")]), plan()),
+            tracked_hash(&base, plan())
+        );
     }
 
     #[test]

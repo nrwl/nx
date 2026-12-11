@@ -91,13 +91,12 @@ export async function affected(
   let projects: ProjectGraphProjectNode[] = [];
   if (useTasks) {
     let explanation: AffectedExplanation | undefined;
+    const changed = await parseFiles(nxArgs);
     ({ projectGraph, taskSelection, explanation } = await computeAffectedTasks({
       nxJson,
       targets,
-      touchedFiles: calculateFileChanges(
-        (await parseFiles(nxArgs)).files,
-        nxArgs
-      ),
+      touchedFiles: calculateFileChanges(changed.files, nxArgs),
+      changedFileStatuses: changed.statuses,
       fileChangeArgs: {
         base: nxArgs.base,
         head: nxArgs.head,

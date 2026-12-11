@@ -3,6 +3,7 @@ import {
   detectPackageManager,
   formatFiles,
   GeneratorCallback,
+  getPackageManagerCommand,
   logger,
   readProjectConfiguration,
   runTasksInSerial,
@@ -36,7 +37,6 @@ import {
 import {
   findStorybookAndBuildTargetsAndCompiler,
   getStorybookVersionToInstall,
-  storybookMajorVersion,
 } from '../../utils/utilities';
 import {
   coreJsVersion,
@@ -49,6 +49,10 @@ import {
 import { ensureDependencies } from './lib/ensure-dependencies';
 import { editRootTsConfig } from './lib/edit-root-tsconfig';
 import { acknowledgeSwcBuildScripts, getProjectType } from '@nx/js/internal';
+import {
+  isViteBuilderFramework,
+  setUpVitestAddon,
+} from '../../utils/vitest-addon';
 
 export function configurationGenerator(
   tree: Tree,
@@ -62,13 +66,6 @@ export async function configurationGeneratorInternal(
   rawSchema: StorybookConfigureSchema
 ) {
   assertSupportedStorybookVersion(tree);
-
-  const storybookMajor = storybookMajorVersion(tree);
-  if (storybookMajor === 8) {
-    logger.warn(
-      `Support for Storybook 8 is deprecated. Please upgrade to Storybook 9. See https://nx.dev/nx-api/storybook/generators/migrate-9 for more details.`
-    );
-  }
 
   const schema = normalizeSchema(rawSchema);
 
@@ -172,11 +169,18 @@ export async function configurationGeneratorInternal(
   addStorybookToNamedInputs(tree, schema);
 
   let devDeps: Record<string, string> = {};
+  let afterInstall: GeneratorCallback | undefined;
+  // Storybook 11 dropped the test runner for the Vitest addon.
+  const { testRunnerVersion } = versions(tree);
 
   if (schema.uiFramework === '@storybook/angular') {
     // `@storybook/angular:*` builders are third-party and still supported, so
     // Angular keeps an explicit target rather than relying on inference.
-    addAngularStorybookTarget(tree, schema.project, schema.interactionTests);
+    addAngularStorybookTarget(
+      tree,
+      schema.project,
+      schema.interactionTests && testRunnerVersion !== undefined
+    );
     if (schema.configureStaticServe) {
       await addStaticTarget(tree, schema);
     }
@@ -184,21 +188,28 @@ export async function configurationGeneratorInternal(
     devDeps['storybook'] = getStorybookVersionToInstall(tree);
   }
 
-  if (schema.interactionTests) {
-    const testRunnerVersion = versions(tree).testRunnerVersion;
+  if (schema.interactionTests && testRunnerVersion !== undefined) {
     // @storybook/test-runner depends on @swc/core.
     acknowledgeSwcBuildScripts(tree);
     const minTestRunnerVersion = minVersion(testRunnerVersion);
     if (minTestRunnerVersion && gte(minTestRunnerVersion, '0.24.0')) {
       // Only the 0.24 line runs on jest 30, whose jest-resolve depends on
       // unrs-resolver and, from 30.5.0, pins a jest-haste-map that depends on
-      // @parcel/watcher. Storybook 8 and 9 select jest 29, which needs neither.
+      // @parcel/watcher. Storybook 9 selects jest 29, which needs neither.
       acknowledgeBuildScripts(tree, detectPackageManager(tree.root), {
         '@parcel/watcher': false,
         'unrs-resolver': false,
       });
     }
     devDeps['@storybook/test-runner'] = testRunnerVersion;
+  } else if (schema.interactionTests) {
+    const vitestAddon = setUpInteractionTestsWithVitestAddon(
+      tree,
+      schema,
+      root
+    );
+    Object.assign(devDeps, vitestAddon.devDependencies);
+    afterInstall = vitestAddon.afterInstall;
   }
 
   if (schema.tsConfiguration) {
@@ -228,12 +239,48 @@ export async function configurationGeneratorInternal(
   }
 
   tasks.push(addDependenciesToPackageJson(tree, {}, devDeps, undefined, true));
+  if (afterInstall) {
+    tasks.push(afterInstall);
+  }
 
   if (!schema.skipFormat) {
     await formatFiles(tree);
   }
 
   return runTasksInSerial(...tasks);
+}
+
+function setUpInteractionTestsWithVitestAddon(
+  tree: Tree,
+  schema: StorybookConfigureSchema,
+  projectRoot: string
+): {
+  devDependencies: Record<string, string>;
+  afterInstall?: GeneratorCallback;
+} {
+  if (!isViteBuilderFramework(schema.uiFramework)) {
+    logger.warn(
+      `Interaction tests were not set up for "${schema.project}". Storybook runs them with @storybook/addon-vitest, which needs a Vite-based framework, and "${schema.uiFramework}" is not one.`
+    );
+    return { devDependencies: {} };
+  }
+
+  const setup = setUpVitestAddon(tree, projectRoot);
+  if (setup.kind === 'unsupported') {
+    logger.warn(
+      `Interaction tests were not set up for "${schema.project}". ${setup.reason}`
+    );
+    return { devDependencies: {} };
+  }
+
+  const pmc = getPackageManagerCommand(detectPackageManager(tree.root));
+  return {
+    devDependencies: setup.devDependencies,
+    afterInstall: () =>
+      logger.info(
+        `Run "${pmc.exec} playwright install chromium" to download the browser the Storybook interaction tests run in.`
+      ),
+  };
 }
 
 function normalizeSchema(
