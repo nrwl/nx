@@ -120,6 +120,7 @@ nix = { version = "0.30.0", features = [
   "poll",
   "process",
   "signal",
+  "socket",
   "user",
 ] }
 
