@@ -35,7 +35,6 @@ jobs:
         with:
           name: dist
           path: dist
-          overwrite: true
 
   test:
     runs-on: linux-medium-js
@@ -49,8 +48,7 @@ jobs:
       - run: npx nx run app:e2e
 ```
 
-`overwrite: true` keeps the upload working when the run is [rerun](#reruns-and-overwrite).
-The download step fails if no artifact named `dist` was uploaded earlier in the run.
+The download step fails if no artifact named `dist` was uploaded earlier in the same attempt of the run.
 
 Both steps take the inputs and set the outputs of GitHub's `actions/upload-artifact@v4` and `actions/download-artifact@v4`, apart from [downloads from another run](#scope) and `retention-days`.
 To move a GitHub Actions step, change its `uses` line to the Nx Cloud step and keep its `with` inputs.
@@ -66,7 +64,7 @@ For the rest of a GitHub Actions workflow, see [move a GitHub Actions workflow t
 | `path`                 | Required   | Files to upload: a file, a directory, or a glob pattern. Put several on separate lines. A line that starts with `!` excludes what it matches.            |
 | `if-no-files-found`    | `warn`     | What happens when `path` matches no files: `warn` passes the step with a warning, `error` fails it, `ignore` passes it with a message.                   |
 | `include-hidden-files` | `false`    | Set to `true` to include files and directories whose names start with `.`.                                                                               |
-| `overwrite`            | `false`    | Set to `true` to replace an artifact of the same name in the run. Without it, the step fails when the name is taken.                                     |
+| `overwrite`            | `false`    | Set to `true` to replace an artifact of the same name in this attempt of the run. Without it, the step fails when the name is taken.                     |
 | `compression-level`    | `6`        | Gzip level of the archive, from `0` (no compression) to `9` (smallest). Use `0` for large files that don't compress well, such as images or archives.    |
 | `retention-days`       | None       | Accepted so GitHub Actions steps work unchanged, but not applied yet. Must be empty, `0`, or a whole number of days. Every artifact is kept for 30 days. |
 
@@ -102,13 +100,13 @@ Nx Cloud CI doesn't support job `outputs` yet, so another job can't read them.
 
 `nrwl/nx-cloud-workflows/v6.2.0/workflow-steps/download-artifact/main.yaml`
 
-| Input            | Default       | Description                                                                                                              |
-| ---------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `name`           | None          | Name of the artifact to download. Leave it out to download every artifact of the run. Can't be used with `artifact-ids`. |
-| `artifact-ids`   | None          | Comma-separated IDs of the artifacts to download. Can't be used with `name`.                                             |
-| `path`           | The workspace | Directory to extract into. A leading `~` is expanded.                                                                    |
-| `pattern`        | None          | Glob pattern matched against artifact names. Ignored when `name` or `artifact-ids` is set.                               |
-| `merge-multiple` | `false`       | Set to `true` to extract every matching artifact straight into `path`.                                                   |
+| Input            | Default       | Description                                                                                                                              |
+| ---------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`           | None          | Name of the artifact to download. Leave it out to download every artifact of this attempt of the run. Can't be used with `artifact-ids`. |
+| `artifact-ids`   | None          | Comma-separated IDs of the artifacts to download. Can't be used with `name`.                                                             |
+| `path`           | The workspace | Directory to extract into. A leading `~` is expanded.                                                                                    |
+| `pattern`        | None          | Glob pattern matched against artifact names. Ignored when `name` or `artifact-ids` is set.                                               |
+| `merge-multiple` | `false`       | Set to `true` to extract every matching artifact straight into `path`.                                                                   |
 
 | Output          | Value                                            |
 | --------------- | ------------------------------------------------ |
@@ -117,7 +115,7 @@ Nx Cloud CI doesn't support job `outputs` yet, so another job can't read them.
 ### Download several artifacts
 
 With `name` set, the step extracts that one artifact into `path`.
-Without `name`, it downloads every artifact of the run, or the ones `pattern` or `artifact-ids` select, and extracts each into its own `<path>/<artifact name>/` directory:
+Without `name`, it downloads every artifact of this attempt of the run, or the ones `pattern` or `artifact-ids` select, and extracts each into its own `<path>/<artifact name>/` directory:
 
 ```yaml
 - name: Download test reports
@@ -132,28 +130,30 @@ With `merge-multiple: true`, every matching artifact lands directly in `reports`
 When two artifacts hold a file at the same path, one overwrites the other, so give the files distinct names.
 
 In `pattern`, `*` also matches names that start with `.`, and braces and a leading `!` are matched literally.
-`artifact-ids` fails when none of its IDs belong to the run, and warns about each ID that doesn't.
+`artifact-ids` fails when none of its IDs belong to this attempt of the run, and warns about each ID that doesn't.
 
 ## Rules for artifacts
 
 ### Scope
 
-Artifacts belong to one run: the jobs one pipeline file starts for one event.
-Every job of that run can download them, across every attempt of the run.
+Artifacts belong to one attempt of a run.
+A run is the jobs one pipeline file starts for one event, and each [rerun](/docs/reference/nx-cloud/ci-config#re-run-from-github) of it is a new attempt.
+Every job of an attempt can download the artifacts that attempt uploaded.
+A rerun runs every job again, so it starts with no artifacts and uploads its own.
+The artifacts of earlier attempts stay with those attempts.
 When one push starts two pipeline files, each file's run has its own artifacts.
 
-Downloading from another run isn't supported.
+Downloading from another run or another attempt isn't supported.
 `download-artifact` fails if you set `run-id`, `repository`, or `github-token`.
 
-### Reruns and overwrite
+### Names and overwrite
 
-A name holds one artifact per run.
-Uploading a name the run already has fails the step and names the job and attempt that uploaded it, unless `overwrite` is `true`.
+A name holds one artifact per attempt.
+Uploading a name the attempt already has fails the step and names the job that uploaded it, unless `overwrite` is `true`.
 With `overwrite: true`, the new upload replaces the artifact and gets a new ID.
 
-A [rerun](/docs/reference/nx-cloud/ci-config#re-run-from-github) is a new attempt of the same run, and every job runs again.
-The artifacts of earlier attempts stay, so a job that uploads a name on attempt 1 fails on attempt 2 unless it sets `overwrite: true`.
-An upload that an earlier attempt started and never finished doesn't count.
+An upload that fails partway keeps its name for the rest of the attempt, and `overwrite` can't replace it.
+Upload under another name, or rerun the pipeline: the rerun is a new attempt, so the name is free again.
 
 ### Pull requests from forks
 
@@ -177,7 +177,7 @@ The upload step fails on them, so skip it there:
 ## Download artifacts from the run page
 
 The **Overview** of an Nx Cloud CI run in Nx Cloud has a **Pipeline artifacts** section.
-It lists every artifact the run uploaded, across all attempts, in name order, with its size, the job and attempt that uploaded it, and when.
+It lists every artifact that the attempt you're viewing uploaded, in name order, with its size, the job and attempt that uploaded it, and when.
 An overwritten artifact shows once, as its latest upload.
 
 ![The Pipeline artifacts section of a run, listing four artifacts with their size, job, attempt, and upload time, and a download button on each row](../../../assets/nx-cloud/nx-cloud-ci-pipeline-artifacts.png)
