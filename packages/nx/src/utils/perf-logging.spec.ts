@@ -57,4 +57,38 @@ describe('startPerfReporting', () => {
       )
     ).toHaveLength(1);
   });
+
+  it('writes the report on demand and returns its directory', async () => {
+    delete process.env.NX_PERF_RUN_ID;
+    // Set when the spec runs under `nx test`; the report would be a task worker's.
+    delete process.env.NX_TASK_TARGET_PROJECT;
+    process.env.NX_WORKSPACE_DATA_DIRECTORY = dataDir;
+    process.env.NX_PERF_LOGGING = 'true';
+    vi.spyOn(process, 'on').mockImplementation((() => process) as any);
+    vi.resetModules();
+    const { flushPerfReport } = await import('./perf-logging');
+
+    performance.measure('perf-logging-spec flushed', { start: 0, end: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const reportDir = flushPerfReport();
+
+    expect(reportDir).toBe(
+      join(dataDir, 'perf-reports', process.env.NX_PERF_RUN_ID!)
+    );
+    const report = JSON.parse(
+      readFileSync(join(reportDir!, `${process.pid}_main.json`), 'utf-8')
+    );
+    expect(report.entries.map((e: { name: string }) => e.name)).toContain(
+      'perf-logging-spec flushed'
+    );
+  });
+
+  it('returns nothing when reports are off', async () => {
+    process.env.NX_PERF_LOGGING = 'log';
+    vi.spyOn(process, 'on').mockImplementation((() => process) as any);
+    vi.resetModules();
+    const { flushPerfReport } = await import('./perf-logging');
+
+    expect(flushPerfReport()).toBeUndefined();
+  });
 });
