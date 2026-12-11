@@ -22,7 +22,11 @@ import {
   sep,
 } from 'node:path';
 import type { PluginConfiguration } from '../../../config/nx-json';
-import { hashDaemonClientEnv } from '../../../daemon/client/daemon-environment';
+import {
+  hashDaemonClientEnv,
+  hashProcessEnv,
+} from '../../../daemon/client/daemon-environment';
+import { isOnDaemon } from '../../../daemon/is-on-daemon';
 import { hashArray, hashFile, hashObject } from '../../../hasher/file-hasher';
 import { isReflectedDaemonEnvVar } from '../../../native';
 import { workspaceDataDirectory } from '../../../utils/cache-directory';
@@ -506,15 +510,21 @@ function nxEnv(): string[] {
     .map((k) => `${k}=${process.env[k]}`);
 }
 
-/** This process's values of what the plugin read. */
+/**
+ * This process's values of what the plugin read. A daemon's workers see only
+ * the client variables that reach the daemon, while a worker started without
+ * the daemon inherits this process's whole environment.
+ */
 function envInputs(env: EnvReads): string[] {
+  const onDaemon = isOnDaemon();
   if (env.all) {
+    const all = onDaemon ? hashDaemonClientEnv() : hashProcessEnv();
     return env.names.includes(PACKAGE_MANAGER_ENV)
-      ? [hashDaemonClientEnv(), JSON.stringify(hostPackageManager())]
-      : [hashDaemonClientEnv()];
+      ? [all, JSON.stringify(hostPackageManager())]
+      : [all];
   }
   return [...new Set(env.names)]
-    .filter(isReflectedDaemonEnvVar)
+    .filter((name) => !onDaemon || isReflectedDaemonEnvVar(name))
     .sort()
     .map((k) => JSON.stringify([k, envValue(k)]));
 }
