@@ -358,9 +358,11 @@ async function runAnalyzer(
 
 // Variant inputs exclude files a framework does not compile. Whether a file is
 // compiled can depend on another file existing (an `Exists()` condition), which
-// no import records, so adding or removing any other path under a project
-// directory re-runs the analysis. A new source file only misses the exclusions
-// until then, which over-hashes, so source paths stay out of the key.
+// no import records, so adding or removing a tracked non-source path under a
+// project directory re-runs the analysis. Source paths stay out so a new source
+// file doesn't re-run MSBuild. Not tracked: an `Exists()` probe on a source path,
+// a gitignored path or a path outside the project directories. Such a probe can
+// leave a compiled file excluded until the next analysis.
 async function globProjectDirectories(files: string[]): Promise<string[]> {
   const patterns = [...new Set(files.map((file) => posix.dirname(file)))].map(
     (directory) => (directory === '.' ? '**/*' : `${directory}/**/*`)

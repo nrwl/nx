@@ -16,7 +16,7 @@ vi.mock('node:fs', async () => ({
 
 const mocks = {
   hashWithWorkspaceContext: vi.fn(async () => 'files-hash'),
-  globWithWorkspaceContext: vi.fn(async () => ['app/a.cs']),
+  globWithWorkspaceContext: vi.fn(async () => ['app/a.json']),
   hashFile: vi.fn(() => 'analyzer-hash'),
   safeSpawn: vi.fn(),
   killChildOnHostExit: vi.fn(),
@@ -66,7 +66,7 @@ describe('analyzeProjects', () => {
     clearCache();
     vi.clearAllMocks();
     mocks.hashWithWorkspaceContext.mockImplementation(async () => 'files-hash');
-    mocks.globWithWorkspaceContext.mockResolvedValue(['app/a.cs']);
+    mocks.globWithWorkspaceContext.mockResolvedValue(['app/a.json']);
     mocks.hashFile.mockReturnValue('analyzer-hash');
     mocks.pluginCacheGet.mockReturnValue(undefined);
     vi.mocked(existsSync).mockImplementation(() => true);
@@ -133,7 +133,7 @@ describe('analyzeProjects', () => {
       await initial;
       if (change === 'item inventory')
         mocks.globWithWorkspaceContext.mockResolvedValue([
-          'app/a.cs',
+          'app/a.json',
           'app/extra.enabled',
         ]);
       if (change === 'analyzer binary')
