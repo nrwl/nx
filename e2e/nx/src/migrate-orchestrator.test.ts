@@ -1295,10 +1295,14 @@ describe('migrate orchestrator', () => {
     expect(step.status).toEqual('succeeded');
     expect(step.attempt).toEqual(2);
     expect(readFile('slow-file')).toEqual('slow-content');
-    // slow-mig writes via fs, not the tree: a no-op step gets no commit or
-    // ledger entry.
-    expect(commitCountFor('slow-mig')).toBe(0);
-    expect(state.commits.some((c) => c.stepIds.includes(step.id))).toBe(false);
+    // The retry writes slow-file again through fs after the clean, and Nx
+    // commits it with the step.
+    expect(commitCountFor('slow-mig')).toBe(1);
+    expect(
+      state.commits.some(
+        (c) => c.kind === 'landed' && c.stepIds.includes(step.id)
+      )
+    ).toBe(true);
   }, 600000);
 
   it('should give up on a killed worker by reset, minting the issue that carries its failure', async () => {
