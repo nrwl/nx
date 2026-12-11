@@ -120,7 +120,8 @@ For a given `source` project the resulting constraints would be **all** that mat
 
 ## E2E tests that hash from their imports
 
-An atomized e2e test file with `// @nx-ignore-server-inputs` imports app code so its task
+An atomized e2e test file with the
+[`@nx-ignore-server-inputs` directive](/docs/reference/file-directives#nx-ignore-server-inputs) imports app code so its task
 [hashes from that code](/docs/kb/skip-unaffected-e2e-tests#using-nx-ignore-server-inputs).
 For its bare imports of other projects, such as
 `import '../../shop/src/app/checkout/checkout-page'`, the rule skips these checks:

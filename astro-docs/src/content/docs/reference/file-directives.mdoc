@@ -1,0 +1,144 @@
+---
+title: Nx file directives
+description: Look up the @nx- comment directives, including which plugin reads each one, the value it takes, and the warnings Nx prints for a bad value.
+sidebar:
+  label: File directives
+filter: 'type:References'
+---
+
+A file directive is an `@nx-` comment at the top of a file that configures the task Nx infers from that file.
+
+| Directive                                              | Value                    | Read by                                                          |
+| ------------------------------------------------------ | ------------------------ | ---------------------------------------------------------------- |
+| [`@nx-depends-on`](#nx-depends-on)                     | Comma-separated projects | `@nx/playwright`, `@nx/cypress`, `@nx/jest`, `@nx/vitest`        |
+| [`@nx-ignore-server-inputs`](#nx-ignore-server-inputs) | None                     | `@nx/playwright`, `@nx/cypress`, `@nx/enforce-module-boundaries` |
+| [`@nx-target-name`](#nx-target-name)                   | Target name              | `@nx/js/node`, `@nx/js/tsx`                                      |
+
+{% aside type="caution" title="Nx 24+ Required" %}
+File directives require Nx 24 or later.
+{% /aside %}
+
+## Syntax
+
+Write each directive on its own comment line, as `@nx-<name>: <value>` or a bare `@nx-<name>`:
+
+```ts
+// @nx-depends-on: checkout, payments
+import { test } from '@playwright/test';
+```
+
+```ts
+#!/usr/bin/env node
+/**
+ * Seeds the local database.
+ * @nx-target-name: seed
+ */
+import { seed } from './seed-data.ts';
+```
+
+- Directives go in the `//` or `/* */` comments that open the file.
+  A shebang, blank lines, and other comments can come before them.
+- Nx stops reading at the first line of code, including code that follows `*/` on the same line.
+- The colon comes right after the name, with no space.
+- Everything after the colon is the value, so a trailing note becomes part of it.
+
+Nx doesn't warn about a misspelled name, a missing colon, or a directive below the first line of code.
+To report those mistakes, turn on [the `@nx/directive-checks` lint rule](/docs/kb/directive-checks).
+
+Plugins print the warnings listed for each directive when they infer tasks.
+Nx caches inferred tasks, so a warning might not print again on the next command.
+
+## `@nx-depends-on`
+
+Limits the dependency inputs of a split test file's task to the listed projects and the projects they depend on.
+If Nx starts the app server as a task, the directive also drops that server's inputs.
+
+- **Read by**: `@nx/playwright`, `@nx/cypress` (e2e tests only), `@nx/jest`, and `@nx/vitest`, for the per-file tasks they infer.
+- **Value**: project names or patterns, separated by commas.
+  A pattern can be a glob (`shop-*`), a `tag:` or `directory:` pattern, or an exclusion (`!shop-legacy`).
+- **Repeated**: Nx merges the lines.
+
+```ts
+// apps/shop-e2e/src/checkout.spec.ts
+// @nx-depends-on: checkout, payments
+// @nx-depends-on: tag:scope:shared
+import { test } from '@playwright/test';
+```
+
+If the directive lists no projects, Nx ignores it and warns:
+
+```text
+apps/shop-e2e/src/checkout.spec.ts: "@nx-depends-on:" lists no projects, so Nx ignores it. List the projects the test depends on, separated by commas.
+```
+
+A pattern that matches no project, other than an exclusion, is an error.
+It fails every Nx command that includes the task:
+
+```text
+Task "shop-e2e:e2e-ci--src/checkout.spec.ts": the input { "input": "production", "projects" } with "always": true selects "chekout", which matches no project.
+```
+
+To choose between this directive and `@nx-ignore-server-inputs`, see [skip unaffected split e2e tests](/docs/kb/skip-unaffected-e2e-tests).
+In a file with both, Nx scopes the test by the listed projects.
+
+## `@nx-ignore-server-inputs`
+
+Drops the app server's inputs from a split e2e test file's task.
+It has an effect only when Nx starts the server as a task.
+
+- **Read by**: `@nx/playwright` and `@nx/cypress` (e2e tests only).
+  In files where one of those plugins applies it, the [`@nx/enforce-module-boundaries` lint rule](/docs/kb/enforce-module-boundaries#e2e-tests-that-hash-from-their-imports) also allows bare imports of apps.
+- **Value**: none.
+- **Repeated**: no effect.
+
+```ts
+// apps/shop-e2e/src/checkout.spec.ts
+// @nx-ignore-server-inputs
+import '@myorg/checkout/checkout-page';
+import { test } from '@playwright/test';
+```
+
+If the directive has a value, Nx ignores it and warns:
+
+```text
+apps/shop-e2e/src/checkout.spec.ts: "@nx-ignore-server-inputs" takes no value, so Nx ignores it. Write "// @nx-ignore-server-inputs" alone.
+```
+
+In a Jest or Vitest test file, Nx also ignores it and warns:
+
+```text
+libs/cart/src/cart.spec.ts: "@nx-ignore-server-inputs" is not supported in this test file, so Nx ignores it.
+```
+
+## `@nx-target-name`
+
+Names the target that Nx infers from a script's shebang.
+Without it, the target is named after the file, without the extension.
+When several scripts in a project share a file name, Nx uses each script's path from the project root instead.
+
+- **Read by**: [`@nx/js/node`](/docs/technologies/node/introduction#creating-applications) for scripts with a `node` shebang, and `@nx/js/tsx` for scripts with a `tsx` shebang.
+- **Value**: the target name, such as `serve` or `db:seed`.
+- **Repeated**: Nx uses the first line and warns about the rest.
+
+```ts
+#!/usr/bin/env node
+// @nx-target-name: serve
+```
+
+Put the directive right below the shebang.
+Nx reads only the first 512 bytes of a script, so it misses a directive below a long license header.
+
+Give each script in a project a different name.
+When two scripts have the same name, Nx keeps one target and doesn't warn.
+
+If the name is empty, Nx uses the default name and warns:
+
+```text
+scripts/seed.ts: "@nx-target-name" is empty.
+```
+
+For each extra directive, Nx warns:
+
+```text
+scripts/seed.ts: ignoring the extra "@nx-target-name: reseed" directive.
+```
