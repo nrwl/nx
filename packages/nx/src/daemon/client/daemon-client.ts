@@ -26,7 +26,7 @@ import type {
   SelectAffectedTasksResponse,
   SetNxConsolePreferenceAndInstallResponse,
   UltracacheConfigurationVersion,
-} from '../generated/daemon-messages';
+} from '../message-types/messages';
 
 export type UnregisterCallback = () => void;
 

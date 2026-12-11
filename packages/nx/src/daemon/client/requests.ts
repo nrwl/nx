@@ -13,7 +13,7 @@ import type {
   FileWatcherConfig,
   HashTasksPayload,
   UltracacheConfigurationVersion,
-} from '../generated/daemon-messages';
+} from '../message-types/messages';
 import { shareTaskEnvs } from '../message-types/task-envs';
 
 // Task results get written back onto these task objects as the run

@@ -3,9 +3,11 @@ import { serverLogger } from '../logger';
 import { workspaceRoot } from '../../utils/workspace-root';
 import { getLatestNxTmpPath } from './latest-nx';
 import type { HandlerResult } from './handler-result';
-import type { ConfigureAiAgentsStatusResponse } from '../generated/daemon-messages';
-import type { GetConfigureAiAgentsStatusResponse } from '../generated/message-types/get-configure-ai-agents-status';
-import type { ResetConfigureAiAgentsStatusResponse } from '../generated/message-types/reset-configure-ai-agents-status';
+import type {
+  ConfigureAiAgentsStatusResponse,
+  DaemonResponseOf,
+  ResetConfigureAiAgentsStatusResponse,
+} from '../message-types/messages';
 
 const emptyStatus: ConfigureAiAgentsStatusResponse = {
   fullyConfiguredAgents: [],
@@ -23,7 +25,7 @@ const log = (...messageParts: unknown[]) => {
 };
 
 export async function handleGetConfigureAiAgentsStatus(): Promise<
-  HandlerResult<GetConfigureAiAgentsStatusResponse>
+  HandlerResult<DaemonResponseOf<'GET_CONFIGURE_AI_AGENTS_STATUS'>>
 > {
   if (cachedStatus !== null) {
     log('Returning cached agent configuration status');

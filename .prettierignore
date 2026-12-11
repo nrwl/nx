@@ -58,5 +58,4 @@ packages/nx/src/utils/yarn-syml/syml-grammar.js
 # Generated on Netlify builds; reformatting invalidates the sha256 digests in
 # index.json (see astro-docs/scripts/sync-agent-skills.mjs)
 astro-docs/public/.well-known/agent-skills
-packages/nx/src/daemon/generated
 packages/nx/src/daemon/message-types/__fixtures__

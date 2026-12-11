@@ -13,7 +13,7 @@ import { getUltracacheConfigurationsForVersion } from './ultracache-configuratio
 import { planningContextFor } from './planning-context';
 import { getCachedSerializedProjectGraphPromise } from './project-graph-incremental-recomputation';
 import type { HandlerResult } from './handler-result';
-import type { SelectAffectedTasksResponse } from '../generated/message-types/select-affected-tasks';
+import type { SelectAffectedTasksResponse } from '../message-types/messages';
 
 export async function handleSelectAffectedTasks(
   request: AffectedTasksRequest,

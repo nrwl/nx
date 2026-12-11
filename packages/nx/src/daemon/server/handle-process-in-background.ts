@@ -4,13 +4,13 @@ import { serializeResult } from '../socket-utils';
 import { requireWithNativeJsLoader } from './native-js-loader';
 import type { HandlerResult } from './handler-result';
 import type {
-  ProcessInBackgroundRequest,
-  ProcessInBackgroundResponse,
-} from '../generated/message-types/process-in-background';
+  DaemonRequestOf,
+  DaemonResponseOf,
+} from '../message-types/messages';
 
 export async function handleProcessInBackground(
-  payload: ProcessInBackgroundRequest
-): Promise<HandlerResult<ProcessInBackgroundResponse>> {
+  payload: DaemonRequestOf<'PROCESS_IN_BACKGROUND'>
+): Promise<HandlerResult<DaemonResponseOf<'PROCESS_IN_BACKGROUND'>>> {
   let fn;
   try {
     fn = requireWithNativeJsLoader(

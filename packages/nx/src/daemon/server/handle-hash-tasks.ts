@@ -1,13 +1,14 @@
 import { getCachedSerializedProjectGraphPromise } from './project-graph-incremental-recomputation';
 import { InProcessTaskHasher } from '../../hasher/task-hasher';
 import { readNxJson } from '../../config/configuration';
-import type { HashTasksPayload } from '../generated/daemon-messages';
+import type {
+  DaemonResponseOf,
+  HashTasksPayload,
+} from '../message-types/messages';
 import { getUltracacheConfigurationsForVersion } from './ultracache-configuration-state';
 import { planningContextFor } from './planning-context';
 import { expandTaskEnvs } from '../message-types/task-envs';
 import type { HandlerResult } from './handler-result';
-import type { HashTasksResponse } from '../generated/message-types/hash-tasks';
-import type { HashTasksUpfrontResponse } from '../generated/message-types/hash-tasks-upfront';
 
 /**
  * We use this not to recreated hasher for every hash operation
@@ -41,7 +42,7 @@ async function getHasher(runnerOptions: any): Promise<InProcessTaskHasher> {
 
 export async function handleHashTasks(
   payload: HashTasksPayload
-): Promise<HandlerResult<HashTasksResponse>> {
+): Promise<HandlerResult<DaemonResponseOf<'HASH_TASKS'>>> {
   const hasher = await getHasher(payload.runnerOptions);
   const response = await hasher.hashTasks(
     payload.tasks,
@@ -61,7 +62,7 @@ export async function handleHashTasks(
 
 export async function handleHashTasksUpfront(
   payload: HashTasksPayload
-): Promise<HandlerResult<HashTasksUpfrontResponse>> {
+): Promise<HandlerResult<DaemonResponseOf<'HASH_TASKS_UPFRONT'>>> {
   const hasher = await getHasher(payload.runnerOptions);
   const response = await hasher.hashTasksUpfront(
     payload.tasks,

@@ -2,12 +2,7 @@ import type { Socket } from 'net';
 import { ProgressTopic } from '../../utils/progress-topics';
 import { isOnDaemon } from '../is-on-daemon';
 import { serverLogger } from '../logger';
-import type { EmitLogLevel } from '../generated/daemon-messages';
-import {
-  EMIT_LOG,
-  type EmitLogMessage,
-} from '../generated/message-types/emit-log';
-import { UPDATE_PROGRESS_MESSAGE } from '../generated/message-types/update-progress-message';
+import type { DaemonPushOf, EmitLogLevel } from '../message-types/messages';
 import { isV8SerializerEnabled } from '../is-v8-serializer-enabled';
 import { serializeWithFallback } from '../socket-utils';
 import { writeMessage } from '../../utils/consume-messages-from-socket';
@@ -114,7 +109,7 @@ export function sendProgressMessageToTopic(
   assertOnDaemon('sendProgressMessageToTopic');
   const subscribers = getTopicSubscribers(topic);
   if (!subscribers?.size) return;
-  const payload = { type: UPDATE_PROGRESS_MESSAGE, message };
+  const payload = { type: 'UPDATE_PROGRESS_MESSAGE', message };
   for (const socket of subscribers) {
     writeStreamingMessage(
       socket,
@@ -132,7 +127,11 @@ export function sendEmitLogMessageToTopic(
   assertOnDaemon('sendEmitLogMessageToTopic');
   const subscribers = getTopicSubscribers(topic);
   if (!subscribers?.size) return;
-  const payload: EmitLogMessage = { type: EMIT_LOG, message, level };
+  const payload: DaemonPushOf<'EMIT_LOG'> = {
+    type: 'EMIT_LOG',
+    message,
+    level,
+  };
   for (const socket of subscribers) {
     writeStreamingMessage(socket, payload, 'emit log message to ' + topic);
   }
@@ -154,6 +153,10 @@ export function sendEmitLogMessageToSocket(
   level: EmitLogLevel
 ): void {
   assertOnDaemon('sendEmitLogMessageToSocket');
-  const payload: EmitLogMessage = { type: EMIT_LOG, message, level };
+  const payload: DaemonPushOf<'EMIT_LOG'> = {
+    type: 'EMIT_LOG',
+    message,
+    level,
+  };
   writeStreamingMessage(socket, payload, 'emit log message to socket');
 }

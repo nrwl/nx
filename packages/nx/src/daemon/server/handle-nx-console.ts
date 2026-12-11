@@ -3,16 +3,18 @@ import {
   handleNxConsolePreferenceAndInstall,
 } from './nx-console-operations';
 import type { HandlerResult } from './handler-result';
-import type { NxConsoleStatusResponse } from '../generated/daemon-messages';
-import type { GetNxConsoleStatusResponse } from '../generated/message-types/get-nx-console-status';
-import type { SetNxConsolePreferenceAndInstallResponse } from '../generated/message-types/set-nx-console-preference-and-install';
+import type {
+  DaemonResponseOf,
+  NxConsoleStatusResponse,
+  SetNxConsolePreferenceAndInstallResponse,
+} from '../message-types/messages';
 
 // Module-level state for caching
 let cachedShouldPrompt: boolean | null = null;
 let isComputing = false;
 
 export async function handleGetNxConsoleStatus(): Promise<
-  HandlerResult<GetNxConsoleStatusResponse>
+  HandlerResult<DaemonResponseOf<'GET_NX_CONSOLE_STATUS'>>
 > {
   // Return cached result if available
   if (cachedShouldPrompt !== null) {

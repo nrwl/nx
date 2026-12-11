@@ -6,7 +6,7 @@ import {
 } from '../../utils/consume-messages-from-socket';
 import { workspaceRoot } from '../../utils/workspace-root';
 import { clientLogger } from '../logger';
-import type { DaemonMessage } from '../generated/daemon-messages';
+import type { DaemonMessage } from '../message-types/messages';
 import { serialize } from '../socket-utils';
 
 /** The running daemon cannot serve this client and has to be replaced. */

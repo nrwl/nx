@@ -1,10 +1,12 @@
 import { flushSyncGeneratorChangesToDisk } from './sync-generators';
 import type { HandlerResult } from './handler-result';
-import type { ClearCachedSyncGeneratorChangesResponse } from '../generated/message-types/clear-cached-sync-generator-changes';
+import type { DaemonResponseOf } from '../message-types/messages';
 
 export async function handleFlushSyncGeneratorChangesToDisk(
   generators: string[]
-): Promise<HandlerResult<ClearCachedSyncGeneratorChangesResponse>> {
+): Promise<
+  HandlerResult<DaemonResponseOf<'CLEAR_CACHED_SYNC_GENERATOR_CHANGES'>>
+> {
   const result = await flushSyncGeneratorChangesToDisk(generators);
 
   return {

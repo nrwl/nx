@@ -20,7 +20,7 @@ import {
   type JsonInput,
 } from '../native';
 import { getTaskIOService } from '../tasks-runner/task-io-service';
-import type { UltracacheConfigurationVersion } from '../daemon/generated/daemon-messages';
+import type { UltracacheConfigurationVersion } from '../daemon/message-types/messages';
 
 // Re-export HashInputs from native module for public API
 export { HashInputs };

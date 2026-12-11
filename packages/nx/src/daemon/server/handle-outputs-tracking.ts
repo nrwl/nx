@@ -4,17 +4,13 @@ import {
 } from './outputs-tracking';
 import { EMPTY_RESPONSE, type HandlerResult } from './handler-result';
 import type {
-  OutputsHashesMatchBatchRequest,
-  OutputsHashesMatchBatchResponse,
-} from '../generated/message-types/outputs-hashes-match-batch';
-import type {
-  RecordOutputsHashBatchRequest,
-  RecordOutputsHashBatchResponse,
-} from '../generated/message-types/record-outputs-hash-batch';
+  DaemonRequestOf,
+  DaemonResponseOf,
+} from '../message-types/messages';
 
 export async function handleRecordOutputsHashBatch(
-  payload: RecordOutputsHashBatchRequest
-): Promise<HandlerResult<RecordOutputsHashBatchResponse>> {
+  payload: DaemonRequestOf<'RECORD_OUTPUTS_HASH_BATCH'>
+): Promise<HandlerResult<DaemonResponseOf<'RECORD_OUTPUTS_HASH_BATCH'>>> {
   try {
     recordOutputsHashBatch(payload.data);
     return {
@@ -32,8 +28,8 @@ export async function handleRecordOutputsHashBatch(
 }
 
 export async function handleOutputsHashesMatchBatch(
-  payload: OutputsHashesMatchBatchRequest
-): Promise<HandlerResult<OutputsHashesMatchBatchResponse>> {
+  payload: DaemonRequestOf<'OUTPUTS_HASHES_MATCH_BATCH'>
+): Promise<HandlerResult<DaemonResponseOf<'OUTPUTS_HASHES_MATCH_BATCH'>>> {
   try {
     const results = outputsHashesMatchBatch(payload.data);
     return {

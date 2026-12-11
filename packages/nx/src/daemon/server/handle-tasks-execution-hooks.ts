@@ -6,13 +6,11 @@ import {
   shouldRunPostTasksExecution,
 } from '../../project-graph/plugins/tasks-execution-hooks';
 import { EMPTY_RESPONSE, type HandlerResult } from './handler-result';
-import type { PostTasksExecutionResponse } from '../generated/message-types/post-tasks-execution';
-import type { PreTasksExecutionResponse } from '../generated/message-types/pre-tasks-execution';
-import type { ShouldRunPostTasksExecutionResponse } from '../generated/message-types/should-run-post-tasks-execution';
+import type { DaemonResponseOf } from '../message-types/messages';
 
 export async function handleRunPreTasksExecution(
   context: PreTasksExecutionContext
-): Promise<HandlerResult<PreTasksExecutionResponse>> {
+): Promise<HandlerResult<DaemonResponseOf<'PRE_TASKS_EXECUTION'>>> {
   try {
     const envs = await runPreTasksExecution(context);
     return {
@@ -28,7 +26,7 @@ export async function handleRunPreTasksExecution(
 }
 export async function handleRunPostTasksExecution(
   context: MaybeStubbedPostTasksExecutionContext
-): Promise<HandlerResult<PostTasksExecutionResponse>> {
+): Promise<HandlerResult<DaemonResponseOf<'POST_TASKS_EXECUTION'>>> {
   try {
     await runPostTasksExecution(context);
     return {
@@ -43,7 +41,7 @@ export async function handleRunPostTasksExecution(
   }
 }
 export async function handleShouldRunPostTasksExecution(): Promise<
-  HandlerResult<ShouldRunPostTasksExecutionResponse>
+  HandlerResult<DaemonResponseOf<'SHOULD_RUN_POST_TASKS_EXECUTION'>>
 > {
   try {
     return {

@@ -34,7 +34,7 @@ import type {
   FileWatcherConfig,
   SelectAffectedTasksResponse,
   UltracacheConfigurationVersion,
-} from '../generated/daemon-messages';
+} from '../message-types/messages';
 import { sandboxSocketHint } from '../sandbox-socket-hint';
 import { join } from 'path';
 import {

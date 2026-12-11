@@ -72,9 +72,7 @@ xxhash-rust = { version = '0.8.5', features = ['xxh3', 'xxh64'] }
 vt100-ctt = { git = "https://github.com/JamesHenry/vt100-rust", rev = "b15dc3b0f7db94167a9c584f1d403899c0cc871d", default-features = false }
 serde = "1.0.219"
 serde_json = "1.0.140"
-nx_daemon_protocol = { path = "src/native/crates/daemon-protocol", features = [
-  "napi",
-] }
+strum = { version = "0.28", features = ["derive"] }
 static_assertions = "1.1"
 wrap-ansi = "0.1"
 
@@ -152,7 +150,6 @@ jsonrpsee = { version = "0.25.1", features = [
 crate-type = ['cdylib']
 
 [build-dependencies]
-nx_daemon_protocol = { path = "src/native/crates/daemon-protocol" }
 napi-build = '2.7.0'
 static_vcruntime = '3.0'
 

@@ -4,7 +4,7 @@ import { findMatchingProjects } from '../../../utils/find-matching-projects';
 import { findAllProjectNodeDependencies } from '../../../utils/project-graph-utils';
 import { PromisedBasedQueue } from '../../../utils/promised-based-queue';
 import { serverLogger } from '../../logger';
-import type { FileWatcherConfig } from '../../generated/daemon-messages';
+import type { FileWatcherConfig } from '../../message-types/messages';
 import { sendEmitLogMessageToSocket } from '../client-socket-context';
 import { currentProjectGraph } from '../project-graph-incremental-recomputation';
 import { handleResult } from '../server';

@@ -1,12 +1,12 @@
 import { scheduleProjectGraphRecomputation } from './project-graph-incremental-recomputation';
 import { EMPTY_RESPONSE, type HandlerResult } from './handler-result';
-import type { UpdateWorkspaceContextResponse } from '../generated/message-types/update-workspace-context';
+import type { DaemonResponseOf } from '../message-types/messages';
 
 export async function handleUpdateWorkspaceContext(
   createdFiles: string[],
   updatedFiles: string[],
   deletedFiles: string[]
-): Promise<HandlerResult<UpdateWorkspaceContextResponse>> {
+): Promise<HandlerResult<DaemonResponseOf<'UPDATE_WORKSPACE_CONTEXT'>>> {
   scheduleProjectGraphRecomputation(createdFiles, updatedFiles, deletedFiles);
 
   return {

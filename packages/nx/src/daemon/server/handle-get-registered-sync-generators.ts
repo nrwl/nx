@@ -1,9 +1,9 @@
 import { getCachedRegisteredSyncGenerators } from './sync-generators';
 import type { HandlerResult } from './handler-result';
-import type { GetRegisteredSyncGeneratorsResponse } from '../generated/message-types/get-registered-sync-generators';
+import type { DaemonResponseOf } from '../message-types/messages';
 
 export async function handleGetRegisteredSyncGenerators(): Promise<
-  HandlerResult<GetRegisteredSyncGeneratorsResponse>
+  HandlerResult<DaemonResponseOf<'GET_REGISTERED_SYNC_GENERATORS'>>
 > {
   const syncGenerators = await getCachedRegisteredSyncGenerators();
 

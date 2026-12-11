@@ -25,10 +25,12 @@ import {
   assertNotForeignWorkspaceMessage,
   isDaemonMessage,
 } from '../message-types/daemon-message';
-import type {
-  DaemonMessage,
-  DaemonRequestType,
-} from '../generated/daemon-messages';
+import {
+  isDaemonRequest,
+  type DaemonMessage,
+  type DaemonRequestOf,
+  type DaemonRequestType,
+} from '../message-types/messages';
 import {
   getFullOsSocketPath,
   isWindows,
@@ -51,44 +53,6 @@ import { handleFlushSyncGeneratorChangesToDisk } from './handle-flush-sync-gener
 import { handleForceShutdown } from './handle-force-shutdown';
 import { handleClientEnv } from './handle-client-env';
 import { recordClientFormat } from './client-socket-context';
-import { isClearCachedSyncGeneratorChangesRequest } from '../generated/message-types/clear-cached-sync-generator-changes';
-import { isForceShutdownRequest } from '../generated/message-types/force-shutdown';
-import { isGetConfigureAiAgentsStatusRequest } from '../generated/message-types/get-configure-ai-agents-status';
-import { isGetContextFileDataRequest } from '../generated/message-types/get-context-file-data';
-import { isGetEstimatedTaskTimingsRequest } from '../generated/message-types/get-estimated-task-timings';
-import { isGetFilesInDirectoryRequest } from '../generated/message-types/get-files-in-directory';
-import { isGetFlakyTasksRequest } from '../generated/message-types/get-flaky-tasks';
-import { isGetNxConsoleStatusRequest } from '../generated/message-types/get-nx-console-status';
-import { isGetNxWorkspaceFilesRequest } from '../generated/message-types/get-nx-workspace-files';
-import { isGetPluginCapabilitiesRequest } from '../generated/message-types/get-plugin-capabilities';
-import { isGetRegisteredSyncGeneratorsRequest } from '../generated/message-types/get-registered-sync-generators';
-import { isGetSyncGeneratorChangesRequest } from '../generated/message-types/get-sync-generator-changes';
-import { isGlobRequest } from '../generated/message-types/glob';
-import { isGlobPluginFilesRequest } from '../generated/message-types/glob-plugin-files';
-import { isHashGlobRequest } from '../generated/message-types/hash-glob';
-import { isHashMultiGlobRequest } from '../generated/message-types/hash-multi-glob';
-import { isHashTasksRequest } from '../generated/message-types/hash-tasks';
-import { isHashTasksUpfrontRequest } from '../generated/message-types/hash-tasks-upfront';
-import { isMultiGlobRequest } from '../generated/message-types/multi-glob';
-import { isOutputsHashesMatchBatchRequest } from '../generated/message-types/outputs-hashes-match-batch';
-import { isPingRequest } from '../generated/message-types/ping';
-import { isPostTasksExecutionRequest } from '../generated/message-types/post-tasks-execution';
-import { isPreTasksExecutionRequest } from '../generated/message-types/pre-tasks-execution';
-import { isProcessInBackgroundRequest } from '../generated/message-types/process-in-background';
-import { isRecordOutputsHashBatchRequest } from '../generated/message-types/record-outputs-hash-batch';
-import { isRecordTaskRunsRequest } from '../generated/message-types/record-task-runs';
-import {
-  isRegisterFileWatcherRequest,
-  type RegisterFileWatcherRequest,
-} from '../generated/message-types/register-file-watcher';
-import { isRegisterProjectGraphListenerRequest } from '../generated/message-types/register-project-graph-listener';
-import { isRequestProjectGraphRequest } from '../generated/message-types/request-project-graph';
-import { isRequestShutdownRequest } from '../generated/message-types/request-shutdown';
-import { isResetConfigureAiAgentsStatusRequest } from '../generated/message-types/reset-configure-ai-agents-status';
-import { isSelectAffectedTasksRequest } from '../generated/message-types/select-affected-tasks';
-import { isSetNxConsolePreferenceAndInstallRequest } from '../generated/message-types/set-nx-console-preference-and-install';
-import { isShouldRunPostTasksExecutionRequest } from '../generated/message-types/should-run-post-tasks-execution';
-import { isUpdateWorkspaceContextRequest } from '../generated/message-types/update-workspace-context';
 import type { HandlerResult, RequestResult } from './handler-result';
 import { handleGetFilesInDirectory } from './handle-get-files-in-directory';
 import { handleExpandFilesInput } from './handle-expand-files-input';
@@ -288,30 +252,30 @@ export async function handleMessage(socket: Socket, data: Buffer) {
   }
   resetIfCacheDirectoryMoved();
 
-  if (isPingRequest(payload)) {
+  if (isDaemonRequest(payload, 'PING')) {
     return handleRequest(
       socket,
       payload,
       async () => ({ response: true, description: 'ping' }),
       mode
     );
-  } else if (isRequestProjectGraphRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'REQUEST_PROJECT_GRAPH')) {
     return handleRequest(
       socket,
       payload,
       () => handleRequestProjectGraph(socket),
       mode
     );
-  } else if (isHashTasksRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'HASH_TASKS')) {
     return handleRequest(socket, payload, () => handleHashTasks(payload), mode);
-  } else if (isHashTasksUpfrontRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'HASH_TASKS_UPFRONT')) {
     return handleRequest(
       socket,
       payload,
       () => handleHashTasksUpfront(payload),
       mode
     );
-  } else if (isProcessInBackgroundRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'PROCESS_IN_BACKGROUND')) {
     // The client names the module to run, so its failure says nothing about
     // the daemon's health. Respond, but stay alive for other clients.
     return handleRequest(
@@ -321,147 +285,147 @@ export async function handleMessage(socket: Socket, data: Buffer) {
       mode,
       respondWithError
     );
-  } else if (isRecordOutputsHashBatchRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'RECORD_OUTPUTS_HASH_BATCH')) {
     return handleRequest(
       socket,
       payload,
       () => handleRecordOutputsHashBatch(payload),
       mode
     );
-  } else if (isOutputsHashesMatchBatchRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'OUTPUTS_HASHES_MATCH_BATCH')) {
     return handleRequest(
       socket,
       payload,
       () => handleOutputsHashesMatchBatch(payload),
       mode
     );
-  } else if (isRequestShutdownRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'REQUEST_SHUTDOWN')) {
     return handleRequest(
       socket,
       payload,
       () => handleRequestShutdown(server, numberOfOpenConnections),
       mode
     );
-  } else if (isRegisterFileWatcherRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'REGISTER_FILE_WATCHER')) {
     return handleRegisterFileWatcher(socket, payload, mode);
-  } else if (isRegisterProjectGraphListenerRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'REGISTER_PROJECT_GRAPH_LISTENER')) {
     registeredProjectGraphListenerSockets.push(socket);
     return;
-  } else if (isGlobRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'GLOB')) {
     return handleRequest(
       socket,
       payload,
       () => handleGlob(payload.globs, payload.exclude),
       mode
     );
-  } else if (isMultiGlobRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'MULTI_GLOB')) {
     return handleRequest(
       socket,
       payload,
       () => handleMultiGlob(payload.globs, payload.exclude),
       mode
     );
-  } else if (isGlobPluginFilesRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'GLOB_PLUGIN_FILES')) {
     return handleRequest(
       socket,
       payload,
       () => handleGlobPluginFiles(payload.plugins),
       mode
     );
-  } else if (isGetNxWorkspaceFilesRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'GET_NX_WORKSPACE_FILES')) {
     return handleRequest(
       socket,
       payload,
       () => handleNxWorkspaceFiles(payload.projectRootMap),
       mode
     );
-  } else if (isGetFilesInDirectoryRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'GET_FILES_IN_DIRECTORY')) {
     return handleRequest(
       socket,
       payload,
       () => handleGetFilesInDirectory(payload.dir),
       mode
     );
-  } else if (isGetContextFileDataRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'GET_CONTEXT_FILE_DATA')) {
     return handleRequest(socket, payload, () => handleContextFileData(), mode);
-  } else if (isHashGlobRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'HASH_GLOB')) {
     return handleRequest(
       socket,
       payload,
       () => handleHashGlob(payload.globs, payload.exclude),
       mode
     );
-  } else if (isHashMultiGlobRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'HASH_MULTI_GLOB')) {
     return handleRequest(
       socket,
       payload,
       () => handleHashMultiGlob(payload.globGroups),
       mode
     );
-  } else if (isGetFlakyTasksRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'GET_FLAKY_TASKS')) {
     return handleRequest(
       socket,
       payload,
       () => handleGetFlakyTasks(payload.hashes),
       mode
     );
-  } else if (isGetEstimatedTaskTimingsRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'GET_ESTIMATED_TASK_TIMINGS')) {
     return handleRequest(
       socket,
       payload,
       () => handleGetEstimatedTaskTimings(payload.targets),
       mode
     );
-  } else if (isRecordTaskRunsRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'RECORD_TASK_RUNS')) {
     return handleRequest(
       socket,
       payload,
       () => handleRecordTaskRuns(payload.taskRuns),
       mode
     );
-  } else if (isForceShutdownRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'FORCE_SHUTDOWN')) {
     return handleRequest(
       socket,
       payload,
       () => handleForceShutdown(server),
       mode
     );
-  } else if (isGetSyncGeneratorChangesRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'GET_SYNC_GENERATOR_CHANGES')) {
     return handleRequest(
       socket,
       payload,
       () => handleGetSyncGeneratorChanges(payload.generators),
       mode
     );
-  } else if (isClearCachedSyncGeneratorChangesRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'CLEAR_CACHED_SYNC_GENERATOR_CHANGES')) {
     return handleRequest(
       socket,
       payload,
       () => handleFlushSyncGeneratorChangesToDisk(payload.generators),
       mode
     );
-  } else if (isGetRegisteredSyncGeneratorsRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'GET_REGISTERED_SYNC_GENERATORS')) {
     return handleRequest(
       socket,
       payload,
       () => handleGetRegisteredSyncGenerators(),
       mode
     );
-  } else if (isGetPluginCapabilitiesRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'GET_PLUGIN_CAPABILITIES')) {
     return handleRequest(
       socket,
       payload,
       () => handleGetPluginCapabilities(),
       mode
     );
-  } else if (isSelectAffectedTasksRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'SELECT_AFFECTED_TASKS')) {
     return handleRequest(
       socket,
       payload,
       () => handleSelectAffectedTasks(payload.request, socket),
       mode
     );
-  } else if (isUpdateWorkspaceContextRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'UPDATE_WORKSPACE_CONTEXT')) {
     return handleRequest(
       socket,
       payload,
@@ -473,49 +437,51 @@ export async function handleMessage(socket: Socket, data: Buffer) {
         ),
       mode
     );
-  } else if (isPreTasksExecutionRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'PRE_TASKS_EXECUTION')) {
     return handleRequest(
       socket,
       payload,
       () => handleRunPreTasksExecution(payload.context),
       mode
     );
-  } else if (isPostTasksExecutionRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'POST_TASKS_EXECUTION')) {
     return handleRequest(
       socket,
       payload,
       () => handleRunPostTasksExecution(payload.context),
       mode
     );
-  } else if (isShouldRunPostTasksExecutionRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'SHOULD_RUN_POST_TASKS_EXECUTION')) {
     return handleRequest(
       socket,
       payload,
       () => handleShouldRunPostTasksExecution(),
       mode
     );
-  } else if (isGetNxConsoleStatusRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'GET_NX_CONSOLE_STATUS')) {
     return handleRequest(
       socket,
       payload,
       () => handleGetNxConsoleStatus(),
       mode
     );
-  } else if (isSetNxConsolePreferenceAndInstallRequest(payload)) {
+  } else if (
+    isDaemonRequest(payload, 'SET_NX_CONSOLE_PREFERENCE_AND_INSTALL')
+  ) {
     return handleRequest(
       socket,
       payload,
       () => handleSetNxConsolePreferenceAndInstall(payload.preference),
       mode
     );
-  } else if (isGetConfigureAiAgentsStatusRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'GET_CONFIGURE_AI_AGENTS_STATUS')) {
     return handleRequest(
       socket,
       payload,
       () => handleGetConfigureAiAgentsStatus(),
       mode
     );
-  } else if (isResetConfigureAiAgentsStatusRequest(payload)) {
+  } else if (isDaemonRequest(payload, 'RESET_CONFIGURE_AI_AGENTS_STATUS')) {
     return handleRequest(
       socket,
       payload,
@@ -554,7 +520,7 @@ function handleRequest<K extends DaemonRequestType>(
 
 async function handleRegisterFileWatcher(
   socket: Socket,
-  payload: RegisterFileWatcherRequest,
+  payload: DaemonRequestOf<'REGISTER_FILE_WATCHER'>,
   mode: 'json' | 'v8'
 ) {
   const { registrationId } = payload;

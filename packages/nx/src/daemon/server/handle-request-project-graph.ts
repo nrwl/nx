@@ -4,12 +4,11 @@ import { serializeResult } from '../socket-utils';
 import { serverLogger } from '../logger';
 import { getCachedSerializedProjectGraphPromise } from './project-graph-incremental-recomputation';
 import type { HandlerResult, Serialized } from './handler-result';
-import type { DaemonResponseOf } from '../generated/daemon-messages';
-import type { RequestProjectGraphResponse } from '../generated/message-types/request-project-graph';
+import type { DaemonResponseOf } from '../message-types/messages';
 
 export async function handleRequestProjectGraph(
   socket: Socket
-): Promise<HandlerResult<RequestProjectGraphResponse>> {
+): Promise<HandlerResult<DaemonResponseOf<'REQUEST_PROJECT_GRAPH'>>> {
   try {
     performance.mark('server-connection');
     serverLogger.requestLog('Client Request for Project Graph Received');

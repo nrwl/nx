@@ -1,6 +1,6 @@
 import { isAiAgent } from '../native';
 import { detectAiAgent } from './detect-ai-agent';
-import type { AgentStatusInfo } from '../daemon/generated/daemon-messages';
+import type { AgentStatusInfo } from '../daemon/message-types/messages';
 
 /**
  * Whether to show the "configure-ai-agents is outdated" banner after a task run.
