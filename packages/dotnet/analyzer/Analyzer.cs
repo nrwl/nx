@@ -26,7 +26,8 @@ public static partial class Analyzer
         List<string> projectFiles,
         List<string> directoryFiles,
         string workspaceRoot,
-        PluginOptions pluginOptions)
+        PluginOptions pluginOptions,
+        bool roslynAvailable = true)
     {
         // Index Directory.Build.* / Directory.Solution.* matches by their containing directory
         // (workspace-root-relative, forward-slashed; "." for the workspace root itself). Built
@@ -108,6 +109,8 @@ public static partial class Analyzer
         var evaluationInputs = new SortedSet<string>(StringComparer.Ordinal);
         var restoreMarkers = new SortedDictionary<string, bool>(StringComparer.Ordinal);
         var variantFingerprints = new Dictionary<string, Dictionary<string, string>>();
+        var atomizedRoots = new List<string>();
+        var atomizedExternalSources = new SortedSet<string>(StringComparer.Ordinal);
 
         // Group nodes by project file path to handle multi-targeting projects.
         // Multi-targeting projects (using TargetFrameworks plural) create multiple nodes:
@@ -291,11 +294,25 @@ public static partial class Analyzer
                         directoryBuildInputs,
                         frameworkVariants,
                         variantPlan?.Referenced.Contains(projectPath) == true,
-                        variantPlan?.Selections.GetValueOrDefault(projectPath).Frameworks);
+                        variantPlan?.Selections.GetValueOrDefault(projectPath).Frameworks,
+                        SupportsTestSplitting(
+                            properties, TestRunnerSelection.GlobalJsonSelectsTestingPlatform(projectDirectory)),
+                        // Passed as a callback so the sources are only read and
+                        // parsed for projects that actually opt into splitting.
+                        splitBy => TestClassScanner.Scan(
+                            primaryNode.ProjectInstance!, splitBy, projectDirectory, workspaceRoot,
+                            () => ReferencedSources(primaryNode)),
+                        roslynAvailable);
 
                     // Reuse every grouped inner-build node without re-evaluating MSBuild.
                     var frameworkEvaluations = CollectTargetFrameworkEvaluations(nodes, primaryNode);
                     var dotnetMetadata = DotnetMetadataBuilder.Build(frameworkEvaluations);
+
+                    if (buildResult.DerivedFromSources)
+                    {
+                        atomizedRoots.Add(projectRoot);
+                        atomizedExternalSources.UnionWith(buildResult.ExternalSources);
+                    }
 
                     nodesByFile[relativeProjectFile] = new NxProjectGraphNode
                     {
@@ -340,7 +357,13 @@ public static partial class Analyzer
             RestoreMarkers = restoreMarkers
                 .Select(marker => new RestoreMarker { Path = marker.Key, Restored = marker.Value })
                 .ToList(),
-            VariantFingerprints = variantFingerprints
+            VariantFingerprints = variantFingerprints,
+            // Left null rather than empty when nothing split, so the plugin can
+            // skip hashing C# sources entirely.
+            AtomizedRoots = atomizedRoots.Count > 0 ? atomizedRoots : null,
+            AtomizedExternalSources = atomizedExternalSources.Count > 0
+                ? [.. atomizedExternalSources]
+                : null
         };
     }
 
@@ -407,6 +430,37 @@ public static partial class Analyzer
     /// MSBuild evaluates glob patterns during project loading, so EvaluatedInclude contains
     /// resolved paths even when the original ProjectReference used globs.
     /// </summary>
+    /// <summary>
+    /// The C# sources of every project a node references, directly or not.
+    /// </summary>
+    private static IEnumerable<string> ReferencedSources(ProjectGraphNode node)
+    {
+        var seen = new HashSet<ProjectGraphNode>();
+        var pending = new Queue<ProjectGraphNode>(node.ProjectReferences);
+
+        while (pending.TryDequeue(out var current))
+        {
+            if (!seen.Add(current))
+            {
+                continue;
+            }
+
+            foreach (var reference in current.ProjectReferences)
+            {
+                pending.Enqueue(reference);
+            }
+
+            foreach (var item in current.ProjectInstance.GetItems("Compile"))
+            {
+                var path = item.GetMetadataValue("FullPath");
+                if (path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+                {
+                    yield return path;
+                }
+            }
+        }
+    }
+
     private static List<string> CollectProjectReferences(
         ProjectInstance project,
         string projectPath,
@@ -525,4 +579,43 @@ public static partial class Analyzer
                 CollectPackageReferences(n.ProjectInstance!)))
             .ToList();
     }
+
+    /// <summary>
+    /// Whether a test project can have its tests split into separate tasks.
+    /// </summary>
+    /// <remarks>
+    /// Requires MSTest on Microsoft.Testing.Platform, and <c>dotnet test</c>
+    /// handing the split arguments to it. The platform alone is not enough: its
+    /// <c>--treenode-filter</c> is only registered by frameworks that opt in,
+    /// and MSTest is not one, so the filters use <c>--filter</c>, whose syntax
+    /// comes from MSTest.
+    ///
+    /// <c>dotnet test</c> reaches the platform in one of two ways:
+    /// <c>TestingPlatformDotnetTestSupport</c> in its VSTest mode, or, from the
+    /// .NET 10 SDK, a <c>global.json</c> whose <c>test.runner</c> selects the
+    /// platform. Short of both it routes through the VSTest bridge, which
+    /// accepts the split arguments and ignores them, so every task would
+    /// silently run the whole suite. <c>IsTestingPlatformApplication</c> is no
+    /// evidence either way: MSTest 4 derives it from <c>EnableMSTestRunner</c>.
+    /// </remarks>
+    internal static bool SupportsTestSplitting(
+        EvaluatedProperties properties,
+        bool globalJsonSelectsTestingPlatform)
+    {
+        if (!properties.EnableMSTestRunner)
+        {
+            return false;
+        }
+
+        if (IsExplicitlyFalse(properties, nameof(EvaluatedProperties.TestingPlatformDotnetTestSupport)))
+        {
+            return false;
+        }
+
+        return properties.TestingPlatformDotnetTestSupport ||
+               (globalJsonSelectsTestingPlatform && properties.SdkMajorVersion >= 10);
+    }
+
+    private static bool IsExplicitlyFalse(EvaluatedProperties properties, string name) =>
+        string.Equals(properties.Get(name), "false", StringComparison.OrdinalIgnoreCase);
 }

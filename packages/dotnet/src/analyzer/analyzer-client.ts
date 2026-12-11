@@ -6,6 +6,7 @@ import {
   parseJson,
   workspaceRoot,
   ProjectConfiguration,
+  hashArray,
 } from '@nx/devkit';
 import {
   hashWithWorkspaceContext,
@@ -88,6 +89,23 @@ export interface AnalysisSuccessResult {
   // Each project's variant fingerprints, keyed by framework or `framework|rid`. A refresh
   // whose fingerprints differ means more than the exclusions changed.
   variantFingerprints?: Record<string, Record<string, string>>;
+  /**
+   * Project roots whose targets were derived from C# sources rather than from
+   * project files alone: projects that opted into splitting and ran discovery,
+   * whether or not it produced targets.
+   *
+   * Absent (not empty) when no project ran discovery, both so that output from an older
+   * analyzer still parses and so the common case is trivially detectable.
+   */
+  atomizedRoots?: string[];
+  /**
+   * Workspace-relative paths of sources that fed discovery but sit outside their
+   * project's directory — linked or shared files.
+   *
+   * `atomizedRoots` is hashed as a per-root glob, which by construction cannot
+   * reach these, so they are hashed alongside it.
+   */
+  atomizedExternalSources?: string[];
 }
 export interface RestoreMarker {
   path: string;
@@ -111,6 +129,25 @@ export interface DotNetAnalyzerOptions {
   restoreTargetName?: string;
   publishTargetName?: string;
   packTargetName?: string;
+  /**
+   * Name of the atomized parent target. Undefined disables test splitting
+   * entirely, which is the default.
+   */
+  testCiTargetName?: string;
+  /** Pre-derived group name; the analyzer does not compute one. */
+  testCiGroupName?: string;
+  testCiSplitBy?: 'class' | 'method';
+}
+
+/**
+ * A cached analysis plus the hash of the C# sources it was derived from.
+ *
+ * `sourceHash` is null whenever no project ran discovery, which is both the common case
+ * and the cheap one: no glob hashing is performed on write or on read.
+ */
+interface CachedAnalysis {
+  result: AnalysisSuccessResult;
+  sourceHash: string | null;
 }
 
 interface AnalyzerCache {
@@ -118,12 +155,14 @@ interface AnalyzerCache {
   inputsHash: string;
   result: AnalysisResult;
   sourcesByProject?: Record<string, string>;
+  sourceHash: string | null;
 }
 
 interface PersistedAnalysis {
   result: AnalysisSuccessResult;
   inputsHash: string;
   sourcesByProject: Record<string, string>;
+  sourceHash: string | null;
 }
 
 interface ExclusionRequest {
@@ -201,14 +240,96 @@ async function calculateEvaluationInputsHash(
 const restoredWhenEvaluated = (marker: RestoreMarker) => marker.restored;
 const restoredNow = (marker: RestoreMarker) => existsSync(marker.path);
 
+/**
+ * Joins a project root and a glob pattern, the way `{projectRoot}` inputs are
+ * expanded for ordinary task hashing.
+ */
+function rootGlob(root: string, pattern: string): string {
+  const combined = `${root}/${pattern}`;
+  // Same problem Nx's own {projectRoot} substitution hits in task-hasher.ts:
+  // a workspace-root project's root is ".", and "./**" matches nothing.
+  return combined.startsWith('./') ? combined.slice(2) : combined;
+}
+
+/**
+ * Hash the C# sources of every project that ran test discovery.
+ *
+ * Atomized targets are derived from the test classes and methods declared in a
+ * project's sources, but `calculateProjectFilesHash` only covers project files.
+ * Without this, adding or removing a test would leave the cached analysis in
+ * place and the new test would silently never get a target.
+ *
+ * Returns null when no project ran discovery, which skips the work entirely — the point
+ * being that a workspace which never opts in pays nothing for this.
+ *
+ * All roots go into a single glob group on purpose. The underlying native
+ * implementation walks the whole file list once per group, so grouping per
+ * project root would make this O(roots x files) instead of O(files).
+ */
+async function computeSourceHash(
+  result: AnalysisSuccessResult
+): Promise<string | null> {
+  if (!result.atomizedRoots?.length) {
+    return null;
+  }
+
+  const rootsHash = await hashWithWorkspaceContext(
+    workspaceRoot,
+    result.atomizedRoots.map((root) => rootGlob(root, '**/*.cs'))
+  );
+
+  // Discovery reads MSBuild's Compile items, which can point outside the
+  // project. A linked test file would otherwise change the discovered units
+  // without changing this hash. Hashed by exact path rather than folded into
+  // the glob group above: these are literal paths, not patterns, and one
+  // containing a glob metacharacter (*, !, {, ...) would silently change
+  // which files the group matches.
+  const externalHashes = (result.atomizedExternalSources ?? []).map(
+    (relativePath) => hashFile(join(workspaceRoot, relativePath)) ?? ''
+  );
+
+  return externalHashes.length === 0
+    ? rootsHash
+    : hashArray([rootsHash, ...externalHashes]);
+}
+
+/**
+ * Whether a cached analysis still reflects what is on disk.
+ *
+ * A null `sourceHash` means the analysis did not depend on C# sources, so the
+ * project-files hash the entry is keyed by is already sufficient.
+ */
+async function isSourceHashCurrent(
+  sourceHash: string | null,
+  result: AnalysisSuccessResult
+): Promise<boolean> {
+  if (sourceHash === null) {
+    return true;
+  }
+
+  return sourceHash === (await computeSourceHash(result));
+}
+
+/**
+ * Whether a cached analysis still reflects what is on disk: both the files the
+ * evaluation read and, for projects that split, the sources those targets came
+ * from.
+ */
 async function isStillValid(
-  entry: { result: AnalysisSuccessResult; inputsHash: string } | undefined
+  entry:
+    | {
+        result: AnalysisResult;
+        inputsHash: string;
+        sourceHash: string | null;
+      }
+    | undefined
 ): Promise<boolean> {
   return (
     entry?.result !== undefined &&
     isAnalysisSuccessResult(entry.result) &&
     entry.inputsHash ===
-      (await calculateEvaluationInputsHash(entry.result, restoredNow))
+      (await calculateEvaluationInputsHash(entry.result, restoredNow)) &&
+    (await isSourceHashCurrent(entry.sourceHash, entry.result))
   );
 }
 
@@ -634,6 +755,7 @@ export async function analyzeProjects(
         result,
         inputsHash: reusable.inputsHash,
         sourcesByProject: inventory.sourcesByProject,
+        sourceHash: reusable.sourceHash,
       });
       return result;
     } catch (error) {
@@ -653,10 +775,12 @@ export async function analyzeProjects(
       result,
       restoredWhenEvaluated
     );
+    const sourceHash = await computeSourceHash(result);
     remember({
       result,
       inputsHash,
       sourcesByProject: inventory.sourcesByProject,
+      sourceHash,
     });
     return result;
   } catch (error) {
@@ -675,6 +799,7 @@ export async function analyzeProjects(
       cache = {
         hash: filesHash,
         inputsHash: '',
+        sourceHash: null,
         result: errorResult,
       };
     }
@@ -698,6 +823,7 @@ async function findReusableAnalysis(
       result: cache.result,
       inputsHash: cache.inputsHash,
       sourcesByProject: cache.sourcesByProject,
+      sourceHash: cache.sourceHash,
     };
     if (await isStillValid(entry)) {
       return entry;
