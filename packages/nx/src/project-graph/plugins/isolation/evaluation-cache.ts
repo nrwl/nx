@@ -72,7 +72,8 @@ import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
  *   `createDependencies` call that read which files to process records each
  *   of those it opened by the hash in the file map;
  * - whether each path they checked with `stat` or `access` exists, as what,
- *   and with which permissions;
+ *   and with which permissions, and for a file its fingerprint as if it were
+ *   read, since a `stat` also reports its size and times;
  * - the entry names of every directory they listed, but not those entries'
  *   contents unless they were also read.
  *
@@ -565,8 +566,17 @@ function fingerprintTrace(
     }
   };
 
+  // A stat reports a file's size and times as well as whether it exists, and
+  // the tracers log it as a probe, so a probed file is checked as if read.
+  const probedFiles = [...probed].filter(
+    (path) =>
+      !paths.has(path) &&
+      !written.has(path) &&
+      statSync(path, { throwIfNoEntry: false })?.isFile()
+  );
+
   const inputs: Fingerprints['inputs'] = [];
-  for (const path of [...paths].sort()) {
+  for (const path of [...paths, ...probedFiles].sort()) {
     let fp = '-';
     try {
       const s = statSync(path, { bigint: true });
