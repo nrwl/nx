@@ -37,7 +37,6 @@ import {
 import {
   findStorybookAndBuildTargetsAndCompiler,
   getStorybookVersionToInstall,
-  storybookMajorVersion,
 } from '../../utils/utilities';
 import {
   coreJsVersion,
@@ -67,13 +66,6 @@ export async function configurationGeneratorInternal(
   rawSchema: StorybookConfigureSchema
 ) {
   assertSupportedStorybookVersion(tree);
-
-  const storybookMajor = storybookMajorVersion(tree);
-  if (storybookMajor === 8) {
-    logger.warn(
-      `Support for Storybook 8 is deprecated. Please upgrade to Storybook 9. See https://nx.dev/nx-api/storybook/generators/migrate-9 for more details.`
-    );
-  }
 
   const schema = normalizeSchema(rawSchema);
 
@@ -203,7 +195,7 @@ export async function configurationGeneratorInternal(
     if (minTestRunnerVersion && gte(minTestRunnerVersion, '0.24.0')) {
       // Only the 0.24 line runs on jest 30, whose jest-resolve depends on
       // unrs-resolver and, from 30.5.0, pins a jest-haste-map that depends on
-      // @parcel/watcher. Storybook 8 and 9 select jest 29, which needs neither.
+      // @parcel/watcher. Storybook 9 selects jest 29, which needs neither.
       acknowledgeBuildScripts(tree, detectPackageManager(tree.root), {
         '@parcel/watcher': false,
         'unrs-resolver': false,

@@ -74,7 +74,7 @@ export function addConfigValuesToConfigFile(
   );
 }
 
-// CLI flag names across Storybook v8 / v9 / v10 are identical (verified against
+// CLI flag names across Storybook v9 / v10 are identical (verified against
 // storybook v9 and v10 bundled CLI sources); kept as separate entries so a
 // future divergence per major can be expressed in place.
 const MODERN_STORYBOOK_PROP_MAPPING = {
@@ -99,10 +99,9 @@ const MODERN_STORYBOOK_PROP_MAPPING = {
 
 // `null` marks an option whose flag the Storybook major removed.
 export const STORYBOOK_PROP_MAPPINGS: Record<
-  'v8' | 'v9' | 'v10' | 'v11',
+  'v9' | 'v10' | 'v11',
   Record<string, string | null>
 > = {
-  v8: MODERN_STORYBOOK_PROP_MAPPING,
   v9: MODERN_STORYBOOK_PROP_MAPPING,
   v10: MODERN_STORYBOOK_PROP_MAPPING,
   v11: { ...MODERN_STORYBOOK_PROP_MAPPING, previewUrl: null },

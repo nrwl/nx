@@ -1580,51 +1580,6 @@ describe('@nx/storybook:configuration', () => {
     });
 
     describe('story testing', () => {
-      it('should install a test runner without a Storybook peer on an 8.1 range', async () => {
-        const tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
-        await libraryGenerator(tree, {
-          directory: 'test-ui-lib',
-          bundler: 'none',
-          skipFormat: true,
-        });
-        updateJson(tree, 'package.json', (json) => {
-          json.devDependencies ??= {};
-          json.devDependencies['storybook'] = '~8.1.11';
-          return json;
-        });
-
-        await configurationGenerator(tree, {
-          project: 'test-ui-lib',
-          uiFramework: '@storybook/react-vite',
-        });
-
-        // 0.20+ peers storybook ^8.2, so 8.0/8.1 fall back to the 0.17 line.
-        const { devDependencies } = readJson(tree, 'package.json');
-        expect(devDependencies['@storybook/test-runner']).toBe('^0.17.0');
-      });
-
-      it('should install a test runner compatible with a Storybook 8 caret range', async () => {
-        const tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
-        await libraryGenerator(tree, {
-          directory: 'test-ui-lib',
-          bundler: 'none',
-          skipFormat: true,
-        });
-        updateJson(tree, 'package.json', (json) => {
-          json.devDependencies ??= {};
-          json.devDependencies['storybook'] = '^8.0.0';
-          return json;
-        });
-
-        await configurationGenerator(tree, {
-          project: 'test-ui-lib',
-          uiFramework: '@storybook/react-vite',
-        });
-
-        const { devDependencies } = readJson(tree, 'package.json');
-        expect(devDependencies['@storybook/test-runner']).toBe('^0.21.0');
-      });
-
       it('should install the test runner major that peers storybook 9', async () => {
         const tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
         await libraryGenerator(tree, {
@@ -1647,35 +1602,32 @@ describe('@nx/storybook:configuration', () => {
         expect(devDependencies['@storybook/test-runner']).toBe('^0.23.0');
       });
 
-      it.each(['~8.1.11', '^8.0.0', '9.1.15'])(
-        'should not deny the jest 30 build scripts on storybook %s, whose test runner runs on jest 29',
-        async (storybookRange) => {
-          const tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
-          await libraryGenerator(tree, {
-            directory: 'test-ui-lib',
-            bundler: 'none',
-            skipFormat: true,
-          });
-          updateJson(tree, 'package.json', (json) => {
-            json.devDependencies ??= {};
-            json.devDependencies['storybook'] = storybookRange;
-            return json;
-          });
+      it('should not deny the jest 30 build scripts on storybook 9, whose test runner runs on jest 29', async () => {
+        const tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
+        await libraryGenerator(tree, {
+          directory: 'test-ui-lib',
+          bundler: 'none',
+          skipFormat: true,
+        });
+        updateJson(tree, 'package.json', (json) => {
+          json.devDependencies ??= {};
+          json.devDependencies['storybook'] = '9.1.15';
+          return json;
+        });
 
-          await withPnpm(tree, '11.2.2', () =>
-            configurationGenerator(tree, {
-              project: 'test-ui-lib',
-              uiFramework: '@storybook/react-vite',
-              interactionTests: true,
-            })
-          );
+        await withPnpm(tree, '11.2.2', () =>
+          configurationGenerator(tree, {
+            project: 'test-ui-lib',
+            uiFramework: '@storybook/react-vite',
+            interactionTests: true,
+          })
+        );
 
-          const pnpmWorkspace = tree.read('pnpm-workspace.yaml', 'utf-8');
-          expect(pnpmWorkspace).toMatch(/['"]@swc\/core['"]: false/);
-          expect(pnpmWorkspace).not.toContain('@parcel/watcher');
-          expect(pnpmWorkspace).not.toContain('unrs-resolver');
-        }
-      );
+        const pnpmWorkspace = tree.read('pnpm-workspace.yaml', 'utf-8');
+        expect(pnpmWorkspace).toMatch(/['"]@swc\/core['"]: false/);
+        expect(pnpmWorkspace).not.toContain('@parcel/watcher');
+        expect(pnpmWorkspace).not.toContain('unrs-resolver');
+      });
     });
 
     describe('basic functionalities', () => {

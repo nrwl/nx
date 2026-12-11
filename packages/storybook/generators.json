@@ -25,12 +25,6 @@
       "schema": "./dist/src/generators/convert-to-vitest-addon/schema.json",
       "description": "Move the interaction tests of Storybook projects that use the Vite builder from `@storybook/test-runner` to `@storybook/addon-vitest`."
     },
-    "migrate-8": {
-      "factory": "./dist/src/generators/migrate-8/migrate-8",
-      "schema": "./dist/src/generators/migrate-8/schema.json",
-      "description": "Migrate to Storybook version 8.",
-      "hidden": false
-    },
     "migrate-9": {
       "factory": "./dist/src/generators/migrate-9/migrate-9",
       "schema": "./dist/src/generators/migrate-9/schema.json",

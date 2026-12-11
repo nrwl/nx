@@ -22,7 +22,7 @@ After the upgrade, the generator fixes these configuration issues that would mak
 
 ## Before you migrate
 
-The generator upgrades from Storybook 10. On Storybook 8 or 9, it changes nothing and tells you to run `migrate-10` first, after `migrate-9` on Storybook 8.
+The generator upgrades from Storybook 10. On Storybook 9, it changes nothing and tells you to run `migrate-10` first.
 
 Storybook 11 removed the test runner (`@storybook/test-runner`). If your workspace uses it, the generator first moves your interaction tests to `@storybook/addon-vitest`, as the `@nx/storybook:convert-to-vitest-addon` generator does, then runs the upgrade.
 

@@ -9,8 +9,7 @@ topics:
   - 'Storybook'
 ---
 
-Nx provides migration support for major Storybook versions (8, 9, 10, and 11).
-You can upgrade using Nx built-in migration system or the Storybook CLI directly.
+You can upgrade to Storybook 9, 10, or 11 with Nx migrations or with the Storybook CLI directly.
 
 ## Upgrading with Nx
 
@@ -22,7 +21,6 @@ Run the Storybook migration generator for your target version:
 
 | Generator                                                                   | Command                         | Description             |
 | --------------------------------------------------------------------------- | ------------------------------- | ----------------------- |
-| [migrate-8](/docs/technologies/test-tools/storybook/generators#migrate-8)   | `nx g @nx/storybook:migrate-8`  | Migrate to Storybook 8  |
 | [migrate-9](/docs/technologies/test-tools/storybook/generators#migrate-9)   | `nx g @nx/storybook:migrate-9`  | Migrate to Storybook 9  |
 | [migrate-10](/docs/technologies/test-tools/storybook/generators#migrate-10) | `nx g @nx/storybook:migrate-10` | Migrate to Storybook 10 |
 | [migrate-11](/docs/technologies/test-tools/storybook/generators#migrate-11) | `nx g @nx/storybook:migrate-11` | Migrate to Storybook 11 |
@@ -48,7 +46,7 @@ The migration then fixes two things that make Nx tasks fail on Storybook 11:
 Outside CI, the Storybook upgrade can also install the Storybook skills for AI agents in `.claude/skills` and `.agents/skills`, and list them in `skills-lock.json`.
 It adds a Storybook section to `AGENTS.md`, and to `CLAUDE.md` when that file doesn't import `AGENTS.md`.
 
-If you're on Storybook 9 or earlier, use the migration generators above to reach Storybook 10 first.
+If you're on Storybook 9, use the migration generators above to reach Storybook 10 first.
 
 #### When the migration leaves Storybook on version 10
 
