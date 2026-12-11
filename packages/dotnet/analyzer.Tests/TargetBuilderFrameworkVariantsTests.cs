@@ -73,6 +73,10 @@ public class TargetBuilderFrameworkVariantsTests
         Assert.Empty(publish.Outputs!);
         Assert.Null(publish.Configurations);
         Assert.Equal(new[] { "publish:net10.0", "publish:netstandard2.1" }, publish.DependsOn);
+        var single = publish.Metadata!.SingleCommand!;
+        Assert.Equal("dotnet publish", single.Command);
+        Assert.Equal(new[] { "build:release" }, single.DependsOn);
+        Assert.Null(single.Metadata!.SingleCommand);
         Assert.Equal(new[]
         {
             "publish",

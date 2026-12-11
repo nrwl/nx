@@ -256,8 +256,9 @@ way.
 It also removes every target that runs a skipped one.
 For example, a skipped `build:net8.0:release` takes `test:net8.0:release` and `publish:net8.0`
 with it, because they run with `--no-build`.
-On a multi-targeted project, `publish` only runs the Release framework publish targets, so
-skipping one of them, or the build it runs, removes `publish` too.
+On a multi-targeted project, `publish` runs the Release framework publish targets.
+When the plugin skips one of them, or the build it runs, `publish` runs as a single
+`dotnet publish` with your `publish` settings instead, so a `--framework` you pass keeps working.
 `.env.build` files don't apply to framework targets.
 
 `tfmVariants` defaults to `true`.
@@ -426,8 +427,9 @@ list, and these capabilities:
   An explicit `IsTestProject=false` suppresses the package-reference fallback.
 - `executable` is `true` when `OutputType` is `Exe` or `WinExe`.
 - `packable` reads `IsPackable`, defaulting to `true` when unset.
-- `publishable` reads `IsPublishable`. The .NET SDK sets it to `true` for libraries too, so set
-  `<IsPublishable>false</IsPublishable>` to mark a project as not publishable.
+- `publishable` reads `IsPublishable`.
+  The .NET SDK sets it to `true` for libraries too, so set `<IsPublishable>false</IsPublishable>`
+  to mark a project as not publishable.
 - `tool` reads `PackAsTool`.
 
 Capabilities belong only to each target framework.

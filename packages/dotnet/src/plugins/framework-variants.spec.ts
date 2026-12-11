@@ -612,6 +612,17 @@ describe('TFM variant integration with Nx', () => {
         cache: false,
         dependsOn: [`${target}:net10.0`, `${target}:netstandard2.1`],
         outputs: [],
+        metadata: {
+          singleCommand: {
+            command: 'dotnet publish',
+            options: {
+              cwd: '{projectRoot}',
+              args: ['--no-build', '--configuration', 'Release'],
+            },
+            dependsOn: ['build:release'],
+            cache: true,
+          },
+        },
       };
       return node;
     }
@@ -645,24 +656,33 @@ describe('TFM variant integration with Nx', () => {
       expect(result.targets!['publish:net10.0'].options.nxArgs).toContain(
         '--verbosity minimal'
       );
+      expect(
+        result.targets!.publish.metadata!.singleCommand.options.args
+      ).toEqual(['--verbosity', 'minimal']);
     });
 
-    it('removes the aggregate instead of leaving it empty when the user config rejects its framework publishes', () => {
+    it('runs the user config as the single publish when it rejects the framework publishes', () => {
       const { result, warnings } = merge({
         publish: { options: { args: ['--framework', 'net10.0'] } },
       });
 
-      expect(result.targets!.publish).toBeUndefined();
       expect(result.targets!['publish:net10.0']).toBeUndefined();
+      expect(result.targets!.publish).toEqual(
+        expect.objectContaining({
+          command: 'dotnet publish',
+          dependsOn: ['build:release'],
+          options: { cwd: '{projectRoot}', args: ['--framework', 'net10.0'] },
+        })
+      );
       expect(warnings).toContainEqual(
         expect.stringMatching(
-          /on Debug\/app\. Also removed 'publish' .*tfmVariants: false/
+          /Running 'publish' as a single command .*'publish' still applies your configuration/
         )
       );
-      expect(warnings.join('\n')).not.toMatch(/still applies/);
+      expect(warnings.join('\n')).not.toMatch(/Also removed/);
     });
 
-    it('removes a renamed aggregate along with the framework publishes it runs', () => {
+    it('runs a renamed aggregate as the single publish with the user config', () => {
       const { result } = merge(
         {
           publish: {
@@ -674,7 +694,8 @@ describe('TFM variant integration with Nx', () => {
       );
 
       expect(result.targets!['dist:net10.0']).toBeUndefined();
-      expect(result.targets!.dist).toBeUndefined();
+      expect(result.targets!.dist.command).toBe('dotnet publish');
+      expect(result.targets!.dist.options.args).toEqual(['--self-contained']);
       expect(result.targets!.publish).toBeUndefined();
     });
 
@@ -709,10 +730,11 @@ describe('TFM variant integration with Nx', () => {
         'build:net10.0:release',
         'test:net10.0:release',
         'publish:net10.0',
-        'publish',
       ]) {
         expect(result.targets![name]).toBeUndefined();
       }
+      expect(result.targets!.publish.command).toBe('dotnet publish');
+      expect(result.targets!.publish.dependsOn).toEqual(['build:release']);
       expect(result.targets!['test:net10.0'].dependsOn).toEqual([
         'build:net10.0',
       ]);
@@ -723,7 +745,7 @@ describe('TFM variant integration with Nx', () => {
       const summary = warnings.find((text) => text.startsWith('Skipped '));
       for (const name of [
         "'test:net10.0:release'",
-        "'publish'",
+        "Running 'publish' as a single command",
         "'build' still applies",
       ]) {
         expect(summary).toContain(name);
@@ -785,6 +807,53 @@ describe('TFM variant integration with Nx', () => {
       expect.stringContaining("'lib:build:net9.0' does not exist")
     );
     warn.mockRestore();
+  });
+
+  it('runs an aggregate as its single command when a reference build it needs is gone', () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    const singleCommand = {
+      command: 'dotnet publish',
+      options: { args: ['--framework', 'net9.0'] },
+      dependsOn: ['build:release'],
+    };
+    const lib: ProjectConfiguration = { name: 'lib', root: 'lib', targets: {} };
+    const app: ProjectConfiguration = {
+      name: 'app',
+      root: 'app',
+      targets: {
+        'build:net9.0:release': {
+          command: 'dotnet build {args.nxArgs}',
+          dependsOn: [{ projects: ['lib'], target: 'build:net9.0:release' }],
+          metadata: { variantOf: 'build' },
+        },
+        'publish:net9.0': {
+          command: 'dotnet publish {args.nxArgs}',
+          dependsOn: ['build:net9.0:release'],
+          metadata: { variantOf: 'publish' },
+        },
+        publish: {
+          executor: 'nx:noop',
+          dependsOn: ['publish:net9.0'],
+          metadata: { singleCommand },
+        },
+      },
+    };
+
+    try {
+      removeVariantsWithMissingReferences(
+        [lib, app],
+        structuredClone([lib, app])
+      );
+
+      expect(app.targets).toEqual({ publish: singleCommand });
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "Also removed 'publish:net9.0' because each runs it. Running 'publish' as a single command"
+        )
+      );
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('propagates a removal up a chain listed consumer first', () => {

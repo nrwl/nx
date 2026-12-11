@@ -199,6 +199,42 @@ describe('@nx/dotnet - createNodes', () => {
       ]);
       warn.mockRestore();
     });
+
+    it('keeps the single command an aggregate carries out of the project graph', async () => {
+      const metadata = { description: 'Publish every target framework' };
+      vi.mocked(analyzerClient.analyzeProjects).mockResolvedValue({
+        nodesByFile: {
+          'app/App.csproj': {
+            root: 'app',
+            name: 'app',
+            targets: {
+              'publish:net8.0': {
+                command: 'dotnet publish {args.nxArgs}',
+                metadata: { variantOf: 'publish' },
+              },
+              publish: {
+                executor: 'nx:noop',
+                dependsOn: ['publish:net8.0'],
+                metadata: {
+                  ...metadata,
+                  singleCommand: { command: 'dotnet publish' },
+                },
+              },
+            },
+          },
+        },
+        referencesByRoot: {},
+      });
+
+      const results = await createNodes[1](['app/App.csproj'], undefined, {
+        workspaceRoot: '/workspace',
+        nxJsonConfiguration: {},
+      });
+
+      expect(results[0][1].projects['app'].targets.publish.metadata).toEqual(
+        metadata
+      );
+    });
   });
 
   describe('mergeUserTargetConfigurations', () => {

@@ -14,6 +14,12 @@ public record TargetMetadata
     public string? VariantOf { get; init; }
 
     /// <summary>
+    /// The single command an aggregate replaces. The plugin restores it when a target the
+    /// aggregate runs is removed, and drops it from the project graph otherwise.
+    /// </summary>
+    public Target? SingleCommand { get; init; }
+
+    /// <summary>
     /// Human-readable description of what the target does.
     /// </summary>
     public string? Description { get; init; }

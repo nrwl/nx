@@ -278,15 +278,17 @@ public static partial class TargetBuilder
         }
         else if (releaseLeaves.Count > 0)
         {
+            var single = targets[options.PublishTargetName];
             targets[options.PublishTargetName] = new Target
             {
                 Executor = "nx:noop",
                 Cache = false,
                 DependsOn = releaseLeaves.ToArray(),
                 Outputs = [],
-                Metadata = targets[options.PublishTargetName].Metadata! with
+                Metadata = single.Metadata! with
                 {
-                    Description = "Publish every target framework in Release"
+                    Description = "Publish every target framework in Release",
+                    SingleCommand = single
                 }
             };
         }

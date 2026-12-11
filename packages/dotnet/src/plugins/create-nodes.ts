@@ -206,6 +206,7 @@ export function mergeUserTargetConfigurations(
     if (hasUserConfig) {
       const skipped: string[] = [];
       const dependents: string[] = [];
+      const restored: string[] = [];
       for (const [name, variant] of Object.entries(mergedTargets)) {
         if (
           !mergedTargets[name] ||
@@ -223,7 +224,9 @@ export function mergeUserTargetConfigurations(
             `${(e as Error).message} Skipping '${name}' on ${node.root}.`
           );
           skipped.push(name);
-          dependents.push(...removeWithDependents(mergedTargets, name));
+          const removal = removeWithDependents(mergedTargets, name);
+          dependents.push(...removal.removed);
+          restored.push(...removal.restored);
         }
       }
       if (skipped.length > 0) {
@@ -238,6 +241,8 @@ export function mergeUserTargetConfigurations(
             `Skipped ${quoteList(skipped)} on ${node.root}.`,
             dependents.length > 0 &&
               `Also removed ${quoteList(dependents)} because each runs a skipped target.`,
+            restored.length > 0 &&
+              `Running ${quoteList(restored)} as a single command because each ran a skipped target.`,
             kept
               ? `'${actualTargetName}' still applies your configuration.`
               : `Set tfmVariants: false to run '${actualTargetName}' as a single command with your configuration.`,
@@ -260,11 +265,18 @@ export function mergeUserTargetConfigurations(
     // Merge user config with generated target if user config is provided
     if (hasUserConfig && generatedTarget.executor === 'nx:noop') {
       // An aggregate runs nothing itself, so only its graph-facing fields take user config.
+      const singleCommand = generatedTarget.metadata?.singleCommand;
       mergedTargets[actualTargetName] = {
         ...generatedTarget,
         metadata: {
           ...generatedTarget.metadata,
           ...userSpecifiedConfig.metadata,
+          ...(singleCommand && {
+            singleCommand: mergeTargetConfigurations(
+              userSpecifiedConfig as TargetConfiguration,
+              singleCommand
+            ),
+          }),
         },
         dependsOn: [
           ...(generatedTarget.dependsOn ?? []),
@@ -366,12 +378,17 @@ export function removeVariantsWithMissingReferences(
     if (missing.length === 0) {
       continue;
     }
-    const dependents = removeWithDependents(targets, name);
+    const { removed: dependents, restored } = removeWithDependents(
+      targets,
+      name
+    );
     logger.warn(
       [
         `Skipping '${name}' on ${node.root} because ${quoteList(missing)} does not exist.`,
         dependents.length > 0 &&
           `Also removed ${quoteList(dependents)} because each runs it.`,
+        restored.length > 0 &&
+          `Running ${quoteList(restored)} as a single command because each ran it.`,
       ]
         .filter(Boolean)
         .join(' ')
@@ -406,12 +423,13 @@ function removeTarget(
  * Removes `name` and every target in this project that runs it, directly or
  * through another removed target. Variants built with `--no-build` and
  * aggregates over variants would otherwise succeed without the work they need.
- * Returns the dependents it removed.
+ * An aggregate that carries the single command it replaces gets that command back
+ * instead, because that command runs none of the variants.
  */
 function removeWithDependents(
   targets: Record<string, TargetConfiguration>,
   name: string
-): string[] {
+): { removed: string[]; restored: string[] } {
   const dependents = Object.entries(targets)
     .filter(([, target]) =>
       target.dependsOn?.some((dependency) =>
@@ -424,11 +442,29 @@ function removeWithDependents(
     )
     .map(([dependent]) => dependent);
   removeTarget(targets, name);
-  return dependents.flatMap((dependent) =>
-    targets[dependent]
-      ? [dependent, ...removeWithDependents(targets, dependent)]
-      : []
-  );
+  const result = { removed: [] as string[], restored: [] as string[] };
+  for (const dependent of dependents) {
+    const singleCommand = targets[dependent]?.metadata?.singleCommand;
+    if (singleCommand) {
+      targets[dependent] = singleCommand;
+      result.restored.push(dependent);
+    } else if (targets[dependent]) {
+      const nested = removeWithDependents(targets, dependent);
+      result.removed.push(dependent, ...nested.removed);
+      result.restored.push(...nested.restored);
+    }
+  }
+  return result;
+}
+
+/** Drops the single commands that surviving aggregates carried for {@link removeWithDependents}. */
+function dropSingleCommands(node: ProjectConfiguration): void {
+  for (const [name, target] of Object.entries(node.targets ?? {})) {
+    if (target.metadata?.singleCommand) {
+      const { singleCommand, ...metadata } = target.metadata;
+      node.targets![name] = { ...target, metadata };
+    }
+  }
 }
 
 function quoteList(names: string[]): string {
@@ -785,6 +821,9 @@ export const createNodes: CreateNodes<DotNetPluginOptions> = [
         [...mergedNodes.values()],
         Object.values(nodesByFile)
       );
+      for (const node of mergedNodes.values()) {
+        dropSingleCommands(node);
+      }
 
       // Return array of [configFile, result] tuples
       return configFilePaths.map((configFile) => {
