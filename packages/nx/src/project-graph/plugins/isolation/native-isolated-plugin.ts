@@ -59,7 +59,7 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
     );
     const loadSentAt = performance.now();
     try {
-      instance.setupHooks(await instance.host.load(instance.spawn()));
+      instance.setupHooks(await instance.host.load(instance.workerSpawn()));
     } catch (e) {
       throw toPluginError(e);
     } finally {
@@ -116,10 +116,10 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
 
   /** A fresh spawn when the host has no worker up to answer the next call. */
   private respawn(): PluginWorkerSpawn | undefined {
-    return this.host.alive ? undefined : this.spawn();
+    return this.host.alive ? undefined : this.workerSpawn();
   }
 
-  private spawn(): PluginWorkerSpawn {
+  private workerSpawn(): PluginWorkerSpawn {
     return pluginWorkerSpawn(
       this.name,
       this.root,
@@ -184,7 +184,7 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
         if (e?.code !== PluginHostErrorCode.PluginWorkerNeedsSpawn) {
           throw e;
         }
-        return send(this.spawn());
+        return send(this.workerSpawn());
       });
       return result ?? withdrawn;
     } catch (e) {
