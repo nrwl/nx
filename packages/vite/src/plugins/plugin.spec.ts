@@ -4,11 +4,17 @@ import { createNodesV2 } from './plugin';
 import { loadViteDynamicImport } from '../utils/executor-utils';
 import { isUsingTsSolutionSetup } from '@nx/js/internal';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
+import { emitPluginWorkerLog } from '@nx/devkit/internal';
 
 vi.mock('../utils/executor-utils', () => ({
   loadViteDynamicImport: vi.fn().mockResolvedValue({
     resolveConfig: vi.fn().mockResolvedValue({}),
   }),
+}));
+
+vi.mock('@nx/devkit/internal', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internal')),
+  emitPluginWorkerLog: vi.fn(),
 }));
 
 vi.mock('@nx/js/internal', async () => ({
@@ -189,6 +195,29 @@ describe('@nx/vite/plugin', () => {
         expect(nodes[0][1].projects['.'].targets.typecheck).toBeUndefined();
       }
     );
+
+    it('should warn that the tsgo compiler is deprecated', async () => {
+      vi.mocked(emitPluginWorkerLog).mockClear();
+
+      await createNodesFunction(
+        ['vite.config.ts'],
+        { compiler: 'tsc' },
+        context
+      );
+      expect(emitPluginWorkerLog).not.toHaveBeenCalled();
+
+      await createNodesFunction(
+        ['vite.config.ts'],
+        { compiler: 'tsgo' },
+        context
+      );
+      expect(emitPluginWorkerLog).toHaveBeenCalledWith(
+        'warn',
+        expect.stringContaining(
+          'The "tsgo" compiler of @nx/vite/plugin is deprecated and will be removed in Nx 25.'
+        )
+      );
+    });
 
     it('should infer a vue-tsc --noEmit typecheck for Vue projects when not using TS solution setup', async () => {
       (loadViteDynamicImport as Mock).mockResolvedValueOnce({

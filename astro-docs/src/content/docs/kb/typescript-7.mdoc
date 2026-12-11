@@ -77,3 +77,30 @@ nx affected -t e2e
 ```
 
 Run your full validation suite before committing the dependency change. This catches API-dependent tooling that still requires TypeScript 6.0 while retaining TypeScript 7.0 for the tasks that can use it.
+
+## Switch from the `tsgo` compiler
+
+If your workspace sets `compiler: 'tsgo'` on `@nx/js/typescript`, switch it to TypeScript 7.0.
+Nx 22.2 added that option so tasks could run the native compiler from `@typescript/native-preview`
+before TypeScript 7.0 was released.
+TypeScript 7.0 ships that compiler as `tsc`, `@typescript/native-preview` published its last build
+in July 2026, and Nx 25 removes the `tsgo` value.
+
+To switch:
+
+1. [Install TypeScript 6.0 and TypeScript 7.0](#install-typescript-60-and-typescript-70) side by side.
+1. Remove `compiler` from the `@nx/js/typescript` options in `nx.json`, so the tasks run `tsc`.
+1. If `@nx/vite/plugin` sets `compiler: 'tsgo'`, change it to `tsc`.
+1. If nothing else in your workspace uses `tsgo`, remove `@typescript/native-preview` from your
+   dependencies.
+1. Run the `typecheck` and `build` tasks and confirm they pass.
+
+When you update to Nx 24.2 with `nx migrate`, a migration changes the `@nx/vite/plugin` option to
+`tsc`.
+It doesn't change the `@nx/js/typescript` option.
+
+The `typecheck` and `build` tasks look for `tsc` in the project's `node_modules/.bin` first, then
+in the `node_modules/.bin` of each parent directory.
+If a project's own `package.json` depends on TypeScript 6.0 as `typescript`, the package manager
+can install a `tsc` for it there, and that project's tasks then run TypeScript 6.0.
+Use the same `typescript` alias in that project's `package.json`.

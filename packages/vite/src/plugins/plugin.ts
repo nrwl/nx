@@ -6,6 +6,7 @@ import {
   hashObject,
   workspaceDataDirectory,
   retryOnRequireEsmRace,
+  emitPluginWorkerLog,
 } from '@nx/devkit/internal';
 import {
   CreateNodesContext,
@@ -50,9 +51,10 @@ export interface VitePluginOptions {
   /**
    * The compiler used to typecheck Vue projects. Defaults to `vue-tsc` when the
    * `vite:vue` plugin is detected. Set `vue-tsc` to force the target when
-   * detection misses your setup, or `tsc`, `tsgo`, or `tsrs` to skip it and rely on
-   * `@nx/js/typescript`.
+   * detection misses your setup, or `tsc` or `tsrs` to skip it and rely on
+   * `@nx/js/typescript`. `tsgo` does the same and will be removed in Nx 25.
    */
+  // TODO(v25): remove the deprecated `tsgo` compiler.
   compiler?: 'tsc' | 'tsgo' | 'tsrs' | 'vue-tsc';
   watchDepsTargetName?: string;
   buildDepsTargetName?: string;
@@ -612,6 +614,14 @@ function normalizeOutputPath(
 function normalizeOptions(
   options: VitePluginOptions | undefined
 ): NormalizedVitePluginOptions {
+  // TODO(v25): remove with the deprecated `tsgo` compiler.
+  // `logger.warn` would only reach the daemon log when the daemon runs.
+  if (options?.compiler === 'tsgo') {
+    emitPluginWorkerLog(
+      'warn',
+      'The "tsgo" compiler of @nx/vite/plugin is deprecated and will be removed in Nx 25. Set "compiler" to "tsc" instead, which infers the same targets.'
+    );
+  }
   return Object.assign(options ?? {}, {
     buildTargetName: options?.buildTargetName ?? 'build',
     serveTargetName: options?.serveTargetName ?? 'serve',

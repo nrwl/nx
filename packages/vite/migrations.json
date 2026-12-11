@@ -85,6 +85,12 @@
       "implementation": "./dist/src/migrations/update-24-0-0/add-ready-signal-plugin",
       "prompt": "./dist/src/migrations/update-24-0-0/finish-ready-signal-plugin.md",
       "documentation": "./dist/src/migrations/update-24-0-0/add-ready-signal-plugin.md"
+    },
+    "update-24-2-0-replace-tsgo-compiler": {
+      "version": "24.2.0-beta.5",
+      "description": "Replaces the deprecated `compiler: 'tsgo'` option of `@nx/vite/plugin` with `compiler: 'tsc'` in `nx.json`, which infers the same targets.",
+      "implementation": "./dist/src/migrations/update-24-2-0/replace-tsgo-compiler",
+      "documentation": "./dist/src/migrations/update-24-2-0/replace-tsgo-compiler.md"
     }
   },
   "packageJsonUpdates": {
