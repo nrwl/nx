@@ -50,6 +50,7 @@
   },
   "generators": "./generators.json",
   "executors": "./executors.json",
+  "nx-plugins": "./nx-plugin.json",
   "exports": {
     ".": {
       "@nx/nx-source": "./index.ts",

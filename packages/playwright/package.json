@@ -70,6 +70,7 @@
   },
   "homepage": "https://nx.dev",
   "executors": "./executors.json",
+  "nx-plugins": "./nx-plugin.json",
   "generators": "./generators.json",
   "nx-migrations": {
     "migrations": "./migrations.json",
