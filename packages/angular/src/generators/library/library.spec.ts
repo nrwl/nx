@@ -295,6 +295,38 @@ describe('lib', () => {
       expect(libPackageJson.private).toBe(true);
     });
 
+    // The CLI passes the schema default `skipModule: false` to standalone libraries too.
+    it.each([
+      {
+        scenario: 'a standalone library',
+        opts: { standalone: true, skipModule: false },
+        peers: ['@angular/core'],
+      },
+      {
+        scenario: 'a standalone library with routing',
+        opts: { standalone: true, skipModule: false, routing: true },
+        peers: ['@angular/core', '@angular/router'],
+      },
+      {
+        scenario: 'an NgModule library',
+        opts: { standalone: false },
+        peers: ['@angular/common', '@angular/core'],
+      },
+      {
+        scenario: 'an NgModule library without the module',
+        opts: { standalone: false, skipModule: true },
+        peers: ['@angular/core'],
+      },
+    ])(
+      'should declare the Angular packages $scenario imports as peer dependencies',
+      async ({ opts, peers }) => {
+        await runLibraryGeneratorWithOpts({ buildable: true, ...opts });
+
+        const { peerDependencies } = readJson(tree, 'my-lib/package.json');
+        expect(Object.keys(peerDependencies).sort()).toEqual(peers);
+      }
+    );
+
     it('should build a buildable library with the library builder', async () => {
       await runLibraryGeneratorWithOpts({
         directory: 'my-dir/my-lib',
@@ -1776,6 +1808,20 @@ describe('lib', () => {
           export default eslintConfig;
           "
         `);
+      });
+
+      it('should ignore the vitest-analog vite config and test setup in dependency checks', async () => {
+        await runLibraryGeneratorWithOpts({
+          linter: 'eslint',
+          buildable: true,
+          unitTestRunner: UnitTestRunner.VitestAnalog,
+        });
+
+        const eslintConfig = tree.read('my-lib/eslint.config.mjs', 'utf-8');
+        expect(eslintConfig).toContain(
+          '"{projectRoot}/vite.config.{js,ts,mjs,mts}"'
+        );
+        expect(eslintConfig).toContain('"{projectRoot}/src/test-setup.ts"');
       });
     });
 
