@@ -244,6 +244,9 @@ describe('@nx/rspack', () => {
                     "dependsOn": [
                       "build-deps",
                     ],
+                    "readyWhen": {
+                      "signal": true,
+                    },
                   },
                 },
               },

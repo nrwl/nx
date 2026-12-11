@@ -18,6 +18,7 @@ import {
 import { basename, dirname, extname, join, posix } from 'node:path';
 import { getShebangLine, parseShebang, type Shebang } from './shebang';
 import { parseTargetName } from './target-name';
+import { nxVersion } from '../../utils/versions';
 
 export interface ScriptPluginOptions {
   /** Runs claimed scripts in watch mode as continuous targets. Defaults to `true`. */
@@ -70,7 +71,8 @@ export function createScriptNodes<T extends ScriptPluginOptions>(
       const cache = new PluginCache<ScriptTargets>(
         join(
           workspaceDataDirectory,
-          `${definition.cacheName}-${hashObject(options ?? {})}.hash`
+          // Targets change between versions without the project's files changing.
+          `${definition.cacheName}-${hashObject([options ?? {}, nxVersion])}.hash`
         )
       );
       try {

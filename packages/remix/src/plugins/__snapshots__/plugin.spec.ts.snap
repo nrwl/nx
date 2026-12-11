@@ -98,6 +98,9 @@ exports[`@nx/remix/plugin > Remix Classic Compiler > non-root project > should c
               "dependsOn": [
                 "build-deps",
               ],
+              "readyWhen": {
+                "signal": true,
+              },
             },
           },
         },
@@ -205,6 +208,9 @@ exports[`@nx/remix/plugin > Remix Classic Compiler > non-root project > should i
               "dependsOn": [
                 "build-deps",
               ],
+              "readyWhen": {
+                "signal": true,
+              },
             },
           },
         },
@@ -406,6 +412,9 @@ exports[`@nx/remix/plugin > Remix Vite Compiler > non-root project > should crea
               "dependsOn": [
                 "build-deps",
               ],
+              "readyWhen": {
+                "signal": true,
+              },
             },
           },
         },

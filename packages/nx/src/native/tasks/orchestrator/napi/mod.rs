@@ -407,6 +407,7 @@ impl TaskOrchestrator {
             ready_producers: readiness.ready_producers,
             producer_ready_whens,
             waited_producers: readiness.waited_producers,
+            continuous_dependencies: readiness.continuous_dependencies,
             ready_url_producers: readiness.ready_url_producers,
             live_pids: LivePids::default(),
             tui: tui.clone(),

@@ -808,6 +808,9 @@ describe('@nx/vite/plugin', () => {
                       "dependsOn": [
                         "build-deps",
                       ],
+                      "readyWhen": {
+                        "signal": true,
+                      },
                     },
                   },
                 },

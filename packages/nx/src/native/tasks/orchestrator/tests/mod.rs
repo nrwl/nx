@@ -153,6 +153,7 @@ struct FakeHost {
     probed_producers: HashMap<String, Vec<String>>,
     ready_url_producers: HashSet<String>,
     waited_producers: HashSet<String>,
+    continuous_dependencies: HashSet<String>,
     producer_ready_whens: HashMap<String, ProducerReadyWhen>,
     fork_argv: Vec<String>,
     /// Whether there is a TUI, whose hooks Rust calls into `tui_log`
@@ -491,6 +492,7 @@ fn orchestrator_with(
         probed_producers: host.probed_producers.clone(),
         ready_url_producers: host.ready_url_producers.clone(),
         waited_producers: host.waited_producers.clone(),
+        continuous_dependencies: host.continuous_dependencies.clone(),
         producer_ready_whens: host.producer_ready_whens.clone(),
         batch_worker: host.batch_worker.clone(),
         ..Default::default()

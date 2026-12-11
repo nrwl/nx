@@ -299,6 +299,11 @@ fn reads_readiness_from_the_full_graph() {
         r.ready_url_producers,
         HashSet::from(["app:signal".to_string()])
     );
+    // Any continuous edge, waited for or not
+    assert_eq!(
+        r.continuous_dependencies,
+        HashSet::from(["app:signal", "app:port", "app:plain", "app:other"].map(String::from))
+    );
     // `readyWhen` counts only on a continuous task
     assert!(r.ready_when(&task("app:signal", false)).is_none());
     assert!(r.ready_when(&task("app:signal", true)).is_some());

@@ -13,6 +13,7 @@ import {
   DaemonModeMismatchError,
   VersionMismatchError,
 } from '../../daemon/client/daemon-socket-messenger';
+import { emitReadySignal } from '../../tasks-runner/readiness/ready-signal';
 import { output } from '../../utils/output';
 import { quoteShellArg } from '../../utils/shell-quoting';
 import { watch } from './watch';
@@ -20,15 +21,87 @@ import { watch } from './watch';
 vi.mock('child_process', { spy: true });
 vi.mock('../../daemon/client', () => ({
   daemonClient: {
-    enabled: () => true,
+    enabled: vi.fn(() => true),
     registerFileWatcher: vi.fn(),
   },
+}));
+vi.mock('../../tasks-runner/readiness/ready-signal', () => ({
+  emitReadySignal: vi.fn(),
 }));
 vi.mock('../../daemon/client/ts-client', () => ({
   WatcherFailedError: class extends Error {},
 }));
 
 describe('watch', () => {
+  beforeEach(() => {
+    vi.mocked(emitReadySignal).mockClear();
+  });
+
+  it('signals ready once the daemon has registered the watcher', async () => {
+    let register: () => void;
+    vi.mocked(daemonClient.registerFileWatcher).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          register = () => resolve(() => {});
+        })
+    );
+
+    watch({ all: true, command: 'echo' });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(emitReadySignal).not.toHaveBeenCalled();
+
+    register();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(emitReadySignal).toHaveBeenCalled();
+  });
+
+  describe('without the daemon', () => {
+    beforeEach(() => {
+      vi.mocked(daemonClient.enabled).mockReturnValueOnce(false);
+      vi.spyOn(output, 'error').mockImplementation(() => {});
+      vi.spyOn(output, 'warn').mockImplementation(() => {});
+      vi.spyOn(process, 'exit').mockImplementation((code) => {
+        throw new Error(`exit ${code}`);
+      });
+    });
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+
+    it('exits with an error', async () => {
+      vi.stubEnv('NX_TASK_TARGET_PROJECT', 'app');
+      vi.stubEnv('NX_CONTINUOUS_DEPENDENCY', undefined);
+
+      await expect(watch({ all: true, command: 'echo' })).rejects.toThrow(
+        'exit 1'
+      );
+    });
+
+    it('exits with an error when asked for an initial run', async () => {
+      vi.stubEnv('NX_CONTINUOUS_DEPENDENCY', 'true');
+
+      await expect(
+        watch({ all: true, command: 'echo', initialRun: true })
+      ).rejects.toThrow('exit 1');
+    });
+
+    it('stays alive when another task depends on it', async () => {
+      vi.stubEnv('NX_CONTINUOUS_DEPENDENCY', 'true');
+      vi.useFakeTimers();
+
+      const settled = vi.fn();
+      watch({ all: true, command: 'echo' }).then(settled, settled);
+      await Promise.resolve();
+
+      expect(settled).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(1);
+      expect(emitReadySignal).toHaveBeenCalled();
+    });
+  });
+
   it('runs each project once per batch and coalesces changes received while commands run', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'nx-watch-commands '));
     const releaseFile = join(directory, 'release');

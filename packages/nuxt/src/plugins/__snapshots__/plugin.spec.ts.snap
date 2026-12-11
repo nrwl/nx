@@ -111,6 +111,9 @@ exports[`@nx/nuxt/plugin > not root project > should create nodes 1`] = `
               "dependsOn": [
                 "build-deps",
               ],
+              "readyWhen": {
+                "signal": true,
+              },
             },
           },
         },
@@ -231,6 +234,9 @@ exports[`@nx/nuxt/plugin > root project > should create nodes 1`] = `
               "dependsOn": [
                 "build-deps",
               ],
+              "readyWhen": {
+                "signal": true,
+              },
             },
           },
         },
