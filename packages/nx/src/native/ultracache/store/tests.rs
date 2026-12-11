@@ -101,36 +101,40 @@ fn legacy_imports_share_lists_and_each_version_stays_pinned() {
 fn reads_pre_dictionary_json_rows_and_reports_corruption() {
     let dir = tempfile::tempdir().unwrap();
     let db = store(&dir);
+    let pin = current_timestamp_millis() - 1000;
     let conn = db.db.lock().unwrap();
-    conn.execute("INSERT INTO io_snapshot_versions VALUES ('head', 3, 3)", [])
-        .unwrap();
+    conn.execute(
+        "INSERT INTO io_snapshot_versions VALUES ('head', ?1, 3)",
+        [pin],
+    )
+    .unwrap();
     for (task, row) in [
         ("a", r#"{"commit":"parent","inputs":["a","shared"]}"#),
         ("b", r#"{"commit":"head","inputs":["shared"]}"#),
         ("bad", "{"),
     ] {
         conn.execute(
-            "INSERT INTO io_snapshot_entries VALUES ('head', 3, ?1, ?2)",
-            params![task, row],
+            "INSERT INTO io_snapshot_entries VALUES ('head', ?1, ?2, ?3)",
+            params![pin, task, row],
         )
         .unwrap();
     }
     drop(conn);
     let old = db.get("head".into()).unwrap();
-    assert_eq!(old.resolution().fetched_at, 3);
+    assert_eq!(old.resolution().fetched_at, pin);
     let first = old.entries_for(&["a"]).unwrap();
     let next = old.entries_for(&["b"]).unwrap();
     assert!(Arc::ptr_eq(&first["a"][1], &next["b"][0]));
     assert!(old.entries_for(&["bad"]).is_err());
     let fresh = import(&db, "head", "{}").unwrap();
-    assert!(fresh.resolution().fetched_at > 3);
-    assert!(db.get_version("head".into(), 3).is_some());
+    assert!(fresh.resolution().fetched_at > pin);
+    assert!(db.get_version("head".into(), pin).is_some());
     db.db
         .lock()
         .unwrap()
         .execute("UPDATE io_snapshot_versions SET tasks = 'bad'", [])
         .unwrap();
-    assert!(db.get_version("head".into(), 3).is_none());
+    assert!(db.get_version("head".into(), pin).is_none());
     assert!(db.get("head".into()).is_some());
 }
 
@@ -220,6 +224,172 @@ fn imports_a_large_mixed_bundle_once_and_reopens_only_the_requested_globs() {
 }
 
 #[test]
+fn importing_a_commits_newest_bundle_again_reuses_it_without_reading_its_objects() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = store(&dir);
+    let config = br#"{"inputs":["a"],"outputs":[]}"#;
+    let id = object(&dir, config);
+    let manifest = |updated_at: u32| {
+        json!({"enabled":true,"updatedAt":updated_at,
+        "tasks":{"p":task(&id)},"artifacts":{&id:{"sizeBytes":config.len()}}})
+    };
+    let pin = |manifest: &Json| {
+        import_files(&db, &dir, manifest)
+            .unwrap()
+            .resolution()
+            .fetched_at
+    };
+    let first = pin(&manifest(1));
+    fs::remove_file(dir.path().join(format!("{id}.json"))).unwrap();
+    let again = import_files(&db, &dir, &manifest(1)).unwrap();
+    assert_eq!(again.resolution().fetched_at, first);
+    assert_eq!(again.resolution().tasks, 1);
+    assert!(import_files(&db, &dir, &manifest(2)).is_err());
+    let path = dir.path().join("manifest.json");
+    let other_commit = |db: &UltracacheConfigurationStore| {
+        db.import_files(
+            "other".into(),
+            path.to_str().unwrap().into(),
+            dir.path().to_str().unwrap().into(),
+        )
+    };
+    fs::write(&path, serde_json::to_vec(&manifest(1)).unwrap()).unwrap();
+    assert!(other_commit(&db).is_err());
+    object(&dir, config);
+    assert!(other_commit(&db).is_ok());
+
+    let second = pin(&manifest(2));
+    assert!(second > first);
+    let third = pin(&manifest(1));
+    assert!(third > second);
+    assert_eq!(pin(&manifest(1)), third);
+    db.db
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO io_snapshot_versions VALUES ('head', ?1, 0)",
+            [third + 1],
+        )
+        .unwrap();
+    assert!(pin(&manifest(1)) > third + 1);
+}
+
+#[test]
+fn publishing_deletes_the_versions_fetched_more_than_a_day_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = store(&dir);
+    let config = br#"{"inputs":["a"],"outputs":[]}"#;
+    let id = object(&dir, config);
+    let manifest = json!({"enabled":true,"updatedAt":1,
+        "tasks":{"p":task(&id)},"artifacts":{&id:{"sizeBytes":config.len()}}});
+    let pin = import_files(&db, &dir, &manifest)
+        .unwrap()
+        .resolution()
+        .fetched_at
+        - (RETENTION_MILLIS + 1);
+    import(&db, "kept", r#"{"p":{"commit":"kept","inputs":["a"]}}"#).unwrap();
+    {
+        let conn = db.db.lock().unwrap();
+        conn.execute(
+            "UPDATE io_snapshot_compact_versions SET fetched_at = fetched_at - ?1 WHERE commit_sha = 'head'",
+            [RETENTION_MILLIS + 1],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO io_snapshot_versions VALUES ('legacy', 3, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO io_snapshot_entries VALUES ('legacy', 3, 'p', '{}')",
+            [],
+        )
+        .unwrap();
+    }
+    // Too old to start a run from, and still there for a run that pinned it.
+    assert!(db.get("head".into()).is_none());
+    assert!(db.get_version("head".into(), pin).is_some());
+    assert!(db.get_version("legacy".into(), 3).is_some());
+
+    import(&db, "next", "{}").unwrap();
+    assert!(db.get_version("head".into(), pin).is_none());
+    assert!(db.get_version("legacy".into(), 3).is_none());
+    let rows: Vec<i64> = [
+        "io_snapshot_compact_versions",
+        "io_snapshot_compact_tasks",
+        "io_snapshot_compact_artifacts",
+        "io_snapshot_compact_globs",
+        "io_snapshot_compact_manifests",
+        "io_snapshot_versions",
+        "io_snapshot_entries",
+    ]
+    .iter()
+    .map(|table| {
+        db.db
+            .lock()
+            .unwrap()
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap()
+            .unwrap()
+    })
+    .collect();
+    assert_eq!(rows, [2, 1, 1, 1, 0, 0, 0]);
+}
+
+#[test]
+fn imports_a_bundle_again_once_its_stored_set_is_half_way_to_expiring() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = store(&dir);
+    let config = br#"{"inputs":["a"],"outputs":[]}"#;
+    let id = object(&dir, config);
+    let manifest = json!({"enabled":true,"updatedAt":1,
+        "tasks":{"p":task(&id)},"artifacts":{&id:{"sizeBytes":config.len()}}});
+    let first = import_files(&db, &dir, &manifest)
+        .unwrap()
+        .resolution()
+        .fetched_at;
+    let age = |millis: i64| {
+        db.db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE io_snapshot_compact_versions SET fetched_at = ?1",
+                [first - millis],
+            )
+            .unwrap();
+    };
+    age(RETENTION_MILLIS / 2 - 60_000);
+    let reused = import_files(&db, &dir, &manifest).unwrap();
+    assert_eq!(
+        reused.resolution().fetched_at,
+        first - (RETENTION_MILLIS / 2 - 60_000)
+    );
+    age(RETENTION_MILLIS / 2 + 1);
+    let fresh = import_files(&db, &dir, &manifest).unwrap();
+    assert!(fresh.resolution().fetched_at >= first);
+}
+
+#[test]
+fn a_version_dated_in_the_future_does_not_expire_other_commits() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = store(&dir);
+    import(&db, "kept", r#"{"p":{"commit":"kept","inputs":["a"]}}"#).unwrap();
+    import(&db, "skewed", "{}").unwrap();
+    db.db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE io_snapshot_compact_versions SET fetched_at = fetched_at + ?1 WHERE commit_sha = 'skewed'",
+            [RETENTION_MILLIS * 2],
+        )
+        .unwrap();
+    import(&db, "skewed", "{}").unwrap();
+    assert!(db.get("kept".into()).is_some());
+}
+
+#[test]
 fn rejects_corrupt_objects_references_and_versions_atomically() {
     let dir = tempfile::tempdir().unwrap();
     let db = store(&dir);
@@ -291,6 +461,60 @@ fn rejects_corrupt_objects_references_and_versions_atomically() {
     reject(&base);
     object(&dir, page);
     assert!(import_files(&db, &dir, &base).is_ok());
+}
+
+#[test]
+fn verifies_sparse_pages_conflicting_ids_and_configurations_longer_than_a_chunk() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = store(&dir);
+    let v3 = |names: &[String], wire_ids: &[u32], pages: &[&[u8]]| {
+        let logical = format!(
+            "{:x}",
+            Sha256::digest(json!({"inputs":names,"outputs":[]}).to_string())
+        );
+        let wire = json!({"inputs":wire_ids,"outputs":[]}).to_string();
+        let page_ids: Vec<String> = pages.iter().map(|page| object(&dir, page)).collect();
+        let sizes: serde_json::Map<String, Json> = page_ids
+            .iter()
+            .zip(pages)
+            .map(|(id, page)| (id.clone(), json!({"sizeBytes":page.len()})))
+            .collect();
+        json!({"enabled":true,"updatedAt":1,"tasks":{"p":task(&logical)},
+            "artifacts":{&logical:{"storageVersion":3,"objectChecksum":object(&dir, wire.as_bytes()),
+                "sizeBytes":wire.len(),"dictionaryPageIds":page_ids}},
+            "dictionaryPages":sizes})
+    };
+    let glob = ["glob".to_string()];
+
+    let far = import_files(
+        &db,
+        &dir,
+        &v3(&glob, &[5_000_000], &[br#"{"glob":5000000}"#]),
+    );
+    assert_eq!(
+        *far.unwrap().entries_for(&["p"]).unwrap()["p"],
+        ["glob".into()]
+    );
+
+    let conflict = v3(&glob, &[0], &[br#"{"glob":0}"#, br#"{"other":0}"#]);
+    assert!(
+        import_files(&db, &dir, &conflict)
+            .err()
+            .unwrap()
+            .reason
+            .contains("conflicting Ultracache dictionary id")
+    );
+
+    let names: Vec<String> = (0..8_000).map(|i| format!("libs/p{i:05}/src/**")).collect();
+    let page: serde_json::Map<String, Json> = names
+        .iter()
+        .enumerate()
+        .map(|(id, name)| (name.clone(), json!(id)))
+        .collect();
+    let ids: Vec<u32> = (0..8_000).collect();
+    let long = v3(&names, &ids, &[Json::Object(page).to_string().as_bytes()]);
+    let stored = import_files(&db, &dir, &long).unwrap();
+    assert_eq!(stored.entries_for(&["p"]).unwrap()["p"].len(), 8_000);
 }
 
 #[test]

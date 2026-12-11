@@ -404,9 +404,16 @@ export declare class UltracacheConfigurationStore {
   import(options: UltracacheConfigurationImportOptions): UltracacheConfigurations
   /** Imports the older Cloud API one JS property at a time. */
   importEntries(requestedCommit: string, configurations: Readonly<Record<string, { commit: string; inputs: readonly string[] }>>): UltracacheConfigurations
-  /** Verifies and imports the immutable manifest and its referenced objects. */
+  /**
+   * Verifies and imports the immutable manifest and its referenced objects,
+   * unless `get` already returns the set this manifest stored.
+   */
   importFiles(requestedCommit: string, manifestPath: string, filesDirectory: string): UltracacheConfigurations
-  /** The newest stored set for this commit, reading only its summary. */
+  /**
+   * The newest stored set for this commit, reading only its summary. A set
+   * in the second half of its retention is not returned, so a run that
+   * starts from this has the other half before a publish deletes its set.
+   */
   get(commit: string): UltracacheConfigurations | null
   /** The exact version handed to the worker by its coordinator. */
   getVersion(commit: string, fetchedAt: number): UltracacheConfigurations | null
