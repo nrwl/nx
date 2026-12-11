@@ -32,6 +32,8 @@ jest.debug.config.js
 # Banner JSON files are generated during static builds
 /nx-dev/nx-dev/lib/banner.json
 /astro-docs/src/content/banner.json
+# Written by astro-docs:prebuild-nx-cloud-cli from reference/_nx-cloud-cli.mdoc
+/astro-docs/src/content/docs/reference/nx-cloud-cli.mdoc
 **/tests/temp-db*
 
 # Issues scraper creates these files, stored by github's cache

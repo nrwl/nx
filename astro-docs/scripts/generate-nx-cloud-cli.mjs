@@ -1,26 +1,19 @@
 #!/usr/bin/env node
 /**
- * Renders the generated parts of the Nx Cloud CLI reference page from the
- * CLI's own metadata.
+ * Writes the Nx Cloud CLI reference page from a hand-written template and the
+ * CLI's own metadata. Runs before `astro build` and `astro dev`.
  *
- *   node scripts/sync-nx-cloud-cli.mjs           # rewrite the page
- *   node scripts/sync-nx-cloud-cli.mjs --check   # fail when it is stale
- *   node scripts/sync-nx-cloud-cli.mjs --from-cli   # on Netlify: refresh from the CLI first
+ *   node scripts/generate-nx-cloud-cli.mjs
  *
- * The nx-cloud CLI prints its reference with `nx-cloud cli-reference`, a hidden
- * command. --from-cli runs it and writes the output to
- * src/content/nx-cloud-cli.json before rendering, so a deploy documents the CLI
- * Nx Cloud serves; the committed copy is what local builds and the check use.
- * Each command is rendered between a pair of markers:
+ * The CLI prints its reference with `nx-cloud cli-reference`, a hidden command,
+ * fetched from cloud.nx.app so the page documents the CLI users get. There is
+ * no fallback: when the command fails, so does the build.
  *
- *   <!-- nx-cloud-cli:start pipeline -->
- *   ...generated...
- *   <!-- nx-cloud-cli:end pipeline -->
- *
- * Every command the reference has gets a block, in the reference's order; one
- * without option metadata gets only its description and usage. Everything
- * outside the markers is written by hand, so prose such as links to guides can
- * follow a block.
+ * The template, reference/_nx-cloud-cli.mdoc, is ignored by Starlight because of
+ * its underscore. Each `<!-- nx-cloud-cli <command> -->` line in it is replaced
+ * with that command's section. A command without a placeholder is added before
+ * the next command that has one, or before "## Commands that run in CI". The
+ * generated reference/nx-cloud-cli.mdoc is gitignored.
  */
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -31,84 +24,60 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const WORKSPACE_ROOT = join(ROOT, '..');
-const REFERENCE = join(ROOT, 'src/content/nx-cloud-cli.json');
+const TEMPLATE = join(ROOT, 'src/content/docs/reference/_nx-cloud-cli.mdoc');
 const PAGE = join(ROOT, 'src/content/docs/reference/nx-cloud-cli.mdoc');
+const NX_CLOUD_URL = 'https://cloud.nx.app';
 
 const GLOBAL_OPTIONS = 'global-options';
-const NEW_BLOCKS_BEFORE = '## Commands that run in CI';
+const NEW_SECTIONS_BEFORE = '## Commands that run in CI';
+const PLACEHOLDER = /^<!-- nx-cloud-cli (\S+) -->$/gm;
 
 /**
- * The page with its generated blocks rendered from `reference`. Problems that
- * need a hand edit are returned as errors. With `removeStale`, blocks of
- * commands the reference no longer has are removed instead of reported, as a
- * deploy must not fail on them.
+ * The template with every placeholder replaced by its generated section.
+ * Placeholders for commands the reference no longer has are dropped and
+ * reported in `warnings`, so a removed command doesn't fail a deploy.
  */
-export function syncPage(page, reference, { removeStale = false } = {}) {
-  const errors = [];
-  const generated = new Map([[GLOBAL_OPTIONS, renderGlobalOptions(reference)]]);
+export function renderPage(template, reference) {
+  const warnings = [];
+  const sections = new Map([[GLOBAL_OPTIONS, renderGlobalOptions(reference)]]);
   for (const command of reference.commands) {
-    generated.set(command.command, renderCommand(command, 3, false));
+    sections.set(command.command, renderCommand(command, 3, false));
   }
 
-  let out = page;
-  for (const name of markedBlocks(page)) {
-    if (generated.has(name)) continue;
-    if (removeStale) {
-      const range = blockRange(out, name);
-      out = out.slice(0, range.from) + out.slice(range.to);
-    } else {
-      errors.push(
-        `The page has a generated block for \`${name}\`, which the CLI reference no longer documents. Remove its markers and content.`
+  const placed = new Set();
+  let page = template.replace(PLACEHOLDER, (_, name) => {
+    placed.add(name);
+    if (sections.has(name)) return sections.get(name).trim();
+    warnings.push(
+      `The CLI no longer has \`${name}\`; its placeholder is dropped.`
+    );
+    return '';
+  });
+
+  const names = [...sections.keys()];
+  for (const [index, name] of names.entries()) {
+    if (placed.has(name)) continue;
+    // Before the next command that is already on the page, so the page keeps
+    // the reference's order.
+    const next = names
+      .slice(index + 1)
+      .filter((later) => placed.has(later))
+      .map((later) => page.indexOf(heading(later)))
+      .find((at) => at >= 0);
+    const at = next ?? page.indexOf(NEW_SECTIONS_BEFORE);
+    if (at < 0) {
+      throw new Error(
+        `Cannot place \`${name}\`: the template has no "${NEW_SECTIONS_BEFORE}".`
       );
     }
+    page = `${page.slice(0, at)}${sections.get(name).trim()}\n\n${page.slice(at)}`;
+    placed.add(name);
   }
-  const names = [...generated.keys()];
-  for (const [index, name] of names.entries()) {
-    // The text comes from the CLI's help, so style fixes belong in the CLI.
-    const block = `${start(name)}\n<!-- vale off -->\n\n${generated.get(name).trim()}\n\n<!-- vale on -->\n${end(name)}`;
-    const range = blockRange(out, name);
-    if (range) {
-      out = out.slice(0, range.from) + block + out.slice(range.to);
-    } else {
-      // Before the next command that already has a block, so the page keeps
-      // the reference's order.
-      const next = names
-        .slice(index + 1)
-        .map((later) => out.indexOf(start(later)))
-        .find((at) => at >= 0);
-      const at = next ?? out.indexOf(NEW_BLOCKS_BEFORE);
-      if (at < 0) {
-        errors.push(
-          `Cannot place \`${name}\`: the page has no "${NEW_BLOCKS_BEFORE}".`
-        );
-        continue;
-      }
-      out = `${out.slice(0, at)}${block}\n\n${out.slice(at)}`;
-    }
-  }
-  return { page: out, errors };
+  return { page, warnings };
 }
 
-function start(name) {
-  return `<!-- nx-cloud-cli:start ${name} -->`;
-}
-
-function end(name) {
-  return `<!-- nx-cloud-cli:end ${name} -->`;
-}
-
-function markedBlocks(page) {
-  return [...page.matchAll(/<!-- nx-cloud-cli:start (\S+) -->/g)].map(
-    (match) => match[1]
-  );
-}
-
-function blockRange(page, name) {
-  const from = page.indexOf(start(name));
-  if (from < 0) return undefined;
-  const to = page.indexOf(end(name), from);
-  if (to < 0) throw new Error(`The block for \`${name}\` has no end marker.`);
-  return { from, to: to + end(name).length };
+function heading(name) {
+  return `### \`nx-cloud ${name}\``;
 }
 
 function renderGlobalOptions(reference) {
@@ -331,9 +300,7 @@ function prose(text) {
 }
 
 /**
- * Formats the page as `format-mdoc.mjs` does (oxfmt only reads .mdoc as .md),
- * so a synced page passes the format check and `--check` compares like with
- * like.
+ * Formats the page as `format-mdoc.mjs` does (oxfmt only reads .mdoc as .md).
  */
 function format(page) {
   const dir = mkdtempSync(join(tmpdir(), 'nx-cloud-cli-'));
@@ -366,83 +333,38 @@ function oxfmt(file) {
 }
 
 function referenceFromCli() {
-  try {
-    const stdout = execFileSync(
-      'npx',
-      ['--no-install', 'nx-cloud', 'cli-reference'],
-      {
-        cwd: WORKSPACE_ROOT,
-        encoding: 'utf-8',
-        // nx.json points this workspace at staging; document the CLI users get.
-        env: { ...process.env, NX_CLOUD_API: 'https://cloud.nx.app' },
-        maxBuffer: 16 * 1024 * 1024,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: 120_000,
-      }
-    );
-    const reference = JSON.parse(stdout.slice(stdout.indexOf('{')));
-    if (reference.schemaVersion !== 1 || !Array.isArray(reference.commands)) {
-      throw new Error(`unsupported schema ${reference.schemaVersion}`);
+  const stdout = execFileSync(
+    'npx',
+    ['--no-install', 'nx-cloud', 'cli-reference'],
+    {
+      cwd: WORKSPACE_ROOT,
+      encoding: 'utf-8',
+      // nx.json points this workspace at staging; document the CLI users get.
+      env: { ...process.env, NX_CLOUD_API: NX_CLOUD_URL },
+      maxBuffer: 16 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'inherit'],
+      timeout: 120_000,
     }
-    return reference;
-  } catch (error) {
-    const detail = [error.stderr, error.stdout, error.message]
-      .flatMap((text) => (text ?? '').split('\n'))
-      .map((line) => line.trim())
-      .find(Boolean);
-    console.warn(
-      `Could not get the reference from \`nx-cloud cli-reference\` (${detail}); using the committed copy.`
-    );
-    return undefined;
-  }
-}
-
-async function main() {
-  const check = process.argv.includes('--check');
-  const fromCli = process.argv.includes('--from-cli');
-  if (
-    fromCli &&
-    !process.env.NETLIFY &&
-    process.env.NX_CLOUD_CLI_REFERENCE_FROM_CLI !== 'true'
-  ) {
-    console.log(
-      'Not a Netlify build, keeping the committed nx-cloud CLI reference. Set NX_CLOUD_CLI_REFERENCE_FROM_CLI=true to refresh it from the CLI.'
-    );
-    return;
-  }
-  if (fromCli) {
-    const live = referenceFromCli();
-    if (live) writeFileSync(REFERENCE, JSON.stringify(live, null, 2) + '\n');
-  }
-
-  const reference = JSON.parse(readFileSync(REFERENCE, 'utf-8'));
-  if (reference.schemaVersion !== 1) {
+  );
+  const reference = JSON.parse(stdout.slice(stdout.indexOf('{')));
+  if (reference.schemaVersion !== 1 || !Array.isArray(reference.commands)) {
     throw new Error(
       `Unsupported nx-cloud CLI reference schema ${reference.schemaVersion}.`
     );
   }
-  const page = readFileSync(PAGE, 'utf-8');
-  const { page: unformatted, errors } = syncPage(page, reference, {
-    removeStale: fromCli,
-  });
-  const synced = format(unformatted);
-  for (const error of errors) console.error(error);
-  if (check) {
-    if (synced !== page) {
-      console.error(
-        'The Nx Cloud CLI reference is out of date. Run `pnpm nx run astro-docs:sync-nx-cloud-cli`.'
-      );
-    }
-    process.exitCode = errors.length || synced !== page ? 1 : 0;
-    return;
-  }
-  writeFileSync(PAGE, synced);
-  // The CLI writes the reference with JSON.stringify; the repo formats it.
-  oxfmt(REFERENCE);
-  console.log('Synced the Nx Cloud CLI reference.');
-  process.exitCode = errors.length ? 1 : 0;
+  return reference;
+}
+
+function main() {
+  const { page, warnings } = renderPage(
+    readFileSync(TEMPLATE, 'utf-8'),
+    referenceFromCli()
+  );
+  for (const warning of warnings) console.warn(warning);
+  writeFileSync(PAGE, format(page));
+  console.log(`Generated the Nx Cloud CLI reference from ${NX_CLOUD_URL}.`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  await main();
+  main();
 }
