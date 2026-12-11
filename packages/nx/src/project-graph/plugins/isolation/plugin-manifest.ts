@@ -63,12 +63,13 @@ function packageEntryOf(
   ) {
     const packageJson = join(dir, 'package.json');
     if (!existsSync(packageJson)) continue;
-    let pkg: Record<string, unknown>;
+    let pkg: Record<string, unknown> | null;
     try {
       pkg = readJsonFile(packageJson);
     } catch {
       return null;
     }
+    if (!pkg || typeof pkg !== 'object') return null;
     const name = typeof pkg.name === 'string' ? pkg.name : undefined;
     if (!name || (moduleName !== name && !moduleName.startsWith(`${name}/`))) {
       return null;

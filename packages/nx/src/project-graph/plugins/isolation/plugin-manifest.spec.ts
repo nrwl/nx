@@ -176,6 +176,18 @@ describe('readDeclaredManifest', () => {
     ).toBeNull();
   });
 
+  it('should declare nothing when package.json is not an object', () => {
+    writeFileSync(join(root, 'package.json'), 'null');
+    expect(
+      readDeclaredManifest(
+        '@scope/pkg/plugin',
+        '@scope/pkg/plugin',
+        pluginPath,
+        workspace
+      )
+    ).toBeNull();
+  });
+
   it('should declare nothing when the package ships no manifest', () => {
     rmSync(join(root, 'nx-plugin.json'));
     expect(
