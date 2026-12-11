@@ -72,10 +72,10 @@ Write-then-verify-then-move, for the same reason `review-pr` does it: a bare `>`
 ## Step 2: Start the sandbox
 
 ```bash
-SANDBOX=$(.claude/tools/sandbox start --local "$ROOT" --base "$BASE" | head -1)
+SANDBOX=$(tools/review-sandbox/sandbox start --local "$ROOT" --base "$BASE" | head -1)
 
 # Read-only view for the lanes that must not run anything.
-READONLY_SANDBOX=$(.claude/tools/sandbox view "$SANDBOX" --exec none | head -1)
+READONLY_SANDBOX=$(tools/review-sandbox/sandbox view "$SANDBOX" --exec none | head -1)
 ```
 
 `--base "$BASE"` is what makes `sandbox read <id> <path> --ref base` work: it resolves to `git show $BASE:<path>` in your own checkout, so "was this already true before my branch?" is answerable with no second worktree and no second clone.
@@ -161,7 +161,7 @@ the diff below is authoritative and already covers commits, staged and unstaged 
 
 - REVIEW TARGET: /tmp/branch-<SLUG>.diff  (host file — read it with the available file-reading tool; this is what you review)
 - CHANGED FILES: /tmp/branch-<SLUG>.files  (host file — one path per line; read it)
-- SANDBOX: <SANDBOX>  (the checkout under review; reach it only with `.claude/tools/sandbox`)
+- SANDBOX: <SANDBOX>  (the checkout under review; reach it only with `tools/review-sandbox/sandbox`)
 - BASE_REF: <BASE>  (read base state with `sandbox read <SANDBOX> <path> --ref base`)
 
 Read /tmp/branch-<SLUG>.review-charter.md (host file) FIRST. It carries this run's scope, what is
@@ -210,7 +210,7 @@ Sections: `## Summary`, `## Critical`, `## Important`, `## Maintainer calls`, `#
 ## Step 7: Clean up, then offer the rest
 
 ```bash
-.claude/tools/sandbox stop "$SANDBOX"    # also drops the read-only view
+tools/review-sandbox/sandbox stop "$SANDBOX"    # also drops the read-only view
 ```
 
 Then **name the agents that did not run** and offer to dispatch them against the same diff:
