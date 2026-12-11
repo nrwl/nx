@@ -58,7 +58,11 @@ public static partial class Analyzer
             evaluated[framework.TargetFramework] = runtimes;
         }
 
-        var allItemFiles = nodes.Select(node => node.ProjectInstance).SelectMany(GetVariantItemFiles)
+        var selection = plan.Selections[projectPath];
+        var allItemFiles = selection.Frameworks
+            .SelectMany(tfm => new[] { "Debug", "Release" }.Select(configuration =>
+                EvaluateVariant(selection.Seed, tfm, configuration, evaluator)))
+            .SelectMany(GetVariantItemFiles)
             .Concat(evaluated.Values.SelectMany(runtimes => runtimes.Values).SelectMany(configurations => configurations.Values)
                 .SelectMany(GetVariantItemFiles))
             .ToHashSet(StringComparer.Ordinal);

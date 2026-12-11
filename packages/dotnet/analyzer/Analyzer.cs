@@ -75,9 +75,16 @@ public static partial class Analyzer
         ProjectGraph projectGraph;
         using (var graphPerf = PerfLogger.Start("analyze workspace > create project graph"))
         {
-            // Variants need evaluated default resources as well as Compile items.
-            // Opting out retains the lighter evaluation used by unqualified targets.
-            var globalProperties = pluginOptions.TfmVariants ? new Dictionary<string, string>() : new Dictionary<string, string>
+            // Evaluation only. The SDK's default EmbeddedResource, None and Content globs
+            // are switched off: they walk every file under each project directory to
+            // produce items that all sit inside it, and the only items read here are the
+            // explicit ones linked in from outside, which survive. Compile stays on
+            // because its evaluated items are the only faithful answer to "what does this
+            // project compile" (excludes, Remove/Update entries, hand-listed sources),
+            // which per-class test splitting needs; it costs a few milliseconds per
+            // project. Variant evaluations switch the globs back on. The shared context
+            // caches SDK resolution and directory listings across the projects.
+            var globalProperties = new Dictionary<string, string>
             {
                 ["EnableDefaultEmbeddedResourceItems"] = "false",
                 ["EnableDefaultNoneItems"] = "false",
@@ -313,11 +320,6 @@ public static partial class Analyzer
     }
 
     /// <summary>
-    /// MSBuild lists a project's graph nodes in an order that differs between
-    /// processes. Sorting puts the outer build first, then inner builds by
-    /// framework and global properties, so every union and first-pick is stable.
-    /// </summary>
-    /// <summary>
     /// Inner builds carry the project references, so one of them is primary for
     /// multi-targeting projects: the first declared framework, as the SDK orders them.
     /// </summary>
@@ -333,6 +335,11 @@ public static partial class Analyzer
             ?? nodes.First();
     }
 
+    /// <summary>
+    /// MSBuild lists a project's graph nodes in an order that differs between
+    /// processes. Sorting puts the outer build first, then inner builds by
+    /// framework and global properties, so every union and first-pick is stable.
+    /// </summary>
     private static List<ProjectGraphNode> OrderNodes(List<ProjectGraphNode> nodes) =>
         nodes
             .OrderBy(n => n.ProjectInstance.GetPropertyValue("TargetFramework"), StringComparer.Ordinal)
