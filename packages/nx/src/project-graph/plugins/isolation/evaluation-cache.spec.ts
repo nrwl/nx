@@ -1294,6 +1294,22 @@ describe('CreateNodesCache', () => {
       expect(await cache.lookup(configFiles, context)).toBeNull();
     });
 
+    it('should miss when a listed entry becomes a directory of the same name', async () => {
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        t([a], [listed]),
+        later(),
+        true
+      );
+      expect(await cache.lookup(configFiles, context)).toEqual(results);
+
+      rmSync(join(listed, 'one.txt'));
+      mkdirSync(join(listed, 'one.txt'));
+      expect(await cache.lookup(configFiles, context)).toBeNull();
+    });
+
     it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
       'should miss when a directory it could not list becomes readable',
       async () => {

@@ -74,8 +74,8 @@ import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
  * - whether each path they checked with `stat` or `access` exists, as what,
  *   and with which permissions, and for a file its fingerprint as if it were
  *   read, since a `stat` also reports its size and times;
- * - the entry names of every directory they listed or opened, but not those
- *   entries' contents unless they were also read.
+ * - the entry names and kinds of every directory they listed or opened, but
+ *   not those entries' contents unless they were also read.
  *
  * A plugin's own result cache answers unchanged projects without reading
  * their inputs, so one call's reads cover only what it re-evaluated. Inputs
@@ -243,10 +243,27 @@ function existence(path: string): string {
   }
 }
 
-/** The directory's entry names, or `-` when it cannot be listed. */
+/**
+ * The directory's entries, each as its kind (`f`ile, `d`irectory, `l`ink or
+ * `o`ther) followed by its name, or `-` when it cannot be listed. A listing
+ * with file types reports the kinds without checking the entries.
+ */
 function listingFingerprint(dir: string): string {
   try {
-    return hashArray(readdirSync(dir).sort());
+    return hashArray(
+      readdirSync(dir, { withFileTypes: true })
+        .map((entry) => {
+          const kind = entry.isFile()
+            ? 'f'
+            : entry.isDirectory()
+              ? 'd'
+              : entry.isSymbolicLink()
+                ? 'l'
+                : 'o';
+          return kind + entry.name;
+        })
+        .sort()
+    );
   } catch {
     return '-';
   }
