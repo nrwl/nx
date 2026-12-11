@@ -69,11 +69,6 @@ public static partial class TargetBuilder
     }
 
     /// <summary>
-    /// Returns true when <paramref name="candidate"/> is the same as, or a
-    /// descendant of, <paramref name="parent"/>. Uses path-aware comparison so
-    /// a prefix like <c>/foo</c> does not match <c>/foobar</c>.
-    /// </summary>
-    /// <summary>
     /// Compares resolved directories case-insensitively, as Windows and macOS resolve them, so
     /// an ownership check never treats two spellings of one directory as separate.
     /// </summary>
@@ -81,6 +76,11 @@ public static partial class TargetBuilder
         path.Equals(directory, StringComparison.OrdinalIgnoreCase) ||
         path.StartsWith($"{directory}/", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Returns true when <paramref name="candidate"/> is the same as, or a
+    /// descendant of, <paramref name="parent"/>. Uses path-aware comparison so
+    /// a prefix like <c>/foo</c> does not match <c>/foobar</c>.
+    /// </summary>
     private static bool IsUnder(string candidate, string parent)
     {
         if (candidate.Equals(parent, StringComparison.OrdinalIgnoreCase))
