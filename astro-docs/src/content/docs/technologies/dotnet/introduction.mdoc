@@ -232,6 +232,9 @@ configuration: `build:<tfm>` on `build:<ref-tfm>`, and `build:<tfm>:release` on
 `<ref-tfm>` is the framework the .NET SDK picks for that reference, or the one its
 `SetTargetFramework` names.
 A referenced project with a single framework gets `build:<tfm>` and `build:<tfm>:release` for it.
+A referenced project that sets neither `TargetFramework` nor `TargetFrameworks`, such as a legacy
+project that sets only `TargetFrameworkVersion`, has no framework targets.
+Framework builds depend on its `build` or `build:release` instead.
 The plugin skips a framework with a warning when a reference has no framework compatible with it.
 They run one at a time on each machine, because `build` writes to the same output folders.
 
@@ -244,8 +247,9 @@ If your settings change anything else, such as MSBuild properties, `env`, or the
 plugin skips those framework targets with a warning and keeps your settings on the base target.
 Framework test targets take your test arguments, such as filters and loggers, but they set their
 own `--framework`, `--configuration`, and `--results-directory`.
-If your test arguments set one of those, or your settings replace the test command, the plugin
-skips the framework test targets the same way.
+If your test arguments set one of those, your settings replace the test command, or they set
+`forwardAllArgs: false` or a different `cwd`, the plugin skips the framework test targets the same
+way.
 It also removes every target that runs a skipped one.
 For example, a skipped `build:net8.0:release` takes `test:net8.0:release` and `publish:net8.0`
 with it, because they run with `--no-build`.
@@ -574,6 +578,8 @@ intermediate directory, because publish clears that directory first.
 The plugin also skips a framework's RID targets when a referenced project sets its own
 `RuntimeIdentifier` or `RuntimeIdentifiers`.
 That project's `build` has no output for the RID, so the RID build can't compile against it.
+The plugin skips a single RID with a warning when a reference that applies only to that RID has
+no framework compatible with it.
 
 `ridVariants` defaults to `true`.
 Set it to `false` to keep framework targets without RID targets.
