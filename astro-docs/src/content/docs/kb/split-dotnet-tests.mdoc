@@ -119,19 +119,27 @@ These tests stop it:
 
 - Nested and generic test classes, because their names have no stable command-line form to filter on
 - Generic test methods under `ciSplitBy: method`, for the same reason
-- Under `ciSplitBy: method`, a class that inherits tests from a base class
+- Under `ciSplitBy: method`, a class whose base class the plugin can't read, which might hold tests
 
 An abstract test class doesn't get a task, and doesn't stop the split.
 Under `ciSplitBy: class` each concrete class that derives from it gets its own task and runs the
 inherited tests.
 
-Method mode only gives a task to each `[TestMethod]` a class declares directly, so inherited tests
-would run in none of them.
-The plugin follows base classes through the project's own sources.
-A base class declared in another project or package could hold tests it can't see, so a class
-deriving from one stops a method split too.
-A base class in the project with no test methods of its own, such as a shared setup helper, doesn't.
-Use `ciSplitBy: class` if your suite leans on inheritance.
+## How tests are found
+
+Once a project is restored, the plugin reads its packages and resolves test attributes by type.
+It finds test methods marked with custom attributes derived from the MSTest ones, such as a retry
+attribute, and test methods a class inherits from a base class in the project or in a package.
+Method mode gives an inherited test a task under the class that runs it.
+
+A base class from another project in the workspace has no compiled output while the project graph is
+built, so the plugin can't read it.
+Under `ciSplitBy: class` the deriving class still gets a task.
+Under `ciSplitBy: method` it stops the split.
+
+Before a restore, the plugin matches attributes by name and only follows base classes declared in
+the project, so custom attributes go unrecognized.
+Run `dotnet restore` before relying on the split.
 
 ## What never runs
 
@@ -242,7 +250,7 @@ The rest of the line names the cause:
 | Splitting needs MSTest on Microsoft.Testing.Platform | Meet the [requirements](#requirements)                                  |
 | Is not a C# project                                  | None. Discovery reads C# sources only                                   |
 | No [TestClass] with tests was found                  | Check that the project's test classes are marked `[TestClass]`          |
-| Test classes or methods that the split cannot cover  | See [what still runs in one task](#what-still-runs-in-one-task)         |
+| The split cannot cover                               | See [what still runs in one task](#what-still-runs-in-one-task)         |
 | The .NET SDK in use does not provide the C# parser   | Use an SDK that has a `Roslyn/bincore` directory                        |
 | Discovering test classes failed                      | Check the error at the end of the message                               |
 | Its test results directory resolves outside          | Move the results directory inside the workspace                         |
