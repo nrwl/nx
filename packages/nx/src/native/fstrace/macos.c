@@ -79,8 +79,11 @@ static void write_line(const char *prefix, const char *path) {
 }
 
 static void record_as(const char *prefix, int dirfd, const char *path) {
-  if (!logging() || !path) return;
   int saved = errno;
+  if (!logging() || !path) {
+    errno = saved;
+    return;
+  }
   if (path[0] == '/') {
     write_line(prefix, path);
   } else {
@@ -125,14 +128,21 @@ static void record_listing(int fd) {
 
 static int reads(int flags) { return (flags & O_ACCMODE) != O_WRONLY && !(flags & O_DIRECTORY); }
 
-// An open that found nothing is a read: the path appearing later changes what the run would see.
-static int found_nothing(void) { return errno == ENOENT || errno == ENOTDIR; }
+// A readable open that failed is a read when its error is one the cache can see change: the
+// path is missing, is not a directory, loops, is too long, exists, or is not readable by its
+// permissions. Any other failure, such as running out of descriptors or a privacy denial, is
+// logged as `!failed`.
+static void record_failed_read(int dirfd, const char *path) {
+  int e = errno;
+  int seen = e == ENOENT || e == ENOTDIR || e == ELOOP || e == ENAMETOOLONG || e == EEXIST || e == EACCES;
+  record_as(seen ? "" : "!failed ", dirfd, path);
+}
 
 // Files the traced tree wrote are its own output. One it wrote and then removed was a
 // temporary file, not an input that went missing.
 static void record_open(int fd, int dirfd, const char *path, int flags) {
   if (fd < 0) {
-    if ((flags & O_ACCMODE) != O_WRONLY && found_nothing()) record(dirfd, path);
+    if ((flags & O_ACCMODE) != O_WRONLY) record_failed_read(dirfd, path);
     return;
   }
   if (reads(flags)) record(dirfd, path);
@@ -502,7 +512,7 @@ static int my_openat(int dirfd, const char *path, int flags, ...) {
 
 static FILE *my_fopen(const char *path, const char *mode) {
   FILE *f = fopen(path, mode);
-  if (!f && mode && (mode[0] == 'r' || strchr(mode, '+')) && found_nothing()) record(AT_FDCWD, path);
+  if (!f && mode && (mode[0] == 'r' || strchr(mode, '+'))) record_failed_read(AT_FDCWD, path);
   if (f && mode && (mode[0] == 'r' || strchr(mode, '+'))) record(AT_FDCWD, path);
   if (f && mode && (mode[0] != 'r' || strchr(mode, '+'))) record_as("!write ", AT_FDCWD, path);
   return f;

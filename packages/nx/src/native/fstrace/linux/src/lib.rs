@@ -129,6 +129,7 @@ const LISTED: &[u8] = b"!list ";
 const WRITTEN: &[u8] = b"!write ";
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 const PROBED: &[u8] = b"!probe ";
+const FAILED: &[u8] = b"!failed ";
 
 const UNRECORDABLE: &[u8] = b"!untraced a path the log cannot hold\n";
 
@@ -136,17 +137,18 @@ const UNRECORDABLE: &[u8] = b"!untraced a path the log cannot hold\n";
 /// cannot be written exactly on one line is reported untraced, so it is never fingerprinted
 /// under the wrong name.
 unsafe fn record(prefix: &[u8], dirfd: c_int, path: *const c_char) {
+    let saved_errno = *errno_location();
     let fd = log_fd();
     if fd < 0 || path.is_null() {
+        *errno_location() = saved_errno;
         return;
     }
-    let saved_errno = *errno_location();
     if log_removed(fd) {
         *errno_location() = saved_errno;
         return;
     }
     // The longest prefix, a 4096-byte base, `/`, a 4096-byte path and `\n`.
-    let mut buf = [0u8; BUF + WRITTEN.len()];
+    let mut buf = [0u8; BUF + FAILED.len()];
     let line = assemble(&mut buf, prefix, dirfd, path).unwrap_or(UNRECORDABLE);
     libc::write(fd, line.as_ptr() as *const c_void, line.len());
     *errno_location() = saved_errno;
@@ -207,8 +209,8 @@ unsafe fn record_open(fd: c_int, dirfd: c_int, path: *const c_char, flags: c_int
         return;
     }
     if fd < 0 {
-        if flags & libc::O_ACCMODE != libc::O_WRONLY && found_nothing() {
-            record(b"", dirfd, path);
+        if flags & libc::O_ACCMODE != libc::O_WRONLY {
+            record_failed_read(dirfd, path);
         }
         return;
     }
@@ -222,9 +224,20 @@ unsafe fn record_open(fd: c_int, dirfd: c_int, path: *const c_char, flags: c_int
     record(if listed { LISTED } else { b"" }, dirfd, path);
 }
 
-unsafe fn found_nothing() -> bool {
-    let errno = *errno_location();
-    errno == libc::ENOENT || errno == libc::ENOTDIR
+/// A readable open that failed is a read when its error is one the cache can see change: the
+/// path is missing, is not a directory, loops, is too long, exists, or is not readable by its
+/// permissions. Any other failure, such as running out of descriptors, is logged as `!failed`.
+unsafe fn record_failed_read(dirfd: c_int, path: *const c_char) {
+    let prefix = match *errno_location() {
+        libc::ENOENT
+        | libc::ENOTDIR
+        | libc::ELOOP
+        | libc::ENAMETOOLONG
+        | libc::EEXIST
+        | libc::EACCES => b"" as &[u8],
+        _ => FAILED,
+    };
+    record(prefix, dirfd, path);
 }
 
 unsafe fn is_dir(fd: c_int) -> bool {
@@ -358,8 +371,8 @@ unsafe fn traced_openat(
 
 unsafe fn traced_fopen(path: *const c_char, mode: *const c_char) -> *mut libc::FILE {
     let f = real::fopen(path, mode);
-    if f.is_null() && fopen_reads(mode) && found_nothing() {
-        record(b"", libc::AT_FDCWD, path);
+    if f.is_null() && fopen_reads(mode) {
+        record_failed_read(libc::AT_FDCWD, path);
     }
     if !f.is_null() && fopen_writes(mode) {
         record(WRITTEN, libc::AT_FDCWD, path);
@@ -385,9 +398,7 @@ unsafe fn traced_opendir(path: *const c_char) -> *mut libc::DIR {
     let flags = libc::O_RDONLY | libc::O_NONBLOCK | libc::O_DIRECTORY | libc::O_CLOEXEC;
     let fd = real::open(path, flags, 0);
     if fd < 0 {
-        if found_nothing() {
-            record(b"", libc::AT_FDCWD, path);
-        }
+        record_failed_read(libc::AT_FDCWD, path);
         return std::ptr::null_mut();
     }
     record(LISTED, libc::AT_FDCWD, path);
