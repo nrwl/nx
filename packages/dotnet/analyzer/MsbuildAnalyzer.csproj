@@ -20,6 +20,8 @@
     <PackageReference Include="Microsoft.Build" Version="17.0.0" ExcludeAssets="runtime" />
     <PackageReference Include="Microsoft.Build.Framework" Version="17.0.0" ExcludeAssets="runtime" />
     <PackageReference Include="Microsoft.Build.Locator" Version="1.8.1" />
+    <!-- The SDK ships NuGet.Frameworks next to MSBuild; MSBuildLocator loads it from there. -->
+    <PackageReference Include="NuGet.Frameworks" Version="6.8.0" ExcludeAssets="runtime" />
   </ItemGroup>
 
   <PropertyGroup>

@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import {
+  escapeGlob,
   logger,
   parseJson,
   workspaceRoot,
@@ -8,8 +9,10 @@ import {
 } from '@nx/devkit';
 import {
   hashWithWorkspaceContext,
+  globWithWorkspaceContext,
   workspaceDataDirectory,
   hashObject,
+  hashFile,
   isCI,
   killChildOnHostExit,
   killProcessTreeGraceful,
@@ -82,6 +85,9 @@ export interface AnalysisSuccessResult {
   // restore output. Restore output is gitignored, so the workspace context cannot hash
   // it, yet restoring changes what evaluation reports.
   restoreMarkers?: RestoreMarker[];
+  // Each project's variant fingerprints, keyed by framework or `framework|rid`. A refresh
+  // whose fingerprints differ means more than the exclusions changed.
+  variantFingerprints?: Record<string, Record<string, string>>;
 }
 export interface RestoreMarker {
   path: string;
@@ -97,6 +103,8 @@ export type AnalysisResult = AnalysisSuccessResult | AnalysisErrorResult;
  * These are the target names that the analyzer will use to generate targets.
  */
 export interface DotNetAnalyzerOptions {
+  ridVariants?: boolean;
+  tfmVariants?: boolean;
   buildTargetName?: string;
   testTargetName?: string;
   cleanTargetName?: string;
@@ -109,11 +117,30 @@ interface AnalyzerCache {
   hash: string;
   inputsHash: string;
   result: AnalysisResult;
+  sourcesByProject?: Record<string, string>;
 }
 
 interface PersistedAnalysis {
   result: AnalysisSuccessResult;
   inputsHash: string;
+  sourcesByProject: Record<string, string>;
+}
+
+interface ExclusionRequest {
+  projectFile: string;
+  runtimes: Record<string, string[]>;
+}
+
+interface ExclusionRefresh {
+  exclusions: Record<string, Record<string, string[]>>;
+  fingerprints: Record<string, Record<string, string>>;
+}
+
+interface ProjectInventory {
+  // Non-source paths under the analyzed project directories, part of the analysis key.
+  paths: string[];
+  // A hash of each project file's source paths, checked per project after a key hit.
+  sourcesByProject: Record<string, string>;
 }
 
 let cache: AnalyzerCache | null = null;
@@ -196,7 +223,32 @@ async function runAnalyzer(
   if (files.length === 0) {
     return { nodesByFile: {}, referencesByRoot: {} };
   }
+  // The first line is always written, empty when there are no options, so the
+  // analyzer never has to infer whether one was sent. The analyzer partitions
+  // paths by filename, so everything goes in one block.
+  return spawnAnalyzer(
+    [],
+    [options ? JSON.stringify(options) : '', ...files].join('\n')
+  );
+}
 
+/**
+ * Recompute the variant exclusions of projects whose source paths changed, without
+ * building the project graph.
+ */
+async function refreshExclusions(
+  requests: ExclusionRequest[]
+): Promise<ExclusionRefresh> {
+  return spawnAnalyzer<ExclusionRefresh>(
+    ['--exclusions'],
+    JSON.stringify(requests)
+  );
+}
+
+async function spawnAnalyzer<T extends object = AnalysisSuccessResult>(
+  modeArgs: string[],
+  input: string
+): Promise<T> {
   const analyzerPath = getAnalyzerPath();
 
   // Set environment variables for the analyzer process
@@ -232,7 +284,7 @@ async function runAnalyzer(
   // Nothing here may contain a double quote: on Windows `safeSpawn` routes a bare binary
   // name through cmd.exe, whose quoting cannot express one, so it refuses the argument.
   // That is why the options JSON goes over stdin instead (see below).
-  const args = [analyzerPath, workspaceRoot];
+  const args = [analyzerPath, workspaceRoot, ...modeArgs];
 
   // Cancel any in-flight analyzer from a previous call, then create a fresh controller.
   cancelPendingAnalysis();
@@ -291,17 +343,11 @@ async function runAnalyzer(
         }
       });
 
-      // Stream the options JSON, then the file list, over stdin. The first line is
-      // always written, empty when there are no options, so the analyzer never has to
-      // infer whether one was sent. The analyzer partitions paths by filename, so we
-      // just send everything in one block.
       // EPIPE if the analyzer dies early. Surfaced via `close` only when the
       // child also exits non-zero; a stdin error with a clean exit means the
       // analyzer read a truncated file list.
       child.stdin?.on('error', () => {});
-      child.stdin?.end(
-        [options ? JSON.stringify(options) : '', ...files].join('\n')
-      );
+      child.stdin?.end(input);
     });
   } catch (error) {
     if (signal.reason === 'cancelled') {
@@ -344,7 +390,7 @@ async function runAnalyzer(
   try {
     // parseJson over JSON.parse: on malformed output it reports line:column with
     // a code frame, where JSON.parse gives only a character offset.
-    return parseJson<AnalysisSuccessResult>(stdout);
+    return parseJson<T>(stdout);
   } catch (error) {
     throw new Error(
       `Failed to parse msbuild-analyzer output: ${(error as Error).message}`
@@ -352,43 +398,252 @@ async function runAnalyzer(
   }
 }
 
+const SOURCE_PATH = /\.(cs|fs|vb|resx)$/;
+const EXCLUSION_PREFIX = '!{projectRoot}/';
+
+// Variant inputs exclude files a framework does not compile. Whether a file is
+// compiled can depend on another file existing (an `Exists()` condition), which
+// no import records. Adding or removing a non-source path under a project
+// directory re-runs the analysis. Adding or removing a source path re-evaluates
+// only that project's variants, and re-runs the whole analysis only when more
+// than their exclusions changed. Not tracked: a gitignored path or a path outside
+// the project directories. Only project files set the directories, so a root .editorconfig
+// or global.json does not widen the inventory to the whole workspace.
+async function inventoryProjectDirectories(
+  files: string[]
+): Promise<ProjectInventory> {
+  const projectFiles = files.filter((file) => /\.(cs|fs|vb)proj$/.test(file));
+  const directories = [
+    ...new Set(projectFiles.map((file) => posix.dirname(file))),
+  ];
+  if (directories.length === 0) {
+    return { paths: [], sourcesByProject: {} };
+  }
+  const all = (
+    await globWithWorkspaceContext(
+      workspaceRoot,
+      directories.map((directory) =>
+        directory === '.' ? '**/*' : `${escapeGlob(directory)}/**/*`
+      )
+    )
+  ).sort();
+  const sources = all.filter((path) => SOURCE_PATH.test(path));
+  return {
+    paths: all.filter((path) => !SOURCE_PATH.test(path)),
+    sourcesByProject: Object.fromEntries(
+      projectFiles.map((file) => [
+        file,
+        hashObject(pathsUnder(sources, posix.dirname(file))),
+      ])
+    ),
+  };
+}
+
+// `sorted` is in code-unit order, so the paths under a directory are one contiguous run.
+function pathsUnder(sorted: string[], directory: string): string[] {
+  if (directory === '.') {
+    return sorted;
+  }
+  const prefix = `${directory}/`;
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (sorted[middle] < prefix) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  let end = low;
+  while (end < sorted.length && sorted[end].startsWith(prefix)) {
+    end++;
+  }
+  return sorted.slice(low, end);
+}
+
+function exclusionRequests(
+  result: AnalysisSuccessResult,
+  projectFiles: string[]
+): ExclusionRequest[] {
+  return projectFiles.flatMap((projectFile) => {
+    const targets = Object.values(
+      result.nodesByFile[projectFile]?.targets ?? {}
+    );
+    if (!targets.some((target) => target.metadata?.targetFramework)) {
+      return [];
+    }
+    const runtimes: Record<string, string[]> = {};
+    for (const { metadata } of targets) {
+      if (metadata?.targetFramework && metadata.runtimeIdentifier) {
+        const rids = (runtimes[metadata.targetFramework] ??= []);
+        if (!rids.includes(metadata.runtimeIdentifier)) {
+          rids.push(metadata.runtimeIdentifier);
+        }
+      }
+    }
+    return [{ projectFile, runtimes }];
+  });
+}
+
+// The refresh stands in for a full analysis only when every variant it re-evaluated
+// still has the facts its targets were built from, and no framework came or went.
+function assertOnlyExclusionsChanged(
+  result: AnalysisSuccessResult,
+  projectFile: string,
+  fresh: Record<string, string> | undefined
+): void {
+  const cached = result.variantFingerprints?.[projectFile] ?? {};
+  const frameworks = (fingerprints: Record<string, string>) =>
+    Object.keys(fingerprints)
+      .filter((key) => !key.includes('|'))
+      .sort()
+      .join(';');
+  if (
+    !fresh ||
+    frameworks(fresh) !== frameworks(cached) ||
+    Object.entries(fresh).some(([key, value]) => cached[key] !== value)
+  ) {
+    throw new Error(
+      `More than the variant exclusions of ${projectFile} changed`
+    );
+  }
+}
+
+function applyExclusions(
+  result: AnalysisSuccessResult,
+  requests: ExclusionRequest[],
+  refresh: ExclusionRefresh
+): AnalysisSuccessResult {
+  const nodesByFile = { ...result.nodesByFile };
+  for (const { projectFile } of requests) {
+    assertOnlyExclusionsChanged(
+      result,
+      projectFile,
+      refresh.fingerprints[projectFile]
+    );
+    const byVariant = refresh.exclusions[projectFile];
+    if (!byVariant) {
+      throw new Error(`No exclusions were refreshed for ${projectFile}`);
+    }
+    const node = nodesByFile[projectFile];
+    nodesByFile[projectFile] = {
+      ...node,
+      targets: Object.fromEntries(
+        Object.entries(node.targets ?? {}).map(([name, target]) => {
+          const { targetFramework, runtimeIdentifier } = target.metadata ?? {};
+          if (!targetFramework || !target.inputs) {
+            return [name, target];
+          }
+          const variant = runtimeIdentifier
+            ? `${targetFramework}|${runtimeIdentifier}`
+            : targetFramework;
+          if (!byVariant[variant]) {
+            throw new Error(
+              `No exclusions were refreshed for ${projectFile} ${variant}`
+            );
+          }
+          return [
+            name,
+            {
+              ...target,
+              inputs: withExclusions(target.inputs, byVariant[variant]),
+            },
+          ];
+        })
+      ),
+    };
+  }
+  return { ...result, nodesByFile };
+}
+
+// Exclusions sit right after the `^` dependency input, where the analyzer writes them.
+function withExclusions<T>(inputs: T[], exclusions: string[]): T[] {
+  const isExclusion = (input: T) =>
+    typeof input === 'string' && input.startsWith(EXCLUSION_PREFIX);
+  const first = inputs.findIndex(isExclusion);
+  const at =
+    first >= 0
+      ? first
+      : inputs.findIndex(
+          (input) => typeof input === 'string' && input.startsWith('^')
+        ) + 1;
+  const kept = inputs.filter((input) => !isExclusion(input));
+  return [...kept.slice(0, at), ...(exclusions as T[]), ...kept.slice(at)];
+}
+
 /**
  * Get project analysis results for the given project files.
- * Results are cached based on the content hash of all project files.
- * This should be called by createNodes to populate the cache.
+ * Results are cached on the content of the glob-matched files, the analyzer binary,
+ * the options and, with variants on, the non-source paths under the analyzed
+ * project directories. A project whose source paths changed since then has its
+ * variants re-evaluated, and only their exclusions are patched when nothing else
+ * they were built from changed. This should be called by createNodes to
+ * populate the cache.
  */
 export async function analyzeProjects(
   files: string[],
   options?: DotNetAnalyzerOptions
 ): Promise<AnalysisResult> {
-  const filesHash = await calculateProjectFilesHash(files);
+  const inventory: ProjectInventory =
+    options?.tfmVariants === false
+      ? { paths: [], sourcesByProject: {} }
+      : await inventoryProjectDirectories(files);
+  const filesHash = hashObject({
+    files: await calculateProjectFilesHash(files),
+    analyzer: hashFile(getAnalyzerPath()),
+    options,
+    itemPaths: inventory.paths,
+  });
 
-  // Return cached results if the glob-matched files and the files the
-  // previous evaluation imported are both unchanged.
-  if (
-    cache &&
-    cache.hash === filesHash &&
-    // NOTE: We don't read from the cache here if it's an error result,
-    // to allow retrying analysis in case of transient errors or errors fixed
-    // that may not be reflected in the hash (like setting an env var).
-    isAnalysisSuccessResult(cache.result) &&
-    (await isStillValid({ result: cache.result, inputsHash: cache.inputsHash }))
-  ) {
-    return cache.result;
-  }
+  // Reading the persisted cache parses every stored analysis, so wait for a memory miss.
+  let persistedCache: PluginCache<PersistedAnalysis> | undefined;
+  const analyzerCache = () =>
+    (persistedCache ??= new PluginCache<PersistedAnalysis>(
+      join(workspaceDataDirectory, `dotnet-${hashObject(options)}.hash`)
+    ));
+  const remember = (entry: PersistedAnalysis) => {
+    cache = { hash: filesHash, ...entry };
+    analyzerCache().set(filesHash, entry);
+    analyzerCache().writeToDisk();
+  };
 
-  const optionsHash = hashObject(options);
-  const analyzerCache = new PluginCache<PersistedAnalysis>(
-    join(workspaceDataDirectory, `dotnet-${optionsHash}.hash`)
-  );
-  const persisted = analyzerCache.get(filesHash);
-  if (persisted && (await isStillValid(persisted))) {
-    cache = {
-      hash: filesHash,
-      inputsHash: persisted.inputsHash,
-      result: persisted.result,
-    };
-    return persisted.result;
+  // Reuse the cached result while that key and every file the previous
+  // evaluation imported are unchanged.
+  const reusable = await findReusableAnalysis(filesHash, analyzerCache);
+  if (reusable) {
+    const stale = Object.keys(inventory.sourcesByProject).filter(
+      (file) =>
+        reusable.sourcesByProject[file] !== inventory.sourcesByProject[file]
+    );
+    if (stale.length === 0) {
+      cache = { hash: filesHash, ...reusable };
+      return reusable.result;
+    }
+    try {
+      const requests = exclusionRequests(reusable.result, stale);
+      const result =
+        requests.length === 0
+          ? reusable.result
+          : applyExclusions(
+              reusable.result,
+              requests,
+              await refreshExclusions(requests)
+            );
+      remember({
+        result,
+        inputsHash: reusable.inputsHash,
+        sourcesByProject: inventory.sourcesByProject,
+      });
+      return result;
+    } catch (error) {
+      if ((error as Error).message === ANALYZER_CANCELLED_MESSAGE) {
+        return { error: error as Error };
+      }
+      logger.verbose(
+        `Refreshing .NET variant exclusions failed, re-running the analysis: ${(error as Error).message}`
+      );
+    }
   }
 
   // Run the analyzer
@@ -398,17 +653,11 @@ export async function analyzeProjects(
       result,
       restoredWhenEvaluated
     );
-
-    // Update local cache
-    cache = {
-      hash: filesHash,
-      inputsHash,
+    remember({
       result,
-    };
-    // Update persistent cache
-    analyzerCache.set(filesHash, { result, inputsHash });
-    analyzerCache.writeToDisk();
-
+      inputsHash,
+      sourcesByProject: inventory.sourcesByProject,
+    });
     return result;
   } catch (error) {
     const err = error as Error;
@@ -431,6 +680,33 @@ export async function analyzeProjects(
     }
     return errorResult;
   }
+}
+
+async function findReusableAnalysis(
+  filesHash: string,
+  analyzerCache: () => PluginCache<PersistedAnalysis>
+): Promise<PersistedAnalysis | undefined> {
+  // NOTE: We don't read from the cache here if it's an error result,
+  // to allow retrying analysis in case of transient errors or errors fixed
+  // that may not be reflected in the hash (like setting an env var).
+  if (
+    cache?.hash === filesHash &&
+    cache.sourcesByProject &&
+    isAnalysisSuccessResult(cache.result)
+  ) {
+    const entry = {
+      result: cache.result,
+      inputsHash: cache.inputsHash,
+      sourcesByProject: cache.sourcesByProject,
+    };
+    if (await isStillValid(entry)) {
+      return entry;
+    }
+  }
+  const persisted = analyzerCache().get(filesHash);
+  return persisted?.sourcesByProject && (await isStillValid(persisted))
+    ? persisted
+    : undefined;
 }
 
 /**

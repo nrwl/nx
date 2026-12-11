@@ -62,7 +62,13 @@ public class AnalyzerSmokeTests : IDisposable
     /// process - registering in the test host would fight the runner over which
     /// MSBuild assemblies get loaded.
     /// </summary>
-    private JsonElement AnalyzeWorkspace(params string[] projectFiles)
+    private JsonElement AnalyzeWorkspace(params string[] projectFiles) =>
+        AnalyzeWorkspaceWithOptions(null, projectFiles);
+
+    private JsonElement AnalyzeWorkspaceWithOptions(string? options, params string[] projectFiles) =>
+        RunAnalyzer(options, perfLogging: false, projectFiles).Result;
+
+    private (JsonElement Result, string Stderr) RunAnalyzer(string? options, bool perfLogging, params string[] projectFiles)
     {
         // Both MsbuildAnalyzer.dll and its runtimeconfig.json land next to the
         // test assembly via the project reference.
@@ -76,10 +82,14 @@ public class AnalyzerSmokeTests : IDisposable
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
+        if (perfLogging)
+        {
+            startInfo.Environment["NX_PERF_LOGGING"] = "true";
+        }
 
         using var process = Process.Start(startInfo)!;
         // First stdin line is the plugin-options slot; empty means defaults.
-        process.StandardInput.WriteLine(string.Empty);
+        process.StandardInput.WriteLine(options ?? string.Empty);
         foreach (var projectFile in projectFiles)
         {
             process.StandardInput.WriteLine(projectFile);
@@ -91,7 +101,7 @@ public class AnalyzerSmokeTests : IDisposable
         Assert.True(process.WaitForExit(milliseconds: 180_000), "Analyzer timed out");
         Assert.True(process.ExitCode == 0, $"Analyzer exited {process.ExitCode}. stderr:\n{stderr}");
 
-        return JsonDocument.Parse(stdout).RootElement;
+        return (JsonDocument.Parse(stdout).RootElement, stderr);
     }
 
     private Dictionary<string, JsonElement> Analyze(string projectFile)
@@ -104,6 +114,189 @@ public class AnalyzerSmokeTests : IDisposable
             .GetProperty("targets")
             .EnumerateObject()
             .ToDictionary(p => p.Name, p => p.Value);
+    }
+
+    [Fact]
+    public void MultiTfmExe_ConfigurationIsStableAndFollowsTheFirstDeclaredFramework()
+    {
+        var projectFile = WriteProject("Multi", "");
+        File.WriteAllText(projectFile, """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+                <OutputType>Library</OutputType>
+                <OutputType Condition="'$(TargetFramework)' == 'net8.0'">Exe</OutputType>
+              </PropertyGroup>
+            </Project>
+            """);
+
+        var first = AnalyzeWorkspace(projectFile).GetRawText();
+        Assert.Equal(first, AnalyzeWorkspace(projectFile).GetRawText());
+
+        var targets = JsonDocument.Parse(first).RootElement
+            .GetProperty("nodesByFile").GetProperty("apps/Multi/Multi.csproj").GetProperty("targets");
+
+        // Only the net8.0 inner build is executable, so run exists only if it was primary.
+        Assert.True(targets.TryGetProperty("run", out _));
+        Assert.Equal("nx:noop", targets.GetProperty("publish").GetProperty("executor").GetString());
+        foreach (var name in new[] { "build", "build:release" })
+        {
+            Assert.DoesNotContain(targets.GetProperty(name).GetProperty("outputs").EnumerateArray(),
+                output => output.GetString()!.Contains("net8.0") || output.GetString()!.Contains("net10.0"));
+        }
+    }
+
+    [Fact]
+    public void MultiTfm_UsesEvaluatedItemsAndConfigurationPaths()
+    {
+        var projectFile = WriteProject("Debug", "<TargetFramework /><TargetFrameworks>net10.0;netstandard2.1</TargetFrameworks>");
+        var directory = Path.GetDirectoryName(projectFile)!;
+        File.WriteAllText(Path.Combine(directory, "Shared.cs"), "class Shared {}");
+        File.WriteAllText(Path.Combine(directory, "Modern.cs"), "class Modern {}");
+        File.WriteAllText(Path.Combine(directory, "Portable.cs"), "class Portable {}");
+        File.WriteAllText(projectFile, """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFrameworks>net10.0;netstandard2.1</TargetFrameworks>
+                <OutputPath>$(MSBuildProjectDirectory)/products/$(Configuration)/</OutputPath>
+              </PropertyGroup>
+              <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+                <Compile Remove="Portable.cs" />
+                <NxTag Include="tfm:modern" />
+              </ItemGroup>
+              <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.1'">
+                <Compile Remove="Modern.cs" />
+                <NxTag Include="tfm:portable" />
+              </ItemGroup>
+            </Project>
+            """);
+        var node = AnalyzeWorkspace(projectFile).GetProperty("nodesByFile").GetProperty("apps/Debug/Debug.csproj");
+        var targets = node.GetProperty("targets").EnumerateObject().ToDictionary(property => property.Name, property => property.Value);
+        Assert.Equal(new[] { "tfm:modern", "tfm:portable" },
+            node.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()).ToArray());
+        Assert.Equal("dotnet build", targets["build"].GetProperty("command").GetString());
+        Assert.Equal("dotnet build", targets["build:release"].GetProperty("command").GetString());
+        var modern = targets["build:net10.0"];
+        var portable = targets["build:netstandard2.1"];
+        Assert.Contains("!{projectRoot}/Portable.cs", StringInputs(targets, "build:net10.0"));
+        Assert.Contains("!{projectRoot}/Modern.cs", StringInputs(targets, "build:netstandard2.1"));
+        Assert.DoesNotContain("!{projectRoot}/Shared.cs", StringInputs(targets, "build:net10.0"));
+        Assert.False(modern.TryGetProperty("configurations", out _));
+        var releaseOutputs = targets["build:net10.0:release"].GetProperty("options").GetProperty("nxOutputs")
+            .EnumerateObject().Select(property => property.Value.GetString()).ToArray();
+        Assert.Contains("apps/Debug/products/Release/net10.0/**/*", releaseOutputs);
+        Assert.DoesNotContain(releaseOutputs, path => path!.Contains("products/Debug"));
+        Assert.Equal("build", portable.GetProperty("metadata").GetProperty("variantOf").GetString());
+        var disabled = AnalyzeWorkspaceWithOptions("""{"tfmVariants":false}""", projectFile)
+            .GetProperty("nodesByFile").GetProperty("apps/Debug/Debug.csproj").GetProperty("targets");
+        Assert.False(disabled.TryGetProperty("build:net10.0", out _));
+        Assert.Equal("dotnet build", disabled.GetProperty("build").GetProperty("command").GetString());
+    }
+
+    [Fact]
+    public void MultiTfm_ReleaseOnlyReferenceGetsAFrameworkBuildToDependOn()
+    {
+        var projectFile = WriteProject("App", "");
+        var common = Path.Combine(_workspaceRoot, "apps", "Common");
+        Directory.CreateDirectory(common);
+        Directory.CreateDirectory(Path.Combine(_workspaceRoot, "shared"));
+        File.WriteAllText(Path.Combine(_workspaceRoot, "shared", "Linked.cs"), "public class Linked {}");
+        File.WriteAllText(Path.Combine(_workspaceRoot, "shared", "Linked.txt"), "linked copy");
+        File.WriteAllText(Path.Combine(common, "Common.csproj"), """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>netstandard2.1</TargetFramework></PropertyGroup>
+              <ItemGroup>
+                <Compile Include="../../shared/Linked.cs" Link="Linked.cs" />
+                <None Include="../../shared/Linked.txt" Link="Linked.txt" CopyToOutputDirectory="PreserveNewest" />
+              </ItemGroup>
+            </Project>
+            """);
+        File.WriteAllText(projectFile, """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFrameworks>net10.0;netstandard2.1</TargetFrameworks></PropertyGroup>
+              <ItemGroup Condition="'$(Configuration)' == 'Release'">
+                <ProjectReference Include="../Common/Common.csproj" />
+              </ItemGroup>
+            </Project>
+            """);
+        var result = AnalyzeWorkspace(projectFile, Path.Combine(common, "Common.csproj"));
+        var project = result.GetProperty("nodesByFile").GetProperty("apps/App/App.csproj");
+        var leaf = project.GetProperty("targets").GetProperty("build:net10.0");
+        var release = project.GetProperty("targets").GetProperty("build:net10.0:release");
+        Assert.Equal("""[{"projects":["Common"],"target":"build:netstandard2.1:release"}]""",
+            release.GetProperty("dependsOn").GetRawText());
+        Assert.Equal(0, leaf.GetProperty("dependsOn").GetArrayLength());
+        Assert.True(result.GetProperty("nodesByFile").GetProperty("apps/Common/Common.csproj")
+            .GetProperty("targets").TryGetProperty("build:netstandard2.1:release", out _));
+        foreach (var target in new[] { leaf, release })
+        {
+            Assert.DoesNotContain(target.GetProperty("options").GetProperty("nxOutputs").EnumerateObject(),
+                output => output.Value.GetString()!.Contains("apps/Common"));
+            Assert.DoesNotContain(target.GetProperty("inputs").EnumerateArray(),
+                input => input.ValueKind == JsonValueKind.String && input.GetString()!.Contains("shared/Linked"));
+        }
+        Assert.Contains(result.GetProperty("referencesByRoot").GetProperty("apps/App").GetProperty("refs").EnumerateArray(),
+            reference => reference.GetString() == "apps/Common");
+    }
+
+    [Fact]
+    public void VariantExclusion_EscapesGlobCharactersInTheExcludedFileName()
+    {
+        var projectFile = WriteProject("Brackets", "");
+        var directory = Path.GetDirectoryName(projectFile)!;
+        File.WriteAllText(Path.Combine(directory, "Foo[1].cs"), "class FooOne {}");
+        File.WriteAllText(Path.Combine(directory, "Foo1.cs"), "class Foo1 {}");
+        File.WriteAllText(projectFile, """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFrameworks>net8.0;netstandard2.1</TargetFrameworks>
+              </PropertyGroup>
+              <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.1'">
+                <Compile Remove="Foo[1].cs" />
+              </ItemGroup>
+            </Project>
+            """);
+
+        var exclusions = StringInputs(Analyze(projectFile), "build:netstandard2.1")
+            .Where(input => input.StartsWith('!')).ToArray();
+
+        Assert.Equal(new[] { @"!{projectRoot}/Foo\[1\].cs" }, exclusions);
+    }
+
+    [Fact]
+    public void UserGlobalProperty_CanReintroduceAnExcludedConditionalSource()
+    {
+        var projectFile = WriteProject("Conditional", "");
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(projectFile)!, "Conditional.cs"), "public class Conditional {}");
+        File.WriteAllText(projectFile, """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFrameworks>net8.0;netstandard2.1</TargetFrameworks>
+                <EnableExtra>false</EnableExtra>
+              </PropertyGroup>
+              <ItemGroup Condition="'$(TargetFramework)' == 'net8.0' And '$(EnableExtra)' != 'true'">
+                <Compile Remove="Conditional.cs" />
+              </ItemGroup>
+            </Project>
+            """);
+        Assert.Contains("!{projectRoot}/Conditional.cs", StringInputs(Analyze(projectFile), "build:net8.0"));
+
+        var info = new ProcessStartInfo("dotnet")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        foreach (var argument in new[] { "msbuild", projectFile, "-nologo", "-p:TargetFramework=net8.0", "-p:EnableExtra=true", "-getItem:Compile" })
+        {
+            info.ArgumentList.Add(argument);
+        }
+        using var process = Process.Start(info)!;
+        var stdout = process.StandardOutput.ReadToEnd();
+        var stderr = process.StandardError.ReadToEnd();
+        Assert.True(process.WaitForExit(180_000));
+        Assert.True(process.ExitCode == 0, stderr);
+        var compiled = JsonDocument.Parse(stdout).RootElement.GetProperty("Items").GetProperty("Compile");
+        Assert.Contains(compiled.EnumerateArray(), item => item.GetProperty("Identity").GetString() == "Conditional.cs");
     }
 
     private static string[] StringInputs(Dictionary<string, JsonElement> targets, string targetName) =>
@@ -125,9 +318,14 @@ public class AnalyzerSmokeTests : IDisposable
     [Fact]
     public void DefaultProject_DeclaresBinAndObj()
     {
-        var targets = Analyze(WriteProject("MyLib", ""));
+        var result = AnalyzeWorkspace(WriteProject("MyLib", ""));
+        var project = result.GetProperty("nodesByFile").GetProperty("apps/MyLib/MyLib.csproj");
+        var targets = project.GetProperty("targets").EnumerateObject().ToDictionary(p => p.Name, p => p.Value);
 
         Assert.Equal(new[] { "{projectRoot}/bin", "{projectRoot}/obj" }, Outputs(targets, "build"));
+        var metadata = project.GetProperty("metadata");
+        Assert.Equal("""["dotnet","C#"]""", metadata.GetProperty("technologies").GetRawText());
+        Assert.False(metadata.TryGetProperty("targetGroups", out _));
     }
 
     [Fact]
@@ -404,6 +602,96 @@ public class AnalyzerSmokeTests : IDisposable
         Assert.DoesNotContain(buildInputs, i => i.Contains("nuget.g.props", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void VariantEvaluation_EvaluatesOnlyTheProjectItself()
+    {
+        string Write(string name, params string[] references)
+        {
+            var file = WriteProject(name, "");
+            File.WriteAllText(file, $"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup><TargetFrameworks>net8.0;netstandard2.1</TargetFrameworks></PropertyGroup>
+                  <ItemGroup>
+                    {string.Concat(references.Select(reference => $"<ProjectReference Include=\"../{reference}/{reference}.csproj\" />"))}
+                  </ItemGroup>
+                </Project>
+                """);
+            return file;
+        }
+        var core = Write("Core");
+        var mid = Write("Mid", "Core");
+        var app = Write("App", "Mid", "Core");
+
+        var (_, stderr) = RunAnalyzer(null, perfLogging: true, core, mid, app);
+
+        // Core, Mid and App each evaluate once per framework and configuration.
+        Assert.Contains("evaluated 12 variant project instances", stderr);
+    }
+
+    [Fact]
+    public void VariantReferences_AreDirectOnly()
+    {
+        string Write(string name, string? reference)
+        {
+            var file = WriteProject(name, "");
+            File.WriteAllText(file, $"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup><TargetFrameworks>net8.0;netstandard2.1</TargetFrameworks></PropertyGroup>
+                  <ItemGroup>{(reference is null ? "" : $"<ProjectReference Include=\"../{reference}/{reference}.csproj\" />")}</ItemGroup>
+                </Project>
+                """);
+            return file;
+        }
+
+        var result = AnalyzeWorkspace(Write("Core", null), Write("Mid", "Core"), Write("App", "Mid"));
+
+        Assert.Equal(new[] { "apps/Mid" }, result.GetProperty("referencesByRoot").GetProperty("apps/App")
+            .GetProperty("refs").EnumerateArray().Select(reference => reference.GetString()));
+    }
+
+    [Fact]
+    public void FrameworkBuilds_DependOnTheFrameworkBuildEachReferenceCompilesAgainst()
+    {
+        string Write(string name, string frameworks, string? reference)
+        {
+            var file = WriteProject(name, "");
+            File.WriteAllText(file, $"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>{frameworks}</PropertyGroup>
+                  <ItemGroup>{(reference is null ? "" : $"<ProjectReference Include=\"../{reference}/{reference}.csproj\" />")}</ItemGroup>
+                </Project>
+                """);
+            return file;
+        }
+
+        var result = AnalyzeWorkspace(
+            Write("Core", "<TargetFramework>netstandard2.0</TargetFramework>", null),
+            Write("Lib", "<TargetFrameworks>netstandard2.0;net8.0</TargetFrameworks>", "Core"),
+            Write("App", "<TargetFrameworks>net8.0;net9.0</TargetFrameworks>", "Lib"));
+        var nodes = result.GetProperty("nodesByFile");
+        string DependsOn(string project, string target) =>
+            nodes.GetProperty($"apps/{project}/{project}.csproj").GetProperty("targets").GetProperty(target)
+                .GetProperty("dependsOn").GetRawText();
+
+        Assert.Equal("""[{"projects":["Lib"],"target":"build:net8.0"}]""", DependsOn("App", "build:net9.0"));
+        Assert.Equal("""[{"projects":["Lib"],"target":"build:net8.0:release"}]""", DependsOn("App", "build:net9.0:release"));
+        Assert.Equal("""[{"projects":["Core"],"target":"build:netstandard2.0"}]""", DependsOn("Lib", "build:net8.0"));
+        Assert.Equal("[]", DependsOn("Core", "build:netstandard2.0"));
+        Assert.False(nodes.GetProperty("apps/Core/Core.csproj").GetProperty("targets").TryGetProperty("pack:netstandard2.0", out _));
+    }
+
+    [Fact]
+    public void DuplicateTargetFrameworks_KeepTheProject()
+    {
+        var project = WriteProject("Dupes", "<TargetFramework /><TargetFrameworks>net8.0;netstandard2.1;net8.0</TargetFrameworks>");
+
+        var result = AnalyzeWorkspace(project);
+
+        var targets = result.GetProperty("nodesByFile").GetProperty("apps/Dupes/Dupes.csproj").GetProperty("targets");
+        Assert.True(targets.TryGetProperty("build:net8.0", out _));
+        Assert.True(targets.TryGetProperty("build:netstandard2.1", out _));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -423,15 +711,18 @@ public class AnalyzerSmokeTests : IDisposable
         Assert.Equal(restored, marker.GetProperty("restored").GetBoolean());
     }
 
-    [Fact]
-    public void MissingProjectReference_IsSkippedWithoutFailingTheWorkspace()
+    [Theory]
+    [InlineData("<TargetFramework>net8.0</TargetFramework>", null)]
+    [InlineData("<TargetFrameworks>net8.0;netstandard2.1</TargetFrameworks>", "build:net8.0")]
+    [InlineData("<TargetFramework>net8.0</TargetFramework><OutputType>Exe</OutputType><RuntimeIdentifiers>linux-x64;win-x64</RuntimeIdentifiers>", "build:net8.0:linux-x64")]
+    public void MissingProjectReference_IsSkippedWithoutFailingTheWorkspace(string frameworks, string? variant)
     {
         var core = WriteProject("Shop.Core", "");
         var tests = WriteProject("Shop.Tests", "");
-        File.WriteAllText(tests, """
+        File.WriteAllText(tests, $"""
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
-                <TargetFramework>net8.0</TargetFramework>
+                {frameworks}
               </PropertyGroup>
               <ItemGroup>
                 <ProjectReference Include="..\Shop.Core\Shop.Core.csproj" />
@@ -448,5 +739,16 @@ public class AnalyzerSmokeTests : IDisposable
         var refs = result.GetProperty("referencesByRoot").GetProperty("apps/Shop.Tests").GetProperty("refs")
             .EnumerateArray().Select(r => r.GetString()!).ToArray();
         Assert.Equal(new[] { "apps/Shop.Core" }, refs);
+
+        if (variant is not null)
+        {
+            var target = result.GetProperty("nodesByFile").GetProperty("apps/Shop.Tests/Shop.Tests.csproj")
+                .GetProperty("targets").GetProperty(variant);
+            var outputs = target.GetProperty("options").GetProperty("nxOutputs").GetRawText();
+            Assert.DoesNotContain("Shop.Core", outputs, StringComparison.Ordinal);
+            Assert.DoesNotContain("Shop.Missing", outputs, StringComparison.Ordinal);
+            Assert.Equal("""[{"projects":["Shop.Core"],"target":"build:net8.0"}]""",
+                target.GetProperty("dependsOn").GetRawText());
+        }
     }
 }

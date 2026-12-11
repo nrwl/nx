@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.Build.Construction;
 using Microsoft.Build.Definition;
 using Microsoft.Build.Evaluation;
@@ -12,7 +13,7 @@ namespace MsbuildAnalyzer;
 /// <summary>
 /// Analyzes .NET projects using MSBuild to generate Nx project configurations.
 /// </summary>
-public static class Analyzer
+public static partial class Analyzer
 {
     /// <summary>
     /// Analyzes a workspace containing .NET projects.
@@ -81,19 +82,13 @@ public static class Analyzer
             // because its evaluated items are the only faithful answer to "what does this
             // project compile" (excludes, Remove/Update entries, hand-listed sources),
             // which per-class test splitting needs; it costs a few milliseconds per
-            // project. The shared context caches SDK resolution and directory listings
-            // across the projects.
-            var globalProperties = new Dictionary<string, string>
-            {
-                ["EnableDefaultEmbeddedResourceItems"] = "false",
-                ["EnableDefaultNoneItems"] = "false",
-                ["EnableDefaultContentItems"] = "false",
-            };
+            // project. Variant evaluations switch the globs back on. The shared context
+            // caches SDK resolution and directory listings across the projects.
             var evaluationContext = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared);
             using var projectCollection = new ProjectCollection();
             // A dangling ProjectReference gets an empty stand-in so the graph still builds.
             projectGraph = new ProjectGraph(
-                absoluteProjectFiles.Select(p => new ProjectGraphEntryPoint(p, globalProperties)),
+                absoluteProjectFiles.Select(p => new ProjectGraphEntryPoint(p, GraphGlobalProperties)),
                 projectCollection,
                 (path, properties, collection) => File.Exists(path)
                     ? ProjectInstance.FromFile(
@@ -112,6 +107,7 @@ public static class Analyzer
         var referencesByRoot = new Dictionary<string, ReferencesInfo>();
         var evaluationInputs = new SortedSet<string>(StringComparer.Ordinal);
         var restoreMarkers = new SortedDictionary<string, bool>(StringComparer.Ordinal);
+        var variantFingerprints = new Dictionary<string, Dictionary<string, string>>();
 
         // Group nodes by project file path to handle multi-targeting projects.
         // Multi-targeting projects (using TargetFrameworks plural) create multiple nodes:
@@ -144,19 +140,23 @@ public static class Analyzer
 
         using (var analyzeProjectsPerf = PerfLogger.Start($"analyze workspace > transform {nodesByPath.Count} projects"))
         {
-            foreach (var kvp in nodesByPath)
+            using var variantEvaluator = new VariantEvaluator();
+            VariantPlan? variantPlan = null;
+            if (pluginOptions.TfmVariants)
+            {
+                using var variantsPerf = PerfLogger.Start("analyze workspace > evaluate variants");
+                variantPlan = PlanVariants(nodesByPath,
+                    absoluteProjectFiles.Select(Path.GetFullPath).ToHashSet(StringComparer.Ordinal),
+                    pluginOptions.RidVariants, variantEvaluator);
+            }
+            foreach (var kvp in nodesByPath.OrderBy(pair => pair.Key, StringComparer.Ordinal))
             {
                 var projectPath = kvp.Key;
-                var nodes = kvp.Value;
+                var nodes = OrderNodes(kvp.Value);
 
                 try
                 {
-                    // For multi-targeting projects, prefer an inner build (has TargetFramework set)
-                    // over the outer build (has TargetFrameworks but no TargetFramework).
-                    // Inner builds have the actual project references.
-                    var primaryNode = nodes.FirstOrDefault(n =>
-                        !string.IsNullOrEmpty(n.ProjectInstance?.GetPropertyValue("TargetFramework")))
-                        ?? nodes.First();
+                    var primaryNode = SelectPrimaryNode(nodes);
 
                     if (primaryNode.ProjectInstance is null)
                     {
@@ -169,10 +169,10 @@ public static class Analyzer
                     // Collect package references from primary node
                     var packageRefs = CollectPackageReferences(primaryNode.ProjectInstance!);
 
-                    // Collect direct project references from the primary node's ProjectInstance.
-                    // Uses GetItems("ProjectReference") which returns only DIRECT references,
-                    // with glob patterns already evaluated by MSBuild during project loading.
-                    var projectRefs = CollectProjectReferences(primaryNode.ProjectInstance!, projectPath, workspaceRoot);
+                    // Combine direct references across evaluated inner builds.
+                    var projectRefs = nodes.SelectMany(node =>
+                        CollectProjectReferences(node.ProjectInstance, projectPath, workspaceRoot))
+                        .Distinct().ToList();
 
                     // Collect MSBuild properties from primary node
                     var properties = CollectProperties(primaryNode.ProjectInstance!);
@@ -230,7 +230,54 @@ public static class Analyzer
                         .SelectMany(instance => instance.ImportPaths)
                         .Any(path => ProjectUtilities.IsUnderDirectory(path, extensionsDirectory));
 
-                    var targets = TargetBuilder.BuildTargets(
+                    var ridVariants = !isTest && pluginOptions.RidVariants;
+                    // Variants are optional. A framework, configuration or runtime that fails to
+                    // evaluate costs its variant targets, never the project's base targets.
+                    List<FrameworkVariant>? frameworkVariants = null;
+                    if (variantPlan is not null)
+                    {
+                        try
+                        {
+                            frameworkVariants = CollectFrameworkVariants(nodes, projectPath, workspaceRoot, nxJson,
+                                directoryFilesByDir, evaluationInputs, variantPlan, variantEvaluator);
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.Error.WriteLine(
+                                $"Warning: skipping framework targets for '{relativeProjectFile}' because a framework or configuration failed to evaluate: {ex.Message}");
+                        }
+                    }
+                    if (ridVariants && frameworkVariants is not null)
+                    {
+                        try
+                        {
+                            frameworkVariants = CollectRidVariants(nodes, frameworkVariants, projectPath, workspaceRoot,
+                                nxJson, directoryFilesByDir, evaluationInputs, variantEvaluator, nodesByPath, variantPlan!);
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.Error.WriteLine(
+                                $"Warning: skipping RID targets for '{relativeProjectFile}' because a runtime failed to evaluate: {ex.Message}");
+                        }
+                    }
+                    if (frameworkVariants is { Count: > 0 } && variantPlan!.Selections.TryGetValue(projectPath, out var selection))
+                    {
+                        var runtimes = frameworkVariants
+                            .Where(variant => variant.RidVariants.Count > 0)
+                            .ToDictionary(variant => variant.TargetFramework,
+                                variant => variant.RidVariants.Select(runtime => runtime.RuntimeIdentifier).ToList());
+                        variantFingerprints[relativeProjectFile] = EvaluateVariantFacts(selection.Seed, selection.Frameworks,
+                            runtimes, projectPath, workspaceRoot, variantEvaluator).Fingerprints;
+                    }
+                    if (frameworkVariants is not null)
+                    {
+                        // A variant's configuration can add direct references the default evaluation lacks.
+                        projectRefs = projectRefs.Concat(frameworkVariants.SelectMany(variant =>
+                                variant.ReferenceRoots.Concat(variant.RidVariants.SelectMany(runtime => runtime.ReferenceRoots))))
+                            .Distinct().ToList();
+                    }
+
+                    var buildResult = TargetBuilder.BuildTargets(
                         projectName,
                         Path.GetFileName(projectPath),
                         isTest,
@@ -241,8 +288,14 @@ public static class Analyzer
                         workspaceRoot,
                         pluginOptions,
                         nxJson,
-                        directoryBuildInputs
-                    );
+                        directoryBuildInputs,
+                        frameworkVariants,
+                        variantPlan?.Referenced.Contains(projectPath) == true,
+                        variantPlan?.Selections.GetValueOrDefault(projectPath).Frameworks);
+
+                    // Reuse every grouped inner-build node without re-evaluating MSBuild.
+                    var frameworkEvaluations = CollectTargetFrameworkEvaluations(nodes, primaryNode);
+                    var dotnetMetadata = DotnetMetadataBuilder.Build(frameworkEvaluations);
 
                     nodesByFile[relativeProjectFile] = new NxProjectGraphNode
                     {
@@ -254,10 +307,12 @@ public static class Analyzer
                                 .DefaultIfEmpty(primaryNode.ProjectInstance)
                                 .Select(CollectProperties),
                             isTest),
-                        Targets = targets,
+                        Targets = buildResult.Targets,
                         Metadata = new Models.ProjectMetadata
                         {
-                            Technologies = ProjectUtilities.GetTechnologies(projectPath)
+                            Technologies = ProjectUtilities.GetTechnologies(projectPath),
+                            TargetGroups = buildResult.TargetGroups,
+                            Dotnet = dotnetMetadata
                         }
                     };
 
@@ -284,13 +339,49 @@ public static class Analyzer
             EvaluationInputs = evaluationInputs.ToList(),
             RestoreMarkers = restoreMarkers
                 .Select(marker => new RestoreMarker { Path = marker.Key, Restored = marker.Value })
-                .ToList()
+                .ToList(),
+            VariantFingerprints = variantFingerprints
         };
     }
 
+    private static readonly Dictionary<string, string> GraphGlobalProperties = new()
+    {
+        ["EnableDefaultEmbeddedResourceItems"] = "false",
+        ["EnableDefaultNoneItems"] = "false",
+        ["EnableDefaultContentItems"] = "false",
+    };
+
     /// <summary>
-    /// Item types whose includes are build inputs. Only entries resolving outside the
-    /// project directory are declared; the rest are covered by the {projectRoot} input.
+    /// Inner builds carry the project references, so one of them is primary for
+    /// multi-targeting projects: the first declared framework, as the SDK orders them.
+    /// </summary>
+    private static ProjectGraphNode SelectPrimaryNode(List<ProjectGraphNode> nodes)
+    {
+        var primaryTargetFramework = ProjectUtilities.SelectPrimaryTargetFramework(
+            nodes.First().ProjectInstance.GetPropertyValue("TargetFrameworks"),
+            nodes.Select(n => n.ProjectInstance.GetPropertyValue("TargetFramework")));
+        return nodes.FirstOrDefault(n => string.Equals(
+                n.ProjectInstance.GetPropertyValue("TargetFramework"),
+                primaryTargetFramework,
+                StringComparison.OrdinalIgnoreCase))
+            ?? nodes.First();
+    }
+
+    /// <summary>
+    /// MSBuild lists a project's graph nodes in an order that differs between
+    /// processes. Sorting puts the outer build first, then inner builds by
+    /// framework and global properties, so every union and first-pick is stable.
+    /// </summary>
+    private static List<ProjectGraphNode> OrderNodes(List<ProjectGraphNode> nodes) =>
+        nodes
+            .OrderBy(n => n.ProjectInstance.GetPropertyValue("TargetFramework"), StringComparer.Ordinal)
+            .ThenBy(n => string.Join(";", n.ProjectInstance.GlobalProperties
+                .OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(p => $"{p.Key}={p.Value}")), StringComparer.Ordinal)
+            .ToList();
+
+    /// <summary>
+    /// Evaluated item types whose includes feed the build.
     /// </summary>
     private static readonly string[] LinkedItemTypes = { "Compile", "AdditionalFiles", "EmbeddedResource", "Content" };
 
@@ -319,7 +410,8 @@ public static class Analyzer
     private static List<string> CollectProjectReferences(
         ProjectInstance project,
         string projectPath,
-        string workspaceRoot)
+        string workspaceRoot,
+        bool warnOnMissing = true)
     {
         var projectRefs = new List<string>();
         var projectDir = Path.GetDirectoryName(projectPath)!;
@@ -339,6 +431,10 @@ public static class Analyzer
 
             if (!File.Exists(absoluteRefPath))
             {
+                if (!warnOnMissing)
+                {
+                    continue;
+                }
                 Console.Error.WriteLine(
                     $"Warning: {Path.GetRelativePath(workspaceRoot, projectPath)} has a ProjectReference to " +
                     $"{Path.GetRelativePath(workspaceRoot, absoluteRefPath)}, which does not exist. Skipping it.");
@@ -352,6 +448,9 @@ public static class Analyzer
         return projectRefs;
     }
 
+    // Evaluated instances don't change, and variant inputs read the same ones many times.
+    private static readonly ConditionalWeakTable<ProjectInstance, EvaluatedProperties> PropertiesByInstance = new();
+
     /// <summary>
     /// Snapshots the project's evaluated MSBuild properties. Every property is
     /// captured rather than a curated list: <see cref="EvaluatedProperties"/> looks
@@ -359,7 +458,10 @@ public static class Analyzer
     /// fails silently. Empty values are skipped so callers can treat a missing
     /// key and an unset property alike.
     /// </summary>
-    private static EvaluatedProperties CollectProperties(ProjectInstance project)
+    private static EvaluatedProperties CollectProperties(ProjectInstance project) =>
+        PropertiesByInstance.GetValue(project, ReadProperties);
+
+    private static EvaluatedProperties ReadProperties(ProjectInstance project)
     {
         // MSBuild property names are case-insensitive; matching that here keeps
         // a project that spells one <outputpath> readable to the helpers.
@@ -374,5 +476,53 @@ public static class Analyzer
         }
 
         return properties;
+    }
+
+    /// <summary>
+    /// Collects the evaluated properties/package-references for every MSBuild inner-build node
+    /// of a project (one per target framework), ordered to match the outer build's declared
+    /// <c>TargetFrameworks</c> list so <c>metadata.dotnet.targetFrameworks</c> is deterministic.
+    /// Falls back to just <paramref name="primaryNode"/> for legacy/non-SDK projects that never
+    /// evaluate a <c>TargetFramework</c> property.
+    /// </summary>
+    private static List<DotnetMetadataBuilder.TargetFrameworkEvaluation> CollectTargetFrameworkEvaluations(
+        List<ProjectGraphNode> nodes,
+        ProjectGraphNode primaryNode)
+    {
+        var frameworkNodes = nodes
+            .Where(n => !string.IsNullOrEmpty(n.ProjectInstance?.GetPropertyValue("TargetFramework")))
+            .ToList();
+
+        if (frameworkNodes.Count == 0)
+        {
+            frameworkNodes = new List<ProjectGraphNode> { primaryNode };
+        }
+        else
+        {
+            // An inner build can evaluate TargetFrameworks empty when the property is conditioned
+            // on TargetFramework, so read it from the outer build, which OrderNodes puts first.
+            var declaredOrder = nodes.Select(n => n.ProjectInstance?.GetPropertyValue("TargetFrameworks"))
+                .FirstOrDefault(value => !string.IsNullOrEmpty(value));
+            if (!string.IsNullOrEmpty(declaredOrder))
+            {
+                var order = declaredOrder
+                    .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Select((tfm, index) => (tfm, index))
+                    .ToDictionary(x => x.tfm, x => x.index, StringComparer.OrdinalIgnoreCase);
+
+                frameworkNodes = frameworkNodes
+                    .OrderBy(n => order.TryGetValue(n.ProjectInstance!.GetPropertyValue("TargetFramework"), out var index)
+                        ? index
+                        : int.MaxValue)
+                    .ToList();
+            }
+        }
+
+        return frameworkNodes
+            .Select(n => new DotnetMetadataBuilder.TargetFrameworkEvaluation(
+                CollectProperties(n.ProjectInstance!),
+                CollectPackageReferences(n.ProjectInstance!)))
+            .ToList();
     }
 }

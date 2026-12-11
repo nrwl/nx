@@ -9,6 +9,54 @@ namespace MsbuildAnalyzer.Utilities;
 public static class ProjectUtilities
 {
     /// <summary>
+    /// The framework of a referenced project that a build for <paramref name="consumerFramework"/>
+    /// compiles against: the <c>SetTargetFramework</c> on the reference when it names one,
+    /// otherwise NuGet's nearest compatible framework, as the SDK picks it. Returns <c>null</c>
+    /// when no framework of the reference is compatible.
+    /// </summary>
+    public static string? SelectReferenceFramework(
+        string consumerFramework,
+        IEnumerable<string> referenceFrameworks,
+        string? setTargetFramework)
+    {
+        var forced = (setTargetFramework ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(assignment => assignment.Split('=', 2))
+            .FirstOrDefault(pair => pair.Length == 2 && pair[0].Trim().Equals("TargetFramework", StringComparison.OrdinalIgnoreCase))?[1].Trim();
+        if (!string.IsNullOrEmpty(forced))
+        {
+            return forced;
+        }
+
+        var candidates = referenceFrameworks
+            .Select(name => Tuple.Create(name, NuGet.Frameworks.NuGetFramework.Parse(name)))
+            .Where(candidate => !candidate.Item2.IsUnsupported)
+            .ToList();
+        return NuGet.Frameworks.NuGetFrameworkUtility.GetNearest(
+            candidates, NuGet.Frameworks.NuGetFramework.Parse(consumerFramework), candidate => candidate.Item2)?.Item1;
+    }
+
+    /// <summary>
+    /// Picks the framework whose inner build supplies a project's shared properties: the first
+    /// <c>TargetFrameworks</c> entry as written, else the ordinally lowest evaluated
+    /// framework. MSBuild's graph node order differs between processes, so it must
+    /// not decide this.
+    /// </summary>
+    public static string? SelectPrimaryTargetFramework(
+        string? declaredTargetFrameworks,
+        IEnumerable<string> evaluatedTargetFrameworks)
+    {
+        var evaluated = evaluatedTargetFrameworks
+            .Where(tfm => !string.IsNullOrWhiteSpace(tfm))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var declared = (declaredTargetFrameworks ?? string.Empty)
+            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .FirstOrDefault(evaluated.Contains);
+
+        return declared ?? evaluated.Order(StringComparer.Ordinal).FirstOrDefault();
+    }
+
+    /// <summary>
     /// Gets the relative path from workspace root to the project's directory.
     /// </summary>
     public static string GetRelativeProjectRoot(string projectPath, string workspaceRoot)
@@ -167,7 +215,7 @@ public static class ProjectUtilities
                             ? onDiskName
                             : $"{relativeDir}/{onDiskName}";
                         found[fileName] = path;
-                        inputs.Add($"{{workspaceRoot}}/{path}");
+                        inputs.Add($"{{workspaceRoot}}/{EscapeGlob(path)}");
                     }
                 }
 
@@ -178,7 +226,7 @@ public static class ProjectUtilities
                         var path = relativeDir == "."
                             ? onDiskName
                             : $"{relativeDir}/{onDiskName}";
-                        inputs.Add($"{{workspaceRoot}}/{path}");
+                        inputs.Add($"{{workspaceRoot}}/{EscapeGlob(path)}");
                     }
                 }
             }
@@ -230,9 +278,30 @@ public static class ProjectUtilities
         var outsideProject = absolutePaths.Where(p => !IsSameOrUnder(Path.GetFullPath(p), project));
 
         return GetWorkspaceRelativePaths(workspaceRoot, outsideProject)
-            .Select(relative => $"{{workspaceRoot}}/{relative}")
+            .Select(relative => $"{{workspaceRoot}}/{EscapeGlob(relative)}")
             .ToList();
     }
+
+    /// <summary>
+    /// Escapes Nx glob syntax in a forward-slashed path, as <c>escapeGlob</c> in
+    /// <c>@nx/devkit</c> does, so an input names that file alone. Unescaped,
+    /// <c>Foo[1].cs</c> would match <c>Foo1.cs</c> instead.
+    /// </summary>
+    public static string EscapeGlob(string path)
+    {
+        var escaped = new System.Text.StringBuilder(path.Length);
+        foreach (var c in path)
+        {
+            if (GlobSyntax.Contains(c))
+            {
+                escaped.Append('\\');
+            }
+            escaped.Append(c);
+        }
+        return escaped.ToString();
+    }
+
+    private const string GlobSyntax = "\\*?[]{}()!";
 
     /// <summary>
     /// True when <paramref name="absolutePath"/> is <paramref name="directory"/> or lies

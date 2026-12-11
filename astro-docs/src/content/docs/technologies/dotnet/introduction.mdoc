@@ -188,6 +188,96 @@ To have Nx wrap it anyway, opt the target in:
 }
 ```
 
+### Target individual frameworks
+
+When a project lists more than one target framework moniker (TFM) in `TargetFrameworks`, the
+plugin adds targets per framework and configuration beside the usual ones:
+
+| Debug                 | Release               | Runs                                        | Added to                     |
+| --------------------- | --------------------- | ------------------------------------------- | ---------------------------- |
+| `build:<tfm>`         | `build:<tfm>:release` | `dotnet build --framework <tfm>`            | every multi-targeted project |
+| `test:<tfm>`          | `test:<tfm>:release`  | `dotnet test --no-build` after the build    | test projects                |
+| `publish:<tfm>:debug` | `publish:<tfm>`       | `dotnet publish --no-build` after the build | executable projects          |
+
+`build`, `build:release`, `test`, and `pack` still run across every framework, as plain
+`dotnet build` does.
+`publish` runs every Release `publish:<tfm>` target instead, because `dotnet publish` fails on a
+multi-targeted project without `--framework`.
+If a framework has no Release publish target, for example because its `PublishDir` is outside
+the workspace, `publish` stays a plain `dotnet publish` and fails the same way, with a warning.
+
+```shell
+nx run <project-name>:build:net10.0
+nx run <project-name>:test:net10.0:release
+nx run <project-name>:publish:net8.0
+```
+
+The configuration is part of each target's name, and these targets have no Nx configurations.
+That way `test:<tfm>:release` always depends on `build:<tfm>:release`, and a `dependsOn` of your
+own can name the exact build it needs.
+The unsuffixed name uses the same configuration as the base target: Debug for build and test,
+and Release for publish.
+Each target caches the output paths MSBuild evaluated for its framework and configuration, and
+its inputs leave out source files that only another framework compiles.
+Targets don't cache when frameworks share a build directory, or when frameworks or
+configurations share a publish directory.
+Publish targets that share a directory also run one at a time.
+`test:<tfm>` writes its results to `TestResults/<tfm>/debug`, and `test:<tfm>:release` to
+`TestResults/<tfm>/release`.
+
+Framework build targets build only their own project, as `build` does, and run one at a time on
+each machine, because `build` writes to the same output folders.
+Each one depends on the framework build of every project it references, in the same
+configuration: `build:<tfm>` on `build:<ref-tfm>`, and `build:<tfm>:release` on
+`build:<ref-tfm>:release`.
+`<ref-tfm>` is the framework the .NET SDK picks for that reference, or the one its
+`SetTargetFramework` names.
+A referenced project with a single framework gets `build:<tfm>` and `build:<tfm>:release` for it.
+A referenced project that sets neither `TargetFramework` nor `TargetFrameworks`, such as a legacy
+project that sets only `TargetFrameworkVersion`, has no framework targets.
+Framework builds depend on its `build` or `build:release` instead.
+The plugin skips a framework with a warning when a reference has no framework compatible with it.
+If a framework or configuration fails to evaluate, for example because a Release-only import is
+missing, the plugin skips that project's framework targets with a warning and keeps its base
+targets.
+
+Your `build`, `test`, and `publish` settings in the plugin options also apply to the matching
+framework targets.
+Settings under `configurations.debug` or `configurations.release` apply to the targets of that
+configuration.
+Framework build and publish targets accept extra `--verbosity`, `-v`, and `--nologo` arguments.
+If your settings change anything else, such as MSBuild properties, `env`, or the command, the
+plugin skips those framework targets with a warning and keeps your settings on the base target.
+Framework test targets take your test arguments, such as filters and loggers, but they set their
+own `--framework`, `--configuration`, and `--results-directory`.
+If your test arguments set one of those, your settings replace the test command, or they set
+`forwardAllArgs: false` or a different `cwd`, the plugin skips the framework test targets the same
+way.
+It also removes every target that runs a skipped one.
+For example, a skipped `build:net8.0:release` takes `test:net8.0:release` and `publish:net8.0`
+with it, because they run with `--no-build`.
+On a multi-targeted project, `publish` runs the Release framework publish targets.
+When the plugin skips one of them, or the build it runs, `publish` runs as a single
+`dotnet publish` with your `publish` settings instead, so a `--framework` you pass keeps working.
+`.env.build` files don't apply to framework targets.
+
+`tfmVariants` defaults to `true`.
+Set it to `false` to turn framework targets off:
+
+```json
+// nx.json
+{
+  "plugins": [
+    {
+      "plugin": "@nx/dotnet",
+      "options": {
+        "tfmVariants": false
+      }
+    }
+  ]
+}
+```
+
 ### Test project detection
 
 A project gets a `test` target, and loses its `pack`, `publish`, and `run` targets, when either MSBuild property is `true`:
@@ -274,6 +364,76 @@ Tags emitted by `@nx/dotnet` merge with tags from `project.json` and other creat
 ## View inferred tasks
 
 To view inferred tasks for a project, open the [project details view](/docs/features/explore-graph#explore-projects-in-your-workspace) in Nx Console or run `nx show project my-project` in the command line.
+
+## Structured .NET project metadata
+
+Read evaluated MSBuild facts under `metadata.dotnet` in the project details view
+or through the [project graph API](/docs/reference/devkit/ProjectGraph).
+Each target framework has its own facts and capabilities, including conditional MSBuild properties
+and package references.
+Import `DotnetProjectMetadata`, `DotnetTargetFrameworkMetadata`, and `DotnetCapabilities` from
+`@nx/dotnet` for typed consumption.
+
+```json
+{
+  "dotnet": {
+    "packageId": "MyCompany.MyLibrary",
+    "targetFrameworks": [
+      {
+        "packageId": "MyCompany.MyLibrary",
+        "targetFramework": "net9.0",
+        "targetFrameworkIdentifier": ".NETCoreApp",
+        "targetFrameworkVersion": "v9.0",
+        "runtimeIdentifiers": [],
+        "capabilities": {
+          "test": false,
+          "executable": false,
+          "packable": true,
+          "publishable": true,
+          "tool": false
+        }
+      },
+      {
+        "packageId": "MyCompany.MyLibrary",
+        "targetFramework": "net9.0-ios",
+        "targetFrameworkIdentifier": ".NETCoreApp",
+        "targetFrameworkVersion": "v9.0",
+        "targetPlatformIdentifier": "ios",
+        "targetPlatformVersion": "17.0",
+        "runtimeIdentifiers": ["ios-arm64"],
+        "capabilities": {
+          "test": false,
+          "executable": false,
+          "packable": true,
+          "publishable": true,
+          "tool": false
+        }
+      }
+    ]
+  }
+}
+```
+
+`packageId` is the evaluated NuGet package identity, falling back to `AssemblyName` when unset.
+The project-level value is present only when the target frameworks that evaluate an identity agree.
+If conditional identities disagree, read `packageId` from each entry in `targetFrameworks`.
+
+`targetFrameworks` contains one entry per evaluated target framework in declared order.
+Each entry includes framework and platform identifiers, `RuntimeIdentifier`, the `RuntimeIdentifiers`
+list, and these capabilities:
+
+- `test` uses the same detection as target inference, including `IsTestProject`,
+  `IsTestingPlatformApplication`, and test SDK package references.
+  An explicit `IsTestProject=false` suppresses the package-reference fallback.
+- `executable` is `true` when `OutputType` is `Exe` or `WinExe`.
+- `packable` reads `IsPackable`, defaulting to `true` when unset.
+- `publishable` reads `IsPublishable`.
+  The .NET SDK sets it to `true` for libraries too, so set `<IsPublishable>false</IsPublishable>`
+  to mark a project as not publishable.
+- `tool` reads `PackAsTool`.
+
+Capabilities belong only to each target framework.
+They don't infer a project `type`, apply tags, or generate additional targets.
 
 ## @nx/dotnet configuration
 
@@ -389,6 +549,48 @@ nx build my-app --configuration release
 # Build with Debug configuration (usually the default)
 nx build my-app --configuration debug
 ```
+
+### Build and publish for a runtime identifier
+
+When an executable project lists more than one runtime identifier (RID) in `RuntimeIdentifiers`,
+the plugin adds build and publish targets for each framework and RID pair, named the same way:
+
+| Debug                       | Release                     |
+| --------------------------- | --------------------------- |
+| `build:<tfm>:<rid>`         | `build:<tfm>:<rid>:release` |
+| `publish:<tfm>:<rid>:debug` | `publish:<tfm>:<rid>`       |
+
+Projects with a single framework get them too.
+
+```shell
+nx run my-app:publish:net10.0:linux-x64
+```
+
+Each RID build depends on the same framework builds of its references as the framework build does.
+Each publish depends on the build of the same configuration and runs with `--no-build`.
+`build` and `publish` don't run RID targets.
+
+Test projects don't get RID targets.
+RID targets use the output, intermediate, and publish directories MSBuild evaluates for each RID,
+so they work with `UseArtifactsOutput` and a custom `PublishDir`.
+The plugin skips a RID with a warning when those directories are shared with another framework,
+RID, or configuration, or are the directories of the build without a RID.
+For example, setting `AppendRuntimeIdentifierToOutputPath` to `false` gives every RID the same
+output directory.
+The plugin skips a RID the same way when its publish directory is or contains its own output or
+intermediate directory, because publish clears that directory first.
+
+The plugin also skips a framework's RID targets when a referenced project sets its own
+`RuntimeIdentifier` or `RuntimeIdentifiers`.
+That project's `build` has no output for the RID, so the RID build can't compile against it.
+The plugin skips a single RID with a warning when a reference that applies only to that RID has
+no framework compatible with it.
+If a RID fails to evaluate, the plugin skips that project's RID targets with a warning and keeps
+its framework targets.
+
+`ridVariants` defaults to `true`.
+Set it to `false` to keep framework targets without RID targets.
+`tfmVariants: false` turns off both.
 
 ## Set up CI for your .NET monorepo
 
