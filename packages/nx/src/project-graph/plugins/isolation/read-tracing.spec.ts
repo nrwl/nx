@@ -78,3 +78,35 @@ describe('traceWorkerCommand', () => {
     ).toBeNull();
   });
 });
+
+describe('findTracer', () => {
+  const { platform, arch } = process;
+  const stub = (p: string, a: string) => {
+    Object.defineProperty(process, 'platform', { value: p });
+    Object.defineProperty(process, 'arch', { value: a });
+  };
+  beforeEach(() => {
+    vi.resetModules();
+    vi.doMock('node:fs', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('node:fs')>()),
+      existsSync: () => true,
+      accessSync: () => undefined,
+    }));
+  });
+  afterEach(() => {
+    vi.doUnmock('node:fs');
+    stub(platform, arch);
+  });
+
+  it('should find the Linux tracer on an arch with a seccomp filter', async () => {
+    stub('linux', 'arm64');
+    const { findTracer } = await import('./read-tracing');
+    expect(findTracer()).toMatch(/fstrace\.linux\.so$/);
+  });
+
+  it('should find no tracer on 32-bit arm Linux, which has no seccomp filter', async () => {
+    stub('linux', 'arm');
+    const { findTracer } = await import('./read-tracing');
+    expect(findTracer()).toBeNull();
+  });
+});

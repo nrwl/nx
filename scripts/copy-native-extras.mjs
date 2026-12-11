@@ -24,7 +24,6 @@ const extras = {
   'x86_64-unknown-linux-musl': ['linux-x64-musl', linuxTracer],
   'aarch64-unknown-linux-gnu': ['linux-arm64-gnu', linuxTracer],
   'aarch64-unknown-linux-musl': ['linux-arm64-musl', linuxTracer],
-  'armv7-unknown-linux-gnueabihf': ['linux-arm-gnueabihf', linuxTracer],
   'x86_64-pc-windows-msvc': ['win32-x64-msvc', windowsTracer],
   'aarch64-pc-windows-msvc': ['win32-arm64-msvc', windowsTracer],
 };

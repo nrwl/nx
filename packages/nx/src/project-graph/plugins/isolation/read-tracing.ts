@@ -74,7 +74,10 @@ function tracerFileName(): string | null {
     case 'darwin':
       return 'fstrace.darwin.dylib';
     case 'linux':
-      return 'fstrace.linux.so';
+      // The launcher's seccomp filter exists only for these.
+      return process.arch === 'x64' || process.arch === 'arm64'
+        ? 'fstrace.linux.so'
+        : null;
     case 'win32': {
       const arch = windowsArch();
       return arch ? `fstrace-${arch}.exe` : null;
@@ -90,9 +93,7 @@ function tracerPackage(): string | null {
     case 'darwin':
       return `@nx/nx-darwin-${process.arch}`;
     case 'linux':
-      return process.arch === 'arm'
-        ? '@nx/nx-linux-arm-gnueabihf'
-        : `@nx/nx-linux-${process.arch}-${isMusl() ? 'musl' : 'gnu'}`;
+      return `@nx/nx-linux-${process.arch}-${isMusl() ? 'musl' : 'gnu'}`;
     case 'win32':
       return `@nx/nx-win32-${process.arch}-msvc`;
     default:
