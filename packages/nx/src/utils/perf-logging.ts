@@ -25,6 +25,7 @@ let logsNativeSpansOnExit = false;
 // Measures copied off the timeline when reporting started late, so the
 // observer does not record them a second time.
 const backfilledMeasures = new Set<string>();
+let flushReport: (() => void) | undefined;
 const profileEntries: Array<{
   name: string;
   duration: number;
@@ -184,6 +185,7 @@ export function startPerfReporting(): void {
     }
   };
 
+  flushReport = flushProfile;
   // 'exit' fires synchronously before the process terminates.
   process.on('exit', flushProfile);
 
@@ -213,6 +215,17 @@ export function startPerfReporting(): void {
 }
 
 startPerfReporting();
+
+/**
+ * Writes this process's report now instead of at exit, and returns the
+ * directory the run's reports go to. Nx Cloud calls it before uploading them.
+ * Measures taken after this call are not reported.
+ */
+export function flushPerfReport(): string | undefined {
+  if (!flushReport) return undefined;
+  flushReport();
+  return getPerfReportDir(PERF_MODE);
+}
 // ─────────────────────────────────────────────────────────────────────────────
 
 function isTrackedDetail(detail: unknown): detail is TrackedDetail {
