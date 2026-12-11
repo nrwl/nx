@@ -41,7 +41,7 @@ import {
   daemonPermissionException,
   daemonProcessException,
   WatcherFailedError,
-} from './client';
+} from './ts-client';
 import type {
   DaemonClient,
   ProjectGraphRecomputation,

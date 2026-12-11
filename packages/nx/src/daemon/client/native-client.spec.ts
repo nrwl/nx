@@ -1,4 +1,4 @@
-import { WatcherFailedError } from './client';
+import { WatcherFailedError } from './ts-client';
 import {
   DaemonModeMismatchError,
   VersionMismatchError,

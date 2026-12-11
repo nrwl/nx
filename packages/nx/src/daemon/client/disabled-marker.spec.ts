@@ -33,7 +33,7 @@ import {
   isDaemonDisabledForThisProcess,
   readDaemonDisabledMarker,
 } from '../tmp-dir';
-import { TsDaemonClient } from './client';
+import { TsDaemonClient } from './ts-client';
 import { resetDisabledMarkerWarningForTesting } from './enablement';
 
 const mockDisabledForProcess = isDaemonDisabledForThisProcess as Mock;

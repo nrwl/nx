@@ -1,4 +1,4 @@
-//! A client for the Nx daemon with the behavior of `daemon/client/client.ts`:
+//! A client for the Nx daemon with the behavior of `daemon/client/ts-client.ts`:
 //! one request in flight at a time, the daemon started when none answers, a
 //! dropped connection reconnected and its request replayed, and file watcher
 //! and project graph listener subscriptions.

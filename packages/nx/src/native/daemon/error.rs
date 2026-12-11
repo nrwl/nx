@@ -3,7 +3,7 @@ use std::io;
 use super::messages::DaemonErrorCode;
 use std::path::PathBuf;
 
-/// Why a dial failed, in the terms `daemon/client/client.ts` reports.
+/// Why a dial failed, in the terms `daemon/client/ts-client.ts` reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectFailure {
     PermissionDenied,

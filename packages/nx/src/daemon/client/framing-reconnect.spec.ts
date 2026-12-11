@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'fs';
 import { createServer, Server } from 'net';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { TsDaemonClient } from './client';
+import { TsDaemonClient } from './ts-client';
 
 describe('watcher channels under a repeating framing failure', () => {
   let server: Server;

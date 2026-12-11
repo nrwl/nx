@@ -8,7 +8,7 @@ import {
   writeMessage,
 } from '../../utils/consume-messages-from-socket';
 import { serialize } from '../socket-utils';
-import { TsDaemonClient } from './client';
+import { TsDaemonClient } from './ts-client';
 
 describe('file watcher registration readiness', () => {
   let server: Server;

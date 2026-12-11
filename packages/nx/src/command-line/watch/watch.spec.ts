@@ -24,7 +24,7 @@ vi.mock('../../daemon/client', () => ({
     registerFileWatcher: vi.fn(),
   },
 }));
-vi.mock('../../daemon/client/client', () => ({
+vi.mock('../../daemon/client/ts-client', () => ({
   WatcherFailedError: class extends Error {},
 }));
 

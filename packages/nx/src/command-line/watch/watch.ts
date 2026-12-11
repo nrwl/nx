@@ -1,5 +1,5 @@
 import { spawn } from 'child_process';
-import { WatcherFailedError } from '../../daemon/client/client';
+import { WatcherFailedError } from '../../daemon/client/ts-client';
 import { daemonClient } from '../../daemon/client';
 import type { ChangedFile } from '../../daemon/generated/daemon-messages';
 import { DaemonMismatchError } from '../../daemon/client/daemon-socket-messenger';

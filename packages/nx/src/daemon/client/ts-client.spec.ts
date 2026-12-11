@@ -93,7 +93,7 @@ import {
   daemonPermissionException,
   daemonProcessException,
   DaemonStatus,
-} from './client';
+} from './ts-client';
 import {
   DaemonModeMismatchError,
   VersionMismatchError,
@@ -589,7 +589,7 @@ describe('startInBackground', () => {
 
 describe('hashTasks', () => {
   it('sends the daemon a graph without run results', async () => {
-    const { TsDaemonClient } = await import('./client');
+    const { TsDaemonClient } = await import('./ts-client');
     // The prototype alone: hashTasks touches nothing the constructor sets up.
     const client = Object.create(TsDaemonClient.prototype);
     const send = vi

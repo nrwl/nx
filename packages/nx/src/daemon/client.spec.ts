@@ -22,3 +22,12 @@ describe('daemonClient under NX_NATIVE_EXPERIMENT', () => {
     expect(await clientClassUnder(true)).toBe('TsDaemonClient');
   });
 });
+
+describe('nx/src/daemon/client/client', () => {
+  it('exports the daemon client, which lerna imports from this path', async () => {
+    vi.resetModules();
+    const { daemonClient } = await import('./client');
+
+    expect((await import('./client/client')).daemonClient).toBe(daemonClient);
+  });
+});
