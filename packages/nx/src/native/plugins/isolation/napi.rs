@@ -164,7 +164,6 @@ impl NativePluginWorkerHost {
             } else {
                 MESSAGE_TIMEOUT
             },
-            binary: env_is_true("NX_USE_BINARY_SERIALIZER"),
             max_message_size: max_message_size(),
             shutdown_grace: SHUTDOWN_GRACE,
         };
