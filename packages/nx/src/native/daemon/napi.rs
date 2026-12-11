@@ -24,7 +24,7 @@ use super::messages::{
 };
 use super::subscription::{SubscriptionEvent, SubscriptionHandle};
 use crate::native::daemon_environment::{daemon_env, daemon_spawn_env};
-use crate::native::ipc::framing::{describe_tail, deserialize};
+use crate::native::ipc::framing::{describe_tail, deserialize, max_message_size};
 use crate::native::ipc::to_js::{parsed_payload_to_js, payload_to_js};
 use crate::native::ipc::value::{DaemonValue, type_of};
 use crate::native::project_graph::types::ProjectGraph;
@@ -513,7 +513,10 @@ impl NativeDaemonClient {
         };
         let handle = self
             .client
-            .register_file_watcher(config, forward(callback))
+            .register_file_watcher(
+                config,
+                forward(callback, self.client.inner.options.max_message_size),
+            )
             .await;
         Ok(Reply(handle).map(|handle| NativeDaemonSubscription { handle }))
     }
@@ -526,7 +529,10 @@ impl NativeDaemonClient {
     ) -> Result<Reply<NativeDaemonSubscription>> {
         let handle = self
             .client
-            .register_project_graph_listener(forward(callback))
+            .register_project_graph_listener(forward(
+                callback,
+                self.client.inner.options.max_message_size,
+            ))
             .await;
         Ok(Reply(handle).map(|handle| NativeDaemonSubscription { handle }))
     }
@@ -773,8 +779,9 @@ pub fn project_graph_for_hashing(
     graph: &External<DaemonProjectGraph>,
     executor_projects: HashMap<String, String>,
 ) -> Result<External<Arc<ProjectGraph>>> {
-    let response: DaemonValue =
-        deserialize(&graph.0).map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    // A sync call, so the environment is read on the JS thread.
+    let response: DaemonValue = deserialize(&graph.0, max_message_size())
+        .map_err(|e| napi::Error::from_reason(e.to_string()))?;
     let project_graph = response
         .get("projectGraph")
         .ok_or_else(|| napi::Error::from_reason("The daemon sent no projectGraph"))?;
@@ -805,30 +812,42 @@ fn client_options(options: NativeDaemonClientOptions) -> Result<DaemonClientOpti
         nx_version: options.nx_version,
         is_plugin_worker: options.is_plugin_worker,
         native_experiment: native_experiment_enabled(),
+        max_message_size: max_message_size(),
         binary: std::env::var("NX_USE_BINARY_SERIALIZER").is_ok_and(|value| value == "true"),
     })
 }
 
 /// Hands subscription events to JS on its thread.
-fn forward(callback: EventCallback) -> super::subscription::SubscriptionCallback {
+fn forward(
+    callback: EventCallback,
+    max_message_size: Option<u64>,
+) -> super::subscription::SubscriptionCallback {
     Arc::new(move |event: SubscriptionEvent| {
-        callback.call(to_js_event(event), ThreadsafeFunctionCallMode::NonBlocking);
+        callback.call(
+            to_js_event(event, max_message_size),
+            ThreadsafeFunctionCallMode::NonBlocking,
+        );
     })
 }
 
 /// A data event's frame that does not parse becomes an error event.
-fn to_js_event(event: SubscriptionEvent) -> NativeDaemonSubscriptionEvent {
+fn to_js_event(
+    event: SubscriptionEvent,
+    max_message_size: Option<u64>,
+) -> NativeDaemonSubscriptionEvent {
     let (kind, data, code, message) = match event {
         // Checked here, off the JS thread, so its conversion there cannot fail.
-        SubscriptionEvent::Data(data) => match deserialize::<serde::de::IgnoredAny>(&data) {
-            Ok(_) => ("data", Some(Payload(data)), None, None),
-            Err(error) => (
-                "error",
-                None,
-                Some(DaemonErrorCode::DaemonDeserialize),
-                Some(error.to_string()),
-            ),
-        },
+        SubscriptionEvent::Data(data) => {
+            match deserialize::<serde::de::IgnoredAny>(&data, max_message_size) {
+                Ok(_) => ("data", Some(Payload(data)), None, None),
+                Err(error) => (
+                    "error",
+                    None,
+                    Some(DaemonErrorCode::DaemonDeserialize),
+                    Some(error.to_string()),
+                ),
+            }
+        }
         SubscriptionEvent::Error { code, message } => ("error", None, Some(code), Some(message)),
         SubscriptionEvent::WatcherFailed(message) => ("watcherFailed", None, None, Some(message)),
         SubscriptionEvent::Reconnecting => ("reconnecting", None, None, None),
@@ -880,7 +899,10 @@ mod tests {
 
     #[test]
     fn data_events_carry_what_the_daemon_sent() {
-        let event = to_js_event(SubscriptionEvent::Data(br#"{"projectGraph":{}}"#.to_vec()));
+        let event = to_js_event(
+            SubscriptionEvent::Data(br#"{"projectGraph":{}}"#.to_vec()),
+            None,
+        );
 
         assert_eq!(event.kind, "data");
         assert_eq!(event.data.unwrap().0, br#"{"projectGraph":{}}"#);
@@ -888,7 +910,10 @@ mod tests {
 
     #[test]
     fn a_data_event_that_does_not_decode_becomes_an_error() {
-        let event = to_js_event(SubscriptionEvent::Data(br#"{"projectGraph":"#.to_vec()));
+        let event = to_js_event(
+            SubscriptionEvent::Data(br#"{"projectGraph":"#.to_vec()),
+            None,
+        );
 
         assert_eq!(event.kind, "error");
         assert_eq!(event.code, Some(DaemonErrorCode::DaemonDeserialize));

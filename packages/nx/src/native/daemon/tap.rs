@@ -282,7 +282,7 @@ mod tests {
         payload: &[u8],
     ) -> (crate::native::ipc::framing::Result<T>, Tap) {
         let mut tap = Tap::default();
-        let value = deserialize_seed(payload, TapSeed::<T>::new(&mut tap));
+        let value = deserialize_seed(payload, None, TapSeed::<T>::new(&mut tap));
         (value, tap)
     }
 

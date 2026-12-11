@@ -21,8 +21,8 @@ use super::messages::{DaemonEnvelope, DaemonMessage, DaemonPush, DaemonRequest, 
 use super::subscription::{SubscriptionKind, Subscriptions};
 use super::tap::{Tap, TapSeed};
 use crate::native::ipc::framing::{
-    Format, describe_tail, deserialize, deserialize_seed, format_of, is_map, max_message_size,
-    read_frame, write_frame,
+    Format, describe_tail, deserialize, deserialize_seed, format_of, is_map, read_frame,
+    write_frame,
 };
 use crate::native::ipc::message_pack;
 
@@ -42,6 +42,10 @@ pub struct DaemonClientOptions {
     /// Whether this client runs under `NX_NATIVE_EXPERIMENT`; a daemon started
     /// in the other mode is refused.
     pub native_experiment: bool,
+    /// `NX_MAX_MESSAGE_SIZE`, read where the options are built: frames are
+    /// read and decoded off the JS thread, where reading the environment is
+    /// unsafe.
+    pub max_message_size: Option<u64>,
     /// `NX_USE_BINARY_SERIALIZER`: write requests as MessagePack, so the daemon
     /// answers in it too. Subscription registrations stay JSON.
     pub binary: bool,
@@ -143,7 +147,6 @@ impl Inner {
 pub(crate) struct Inner {
     pub(crate) options: DaemonClientOptions,
     pub(crate) hooks: DaemonClientHooks,
-    pub(crate) max_message_size: Option<u64>,
     pub(crate) server_poll_attempts: u32,
     pub(crate) registration_timeout: Duration,
     state: tokio::sync::Mutex<RequestState>,
@@ -162,7 +165,6 @@ impl DaemonClient {
             inner: Arc::new(Inner {
                 options,
                 hooks,
-                max_message_size: max_message_size(),
                 server_poll_attempts: SERVER_POLL_ATTEMPTS,
                 registration_timeout: super::subscription::REGISTRATION_TIMEOUT,
                 state: tokio::sync::Mutex::new(RequestState::default()),
@@ -179,7 +181,8 @@ impl DaemonClient {
         request: DaemonRequest,
         on_progress: Option<ProgressHandler>,
     ) -> Result<T> {
-        self.round_trip(request, on_progress, typed_frame::<T>)
+        let max = self.inner.options.max_message_size;
+        self.round_trip(request, on_progress, |frame| typed_frame::<T>(frame, max))
             .await
     }
 
@@ -190,7 +193,9 @@ impl DaemonClient {
         request: DaemonRequest,
         on_progress: Option<ProgressHandler>,
     ) -> Result<Vec<u8>> {
-        self.round_trip(request, on_progress, raw_frame).await
+        let max = self.inner.options.max_message_size;
+        self.round_trip(request, on_progress, |frame| raw_frame(frame, max))
+            .await
     }
 
     /// The response to `request`, which is not an error. A request is written
@@ -293,7 +298,7 @@ impl DaemonClient {
     ) -> Result<R> {
         loop {
             let frame = connection
-                .read(self.inner.max_message_size)
+                .read(self.inner.options.max_message_size)
                 .await?
                 .ok_or(DaemonClientError::ConnectionClosed)?;
             match classify(frame)? {
@@ -533,12 +538,12 @@ fn is_streamed_push(kind: &str) -> bool {
 /// Classifies a frame for a caller that takes its bytes. A skim reads only
 /// the top-level `type` and `error`, so a JS caller's project graph is built
 /// once, on the JS thread.
-fn raw_frame(frame: Vec<u8>) -> Result<Frame<Vec<u8>>> {
-    let Probed { push, error } = probe(&frame)?;
+fn raw_frame(frame: Vec<u8>, max: Option<u64>) -> Result<Frame<Vec<u8>>> {
+    let Probed { push, error } = probe(&frame, max)?;
     if let Some(push) = push {
         return Ok(Frame::Push(push));
     }
-    if error && let Some(error) = response_error(&frame)? {
+    if error && let Some(error) = response_error(&frame, max)? {
         return Err(DaemonClientError::Daemon(error));
     }
     Ok(Frame::Response(frame))
@@ -546,9 +551,9 @@ fn raw_frame(frame: Vec<u8>) -> Result<Frame<Vec<u8>>> {
 
 /// Classifies a frame while parsing it as `T`. A frame `T` cannot read may
 /// still be a push or an error, so the skim decides those.
-fn typed_frame<T: DeserializeOwned>(frame: Vec<u8>) -> Result<Frame<T>> {
+fn typed_frame<T: DeserializeOwned>(frame: Vec<u8>, max: Option<u64>) -> Result<Frame<T>> {
     let mut tap = Tap::default();
-    match deserialize_seed(&frame, TapSeed::<T>::new(&mut tap)) {
+    match deserialize_seed(&frame, max, TapSeed::<T>::new(&mut tap)) {
         Ok(response) => {
             if tap
                 .kind
@@ -556,7 +561,7 @@ fn typed_frame<T: DeserializeOwned>(frame: Vec<u8>) -> Result<Frame<T>> {
                 .and_then(Value::as_str)
                 .is_some_and(is_streamed_push)
             {
-                return Ok(Frame::Push(deserialize(&frame)?));
+                return Ok(Frame::Push(deserialize(&frame, max)?));
             }
             match tap.error {
                 Some(error) if is_truthy(&error) => {
@@ -565,7 +570,7 @@ fn typed_frame<T: DeserializeOwned>(frame: Vec<u8>) -> Result<Frame<T>> {
                 _ => Ok(Frame::Response(response)),
             }
         }
-        Err(error) => match raw_frame(frame)? {
+        Err(error) => match raw_frame(frame, max)? {
             Frame::Push(push) => Ok(Frame::Push(push)),
             Frame::Response(_) => Err(error.into()),
         },
@@ -580,10 +585,10 @@ struct Probed {
     error: bool,
 }
 
-fn probe(frame: &[u8]) -> Result<Probed> {
+fn probe(frame: &[u8], max: Option<u64>) -> Result<Probed> {
     let (kind, error) = match format_of(frame) {
         Format::Json if is_map(frame) => {
-            let probe = deserialize::<Probe>(frame)?;
+            let probe = deserialize::<Probe>(frame, max)?;
             (
                 probe.kind.and_then(|kind| kind.as_str().map(str::to_owned)),
                 probe.error.is_some(),
@@ -606,15 +611,15 @@ fn probe(frame: &[u8]) -> Result<Probed> {
         _ => (None, false),
     };
     let push = match kind.as_deref() {
-        Some(kind) if is_streamed_push(kind) => Some(deserialize(frame)?),
+        Some(kind) if is_streamed_push(kind) => Some(deserialize(frame, max)?),
         _ => None,
     };
     Ok(Probed { push, error })
 }
 
 /// The `error` a response carries, as the TS client reads it.
-fn response_error(response: &[u8]) -> Result<Option<String>> {
-    let value: Value = deserialize(response)?;
+fn response_error(response: &[u8], max: Option<u64>) -> Result<Option<String>> {
+    let value: Value = deserialize(response, max)?;
     Ok(is_truthy(&value["error"]).then(|| value["error"].to_string()))
 }
 
@@ -812,7 +817,7 @@ mod tests {
         )
         .unwrap();
 
-        let value: Value = deserialize(&out).unwrap();
+        let value: Value = deserialize(&out, None).unwrap();
         assert_eq!(
             value,
             serde_json::json!({ "workspaceRoot": "/repo", "env": { "PATH": "/bin" }, "type": "GLOB", "globs": [] })
@@ -870,7 +875,7 @@ mod tests {
             out.windows(bigint.len()).any(|w| w == bigint),
             "BigInt rewritten"
         );
-        let value: DaemonValue = deserialize(&out).unwrap();
+        let value: DaemonValue = deserialize(&out, None).unwrap();
         assert_eq!(
             value.get("glob").and_then(DaemonValue::as_str),
             Some("GLOB")
@@ -910,18 +915,18 @@ mod tests {
         let out = with_envelope(&message, &envelope).unwrap();
 
         assert_eq!(&out[1..4], &[0xde, 0x00, 0x10]);
-        let value: Value = deserialize(&out).unwrap();
+        let value: Value = deserialize(&out, None).unwrap();
         assert_eq!(value.as_object().unwrap().len(), 16);
     }
 
     fn probe_push(frame: &[u8]) -> Result<Option<DaemonPush>> {
-        probe(frame).map(|probed| probed.push)
+        probe(frame, None).map(|probed| probed.push)
     }
 
     /// As `request` checks a response: probe, then decode only a flagged one.
     fn checked_error(response: &[u8]) -> Result<Option<String>> {
-        if probe(response)?.error {
-            response_error(response)
+        if probe(response, None)?.error {
+            response_error(response, None)
         } else {
             Ok(None)
         }
@@ -942,7 +947,7 @@ mod tests {
         ] {
             // `Loose` reads the push as a response, so only the tap tells.
             assert!(matches!(
-                typed_frame::<Loose>(frame).unwrap(),
+                typed_frame::<Loose>(frame, None).unwrap(),
                 Frame::Push(DaemonPush::EmitLog { .. })
             ));
         }
@@ -950,7 +955,7 @@ mod tests {
             br#"{"message":"m","error":{"message":"boom"}}"#.to_vec(),
             message_pack(serde_json::json!({ "message": "m", "error": "boom" })),
         ] {
-            let Err(DaemonClientError::Daemon(error)) = typed_frame::<Loose>(frame) else {
+            let Err(DaemonClientError::Daemon(error)) = typed_frame::<Loose>(frame, None) else {
                 panic!("expected the daemon's error");
             };
             assert!(error.contains("boom"));
@@ -960,24 +965,25 @@ mod tests {
     #[test]
     fn a_typed_read_falls_back_when_the_type_cannot_read_the_frame() {
         let Err(DaemonClientError::Daemon(error)) =
-            typed_frame::<Vec<String>>(br#"{"error":"boom"}"#.to_vec())
+            typed_frame::<Vec<String>>(br#"{"error":"boom"}"#.to_vec(), None)
         else {
             panic!("expected the daemon's error");
         };
         assert!(error.contains("boom"));
         assert!(matches!(
             typed_frame::<Vec<String>>(
-                br#"{"type":"UPDATE_PROGRESS_MESSAGE","message":"Hashing"}"#.to_vec()
+                br#"{"type":"UPDATE_PROGRESS_MESSAGE","message":"Hashing"}"#.to_vec(),
+                None,
             )
             .unwrap(),
             Frame::Push(DaemonPush::UpdateProgressMessage { .. })
         ));
         assert!(matches!(
-            typed_frame::<Vec<String>>(br#"{"a":1}"#.to_vec()),
+            typed_frame::<Vec<String>>(br#"{"a":1}"#.to_vec(), None),
             Err(DaemonClientError::Deserialize { .. })
         ));
         assert!(matches!(
-            typed_frame::<Vec<String>>(br#"["a"]"#.to_vec()).unwrap(),
+            typed_frame::<Vec<String>>(br#"["a"]"#.to_vec(), None).unwrap(),
             Frame::Response(v) if v == ["a"]
         ));
     }

@@ -182,7 +182,7 @@ impl Subscriptions {
         state.reader = Some(tokio::spawn(async move {
             loop {
                 let Some(inner) = weak.upgrade() else { return };
-                let max = inner.max_message_size;
+                let max = inner.options.max_message_size;
                 drop(inner);
                 let frame = crate::native::ipc::framing::read_frame(&mut reader, max)
                     .await
@@ -252,7 +252,9 @@ impl Subscriptions {
             });
             return;
         }
-        let value: Value = match deserialize(frame).map_err(DaemonClientError::from) {
+        let value: Value = match deserialize(frame, inner.options.max_message_size)
+            .map_err(DaemonClientError::from)
+        {
             Ok(value) => value,
             Err(e) => {
                 self.emit(SubscriptionEvent::Error {

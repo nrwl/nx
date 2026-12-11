@@ -18,6 +18,7 @@ use super::error::{ConnectFailure, DaemonClientError};
 use super::launcher::DaemonLauncher;
 use super::messages::{DaemonErrorCode, DaemonRequest, EmitLogLevel};
 use super::subscription::{SubscriptionCallback, SubscriptionEvent};
+use crate::native::ipc::framing::DEFAULT_MAX_MESSAGE_SIZE;
 use crate::native::ipc::value::DaemonValue;
 
 const NX_VERSION: &str = "23.0.0";
@@ -83,6 +84,7 @@ impl Fake {
             nx_version: NX_VERSION.into(),
             is_plugin_worker: false,
             native_experiment: false,
+            max_message_size: Some(DEFAULT_MAX_MESSAGE_SIZE),
             binary: false,
             launcher: None,
         }
@@ -1617,6 +1619,35 @@ async fn a_file_watcher_reads_a_notification_sent_as_message_pack() {
     assert_eq!(log.lock().unwrap()[0], SubscriptionEvent::Data(expected));
     handle.unsubscribe();
     join(server).await;
+}
+
+#[tokio::test]
+async fn decodes_with_the_size_limit_the_client_was_built_with() {
+    let fake = Fake::new();
+    let server = fake.serve(vec![Box::new(move |s| {
+        read_payload(s);
+        // ["abcdef", ref 0 x4]: 21 bytes whose references add 24.
+        let mut payload = vec![crate::native::ipc::message_pack::MESSAGE_PACK_MARKER];
+        payload.extend([0x95, 0xa6, b'a', b'b', b'c', b'd', b'e', b'f']);
+        for _ in 0..4 {
+            payload.extend([0xd4, 0x02, 0x00]);
+        }
+        write_frame(s, &payload);
+    })]);
+    let mut options = fake.options();
+    options.max_message_size = Some(22);
+
+    let result: Result<Vec<String>, _> =
+        quick(DaemonClient::new(options, DaemonClientHooks::default()))
+            .request(glob(&["*"]), None)
+            .await;
+
+    join(server).await;
+    let error = result.unwrap_err().to_string();
+    assert!(
+        error.contains("expand past the maximum message size"),
+        "{error}"
+    );
 }
 
 #[tokio::test]

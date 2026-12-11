@@ -179,13 +179,19 @@ pub fn is_map(payload: &[u8]) -> bool {
 }
 
 /// Reads a JSON or MessagePack payload. A v8 payload is refused: only Node
-/// can read it.
-pub fn deserialize<T: DeserializeOwned>(payload: &[u8]) -> Result<T> {
-    deserialize_seed(payload, PhantomData::<T>)
+/// can read it. `max_message_size` caps what MessagePack string references
+/// expand to; pass the caller's captured limit, since reading the environment
+/// off the JS thread is unsafe.
+pub fn deserialize<T: DeserializeOwned>(
+    payload: &[u8],
+    max_message_size: Option<u64>,
+) -> Result<T> {
+    deserialize_seed(payload, max_message_size, PhantomData::<T>)
 }
 
 pub fn deserialize_seed<'a, S: DeserializeSeed<'a>>(
     payload: &'a [u8],
+    max_message_size: Option<u64>,
     seed: S,
 ) -> Result<S::Value> {
     let failed = |message: String| FrameError::Deserialize {
@@ -199,7 +205,7 @@ pub fn deserialize_seed<'a, S: DeserializeSeed<'a>>(
                 .and_then(|value| deserializer.end().map(|()| value))
                 .map_err(|e| failed(e.to_string()))
         }
-        Format::MessagePack => message_pack::deserialize_seed(payload, max_message_size(), seed)
+        Format::MessagePack => message_pack::deserialize_seed(payload, max_message_size, seed)
             .map_err(|e| failed(e.to_string())),
         Format::V8 => Err(failed(
             "Received a v8-serialized message, which only Node can read".into(),
