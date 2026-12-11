@@ -1315,6 +1315,27 @@ describe('CreateNodesCache', () => {
       }
     );
 
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+      'should miss when a directory it read but could not open becomes readable',
+      async () => {
+        chmodSync(listed, 0o300);
+        try {
+          await cache.store(
+            configFiles,
+            context,
+            [...results],
+            t([a, listed]),
+            later(),
+            true
+          );
+          expect(await cache.lookup(configFiles, context)).toEqual(results);
+        } finally {
+          chmodSync(listed, 0o755);
+        }
+        expect(await cache.lookup(configFiles, context)).toBeNull();
+      }
+    );
+
     it('should ignore content changes to entries that were only listed', async () => {
       await cache.store(
         configFiles,
