@@ -175,6 +175,20 @@ function describe(s: BigIntStats): string {
   return `${s.ino}:${s.size}:${s.mtimeNs}:${ownCtime(s) ?? '-'}`;
 }
 
+/** How far a file's timestamps can trail its write: coarse clocks and 1-2s filesystems. */
+const RACY_NS = 2_000_000_000n;
+
+/**
+ * The stat to record for a file whose content hash is recorded beside it, or
+ * `racy` when its content changed so recently that a same-size edit in the
+ * same timestamp tick would leave the stat unchanged. A racy stat matches
+ * nothing, so lookups compare the content until one records a settled stat.
+ */
+function recordedStat(s: BigIntStats): string {
+  const now = BigInt(Date.now()) * 1_000_000n;
+  return now - s.mtimeNs < RACY_NS ? 'racy' : describe(s);
+}
+
 const home = homedir();
 
 /**
@@ -219,7 +233,9 @@ function inputHolds(stored: string, fp: string): string | null {
   const stat = describe(s);
   if (stat === fp.slice(0, split)) return fp;
   const portable = fp.slice(split + 1);
-  return portableFingerprint(path) === portable ? `${stat}|${portable}` : null;
+  return portableFingerprint(path) === portable
+    ? `${recordedStat(s)}|${portable}`
+    : null;
 }
 
 /**
@@ -676,7 +692,7 @@ function fingerprintTrace(
         if (describe(statSync(path, { bigint: true })) !== stat) {
           return changed(path);
         }
-        fp = `${stat}|${portable}`;
+        fp = `${recordedStat(s)}|${portable}`;
       }
     } catch {
       // Gone because the run removed what it wrote: absent is what it left.
