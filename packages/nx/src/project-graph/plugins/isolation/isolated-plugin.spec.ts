@@ -1,4 +1,5 @@
 import { EventEmitter } from 'events';
+import { PassThrough } from 'stream';
 import { SOCKET_REFUSED_EXIT_CODE } from '../../../utils/socket-refused-exit-code';
 import { waitForSocketConnection } from '../../../utils/wait-for-socket-connection';
 import {
@@ -118,6 +119,7 @@ describe('IsolatedPlugin', () => {
       plugin._alive = false;
     });
     plugin.shutdown = shutdown;
+    plugin.shutdownAfterOutput = shutdown;
 
     // Mock sendRequest to return success by default
     const sendRequest = vi.fn().mockImplementation((type: string) => {
@@ -405,6 +407,203 @@ describe('IsolatedPlugin', () => {
       plugin.shutdown();
 
       expect(socket.end).toHaveBeenCalled();
+    });
+  });
+
+  describe('worker output when a worker shuts down', () => {
+    // The real shutdown, on a worker whose exit the test reports by hand.
+    function createTestPluginWithWorker(loadResult: LoadResultPayload) {
+      const { plugin, sendRequest, spawnAndConnect } =
+        createTestPlugin(loadResult);
+      delete plugin.shutdown;
+      delete plugin.shutdownAfterOutput;
+      const worker = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+      });
+      const socket = { destroy: vi.fn(), end: vi.fn() };
+      plugin.worker = worker;
+      plugin.socket = socket;
+      return { plugin, sendRequest, spawnAndConnect, worker, socket };
+    }
+
+    const nextTurn = () => new Promise((resolve) => setImmediate(resolve));
+
+    async function withPlatform(
+      platform: NodeJS.Platform,
+      fn: () => Promise<void>
+    ) {
+      const original = process.platform;
+      Object.defineProperty(process, 'platform', { value: platform });
+      try {
+        await fn();
+      } finally {
+        Object.defineProperty(process, 'platform', { value: original });
+      }
+    }
+
+    it('holds the last hook open until the worker stdio has closed', async () => {
+      const { plugin, worker } = createTestPluginWithWorker(
+        createLoadResult({ createNodesPattern: '**/*.json' })
+      );
+      const returned = vi.fn();
+
+      const call = plugin.createNodes![1]([], {} as any).then(returned);
+      await nextTurn();
+
+      expect(plugin._alive).toBe(false);
+      expect(returned).not.toHaveBeenCalled();
+      expect(worker.stdout.destroyed).toBe(false);
+
+      worker.emit('exit', 0, null);
+      await nextTurn();
+      expect(returned).not.toHaveBeenCalled();
+
+      worker.emit('close', 0, null);
+      await call;
+      expect(worker.stdout.destroyed).toBe(true);
+      expect(worker.stderr.destroyed).toBe(true);
+    });
+
+    it('destroys the socket on Windows, where ending it delays the worker', async () => {
+      await withPlatform('win32', async () => {
+        const { plugin, worker, socket } = createTestPluginWithWorker(
+          createLoadResult({ createNodesPattern: '**/*.json' })
+        );
+
+        const call = plugin.createNodes![1]([], {} as any);
+        await nextTurn();
+        worker.emit('close', 0, null);
+        await call;
+
+        expect(socket.destroy).toHaveBeenCalled();
+        expect(socket.end).not.toHaveBeenCalled();
+      });
+    });
+
+    it('ends the socket on other platforms', async () => {
+      await withPlatform('linux', async () => {
+        const { plugin, worker, socket } = createTestPluginWithWorker(
+          createLoadResult({ createNodesPattern: '**/*.json' })
+        );
+
+        const call = plugin.createNodes![1]([], {} as any);
+        await nextTurn();
+        worker.emit('close', 0, null);
+        await call;
+
+        expect(socket.end).toHaveBeenCalled();
+        expect(socket.destroy).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('with a worker that does not exit', () => {
+      beforeEach(() => {
+        vi.useFakeTimers();
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it('returns from the last hook after 5 seconds', async () => {
+        const { plugin, worker } = createTestPluginWithWorker(
+          createLoadResult({ createNodesPattern: '**/*.json' })
+        );
+        const returned = vi.fn();
+
+        plugin.createNodes![1]([], {} as any).then(returned);
+        await vi.advanceTimersByTimeAsync(4999);
+        expect(returned).not.toHaveBeenCalled();
+        expect(worker.stdout.destroyed).toBe(false);
+
+        await vi.advanceTimersByTimeAsync(1);
+        expect(returned).toHaveBeenCalled();
+        expect(worker.stdout.destroyed).toBe(true);
+        expect(worker.stderr.destroyed).toBe(true);
+      });
+
+      it('leaves no timer behind once the worker stdio has closed', async () => {
+        const { plugin, worker } = createTestPluginWithWorker(
+          createLoadResult({ createNodesPattern: '**/*.json' })
+        );
+
+        const call = plugin.createNodes![1]([], {} as any);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(vi.getTimerCount()).toBe(1);
+
+        worker.emit('close', 0, null);
+        await call;
+        expect(vi.getTimerCount()).toBe(0);
+      });
+    });
+
+    it('leaves a worker alone that a hook call started during the wait', async () => {
+      const loadResult = createLoadResult({ createNodesPattern: '**/*.json' });
+      const { plugin, sendRequest, spawnAndConnect, worker } =
+        createTestPluginWithWorker(loadResult);
+      const nextWorker = { stdout: new PassThrough() };
+      spawnAndConnect.mockImplementation(async () => {
+        plugin._alive = true;
+        plugin.worker = nextWorker;
+        plugin.socket = { destroy: vi.fn(), end: vi.fn() };
+        return loadResult;
+      });
+
+      const call = plugin.createNodes![1]([], {} as any);
+      await nextTurn();
+      // A second call, still waiting for its result when the first one returns.
+      sendRequest.mockReturnValue(new Promise(() => {}));
+      plugin.createNodes![1]([], {} as any);
+      await nextTurn();
+
+      worker.emit('close', 0, null);
+      await call;
+
+      expect(plugin.worker).toBe(nextWorker);
+      expect(plugin._alive).toBe(true);
+      expect(nextWorker.stdout.destroyed).toBe(false);
+    });
+
+    it('does not wait for a worker that was lost during the hook', async () => {
+      const { plugin, sendRequest, worker, socket } =
+        createTestPluginWithWorker(
+          createLoadResult({ createNodesPattern: '**/*.json' })
+        );
+      // What the worker's exit handler leaves behind.
+      sendRequest.mockImplementation(() => {
+        plugin._alive = false;
+        return { success: true, result: [] };
+      });
+
+      const returned = vi.fn();
+      plugin.createNodes![1]([], {} as any).then(returned);
+      await nextTurn();
+
+      expect(returned).toHaveBeenCalled();
+      expect(socket.end).toHaveBeenCalled();
+      expect(worker.stdout.destroyed).toBe(true);
+    });
+
+    it('destroys the worker streams at once on a plain shutdown', () => {
+      const { plugin, worker, socket } = createTestPluginWithWorker(
+        createLoadResult({ createNodesPattern: '**/*.json' })
+      );
+      const exitHandler = vi.fn();
+      worker.on('exit', exitHandler);
+      plugin.exitHandler = exitHandler;
+      const unpipeStdout = vi.spyOn(worker.stdout, 'unpipe');
+      const unpipeStderr = vi.spyOn(worker.stderr, 'unpipe');
+
+      plugin.shutdown();
+
+      expect(worker.listenerCount('exit')).toBe(0);
+      expect(unpipeStdout).toHaveBeenCalledWith(process.stdout);
+      expect(unpipeStderr).toHaveBeenCalledWith(process.stderr);
+      expect(worker.stdout.destroyed).toBe(true);
+      expect(worker.stderr.destroyed).toBe(true);
+      expect(socket.end).toHaveBeenCalled();
+      expect(socket.destroy).not.toHaveBeenCalled();
     });
   });
 

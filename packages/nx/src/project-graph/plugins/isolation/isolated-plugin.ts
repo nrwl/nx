@@ -15,6 +15,7 @@ import {
   sandboxSocketHint,
   type RefusedSocketOperation,
 } from '../../../daemon/sandbox-socket-hint';
+import { whenStdioClosed } from '../../../utils/child-process';
 import { isPermissionDenied } from '../../../utils/permission-errors';
 import { SOCKET_REFUSED_EXIT_CODE } from '../../../utils/socket-refused-exit-code';
 import { getPluginOsSocketPath } from '../../../daemon/socket-utils';
@@ -76,6 +77,9 @@ const MAX_MESSAGE_WAIT =
       // that Node.js allows, and is equivalent to 24.8 days.
       2147483647
     : 1000 * 60 * MINUTES;
+
+// How long a hook call waits for a worker that was told to shut down to exit.
+const MAX_SHUTDOWN_WAIT = 5000;
 
 export type LoadResultPayload = Extract<
   PluginWorkerLoadResult['payload'],
@@ -580,7 +584,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     });
   }
 
-  private shutdownIfInactive(hookName: Hook): void {
+  private async shutdownIfInactive(hookName: Hook): Promise<void> {
     if (this.pendingCount > 0) {
       logger.verbose(
         `[isolated-plugin] worker for "${this.name}" has ${this.pendingCount} pending request(s), not shutting down yet`
@@ -590,7 +594,12 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     logger.verbose(
       `[isolated-plugin] shutting down worker for "${this.name}" after ${hookName}`
     );
-    this.shutdown();
+    // A worker that is not alive may have exited, and its 'close' with it.
+    if (!this._alive) {
+      this.shutdown();
+      return;
+    }
+    await this.shutdownAfterOutput();
   }
 
   async setWorkerEnv(env: Record<string, string>): Promise<void> {
@@ -626,31 +635,62 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   }
 
   shutdown(): void {
+    const { worker, socket } = this.detachWorker();
+    destroyWorkerOutput(worker);
+    socket?.end();
+  }
+
+  /**
+   * Like `shutdown`, but resolves only when the host has read all that the
+   * worker wrote to stdout and stderr. A hook's result comes back on the socket
+   * and its output on the pipes, so the result can arrive first; the caller is
+   * free to exit the process as soon as it has the result.
+   */
+  private async shutdownAfterOutput(): Promise<void> {
+    const { worker, socket } = this.detachWorker();
+    const stdioClosed = worker && whenStdioClosed(worker);
+    if (process.platform === 'win32') {
+      // Not `end()`: libuv holds a named pipe open for 50ms after a shutdown
+      // (`eof_timeout` in https://github.com/libuv/libuv/blob/v1.x/src/win/pipe.c),
+      // and the worker only exits once it sees its socket close.
+      socket?.destroy();
+    } else {
+      socket?.end();
+    }
+    if (stdioClosed) {
+      // The worker and its streams are unref'd, so this timer is also what
+      // keeps a host with nothing else to do from exiting during the wait.
+      let timeout: NodeJS.Timeout | undefined;
+      await Promise.race([
+        stdioClosed,
+        new Promise((resolve) => {
+          timeout = setTimeout(resolve, MAX_SHUTDOWN_WAIT);
+        }),
+      ]);
+      clearTimeout(timeout);
+    }
+    destroyWorkerOutput(worker);
+  }
+
+  private detachWorker(): {
+    worker: ChildProcess | null;
+    socket: Socket | null;
+  } {
+    const { worker, socket } = this;
     // Not `_alive`: that is only set once the worker answers a load, so gating
     // on it would leave a worker that never got that far running.
-    if (!this.worker && !this.socket) return;
+    if (!worker && !socket) return { worker: null, socket: null };
     this._alive = false;
     this._connectPromise = null;
 
-    if (this.worker && this.exitHandler) {
-      this.worker.off('exit', this.exitHandler);
-    }
-
-    if (this.worker?.stdout) {
-      this.worker.stdout.unpipe(process.stdout);
-      this.worker.stdout.destroy();
-    }
-    if (this.worker?.stderr) {
-      this.worker.stderr.unpipe(process.stderr);
-      this.worker.stderr.destroy();
-    }
-    if (this.socket) {
-      this.socket.end();
+    if (worker && this.exitHandler) {
+      worker.off('exit', this.exitHandler);
     }
 
     this.worker = null;
     this.socket = null;
     this.exitHandler = null;
+    return { worker, socket };
   }
 
   private registerProcessMetrics(): void {
@@ -1039,6 +1079,17 @@ function pipeAndUnrefChildStream(
         `Expected Socket, got ${getTypeName(source)}. ` +
         `This may cause the process to hang when waiting for plugin workers to exit.`
     );
+  }
+}
+
+function destroyWorkerOutput(worker: ChildProcess | null): void {
+  if (worker?.stdout) {
+    worker.stdout.unpipe(process.stdout);
+    worker.stdout.destroy();
+  }
+  if (worker?.stderr) {
+    worker.stderr.unpipe(process.stderr);
+    worker.stderr.destroy();
   }
 }
 
