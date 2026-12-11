@@ -566,7 +566,6 @@ function fingerprintTrace(
   };
 
   const inputs: Fingerprints['inputs'] = [];
-  const fingerprinted = new Set<string>();
   for (const path of [...paths].sort()) {
     let fp = '-';
     try {
@@ -585,7 +584,6 @@ function fingerprintTrace(
         return changed(path);
     }
     inputs.push([toStored(path), fp]);
-    fingerprinted.add(path);
   }
 
   const listings: Fingerprints['listings'] = [];
@@ -603,8 +601,6 @@ function fingerprintTrace(
 
   const probes: Fingerprints['probes'] = [];
   for (const path of [...probed].sort()) {
-    // A read already fingerprints more than whether the path exists.
-    if (fingerprinted.has(path)) continue;
     // Before the check, so a path created in between moves the parent's mtime.
     const kind = existence(path);
     if (!written.has(path) && addedOrRemovedDuringCall(path))
