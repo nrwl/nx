@@ -20,13 +20,59 @@ import { watch } from './watch';
 vi.mock('child_process', { spy: true });
 vi.mock('../../daemon/client/client', () => ({
   daemonClient: {
-    enabled: () => true,
+    enabled: vi.fn(() => true),
     registerFileWatcher: vi.fn(),
   },
   WatcherFailedError: class extends Error {},
 }));
 
 describe('watch', () => {
+  describe('without the daemon', () => {
+    beforeEach(() => {
+      vi.mocked(daemonClient.enabled).mockReturnValueOnce(false);
+      vi.spyOn(output, 'error').mockImplementation(() => {});
+      vi.spyOn(output, 'warn').mockImplementation(() => {});
+      vi.spyOn(process, 'exit').mockImplementation((code) => {
+        throw new Error(`exit ${code}`);
+      });
+    });
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+
+    it('exits with an error', async () => {
+      vi.stubEnv('NX_TASK_TARGET_PROJECT', 'app');
+      vi.stubEnv('NX_CONTINUOUS_DEPENDENCY', undefined);
+
+      await expect(watch({ all: true, command: 'echo' })).rejects.toThrow(
+        'exit 1'
+      );
+    });
+
+    it('exits with an error when asked for an initial run', async () => {
+      vi.stubEnv('NX_CONTINUOUS_DEPENDENCY', 'true');
+
+      await expect(
+        watch({ all: true, command: 'echo', initialRun: true })
+      ).rejects.toThrow('exit 1');
+    });
+
+    it('stays alive when another task depends on it', async () => {
+      vi.stubEnv('NX_CONTINUOUS_DEPENDENCY', 'true');
+      vi.useFakeTimers();
+
+      const settled = vi.fn();
+      watch({ all: true, command: 'echo' }).then(settled, settled);
+      await Promise.resolve();
+
+      expect(settled).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(1);
+    });
+  });
+
   it('runs each project once per batch and coalesces changes received while commands run', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'nx-watch-commands '));
     const releaseFile = join(directory, 'release');

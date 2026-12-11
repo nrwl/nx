@@ -15,6 +15,11 @@ export interface NodeScriptsPluginOptions extends ScriptPluginOptions {
    * workspace file). Defaults to `["build"]`.
    */
   binDependsOn?: string[];
+  /**
+   * `dependsOn` for scripts in watch mode. Targets the project does not have
+   * are skipped. Defaults to `[{ "target": "watch-deps", "waitFor": "ready" }]`.
+   */
+  watchDependsOn?: TargetConfiguration['dependsOn'];
 }
 
 export const createNodes = createScriptNodes<NodeScriptsPluginOptions>({
@@ -23,6 +28,13 @@ export const createNodes = createScriptNodes<NodeScriptsPluginOptions>({
   claims: (shebang) => shebang.interpreter === 'node',
   command: (file, shebang, watch) =>
     ['node', ...(watch ? ['--watch'] : []), ...shebang.args, file].join(' '),
+  // `node --watch` restarts on rebuilt output, not on a dependency's sources.
+  watchTarget: (options) => ({
+    // Waiting for the watcher keeps an edit made right after startup.
+    dependsOn: options?.watchDependsOn ?? [
+      { target: 'watch-deps', waitFor: 'ready' },
+    ],
+  }),
   extraTargets: createBinTargets,
 });
 

@@ -88,6 +88,8 @@ export class ParallelRunningTasks implements RunningTask {
   private exited = false;
   private exitCode = 0;
   private exitTerminalOutput = '';
+  // A command Nx stopped did not fail, so it gets no non-zero warning.
+  private killed = false;
 
   constructor(
     options: NormalizedRunCommandsOptions,
@@ -145,6 +147,7 @@ export class ParallelRunningTasks implements RunningTask {
   }
 
   async kill(signal?: NodeJS.Signals): Promise<void> {
+    this.killed = true;
     await Promise.allSettled(this.childProcesses.map((p) => p.kill(signal)));
   }
 
@@ -218,7 +221,7 @@ export class ParallelRunningTasks implements RunningTask {
         result: { code, terminalOutput },
       } = settled;
 
-      if (code !== 0) {
+      if (code !== 0 && !this.killed) {
         const warning = commandExitedNonZeroWarning(childProcess.command);
         terminalOutput += warning;
         streamChunk(warning, this.streamOutput, process.stderr);
@@ -262,10 +265,11 @@ export class ParallelRunningTasks implements RunningTask {
       let terminalOutput = Array.from(terminalOutputs.values()).join('\r\n');
 
       if (failedProcess) {
-        // Add failure message
-        const warning = commandExitedNonZeroWarning(failedProcess.command);
-        terminalOutput += warning;
-        streamChunk(warning, this.streamOutput, process.stderr);
+        if (!this.killed) {
+          const warning = commandExitedNonZeroWarning(failedProcess.command);
+          terminalOutput += warning;
+          streamChunk(warning, this.streamOutput, process.stderr);
+        }
 
         this.emitExit(1, terminalOutput);
       } else {
@@ -415,9 +419,11 @@ export class SeriallyRunningTasks implements RunningTask {
       this.terminalOutputChunks.push(terminalOutput);
       this.code = code;
       if (code !== 0) {
-        const warning = commandExitedNonZeroWarning(c.command);
-        streamChunk(warning, options.streamOutput, process.stderr);
-        this.terminalOutputChunks.push(warning);
+        if (!this.killSignal) {
+          const warning = commandExitedNonZeroWarning(c.command);
+          streamChunk(warning, options.streamOutput, process.stderr);
+          this.terminalOutputChunks.push(warning);
+        }
 
         // Stop running commands
         break;

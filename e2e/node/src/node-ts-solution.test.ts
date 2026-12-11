@@ -149,6 +149,75 @@ describe('Node Applications', () => {
     }
   }, 300_000);
 
+  async function addLibToApp(app: string, lib: string): Promise<string> {
+    runCLI(
+      `generate @nx/js:lib packages/${lib} --bundler=tsc --linter=none --unitTestRunner=none --no-interactive`
+    );
+    updateJson(`apps/${app}/package.json`, (json) => {
+      json.dependencies ??= {};
+      json.dependencies[`@${workspaceName}/${lib}`] =
+        pm === 'pnpm' ? 'workspace:*' : '*';
+      return json;
+    });
+    runCommand(getPackageManagerCommand().install);
+    const libFile = `packages/${lib}/src/lib/${lib}.ts`;
+    updateFile(libFile, `export const value: string = 'one';\n`);
+    updateFile(
+      `apps/${app}/src/main.ts`,
+      (content) =>
+        `${content}\nimport { value } from '@${workspaceName}/${lib}';\nconsole.log('lib value: ' + value);\n`
+    );
+    runCLI(`sync`);
+    return libFile;
+  }
+
+  // One edit, right after the first start: `serve` waits for the watcher.
+  async function expectRestartOnLibEdit(app: string, libFile: string) {
+    let edited = false;
+    const p = await runCommandUntil(
+      `serve @${workspaceName}/${app}`,
+      (output) => {
+        if (!edited && output.includes('lib value: one')) {
+          edited = true;
+          updateFile(libFile, `export const value: string = 'two';\n`);
+        }
+        return output.includes('lib value: two');
+      },
+      { timeout: 120_000 }
+    );
+    await promisifiedTreeKill(p.pid, 'SIGKILL');
+  }
+
+  it('should rebuild libraries while serving, and run e2e without the daemon', async () => {
+    const app = uniq('watchapp');
+    const port = await reservePort();
+    process.env.PORT = `${port}`;
+    runCLI(
+      `generate @nx/node:app apps/${app} --framework=fastify --port=${port} --linter=none --unitTestRunner=none --e2eTestRunner=vitest --no-interactive`
+    );
+    const libFile = await addLibToApp(app, uniq('watchlib'));
+
+    expect(() =>
+      runCLI(`e2e @${workspaceName}/${app}-e2e`, { daemon: false })
+    ).not.toThrow();
+
+    await expectRestartOnLibEdit(app, libFile);
+    await killPorts(port);
+  }, 300_000);
+
+  it('should rebuild libraries while serving a rolldown application', async () => {
+    const app = uniq('rolldownapp');
+    const port = await reservePort();
+    process.env.PORT = `${port}`;
+    runCLI(
+      `generate @nx/node:app apps/${app} --framework=express --bundler=rolldown --port=${port} --linter=none --unitTestRunner=none --e2eTestRunner=none --no-interactive`
+    );
+    const libFile = await addLibToApp(app, uniq('rolldownlib'));
+
+    await expectRestartOnLibEdit(app, libFile);
+    await killPorts(port);
+  }, 300_000);
+
   it('should be able to generate a nest application', async () => {
     const nestapp = uniq('nodeapp');
     const port = await reservePort();
