@@ -218,6 +218,45 @@ describe('getPluginsSeparated', () => {
     expect(resetResolvePluginCache).toHaveBeenCalled();
   });
 
+  describe('default plugin createNodes results recorded during a load', () => {
+    let recordDefaultPluginsCreateNodes: typeof import('./get-plugins').recordDefaultPluginsCreateNodes;
+
+    beforeEach(async () => {
+      ({ recordDefaultPluginsCreateNodes } = await import('./get-plugins'));
+    });
+
+    it('hands them to the callers of that load', async () => {
+      const recorded = new Map();
+      const first = getPluginsSeparated({ plugins: ['test-a'] });
+      const second = getPluginsSeparated({ plugins: ['test-a'] });
+      recordDefaultPluginsCreateNodes(recorded);
+      finishLoading('test-a');
+
+      expect((await first).defaultPluginsCreateNodes).toBe(recorded);
+      expect((await second).defaultPluginsCreateNodes).toBe(recorded);
+    });
+
+    it('does not hand them to a caller served from the cache', async () => {
+      const load = getPluginsSeparated({ plugins: ['test-a'] });
+      recordDefaultPluginsCreateNodes(new Map());
+      finishLoading('test-a');
+      await load;
+
+      const cached = await getPluginsSeparated({ plugins: ['test-a'] });
+
+      expect(cached.defaultPluginsCreateNodes).toBeUndefined();
+    });
+
+    it('does not hand a load results recorded before it started', async () => {
+      recordDefaultPluginsCreateNodes(new Map());
+
+      const load = getPluginsSeparated({ plugins: ['test-a'] });
+      finishLoading('test-a');
+
+      expect((await load).defaultPluginsCreateNodes).toBeUndefined();
+    });
+  });
+
   describe('getPluginsIfLoadedOrLoading', () => {
     it('returns undefined before any load and does not trigger one', () => {
       expect(getPluginsIfLoadedOrLoading()).toBeUndefined();

@@ -3,7 +3,14 @@ import {
   retrieveProjectConfigurationPaths,
   retrieveProjectConfigurations,
   retrieveProjectConfigurationsWithAngularProjects,
+  retrieveProjectConfigurationsWithoutPluginInference,
+  clearProjectsWithoutPluginInferenceCache,
 } from './retrieve-workspace-files';
+import * as getPlugins from '../plugins/get-plugins';
+import type { CreateNodesCallOptions } from '../plugins/loaded-nx-plugin';
+import type { RecordedCreateNodesByPlugin } from './project-configuration-utils';
+import { readNxJson } from '../../config/nx-json';
+import { refreshWorkspaceContext } from '../../utils/workspace-context';
 import { LoadedNxPlugin } from '../plugins/loaded-nx-plugin';
 import { ProjectJsonProjectsPlugin } from '../../plugins/project-json/build-nodes/project-json';
 import { dirname, join } from 'path';
@@ -267,9 +274,167 @@ describe('retrieve-workspace-files', () => {
       expect(result.projects['projects/my-app']?.name).toEqual('my-app');
     });
   });
+
+  describe('createNodes outside a graph build', () => {
+    let fs: TempFs;
+    beforeEach(async () => {
+      fs = new TempFs('retrieve-workspace-files-outside-graph-build');
+      await fs.createFile('libs/a/project.json', JSON.stringify({ name: 'a' }));
+    });
+    afterEach(() => {
+      fs.cleanup();
+      vi.restoreAllMocks();
+      clearProjectsWithoutPluginInferenceCache();
+    });
+
+    function captureRecordedDefaultPlugins() {
+      let recorded: RecordedCreateNodesByPlugin | undefined;
+      vi.spyOn(
+        getPlugins,
+        'recordDefaultPluginsCreateNodes'
+      ).mockImplementation((results) => {
+        recorded = results;
+      });
+      return () => recorded;
+    }
+
+    it('leaves the session open for the rest of a graph build', async () => {
+      const plugin = createTestPlugin('plugin', '**/project.json');
+      const calls = recordCreateNodesOptions(plugin);
+
+      await retrieveProjectConfigurations(
+        { specifiedPlugins: [plugin], defaultPlugins: [] },
+        fs.tempDir,
+        {}
+      );
+
+      expect(calls[0]?.standalone).toBeFalsy();
+    });
+
+    it('runs createNodes standalone when only default plugins are read', async () => {
+      const plugin = createTestPlugin('default-plugin', '**/project.json');
+      const calls = recordCreateNodesOptions(plugin);
+      vi.spyOn(getPlugins, 'getOnlyDefaultPlugins').mockResolvedValue([plugin]);
+      captureRecordedDefaultPlugins();
+
+      const projects =
+        await retrieveProjectConfigurationsWithoutPluginInference(fs.tempDir);
+
+      expect(projects['libs/a']?.name).toEqual('a');
+      expect(calls.map((c) => c?.standalone)).toEqual([true]);
+    });
+
+    it('runs createNodes standalone when reading angular projects', async () => {
+      const plugin = createTestPlugin('plugin', '**/project.json');
+      const calls = recordCreateNodesOptions(plugin);
+      vi.spyOn(getPlugins, 'getPluginsSeparated').mockResolvedValue({
+        specifiedPlugins: [plugin],
+        defaultPlugins: [],
+      });
+
+      await retrieveProjectConfigurationsWithAngularProjects(fs.tempDir, {});
+
+      expect(calls.map((c) => c?.standalone)).toEqual([true]);
+    });
+
+    it('lets the graph build reuse the default plugins it ran', async () => {
+      const runs: string[][] = [];
+      const plugin = createTestPlugin(
+        'default-plugin',
+        '**/project.json',
+        runs
+      );
+      vi.spyOn(getPlugins, 'getOnlyDefaultPlugins').mockResolvedValue([plugin]);
+      const recorded = captureRecordedDefaultPlugins();
+      await retrieveProjectConfigurationsWithoutPluginInference(fs.tempDir);
+
+      const { projects } = await retrieveProjectConfigurations(
+        {
+          specifiedPlugins: [],
+          defaultPlugins: [plugin],
+          defaultPluginsCreateNodes: recorded(),
+        },
+        fs.tempDir,
+        readNxJson(fs.tempDir)
+      );
+
+      expect(runs).toEqual([['libs/a/project.json']]);
+      expect(projects['libs/a']?.name).toEqual('a');
+    });
+
+    it('runs a default plugin again when its files changed since', async () => {
+      const runs: string[][] = [];
+      const plugin = createTestPlugin(
+        'default-plugin',
+        '**/project.json',
+        runs
+      );
+      vi.spyOn(getPlugins, 'getOnlyDefaultPlugins').mockResolvedValue([plugin]);
+      const recorded = captureRecordedDefaultPlugins();
+      await retrieveProjectConfigurationsWithoutPluginInference(fs.tempDir);
+      await fs.createFile('libs/b/project.json', JSON.stringify({ name: 'b' }));
+      refreshWorkspaceContext(fs.tempDir);
+
+      const { projects } = await retrieveProjectConfigurations(
+        {
+          specifiedPlugins: [],
+          defaultPlugins: [plugin],
+          defaultPluginsCreateNodes: recorded(),
+        },
+        fs.tempDir,
+        readNxJson(fs.tempDir)
+      );
+
+      expect(runs).toHaveLength(2);
+      expect(projects['libs/b']?.name).toEqual('b');
+    });
+
+    it('runs a default plugin again when nx.json differs', async () => {
+      const runs: string[][] = [];
+      const plugin = createTestPlugin(
+        'default-plugin',
+        '**/project.json',
+        runs
+      );
+      vi.spyOn(getPlugins, 'getOnlyDefaultPlugins').mockResolvedValue([plugin]);
+      const recorded = captureRecordedDefaultPlugins();
+      await retrieveProjectConfigurationsWithoutPluginInference(fs.tempDir);
+
+      await retrieveProjectConfigurations(
+        {
+          specifiedPlugins: [],
+          defaultPlugins: [plugin],
+          defaultPluginsCreateNodes: recorded(),
+        },
+        fs.tempDir,
+        {
+          ...readNxJson(fs.tempDir),
+          namedInputs: { default: ['{projectRoot}/**/*'] },
+        }
+      );
+
+      expect(runs).toHaveLength(2);
+    });
+  });
 });
 
-function createTestPlugin(name: string, pattern: string): LoadedNxPlugin {
+function recordCreateNodesOptions(
+  plugin: LoadedNxPlugin
+): Array<CreateNodesCallOptions | undefined> {
+  const calls: Array<CreateNodesCallOptions | undefined> = [];
+  const createNodes = plugin.createNodes![1];
+  plugin.createNodes![1] = (files, context, options) => {
+    calls.push(options);
+    return createNodes(files, context, options);
+  };
+  return calls;
+}
+
+function createTestPlugin(
+  name: string,
+  pattern: string,
+  runs?: string[][]
+): LoadedNxPlugin {
   return new LoadedNxPlugin(
     {
       name,
@@ -280,6 +445,7 @@ function createTestPlugin(name: string, pattern: string): LoadedNxPlugin {
           _,
           context: CreateNodesContext
         ): Promise<CreateNodesResultArray> => {
+          runs?.push([...projectFiles]);
           return await createNodesFromFiles(
             async (configFile, options, context) => {
               const fullPath = join(context.workspaceRoot, configFile);

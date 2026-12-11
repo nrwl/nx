@@ -34,6 +34,7 @@ import { isSandbox } from '../../utils/is-sandbox';
 import { isAiAgent } from '../../native';
 import { output } from '../../utils/output';
 import type { LoadedNxPlugin } from './loaded-nx-plugin';
+import type { RecordedCreateNodesByPlugin } from '../utils/project-configuration-utils';
 import {
   cleanupPluginTSTranspiler,
   pluginTranspilerIsRegistered,
@@ -66,6 +67,20 @@ let pendingSeparatedPlugins:
 export interface SeparatedPlugins {
   specifiedPlugins: LoadedNxPlugin[];
   defaultPlugins: LoadedNxPlugin[];
+  /**
+   * Default plugins' createNodes results from resolving local plugins during
+   * this load. Only the load's own callers get them; a cached set never does,
+   * since they describe the workspace at load time.
+   */
+  defaultPluginsCreateNodes?: RecordedCreateNodesByPlugin;
+}
+
+let defaultPluginsCreateNodes: RecordedCreateNodesByPlugin | undefined;
+
+export function recordDefaultPluginsCreateNodes(
+  results: RecordedCreateNodesByPlugin
+): void {
+  defaultPluginsCreateNodes = results;
 }
 
 /**
@@ -237,6 +252,7 @@ export async function getPluginsSeparated(
   forgetSpecifiedPlugins();
 
   const load = async (): Promise<SeparatedPlugins> => {
+    defaultPluginsCreateNodes = undefined;
     const results = await Promise.allSettled([
       getOnlyDefaultPlugins(root),
       (pendingPluginsPromise ??= loadSpecifiedNxPlugins(
@@ -274,7 +290,11 @@ export async function getPluginsSeparated(
       currentPluginsConfigurationHash = pluginsConfigurationHash;
     }
 
-    return separatedPlugins;
+    const recorded = defaultPluginsCreateNodes;
+    defaultPluginsCreateNodes = undefined;
+    return recorded
+      ? { ...separatedPlugins, defaultPluginsCreateNodes: recorded }
+      : separatedPlugins;
   };
   const loadPromise = load();
 
@@ -350,6 +370,7 @@ export function cleanupPlugins() {
   loadedDefaultPlugins = undefined;
   pendingDefaultPluginPromise = undefined;
   cachedSeparatedPlugins = undefined;
+  defaultPluginsCreateNodes = undefined;
   // Drop the in-flight load too: clearing the marker flips its commit gate to
   // false, so a load resolving after teardown can't repopulate the torn-down cache.
   pendingSeparatedPlugins = undefined;

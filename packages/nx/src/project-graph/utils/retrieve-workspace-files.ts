@@ -8,12 +8,14 @@ import { NxJsonConfiguration, readNxJson } from '../../config/nx-json';
 import {
   ConfigurationResult,
   createProjectConfigurationsWithPlugins,
+  RecordedCreateNodesByPlugin,
 } from './project-configuration-utils';
 import type {
   LoadedNxPlugin,
   LoadedNxPluginWith,
 } from '../plugins/loaded-nx-plugin';
 import type { PluginGlobs } from '../../native';
+import type { HookCallOptions } from '../plugins/isolation/plugin-lifecycle-manager';
 import {
   getNxWorkspaceFilesFromContext,
   globPluginFilesWithWorkspaceContext,
@@ -22,6 +24,7 @@ import { join } from 'path';
 import {
   getOnlyDefaultPlugins,
   getPluginsSeparated,
+  recordDefaultPluginsCreateNodes,
   SeparatedPlugins,
 } from '../plugins/get-plugins';
 
@@ -72,7 +75,8 @@ export async function retrieveWorkspaceFiles(
 export async function retrieveProjectConfigurations(
   separatedPlugins: SeparatedPlugins,
   workspaceRoot: string,
-  nxJson: NxJsonConfiguration
+  nxJson: NxJsonConfiguration,
+  hookOptions?: HookCallOptions
 ): Promise<ConfigurationResult> {
   const specifiedWithCreateNodes =
     separatedPlugins.specifiedPlugins.filter(hasCreateNodes);
@@ -94,6 +98,10 @@ export async function retrieveProjectConfigurations(
     {
       specifiedPlugins: specifiedWithCreateNodes,
       defaultPlugins: defaultWithCreateNodes,
+    },
+    {
+      standalone: hookOptions?.standalone,
+      reuse: separatedPlugins.defaultPluginsCreateNodes,
     }
   );
 }
@@ -120,12 +128,13 @@ export async function retrieveProjectConfigurationsWithAngularProjects(
     workspaceRoot
   );
 
-  const res = await retrieveProjectConfigurations(
+  // No graph build follows, so createNodes must not leave a session open.
+  return retrieveProjectConfigurations(
     separatedPlugins,
     workspaceRoot,
-    nxJson
+    nxJson,
+    { standalone: true }
   );
-  return res;
 }
 
 export async function retrieveProjectConfigurationPaths(
@@ -157,6 +166,7 @@ export async function retrieveProjectConfigurationsWithoutPluginInference(
   }
 
   const projectFiles = await globPluginFiles(root, pluginsWithCreateNodes);
+  const record: RecordedCreateNodesByPlugin = new Map();
   const { projects } = await createProjectConfigurationsWithPlugins(
     root,
     nxJson,
@@ -167,8 +177,12 @@ export async function retrieveProjectConfigurationsWithoutPluginInference(
     {
       specifiedPlugins: [],
       defaultPlugins: pluginsWithCreateNodes,
-    }
+    },
+    // Runs outside a graph build, so createNodes must not leave a session open.
+    // A graph build that loads plugins right after reuses what it records.
+    { standalone: true, record }
   );
+  recordDefaultPluginsCreateNodes(record);
 
   projectsWithoutPluginCache.set(cacheKey, projects);
 
