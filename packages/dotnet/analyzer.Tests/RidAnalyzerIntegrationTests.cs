@@ -182,6 +182,7 @@ public class RidAnalyzerIntegrationTests : IDisposable
     [InlineData("<OutputPath>dist/custom/</OutputPath>", "in release")]
     [InlineData("<OutDir>dist/custom/</OutDir>", "directories overlap")]
     [InlineData("<PublishDir>bin/$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/</PublishDir>", "publish directory is or contains its output")]
+    [InlineData("<PublishDir>BIN/$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/</PublishDir>", "publish directory is or contains its output")]
     [InlineData("<OpenApiDocumentsDirectory>api-spec</OpenApiDocumentsDirectory>", "OpenApiDocumentsDirectory")]
     [InlineData("<OpenApiDocumentsDirectory>bin/$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/publish</OpenApiDocumentsDirectory>", "OpenApiDocumentsDirectory")]
     public void UnsupportedLayouts_WarnAndSkipRidTargets(string properties, string expectedWarning)
@@ -366,6 +367,31 @@ public class RidAnalyzerIntegrationTests : IDisposable
             """[{"projects":["App"],"target":"build:net8.0:release"}]""",
             consumer.GetProperty("build:net9.0:release").GetProperty("dependsOn").GetRawText());
         Assert.DoesNotContain("skipping framework variants", warnings);
+    }
+
+    [Fact]
+    public void ReleaseOnlyEvaluationFailure_KeepsTheProjectAndItsBaseTargets()
+    {
+        var (project, warnings) = Analyze(
+            items: """<Import Project="ReleaseOnly.props" Condition="'$(Configuration)' == 'Release'" />""");
+        var targets = project.GetProperty("targets");
+
+        Assert.Contains("skipping framework targets for 'App/App.csproj'", warnings);
+        Assert.Equal("dotnet build", targets.GetProperty("build").GetProperty("command").GetString());
+        Assert.False(targets.TryGetProperty("build:net8.0", out _));
+        Assert.False(targets.TryGetProperty("build:net8.0:linux-x64", out _));
+    }
+
+    [Fact]
+    public void RuntimeOnlyEvaluationFailure_KeepsTheFrameworkTargets()
+    {
+        var (project, warnings) = Analyze(
+            items: """<Import Project="LinuxOnly.props" Condition="'$(RuntimeIdentifier)' == 'linux-x64'" />""");
+        var targets = project.GetProperty("targets");
+
+        Assert.Contains("skipping RID targets for 'App/App.csproj'", warnings);
+        Assert.True(targets.TryGetProperty("build:net8.0", out _));
+        Assert.False(targets.TryGetProperty("build:net8.0:linux-x64", out _));
     }
 
     [Fact]

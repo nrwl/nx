@@ -30,6 +30,12 @@ public record AnalysisResult
     /// existence no longer matches what the evaluation saw.
     /// </summary>
     public List<RestoreMarker> RestoreMarkers { get; init; } = new();
+
+    /// <summary>
+    /// Each project's variant fingerprints, keyed like an exclusion refresh. A refresh whose
+    /// fingerprints differ means more than the exclusions changed.
+    /// </summary>
+    public Dictionary<string, Dictionary<string, string>> VariantFingerprints { get; init; } = new();
 }
 
 public record RestoreMarker

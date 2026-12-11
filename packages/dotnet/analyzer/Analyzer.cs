@@ -107,6 +107,7 @@ public static partial class Analyzer
         var referencesByRoot = new Dictionary<string, ReferencesInfo>();
         var evaluationInputs = new SortedSet<string>(StringComparer.Ordinal);
         var restoreMarkers = new SortedDictionary<string, bool>(StringComparer.Ordinal);
+        var variantFingerprints = new Dictionary<string, Dictionary<string, string>>();
 
         // Group nodes by project file path to handle multi-targeting projects.
         // Multi-targeting projects (using TargetFrameworks plural) create multiple nodes:
@@ -230,14 +231,43 @@ public static partial class Analyzer
                         .Any(path => ProjectUtilities.IsUnderDirectory(path, extensionsDirectory));
 
                     var ridVariants = !isTest && pluginOptions.RidVariants;
-                    var frameworkVariants = variantPlan is not null
-                        ? CollectFrameworkVariants(nodes, projectPath, workspaceRoot, nxJson, directoryFilesByDir,
-                            evaluationInputs, variantPlan, variantEvaluator)
-                        : null;
+                    // Variants are optional. A framework, configuration or runtime that fails to
+                    // evaluate costs its variant targets, never the project's base targets.
+                    List<FrameworkVariant>? frameworkVariants = null;
+                    if (variantPlan is not null)
+                    {
+                        try
+                        {
+                            frameworkVariants = CollectFrameworkVariants(nodes, projectPath, workspaceRoot, nxJson,
+                                directoryFilesByDir, evaluationInputs, variantPlan, variantEvaluator);
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.Error.WriteLine(
+                                $"Warning: skipping framework targets for '{relativeProjectFile}' because a framework or configuration failed to evaluate: {ex.Message}");
+                        }
+                    }
                     if (ridVariants && frameworkVariants is not null)
                     {
-                        frameworkVariants = CollectRidVariants(nodes, frameworkVariants, projectPath, workspaceRoot,
-                            nxJson, directoryFilesByDir, evaluationInputs, variantEvaluator, nodesByPath, variantPlan!);
+                        try
+                        {
+                            frameworkVariants = CollectRidVariants(nodes, frameworkVariants, projectPath, workspaceRoot,
+                                nxJson, directoryFilesByDir, evaluationInputs, variantEvaluator, nodesByPath, variantPlan!);
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.Error.WriteLine(
+                                $"Warning: skipping RID targets for '{relativeProjectFile}' because a runtime failed to evaluate: {ex.Message}");
+                        }
+                    }
+                    if (frameworkVariants is { Count: > 0 } && variantPlan!.Selections.TryGetValue(projectPath, out var selection))
+                    {
+                        var runtimes = frameworkVariants
+                            .Where(variant => variant.RidVariants.Count > 0)
+                            .ToDictionary(variant => variant.TargetFramework,
+                                variant => variant.RidVariants.Select(runtime => runtime.RuntimeIdentifier).ToList());
+                        variantFingerprints[relativeProjectFile] = EvaluateVariantFacts(selection.Seed, selection.Frameworks,
+                            runtimes, projectPath, workspaceRoot, variantEvaluator).Fingerprints;
                     }
                     if (frameworkVariants is not null)
                     {
@@ -309,7 +339,8 @@ public static partial class Analyzer
             EvaluationInputs = evaluationInputs.ToList(),
             RestoreMarkers = restoreMarkers
                 .Select(marker => new RestoreMarker { Path = marker.Key, Restored = marker.Value })
-                .ToList()
+                .ToList(),
+            VariantFingerprints = variantFingerprints
         };
     }
 

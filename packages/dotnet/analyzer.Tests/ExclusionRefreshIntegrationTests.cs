@@ -18,7 +18,7 @@ public class ExclusionRefreshIntegrationTests : IDisposable
         GC.SuppressFinalize(this);
     }
 
-    private void WriteApp(string properties = "")
+    private void WriteApp(string properties = "", string outputPath = "")
     {
         Directory.CreateDirectory(Path.Combine(workspace, "App"));
         File.WriteAllText(Path.Combine(workspace, "App", "App.csproj"), $"""
@@ -27,6 +27,7 @@ public class ExclusionRefreshIntegrationTests : IDisposable
                 <TargetFrameworks>net8.0;netstandard2.1</TargetFrameworks>
                 {properties}
               </PropertyGroup>
+              {outputPath}
               <ItemGroup>
                 <Compile Remove="Conditional.cs" Condition="'$(TargetFramework)' == 'net8.0' And !Exists('Feature.cs')" />
               </ItemGroup>
@@ -60,18 +61,29 @@ public class ExclusionRefreshIntegrationTests : IDisposable
         return stdout.GetAwaiter().GetResult();
     }
 
-    private JsonElement AnalyzeTargets()
+    private (JsonElement Targets, JsonElement Fingerprints) Analyze()
     {
         using var document = JsonDocument.Parse(Run("\nApp/App.csproj\n"));
-        return document.RootElement.GetProperty("nodesByFile").GetProperty("App/App.csproj").GetProperty("targets").Clone();
+        return (
+            document.RootElement.GetProperty("nodesByFile").GetProperty("App/App.csproj").GetProperty("targets").Clone(),
+            document.RootElement.GetProperty("variantFingerprints").GetProperty("App/App.csproj").Clone());
     }
 
-    private JsonElement Refresh(string runtimes = "{}")
+    private JsonElement AnalyzeTargets() => Analyze().Targets;
+
+    private (JsonElement Exclusions, JsonElement Fingerprints) RefreshFacts(string runtimes = "{}")
     {
         using var document = JsonDocument.Parse(
             Run($$"""[{"projectFile":"App/App.csproj","runtimes":{{runtimes}}}]""", "--exclusions"));
-        return document.RootElement.GetProperty("exclusions").GetProperty("App/App.csproj").Clone();
+        return (
+            document.RootElement.GetProperty("exclusions").GetProperty("App/App.csproj").Clone(),
+            document.RootElement.GetProperty("fingerprints").GetProperty("App/App.csproj").Clone());
     }
+
+    private JsonElement Refresh(string runtimes = "{}") => RefreshFacts(runtimes).Exclusions;
+
+    private static Dictionary<string, string> Map(JsonElement fingerprints) =>
+        fingerprints.EnumerateObject().ToDictionary(pair => pair.Name, pair => pair.Value.GetString()!);
 
     private static string[] Exclusions(JsonElement target) =>
         target.GetProperty("inputs").EnumerateArray()
@@ -94,6 +106,45 @@ public class ExclusionRefreshIntegrationTests : IDisposable
         Assert.Equal(Exclusions(targets.GetProperty("build:netstandard2.1")), Strings(refreshed.GetProperty("netstandard2.1")));
         Assert.Equal(Exclusions(targets.GetProperty("build:net8.0:linux-x64")), Strings(refreshed.GetProperty("net8.0|linux-x64")));
         Assert.Equal(Exclusions(targets.GetProperty("build:net8.0:win-x64")), Strings(refreshed.GetProperty("net8.0|win-x64")));
+    }
+
+    [Fact]
+    public void Refresh_FingerprintsMatchTheFullAnalysisWhenNothingChanged()
+    {
+        WriteApp("<OutputType>Exe</OutputType><RuntimeIdentifiers>linux-x64;win-x64</RuntimeIdentifiers>");
+        var (_, fingerprints) = Analyze();
+
+        var refreshed = Map(RefreshFacts("""{"net8.0":["linux-x64","win-x64"]}""").Fingerprints);
+
+        Assert.Equal(["net8.0", "net8.0|linux-x64", "net8.0|win-x64", "netstandard2.1"], refreshed.Keys.Order(StringComparer.Ordinal));
+        var full = Map(fingerprints);
+        Assert.All(refreshed, pair => Assert.Equal(full[pair.Key], pair.Value));
+    }
+
+    [Fact]
+    public void Refresh_KeepsTheFingerprintWhenOnlyAnExclusionChanged()
+    {
+        WriteApp();
+        var (_, fingerprints) = Analyze();
+
+        File.WriteAllText(Path.Combine(workspace, "App", "Feature.cs"), "class Feature {}");
+
+        Assert.Equal(Map(fingerprints), Map(RefreshFacts().Fingerprints));
+    }
+
+    [Fact]
+    public void Refresh_ChangesTheFingerprintWhenAnExistsConditionMovesTheOutput()
+    {
+        WriteApp(outputPath: """
+            <PropertyGroup>
+              <OutputPath Condition="Exists('Feature.cs')">bin/feature/$(Configuration)/</OutputPath>
+            </PropertyGroup>
+            """);
+        var (_, fingerprints) = Analyze();
+
+        File.WriteAllText(Path.Combine(workspace, "App", "Feature.cs"), "class Feature {}");
+
+        Assert.NotEqual(Map(fingerprints)["net8.0"], Map(RefreshFacts().Fingerprints)["net8.0"]);
     }
 
     [Fact]

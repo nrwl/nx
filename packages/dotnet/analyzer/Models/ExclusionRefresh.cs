@@ -12,10 +12,12 @@ public record ExclusionRequest
 }
 
 /// <summary>
-/// Each project's variant exclusions, keyed by framework, or by <c>framework|rid</c> for a
-/// RID variant. A project whose evaluation failed is left out.
+/// Each project's variant exclusions and fingerprints, keyed by framework, or by
+/// <c>framework|rid</c> for a RID variant. A project whose evaluation failed is left out.
 /// </summary>
 public record ExclusionRefreshResult
 {
     public Dictionary<string, Dictionary<string, List<string>>> Exclusions { get; init; } = new();
+
+    public Dictionary<string, Dictionary<string, string>> Fingerprints { get; init; } = new();
 }
