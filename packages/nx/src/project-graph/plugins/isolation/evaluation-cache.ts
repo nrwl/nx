@@ -407,7 +407,7 @@ function readTrace(
       return null;
     }
     const parents = parentsLeftByDotDot(
-      line.replace(/^!(list|probe|write) /, '')
+      line.replace(/^!(list|probe|write|failed) /, '')
     );
     if (!parents) {
       logger.verbose(
@@ -416,6 +416,14 @@ function readTrace(
       return null;
     }
     for (const parent of parents) if (!isNoise(parent)) probes.add(parent);
+    if (line.startsWith('!failed ')) {
+      const path = resolve(line.slice(8));
+      if (isNoise(path)) continue;
+      logger.verbose(
+        `[plugin-evaluation-cache] untraced: an open of ${path} failed for a reason no fingerprint covers`
+      );
+      return null;
+    }
     if (line.startsWith('!list ')) {
       const dir = resolve(line.slice(6));
       if (!isNoise(dir)) listings.add(dir);

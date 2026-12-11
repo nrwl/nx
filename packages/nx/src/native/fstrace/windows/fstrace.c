@@ -18,6 +18,12 @@
 #ifndef STATUS_NO_SUCH_FILE
 #define STATUS_NO_SUCH_FILE ((NTSTATUS)0xC000000FL)
 #endif
+#ifndef STATUS_ACCESS_DENIED
+#define STATUS_ACCESS_DENIED ((NTSTATUS)0xC0000022L)
+#endif
+#ifndef STATUS_SHARING_VIOLATION
+#define STATUS_SHARING_VIOLATION ((NTSTATUS)0xC0000043L)
+#endif
 #define READS (FILE_READ_DATA | FILE_EXECUTE | GENERIC_READ | GENERIC_EXECUTE | GENERIC_ALL | MAXIMUM_ALLOWED)
 #define WRITES_DATA (FILE_WRITE_DATA | FILE_APPEND_DATA | GENERIC_WRITE | GENERIC_ALL)
 // FileRenameInformation and FileRenameInformationEx, which winternl.h leaves out.
@@ -200,18 +206,25 @@ static void record_command_a(const char *prefix, LPCSTR app, LPSTR cmd) {
 // Marks a child whose subtree is not traced, so a consumer can distrust the read list.
 static void record_untraced(LPCWSTR app, LPWSTR cmd) { record_command("!untraced ", app, cmd); }
 
-// An open that found nothing is a read: the path appearing later changes what the run would
-// see. An open that asks for neither reading nor writing only checks what is there. A file
-// opened to change its contents is one the tree wrote, whether or not it was also read.
+// An open that found nothing, or that the file's permissions refused, is a read: the path
+// appearing or becoming readable later changes what the run would see. A read refused because
+// another process holds the file depends on nothing the cache sees, so it is logged as
+// `!failed`. An open that asks for neither reading nor writing only checks what is there. A
+// file opened to change its contents is one the tree wrote, whether or not it was also read.
 static void maybe_record(NTSTATUS s, HANDLE *h, ACCESS_MASK access, POBJECT_ATTRIBUTES oa, ULONG opts) {
-  int missing = s == STATUS_OBJECT_NAME_NOT_FOUND || s == STATUS_OBJECT_PATH_NOT_FOUND;
+  int missing = s == STATUS_OBJECT_NAME_NOT_FOUND || s == STATUS_OBJECT_PATH_NOT_FOUND || s == STATUS_ACCESS_DENIED;
   int probe = !(access & (READS | WRITES));
   int reads = !probe && (access & READS) && (missing || !(opts & FILE_DIRECTORY_FILE));
   int wrote = NT_SUCCESS(s) && (access & WRITES_DATA) && !(opts & FILE_DIRECTORY_FILE);
-  if (!(NT_SUCCESS(s) || missing) || !(probe || reads || wrote) || g_log == INVALID_HANDLE_VALUE || t_busy) return;
+  int failed = s == STATUS_SHARING_VIOLATION && !probe && (access & READS);
+  if (!(NT_SUCCESS(s) || missing || failed) || !(probe || reads || wrote || failed) ||
+      g_log == INVALID_HANDLE_VALUE || t_busy)
+    return;
   t_busy = 1;
   DWORD err = GetLastError();
-  if (missing)
+  if (failed)
+    write_name("!failed ", oa);
+  else if (missing)
     write_name(probe ? "!probe " : "", oa);
   else if (probe)
     write_path("!probe ", *h, oa);
