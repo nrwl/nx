@@ -252,7 +252,8 @@ describe('app', () => {
       expect(playwrightConfig).toMatchInlineSnapshot(`
         "import { defineConfig, devices } from '@playwright/test';
         import { nxE2EPreset } from '@nx/playwright/preset';
-        import { getReadyUrl, workspaceRoot } from '@nx/devkit';
+        import { getReadyUrl } from '@nx/devkit/executors';
+        import { workspaceRoot } from '@nx/devkit/workspace';
 
         const isCI = !!process.env['CI'];
         // getReadyUrl moves the address to the port the server task reported.
