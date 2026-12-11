@@ -238,6 +238,4 @@ public static partial class TargetBuilder
             : null;
     }
 
-    private static bool IsSameOrUnder(string path, string directory) =>
-        path == directory || path.StartsWith($"{directory}/", StringComparison.Ordinal);
 }

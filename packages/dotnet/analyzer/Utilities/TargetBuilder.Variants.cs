@@ -36,7 +36,7 @@ public static partial class TargetBuilder
                 }.Concat(string.IsNullOrEmpty(properties.OpenApiDocumentsDirectory) ? [] :
                     new[] { ResolvePath(properties.OpenApiDocumentsDirectory, projectDirectory, workspaceRoot) }))
                 .Any(other => other is not null && ownPaths.Any(path => path is not null &&
-                    (path == other || path.StartsWith($"{other}/", StringComparison.Ordinal) || other.StartsWith($"{path}/", StringComparison.Ordinal))));
+                    (IsSameOrUnder(path, other) || IsSameOrUnder(other, path))));
             if (outputConflict)
             {
                 Console.Error.WriteLine($"Warning: disabling cache for '{name}' because evaluated output paths overlap another framework or escape the workspace.");
@@ -230,8 +230,7 @@ public static partial class TargetBuilder
 
                 // Publishes sharing a directory would overwrite each other when run or restored.
                 var sharesPublishDir = publishDirs.Any(other => other.Key != (variant.TargetFramework, configuration) &&
-                    (other.Path == publishDir || other.Path!.StartsWith($"{publishDir}/", StringComparison.Ordinal) ||
-                        publishDir.StartsWith($"{other.Path}/", StringComparison.Ordinal)));
+                    (IsSameOrUnder(other.Path!, publishDir) || IsSameOrUnder(publishDir, other.Path!)));
                 if (sharesPublishDir)
                 {
                     Console.Error.WriteLine($"Warning: disabling cache and parallel runs for '{targetName}' because its evaluated publish directory overlaps another framework or configuration.");

@@ -236,6 +236,29 @@ public class TargetBuilderFrameworkVariantsTests
     }
 
     [Fact]
+    public void DirectoriesDifferingOnlyInCase_AreTreatedAsShared()
+    {
+        var variants = new[] { ("net10.0", "bin", "publish"), ("netstandard2.1", "BIN", "PUBLISH") }
+            .Select(variant => Variant(variant.Item1) with
+            {
+                Configurations = new[] { "debug", "release" }.ToDictionary(configuration => configuration, configuration =>
+                    new EvaluatedProperties(new()
+                    {
+                        ["Configuration"] = configuration == "debug" ? "Debug" : "Release",
+                        ["OutputPath"] = $"{variant.Item2}/{configuration}/shared",
+                        ["IntermediateOutputPath"] = $"obj/{configuration}/{variant.Item1}",
+                        ["PublishDir"] = $"{variant.Item3}/{configuration}/"
+                    }))
+            }).ToList();
+        var result = Build(variants: variants);
+
+        Assert.False(result.Targets["build:net10.0"].Cache);
+        Assert.False(result.Targets["build:netstandard2.1"].Cache);
+        Assert.False(result.Targets["publish:net10.0"].Cache);
+        Assert.False(result.Targets["publish:net10.0"].Parallelism);
+    }
+
+    [Fact]
     public void SharedPublishDir_DisablesCachingAndParallelRunsForThosePublishes()
     {
         var variants = new[] { "net10.0", "netstandard2.1" }.Select(tfm => Variant(tfm) with
