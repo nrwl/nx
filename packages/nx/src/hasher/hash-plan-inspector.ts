@@ -50,6 +50,7 @@ export class HashPlanInspector {
     this.inspector = new NativeHashPlanInspector(
       externalReferences.allWorkspaceFiles,
       externalReferences.projectFiles,
+      externalReferences.ignoredIndex,
       this.workspaceRootPath
     );
   }

@@ -106,7 +106,7 @@ export declare class FileLock {
 }
 
 export declare class HashPlanInspector {
-  constructor(allWorkspaceFiles: ExternalObject<Array<FileData>>, projectFileMap: ExternalObject<Record<string, Array<FileData>>>, workspaceRoot: string)
+  constructor(allWorkspaceFiles: ExternalObject<Array<FileData>>, projectFileMap: ExternalObject<Record<string, Array<FileData>>>, ignoredIndex: ExternalObject<IgnoredIndexReader>, workspaceRoot: string)
   /** @deprecated Use `inspectInputs()` instead for structured output. */
   inspect(hashPlans: ExternalObject<Record<string, Array<HashInstruction>>>): Record<string, string[]>
   /**
@@ -420,12 +420,16 @@ export declare class UltracacheConfigurationStore {
 }
 
 export declare class WorkspaceContext {
-  constructor(workspaceRoot: string, cacheDir: string, options?: WorkspaceContextOptions | undefined | null)
+  /**
+   * No disk-backed walk enters the workspace data directory or the Nx
+   * cache directory, given as absolute paths.
+   */
+  constructor(workspaceRoot: string, workspaceDataDirectory: string, cacheDirectory?: string | undefined | null, options?: WorkspaceContextOptions | undefined | null)
   /**
    * Loads the files the last walk recorded instead of walking. For a
    * process whose host already walked, such as a plugin worker.
    */
-  static fromArchive(workspaceRoot: string, cacheDir: string, options?: WorkspaceContextOptions | undefined | null): WorkspaceContext
+  static fromArchive(workspaceRoot: string, workspaceDataDirectory: string, cacheDirectory?: string | undefined | null, options?: WorkspaceContextOptions | undefined | null): WorkspaceContext
   get workspaceRoot(): string
   /**
    * Bumped once per applied batch that changed anything. Equal values
@@ -497,6 +501,13 @@ export declare class WorkspaceContext {
   recordOutputs(entries: Array<TaskOutputs>): void
   /** Whether each task's outputs are still as last recorded for its hash. */
   outputsUnchanged(entries: Array<TaskOutputs>): Array<boolean>
+  /**
+   * The files an `includeIgnored` fileset group matches on disk, sorted,
+   * skipping what this context's index skips. Given the workspace's
+   * project roots, an entry skips projects nested below the one it reads
+   * from, as hashing does.
+   */
+  expandFilesInput(globs: Array<string>, projectRoots?: Array<string> | undefined | null): Array<string>
   getFilesInDirectory(directory: string): Array<string>
   /**
    * Subscribes to the context's changes: the callback is called whenever
@@ -782,13 +793,6 @@ export declare const enum EventType {
    */
   rescan = 'rescan',
 }
-
-/**
- * The files an `includeIgnored` fileset group matches on disk, sorted.
- * Given the workspace's project roots, an entry skips projects nested below
- * the one it reads from, as hashing does.
- */
-export declare function expandFilesInput(workspaceRoot: string, globs: Array<string>, projectRoots?: Array<string> | undefined | null): Array<string>
 
 export declare function expandOutputs(directory: string, entries: Array<string>): Array<string>
 

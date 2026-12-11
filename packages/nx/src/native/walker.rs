@@ -388,6 +388,16 @@ where
 // Both want the same thing: every file under a directory, workspace-relative.
 // ---------------------------------------------------------------------------
 
+/// The absolute `dirs` inside the workspace, named as a walk lists them, for
+/// a walk to skip. One outside it, or the root itself, is dropped.
+pub(crate) fn skippable_dirs(workspace_root: &Path, dirs: &[String]) -> Vec<String> {
+    dirs.iter()
+        .filter_map(|dir| disk_relative_path(workspace_root, Path::new(dir)))
+        .map(|(dir, _)| dir.trim_end_matches('/').to_string())
+        .filter(|dir| !dir.is_empty() && is_normalized_disk_root(dir))
+        .collect()
+}
+
 /// The transient files the watch never reports. The hardcoded directories
 /// come from `create_walker`, which vetoes them for every walk.
 fn transient_skips() -> Result<Arc<NxGlobSet>> {
@@ -547,16 +557,6 @@ pub(crate) fn read_directory(
     walk_files(&start, workspace_root, accept, skip).ok()
 }
 
-/// Every file under `dir`, for the index adopting it as a listing. A
-/// directory that does not exist yet is empty rather than missing, so
-/// tracking one before its task writes it is not an error.
-pub(crate) fn seed_walk(workspace_root: &Path, dir: &str) -> Option<Vec<String>> {
-    if std::fs::symlink_metadata(workspace_root.join(dir)).is_err() {
-        return Some(Vec::new());
-    }
-    read_directory(workspace_root, dir, &|_| true, &[])
-}
-
 #[cfg(test)]
 mod test {
     use std::{assert_eq, vec};
@@ -565,6 +565,24 @@ mod test {
     use assert_fs::prelude::*;
 
     use super::*;
+
+    #[test]
+    fn only_directories_inside_the_workspace_are_skippable() {
+        let root = std::env::temp_dir().join("w");
+        let inside = |rel: &str| root.join(rel).to_string_lossy().into_owned();
+        let dirs = vec![
+            inside("tmp/nx-cache"),
+            root.to_string_lossy().into_owned(),
+            inside("../x"),
+            inside("a/../b"),
+            std::env::temp_dir()
+                .join("x")
+                .to_string_lossy()
+                .into_owned(),
+            "tmp/relative".into(),
+        ];
+        assert_eq!(skippable_dirs(&root, &dirs), vec!["tmp/nx-cache"]);
+    }
 
     ///
     /// Setup a temporary directory to do testing in
@@ -915,7 +933,7 @@ nested/child-two/
             temp.child(file).write_str("").unwrap();
         }
 
-        let mut files = seed_walk(temp.path(), "").unwrap();
+        let mut files = read_directory(temp.path(), "", &|_| true, &[]).unwrap();
         files.sort();
         assert_eq!(files, vec!["_tmp_notes.txt", "keep.ts"]);
     }

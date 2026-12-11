@@ -50,7 +50,9 @@ describe('WorkspaceContext ignore rules under its watcher', () => {
   }
 
   function watch(): WorkspaceContext {
-    context = new WorkspaceContext(workspace, cacheDir, { watch: true });
+    context = new WorkspaceContext(workspace, cacheDir, undefined, {
+      watch: true,
+    });
     context.allFileData();
     return context;
   }

@@ -1132,16 +1132,20 @@ impl<T> Publisher<T> {
 
 #[napi]
 impl WorkspaceContext {
+    /// No disk-backed walk enters the workspace data directory or the Nx
+    /// cache directory, given as absolute paths.
     #[napi(constructor)]
     pub fn new(
         workspace_root: String,
-        cache_dir: String,
+        workspace_data_directory: String,
+        cache_directory: Option<String>,
         options: Option<WorkspaceContextOptions>,
     ) -> napi::Result<Self> {
         trace!(?workspace_root);
         Self::build(
             workspace_root,
-            cache_dir,
+            workspace_data_directory,
+            cache_directory,
             options.unwrap_or_default(),
             false,
         )
@@ -1152,11 +1156,18 @@ impl WorkspaceContext {
     #[napi(factory)]
     pub fn from_archive(
         workspace_root: String,
-        cache_dir: String,
+        workspace_data_directory: String,
+        cache_directory: Option<String>,
         options: Option<WorkspaceContextOptions>,
     ) -> napi::Result<Self> {
         trace!(?workspace_root, "from archive");
-        Self::build(workspace_root, cache_dir, options.unwrap_or_default(), true)
+        Self::build(
+            workspace_root,
+            workspace_data_directory,
+            cache_directory,
+            options.unwrap_or_default(),
+            true,
+        )
     }
 
     /// Watching starts before the scan, in this order, on purpose: a write
@@ -1165,6 +1176,7 @@ impl WorkspaceContext {
     fn build(
         workspace_root: String,
         cache_dir: String,
+        nx_cache_dir: Option<String>,
         options: WorkspaceContextOptions,
         trust_archive: bool,
     ) -> napi::Result<Self> {
@@ -1172,22 +1184,34 @@ impl WorkspaceContext {
         let batches = Publisher::default();
         #[cfg(not(target_arch = "wasm32"))]
         let events = Publisher::default();
+        let mut skipped = vec![cache_dir.clone()];
+        skipped.extend(nx_cache_dir);
+        let skipped = crate::native::walker::skippable_dirs(&workspace_root_path, &skipped);
 
         #[cfg(not(target_arch = "wasm32"))]
         let (files, ignored, watch) =
             if options.watch.unwrap_or(false) && workspace_root_path.exists() {
                 let failed = |msg| napi::Error::new(napi::Status::GenericFailure, msg);
                 // A watch glob set is a list of ignores, so admitting a path is
-                // a negation in it.
-                let extra_globs: Vec<String> = options
-                    .always_watch
-                    .unwrap_or_default()
+                // a negation in it. The skipped directories come first so an
+                // admitted path inside one, the daemon's process file, wins.
+                let extra_globs: Vec<String> = skipped
                     .iter()
-                    .map(|path| format!("!{path}"))
+                    .map(|dir| format!("/{}", crate::native::glob::escape_glob_literal(dir)))
+                    .chain(
+                        options
+                            .always_watch
+                            .unwrap_or_default()
+                            .iter()
+                            .map(|path| format!("!{path}")),
+                    )
                     .collect();
-                let ignored = Arc::new(IgnoredIndex::new(Some(
-                    Self::index_watch(&workspace_root_path, &extra_globs).map_err(failed)?,
-                )));
+                let ignored = Arc::new(
+                    IgnoredIndex::new(Some(
+                        Self::index_watch(&workspace_root_path, &extra_globs).map_err(failed)?,
+                    ))
+                    .skipping(&skipped),
+                );
                 let files = FileState::new(&workspace_root_path, true, Arc::clone(&ignored));
                 let session = Self::start_watching(
                     workspace_root.clone(),
@@ -1201,7 +1225,7 @@ impl WorkspaceContext {
                 .map_err(failed)?;
                 (files, ignored, Some(session))
             } else {
-                let ignored = Arc::new(IgnoredIndex::new(None));
+                let ignored = Arc::new(IgnoredIndex::new(None).skipping(&skipped));
                 (
                     FileState::new(&workspace_root_path, false, Arc::clone(&ignored)),
                     ignored,
@@ -1211,7 +1235,7 @@ impl WorkspaceContext {
         #[cfg(target_arch = "wasm32")]
         let (files, ignored) = {
             let _ = options;
-            let ignored = Arc::new(IgnoredIndex::new(None));
+            let ignored = Arc::new(IgnoredIndex::new(None).skipping(&skipped));
             (
                 FileState::new(&workspace_root_path, false, Arc::clone(&ignored)),
                 ignored,
@@ -1284,9 +1308,10 @@ impl WorkspaceContext {
     }
 
     /// One watch serves both the files and the raw event stream, so it is
-    /// gated only by the hardcoded ignores and the caller's globs: everything
-    /// a walk would skip still reaches the stream, and the files apply the
-    /// walk's rules themselves (see `Policy`).
+    /// gated only by the hardcoded ignores and `extra_globs` (the skipped
+    /// directories and the caller's): everything else a walk would skip still
+    /// reaches the stream, and the files apply the walk's rules themselves
+    /// (see `Policy`).
     #[cfg(not(target_arch = "wasm32"))]
     fn start_watching(
         workspace_root: String,
@@ -1781,6 +1806,24 @@ impl WorkspaceContext {
             .unchanged(&self.workspace_root_path, &self.reader(), entries)
     }
 
+    /// The files an `includeIgnored` fileset group matches on disk, sorted,
+    /// skipping what this context's index skips. Given the workspace's
+    /// project roots, an entry skips projects nested below the one it reads
+    /// from, as hashing does.
+    #[napi]
+    pub fn expand_files_input(
+        &self,
+        globs: Vec<String>,
+        project_roots: Option<Vec<String>>,
+    ) -> anyhow::Result<Vec<String>> {
+        crate::native::tasks::hashers::expand_files_input(
+            &self.workspace_root_path,
+            &globs,
+            project_roots,
+            &self.ignored,
+        )
+    }
+
     #[napi]
     pub fn get_files_in_directory(&self, directory: String) -> Vec<String> {
         // A replacement character can match distinct non-UTF-8 paths after normalization.
@@ -1936,7 +1979,7 @@ mod tests {
     }
 
     fn context(root: &TempDir, cache: &TempDir) -> WorkspaceContext {
-        WorkspaceContext::new(as_string(root), as_string(cache), None).unwrap()
+        WorkspaceContext::new(as_string(root), as_string(cache), None, None).unwrap()
     }
 
     fn files_of(ctx: &WorkspaceContext) -> Vec<(String, String)> {
@@ -2122,7 +2165,8 @@ mod tests {
         temp.child("src/c.ts").write_str("c").unwrap();
 
         let loaded =
-            WorkspaceContext::from_archive(as_string(&temp), as_string(&cache), None).unwrap();
+            WorkspaceContext::from_archive(as_string(&temp), as_string(&cache), None, None)
+                .unwrap();
         assert_eq!(files_of(&loaded), recorded);
         assert_eq!(
             loaded.glob(vec!["src/*.(ts|js)".into()], None).unwrap(),
@@ -2135,8 +2179,8 @@ mod tests {
         let temp = workspace_with(&["a.ts", "src/b.ts"]);
         let cache = TempDir::new().unwrap();
 
-        let ctx =
-            WorkspaceContext::from_archive(as_string(&temp), as_string(&cache), None).unwrap();
+        let ctx = WorkspaceContext::from_archive(as_string(&temp), as_string(&cache), None, None)
+            .unwrap();
         assert_eq!(names_of(&ctx), vec!["a.ts", "src/b.ts"]);
     }
 
@@ -2181,7 +2225,7 @@ mod tests {
         let root = as_string(temp);
         let cache_dir = as_string(cache);
         let handle = std::thread::spawn(move || {
-            files_of(&WorkspaceContext::new(root, cache_dir, None).unwrap())
+            files_of(&WorkspaceContext::new(root, cache_dir, None, None).unwrap())
         });
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while waits_started_on(&lock_path) == waits_before {
@@ -2382,7 +2426,8 @@ mod tests {
         assert_ne!(after[0].1, before[0].1);
         // A plugin worker loading the archive now sees the same files.
         let loaded =
-            WorkspaceContext::from_archive(as_string(&temp), as_string(&cache), None).unwrap();
+            WorkspaceContext::from_archive(as_string(&temp), as_string(&cache), None, None)
+                .unwrap();
         assert_eq!(files_of(&loaded), after);
     }
 
@@ -2617,12 +2662,47 @@ mod tests {
         WorkspaceContext::new(
             root.to_string_lossy().to_string(),
             as_string(cache),
+            None,
             Some(WorkspaceContextOptions {
                 watch: Some(true),
                 always_watch: None,
             }),
         )
         .unwrap()
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn the_index_skips_the_directories_the_context_was_given() {
+        let temp = workspace_with(&["tmp/keep.txt", "tmp/nx-cache/h0/code"]);
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        let data = root.join("tmp/data");
+        for watch in [true, false] {
+            let ctx = WorkspaceContext::new(
+                root.to_string_lossy().to_string(),
+                data.to_string_lossy().to_string(),
+                Some(root.join("tmp/nx-cache").to_string_lossy().into_owned()),
+                Some(WorkspaceContextOptions {
+                    watch: Some(watch),
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+            assert_eq!(
+                ctx.ignored.skipped_dirs(),
+                ["tmp/data", "tmp/nx-cache"],
+                "watch: {watch}"
+            );
+            assert_eq!(
+                ctx.expand_files_input(vec!["tmp/**".into()], None).unwrap(),
+                ["tmp/keep.txt"],
+                "watch: {watch}"
+            );
+            if watch {
+                assert!(ctx.ignored.track(&root, "tmp"));
+                assert_eq!(ctx.ignored.list(&root, "tmp").unwrap(), ["tmp/keep.txt"]);
+            }
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -3337,6 +3417,7 @@ mod tests {
         let ctx = WorkspaceContext::new(
             root.to_string_lossy().to_string(),
             as_string(&cache),
+            None,
             Some(WorkspaceContextOptions {
                 watch: Some(true),
                 always_watch: Some(vec![".nx/workspace-data/d/server-process.json".into()]),
@@ -3368,6 +3449,51 @@ mod tests {
             "only the admitted path punches through the hardcoded veto"
         );
         assert_eq!(names_of(&ctx), vec!["a.ts"], "the stream is not the files");
+    }
+
+    #[test]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    fn the_watch_ignores_the_skipped_directories_but_still_admits_a_path_inside() {
+        let temp = workspace_with(&["a.ts"]);
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        let ctx = WorkspaceContext::new(
+            root.to_string_lossy().to_string(),
+            root.join("tmp/data").to_string_lossy().to_string(),
+            Some(root.join("tmp/nx-cache").to_string_lossy().into_owned()),
+            Some(WorkspaceContextOptions {
+                watch: Some(true),
+                always_watch: Some(vec!["tmp/data/d/server-process.json".into()]),
+            }),
+        )
+        .unwrap();
+        ctx.all_file_data();
+
+        let seen: Arc<Mutex<Vec<WatchEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink_seen = Arc::clone(&seen);
+        ctx.events.subscribe(Arc::new(move |result| {
+            sink_seen.lock().extend(result.expect("no watcher error"));
+        }));
+
+        temp.child("tmp/nx-cache/h1/code").write_str("x").unwrap();
+        temp.child("tmp/data/d/other.dat").write_str("x").unwrap();
+        temp.child("tmp/data/d/server-process.json")
+            .write_str("{}")
+            .unwrap();
+        temp.child("tmp/keep.txt").write_str("k").unwrap();
+        wait_until("the admitted and ordinary writes never arrived", || {
+            let seen = seen.lock();
+            ["tmp/keep.txt", "tmp/data/d/server-process.json"]
+                .iter()
+                .all(|path| seen.iter().any(|e| e.path == *path))
+        });
+        ctx.settle();
+        let seen = seen.lock();
+        assert!(
+            !seen
+                .iter()
+                .any(|e| e.path.starts_with("tmp/nx-cache") || e.path.ends_with("other.dat")),
+            "nothing else inside a skipped directory reaches the stream: {seen:?}"
+        );
     }
 
     #[test]

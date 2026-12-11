@@ -15,7 +15,10 @@ import {
 } from '../client/daemon-environment';
 import { serverLogger } from '../logger';
 import { handleClientEnv, _setEnvForwardTimeoutMs } from './handle-client-env';
-import { invalidateGraphCache } from './project-graph-incremental-recomputation';
+import {
+  invalidateGraphCache,
+  noteCacheDirectoryMayHaveMoved,
+} from './project-graph-incremental-recomputation';
 
 vi.mock('../client/daemon-environment', async (importOriginal) => {
   const actual =
@@ -42,6 +45,7 @@ vi.mock('../../project-graph/plugins/get-plugins', () => ({
 }));
 vi.mock('./project-graph-incremental-recomputation', () => ({
   invalidateGraphCache: vi.fn(),
+  noteCacheDirectoryMayHaveMoved: vi.fn(),
 }));
 vi.mock('../logger', () => ({
   serverLogger: { log: vi.fn() },
@@ -60,6 +64,15 @@ describe('handleClientEnv', () => {
     });
     (getPluginsIfLoadedOrLoading as Mock).mockReturnValue(undefined);
     (daemonHostsPluginsInProcess as Mock).mockReturnValue(false);
+  });
+
+  it('marks the cache folder for a check only when NX_CACHE_DIRECTORY changed', async () => {
+    await handleClientEnv(env);
+    expect(noteCacheDirectoryMayHaveMoved).not.toHaveBeenCalled();
+
+    (applyDaemonEnvFromClient as Mock).mockReturnValue(['NX_CACHE_DIRECTORY']);
+    await handleClientEnv({ NX_CACHE_DIRECTORY: 'tmp/nx-cache' });
+    expect(noteCacheDirectoryMayHaveMoved).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the cached graph when only the Yarn Berry runtime folder rotated', async () => {

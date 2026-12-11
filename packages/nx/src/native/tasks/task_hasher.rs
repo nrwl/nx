@@ -569,6 +569,7 @@ impl TaskHasher {
                         &glob,
                         &outputs,
                         files_expansion_cache,
+                        self.ignored_index.index(),
                     )?),
                     HashInstruction::IgnoredFileSet {
                         globs,
@@ -1752,6 +1753,71 @@ mod tests {
     }
 
     #[test]
+    fn a_configured_cache_write_never_changes_an_up_front_hash() -> anyhow::Result<()> {
+        use crate::native::test_utils::hash_plans;
+        use crate::native::workspace::ignored_index::Watch;
+
+        let temp = assert_fs::TempDir::new()?;
+        let root = temp.path();
+        std::fs::create_dir_all(root.join("tmp/nx-cache/h0"))?;
+        std::fs::write(root.join("tmp/keep.txt"), "keep")?;
+        std::fs::write(root.join("tmp/nx-cache/h0/code"), "0")?;
+        let index = Arc::new(
+            IgnoredIndex::new(Some(Watch {
+                delivers_under: Arc::new(|_| true),
+            }))
+            .skipping(&["tmp/nx-cache".into()]),
+        );
+        let reader = Arc::new(IgnoredIndexReader::new(Arc::clone(&index), Arc::new(|| {})));
+        let hasher = TaskHasher::new(
+            root.to_string_lossy().into_owned(),
+            &External::new(Arc::new(ProjectGraph {
+                nodes: HashMap::new(),
+                dependencies: HashMap::new(),
+                external_nodes: HashMap::new(),
+            })),
+            &External::new(Arc::new(HashMap::new())),
+            &External::new(Arc::new(Vec::new())),
+            Vec::new().into(),
+            HashMap::new(),
+            None,
+            Some(HasherOptions {
+                selectively_hash_ts_config: false,
+            }),
+            &External::new(reader),
+        );
+        let plans = hash_plans(&[(
+            "task",
+            vec![
+                HashInstruction::ignored_files(vec!["tmp/**".into()]),
+                HashInstruction::TaskOutput("**/*".into(), vec!["tmp".into()]),
+            ],
+        )]);
+        let env = HashMap::new();
+        let hash = || -> anyhow::Result<(String, Vec<String>)> {
+            let hashes = hasher.hash_plans_impl(
+                &plans,
+                root.to_string_lossy().into_owned(),
+                Some(true),
+                RunStage::NothingRan,
+                |_| &env,
+            )?;
+            let details = hashes.0.get("task").unwrap();
+            Ok((details.value.clone(), details.inputs.files.clone()))
+        };
+        let (before, files) = hash()?;
+        assert_eq!(files, ["tmp/keep.txt"]);
+        assert!(!index.track(root, "tmp/nx-cache"));
+
+        std::fs::create_dir_all(root.join("tmp/nx-cache/h1"))?;
+        std::fs::write(root.join("tmp/nx-cache/h1/code"), "1")?;
+        index.note_written(root, "tmp/nx-cache/h1");
+        index.note_written(root, "tmp/nx-cache/h1/code");
+        assert_eq!(hash()?.0, before);
+        Ok(())
+    }
+
+    #[test]
     fn watched_batches_reuse_listings_up_front_and_read_live_disk_after_tasks() -> anyhow::Result<()>
     {
         use crate::native::test_utils::hash_plans;
@@ -1967,6 +2033,7 @@ mod tests {
                             "**/a.ts",
                             &["libs/app/a.ts".into()],
                             &FilesExpansionCache::new(),
+                            &index,
                         )?
                         .files;
                         let lists = (

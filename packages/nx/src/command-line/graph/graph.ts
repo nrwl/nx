@@ -53,8 +53,9 @@ import {
 import type { NxArgs } from '../../utils/command-line-utils';
 import { runnableForTarget } from '../../utils/project-graph-utils';
 import { allFileData } from '../../utils/all-file-data';
+import { expandFilesInputUsingContext } from '../../utils/workspace-context';
 import { splitArgsIntoNxArgsAndOverrides } from '../../utils/command-line-utils';
-import { expandFilesInput, HashPlanner, openUrl } from '../../native';
+import { HashPlanner, openUrl } from '../../native';
 import { transformProjectGraphForRust } from '../../native/transform-objects';
 import { getAffectedGraphNodes } from '../affected/affected';
 import { readFileMapCache } from '../../project-graph/nx-deps-cache';
@@ -1342,10 +1343,10 @@ async function createExpandedTaskInputResponse(
     project: new Map(),
   };
 
-  Object.entries(taskGraphClientResponse.plans).forEach(([key, inputs]) => {
+  for (const [key, inputs] of Object.entries(taskGraphClientResponse.plans)) {
     const [project] = key.split(':');
 
-    const expandedInputs = expandInputs(
+    const expandedInputs = await expandInputs(
       inputs,
       depGraphClientResponse.projects.find((p) => p.name === project),
       allWorkspaceFiles,
@@ -1354,7 +1355,7 @@ async function createExpandedTaskInputResponse(
     );
 
     response[key] = expandedInputs;
-  });
+  }
   performance.mark('task input static generation:end');
   performance.measure(
     'task input static generation',
@@ -1561,7 +1562,7 @@ export async function getExpandedTaskInputs(
   let result: Record<string, string[]> = {};
 
   if (inputs) {
-    result = expandInputs(
+    result = await expandInputs(
       inputs,
       depGraphClientResponse.projects.find((p) => p.name === projectName),
       allWorkspaceFiles,
@@ -1622,13 +1623,13 @@ function matchFiles(
   return files;
 }
 
-function expandInputs(
+async function expandInputs(
   inputs: string[],
   project: ProjectGraphProjectNode | undefined,
   allWorkspaceFiles: FileData[],
   depGraphClientResponse: ProjectGraphClientResponse,
   fileMatches?: FileMatchCache
-): Record<string, string[]> {
+): Promise<Record<string, string[]>> {
   const projectNames = depGraphClientResponse.projects.map((p) => p.name);
 
   const workspaceRootInputs: string[] = [];
@@ -1682,9 +1683,13 @@ function expandInputs(
       )
     : expandWorkspaceRoots();
   const projectRoots = depGraphClientResponse.projects.map((p) => p.data.root);
-  const filesExpanded = filesInputs.flatMap((globs) =>
-    expandFilesInput(workspaceRoot, globs, projectRoots)
-  );
+  const filesExpanded = (
+    await Promise.all(
+      filesInputs.map((globs) =>
+        expandFilesInputUsingContext(workspaceRoot, globs, projectRoots)
+      )
+    )
+  ).flat();
 
   const otherInputsExpanded = otherInputs.map((input) => {
     if (input === 'TsConfig') {

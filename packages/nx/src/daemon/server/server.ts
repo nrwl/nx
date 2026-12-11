@@ -41,6 +41,10 @@ import {
   isHandleContextFileDataMessage,
 } from '../message-types/get-context-file-data';
 import {
+  EXPAND_FILES_INPUT,
+  isHandleExpandFilesInputMessage,
+} from '../message-types/expand-files-input';
+import {
   GET_FILES_IN_DIRECTORY,
   isHandleGetFilesInDirectoryMessage,
 } from '../message-types/get-files-in-directory';
@@ -126,6 +130,7 @@ import { handleFlushSyncGeneratorChangesToDisk } from './handle-flush-sync-gener
 import { handleForceShutdown } from './handle-force-shutdown';
 import { handleClientEnv } from './handle-client-env';
 import { handleGetFilesInDirectory } from './handle-get-files-in-directory';
+import { handleExpandFilesInput } from './handle-expand-files-input';
 import { handleGetRegisteredSyncGenerators } from './handle-get-registered-sync-generators';
 import { handleGetPluginCapabilities } from './handle-get-plugin-capabilities';
 import { handleSelectAffectedTasks } from './handle-select-affected-tasks';
@@ -166,6 +171,7 @@ import {
 } from './handle-watch-events';
 import {
   registerProjectGraphRecomputationListener,
+  resetIfCacheDirectoryMoved,
   routeAppliedChanges,
   scheduleInitialProjectGraphComputation,
 } from './project-graph-incremental-recomputation';
@@ -323,6 +329,7 @@ export async function handleMessage(socket: Socket, data: Buffer) {
   if (isDaemonMessage(payload) && payload.env) {
     await handleClientEnv(payload.env, socket);
   }
+  resetIfCacheDirectoryMoved();
 
   if (payload.type === 'PING') {
     await handleResult(
@@ -469,6 +476,13 @@ export async function handleMessage(socket: Socket, data: Buffer) {
       socket,
       GET_FILES_IN_DIRECTORY,
       () => handleGetFilesInDirectory(payload.dir),
+      mode
+    );
+  } else if (isHandleExpandFilesInputMessage(payload)) {
+    await handleResult(
+      socket,
+      EXPAND_FILES_INPUT,
+      () => handleExpandFilesInput(payload.globs, payload.projectRoots),
       mode
     );
   } else if (isHandleContextFileDataMessage(payload)) {
