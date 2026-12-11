@@ -667,9 +667,17 @@ function fingerprintTrace(
       if (changedDuringCall(s)) return changed(path);
       const stat = describe(s);
       const before = known.get(toStored(path));
-      fp = before?.startsWith(`${stat}|`)
-        ? before
-        : `${stat}|${portableFingerprint(path)}`;
+      if (before?.startsWith(`${stat}|`)) {
+        fp = before;
+      } else {
+        const portable = portableFingerprint(path);
+        // An edit between the stat and the hash would pair the stat of what
+        // the call read with the hash of what replaced it.
+        if (describe(statSync(path, { bigint: true })) !== stat) {
+          return changed(path);
+        }
+        fp = `${stat}|${portable}`;
+      }
     } catch {
       // Gone because the run removed what it wrote: absent is what it left.
       if (!written.has(path) && addedOrRemovedDuringCall(path))
