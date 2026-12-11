@@ -150,7 +150,7 @@
     "ejs": "5.0.1",
     "emnapi": "1.11.3",
     "enhanced-resolve": "^5.8.3",
-    "esbuild": "0.25.0",
+    "esbuild": "0.27.7",
     "eslint": "10.15.0",
     "eslint-config-prettier": "catalog:eslint",
     "eslint-plugin-cypress": "^6.3.1",
