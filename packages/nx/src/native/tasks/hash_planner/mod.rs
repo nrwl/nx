@@ -331,7 +331,12 @@ impl HashPlanner {
 
         let result = result.map(|planned| memo.finish(planned, &task_ids));
         result.map(|plans| {
+            let deferral_start = std::time::Instant::now();
             let deferred = deferred_tasks(&plans, pool, &task_graph);
+            crate::native::profiler::record_ms(
+                "hash_planner::deferral",
+                deferral_start.elapsed().as_secs_f64() * 1000.0,
+            );
             HashPlans {
                 pool: Arc::clone(&self.instruction_pool),
                 plans,
