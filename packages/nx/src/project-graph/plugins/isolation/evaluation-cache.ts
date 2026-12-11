@@ -108,7 +108,7 @@ interface Fingerprints {
 export interface CallTrace {
   reads: string[];
   listings: string[];
-  /** Paths it checked for with `stat` or `access` without reading them. */
+  /** Paths it checked for with `stat` or `access`. */
   probes: string[];
   writes: string[];
   /** Whether it started a child process, whose environment reads go untraced. */
@@ -341,6 +341,29 @@ export function readLoadTrace(markers: TraceMarkers): CallTrace | null {
   return readTrace(markers, null);
 }
 
+/**
+ * The directories `resolve` steps out of when it drops each `name/..` in
+ * `raw`, or `null` when one is not a real directory. The kernel steps out of
+ * where `name` leads, which is the same directory only while `name` is not a
+ * symlink, so those directories are probed. Windows resolves `..` the same
+ * way `resolve` does.
+ */
+function parentsLeftByDotDot(raw: string): string[] | null {
+  if (process.platform === 'win32' || raw[0] !== '/' || !raw.includes('/..'))
+    return [];
+  const parts = raw.split('/');
+  const parents: string[] = [];
+  for (let i = 1; i < parts.length; i++) {
+    if (parts[i] !== '..') continue;
+    const parent = resolve('/', ...parts.slice(0, i));
+    if (!lstatSync(parent, { throwIfNoEntry: false })?.isDirectory()) {
+      return null;
+    }
+    parents.push(parent);
+  }
+  return parents;
+}
+
 function readTrace(
   markers: TraceMarkers,
   traceId: string | null
@@ -383,6 +406,16 @@ function readTrace(
       logger.verbose(`[plugin-evaluation-cache] untraced: ${line.slice(10)}`);
       return null;
     }
+    const parents = parentsLeftByDotDot(
+      line.replace(/^!(list|probe|write) /, '')
+    );
+    if (!parents) {
+      logger.verbose(
+        `[plugin-evaluation-cache] untraced: ${line} steps out of a symlink or a missing directory with ..`
+      );
+      return null;
+    }
+    for (const parent of parents) if (!isNoise(parent)) probes.add(parent);
     if (line.startsWith('!list ')) {
       const dir = resolve(line.slice(6));
       if (!isNoise(dir)) listings.add(dir);
