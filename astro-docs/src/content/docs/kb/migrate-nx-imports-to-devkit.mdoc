@@ -13,7 +13,7 @@ Audit this workspace for TypeScript/JavaScript imports from the `nx` package (th
 
 1. Search every `.ts`, `.tsx`, `.js`, `.mjs`, `.cjs` file for imports from `'nx'` or any `'nx/...'` subpath (e.g. `'nx/src/...'`, `'nx/devkit'`). Include `import` statements, `require(...)` calls, and dynamic `import(...)` expressions.
 2. For each match, check whether the named export is part of the `@nx/devkit` public API at https://nx.dev/docs/reference/devkit. Common public API members include `Tree`, `ExecutorContext`, `ProjectConfiguration`, `NxJsonConfiguration`, `ProjectGraph`, `Task`, `TaskGraph`, `createProjectGraphAsync`, `readCachedProjectGraph`, `workspaceRoot`, `readJsonFile`, `writeJsonFile`, `readJson`, `writeJson`, `updateJson`, `joinPathFragments`, `normalizePath`, `logger`, `output`, `getPackageManagerCommand`, `detectPackageManager`, `parseTargetString`, `targetToTargetString`, `readTargetOptions`, `runExecutor`.
-3. Rewrite the import so the symbol comes from `@nx/devkit`. If several symbols from the same file are all public devkit API, consolidate them into one `import { ... } from '@nx/devkit';` statement.
+3. Rewrite the import so the symbol comes from `@nx/devkit`. If several symbols from the same file are all public devkit API, consolidate them into one `import { ... } from '@nx/devkit';` statement. If every `nx` version the code must support is 24.2 or later, import from the `@nx/devkit/<topic>` entry that exports the symbol instead (see {pageUrl}#topic-entry-points).
 4. If a symbol is NOT listed in the devkit public API, do not guess a replacement. Flag it in the final report with the file path, the symbol name, and the original import path.
 5. For imports found in test files (`*.spec.ts`, `*.test.ts`, `test-setup.ts`) that reference testing helpers like `createTreeWithEmptyWorkspace`, use the `@nx/devkit/testing` entry point instead of `@nx/devkit`.
 6. For imports found in Angular plugin code that reference `nx/src/adapter/...`, use `@nx/devkit/ngcli-adapter` instead.
@@ -168,6 +168,29 @@ All of the following are part of the `@nx/devkit` public API. If you are importi
 | `addDependenciesToPackageJson`, `removeDependenciesFromPackageJson`, `ensurePackage`, `NX_VERSION` | Utils           |
 
 This is not exhaustive. The authoritative list lives in the [devkit API reference](/docs/reference/devkit).
+
+## Topic entry points
+
+From Nx 24.2, `@nx/devkit` has an entry point per topic, and the root `@nx/devkit` entry is deprecated.
+The root entry keeps working until Nx 26 removes it.
+A topic entry doesn't load every topic, so a plugin that imports from topic entries loads fewer modules than one that imports the root.
+
+| Entry point                | Example exports                                                                                    |
+| -------------------------- | -------------------------------------------------------------------------------------------------- |
+| `@nx/devkit/executors`     | `ExecutorContext`, `PromiseExecutor`, `Task`, `TaskGraph`, `parseTargetString`, `runExecutor`      |
+| `@nx/devkit/generators`    | `Tree`, `readNxJson`, `updateJson`, `formatFiles`, `generateFiles`, `addDependenciesToPackageJson` |
+| `@nx/devkit/graph-plugins` | `NxPlugin`, `CreateNodesV2`, `CreateDependencies`, `createNodesFromFiles`, `DependencyType`        |
+| `@nx/devkit/project-graph` | `ProjectGraph`, `createProjectGraphAsync`, `readCachedProjectGraph`                                |
+| `@nx/devkit/utils`         | `logger`, `output`, `readJsonFile`, `joinPathFragments`, `names`, `offsetFromRoot`                 |
+| `@nx/devkit/workspace`     | `ProjectConfiguration`, `NxJsonConfiguration`, `workspaceRoot`, `getPackageManagerCommand`         |
+
+```ts
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
+import { logger } from '@nx/devkit/utils';
+```
+
+The topic entries load files that `nx` ships from 24.2, so they fail with `Cannot find module` on an older `nx`.
+A published plugin that supports `nx` versions before 24.2 should keep importing from the root entry until it drops them.
 
 ## Testing utilities
 

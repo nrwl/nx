@@ -38,7 +38,7 @@ A plugin worker that loads `@nx/devkit/graph-plugins` loads ~200 modules instead
 
 `@nx/devkit` supports `nx` at the current major version **+/- 1 major version**. The `peerDependencies` in `package.json` encode this — e.g. `"nx": ">= 21 <= 23"` means `@nx/devkit@22` works with `nx@21`, `nx@22`, and `nx@23`.
 
-**This tolerance applies to the root `@nx/devkit` entry only.** The `@nx/devkit/<topic>` entries re-export `nx/src/devkit-exports/<topic>`, which only exists in nx versions that ship the topic files, so they need an nx at least that new. External plugins move to them once their minimum supported nx includes the topic files.
+**This tolerance applies to the root `@nx/devkit` entry only.** The `@nx/devkit/<topic>` entries re-export `nx/src/devkit-exports/<topic>`, which first ships in nx 24.2, and fail to load on an older nx. External plugins move to them once their minimum supported nx is 24.2, which is what the root entry's `@deprecated` note tells them.
 
 **The root entry's tolerance applies to the public API surface only.** It exists for _external_ plugins, which are built against one `@nx/devkit` major and may run against a neighbouring `nx`. It does **not** extend to `@nx/devkit/internal` — see below.
 
@@ -57,7 +57,7 @@ A plugin worker that loads `@nx/devkit/graph-plugins` loads ~200 modules instead
   1. **`@nx/devkit`'s own implementation code** (`packages/devkit/src/`). This ships to external plugins, so it _does_ run under the +/- 1 major tolerance: `@nx/devkit@23` may be installed against `nx@22`. **Code here must handle the export not existing** — guard with runtime checks, or only use symbols that have existed since the oldest supported `nx` major.
   2. **First-party plugins in this repo**, via `@nx/devkit/internals/<topic>`. These are released in lockstep with the `nx` version they are built against, so they require an **exactly matching `nx`** and need no version guarding.
 - `packages/devkit/src/` loads nx values through the `src/nx/<kind>/<topic>.ts` shims, never a static import of an nx topic file, because the root entry must load on nx versions without them. A shim requires the topic file when nx ships it and the full barrel otherwise. Type imports come from the barrels, since they are erased. Specs mock the nx topic file; the shared vitest setup serves each shim from it.
-- **External plugins must not import `@nx/devkit/internal` or `@nx/devkit/internals/*`.** It carries no version-tolerance contract, and on a mismatched `nx` its symbols are `undefined` rather than a load error — so the failure surfaces late and confusingly.
+- **External plugins must not import `@nx/devkit/internal` or `@nx/devkit/internals/*`.** They carry no version-tolerance contract. On an nx without the topic files they fail to load, and on an nx that has them but lacks a symbol, that symbol is `undefined`, so the failure surfaces late and confusingly.
 
 #### `packages/devkit/public-api.ts` and `goldens/<topic>.ts` (plugin-author utilities owned by devkit)
 
