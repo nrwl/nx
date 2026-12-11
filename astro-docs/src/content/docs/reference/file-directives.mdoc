@@ -67,14 +67,14 @@ import { test } from '@playwright/test';
 
 If the directive lists no projects, Nx ignores it and warns:
 
-```text
+```text {% meta="wrap" %}
 apps/shop-e2e/src/checkout.spec.ts: "@nx-depends-on:" lists no projects, so Nx ignores it. List the projects the test depends on, separated by commas.
 ```
 
 A pattern that matches no project, other than an exclusion, is an error.
 It fails every Nx command that includes the task:
 
-```text
+```text {% meta="wrap" %}
 Task "shop-e2e:e2e-ci--src/checkout.spec.ts": the input { "input": "production", "projects" } with "always": true selects "chekout", which matches no project.
 ```
 
@@ -100,13 +100,13 @@ import { test } from '@playwright/test';
 
 If the directive has a value, Nx ignores it and warns:
 
-```text
+```text {% meta="wrap" %}
 apps/shop-e2e/src/checkout.spec.ts: "@nx-ignore-server-inputs" takes no value, so Nx ignores it. Write "// @nx-ignore-server-inputs" alone.
 ```
 
 In a Jest or Vitest test file, Nx also ignores it and warns:
 
-```text
+```text {% meta="wrap" %}
 libs/cart/src/cart.spec.ts: "@nx-ignore-server-inputs" is not supported in this test file, so Nx ignores it.
 ```
 
