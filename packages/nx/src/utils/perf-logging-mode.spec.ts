@@ -1,6 +1,7 @@
 import { join } from 'path';
 import {
   getPerfReportDir,
+  getPerfRunId,
   getProcessRole,
   readPerfLoggingMode,
 } from './perf-logging-mode';
@@ -40,14 +41,34 @@ describe('readPerfLoggingMode', () => {
   });
 });
 
+describe('getPerfRunId', () => {
+  it('makes an id once and keeps it in the env', () => {
+    const env: NodeJS.ProcessEnv = {};
+    const id = getPerfRunId(env);
+
+    expect(id).toMatch(new RegExp(`^[\\w-]+_${process.pid}$`));
+    expect(env.NX_PERF_RUN_ID).toBe(id);
+    expect(getPerfRunId(env)).toBe(id);
+  });
+
+  it('keeps an id the env already has', () => {
+    expect(getPerfRunId({ NX_PERF_RUN_ID: 'ci-run-42' })).toBe('ci-run-42');
+  });
+});
+
 describe('getPerfReportDir', () => {
-  const original = process.env.NX_WORKSPACE_DATA_DIRECTORY;
+  const original = {
+    NX_WORKSPACE_DATA_DIRECTORY: process.env.NX_WORKSPACE_DATA_DIRECTORY,
+    NX_PERF_RUN_ID: process.env.NX_PERF_RUN_ID,
+  };
 
   afterEach(() => {
-    if (original === undefined) {
-      delete process.env.NX_WORKSPACE_DATA_DIRECTORY;
-    } else {
-      process.env.NX_WORKSPACE_DATA_DIRECTORY = original;
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
     }
   });
 
@@ -63,8 +84,9 @@ describe('getPerfReportDir', () => {
     const mode = readPerfLoggingMode('true');
     const dataDir = join(workspaceRoot, 'tmp', 'perf-report-dir-spec');
     process.env.NX_WORKSPACE_DATA_DIRECTORY = dataDir;
+    process.env.NX_PERF_RUN_ID = 'run-1';
 
-    expect(getPerfReportDir(mode)).toBe(join(dataDir, 'perf-reports'));
+    expect(getPerfReportDir(mode)).toBe(join(dataDir, 'perf-reports', 'run-1'));
   });
 });
 

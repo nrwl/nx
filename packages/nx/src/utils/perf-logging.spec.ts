@@ -19,6 +19,7 @@ describe('startPerfReporting', () => {
 
   it('reports when NX_PERF_LOGGING is set after the module loads', async () => {
     delete process.env.NX_PERF_LOGGING;
+    delete process.env.NX_PERF_RUN_ID;
     const exitHandlers: Function[] = [];
     vi.spyOn(process, 'on').mockImplementation(((
       event: string,
@@ -37,11 +38,15 @@ describe('startPerfReporting', () => {
     process.env.NX_PERF_LOGGING = 'true';
     startPerfReporting();
 
+    // Set at start, before any child process could be spawned.
+    const runId = process.env.NX_PERF_RUN_ID;
+    expect(runId).toBeTruthy();
+
     // Lets the observer see the measure the timeline already handed over.
     await new Promise((resolve) => setTimeout(resolve, 20));
     exitHandlers.find((handler) => handler.name === 'flushProfile')!();
 
-    const reportDir = join(dataDir, 'perf-reports');
+    const reportDir = join(dataDir, 'perf-reports', runId!);
     const [file] = readdirSync(reportDir).filter((name) =>
       name.startsWith(`${process.pid}_`)
     );

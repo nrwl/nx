@@ -11,8 +11,8 @@ export interface PerfLoggingMode {
 
 /**
  * `NX_PERF_LOGGING` is `log` to log, `true` to log and write per-process
- * reports into `<workspaceData>/perf-reports`, or a directory to log and write
- * the reports there. Unset, empty, `false` and `0` are off.
+ * reports into `<workspaceData>/perf-reports/<runId>`, or a directory to log
+ * and write the reports there. Unset, empty, `false` and `0` are off.
  */
 export function readPerfLoggingMode(
   value: string | undefined = process.env.NX_PERF_LOGGING
@@ -23,6 +23,17 @@ export function readPerfLoggingMode(
   if (value === 'log') return { enabled: true, report: false };
   if (value === 'true' || value === '1') return { enabled: true, report: true };
   return { enabled: true, report: true, reportDir: value };
+}
+
+/**
+ * Names the default report directory of this run. The first process to ask
+ * sets `NX_PERF_RUN_ID`, so the processes it starts write beside it.
+ */
+export function getPerfRunId(env: NodeJS.ProcessEnv = process.env): string {
+  env.NX_PERF_RUN_ID ||= `${new Date()
+    .toISOString()
+    .replace(/[:.]/g, '-')}_${process.pid}`;
+  return env.NX_PERF_RUN_ID;
 }
 
 /**
@@ -39,7 +50,8 @@ export function getPerfReportDir(mode: PerfLoggingMode): string {
     require('./workspace-root') as typeof import('./workspace-root');
   return join(
     workspaceDataDirectoryForWorkspace(workspaceRoot),
-    'perf-reports'
+    'perf-reports',
+    getPerfRunId()
   );
 }
 
