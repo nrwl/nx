@@ -111,7 +111,6 @@ impl DaemonClientError {
         }
     }
 
-    /// The recorded daemon cannot serve this client and has to be replaced.
     /// The daemon could not build the project graph.
     pub fn is_project_graph_error(&self) -> bool {
         let Self::Daemon(error) = self else {
@@ -121,6 +120,7 @@ impl DaemonClientError {
             .is_ok_and(|error| error["name"] == "DaemonProjectGraphError")
     }
 
+    /// The recorded daemon cannot serve this client and has to be replaced.
     pub(crate) fn is_mismatch(&self) -> bool {
         matches!(self, Self::VersionMismatch | Self::ModeMismatch)
     }

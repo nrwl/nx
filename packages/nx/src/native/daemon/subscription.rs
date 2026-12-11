@@ -256,7 +256,7 @@ impl Subscriptions {
             return;
         }
         // A recomputed graph is only forwarded, so it is not parsed here; JS
-        // reads it, including when the daemon fell back to MessagePack for it.
+        // reads it.
         if self.kind == SubscriptionKind::ProjectGraphListener {
             self.state.lock().unwrap().framing_failures = 0;
             self.emit(SubscriptionEvent::Data(frame.to_vec()));
@@ -530,11 +530,10 @@ impl SubscriptionHandle {
 }
 
 impl DaemonClient {
-    /// `registerFileWatcher` after its graph check: the daemon has
-    /// acknowledged the registration when this returns.
     /// Registers a file watcher once the daemon has a project graph to map
     /// changes to projects with. A graph error stands unless the config allows
-    /// a partial graph.
+    /// a partial graph. The daemon has acknowledged the registration when this
+    /// returns.
     pub async fn register_file_watcher(
         &self,
         config: FileWatcherConfig,
