@@ -253,7 +253,8 @@ On a multi-targeted project, `publish` only runs the Release framework publish t
 skipping one of them, or the build it runs, removes `publish` too.
 `.env.build` files don't apply to framework targets.
 
-Set `tfmVariants` to `false` to turn framework targets off:
+`tfmVariants` defaults to `true`.
+Set it to `false` to turn framework targets off:
 
 ```json
 // nx.json
@@ -574,7 +575,8 @@ The plugin also skips a framework's RID targets when a referenced project sets i
 `RuntimeIdentifier` or `RuntimeIdentifiers`.
 That project's `build` has no output for the RID, so the RID build can't compile against it.
 
-Set `ridVariants` to `false` to keep framework targets without RID targets.
+`ridVariants` defaults to `true`.
+Set it to `false` to keep framework targets without RID targets.
 `tfmVariants: false` turns off both.
 
 ## Set up CI for your .NET monorepo
