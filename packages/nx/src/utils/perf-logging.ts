@@ -142,9 +142,12 @@ export function startPerfReporting(): void {
   let flushed = false;
   const flushProfile = () => {
     // A SIGTERM or `flushPerfReport()` flush is followed by 'exit', which must
-    // not write a second report over the first.
+    // not write a second report, even when the first flush had nothing to write.
     if (flushed) return;
+    flushed = true;
     try {
+      // Measures the observer has not delivered yet.
+      onMeasures(measureObserver.takeRecords() as PerformanceMeasure[]);
       nativeProfileEntries.push(...drainNativeSpans());
 
       // A process can have native timings and no JS measures (e.g. a
@@ -154,7 +157,6 @@ export function startPerfReporting(): void {
       if (profileEntries.length === 0 && nativeProfileEntries.length === 0) {
         return;
       }
-      flushed = true;
 
       // Required lazily so invocations that never flush a profile skip it.
       const { buildReport, writePidReport } =
@@ -215,8 +217,6 @@ export function startPerfReporting(): void {
   process.on('SIGTERM', onSigterm);
 }
 
-startPerfReporting();
-
 /**
  * Writes this process's report now instead of at exit, and returns the
  * directory the run's reports go to. Nx Cloud calls it before uploading them.
@@ -237,9 +237,7 @@ function isTrackedDetail(detail: unknown): detail is TrackedDetail {
   );
 }
 
-new PerformanceObserver((list) => {
-  // observer is configured for 'measure' entries only (see .observe call below)
-  const entries = list.getEntries() as PerformanceMeasure[];
+function onMeasures(entries: PerformanceMeasure[]) {
   const logEnabled = readPerfLoggingMode().enabled;
   const tracked = entries.filter((e) => isTrackedDetail(e.detail));
 
@@ -281,4 +279,11 @@ new PerformanceObserver((list) => {
     }
     reportEvent(entry.name, params);
   }
-}).observe({ entryTypes: ['measure'] });
+}
+
+const measureObserver = new PerformanceObserver((list) =>
+  onMeasures(list.getEntries() as PerformanceMeasure[])
+);
+measureObserver.observe({ entryTypes: ['measure'] });
+
+startPerfReporting();
