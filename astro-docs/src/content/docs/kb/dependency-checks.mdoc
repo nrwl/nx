@@ -10,8 +10,7 @@ topics:
 
 The `@nx/dependency-checks` ESLint rule enables you to discover mismatches between dependencies specified in a project's `package.json` and the dependencies that your project depends on. If your project is using, for example, the `axios`, but the `package.json` does not specify it as a dependency, your library might not work correctly. This rule helps catch these problems before your users do.
 
-The rule uses the project graph to collect the dependencies of your project from the files in your
-`build` target's inputs.
+The rule collects your project's dependencies from the files in your `build` target's inputs.
 For example, when your `build` target uses the `production` named input, the rule ignores the test
 files that input excludes.
 To ignore more files whose imports the built package doesn't need, such as a `vite.config` that
