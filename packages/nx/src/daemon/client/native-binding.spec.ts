@@ -4,6 +4,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import {
   HashPlanner,
+  taskGraphReference,
   NativeDaemonClient as NativeBinding,
   TaskHasher,
   testOnlyTransferFileMap,
@@ -298,7 +299,10 @@ describe('native daemon client binding', () => {
         { selectivelyHashTsConfig: false },
         files.ignoredIndex
       ).hashPlans(
-        new HashPlanner({}, graphRef).getPlansReference(ids, tasks),
+        new HashPlanner({}, graphRef).getPlansReference(
+          ids,
+          taskGraphReference(tasks)
+        ),
         Object.fromEntries(ids.map((id) => [id, {}])),
         join(dir, 'workspace'),
         true

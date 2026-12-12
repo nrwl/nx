@@ -936,8 +936,8 @@ impl TaskOrchestrator {
         )?;
         let cache = Arc::new(
             NxCache::new(
-                config.workspace_root.to_string_lossy().into_owned(),
-                options.cache_directory,
+                config.workspace_root.clone(),
+                options.cache_directory.into(),
                 &External::new(Arc::clone(&history_db)),
                 None,
                 Some(max_cache_size),
