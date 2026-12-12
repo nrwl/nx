@@ -45,17 +45,7 @@ where
             let mut message = String::new();
             ctx.field_format()
                 .format_fields(format::Writer::new(&mut message), event)?;
-            let (title, body) = match message.split_once('\n') {
-                Some((title, body)) => (title, Some(body)),
-                None => (message.as_str(), None),
-            };
-            let title = crate::native::tasks::orchestrator::output::warn_title(title, ansi);
-            write!(writer, "\n{title}")?;
-            if let Some(body) = body {
-                write!(writer, "\n{body}")?;
-            }
-            writeln!(writer)?;
-            return writeln!(writer);
+            return writer.write_str(&output_warn(&message, ansi, crate::native::terminal::EOL));
         }
 
         match level {
@@ -256,6 +246,20 @@ impl<'a> MakeWriter<'a> for LogWriter {
     }
 }
 
+/// What `output.warn` writes: the first line is the title, the rest the body
+#[cfg(not(target_arch = "wasm32"))]
+fn output_warn(message: &str, ansi: bool, eol: &str) -> String {
+    let (title, body) = match message.split_once('\n') {
+        Some((title, body)) => (title, Some(body)),
+        None => (message, None),
+    };
+    let title = crate::native::tasks::orchestrator::output::warn_title(title, ansi);
+    let body = body.map_or(String::new(), |body| {
+        format!("{eol}{}", body.replace('\n', eol))
+    });
+    format!("{eol}{title}{body}{eol}{eol}")
+}
+
 fn from_orchestrator(meta: &tracing::Metadata<'_>) -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     return meta
@@ -350,18 +354,29 @@ mod tests {
             text: text.as_bytes().to_vec(),
             stderr,
         };
+        use crate::native::terminal::EOL;
         assert_eq!(
             logged(false),
             [
                 // As `output.warn` writes them
-                text("\n NX   careful\n\n", true),
-                text("\n NX   title\n\nbody\n\n", true),
+                text(&format!("{EOL} NX   careful{EOL}{EOL}"), true),
+                text(&format!("{EOL} NX   title{EOL}{EOL}body{EOL}{EOL}"), true),
                 text("\n NX  hi\n\n", false),
                 // Native warnings from elsewhere stay on stdout, as on master
                 text("\n> NX elsewhere\n\n", false),
             ]
         );
         assert_eq!(logged(true), []);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn an_orchestrator_warning_ends_its_lines_as_the_platform_does() {
+        assert_eq!(
+            output_warn("title\n\nline 1\nline 2", false, "\r\n"),
+            "\r\n NX   title\r\n\r\nline 1\r\nline 2\r\n\r\n"
+        );
+        assert_eq!(output_warn("careful", false, "\n"), "\n NX   careful\n\n");
     }
 
     #[test]
