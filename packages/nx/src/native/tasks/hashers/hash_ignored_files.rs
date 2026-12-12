@@ -145,6 +145,23 @@ pub fn expand_files_input(
     )
 }
 
+/// @deprecated Use `WorkspaceContext.expandFilesInput` instead, which also
+/// skips a configured cache directory. This will be removed in Nx 25.
+// TODO(v25): remove. The Nx Cloud client calls it on older Nx versions.
+#[napi(js_name = "expandFilesInput")]
+pub fn expand_files_input_from_disk(
+    workspace_root: String,
+    globs: Vec<String>,
+    project_roots: Option<Vec<String>>,
+) -> Result<Vec<String>> {
+    expand_files_input(
+        Path::new(&workspace_root),
+        &globs,
+        project_roots,
+        &IgnoredIndex::new(None),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::disk_expansion::tests::{expand_files, globs, workspace};
