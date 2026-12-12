@@ -607,8 +607,9 @@ export async function handleResult(
     serverLogger.log(
       `Serializing response for ${type} message in ${mode} mode`
     );
-    const response =
-      typeof hr.response === 'string'
+    const response = Buffer.isBuffer(hr.response)
+      ? hr.response
+      : typeof hr.response === 'string'
         ? serializedReply(hr.response, mode)
         : serializeWithFallback(hr.response, mode);
     serverLogger.log(`Responding to ${type} message`);

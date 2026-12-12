@@ -15,6 +15,14 @@ export function serialized<T>(value: T): Serialized<T> {
   return JSON.stringify(value) as Serialized<T>;
 }
 
+declare const encodedReply: unique symbol;
+
+/**
+ * A `T` already encoded in the requesting client's format; `handleResult`
+ * sends it as is.
+ */
+export type Encoded<T> = Buffer & { readonly [encodedReply]: T };
+
 /** The reply to a request that returns nothing. */
 export const EMPTY_RESPONSE = '{}' as Serialized<void>;
 
@@ -25,7 +33,7 @@ export const EMPTY_RESPONSE = '{}' as Serialized<void>;
 export type HandlerResult<T = unknown> = {
   description: string;
   error?: any;
-  response?: Exclude<T, string> | Serialized<T>;
+  response?: Exclude<T, string> | Serialized<T> | Encoded<T>;
 };
 
 /** The result a handler for request type `K` must produce. */

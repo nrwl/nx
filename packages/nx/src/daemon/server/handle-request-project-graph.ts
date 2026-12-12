@@ -1,10 +1,10 @@
 import { Socket } from 'net';
 import { performance } from 'perf_hooks';
-import { serializeResult } from '../socket-utils';
+import { serializeResult, serializeWithFallback } from '../socket-utils';
 import { serverLogger } from '../logger';
 import { clientFormat } from './client-socket-context';
 import { getCachedSerializedProjectGraphPromise } from './project-graph-incremental-recomputation';
-import type { HandlerResult, Serialized } from './handler-result';
+import type { Encoded, HandlerResult, Serialized } from './handler-result';
 import type { DaemonResponseOf } from '../message-types/messages';
 
 export async function handleRequestProjectGraph(
@@ -22,14 +22,9 @@ export async function handleRequestProjectGraph(
       };
     }
 
-    // Decoding the cached JSON for a MessagePack client would cost more than
-    // encoding the graph it was built from.
     if (clientFormat(socket) === 'msgpack') {
       return {
-        response: {
-          projectGraph: result.projectGraph,
-          sourceMaps: result.sourceMaps,
-        },
+        response: encodedGraph(result),
         description: 'project-graph',
       };
     }
@@ -68,4 +63,27 @@ export async function handleRequestProjectGraph(
       error: e,
     };
   }
+}
+
+type GraphResponse = DaemonResponseOf<'REQUEST_PROJECT_GRAPH'>;
+
+const encodedGraphs = new WeakMap<object, Encoded<GraphResponse>>();
+
+/**
+ * The graph as MessagePack, encoded once per computed graph rather than once
+ * per request, as its JSON is.
+ */
+function encodedGraph(result: {
+  projectGraph: GraphResponse['projectGraph'];
+  sourceMaps: GraphResponse['sourceMaps'];
+}): Encoded<GraphResponse> {
+  let encoded = encodedGraphs.get(result);
+  if (!encoded) {
+    encoded = serializeWithFallback(
+      { projectGraph: result.projectGraph, sourceMaps: result.sourceMaps },
+      'msgpack'
+    ) as Encoded<GraphResponse>;
+    encodedGraphs.set(result, encoded);
+  }
+  return encoded;
 }
