@@ -1,9 +1,10 @@
 {
   "name": "<%= importPath %>",
   "version": "0.0.1",
-  "peerDependencies": {
-    "@angular/common": "<%= angularPeerDepVersion %>",
-    "@angular/core": "<%= angularPeerDepVersion %>"
+  "peerDependencies": {<% if (!standalone && !skipModule) { %>
+    "@angular/common": "<%= angularPeerDepVersion %>",<% } %>
+    "@angular/core": "<%= angularPeerDepVersion %>"<% if (routing) { %>,
+    "@angular/router": "<%= angularPeerDepVersion %>"<% } %>
   },
   "sideEffects": false
 }
