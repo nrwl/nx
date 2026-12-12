@@ -279,8 +279,11 @@ class Encoder {
   }
 
   private array(items: unknown[], depth: number): void {
-    this.header(items.length, 0x90, 0xdc, 0xdd);
-    for (let i = 0; i < items.length; i++) {
+    // Read once, as JSON.stringify does: an element's toJSON or getter may
+    // resize the array, and the header must match what is written.
+    const length = items.length;
+    this.header(length, 0x90, 0xdc, 0xdd);
+    for (let i = 0; i < length; i++) {
       this.value(toJson(items[i], String(i)), depth);
     }
   }

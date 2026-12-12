@@ -167,6 +167,22 @@ describe('MessagePack codec', () => {
     }
   );
 
+  it.each([
+    ['shrinks', (items: unknown[]) => items.pop()],
+    ['grows', (items: unknown[]) => items.push('extra')],
+  ])(
+    'writes as many elements as its header when an element %s the array',
+    (_, resize) => {
+      const items: unknown[] = [];
+      items.push({ toJSON: () => (resize(items), 'first') }, 'second');
+      const expected = JSON.parse(JSON.stringify(items));
+      items.length = 0;
+      items.push({ toJSON: () => (resize(items), 'first') }, 'second');
+
+      expect(roundTrip(items)).toEqual(expected);
+    }
+  );
+
   it('keeps a surrogate pair', () => {
     expect(roundTrip({ emoji: '\uD83D\uDE00' })).toEqual({
       emoji: '\uD83D\uDE00',
