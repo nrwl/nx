@@ -265,7 +265,7 @@ impl DaemonClient {
             let connection = state.connection.as_mut().expect("written above");
             let result = tokio::time::timeout(
                 RESPONSE_TIMEOUT,
-                self.read_response(connection, &mut on_progress, &mut classify),
+                self.read_response(message_type, connection, &mut on_progress, &mut classify),
             )
             .await
             .unwrap_or_else(|_| Err(DaemonClientError::Timeout(message_type.to_string())));
@@ -288,6 +288,7 @@ impl DaemonClient {
 
     async fn read_response<R>(
         &self,
+        message_type: &str,
         connection: &mut Connection,
         on_progress: &mut Option<ProgressHandler>,
         classify: &mut impl FnMut(Vec<u8>) -> Result<Frame<R>>,
@@ -298,8 +299,10 @@ impl DaemonClient {
                 .await?
                 .ok_or(DaemonClientError::ConnectionClosed)?;
             require_message_pack(&frame)?;
-            debug!(bytes = frame.len(), "daemon message in");
-            trace!(body = %describe_frame(&frame), "daemon message in");
+            debug!(message_type, bytes = frame.len(), "daemon message in");
+            if !reply_carries_env(message_type) {
+                trace!(body = %describe_frame(&frame), "daemon message in");
+            }
             match classify(frame)? {
                 Frame::Response(response) => return Ok(response),
                 Frame::Push(DaemonPush::UpdateProgressMessage { message }) => {
@@ -638,6 +641,12 @@ pub(crate) fn require_message_pack(frame: &[u8]) -> Result<()> {
         ),
         tail: describe_tail(frame),
     })
+}
+
+/// The env plugins' `preTasksExecution` hooks return, which often holds
+/// credentials, so the reply's body is never logged.
+fn reply_carries_env(message_type: &str) -> bool {
+    message_type == "PRE_TASKS_EXECUTION"
 }
 
 /// A frame as JSON text for trace logs, cut short past a few kilobytes.

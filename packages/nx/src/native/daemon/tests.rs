@@ -1891,3 +1891,37 @@ async fn a_file_watcher_fails_on_a_daemon_error_that_is_not_a_graph_error() {
     assert!(!error.is_project_graph_error(), "{error}");
     assert_eq!(error.to_string(), "boom");
 }
+
+#[tokio::test]
+async fn the_trace_log_leaves_out_the_env_plugins_inject_before_tasks() {
+    let log = LogBuffer::default();
+    let writer = log.clone();
+    let _subscriber = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(move || writer.clone())
+            .finish(),
+    );
+    let fake = Fake::new();
+    let server = fake.serve(vec![Box::new(|s| {
+        read_request(s);
+        respond(s, json!([{ "NX_CLOUD_ACCESS_TOKEN": "injected-secret" }]));
+        read_request(s);
+        respond(s, json!(["reply-marker"]));
+    })]);
+    let client = fake.client();
+    let context: DaemonValue = serde_json::from_value(json!({})).unwrap();
+
+    let envs: Value = client
+        .request(DaemonRequest::PreTasksExecution { context }, None)
+        .await
+        .unwrap();
+    let _: Vec<String> = client.request(glob(&["*"]), None).await.unwrap();
+
+    join(server).await;
+    assert_eq!(envs[0]["NX_CLOUD_ACCESS_TOKEN"], "injected-secret");
+    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(log.contains("PRE_TASKS_EXECUTION"), "{log}");
+    assert!(log.contains("reply-marker"), "{log}");
+    assert!(!log.contains("injected-secret"), "{log}");
+}
