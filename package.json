@@ -62,7 +62,7 @@
     "@netlify/plugin-nextjs": "^5.15.7",
     "@nuxt/kit": "^3.10.0",
     "@nx/angular": "catalog:nx",
-    "@nx/conformance": "24.2.0-beta.4",
+    "@nx/conformance": "24.2.0-beta.5",
     "@nx/cypress": "catalog:nx",
     "@nx/devkit": "catalog:nx",
     "@nx/dotnet": "catalog:nx",
