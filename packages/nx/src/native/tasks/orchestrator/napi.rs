@@ -15,7 +15,10 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::native::cache::cache::NxCache;
 use crate::native::cache::http_remote_cache::HttpRemoteCache;
+use crate::native::daemon::messages::UltracacheConfigurationVersion;
+use crate::native::daemon::napi::NativeDaemonClient;
 use crate::native::db::connection::NxDbConnection;
+use crate::native::ipc::value::DaemonValue;
 use crate::native::project_graph::types::ProjectGraph;
 use crate::native::tasks::details::TaskDetails;
 use crate::native::tasks::hash_planner::HashPlanner;
@@ -34,7 +37,7 @@ use super::core::{
     RemoteCache, RemoteCacheSource, TaskRows, kill_live_pids,
 };
 use super::graph::{IndexedTaskGraph, PerTask};
-use super::hashing::{NativeHasher, TaskHashing};
+use super::hashing::{DaemonHasher, NativeHasher, TaskHashing};
 use super::host::{Display, Host, JsHandle, OrchestratorTaskResult};
 use super::life_cycles::{
     CommandEnd, LifeCycleSet, LifeCyclesOptions, PerformanceEnv, PerformanceSummary,
@@ -237,6 +240,17 @@ pub struct RunOptions {
     pub capture_stderr: Option<bool>,
     pub batch: Option<bool>,
     pub verbose: Option<bool>,
+}
+
+/// What every daemon hashing request sends, as `DaemonBasedTaskHasher` would
+#[napi(object, object_to_js = false)]
+pub struct DaemonHashing {
+    #[napi(ts_type = "any")]
+    pub runner_options: DaemonValue,
+    /// `pruneTaskGraph(fullTaskGraph)`
+    #[napi(ts_type = "TaskGraph")]
+    pub task_graph: DaemonValue,
+    pub ultracache_configurations_version: Option<UltracacheConfigurationVersion>,
 }
 
 #[napi(object)]
@@ -726,6 +740,9 @@ impl TaskOrchestrator {
         // The in-process hasher's, so tasks without a custom hasher hash here
         hasher: Option<&TaskHasher>,
         planner: Option<&HashPlanner>,
+        // Or the daemon's, through the native client
+        daemon: Option<&NativeDaemonClient>,
+        daemon_hashing: Option<DaemonHashing>,
         #[napi(ts_arg_type = "(call: HostCall) => Promise<any>")] host: HostFn,
         tui: Option<&AppLifeCycle>,
         tui_summary: Option<&TuiSummary>,
@@ -948,12 +965,20 @@ impl TaskOrchestrator {
         );
         let details = TaskDetails::new(&External::new(Arc::clone(&history_db)))?;
         let task_history = NxTaskHistory::new(&External::new(history_db))?;
-        let hashing = match (hasher, planner) {
-            (Some(hasher), Some(planner)) => Some(Arc::new(NativeHasher {
+        let hashing = match (hasher, planner, daemon, daemon_hashing) {
+            (Some(hasher), Some(planner), ..) => Some(Arc::new(NativeHasher {
                 hasher: hasher.clone(),
                 planner: planner.clone(),
                 graph: full_graph.clone(),
                 cwd: cwd.to_string_lossy().into_owned(),
+                details,
+            }) as Arc<dyn TaskHashing>),
+            (_, _, Some(daemon), Some(request)) => Some(Arc::new(DaemonHasher {
+                client: daemon.client(),
+                runner_options: request.runner_options,
+                task_graph: request.task_graph,
+                cwd: cwd.to_string_lossy().into_owned(),
+                ultracache_configurations_version: request.ultracache_configurations_version,
                 details,
             }) as Arc<dyn TaskHashing>),
             _ => None,

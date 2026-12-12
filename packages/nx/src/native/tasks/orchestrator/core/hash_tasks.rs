@@ -111,17 +111,24 @@ impl Orchestrator {
                 let hash = partial
                     .remove(id)
                     .ok_or_else(|| anyhow!("The native hasher returned no hash for {id}"))?;
-                let command = self.statics[t].command_hash.clone().unwrap_or_default();
                 if let Some(task_inputs) = hash.inputs {
                     inputs.push(TaskInputInfo {
                         task_id: id.to_string(),
                         inputs: task_inputs,
                     });
                 }
+                let (value, command) = match hash.command {
+                    Some(command) => (hash.value, command),
+                    None => {
+                        let command = self.statics[t].command_hash.clone().unwrap_or_default();
+                        // `createHashDetails`
+                        let value = hash_array(vec![Some(hash.value), Some(command.clone())]);
+                        (value, command)
+                    }
+                };
                 Ok(HashedTask {
                     task_id: id.to_string(),
-                    // `createHashDetails`
-                    value: hash_array(vec![Some(hash.value), Some(command.clone())]),
+                    value,
                     command,
                     details: hash.details,
                 })

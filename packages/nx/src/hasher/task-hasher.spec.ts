@@ -1,6 +1,7 @@
 import { NativeTaskHasherImpl } from './native-task-hasher-impl';
 import {
   DaemonBasedTaskHasher,
+  daemonHashingOf,
   expandNamedInput,
   expandSingleProjectInputs,
   filterUsingGlobPatterns,
@@ -61,6 +62,46 @@ describe('TaskHasher', () => {
         nativeHashingOf(
           inProcess(undefined, { ultracacheConfigurations: { commit: 'c' } })
         )
+      ).toBeNull();
+    });
+  });
+
+  describe('daemonHashingOf', () => {
+    const version = { commit: 'c', fetchedAt: 1 };
+    const daemonHasher = (nativeBinding?: () => unknown) =>
+      new DaemonBasedTaskHasher(
+        { nativeBinding } as any,
+        { runner: 'options' },
+        version
+      );
+
+    it("should give the native daemon client and the hasher's request", () => {
+      const client = {};
+      const expected = {
+        client,
+        runnerOptions: { runner: 'options' },
+        ultracacheConfigurationsVersion: version,
+      };
+      expect(daemonHashingOf(daemonHasher(() => client))).toEqual(expected);
+      const forwarder = { hashTask: vi.fn(), hashTasks: vi.fn() } as any;
+      expect(
+        daemonHashingOf(
+          forwardsTo(
+            forwarder,
+            daemonHasher(() => client)
+          )
+        )
+      ).toEqual(expected);
+    });
+
+    it('should leave other daemon clients and hashers to JS', () => {
+      expect(daemonHashingOf(daemonHasher())).toBeNull();
+      class Custom extends DaemonBasedTaskHasher {}
+      expect(
+        daemonHashingOf(new Custom({ nativeBinding: () => ({}) } as any, {}))
+      ).toBeNull();
+      expect(
+        daemonHashingOf(Object.create(InProcessTaskHasher.prototype))
       ).toBeNull();
     });
   });

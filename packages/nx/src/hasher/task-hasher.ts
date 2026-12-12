@@ -199,6 +199,17 @@ export class DaemonBasedTaskHasher implements TaskHasher {
     );
   }
 
+  nativeDaemonHashing() {
+    const client = this.daemonClient.nativeBinding?.();
+    return client
+      ? {
+          client,
+          runnerOptions: this.runnerOptions,
+          ultracacheConfigurationsVersion: this.ultracacheConfigurationsVersion,
+        }
+      : null;
+  }
+
   async hashTasksUpfront(
     tasks: Task[],
     taskGraph: TaskGraph,
@@ -229,16 +240,14 @@ export class DaemonBasedTaskHasher implements TaskHasher {
   }
 }
 
-/** Hashers that only forward to an in-process hasher, as `run-command`'s does */
-const forwarders = new WeakMap<TaskHasher, InProcessTaskHasher>();
+/** Hashers that only forward to another, as `run-command`'s does */
+const forwarders = new WeakMap<TaskHasher, TaskHasher>();
 
 export function forwardsTo<T extends TaskHasher>(
   forwarder: T,
   hasher: TaskHasher
 ): T {
-  if (hasher.constructor === InProcessTaskHasher) {
-    forwarders.set(forwarder, hasher as InProcessTaskHasher);
-  }
+  forwarders.set(forwarder, hasher);
   return forwarder;
 }
 
@@ -247,11 +256,18 @@ export function forwardsTo<T extends TaskHasher>(
  * Only the plain in-process hasher: a subclass may hash differently.
  */
 export function nativeHashingOf(hasher: TaskHasher) {
-  const inProcess =
-    hasher.constructor === InProcessTaskHasher
-      ? (hasher as InProcessTaskHasher)
-      : forwarders.get(hasher);
-  return inProcess?.nativeHashing() ?? null;
+  const inner = forwarders.get(hasher) ?? hasher;
+  return inner.constructor === InProcessTaskHasher
+    ? (inner as InProcessTaskHasher).nativeHashing()
+    : null;
+}
+
+/** The native daemon client and request behind `hasher`, when Rust can send it */
+export function daemonHashingOf(hasher: TaskHasher) {
+  const inner = forwarders.get(hasher) ?? hasher;
+  return inner.constructor === DaemonBasedTaskHasher
+    ? (inner as DaemonBasedTaskHasher).nativeDaemonHashing()
+    : null;
 }
 
 export class InProcessTaskHasher implements TaskHasher {
