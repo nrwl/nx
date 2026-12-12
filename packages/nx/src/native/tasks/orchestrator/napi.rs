@@ -486,8 +486,7 @@ fn run_graph(
 
 /// The connection `getDbConnection` gives JS
 fn db_connection(directory: PathBuf) -> Result<Arc<Mutex<NxDbConnection>>> {
-    let name = std::env::var("NX_DB_NAME").ok().filter(|n| !n.is_empty());
-    crate::native::db::shared_db_connection(directory, name)
+    crate::native::db::shared_db_connection(directory, None)
         .map_err(|e| Error::from_reason(e.to_string()))
 }
 
