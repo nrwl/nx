@@ -20,19 +20,21 @@ use crate::native::cache::cache::{
     CacheRestore, CachedOutputs, CachedResult, NxCache, TerminalOutputRecord,
 };
 use crate::native::cache::http_remote_cache::HttpRemoteCache;
+use crate::native::daemon::client::DaemonClient;
+use crate::native::daemon::error::DaemonClientError;
+use crate::native::daemon::messages::DaemonRequest;
 use crate::native::hasher::hash_array;
 use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
 use crate::native::tasks::task_history::NxTaskHistory;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate};
-use crate::native::workspace::outputs_tracking::OutputFile;
+use crate::native::workspace::outputs_tracking::{OutputFile, TaskOutputs};
 
 use super::graph::{EdgeKind, IndexedTaskGraph, PerTask, TaskIdx};
 use super::hashing::TaskHashing;
 use super::host::{
     CachedTask, ForkJson, HashedTask, Host, HostCalls, JsHandle, PostRun, PrintedTask,
-    RecordedOutputs, RemoteCacheKind, StatusUpdate, TaskResult, TaskStatus, TaskTimes,
-    TuiTaskStatus,
+    RemoteCacheKind, StatusUpdate, TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,
 };
 use super::life_cycles::{CommandEnd, EndedTask, now_ms};
 use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
@@ -57,7 +59,9 @@ use super::output::paint;
 use crate::native::tasks::executor_options::run_commands_options;
 pub use batch::BatchGraph;
 use caching::*;
-pub use caching::{LocalCache, RemoteCache, RemoteCacheSource, db_cache_enabled, logger_warn};
+pub use caching::{
+    LocalCache, OutputsDaemon, RemoteCache, RemoteCacheSource, db_cache_enabled, logger_warn,
+};
 use continuous::{ContinuousEntry, Readiness, ReadinessError, StopReason, gate};
 pub use continuous::{
     LaunchCheck, ProbeVerdict, ProducerReadyWhen, ProducerWait, ReadyWait, ReadyWhenInputs,
@@ -262,8 +266,6 @@ pub(super) struct State {
     pub(super) spawned: HashMap<TaskIdx, Rc<run_commands::SpawnedTask>>,
     /// From `init`: the remote cache, if any
     remote: Option<Remote>,
-    /// From `init`: the daemon checks and records outputs
-    daemon: bool,
     /// Files the cache wrote for each task, until the daemon records them
     output_files: HashMap<TaskIdx, Vec<OutputFile>>,
     /// Folds rendered for each batch id, which labels a re-run's fold
@@ -284,6 +286,8 @@ pub struct Orchestrator {
     http_cache_source: Option<RemoteCacheSource>,
     /// Without one, every task hashes through the host
     hashing: Option<Arc<dyn TaskHashing>>,
+    /// Checks and records outputs, where the daemon is on
+    daemon: Option<Rc<dyn OutputsDaemon>>,
     task_envs: Arc<TaskEnvs>,
     /// run-commands' `envFile`s, for plans made here
     pub(super) env_files: RefCell<DotEnvFiles>,
@@ -329,6 +333,7 @@ impl Orchestrator {
         cache: Arc<dyn LocalCache>,
         http_cache_source: Option<RemoteCacheSource>,
         hashing: Option<Arc<dyn TaskHashing>>,
+        daemon: Option<Rc<dyn OutputsDaemon>>,
     ) -> Rc<Self> {
         let schedule = TasksSchedule::new(
             Arc::clone(&graph),
@@ -353,6 +358,7 @@ impl Orchestrator {
             cache,
             http_cache_source,
             hashing,
+            daemon,
             task_envs: Arc::new(task_envs),
             env_files,
             fork_json: RefCell::default(),
@@ -672,11 +678,7 @@ impl Orchestrator {
                 );
             }
         }
-        {
-            let mut st = self.state.borrow_mut();
-            st.remote = remote;
-            st.daemon = data.daemon;
-        }
+        self.state.borrow_mut().remote = remote;
         self.schedule_next_tasks().await?;
         if self.config.tui_enabled {
             let timings = self.schedule.borrow().estimated_task_timings().clone();

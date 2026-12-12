@@ -137,6 +137,58 @@ pub trait RemoteCache {
 
 pub type RemoteCacheSource = Box<dyn Fn() -> Rc<dyn RemoteCache>>;
 
+/// The daemon's record of whose outputs are on disk
+pub trait OutputsDaemon {
+    /// Whether each entry's outputs are still its hash's
+    fn outputs_match(
+        &self,
+        entries: Vec<TaskOutputs>,
+    ) -> LocalBoxFuture<'static, anyhow::Result<Vec<bool>>>;
+    fn record_outputs(
+        &self,
+        entries: Vec<TaskOutputs>,
+    ) -> LocalBoxFuture<'static, anyhow::Result<()>>;
+}
+
+impl OutputsDaemon for DaemonClient {
+    fn outputs_match(
+        &self,
+        data: Vec<TaskOutputs>,
+    ) -> LocalBoxFuture<'static, anyhow::Result<Vec<bool>>> {
+        let client = self.clone();
+        on_daemon_runtime(async move {
+            let request = DaemonRequest::OutputsHashesMatchBatch { data };
+            client.request(request, None).await
+        })
+    }
+
+    fn record_outputs(
+        &self,
+        data: Vec<TaskOutputs>,
+    ) -> LocalBoxFuture<'static, anyhow::Result<()>> {
+        let client = self.clone();
+        on_daemon_runtime(async move {
+            let request = DaemonRequest::RecordOutputsHashBatch { data };
+            client.request_raw(request, None).await.map(drop)
+        })
+    }
+}
+
+/// On napi's runtime: the client's connection outlives this run's
+fn on_daemon_runtime<T: Send + 'static>(
+    request: impl std::future::Future<Output = Result<T, DaemonClientError>> + Send + 'static,
+) -> LocalBoxFuture<'static, anyhow::Result<T>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    napi::bindgen_prelude::spawn(async move {
+        let _ = tx.send(request.await);
+    });
+    async move {
+        let sent = rx.await;
+        Ok(sent.map_err(|_| anyhow!("The daemon request was dropped"))??)
+    }
+    .boxed_local()
+}
+
 /// On napi's multi-thread runtime, as packing and unpacking block
 impl RemoteCache for Arc<HttpRemoteCache> {
     fn retrieve(
@@ -416,33 +468,36 @@ impl Orchestrator {
         start: Option<(usize, &[TaskIdx])>,
     ) -> anyhow::Result<Vec<TaskResult>> {
         db_cache_enabled(self.config.color_supported, self.config.tui_enabled);
-        let daemon = self.state.borrow().daemon;
         let checks: Vec<usize> = (0..hits.len())
             .filter(|&i| hits[i].1.local.is_some() && !self.graph[hits[i].0].outputs.is_empty())
             .collect();
-        let matches = if start.is_some() || (daemon && !checks.is_empty()) {
-            let check: Vec<String> = if daemon {
-                checks.iter().map(|&i| self.id(hits[i].0)).collect()
-            } else {
-                vec![]
-            };
-            if let Some((group_id, schedule)) = start {
-                let hit_idxs: Vec<TaskIdx> = hits.iter().map(|(t, _)| *t).collect();
-                let now = self.start_life_cycle_tasks(&hit_idxs, group_id);
-                let calls = self.calls();
-                if !schedule.is_empty() {
-                    calls.schedule_tasks(&self.ids(schedule)).await?;
-                }
-                calls
-                    .start_tasks(&self.ids(&hit_idxs), group_id, now)
-                    .await?;
+        if let Some((group_id, schedule)) = start {
+            let hit_idxs: Vec<TaskIdx> = hits.iter().map(|(t, _)| *t).collect();
+            let now = self.start_life_cycle_tasks(&hit_idxs, group_id);
+            let calls = self.calls();
+            if !schedule.is_empty() {
+                calls.schedule_tasks(&self.ids(schedule)).await?;
             }
-            match check.is_empty() {
-                true => None,
-                false => self.calls().outputs_match(&check).await?,
+            calls
+                .start_tasks(&self.ids(&hit_idxs), group_id, now)
+                .await?;
+        }
+        let matches = match &self.daemon {
+            Some(daemon) if !checks.is_empty() => {
+                let entries = {
+                    let st = self.state.borrow();
+                    checks
+                        .iter()
+                        .map(|&i| TaskOutputs {
+                            outputs: self.graph[hits[i].0].outputs.clone(),
+                            hash: st.hashes[hits[i].0].clone().expect("a hit has a hash"),
+                            files: None,
+                        })
+                        .collect()
+                };
+                Some(daemon.outputs_match(entries).await?)
             }
-        } else {
-            None
+            _ => None,
         };
         // Copied unless the daemon says they are on disk already
         let copies: Vec<usize> = checks
@@ -460,7 +515,7 @@ impl Orchestrator {
                 })
                 .collect();
             let files = restore_outputs(&self.cache, entries).await?;
-            if daemon {
+            if self.daemon.is_some() {
                 let mut st = self.state.borrow_mut();
                 for (&i, files) in copies.iter().zip(files) {
                     if let Some(files) = files {
@@ -588,8 +643,8 @@ impl Orchestrator {
             })
             .await?;
             {
-                let mut st = self.state.borrow_mut();
-                if st.daemon {
+                if self.daemon.is_some() {
+                    let mut st = self.state.borrow_mut();
                     st.output_files.insert(t, written.files);
                 }
             }
