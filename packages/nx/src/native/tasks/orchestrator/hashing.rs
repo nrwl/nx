@@ -1,0 +1,284 @@
+use std::collections::{BTreeMap, HashMap};
+
+use serde_json::Value;
+
+use crate::native::daemon::client::DaemonClient;
+use crate::native::daemon::messages::{
+    DaemonRequest, SharedTaskEnvs, UltracacheConfigurationVersion,
+};
+use crate::native::ipc::value::DaemonValue;
+pub use crate::native::tasks::details::HashedTask as DetailsRow;
+use crate::native::tasks::details::TaskDetails;
+use crate::native::tasks::hash_planner::HashPlanner;
+use crate::native::tasks::task_hasher::{HashDetails, HashInputs, TaskHasher};
+use crate::native::tasks::types::TaskGraph;
+use crate::native::ultracache::UltracacheConfigurations;
+
+/// A task's hash as `TaskHasherImpl` returns it: before its command is folded
+/// in, unless `command` is set
+pub struct PartialHash {
+    pub value: String,
+    pub details: Value,
+    /// Only when asked for
+    pub inputs: Option<HashInputs>,
+    /// Set when `value` already folds in this `hashTaskCommand`, as the daemon's does
+    pub command: Option<String>,
+}
+
+/// Hashes tasks that have no custom hasher, off the JS thread
+pub trait TaskHashing: Send + Sync {
+    fn hash(
+        &self,
+        task_ids: Vec<String>,
+        envs: HashMap<String, HashMap<String, String>>,
+        collect_inputs: bool,
+    ) -> anyhow::Result<HashMap<String, PartialHash>>;
+
+    /// `TaskDetails.recordTaskDetails`, as JS's hasher records them
+    fn record_details(&self, tasks: Vec<DetailsRow>) -> anyhow::Result<()>;
+}
+
+/// `NativeTaskHasherImpl.hashTasks` with JS's hasher and planner, sharing their caches
+pub struct NativeHasher {
+    pub hasher: TaskHasher,
+    pub planner: HashPlanner,
+    /// `nativeTaskGraph(fullTaskGraph)`
+    pub graph: TaskGraph,
+    pub cwd: String,
+    /// The run's, which the planner plans from as `NativeTaskHasherImpl.plan` does
+    pub ultracache_configurations: Option<UltracacheConfigurations>,
+    /// `ultracacheEligibilityOptions`' `customHasherTaskIds`
+    pub custom_hasher_task_ids: Vec<String>,
+    /// `getTaskDetails()`'s, on the shared db
+    pub details: TaskDetails,
+}
+
+impl TaskHashing for NativeHasher {
+    fn hash(
+        &self,
+        task_ids: Vec<String>,
+        envs: HashMap<String, HashMap<String, String>>,
+        collect_inputs: bool,
+    ) -> anyhow::Result<HashMap<String, PartialHash>> {
+        let ids = task_ids.iter().map(String::as_str).collect();
+        let plans = self.planner.get_plans_internal(
+            ids,
+            &self.graph,
+            self.ultracache_configurations.as_ref(),
+            &self.custom_hasher_task_ids,
+        )?;
+        let hashes =
+            self.hasher
+                .hash_planned(&plans, envs, self.cwd.clone(), Some(collect_inputs))?;
+        hashes
+            .0
+            .iter()
+            .map(|entry| {
+                Ok((
+                    entry.key().clone(),
+                    partial_hash(entry.value(), collect_inputs)?,
+                ))
+            })
+            .collect()
+    }
+
+    fn record_details(&self, tasks: Vec<DetailsRow>) -> anyhow::Result<()> {
+        self.details.record_task_details(tasks)
+    }
+}
+
+/// `DaemonBasedTaskHasher.hashTasks` through the native daemon client
+pub struct DaemonHasher {
+    pub client: DaemonClient,
+    pub runner_options: DaemonValue,
+    /// `pruneTaskGraph(fullTaskGraph)`, which every request sends
+    pub task_graph: DaemonValue,
+    pub cwd: String,
+    pub ultracache_configurations_version: Option<UltracacheConfigurationVersion>,
+    /// `getTaskDetails()`'s, on the shared db
+    pub details: TaskDetails,
+}
+
+/// `Hash`, as the daemon answers `HASH_TASKS`
+#[derive(serde::Deserialize)]
+struct DaemonHash {
+    value: String,
+    details: DaemonHashDetails,
+    #[serde(default)]
+    inputs: Option<DaemonHashInputs>,
+}
+
+#[derive(serde::Deserialize)]
+struct DaemonHashDetails {
+    command: String,
+    nodes: Value,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DaemonHashInputs {
+    files: Vec<String>,
+    runtime: Vec<String>,
+    environment: Vec<String>,
+    dep_outputs: Vec<String>,
+    external: Vec<String>,
+}
+
+impl TaskHashing for DaemonHasher {
+    fn hash(
+        &self,
+        task_ids: Vec<String>,
+        envs: HashMap<String, HashMap<String, String>>,
+        collect_inputs: bool,
+    ) -> anyhow::Result<HashMap<String, PartialHash>> {
+        let all = self.task_graph.get("tasks");
+        let tasks = task_ids
+            .iter()
+            .map(|id| {
+                all.and_then(|tasks| tasks.get(id))
+                    .cloned()
+                    .ok_or_else(|| anyhow::anyhow!("The task graph has no task {id}"))
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        let request = DaemonRequest::HashTasks {
+            runner_options: self.runner_options.clone(),
+            task_envs: share_task_envs(envs),
+            tasks: DaemonValue::Array(tasks),
+            task_graph: self.task_graph.clone(),
+            cwd: self.cwd.clone(),
+            collect_inputs: Some(collect_inputs),
+            ultracache_configurations_version: self.ultracache_configurations_version.clone(),
+        };
+        // The client's socket belongs to napi's runtime
+        let client = self.client.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        napi::bindgen_prelude::spawn(async move {
+            let _ = tx.send(client.request::<Vec<DaemonHash>>(request, None).await);
+        });
+        let hashes = rx
+            .blocking_recv()
+            .map_err(|_| anyhow::anyhow!("The daemon's hashing was dropped"))??;
+        anyhow::ensure!(
+            hashes.len() == task_ids.len(),
+            "The daemon hashed {} tasks of {}",
+            hashes.len(),
+            task_ids.len()
+        );
+        Ok(task_ids
+            .into_iter()
+            .zip(hashes)
+            .map(|(id, hash)| {
+                let inputs = hash.inputs.map(|i| HashInputs {
+                    files: i.files,
+                    runtime: i.runtime,
+                    environment: i.environment,
+                    dep_outputs: i.dep_outputs,
+                    external: i.external,
+                });
+                let partial = PartialHash {
+                    value: hash.value,
+                    details: hash.details.nodes,
+                    inputs,
+                    command: Some(hash.details.command),
+                };
+                (id, partial)
+            })
+            .collect())
+    }
+
+    fn record_details(&self, tasks: Vec<DetailsRow>) -> anyhow::Result<()> {
+        self.details.record_task_details(tasks)
+    }
+}
+
+/// `shareTaskEnvs`: each distinct env is sent once
+fn share_task_envs(envs: HashMap<String, HashMap<String, String>>) -> SharedTaskEnvs {
+    let mut shared = SharedTaskEnvs::default();
+    let mut index_of: HashMap<BTreeMap<String, String>, u32> = HashMap::new();
+    for (task, env) in envs {
+        let sorted: BTreeMap<_, _> = env.clone().into_iter().collect();
+        let index = *index_of.entry(sorted).or_insert_with(|| {
+            shared.envs.push(env);
+            shared.envs.len() as u32 - 1
+        });
+        shared.env_index_by_task.insert(task, index);
+    }
+    shared
+}
+
+/// What `hashTasks` hands back for one task, as JSON
+fn partial_hash(hash: &HashDetails, collect_inputs: bool) -> anyhow::Result<PartialHash> {
+    let details = hash
+        .details
+        .iter()
+        .map(|(k, v)| (k.to_string(), Value::String(v.to_string())))
+        .collect::<serde_json::Map<_, _>>();
+    let inputs = collect_inputs.then(|| hash.inputs.clone());
+    Ok(PartialHash {
+        value: hash.value.clone(),
+        details: details.into(),
+        inputs,
+        command: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native::types::{SharedStr, SharedStrMap};
+    use serde_json::json;
+
+    fn details() -> HashDetails {
+        HashDetails {
+            value: "partial".into(),
+            details: SharedStrMap::from(HashMap::from([(
+                SharedStr::from("AllExternalDependencies".to_string()),
+                SharedStr::from("e".to_string()),
+            )])),
+            inputs: HashInputs {
+                files: vec!["a.ts".into()],
+                runtime: vec![],
+                environment: vec!["A".into()],
+                dep_outputs: vec!["dist/b/x.js".into()],
+                external: vec![],
+            },
+        }
+    }
+
+    #[test]
+    fn a_partial_hash_holds_the_details_and_the_inputs_as_js_reads_them() {
+        let hash = partial_hash(&details(), true).unwrap();
+        assert_eq!(hash.value, "partial");
+        assert_eq!(hash.details, json!({ "AllExternalDependencies": "e" }));
+        assert_eq!(
+            serde_json::to_value(hash.inputs).unwrap(),
+            json!({
+                "files": ["a.ts"],
+                "runtime": [],
+                "environment": ["A"],
+                "depOutputs": ["dist/b/x.js"],
+                "external": [],
+            })
+        );
+    }
+
+    #[test]
+    fn each_distinct_env_is_shared_once() {
+        let env = |v: &str| HashMap::from([("A".to_string(), v.to_string())]);
+        let shared = share_task_envs(HashMap::from([
+            ("a".to_string(), env("1")),
+            ("b".to_string(), env("2")),
+            ("c".to_string(), env("1")),
+        ]));
+        assert_eq!(shared.envs.len(), 2);
+        let index = |t: &str| shared.env_index_by_task[t] as usize;
+        assert_eq!(index("a"), index("c"));
+        assert_eq!(shared.envs[index("a")], env("1"));
+        assert_eq!(shared.envs[index("b")], env("2"));
+    }
+
+    #[test]
+    fn inputs_are_left_out_unless_asked_for() {
+        assert!(partial_hash(&details(), false).unwrap().inputs.is_none());
+    }
+}

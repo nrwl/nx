@@ -291,8 +291,18 @@ class CLIOutput {
         : chunk[chunk.length - 1] === 0x0a;
   }
 
+  /**
+   * Set while the native orchestrator writes the terminal: it alone knows
+   * where the cursor is.
+   *
+   * @internal
+   */
+  lineStartDelegate: (() => void) | undefined;
+
   private ensureLineStart() {
-    if (!this.atLineStart) {
+    if (this.lineStartDelegate) {
+      this.lineStartDelegate();
+    } else if (!this.atLineStart) {
       this.addNewline();
     }
   }

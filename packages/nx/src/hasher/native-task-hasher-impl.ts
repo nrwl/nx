@@ -11,13 +11,14 @@ import {
   ProjectGraph as NativeProjectGraph,
   NxWorkspaceFilesExternals,
   TaskHasher,
+  taskGraphReference,
+  hasTaskInputSubscribers,
 } from '../native';
 import type { IgnoredIndexReader } from '../native';
 import { transformProjectGraphForRust } from '../native/transform-objects';
 import type { TaskPlanningContext } from './task-planning-context';
 import { getRootTsConfigPath } from '../plugins/js/utils/typescript';
 import { pruneTaskGraph } from '../tasks-runner/prune-task-graph';
-import { getTaskIOService } from '../tasks-runner/task-io-service';
 import { readJsonFile } from '../utils/fileutils';
 import { ultracacheEligibilityOptions } from '../ultracache/overrides';
 import { PartialHash, TaskHasherImpl } from './task-hasher';
@@ -112,8 +113,7 @@ export class NativeTaskHasherImpl implements TaskHasherImpl {
     ultracacheConfigurations?: UltracacheConfigurations
   ): Promise<PartialHash[]> {
     const envs = perTaskEnvs as Record<string, Record<string, string>>;
-    const shouldCollectInputs =
-      collectInputs ?? getTaskIOService().hasTaskInputSubscribers();
+    const shouldCollectInputs = collectInputs ?? hasTaskInputSubscribers();
     const resolvedCwd = cwd ?? process.cwd();
     const hashes: Record<string, PartialHash> = {};
     let unplanned = tasks.map((t) => t.id);
@@ -156,14 +156,13 @@ export class NativeTaskHasherImpl implements TaskHasherImpl {
     taskGraph: TaskGraph,
     ultracacheConfigurations?: UltracacheConfigurations
   ) {
-    // N-API converts each task's result fields too, which the planner never reads.
-    const prunedGraph = pruneTaskGraph(taskGraph);
+    const graph = nativeTaskGraph(taskGraph);
     if (!ultracacheConfigurations) {
-      return this.planner.getPlansReference(taskIds, prunedGraph);
+      return this.planner.getPlansReference(taskIds, graph);
     }
     return this.planner.getPlansReference(
       taskIds,
-      prunedGraph,
+      graph,
       ultracacheConfigurations,
       ultracacheEligibilityOptions(this.projectGraph, taskGraph)
     );
@@ -187,8 +186,7 @@ export class NativeTaskHasherImpl implements TaskHasherImpl {
       taskIds: new Set(tasks.map((t) => t.id)),
       plans,
     };
-    const shouldCollectInputs =
-      collectInputs ?? getTaskIOService().hasTaskInputSubscribers();
+    const shouldCollectInputs = collectInputs ?? hasTaskInputSubscribers();
     return this.hasher.hashPlansUpfront(
       plans,
       perTaskEnvs as Record<string, Record<string, string>>,
@@ -196,6 +194,26 @@ export class NativeTaskHasherImpl implements TaskHasherImpl {
       shouldCollectInputs
     );
   }
+}
+
+const nativeTaskGraphs = new WeakMap<
+  TaskGraph,
+  ReturnType<typeof taskGraphReference>
+>();
+
+/**
+ * The graph converted for the planner once, not on every plan: a run plans
+ * each wave against the whole graph. Pruned first, since N-API would convert
+ * each task's result fields too, which the planner never reads.
+ */
+export function nativeTaskGraph(taskGraph: TaskGraph) {
+  const pruned = pruneTaskGraph(taskGraph);
+  let ref = nativeTaskGraphs.get(pruned);
+  if (!ref) {
+    ref = taskGraphReference(pruned);
+    nativeTaskGraphs.set(pruned, ref);
+  }
+  return ref;
 }
 
 /**

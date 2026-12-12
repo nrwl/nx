@@ -199,17 +199,20 @@ impl TaskInvocationTracker {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::native::db::connection::NxDbConnection;
     use rusqlite::Connection;
 
-    const ROOT_PID: u32 = 100;
+    pub(crate) const ROOT_PID: u32 = 100;
     /// Overrides hash of a task invoked with no overrides. The tracker treats
     /// the key as opaque, so any stable string stands in for a real hash.
     const NO_OVERRIDES: &str = "0";
 
-    fn tracker(db: &Arc<Mutex<NxDbConnection>>, ancestor_pids: Vec<u32>) -> TaskInvocationTracker {
+    pub(crate) fn tracker(
+        db: &Arc<Mutex<NxDbConnection>>,
+        ancestor_pids: Vec<u32>,
+    ) -> TaskInvocationTracker {
         TaskInvocationTracker {
             db: Arc::clone(db),
             root_pid: ROOT_PID,
@@ -217,7 +220,7 @@ mod tests {
         }
     }
 
-    fn in_memory_db() -> Arc<Mutex<NxDbConnection>> {
+    pub(crate) fn in_memory_db() -> Arc<Mutex<NxDbConnection>> {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(SCHEMA).unwrap();
         Arc::new(Mutex::new(NxDbConnection::new(conn)))

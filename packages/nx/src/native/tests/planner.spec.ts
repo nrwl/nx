@@ -1,4 +1,5 @@
 import { TempFs } from '../../internal-testing-utils/temp-fs';
+import { nativeTaskGraph } from '../../hasher/native-task-hasher-impl';
 import { rmSync, writeFileSync } from 'fs';
 import { createHash } from 'crypto';
 import { join } from 'path';
@@ -1465,7 +1466,10 @@ describe('task planner', () => {
           files.ignoredIndex
         );
         return hasher.hashPlans(
-          reorderedPlanner.getPlansReference(['app:build'], tasks),
+          reorderedPlanner.getPlansReference(
+            ['app:build'],
+            nativeTaskGraph(tasks)
+          ),
           { 'app:build': {} },
           tempFs.tempDir,
           true
@@ -1709,7 +1713,7 @@ describe('task planner', () => {
         files.ignoredIndex
       );
       return hasher.hashPlans(
-        planner.getPlansReference(['app:build'], tasks),
+        planner.getPlansReference(['app:build'], nativeTaskGraph(tasks)),
         { 'app:build': {} },
         tempFs.tempDir,
         true
@@ -2439,7 +2443,11 @@ describe('task planner', () => {
       );
       const hash = (handle: typeof legacy) =>
         hasher.hashPlans(
-          planner.getPlansReference(taskIds, taskGraph, handle),
+          planner.getPlansReference(
+            taskIds,
+            nativeTaskGraph(taskGraph),
+            handle
+          ),
           { 'parent:build': {}, 'child:build': {} },
           tempFs.tempDir,
           true

@@ -12,6 +12,9 @@ opt-level = "z"
 strip = "none"
 
 [dependencies]
+nx_dotenv = { path = "src/native/crates/dotenv" }
+nx_js_value = { path = "src/native/crates/js_value" }
+nx_json_schema = { path = "src/native/crates/json_schema" }
 tokio = { version = "1.44.0", features = [
   "sync",
   "macros",
@@ -44,6 +47,7 @@ napi = { version = "3.16.3", default-features = false, features = [
   "async",
   "chrono_date",
   "serde-json",
+  "object_indexmap",
 ] }
 napi-derive = '3.7.2'
 nom = '7.1.3'
@@ -72,7 +76,11 @@ sha2 = "0.10"
 xxhash-rust = { version = '0.8.5', features = ['xxh3', 'xxh64'] }
 vt100-ctt = { git = "https://github.com/JamesHenry/vt100-rust", rev = "b15dc3b0f7db94167a9c584f1d403899c0cc871d", default-features = false }
 serde = "1.0.219"
-serde_json = "1.0.140"
+# `float_roundtrip`: options from JS parse to the doubles JS holds
+serde_json = { version = "1.0.140", features = [
+  "float_roundtrip",
+  "raw_value",
+] }
 strum = { version = "0.28", features = ["derive"] }
 static_assertions = "1.1"
 wrap-ansi = "0.1"
@@ -85,7 +93,16 @@ winapi = { version = "0.3", features = [
   # and memory limits — Windows analog to the Linux cgroup detection.
   "jobapi",
   "jobapi2",
+  "handleapi",
+  "minwinbase",
+  # The native orchestrator's CreateProcessW
+  "namedpipeapi",
+  "processenv",
   "processthreadsapi",
+  "synchapi",
+  # Owner-only DACLs for the native orchestrator's named pipes
+  "sddl",
+  "securitybaseapi",
   "winbase",
   "winnt",
 ] }
@@ -103,7 +120,14 @@ uuid = "1"
 
 [target.'cfg(all(not(windows), not(target_family = "wasm")))'.dependencies]
 mio = "1.0"
-nix = { version = "0.30.0", features = ["fs", "process", "signal", "user"] }
+nix = { version = "0.30.0", features = [
+  "fs",
+  "net",
+  "poll",
+  "process",
+  "signal",
+  "user",
+] }
 
 # Used by the metrics collector to read sched_getaffinity directly, bypassing
 # std::thread::available_parallelism's floor-rounded cgroup quota handling.
@@ -111,7 +135,9 @@ nix = { version = "0.30.0", features = ["fs", "process", "signal", "user"] }
 libc = "0.2"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+fixedbitset = "0.5.7"
 hickory-resolver = "0.25"
+petgraph = { version = "0.8.3", default-features = false, features = ["std"] }
 tokio = { version = "1.44.0", features = ["net", "process"] }
 vte = "0.14"
 arboard = { version = "3.4.1", default-features = false, features = [
@@ -162,6 +188,7 @@ insta = "1.42.2"
 napi = { version = "3.16.3", default-features = false, features = [
   "dyn-symbols",
 ] }
+serde_json = { version = "1.0.140", features = ["raw_value"] }
 swc_ecma_parser = "45.1.5"
 swc_ecma_visit = "29.0.0"
 tempfile = "3.13.0"

@@ -148,6 +148,32 @@ impl NxTaskHistory {
     }
 }
 
+/// An in-memory history whose estimate for each task id is its timing
+#[cfg(test)]
+pub(crate) fn test_history(timings: &[(&str, f64)]) -> NxTaskHistory {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    rusqlite::vtab::array::load_module(&conn).unwrap();
+    conn.execute_batch(super::details::SCHEMA).unwrap();
+    conn.execute_batch(SCHEMA).unwrap();
+    for (id, ms) in timings {
+        let mut parts = id.splitn(3, ':');
+        let (project, target) = (parts.next().unwrap(), parts.next().unwrap());
+        conn.execute(
+            "INSERT INTO task_details (hash, project, target, configuration) VALUES (?1, ?2, ?3, ?4)",
+            params![id, project, target, parts.next()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO task_history (hash, status, code, start, end) VALUES (?1, 'success', 0, 0, ?2)",
+            params![id, *ms as i64],
+        )
+        .unwrap();
+    }
+    NxTaskHistory {
+        db: Arc::new(Mutex::new(NxDbConnection::new(conn))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

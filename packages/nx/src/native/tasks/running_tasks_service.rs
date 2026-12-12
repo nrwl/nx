@@ -45,7 +45,7 @@ impl TaskReadiness {
 static CLAIMED_TASKS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
 #[napi]
-struct RunningTasksService {
+pub(crate) struct RunningTasksService {
     db: Arc<Mutex<NxDbConnection>>,
     added_tasks: HashSet<String>,
 }

@@ -6,6 +6,7 @@ import { performance } from 'perf_hooks';
 import * as pc from 'picocolors';
 import { NxJsonConfiguration } from '../config/nx-json';
 import { ProjectGraph } from '../config/project-graph';
+import type { ProjectConfiguration } from '../config/workspace-json-project-json';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
 import { Task, TaskGraph } from '../config/task-graph';
 import type { DaemonClient } from '../daemon/client/daemon-client';
@@ -191,6 +192,14 @@ function createReadinessState(
 // each claim its service made, even one a later orchestrator has since retaken.
 let processRunningTasksService: RunningTasksService | undefined;
 
+export function getProcessRunningTasksService(): RunningTasksService | null {
+  return IS_WASM
+    ? null
+    : (processRunningTasksService ??= new RunningTasksService(
+        getLocalDbConnection()
+      ));
+}
+
 export class TaskOrchestrator {
   private taskDetails: TaskDetails | null = getTaskDetails();
   private cache: DbCache | Cache = getCache(this.options);
@@ -205,11 +214,7 @@ export class TaskOrchestrator {
     this.tuiEnabled
   );
 
-  private runningTasksService = !IS_WASM
-    ? (processRunningTasksService ??= new RunningTasksService(
-        getLocalDbConnection()
-      ))
-    : null;
+  private runningTasksService = getProcessRunningTasksService();
   private taskInvocationTracker = !IS_WASM
     ? new TaskInvocationTracker(
         getLocalDbConnection(),
@@ -2026,6 +2031,7 @@ export class TaskOrchestrator {
         );
       }
 
+      console.log(`Waiting for ${task.id} in another nx process`);
       const runningTask = new SharedRunningTask(
         this.runningTasksService,
         task.id
@@ -2928,37 +2934,12 @@ export class TaskOrchestrator {
   // region utils
 
   private async pipeOutputCapture(task: Task) {
-    try {
-      if (process.env.NX_NATIVE_COMMAND_RUNNER !== 'false') {
-        return true;
-      }
-
-      // The log probe reads the captured output. Read from the config, because
-      // the probe resolves against the env that depends on this
-      const readyWhen = getReadyWhenConfig(task, this.projectGraph);
-      if (
-        typeof readyWhen === 'object' &&
-        readyWhen &&
-        'logMatches' in readyWhen
-      ) {
-        return true;
-      }
-
-      // When TUI is enabled, we need to use pipe output capture to support
-      // progressive output streaming via the onOutput callback
-      if (this.tuiEnabled) {
-        return true;
-      }
-
-      const { schema } = getExecutorForTask(task, this.projects);
-
-      return (
-        schema.outputCapture === 'pipe' ||
-        process.env.NX_STREAM_OUTPUT === 'true'
-      );
-    } catch (e) {
-      return false;
-    }
+    return pipeOutputCapture(
+      task,
+      this.projectGraph,
+      this.projects,
+      this.tuiEnabled
+    );
   }
 
   private shouldCacheTaskResult(task: Task, code: number) {
@@ -3322,6 +3303,44 @@ export class TaskOrchestrator {
         entry.runningTask.kill();
       }
     }
+  }
+}
+
+export function pipeOutputCapture(
+  task: Task,
+  projectGraph: ProjectGraph,
+  projects: Record<string, ProjectConfiguration>,
+  tuiEnabled: boolean
+): boolean {
+  try {
+    if (process.env.NX_NATIVE_COMMAND_RUNNER !== 'false') {
+      return true;
+    }
+
+    // The log probe reads the captured output. Read from the config, because
+    // the probe resolves against the env that depends on this
+    const readyWhen = getReadyWhenConfig(task, projectGraph);
+    if (
+      typeof readyWhen === 'object' &&
+      readyWhen &&
+      'logMatches' in readyWhen
+    ) {
+      return true;
+    }
+
+    // When TUI is enabled, we need to use pipe output capture to support
+    // progressive output streaming via the onOutput callback
+    if (tuiEnabled) {
+      return true;
+    }
+
+    const { schema } = getExecutorForTask(task, projects);
+
+    return (
+      schema.outputCapture === 'pipe' || process.env.NX_STREAM_OUTPUT === 'true'
+    );
+  } catch (e) {
+    return false;
   }
 }
 

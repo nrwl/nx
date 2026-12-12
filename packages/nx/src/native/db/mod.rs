@@ -4,17 +4,66 @@ pub(crate) mod initialize;
 use crate::native::machine_id::get_machine_id;
 use crate::native::{db::connection::NxDbConnection, hasher::hash};
 use napi::bindgen_prelude::External;
+use std::collections::HashMap;
 use std::fs::{create_dir_all, read_dir, remove_file};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::{mem, process};
 use tracing::{trace, trace_span};
+
+type Connections = HashMap<(PathBuf, Option<String>), Arc<Mutex<NxDbConnection>>>;
+static CONNECTIONS: LazyLock<Mutex<Connections>> = LazyLock::new(Default::default);
+
+/// The process's one connection to a database, which JS and the native
+/// orchestrator share
+pub fn shared_db_connection(
+    directory: PathBuf,
+    db_name: Option<String>,
+) -> anyhow::Result<Arc<Mutex<NxDbConnection>>> {
+    let mut connections = CONNECTIONS.lock().unwrap_or_else(|e| e.into_inner());
+    let key = (directory, db_name);
+    if let Some(connection) = connections.get(&key) {
+        return Ok(Arc::clone(connection));
+    }
+    let connection = open_nx_db(&key.0, key.1.clone())?;
+    connections.insert(key, Arc::clone(&connection));
+    Ok(connection)
+}
+
+#[napi]
+pub fn get_db_connection(
+    directory: String,
+    db_name: Option<String>,
+) -> anyhow::Result<External<Arc<Mutex<NxDbConnection>>>> {
+    Ok(External::new(shared_db_connection(
+        directory.into(),
+        db_name,
+    )?))
+}
+
+/// Closes every connection `getDbConnection` opened; SQLite checkpoints the WAL
+/// when the last connection to a file closes
+#[napi]
+pub fn close_db_connections() -> anyhow::Result<()> {
+    let connections = mem::take(&mut *CONNECTIONS.lock().unwrap_or_else(|e| e.into_inner()));
+    for connection in connections.into_values() {
+        mem::take(&mut *connection.lock().unwrap_or_else(|e| e.into_inner())).close()?;
+    }
+    Ok(())
+}
 
 #[napi]
 pub fn connect_to_nx_db(
     cache_dir: PathBuf,
     db_name: Option<String>,
 ) -> anyhow::Result<External<Arc<Mutex<NxDbConnection>>>> {
+    Ok(External::new(open_nx_db(&cache_dir, db_name)?))
+}
+
+fn open_nx_db(
+    cache_dir: &Path,
+    db_name: Option<String>,
+) -> anyhow::Result<Arc<Mutex<NxDbConnection>>> {
     let mut db_file_name = db_name.unwrap_or_else(get_machine_id);
 
     if db_file_name.is_empty() {
@@ -23,7 +72,7 @@ pub fn connect_to_nx_db(
     }
 
     let db_path = cache_dir.join(format!("{}-v{}.db", db_file_name, initialize::DB_VERSION));
-    create_dir_all(&cache_dir)?;
+    create_dir_all(cache_dir)?;
 
     trace_span!("process", id = process::id()).in_scope(|| {
         trace!("Creating connection to {:?}", db_path);
@@ -35,9 +84,9 @@ pub fn connect_to_nx_db(
         initialize::unlock_file(&lock_file);
 
         // Clean up DB files from older schema versions
-        cleanup_stale_db_files(&cache_dir, &db_file_name);
+        cleanup_stale_db_files(cache_dir, &db_file_name);
 
-        Ok(External::new(Arc::new(Mutex::new(c))))
+        Ok(Arc::new(Mutex::new(c)))
     })
 }
 
@@ -105,4 +154,18 @@ pub fn close_db_connection(
 ) -> anyhow::Result<()> {
     let conn = mem::take(&mut *connection.lock().unwrap());
     conn.close()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shares_one_connection_per_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = |name: &str| shared_db_connection(dir.path().into(), Some(name.into())).unwrap();
+
+        assert!(Arc::ptr_eq(&open("a"), &open("a")));
+        assert!(!Arc::ptr_eq(&open("a"), &open("b")));
+    }
 }

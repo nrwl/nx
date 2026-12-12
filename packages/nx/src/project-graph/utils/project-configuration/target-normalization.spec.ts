@@ -360,6 +360,245 @@ describe('validateAndNormalizeProjectRootMap', () => {
     });
   });
 
+  describe('readyWhen validation', () => {
+    const readyWhenErrors = (
+      readyWhen: unknown,
+      sourceMaps: Record<string, Record<string, [string, string]>> = {}
+    ): string[] => {
+      try {
+        validateAndNormalizeProjectRootMap(
+          tempFs.tempDir,
+          {
+            'libs/a/ui': {
+              root: 'libs/a/ui',
+              name: 'a-ui',
+              targets: {
+                serve: {
+                  executor: 'nx:run-commands',
+                  continuous: true,
+                  readyWhen,
+                },
+              },
+            },
+          } as any,
+          {},
+          sourceMaps
+        );
+      } catch (e) {
+        expect(e).toBeInstanceOf(AggregateError);
+        const [inner] = (e as AggregateError).errors;
+        expect(inner.name).toEqual('WorkspaceValidityError');
+        expect(inner.message).toMatch(
+          /\nErrors detected in targets of project "a-ui":\n/
+        );
+        return inner.message.split('\n').slice(2);
+      }
+      return [];
+    };
+
+    it.each([
+      { url: 'http://localhost:4200' },
+      { port: 4200 },
+      { port: 0 },
+      { port: '4200' },
+      { port: 'auto', host: 'localhost' },
+      { command: 'curl -f http://localhost:4200' },
+      { logMatches: 'Listening' },
+      { logMatches: ['Listening', 'Compiled'] },
+      { signal: true },
+      { signal: true, timeout: 5000 },
+      { port: 4200, timeout: 5000, interval: 100 },
+      { port: 4200, timeout: null, interval: null, url: null },
+    ])('should accept %j', (readyWhen) => {
+      expect(readyWhenErrors(readyWhen)).toEqual([]);
+    });
+
+    it.each([undefined, null])('should accept readyWhen %j', (readyWhen) => {
+      expect(readyWhenErrors(readyWhen)).toEqual([]);
+    });
+
+    // Resolved values are checked when the task runs
+    it.each([
+      { url: '{env.SERVER_URL}' },
+      { url: 'http://localhost:{options.port ?? 4200}/health' },
+      { port: '{options.port ?? env.PORT ?? 4200}', host: '{options.host}' },
+      { command: 'curl -f {options.url}' },
+      { logMatches: ['{projectName} ready'] },
+    ])('should accept placeholders in %j', (readyWhen) => {
+      expect(readyWhenErrors(readyWhen)).toEqual([]);
+    });
+
+    // A spread with no base to resolve against survives merging
+    it('should accept the spread token as a key', () => {
+      expect(readyWhenErrors({ '...': true, port: 4200 })).toEqual([]);
+    });
+
+    it('should reject two probes', () => {
+      expect(
+        readyWhenErrors({ url: 'http://localhost:4200', port: 4200 })
+      ).toEqual([
+        '- Target "serve" in project "a-ui" has an invalid "readyWhen": expected exactly one of "url", "port", "command", "logMatches", "signal".',
+      ]);
+    });
+
+    it.each([{}, { timeout: 5000 }, { '...': true, timeout: 5000 }])(
+      'should reject no probe in %j',
+      (readyWhen) => {
+        expect(readyWhenErrors(readyWhen)).toEqual([
+          expect.stringMatching(/expected exactly one of "url"/),
+        ]);
+      }
+    );
+
+    it.each([
+      [true, 'expected an object'],
+      ['http://localhost:4200', 'expected an object'],
+      [{ url: 4200 }, '"url" must be an http or https URL'],
+      [{ url: '' }, '"url" must be an http or https URL'],
+      [{ port: true }, '"port" must be an integer from 0 to 65535, or "auto"'],
+      [{ port: 70000 }, '"port" must be an integer from 0 to 65535, or "auto"'],
+      [
+        { port: 4200.5 },
+        '"port" must be an integer from 0 to 65535, or "auto"',
+      ],
+      [{ port: 4200, host: 127 }, '"host" must be a non-empty string'],
+      [{ port: 4200, host: '' }, '"host" must be a non-empty string'],
+      [{ command: ['curl'] }, '"command" must be a non-empty string'],
+      [{ command: '' }, '"command" must be a non-empty string'],
+      [
+        { logMatches: [] },
+        '"logMatches" must be a non-empty string or an array of them',
+      ],
+      [
+        { logMatches: ['ready', 1] },
+        '"logMatches" must be a non-empty string or an array of them',
+      ],
+      [{ signal: false }, '"signal" must be true'],
+      [{ signal: 'yes' }, '"signal" must be true'],
+      [{ signal: true, interval: 100 }, '"interval" is not used by "signal"'],
+      [{ port: 4200, timeout: '5s' }, '"timeout" must be an integer from 1'],
+      [{ port: 4200, timeout: 0 }, '"timeout" must be an integer from 1'],
+      [
+        { port: 4200, timeout: 2_147_483_648 },
+        '"timeout" must be an integer from 1',
+      ],
+      [{ port: 4200, interval: -1 }, '"interval" must be an integer from 1'],
+    ])('should reject %j', (readyWhen, reason) => {
+      expect(readyWhenErrors(readyWhen)).toEqual([
+        expect.stringContaining(
+          `Target "serve" in project "a-ui" has an invalid "readyWhen": ${reason}`
+        ),
+      ]);
+    });
+
+    it('should report every reason', () => {
+      expect(
+        readyWhenErrors({ url: 7, timeout: 'never', interval: 0 })
+      ).toEqual([
+        expect.stringContaining('"timeout" must be an integer'),
+        expect.stringContaining('"interval" must be an integer'),
+        expect.stringContaining('"url" must be an http or https URL'),
+      ]);
+    });
+
+    it.each([
+      [
+        { 'targets.serve.readyWhen': ['libs/a/ui/project.json', 'nx/core'] },
+        '(defined in libs/a/ui/project.json)',
+      ],
+      [
+        { 'targets.serve': [undefined, '@nx/vite/plugin'] },
+        '(defined by @nx/vite/plugin)',
+      ],
+    ])('should name where it came from', (projectSourceMaps, origin) => {
+      expect(
+        readyWhenErrors({ signal: false }, {
+          'libs/a/ui': projectSourceMaps,
+        } as any)
+      ).toEqual([
+        `- Target "serve" in project "a-ui" ${origin} has an invalid "readyWhen": "signal" must be true.`,
+      ]);
+    });
+
+    describe('through the real merge pipeline', () => {
+      const merge = async (
+        readyWhen: unknown,
+        targetDefaults: NxJsonConfiguration['targetDefaults'],
+        continuous = true
+      ) => {
+        const { mergeCreateNodesResults } =
+          await import('../project-configuration-utils');
+        const errors: Error[] = [];
+        const serve: Record<string, unknown> = {
+          executor: 'nx:run-commands',
+          continuous,
+        };
+        if (readyWhen !== undefined) {
+          serve.readyWhen = readyWhen;
+        }
+        // project.json is a default plugin, so target defaults sit under it
+        const { projectRootMap } = mergeCreateNodesResults(
+          [],
+          [
+            [
+              [
+                'nx/core/project-json',
+                'libs/a/ui/project.json',
+                {
+                  projects: {
+                    'libs/a/ui': {
+                      name: 'a-ui',
+                      root: 'libs/a/ui',
+                      targets: { serve },
+                    },
+                  },
+                },
+              ],
+            ],
+          ] as any,
+          { targetDefaults },
+          tempFs.tempDir,
+          errors
+        );
+        return {
+          readyWhen: projectRootMap['libs/a/ui']?.targets?.serve?.readyWhen,
+          errors: errors.map((e) => e.message),
+        };
+      };
+
+      it('should report a readyWhen from targetDefaults against nx.json', async () => {
+        const { errors } = await merge(undefined, {
+          serve: { readyWhen: { url: 'http://localhost:4200', port: 4200 } },
+        });
+        expect(errors).toEqual([
+          expect.stringContaining(
+            'Target "serve" in project "a-ui" (defined in nx.json#targetDefaults.serve) has an invalid "readyWhen": expected exactly one of'
+          ),
+        ]);
+      });
+
+      it('should not validate the readyWhen of a target that is not continuous', async () => {
+        const { errors } = await merge(
+          undefined,
+          { serve: { readyWhen: { '...': true, timeout: 5000 } } },
+          false
+        );
+        expect(errors).toEqual([]);
+      });
+
+      it('should validate the merged readyWhen', async () => {
+        const result = await merge(
+          { '...': true, timeout: 5000 },
+          { serve: { readyWhen: { port: 4200 } } }
+        );
+        expect(result).toEqual({
+          readyWhen: { port: 4200, timeout: 5000 },
+          errors: [],
+        });
+      });
+    });
+  });
+
   it('should fall back to the folder name when project.json cannot be parsed', () => {
     tempFs.createFilesSync({
       'libs/a/ui/project.json': 'not json',

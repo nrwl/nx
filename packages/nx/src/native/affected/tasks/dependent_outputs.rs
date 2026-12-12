@@ -569,6 +569,7 @@ mod tests {
             ..Default::default()
         };
         let project = |root: &str, reads_outputs: bool| Project {
+            target_groups: None,
             root: root.into(),
             named_inputs: None,
             tags: None,
@@ -595,15 +596,18 @@ mod tests {
                     (ui.id.clone(), vec![]),
                 ]),
                 continuous_dependencies: HashMap::new(),
-                tasks: HashMap::from([(app.id.clone(), app), (ui.id.clone(), ui)]),
+                tasks: indexmap::IndexMap::from([(app.id.clone(), app), (ui.id.clone(), ui)]),
             }
         };
         let planner = HashPlanner::new(
-            NxJson { named_inputs: None },
+            NxJson {
+                named_inputs: None,
+                max_cache_size: None,
+            },
             &External::new(Arc::new(graph)),
         );
         let plans = planner
-            .get_plans_internal(vec!["app:build", "ui:build"], graph_of_tasks(), None, &[])
+            .get_plans_internal(vec!["app:build", "ui:build"], &graph_of_tasks(), None, &[])
             .unwrap();
         let e = compute_dependent_output_edges(&plans, &graph_of_tasks());
         assert_eq!(e["app:build"], strings(&["ui:build"]));

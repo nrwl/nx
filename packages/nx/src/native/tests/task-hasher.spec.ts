@@ -1,6 +1,7 @@
 import { TempFs } from '../../internal-testing-utils/temp-fs';
 import { ProjectGraphBuilder } from '../../project-graph/project-graph-builder';
 import { createTaskGraph } from '../../tasks-runner/create-task-graph';
+import { nativeTaskGraph } from '../../hasher/native-task-hasher-impl';
 import { toRustProjectGraph } from '../transform-objects';
 import {
   HashPlanner,
@@ -87,7 +88,7 @@ describe('task hash result conversion and assembly', () => {
     );
     const hash = (selected: string[], collect: boolean, env = envs) =>
       hasher.hashPlans(
-        planner.getPlansReference(selected, tasks),
+        planner.getPlansReference(selected, nativeTaskGraph(tasks)),
         env,
         tempFs.tempDir,
         collect
@@ -286,7 +287,7 @@ describe('nx:run-script bodies', () => {
     );
     const id = 'app:build';
     return hasher.hashPlans(
-      planner.getPlansReference([id], tasks),
+      planner.getPlansReference([id], nativeTaskGraph(tasks)),
       { [id]: {} },
       tempFs.tempDir,
       true

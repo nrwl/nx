@@ -1,15 +1,16 @@
+import type { Task } from '../config/task-graph';
+import type { TaskPidUpdate } from '../native';
+import { getTaskIOService } from './task-io-service';
 import {
-  getTaskIOService,
+  hasTaskInputSubscribers,
+  notifyTaskInputs,
+  notifyTaskOutputs,
   registerTaskProcessStart,
-  TaskPidUpdate,
-} from './task-io-service';
-import { getProcessMetricsService } from './process-metrics-service';
+} from '../native';
 
 describe('registerTaskProcessStart', () => {
-  // The service is a singleton with no unsubscribe, so one subscription for
-  // the file; re-subscribing per test would multiply every notification.
+  // Subscribers have no unsubscribe, so one subscription for the file
   const updates: TaskPidUpdate[] = [];
-  let registerTaskProcess: ReturnType<typeof vi.spyOn>;
 
   beforeAll(() =>
     getTaskIOService().subscribeToTaskPids((update) => updates.push(update))
@@ -17,17 +18,16 @@ describe('registerTaskProcessStart', () => {
 
   beforeEach(() => {
     updates.length = 0;
-    registerTaskProcess = vi
-      .spyOn(getProcessMetricsService(), 'registerTaskProcess')
-      .mockImplementation(() => {});
   });
 
-  afterEach(() => registerTaskProcess.mockRestore());
+  it('notifies PID subscribers unless the task opted out of ultracache', () => {
+    registerTaskProcessStart(
+      { id: 'proj:disabled', ultracache: { mode: 'off' } },
+      200
+    );
+    registerTaskProcessStart({ id: 'proj:tracked' }, 201);
 
-  it('notifies PID subscribers for a task without a ultracache configuration', () => {
-    registerTaskProcessStart({ id: 'proj:tracked' }, 100);
-
-    expect(updates).toEqual([{ taskId: 'proj:tracked', pid: 100 }]);
+    expect(updates).toEqual([{ taskId: 'proj:tracked', pid: 201 }]);
   });
 
   // Every mode but `off` records, so an on-only gate would pass the no-mode
@@ -45,37 +45,26 @@ describe('registerTaskProcessStart', () => {
   );
 
   it('notifies PID subscribers for an ultracache configuration with no mode', () => {
-    registerTaskProcessStart(
-      { id: 'proj:ignores-only', ultracache: { ignoreReads: ['tmp/**'] } },
-      300
-    );
+    const task: Pick<Task, 'id' | 'ultracache'> = {
+      id: 'proj:ignores-only',
+      ultracache: { ignoreReads: ['tmp/**'] },
+    };
+    registerTaskProcessStart(task, 300);
 
     expect(updates).toEqual([{ taskId: 'proj:ignores-only', pid: 300 }]);
   });
 
-  it('suppresses PID updates for a task whose ultracache mode is off', () => {
+  it('notifies PID subscribers for a mode it does not know', () => {
     registerTaskProcessStart(
-      { id: 'proj:disabled', ultracache: { mode: 'off' } },
-      200
-    );
-    registerTaskProcessStart({ id: 'proj:other' }, 201);
-
-    expect(updates).toEqual([{ taskId: 'proj:other', pid: 201 }]);
-  });
-
-  // The opt-out covers reporting only. Cleanup, kill-on-exit and orphan reaping
-  // all run off the metrics service, so it must see every process.
-  it('registers metrics for a task whose ultracache is disabled', () => {
-    registerTaskProcessStart(
-      { id: 'proj:disabled', ultracache: { mode: 'off' } },
-      200
+      { id: 'proj:unknown', ultracache: { mode: 'later' as never } },
+      300
     );
 
-    expect(registerTaskProcess).toHaveBeenCalledWith('proj:disabled', 200);
+    expect(updates).toEqual([{ taskId: 'proj:unknown', pid: 300 }]);
   });
 
-  // The decision travels with the task, so one run's opt-out cannot leak into
-  // another task that happens to reuse the id.
+  // The decision travels with the call, so one run's opt-out cannot leak into
+  // another task that reuses the id.
   it('decides per call rather than remembering a task id', () => {
     registerTaskProcessStart(
       { id: 'proj:same', ultracache: { mode: 'off' } },
@@ -84,5 +73,36 @@ describe('registerTaskProcessStart', () => {
     registerTaskProcessStart({ id: 'proj:same' }, 401);
 
     expect(updates).toEqual([{ taskId: 'proj:same', pid: 401 }]);
+  });
+});
+
+describe('task IO subscribers', () => {
+  const inputs = {
+    files: ['a.ts'],
+    runtime: [],
+    environment: ['A'],
+    depOutputs: [],
+    external: [],
+  };
+
+  it('hear inputs and outputs before the notify returns, past one that throws', () => {
+    const io = getTaskIOService();
+    expect(hasTaskInputSubscribers()).toBe(false);
+    const heard: unknown[] = [];
+    io.subscribeToTaskInputs(() => {
+      throw new Error('a subscriber failed');
+    });
+    // `push` returns a value, which Rust ignores too
+    io.subscribeToTaskInputs((info) => heard.push(info));
+    io.subscribeToTaskOutputs((update) => heard.push(update));
+
+    notifyTaskInputs('proj:build', inputs);
+    notifyTaskOutputs('proj:build', ['dist/proj']);
+
+    expect(hasTaskInputSubscribers()).toBe(true);
+    expect(heard).toEqual([
+      { taskId: 'proj:build', inputs },
+      { taskId: 'proj:build', outputs: ['dist/proj'] },
+    ]);
   });
 });

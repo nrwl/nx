@@ -2352,6 +2352,7 @@ dependencies = [
  "chrono",
  "ctor",
  "futures",
+ "indexmap",
  "libc",
  "napi-build",
  "napi-sys",
@@ -2445,6 +2446,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases 0.2.1",
  "libc",
+ "memoffset",
 ]
 
 [[package]]
@@ -2589,6 +2591,7 @@ dependencies = [
  "crossterm",
  "dashmap",
  "dunce",
+ "fixedbitset 0.5.7",
  "flate2",
  "fs4",
  "fs_extra",
@@ -2612,8 +2615,12 @@ dependencies = [
  "nix 0.30.1",
  "nom 7.1.3",
  "notify",
+ "nx_dotenv",
+ "nx_js_value",
+ "nx_json_schema",
  "once_cell",
  "parking_lot",
+ "petgraph",
  "portable-pty",
  "rand 0.9.5",
  "ratatui",
@@ -2657,6 +2664,34 @@ dependencies = [
  "winres",
  "wrap-ansi",
  "xxhash-rust",
+]
+
+[[package]]
+name = "nx_dotenv"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "nx_js_value",
+ "regex-automata",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "nx_js_value"
+version = "0.1.0"
+dependencies = [
+ "ryu",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "nx_json_schema"
+version = "0.1.0"
+dependencies = [
+ "nx_js_value",
+ "regress",
 ]
 
 [[package]]
@@ -3500,6 +3535,15 @@ name = "regex-syntax"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a96887878f22d7bad8a3b6dc5b7440e0ada9a245242924394987b21cf2210a4c"
+
+[[package]]
+name = "regress"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32eef8b209c3c1c15dbad02c1f30f9539f00dc7253e0cbcdaae442a50a09d7c1"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "rend"

@@ -33,9 +33,6 @@ vi.mock('../native', async (importOriginal) => ({
 }));
 vi.mock('../utils/db-connection', () => ({ getDbConnection: () => 'db' }));
 vi.mock('../config/nx-json', () => ({ readNxJson: () => ({}) }));
-vi.mock('./task-io-service', () => ({
-  getTaskIOService: () => ({ notifyTaskOutputs: vi.fn() }),
-}));
 vi.mock('../utils/output', () => ({
   output: { warn: vi.fn(), error: vi.fn(), note: vi.fn() },
 }));
@@ -152,6 +149,13 @@ describe('remote cache failures', () => {
 
 describe('cache', () => {
   describe('parseMaxCacheSize', () => {
+    it('should read other values as their string', () => {
+      expect(parseMaxCacheSize(['10KB'] as any)).toEqual(10 * 1024);
+      expect(() => parseMaxCacheSize(true as any)).toThrow(
+        'Invalid max cache size specified in nx.json: true.'
+      );
+    });
+
     it('should support numerical byte values', () => {
       expect(parseMaxCacheSize('0')).toEqual(0);
       expect(parseMaxCacheSize(0)).toEqual(0);

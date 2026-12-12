@@ -7,12 +7,18 @@ pub(crate) mod plan;
 mod plan_memo;
 mod recorded_globs;
 pub mod task_hasher;
+pub mod task_io;
 pub mod types;
 pub(crate) mod ultracache_eligibility;
 mod utils;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod details;
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod executor_options;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod orchestrator;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod readiness;
 #[cfg(not(target_arch = "wasm32"))]

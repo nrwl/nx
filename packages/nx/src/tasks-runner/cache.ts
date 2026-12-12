@@ -12,7 +12,9 @@ import {
   CachedResult as NativeCacheResult,
   NxCache,
   getDefaultMaxCacheSize,
+  parseMaxCacheSize as nativeParseMaxCacheSize,
   sweepBatchOutputs as nativeSweepBatchOutputs,
+  notifyTaskOutputs,
 } from '../native';
 import {
   NxCloudClientUnavailableError,
@@ -31,7 +33,6 @@ import {
   RemoteCache,
   RemoteCacheV2,
 } from './default-tasks-runner';
-import { getTaskIOService } from './task-io-service';
 import { handleImport } from '../utils/handle-import';
 import { resolveInstalledPackage } from '../utils/installation-directory';
 import { getTaskHash } from './utils';
@@ -310,8 +311,8 @@ export class DbCache {
       async () => this.cache.put(hash, terminalOutput, outputs, code)
     );
 
-    // Notify TaskIOService of actual output files
-    getTaskIOService().notifyTaskOutputs(task.id, expandedOutputs);
+    // Notify task IO subscribers of actual output files
+    notifyTaskOutputs(task.id, expandedOutputs);
 
     if (outputsBelowALink.length > 0) {
       output.warn({
@@ -374,121 +375,8 @@ export class DbCache {
       return this.remoteCachePromise;
     }
 
-    this.remoteCachePromise = this._getRemoteCache();
+    this.remoteCachePromise = loadRemoteCache(this.options);
     return this.remoteCachePromise;
-  }
-
-  private async _getRemoteCache(): Promise<RemoteCacheV2 | null> {
-    if (this.options.skipRemoteCache) {
-      output.warn({
-        title: 'Remote Cache Disabled',
-        bodyLines: [
-          'Nx will continue running, but nothing will be written or read from the remote cache.',
-        ],
-      });
-      return null;
-    }
-
-    const nxJson = readNxJson();
-    if (isNxCloudUsed(nxJson)) {
-      const options = getCloudOptions();
-      try {
-        const { nxCloudClient } = await verifyOrUpdateNxCloudClient(options);
-        if (nxCloudClient.getRemoteCache) {
-          return nxCloudClient.getRemoteCache();
-        } else if (this.options.nxCloudRemoteCache) {
-          // old nx cloud instance
-          return await RemoteCacheV2.fromCacheV1(
-            this.options.nxCloudRemoteCache
-          );
-        }
-      } catch (e) {
-        if (e instanceof NxCloudClientUnavailableError) {
-          output.warn({
-            title:
-              'No existing Nx Cloud client and failed to download new version.',
-            bodyLines: [
-              'Nx will continue running, but nothing will be written or read from the remote cache.',
-            ],
-          });
-        } else {
-          throw e;
-        }
-      }
-    }
-
-    return (
-      (await this.getS3Cache()) ??
-      (await this.getSharedCache()) ??
-      (await this.getGcsCache()) ??
-      (await this.getAzureCache()) ??
-      this.getHttpCache() ??
-      null
-    );
-  }
-
-  private async getS3Cache(): Promise<RemoteCacheV2 | null> {
-    const cache = await this.resolveRemoteCache('@nx/s3-cache');
-    if (cache) return cache;
-    return this.resolveRemoteCache('@nx/powerpack-s3-cache');
-  }
-
-  private async getSharedCache(): Promise<RemoteCacheV2 | null> {
-    const cache = await this.resolveRemoteCache('@nx/shared-fs-cache');
-    if (cache) return cache;
-    return this.resolveRemoteCache('@nx/powerpack-shared-fs-cache');
-  }
-
-  private async getGcsCache(): Promise<RemoteCacheV2 | null> {
-    const cache = await this.resolveRemoteCache('@nx/gcs-cache');
-    if (cache) return cache;
-    return this.resolveRemoteCache('@nx/powerpack-gcs-cache');
-  }
-
-  private async getAzureCache(): Promise<RemoteCacheV2 | null> {
-    const cache = await this.resolveRemoteCache('@nx/azure-cache');
-    if (cache) return cache;
-    return this.resolveRemoteCache('@nx/powerpack-azure-cache');
-  }
-
-  private getHttpCache(): RemoteCacheV2 | null {
-    if (process.env.NX_SELF_HOSTED_REMOTE_CACHE_SERVER) {
-      if (IS_WASM) {
-        logger.warn(
-          'The HTTP remote cache is not yet supported in the wasm build of Nx.'
-        );
-        return null;
-      }
-      // The cache request runs in Rust (reqwest), which honors
-      // NODE_TLS_REJECT_UNAUTHORIZED but bypasses Node's TLS stack, so Node's own
-      // insecure-TLS warning never fires for it. Re-emit Node's warning here.
-      if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') {
-        process.emitWarning(
-          "Setting the NODE_TLS_REJECT_UNAUTHORIZED environment variable to '0' makes TLS connections and HTTPS requests insecure by disabling certificate verification."
-        );
-      }
-      return new HttpRemoteCache();
-    }
-    return null;
-  }
-
-  private async resolveRemoteCache(pkg: string): Promise<RemoteCacheV2 | null> {
-    let getRemoteCache = null;
-    try {
-      getRemoteCache = (await handleImport(this.resolvePackage(pkg)))
-        .getRemoteCache;
-    } catch {
-      return null;
-    }
-    return getRemoteCache();
-  }
-
-  private resolvePackage(pkg: string) {
-    return resolveInstalledPackage(pkg, [
-      process.cwd(),
-      workspaceRoot,
-      __dirname,
-    ]);
   }
 
   private assertCacheIsValid() {
@@ -511,6 +399,120 @@ export class DbCache {
       });
     }
   }
+}
+
+/** The remote cache Nx is set up with, if any */
+export async function loadRemoteCache(options: {
+  nxCloudRemoteCache: RemoteCache | null | undefined;
+  skipRemoteCache?: boolean;
+}): Promise<RemoteCacheV2 | null> {
+  if (options.skipRemoteCache) {
+    output.warn({
+      title: 'Remote Cache Disabled',
+      bodyLines: [
+        'Nx will continue running, but nothing will be written or read from the remote cache.',
+      ],
+    });
+    return null;
+  }
+
+  const nxJson = readNxJson();
+  if (isNxCloudUsed(nxJson)) {
+    const cloudOptions = getCloudOptions();
+    try {
+      const { nxCloudClient } = await verifyOrUpdateNxCloudClient(cloudOptions);
+      if (nxCloudClient.getRemoteCache) {
+        return nxCloudClient.getRemoteCache();
+      } else if (options.nxCloudRemoteCache) {
+        // old nx cloud instance
+        return await RemoteCacheV2.fromCacheV1(options.nxCloudRemoteCache);
+      }
+    } catch (e) {
+      if (e instanceof NxCloudClientUnavailableError) {
+        output.warn({
+          title:
+            'No existing Nx Cloud client and failed to download new version.',
+          bodyLines: [
+            'Nx will continue running, but nothing will be written or read from the remote cache.',
+          ],
+        });
+      } else {
+        throw e;
+      }
+    }
+  }
+
+  return (
+    (await getS3Cache()) ??
+    (await getSharedCache()) ??
+    (await getGcsCache()) ??
+    (await getAzureCache()) ??
+    getHttpCache() ??
+    null
+  );
+}
+
+async function getS3Cache(): Promise<RemoteCacheV2 | null> {
+  const cache = await resolveRemoteCache('@nx/s3-cache');
+  if (cache) return cache;
+  return resolveRemoteCache('@nx/powerpack-s3-cache');
+}
+
+async function getSharedCache(): Promise<RemoteCacheV2 | null> {
+  const cache = await resolveRemoteCache('@nx/shared-fs-cache');
+  if (cache) return cache;
+  return resolveRemoteCache('@nx/powerpack-shared-fs-cache');
+}
+
+async function getGcsCache(): Promise<RemoteCacheV2 | null> {
+  const cache = await resolveRemoteCache('@nx/gcs-cache');
+  if (cache) return cache;
+  return resolveRemoteCache('@nx/powerpack-gcs-cache');
+}
+
+async function getAzureCache(): Promise<RemoteCacheV2 | null> {
+  const cache = await resolveRemoteCache('@nx/azure-cache');
+  if (cache) return cache;
+  return resolveRemoteCache('@nx/powerpack-azure-cache');
+}
+
+function getHttpCache(): RemoteCacheV2 | null {
+  if (process.env.NX_SELF_HOSTED_REMOTE_CACHE_SERVER) {
+    if (IS_WASM) {
+      logger.warn(
+        'The HTTP remote cache is not yet supported in the wasm build of Nx.'
+      );
+      return null;
+    }
+    // The cache request runs in Rust (reqwest), which honors
+    // NODE_TLS_REJECT_UNAUTHORIZED but bypasses Node's TLS stack, so Node's own
+    // insecure-TLS warning never fires for it. Re-emit Node's warning here.
+    if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') {
+      process.emitWarning(
+        "Setting the NODE_TLS_REJECT_UNAUTHORIZED environment variable to '0' makes TLS connections and HTTPS requests insecure by disabling certificate verification."
+      );
+    }
+    return new HttpRemoteCache();
+  }
+  return null;
+}
+
+async function resolveRemoteCache(pkg: string): Promise<RemoteCacheV2 | null> {
+  let getRemoteCache = null;
+  try {
+    getRemoteCache = (await handleImport(resolvePackage(pkg))).getRemoteCache;
+  } catch {
+    return null;
+  }
+  return getRemoteCache();
+}
+
+function resolvePackage(pkg: string) {
+  return resolveInstalledPackage(pkg, [
+    process.cwd(),
+    workspaceRoot,
+    __dirname,
+  ]);
 }
 
 /**
@@ -829,7 +831,7 @@ export class Cache {
  * implementation, which carry no napi code — is treated as recoverable. Losing
  * the cache costs time, never correctness, because the task is simply rebuilt.
  */
-function isFatalRemoteCacheError(e: unknown): boolean {
+export function isFatalRemoteCacheError(e: unknown): boolean {
   return (e as { code?: string } | null)?.code === 'InvalidArg';
 }
 
@@ -916,39 +918,10 @@ export function parseMaxCacheSize(
   if (maxCacheSize === null || maxCacheSize === undefined) {
     return undefined;
   }
-  let regexResult = maxCacheSize
-    // Covers folks who accidentally specify as a number rather than a string
-    .toString()
-    // Match a number followed by an optional unit (KB, MB, GB), with optional whitespace between the number and unit
-    .match(/^(?<size>[\d|.]+)\s?((?<unit>[KMG]?B)?)$/);
-  if (!regexResult?.groups) {
-    throw new Error(
-      `Invalid max cache size specified in nx.json: ${maxCacheSize}. Must be a number followed by an optional unit (KB, MB, GB)`
-    );
-  }
-  let sizeString = regexResult.groups.size;
-  let unit = regexResult.groups.unit;
-  if ([...sizeString].filter((c) => c === '.').length > 1) {
-    throw new Error(
-      `Invalid max cache size specified in nx.json: ${maxCacheSize} (multiple decimal points in size)`
-    );
-  }
-  let size = parseFloat(sizeString);
-  if (isNaN(size)) {
-    throw new Error(
-      `Invalid max cache size specified in nx.json: ${maxCacheSize} (${sizeString} is not a number)`
-    );
-  }
-  switch (unit) {
-    case 'KB':
-      return size * 1024;
-    case 'MB':
-      return size * 1024 * 1024;
-    case 'GB':
-      return size * 1024 * 1024 * 1024;
-    default:
-      return size;
-  }
+  // As `${maxCacheSize}` does, for values that are neither
+  return nativeParseMaxCacheSize(
+    typeof maxCacheSize === 'number' ? maxCacheSize : String(maxCacheSize)
+  );
 }
 
 export function formatCacheSize(maxCacheSize: number, decimals = 2): string {

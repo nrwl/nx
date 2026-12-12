@@ -709,7 +709,10 @@ mod tests {
             .collect();
         dependencies.insert("npm:external".into(), vec!["npm:external".into()]);
         HashPlanner::new(
-            NxJson { named_inputs: None },
+            NxJson {
+                named_inputs: None,
+                max_cache_size: None,
+            },
             &External::new(Arc::new(ProjectGraph {
                 nodes,
                 dependencies,
@@ -825,7 +828,7 @@ mod tests {
                         })
                         .collect(),
                     continuous_dependencies: HashMap::new(),
-                    tasks,
+                    tasks: tasks.into_iter().collect(),
                 }
             };
             let mut ids: Vec<_> = tasks().tasks.keys().cloned().collect();
@@ -1051,7 +1054,10 @@ mod tests {
             external_nodes: HashMap::new(),
         };
         let planner = HashPlanner::new(
-            NxJson { named_inputs: None },
+            NxJson {
+                named_inputs: None,
+                max_cache_size: None,
+            },
             &External::new(Arc::new(graph)),
         );
         let subtree = planner
@@ -1157,18 +1163,21 @@ mod tests {
                 .collect(),
         };
         let planner = HashPlanner::new(
-            NxJson { named_inputs: None },
+            NxJson {
+                named_inputs: None,
+                max_cache_size: None,
+            },
             &External::new(Arc::new(graph)),
         );
         let task = Task::new("app", "build");
         let task_graph = TaskGraph {
             roots: vec![task.id.clone()],
-            tasks: HashMap::from([(task.id.clone(), task)]),
+            tasks: indexmap::IndexMap::from([(task.id.clone(), task)]),
             dependencies: HashMap::new(),
             continuous_dependencies: HashMap::new(),
         };
         let plans = planner
-            .get_plans_internal(vec!["app:build"], task_graph, None, &[])
+            .get_plans_internal(vec!["app:build"], &task_graph, None, &[])
             .unwrap();
         let plan = plans.plans["app:build"].ids().into_owned();
         assert_eq!(
@@ -1221,18 +1230,21 @@ mod tests {
                 .collect(),
         };
         let planner = HashPlanner::new(
-            NxJson { named_inputs: None },
+            NxJson {
+                named_inputs: None,
+                max_cache_size: None,
+            },
             &External::new(Arc::new(graph)),
         );
         let (a, b) = (Task::new("a", "build"), Task::new("b", "build"));
         let task_graph = TaskGraph {
             roots: vec![a.id.clone(), b.id.clone()],
-            tasks: HashMap::from([(a.id.clone(), a), (b.id.clone(), b)]),
+            tasks: indexmap::IndexMap::from([(a.id.clone(), a), (b.id.clone(), b)]),
             dependencies: HashMap::new(),
             continuous_dependencies: HashMap::new(),
         };
         let plans = planner
-            .get_plans_internal(vec!["a:build", "b:build"], task_graph, None, &[])
+            .get_plans_internal(vec!["a:build", "b:build"], &task_graph, None, &[])
             .unwrap();
         let (a, b) = (&plans.plans["a:build"], &plans.plans["b:build"]);
         for plan in [a, b] {
