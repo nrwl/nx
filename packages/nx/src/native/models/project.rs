@@ -1,0 +1,612 @@
+use indexmap::IndexMap;
+use serde::{Deserialize, Deserializer, Serialize};
+
+use super::nx_json::{
+    CurrentVersionResolver, FallbackCurrentVersionResolver, ManifestRootToUpdate,
+    NxReleaseDockerConfiguration, StringOrStrings, True, TrueOr, VersionPrefix,
+};
+use crate::native::ipc::value::DaemonValue;
+
+/// Keeps `null` apart from a missing key in `T | null` fields.
+fn nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+/// The type of `ProjectConfiguration['root']`, required or optional.
+pub trait ProjectRoot {
+    fn is_absent(&self) -> bool;
+}
+
+impl ProjectRoot for String {
+    fn is_absent(&self) -> bool {
+        false
+    }
+}
+
+impl ProjectRoot for Option<String> {
+    fn is_absent(&self) -> bool {
+        self.is_none()
+    }
+}
+
+/// `ProjectsConfigurations` in config/workspace-json-project-json.ts.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectsConfigurations {
+    pub version: f64,
+    pub projects: IndexMap<String, ProjectConfiguration>,
+    #[serde(flatten)]
+    pub rest: IndexMap<String, DaemonValue>,
+}
+
+/// `ProjectType` in config/workspace-json-project-json.ts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProjectType {
+    #[serde(rename = "library")]
+    Library,
+    #[serde(rename = "application")]
+    Application,
+}
+
+/// `ProjectConfiguration['release']['version']` in config/workspace-json-project-json.ts.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectReleaseVersionConfiguration {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_actions: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_actions_options: Option<IndexMap<String, DaemonValue>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest_roots_to_update: Option<Vec<ManifestRootToUpdate>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_version_resolver: Option<CurrentVersionResolver>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_version_resolver_metadata: Option<IndexMap<String, DaemonValue>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_current_version_resolver: Option<FallbackCurrentVersionResolver>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_prefix: Option<VersionPrefix>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preserve_local_dependency_protocols: Option<bool>,
+    #[serde(flatten)]
+    pub rest: IndexMap<String, DaemonValue>,
+}
+
+/// `ProjectConfiguration['release']` in config/workspace-json-project-json.ts.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectReleaseConfiguration {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<ProjectReleaseVersionConfiguration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker: Option<TrueOr<NxReleaseDockerConfiguration>>,
+    #[serde(flatten)]
+    pub rest: IndexMap<String, DaemonValue>,
+}
+
+/// `ProjectConfiguration` in config/workspace-json-project-json.ts.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(
+    rename_all = "camelCase",
+    bound(
+        serialize = "R: Serialize + ProjectRoot",
+        deserialize = "R: Deserialize<'de>"
+    )
+)]
+pub struct ProjectConfiguration<R = String> {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub targets: Option<IndexMap<String, TargetConfiguration>>,
+    #[serde(skip_serializing_if = "ProjectRoot::is_absent")]
+    pub root: R,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_root: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_type: Option<ProjectType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generators: Option<IndexMap<String, IndexMap<String, DaemonValue>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub implicit_dependencies: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub named_inputs: Option<IndexMap<String, Vec<InputEntry>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<Box<ProjectReleaseConfiguration>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<Box<ProjectMetadata>>,
+    /// Keys project.json files carry that the TS type does not declare,
+    /// such as `$schema`.
+    #[serde(flatten)]
+    pub rest: IndexMap<String, DaemonValue>,
+}
+
+/// `Optional<ProjectConfiguration, 'root'>`, as plugins return it.
+pub type OptionalRootProjectConfiguration = ProjectConfiguration<Option<String>>;
+
+/// Source location of an owner entry in `ProjectMetadata['owners']`.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnedFilesLocation {
+    pub start_line: f64,
+    pub end_line: f64,
+    #[serde(flatten)]
+    pub rest: IndexMap<String, DaemonValue>,
+}
+
+/// `fromConfig` of an owner entry in `ProjectMetadata['owners']`.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnedFilesSource {
+    pub file_path: String,
+    pub location: OwnedFilesLocation,
+    #[serde(flatten)]
+    pub rest: IndexMap<String, DaemonValue>,
+}
+
+/// An entry of `ownedFiles` in `ProjectMetadata['owners']`.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnedFiles {
+    pub files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_config: Option<OwnedFilesSource>,
+    #[serde(flatten)]
+    pub rest: IndexMap<String, DaemonValue>,
+}
+
+/// A value of `ProjectMetadata['owners']` in config/workspace-json-project-json.ts.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectOwner {
+    pub owned_files: Vec<OwnedFiles>,
+    #[serde(flatten)]
+    pub rest: IndexMap<String, DaemonValue>,
+}
+
+/// `ProjectMetadata['js']` in config/workspace-json-project-json.ts.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectMetadataJs {
+    pub package_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_version: Option<String>,
+    /// Untyped: real `exports` nest conditions deeper than `PackageJson['exports']` declares.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_exports: Option<DaemonValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_main: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_in_package_manager_workspaces: Option<bool>,
+    #[serde(flatten)]
+    pub rest: IndexMap<String, DaemonValue>,
+}
+
+/// `ProjectMetadata` in config/workspace-json-project-json.ts.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectMetadata {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub technologies: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_groups: Option<IndexMap<String, Vec<String>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owners: Option<IndexMap<String, ProjectOwner>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub js: Option<ProjectMetadataJs>,
+    #[serde(flatten)]
+    pub rest: IndexMap<String, DaemonValue>,
+}
+
+/// `TargetMetadata['help']['example']` in config/workspace-json-project-json.ts.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetMetadataHelpExample {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<IndexMap<String, DaemonValue>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<Vec<String>>,
+    #[serde(flatten)]
+    pub rest: IndexMap<String, DaemonValue>,
+}
+
+/// `TargetMetadata['help']` in config/workspace-json-project-json.ts.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetMetadataHelp {
+    pub command: String,
+    pub example: TargetMetadataHelpExample,
+    #[serde(flatten)]
+    pub rest: IndexMap<String, DaemonValue>,
+}
+
+/// `TargetMetadata` in config/workspace-json-project-json.ts.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetMetadata {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub technologies: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub non_atomized_target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub help: Option<TargetMetadataHelp>,
+    #[serde(flatten)]
+    pub rest: IndexMap<String, DaemonValue>,
+}
+
+/// `TaskUltracacheSettings['mode']` in native/tasks/types.rs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UltracacheMode {
+    #[serde(rename = "on")]
+    On,
+    #[serde(rename = "warn")]
+    Warn,
+    #[serde(rename = "error")]
+    Error,
+    #[serde(rename = "off")]
+    Off,
+}
+
+/// `TargetUltracacheSettings` in config/workspace-json-project-json.ts.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetUltracacheSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<UltracacheMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collect_stats: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ignore_reads: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ignore_writes: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_unstable_files: Option<bool>,
+    #[serde(rename = "...", default, skip_serializing_if = "Option::is_none")]
+    pub spread: Option<True>,
+    #[serde(flatten)]
+    pub rest: IndexMap<String, DaemonValue>,
+}
+
+/// `ReadyWhen['port']` in config/workspace-json-project-json.ts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ReadyWhenPort {
+    Number(f64),
+    String(String),
+}
+
+/// `ReadyWhen` in config/workspace-json-project-json.ts, with `ReadyWhenOptions` inlined.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub enum ReadyWhen {
+    Url {
+        url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        interval: Option<f64>,
+    },
+    Port {
+        port: ReadyWhenPort,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        interval: Option<f64>,
+    },
+    Command {
+        command: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        interval: Option<f64>,
+    },
+    LogMatches {
+        log_matches: StringOrStrings,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        interval: Option<f64>,
+    },
+    Signal {
+        signal: True,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout: Option<f64>,
+    },
+}
+
+/// `TargetDependencyConfig['params' | 'options']` in config/workspace-json-project-json.ts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ForwardMode {
+    #[serde(rename = "ignore")]
+    Ignore,
+    #[serde(rename = "forward")]
+    Forward,
+}
+
+/// `TargetDependencyConfig['waitFor']` in config/workspace-json-project-json.ts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WaitFor {
+    #[serde(rename = "started")]
+    Started,
+    #[serde(rename = "ready")]
+    Ready,
+}
+
+/// `TargetDependencyConfig` in config/workspace-json-project-json.ts.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetDependencyConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projects: Option<StringOrStrings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependencies: Option<bool>,
+    pub target: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<ForwardMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<ForwardMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_for: Option<WaitFor>,
+    #[serde(flatten)]
+    pub rest: IndexMap<String, DaemonValue>,
+}
+
+/// `TargetDependencyConfig | string` in config/workspace-json-project-json.ts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum TargetDependency {
+    Target(String),
+    Config(TargetDependencyConfig),
+}
+
+/// `workingDirectory` input values in config/workspace-json-project-json.ts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WorkingDirectory {
+    #[serde(rename = "relative")]
+    Relative,
+    #[serde(rename = "absolute")]
+    Absolute,
+}
+
+/// `InputDefinition` in config/workspace-json-project-json.ts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub enum InputDefinition {
+    ProjectsInput {
+        input: String,
+        projects: StringOrStrings,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dependencies: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        always: Option<bool>,
+    },
+    DependenciesInput {
+        input: String,
+        dependencies: True,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        always: Option<bool>,
+    },
+    Input {
+        input: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        always: Option<bool>,
+    },
+    DependenciesFileset {
+        fileset: String,
+        dependencies: True,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        include_ignored: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        always: Option<bool>,
+    },
+    Fileset {
+        fileset: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        include_ignored: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        always: Option<bool>,
+    },
+    Runtime {
+        runtime: String,
+    },
+    ExternalDependencies {
+        external_dependencies: Vec<String>,
+    },
+    DependentTasksOutputFiles {
+        dependent_tasks_output_files: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transitive: Option<bool>,
+    },
+    Env {
+        env: String,
+    },
+    WorkingDirectory {
+        working_directory: WorkingDirectory,
+    },
+    Json {
+        json: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fields: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exclude_fields: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        always: Option<bool>,
+    },
+}
+
+/// `InputDefinition | string` in config/workspace-json-project-json.ts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum InputEntry {
+    Named(String),
+    Definition(InputDefinition),
+}
+
+/// `TargetConfiguration` in config/workspace-json-project-json.ts.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetConfiguration {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outputs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depends_on: Option<Vec<TargetDependency>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<Vec<InputEntry>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<DaemonValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub configurations: Option<IndexMap<String, DaemonValue>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_configuration: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ultracache: Option<Box<TargetUltracacheSettings>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<Box<TargetMetadata>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parallelism: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuous: Option<bool>,
+    /// `Some(None)` is an explicit `null`, which turns off an inherited check.
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ready_when: Option<Option<ReadyWhen>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_generators: Option<Vec<String>>,
+    #[serde(rename = "...", default, skip_serializing_if = "Option::is_none")]
+    pub spread: Option<True>,
+    #[serde(flatten)]
+    pub rest: IndexMap<String, DaemonValue>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn round_trip<T: Serialize + for<'de> Deserialize<'de>>(json: Value) -> T {
+        let parsed: T = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), json);
+        parsed
+    }
+
+    fn project_json() -> Value {
+        json!({
+            "name": "my-app",
+            "root": "apps/my-app",
+            "sourceRoot": "apps/my-app/src",
+            "projectType": "application",
+            "tags": ["scope:app"],
+            "namedInputs": { "local": ["{projectRoot}/**/*", { "runtime": "node -v" }] },
+            "release": { "version": { "versionPrefix": "^" }, "docker": true },
+            "metadata": {
+                "description": "The app",
+                "targetGroups": { "E2E": ["e2e"] },
+                "js": { "packageName": "my-app", "packageExports": { ".": { "import": { "types": "./a.d.ts" } } } },
+                "customKey": { "anything": [1, "two"] }
+            },
+            "targets": {
+                "build": {
+                    "executor": "@nx/vite:build",
+                    "outputs": ["{options.outputPath}"],
+                    "dependsOn": ["^build", { "target": "codegen", "params": "forward", "waitFor": "ready" }],
+                    "inputs": [
+                        "production",
+                        "^production",
+                        { "input": "default", "dependencies": true },
+                        { "dependentTasksOutputFiles": "**/*.d.ts", "transitive": true },
+                        { "workingDirectory": "relative" }
+                    ],
+                    "options": { "outputPath": "dist/apps/my-app", "extra": { "deep": true } },
+                    "configurations": { "production": { "mode": "production" } },
+                    "defaultConfiguration": "production",
+                    "ultracache": { "mode": "warn", "...": true },
+                    "metadata": {
+                        "technologies": ["vite"],
+                        "help": { "command": "vite --help", "example": { "args": ["--mode"] } },
+                        "pluginOwned": "yes"
+                    },
+                    "...": true
+                },
+                "serve": {
+                    "command": "vite",
+                    "continuous": true,
+                    "readyWhen": { "port": "{options.port}", "timeout": 1000.0 }
+                },
+                "preview": { "command": "vite preview", "readyWhen": null }
+            }
+        })
+    }
+
+    #[test]
+    fn round_trips_a_project_json_and_keeps_undeclared_keys() {
+        let project: ProjectConfiguration = round_trip(project_json());
+
+        let metadata = project.metadata.unwrap();
+        assert_eq!(
+            metadata.rest["customKey"]
+                .get("anything")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        let targets = project.targets.unwrap();
+        let build = &targets["build"];
+        assert_eq!(
+            build.metadata.as_ref().unwrap().rest["pluginOwned"].as_str(),
+            Some("yes")
+        );
+        assert!(build.options.as_ref().unwrap().get("extra").is_some());
+        assert!(matches!(
+            build.inputs.as_ref().unwrap()[2],
+            InputEntry::Definition(InputDefinition::DependenciesInput { .. })
+        ));
+        assert!(matches!(
+            targets["serve"].ready_when,
+            Some(Some(ReadyWhen::Port { .. }))
+        ));
+        assert_eq!(targets["preview"].ready_when, Some(None));
+        assert_eq!(targets["build"].ready_when, None);
+    }
+
+    #[test]
+    fn root_is_required_unless_optional() {
+        let mut json = project_json();
+        json.as_object_mut().unwrap().remove("root");
+
+        assert!(serde_json::from_value::<ProjectConfiguration>(json.clone()).is_err());
+        let project: OptionalRootProjectConfiguration = round_trip(json);
+        assert_eq!(project.root, None);
+
+        let with_root: OptionalRootProjectConfiguration = round_trip(project_json());
+        assert_eq!(with_root.root.as_deref(), Some("apps/my-app"));
+    }
+
+    #[test]
+    fn ready_when_signal_requires_true() {
+        assert!(serde_json::from_value::<ReadyWhen>(json!({ "signal": false })).is_err());
+        let _: ReadyWhen = round_trip(json!({ "signal": true, "timeout": 5.0 }));
+        let _: ReadyWhen = round_trip(json!({ "logMatches": ["ready", "listening"] }));
+    }
+}

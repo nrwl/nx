@@ -10,6 +10,7 @@ use napi::sys;
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::ser::{self, SerializeMap, SerializeSeq};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::borrow::Cow;
 use std::fmt;
 
 use super::js::Js;
@@ -439,6 +440,11 @@ impl JsReader {
     /// writes an unpaired surrogate as U+FFFD, so a U+FFFD is checked against
     /// the UTF-16, and a real unpaired surrogate refused rather than replaced.
     pub(crate) unsafe fn string(&mut self, value: sys::napi_value) -> Result<String> {
+        Ok(unsafe { self.str(value)? }.into_owned())
+    }
+
+    /// `string`, borrowed from the reused buffer unless the UTF-16 check ran.
+    pub(crate) unsafe fn str(&mut self, value: sys::napi_value) -> Result<Cow<'_, str>> {
         let mut len = 0;
         loop {
             let cap = self.buf.capacity();
@@ -464,9 +470,12 @@ impl JsReader {
         // SAFETY: napi wrote `len` bytes of UTF-8.
         let bytes = unsafe { std::slice::from_raw_parts(self.buf.as_ptr(), len) };
         if bytes.windows(3).any(|w| w == [0xef, 0xbf, 0xbd]) {
-            return unsafe { read_utf16(self.env, value) };
+            return unsafe { read_utf16(self.env, value) }.map(Cow::Owned);
         }
-        Ok(unsafe { String::from_utf8_unchecked(bytes.to_vec()) })
+        // SAFETY: napi wrote UTF-8.
+        Ok(Cow::Borrowed(unsafe {
+            std::str::from_utf8_unchecked(bytes)
+        }))
     }
 }
 

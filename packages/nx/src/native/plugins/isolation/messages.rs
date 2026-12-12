@@ -1,0 +1,294 @@
+//! The plugin worker protocol as the host speaks it: every request it sends
+//! `isolation/plugin-worker.ts`, and what it reads back. A message is
+//! `{ type, payload, tx, workspaceRoot }`; a result's type is the request's
+//! with `Result` appended.
+
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+use crate::native::ipc::value::DaemonValue;
+use crate::native::models::graph::ProjectGraph;
+use crate::native::models::nx_json::PluginConfiguration;
+use crate::native::models::plugins::{
+    CreateDependenciesContext, CreateMetadataContext, CreateNodesContext, CreateNodesResult,
+    PostTasksExecutionContext, PreTasksExecutionContext, ProjectsMetadata,
+    RawProjectGraphDependency,
+};
+
+#[derive(Debug, Clone, Serialize)]
+#[napi(
+    discriminant = "type",
+    discriminant_case = "camelCase",
+    object_to_js = false,
+    object_from_js = false
+)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum PluginWorkerRequest {
+    Load { payload: PluginWorkerLoadPayload },
+    CreateNodes { payload: CreateNodesPayload },
+    CreateDependencies { payload: CreateDependenciesPayload },
+    CreateMetadata { payload: CreateMetadataPayload },
+    PreTasksExecution { payload: PreTasksExecutionPayload },
+    PostTasksExecution { payload: PostTasksExecutionPayload },
+    SetWorkerEnv { payload: HashMap<String, String> },
+}
+
+impl PluginWorkerRequest {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Load { .. } => "load",
+            Self::CreateNodes { .. } => "createNodes",
+            Self::CreateDependencies { .. } => "createDependencies",
+            Self::CreateMetadata { .. } => "createMetadata",
+            Self::PreTasksExecution { .. } => "preTasksExecution",
+            Self::PostTasksExecution { .. } => "postTasksExecution",
+            Self::SetWorkerEnv { .. } => "setWorkerEnv",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[napi(object, object_to_js = false, object_from_js = false)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginWorkerLoadPayload {
+    #[napi(ts_type = "import('../config/nx-json').PluginConfiguration")]
+    pub plugin: PluginConfiguration,
+    pub root: String,
+    pub name: String,
+    pub plugin_path: String,
+    #[serde(rename = "shouldRegisterTSTranspiler")]
+    pub should_register_ts_transpiler: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[napi(object, object_to_js = false, object_from_js = false)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateNodesPayload {
+    pub config_files: Vec<String>,
+    #[napi(ts_type = "import('../project-graph/plugins/public-api').CreateNodesContext")]
+    pub context: CreateNodesContext,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[napi(object, object_to_js = false, object_from_js = false)]
+pub struct CreateDependenciesPayload {
+    #[napi(ts_type = "import('../project-graph/plugins/public-api').CreateDependenciesContext")]
+    pub context: CreateDependenciesContext,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[napi(object, object_to_js = false, object_from_js = false)]
+pub struct CreateMetadataPayload {
+    #[napi(ts_type = "import('../config/project-graph').ProjectGraph")]
+    pub graph: ProjectGraph,
+    #[napi(ts_type = "import('../project-graph/plugins/public-api').CreateMetadataContext")]
+    pub context: CreateMetadataContext,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[napi(object, object_to_js = false, object_from_js = false)]
+pub struct PreTasksExecutionPayload {
+    #[napi(ts_type = "import('../project-graph/plugins/public-api').PreTasksExecutionContext")]
+    pub context: PreTasksExecutionContext,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[napi(object, object_to_js = false, object_from_js = false)]
+pub struct PostTasksExecutionPayload {
+    #[napi(
+        ts_type = "import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext"
+    )]
+    pub context: MaybeStubbedPostTasksExecutionContext,
+}
+
+/// `MaybeStubbedPostTasksExecutionContext`: a stubbed context carries each
+/// task's terminal output as a path the worker reads back.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MaybeStubbedPostTasksExecutionContext {
+    #[serde(flatten)]
+    pub context: PostTasksExecutionContext,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stubbed_terminal_outputs: Option<IndexMap<String, String>>,
+}
+
+/// What a worker's `createNodes` answers: each config file with the plugin
+/// that read it and what it produced.
+pub type CreateNodesResults = Vec<(String, String, CreateNodesResult)>;
+
+/// A hook's result payload. Only the field its hook answers with is set.
+#[derive(Debug, Default, Deserialize)]
+pub struct HookOutcome {
+    /// Absent reads as success, as the TS host's `success === false` does.
+    #[serde(default)]
+    pub success: Option<bool>,
+    #[serde(default)]
+    pub error: Option<DaemonValue>,
+    #[serde(default)]
+    pub result: Option<CreateNodesResults>,
+    #[serde(default)]
+    pub dependencies: Option<Vec<RawProjectGraphDependency>>,
+    #[serde(default)]
+    pub metadata: Option<ProjectsMetadata>,
+    #[serde(default)]
+    pub mutations: Option<IndexMap<String, String>>,
+}
+
+/// A hook result frame, read as far as its payload.
+#[derive(Deserialize)]
+pub struct HookFrame {
+    #[serde(default)]
+    pub payload: HookOutcome,
+}
+
+/// A request with the fields every message carries.
+#[derive(Serialize)]
+pub struct Envelope<'a> {
+    #[serde(flatten)]
+    pub request: &'a PluginWorkerRequest,
+    pub tx: &'a str,
+    #[serde(rename = "workspaceRoot")]
+    pub workspace_root: &'a str,
+}
+
+/// What a plugin offers, from a successful `loadResult`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[napi(object, object_from_js = false)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginWorkerLoadResult {
+    pub name: String,
+    #[serde(default)]
+    pub include: Option<Vec<String>>,
+    #[serde(default)]
+    pub exclude: Option<Vec<String>>,
+    #[serde(default)]
+    pub create_nodes_pattern: Option<String>,
+    #[serde(default)]
+    pub has_create_dependencies: bool,
+    #[serde(default)]
+    pub has_process_project_graph: bool,
+    #[serde(default)]
+    pub has_create_metadata: bool,
+    #[serde(default)]
+    pub has_pre_tasks_execution: bool,
+    #[serde(default)]
+    pub has_post_tasks_execution: bool,
+}
+
+/// Any result frame, read only as far as its payload.
+#[derive(Deserialize)]
+pub struct ResultFrame {
+    #[serde(default)]
+    pub payload: DaemonValue,
+}
+
+/// A log line plugin code in the worker emits.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct EmitLog {
+    #[serde(default)]
+    pub level: crate::native::daemon::messages::EmitLogLevel,
+    #[serde(default)]
+    pub message: String,
+}
+
+pub const EMIT_LOG: &str = "emitLog";
+
+pub fn is_result_type(kind: &str) -> bool {
+    matches!(
+        kind,
+        "loadResult"
+            | "createNodesResult"
+            | "createDependenciesResult"
+            | "createMetadataResult"
+            | "preTasksExecutionResult"
+            | "postTasksExecutionResult"
+            | "setWorkerEnvResult"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn writes_requests_as_the_worker_reads_them() {
+        let request = PluginWorkerRequest::CreateNodes {
+            payload: CreateNodesPayload {
+                config_files: vec!["a/project.json".into()],
+                context: CreateNodesContext {
+                    workspace_root: "/repo".into(),
+                    ..Default::default()
+                },
+            },
+        };
+        let envelope = Envelope {
+            request: &request,
+            tx: "p:1:createNodes:0",
+            workspace_root: "/repo",
+        };
+        assert_eq!(
+            serde_json::to_value(&envelope).unwrap(),
+            json!({
+                "type": "createNodes",
+                "payload": {
+                    "configFiles": ["a/project.json"],
+                    "context": { "nxJsonConfiguration": {}, "workspaceRoot": "/repo" },
+                },
+                "tx": "p:1:createNodes:0",
+                "workspaceRoot": "/repo",
+            })
+        );
+    }
+
+    #[test]
+    fn names_the_load_flag_as_the_worker_does() {
+        let request = PluginWorkerRequest::Load {
+            payload: PluginWorkerLoadPayload {
+                plugin: PluginConfiguration::Name("p".into()),
+                root: "/repo".into(),
+                name: "p".into(),
+                plugin_path: "/p/index.js".into(),
+                should_register_ts_transpiler: true,
+            },
+        };
+        let value = serde_json::to_value(&request).unwrap();
+        assert_eq!(value["payload"]["shouldRegisterTSTranspiler"], json!(true));
+        assert_eq!(value["payload"]["pluginPath"], json!("/p/index.js"));
+    }
+
+    #[test]
+    fn keeps_a_stubbed_contexts_terminal_output_paths() {
+        let context = json!({
+            "id": "run",
+            "workspaceRoot": "/repo",
+            "nxJsonConfiguration": {},
+            "taskResults": {},
+            "argv": [],
+            "startTime": 1.0,
+            "endTime": 2.0,
+            "stubbedTerminalOutputs": { "app:build": "/cache/terminalOutputs/abc" },
+        });
+        let typed: MaybeStubbedPostTasksExecutionContext =
+            serde_json::from_value(context.clone()).unwrap();
+        assert_eq!(serde_json::to_value(typed).unwrap(), context);
+    }
+
+    #[test]
+    fn reads_a_load_result_with_absent_fields() {
+        let result: PluginWorkerLoadResult = serde_json::from_value(json!({
+            "name": "p",
+            "createNodesPattern": "**/project.json",
+            "hasCreateDependencies": true,
+            "success": true,
+        }))
+        .unwrap();
+        assert_eq!(
+            result.create_nodes_pattern.as_deref(),
+            Some("**/project.json")
+        );
+        assert!(result.has_create_dependencies);
+        assert!(result.include.is_none());
+    }
+}
