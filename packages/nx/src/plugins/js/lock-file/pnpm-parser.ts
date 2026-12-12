@@ -514,10 +514,7 @@ function getNodes(
     if (!node) {
       node = {
         type: 'npm',
-        name:
-          version && !version.startsWith('npm:')
-            ? `npm:${packageName}@${version}`
-            : `npm:${packageName}`,
+        name: getExternalNodeName(packageName, version),
         data: {
           version,
           packageName,
@@ -744,6 +741,25 @@ function getDependencies(
   });
 
   return results;
+}
+
+/**
+ * Builds the name of an external node for a package version.
+ *
+ * @param packageName the name the package is installed under (the alias for aliased packages)
+ * @param version the resolved version, `npm:<target>@<version>` for aliased packages
+ * @returns `npm:<packageName>@<version>` or `npm:<packageName>` when there is no version
+ */
+function getExternalNodeName(packageName: string, version: string): string {
+  if (!version) {
+    return `npm:${packageName}`;
+  }
+  if (version.startsWith('npm:')) {
+    // keep the aliased version in the name so that versions of the same alias
+    // do not share (and overwrite) a node
+    return `npm:${packageName}@${version.slice('npm:'.length)}`;
+  }
+  return `npm:${packageName}@${version}`;
 }
 
 function parseBaseVersion(rawVersion: string, isV5: boolean): string {
