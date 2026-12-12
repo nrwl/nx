@@ -5,6 +5,7 @@ import {
   resolveInstalledPackage,
 } from '../../../utils/installation-directory';
 import { workspaceRoot } from '../../../utils/workspace-root';
+import type { ClassicTypescript } from './classic-typescript';
 
 /** @ts-ignore resolves only when `typescript` is >= 7.1 */
 type TypescriptApiModule = typeof import('typescript/sync');
@@ -28,7 +29,7 @@ export type ClassicTypescriptBackend = {
   kind: 'classic';
   version: string;
   packageJsonPath: string;
-  ts: typeof ts;
+  ts: ClassicTypescript;
 };
 
 export type ApiTypescriptBackend = {
@@ -141,7 +142,7 @@ function resolveTypescriptPackageJson(lookupPaths: string[]): string {
  * {@link TypescriptSetupError} naming `feature` when the workspace's
  * `typescript` only provides the 7.1 API.
  */
-export function requireClassicTypescript(feature: string): typeof ts {
+export function requireClassicTypescript(feature: string): ClassicTypescript {
   const backend = getTypescriptBackend();
   switch (backend.kind) {
     case 'classic':

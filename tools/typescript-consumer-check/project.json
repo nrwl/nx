@@ -1,0 +1,36 @@
+{
+  "name": "typescript-consumer-check",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "library",
+  "implicitDependencies": ["tag:npm:public"],
+  "targets": {
+    "test": {
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        { "projects": "tag:npm:public", "target": "build-base" },
+        { "projects": "angular", "target": "build-ng" }
+      ],
+      "inputs": [
+        "{projectRoot}/check.mjs",
+        "^{projectRoot}/package.json",
+        "^{projectRoot}/tsconfig.lib.json",
+        {
+          "dependentTasksOutputFiles": "**/*.{d.ts,d.cts,d.mts}",
+          "transitive": true
+        },
+        {
+          "externalDependencies": [
+            "typescript",
+            "@typescript/native",
+            "@types/node"
+          ]
+        }
+      ],
+      "cache": true,
+      "options": {
+        "command": "node tools/typescript-consumer-check/check.mjs"
+      }
+    }
+  },
+  "tags": ["npm:private"]
+}

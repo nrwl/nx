@@ -403,10 +403,14 @@ export {
   workspaceRootInner,
 } from 'nx/src/devkit-internals';
 export type {
+  ApiTypes,
   ApiTypescriptBackend,
+  ClassicTypescript,
+  IfClassicTypescript,
   SourceFileChecker,
   SourceFileSymbol,
   TsConfigHost,
+  tsTypes,
   TypescriptAst,
 } from 'nx/src/devkit-internals';
 

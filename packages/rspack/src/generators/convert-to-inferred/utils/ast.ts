@@ -1,17 +1,15 @@
-import { ensureTypescript, type TypescriptAst } from '@nx/devkit/internal';
-import type {
-  Expression,
-  PropertyAssignment,
-  SourceFile,
-  StringLiteral,
-} from 'typescript';
+import {
+  ensureTypescript,
+  type TypescriptAst,
+  type tsTypes,
+} from '@nx/devkit/internal';
 
 let ts: TypescriptAst;
 
 export function toPropertyAssignment(
   key: string,
   value: unknown
-): PropertyAssignment {
+): tsTypes.PropertyAssignment {
   ts ??= ensureTypescript();
   if (typeof value === 'string') {
     return ts.factory.createPropertyAssignment(
@@ -47,14 +45,14 @@ export function toPropertyAssignment(
   }
 }
 
-export function toPropertyName(key: string): string | StringLiteral {
+export function toPropertyName(key: string): string | tsTypes.StringLiteral {
   ts ??= ensureTypescript();
   return /^[A-Za-z_$][\w$]*$/.test(key)
     ? key
     : ts.factory.createStringLiteral(key);
 }
 
-export function toExpression(value: unknown): Expression {
+export function toExpression(value: unknown): tsTypes.Expression {
   ts ??= ensureTypescript();
   if (typeof value === 'string') {
     return ts.factory.createStringLiteral(value);
@@ -77,7 +75,7 @@ export function toExpression(value: unknown): Expression {
 
 /** Whether a top-level `configValues` object written by convert-to-inferred has `key`. */
 export function hasMigratedConfigValues(
-  sourceFile: SourceFile,
+  sourceFile: tsTypes.SourceFile,
   key: string
 ): boolean {
   ts ??= ensureTypescript();

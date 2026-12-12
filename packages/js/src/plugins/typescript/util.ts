@@ -2,10 +2,10 @@ import { readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import { existsSync } from 'node:fs';
 import { extname, isAbsolute, relative, resolve } from 'node:path';
 import { join } from 'path';
-import type { ParsedCommandLine } from 'typescript';
 import {
   type PackageManagerCommands,
   type PackageJson,
+  type tsTypes,
 } from '@nx/devkit/internal';
 import picomatch = require('picomatch');
 
@@ -14,7 +14,7 @@ export type ExtendedConfigFile = {
   externalPackage?: string;
 };
 export type ParsedTsconfigData = Pick<
-  ParsedCommandLine,
+  tsTypes.ParsedCommandLine,
   'options' | 'projectReferences' | 'raw'
 > & {
   extendedConfigFiles: ExtendedConfigFile[];

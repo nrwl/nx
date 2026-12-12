@@ -12,29 +12,14 @@ import {
   printNode,
   printNodeUpdate,
   type TypescriptAst,
+  type tsTypes,
 } from '@nx/devkit/internal';
 import { Linter } from 'eslint';
 import type {
   ArrayLiteralExpression,
-  BindingElement,
-  ElementAccessExpression,
-  ExportAssignment,
-  Expression,
-  ExpressionStatement,
-  Identifier,
   ImportClause,
-  ImportDeclaration,
   NamedImports,
-  Node,
-  NodeArray,
-  ObjectBindingPattern,
   ObjectLiteralElementLike,
-  ObjectLiteralExpression,
-  PropertyAssignment,
-  SourceFile,
-  SpreadElement,
-  VariableDeclaration,
-  VariableStatement,
 } from 'typescript';
 import { mapFilePath } from './path-utils';
 
@@ -85,8 +70,8 @@ export function removeOverridesFromLintConfig(content: string): string {
 
 // TODO Change name
 export function findExportDefault(
-  source: SourceFile
-): NodeArray<Node> | undefined {
+  source: tsTypes.SourceFile
+): tsTypes.NodeArray<tsTypes.Node> | undefined {
   return findExportedArray(source)?.elements;
 }
 
@@ -95,7 +80,7 @@ export function findExportDefault(
  * or through a top-level `const` (`const eslintConfig = [...]; export default eslintConfig;`).
  */
 function findExportedArray(
-  source: SourceFile
+  source: tsTypes.SourceFile
 ): ArrayLiteralExpression | undefined {
   const exportDefault = findExportDefaultStatement(source);
   if (!exportDefault) {
@@ -109,10 +94,10 @@ function findExportedArray(
 }
 
 function findExportDefaultStatement(
-  source: SourceFile
-): ExportAssignment | undefined {
+  source: tsTypes.SourceFile
+): tsTypes.ExportAssignment | undefined {
   return source.statements.find(
-    (statement): statement is ExportAssignment =>
+    (statement): statement is tsTypes.ExportAssignment =>
       ts.isExportAssignment(statement) && !statement.isExportEquals
   );
 }
@@ -122,9 +107,9 @@ function findExportDefaultStatement(
  * A `let` or `var` is skipped because a later assignment can replace its value.
  */
 function findExportedDeclaration(
-  source: SourceFile,
-  exportDefault: ExportAssignment
-): VariableDeclaration | undefined {
+  source: tsTypes.SourceFile,
+  exportDefault: tsTypes.ExportAssignment
+): tsTypes.VariableDeclaration | undefined {
   if (!ts.isIdentifier(exportDefault.expression)) {
     return undefined;
   }
@@ -149,8 +134,8 @@ function findExportedDeclaration(
 }
 
 export function findModuleExports(
-  source: SourceFile
-): NodeArray<Node> | undefined {
+  source: tsTypes.SourceFile
+): tsTypes.NodeArray<tsTypes.Node> | undefined {
   return ts.forEachChild(source, function analyze(node) {
     if (
       ts.isExpressionStatement(node) &&
@@ -230,7 +215,9 @@ export function hasFlatConfigIgnoresBlock(content: string): boolean {
   return exportsArray.some(isFlatConfigIgnoresBlock);
 }
 
-function isFlatConfigIgnoresBlock(node: Node): node is ObjectLiteralExpression {
+function isFlatConfigIgnoresBlock(
+  node: tsTypes.Node
+): node is tsTypes.ObjectLiteralExpression {
   return (
     ts.isObjectLiteralExpression(node) &&
     node.properties.length === 1 &&
@@ -241,7 +228,7 @@ function isFlatConfigIgnoresBlock(node: Node): node is ObjectLiteralExpression {
   );
 }
 
-function isOverride(node: Node): boolean {
+function isOverride(node: tsTypes.Node): boolean {
   return (
     (ts.isObjectLiteralExpression(node) &&
       node.properties.some(
@@ -254,7 +241,9 @@ function isOverride(node: Node): boolean {
   );
 }
 
-function getCompatConfigMapBody(node: Node): Expression | undefined {
+function getCompatConfigMapBody(
+  node: tsTypes.Node
+): tsTypes.Expression | undefined {
   if (
     ts.isSpreadElement(node) &&
     ts.isCallExpression(node.expression) &&
@@ -325,7 +314,7 @@ function parseTextToJson(text: string): any {
  * Extracts literal values from AST nodes.
  * Returns undefined for complex expressions that can't be statically evaluated.
  */
-function extractLiteralValue(node: Node): unknown {
+function extractLiteralValue(node: tsTypes.Node): unknown {
   if (ts.isStringLiteral(node)) {
     return node.text;
   }
@@ -378,7 +367,7 @@ function extractLiteralValue(node: Node): unknown {
  * Returns a partial object suitable for the lookup function.
  */
 function extractPropertiesFromObjectLiteral(
-  node: ObjectLiteralExpression
+  node: tsTypes.ObjectLiteralExpression
 ): Partial<Linter.ConfigOverride<Linter.RulesRecord>> {
   const result: Record<string, unknown> = {};
   for (const prop of node.properties) {
@@ -398,9 +387,9 @@ function extractPropertiesFromObjectLiteral(
  * Find a property assignment node by name in an object literal.
  */
 function findPropertyNode(
-  node: ObjectLiteralExpression,
+  node: tsTypes.ObjectLiteralExpression,
   propertyName: string
-): PropertyAssignment | undefined {
+): tsTypes.PropertyAssignment | undefined {
   for (const prop of node.properties) {
     if (ts.isPropertyAssignment(prop)) {
       const name = prop.name.getText().replace(/['"]/g, '');
@@ -484,7 +473,7 @@ export function replaceOverride(
       return;
     }
 
-    let objectLiteralNode: ObjectLiteralExpression;
+    let objectLiteralNode: tsTypes.ObjectLiteralExpression;
     if (ts.isObjectLiteralExpression(node)) {
       objectLiteralNode = node;
     } else {
@@ -609,7 +598,7 @@ type EsmImportBinding =
   | { kind: 'named'; imported: string };
 
 function addESMImportToFlatConfig(
-  source: SourceFile,
+  source: tsTypes.SourceFile,
   content: string,
   variable: string | string[],
   imp: string
@@ -724,34 +713,34 @@ function addESMImportToFlatConfig(
 }
 
 function addCJSImportToFlatConfig(
-  source: SourceFile,
+  source: tsTypes.SourceFile,
   content: string,
   variable: string | string[],
   imp: string
 ): string {
-  const foundBindingVars: NodeArray<BindingElement> | undefined =
-    ts.forEachChild(source, function analyze(node) {
-      // we can only combine object binding patterns
-      if (!Array.isArray(variable)) {
-        return;
-      }
-      if (
-        ts.isVariableStatement(node) &&
-        ts.isVariableDeclaration(node.declarationList.declarations[0]) &&
-        ts.isObjectBindingPattern(node.declarationList.declarations[0].name) &&
-        node.declarationList.declarations[0].initializer !== undefined &&
-        ts.isCallExpression(node.declarationList.declarations[0].initializer) &&
-        node.declarationList.declarations[0].initializer.expression.getText() ===
-          'require' &&
-        ts.isStringLiteral(
-          node.declarationList.declarations[0].initializer.arguments[0]
-        ) &&
-        node.declarationList.declarations[0].initializer.arguments[0].text ===
-          imp
-      ) {
-        return node.declarationList.declarations[0].name.elements;
-      }
-    });
+  const foundBindingVars:
+    | tsTypes.NodeArray<tsTypes.BindingElement>
+    | undefined = ts.forEachChild(source, function analyze(node) {
+    // we can only combine object binding patterns
+    if (!Array.isArray(variable)) {
+      return;
+    }
+    if (
+      ts.isVariableStatement(node) &&
+      ts.isVariableDeclaration(node.declarationList.declarations[0]) &&
+      ts.isObjectBindingPattern(node.declarationList.declarations[0].name) &&
+      node.declarationList.declarations[0].initializer !== undefined &&
+      ts.isCallExpression(node.declarationList.declarations[0].initializer) &&
+      node.declarationList.declarations[0].initializer.expression.getText() ===
+        'require' &&
+      ts.isStringLiteral(
+        node.declarationList.declarations[0].initializer.arguments[0]
+      ) &&
+      node.declarationList.declarations[0].initializer.arguments[0].text === imp
+    ) {
+      return node.declarationList.declarations[0].name.elements;
+    }
+  });
 
   if (foundBindingVars && Array.isArray(variable)) {
     const newVariables = variable.filter(
@@ -867,7 +856,7 @@ export function removeImportFromFlatConfig(
 }
 
 function removeImportFromFlatConfigESM(
-  source: SourceFile,
+  source: tsTypes.SourceFile,
   content: string,
   variable: string,
   imp: string
@@ -895,7 +884,7 @@ function removeImportFromFlatConfigESM(
 }
 
 function removeImportFromFlatConfigCJS(
-  source: SourceFile,
+  source: tsTypes.SourceFile,
   content: string,
   variable: string,
   imp: string
@@ -940,7 +929,7 @@ function removeImportFromFlatConfigCJS(
  * Whether a flat config uses an ESM `export default` (vs CJS `module.exports`).
  * AST-based so a commented-out `export default` in a CJS file isn't misdetected.
  */
-export function isEsmExport(source: SourceFile): boolean {
+export function isEsmExport(source: tsTypes.SourceFile): boolean {
   ts ??= ensureTypescript();
   return findExportDefaultStatement(source) !== undefined;
 }
@@ -972,7 +961,7 @@ export function flatConfigUsesVariable(content: string, name: string): boolean {
     true,
     ts.ScriptKind.JS
   );
-  const visit = (node: Node): boolean =>
+  const visit = (node: tsTypes.Node): boolean =>
     (ts.isIdentifier(node) &&
       node.text === name &&
       !isPropertyKeyOrMemberName(node)) ||
@@ -981,7 +970,7 @@ export function flatConfigUsesVariable(content: string, name: string): boolean {
 }
 
 // These names neither declare nor reference a variable.
-function isPropertyKeyOrMemberName(node: Identifier): boolean {
+function isPropertyKeyOrMemberName(node: tsTypes.Identifier): boolean {
   const { parent } = node;
   return (
     ((ts.isPropertyAssignment(parent) ||
@@ -1001,7 +990,7 @@ function isPropertyKeyOrMemberName(node: Identifier): boolean {
  */
 export function addBlockToFlatConfigExport(
   content: string,
-  config: Expression | SpreadElement,
+  config: tsTypes.Expression | tsTypes.SpreadElement,
   options: { insertAtTheEnd?: boolean; checkBaseConfig?: boolean } = {
     insertAtTheEnd: true,
   }
@@ -1029,8 +1018,8 @@ export function addBlockToFlatConfigExport(
 
 function addBlockToFlatConfigExportESM(
   content: string,
-  config: Expression | SpreadElement,
-  source: SourceFile,
+  config: tsTypes.Expression | tsTypes.SpreadElement,
+  source: tsTypes.SourceFile,
   options: { insertAtTheEnd?: boolean; checkBaseConfig?: boolean } = {
     insertAtTheEnd: true,
   }
@@ -1039,7 +1028,7 @@ function addBlockToFlatConfigExportESM(
 
   if (!exportArrayLiteral) return content;
 
-  let updatedArrayElements: Expression[];
+  let updatedArrayElements: tsTypes.Expression[];
   if (options.checkBaseConfig) {
     const baseConfigIndex = exportArrayLiteral.elements.findIndex(
       (el) =>
@@ -1085,8 +1074,8 @@ function addBlockToFlatConfigExportESM(
 
 function addBlockToFlatConfigExportCJS(
   content: string,
-  config: Expression | SpreadElement,
-  source: SourceFile,
+  config: tsTypes.Expression | tsTypes.SpreadElement,
+  source: tsTypes.SourceFile,
   options: { insertAtTheEnd?: boolean; checkBaseConfig?: boolean } = {
     insertAtTheEnd: true,
   }
@@ -1226,7 +1215,7 @@ export function removePlugin(
     if (ts.isObjectLiteralExpression(element)) {
       const pluginsElem = element.properties.find(
         (prop) => prop.name?.getText() === 'plugins'
-      ) as PropertyAssignment;
+      ) as tsTypes.PropertyAssignment;
       if (!pluginsElem) {
         return;
       }
@@ -1564,17 +1553,18 @@ const compat = new FlatCompat({
  */
 export function createNodeList(
   importsMap: Map<string, string>,
-  exportElements: Expression[],
+  exportElements: tsTypes.Expression[],
   format: 'mjs' | 'cjs'
-): NodeArray<
-  | ImportDeclaration
-  | VariableStatement
-  | ExpressionStatement
-  | ExportAssignment
-  | SourceFile
+): tsTypes.NodeArray<
+  | tsTypes.ImportDeclaration
+  | tsTypes.VariableStatement
+  | tsTypes.ExpressionStatement
+  | tsTypes.ExportAssignment
+  | tsTypes.SourceFile
 > {
   ts ??= ensureTypescript();
-  const importsList: (ImportDeclaration | VariableStatement)[] = [];
+  const importsList: (tsTypes.ImportDeclaration | tsTypes.VariableStatement)[] =
+    [];
 
   Array.from(importsMap.entries()).forEach(([imp, varName]) => {
     if (format === 'mjs') {
@@ -1606,9 +1596,9 @@ export function createNodeList(
 const ESM_CONFIG_VARIABLE = 'eslintConfig';
 
 function generateESMExport(
-  elements: Expression[],
+  elements: tsTypes.Expression[],
   importedNames: ReadonlySet<string>
-): [VariableStatement, ExportAssignment] {
+): [tsTypes.VariableStatement, tsTypes.ExportAssignment] {
   let name = ESM_CONFIG_VARIABLE;
   for (let suffix = 2; importedNames.has(name); suffix++) {
     name = `${ESM_CONFIG_VARIABLE}${suffix}`;
@@ -1637,7 +1627,9 @@ function generateESMExport(
   ];
 }
 
-function generateCJSExport(elements: Expression[]): ExpressionStatement {
+function generateCJSExport(
+  elements: tsTypes.Expression[]
+): tsTypes.ExpressionStatement {
   // creates: module.exports = [...]
   return ts.factory.createExpressionStatement(
     ts.factory.createBinaryExpression(
@@ -1651,12 +1643,14 @@ function generateCJSExport(elements: Expression[]): ExpressionStatement {
   );
 }
 
-export function generateSpreadElement(name: string): SpreadElement {
+export function generateSpreadElement(name: string): tsTypes.SpreadElement {
   ts ??= ensureTypescript();
   return ts.factory.createSpreadElement(ts.factory.createIdentifier(name));
 }
 
-export function generatePluginExtendsElement(plugins: string[]): SpreadElement {
+export function generatePluginExtendsElement(
+  plugins: string[]
+): tsTypes.SpreadElement {
   ts ??= ensureTypescript();
   return ts.factory.createSpreadElement(
     ts.factory.createCallExpression(
@@ -1672,7 +1666,7 @@ export function generatePluginExtendsElement(plugins: string[]): SpreadElement {
 
 export function generatePluginExtendsElementWithCompatFixup(
   plugin: string
-): SpreadElement {
+): tsTypes.SpreadElement {
   ts ??= ensureTypescript();
   return ts.factory.createSpreadElement(
     ts.factory.createCallExpression(
@@ -1695,7 +1689,9 @@ export function generatePluginExtendsElementWithCompatFixup(
 /**
  * Stringifies TS nodes to file content string
  */
-export function stringifyNodeList(nodes: NodeArray<Node>): string {
+export function stringifyNodeList(
+  nodes: tsTypes.NodeArray<tsTypes.Node>
+): string {
   const result = printList('multiLine', nodes)
     // add new line before compat initialization
     .replace(
@@ -1716,9 +1712,9 @@ export function stringifyNodeList(nodes: NodeArray<Node>): string {
  * generates AST require statement
  */
 export function generateRequire(
-  variableName: string | ObjectBindingPattern,
+  variableName: string | tsTypes.ObjectBindingPattern,
   imp: string
-): VariableStatement {
+): tsTypes.VariableStatement {
   ts ??= ensureTypescript();
   return ts.factory.createVariableStatement(
     undefined,
@@ -1742,9 +1738,9 @@ export function generateRequire(
 
 // Top level imports
 export function generateESMImport(
-  variableName: string | ObjectBindingPattern,
+  variableName: string | tsTypes.ObjectBindingPattern,
   imp: string
-): ImportDeclaration {
+): tsTypes.ImportDeclaration {
   ts ??= ensureTypescript();
   let importClause;
 
@@ -1771,7 +1767,7 @@ export function generateESMImport(
           return ts.factory.createImportSpecifier(
             false,
             propertyName,
-            element.name as Identifier
+            element.name as tsTypes.Identifier
           );
         })
       )
@@ -1819,8 +1815,8 @@ export function generateFlatOverride(
   },
   format: 'mjs' | 'cjs',
   importsMap?: Map<string, string>,
-  pluginEnvironmentGlobals: Expression[] = []
-): ObjectLiteralExpression | SpreadElement {
+  pluginEnvironmentGlobals: tsTypes.Expression[] = []
+): tsTypes.ObjectLiteralExpression | tsTypes.SpreadElement {
   ts ??= ensureTypescript();
   const override = mapFilePaths(_override);
 
@@ -1960,9 +1956,10 @@ export function generateFlatOverride(
 
   // Apply rules (and spread ...config.rules into it as the first assignment)
   addTSObjectProperty(objectLiteralElements, 'rules', rules || {});
-  const rulesObjectAST = objectLiteralElements.pop() as PropertyAssignment;
+  const rulesObjectAST =
+    objectLiteralElements.pop() as tsTypes.PropertyAssignment;
   const rulesObjectInitializer =
-    rulesObjectAST.initializer as ObjectLiteralExpression;
+    rulesObjectAST.initializer as tsTypes.ObjectLiteralExpression;
   const spreadAssignment = ts.factory.createSpreadAssignment(
     ts.factory.createIdentifier('config.rules')
   );
@@ -1988,7 +1985,7 @@ export function generateFlatOverride(
           undefined,
           [
             addSpreadGlobals(
-              generateAst<ObjectLiteralExpression>(rest),
+              generateAst<tsTypes.ObjectLiteralExpression>(rest),
               pluginEnvironmentGlobals
             ),
           ]
@@ -2024,14 +2021,14 @@ export function generateFlatOverride(
 // FlatCompat drops a `<plugin>/<name>` environment unless the override itself loads the plugin.
 // It turns `globals` into `languageOptions.globals` for the override's files.
 function addSpreadGlobals(
-  config: ObjectLiteralExpression,
-  spreads: Expression[]
-): ObjectLiteralExpression {
+  config: tsTypes.ObjectLiteralExpression,
+  spreads: tsTypes.Expression[]
+): tsTypes.ObjectLiteralExpression {
   if (spreads.length === 0) {
     return config;
   }
   const globals = config.properties.find(
-    (property): property is PropertyAssignment =>
+    (property): property is tsTypes.PropertyAssignment =>
       ts.isPropertyAssignment(property) &&
       ts.isIdentifier(property.name) &&
       property.name.text === 'globals'
@@ -2061,7 +2058,7 @@ function generateESMParserImport(
     languageOptions?: Linter.LanguageOptions;
   },
   importsMap?: Map<string, string>
-): PropertyAssignment {
+): tsTypes.PropertyAssignment {
   const parser =
     override['languageOptions']?.['parserOptions']?.parser ??
     override['languageOptions']?.parser ??
@@ -2094,7 +2091,7 @@ function generateCJSParserImport(
     ignores?: Linter.FlatConfig['ignores'];
     languageOptions?: Linter.LanguageOptions;
   }
-): PropertyAssignment {
+): tsTypes.PropertyAssignment {
   return ts.factory.createPropertyAssignment(
     'parser',
     ts.factory.createCallExpression(
@@ -2115,7 +2112,10 @@ export function generateFlatPredefinedConfig(
   predefinedConfigName: string,
   moduleName = 'nx',
   spread = true
-): ObjectLiteralExpression | SpreadElement | ElementAccessExpression {
+):
+  | tsTypes.ObjectLiteralExpression
+  | tsTypes.SpreadElement
+  | tsTypes.ElementAccessExpression {
   ts ??= ensureTypescript();
   const node = ts.factory.createElementAccessExpression(
     ts.factory.createPropertyAccessExpression(
@@ -2145,7 +2145,7 @@ const DEFAULT_TYPED_LINTING_FILES = [
  */
 function generateProjectServiceParserOptions(
   format: 'mjs' | 'cjs'
-): ObjectLiteralExpression {
+): tsTypes.ObjectLiteralExpression {
   return ts.factory.createObjectLiteralExpression(
     [
       ts.factory.createPropertyAssignment(
@@ -2178,7 +2178,7 @@ function generateProjectServiceParserOptions(
  * neutralizes it outright. The comment carries the condition for dropping it,
  * since only the user can check what the configs they pull in set.
  */
-function generateProjectDefusingAssignment(): PropertyAssignment {
+function generateProjectDefusingAssignment(): tsTypes.PropertyAssignment {
   const assignment = ts.factory.createPropertyAssignment(
     'project',
     ts.factory.createNull()
@@ -2207,7 +2207,7 @@ function generateProjectDefusingAssignment(): PropertyAssignment {
 export function generateTypedLintingFlatConfigOverride(
   format: 'mjs' | 'cjs',
   files: string[] = DEFAULT_TYPED_LINTING_FILES
-): ObjectLiteralExpression {
+): tsTypes.ObjectLiteralExpression {
   ts ??= ensureTypescript();
   return ts.factory.createObjectLiteralExpression(
     [
@@ -2273,16 +2273,16 @@ export function generateAst<T>(
   propertyAssignmentReplacer?: {
     keyToMatch: RegExp | string;
     replacer: (
-      propertyAssignment: PropertyAssignment,
+      propertyAssignment: tsTypes.PropertyAssignment,
       propertyName: string
-    ) => PropertyAssignment;
+    ) => tsTypes.PropertyAssignment;
   }
 ): T {
   ts ??= ensureTypescript();
   if (Array.isArray(input)) {
     return ts.factory.createArrayLiteralExpression(
       input.map((item) =>
-        generateAst<Expression>(item, propertyAssignmentReplacer)
+        generateAst<tsTypes.Expression>(item, propertyAssignmentReplacer)
       ),
       true // Always treat as multiline, using item.length does not work in all cases
     ) as T;
@@ -2324,17 +2324,17 @@ function generatePropertyAssignmentsFromObjectEntries(
   propertyAssignmentReplacer?: {
     keyToMatch: RegExp | string;
     replacer: (
-      propertyAssignment: PropertyAssignment,
+      propertyAssignment: tsTypes.PropertyAssignment,
       propertyName: string
-    ) => PropertyAssignment;
+    ) => tsTypes.PropertyAssignment;
   }
-): PropertyAssignment[] {
+): tsTypes.PropertyAssignment[] {
   return Object.entries(input)
     .filter(([_, value]) => value !== undefined)
     .map(([key, value]) => {
       const original = ts.factory.createPropertyAssignment(
         isValidKey(key) ? key : ts.factory.createStringLiteral(key),
-        generateAst<Expression>(value, propertyAssignmentReplacer)
+        generateAst<tsTypes.Expression>(value, propertyAssignmentReplacer)
       );
       if (
         propertyAssignmentReplacer &&

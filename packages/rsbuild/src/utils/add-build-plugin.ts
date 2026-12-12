@@ -1,6 +1,6 @@
 import { type Tree } from '@nx/devkit';
 import { ensureTypescript } from '@nx/js/internal';
-import { tsquery, type TypescriptAst } from '@nx/devkit/internal';
+import { tsquery, type TypescriptAst, type tsTypes } from '@nx/devkit/internal';
 import type * as ts from 'typescript';
 import { indentBy } from './indent-by';
 
@@ -77,8 +77,8 @@ export function addBuildPlugin(
  * a function body with a single `return { ... }`.
  */
 export function findConfigObject(
-  argument: ts.Expression | undefined
-): ts.ObjectLiteralExpression | undefined {
+  argument: tsTypes.Expression | undefined
+): tsTypes.ObjectLiteralExpression | undefined {
   const tsModule = ensureTypescript();
   if (!argument) return undefined;
   if (tsModule.isObjectLiteralExpression(argument)) return argument;

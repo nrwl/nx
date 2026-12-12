@@ -34,8 +34,11 @@
 //   node in a JSDoc array has none.
 
 import type * as esquery from 'esquery';
-import type { Node, ScriptKind, SourceFile } from 'typescript';
-import { getTypescriptAst, type TypescriptAst } from 'nx/src/devkit-internals';
+import {
+  getTypescriptAst,
+  type TypescriptAst,
+  type tsTypes,
+} from 'nx/src/devkit-internals';
 
 type Properties = {
   kindName: string | undefined;
@@ -52,9 +55,9 @@ type Kinds = {
 };
 
 type Matcher = (
-  node: Node,
+  node: tsTypes.Node,
   selector: any,
-  ancestors: Node[],
+  ancestors: tsTypes.Node[],
   kinds: Kinds
 ) => boolean;
 
@@ -65,8 +68,8 @@ type Matcher = (
 export function ast(
   source: string,
   fileName = '',
-  scriptKind?: ScriptKind
-): SourceFile {
+  scriptKind?: tsTypes.ScriptKind
+): tsTypes.SourceFile {
   const ts = getTypescriptAst();
   return ts.createSourceFile(
     fileName || '',
@@ -81,8 +84,8 @@ export function ast(
  * Returns the nodes in `code` that match `selector`, an ESQuery selector over
  * TypeScript node kinds.
  */
-export function query<T extends Node = Node>(
-  code: string | Node,
+export function query<T extends tsTypes.Node = tsTypes.Node>(
+  code: string | tsTypes.Node,
   selector: string
 ): T[] {
   const kinds = getKinds(getTypescriptAst());
@@ -106,7 +109,7 @@ export function query<T extends Node = Node>(
 export function replace(
   source: string,
   selector: string,
-  stringTransformer: (node: Node) => string | null | undefined
+  stringTransformer: (node: tsTypes.Node) => string | null | undefined
 ): string {
   const edits: { start: number; end: number; text: string }[] = [];
   // Matches come ancestors first, so an ancestor's edit is already listed. A
@@ -205,15 +208,15 @@ function validate(selector: any, kinds: Kinds): esquery.Selector | null {
 }
 
 function traverse(
-  node: Node,
-  ancestors: Node[],
-  iterator: (node: Node, ancestors: Node[]) => void
+  node: tsTypes.Node,
+  ancestors: tsTypes.Node[],
+  iterator: (node: tsTypes.Node, ancestors: tsTypes.Node[]) => void
 ): void {
   if (node.parent != null) {
     ancestors.unshift(node.parent);
   }
   iterator(node, ancestors);
-  let children: readonly Node[] = [];
+  let children: readonly tsTypes.Node[] = [];
   try {
     // `getChildren()` reaches JSDoc nodes, which `forEachChild` skips.
     children = node.getChildren();
@@ -226,9 +229,9 @@ function traverse(
 }
 
 function findMatches(
-  node: Node,
+  node: tsTypes.Node,
   selector: esquery.Selector,
-  ancestors: Node[],
+  ancestors: tsTypes.Node[],
   kinds: Kinds
 ): boolean {
   const matcher = MATCHERS[selector.type];
@@ -238,20 +241,20 @@ function findMatches(
   throw new SyntaxError(`Unknown selector type: ${selector.type}`);
 }
 
-const propertiesByNode = new WeakMap<Node, Properties>();
+const propertiesByNode = new WeakMap<tsTypes.Node, Properties>();
 
-function getProperties(node: Node, kinds: Kinds): Properties {
+function getProperties(node: tsTypes.Node, kinds: Kinds): Properties {
   let properties = propertiesByNode.get(node);
   if (!properties) {
     properties = {
       kindName: kinds.names.get(node.kind),
       text:
-        (node as Node & { text?: string }).text ??
+        (node as tsTypes.Node & { text?: string }).text ??
         getTextIfNotSynthesized(node),
     };
     if (node.kind === kinds.identifier) {
       properties.name =
-        (node as Node & { name?: string }).name ?? properties.text;
+        (node as tsTypes.Node & { name?: string }).name ?? properties.text;
     }
     const parseLiteral = kinds.literalParsers.get(node.kind);
     if (parseLiteral) {
@@ -263,12 +266,12 @@ function getProperties(node: Node, kinds: Kinds): Properties {
 }
 
 // `getText()` needs a position, which synthesized nodes don't have.
-function getTextIfNotSynthesized(node: Node): string {
+function getTextIfNotSynthesized(node: tsTypes.Node): string {
   return !(node.pos >= 0) ? '' : node.getText();
 }
 
-function isNode(node: unknown): node is Node {
-  return !!(node as Node).getSourceFile;
+function isNode(node: unknown): node is tsTypes.Node {
+  return !!(node as tsTypes.Node).getSourceFile;
 }
 
 function getPath(obj: unknown, path: string, kinds: Kinds): unknown {
@@ -289,12 +292,12 @@ function getPath(obj: unknown, path: string, kinds: Kinds): unknown {
 
 // TypeScript 7.1 nodes expose their children through prototype getters, so
 // the parent's child arrays come from `forEachChild` rather than its keys.
-function getChildArrays(parent: Node): readonly Node[][] {
-  const arrays: Node[][] = [];
+function getChildArrays(parent: tsTypes.Node): readonly tsTypes.Node[][] {
+  const arrays: tsTypes.Node[][] = [];
   parent.forEachChild(
     () => undefined,
     (nodes) => {
-      arrays.push(nodes as unknown as Node[]);
+      arrays.push(nodes as unknown as tsTypes.Node[]);
       return undefined;
     }
   );
