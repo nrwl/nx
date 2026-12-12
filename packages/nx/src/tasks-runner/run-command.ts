@@ -29,6 +29,7 @@ import {
   type TerminalOutput,
   type TuiSummary,
 } from '../native';
+import { prepareProjectGraphForRust } from '../native/transform-objects';
 import {
   runPostTasksExecution,
   runPreTasksExecution,
@@ -1140,6 +1141,11 @@ export async function invokeTasksRunner({
     ultracacheConfigurations,
     planningContext
   );
+
+  if (nativeOrchestratorEnabled()) {
+    // Built while the tasks hash, for the native orchestrator
+    prepareProjectGraphForRust(projectGraph);
+  }
 
   // this is used for two reasons: to fetch all remote cache hits AND
   // to submit everything that is known in advance to Nx Cloud to run in

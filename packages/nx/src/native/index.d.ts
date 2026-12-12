@@ -1801,6 +1801,12 @@ export interface PluginGlobs {
   index?: number
 }
 
+/**
+ * Starts building the hasher's graph off the JS thread, for
+ * `project_graph_for_hashing` to take or wait on.
+ */
+export declare function prepareProjectGraphForHashing(graph: ExternalObject<DaemonProjectGraph>, executorProjects: Record<string, string>): void
+
 /** Process metadata (static, doesn't change during process lifetime) */
 export interface ProcessMetadata {
   ppid: number

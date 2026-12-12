@@ -12,6 +12,7 @@ import {
 } from '../../native';
 import {
   adoptDaemonProjectGraph,
+  prepareProjectGraphForRust,
   toRustProjectGraph,
   transformProjectGraphForRust,
 } from '../../native/transform-objects';
@@ -217,7 +218,7 @@ describe('native daemon client binding', () => {
     ).toThrow('unpaired UTF-16 surrogate');
   });
 
-  it('hashes a graph it received as one copied from JS', async () => {
+  it('hashes a graph it received as one copied from JS, prepared or not', async () => {
     const builder = new ProjectGraphBuilder();
     builder.addNode({
       name: 'app',
@@ -309,6 +310,13 @@ describe('native daemon client binding', () => {
       );
 
     expect(hash(received)).toEqual(hash(copied));
+
+    const again = await binding().getProjectGraphAndSourceMaps();
+    adoptDaemonProjectGraph(again.projectGraph, again.handle);
+    prepareProjectGraphForRust(again.projectGraph);
+    expect(hash(transformProjectGraphForRust(again.projectGraph))).toEqual(
+      hash(copied)
+    );
   });
 
   it('carries a BigInt both ways as MessagePack', async () => {
