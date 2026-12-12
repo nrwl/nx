@@ -124,8 +124,8 @@ function serializeAs(data: any, format: SerializationFormat): Buffer {
 /**
  * Serialize using `preferred`, falling back between JSON and the binary format
  * when it throws. JSON cannot represent a BigInt and hits the max string length
- * far sooner. v8 cannot clone a function, and MessagePack refuses a value
- * nested past its depth limit, so each binary format can still fall back.
+ * far sooner; v8 cannot clone a function. MessagePack never falls back: its
+ * clients, like the native daemon client, cannot read JSON.
  *
  * @param data Data to serialize
  * @param preferred Format to attempt first
@@ -138,6 +138,12 @@ export function serializeWithFallback(
   try {
     return serializeAs(data, preferred);
   } catch (preferredError) {
+    if (preferred === 'msgpack') {
+      throw new Error(
+        `Data could not be serialized using msgpack serialization: ${stackOf(preferredError)}`,
+        { cause: preferredError }
+      );
+    }
     const fallback = preferred === 'json' ? binaryFormat() : 'json';
     console.warn(
       `Data could not be serialized using ${preferred} serialization: ${preferredError}. Falling back to ${fallback} serialization.`

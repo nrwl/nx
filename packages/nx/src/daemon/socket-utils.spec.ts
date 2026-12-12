@@ -305,15 +305,15 @@ describe('serialize', () => {
       });
     });
 
-    it('falls back to JSON when MessagePack cannot encode the data', () => {
+    it('does not fall back to JSON, which a MessagePack client cannot read', () => {
       let deep: unknown = 'leaf';
       for (let i = 0; i < 600; i++) {
         deep = [deep];
       }
 
-      expect(
-        JSON.parse(serializeWithFallback(deep, 'msgpack').toString())
-      ).toEqual(deep);
+      expect(() => serializeWithFallback(deep, 'msgpack')).toThrow(
+        /could not be serialized using msgpack/
+      );
     });
   });
 });
