@@ -244,6 +244,7 @@ impl DaemonClient {
         );
         let payload = self.inner.stamp(&message, env)?;
 
+        let round_trip = crate::native::profiler::start();
         self.ensure_connected(&mut state).await?;
         let mut redialed = false;
         loop {
@@ -271,7 +272,15 @@ impl DaemonClient {
             .unwrap_or_else(|_| Err(DaemonClientError::Timeout(message_type.to_string())));
 
             match result {
-                Ok(response) => return Ok(response),
+                Ok(response) => {
+                    if round_trip.is_some() {
+                        crate::native::profiler::record(
+                            &format!("native daemon client: {message_type} round trip"),
+                            round_trip,
+                        );
+                    }
+                    return Ok(response);
+                }
                 Err(error) if error.is_connection_loss() => {
                     state.connection = None;
                     self.reconnect(&mut state).await?;
@@ -303,7 +312,15 @@ impl DaemonClient {
             if !reply_carries_env(message_type) {
                 trace!(body = %describe_frame(&frame), "daemon message in");
             }
-            match classify(frame)? {
+            let decode = crate::native::profiler::start();
+            let frame = classify(frame)?;
+            if decode.is_some() {
+                crate::native::profiler::record(
+                    &format!("native daemon client: {message_type} decode frame"),
+                    decode,
+                );
+            }
+            match frame {
                 Frame::Response(response) => return Ok(response),
                 Frame::Push(DaemonPush::UpdateProgressMessage { message }) => {
                     if let Some(handler) = on_progress.as_mut() {

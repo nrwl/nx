@@ -753,7 +753,18 @@ unsafe fn payload_to_js_or_error(
     env: napi::sys::napi_env,
     payload: &[u8],
 ) -> Result<napi::sys::napi_value> {
-    match unsafe { payload_to_js(env, payload) } {
+    let to_js = crate::native::profiler::start();
+    let converted = unsafe { payload_to_js(env, payload) };
+    if to_js.is_some() {
+        crate::native::profiler::record(
+            &format!(
+                "native daemon client: convert {} bytes to JS",
+                payload.len()
+            ),
+            to_js,
+        );
+    }
+    match converted {
         Ok(value) => Ok(value),
         Err(error) => Err(unsafe {
             js_error(
