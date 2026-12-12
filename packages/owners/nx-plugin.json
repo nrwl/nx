@@ -1,0 +1,8 @@
+{
+  "plugins": {
+    ".": {
+      "name": "@nx/owners",
+      "hooks": ["createMetadata"]
+    }
+  }
+}

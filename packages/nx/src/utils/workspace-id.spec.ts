@@ -2,7 +2,7 @@ import { execSync } from 'child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { computeRepoKey, deriveRepoKey } from './workspace-id';
+import { computeRepoKey, deriveRepoKey, REPO_KEY_ENV } from './workspace-id';
 
 describe('computeRepoKey', () => {
   it('should hash identity and relative path together', () => {
@@ -156,5 +156,52 @@ describe('deriveRepoKey', () => {
     } finally {
       rmSync(notARepo, { recursive: true, force: true });
     }
+  });
+});
+
+describe('deriveRepoKey in a traced plugin worker', () => {
+  let dir: string;
+
+  const hostKey = (repoKey: string | null) =>
+    JSON.stringify({ directory: dir, value: repoKey });
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'nx-traced-repo-'));
+    execSync('git init', { cwd: dir, stdio: 'pipe' });
+    execSync('git remote add origin https://github.com/acme/widgets.git', {
+      cwd: dir,
+      stdio: 'pipe',
+    });
+    process.env[REPO_KEY_ENV] = hostKey('repo-key-from-host');
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+    delete process.env.FSTRACE_OUT;
+    delete process.env[REPO_KEY_ENV];
+  });
+
+  it("should use the host's key for the directory it was derived for", () => {
+    process.env.FSTRACE_OUT = '/tmp/worker.log';
+    expect(deriveRepoKey(dir)).toEqual('repo-key-from-host');
+  });
+
+  // The repo has a remote, so a worker that ignored the host would find a key.
+  it("should keep the host's answer that there is no key", () => {
+    process.env.FSTRACE_OUT = '/tmp/worker.log';
+    process.env[REPO_KEY_ENV] = hostKey(null);
+    expect(deriveRepoKey(dir)).toBeNull();
+  });
+
+  it("should ignore the host's key for another directory", () => {
+    process.env.FSTRACE_OUT = '/tmp/worker.log';
+    const other = join(dir, 'other');
+    mkdirSync(other);
+    expect(deriveRepoKey(other)).not.toEqual('repo-key-from-host');
+  });
+
+  it("should ignore the host's key in a process that is not traced", () => {
+    expect(deriveRepoKey(dir)).not.toEqual('repo-key-from-host');
+    expect(deriveRepoKey(dir)).not.toBeNull();
   });
 });

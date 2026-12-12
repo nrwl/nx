@@ -62,6 +62,26 @@ import {
   Phase,
   PluginLifecycleManager,
 } from './plugin-lifecycle-manager';
+import {
+  type CachedHook,
+  type CallReads,
+  CreateDependenciesCache,
+  CreateMetadataCache,
+  CreateNodesCache,
+  LoadResultCache,
+  readCallTrace,
+  readLoadTrace,
+  startStamp,
+  type TraceMarkers,
+} from './evaluation-cache';
+import type { EnvReads } from './env-reads';
+import { describeHooks, readDeclaredManifest } from './plugin-manifest';
+import {
+  hostValuesForTracedWorker,
+  isReadTracingEnabled,
+  removeReadLog,
+  traceWorkerCommand,
+} from './read-tracing';
 
 const PLUGIN_TIMEOUT_HINT_TEXT =
   'As a last resort, you can set NX_PLUGIN_NO_TIMEOUTS=true to bypass this timeout.';
@@ -143,12 +163,38 @@ export class IsolatedPlugin implements LoadedNxPlugin {
 
   private lifecycle: PluginLifecycleManager | undefined;
   private workerHooks = new Set<Hook>();
+  private readTrace: TraceMarkers | null = null;
+  /**
+   * Whether createNodes ran in the current worker for the graph being built, as
+   * opposed to being answered from cache. A plugin whose `createDependencies`
+   * replays state from createNodes needs that state in the worker.
+   */
+  private createNodesRanInWorker = false;
+  /**
+   * Whether the current worker has answered a hook call. Such a worker holds
+   * modules and memos from that call, which a later call uses without reading.
+   */
+  private workerServedCall = false;
+  /**
+   * How many first entries in a row each hook failed to store from a fresh
+   * worker. A plugin that reads its own cache with plugin caches off never
+   * stores, so after two it runs untraced instead of restarting the worker on
+   * every call. One failure can be a file edited during the call.
+   */
+  private readonly unstoredFirstEntries = new Map<CachedHook, number>();
+  private lastCreateNodesArgs: [string[], CreateNodesContext] | null = null;
+  private loadCache: LoadResultCache<LoadResultPayload> | null = null;
+  /** The hooks this instance was set up with before its worker started. */
+  private expectedHooks: { hooks: string; declared: boolean } | null = null;
   private exitHandler:
     | ((code: number | null, signal: NodeJS.Signals | null) => void)
     | null = null;
 
   /**
-   * Creates and loads an isolated plugin worker.
+   * Creates an isolated plugin. When its package's plugin manifest or an
+   * earlier load still describes it, it is set up without a worker, which
+   * starts on the first hook call, or right away when `createDependencies` has
+   * nothing cached.
    */
   static async load(
     plugin: PluginConfiguration,
@@ -168,15 +214,58 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       index
     );
 
+    if (isReadTracingEnabled()) {
+      instance.loadCache = new LoadResultCache(name, index, plugin, pluginPath);
+      const declared = readDeclaredManifest(
+        plugin,
+        moduleName,
+        pluginPath,
+        root
+      );
+      const known = declared ?? instance.loadCache.lookup();
+      if (known) {
+        instance.expectedHooks = {
+          hooks: describeHooks(known),
+          declared: !!declared,
+        };
+        instance.setupHooks(known);
+        instance.startEarlyForDependencies(known);
+        return instance;
+      }
+    }
+
     try {
-      const loadResult = await instance.spawnAndConnect();
-      instance.setupHooks(loadResult);
+      instance.setupHooks(await instance.spawnAndConnect());
       return instance;
     } catch (e) {
       // A timed-out worker is still running, and the caller is about to drop this instance.
       instance.shutdown();
       throw e;
     }
+  }
+
+  /**
+   * Starts the worker of a plugin whose `createDependencies` has nothing cached
+   * to answer from, so it loads while createNodes runs instead of after.
+   */
+  private startEarlyForDependencies(known: LoadResultPayload): void {
+    if (
+      !known.hasCreateDependencies ||
+      (cachesDependencies(known) &&
+        new CreateDependenciesCache(
+          this.name,
+          this.index,
+          this.plugin,
+          this.pluginPath
+        ).hasEntry())
+    ) {
+      return;
+    }
+    this.ensureAlive().catch((e) => {
+      logger.verbose(
+        `[isolated-plugin] could not start "${this.name}" early: ${e}`
+      );
+    });
   }
 
   private constructor(
@@ -205,14 +294,19 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   }
 
   private async spawnAndConnect(): Promise<LoadResultPayload> {
-    const { worker, socket } = await startPluginWorker(
+    const startedNs = this.loadCache && startStamp();
+    const { worker, socket, readTrace } = await startPluginWorker(
       this.name,
       this.root,
       this.pluginPath,
       this.shouldRegisterTSTranspiler
     );
+    this.dropReadTrace();
+    this.createNodesRanInWorker = false;
+    this.workerServedCall = false;
     this.worker = worker;
     this.socket = socket;
+    this.readTrace = readTrace;
 
     this.registerProcessMetrics();
 
@@ -240,17 +334,60 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     );
 
     const loadSentAt = performance.now();
-    return this.sendLoadMessage().finally(() =>
-      performance.measure(`load-plugin-worker:${this.name}`, {
-        start: loadSentAt,
-        end: performance.now(),
-      })
+    const { envReads, ...loadResult } = await this.sendLoadMessage().finally(
+      () =>
+        performance.measure(`load-plugin-worker:${this.name}`, {
+          start: loadSentAt,
+          end: performance.now(),
+        })
     );
+    this.checkExpectedHooks(loadResult);
+    const trace = readTrace && readLoadTrace(readTrace);
+    // Every call's trace includes the load, so a worker whose load went
+    // untraced, as on a kernel the tracer cannot use, runs as if untraced.
+    if (readTrace && !trace) {
+      logger.verbose(
+        `[isolated-plugin] "${this.name}" loaded untraced, so its hook results are not cached`
+      );
+      this.dropReadTrace();
+    }
+    if (this.loadCache && trace && envReads && startedNs) {
+      try {
+        this.loadCache.store(
+          loadResult,
+          { ...trace, env: envReads },
+          startedNs
+        );
+      } catch (e) {
+        logger.verbose(
+          `[isolated-plugin] could not cache the load result for "${this.name}": ${e}`
+        );
+      }
+    }
+    return loadResult;
+  }
+
+  /** Reports a plugin whose worker registers other hooks than it was set up with. */
+  private checkExpectedHooks(loaded: LoadResultPayload): void {
+    const expected = this.expectedHooks;
+    this.expectedHooks = null;
+    if (!expected || describeHooks(loaded) === expected.hooks) {
+      return;
+    }
+    if (expected.declared) {
+      logger.warn(
+        `The Nx plugin "${this.name}" registers different hooks than its plugin manifest ("nx-plugins" in package.json) declares. Nx calls only the declared hooks.`
+      );
+    } else {
+      logger.verbose(
+        `[isolated-plugin] "${this.name}" registers different hooks than its cached load result; the next load uses the new one`
+      );
+    }
   }
 
   /**
    * Drops the worker from service without judging why. The next hook call
-   * respawns it through `ensureAlive`.
+   * that needs the worker respawns it through `ensureAlive`.
    */
   private markUnusable(): void {
     this._alive = false;
@@ -260,6 +397,21 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     }
     if (this.worker?.stderr) {
       this.worker.stderr.unpipe(process.stderr);
+    }
+  }
+
+  private async restartWorker(): Promise<void> {
+    logger.verbose(
+      `[isolated-plugin] restarting the worker for "${this.name}" to record what it reads`
+    );
+    this.shutdown();
+    await this.ensureAlive();
+  }
+
+  private dropReadTrace(): void {
+    if (this.readTrace) {
+      removeReadLog(this.readTrace.logPath);
+      this.readTrace = null;
     }
   }
 
@@ -413,11 +565,20 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       hook: Hook,
       hookFn: (...args: TArgs) => Promise<TReturn>,
       withdrawn: () => TReturn,
+      // Answers without the worker, so a stopped worker is not restarted.
+      cached?: (...args: TArgs) => Promise<TReturn | null> | undefined,
       options?: HookCallOptions
     ) =>
       lifecycle.wrapHook(
         hook,
         async (...args: TArgs) => {
+          // Awaited only when there is a lookup, so a call without one reaches
+          // ensureAlive in the same tick, as a concurrent setWorkerEnv expects.
+          const lookup = cached?.(...args);
+          const hit = lookup && (await lookup);
+          if (hit) {
+            return hit;
+          }
           this.cancelScheduledShutdown();
           await this.ensureAlive();
           try {
@@ -426,6 +587,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
             }
             return await hookFn(...args);
           } finally {
+            this.workerServedCall = true;
             // A released plugin still answers, then shuts its worker straight back down.
             if (this._released) {
               shutdown(hook);
@@ -436,25 +598,80 @@ export class IsolatedPlugin implements LoadedNxPlugin {
         options
       );
 
-    if (loadResult.createNodesPattern) {
+    // Each cache is looked up and stored only while the cache is enabled, which
+    // is checked per call so turning it off reaches a running daemon.
+    const cacheArgs = [
+      this.name,
+      this.index,
+      this.plugin,
+      this.pluginPath,
+    ] as const;
+    const nodesCache = loadResult.createNodesPattern
+      ? new CreateNodesCache(...cacheArgs)
+      : null;
+    // Until a plugin says otherwise, its dependencies may come from state
+    // createNodes left in the worker.
+    const depsFromCreateNodes =
+      !!nodesCache &&
+      !!loadResult.hasCreateDependencies &&
+      loadResult.dependenciesFromCreateNodes !== false;
+
+    if (nodesCache && loadResult.createNodesPattern) {
       const sendCreateNodes = async (
         configFiles: string[],
         ctx: CreateNodesContext
       ) => {
-        const result = await this.sendRequest('createNodes', {
-          configFiles,
-          context: ctx,
-        });
-        if (result.success === false) {
-          throw result.error;
+        try {
+          const result = await this.callTraced(
+            'createNodes',
+            nodesCache,
+            (trace) =>
+              this.sendRequest('createNodes', {
+                configFiles,
+                context: ctx,
+                ...trace,
+              }),
+            (result, call, startedNs, bypassed) =>
+              nodesCache.store(
+                configFiles,
+                ctx,
+                result.result,
+                call,
+                startedNs,
+                bypassed
+              )
+          );
+          return result.result;
+        } finally {
+          // A createNodes that failed still ran here; replaying it adds nothing.
+          this.createNodesRanInWorker = true;
         }
-        return result.result;
       };
-      const createNodes = wrap('createNodes', sendCreateNodes, () => []);
+      const cachedCreateNodes = (
+        configFiles: string[],
+        ctx: CreateNodesContext
+      ) => {
+        this.lastCreateNodesArgs = [configFiles, ctx];
+        this.createNodesRanInWorker = false;
+        nodesCache.stamp = null;
+        if (configFiles.length === 0 && isReadTracingEnabled()) {
+          // Nothing matched, so there is nothing to start a worker for.
+          nodesCache.stamp = 'no-config-files';
+          return Promise.resolve([]);
+        }
+        return this.lookup(() => nodesCache.lookup(configFiles, ctx));
+      };
+      const createNodes = wrap(
+        'createNodes',
+        sendCreateNodes,
+        () => [],
+        cachedCreateNodes
+      );
       const createNodesStandalone = wrap(
         'createNodes',
         sendCreateNodes,
         () => [],
+        cachedCreateNodes,
         { standalone: true }
       );
       (this as { createNodes: IsolatedPlugin['createNodes'] }).createNodes = [
@@ -467,39 +684,106 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     }
 
     if (loadResult.hasCreateDependencies) {
+      const depsCache = new CreateDependenciesCache(...cacheArgs);
+      // Undefined when the dependencies are not cached, or cannot be keyed to
+      // the createNodes entry they were replayed from.
+      const createNodesStamp = () =>
+        !cachesDependencies(loadResult)
+          ? undefined
+          : depsFromCreateNodes
+            ? (nodesCache?.stamp ?? undefined)
+            : '';
       (
         this as { createDependencies: IsolatedPlugin['createDependencies'] }
       ).createDependencies = wrap(
         'createDependencies',
         async (ctx) => {
-          const result = await this.sendRequest('createDependencies', {
-            context: ctx,
-          });
-          if (result.success === false) {
-            throw result.error;
-          }
+          const stamp = createNodesStamp();
+          const result = await this.callTraced(
+            'createDependencies',
+            depsCache,
+            async (trace) => {
+              // Inside the traced call, so its file reads count toward the entry.
+              if (depsFromCreateNodes) {
+                await this.replayCreateNodes(trace);
+              }
+              // A trace id means the result will be stored.
+              if (trace.traceId) {
+                depsCache.pinFileMap(ctx);
+              }
+              return this.sendRequest('createDependencies', {
+                context: ctx,
+                ...trace,
+              });
+            },
+            stamp === undefined
+              ? null
+              : (result, call, startedNs, bypassed) =>
+                  depsCache.store(
+                    ctx,
+                    result.dependencies,
+                    call,
+                    startedNs,
+                    bypassed,
+                    // Untraced field reads leave nothing to narrow the key to.
+                    result.contextReads ?? Object.keys(ctx),
+                    stamp
+                  )
+          );
           return result.dependencies;
         },
-        () => []
+        () => [],
+        (ctx) => {
+          const stamp = createNodesStamp();
+          return stamp === undefined
+            ? undefined
+            : this.lookup(() => depsCache.lookup(ctx, stamp));
+        }
       );
     }
 
     if (loadResult.hasCreateMetadata) {
+      const metadataCache = new CreateMetadataCache(...cacheArgs);
+      // Earlier graph hooks can leave state in the worker that createMetadata
+      // reads, and a metadata entry records none of their reads.
+      const cacheMetadata =
+        !loadResult.createNodesPattern && !loadResult.hasCreateDependencies;
       (
         this as { createMetadata: IsolatedPlugin['createMetadata'] }
       ).createMetadata = wrap(
         'createMetadata',
         async (graph, ctx) => {
-          const result = await this.sendRequest('createMetadata', {
-            graph,
-            context: ctx,
-          });
-          if (result.success === false) {
-            throw result.error;
-          }
+          const result = await this.callTraced(
+            'createMetadata',
+            metadataCache,
+            async (trace) => {
+              if (nodesCache) {
+                await this.replayCreateNodes(trace);
+              }
+              return this.sendRequest('createMetadata', {
+                graph,
+                context: ctx,
+                ...trace,
+              });
+            },
+            cacheMetadata
+              ? (result, call, startedNs, bypassed) =>
+                  metadataCache.store(
+                    graph,
+                    ctx,
+                    result.metadata,
+                    call,
+                    startedNs,
+                    bypassed
+                  )
+              : null
+          );
           return result.metadata;
         },
-        () => ({})
+        () => ({}),
+        cacheMetadata
+          ? (graph, ctx) => this.lookup(() => metadataCache.lookup(graph, ctx))
+          : undefined
       );
     }
 
@@ -542,6 +826,143 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     if (lifecycle.shouldShutdownImmediately()) {
       this.shutdown();
     }
+  }
+
+  /** A cache lookup that never fails the hook, or nothing while the cache is off. */
+  private lookup<T>(
+    read: () => Promise<T | null>
+  ): Promise<T | null> | undefined {
+    if (!isReadTracingEnabled()) {
+      return undefined;
+    }
+    return read().catch((e) => {
+      logger.verbose(
+        `[isolated-plugin] could not read cached results for "${this.name}": ${e}`
+      );
+      return null;
+    });
+  }
+
+  /**
+   * Sends a graph hook call, traced while the cache is enabled and the result
+   * can be stored, and stores its result with what the call read. The first
+   * entry has no inputs to carry forward, so it comes from a call made with
+   * plugin caches off.
+   */
+  private async callTraced<
+    R extends
+      | { success: true; envReads?: EnvReads }
+      | { success: false; error: Error },
+  >(
+    hook: CachedHook,
+    cache: { canCarryForward(): boolean; forget(): void },
+    send: (trace: {
+      traceId?: string;
+      bypassPluginCaches: boolean;
+    }) => Promise<R>,
+    store:
+      | ((
+          result: Extract<R, { success: true }>,
+          call: CallReads,
+          startedNs: bigint,
+          bypassedPluginCaches: boolean
+        ) => Promise<boolean>)
+      | null
+  ): Promise<Extract<R, { success: true }>> {
+    // With no inputs to carry forward, the call must read everything, which
+    // only a worker that has answered no other call does.
+    const traceable =
+      !!store &&
+      isReadTracingEnabled() &&
+      (this.unstoredFirstEntries.get(hook) ?? 0) < 2;
+    const firstEntry =
+      traceable && !!this.readTrace && !cache.canCarryForward();
+    let fresh = true;
+    if (firstEntry && this.workerServedCall) {
+      fresh = this.pendingCount === 0;
+      if (fresh) {
+        await this.restartWorker();
+        // Another call can reach the new worker while it starts.
+        fresh = this.pendingCount === 0;
+      }
+    }
+    const readTrace = traceable && fresh ? this.readTrace : null;
+    const traceId = readTrace ? this.generateTxId(`${hook}Trace`) : undefined;
+    const startedNs = readTrace ? startStamp() : null;
+    const bypassPluginCaches = !!startedNs && firstEntry;
+    let stored = false;
+    try {
+      const result = await send({ traceId, bypassPluginCaches });
+      if (result.success === false) {
+        throw result.error;
+      }
+      const ok = result as Extract<R, { success: true }>;
+      if (store && readTrace && traceId && startedNs && ok.envReads) {
+        try {
+          const trace = readCallTrace(readTrace, traceId);
+          if (trace) {
+            stored = await store(
+              ok,
+              { ...trace, env: ok.envReads },
+              startedNs,
+              bypassPluginCaches
+            );
+          } else {
+            logger.verbose(
+              `[isolated-plugin] not caching ${hook} results for "${this.name}": the read trace is incomplete`
+            );
+          }
+        } catch (e) {
+          logger.verbose(
+            `[isolated-plugin] could not cache ${hook} results for "${this.name}": ${e}`
+          );
+        }
+        if (bypassPluginCaches) {
+          const unstored = stored
+            ? 0
+            : (this.unstoredFirstEntries.get(hook) ?? 0) + 1;
+          this.unstoredFirstEntries.set(hook, unstored);
+          if (unstored === 2) {
+            logger.verbose(
+              `[isolated-plugin] not caching ${hook} for "${this.name}" again: it could not be cached from a fresh worker twice`
+            );
+          }
+        }
+      }
+      return ok;
+    } finally {
+      // The call may have filled the plugin's caches with results whose reads
+      // the entry does not hold.
+      if (!stored) cache.forget();
+    }
+  }
+
+  /**
+   * Runs createNodes in the worker when it was answered from cache, so a
+   * later hook that reads what createNodes computed finds it.
+   */
+  private async replayCreateNodes(trace: {
+    traceId?: string;
+    bypassPluginCaches: boolean;
+  }): Promise<void> {
+    // A worker that dropped createNodes answered it empty, leaving nothing to replay.
+    if (
+      this.createNodesRanInWorker ||
+      !this.lastCreateNodesArgs ||
+      !this.workerHooks.has('createNodes')
+    ) {
+      return;
+    }
+    const [configFiles, context] = this.lastCreateNodesArgs;
+    const result = await this.sendRequest('createNodes', {
+      configFiles,
+      context,
+      ...trace,
+    });
+    if (result.success === false) {
+      throw result.error;
+    }
+    this.createNodesRanInWorker = true;
   }
 
   private generateTxId(type: string): string {
@@ -689,6 +1110,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     this.worker = null;
     this.socket = null;
     this.exitHandler = null;
+    this.dropReadTrace();
   }
 
   private registerProcessMetrics(): void {
@@ -765,12 +1187,13 @@ async function startPluginWorker(
   // `performance.now()` stamp it replaced varied with process uptime. That
   // keeps the socket path inside the 95-character budget `assertValidSocketPath`
   // enforces.
-  const ipcPath = getPluginOsSocketPath(getPluginWorkerSocketId());
+  const socketId = getPluginWorkerSocketId();
+  const ipcPath = getPluginOsSocketPath(socketId);
 
   performance.mark(`spawn-plugin-worker:${name}`);
-  const worker = spawn(
-    process.execPath,
-    [
+  const command = {
+    command: process.execPath,
+    args: [
       // Spawn the worker with the same resolve conditions Nx uses for plugin
       // entries so the plugin's transitive workspace imports resolve to source.
       ...getPluginResolveConditionNodeArgs(),
@@ -801,15 +1224,25 @@ async function startPluginWorker(
       pluginPath,
       shouldRegisterTSTranspiler ? '1' : '0',
     ],
-    {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env,
-      cwd: root,
-      detached: true,
-      shell: false,
-      windowsHide: true,
-    }
-  );
+    env,
+  };
+  const traced = traceWorkerCommand(command, socketId);
+  if (traced) {
+    Object.assign(traced.env, await hostValuesForTracedWorker());
+  }
+  const { command: file, args, env: workerEnv } = traced ?? command;
+  const readTrace: TraceMarkers | null = traced
+    ? { logPath: traced.logPath, workerScript: workerPath }
+    : null;
+
+  const worker = spawn(file, args, {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: workerEnv,
+    cwd: root,
+    detached: true,
+    shell: false,
+    windowsHide: true,
+  });
 
   performance.measure(
     `spawn-plugin-worker:${name}`,
@@ -836,7 +1269,7 @@ async function startPluginWorker(
 
   try {
     const socket = await connectToWorker(worker, ipcPath, name);
-    return { worker, socket };
+    return { worker, socket, readTrace };
   } finally {
     performance.mark(`start-plugin-worker-end:${name}`);
     performance.measure(
@@ -1115,4 +1548,12 @@ function handlePluginWorkerNotification(
     return;
   }
   console[notification.level](notification.message);
+}
+
+/**
+ * createMetadata can read state createDependencies leaves in the worker, which
+ * a cache hit would skip.
+ */
+function cachesDependencies(loadResult: LoadResultPayload): boolean {
+  return !!loadResult.hasCreateDependencies && !loadResult.hasCreateMetadata;
 }

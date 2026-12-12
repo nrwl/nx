@@ -1,0 +1,533 @@
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { spawn } from 'child_process';
+import { waitForSocketConnection } from '../../../utils/wait-for-socket-connection';
+import { CreateNodesCache } from './evaluation-cache';
+import { IsolatedPlugin } from './isolated-plugin';
+
+const mocks = vi.hoisted(() => ({
+  tracing: true,
+  carry: true,
+  loadStore: vi.fn(),
+  evaluationStore: vi.fn(),
+  forget: vi.fn(),
+  metadataLookup: vi.fn(),
+  metadataStore: vi.fn(),
+  depsLookup: vi.fn(),
+  depsStore: vi.fn(),
+  depsPin: vi.fn(),
+}));
+
+vi.mock('./read-tracing', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./read-tracing')>()),
+  isReadTracingEnabled: () => mocks.tracing,
+  traceWorkerCommand: () => ({
+    command: 'node',
+    args: [],
+    env: {},
+    logPath: '/log',
+  }),
+  hostValuesForTracedWorker: async () => ({}),
+}));
+
+vi.mock('child_process', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('child_process')>()),
+  spawn: vi.fn(),
+}));
+
+vi.mock('../../../utils/wait-for-socket-connection', () => ({
+  waitForSocketConnection: vi.fn(),
+}));
+
+vi.mock('../../../daemon/socket-utils', () => ({
+  getPluginOsSocketPath: vi.fn(() => '/mock/socket/path'),
+}));
+
+vi.mock('./evaluation-cache', async (importOriginal) => {
+  const trace = {
+    reads: [],
+    listings: [],
+    probes: [],
+    writes: [],
+    spawned: false,
+  };
+  return {
+    ...(await importOriginal<typeof import('./evaluation-cache')>()),
+    startStamp: () => 1n,
+    readLoadTrace: () => trace,
+    readCallTrace: () => trace,
+    LoadResultCache: class {
+      lookup() {
+        return null;
+      }
+      store = mocks.loadStore;
+    },
+    CreateNodesCache: class {
+      stamp = null;
+      canCarryForward() {
+        return mocks.carry;
+      }
+      async lookup() {
+        return null;
+      }
+      store = mocks.evaluationStore;
+      forget = mocks.forget;
+    },
+    CreateDependenciesCache: class {
+      canCarryForward() {
+        return true;
+      }
+      hasEntry() {
+        return false;
+      }
+      lookup = mocks.depsLookup;
+      store = mocks.depsStore;
+      pinFileMap = mocks.depsPin;
+      forget = mocks.forget;
+    },
+    CreateMetadataCache: class {
+      canCarryForward() {
+        return true;
+      }
+      lookup = mocks.metadataLookup;
+      store = mocks.metadataStore;
+      forget = mocks.forget;
+    },
+  };
+});
+
+vi.mock('../../../utils/installation-directory', () => ({
+  getNxRequirePaths: vi.fn(() => ['/mock/require/path']),
+}));
+
+vi.mock('../resolve-plugin', () => ({
+  resolveNxPlugin: vi.fn().mockResolvedValue({
+    name: 'test-plugin',
+    pluginPath: '/mock/plugin/path',
+    shouldRegisterTSTranspiler: false,
+  }),
+}));
+
+const noEnv = { names: [], all: false };
+
+async function loadPlugin(hooks: object = {}): Promise<IsolatedPlugin> {
+  vi.spyOn(IsolatedPlugin.prototype as any, 'shutdown').mockReturnValue(
+    undefined
+  );
+  vi.spyOn(IsolatedPlugin.prototype as any, 'ensureAlive').mockResolvedValue(
+    undefined
+  );
+  vi.spyOn(
+    IsolatedPlugin.prototype as any,
+    'spawnAndConnect'
+  ).mockImplementation(async function (this: any) {
+    this.readTrace = { logPath: '/log', workerScript: '/worker.js' };
+    return {
+      name: 'test-plugin',
+      createNodesPattern: '**/config.js',
+      envReads: noEnv,
+      ...hooks,
+    };
+  });
+  return IsolatedPlugin.load('test-plugin', '/root');
+}
+
+describe('IsolatedPlugin caches', () => {
+  beforeEach(() => {
+    mocks.tracing = true;
+    mocks.carry = true;
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+  });
+
+  it('still loads the plugin when its load result cannot be written', async () => {
+    mocks.loadStore.mockImplementation(() => {
+      throw new Error('ENOSPC: no space left on device');
+    });
+    const worker = Object.assign(new EventEmitter(), {
+      pid: 4242,
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      unref: () => {},
+      kill: () => true,
+    });
+    vi.mocked(spawn).mockReturnValue(worker as any);
+    vi.mocked(waitForSocketConnection).mockResolvedValue(
+      Object.assign(new PassThrough(), {
+        unref: () => {},
+        ref: () => {},
+      }) as any
+    );
+    vi.spyOn(
+      IsolatedPlugin.prototype as any,
+      'registerProcessMetrics'
+    ).mockReturnValue(undefined);
+    vi.spyOn(
+      IsolatedPlugin.prototype as any,
+      'sendLoadMessage'
+    ).mockResolvedValue({
+      name: 'test-plugin',
+      envReads: noEnv,
+    });
+    vi.spyOn(IsolatedPlugin.prototype as any, 'shutdown').mockReturnValue(
+      undefined
+    );
+
+    const plugin = await IsolatedPlugin.load('test-plugin', '/root');
+
+    expect(mocks.loadStore).toHaveBeenCalled();
+    expect(plugin.name).toBe('test-plugin');
+  });
+
+  describe('a createNodes call', () => {
+    const call = async (
+      plugin: IsolatedPlugin,
+      response: object = { success: true, result: [], envReads: noEnv }
+    ) => {
+      vi.spyOn(plugin as any, 'sendRequest').mockResolvedValue(response);
+      return plugin.createNodes![1](['a/config.js'], {
+        nxJsonConfiguration: {},
+        workspaceRoot: '/root',
+      } as any);
+    };
+
+    it('keeps the evaluation entry it stored', async () => {
+      const plugin = await loadPlugin();
+      mocks.evaluationStore.mockResolvedValue(true);
+
+      await call(plugin);
+
+      expect(mocks.evaluationStore).toHaveBeenCalled();
+      expect(mocks.forget).not.toHaveBeenCalled();
+    });
+
+    it('drops the evaluation entry when it is not stored', async () => {
+      const plugin = await loadPlugin();
+      mocks.evaluationStore.mockResolvedValue(false);
+
+      await call(plugin);
+
+      expect(mocks.forget).toHaveBeenCalled();
+    });
+
+    it('drops the evaluation entry when it is untraced', async () => {
+      mocks.tracing = false;
+      const plugin = await loadPlugin();
+
+      await call(plugin);
+
+      expect(mocks.evaluationStore).not.toHaveBeenCalled();
+      expect(mocks.forget).toHaveBeenCalled();
+    });
+
+    it('drops the evaluation entry when the plugin throws', async () => {
+      const plugin = await loadPlugin();
+
+      await expect(
+        call(plugin, { success: false, error: new Error('boom') })
+      ).rejects.toThrow('boom');
+
+      expect(mocks.forget).toHaveBeenCalled();
+    });
+  });
+
+  describe('a createNodes call that starts a cache entry', () => {
+    // A worker that answered a call holds modules and memos from it, so a
+    // call there would not read them.
+    const call = async (plugin: IsolatedPlugin) => {
+      const send = vi
+        .spyOn(plugin as any, 'sendRequest')
+        .mockResolvedValue({ success: true, result: [], envReads: noEnv });
+      await plugin.createNodes![1](['a/config.js'], {
+        nxJsonConfiguration: {},
+        workspaceRoot: '/root',
+      } as any);
+      return send.mock.lastCall![1] as {
+        traceId?: string;
+        bypassPluginCaches: boolean;
+      };
+    };
+
+    it('runs in the worker it has when that worker answered nothing yet', async () => {
+      const plugin = await loadPlugin();
+      const restart = vi
+        .spyOn(plugin as any, 'restartWorker')
+        .mockResolvedValue(undefined);
+      mocks.carry = false;
+
+      const sent = await call(plugin);
+
+      expect(restart).not.toHaveBeenCalled();
+      expect(sent.bypassPluginCaches).toBe(true);
+    });
+
+    it('restarts a worker that answered an earlier call', async () => {
+      const plugin = await loadPlugin();
+      const restart = vi
+        .spyOn(plugin as any, 'restartWorker')
+        .mockResolvedValue(undefined);
+      await call(plugin);
+      mocks.carry = false;
+
+      const sent = await call(plugin);
+
+      expect(restart).toHaveBeenCalledTimes(1);
+      expect(sent.traceId).toBeDefined();
+      expect(sent.bypassPluginCaches).toBe(true);
+    });
+
+    it('is not traced when the worker it would restart is busy', async () => {
+      const plugin = await loadPlugin();
+      const restart = vi
+        .spyOn(plugin as any, 'restartWorker')
+        .mockResolvedValue(undefined);
+      await call(plugin);
+      mocks.carry = false;
+      (plugin as any).pendingCount = 1;
+      const stores = mocks.evaluationStore.mock.calls.length;
+
+      const sent = await call(plugin);
+
+      expect(restart).not.toHaveBeenCalled();
+      expect(sent.traceId).toBeUndefined();
+      expect(mocks.evaluationStore).toHaveBeenCalledTimes(stores);
+    });
+
+    it('stops restarting the worker for a hook a fresh worker cannot cache', async () => {
+      const plugin = await loadPlugin();
+      const restart = vi
+        .spyOn(plugin as any, 'restartWorker')
+        .mockResolvedValue(undefined);
+      mocks.carry = false;
+      mocks.evaluationStore.mockResolvedValue(false);
+
+      await call(plugin);
+      await call(plugin);
+      const third = await call(plugin);
+      const fourth = await call(plugin);
+
+      expect(restart).toHaveBeenCalledTimes(1);
+      expect(third.traceId).toBeUndefined();
+      expect(fourth.traceId).toBeUndefined();
+      expect(mocks.evaluationStore).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps caching a hook that failed to store only once', async () => {
+      const plugin = await loadPlugin();
+      vi.spyOn(plugin as any, 'restartWorker').mockResolvedValue(undefined);
+      mocks.carry = false;
+      mocks.evaluationStore
+        .mockResolvedValueOnce(false)
+        .mockResolvedValueOnce(true)
+        .mockResolvedValueOnce(false);
+
+      await call(plugin);
+      await call(plugin);
+      await call(plugin);
+      const fourth = await call(plugin);
+
+      expect(fourth.traceId).toBeDefined();
+      expect(fourth.bypassPluginCaches).toBe(true);
+    });
+
+    it('keeps the worker for a call that carries inputs forward', async () => {
+      const plugin = await loadPlugin();
+      const restart = vi
+        .spyOn(plugin as any, 'restartWorker')
+        .mockResolvedValue(undefined);
+      await call(plugin);
+
+      const sent = await call(plugin);
+
+      expect(restart).not.toHaveBeenCalled();
+      expect(sent.bypassPluginCaches).toBe(false);
+    });
+  });
+
+  describe('a createDependencies call', () => {
+    const call = async (plugin: IsolatedPlugin) => {
+      const sendRequest = vi.spyOn(plugin as any, 'sendRequest');
+      sendRequest.mockResolvedValue({
+        success: true,
+        dependencies: [],
+        envReads: noEnv,
+      });
+      await plugin.createDependencies!({
+        nxJsonConfiguration: {},
+        workspaceRoot: '/root',
+      } as any);
+      return sendRequest;
+    };
+
+    it('is cached for a plugin without createMetadata', async () => {
+      const plugin = await loadPlugin({
+        createNodesPattern: undefined,
+        hasCreateDependencies: true,
+      });
+      mocks.depsLookup.mockResolvedValue(null);
+      mocks.depsStore.mockResolvedValue(true);
+
+      const sendRequest = await call(plugin);
+
+      expect(mocks.depsLookup).toHaveBeenCalled();
+      expect(mocks.depsStore).toHaveBeenCalled();
+      expect(mocks.depsPin.mock.invocationCallOrder[0]).toBeLessThan(
+        sendRequest.mock.invocationCallOrder[0]
+      );
+    });
+
+    it('does not hash the file map when results cannot be cached', async () => {
+      mocks.tracing = false;
+      const plugin = await loadPlugin({
+        createNodesPattern: undefined,
+        hasCreateDependencies: true,
+      });
+      mocks.depsLookup.mockResolvedValue(null);
+
+      const sendRequest = await call(plugin);
+
+      expect(sendRequest).toHaveBeenCalled();
+      expect(mocks.depsPin).not.toHaveBeenCalled();
+      expect(mocks.depsStore).not.toHaveBeenCalled();
+    });
+
+    it('runs the plugin when createMetadata can read the state it leaves', async () => {
+      const plugin = await loadPlugin({
+        createNodesPattern: undefined,
+        hasCreateDependencies: true,
+        hasCreateMetadata: true,
+      });
+      mocks.depsLookup.mockResolvedValue([]);
+
+      const sendRequest = await call(plugin);
+
+      expect(mocks.depsLookup).not.toHaveBeenCalled();
+      expect(mocks.depsStore).not.toHaveBeenCalled();
+      expect(mocks.depsPin).not.toHaveBeenCalled();
+      expect(sendRequest).toHaveBeenCalledWith(
+        'createDependencies',
+        expect.anything()
+      );
+    });
+  });
+
+  describe('createDependencies after createNodes', () => {
+    const ctx = { nxJsonConfiguration: {}, workspaceRoot: '/root' } as any;
+    const respond = (createNodes: object) =>
+      vi.fn(async (type: string) =>
+        type === 'createNodes'
+          ? createNodes
+          : { success: true, dependencies: [], envReads: noEnv }
+      );
+
+    it('does not rerun a createNodes that failed in the worker', async () => {
+      mocks.tracing = false;
+      const plugin = await loadPlugin({ hasCreateDependencies: true });
+      const sendRequest = respond({
+        success: false,
+        error: new Error('broken build.gradle'),
+      });
+      (plugin as any).sendRequest = sendRequest;
+
+      await expect(
+        plugin.createNodes![1](['a/config.js'], ctx)
+      ).rejects.toThrow('broken build.gradle');
+      await plugin.createDependencies!(ctx);
+
+      expect(sendRequest.mock.calls.map(([type]) => type)).toEqual([
+        'createNodes',
+        'createDependencies',
+      ]);
+    });
+
+    it('replays a cached createNodes inside the traced dependencies call', async () => {
+      vi.spyOn(CreateNodesCache.prototype, 'lookup').mockImplementation(
+        async function (this: CreateNodesCache) {
+          this.stamp = 'nodes-entry';
+          return [];
+        }
+      );
+      const plugin = await loadPlugin({ hasCreateDependencies: true });
+      const sendRequest = respond({
+        success: true,
+        result: [],
+        envReads: noEnv,
+      });
+      (plugin as any).sendRequest = sendRequest;
+      mocks.depsLookup.mockResolvedValue(null);
+      mocks.depsStore.mockResolvedValue(true);
+
+      await plugin.createNodes![1](['a/config.js'], ctx);
+      await plugin.createDependencies!(ctx);
+
+      const [replay, deps] = sendRequest.mock.calls;
+      expect(replay[0]).toBe('createNodes');
+      expect(deps[0]).toBe('createDependencies');
+      expect(deps[1].traceId).toBeDefined();
+      expect(replay[1]).toMatchObject({
+        traceId: deps[1].traceId,
+        bypassPluginCaches: deps[1].bypassPluginCaches,
+      });
+    });
+  });
+
+  describe('a createMetadata call', () => {
+    const call = async (plugin: IsolatedPlugin) => {
+      vi.spyOn(plugin as any, 'sendRequest').mockResolvedValue({
+        success: true,
+        metadata: {},
+        envReads: noEnv,
+      });
+      return plugin.createMetadata!(
+        { nodes: {}, dependencies: {} } as any,
+        {
+          nxJsonConfiguration: {},
+          workspaceRoot: '/root',
+        } as any
+      );
+    };
+
+    it('is cached for a plugin with no other graph hooks', async () => {
+      const plugin = await loadPlugin({
+        createNodesPattern: undefined,
+        hasCreateMetadata: true,
+      });
+      mocks.metadataLookup.mockResolvedValue(null);
+      mocks.metadataStore.mockResolvedValue(true);
+
+      await call(plugin);
+
+      expect(mocks.metadataLookup).toHaveBeenCalled();
+      expect(mocks.metadataStore).toHaveBeenCalled();
+    });
+
+    it('is not cached for a plugin whose earlier graph hooks can leave it state', async () => {
+      const plugin = await loadPlugin({
+        hasCreateDependencies: true,
+        hasCreateMetadata: true,
+      });
+      // A graph build enters the phase at its first hook.
+      (plugin as any).lifecycle.enterHook('createNodes');
+
+      await call(plugin);
+
+      expect(mocks.metadataLookup).not.toHaveBeenCalled();
+      expect(mocks.metadataStore).not.toHaveBeenCalled();
+    });
+
+    it('replays a cached createNodes first', async () => {
+      vi.spyOn(CreateNodesCache.prototype, 'lookup').mockResolvedValue([]);
+      const plugin = await loadPlugin({ hasCreateMetadata: true });
+      const ctx = { nxJsonConfiguration: {}, workspaceRoot: '/root' } as any;
+      await plugin.createNodes![1](['a/config.js'], ctx);
+
+      await call(plugin);
+
+      expect(
+        (plugin as any).sendRequest.mock.calls.map(([type]) => type)
+      ).toEqual(['createNodes', 'createMetadata']);
+    });
+  });
+});

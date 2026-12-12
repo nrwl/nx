@@ -192,12 +192,68 @@ Nx hashes the graph node your plugin produces to decide whether cached task resu
 
 Sort arrays (`targets`, `inputs`, `outputs`, `dependsOn`) explicitly before returning, and avoid leaking `process.env` values, absolute paths, timestamps, or random IDs into target configuration. Prefer workspace-relative tokens like `{workspaceRoot}` and `{projectRoot}`.
 
+The same goes for anything you derive from where the workspace is checked out, such as a project named after the workspace directory.
+With the experimental `NX_PLUGIN_CACHE=true`, Nx reuses your results in a copy of the workspace at another path, so output like that stays stale there.
+
 ## Avoid per-file process spawning and heavy top-level imports
 
 Two patterns quietly dominate graph-creation time:
 
 - **Spawning a child process per file.** If your plugin shells out to a tool to read configuration, the process-startup cost is paid for every project and is especially expensive on Windows. Batch the work into a single invocation where possible, or read the configuration directly instead of shelling out.
 - **Heavy imports at module load.** Everything imported at the top of your plugin entry point is loaded every time Nx loads the plugin, even on a full cache hit. Keep top-level imports light and `await import(...)` heavy or rarely-used dependencies inside the code path that actually needs them.
+
+## Declare your hooks in a plugin manifest
+
+Nx loads your plugin to learn its `createNodes` glob and which hooks it exports.
+With the experimental `NX_PLUGIN_CACHE=true`, your package can declare them in a manifest,
+and Nx sets the plugin up without loading it.
+Nx then starts your plugin only when one of its hooks has to run.
+If its glob matches no files, `createNodes` never starts it.
+Once the project graph is built, a task run starts it only if it declares
+`preTasksExecution` or `postTasksExecution`.
+
+Point to the manifest from your `package.json` with `nx-plugins`,
+the same way `generators` and `executors` point to theirs:
+
+```json title="package.json"
+{
+  "name": "my-plugin",
+  "nx-plugins": "./nx-plugin.json"
+}
+```
+
+Key each entry in the manifest by the subpath users write in `nx.json`
+(`.` for `my-plugin`, `./plugin` for `my-plugin/plugin`):
+
+```json title="nx-plugin.json"
+{
+  "plugins": {
+    "./plugin": {
+      "name": "my-plugin",
+      "createNodes": "**/my-tool.config.{js,ts}",
+      "hooks": ["createDependencies"],
+      "dependenciesFromCreateNodes": false
+    }
+  }
+}
+```
+
+Each entry takes these fields:
+
+- `name` must match your plugin's exported `name`,
+  or the specifier users write in `nx.json` when it exports none.
+- `createNodes` must match your plugin's exported glob exactly.
+- `hooks` lists whichever of `createDependencies`, `createMetadata`, `preTasksExecution`,
+  and `postTasksExecution` your plugin exports.
+- Set `dependenciesFromCreateNodes` to `false` when `createDependencies` doesn't read state
+  that `createNodes` left in memory.
+  Otherwise Nx assumes it does, and reruns `createNodes` before running `createDependencies`
+  whenever it answered `createNodes` from cache.
+
+Leave the manifest out when your glob or your hooks depend on plugin options or environment
+variables.
+When the loaded plugin disagrees with its manifest, Nx warns and calls only the declared hooks.
+If your `package.json` has a `files` list, add the manifest to it so it ships with your package.
 
 ## Develop and debug your plugin
 
