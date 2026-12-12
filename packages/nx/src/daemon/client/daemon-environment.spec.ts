@@ -102,6 +102,12 @@ describe('daemon environment', () => {
       expect(env.GIT_COMMITTER_DATE).toBeUndefined();
     });
 
+    it('should exclude NX_PERF_RUN_ID, which changes every run', () => {
+      process.env.NX_PERF_RUN_ID = 'run-1';
+
+      expect(getDaemonEnv().NX_PERF_RUN_ID).toBeUndefined();
+    });
+
     it('should exclude NX_CONSOLE', () => {
       process.env.NX_CONSOLE = 'true';
 
@@ -353,8 +359,14 @@ describe('daemon environment', () => {
       process.env.NX_PERF_LOGGING = '/tmp/profile-out';
       expect(getDaemonSpawnEnv().NX_PERF_LOGGING).toBe('/tmp/profile-out');
 
+      process.env.NX_PERF_LOGGING = 'true';
+      expect(getDaemonSpawnEnv().NX_PERF_LOGGING).toBe('log');
+
       process.env.NX_PERF_LOGGING = 'false';
-      expect(getDaemonSpawnEnv().NX_PERF_LOGGING).toBe('true');
+      expect(getDaemonSpawnEnv().NX_PERF_LOGGING).toBe('log');
+
+      process.env.NX_PERF_LOGGING = 'log';
+      expect(getDaemonSpawnEnv().NX_PERF_LOGGING).toBe('log');
     });
 
     it('should not add ELECTRON_RUN_AS_NODE when the client does not have it', () => {

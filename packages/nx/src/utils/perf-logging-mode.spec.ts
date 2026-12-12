@@ -1,19 +1,92 @@
-import { getProcessRole, readPerfLoggingMode } from './perf-logging-mode';
+import { join } from 'path';
+import {
+  getPerfReportDir,
+  getPerfRunId,
+  getProcessRole,
+  readPerfLoggingMode,
+} from './perf-logging-mode';
+import { workspaceRoot } from './workspace-root';
 
 describe('readPerfLoggingMode', () => {
   it.each([undefined, '', 'false', '0'])('is off for %j', (value) => {
-    expect(readPerfLoggingMode(value)).toEqual({ enabled: false });
+    expect(readPerfLoggingMode(value)).toEqual({
+      enabled: false,
+      report: false,
+    });
   });
 
-  it.each(['true', '1'])('logs without a report for %j', (value) => {
-    expect(readPerfLoggingMode(value)).toEqual({ enabled: true });
+  it('logs without a report for "log"', () => {
+    expect(readPerfLoggingMode('log')).toEqual({
+      enabled: true,
+      report: false,
+    });
   });
+
+  it.each(['true', '1'])(
+    'logs and reports without resolving a directory for %j',
+    (value) => {
+      expect(readPerfLoggingMode(value)).toEqual({
+        enabled: true,
+        report: true,
+      });
+    }
+  );
 
   it('logs and reports into any other value as a directory', () => {
     expect(readPerfLoggingMode('/tmp/profile-out')).toEqual({
       enabled: true,
+      report: true,
       reportDir: '/tmp/profile-out',
     });
+  });
+});
+
+describe('getPerfRunId', () => {
+  it('makes an id once and keeps it in the env', () => {
+    const env: NodeJS.ProcessEnv = {};
+    const id = getPerfRunId(env);
+
+    expect(id).toMatch(new RegExp(`^[\\w-]+_${process.pid}$`));
+    expect(env.NX_PERF_RUN_ID).toBe(id);
+    expect(getPerfRunId(env)).toBe(id);
+  });
+
+  it('keeps an id the env already has', () => {
+    expect(getPerfRunId({ NX_PERF_RUN_ID: 'ci-run-42' })).toBe('ci-run-42');
+  });
+});
+
+describe('getPerfReportDir', () => {
+  const original = {
+    NX_WORKSPACE_DATA_DIRECTORY: process.env.NX_WORKSPACE_DATA_DIRECTORY,
+    NX_PERF_RUN_ID: process.env.NX_PERF_RUN_ID,
+  };
+
+  afterEach(() => {
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+  });
+
+  it('uses a directory the user named', () => {
+    expect(getPerfReportDir(readPerfLoggingMode('/tmp/profile-out'))).toBe(
+      '/tmp/profile-out'
+    );
+  });
+
+  it('reads the workspace data directory when called, not when the mode is read', () => {
+    // Loaded first, as the CLI does by the time a report is written.
+    require('./cache-directory');
+    const mode = readPerfLoggingMode('true');
+    const dataDir = join(workspaceRoot, 'tmp', 'perf-report-dir-spec');
+    process.env.NX_WORKSPACE_DATA_DIRECTORY = dataDir;
+    process.env.NX_PERF_RUN_ID = 'run-1';
+
+    expect(getPerfReportDir(mode)).toBe(join(dataDir, 'perf-reports', 'run-1'));
   });
 });
 

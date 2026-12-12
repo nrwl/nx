@@ -14,7 +14,7 @@ const REQUIRED_SETTINGS: &[(&str, &str)] = &[
 /// Settings the daemon runs with unless the client sets them.
 const OVERRIDABLE_SETTINGS: &[(&str, &str)] = &[
     ("NX_VERBOSE_LOGGING", "true"),
-    ("NX_PERF_LOGGING", "true"),
+    ("NX_PERF_LOGGING", "log"),
     ("NX_NATIVE_LOGGING", "nx=debug"),
 ];
 
@@ -74,6 +74,7 @@ const EXCLUSIONS: &[&str] = &[
     "NX_TUI_SKIP_CAPABILITY_CHECK",
     "NX_VERBOSE_LOGGING",
     "NX_PERF_LOGGING",
+    "NX_PERF_RUN_ID",
     "NX_NATIVE_LOGGING",
     "NX_PROFILE",
     "NX_DAEMON_VERBOSE_LOGGING",
@@ -346,10 +347,12 @@ pub fn daemon_spawn_env(env: &HashMap<String, String>) -> HashMap<String, String
             out.insert(key.to_string(), value.clone());
         }
     }
-    // The daemon defaults to `true`, which logs and writes no report.
+    // The daemon defaults to `log`, which logs and writes no report. `true`
+    // stays `log` here, because the daemon keeps every span for its report
+    // until it exits.
     if let Some(dir) = env
         .get("NX_PERF_LOGGING")
-        .filter(|value| !["", "false", "0", "true", "1"].contains(&value.as_str()))
+        .filter(|value| !["", "false", "0", "log", "true", "1"].contains(&value.as_str()))
     {
         out.insert("NX_PERF_LOGGING".into(), dir.clone());
     }

@@ -32,10 +32,10 @@ import { extname, join } from 'path';
 import { existsSync } from 'fs';
 import { performance } from 'perf_hooks';
 // Register the performance observer as early as possible so any
-// `performance.mark` / `measure` anywhere downstream is captured. The module
-// is side-effect only and its heavy deps (analytics, daemon logger) are
-// lazy-loaded inside the observer callback, so the import itself is cheap.
-import '../src/utils/perf-logging';
+// `performance.mark` / `measure` anywhere downstream is captured. Its heavy
+// deps (analytics, daemon logger) are lazy-loaded inside the observer
+// callback, so the import itself is cheap.
+import { startPerfReporting } from '../src/utils/perf-logging';
 
 const isTsExt = extname(__filename).endsWith('.ts');
 const pathToPkgJson = isTsExt ? '../package.json' : '../../package.json';
@@ -86,6 +86,7 @@ async function main() {
   if (workspace && process.argv[2] !== '--version') {
     await loadWorkspaceEnv(workspace.dir);
   }
+  startPerfReporting();
 
   // new is a special case because there is no local workspace to load
   if (
