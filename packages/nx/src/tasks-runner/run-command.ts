@@ -676,7 +676,9 @@ export async function runTasksForCommand(
     // Print the report once, on success or failure (restoreTerminal has run in both
     // paths). No-ops if a multi-task TUI run already delivered it via the popup; its own
     // try/catch means it never masks `e`.
-    flushPerformanceReport();
+    flushPerformanceReport({
+      printToTerminal: nxArgs.resolvedOutputStyle !== 'summary',
+    });
   }
 }
 

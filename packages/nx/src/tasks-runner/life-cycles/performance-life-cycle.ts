@@ -166,8 +166,14 @@ export function getPerformanceReport(
 /**
  * Print the performance report (if enabled) after the run summary. Called once the
  * terminal is restored, so it appears in every output mode including the TUI.
+ *
+ * `printToTerminal: false` skips the terminal copy and keeps the GitHub Actions job
+ * summary. The `summary` output style passes it: its reader is an AI agent, which
+ * cannot act on the report's recommendations and pays context for every line.
  */
-export function flushPerformanceReport(): void {
+export function flushPerformanceReport({
+  printToTerminal = true,
+}: { printToTerminal?: boolean } = {}): void {
   const lifeCycle = activePerformanceLifeCycle;
   activePerformanceLifeCycle = null;
   if (!lifeCycle) {
@@ -182,7 +188,9 @@ export function flushPerformanceReport(): void {
     }
     // restore_terminal cooks the terminal back post-TUI, so console.log's plain \n
     // renders fine; it also supplies the single trailing newline formatReport omits.
-    console.log(formatReport(summary));
+    if (printToTerminal) {
+      console.log(formatReport(summary));
+    }
     // In GitHub Actions, also append the report to the job summary page — the same stats
     // as above, led by the run's outcome (a failed-tasks list, or a success line).
     // Independent of the console.log above so neither masks the other.
