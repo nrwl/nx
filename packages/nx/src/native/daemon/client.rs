@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tracing::debug;
+use tracing::{debug, trace};
 
 use super::discovery;
 use super::error::{ConnectFailure, DaemonClientError, Result};
@@ -234,12 +234,12 @@ impl DaemonClient {
             env = self.inner.hooks.client_env.clone();
             state.env_reflected = true;
         }
-        // Logged before stamping, so the reflected env never reaches the log.
+        // A request can carry task envs and the reflected env, so its body is
+        // never logged.
         debug!(
             message_type,
             bytes = message.len(),
             reflected_env_vars = env.as_ref().map_or(0, HashMap::len),
-            body = %describe_frame(&message),
             "daemon message out"
         );
         let payload = self.inner.stamp(&message, env)?;
@@ -298,11 +298,8 @@ impl DaemonClient {
                 .await?
                 .ok_or(DaemonClientError::ConnectionClosed)?;
             require_message_pack(&frame)?;
-            debug!(
-                bytes = frame.len(),
-                body = %describe_frame(&frame),
-                "daemon message in"
-            );
+            debug!(bytes = frame.len(), "daemon message in");
+            trace!(body = %describe_frame(&frame), "daemon message in");
             match classify(frame)? {
                 Frame::Response(response) => return Ok(response),
                 Frame::Push(DaemonPush::UpdateProgressMessage { message }) => {
@@ -643,8 +640,8 @@ pub(crate) fn require_message_pack(frame: &[u8]) -> Result<()> {
     })
 }
 
-/// A frame as JSON text for debug logs, cut short past a few kilobytes.
-/// Built only when debug logging is on.
+/// A frame as JSON text for trace logs, cut short past a few kilobytes.
+/// Built only when trace logging is on.
 pub(crate) fn describe_frame(frame: &[u8]) -> String {
     const LIMIT: usize = 4096;
     let mut text = match message_pack::deserialize::<DaemonValue>(frame, None) {

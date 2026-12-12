@@ -1720,12 +1720,12 @@ impl std::io::Write for LogBuffer {
 }
 
 #[tokio::test]
-async fn the_debug_log_leaves_out_the_reflected_env() {
+async fn the_log_leaves_out_request_bodies_and_the_reflected_env() {
     let log = LogBuffer::default();
     let writer = log.clone();
     let _subscriber = tracing::subscriber::set_default(
         tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::DEBUG)
+            .with_max_level(tracing::Level::TRACE)
             .with_writer(move || writer.clone())
             .finish(),
     );
@@ -1733,7 +1733,7 @@ async fn the_debug_log_leaves_out_the_reflected_env() {
     let (requests, record) = received();
     let server = fake.serve(vec![Box::new(move |s| {
         record(read_request(s));
-        respond(s, json!([]));
+        respond(s, json!(["reply-marker"]));
     })]);
     let hooks = DaemonClientHooks {
         client_env: Some(HashMap::from([(
@@ -1744,7 +1744,7 @@ async fn the_debug_log_leaves_out_the_reflected_env() {
     };
 
     let _: Vec<String> = DaemonClient::new(fake.options(), hooks)
-        .request(glob(&["*"]), None)
+        .request(glob(&["secret-pattern"]), None)
         .await
         .unwrap();
 
@@ -1755,7 +1755,9 @@ async fn the_debug_log_leaves_out_the_reflected_env() {
     );
     let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
     assert!(log.contains("daemon message out"), "{log}");
+    assert!(log.contains("reply-marker"), "{log}");
     assert!(!log.contains("secret-token"), "{log}");
+    assert!(!log.contains("secret-pattern"), "{log}");
 }
 
 fn graph_error() -> Value {

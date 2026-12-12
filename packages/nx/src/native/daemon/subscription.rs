@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
-use tracing::debug;
+use tracing::{debug, trace};
 
 use super::client::{
     Connection, DaemonClient, Inner, Poll, ProgressHandler, describe_frame, is_truthy,
@@ -242,12 +242,8 @@ impl Subscriptions {
     }
 
     fn on_frame(&self, inner: &Inner, frame: &[u8]) {
-        debug!(
-            kind = ?self.kind,
-            bytes = frame.len(),
-            body = %describe_frame(frame),
-            "daemon subscription message in"
-        );
+        debug!(kind = ?self.kind, bytes = frame.len(), "daemon subscription message in");
+        trace!(body = %describe_frame(frame), "daemon subscription message in");
         if let Err(e) = require_message_pack(frame) {
             self.emit(SubscriptionEvent::Error {
                 code: e.code(),
@@ -506,11 +502,7 @@ async fn send(
     let body =
         message_pack::encode(message).map_err(|e| DaemonClientError::Callback(e.to_string()))?;
     let payload = client.inner.stamp(&body, None)?;
-    debug!(
-        bytes = payload.len(),
-        body = %describe_frame(&payload),
-        "daemon subscription message out"
-    );
+    debug!(bytes = payload.len(), "daemon subscription message out");
     Ok(write_frame(&mut *writer.lock().await, &payload).await?)
 }
 
