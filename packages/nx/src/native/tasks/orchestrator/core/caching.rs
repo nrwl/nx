@@ -34,7 +34,9 @@ pub trait LocalCache: Send + Sync {
     fn files_in_sync(&self) -> anyhow::Result<bool>;
     /// `batchOutputPathForKey`: where a batch's worker log is captured
     fn batch_output_path(&self, key: &str) -> String {
-        let dir = crate::native::cache::cache::batch_outputs_path(std::path::Path::new(&self.cache_directory()));
+        let dir = crate::native::cache::cache::batch_outputs_path(std::path::Path::new(
+            &self.cache_directory(),
+        ));
         dir.join(format!("{key}.log"))
             .to_string_lossy()
             .into_owned()
@@ -113,7 +115,7 @@ impl LocalCache for NxCache {
     fn finish_run(&self) -> anyhow::Result<()> {
         self.remove_old_cache_records()?;
         // Batch workers write these logs whichever cache is active
-        crate::native::cache::cache::sweep_batch_outputs(self.cache_directory.clone())
+        crate::native::cache::cache::sweep_batch_outputs(self.cache_directory.clone().into())
     }
 }
 
@@ -143,9 +145,9 @@ impl RemoteCache for Arc<HttpRemoteCache> {
         cache_directory: String,
     ) -> LocalBoxFuture<'static, napi::Result<Option<CachedResult>>> {
         let http = Arc::clone(self);
-        on_napi_runtime(
-            async move { HttpRemoteCache::retrieve(&http, hash, cache_directory).await },
-        )
+        on_napi_runtime(async move {
+            HttpRemoteCache::retrieve(&http, hash, cache_directory.into()).await
+        })
     }
 
     fn store(
@@ -157,7 +159,7 @@ impl RemoteCache for Arc<HttpRemoteCache> {
     ) -> LocalBoxFuture<'static, napi::Result<bool>> {
         let http = Arc::clone(self);
         on_napi_runtime(async move {
-            HttpRemoteCache::store(&http, hash, cache_directory, terminal_output, code).await
+            HttpRemoteCache::store(&http, hash, cache_directory.into(), terminal_output, code).await
         })
     }
 }

@@ -5,7 +5,7 @@ import type { OutputStyle } from '../command-line/yargs-utils/shared-options';
 import type { NxJsonConfiguration } from '../config/nx-json';
 import type { ProjectGraph } from '../config/project-graph';
 import type { Task, TaskGraph } from '../config/task-graph';
-import type { DaemonClient } from '../daemon/client/client';
+import type { DaemonClient } from '../daemon/client/daemon-client';
 import { getTaskDetails, hashTasks } from '../hasher/hash-task';
 import { nativeTaskGraph } from '../hasher/native-task-hasher-impl';
 import { transformProjectGraphForRust } from '../native/transform-objects';

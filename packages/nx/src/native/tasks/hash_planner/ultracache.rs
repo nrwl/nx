@@ -497,7 +497,7 @@ mod always_tests {
                 &[],
             );
             let plans = planner
-                .get_plans_internal(ids, graph, Some(&configurations), &[])
+                .get_plans_internal(ids, &graph, Some(&configurations), &[])
                 .unwrap();
             let folder_states = |task: &str| -> Vec<u32> {
                 plans.plans[task]

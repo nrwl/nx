@@ -957,7 +957,7 @@ pub fn resolve_max_cache_size(
         (Some(env), _) => Either::B(env),
         // napi reads null as absent
         (None, None | Some(Value::Null)) => {
-            return Ok(get_default_max_cache_size(cache_path.to_string()));
+            return Ok(get_default_max_cache_size(cache_path.into()));
         }
         (None, Some(Value::Number(n))) => Either::A(n.as_f64().unwrap_or(f64::NAN)),
         (None, Some(Value::String(s))) => Either::B(s.clone()),

@@ -100,6 +100,7 @@ fn project(data: &DaemonValue, executor_projects: &HashMap<String, String>) -> R
         named_inputs,
         tags: strings(data.get("tags")),
         targets,
+        target_groups: string_arrays(data.get("metadata").and_then(|m| m.get("targetGroups"))),
     })
 }
 
@@ -128,8 +129,70 @@ fn target(config: &DaemonValue, executor_projects: &HashMap<String, String>) -> 
         outputs: strings(config.get("outputs")),
         options: options.as_ref().map(json).transpose()?,
         configurations: config.get("configurations").map(json).transpose()?,
+        default_configuration: string(config.get("defaultConfiguration")),
         parallelism: config.get("parallelism").and_then(DaemonValue::as_bool),
+        ready_when: match config.get("continuous") {
+            Some(DaemonValue::Bool(true)) => known_ready_when_keys(config.get("readyWhen"))?,
+            _ => None,
+        },
+        non_atomized_target: string(
+            config
+                .get("metadata")
+                .and_then(|m| m.get("nonAtomizedTarget")),
+        ),
     })
+}
+
+const READY_WHEN_KEYS: [&str; 8] = [
+    "url",
+    "port",
+    "host",
+    "command",
+    "logMatches",
+    "signal",
+    "timeout",
+    "interval",
+];
+
+/// `knownReadyWhenKeys`; napi reads null as absent, so null is `None` here too
+fn known_ready_when_keys(ready_when: Option<&DaemonValue>) -> Result<Option<serde_json::Value>> {
+    let Some(config) = ready_when.and_then(DaemonValue::as_object) else {
+        return Ok(None);
+    };
+    let mut known = serde_json::Map::new();
+    for key in READY_WHEN_KEYS {
+        match config.get(key) {
+            None => {}
+            Some(value) if key == "host" && value.as_str().is_none() => {}
+            Some(value) => {
+                let value = serde_json::to_value(value).map_err(|e| e.to_string())?;
+                known.insert(key.to_owned(), value);
+            }
+        }
+    }
+    Ok(Some(serde_json::Value::Object(known)))
+}
+
+/// `stringArrays`: a malformed group is dropped, not failed on
+fn string_arrays(groups: Option<&DaemonValue>) -> Option<Vec<Vec<String>>> {
+    // `Object.values` reads an array's items too
+    let groups: Vec<&DaemonValue> = match groups? {
+        DaemonValue::Object(map) => map.values().collect(),
+        DaemonValue::Array(items) => items.iter().collect(),
+        _ => return None,
+    };
+    Some(
+        groups
+            .into_iter()
+            .filter_map(DaemonValue::as_array)
+            .map(|group| {
+                group
+                    .iter()
+                    .filter_map(|t| t.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .collect(),
+    )
 }
 
 /// JSON text for the hasher. Some numbers are spelled differently from

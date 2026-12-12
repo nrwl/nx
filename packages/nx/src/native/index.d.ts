@@ -26,7 +26,6 @@ interface HashInstruction {
 }
 
 interface DaemonProjectGraph {
-interface TaskProcessRegistrar {
   readonly __brand: unique symbol;
 }
 
@@ -236,64 +235,6 @@ export declare class NativeDaemonClient {
 /** One registration; `unsubscribe` ends it. */
 export declare class NativeDaemonSubscription {
   unsubscribe(): void
-export declare class NativeDynamicOutput {
-  constructor(options: NativeDynamicOutputOptions)
-  /** Whether rendering is done, as run-many's is with no projects */
-  startCommand(): boolean
-  endCommand(): void
-  startTasks(taskIds: Array<string>): void
-  printTaskTerminalOutput(taskId: string, status: string, output: string): void
-  endTasks(results: Array<NativeDynamicResult>): void
-  setColumns(columns?: number | undefined | null): void
-  /** `clearInterval`, for an exit or the end of rendering */
-  stop(): void
-  stopBySignal(): void
-}
-
-export declare class NativeLifeCycles {
-  constructor(options: NativeLifeCyclesOptions, historyDb?: ExternalObject<NxDbConnection> | null)
-  startCommand(): void
-  /** `PerformanceAnalysis.summary()`, or none when no discrete task has times */
-  performanceSummary(env: NativePerformanceEnv): NativePerformanceSummary | null
-  /** Keeps each task's result from now on, for `takeTaskResults` */
-  collectTaskResults(): void
-  /** Each task's last result, handed over once */
-  takeTaskResults(): Array<NativeTaskResult>
-  /** Stops at the first life cycle that throws, as JS's composite does */
-  endCommand(): NativeCommandEnd
-}
-
-export declare class NativeTaskOrchestrator {
-  constructor(graph: OrchestratorTaskGraph, statics: Array<TaskStatic>, options: OrchestratorOptions, db: ExternalObject<NxDbConnection> | null, historyDb: ExternalObject<NxDbConnection> | null, cache: NxCache, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, hashGraph: ExternalObject<TaskGraph> | null, host: (call: HostCall) => Promise<any>, registerTaskProcesses: boolean, tui?: AppLifeCycle | undefined | null, lifeCycles?: LifeCycles | undefined | null)
-  init(): Promise<undefined>
-  /** `run()`: init, the loops until done or stopped, then cleanup */
-  run(discrete: number, continuous: number): Promise<Array<TaskStatusEntry>>
-  /** Stops the run; resolves once cleanup has run */
-  stop(): Promise<undefined>
-  processTasks(taskIds: Array<string>): Promise<undefined>
-  resolveCachedTasks(doNotSkipCache: boolean, taskIds: Array<string>, groupId: number): Promise<Array<OrchestratorTaskResult>>
-  runTaskDirectly(doNotSkipCache: boolean, taskId: string, groupId: number): Promise<OrchestratorTaskResult>
-  /** The next batch the schedule holds, if any */
-  nextBatch(): ScheduledBatch | null
-  applyFromCacheOrRunBatch(doNotSkipCache: boolean, batch: ScheduledBatch, groupId: number): Promise<Array<OrchestratorTaskResult>>
-  /** Resolves once the task started, or with why it did not */
-  startContinuousTask(taskId: string, groupId: number): Promise<StartOutcome>
-  /** A JS handle's `kill`, for a continuous task this thread runs or watches */
-  killContinuousTask(taskId: string, signal?: string | number | undefined | null): Promise<undefined>
-  /**
-   * Whether a JS handle's task sends its output to `continuousOutput`;
-   * blocking, so a subscribe misses nothing printed after it
-   */
-  watchContinuousOutput(taskId: string, watch: boolean): void
-  /**
-   * Resolves once the exit of a continuous task this thread started or
-   * watches is handled, and no command it left runs
-   */
-  continuousTaskExitHandled(taskId: string): Promise<undefined>
-  /** Kills the children this orchestrator spawned, for a process exit hook */
-  killSpawnedProcesses(): void
-  /** Ends the orchestrator thread; calls still in flight are cancelled and reject */
-  dispose(): void
 }
 
 export declare class NxCache {
@@ -901,13 +842,6 @@ export declare const enum ChangedFileStatus {
 
 export declare function closeDbConnection(connection: ExternalObject<NxDbConnection>): void
 
-export interface ConfigureAiAgentsStatusResponse {
-  fullyConfiguredAgents: Array<AgentStatusInfo>
-  outdatedAgents: Array<AgentStatusInfo>
-  partiallyConfiguredAgents: Array<AgentStatusInfo>
-  nonConfiguredAgents: Array<AgentStatusInfo>
-/** Closes the orchestrators' connections, as `removeDbConnections` closes JS's */
-export declare function closeOrchestratorDbConnections(): void
 /**
  * Closes every connection `getDbConnection` opened; SQLite checkpoints the WAL
  * when the last connection to a file closes
@@ -922,6 +856,13 @@ export interface CommandEnd {
   /** The flaky tasks' targets, once the history's turn comes */
   flakyTasks?: Array<string>
   error?: string
+}
+
+export interface ConfigureAiAgentsStatusResponse {
+  fullyConfiguredAgents: Array<AgentStatusInfo>
+  outdatedAgents: Array<AgentStatusInfo>
+  partiallyConfiguredAgents: Array<AgentStatusInfo>
+  nonConfiguredAgents: Array<AgentStatusInfo>
 }
 
 export declare function connectToNxDb(cacheDir: string, dbName?: string | undefined | null): ExternalObject<NxDbConnection>
@@ -939,6 +880,9 @@ export interface ContinuousExit {
 }
 
 export declare function copy(src: string, dest: string): number
+
+/** The renderer a run's output style needs */
+export declare function createOutput(settings: OutputSettings): TerminalOutput | DynamicOutput | TuiSummary
 
 /** `daemon_env` over `process.env`. */
 export declare function daemonEnv(env: NodeJS.ProcessEnv): Record<string, string>
@@ -1095,8 +1039,6 @@ export interface DaemonResponses {
 
 /** `daemon_spawn_env` over `process.env`. */
 export declare function daemonSpawnEnv(env: NodeJS.ProcessEnv): Record<string, string>
-/** The renderer a run's output style needs */
-export declare function createOutput(settings: OutputSettings): TerminalOutput | DynamicOutput | TuiSummary
 
 export interface DepsOutputsInput {
   dependentTasksOutputFiles: string
@@ -1183,13 +1125,6 @@ export interface ExecutionTimes {
   sinceStart: number
   sinceEnd: number
 }
-
-/**
- * The files an `includeIgnored` fileset group matches on disk, sorted.
- * Given the workspace's project roots, an entry skips projects nested below
- * the one it reads from, as hashing does.
- */
-export declare function expandFilesInput(workspaceRoot: string, globs: Array<string>, projectRoots?: Array<string> | undefined | null): Array<string>
 
 export declare function expandOutputs(directory: string, entries: Array<string>): Array<string>
 
@@ -1638,71 +1573,25 @@ export interface NativeDaemonSubscriptionEvent {
  * with no WASM build checks `IS_WASM` itself.
  */
 export declare function nativeExperimentEnabled(): boolean
-export interface NativeBatchExecutorInfo {
-  hasBatchImplementation: boolean
-  preferBatch: boolean
-}
 
-export interface NativeBatchMode {
-  option?: boolean
-  envEnabled: boolean
-  envDisabled: boolean
+/** What `hashTasks` and `hashTasksUpfront` send. */
+export interface NativeHashTasksRequest {
+  runnerOptions: any
+  tasks: Array<Task>
+  taskGraph: TaskGraph
+  taskEnvs: SharedTaskEnvs
+  cwd: string
+  collectInputs?: boolean
+  ultracacheConfigurationsVersion?: UltracacheConfigurationVersion
 }
-
-/** What `endCommand` wrote before a life cycle threw, and what it threw */
-export interface NativeCommandEnd {
-  writes: Array<NativeLifeCycleWrite>
-  /** Set once the telemetry life cycle's turn comes */
-  telemetry?: NativeTaskCounts
-  /** The flaky tasks' targets, once the history's turn comes */
-  flakyTasks?: Array<string>
-  error?: string
-}
-
-export interface NativeDynamicOutputOptions {
-  runOne: boolean
-  tasks: Array<NativeDynamicTask>
-  initiatingProject?: string
-  /** run-one's first task's target */
-  targetName: string
-  /** `formatTargetsAndProjects`' text */
-  targets: string
-  /** run-many's `projectNames.length` */
-  projectCount: number
-  /** `formatFlags(EXTENDED_LEFT_PAD, …)` of each override */
-  overrideLines: Array<string>
-  /** run-many's `overrides.verbose === true` */
-  verbose: boolean
-  /** `args.parallel`, when an integer */
-  parallel?: number
-  /** `!isNxCloudUsed(readNxJson())`: the `nx view-logs` hint may show */
-  viewLogs: boolean
-  /** `isLogGroupingEnabled()` */
-  grouping: boolean
-  colors: boolean
-  columns?: number
-}
-
-export interface NativeDynamicResult {
-  taskId: string
-  status: string
-}
-
-export interface NativeDynamicTask {
-  id: string
-  project: string
-}
-
-/**
- * `NX_NATIVE_EXPERIMENT=true` opts into native rewrites that are not the
- * default yet. The only reader of the variable. It ignores WASM: a feature
- * with no WASM build checks `IS_WASM` itself.
- */
-export declare function nativeExperimentEnabled(): boolean
 
 export declare function notifyTaskInputs(taskId: string, inputs: HashInputs): void
 
 export declare function notifyTaskOutputs(taskId: string, outputs: Array<string>): void
+
+export interface NxConsoleStatusResponse {
+  shouldPrompt: boolean
+}
 
 /** Stripped version of the NxJson interface for use in rust */
 export interface NxJson {
@@ -1776,248 +1665,6 @@ export interface OrchestratorOptions {
   producerStatics: Record<string, TaskStatic>
   /** The executor schemas tasks name by index */
   executorSchemas: Array<string>
-}
-
-export interface NativeOrchestratorTaskStatic {
-  executorName?: string
-  executorNameError?: string
-  hasBatchImplementation: boolean
-  preferBatch: boolean
-  batchInfoError?: string
-  hasReadyWhenConfig: boolean
-  hasOutputs: boolean
-  overridesHash: string
-  /** Hashed before the run, as `hashTasksThatDoNotDependOnOutputsOfOtherTasks` does */
-  hash?: string
-  /** `hashTaskCommand`, for a task without a custom hasher */
-  commandHash?: string
-  /** `getOwnerTargetForTask`, where it found an atomized target group */
-  envOwnerTarget?: Array<string>
-  /** Whether its output streams as it comes, for its output style */
-  streamOutput: boolean
-  /**
-   * The options `runTask` combines for a run-commands task, as JSON, when
-   * JSON carries them exactly
-   */
-  runCommandsOptions?: string
-  /** `forkMessage`, for any task that runs something */
-  forkMessage?: string
-  /**
-   * `!pipeOutputCapture`: under `NX_NATIVE_COMMAND_RUNNER=false`, its fork
-   * writes its own output
-   */
-  directOutput: boolean
-  /** Its target's `ultracache.mode` is `off`, so no one hears its pid */
-  ultracacheOff: boolean
-  /** What `getReadyWhenInputs` reads, as JSON, with its schema in `readyWhenSchemas` */
-  readyWhenInputs?: string
-}
-
-/** What JS knows of the run's environment, which the summary reads */
-export interface NativePerformanceEnv {
-  /** The `hash*` measures JS made, as absolute `[start, end]` epoch ms */
-  hashWindows: Array<Array<number>>
-  skipNxCache: boolean
-  remoteCacheEnabled: boolean
-  cloudOptedOut: boolean
-  isCi: boolean
-  distributing: boolean
-  cores: number
-}
-
-/** `PerformanceSummary` */
-export interface NativePerformanceSummary {
-  runDuration: number
-  criticalPathDuration: number
-  criticalPathTaskCount: number
-  criticalPathTop: Array<NativeTaskDurationRow>
-  failedTasks: Array<string>
-  overhead: number
-  recoverableByParallel: number
-  recoverableByMachines: number
-  coordinatorOverhead: number
-  parallel: number
-  cores: number
-  isCI: boolean
-  canDistribute: boolean
-  distributing: boolean
-  coordinatorDominated: boolean
-  cacheHits: number
-  cacheableCount: number
-  cacheSkipped: boolean
-  remoteCacheEnabled: boolean
-  cloudOptedOut: boolean
-}
-
-/** `getReadyWhenWait` for one producer */
-export interface NativeProducerWait {
-  kind: 'wait' | 'none' | 'invalid'
-  /** For `wait`, and for `invalid` the wait for a row owned elsewhere */
-  timeoutMs?: number
-  timeoutMessage?: string
-  /** For `invalid`: what it threw, and whether that was an `InvalidReadyWhenError` */
-  message?: string
-  invalidReadyWhen?: boolean
-}
-
-export interface NativeScheduledBatch {
-  id: string
-  executorName: string
-  taskIds: Array<string>
-  dependencies: Array<Array<TaskGraphEdge>>
-  continuousDependencies: Array<Array<TaskGraphEdge>>
-  roots: Array<string>
-}
-
-/** What `hashTasks` and `hashTasksUpfront` send. */
-export interface NativeHashTasksRequest {
-  runnerOptions: any
-  tasks: Array<Task>
-  taskGraph: TaskGraph
-  taskEnvs: SharedTaskEnvs
-  cwd: string
-  collectInputs?: boolean
-  ultracacheConfigurationsVersion?: UltracacheConfigurationVersion
-}
-
-export interface NxConsoleStatusResponse {
-  shouldPrompt: boolean
-export interface NativeStartOutcome {
-  started: boolean
-  /** Another Nx process runs it */
-  shared: boolean
-  terminalOutput: string
-}
-
-/** What `TaskTelemetryLifeCycle` counts, for JS's `task-execution` measure */
-export interface NativeTaskCounts {
-  taskCount: number
-  cachedTaskCount: number
-  projectCount: number
-  /**
-   * Milliseconds from telemetry's turn to `endCommand`'s return, on a
-   * monotonic clock: `task-execution` ends at the turn
-   */
-  sinceTurn: number
-}
-
-export interface NativeTaskDurationRow {
-  id: string
-  duration: number
-}
-
-export interface NativeTaskResult {
-  taskId: string
-  status: string
-  code: number
-  terminalOutput?: string
-}
-
-export interface NativeTaskStatusEntry {
-  taskId: string
-  status: string
-}
-
-export interface NativeTerminalOutputOptions {
-  /** `runOne`, `runMany`, `summary` or `invokeRunner` */
-  style: string
-  tasks: Array<NativeTerminalTask>
-  projectNames: Array<string>
-  initiatingProject?: string
-  /** run-many's `With additional flags:` lines, formatted */
-  overrideLines: Array<string>
-  /** `printsFullTaskOutput(args)` */
-  printsFullOutput: boolean
-  /** `isLogGroupingEnabled()` */
-  grouping: boolean
-  colors: boolean
-}
-
-export interface NativeTerminalResult {
-  taskId: string
-  status: string
-  hasOutput: boolean
-  /** `terminalOutputPathForHash(task.hash)`, for a task with a hash */
-  logPath?: string
-}
-
-export interface NativeTerminalTask {
-  id: string
-  project: string
-  continuous: boolean
-  /** `getPrintableCommandArgsForTask(task).join(' ')` */
-  command: string
-}
-
-export interface NativeTuiSummaryOptions {
-  taskCount: number
-  /** `initiatingProject && targets?.length === 1` */
-  runOne: boolean
-  initiatingProject?: string
-  /** run-one's one target */
-  target?: string
-  /** A leaf of the task graph is continuous, so the run ends cancelled */
-  continuousLeaf: boolean
-  /** `formatFlags(EXTENDED_LEFT_PAD, …)` of each override */
-  overrideLines: Array<string>
-  /** `!isNxCloudUsed(readNxJson())`: the `nx view-logs` hint may show */
-  viewLogs: boolean
-  /** `isLogGroupingEnabled()` */
-  grouping: boolean
-  colors: boolean
-}
-
-export interface NativeTuiSummaryResult {
-  taskId: string
-  status: string
-  terminalOutput?: string
-}
-
-export declare function notifyTaskInputs(taskId: string, inputs: HashInputs): void
-
-export declare function notifyTaskOutputs(taskId: string, outputs: Array<string>): void
-
-/** Stripped version of the NxJson interface for use in rust */
-export interface NxJson {
-  namedInputs?: Record<string, Array<InputsInput | string | FileSetInput | RuntimeInput | EnvironmentInput | ExternalDependenciesInput | DepsOutputsInput | WorkingDirectoryInput | JsonInput>>
-}
-
-export interface NxWorkspaceFiles {
-  projectFileMap: Record<string, Array<FileData>>
-  globalFiles: Array<FileData>
-  externalReferences?: NxWorkspaceFilesExternals
-}
-
-/**
- * Return-only struct (Rust → JS). `object_from_js = false` skips generating
- * `FromNapiValue` since `External<T>` only supports `FromNapiRef` in napi v3.
- */
-export interface NxWorkspaceFilesExternals {
-  projectFiles: ExternalObject<Record<string, Array<FileData>>>
-  globalFiles: ExternalObject<Array<FileData>>
-  allWorkspaceFiles: ExternalObject<Array<FileData>>
-  ignoredIndex: ExternalObject<IgnoredIndexReader>
-}
-
-/**
- * Open `url` in the user's default browser. Returns `true` if an opener
- * process was spawned, `false` if none could be (e.g. no `xdg-open`) or `url`
- * isn't `http(s)`, so the caller can tell the user instead of failing
- * silently. Never throws.
- */
-export declare function openUrl(url: string): boolean
-
-/**
- * A task graph with its task order kept: JS iterates `Object.keys(tasks)`, and
- * that order decides root order and every tie the scheduler breaks.
- */
-export interface OrchestratorTaskGraph {
-  tasks: Array<Task>
-  roots: Array<string>
-  /** Aligned with `tasks` */
-  dependencies: Array<Array<TaskGraphEdge>>
-  /** Aligned with `tasks` */
-  continuousDependencies: Array<Array<TaskGraphEdge>>
 }
 
 export interface OrchestratorTaskResult {
@@ -2205,14 +1852,15 @@ export interface ReadinessProbeConfig {
  */
 export declare function readShebangHeaders(workspaceRoot: string, files: Array<string>): Array<ShebangFile>
 
-export interface RegisteredSyncGenerators {
-  globalGenerators: Array<string>
-  taskGenerators: Array<string>
-}
 /** A batch whose tasks share one worker */
 export declare function registerBatch(batchId: string, taskIds: Array<string>, pid: number): void
 
 export declare function registerDaemonProcess(pid: number): void
+
+export interface RegisteredSyncGenerators {
+  globalGenerators: Array<string>
+  taskGenerators: Array<string>
+}
 
 /** A subprocess of the CLI, such as a plugin worker */
 export declare function registerMainCliSubprocess(pid: number, alias?: string | undefined | null): void
@@ -2290,6 +1938,15 @@ export interface RuntimeInput {
   runtime: string
 }
 
+/** A batch `nextBatch` hands JS, its edges keyed by task in batch order */
+export interface ScheduledBatch {
+  id: string
+  executorName: string
+  dependencies: Record<string, Array<TaskGraphEdge>>
+  continuousDependencies: Record<string, Array<TaskGraphEdge>>
+  roots: Array<string>
+}
+
 export interface SelectAffectedTasksResponse {
   projectGraph: import('../config/project-graph').ProjectGraph
   affectedTaskIds: Array<string>
@@ -2306,14 +1963,6 @@ export interface SetNxConsolePreferenceAndInstallResponse {
 export interface SharedTaskEnvs {
   envs: Array<Record<string, string>>
   envIndexByTask: Record<string, number>
-/** A batch `nextBatch` hands JS */
-/** A batch `nextBatch` hands JS, its edges keyed by task in batch order */
-export interface ScheduledBatch {
-  id: string
-  executorName: string
-  dependencies: Record<string, Array<TaskGraphEdge>>
-  continuousDependencies: Record<string, Array<TaskGraphEdge>>
-  roots: Array<string>
 }
 
 /**

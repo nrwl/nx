@@ -12,7 +12,6 @@ opt-level = "z"
 strip = "none"
 
 [dependencies]
-indexmap = "2.13.0"
 nx_dotenv = { path = "src/native/crates/dotenv" }
 nx_js_value = { path = "src/native/crates/js_value" }
 nx_json_schema = { path = "src/native/crates/json_schema" }
