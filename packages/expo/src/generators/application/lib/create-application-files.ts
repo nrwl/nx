@@ -22,7 +22,7 @@ export async function createApplicationFiles(
 
   // Expo SDK 55+ ships Metro via `@expo/metro` instead of the standalone
   // `metro`/`metro-config`/`metro-resolver` packages. When null (no Expo
-  // installed yet), default to the latest behavior (v56).
+  // installed yet), default to the latest behavior (v58).
   const installedExpoMajor = await getInstalledExpoMajor(host);
   const usesExpoMetro = installedExpoMajor === null || installedExpoMajor >= 55;
 
@@ -46,6 +46,7 @@ export async function createApplicationFiles(
     {
       ...options,
       offsetFromRoot: offsetFromRoot(options.appProjectRoot),
+      js: !!options.js,
       packageManager,
       usesExpoMetro,
     }
@@ -65,7 +66,7 @@ export async function createApplicationFiles(
   );
 
   if (options.unitTestRunner === 'none') {
-    host.delete(join(options.appProjectRoot, 'src/app/App.spec.tsx'));
+    host.delete(join(options.appProjectRoot, 'src/__tests__/index.spec.tsx'));
   }
   if (options.js) {
     toJS(host);
