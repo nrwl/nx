@@ -439,7 +439,7 @@ export declare class TaskIOService {
 export type TaskIoService = TaskIOService
 
 export declare class TaskOrchestrator {
-  constructor(graph: ExternalObject<TaskGraph>, projectGraph: ExternalObject<ProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, daemon: NativeDaemonClient | undefined | null, daemonHashing: DaemonHashing | undefined | null, host: (call: HostCall) => Promise<any>, tui?: AppLifeCycle | undefined | null, tuiSummary?: TuiSummary | undefined | null)
+  constructor(graph: ExternalObject<TaskGraph>, projectGraph: ExternalObject<ProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, ultracacheConfigurations: UltracacheConfigurations | undefined | null, daemon: NativeDaemonClient | undefined | null, daemonHashing: DaemonHashing | undefined | null, host: (call: HostCall) => Promise<any>, tui?: AppLifeCycle | undefined | null, tuiSummary?: TuiSummary | undefined | null)
   init(): Promise<undefined>
   /**
    * `run()` between JS's `startCommand` and `endCommand`, after which the
@@ -1665,6 +1665,8 @@ export interface OrchestratorOptions {
   /** `initiatingProject` */
   initiatingProject?: string
   hashingDeferredTaskIds: Array<string>
+  /** `ultracacheEligibilityOptions`' `customHasherTaskIds`, with `ultracache_configurations` */
+  customHasherTaskIds?: Array<string>
   /** The run's own tasks, where `graph` is the full task graph of an agent */
   runTasks?: Array<Task>
   /** Each run task's hash, if hashed before the run */

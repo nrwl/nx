@@ -57,12 +57,11 @@ describe('TaskHasher', () => {
       ).toBeNull();
     });
 
-    it('should leave Ultracache planning to JS', () => {
+    it("should give the run's Ultracache configurations with them", () => {
+      const ultracacheConfigurations = { commit: 'c' };
       expect(
-        nativeHashingOf(
-          inProcess(undefined, { ultracacheConfigurations: { commit: 'c' } })
-        )
-      ).toBeNull();
+        nativeHashingOf(inProcess(undefined, { ultracacheConfigurations }))
+      ).toEqual({ ...native, ultracacheConfigurations });
     });
   });
 

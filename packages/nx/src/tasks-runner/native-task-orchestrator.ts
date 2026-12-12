@@ -32,6 +32,7 @@ import {
   taskGraphReference,
 } from '../native';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
+import { ultracacheEligibilityOptions } from '../ultracache/overrides';
 import type { NxArgs } from '../utils/command-line-utils';
 import { sharedWorkspaceDataDirectory } from '../utils/db-connection';
 import { signalToCode } from '../utils/exit-codes';
@@ -271,6 +272,10 @@ export class NativeTaskOrchestrator {
         initiatingTaskIds: initiatingTasks.map((t) => t.id),
         initiatingProject: this.initiatingProject ?? undefined,
         hashingDeferredTaskIds: [...(hashingDeferredTaskIds ?? [])],
+        customHasherTaskIds:
+          nativeHashing?.ultracacheConfigurations &&
+          ultracacheEligibilityOptions(projectGraph, fullTaskGraph)
+            .customHasherTaskIds,
         runTasks: runsOnFullGraph ? tasks.map(forRust) : undefined,
         // Hashed before the run, as `hashTasksThatDoNotDependOnOutputsOfOtherTasks` does
         hashes: tasks.map((t) => t.hash ?? null),
@@ -279,6 +284,7 @@ export class NativeTaskOrchestrator {
       },
       nativeHashing?.hasher ?? null,
       nativeHashing?.planner ?? null,
+      nativeHashing?.ultracacheConfigurations ?? null,
       nativeDaemon,
       daemonHashing && {
         runnerOptions: daemonHashing.runnerOptions ?? null,

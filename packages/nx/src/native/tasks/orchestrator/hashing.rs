@@ -12,6 +12,7 @@ use crate::native::tasks::details::TaskDetails;
 use crate::native::tasks::hash_planner::HashPlanner;
 use crate::native::tasks::task_hasher::{HashDetails, HashInputs, TaskHasher};
 use crate::native::tasks::types::TaskGraph;
+use crate::native::ultracache::UltracacheConfigurations;
 
 /// A task's hash as `TaskHasherImpl` returns it: before its command is folded
 /// in, unless `command` is set
@@ -44,6 +45,10 @@ pub struct NativeHasher {
     /// `nativeTaskGraph(fullTaskGraph)`
     pub graph: TaskGraph,
     pub cwd: String,
+    /// The run's, which the planner plans from as `NativeTaskHasherImpl.plan` does
+    pub ultracache_configurations: Option<UltracacheConfigurations>,
+    /// `ultracacheEligibilityOptions`' `customHasherTaskIds`
+    pub custom_hasher_task_ids: Vec<String>,
     /// `getTaskDetails()`'s, on the shared db
     pub details: TaskDetails,
 }
@@ -56,9 +61,12 @@ impl TaskHashing for NativeHasher {
         collect_inputs: bool,
     ) -> anyhow::Result<HashMap<String, PartialHash>> {
         let ids = task_ids.iter().map(String::as_str).collect();
-        let plans = self
-            .planner
-            .get_plans_internal(ids, &self.graph, None, &[])?;
+        let plans = self.planner.get_plans_internal(
+            ids,
+            &self.graph,
+            self.ultracache_configurations.as_ref(),
+            &self.custom_hasher_task_ids,
+        )?;
         let hashes =
             self.hasher
                 .hash_planned(&plans, envs, self.cwd.clone(), Some(collect_inputs))?;
