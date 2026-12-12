@@ -1130,23 +1130,37 @@ impl<T> Publisher<T> {
     }
 }
 
+fn legacy_options(
+    cache_directory: Option<napi::Either<String, WorkspaceContextOptions>>,
+    options: Option<WorkspaceContextOptions>,
+) -> (Option<String>, WorkspaceContextOptions) {
+    match cache_directory {
+        Some(napi::Either::B(legacy)) => (None, legacy),
+        Some(napi::Either::A(dir)) => (Some(dir), options.unwrap_or_default()),
+        None => (None, options.unwrap_or_default()),
+    }
+}
+
 #[napi]
 impl WorkspaceContext {
     /// No disk-backed walk enters the workspace data directory or the Nx
     /// cache directory, given as absolute paths.
+    // TODO(v25): drop options in third place, the pre-24.2 signature Nx
+    // Console still uses.
     #[napi(constructor)]
     pub fn new(
         workspace_root: String,
         workspace_data_directory: String,
-        cache_directory: Option<String>,
+        cache_directory: Option<napi::Either<String, WorkspaceContextOptions>>,
         options: Option<WorkspaceContextOptions>,
     ) -> napi::Result<Self> {
         trace!(?workspace_root);
+        let (cache_directory, options) = legacy_options(cache_directory, options);
         Self::build(
             workspace_root,
             workspace_data_directory,
             cache_directory,
-            options.unwrap_or_default(),
+            options,
             false,
         )
     }
@@ -1157,15 +1171,16 @@ impl WorkspaceContext {
     pub fn from_archive(
         workspace_root: String,
         workspace_data_directory: String,
-        cache_directory: Option<String>,
+        cache_directory: Option<napi::Either<String, WorkspaceContextOptions>>,
         options: Option<WorkspaceContextOptions>,
     ) -> napi::Result<Self> {
         trace!(?workspace_root, "from archive");
+        let (cache_directory, options) = legacy_options(cache_directory, options);
         Self::build(
             workspace_root,
             workspace_data_directory,
             cache_directory,
-            options.unwrap_or_default(),
+            options,
             true,
         )
     }
@@ -2681,7 +2696,9 @@ mod tests {
             let ctx = WorkspaceContext::new(
                 root.to_string_lossy().to_string(),
                 data.to_string_lossy().to_string(),
-                Some(root.join("tmp/nx-cache").to_string_lossy().into_owned()),
+                Some(napi::Either::A(
+                    root.join("tmp/nx-cache").to_string_lossy().into_owned(),
+                )),
                 Some(WorkspaceContextOptions {
                     watch: Some(watch),
                     ..Default::default()
@@ -3459,7 +3476,9 @@ mod tests {
         let ctx = WorkspaceContext::new(
             root.to_string_lossy().to_string(),
             root.join("tmp/data").to_string_lossy().to_string(),
-            Some(root.join("tmp/nx-cache").to_string_lossy().into_owned()),
+            Some(napi::Either::A(
+                root.join("tmp/nx-cache").to_string_lossy().into_owned(),
+            )),
             Some(WorkspaceContextOptions {
                 watch: Some(true),
                 always_watch: Some(vec!["tmp/data/d/server-process.json".into()]),
