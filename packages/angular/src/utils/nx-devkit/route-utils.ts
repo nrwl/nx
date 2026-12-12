@@ -1,8 +1,8 @@
-import { Tree } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
 import { insertImport } from '@nx/js';
 import { addRouteToNgModule } from './ast-utils';
 import { ensureTypescript } from '@nx/js/internal';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 
 let tsModule: TypescriptAst;
 
@@ -27,7 +27,7 @@ export function addRoute(
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
-  const { tsquery } = require('@nx/devkit/internal');
+  const { tsquery } = require('@nx/devkit/internals/utils');
 
   if (!lazy) {
     if (!routesConst || !importPath) {
@@ -104,7 +104,7 @@ export function addProviderToRoute(
   let routesFileContents = readRoutesFile(tree, routesFile);
 
   ensureTypescript();
-  const { tsquery } = require('@nx/devkit/internal');
+  const { tsquery } = require('@nx/devkit/internals/utils');
 
   const sourceFile = tsquery.ast(routesFileContents);
 

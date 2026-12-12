@@ -1,4 +1,4 @@
-import type { ExecutorContext } from '@nx/devkit';
+import type { ExecutorContext } from '@nx/devkit/executors';
 import dockerReleasePublish from './release-publish.impl';
 
 describe('docker release-publish executor', () => {

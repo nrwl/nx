@@ -1,5 +1,6 @@
-import { normalizePath, workspaceRoot } from '@nx/devkit';
-import type { TestFileDirective } from '@nx/devkit/internal';
+import { normalizePath } from '@nx/devkit/utils';
+import { workspaceRoot } from '@nx/devkit/workspace';
+import type { TestFileDirective } from '@nx/devkit/internals/graph-plugins';
 import { ESLintUtils } from '@typescript-eslint/utils';
 import {
   checkDirectiveHeader,

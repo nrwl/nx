@@ -1,10 +1,7 @@
-import { addBuildTargetDefaults } from '@nx/devkit/internal';
-import {
-  addProjectConfiguration,
-  joinPathFragments,
-  type ProjectConfiguration,
-  type Tree,
-} from '@nx/devkit';
+import { addBuildTargetDefaults } from '@nx/devkit/internals/generators';
+import { addProjectConfiguration, type Tree } from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { type ProjectConfiguration } from '@nx/devkit/workspace';
 import type { AngularProjectConfiguration } from '../../../utils/types';
 import type { NormalizedSchema } from './normalized-schema';
 

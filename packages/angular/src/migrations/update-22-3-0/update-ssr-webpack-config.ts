@@ -1,10 +1,6 @@
-import {
-  formatFiles,
-  joinPathFragments,
-  type Tree,
-  updateJson,
-} from '@nx/devkit';
-import { tsEnums, type TypescriptAst } from '@nx/devkit/internal';
+import { formatFiles, type Tree, updateJson } from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { tsEnums, type TypescriptAst } from '@nx/devkit/internals/js';
 import { ensureTypescript } from '@nx/js/internal';
 import { readCompilerOptionsFromTsConfig } from '../../generators/utils/tsconfig-utils';
 import { FileChangeRecorder } from '../../utils/file-change-recorder';

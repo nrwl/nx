@@ -1,15 +1,15 @@
-import { addPlugin } from '@nx/devkit/internal';
+import { addPlugin } from '@nx/devkit/internals/generators';
 import {
   addDependenciesToPackageJson,
-  createProjectGraphAsync,
   ensurePackage,
   formatFiles,
   type GeneratorCallback,
   getDependencyVersionFromPackageJson,
-  logger,
   readNxJson,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
+import { logger } from '@nx/devkit/utils';
 import { createNodes } from '../../plugins/plugin';
 import { assertSupportedAngularVersion } from '../../utils/assert-supported-angular-version';
 import { assertNotUsingTsSolutionSetup } from '../utils/validations';

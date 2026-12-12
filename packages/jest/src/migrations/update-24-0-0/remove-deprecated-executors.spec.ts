@@ -1,32 +1,37 @@
 import {
   addProjectConfiguration,
-  joinPathFragments,
   readJson,
   readNxJson,
   readProjectConfiguration,
   updateJson,
   updateNxJson,
   writeJson,
-  type NxJsonConfiguration,
-  type ProjectConfiguration,
-  type ProjectGraph,
-  type TargetConfiguration,
   type Tree,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import {
+  type NxJsonConfiguration,
+  type ProjectConfiguration,
+  type TargetConfiguration,
+} from '@nx/devkit/workspace';
+import { type ProjectGraph } from '@nx/devkit/project-graph';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
-import { getRelativeProjectJsonSchemaPath } from '@nx/devkit/internal';
+import { getRelativeProjectJsonSchemaPath } from '@nx/devkit/internals/generators';
 
 let fs: TempFs;
 let projectGraph: ProjectGraph;
-jest.mock('@nx/devkit', () => ({
-  ...jest.requireActual('@nx/devkit'),
+jest.mock('@nx/devkit/project-graph', () => ({
+  ...jest.requireActual('@nx/devkit/project-graph'),
   createProjectGraphAsync: jest
     .fn()
     .mockImplementation(() => Promise.resolve(projectGraph)),
+}));
+jest.mock('@nx/devkit/generators', () => ({
+  ...jest.requireActual('@nx/devkit/generators'),
   updateProjectConfiguration: jest
     .fn()
     .mockImplementation((tree, projectName, projectConfiguration) => {
@@ -60,7 +65,7 @@ jest.mock('@nx/devkit', () => ({
           )
         ) {
           jest
-            .requireActual('@nx/devkit')
+            .requireActual('@nx/devkit/generators')
             .updateProjectConfiguration(
               tree,
               projectName,

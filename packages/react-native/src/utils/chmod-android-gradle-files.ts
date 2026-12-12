@@ -1,4 +1,5 @@
-import { GeneratorCallback, logger } from '@nx/devkit';
+import { GeneratorCallback } from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
 import { chmodSync, existsSync } from 'fs';
 import { join } from 'path';
 

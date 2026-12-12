@@ -1,11 +1,11 @@
-import { readJsonFile } from '@nx/devkit';
+import { readJsonFile } from '@nx/devkit/utils';
 import {
   getForwardedArgs,
-  getInstalledPackageVersion,
   getServerAddress,
   runReadyCheck,
   type ServerAddress,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/executors';
+import { getInstalledPackageVersion } from '@nx/devkit/internals/utils';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { gte } from 'semver';
 import type { AngularProjectConfiguration } from '../plugin';

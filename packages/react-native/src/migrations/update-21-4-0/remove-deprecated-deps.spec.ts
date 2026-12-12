@@ -1,6 +1,6 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import update from './remove-deprecated-deps';
-import { addProjectConfiguration, Tree } from '@nx/devkit';
+import { addProjectConfiguration, Tree } from '@nx/devkit/generators';
 
 describe('Remove deprecated dependencies from root and app package.json', () => {
   let tree: Tree;

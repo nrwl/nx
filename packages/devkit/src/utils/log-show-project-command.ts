@@ -1,4 +1,4 @@
-import { output } from 'nx/src/devkit-exports';
+import { output } from '../nx/devkit-exports/utils';
 
 export function logShowProjectCommand(projectName: string): void {
   output.log({

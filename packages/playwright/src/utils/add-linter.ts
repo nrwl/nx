@@ -1,11 +1,11 @@
 import {
   addDependenciesToPackageJson,
   GeneratorCallback,
-  joinPathFragments,
   readProjectConfiguration,
   runTasksInSerial,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { LinterType } from '@nx/js';
 import {
   javaScriptOverride,

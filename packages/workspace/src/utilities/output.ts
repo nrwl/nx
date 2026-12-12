@@ -1,8 +1,8 @@
-export { output } from '@nx/devkit';
+export { output } from '@nx/devkit/utils';
 export {
   CLIErrorMessageConfig,
   CLINoteMessageConfig,
   CLISuccessMessageConfig,
   CLIWarnMessageConfig,
   orange,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/utils';

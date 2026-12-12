@@ -5,13 +5,13 @@ import {
   renameSync as fsRenameSync,
 } from 'fs';
 import { basename, resolve as pathResolve } from 'path';
-import { readJsonFile, writeJsonFile } from '@nx/devkit';
+import { readJsonFile, writeJsonFile } from '@nx/devkit/utils';
 import {
   fileExists,
   directoryExists,
   isRelativePath,
   createDirectory,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/utils';
 
 export { fileExists, directoryExists, isRelativePath, createDirectory };
 

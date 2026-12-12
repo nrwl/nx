@@ -1,4 +1,5 @@
-import type { ExecutorContext, ProjectGraphProjectNode } from '@nx/devkit';
+import type { ExecutorContext } from '@nx/devkit/executors';
+import type { ProjectGraphProjectNode } from '@nx/devkit/project-graph';
 import type { CopyAssetsHandler } from '../../../../utils/assets/copy-assets-handler';
 import type { DependentBuildableProjectNode } from '../../../../utils/buildable-libs-utils';
 import type { NormalizedExecutorOptions } from '../../../../utils/schema';

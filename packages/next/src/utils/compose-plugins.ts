@@ -22,7 +22,7 @@ export function composePlugins(
       !global.NX_GRAPH_CREATION &&
       process.env.NX_TASK_TARGET_TARGET
     ) {
-      const { workspaceRoot } = require('@nx/devkit');
+      const { workspaceRoot } = require('@nx/devkit/workspace');
       const { warnComposePluginsDeprecation } = require(
         require.resolve('@nx/next/src/utils/deprecation', {
           paths: [workspaceRoot],

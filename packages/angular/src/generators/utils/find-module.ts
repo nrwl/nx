@@ -1,5 +1,5 @@
-import type { Tree } from '@nx/devkit';
-import { joinPathFragments } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { dirname } from 'path';
 import { ensureTypescript } from '@nx/js/internal';
 import { insertImport } from '@nx/js';
@@ -7,7 +7,7 @@ import {
   insertNgModuleProperty,
   ngModuleDecoratorProperty,
 } from './insert-ngmodule-import';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 
 let tsModule: TypescriptAst;
 

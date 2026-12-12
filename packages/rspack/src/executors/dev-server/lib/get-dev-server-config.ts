@@ -1,4 +1,4 @@
-import { logger } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
 import type { Configuration as RspackDevServerConfiguration } from '@rspack/dev-server';
 import { readFileSync } from 'fs';
 import * as path from 'path';

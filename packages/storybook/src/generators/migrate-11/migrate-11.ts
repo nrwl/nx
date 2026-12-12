@@ -1,12 +1,11 @@
 import {
   formatFiles,
-  getPackageManagerCommand,
-  logger,
-  output,
   readJson,
   type Tree,
   visitNotIgnoredFiles,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { getPackageManagerCommand } from '@nx/devkit/workspace';
+import { logger, output } from '@nx/devkit/utils';
 import { assertSupportedStorybookVersion } from '../../utils/assert-supported-storybook-version';
 import { isDryRun, storybookMajorVersion } from '../../utils/utilities';
 import {

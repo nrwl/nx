@@ -1,19 +1,17 @@
 import {
   detectPackageManager,
-  type CreateNodesContext,
   type TargetConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { type CreateNodesContext } from '@nx/devkit/graph-plugins';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import picomatch = require('picomatch');
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import Module = require('node:module');
 import { join } from 'node:path';
-import {
-  emitPluginWorkerLog,
-  getLockFileName,
-  matchGlobPaths,
-  setupWorkspaceContext,
-} from '@nx/devkit/internal';
+import { getLockFileName } from '@nx/devkit/internals/js';
+import { emitPluginWorkerLog } from '@nx/devkit/internals/graph-plugins';
+import { matchGlobPaths } from '@nx/devkit/internals/utils';
+import { setupWorkspaceContext } from '@nx/devkit/internals/workspace';
 import type { Mock } from 'vitest';
 import { isUsingTsSolutionSetup } from '../../utils/typescript/ts-solution-setup';
 import { PLUGIN_NAME, createNodesV2, type TscPluginOptions } from './plugin';
@@ -25,8 +23,8 @@ vi.mock('../../utils/typescript/ts-solution-setup', async () => ({
   isUsingTsSolutionSetup: vi.fn(),
 }));
 
-vi.mock('@nx/devkit/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit/internal')),
+vi.mock('@nx/devkit/internals/graph-plugins', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/graph-plugins')),
   emitPluginWorkerLog: vi.fn(),
 }));
 

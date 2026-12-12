@@ -1,4 +1,5 @@
-import { joinPathFragments, names, type Tree } from '@nx/devkit';
+import { joinPathFragments, names } from '@nx/devkit/utils';
+import { type Tree } from '@nx/devkit/generators';
 import { componentGenerator } from '../../component/component';
 import { addChildren } from './add-children';
 import { addLoadChildren } from './add-load-children';

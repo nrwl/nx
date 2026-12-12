@@ -1,4 +1,5 @@
-import { Tree, joinPathFragments } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import {
   createNxWebpackPluginOptions,

@@ -1,5 +1,5 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { addProjectConfiguration } from '@nx/devkit';
+import { addProjectConfiguration } from '@nx/devkit/generators';
 // nx-ignore-next-line
 import { applicationGenerator as nestApplicationGenerator } from '@nx/nest';
 import convertWebpack from './convert-webpack';

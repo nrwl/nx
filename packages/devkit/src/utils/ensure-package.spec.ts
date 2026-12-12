@@ -6,16 +6,16 @@ import { join } from 'path';
 // module-scope const it would otherwise close over.
 const fixtureRoot = join(tmpdir(), `nx-ensure-package-${process.pid}`);
 
-vi.mock('nx/src/devkit-exports', async () => ({
-  ...(await vi.importActual<any>('nx/src/devkit-exports')),
+vi.mock('nx/src/devkit-exports/workspace', async () => ({
+  ...(await vi.importActual<any>('nx/src/devkit-exports/workspace')),
   workspaceRoot: require('path').join(
     require('os').tmpdir(),
     `nx-ensure-package-${process.pid}`
   ),
 }));
 
-vi.mock('nx/src/devkit-internals', async () => ({
-  ...(await vi.importActual<any>('nx/src/devkit-internals')),
+vi.mock('nx/src/devkit-internals/utils', async () => ({
+  ...(await vi.importActual<any>('nx/src/devkit-internals/utils')),
   installPackageToTmp: vi.fn(() => {
     throw new Error('installPackageToTmp should not have been reached');
   }),

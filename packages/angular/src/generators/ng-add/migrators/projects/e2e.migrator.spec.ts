@@ -19,13 +19,13 @@ mockCjsModule(__filename, 'fs', {
 import { getInstalledCypressMajorVersion } from '@nx/cypress/internal';
 import {
   formatFiles,
-  ProjectConfiguration,
   Tree,
-  joinPathFragments,
   readJson,
   readProjectConfiguration,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import type { Logger, MigrationProjectConfiguration } from '../../utilities';
 import { E2eMigrator } from './e2e.migrator';

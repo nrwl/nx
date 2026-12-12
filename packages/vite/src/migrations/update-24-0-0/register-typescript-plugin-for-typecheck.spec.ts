@@ -4,7 +4,7 @@ import {
   updateNxJson,
   writeJson,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import update from './register-typescript-plugin-for-typecheck';
 

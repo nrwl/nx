@@ -1,13 +1,12 @@
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
+import { joinPathFragments, offsetFromRoot } from '@nx/devkit/utils';
 import {
-  joinPathFragments,
-  offsetFromRoot,
   readJson,
   readProjectConfiguration,
   Tree,
   updateJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { NormalizedSchema } from '../schema';
 import { updateEslintConfig } from './update-eslint-config';

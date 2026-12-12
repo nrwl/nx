@@ -1,4 +1,4 @@
-import { Tree, readJson } from '@nx/devkit';
+import { Tree, readJson } from '@nx/devkit/generators';
 import { applicationGenerator } from '../application/application';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 

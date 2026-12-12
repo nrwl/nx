@@ -1,4 +1,4 @@
-import { getLatestCommitSha } from '@nx/devkit/internal';
+import { getLatestCommitSha } from '@nx/devkit/internals/workspace';
 import { interpolatePattern } from '../utils/interpolate-pattern';
 
 /**

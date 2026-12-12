@@ -1,4 +1,4 @@
-import type { Tree } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
 import { addExcludeSpecPattern } from './add-exclude-spec-pattern';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 

@@ -1,8 +1,8 @@
-import { type Tree, readNxJson } from '@nx/devkit';
+import { type Tree, readNxJson } from '@nx/devkit/generators';
 import {
   getE2EWebServerInfo,
   readTargetDefaultsForTarget,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 
 export async function getRsbuildE2EWebServerInfo(
   tree: Tree,

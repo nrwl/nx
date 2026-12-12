@@ -1,4 +1,4 @@
-import { formatFiles, type Tree } from '@nx/devkit';
+import { formatFiles, type Tree } from '@nx/devkit/generators';
 import { convertConfigToRspackPluginGenerator } from '../../generators/convert-config-to-rspack-plugin/convert-config-to-rspack-plugin';
 import { inventoryComposePlugins, type HelperUsage } from './inventory';
 

@@ -1,4 +1,4 @@
-import type { PromiseExecutor } from "@nx/devkit";
+import type { PromiseExecutor } from "@nx/devkit/executors";
 import type { <%= className %>ExecutorSchema } from './schema';
 
 const runExecutor: PromiseExecutor<<%= className %>ExecutorSchema> = async (options) => {

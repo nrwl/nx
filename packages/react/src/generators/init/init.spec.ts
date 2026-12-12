@@ -1,4 +1,10 @@
-import { readJson, readNxJson, Tree, updateJson, writeJson } from '@nx/devkit';
+import {
+  readJson,
+  readNxJson,
+  Tree,
+  updateJson,
+  writeJson,
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import reactInitGenerator from './init';
 

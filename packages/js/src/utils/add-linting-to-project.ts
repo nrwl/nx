@@ -1,10 +1,6 @@
-import {
-  ensurePackage,
-  workspaceRoot,
-  GeneratorCallback,
-  Tree,
-} from '@nx/devkit';
-import { handleImport } from '@nx/devkit/internal';
+import { ensurePackage, GeneratorCallback, Tree } from '@nx/devkit/generators';
+import { workspaceRoot } from '@nx/devkit/workspace';
+import { handleImport } from '@nx/devkit/internals/utils';
 import { nxVersion } from './versions';
 
 /**

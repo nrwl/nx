@@ -2,7 +2,7 @@ import {
   getDependencyVersionFromPackageJson,
   readNxJson,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import type { LinterType as WorkspaceLinterType } from '@nx/workspace';
 
 /**

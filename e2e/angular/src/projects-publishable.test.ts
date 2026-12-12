@@ -1,4 +1,4 @@
-import { names } from '@nx/devkit';
+import { names } from '@nx/devkit/utils';
 import { checkFilesExist, runCLI, uniq, updateFile } from '@nx/e2e-utils';
 import {
   setupProjectsTest,

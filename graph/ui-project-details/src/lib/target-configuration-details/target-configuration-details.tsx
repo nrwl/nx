@@ -1,4 +1,4 @@
-import type { TargetConfiguration } from '@nx/devkit';
+import type { TargetConfiguration } from '@nx/devkit/workspace';
 import { JsonCodeBlock } from '@nx/graph-ui-code-block';
 import { CopyToClipboardButton, Tooltip } from '@nx/graph-ui-common';
 import { useCallback, useContext, useEffect, useState } from 'react';

@@ -7,7 +7,7 @@ import {
   readNxJson,
   updateNxJson,
   addProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import migration from './remove-use-legacy-typescript-plugin';
 
 describe('remove-use-legacy-typescript-plugin migration', () => {

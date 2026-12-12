@@ -1,5 +1,5 @@
-import { workspaceRoot } from '@nx/devkit';
-import { getInstalledPackageVersion } from '@nx/devkit/internal';
+import { workspaceRoot } from '@nx/devkit/workspace';
+import { getInstalledPackageVersion } from '@nx/devkit/internals/utils';
 import { isUsingTsSolutionSetup } from '@nx/js/internal';
 import type {
   PlaywrightTestConfig,

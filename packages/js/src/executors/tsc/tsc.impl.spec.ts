@@ -1,5 +1,5 @@
 import type { MockedFunction } from 'vitest';
-import { ExecutorContext } from '@nx/devkit';
+import { ExecutorContext } from '@nx/devkit/executors';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import * as ts from 'typescript';
 import { ExecutorOptions } from '../../utils/schema';

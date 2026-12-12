@@ -1,16 +1,15 @@
 import {
   addDependenciesToPackageJson,
-  joinPathFragments,
-  logger,
-  ProjectConfiguration,
   Tree,
   visitNotIgnoredFiles,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, logger } from '@nx/devkit/utils';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
 import { getProjectSourceRoot } from '@nx/js/internal';
 import { isComponent } from '../../../utils/ct-utils';
 import { componentTestGenerator } from '../../component-test/component-test';
 import type { CypressComponentConfigurationSchema } from '../schema';
-import { nxVersion } from '@nx/devkit/internal';
+import { nxVersion } from '@nx/devkit/internals/utils';
 
 export async function addFiles(
   tree: Tree,

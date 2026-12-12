@@ -1,4 +1,5 @@
-import { getProjects, type ProjectConfiguration, type Tree } from '@nx/devkit';
+import { getProjects, type Tree } from '@nx/devkit/generators';
+import { type ProjectConfiguration } from '@nx/devkit/workspace';
 
 const CONFIG_EXTENSIONS = ['js', 'cjs', 'mjs', 'ts', 'cts', 'mts'];
 const REMOVED_HELPERS =

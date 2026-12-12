@@ -1,4 +1,4 @@
-import { formatFiles, Tree } from '@nx/devkit';
+import { formatFiles, Tree } from '@nx/devkit/generators';
 import { assertSupportedAngularVersion } from '../../utils/assert-supported-angular-version';
 import {
   addFiles,

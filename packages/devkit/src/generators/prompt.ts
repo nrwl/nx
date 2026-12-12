@@ -1,4 +1,4 @@
-import { isCI } from 'nx/src/devkit-internals';
+import { isCI } from '../nx/devkit-internals/utils';
 
 /**
  * Whether a generator may prompt at all. Requires a TTY, not CI, and the

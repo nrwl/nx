@@ -1,14 +1,12 @@
 import {
   formatFiles,
-  joinPathFragments,
-  logger,
-  output,
-  ProjectConfiguration,
   readJson,
   readProjectConfiguration,
   Tree,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, logger, output } from '@nx/devkit/utils';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
 
 import { PluginLintChecksGeneratorSchema } from './schema';
 import {
@@ -23,7 +21,7 @@ import {
   NX_PREFIX,
   PackageJson,
   readNxMigrateConfig,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/utils';
 
 export default async function pluginLintCheckGenerator(
   host: Tree,

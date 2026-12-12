@@ -1,4 +1,5 @@
-import { generateFiles, joinPathFragments, names, type Tree } from '@nx/devkit';
+import { generateFiles, type Tree } from '@nx/devkit/generators';
+import { joinPathFragments, names } from '@nx/devkit/utils';
 import { getRelativePathToRootTsConfig, getRootTsConfigFileName } from '@nx/js';
 import { UnitTestRunner } from '../../../utils/test-runners';
 import {
@@ -11,7 +12,7 @@ import type { NormalizedSchema } from './normalized-schema';
 import {
   createNxCloudOnboardingURLForWelcomeApp,
   getNxCloudAppOnBoardingUrl,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/workspace';
 
 export async function createFiles(
   tree: Tree,

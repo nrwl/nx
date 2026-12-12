@@ -1,5 +1,6 @@
 import { nxBaseCypressPreset } from '@nx/cypress/plugins/cypress-preset';
-import { joinPathFragments, workspaceRoot } from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { workspaceRoot } from '@nx/devkit/workspace';
 
 import { existsSync } from 'fs';
 import { dirname, join } from 'path';

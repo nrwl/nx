@@ -6,7 +6,7 @@ import {
   readProjectConfiguration,
   Tree,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { join } from 'path';
 import { LibraryGeneratorSchema } from '../library/schema';

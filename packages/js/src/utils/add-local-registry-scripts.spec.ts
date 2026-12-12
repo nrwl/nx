@@ -1,5 +1,5 @@
 import { addLocalRegistryScripts } from './add-local-registry-scripts';
-import { Tree, writeJson } from '@nx/devkit';
+import { Tree, writeJson } from '@nx/devkit/generators';
 import { createTree } from '@nx/devkit/testing';
 
 describe('addLocalRegistryScripts', () => {

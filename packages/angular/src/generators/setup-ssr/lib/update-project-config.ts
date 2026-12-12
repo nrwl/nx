@@ -2,16 +2,18 @@ import type {
   BrowserBuilderOptions,
   ServerBuilderOptions,
 } from '@angular-devkit/build-angular';
-import type { Tree } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { joinPathFragments, logger } from '@nx/devkit/utils';
 import {
-  joinPathFragments,
-  logger,
   readNxJson,
   readProjectConfiguration,
   updateNxJson,
   updateProjectConfiguration,
-} from '@nx/devkit';
-import { findTargetDefault, upsertTargetDefault } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import {
+  findTargetDefault,
+  upsertTargetDefault,
+} from '@nx/devkit/internals/generators';
 import { getProjectSourceRoot } from '@nx/js/internal';
 import { supportsSsrAllowedHosts } from '../../utils/version-utils';
 import type { NormalizedGeneratorOptions } from '../schema';

@@ -1,17 +1,17 @@
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
-import * as devkit from '@nx/devkit';
+import * as devkit from '@nx/devkit/project-graph';
 import {
   addProjectConfiguration,
-  joinPathFragments,
-  type ProjectGraph,
   readJson,
   readProjectConfiguration,
   removeProjectConfiguration,
   type Tree,
   updateJson,
   visitNotIgnoredFiles,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { type ProjectGraph } from '@nx/devkit/project-graph';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { UnitTestRunner } from '../../utils/test-runners';
 import { librarySecondaryEntryPointGenerator } from '../library-secondary-entry-point/library-secondary-entry-point';

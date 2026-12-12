@@ -1,10 +1,7 @@
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
-import {
-  ProjectConfiguration,
-  readProjectConfiguration,
-  Tree,
-} from '@nx/devkit';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
+import { readProjectConfiguration, Tree } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { NormalizedSchema } from '../schema';
 import { checkDestination } from './check-destination';

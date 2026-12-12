@@ -1,10 +1,6 @@
 import {
   ensurePackage,
   generateFiles,
-  joinPathFragments,
-  logger,
-  offsetFromRoot,
-  readCachedProjectGraph,
   readJson,
   readNxJson,
   readProjectConfiguration,
@@ -13,9 +9,11 @@ import {
   updateJson,
   updateNxJson,
   updateProjectConfiguration,
-  workspaceRoot,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, logger, offsetFromRoot } from '@nx/devkit/utils';
+import { readCachedProjectGraph } from '@nx/devkit/project-graph';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { join, relative } from 'path';
 import {
   dedupe,

@@ -1,4 +1,4 @@
-import { output } from '@nx/devkit';
+import { output } from '@nx/devkit/utils';
 import { execSync } from 'child_process';
 import { getStorybookDlxCommand } from '../../utils/storybook-cli';
 import { Schema } from './schema';

@@ -1,9 +1,13 @@
-import { formatFiles, type Tree, visitNotIgnoredFiles } from '@nx/devkit';
+import {
+  formatFiles,
+  type Tree,
+  visitNotIgnoredFiles,
+} from '@nx/devkit/generators';
 import {
   ensureTypescript,
   getDeclaredPackageVersion,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/utils';
+import { type TypescriptAst } from '@nx/devkit/internals/js';
 import { major } from 'semver';
 import type * as ts from 'typescript';
 

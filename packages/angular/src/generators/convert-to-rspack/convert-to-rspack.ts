@@ -1,29 +1,30 @@
+import { acknowledgeBuildScripts } from '@nx/devkit/internals/workspace';
 import {
-  acknowledgeBuildScripts,
   selectPrompt,
   forEachExecutorOptions,
-  getNamedInputs,
   readTargetDefaultsForTarget,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
+import { getNamedInputs } from '@nx/devkit/internals/graph-plugins';
 import {
   addDependenciesToPackageJson,
-  detectPackageManager,
   ensurePackage,
   formatFiles,
-  joinPathFragments,
-  normalizePath,
   readJson,
   readNxJson,
   readProjectConfiguration,
   runTasksInSerial,
   updateProjectConfiguration,
-  workspaceRoot,
   writeJson,
-  type ExpandedPluginConfiguration,
   type GeneratorCallback,
-  type TargetConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import {
+  detectPackageManager,
+  workspaceRoot,
+  type ExpandedPluginConfiguration,
+  type TargetConfiguration,
+} from '@nx/devkit/workspace';
+import { joinPathFragments, normalizePath } from '@nx/devkit/utils';
 import type { RspackPluginOptions } from '@nx/rspack/plugin';
 import { isDeepStrictEqual } from 'node:util';
 import { relative, resolve } from 'path';

@@ -1,6 +1,7 @@
-import { DependencyType, type ProjectGraph } from '@nx/devkit';
+import { DependencyType } from '@nx/devkit/graph-plugins';
+import { type ProjectGraph } from '@nx/devkit/project-graph';
 import Ajv from 'ajv';
-import type { FileMapCache } from '@nx/devkit/internal';
+import type { FileMapCache } from '@nx/devkit/internals/project-graph';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   applyProjectNodesAndFiles,

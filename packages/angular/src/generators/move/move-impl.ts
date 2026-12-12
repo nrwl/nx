@@ -1,4 +1,5 @@
-import { createProjectGraphAsync, type Tree } from '@nx/devkit';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
+import { type Tree } from '@nx/devkit/generators';
 import {
   updateModuleName,
   updateNgPackage,

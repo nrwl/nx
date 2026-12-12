@@ -1,10 +1,10 @@
 import {
   type Tree,
   type GeneratorCallback,
-  joinPathFragments,
   ensurePackage,
   runTasksInSerial,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import {
   addExtendsToLintConfig,
   addOverrideToLintConfig,

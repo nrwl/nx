@@ -3,7 +3,8 @@ import {
   createTranslationLoader,
   loadTranslations,
 } from '@angular/build/private';
-import { logger, workspaceRoot } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { createRequire } from 'node:module';
 import { join, relative } from 'node:path';
 import type { AngularRspackPluginOptions } from '../../models';

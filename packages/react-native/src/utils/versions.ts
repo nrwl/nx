@@ -1,9 +1,9 @@
 import { join } from 'path';
-import { type Tree } from '@nx/devkit';
+import { type Tree } from '@nx/devkit/generators';
 import {
   assertSupportedPackageVersion,
   getDeclaredPackageVersion,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/utils';
 import { minor } from 'semver';
 
 export const nxVersion = require(

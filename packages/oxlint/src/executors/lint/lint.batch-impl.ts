@@ -1,5 +1,5 @@
-import type { ExecutorContext, TaskGraph } from '@nx/devkit';
-import type { TaskResult } from '@nx/devkit/internal';
+import type { ExecutorContext, TaskGraph } from '@nx/devkit/executors';
+import type { TaskResult } from '@nx/devkit/internals/executors';
 import { runLintTasks } from './run-lint-tasks.js';
 import type { LintExecutorSchema } from './schema.js';
 

@@ -1,13 +1,12 @@
 import {
   offsetFromRoot as _offsetFromRoot,
-  detectPackageManager,
-  generateFiles,
-  getPackageManagerCommand,
   joinPathFragments,
-  toJS,
-  Tree,
-  writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/utils';
+import {
+  detectPackageManager,
+  getPackageManagerCommand,
+} from '@nx/devkit/workspace';
+import { generateFiles, toJS, Tree, writeJson } from '@nx/devkit/generators';
 import { getRelativePathToRootTsConfig } from '@nx/js';
 import { addSwcTestConfig } from '@nx/js/internal';
 import { join } from 'path';

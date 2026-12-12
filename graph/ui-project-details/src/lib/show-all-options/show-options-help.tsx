@@ -4,7 +4,7 @@ import { Transition } from '@headlessui/react';
 import { getExternalApiService, useEnvironmentConfig } from '@nx/graph-shared';
 
 // nx-ignore-next-line
-import type { TargetConfiguration } from '@nx/devkit';
+import type { TargetConfiguration } from '@nx/devkit/workspace';
 import { TerminalOutput } from '@nx/nx-dev-ui-fence';
 import { Tooltip } from '@nx/graph-ui-common';
 import { TooltipTriggerText } from '../target-configuration-details/tooltip-trigger-text';

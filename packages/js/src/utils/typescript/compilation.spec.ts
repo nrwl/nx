@@ -1,8 +1,6 @@
-import { logger } from '@nx/devkit';
-import {
-  getTypescriptBackend,
-  killProcessTreeGraceful,
-} from '@nx/devkit/internal';
+import { logger } from '@nx/devkit/utils';
+import { getTypescriptBackend } from '@nx/devkit/internals/js';
+import { killProcessTreeGraceful } from '@nx/devkit/internals/executors';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { spawn, type SpawnOptions } from 'node:child_process';
 import { once } from 'node:events';

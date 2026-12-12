@@ -1,4 +1,4 @@
-import { formatFiles, type Tree } from '@nx/devkit';
+import { formatFiles, type Tree } from '@nx/devkit/generators';
 import { registerTypescriptPluginForTypecheck } from '@nx/js/internal';
 
 export default async function update(tree: Tree) {

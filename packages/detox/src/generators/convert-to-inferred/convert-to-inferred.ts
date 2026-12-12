@@ -2,15 +2,15 @@ import {
   AggregatedLog,
   migrateProjectExecutorsToPlugin,
   NoTargetsToMigrateError,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
+import { type ExpandedPluginConfiguration } from '@nx/devkit/workspace';
 import {
-  createProjectGraphAsync,
-  type ExpandedPluginConfiguration,
   formatFiles,
   readNxJson,
   type Tree,
   updateNxJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createNodesV2, type DetoxPluginOptions } from '../../plugins/plugin';
 import { assertSupportedDetoxVersion } from '../../utils/versions';
 import { processBuildOptions } from './lib/process-build-options';

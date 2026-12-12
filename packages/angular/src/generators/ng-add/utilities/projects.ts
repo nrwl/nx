@@ -4,9 +4,9 @@ import {
   readJson,
   Tree,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import type { MigrationProjectConfiguration, WorkspaceProjects } from './types';
-import { toNewFormat } from '@nx/devkit/internal';
+import { toNewFormat } from '@nx/devkit/internals/generators';
 
 export function getAllProjects(tree: Tree): WorkspaceProjects {
   const projects = getProjects(tree);

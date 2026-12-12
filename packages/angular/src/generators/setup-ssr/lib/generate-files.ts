@@ -1,5 +1,5 @@
-import type { Tree } from '@nx/devkit';
-import { generateFiles, readProjectConfiguration } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { generateFiles, readProjectConfiguration } from '@nx/devkit/generators';
 import { getProjectSourceRoot } from '@nx/js/internal';
 import { join } from 'path';
 import { getAppComponentInfo } from '../../utils/app-components-info';

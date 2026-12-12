@@ -1,4 +1,4 @@
-import { Tree, readNxJson } from '@nx/devkit';
+import { Tree, readNxJson } from '@nx/devkit/generators';
 
 export function hasEslintPlugin(tree: Tree): boolean {
   const nxJson = readNxJson(tree);

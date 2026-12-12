@@ -3,7 +3,7 @@ import {
   formatFiles,
   generateFiles,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import * as path from 'path';
 import type { <%= className %>GeneratorSchema } from './schema';
 

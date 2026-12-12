@@ -2,7 +2,7 @@ import {
   addProjectConfiguration,
   readProjectConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import update from './add-ready-when-signal';
 

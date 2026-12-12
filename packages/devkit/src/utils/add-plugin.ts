@@ -3,23 +3,25 @@ import type { PackageJson } from 'nx/src/utils/package-json';
 import type { ConfigurationResult } from 'nx/src/project-graph/utils/project-configuration-utils';
 import yargs from 'yargs-parser';
 
-import {
+import type {
   CreateNodes,
   ProjectConfiguration,
   ProjectGraph,
+  Tree,
+} from 'nx/src/devkit-exports';
+import {
   readJson,
   readNxJson,
-  Tree,
   updateNxJson,
   writeJson,
-} from 'nx/src/devkit-exports';
+} from '../nx/devkit-exports/generators';
 import {
   isMultipleProjectsWithSameNameError,
   isProjectConfigurationsError,
   isProjectsWithNoNameError,
   LoadedNxPlugin,
   retrieveProjectConfigurations,
-} from 'nx/src/devkit-internals';
+} from '../nx/devkit-internals/graph-plugins';
 
 /**
  * Iterates through various forms of plugin options to find the one which does not conflict with the current graph

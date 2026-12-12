@@ -1,10 +1,6 @@
-import {
-  createProjectGraphAsync,
-  Tree,
-  formatFiles,
-  visitNotIgnoredFiles,
-} from '@nx/devkit';
-import { tsquery } from '@nx/devkit/internal';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
+import { Tree, formatFiles, visitNotIgnoredFiles } from '@nx/devkit/generators';
+import { tsquery } from '@nx/devkit/internals/utils';
 
 const MF_IMPORT_TO_UPDATE = 'ModuleFederationConfig';
 const MF_CONFIG_IMPORT_SELECTOR = `ImportDeclaration:has(StringLiteral[value=@nx/webpack]):has(Identifier[name=ModuleFederationConfig])`;

@@ -5,7 +5,7 @@ import {
   formatFiles,
   GeneratorCallback,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { nxVersion } from '../../utils/versions';
 import { assertSupportedVueVersion } from '../../utils/assert-supported-vue-version';
 

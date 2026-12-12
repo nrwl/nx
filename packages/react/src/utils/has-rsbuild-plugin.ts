@@ -1,4 +1,4 @@
-import { ensurePackage, Tree } from '@nx/devkit';
+import { ensurePackage, Tree } from '@nx/devkit/generators';
 import { nxVersion } from './versions';
 
 export async function hasRsbuildPlugin(tree: Tree, projectPath?: string) {

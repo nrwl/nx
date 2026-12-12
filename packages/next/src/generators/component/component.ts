@@ -1,11 +1,11 @@
-import { determineArtifactNameAndDirectoryOptions } from '@nx/devkit/internal';
+import { determineArtifactNameAndDirectoryOptions } from '@nx/devkit/internals/generators';
 import {
   formatFiles,
-  joinPathFragments,
   readProjectConfiguration,
   runTasksInSerial,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import type { SupportedStyles } from '@nx/react';
 import { componentGenerator as reactComponentGenerator } from '@nx/react';
 import { addStyleDependencies } from '../../utils/styles';

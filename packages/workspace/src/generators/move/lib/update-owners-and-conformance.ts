@@ -1,9 +1,5 @@
-import {
-  NxJsonConfiguration,
-  readNxJson,
-  Tree,
-  updateNxJson,
-} from '@nx/devkit';
+import { NxJsonConfiguration } from '@nx/devkit/workspace';
+import { readNxJson, Tree, updateNxJson } from '@nx/devkit/generators';
 import { NormalizedSchema } from '../schema';
 
 export function updateOwnersAndConformance(

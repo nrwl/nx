@@ -1,24 +1,22 @@
+import { logShowProjectCommand } from '@nx/devkit/internals/generators';
 import {
-  logShowProjectCommand,
   getNxCloudAppOnBoardingUrl,
   createNxCloudOnboardingURLForWelcomeApp,
-  type PackageJson,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/workspace';
+import { type PackageJson } from '@nx/devkit/internals/utils';
 import {
   addDependenciesToPackageJson,
   addProjectConfiguration,
-  detectPackageManager,
   formatFiles,
   generateFiles,
   GeneratorCallback,
-  joinPathFragments,
-  offsetFromRoot,
   runTasksInSerial,
   toJS,
   Tree,
-  workspaceRoot,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { detectPackageManager, workspaceRoot } from '@nx/devkit/workspace';
+import { joinPathFragments, offsetFromRoot } from '@nx/devkit/utils';
 import { Schema } from './schema';
 import nuxtInitGenerator from '../init/init';
 import { normalizeOptions } from './lib/normalize-options';

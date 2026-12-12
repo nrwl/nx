@@ -1,4 +1,5 @@
-import { formatFiles, globAsync, logger, type Tree } from '@nx/devkit';
+import { formatFiles, globAsync, type Tree } from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
 import { basename, dirname } from 'node:path';
 import { applyEdits, getNodeValue, modify, parseTree } from 'jsonc-parser';
 import type * as ts from 'typescript';

@@ -1,4 +1,5 @@
-import { Tree, offsetFromRoot } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
+import { offsetFromRoot } from '@nx/devkit/utils';
 
 function findProjectJestConfig(host: Tree, projectRoot: string): string | null {
   const extensions = ['js', 'ts', 'cts'];

@@ -1,10 +1,10 @@
 import {
   addProjectConfiguration,
-  joinPathFragments,
-  ProjectConfiguration,
   Tree,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
 import { NormalizedSchema } from '../schema';
 import { getProjectSourceRoot } from '../../utils/project-config';
 

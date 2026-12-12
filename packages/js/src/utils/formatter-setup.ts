@@ -1,5 +1,5 @@
-import type { GeneratorCallback, Tree } from '@nx/devkit';
-import type { FormatterType } from '@nx/devkit/internal';
+import type { GeneratorCallback, Tree } from '@nx/devkit/generators';
+import type { FormatterType } from '@nx/devkit/internals/generators';
 import { generateOxfmtSetup } from './oxfmt';
 import { generatePrettierSetup } from './prettier';
 import { oxfmtVersion, prettierVersion } from './versions';

@@ -1,9 +1,9 @@
-import {
-  type Tree,
-  type PluginConfiguration,
-  readNxJson,
+import type {
+  Tree,
+  PluginConfiguration,
   CreateNodes,
 } from 'nx/src/devkit-exports';
+import { readNxJson } from '../nx/devkit-exports/generators';
 import { matchPluginFiles } from './match-plugin-files';
 
 export async function findPluginForConfigFile(

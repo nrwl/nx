@@ -1,14 +1,11 @@
 import {
   migrateProjectExecutorsToPlugin,
   NoTargetsToMigrateError,
-} from '@nx/devkit/internal';
-import {
-  createProjectGraphAsync,
-  formatFiles,
-  names,
-  type TargetConfiguration,
-  type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/internals/generators';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
+import { formatFiles, type Tree } from '@nx/devkit/generators';
+import { names } from '@nx/devkit/utils';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
 import { createNodesV2, PlaywrightPluginOptions } from '../../plugins/plugin';
 import { assertSupportedPlaywrightVersion } from '../../utils/assert-supported-playwright-version';
 

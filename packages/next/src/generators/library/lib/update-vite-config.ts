@@ -1,4 +1,4 @@
-import { Tree } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
 
 /**
  * Updates a Vite config to support multiple entry points for Next.js libraries.

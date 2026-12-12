@@ -1,4 +1,4 @@
-import { Tree } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
 
 import { libraryGenerator } from '@nx/js';
 

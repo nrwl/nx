@@ -1,16 +1,16 @@
 import {
   forEachExecutorOptions,
   updateTargetDefault,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import {
   formatFiles,
   readNxJson,
   readProjectConfiguration,
-  type TargetConfiguration,
   type Tree,
   updateNxJson,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
 
 const EXECUTOR_TO_MIGRATE = '@nx/jest:jest';
 

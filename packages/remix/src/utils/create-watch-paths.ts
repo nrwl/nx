@@ -1,17 +1,16 @@
 import {
   createProjectGraphAsync,
-  joinPathFragments,
-  offsetFromRoot,
-  workspaceRoot,
   type ProjectGraph,
   type ProjectGraphProjectNode,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
+import { joinPathFragments, offsetFromRoot } from '@nx/devkit/utils';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { normalize, relative, sep } from 'path';
 import {
   createProjectRootMappings,
   findProjectForPath,
   findAllProjectNodeDependencies,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/project-graph';
 
 /**
  * Generates an array of paths to watch based on the project dependencies.

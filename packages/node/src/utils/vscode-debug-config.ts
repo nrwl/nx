@@ -2,9 +2,9 @@ import {
   Tree,
   writeJson,
   updateJson,
-  getPackageManagerCommand,
   readProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { getPackageManagerCommand } from '@nx/devkit/workspace';
 
 function findFreeDebugPort(tree: Tree): number {
   let highestPort = 0;

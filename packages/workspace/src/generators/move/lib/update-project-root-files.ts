@@ -1,4 +1,5 @@
-import { ProjectConfiguration, Tree, workspaceRoot } from '@nx/devkit';
+import { ProjectConfiguration, workspaceRoot } from '@nx/devkit/workspace';
+import { Tree } from '@nx/devkit/generators';
 import * as path from 'path';
 import { extname, join } from 'path';
 import { NormalizedSchema } from '../schema';

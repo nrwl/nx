@@ -1,9 +1,9 @@
+import { logger } from '@nx/devkit/utils';
 import {
-  logger,
   readProjectConfiguration,
   Tree,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { NormalizedSchema } from './normalized-schema';
 
 export function addProxy(tree: Tree, options: NormalizedSchema) {

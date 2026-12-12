@@ -1,5 +1,9 @@
-import type { GeneratorCallback, Tree } from '@nx/devkit';
-import { installPackagesTask, readJson, updateJson } from '@nx/devkit';
+import type { GeneratorCallback, Tree } from '@nx/devkit/generators';
+import {
+  installPackagesTask,
+  readJson,
+  updateJson,
+} from '@nx/devkit/generators';
 import type { ProjectMigrator } from './migrators';
 import { AppMigrator, LibMigrator } from './migrators';
 import type { GeneratorOptions } from './schema';

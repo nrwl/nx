@@ -1,14 +1,12 @@
-import type { Tree } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
 import {
   formatFiles,
   generateFiles,
-  joinPathFragments,
-  names,
-  offsetFromRoot,
   OverwriteStrategy,
   readProjectConfiguration,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, names, offsetFromRoot } from '@nx/devkit/utils';
 import { assertSupportedAngularVersion } from '../../utils/assert-supported-angular-version';
 import { addSnippet, normalizeOptions } from './lib';
 import type { WebWorkerGeneratorOptions } from './schema';

@@ -1,11 +1,11 @@
 import '@nx/devkit/internal-testing-utils/mock-prettier';
 
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { type Tree } from '@nx/devkit';
+import { type Tree } from '@nx/devkit/generators';
 import configurationGenerator from './configuration';
 
-vi.mock('@nx/devkit', async () => {
-  const original = await vi.importActual<any>('@nx/devkit');
+vi.mock('@nx/devkit/project-graph', async () => {
+  const original = await vi.importActual<any>('@nx/devkit/project-graph');
   return {
     ...original,
     createProjectGraphAsync: vi.fn().mockResolvedValue({

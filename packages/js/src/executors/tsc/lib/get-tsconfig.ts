@@ -1,9 +1,5 @@
-import {
-  parseTargetString,
-  readJsonFile,
-  stripIndents,
-  type ExecutorContext,
-} from '@nx/devkit';
+import { parseTargetString, type ExecutorContext } from '@nx/devkit/executors';
+import { readJsonFile, stripIndents } from '@nx/devkit/utils';
 import { join } from 'path';
 import type { NormalizedExecutorOptions } from '../../../utils/schema';
 import { getTaskGraph, getTaskOptions } from './get-task-options';

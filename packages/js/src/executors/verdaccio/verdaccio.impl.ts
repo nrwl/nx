@@ -1,5 +1,9 @@
-import { ExecutorContext, logger } from '@nx/devkit';
-import { signalToCode, readModulePackageJson } from '@nx/devkit/internal';
+import { ExecutorContext } from '@nx/devkit/executors';
+import { logger } from '@nx/devkit/utils';
+import {
+  signalToCode,
+  readModulePackageJson,
+} from '@nx/devkit/internals/utils';
 import { ChildProcess, execSync, fork } from 'child_process';
 import detectPort from 'detect-port';
 import { existsSync, rmSync } from 'node:fs';
@@ -146,7 +150,7 @@ function startVerdaccio(
         if (process.env.NX_READY_SIGNAL_SOCKET) {
           // Nx versions without signal readiness do not export this API.
           const { emitReadySignal } =
-            require('@nx/devkit') as typeof import('@nx/devkit');
+            require('@nx/devkit/executors') as typeof import('@nx/devkit/executors');
           emitReadySignal(url);
         }
       }

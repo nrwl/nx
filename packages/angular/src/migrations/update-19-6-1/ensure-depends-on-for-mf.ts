@@ -1,9 +1,14 @@
-import { formatFiles, readNxJson, type Tree, updateNxJson } from '@nx/devkit';
+import {
+  formatFiles,
+  readNxJson,
+  type Tree,
+  updateNxJson,
+} from '@nx/devkit/generators';
 import {
   forEachExecutorOptions,
   upsertTargetDefault,
   findTargetDefault,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import type { WebpackExecutorOptions } from '@nx/webpack';
 
 export default async function (tree: Tree) {

@@ -1,11 +1,11 @@
+import { DependencyType } from '@nx/devkit/graph-plugins';
+import { joinPathFragments } from '@nx/devkit/utils';
 import {
-  DependencyType,
-  joinPathFragments,
   ProjectFileMap,
   ProjectGraph,
   ProjectGraphProjectNode,
-} from '@nx/devkit';
-import type { FileMapCache } from '@nx/devkit/internal';
+} from '@nx/devkit/project-graph';
+import type { FileMapCache } from '@nx/devkit/internals/project-graph';
 import {
   convertToReadOnly,
   convertToWritable,

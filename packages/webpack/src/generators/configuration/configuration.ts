@@ -1,13 +1,12 @@
 import {
   formatFiles,
   GeneratorCallback,
-  joinPathFragments,
-  offsetFromRoot,
   readProjectConfiguration,
   runTasksInSerial,
   Tree,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, offsetFromRoot } from '@nx/devkit/utils';
 
 import { webpackInitGenerator } from '../init/init';
 import { ConfigurationGeneratorSchema } from './schema';

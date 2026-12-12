@@ -1,16 +1,13 @@
-import {
-  ensureTypescript,
-  forEachExecutorOptions,
-  tsquery,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
+import { ensureTypescript, tsquery } from '@nx/devkit/internals/utils';
+import { forEachExecutorOptions } from '@nx/devkit/internals/generators';
+import { type TypescriptAst } from '@nx/devkit/internals/js';
 import {
   type Tree,
   formatFiles,
   applyChangesToString,
   ChangeType,
   type StringChange,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import type * as ts from 'typescript';
 
 let tsModule: TypescriptAst;

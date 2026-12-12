@@ -1,5 +1,6 @@
-import { logger, type Tree } from '@nx/devkit';
-import { migrateRemovedExecutors } from '@nx/devkit/internal';
+import { logger } from '@nx/devkit/utils';
+import { type Tree } from '@nx/devkit/generators';
+import { migrateRemovedExecutors } from '@nx/devkit/internals/generators';
 import { convertConfigToRspackPluginGenerator } from '../../generators/convert-config-to-rspack-plugin/convert-config-to-rspack-plugin';
 import { inventoryComposePlugins } from './inventory';
 

@@ -2,8 +2,8 @@ import {
   GeneratorCallback,
   runTasksInSerial,
   Tree,
-  joinPathFragments,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { addLintingToProject } from '@nx/js/internal';
 
 import { NormalizedSchema } from '../schema';

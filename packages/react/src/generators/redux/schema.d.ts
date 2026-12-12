@@ -1,4 +1,4 @@
-import type { FileExtensionType } from '@nx/devkit/internal';
+import type { FileExtensionType } from '@nx/devkit/internals/generators';
 
 export interface Schema {
   path: string;

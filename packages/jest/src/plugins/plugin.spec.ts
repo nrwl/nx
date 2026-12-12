@@ -1,5 +1,8 @@
-import { AggregateCreateNodesError, CreateNodesContext } from '@nx/devkit';
-import { resetWorkspaceContext } from '@nx/devkit/internal';
+import {
+  AggregateCreateNodesError,
+  CreateNodesContext,
+} from '@nx/devkit/graph-plugins';
+import { resetWorkspaceContext } from '@nx/devkit/internals/workspace';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { spawnSync } from 'child_process';
 import { readdirSync, realpathSync, symlinkSync } from 'fs';

@@ -2,7 +2,7 @@ import type {
   ProjectGraph,
   ProjectGraphExternalNode,
   ProjectGraphProjectNode,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
 import { DependentBuildableProjectNode } from '@nx/js/internal';
 
 export function getExtraDependencies(

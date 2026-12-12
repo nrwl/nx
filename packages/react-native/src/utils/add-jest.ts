@@ -1,9 +1,5 @@
-import {
-  GeneratorCallback,
-  Tree,
-  ensurePackage,
-  offsetFromRoot,
-} from '@nx/devkit';
+import { GeneratorCallback, Tree, ensurePackage } from '@nx/devkit/generators';
+import { offsetFromRoot } from '@nx/devkit/utils';
 import { nxVersion } from './versions';
 
 export async function addJest(

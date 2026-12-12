@@ -1,10 +1,10 @@
 import { webpackExecutorContext } from '../../plugins/nx-webpack-plugin/lib/normalize-options';
-import { eachValueFrom } from '@nx/devkit/internal';
+import { eachValueFrom } from '@nx/devkit/internals/utils';
 import {
   ExecutorContext,
   parseTargetString,
   readTargetOptions,
-} from '@nx/devkit';
+} from '@nx/devkit/executors';
 
 import { map, tap } from 'rxjs/operators';
 

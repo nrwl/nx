@@ -1,21 +1,24 @@
 import type { Mock } from 'vitest';
+import { detectPackageManager } from '@nx/devkit/workspace';
 import {
-  detectPackageManager,
   readJson,
   readProjectConfiguration,
   Tree,
   updateJson,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { moveGenerator } from './move';
 
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
   createProjectGraphAsync: vi.fn().mockImplementation(async () => ({
     nodes: {},
     dependencies: {},
   })),
+}));
+vi.mock('@nx/devkit/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/workspace')),
   detectPackageManager: vi.fn(),
 }));
 
@@ -25,7 +28,7 @@ const { libraryGenerator } = require('@nx/js');
 // The mock replaces detectPackageManager with a bare vi.fn(); tests want the
 // real behavior, and importActual is async so it cannot be called inline.
 const { detectPackageManager: actualDetectPackageManager } =
-  await vi.importActual<any>('@nx/devkit');
+  await vi.importActual<any>('@nx/devkit/workspace');
 
 describe('move', () => {
   let tree: Tree;

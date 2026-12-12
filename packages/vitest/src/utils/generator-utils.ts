@@ -1,13 +1,11 @@
 import {
   addDependenciesToPackageJson,
-  joinPathFragments,
-  logger,
-  offsetFromRoot,
   readNxJson,
   updateNxJson,
   readProjectConfiguration,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, logger, offsetFromRoot } from '@nx/devkit/utils';
 import { isUsingTsSolutionSetup } from '@nx/js/internal';
 import type { VitestPluginOptions } from '../plugins/plugin';
 import { ensureViteConfigIsCorrect } from './vite-config-edit-utils';

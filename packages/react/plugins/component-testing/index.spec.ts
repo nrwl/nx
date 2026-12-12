@@ -1,13 +1,17 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs';
 import { join, relative } from 'path';
 import { pathToFileURL } from 'url';
-import { type ExecutorContext, type Target, workspaceRoot } from '@nx/devkit';
+import { type ExecutorContext, type Target } from '@nx/devkit/executors';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { nxComponentTestingPreset } from './index';
 
 const state = vi.hoisted(() => ({ graph: undefined as any }));
-vi.mock('@nx/devkit', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@nx/devkit')>()),
+vi.mock('@nx/devkit/project-graph', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nx/devkit/project-graph')>()),
   readCachedProjectGraph: () => state.graph,
+}));
+vi.mock('@nx/devkit/executors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nx/devkit/executors')>()),
   readTargetOptions: (target: Target, context: ExecutorContext) => ({
     ...context.projectGraph.nodes[target.project].data.targets[target.target]
       .options,

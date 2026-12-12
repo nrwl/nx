@@ -1,4 +1,4 @@
-import { readJson, updateJson, type Tree } from '@nx/devkit';
+import { readJson, updateJson, type Tree } from '@nx/devkit/generators';
 import { getRootTsConfigFileName } from '@nx/js';
 import { getTsConfigModuleResolution } from '@nx/js/internal';
 import { storybookMajorVersion } from '../../../utils/utilities';

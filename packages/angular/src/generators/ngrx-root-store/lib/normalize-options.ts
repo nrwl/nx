@@ -1,11 +1,10 @@
-import type { Tree } from '@nx/devkit';
-import { checkAndCleanWithSemver } from '@nx/devkit/internal';
+import type { Tree } from '@nx/devkit/generators';
+import { checkAndCleanWithSemver } from '@nx/devkit/internals/utils';
 import {
   getDependencyVersionFromPackageJson,
-  joinPathFragments,
-  names,
   readProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, names } from '@nx/devkit/utils';
 import { rxjsVersion as defaultRxjsVersion } from '../../../utils/versions';
 import type { Schema } from '../schema';
 import { isNgStandaloneApp } from '../../../utils/nx-devkit/ast-utils';

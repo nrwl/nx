@@ -1,4 +1,4 @@
-import { readJson, readNxJson, Tree, writeJson } from '@nx/devkit';
+import { readJson, readNxJson, Tree, writeJson } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -9,19 +9,21 @@ const { mockGetVcsRemoteInfo, mockLoggerWarn } = vi.hoisted(() => ({
   mockLoggerWarn: vi.fn(),
 }));
 
-vi.mock('@nx/devkit', async () => {
+vi.mock('@nx/devkit/utils', async () => {
   const actual =
-    await vi.importActual<typeof import('@nx/devkit')>('@nx/devkit');
+    await vi.importActual<typeof import('@nx/devkit/utils')>(
+      '@nx/devkit/utils'
+    );
   return {
     ...actual,
     logger: { ...actual.logger, warn: mockLoggerWarn },
   };
 });
 
-vi.mock('@nx/devkit/internal', async () => {
-  const actual = await vi.importActual<typeof import('@nx/devkit/internal')>(
-    '@nx/devkit/internal'
-  );
+vi.mock('@nx/devkit/internals/workspace', async () => {
+  const actual = await vi.importActual<
+    typeof import('@nx/devkit/internals/workspace')
+  >('@nx/devkit/internals/workspace');
   return {
     ...actual,
     getVcsRemoteInfo: mockGetVcsRemoteInfo,

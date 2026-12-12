@@ -1,6 +1,8 @@
 import { AssetGlob } from './assets';
 import { CopyAssetsHandler, FileEvent } from './copy-assets-handler';
-import { ExecutorContext, isDaemonEnabled, output } from '@nx/devkit';
+import { ExecutorContext } from '@nx/devkit/executors';
+import { isDaemonEnabled } from '@nx/devkit/project-graph';
+import { output } from '@nx/devkit/utils';
 
 export interface CopyAssetsOptions {
   outputPath: string;

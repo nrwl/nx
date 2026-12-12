@@ -1,4 +1,4 @@
-import { logger } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
 
 // TODO(v25): Delete this subpath (NXC-5165). It keeps 23.x configs loading during graph creation so `nx migrate` can run.
 const REMOVED_MESSAGE =

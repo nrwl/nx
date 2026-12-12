@@ -3,12 +3,14 @@ import {
   addProjectConfiguration,
   formatFiles,
   generateFiles,
-  ProjectConfiguration,
   readJson,
-  TargetConfiguration,
   Tree,
   updateJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import {
+  ProjectConfiguration,
+  TargetConfiguration,
+} from '@nx/devkit/workspace';
 import * as path from 'path';
 import { SetupVerdaccioGeneratorSchema } from './schema';
 import { assertSupportedTypescriptVersion } from '../../utils/assert-supported-typescript-version';

@@ -1,4 +1,4 @@
-import { createCliOptions, createOverrides } from '@nx/devkit/internal';
+import { createCliOptions, createOverrides } from '@nx/devkit/internals/utils';
 import type { LintExecutorSchema, OxlintOutputFormat } from './schema.js';
 
 const SUPPORTED_FORMATS: readonly OxlintOutputFormat[] = [

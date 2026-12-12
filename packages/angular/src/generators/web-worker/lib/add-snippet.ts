@@ -1,5 +1,5 @@
-import type { Tree } from '@nx/devkit';
-import { joinPathFragments, stripIndents } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { joinPathFragments, stripIndents } from '@nx/devkit/utils';
 
 export function addSnippet(tree: Tree, name: string, path: string) {
   const fileRegExp = new RegExp(`^${name}(?:\\..+)?\\.ts$`);

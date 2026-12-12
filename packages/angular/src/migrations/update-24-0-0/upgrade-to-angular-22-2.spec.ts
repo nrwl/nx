@@ -4,7 +4,7 @@ import {
   updateJson,
   writeJson,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migration from './upgrade-to-angular-22-2';
 

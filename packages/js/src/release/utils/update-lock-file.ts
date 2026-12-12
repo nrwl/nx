@@ -3,13 +3,13 @@ import {
   getPackageManagerCommand,
   getPackageManagerVersion,
   isWorkspacesEnabled,
-  output,
-  readJsonFile,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { output, readJsonFile } from '@nx/devkit/utils';
 import { execSync } from 'child_process';
 import { existsSync } from 'fs';
 import { join } from 'path';
-import { daemonClient, getLockFileName } from '@nx/devkit/internal';
+import { daemonClient } from '@nx/devkit/internals/project-graph';
+import { getLockFileName } from '@nx/devkit/internals/js';
 import { gte } from 'semver';
 
 export async function updateLockFile(

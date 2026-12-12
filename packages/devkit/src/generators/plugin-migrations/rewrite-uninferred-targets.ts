@@ -1,18 +1,20 @@
 import { isDeepStrictEqual } from 'node:util';
+import type {
+  ProjectConfiguration,
+  TargetConfiguration,
+  Tree,
+} from 'nx/src/devkit-exports';
 import {
   getProjects,
-  logger,
   readNxJson,
   readProjectConfiguration,
   updateProjectConfiguration,
-  type ProjectConfiguration,
-  type TargetConfiguration,
-  type Tree,
-} from 'nx/src/devkit-exports';
+} from '../../nx/devkit-exports/generators';
+import { logger } from '../../nx/devkit-exports/utils';
 import {
   mergeTargetConfigurations,
   resolveNxTokensInOptions,
-} from 'nx/src/devkit-internals';
+} from '../../nx/devkit-internals/graph-plugins';
 import { readTargetDefaultsForTarget } from '../target-defaults-utils';
 import { NoTargetsToMigrateError } from './executor-to-plugin-migrator';
 

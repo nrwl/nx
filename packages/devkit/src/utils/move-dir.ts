@@ -1,7 +1,8 @@
 import { relative } from 'path';
 import { visitNotIgnoredFiles } from '../generators/visit-not-ignored-files';
 
-import { normalizePath, Tree } from 'nx/src/devkit-exports';
+import type { Tree } from 'nx/src/devkit-exports';
+import { normalizePath } from '../nx/devkit-exports/utils';
 
 /**
  * Analogous to cp -r oldDir newDir

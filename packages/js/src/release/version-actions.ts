@@ -1,13 +1,13 @@
-import { getCatalogManager, safeSpawn } from '@nx/devkit/internal';
+import { getCatalogManager } from '@nx/devkit/internals/workspace';
+import { safeSpawn } from '@nx/devkit/internals/executors';
 import {
   detectPackageManager,
   PackageManager,
-  parseJson,
-  ProjectGraph,
-  readJson,
-  Tree,
   workspaceRoot,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { parseJson } from '@nx/devkit/utils';
+import { ProjectGraph } from '@nx/devkit/project-graph';
+import { readJson, Tree } from '@nx/devkit/generators';
 import { join } from 'node:path';
 import { applyEdits, FormattingOptions, modify } from 'jsonc-parser';
 import { validRange } from 'semver';
@@ -16,7 +16,7 @@ import type { ResolveVersionForDependency } from 'nx/release';
 import type {
   AfterAllProjectsVersioned,
   NxReleaseVersionConfiguration,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/release';
 import { parseRegistryOptions } from '../utils/npm-config';
 import { updateLockFile } from './utils/update-lock-file';
 import chalk = require('chalk');

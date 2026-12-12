@@ -1,4 +1,4 @@
-import { Tree, readJson } from '@nx/devkit';
+import { Tree, readJson } from '@nx/devkit/generators';
 
 export function getImportPath(tree: Tree, projectDirectory: string): string {
   const npmScope = getNpmScope(tree);

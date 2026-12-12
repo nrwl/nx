@@ -1,11 +1,11 @@
-import { CreateNodesContext } from '@nx/devkit';
+import { CreateNodesContext } from '@nx/devkit/graph-plugins';
 import { isUsingTsSolutionSetup } from '@nx/js/internal';
 import type { NextConfig } from 'next';
 import type { Mock } from 'vitest';
 
 import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { workspaceDataDirectory } from '@nx/devkit/internal';
+import { workspaceDataDirectory } from '@nx/devkit/internals/workspace';
 import { createNodesV2 } from './plugin';
 import {
   mockCjsModule,

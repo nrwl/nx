@@ -2,7 +2,7 @@ import {
   addDependenciesToPackageJson,
   getDependencyVersionFromPackageJson,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { nxVersion } from '../../../utils/versions';
 import {
   getInstalledAngularDevkitVersion,

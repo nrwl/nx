@@ -1,13 +1,8 @@
 import {
   addDependenciesToPackageJson,
-  createProjectGraphAsync,
-  detectPackageManager,
   formatFiles,
   generateFiles,
   GeneratorCallback,
-  joinPathFragments,
-  offsetFromRoot,
-  ProjectConfiguration,
   readJson,
   readNxJson,
   readProjectConfiguration,
@@ -15,8 +10,14 @@ import {
   Tree,
   updateJson,
   updateNxJson,
-} from '@nx/devkit';
-import { acknowledgeBuildScripts } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
+import {
+  detectPackageManager,
+  ProjectConfiguration,
+} from '@nx/devkit/workspace';
+import { joinPathFragments, offsetFromRoot } from '@nx/devkit/utils';
+import { acknowledgeBuildScripts } from '@nx/devkit/internals/workspace';
 import { assertNotUsingTsSolutionSetup } from '@nx/js/internal';
 import { assertSupportedCypressVersion } from '../../utils/assert-supported-cypress-version';
 import {

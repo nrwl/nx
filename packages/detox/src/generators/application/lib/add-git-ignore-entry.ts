@@ -1,4 +1,5 @@
-import { logger, Tree } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
+import { Tree } from '@nx/devkit/generators';
 import { NormalizedSchema } from './normalize-options';
 
 export function addGitIgnoreEntry(host: Tree, options: NormalizedSchema) {

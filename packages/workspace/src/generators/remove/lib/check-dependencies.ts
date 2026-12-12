@@ -2,8 +2,8 @@ import {
   createProjectGraphAsync,
   ProjectGraph,
   reverse,
-  type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
+import { type Tree } from '@nx/devkit/generators';
 import { Schema } from '../schema';
 
 /**

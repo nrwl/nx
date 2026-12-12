@@ -1,4 +1,5 @@
-import { logger, readJson, updateJson, type Tree } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
+import { readJson, updateJson, type Tree } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import {
   BASE_ESLINT_CONFIG_FILENAMES,

@@ -1,4 +1,4 @@
-import { ExecutorContext } from '@nx/devkit';
+import { ExecutorContext } from '@nx/devkit/executors';
 import type { Compiler, Configuration, MultiCompiler } from '@rspack/core';
 
 import { NormalizedRspackExecutorSchema } from '../executors/rspack/schema';

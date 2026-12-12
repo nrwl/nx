@@ -1,7 +1,11 @@
 import '@nx/devkit/internal-testing-utils/mock-fs';
 
-import type { FileData, ProjectFileMap, ProjectGraph } from '@nx/devkit';
-import { DependencyType } from '@nx/devkit';
+import type {
+  FileData,
+  ProjectFileMap,
+  ProjectGraph,
+} from '@nx/devkit/project-graph';
+import { DependencyType } from '@nx/devkit/graph-plugins';
 import { TargetProjectLocator } from '@nx/js/internal';
 import * as parser from '@typescript-eslint/parser';
 import { TSESLint } from '@typescript-eslint/utils';
@@ -18,13 +22,13 @@ import { join } from 'node:path';
 import {
   FileDataDependency,
   createProjectRootMappings,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/project-graph';
 import enforceModuleBoundaries, {
   RULE_NAME as enforceModuleBoundariesRuleName,
 } from '../../src/rules/enforce-module-boundaries';
 
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/workspace')),
   workspaceRoot: '/root',
 }));
 

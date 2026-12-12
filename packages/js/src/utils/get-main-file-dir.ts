@@ -1,5 +1,5 @@
 import { dirname, relative } from 'path';
-import { normalizePath } from '@nx/devkit';
+import { normalizePath } from '@nx/devkit/utils';
 
 export function getRelativeDirectoryToProjectRoot(
   file: string,

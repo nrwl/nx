@@ -1,8 +1,5 @@
-import {
-  joinPathFragments,
-  readProjectConfiguration,
-  type Tree,
-} from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { readProjectConfiguration, type Tree } from '@nx/devkit/generators';
 import { insertImport } from '@nx/js';
 import { ensureTypescript, getProjectSourceRoot } from '@nx/js/internal';
 import type { CallExpression, SourceFile } from 'typescript';
@@ -11,10 +8,10 @@ import {
   addProviderToModule,
 } from '../../../utils/nx-devkit/ast-utils';
 import type { NormalizedGeneratorOptions } from '../schema';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 
 let tsModule: TypescriptAst;
-let tsquery: typeof import('@nx/devkit/internal').tsquery;
+let tsquery: typeof import('@nx/devkit/internals/utils').tsquery;
 
 export function addHydration(tree: Tree, options: NormalizedGeneratorOptions) {
   const projectConfig = readProjectConfiguration(tree, options.project);
@@ -22,7 +19,7 @@ export function addHydration(tree: Tree, options: NormalizedGeneratorOptions) {
 
   if (!tsModule) {
     tsModule = ensureTypescript();
-    tsquery = require('@nx/devkit/internal').tsquery;
+    tsquery = require('@nx/devkit/internals/utils').tsquery;
   }
 
   let pathToClientConfigFile: string;

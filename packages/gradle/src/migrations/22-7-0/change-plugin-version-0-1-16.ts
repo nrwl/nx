@@ -1,4 +1,4 @@
-import { Tree, readNxJson } from '@nx/devkit';
+import { Tree, readNxJson } from '@nx/devkit/generators';
 import { hasGradlePlugin } from '../../utils/has-gradle-plugin';
 import { addNxProjectGraphPlugin } from '../../generators/init/gradle-project-graph-plugin-utils';
 import { updateNxPluginVersionInCatalogsAst } from '../../utils/version-catalog-ast-utils';

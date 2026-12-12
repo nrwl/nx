@@ -1,27 +1,26 @@
 import type { MockedFunction } from 'vitest';
-import { type ExecutorContext, logger } from '@nx/devkit';
+import { type ExecutorContext } from '@nx/devkit/executors';
+import { logger } from '@nx/devkit/utils';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
-import {
-  getCatalogManager,
-  getWorkspacePackagesFromGraph,
-} from '@nx/devkit/internal';
+import { getCatalogManager } from '@nx/devkit/internals/workspace';
+import { getWorkspacePackagesFromGraph } from '@nx/devkit/internals/js';
 import copyWorkspaceModules from './copy-workspace-modules';
 
 // The executor reads `workspaceRoot` from `@nx/devkit`, captured at module load
 // and not updated by TempFs. Point it at the per-test temp dir via a getter;
 // everything else stays real.
 let mockWorkspaceRoot = '';
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/workspace')),
   get workspaceRoot() {
     return mockWorkspaceRoot;
   },
 }));
 
-vi.mock('@nx/devkit/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit/internal')),
+vi.mock('@nx/devkit/internals/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/workspace')),
   getCatalogManager: vi.fn(),
 }));
 

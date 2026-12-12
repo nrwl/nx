@@ -1,15 +1,11 @@
-import {
-  getProjects,
-  joinPathFragments,
-  normalizePath,
-  workspaceRoot,
-  type ProjectConfiguration,
-  type Tree,
-} from 'nx/src/devkit-exports';
+import type { ProjectConfiguration, Tree } from 'nx/src/devkit-exports';
+import { getProjects } from '../nx/devkit-exports/generators';
+import { joinPathFragments, normalizePath } from '../nx/devkit-exports/utils';
+import { workspaceRoot } from '../nx/devkit-exports/workspace';
 import {
   createProjectRootMappingsFromProjectConfigurations,
   findProjectForPath,
-} from 'nx/src/devkit-internals';
+} from '../nx/devkit-internals/project-graph';
 import { join, relative } from 'path';
 
 const DEFAULT_ALLOWED_JS_FILE_EXTENSIONS = ['js', 'cjs', 'mjs', 'jsx'];

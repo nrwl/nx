@@ -1,4 +1,4 @@
-import { logger } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
 import { execSync } from 'child_process';
 import type { EventEmitter } from 'node:events';
 import { createServer, type Server } from 'node:http';

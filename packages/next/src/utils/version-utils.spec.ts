@@ -1,5 +1,6 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { Tree, ProjectGraph, addDependenciesToPackageJson } from '@nx/devkit';
+import { Tree, addDependenciesToPackageJson } from '@nx/devkit/generators';
+import { ProjectGraph } from '@nx/devkit/project-graph';
 import {
   isNext14,
   isNext15,
@@ -8,8 +9,8 @@ import {
 import { next14Version, next15Version, next16Version } from './versions';
 
 let projectGraph: ProjectGraph;
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
   createProjectGraphAsync: vi.fn().mockImplementation(async () => {
     return projectGraph;
   }),

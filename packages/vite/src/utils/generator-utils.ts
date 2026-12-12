@@ -1,15 +1,13 @@
-import { confirmationPrompt } from '@nx/devkit/internal';
+import { confirmationPrompt } from '@nx/devkit/internals/generators';
 import {
   addDependenciesToPackageJson,
-  joinPathFragments,
-  logger,
-  offsetFromRoot,
   readJson,
   readProjectConfiguration,
-  TargetConfiguration,
   Tree,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, logger, offsetFromRoot } from '@nx/devkit/utils';
+import { TargetConfiguration } from '@nx/devkit/workspace';
 import { isUsingTsSolutionSetup } from '@nx/js/internal';
 import { ViteConfigurationGeneratorSchema } from '../generators/configuration/schema';
 import { ensureViteConfigIsCorrect } from './vite-config-edit-utils';

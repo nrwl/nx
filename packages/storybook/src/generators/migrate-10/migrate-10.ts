@@ -1,11 +1,6 @@
-import {
-  formatFiles,
-  getPackageManagerCommand,
-  logger,
-  readJson,
-  Tree,
-  output,
-} from '@nx/devkit';
+import { formatFiles, readJson, Tree } from '@nx/devkit/generators';
+import { getPackageManagerCommand } from '@nx/devkit/workspace';
+import { logger, output } from '@nx/devkit/utils';
 
 import { callUpgrade, checkStorybookInstalled } from './calling-storybook-cli';
 import { Schema } from './schema';

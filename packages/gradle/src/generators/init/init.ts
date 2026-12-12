@@ -6,7 +6,7 @@ import {
   runTasksInSerial,
   Tree,
   updateNxJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { nxVersion } from '../../utils/versions';
 import { InitGeneratorSchema } from './schema';
 import { hasGradlePlugin } from '../../utils/has-gradle-plugin';

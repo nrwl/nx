@@ -1,14 +1,14 @@
-import { logShowProjectCommand } from '@nx/devkit/internal';
+import { logShowProjectCommand } from '@nx/devkit/internals/generators';
 import {
   addDependenciesToPackageJson,
   formatFiles,
   GeneratorCallback,
   installPackagesTask,
-  offsetFromRoot,
   readNxJson,
   Tree,
   updateNxJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { offsetFromRoot } from '@nx/devkit/utils';
 import { initGenerator as jsInitGenerator } from '@nx/js';
 import { assertSupportedAngularVersion } from '../../utils/assert-supported-angular-version';
 import { convertToRspack } from '../convert-to-rspack/convert-to-rspack';

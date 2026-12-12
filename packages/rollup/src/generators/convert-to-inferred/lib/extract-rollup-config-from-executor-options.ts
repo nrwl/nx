@@ -1,4 +1,5 @@
-import { joinPathFragments, stripIndents, Tree } from '@nx/devkit';
+import { joinPathFragments, stripIndents } from '@nx/devkit/utils';
+import { Tree } from '@nx/devkit/generators';
 import { RollupExecutorOptions } from '../../../executors/rollup/schema';
 import { normalizePathOptions } from './normalize-path-options';
 

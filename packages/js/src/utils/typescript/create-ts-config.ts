@@ -1,5 +1,5 @@
 import { getTsConfigModuleResolution } from '../is-typescript-version-at-least';
-import { Tree, readJson, updateJson, writeJson } from '@nx/devkit';
+import { Tree, readJson, updateJson, writeJson } from '@nx/devkit/generators';
 
 export const tsConfigBaseOptions = {
   rootDir: '.',

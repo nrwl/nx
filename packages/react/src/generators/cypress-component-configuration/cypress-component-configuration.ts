@@ -3,9 +3,9 @@ import {
   formatFiles,
   readProjectConfiguration,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { assertSupportedReactVersion } from '../../utils/assert-supported-react-version';
-import type { GeneratorCallback } from '@nx/devkit';
+import type { GeneratorCallback } from '@nx/devkit/generators';
 import { nxVersion } from '../../utils/versions';
 import { addFiles } from './lib/add-files';
 import {

@@ -1,11 +1,11 @@
-import { logShowProjectCommand } from '@nx/devkit/internal';
+import { logShowProjectCommand } from '@nx/devkit/internals/generators';
 import {
   formatFiles,
   GeneratorCallback,
-  joinPathFragments,
   runTasksInSerial,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { initGenerator as jsInitGenerator } from '@nx/js';
 import {
   addProjectToTsSolutionWorkspace,

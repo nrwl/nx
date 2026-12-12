@@ -1,6 +1,6 @@
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { type Tree, updateJson } from '@nx/devkit';
+import { type Tree, updateJson } from '@nx/devkit/generators';
 import update from './remove-removed-typescript-eslint-extension-rules';
 
 function declareDevDependency(tree: Tree, pkg: string, version: string): void {

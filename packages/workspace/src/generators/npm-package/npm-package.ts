@@ -1,14 +1,14 @@
 import {
   determineProjectNameAndRootOptions,
   ensureRootProjectName,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import {
   addProjectConfiguration,
   formatFiles,
   generateFiles,
   Tree,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { join } from 'path';
 
 export interface ProjectOptions {

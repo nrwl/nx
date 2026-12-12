@@ -1,1 +1,4 @@
-export { ensureClassicTypescript, ensureTypescript } from '@nx/devkit/internal';
+export {
+  ensureClassicTypescript,
+  ensureTypescript,
+} from '@nx/devkit/internals/utils';

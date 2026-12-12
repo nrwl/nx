@@ -1,5 +1,5 @@
-import type { Tree } from '@nx/devkit';
-import { migrateRemovedExecutors } from '@nx/devkit/internal';
+import type { Tree } from '@nx/devkit/generators';
+import { migrateRemovedExecutors } from '@nx/devkit/internals/generators';
 
 export default function update(tree: Tree) {
   return migrateRemovedExecutors(

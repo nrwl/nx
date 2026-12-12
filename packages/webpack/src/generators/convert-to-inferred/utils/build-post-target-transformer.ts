@@ -1,12 +1,11 @@
-import type { TargetConfiguration, Tree } from '@nx/devkit';
+import type { TargetConfiguration } from '@nx/devkit/workspace';
+import type { Tree } from '@nx/devkit/generators';
+import { ensureTypescript, tsquery } from '@nx/devkit/internals/utils';
+import { printNodeUpdate, type TypescriptAst } from '@nx/devkit/internals/js';
 import {
-  ensureTypescript,
-  printNodeUpdate,
   processTargetOutputs,
   toProjectRelativePath,
-  tsquery,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import type {
   CallExpression,
   NewExpression,

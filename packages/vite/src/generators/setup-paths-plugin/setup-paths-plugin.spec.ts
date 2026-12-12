@@ -1,16 +1,12 @@
-import {
-  ProjectGraph,
-  stripIndents,
-  Tree,
-  updateJson,
-  readJson,
-} from '@nx/devkit';
+import { ProjectGraph } from '@nx/devkit/project-graph';
+import { stripIndents } from '@nx/devkit/utils';
+import { Tree, updateJson, readJson } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { setupPathsPlugin } from './setup-paths-plugin';
 
 let projectGraph: ProjectGraph;
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
   createProjectGraphAsync: vi.fn().mockImplementation(async () => {
     return projectGraph;
   }),

@@ -1,4 +1,9 @@
-import { formatFiles, readNxJson, type Tree, updateNxJson } from '@nx/devkit';
+import {
+  formatFiles,
+  readNxJson,
+  type Tree,
+  updateNxJson,
+} from '@nx/devkit/generators';
 import { addNxProjectGraphPlugin } from '../../generators/init/gradle-project-graph-plugin-utils';
 
 // `@nx/gradle` reads the project graph from this Gradle plugin, which v1 never applied.

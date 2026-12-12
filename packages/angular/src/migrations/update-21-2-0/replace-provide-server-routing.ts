@@ -1,10 +1,10 @@
-import { formatFiles, visitNotIgnoredFiles, type Tree } from '@nx/devkit';
 import {
-  ensureTypescript,
-  tsquery,
-  printNodeUpdate,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
+  formatFiles,
+  visitNotIgnoredFiles,
+  type Tree,
+} from '@nx/devkit/generators';
+import { ensureTypescript, tsquery } from '@nx/devkit/internals/utils';
+import { printNodeUpdate, type TypescriptAst } from '@nx/devkit/internals/js';
 import type {
   ArrayLiteralExpression,
   CallExpression,

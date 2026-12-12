@@ -1,9 +1,10 @@
-import { readCachedProjectGraph, workspaceRoot } from '@nx/devkit';
+import { readCachedProjectGraph } from '@nx/devkit/project-graph';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { join } from 'path';
 import { normalizeOptions, webpackExecutorContext } from './normalize-options';
 
-vi.mock('@nx/devkit', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@nx/devkit')>()),
+vi.mock('@nx/devkit/project-graph', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nx/devkit/project-graph')>()),
   readCachedProjectGraph: vi.fn(() => ({
     nodes: {
       app: {

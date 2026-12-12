@@ -2,7 +2,7 @@ import {
   addDependenciesToPackageJson,
   type GeneratorCallback,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import {
   typescriptESLintVersion as latestTypescriptESLintVersion,
   useFlatConfig,

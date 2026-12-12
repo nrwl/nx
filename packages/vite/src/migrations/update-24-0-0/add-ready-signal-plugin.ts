@@ -3,12 +3,11 @@ import {
   ChangeType,
   formatFiles,
   getProjects,
-  joinPathFragments,
-  logger,
   type StringChange,
   type Tree,
-} from '@nx/devkit';
-import type { TypescriptAst } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { joinPathFragments, logger } from '@nx/devkit/utils';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 import type {
   ObjectLiteralExpression,
   ObjectLiteralElementLike,
@@ -85,11 +84,8 @@ export default async function addReadySignalPlugin(tree: Tree) {
 }
 
 function addPlugin(content: string, configPath: string): EditResult {
-  const {
-    tsquery,
-    ensureTypescript,
-    hasParseErrors,
-  } = require('@nx/devkit/internal');
+  const { tsquery, ensureTypescript } = require('@nx/devkit/internals/utils');
+  const { hasParseErrors } = require('@nx/devkit/internals/js');
   const ts: TypescriptAst = ensureTypescript();
   const file: SourceFile = tsquery.ast(
     content,

@@ -1,4 +1,4 @@
-import { formatFiles, type Tree, updateJson } from '@nx/devkit';
+import { formatFiles, type Tree, updateJson } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migration from './spread-eslint-config-next';
 

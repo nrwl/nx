@@ -1,4 +1,4 @@
-import { parseJson } from '@nx/devkit';
+import { parseJson } from '@nx/devkit/utils';
 import {
   createFileSync,
   ensureDirSync,

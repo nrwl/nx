@@ -1,11 +1,11 @@
 import {
   addProjectConfiguration,
-  logger,
   readJson,
   type Tree,
   writeJson,
-} from '@nx/devkit';
-import { flushChanges, FsTree } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
+import { flushChanges, FsTree } from '@nx/devkit/internals/generators';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { execSync } from 'child_process';
@@ -23,8 +23,8 @@ vi.mock('child_process', async (importOriginal) => ({
   execSync: vi.fn(),
 }));
 
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/workspace')),
   detectPackageManager: vi.fn(() => 'npm'),
   get workspaceRoot() {
     return workspace.root;

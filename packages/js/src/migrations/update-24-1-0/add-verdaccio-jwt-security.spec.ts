@@ -3,10 +3,12 @@ import {
   updateJson,
   updateNxJson,
   readNxJson,
+  type Tree,
+} from '@nx/devkit/generators';
+import {
   type NxJsonConfiguration,
   type TargetDefaultValue,
-  type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { createRequire } from 'node:module';
 import migration from './add-verdaccio-jwt-security';

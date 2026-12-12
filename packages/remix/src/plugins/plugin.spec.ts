@@ -1,15 +1,13 @@
 import type { Mock } from 'vitest';
-import {
-  type CreateNodesContext,
-  detectPackageManager,
-  joinPathFragments,
-} from '@nx/devkit';
+import { type CreateNodesContext } from '@nx/devkit/graph-plugins';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { createNodesV2 as createNodes } from './plugin';
 import { loadViteDynamicImport } from '../utils/executor-utils';
 import { isUsingTsSolutionSetup } from '@nx/js/internal';
 import { getLockFileName } from '@nx/js';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
-import { workspaceDataDirectory } from '@nx/devkit/internal';
+import { workspaceDataDirectory } from '@nx/devkit/internals/workspace';
 import { existsSync, readdirSync, rmSync } from 'fs';
 import { join } from 'path';
 

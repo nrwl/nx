@@ -1,16 +1,14 @@
+import { joinPathFragments, logger, offsetFromRoot } from '@nx/devkit/utils';
 import {
-  joinPathFragments,
   Tree,
   updateJson,
   generateFiles,
-  logger,
-  offsetFromRoot,
   readProjectConfiguration,
   updateProjectConfiguration,
   readNxJson,
   updateNxJson,
-} from '@nx/devkit';
-import { upsertTargetDefault } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { upsertTargetDefault } from '@nx/devkit/internals/generators';
 import { CustomServerSchema } from './schema';
 import { join } from 'path';
 import { configureForSwc } from '../../utils/add-swc-to-custom-server';

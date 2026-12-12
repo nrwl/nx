@@ -2,7 +2,7 @@ describe('@nx/rspack unsupported transformers warning', () => {
   // Re-import so the set of already-warned projects starts empty.
   async function setup() {
     vi.resetModules();
-    const { logger } = await import('@nx/devkit');
+    const { logger } = await import('@nx/devkit/utils');
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
     const mod = await import('./warn-unsupported-transformers');
     return { warn, mod };

@@ -5,9 +5,9 @@ import {
   readNxJson,
   readProjectConfiguration,
   updateNxJson,
-  type NxJsonConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { type NxJsonConfiguration } from '@nx/devkit/workspace';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migration from './migrate-jest-configuration-skip-setup-file';
 

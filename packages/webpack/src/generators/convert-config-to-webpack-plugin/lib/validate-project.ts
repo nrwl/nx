@@ -1,4 +1,5 @@
-import { ProjectConfiguration, Tree } from '@nx/devkit';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
+import { Tree } from '@nx/devkit/generators';
 
 function hasAnotherWebpackConfig(tree: Tree, projectRoot: string) {
   const files = tree.children(projectRoot);

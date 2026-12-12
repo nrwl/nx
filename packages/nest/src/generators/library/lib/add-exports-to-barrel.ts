@@ -1,8 +1,8 @@
-import type { Tree } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
 import { addGlobal, removeChange } from '@nx/js';
 import { ensureTypescript } from '@nx/js/internal';
 import type { NormalizedOptions } from '../schema';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 
 let tsModule: TypescriptAst;
 

@@ -1,28 +1,26 @@
+import { detectPackageManager, workspaceRoot } from '@nx/devkit/workspace';
+import { type ExecutorContext, parseTargetString } from '@nx/devkit/executors';
+import { logger, normalizePath, readJsonFile } from '@nx/devkit/utils';
 import {
-  detectPackageManager,
-  type ExecutorContext,
-  logger,
-  normalizePath,
-  parseTargetString,
   type ProjectGraph,
   type ProjectGraphProjectNode,
-  readJsonFile,
-  workspaceRoot,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
 import { existsSync, lstatSync, writeFileSync } from 'fs';
 import { dirname, isAbsolute, join, posix } from 'path';
 import {
   dropEmptyPeerDependencySections,
   generatePrunedDeployOutput,
-  getCatalogManager,
   getWorkspacePackagesFromGraph,
   hasTextBunLockfile,
-  interpolate,
   movePeerDependencyToDependencies,
+  resolveWorkspaceModuleDependency,
+} from '@nx/devkit/internals/js';
+import { getCatalogManager } from '@nx/devkit/internals/workspace';
+import { interpolate } from '@nx/devkit/internals/executors';
+import {
   type PackageJson,
   type PackageJsonDependencySection,
-  resolveWorkspaceModuleDependency,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/utils';
 import { type PruneLockfileOptions } from './schema';
 import { stripGlobToBaseDir } from '../../utils/strip-glob-to-base-dir';
 import {

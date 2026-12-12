@@ -1,13 +1,12 @@
 import { execSync, type ExecSyncOptions } from 'child_process';
 import { join } from 'path';
 
+import type { PackageManager, Tree } from 'nx/src/devkit-exports';
 import {
   detectPackageManager,
   getPackageManagerCommand,
-  joinPathFragments,
-  PackageManager,
-  Tree,
-} from 'nx/src/devkit-exports';
+} from '../nx/devkit-exports/workspace';
+import { joinPathFragments } from '../nx/devkit-exports/utils';
 
 declare global {
   var __packageJsonInstallCache__: string | null | undefined;

@@ -1,11 +1,10 @@
+import { logger, readJsonFile } from '@nx/devkit/utils';
 import {
-  logger,
   type ProjectGraph,
   type ProjectGraphDependency,
   type ProjectGraphExternalNode,
-  readJsonFile,
-} from '@nx/devkit';
-import { getInstalledPackageVersion } from '@nx/devkit/internal';
+} from '@nx/devkit/project-graph';
+import { getInstalledPackageVersion } from '@nx/devkit/internals/utils';
 import { DependentBuildableProjectNode } from './buildable-libs-utils';
 import { join } from 'path';
 import { readTsConfig } from './typescript/ts-config';

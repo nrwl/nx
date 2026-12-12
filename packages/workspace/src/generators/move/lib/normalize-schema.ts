@@ -1,8 +1,6 @@
-import {
-  joinPathFragments,
-  type ProjectConfiguration,
-  type Tree,
-} from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { type ProjectConfiguration } from '@nx/devkit/workspace';
+import { type Tree } from '@nx/devkit/generators';
 import { getNpmScope } from '../../../utilities/get-import-path';
 import type { NormalizedSchema, Schema } from '../schema';
 import { normalizePathSlashes } from './utils';

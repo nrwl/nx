@@ -2,7 +2,8 @@ import { readdirSync, readFileSync, statSync } from 'fs';
 import * as path from 'path';
 import { isBinaryPath } from '../utils/binary-extensions';
 
-import { logger, type Tree } from 'nx/src/devkit-exports';
+import type { Tree } from 'nx/src/devkit-exports';
+import { logger } from '../nx/devkit-exports/utils';
 
 /**
  * Specify what should be done when a file is generated but already exists on the system

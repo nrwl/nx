@@ -8,7 +8,7 @@ describe('@nx/webpack compose helpers deprecation', () => {
 
   async function setup() {
     vi.resetModules();
-    const { logger } = await import('@nx/devkit');
+    const { logger } = await import('@nx/devkit/utils');
     const warn: MockInstance = vi
       .spyOn(logger, 'warn')
       .mockImplementation(() => {});
@@ -51,7 +51,7 @@ describe('@nx/webpack compose helpers deprecation', () => {
 
   it('warns when a user constructs withNx', async () => {
     vi.resetModules();
-    const { logger } = await import('@nx/devkit');
+    const { logger } = await import('@nx/devkit/utils');
     const warn: MockInstance = vi
       .spyOn(logger, 'warn')
       .mockImplementation(() => {});

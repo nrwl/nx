@@ -1,4 +1,6 @@
-import { DependencyType, ProjectGraph, TaskGraph } from '@nx/devkit';
+import { DependencyType } from '@nx/devkit/graph-plugins';
+import { ProjectGraph } from '@nx/devkit/project-graph';
+import { TaskGraph } from '@nx/devkit/executors';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { readFileSync } from 'fs';
 import {

@@ -1,14 +1,14 @@
 import type {
   ProjectConfiguration,
   TargetConfiguration,
-  Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import type { Tree } from '@nx/devkit/generators';
 import {
   readJson,
   readNxJson,
   readProjectConfiguration,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import type { MigrationProjectConfiguration } from '../../utilities';
 import { LibMigrator } from './lib.migrator';

@@ -1,28 +1,28 @@
 import type { Mock } from 'vitest';
 import { getAnalysisTimeoutMs, runMavenAnalysis } from './maven-analyzer';
 import { existsSync } from 'fs';
-import { readJsonFile } from '@nx/devkit';
+import { readJsonFile } from '@nx/devkit/utils';
 import { EventEmitter } from 'events';
 import {
   killChildOnHostExit,
   killProcessTreeGraceful,
   safeExecFileSync,
   safeSpawn,
-  workspaceDataDirectory,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/executors';
+import { workspaceDataDirectory } from '@nx/devkit/internals/workspace';
 
 vi.mock('fs');
 // Mock the wrapper, not child_process: safeSpawn decides platform behavior at
 // call time, and a child_process assertion would only hold off Windows.
-vi.mock('@nx/devkit/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit/internal')),
+vi.mock('@nx/devkit/internals/executors', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/executors')),
   safeSpawn: vi.fn(),
   safeExecFileSync: vi.fn(),
   killProcessTreeGraceful: vi.fn().mockResolvedValue(undefined),
   killChildOnHostExit: vi.fn(),
 }));
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/utils', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/utils')),
   readJsonFile: vi.fn(),
 }));
 

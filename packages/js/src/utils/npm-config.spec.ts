@@ -1,15 +1,16 @@
 import { join } from 'path';
-import { detectPackageManager } from '@nx/devkit';
+import { detectPackageManager } from '@nx/devkit/workspace';
 import { getNpmRegistry, getNpmTag, parseRegistryOptions } from './npm-config';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
-import { PackageJson, safeSpawn } from '@nx/devkit/internal';
+import { PackageJson } from '@nx/devkit/internals/utils';
+import { safeSpawn } from '@nx/devkit/internals/executors';
 
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/workspace')),
   detectPackageManager: vi.fn(() => 'npm'),
 }));
 
-vi.mock('@nx/devkit/internal', async () => {
+vi.mock('@nx/devkit/internals/executors', async () => {
   const { EventEmitter } = await vi.importActual<any>('events');
   const { PassThrough } = await vi.importActual<any>('stream');
   const CONFIG_VALUES: Record<string, Record<string, string>> = {
@@ -33,7 +34,7 @@ vi.mock('@nx/devkit/internal', async () => {
   };
 
   return {
-    ...(await vi.importActual<any>('@nx/devkit/internal')),
+    ...(await vi.importActual<any>('@nx/devkit/internals/executors')),
     safeSpawn: vi.fn((binary: string, args: string[]) => {
       const child: any = new EventEmitter();
       child.stdout = new PassThrough();

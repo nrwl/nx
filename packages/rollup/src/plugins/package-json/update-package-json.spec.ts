@@ -1,10 +1,10 @@
 import type { Mock } from 'vitest';
 import { updatePackageJson } from './update-package-json';
-import { writeJsonFile } from '@nx/devkit';
-import { PackageJson } from '@nx/devkit/internal';
+import { writeJsonFile } from '@nx/devkit/utils';
+import { PackageJson } from '@nx/devkit/internals/utils';
 
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/utils', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/utils')),
   writeJsonFile: vi.fn(),
 }));
 

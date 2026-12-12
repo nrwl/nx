@@ -1,4 +1,4 @@
-import type { ExecutorContext } from '@nx/devkit';
+import type { ExecutorContext } from '@nx/devkit/executors';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import * as path from 'path';
 import { getEntryPoints } from './get-entry-points';

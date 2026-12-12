@@ -1,4 +1,4 @@
-import { Tree } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
 import Module from 'node:module';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import {

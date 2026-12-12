@@ -1,5 +1,5 @@
-import type { GeneratorCallback, Tree } from '@nx/devkit';
-import { formatFiles } from '@nx/devkit';
+import type { GeneratorCallback, Tree } from '@nx/devkit/generators';
+import { formatFiles } from '@nx/devkit/generators';
 
 import { assertSupportedNestJsVersion } from '../../utils/assert-supported-nestjs-version';
 import { addDependencies } from './lib';

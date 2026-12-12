@@ -46,6 +46,49 @@
   },
   "overrides": [
     {
+      // The topic entries re-export the matching nx topic file. src/ loads nx
+      // values through the src/nx shims instead, because the root entry must
+      // load on nx versions without the topic files.
+      "files": ["goldens/*.ts", "internals/*.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "create-nx-workspace",
+                "message": "Please import utils from nx or @nx/devkit instead."
+              },
+              {
+                "name": "node-fetch",
+                "message": "Please default to native fetch instead of 'node-fetch'."
+              },
+              { "name": "@nx/workspace" },
+              { "name": "@angular-devkit/core" },
+              { "name": "@angular-devkit/architect" },
+              { "name": "@angular-devkit/schematics" }
+            ],
+            "patterns": [
+              {
+                "group": [
+                  "nx/bin/*",
+                  "nx/bin/*/**",
+                  "nx/src/*",
+                  "nx/src/*/**",
+                  "nx/plugins/*",
+                  "nx/plugins/*/**",
+                  "!nx/src/devkit-internals/*",
+                  "!nx/src/devkit-exports/*"
+                ],
+                "allowTypeImports": true,
+                "message": "Only import from the nx/src/devkit-internals/* or nx/src/devkit-exports/* topic files"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       // Specs are exempt from the nx-barrel boundary but keep the base bans.
       "files": ["**/*.spec.ts"],
       "rules": {

@@ -1,4 +1,4 @@
-import { workspaceRoot } from '@nx/devkit';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { packageExists } from '../utils/config-utils';
 
 const isPrettierAvailable =

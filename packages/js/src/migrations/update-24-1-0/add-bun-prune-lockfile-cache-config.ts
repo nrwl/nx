@@ -1,4 +1,4 @@
-import { formatFiles, type Tree } from '@nx/devkit';
+import { formatFiles, type Tree } from '@nx/devkit/generators';
 import { addPruneLockfileCacheConfig } from '../../utils/prune-lockfile-cache-config';
 
 // The `bun patch` files and the vendored local-path dependencies the executor

@@ -2,14 +2,14 @@ import {
   ensurePackage,
   formatFiles,
   GeneratorCallback,
-  joinPathFragments,
   readJson,
   readProjectConfiguration,
   runTasksInSerial,
   Tree,
   updateJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import {
   getUpdatedPackageJsonContent,
   initGenerator as jsInitGenerator,
@@ -28,7 +28,7 @@ import { nxVersion } from '../../utils/versions';
 import initGenerator from '../init/init';
 import { convertNonVite } from './lib/convert-non-vite';
 import { ViteConfigurationGeneratorSchema } from './schema';
-import { type PackageJson } from '@nx/devkit/internal';
+import { type PackageJson } from '@nx/devkit/internals/utils';
 
 export function viteConfigurationGenerator(
   host: Tree,

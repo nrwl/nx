@@ -5,7 +5,7 @@ import {
   removeDependenciesFromPackageJson,
   runTasksInSerial,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { nxVersion, vueVersion } from '../../utils/versions';
 import { assertSupportedVueVersion } from '../../utils/assert-supported-vue-version';
 import { InitSchema } from './schema';

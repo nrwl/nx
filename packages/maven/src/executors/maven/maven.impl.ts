@@ -1,5 +1,6 @@
-import { ExecutorContext, workspaceRoot } from '@nx/devkit';
-import { runCommandsExecutor as runCommandsImpl } from '@nx/devkit/internal';
+import { ExecutorContext } from '@nx/devkit/executors';
+import { workspaceRoot } from '@nx/devkit/workspace';
+import { runCommandsExecutor as runCommandsImpl } from '@nx/devkit/internals/executors';
 import { MavenExecutorSchema } from './schema';
 import {
   detectMavenExecutable,

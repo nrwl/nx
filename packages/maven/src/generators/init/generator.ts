@@ -3,10 +3,10 @@ import {
   formatFiles,
   GeneratorCallback,
   Tree,
-  logger,
   readNxJson,
   updateNxJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import { mavenPluginVersion, nxVersion } from '../../utils/versions';
 

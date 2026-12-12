@@ -1,5 +1,5 @@
-import type { Tree } from '@nx/devkit';
-import type { AggregatedLog } from '@nx/devkit/internal';
+import type { Tree } from '@nx/devkit/generators';
+import type { AggregatedLog } from '@nx/devkit/internals/generators';
 import { processGenericOptions } from './process-generic-options';
 
 export function processInstallOptions(

@@ -1,6 +1,6 @@
 import { Compilation, type Compiler, RspackPluginInstance } from '@rspack/core';
 import { augmentAppWithServiceWorker } from '@angular/build/private';
-import { workspaceRoot } from '@nx/devkit';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { existsSync } from 'fs';
 import { readFile, writeFile } from 'fs/promises';
 import { join } from 'path';

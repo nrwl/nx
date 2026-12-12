@@ -1,4 +1,5 @@
-import { getProjects, ProjectConfiguration, Tree } from '@nx/devkit';
+import { getProjects, Tree } from '@nx/devkit/generators';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
 import { findProjectJestConfig } from '../../utils/jest-config';
 
 export function maybeExtractTsConfigBase(tree: Tree): void {

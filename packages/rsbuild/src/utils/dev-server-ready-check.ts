@@ -5,7 +5,7 @@ import {
   parseCommanderArgs,
   runReadyCheck,
   type ServerAddress,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/executors';
 import { resolve } from 'path';
 import { lt, major } from 'semver';
 

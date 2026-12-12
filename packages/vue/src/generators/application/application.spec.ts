@@ -9,13 +9,13 @@ import {
   updateJson,
   writeJson,
   readJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 
-import * as devkitExports from '@nx/devkit';
+import * as devkitExports from '@nx/devkit/workspace';
 
 import { applicationGenerator } from './application';
 import { Schema } from './schema';
-import { PackageManagerCommands } from '@nx/devkit/internal';
+import { PackageManagerCommands } from '@nx/devkit/internals/workspace';
 import { withPnpm } from '@nx/devkit/internal-testing-utils';
 
 describe('application generator', () => {

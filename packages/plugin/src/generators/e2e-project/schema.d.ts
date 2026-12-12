@@ -1,4 +1,4 @@
-import type { PackageManager } from '@nx/devkit';
+import type { PackageManager } from '@nx/devkit/workspace';
 import type { LinterType } from '@nx/js';
 
 export interface Schema {

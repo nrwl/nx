@@ -2,12 +2,12 @@ import { relative } from 'path';
 
 import type { ExecutorContext, Target } from 'nx/src/devkit-exports';
 
+import { calculateDefaultProjectName } from '../nx/devkit-internals/generators';
 import {
-  calculateDefaultProjectName,
   combineOptionsForExecutor,
   getExecutorInformation,
   parseExecutor,
-} from 'nx/src/devkit-internals';
+} from '../nx/devkit-internals/executors';
 
 /**
  * Reads and combines options for a given target.

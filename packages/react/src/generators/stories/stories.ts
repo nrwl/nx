@@ -1,11 +1,11 @@
 import {
   formatFiles,
   readProjectConfiguration,
-  joinPathFragments,
-  ProjectConfiguration,
   Tree,
   visitNotIgnoredFiles,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
 import {
   ensureTypescript,
   getProjectSourceRoot,
@@ -20,7 +20,7 @@ import {
 import { getUiFramework } from '../../utils/framework';
 import componentStoryGenerator from '../component-story/component-story';
 import { assertSupportedReactVersion } from '../../utils/assert-supported-react-version';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 
 let tsModule: TypescriptAst;
 

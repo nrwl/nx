@@ -1,18 +1,16 @@
 import {
   addDependenciesToPackageJson,
-  createProjectGraphAsync,
   formatFiles,
   visitNotIgnoredFiles,
-  type ProjectConfiguration,
-  type ProjectGraph,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import {
-  ensureTypescript,
-  tsquery,
-  printNodeUpdate,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
+  createProjectGraphAsync,
+  type ProjectGraph,
+} from '@nx/devkit/project-graph';
+import { type ProjectConfiguration } from '@nx/devkit/workspace';
+import { ensureTypescript, tsquery } from '@nx/devkit/internals/utils';
+import { printNodeUpdate, type TypescriptAst } from '@nx/devkit/internals/js';
 import { lt, valid } from 'semver';
 import type { ImportDeclaration } from 'typescript';
 import { resolveCypressConfigObject } from '../../utils/config';

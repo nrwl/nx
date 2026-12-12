@@ -3,20 +3,24 @@ import { prerelease, rcompare, valid } from 'semver';
 import {
   joinPathFragments,
   normalizePath,
+  readJsonFile,
+} from '@nx/devkit/utils';
+import {
   type ProjectFileMap,
   type ProjectGraph,
   type ProjectGraphProjectNode,
-  readJsonFile,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
 import { getRootTsConfigPath, readTsConfig } from './typescript/ts-config';
+import { readNxJsonFromDisk as readNxJson } from '@nx/devkit/internals/workspace';
 import {
-  readNxJsonFromDisk as readNxJson,
   fileExists,
-  fileDataDepTarget,
-  filterUsingGlobPatterns,
   getInstalledPackageVersion,
+} from '@nx/devkit/internals/utils';
+import { fileDataDepTarget } from '@nx/devkit/internals/project-graph';
+import {
+  filterUsingGlobPatterns,
   getTargetInputs,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/executors';
 
 const highestHelperVersions = new WeakMap<
   NonNullable<ProjectGraph['externalNodes']>,

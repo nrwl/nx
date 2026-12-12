@@ -1,16 +1,16 @@
 import {
   ChangeType,
-  ProjectConfiguration,
   StringChange,
   Tree,
   applyChangesToString,
   getProjects,
   getWorkspaceLayout,
-  joinPathFragments,
   readJson,
   visitNotIgnoredFiles,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { isAbsolute, normalize, relative } from 'path';
 import type * as ts from 'typescript';
 import { getImportPath } from '../../../utilities/get-import-path';
@@ -23,7 +23,7 @@ import { NormalizedSchema } from '../schema';
 import { normalizePathSlashes } from './utils';
 import { isUsingTsSolutionSetup } from '../../../utilities/typescript/ts-solution-setup';
 import { getProjectSourceRoot } from '../../utils/project-config';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 
 let tsModule: TypescriptAst;
 

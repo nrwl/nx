@@ -3,13 +3,13 @@ import {
   ensurePackage,
   formatFiles,
   GeneratorCallback,
-  PluginConfiguration,
   readProjectConfiguration,
   runTasksInSerial,
   Tree,
   updateJson,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { PluginConfiguration } from '@nx/devkit/workspace';
 import { esbuildVersion, nxVersion } from '../../utils/versions';
 import createRuleGenerator from '../create-rule/create-rule';
 

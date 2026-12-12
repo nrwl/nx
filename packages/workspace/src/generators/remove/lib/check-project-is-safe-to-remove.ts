@@ -1,10 +1,6 @@
-import {
-  getProjects,
-  logger,
-  normalizePath,
-  ProjectConfiguration,
-  Tree,
-} from '@nx/devkit';
+import { getProjects, Tree } from '@nx/devkit/generators';
+import { logger, normalizePath } from '@nx/devkit/utils';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
 import { Schema } from '../schema';
 import { relative } from 'path';
 

@@ -1,4 +1,5 @@
-import type { ProjectGraph, Tree } from '@nx/devkit';
+import type { ProjectGraph } from '@nx/devkit/project-graph';
+import type { Tree } from '@nx/devkit/generators';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import {
@@ -23,8 +24,8 @@ import {
 
 let projectGraph: ProjectGraph;
 
-vi.mock('@nx/devkit', async () => {
-  const original = await vi.importActual<any>('@nx/devkit');
+vi.mock('@nx/devkit/project-graph', async () => {
+  const original = await vi.importActual<any>('@nx/devkit/project-graph');
   return {
     ...original,
     createProjectGraphAsync: vi

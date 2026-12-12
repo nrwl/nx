@@ -1,11 +1,11 @@
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
+import { joinPathFragments } from '@nx/devkit/utils';
 import {
-  joinPathFragments,
   readJson,
   readProjectConfiguration,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import pluginGenerator from '../plugin/plugin';
 import { createPackageGenerator } from './create-package';
@@ -15,7 +15,7 @@ import {
   withEnvironmentVariables,
 } from '@nx/devkit/internal-testing-utils';
 import { tsLibVersion } from '@nx/js/internal';
-import { PackageJson, nxVersion } from '@nx/devkit/internal';
+import { PackageJson, nxVersion } from '@nx/devkit/internals/utils';
 import { sep } from 'node:path';
 import { ModuleKind, ScriptTarget, transpileModule } from 'typescript';
 

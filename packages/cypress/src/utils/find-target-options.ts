@@ -1,20 +1,19 @@
 import {
   createProjectGraphAsync,
-  ExecutorContext,
-  logger,
-  parseTargetString,
   ProjectGraph,
   ProjectGraphDependency,
-  readProjectConfiguration,
-  readTargetOptions,
   reverse,
-  stripIndents,
-  TargetConfiguration,
-  Tree,
-  workspaceRoot,
   readProjectsConfigurationFromProjectGraph,
-} from '@nx/devkit';
-import { readNxJsonFromDisk as readNxJson } from '@nx/devkit/internal';
+} from '@nx/devkit/project-graph';
+import {
+  ExecutorContext,
+  parseTargetString,
+  readTargetOptions,
+} from '@nx/devkit/executors';
+import { logger, stripIndents } from '@nx/devkit/utils';
+import { readProjectConfiguration, Tree } from '@nx/devkit/generators';
+import { TargetConfiguration, workspaceRoot } from '@nx/devkit/workspace';
+import { readNxJsonFromDisk as readNxJson } from '@nx/devkit/internals/workspace';
 
 interface FindTargetOptions {
   project: string;

@@ -1,4 +1,5 @@
-import { formatFiles, joinPathFragments, Tree } from '@nx/devkit';
+import { formatFiles, Tree } from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { assertSupportedAngularVersion } from '../../utils/assert-supported-angular-version';
 import componentStoryGenerator from '../component-story/component-story';
 import type { ComponentInfo } from '../utils/storybook-ast/component-info';

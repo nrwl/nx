@@ -1,5 +1,9 @@
 import { LinterType } from '@nx/js';
-import { GeneratorCallback, runTasksInSerial, Tree } from '@nx/devkit';
+import {
+  GeneratorCallback,
+  runTasksInSerial,
+  Tree,
+} from '@nx/devkit/generators';
 import { addExtraEslintDependencies } from '@nx/react/internal';
 import {
   addExtendsToLintConfig,

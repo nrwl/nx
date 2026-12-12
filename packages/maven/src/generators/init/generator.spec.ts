@@ -1,4 +1,4 @@
-import { Tree } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { mavenInitGenerator } from './generator';
 import { mavenPluginVersion } from '../../utils/versions';

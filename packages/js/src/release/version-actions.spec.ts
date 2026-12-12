@@ -1,16 +1,16 @@
 import type { Mock } from 'vitest';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { readJson, writeJson, type Tree } from '@nx/devkit';
-import { safeSpawn } from '@nx/devkit/internal';
+import { readJson, writeJson, type Tree } from '@nx/devkit/generators';
+import { safeSpawn } from '@nx/devkit/internals/executors';
 import JsVersionActions from './version-actions';
 import * as npmConfigModule from '../utils/npm-config';
 
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/workspace')),
   detectPackageManager: vi.fn(() => 'pnpm'),
 }));
-vi.mock('@nx/devkit/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit/internal')),
+vi.mock('@nx/devkit/internals/executors', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/executors')),
   safeSpawn: vi.fn(),
 }));
 vi.mock('nx/src/utils/package-manager', async () => ({

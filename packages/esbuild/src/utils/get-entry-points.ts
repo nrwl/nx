@@ -1,4 +1,5 @@
-import { ExecutorContext, readJsonFile } from '@nx/devkit';
+import { ExecutorContext } from '@nx/devkit/executors';
+import { readJsonFile } from '@nx/devkit/utils';
 import * as fs from 'fs';
 import * as path from 'path';
 import { globSync } from 'tinyglobby';

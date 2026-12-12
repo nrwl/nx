@@ -1,14 +1,14 @@
+import { type ExecutorContext } from '@nx/devkit/executors';
 import {
-  type ExecutorContext,
   readCachedProjectGraph,
   readProjectsConfigurationFromProjectGraph,
-  workspaceRoot,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import type { NxRspackExecutionContext } from '../../utils/config';
 import type { NxAppRspackPluginOptions } from '../utils/models';
 import type { Compiler, RspackOptionsNormalized } from '@rspack/core';
 import { normalizeOptions } from '../utils/plugins/normalize-options';
-import { readNxJsonFromDisk as readNxJson } from '@nx/devkit/internal';
+import { readNxJsonFromDisk as readNxJson } from '@nx/devkit/internals/workspace';
 
 /**
  * This function is used to wrap the legacy plugin function to be used with the `composePlugins` function.

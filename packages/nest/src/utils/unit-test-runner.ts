@@ -6,7 +6,7 @@ import {
   readProjectConfiguration,
   type Tree,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { coerce, lt, major } from 'semver';
 import { getInstalledNestJsVersion, nestJsVersion } from './versions';
 

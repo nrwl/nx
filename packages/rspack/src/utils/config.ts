@@ -1,4 +1,4 @@
-import type { ExecutorContext } from '@nx/devkit';
+import type { ExecutorContext } from '@nx/devkit/executors';
 import type { Configuration } from '@rspack/core';
 import type { NormalizedRspackExecutorSchema } from '../executors/rspack/schema';
 import { warnRspackComposeHelpersDeprecation } from './deprecation';

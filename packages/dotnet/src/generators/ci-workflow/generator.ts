@@ -1,16 +1,16 @@
 import {
   formatFiles,
   generateFiles,
-  names,
   readNxJson,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { names } from '@nx/devkit/utils';
 import { join } from 'path';
 import {
   getNxCloudUrl,
   isNxCloudUsed,
   deduceDefaultBase,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/workspace';
 
 const NX_AFFECTED_COMMENT = `# Nx Affected runs only tasks affected by the changes in this PR/commit. Learn more: https://nx.dev/ci/features/affected.`;
 

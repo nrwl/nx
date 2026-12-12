@@ -1,4 +1,4 @@
-import { Tree, updateJson, writeJson } from '@nx/devkit';
+import { Tree, updateJson, writeJson } from '@nx/devkit/generators';
 import * as shared from '@nx/js';
 import {
   getTsConfigBaseOptions,

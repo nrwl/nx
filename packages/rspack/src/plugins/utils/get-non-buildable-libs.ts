@@ -1,4 +1,5 @@
-import { type ProjectGraph, readJsonFile } from '@nx/devkit';
+import { type ProjectGraph } from '@nx/devkit/project-graph';
+import { readJsonFile } from '@nx/devkit/utils';
 import { join } from 'path';
 import { getAllTransitiveDeps } from './get-transitive-deps';
 import { isBuildableLibrary } from './is-lib-buildable';

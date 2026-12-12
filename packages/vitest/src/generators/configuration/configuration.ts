@@ -4,20 +4,21 @@ import {
   generateFiles,
   GeneratorCallback,
   getDependencyVersionFromPackageJson,
-  joinPathFragments,
-  logger,
-  offsetFromRoot,
-  ProjectType,
   readNxJson,
   readProjectConfiguration,
   runTasksInSerial,
-  type TargetConfiguration,
-  type TargetDefaults,
   Tree,
   updateJson,
   updateNxJson,
-} from '@nx/devkit';
-import { upsertTargetDefault, type TypescriptAst } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { joinPathFragments, logger, offsetFromRoot } from '@nx/devkit/utils';
+import {
+  ProjectType,
+  type TargetConfiguration,
+  type TargetDefaults,
+} from '@nx/devkit/workspace';
+import { upsertTargetDefault } from '@nx/devkit/internals/generators';
+import { type TypescriptAst } from '@nx/devkit/internals/js';
 import { initGenerator as jsInitGenerator } from '@nx/js';
 import {
   ensureTypescript,
@@ -644,7 +645,7 @@ function rootConfigDeclaresProjects(
   configPath: string
 ): 'declares' | 'missing' | 'unknown' {
   ts ??= ensureTypescript();
-  const { tsquery } = require('@nx/devkit/internal');
+  const { tsquery } = require('@nx/devkit/internals/utils');
 
   let sourceFile: SourceFile;
   try {

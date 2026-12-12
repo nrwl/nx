@@ -1,4 +1,4 @@
-import { ExecutorContext } from '@nx/devkit';
+import { ExecutorContext } from '@nx/devkit/executors';
 import { type Configuration } from '@rspack/core';
 import { isNxRspackComposablePlugin } from '../../../utils/config';
 import { resolveUserDefinedRspackConfig } from '../../../utils/resolve-user-defined-rspack-config';

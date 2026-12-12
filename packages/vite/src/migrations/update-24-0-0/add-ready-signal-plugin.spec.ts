@@ -1,9 +1,6 @@
-import {
-  addProjectConfiguration,
-  stripIndents,
-  type ProjectConfiguration,
-  type Tree,
-} from '@nx/devkit';
+import { addProjectConfiguration, type Tree } from '@nx/devkit/generators';
+import { stripIndents } from '@nx/devkit/utils';
+import { type ProjectConfiguration } from '@nx/devkit/workspace';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import addReadySignalPlugin from './add-ready-signal-plugin';
 

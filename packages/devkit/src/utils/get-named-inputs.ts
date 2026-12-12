@@ -4,11 +4,11 @@ import { existsSync } from 'fs';
 import type { PackageJson } from 'nx/src/utils/package-json';
 import type { InputDefinition } from 'nx/src/config/workspace-json-project-json';
 
-import {
+import type {
   CreateNodesContext,
   ProjectConfiguration,
-  readJsonFile,
 } from 'nx/src/devkit-exports';
+import { readJsonFile } from '../nx/devkit-exports/utils';
 
 /**
  * Get the named inputs available for a directory

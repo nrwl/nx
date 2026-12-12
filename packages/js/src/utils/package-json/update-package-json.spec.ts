@@ -7,14 +7,14 @@ import {
   UpdatePackageJsonOption,
 } from './update-package-json';
 import { vol } from 'memfs';
+import { DependencyType } from '@nx/devkit/graph-plugins';
+import { ExecutorContext } from '@nx/devkit/executors';
 import {
-  DependencyType,
-  ExecutorContext,
   ProjectGraph,
   readProjectsConfigurationFromProjectGraph,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
 import { DependentBuildableProjectNode } from '../buildable-libs-utils';
-import { generatePrunedDeployOutput } from '@nx/devkit/internal';
+import { generatePrunedDeployOutput } from '@nx/devkit/internals/js';
 
 vi.mock('nx/src/utils/workspace-root', () => ({
   workspaceRoot: '/root',

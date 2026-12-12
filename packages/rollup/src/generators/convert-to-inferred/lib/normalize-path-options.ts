@@ -1,4 +1,4 @@
-import { joinPathFragments, offsetFromRoot } from '@nx/devkit';
+import { joinPathFragments, offsetFromRoot } from '@nx/devkit/utils';
 import { RollupExecutorOptions } from '../../../executors/rollup/schema';
 
 const executorPathFieldsToMigrate: Array<keyof RollupExecutorOptions> = [

@@ -1,14 +1,16 @@
-import { forEachExecutorOptions } from '@nx/devkit/internal';
+import { forEachExecutorOptions } from '@nx/devkit/internals/generators';
 import {
   formatFiles,
   readNxJson,
   readProjectConfiguration,
-  type TargetConfiguration,
-  type TargetDefaultArrayEntry,
   type Tree,
   updateNxJson,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import {
+  type TargetConfiguration,
+  type TargetDefaultArrayEntry,
+} from '@nx/devkit/workspace';
 import type { CypressExecutorOptions } from '../../executors/cypress/schema';
 
 const EXECUTOR_TO_MIGRATE = '@nx/cypress:cypress';

@@ -1,10 +1,8 @@
 import type { MockedFunction } from 'vitest';
-import {
-  ExecutorContext,
-  readJsonFile,
-  detectPackageManager,
-} from '@nx/devkit';
-import { safeExecFileSync } from '@nx/devkit/internal';
+import { ExecutorContext } from '@nx/devkit/executors';
+import { readJsonFile } from '@nx/devkit/utils';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import { safeExecFileSync } from '@nx/devkit/internals/executors';
 import { execSync } from 'child_process';
 import { PublishExecutorSchema } from './schema';
 import runExecutor from './release-publish.impl';
@@ -14,17 +12,20 @@ import * as extractModule from './extract-npm-publish-json-data';
 // `getPackageManagerVersion` still shells out through child_process, so pnpm
 // flag resolution needs this even though the executor's own sinks do not.
 vi.mock('child_process');
-vi.mock('@nx/devkit/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit/internal')),
+vi.mock('@nx/devkit/internals/executors', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/executors')),
   safeExecFileSync: vi.fn(),
 }));
 vi.mock('npm-run-path', () => ({
   env: vi.fn(() => ({})),
 }));
 vi.mock('../../utils/npm-config');
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/workspace')),
   detectPackageManager: vi.fn(() => 'npm'),
+}));
+vi.mock('@nx/devkit/utils', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/utils')),
   readJsonFile: vi.fn(),
 }));
 vi.mock('./extract-npm-publish-json-data');

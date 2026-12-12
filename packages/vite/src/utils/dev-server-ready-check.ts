@@ -3,7 +3,7 @@ import {
   getServerAddress,
   runReadyCheck,
   type ServerAddress,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/executors';
 import { loadViteDynamicImport } from './executor-utils';
 
 // `react-router dev` runs a Vite dev server, with its own CLI

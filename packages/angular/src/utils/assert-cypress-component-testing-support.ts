@@ -1,9 +1,12 @@
-import { getDependencyVersionFromPackageJson, type Tree } from '@nx/devkit';
+import {
+  getDependencyVersionFromPackageJson,
+  type Tree,
+} from '@nx/devkit/generators';
 import {
   getNpmAliasRange,
   getResolvedPackageVersion,
   getSatisfyingInstalledPackageVersion,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/utils';
 import { coerce, gte, lt, subset, validRange } from 'semver';
 
 const minCypressVersion = '15.20.1';

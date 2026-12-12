@@ -4,11 +4,11 @@ import {
   writeJson,
   type GeneratorCallback,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 // Imported rather than copied: detection ("is this workspace using oxfmt?")
 // and setup ("should a config be written?") have to agree on the same list, or
 // a workspace that already has a config gets a second, redundant one.
-import { oxfmtConfigFiles } from '@nx/devkit/internal';
+import { oxfmtConfigFiles } from '@nx/devkit/internals/generators';
 import { assertNxSupportsFormatters } from './nx-formatter-internals';
 import { oxfmtVersion } from './versions';
 

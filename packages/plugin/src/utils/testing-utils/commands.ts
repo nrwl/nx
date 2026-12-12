@@ -1,6 +1,9 @@
 import { ExecSyncOptions, execSync } from 'child_process';
 import { tmpProjPath } from './paths';
-import { detectPackageManager, getPackageManagerCommand } from '@nx/devkit';
+import {
+  detectPackageManager,
+  getPackageManagerCommand,
+} from '@nx/devkit/workspace';
 import { fileExists } from './utils';
 
 function isExecSyncError(

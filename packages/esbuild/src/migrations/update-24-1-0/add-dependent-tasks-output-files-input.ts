@@ -4,10 +4,10 @@ import {
   readNxJson,
   updateNxJson,
   updateProjectConfiguration,
-  type TargetConfiguration,
   type Tree,
-} from '@nx/devkit';
-import { updateTargetDefault } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
+import { updateTargetDefault } from '@nx/devkit/internals/generators';
 
 const ESBUILD_EXECUTOR = '@nx/esbuild:esbuild';
 

@@ -1,5 +1,6 @@
-import type { Tree } from '@nx/devkit';
-import { generateFiles, joinPathFragments, names } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { generateFiles } from '@nx/devkit/generators';
+import { joinPathFragments, names } from '@nx/devkit/utils';
 import type { NormalizedNgRxFeatureStoreGeneratorOptions } from './normalize-options';
 import { lt } from 'semver';
 

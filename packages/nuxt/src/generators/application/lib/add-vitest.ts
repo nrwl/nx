@@ -1,4 +1,9 @@
-import { ensurePackage, readNxJson, Tree, updateJson } from '@nx/devkit';
+import {
+  ensurePackage,
+  readNxJson,
+  Tree,
+  updateJson,
+} from '@nx/devkit/generators';
 import { useFlatConfig } from '@nx/eslint/internal';
 import { NormalizedSchema } from '../schema';
 import { addVitestTargetDefaults } from '../../init/lib/utils';

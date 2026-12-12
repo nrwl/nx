@@ -1,5 +1,11 @@
-import type { ProjectGraph, ProjectGraphProjectNode } from '@nx/devkit';
-import { type FileMapCache, findMatchingProjects } from '@nx/devkit/internal';
+import type {
+  ProjectGraph,
+  ProjectGraphProjectNode,
+} from '@nx/devkit/project-graph';
+import {
+  type FileMapCache,
+  findMatchingProjects,
+} from '@nx/devkit/internals/project-graph';
 import {
   ConformanceTree,
   convertToReadOnly,

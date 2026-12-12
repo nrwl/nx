@@ -1,13 +1,12 @@
+import { ProjectConfiguration } from '@nx/devkit/workspace';
 import {
-  ProjectConfiguration,
   Tree,
   generateFiles,
-  joinPathFragments,
-  offsetFromRoot,
   readJson,
   readProjectConfiguration,
   updateJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, offsetFromRoot } from '@nx/devkit/utils';
 import { getRelativePathToRootTsConfig } from '@nx/js';
 import {
   getTsConfigModuleResolution,

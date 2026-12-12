@@ -1,6 +1,10 @@
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
-import { getProjects, Tree, updateProjectConfiguration } from '@nx/devkit';
+import {
+  getProjects,
+  Tree,
+  updateProjectConfiguration,
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import libraryGenerator from '../library/library';
 import componentStoryGenerator from './component-story';

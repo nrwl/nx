@@ -1,11 +1,11 @@
 import {
   ensurePackage,
-  joinPathFragments,
   readJson,
   Tree,
   updateJson,
   GeneratorCallback,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 
 import { nxVersion } from '../../../utils/versions';
 import { NormalizedSchema } from './normalize-options';

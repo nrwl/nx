@@ -1,12 +1,12 @@
 import { Schema } from '../schema';
 import {
   getProjects,
-  NxJsonConfiguration,
   readNxJson,
   Tree,
   updateNxJson,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { NxJsonConfiguration } from '@nx/devkit/workspace';
 
 export function removeProjectReferencesInConfig(tree: Tree, schema: Schema) {
   const nxJson = readNxJson(tree) ?? {};

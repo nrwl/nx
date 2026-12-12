@@ -4,7 +4,7 @@ import {
   Tree,
   updateProjectConfiguration,
   ensurePackage,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createOrEditViteConfig, viteConfigurationGenerator } from '@nx/vite';
 import { nxVersion } from '../../../utils/versions';
 

@@ -1,4 +1,4 @@
-import type { TaskGraph } from '@nx/devkit';
+import type { TaskGraph } from '@nx/devkit/executors';
 import { EOL } from 'os';
 
 async function wait() {

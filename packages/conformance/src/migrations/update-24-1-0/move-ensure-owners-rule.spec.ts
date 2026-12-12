@@ -1,4 +1,9 @@
-import { readJson, type Tree, updateJson, writeJson } from '@nx/devkit';
+import {
+  readJson,
+  type Tree,
+  updateJson,
+  writeJson,
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { nxVersion } from '../../utils/versions';
 import update from './move-ensure-owners-rule';

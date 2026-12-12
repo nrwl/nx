@@ -37,7 +37,7 @@ export function applyDevServerReadySignal(compiler: Compiler): void {
     return;
   }
   const { emitReadySignal } =
-    require('@nx/devkit') as typeof import('@nx/devkit');
+    require('@nx/devkit/executors') as typeof import('@nx/devkit/executors');
   const onListening = devServer.onListening;
   devServer.onListening = (server) => {
     onListening?.(server);
@@ -59,7 +59,7 @@ export function getDevServerUrl(server: {
   options?: { server?: string | { type?: string } };
 }): string | undefined {
   const { getListeningUrl } =
-    require('@nx/devkit/internal') as typeof import('@nx/devkit/internal');
+    require('@nx/devkit/internals/executors') as typeof import('@nx/devkit/internals/executors');
   const type =
     typeof server.options?.server === 'string'
       ? server.options.server

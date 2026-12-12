@@ -1,4 +1,5 @@
-import { Tree, applyChangesToString, ChangeType, logger } from '@nx/devkit';
+import { Tree, applyChangesToString, ChangeType } from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
 import {
   addOrUpdateProperty,
   jestConfigObjectAst,

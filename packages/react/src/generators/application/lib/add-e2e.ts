@@ -1,13 +1,14 @@
-import { E2EWebServerDetails, type PackageJson } from '@nx/devkit/internal';
+import { E2EWebServerDetails } from '@nx/devkit/internals/generators';
+import { type PackageJson } from '@nx/devkit/internals/utils';
 import {
   addProjectConfiguration,
   ensurePackage,
   GeneratorCallback,
-  getPackageManagerCommand,
-  joinPathFragments,
   Tree,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { getPackageManagerCommand } from '@nx/devkit/workspace';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { webStaticServeGenerator } from '@nx/web';
 
 import { nxVersion } from '../../../utils/versions';

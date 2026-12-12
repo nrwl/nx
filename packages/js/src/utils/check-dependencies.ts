@@ -1,4 +1,5 @@
-import { ExecutorContext, ProjectGraphProjectNode } from '@nx/devkit';
+import { ExecutorContext } from '@nx/devkit/executors';
+import { ProjectGraphProjectNode } from '@nx/devkit/project-graph';
 import {
   calculateProjectBuildableDependencies,
   createTmpTsConfig,

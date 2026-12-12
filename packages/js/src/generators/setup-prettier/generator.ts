@@ -3,7 +3,7 @@ import {
   formatFiles,
   type GeneratorCallback,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { assertSupportedTypescriptVersion } from '../../utils/assert-supported-typescript-version';
 import { generatePrettierSetup } from '../../utils/prettier';
 import { prettierVersion } from '../../utils/versions';

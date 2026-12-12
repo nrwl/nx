@@ -1,4 +1,4 @@
-import { Tree } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
 import { getNpmScope } from './package-json/get-npm-scope';
 
 /**

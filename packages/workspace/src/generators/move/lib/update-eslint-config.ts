@@ -1,4 +1,6 @@
-import { output, ProjectConfiguration, Tree } from '@nx/devkit';
+import { output } from '@nx/devkit/utils';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
+import { Tree } from '@nx/devkit/generators';
 import { NormalizedSchema } from '../schema';
 
 /**

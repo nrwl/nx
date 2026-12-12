@@ -1,5 +1,5 @@
-import type { Tree } from '@nx/devkit';
-import { getProjects, updateProjectConfiguration } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { getProjects, updateProjectConfiguration } from '@nx/devkit/generators';
 import type { NormalizedSchema } from '../schema';
 
 /**

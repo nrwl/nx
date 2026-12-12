@@ -8,11 +8,14 @@ vi.mock('@nx/cypress/internal', () => ({
   createExecutorContext: () => ({ root: '/workspace', projectName: 'app' }),
   getProjectConfigByPath: () => ({ name: 'app', targets: {} }),
 }));
-vi.mock('@nx/devkit', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@nx/devkit')>()),
+vi.mock('@nx/devkit/project-graph', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nx/devkit/project-graph')>()),
   readCachedProjectGraph: () => ({
     nodes: { app: { data: { root: 'apps/app' } } },
   }),
+}));
+vi.mock('@nx/devkit/executors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nx/devkit/executors')>()),
   readTargetOptions: () => ({}),
 }));
 vi.mock('@nx/react/internal', () => ({

@@ -4,16 +4,17 @@ import { createTree, createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import {
   NxJsonConfiguration,
   ProjectConfiguration,
+} from '@nx/devkit/workspace';
+import {
   Tree,
   addProjectConfiguration,
-  joinPathFragments,
-  logger,
   readJson,
   readProjectConfiguration,
   updateJson,
   updateProjectConfiguration,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, logger } from '@nx/devkit/utils';
 
 import { convertToFlatConfigGenerator } from './generator';
 import { ConvertToFlatConfigGeneratorSchema } from './schema';

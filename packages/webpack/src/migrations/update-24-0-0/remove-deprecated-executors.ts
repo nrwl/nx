@@ -1,5 +1,6 @@
-import { logger, type Tree } from '@nx/devkit';
-import { migrateRemovedExecutors } from '@nx/devkit/internal';
+import { logger } from '@nx/devkit/utils';
+import { type Tree } from '@nx/devkit/generators';
+import { migrateRemovedExecutors } from '@nx/devkit/internals/generators';
 import { convertConfigToWebpackPluginGenerator } from '../../generators/convert-config-to-webpack-plugin/convert-config-to-webpack-plugin';
 import { inventoryComposePlugins } from './inventory';
 

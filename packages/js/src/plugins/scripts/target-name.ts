@@ -1,4 +1,4 @@
-import { parseNxDirectives } from '@nx/devkit/internal';
+import { parseNxDirectives } from '@nx/devkit/internals/graph-plugins';
 
 export interface TargetNameDirective {
   name?: string;

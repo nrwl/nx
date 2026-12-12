@@ -1,15 +1,7 @@
-import {
-  determineArtifactNameAndDirectoryOptions,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
-import {
-  applyChangesToString,
-  getProjects,
-  joinPathFragments,
-  logger,
-  names,
-  Tree,
-} from '@nx/devkit';
+import { determineArtifactNameAndDirectoryOptions } from '@nx/devkit/internals/generators';
+import { type TypescriptAst } from '@nx/devkit/internals/js';
+import { applyChangesToString, getProjects, Tree } from '@nx/devkit/generators';
+import { joinPathFragments, logger, names } from '@nx/devkit/utils';
 import { parse, relative, dirname } from 'path';
 import { ensureTypescript, getProjectType } from '@nx/js/internal';
 import { NormalizedSchema, ComponentGeneratorSchema } from '../schema';

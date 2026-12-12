@@ -1,4 +1,4 @@
-import { formatFiles, type Tree } from '@nx/devkit';
+import { formatFiles, type Tree } from '@nx/devkit/generators';
 import { convertConfigToWebpackPluginGenerator } from '../../generators/convert-config-to-webpack-plugin/convert-config-to-webpack-plugin';
 import { inventoryComposePlugins, type HelperUsage } from './inventory';
 

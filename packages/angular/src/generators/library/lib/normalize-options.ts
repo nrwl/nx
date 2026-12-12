@@ -1,8 +1,9 @@
-import { names, type Tree } from '@nx/devkit';
+import { names } from '@nx/devkit/utils';
+import { type Tree } from '@nx/devkit/generators';
 import {
   determineProjectNameAndRootOptions,
   ensureRootProjectName,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import { UnitTestRunner } from '../../../utils/test-runners';
 import {
   getComponentType,

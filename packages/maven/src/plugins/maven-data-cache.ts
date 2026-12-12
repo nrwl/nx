@@ -1,6 +1,6 @@
 import { join } from 'path';
 import { MavenAnalysisData } from './types';
-import { PluginCache } from '@nx/devkit/internal';
+import { PluginCache } from '@nx/devkit/internals/graph-plugins';
 
 /**
  * Read the Maven targets cache from disk

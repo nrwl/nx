@@ -1,4 +1,9 @@
-import { formatFiles, readNxJson, type Tree, updateNxJson } from '@nx/devkit';
+import {
+  formatFiles,
+  readNxJson,
+  type Tree,
+  updateNxJson,
+} from '@nx/devkit/generators';
 
 export default async function update(tree: Tree) {
   const nxJson = readNxJson(tree);

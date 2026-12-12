@@ -2,27 +2,28 @@ import {
   resolveImportPath,
   isInteractive,
   textPrompt,
-  tsEnums,
-  PackageJson,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
+import { tsEnums } from '@nx/devkit/internals/js';
+import { PackageJson } from '@nx/devkit/internals/utils';
 import {
   addDependenciesToPackageJson,
   formatFiles,
   generateFiles,
   GeneratorCallback,
-  getPackageManagerCommand,
-  joinPathFragments,
-  logger,
-  offsetFromRoot,
-  output,
   readProjectConfiguration,
   runTasksInSerial,
   toJS,
   Tree,
   updateJson,
-  workspaceRoot,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { getPackageManagerCommand, workspaceRoot } from '@nx/devkit/workspace';
+import {
+  joinPathFragments,
+  logger,
+  offsetFromRoot,
+  output,
+} from '@nx/devkit/utils';
 import { getRelativePathToRootTsConfig } from '@nx/js';
 import {
   normalizeLinterOption,

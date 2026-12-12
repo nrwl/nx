@@ -1,6 +1,6 @@
 // Needed so the current environment is not used
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/workspace')),
   getPackageManagerCommand: vi.fn(() => ({
     exec: 'npx',
   })),
@@ -12,13 +12,14 @@ vi.mock('@nx/js/internal', async () => ({
   isUsingTsSolutionSetup: vi.fn(() => false),
 }));
 
-import { CreateNodesContext } from '@nx/devkit';
+import { CreateNodesContext } from '@nx/devkit/graph-plugins';
 import {
   BUN_INSTALL_SETTINGS_INPUTS,
   PNPM_INSTALL_SETTINGS_INPUTS,
   PNPM_MAJOR_RUNTIME_INPUT,
 } from '@nx/js/internal';
-import { hashObject, workspaceDataDirectory } from '@nx/devkit/internal';
+import { hashObject } from '@nx/devkit/internals/utils';
+import { workspaceDataDirectory } from '@nx/devkit/internals/workspace';
 import { rmSync } from 'fs';
 import { createNodesV2 } from './plugin';
 import { join } from 'path';

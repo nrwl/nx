@@ -1,13 +1,13 @@
 import {
   formatFiles,
   globAsync,
-  logger,
   readJson,
   type Tree,
   updateJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
 import { getCustomConditionName } from '../../utils/typescript/ts-solution-setup';
-import { type PackageJson } from '@nx/devkit/internal';
+import { type PackageJson } from '@nx/devkit/internals/utils';
 
 export default async function (tree: Tree) {
   if (!isDevelopmentCustomConditionDefined(tree)) {

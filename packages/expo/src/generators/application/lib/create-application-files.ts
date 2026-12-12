@@ -1,10 +1,6 @@
-import {
-  detectPackageManager,
-  generateFiles,
-  offsetFromRoot,
-  toJS,
-  Tree,
-} from '@nx/devkit';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import { generateFiles, toJS, Tree } from '@nx/devkit/generators';
+import { offsetFromRoot } from '@nx/devkit/utils';
 import { join } from 'path';
 import { NormalizedSchema } from './normalize-options';
 import { getInstalledExpoMajor } from '../../../utils/version-utils';
@@ -12,7 +8,7 @@ import { getExtraEslintDependencies } from '@nx/react/internal';
 import {
   createNxCloudOnboardingURLForWelcomeApp,
   getNxCloudAppOnBoardingUrl,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/workspace';
 
 export async function createApplicationFiles(
   host: Tree,

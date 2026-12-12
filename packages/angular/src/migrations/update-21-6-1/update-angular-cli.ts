@@ -3,7 +3,7 @@ import {
   formatFiles,
   readJson,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 
 export const angularCliVersion = '~20.3.0';
 

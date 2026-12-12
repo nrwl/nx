@@ -4,7 +4,7 @@ import {
   ProjectGraph,
   ProjectGraphExternalNode,
   ProjectGraphProjectNode,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
 import {
   DepConstraint,
   appIsMFERemote,
@@ -29,8 +29,8 @@ mockCjsModule(import.meta.url, 'fs', memfs);
 const cjsRequire = createRequire(import.meta.url);
 delete cjsRequire.cache[cjsRequire.resolve('typescript')];
 
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/workspace')),
   workspaceRoot: '/root',
 }));
 

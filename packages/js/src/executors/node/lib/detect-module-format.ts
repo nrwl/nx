@@ -1,4 +1,4 @@
-import { readJsonFile } from '@nx/devkit';
+import { readJsonFile } from '@nx/devkit/utils';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import { readTsConfig } from '../../../utils/typescript/ts-config';

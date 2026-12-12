@@ -1,4 +1,4 @@
-import { NxJsonConfiguration } from '@nx/devkit';
+import { NxJsonConfiguration } from '@nx/devkit/workspace';
 import { createServer, Server } from 'node:http';
 import { AddressInfo } from 'node:net';
 import {

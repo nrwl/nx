@@ -1,10 +1,6 @@
-import {
-  joinPathFragments,
-  readJson,
-  updateJson,
-  type ProjectConfiguration,
-  type Tree,
-} from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { readJson, updateJson, type Tree } from '@nx/devkit/generators';
+import { type ProjectConfiguration } from '@nx/devkit/workspace';
 
 export function updateAppEditorTsConfigExcludedFiles(
   tree: Tree,

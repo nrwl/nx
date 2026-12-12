@@ -2,12 +2,12 @@ import type { Mock } from 'vitest';
 import { getInstalledCypressMajorVersion } from '@nx/cypress/internal';
 import {
   readJson,
-  readJsonFile,
   readProjectConfiguration,
   Tree,
   updateJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { readJsonFile } from '@nx/devkit/utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { dirname, join } from 'path';
 import libraryGenerator from './library';

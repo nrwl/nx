@@ -1,5 +1,6 @@
 import type { TypescriptAst } from 'nx/src/devkit-internals';
-import { logger, type Tree } from 'nx/src/devkit-exports';
+import type { Tree } from 'nx/src/devkit-exports';
+import { logger } from '../../nx/devkit-exports/utils';
 import type {
   ExportDeclaration,
   ExportSpecifier,

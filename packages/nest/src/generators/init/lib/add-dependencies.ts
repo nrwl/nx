@@ -1,5 +1,8 @@
-import type { GeneratorCallback, Tree } from '@nx/devkit';
-import { addDependenciesToPackageJson, runTasksInSerial } from '@nx/devkit';
+import type { GeneratorCallback, Tree } from '@nx/devkit/generators';
+import {
+  addDependenciesToPackageJson,
+  runTasksInSerial,
+} from '@nx/devkit/generators';
 import { ensureTypescriptForNestSchematics } from '../../../utils/ensure-typescript-for-schematics';
 import { nxVersion, versions } from '../../../utils/versions';
 import { InitGeneratorOptions } from '../schema';

@@ -1,10 +1,7 @@
 import type { MockedFunction } from 'vitest';
-import {
-  ExecutorContext,
-  TaskGraph,
-  ProjectGraphProjectNode,
-  ProjectConfiguration,
-} from '@nx/devkit';
+import { ExecutorContext, TaskGraph } from '@nx/devkit/executors';
+import { ProjectGraphProjectNode } from '@nx/devkit/project-graph';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
 import { EventEmitter } from 'events';
 import { Readable, Writable } from 'stream';
 import { ChildProcess, spawn } from 'child_process';

@@ -3,12 +3,9 @@ import {
   formatFiles,
   visitNotIgnoredFiles,
   type Tree,
-} from '@nx/devkit';
-import {
-  ensureTypescript,
-  printNodeUpdate,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { ensureTypescript } from '@nx/devkit/internals/utils';
+import { printNodeUpdate, type TypescriptAst } from '@nx/devkit/internals/js';
 import type { ImportDeclaration, NamedImports } from 'typescript';
 import { FileChangeRecorder } from '../../utils/file-change-recorder';
 import { angularDevkitVersion } from '../../utils/versions';

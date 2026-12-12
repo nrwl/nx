@@ -23,8 +23,10 @@ const ABSENT_ON_OLDER_NX = [
   'createPrettierIgnoreChecker',
 ] as const;
 
-vi.mock('nx/src/devkit-internals', async () => {
-  const actual = await vi.importActual<any>('nx/src/devkit-internals');
+vi.mock('nx/src/devkit-internals/generators', async () => {
+  const actual = await vi.importActual<any>(
+    'nx/src/devkit-internals/generators'
+  );
   const olderNx = { ...actual };
   for (const name of [
     'createGitIgnoreChecker',
@@ -47,8 +49,10 @@ describe('ignore checkers against an nx without them', () => {
   });
 
   it('guards the simulation itself', async () => {
-    const actual = await vi.importActual<any>('nx/src/devkit-internals');
-    const mocked: any = await import('nx/src/devkit-internals');
+    const actual = await vi.importActual<any>(
+      'nx/src/devkit-internals/generators'
+    );
+    const mocked: any = await import('nx/src/devkit-internals/generators');
 
     const stripped = Object.keys(actual)
       .filter((name) => mocked[name] === undefined)

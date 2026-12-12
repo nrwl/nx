@@ -1,4 +1,4 @@
-import { ProjectConfiguration } from '@nx/devkit';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
 
 export interface GeneratorOptions {
   library: string;

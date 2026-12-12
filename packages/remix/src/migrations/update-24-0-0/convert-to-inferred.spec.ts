@@ -1,7 +1,7 @@
 import { vi } from 'vitest';
-import { writeJson } from '@nx/devkit';
+import { writeJson } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { NoTargetsToMigrateError } from '@nx/devkit/internal';
+import { NoTargetsToMigrateError } from '@nx/devkit/internals/generators';
 import { convertToInferred } from '../../generators/convert-to-inferred/convert-to-inferred';
 import migrate from './convert-to-inferred';
 

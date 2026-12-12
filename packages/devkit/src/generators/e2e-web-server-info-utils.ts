@@ -1,9 +1,9 @@
+import type { Tree } from 'nx/src/devkit-exports';
 import {
-  type Tree,
   detectPackageManager,
   getPackageManagerCommand,
-  readNxJson,
-} from 'nx/src/devkit-exports';
+} from '../nx/devkit-exports/workspace';
+import { readNxJson } from '../nx/devkit-exports/generators';
 import { readTargetDefaultsForTarget } from './target-defaults-utils';
 import { findPluginForConfigFile } from '../utils/find-plugin-for-config-file';
 

@@ -1,6 +1,6 @@
 import type { Plugin } from 'rollup';
 import { updatePackageJson } from './update-package-json';
-import { type PackageJson } from '@nx/devkit/internal';
+import { type PackageJson } from '@nx/devkit/internals/utils';
 
 export interface GeneratePackageJsonOptions {
   outputPath: string;

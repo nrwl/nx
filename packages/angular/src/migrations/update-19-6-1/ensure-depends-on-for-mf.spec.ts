@@ -3,11 +3,13 @@ import {
   addProjectConfiguration,
   readNxJson,
   updateNxJson,
+  type Tree,
+} from '@nx/devkit/generators';
+import {
   type NxJsonConfiguration,
   type TargetDefaults,
-  type Tree,
-} from '@nx/devkit';
-import { findTargetDefault } from '@nx/devkit/internal';
+} from '@nx/devkit/workspace';
+import { findTargetDefault } from '@nx/devkit/internals/generators';
 import ensureDependsOnForMf from './ensure-depends-on-for-mf';
 
 const WEBPACK_EXECUTOR = '@nx/angular:webpack-browser';

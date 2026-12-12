@@ -1,4 +1,4 @@
-import { ProjectGraph } from '@nx/devkit';
+import { ProjectGraph } from '@nx/devkit/project-graph';
 import { isCtProjectUsingBuildProject } from './ct-helpers';
 
 describe('ct-helpers', () => {

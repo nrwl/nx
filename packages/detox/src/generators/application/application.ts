@@ -1,4 +1,4 @@
-import { formatFiles, runTasksInSerial, Tree } from '@nx/devkit';
+import { formatFiles, runTasksInSerial, Tree } from '@nx/devkit/generators';
 import { initGenerator as jsInitGenerator } from '@nx/js';
 
 import detoxInitGenerator from '../init/init';

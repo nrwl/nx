@@ -1,14 +1,15 @@
 import {
   addDependenciesToPackageJson,
-  detectPackageManager,
   readJson,
-  stripIndents,
   updateJson,
   writeJson,
   type GeneratorCallback,
   type Tree,
-} from '@nx/devkit';
-import { getLockFileName, prettierConfigFiles } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import { stripIndents } from '@nx/devkit/utils';
+import { getLockFileName } from '@nx/devkit/internals/js';
+import { prettierConfigFiles } from '@nx/devkit/internals/generators';
 import type { Options } from 'prettier';
 import { assertNxSupportsFormatters } from './nx-formatter-internals';
 import { prettierVersion } from './versions';

@@ -1,5 +1,5 @@
 import { Preset } from '../utils/presets';
-import { PackageManager } from '@nx/devkit';
+import { PackageManager } from '@nx/devkit/workspace';
 
 export interface Schema {
   name: string;

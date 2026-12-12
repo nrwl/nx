@@ -1,10 +1,10 @@
-import { createAsyncIterable } from '@nx/devkit/internal';
+import { createAsyncIterable } from '@nx/devkit/internals/utils';
 import {
   ExecutorContext,
-  logger,
   parseTargetString,
   readTargetOptions,
-} from '@nx/devkit';
+} from '@nx/devkit/executors';
+import { logger } from '@nx/devkit/utils';
 import { getProjectSourceRoot } from '@nx/js/internal';
 import type { Configuration } from '@rspack/core';
 import { RspackDevServer } from '@rspack/dev-server';

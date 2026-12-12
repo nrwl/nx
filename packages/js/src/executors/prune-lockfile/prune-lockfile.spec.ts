@@ -1,14 +1,14 @@
 import type { MockedFunction } from 'vitest';
-import { type ExecutorContext } from '@nx/devkit';
+import { type ExecutorContext } from '@nx/devkit/executors';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import {
   generatePrunedDeployOutput,
-  getCatalogManager,
   getWorkspacePackagesFromGraph,
-  type PackageJson,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/js';
+import { getCatalogManager } from '@nx/devkit/internals/workspace';
+import { type PackageJson } from '@nx/devkit/internals/utils';
 import pruneLockfileExecutor, {
   resolveCatalogReferences,
 } from './prune-lockfile';
@@ -17,15 +17,15 @@ import pruneLockfileExecutor, {
 // module load and isn't updated by `TempFs.setWorkspaceRoot`. Point it at the
 // per-test temp dir via a getter; everything else stays real.
 let mockWorkspaceRoot = '';
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/workspace')),
   get workspaceRoot() {
     return mockWorkspaceRoot;
   },
 }));
 
-vi.mock('@nx/devkit/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit/internal')),
+vi.mock('@nx/devkit/internals/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/workspace')),
   getCatalogManager: vi.fn(),
 }));
 

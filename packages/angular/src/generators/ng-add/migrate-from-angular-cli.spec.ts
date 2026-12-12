@@ -7,7 +7,7 @@ import {
   readProjectConfiguration,
   updateJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTree } from '@nx/devkit/testing';
 import { migrateFromAngularCli } from './migrate-from-angular-cli';
 

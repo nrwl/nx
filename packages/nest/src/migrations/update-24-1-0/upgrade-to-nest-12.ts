@@ -5,7 +5,7 @@ import {
   readJson,
   type Tree,
   visitNotIgnoredFiles,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { join } from 'path';
 import { intersects, lt, minVersion, validRange } from 'semver';
 import { ensureTypescriptForNestSchematics } from '../../utils/ensure-typescript-for-schematics';

@@ -3,7 +3,7 @@ import {
   getTsConfigBaseOptions,
   isUsingTsSolutionSetup,
 } from '@nx/js/internal';
-import { Tree, updateJson, writeJson } from '@nx/devkit';
+import { Tree, updateJson, writeJson } from '@nx/devkit/generators';
 
 export function createTsConfig(
   host: Tree,

@@ -1,9 +1,5 @@
-import {
-  type NxJsonConfiguration,
-  readNxJson,
-  type Tree,
-  updateNxJson,
-} from '@nx/devkit';
+import { type NxJsonConfiguration } from '@nx/devkit/workspace';
+import { readNxJson, type Tree, updateNxJson } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import update from './turn-off-browser-install';
 

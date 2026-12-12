@@ -1,12 +1,14 @@
 import {
   addDependenciesToPackageJson,
-  detectPackageManager,
   formatFiles,
-  getPackageManagerCommand,
-  logger,
   runTasksInSerial,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import {
+  detectPackageManager,
+  getPackageManagerCommand,
+} from '@nx/devkit/workspace';
+import { logger } from '@nx/devkit/utils';
 import { assertSupportedStorybookVersion } from '../../utils/assert-supported-storybook-version';
 import { storybookMajorVersion } from '../../utils/utilities';
 import {

@@ -1,18 +1,20 @@
 import {
   addDependenciesToPackageJson,
-  detectPackageManager,
   formatFiles,
   generateFiles,
   GeneratorCallback,
-  getPackageManagerCommand,
-  joinPathFragments,
   readJson,
   readProjectConfiguration,
   runTasksInSerial,
   Tree,
   updateJson,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import {
+  detectPackageManager,
+  getPackageManagerCommand,
+} from '@nx/devkit/workspace';
+import { joinPathFragments } from '@nx/devkit/utils';
 import {
   libraryGenerator as jsLibraryGenerator,
   addTsLibDependencies,
@@ -28,7 +30,7 @@ import { hasGenerator } from '../../utils/has-generator';
 import { generatorGenerator } from '../generator/generator';
 import { CreatePackageSchema } from './schema';
 import { NormalizedSchema, normalizeSchema } from './utils/normalize-schema';
-import { type PackageJson, nxVersion } from '@nx/devkit/internal';
+import { type PackageJson, nxVersion } from '@nx/devkit/internals/utils';
 
 export async function createPackageGenerator(
   host: Tree,

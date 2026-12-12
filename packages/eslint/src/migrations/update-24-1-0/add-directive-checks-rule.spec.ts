@@ -1,17 +1,17 @@
 import {
   addProjectConfiguration,
-  logger,
   readJson,
   writeJson,
-  type ProjectGraph,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
+import { type ProjectGraph } from '@nx/devkit/project-graph';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import update from './add-directive-checks-rule';
 
 let projectGraph: ProjectGraph;
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
   createProjectGraphAsync: () => Promise.resolve(projectGraph),
 }));
 

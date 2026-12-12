@@ -1,20 +1,19 @@
+import { CreateMetadata, ProjectsMetadata } from '@nx/devkit/graph-plugins';
 import {
-  CreateMetadata,
   FileData,
-  joinPathFragments,
   ProjectGraph,
   ProjectGraphProjectNode,
-  ProjectsMetadata,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { findNodeAtLocation, Node, parseTree } from 'jsonc-parser';
 import { minimatch } from 'minimatch';
 import { existsSync, readFileSync } from 'node:fs';
+import { computeJsonLineNumbers } from '@nx/devkit/internals/utils';
 import {
-  computeJsonLineNumbers,
   createFileMapUsingProjectGraph,
   findMatchingProjects,
-  type ProjectMetadata,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/project-graph';
+import { type ProjectMetadata } from '@nx/devkit/internals/workspace';
 import {
   OwnerId,
   OwnershipPattern,

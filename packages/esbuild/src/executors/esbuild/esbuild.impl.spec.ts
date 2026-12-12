@@ -1,4 +1,5 @@
-import type { ExecutorContext, ProjectGraph } from '@nx/devkit';
+import type { ExecutorContext } from '@nx/devkit/executors';
+import type { ProjectGraph } from '@nx/devkit/project-graph';
 import { isUsingTsSolutionSetup } from '@nx/js/internal';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { esbuildExecutor } from './esbuild.impl';
@@ -6,9 +7,10 @@ import type { EsBuildExecutorOptions } from './schema';
 
 const fixture = vi.hoisted(() => ({ root: '' }));
 
-vi.mock('@nx/devkit', async () => {
-  const actual =
-    await vi.importActual<typeof import('@nx/devkit')>('@nx/devkit');
+vi.mock('@nx/devkit/workspace', async () => {
+  const actual = await vi.importActual<typeof import('@nx/devkit/workspace')>(
+    '@nx/devkit/workspace'
+  );
   return {
     ...actual,
     get workspaceRoot() {

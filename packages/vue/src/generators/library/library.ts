@@ -1,21 +1,21 @@
 import {
   getRelativeCwd,
   logShowProjectCommand,
-  type PackageJson,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
+import { type PackageJson } from '@nx/devkit/internals/utils';
 import {
   addProjectConfiguration,
   formatFiles,
   GeneratorCallback,
   installPackagesTask,
-  joinPathFragments,
   readProjectConfiguration,
   runTasksInSerial,
   toJS,
   Tree,
   updateProjectConfiguration,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { addTsConfigPath, initGenerator as jsInitGenerator } from '@nx/js';
 import {
   addReleaseConfigForNonTsSolution,

@@ -1,4 +1,5 @@
-import { getReadyUrl, logger, type ExecutorContext } from '@nx/devkit';
+import { getReadyUrl, type ExecutorContext } from '@nx/devkit/executors';
+import { logger } from '@nx/devkit/utils';
 import { HttpsProxyAgent } from 'https-proxy-agent';
 import * as http from 'node:http';
 import * as https from 'node:https';

@@ -1,14 +1,14 @@
 import {
   addDependenciesToPackageJson,
-  type ProjectConfiguration,
   formatFiles,
   getProjects,
-  joinPathFragments,
   readNxJson,
   type Tree,
   updateNxJson,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { type ProjectConfiguration } from '@nx/devkit/workspace';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { Schema } from './schema';
 import {
   rspackCoreVersion,

@@ -1,4 +1,5 @@
-import { addProjectConfiguration, names, Tree } from '@nx/devkit';
+import { addProjectConfiguration, Tree } from '@nx/devkit/generators';
+import { names } from '@nx/devkit/utils';
 import applicationGenerator from '../generators/application/application';
 
 export async function createApp(tree: Tree, appName: string): Promise<any> {

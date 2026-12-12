@@ -1,5 +1,5 @@
-import type { Tree } from '@nx/devkit';
-import { joinPathFragments } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import type { NormalizedOptions } from '../schema';
 
 export function deleteFiles(tree: Tree, options: NormalizedOptions): void {

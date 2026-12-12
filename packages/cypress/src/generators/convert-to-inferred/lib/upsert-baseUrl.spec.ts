@@ -1,4 +1,4 @@
-import type { Tree } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
 import { upsertBaseUrl } from './upsert-baseUrl';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 

@@ -1,4 +1,4 @@
-import { readJson, writeJson, type Tree } from '@nx/devkit';
+import { readJson, writeJson, type Tree } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { prettierVersion } from '../../utils/versions';
 import { setupPrettierGenerator } from './generator';

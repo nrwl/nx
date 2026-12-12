@@ -3,7 +3,7 @@ import {
   getProjects,
   updateJson,
   removeDependenciesFromPackageJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { join } from 'path';
 
 /**

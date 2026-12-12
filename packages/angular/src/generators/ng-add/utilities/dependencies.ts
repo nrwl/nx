@@ -1,4 +1,8 @@
-import { addDependenciesToPackageJson, readJson, Tree } from '@nx/devkit';
+import {
+  addDependenciesToPackageJson,
+  readJson,
+  Tree,
+} from '@nx/devkit/generators';
 import { getPkgVersionForAngularMajorVersion } from '../../../utils/version-utils';
 import { getInstalledAngularMajorVersion } from '../../utils/version-utils';
 

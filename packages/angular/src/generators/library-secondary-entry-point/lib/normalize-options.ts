@@ -1,10 +1,5 @@
-import {
-  getProjects,
-  joinPathFragments,
-  names,
-  readJson,
-  type Tree,
-} from '@nx/devkit';
+import { getProjects, readJson, type Tree } from '@nx/devkit/generators';
+import { joinPathFragments, names } from '@nx/devkit/utils';
 import { getModuleTypeSeparator } from '../../utils/artifact-types';
 import { findNgPackagrTarget, usesLibraryBuilder } from '../../utils/project';
 import type { GeneratorOptions, NormalizedGeneratorOptions } from '../schema';

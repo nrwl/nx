@@ -1,14 +1,14 @@
 import { join, relative } from 'path';
 import type { Mode } from 'fs';
 import type { TreeWriteOptions } from 'nx/src/generators/tree';
-import {
+import type {
   FileChange,
   Generator,
   GeneratorCallback,
-  logger,
   Tree,
 } from 'nx/src/devkit-exports';
-import { stripIndent } from 'nx/src/devkit-internals';
+import { logger } from '../nx/devkit-exports/utils';
+import { stripIndent } from '../nx/devkit-internals/utils';
 
 type SchematicAction =
   | { kind: 'c' | 'o'; path: string; content: Buffer }

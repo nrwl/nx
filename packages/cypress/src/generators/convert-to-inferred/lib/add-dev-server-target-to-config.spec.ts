@@ -1,4 +1,4 @@
-import type { Tree } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
 import { addDevServerTargetToConfig } from './add-dev-server-target-to-config';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 

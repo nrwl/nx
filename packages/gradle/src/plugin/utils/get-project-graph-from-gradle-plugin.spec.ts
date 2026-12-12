@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { writeJsonFile } from '@nx/devkit';
+import { writeJsonFile } from '@nx/devkit/utils';
 
 import {
   processNxProjectGraph,

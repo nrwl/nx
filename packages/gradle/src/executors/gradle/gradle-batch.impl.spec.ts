@@ -1,10 +1,7 @@
 import type { MockedFunction } from 'vitest';
 import gradleBatch, { getGradlewTasksToRun } from './gradle-batch.impl';
-import {
-  ExecutorContext,
-  TaskGraph,
-  ProjectGraphProjectNode,
-} from '@nx/devkit';
+import { ExecutorContext, TaskGraph } from '@nx/devkit/executors';
+import { ProjectGraphProjectNode } from '@nx/devkit/project-graph';
 import { ChildProcess, spawn } from 'child_process';
 import { EventEmitter } from 'events';
 import { Readable } from 'stream';

@@ -1,5 +1,6 @@
-import type { Tree } from '@nx/devkit';
-import { names, readProjectConfiguration } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { names } from '@nx/devkit/utils';
+import { readProjectConfiguration } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { getProjectSourceRoot } from '@nx/js/internal';
 import { UnitTestRunner } from '../../utils/test-runners';

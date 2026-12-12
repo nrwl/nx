@@ -1,10 +1,10 @@
-import { readJson, type Tree } from '@nx/devkit';
+import { readJson, type Tree } from '@nx/devkit/generators';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 import migration from './set-tsconfig-root-dir-for-ts6';
-import { FsTree } from '@nx/devkit/internal';
+import { FsTree } from '@nx/devkit/internals/generators';
 
 describe('set-tsconfig-root-dir-for-ts6 migration', () => {
   let root: string;

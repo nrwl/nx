@@ -1,8 +1,5 @@
-import {
-  joinPathFragments,
-  readProjectConfiguration,
-  type Tree,
-} from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { readProjectConfiguration, type Tree } from '@nx/devkit/generators';
 
 export function getUiFramework(
   tree: Tree,

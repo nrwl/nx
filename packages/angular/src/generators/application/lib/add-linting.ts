@@ -1,4 +1,4 @@
-import type { Tree } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
 import type { NormalizedSchema } from './normalized-schema';
 import addLintingGenerator from '../../add-linting/add-linting';
 

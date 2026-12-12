@@ -1,14 +1,13 @@
 import {
   addBuildTargetDefaults,
   readTargetDefaultsForTarget,
-  mergeTargetConfigurations,
-  tsEnums,
-  type PackageJson,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
+import { mergeTargetConfigurations } from '@nx/devkit/internals/graph-plugins';
+import { tsEnums } from '@nx/devkit/internals/js';
+import { type PackageJson } from '@nx/devkit/internals/utils';
 import {
   ensurePackage,
   formatFiles,
-  joinPathFragments,
   readJson,
   readNxJson,
   readProjectConfiguration,
@@ -17,9 +16,10 @@ import {
   updateProjectConfiguration,
   writeJson,
   type GeneratorCallback,
-  type ProjectConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { type ProjectConfiguration } from '@nx/devkit/workspace';
 import { basename, dirname, join } from 'node:path/posix';
 import { assertSupportedTypescriptVersion } from '../../utils/assert-supported-typescript-version';
 import { getImportPath } from '../../utils/get-import-path';

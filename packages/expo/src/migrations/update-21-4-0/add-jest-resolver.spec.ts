@@ -1,7 +1,7 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { Tree, addProjectConfiguration } from '@nx/devkit';
+import { Tree, addProjectConfiguration } from '@nx/devkit/generators';
 import addJestResolver from './add-jest-resolver';
-import * as nxDevkitConfigUtils from '@nx/devkit/internal';
+import * as nxDevkitConfigUtils from '@nx/devkit/internals/graph-plugins';
 import * as path from 'path';
 
 describe('add-jest-resolver migration', () => {

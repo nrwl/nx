@@ -1,4 +1,4 @@
-import { ProjectGraph } from '@nx/devkit';
+import { ProjectGraph } from '@nx/devkit/project-graph';
 import { AssetGlob } from '@nx/js/internal';
 
 export interface AssetGlobPattern {

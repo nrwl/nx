@@ -5,7 +5,7 @@ import type {
   WebpackOptionsNormalized,
 } from 'webpack';
 import { TsconfigPathsPlugin } from 'tsconfig-paths-webpack-plugin';
-import { workspaceRoot } from '@nx/devkit';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import {
   calculateProjectBuildableDependencies,
   createTmpTsConfig,

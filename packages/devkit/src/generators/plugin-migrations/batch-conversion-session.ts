@@ -1,11 +1,11 @@
-import {
-  readNxJson,
-  type CreateNodes,
-  type ExpandedPluginConfiguration,
-  type ProjectGraphProjectNode,
-  type Tree,
-  logger as devkitLogger,
+import type {
+  CreateNodes,
+  ExpandedPluginConfiguration,
+  ProjectGraphProjectNode,
+  Tree,
 } from 'nx/src/devkit-exports';
+import { readNxJson } from '../../nx/devkit-exports/generators';
+import { logger as devkitLogger } from '../../nx/devkit-exports/utils';
 // Type-only: a runtime import would create a require cycle with the migrator.
 import type {
   ResidualByProject,

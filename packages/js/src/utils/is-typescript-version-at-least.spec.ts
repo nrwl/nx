@@ -1,4 +1,4 @@
-import { updateJson } from '@nx/devkit';
+import { updateJson } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { coerce } from 'semver';
 import { isTypescriptVersionAtLeast } from './is-typescript-version-at-least';

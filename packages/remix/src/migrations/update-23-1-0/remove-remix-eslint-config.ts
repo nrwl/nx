@@ -1,11 +1,11 @@
 import {
   formatFiles,
-  logger,
   readJson,
   removeDependenciesFromPackageJson,
   visitNotIgnoredFiles,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
 
 const PACKAGE = '@remix-run/eslint-config';
 

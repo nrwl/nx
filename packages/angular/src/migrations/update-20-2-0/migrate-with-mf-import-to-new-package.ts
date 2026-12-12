@@ -1,11 +1,12 @@
-import { forEachExecutorOptions, tsquery } from '@nx/devkit/internal';
+import { forEachExecutorOptions } from '@nx/devkit/internals/generators';
+import { tsquery } from '@nx/devkit/internals/utils';
 import {
   type Tree,
   formatFiles,
   readProjectConfiguration,
   visitNotIgnoredFiles,
   addDependenciesToPackageJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { nxVersion } from '../../utils/versions';
 
 const NX_ANGULAR_MODULE_FEDERATION_IMPORT_SELECTOR =

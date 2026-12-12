@@ -1,9 +1,6 @@
-import {
-  joinPathFragments,
-  names,
-  type ProjectConfiguration,
-  type Tree,
-} from '@nx/devkit';
+import { joinPathFragments, names } from '@nx/devkit/utils';
+import { type ProjectConfiguration } from '@nx/devkit/workspace';
+import { type Tree } from '@nx/devkit/generators';
 import { getProjectSourceRoot } from '@nx/js/internal';
 import { basename } from 'node:path';
 

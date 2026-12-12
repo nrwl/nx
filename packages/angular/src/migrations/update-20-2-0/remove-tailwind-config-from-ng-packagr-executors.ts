@@ -1,4 +1,4 @@
-import { forEachExecutorOptions } from '@nx/devkit/internal';
+import { forEachExecutorOptions } from '@nx/devkit/internals/generators';
 import {
   formatFiles,
   readNxJson,
@@ -6,7 +6,7 @@ import {
   updateNxJson,
   updateProjectConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 
 export const executors = ['@nx/angular:ng-packagr-lite', '@nx/angular:package'];
 

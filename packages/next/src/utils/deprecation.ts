@@ -1,4 +1,4 @@
-import { logger } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
 
 declare global {
   // Set by Nx while it builds the project graph. See nx's project-graph.

@@ -1,4 +1,4 @@
-import { readNxJson, Tree } from '@nx/devkit';
+import { readNxJson, Tree } from '@nx/devkit/generators';
 
 export function hasDotNetPlugin(tree: Tree): boolean {
   const nxJson = readNxJson(tree);

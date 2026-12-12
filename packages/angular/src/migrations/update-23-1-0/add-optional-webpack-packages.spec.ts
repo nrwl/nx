@@ -3,7 +3,7 @@ import {
   readJson,
   updateJson,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { withPnpm } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { nxVersion, webpackMergeVersion } from '../../utils/versions';

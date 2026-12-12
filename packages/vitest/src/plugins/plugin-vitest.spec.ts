@@ -1,9 +1,9 @@
 import type { Mock } from 'vitest';
-import { CreateNodesContext } from '@nx/devkit';
+import { CreateNodesContext } from '@nx/devkit/graph-plugins';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { readFile } from 'node:fs/promises';
-import { globWithWorkspaceContext } from '@nx/devkit/internal';
+import { globWithWorkspaceContext } from '@nx/devkit/internals/workspace';
 import { minimatch } from 'minimatch';
 import { createNodesV2 } from './plugin';
 import { loadViteDynamicImport } from '../utils/executor-utils';
@@ -71,9 +71,12 @@ vi.mock('node:fs/promises', async () => ({
 }));
 
 // Mock readJsonFile from @nx/devkit to return stable project name
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/workspace')),
   detectPackageManager: vi.fn().mockReturnValue('npm'),
+}));
+vi.mock('@nx/devkit/utils', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/utils')),
   readJsonFile: vi.fn((path) => {
     if (path.endsWith('package.json')) {
       return { name: 'vite' };

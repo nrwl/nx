@@ -3,11 +3,11 @@ import '@nx/devkit/internal-testing-utils/mock-project-graph';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import {
   addProjectConfiguration,
-  type NxJsonConfiguration,
   readJson,
   type Tree,
   updateJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { type NxJsonConfiguration } from '@nx/devkit/workspace';
 import { dump } from '@zkochan/js-yaml';
 
 import update from './convert-to-flat-config';

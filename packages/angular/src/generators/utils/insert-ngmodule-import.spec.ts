@@ -1,4 +1,4 @@
-import { Tree } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
 import { createTree } from '@nx/devkit/testing';
 import { insertNgModuleImport } from './insert-ngmodule-import';
 

@@ -1,5 +1,5 @@
 import ignore from 'ignore';
-import { Tree } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
 
 export function addGitIgnoreEntry(host: Tree) {
   const gitignore = host.read('.gitignore', 'utf-8');

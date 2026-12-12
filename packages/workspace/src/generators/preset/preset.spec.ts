@@ -1,8 +1,12 @@
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
-import { readJson, readProjectConfiguration, Tree } from '@nx/devkit';
+import {
+  readJson,
+  readProjectConfiguration,
+  Tree,
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { validateOptsAgainstSchema } from '@nx/devkit/internal';
+import { validateOptsAgainstSchema } from '@nx/devkit/internals/executors';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { presetGenerator, supportedStyles } from './preset';

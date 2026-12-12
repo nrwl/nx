@@ -1,8 +1,6 @@
 import { stripIndents } from '@angular-devkit/core/src/utils/literals';
-import {
-  type ExpandedPluginConfiguration,
-  joinPathFragments,
-} from '@nx/devkit';
+import { type ExpandedPluginConfiguration } from '@nx/devkit/workspace';
+import { joinPathFragments } from '@nx/devkit/utils';
 import {
   checkFilesDoNotExist,
   checkFilesExist,

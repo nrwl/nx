@@ -1,1 +1,5 @@
-export { CachedResult, TaskWithCachedResult, Cache } from '@nx/devkit/internal';
+export {
+  CachedResult,
+  TaskWithCachedResult,
+  Cache,
+} from '@nx/devkit/internals/executors';

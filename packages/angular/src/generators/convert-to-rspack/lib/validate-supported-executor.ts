@@ -1,4 +1,4 @@
-import { TargetConfiguration } from '@nx/devkit';
+import { TargetConfiguration } from '@nx/devkit/workspace';
 
 const SUPPORTED_BUILD_EXECUTORS = [
   '@angular-devkit/build-angular:browser',

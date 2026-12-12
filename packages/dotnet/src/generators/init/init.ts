@@ -2,13 +2,13 @@ import {
   addDependenciesToPackageJson,
   formatFiles,
   GeneratorCallback,
-  logger,
   readNxJson,
   runTasksInSerial,
   Tree,
   updateNxJson,
   visitNotIgnoredFiles,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
 import ignore = require('ignore');
 import { nxVersion } from '../../utils/versions';
 import { InitGeneratorSchema } from './schema';

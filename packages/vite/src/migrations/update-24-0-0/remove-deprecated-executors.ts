@@ -1,8 +1,8 @@
-import { getProjects, type Tree } from '@nx/devkit';
+import { getProjects, type Tree } from '@nx/devkit/generators';
 import {
   migrateRemovedExecutors,
   NoTargetsToMigrateError,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 
 const viteExecutors = [
   '@nx/vite:build',

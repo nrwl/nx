@@ -1,4 +1,4 @@
-import type { ExecutorContext } from '@nx/devkit';
+import type { ExecutorContext } from '@nx/devkit/executors';
 import type { Configuration } from 'webpack';
 import type { NormalizedWebpackExecutorOptions } from '../executors/webpack/schema';
 import { warnWebpackComposeHelpersDeprecation } from './deprecation';

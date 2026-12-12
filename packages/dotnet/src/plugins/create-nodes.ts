@@ -1,15 +1,15 @@
+import { CreateNodes } from '@nx/devkit/graph-plugins';
+import { logger } from '@nx/devkit/utils';
 import {
-  CreateNodes,
-  logger,
   ProjectConfiguration,
   TargetConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 import {
   ANALYZER_CANCELLED_MESSAGE,
   analyzeProjects,
   isAnalysisErrorResult,
 } from '../analyzer/analyzer-client';
-import { mergeTargetConfigurations } from '@nx/devkit/internal';
+import { mergeTargetConfigurations } from '@nx/devkit/internals/graph-plugins';
 
 export type TargetConfigurationWithName = Partial<TargetConfiguration> & {
   /**

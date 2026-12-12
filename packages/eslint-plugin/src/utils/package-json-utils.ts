@@ -1,6 +1,6 @@
-import { readJsonFile } from '@nx/devkit';
+import { readJsonFile } from '@nx/devkit/utils';
 import { existsSync } from 'fs';
-import { type PackageJson } from '@nx/devkit/internal';
+import { type PackageJson } from '@nx/devkit/internals/utils';
 
 export function getAllDependencies(
   packageJson: PackageJson

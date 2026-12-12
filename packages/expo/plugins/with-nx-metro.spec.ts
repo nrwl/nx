@@ -43,7 +43,7 @@ describe('withNxMetro', () => {
     });
 
     // with-nx-metro is `require`d, so its @nx/devkit import is on the CJS channel.
-    mockCjsModule(import.meta.url, '@nx/devkit', {
+    mockCjsModule(import.meta.url, '@nx/devkit/workspace', {
       workspaceRoot: testWorkspaceRoot,
     });
     delete require.cache[require.resolve('./with-nx-metro')];

@@ -1,4 +1,4 @@
-import { logger } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
 
 // TODO(v25): Delete @nx/module-federation (NXC-5165). It only ships so `nx migrate` can run its v24 migrations.
 const REMOVED_MESSAGE =

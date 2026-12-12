@@ -1,4 +1,4 @@
-import { type CreateNodesContext } from '@nx/devkit';
+import { type CreateNodesContext } from '@nx/devkit/graph-plugins';
 import { createNodesV2 } from './plugin';
 import { mockCjsModule, TempFs } from '@nx/devkit/internal-testing-utils';
 
@@ -7,8 +7,8 @@ const loadConfigFile = vi.fn();
 mockCjsModule(import.meta.url, 'rollup/loadConfigFile', { loadConfigFile });
 
 // Mock getPackageManagerCommand to ensure consistent test environment
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/workspace')),
   getPackageManagerCommand: vi.fn(() => ({
     exec: 'npx',
   })),

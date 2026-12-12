@@ -1,4 +1,4 @@
-import { logger } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
 
 // Helper behavior was removed in v24; exports remain only as inert stubs.
 // Keep their exports loadable so old configs do not block graph creation.

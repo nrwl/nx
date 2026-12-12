@@ -5,13 +5,13 @@ import {
   visitNotIgnoredFiles,
   type StringChange,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import {
   hasParseErrors,
   withSourceFileChecker,
   type SourceFileChecker,
   type TypescriptAst,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/js';
 import { ensureTypescript } from '@nx/js/internal';
 import type {
   CallExpression,

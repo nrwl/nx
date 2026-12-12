@@ -1,10 +1,10 @@
 import {
   addProjectConfiguration,
-  NxJsonConfiguration,
   Tree,
   updateJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { NxJsonConfiguration } from '@nx/devkit/workspace';
 import { mockCjsModule } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 

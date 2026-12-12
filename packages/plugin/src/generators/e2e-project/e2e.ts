@@ -1,17 +1,10 @@
-import {
-  determineProjectNameAndRootOptions,
-  type PackageJson,
-} from '@nx/devkit/internal';
+import { determineProjectNameAndRootOptions } from '@nx/devkit/internals/generators';
+import { type PackageJson } from '@nx/devkit/internals/utils';
 import {
   addProjectConfiguration,
-  detectPackageManager,
   ensurePackage,
   formatFiles,
   generateFiles,
-  getPackageManagerCommand,
-  joinPathFragments,
-  names,
-  offsetFromRoot,
   readJson,
   readProjectConfiguration,
   runTasksInSerial,
@@ -20,8 +13,13 @@ import {
   updateProjectConfiguration,
   writeJson,
   type GeneratorCallback,
+} from '@nx/devkit/generators';
+import {
+  detectPackageManager,
+  getPackageManagerCommand,
   type ProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { joinPathFragments, names, offsetFromRoot } from '@nx/devkit/utils';
 import type { LinterType } from '@nx/js';
 import {
   addPropertyToJestConfig,

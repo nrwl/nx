@@ -2,15 +2,17 @@ import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
 import {
   getPackageManagerCommand,
-  getProjects,
   type NxJsonConfiguration,
-  output,
+} from '@nx/devkit/workspace';
+import {
+  getProjects,
   readJson,
   readProjectConfiguration,
   Tree,
   updateJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { output } from '@nx/devkit/utils';
 import { withPnpm } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { libraryGenerator } from './library';

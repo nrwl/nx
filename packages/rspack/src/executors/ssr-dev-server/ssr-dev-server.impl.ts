@@ -1,10 +1,10 @@
-import { combineAsyncIterables } from '@nx/devkit/internal';
+import { combineAsyncIterables } from '@nx/devkit/internals/utils';
 import {
   ExecutorContext,
   parseTargetString,
   readTargetOptions,
   runExecutor,
-} from '@nx/devkit';
+} from '@nx/devkit/executors';
 import * as pc from 'picocolors';
 
 import { warnRspackSsrDevServerExecutorDeprecation } from '../../utils/deprecation';

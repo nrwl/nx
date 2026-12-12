@@ -1,16 +1,12 @@
+import { ensureTypescript, tsquery } from '@nx/devkit/internals/utils';
+import { printNodeUpdate, type TypescriptAst } from '@nx/devkit/internals/js';
 import {
-  ensureTypescript,
-  printNodeUpdate,
   processTargetOutputs,
   toProjectRelativePath,
-  tsquery,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
-import {
-  parseTargetString,
-  type TargetConfiguration,
-  type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/internals/generators';
+import { parseTargetString } from '@nx/devkit/executors';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
+import { type Tree } from '@nx/devkit/generators';
 import { basename, resolve } from 'path';
 import type {
   ObjectLiteralExpression,

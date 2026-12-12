@@ -1,11 +1,9 @@
+import { logger, normalizePath, readJsonFile } from '@nx/devkit/utils';
 import {
-  logger,
-  normalizePath,
   type ProjectGraph,
   readCachedProjectGraph,
-  readJsonFile,
-  workspaceRoot,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { isAbsolute, resolve } from 'path';
 import {
   calculateProjectBuildableDependencies,
@@ -41,7 +39,8 @@ const json = require('@rollup/plugin-json');
 
 // Use our inlined postcss plugin instead of external rollup-plugin-postcss
 import { postcss } from '../postcss';
-import { tsEnums, PackageJson } from '@nx/devkit/internal';
+import { tsEnums } from '@nx/devkit/internals/js';
+import { PackageJson } from '@nx/devkit/internals/utils';
 
 const fileExtensions = ['.js', '.jsx', '.ts', '.tsx'];
 

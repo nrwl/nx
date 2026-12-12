@@ -1,22 +1,22 @@
+import type {
+  CreateNodes,
+  NxJsonConfiguration,
+  PluginConfiguration,
+  TargetConfiguration,
+  TargetDefaultArrayEntry,
+  TargetDefaultEntry,
+  TargetDefaultFilter,
+  TargetDefaults,
+  TargetDefaultValue,
+  Tree,
+} from 'nx/src/devkit-exports';
 import {
-  type CreateNodes,
-  type NxJsonConfiguration,
-  type PluginConfiguration,
-  type TargetConfiguration,
-  type TargetDefaultArrayEntry,
-  type TargetDefaultEntry,
-  type TargetDefaultFilter,
-  type TargetDefaults,
-  type TargetDefaultValue,
-  type Tree,
   getProjects,
   readNxJson,
   updateNxJson,
-} from 'nx/src/devkit-exports';
-import {
-  findMatchingProjects,
-  readTargetDefaultsForTarget as readTargetDefaultsForTargetFromNx,
-} from 'nx/src/devkit-internals';
+} from '../nx/devkit-exports/generators';
+import { findMatchingProjects } from '../nx/devkit-internals/project-graph';
+import { readTargetDefaultsForTarget as readTargetDefaultsForTargetFromNx } from '../nx/devkit-internals/graph-plugins';
 import { matchPluginFiles } from '../utils/match-plugin-files';
 
 /**

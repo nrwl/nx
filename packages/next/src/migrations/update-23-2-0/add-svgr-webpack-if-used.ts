@@ -1,9 +1,9 @@
 import {
   addDependenciesToPackageJson,
   getProjects,
-  joinPathFragments,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { svgrWebpackVersion } from '../../utils/versions';
 
 // The Nx 22 `add-svgr-to-next-config` migration inlined a `withSvgr` helper

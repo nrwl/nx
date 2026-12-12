@@ -1,5 +1,6 @@
-import type { ExecutorContext } from '@nx/devkit';
-import { joinPathFragments, parseTargetString, runExecutor } from '@nx/devkit';
+import type { ExecutorContext } from '@nx/devkit/executors';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { parseTargetString, runExecutor } from '@nx/devkit/executors';
 import {
   calculateProjectBuildableDependencies,
   createTmpTsConfig,

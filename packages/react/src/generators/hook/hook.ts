@@ -1,8 +1,8 @@
 import {
   determineArtifactNameAndDirectoryOptions,
   type FileExtensionType,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
+import { type TypescriptAst } from '@nx/devkit/internals/js';
 import { assertSupportedReactVersion } from '../../utils/assert-supported-react-version';
 // TODO(jack): Remove inline renderHook function when RTL releases with its own version
 import {
@@ -10,11 +10,9 @@ import {
   formatFiles,
   generateFiles,
   readProjectConfiguration,
-  joinPathFragments,
-  logger,
-  names,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, logger, names } from '@nx/devkit/utils';
 import { ensureTypescript, getProjectType } from '@nx/js/internal';
 import { join } from 'path';
 import { addImport } from '../../utils/ast-utils';

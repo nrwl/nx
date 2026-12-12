@@ -1,15 +1,14 @@
+import { normalizePath } from '@nx/devkit/utils';
+import { readNxJson, type Tree } from '@nx/devkit/generators';
 import {
-  normalizePath,
-  readNxJson,
   type ProjectConfiguration,
   type TargetConfiguration,
-  type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 import {
   mergeTargetConfigurations,
-  readApplicableTargetDefaults,
   resolveNxTokensInOptions,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/graph-plugins';
+import { readApplicableTargetDefaults } from '@nx/devkit/internals/generators';
 import { join, relative, resolve } from 'node:path';
 import * as posix from 'node:path/posix';
 import type { NgPackagrTargetDeclaration } from './project';

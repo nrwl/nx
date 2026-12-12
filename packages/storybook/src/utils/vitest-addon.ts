@@ -3,18 +3,20 @@ import {
   ChangeType,
   ensurePackage,
   getDependencyVersionFromPackageJson,
-  joinPathFragments,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import {
   getResolvedPackageVersion,
   getSatisfyingInstalledPackageVersion,
+  tsquery,
+} from '@nx/devkit/internals/utils';
+import {
   hasParseErrors,
   type SourceFileChecker,
   type SourceFileSymbol,
-  tsquery,
   withSourceFileChecker,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/js';
 import { ensureTypescript } from '@nx/js/internal';
 import type {
   Expression,

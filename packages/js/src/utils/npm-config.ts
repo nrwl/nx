@@ -1,7 +1,8 @@
 import { existsSync } from 'fs';
 import { join, relative } from 'path';
-import { detectPackageManager } from '@nx/devkit';
-import { PackageJson, safeSpawn } from '@nx/devkit/internal';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import { PackageJson } from '@nx/devkit/internals/utils';
+import { safeSpawn } from '@nx/devkit/internals/executors';
 
 export async function parseRegistryOptions(
   cwd: string,

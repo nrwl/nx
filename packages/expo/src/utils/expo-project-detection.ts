@@ -1,5 +1,6 @@
-import { Tree, joinPathFragments } from '@nx/devkit';
-import { loadConfigFile } from '@nx/devkit/internal';
+import { Tree } from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { loadConfigFile } from '@nx/devkit/internals/graph-plugins';
 
 export interface ExpoProjectDetectionResult {
   isExpo: boolean;

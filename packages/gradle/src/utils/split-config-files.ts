@@ -1,5 +1,5 @@
 import { basename, dirname } from 'node:path';
-import { combineGlobPatterns } from '@nx/devkit/internal';
+import { combineGlobPatterns } from '@nx/devkit/internals/utils';
 
 export const GRADLE_BUILD_FILES = new Set(['build.gradle', 'build.gradle.kts']);
 export const GRADLEW_FILES = new Set(['gradlew', 'gradlew.bat']);

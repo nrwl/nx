@@ -1,13 +1,13 @@
 import {
   formatFiles,
   getProjects,
-  joinPathFragments,
   readJson,
   readNxJson,
   type Tree,
   updateNxJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 
 // Generators that declared `setParserOptionsProject` in Nx 23 and still exist in Nx 24.
 const GENERATORS: Record<string, string[]> = {

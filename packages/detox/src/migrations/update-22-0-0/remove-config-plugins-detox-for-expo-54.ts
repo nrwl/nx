@@ -1,4 +1,5 @@
-import { Tree, updateJson, logger, readJson, formatFiles } from '@nx/devkit';
+import { Tree, updateJson, readJson, formatFiles } from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
 import { clean, coerce, major } from 'semver';
 
 /**

@@ -2,7 +2,7 @@ import {
   detectPackageManager,
   getPackageManagerCommand,
   workspaceRoot,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 import { spawnSync } from 'node:child_process';
 
 const allowBuildFlag = '--allow-build=esbuild';

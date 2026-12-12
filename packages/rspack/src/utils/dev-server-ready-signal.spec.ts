@@ -11,7 +11,7 @@ const devkit = vi.hoisted(() => ({
   emitReadySignal: vi.fn(() => true),
 }));
 // The signal helpers are required lazily, which `vi.mock` cannot reach
-mockCjsModule(import.meta.url, '@nx/devkit', devkit);
+mockCjsModule(import.meta.url, '@nx/devkit/executors', devkit);
 
 describe('applyDevServerReadySignal', () => {
   beforeEach(() => {

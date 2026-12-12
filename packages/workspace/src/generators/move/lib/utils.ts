@@ -1,4 +1,4 @@
-import { normalizePath } from '@nx/devkit';
+import { normalizePath } from '@nx/devkit/utils';
 
 /**
  * Normalizes slashes (removes duplicates)

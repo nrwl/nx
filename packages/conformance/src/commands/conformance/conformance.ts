@@ -1,17 +1,14 @@
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
 import {
-  createProjectGraphAsync,
   type NxConformanceConfiguration,
-  output,
   workspaceRoot,
-  writeJsonFile,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { output, writeJsonFile } from '@nx/devkit/utils';
 import { join } from 'node:path';
-import {
-  flushChanges,
-  handleErrors,
-  readFileMapCache,
-  readNxJsonFromDisk,
-} from '@nx/devkit/internal';
+import { flushChanges } from '@nx/devkit/internals/generators';
+import { handleErrors } from '@nx/devkit/internals/utils';
+import { readFileMapCache } from '@nx/devkit/internals/project-graph';
+import { readNxJsonFromDisk } from '@nx/devkit/internals/workspace';
 import * as pc from 'picocolors';
 import {
   convertToWritable,

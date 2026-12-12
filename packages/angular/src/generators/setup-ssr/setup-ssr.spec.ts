@@ -1,14 +1,14 @@
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
+import { joinPathFragments } from '@nx/devkit/utils';
+import { NxJsonConfiguration } from '@nx/devkit/workspace';
 import {
-  joinPathFragments,
-  NxJsonConfiguration,
   readJson,
   readProjectConfiguration,
   updateJson,
   Tree,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import {
   angularDevkitVersion,
@@ -20,7 +20,7 @@ import {
 } from '../../utils/versions';
 import { generateTestApplication } from '../utils/testing';
 import { setupSsr } from './setup-ssr';
-import { PackageJson } from '@nx/devkit/internal';
+import { PackageJson } from '@nx/devkit/internals/utils';
 
 function readProjectWithTargets(tree: Tree, projectName: string) {
   const project = readProjectConfiguration(tree, projectName);

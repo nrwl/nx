@@ -1,24 +1,21 @@
+import { detectPackageManager, workspaceRoot } from '@nx/devkit/workspace';
+import { type ExecutorContext, parseTargetString } from '@nx/devkit/executors';
+import { logger, readJsonFile } from '@nx/devkit/utils';
 import {
-  detectPackageManager,
-  type ExecutorContext,
-  logger,
-  parseTargetString,
   type ProjectGraph,
   type ProjectGraphProjectNode,
-  readJsonFile,
-  workspaceRoot,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
 import {
   dropEmptyPeerDependencySections,
-  getCatalogManager,
   getWorkspacePackagesFromGraph,
   hasTextBunLockfile,
-  interpolate,
   movePeerDependencyToDependencies,
   relocatePrunedLocalPathSpec,
   resolveWorkspaceModuleDependency,
   warnUnshippableLocalPathSpec,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/js';
+import { getCatalogManager } from '@nx/devkit/internals/workspace';
+import { interpolate } from '@nx/devkit/internals/executors';
 import { type CopyWorkspaceModulesOptions } from './schema';
 import {
   cpSync,

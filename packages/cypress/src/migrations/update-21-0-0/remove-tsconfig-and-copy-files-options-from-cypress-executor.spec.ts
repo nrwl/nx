@@ -5,11 +5,13 @@ import {
   readJson,
   readProjectConfiguration,
   updateJson,
+  type Tree,
+} from '@nx/devkit/generators';
+import {
   type NxJsonConfiguration,
   type ProjectConfiguration,
   type TargetDefaults,
-  type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migration from './remove-tsconfig-and-copy-files-options-from-cypress-executor';
 

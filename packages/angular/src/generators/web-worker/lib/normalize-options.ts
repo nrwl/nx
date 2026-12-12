@@ -1,10 +1,7 @@
 import type { WebWorkerGeneratorOptions } from '../schema';
-import type { Tree } from '@nx/devkit';
-import {
-  getProjects,
-  joinPathFragments,
-  readProjectConfiguration,
-} from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { getProjects, readProjectConfiguration } from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 
 export function normalizeOptions(
   tree: Tree,

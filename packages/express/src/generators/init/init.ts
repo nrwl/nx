@@ -5,7 +5,7 @@ import {
   removeDependenciesFromPackageJson,
   runTasksInSerial,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { assertSupportedExpressVersion } from '../../utils/assert-supported-express-version';
 import { nxVersion, versions } from '../../utils/versions';
 import type { Schema } from './schema';

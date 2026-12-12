@@ -1,4 +1,4 @@
-import { getInstalledPackageVersion } from '@nx/devkit/internal';
+import { getInstalledPackageVersion } from '@nx/devkit/internals/utils';
 import { major } from 'semver';
 
 export type VersionInfo = { major: number; version: string };

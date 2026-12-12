@@ -1,8 +1,8 @@
-import type { Tree } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
 import {
   parseTsConfigContent,
   readTsConfigWithoutFiles,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/js';
 import { dirname } from 'path';
 import type { CompilerOptions } from 'typescript';
 import { createTreeParseConfigHost } from './ts-config';

@@ -1,10 +1,9 @@
+import { joinPathFragments, logger } from '@nx/devkit/utils';
 import {
-  joinPathFragments,
-  logger,
   readProjectConfiguration,
   updateJson,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { readTsConfig } from '@nx/js';
 import { posix } from 'path';
 import type { NormalizedJestProjectSchema } from '../schema';

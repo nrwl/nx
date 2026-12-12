@@ -148,7 +148,7 @@ vi.mock('@nx/js', () => ({
   }),
 }));
 
-import { readJson, Tree, writeJson } from '@nx/devkit';
+import { readJson, Tree, writeJson } from '@nx/devkit/generators';
 import { createTree } from '@nx/devkit/testing';
 
 import preset from './preset';

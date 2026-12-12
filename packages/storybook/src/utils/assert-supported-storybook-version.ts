@@ -1,5 +1,5 @@
-import { type Tree } from '@nx/devkit';
-import { assertSupportedPackageVersion } from '@nx/devkit/internal';
+import { type Tree } from '@nx/devkit/generators';
+import { assertSupportedPackageVersion } from '@nx/devkit/internals/utils';
 import { minSupportedStorybookVersion } from './versions';
 
 export function assertSupportedStorybookVersion(tree: Tree): void {

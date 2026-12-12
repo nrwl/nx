@@ -1,6 +1,6 @@
-import { Tree } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { tsquery } from '@nx/devkit/internal';
+import { tsquery } from '@nx/devkit/internals/utils';
 import {
   buildOption,
   buildOptionObject,

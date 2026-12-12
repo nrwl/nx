@@ -1,6 +1,6 @@
-import { names } from '@nx/devkit';
-import type { Tree } from '@nx/devkit';
-import type { AggregatedLog } from '@nx/devkit/internal';
+import { names } from '@nx/devkit/utils';
+import type { Tree } from '@nx/devkit/generators';
+import type { AggregatedLog } from '@nx/devkit/internals/generators';
 
 export function processRunOptions(
   _tree: Tree,

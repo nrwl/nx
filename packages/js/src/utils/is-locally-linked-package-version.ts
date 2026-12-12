@@ -1,4 +1,4 @@
-import { detectPackageManager, PackageManager } from '@nx/devkit';
+import { detectPackageManager, PackageManager } from '@nx/devkit/workspace';
 // import { lt } from 'semver';
 
 let pm: PackageManager | undefined;

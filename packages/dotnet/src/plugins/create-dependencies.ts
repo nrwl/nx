@@ -2,14 +2,14 @@ import {
   CreateDependencies,
   DependencyType,
   RawProjectGraphDependency,
-} from '@nx/devkit';
+} from '@nx/devkit/graph-plugins';
 
 import { DotNetPluginOptions } from './create-nodes';
 import {
   readCachedAnalysisResult,
   isAnalysisErrorResult,
 } from '../analyzer/analyzer-client';
-import { createProjectRootMappingsFromProjectConfigurations } from '@nx/devkit/internal';
+import { createProjectRootMappingsFromProjectConfigurations } from '@nx/devkit/internals/project-graph';
 
 export const createDependencies: CreateDependencies<
   DotNetPluginOptions

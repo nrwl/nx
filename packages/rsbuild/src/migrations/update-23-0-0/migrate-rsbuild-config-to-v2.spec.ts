@@ -1,5 +1,5 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { type Tree } from '@nx/devkit';
+import { type Tree } from '@nx/devkit/generators';
 import migrateRsbuildConfigToV2, {
   dropRemoveMomentLocale,
   groupProxyEventHandlers,

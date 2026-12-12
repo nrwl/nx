@@ -1,22 +1,28 @@
 import {
   calculateHashesForCreateNodes,
   PluginCache,
+} from '@nx/devkit/internals/graph-plugins';
+import {
   hashObject,
   combineGlobPatterns,
-  globWithWorkspaceContext,
   quoteShellArg,
-  workspaceDataDirectory,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/utils';
 import {
-  escapeGlob,
+  globWithWorkspaceContext,
+  workspaceDataDirectory,
+} from '@nx/devkit/internals/workspace';
+import { escapeGlob } from '@nx/devkit/utils';
+import {
   CreateNodesContext,
   createNodesFromFiles,
   CreateNodesResult,
   CreateNodes,
+} from '@nx/devkit/graph-plugins';
+import {
   detectPackageManager,
   getPackageManagerCommand,
   TargetConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 import { getLockFileName, getRootTsConfigFileName } from '@nx/js';
 import {
   walkTsconfigExtendsChain,

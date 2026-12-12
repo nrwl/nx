@@ -1,14 +1,14 @@
 import type { Mock } from 'vitest';
 import { getInstalledCypressMajorVersion } from '@nx/cypress/internal';
+import { DependencyType } from '@nx/devkit/graph-plugins';
+import { ProjectGraph } from '@nx/devkit/project-graph';
 import {
-  DependencyType,
-  ProjectGraph,
   readJson,
   readProjectConfiguration,
   Tree,
   updateJson,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { mockCjsModule } from '@nx/devkit/internal-testing-utils';
 import { createRequire } from 'module';
@@ -22,8 +22,8 @@ const mocks = vi.hoisted(() => ({
   createProjectGraphAsync: vi.fn().mockImplementation(async () => projectGraph),
   getInstalledCypressMajorVersion: vi.fn(),
 }));
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
   createProjectGraphAsync: mocks.createProjectGraphAsync,
 }));
 vi.mock('@nx/cypress/internal', async () => ({
@@ -33,8 +33,8 @@ vi.mock('@nx/cypress/internal', async () => ({
 // The generator `require`s @nx/cypress/internal, which reaches @nx/devkit on
 // the CJS channel; register devkit first so cypress loads the mocked copy.
 const cjsRequire = createRequire(import.meta.url);
-mockCjsModule(import.meta.url, '@nx/devkit', {
-  ...cjsRequire('@nx/devkit'),
+mockCjsModule(import.meta.url, '@nx/devkit/project-graph', {
+  ...cjsRequire('@nx/devkit/project-graph'),
   createProjectGraphAsync: mocks.createProjectGraphAsync,
 });
 mockCjsModule(import.meta.url, '@nx/cypress/internal', {

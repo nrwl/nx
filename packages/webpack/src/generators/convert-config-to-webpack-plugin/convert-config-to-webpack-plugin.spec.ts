@@ -1,9 +1,9 @@
+import { ProjectConfiguration } from '@nx/devkit/workspace';
 import {
-  ProjectConfiguration,
   Tree,
   addProjectConfiguration,
   readProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import convertConfigToWebpackPluginGenerator from './convert-config-to-webpack-plugin';
 

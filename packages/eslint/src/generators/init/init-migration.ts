@@ -1,13 +1,12 @@
 import {
   addDependenciesToPackageJson,
   GeneratorCallback,
-  joinPathFragments,
-  offsetFromRoot,
-  ProjectConfiguration,
   Tree,
   updateJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, offsetFromRoot } from '@nx/devkit/utils';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
 import { dirname, extname } from 'path';
 import {
   determineEslintConfigFormat,

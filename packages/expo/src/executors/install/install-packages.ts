@@ -1,4 +1,5 @@
-import { ExecutorContext, names, readJsonFile } from '@nx/devkit';
+import { ExecutorContext } from '@nx/devkit/executors';
+import { names, readJsonFile } from '@nx/devkit/utils';
 
 import { ExpoInstallOptions } from './schema';
 import { join } from 'path';

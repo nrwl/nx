@@ -1,22 +1,24 @@
 import {
   forEachExecutorOptions,
   updateTargetDefault,
-  interpolate,
   readTargetDefaultsForTarget,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
+import { interpolate } from '@nx/devkit/internals/executors';
+import { type TypescriptAst } from '@nx/devkit/internals/js';
 import {
   formatFiles,
-  logger,
   readNxJson,
   readProjectConfiguration,
-  type NxJsonConfiguration,
-  type ProjectConfiguration,
-  type TargetConfiguration,
   type Tree,
   updateNxJson,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
+import {
+  type NxJsonConfiguration,
+  type ProjectConfiguration,
+  type TargetConfiguration,
+} from '@nx/devkit/workspace';
 import { ensureTypescript } from '@nx/js/internal';
 import { posix } from 'path';
 import type * as ts from 'typescript';

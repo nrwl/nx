@@ -1,11 +1,12 @@
-import { globAsync, readJson, type Tree, workspaceRoot } from '@nx/devkit';
+import { globAsync, readJson, type Tree } from '@nx/devkit/generators';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { dirname } from 'node:path/posix';
 import {
   getPackageManagerWorkspacesPatterns,
   isProjectIncludedInPackageManagerWorkspaces,
   isUsingPackageManagerWorkspaces,
 } from '../package-manager-workspaces';
-import { FsTree } from '@nx/devkit/internal';
+import { FsTree } from '@nx/devkit/internals/generators';
 
 /**
  * The TS solution setup requires:

@@ -1,10 +1,7 @@
-import type { TargetConfiguration, Tree } from '@nx/devkit';
-import {
-  joinPathFragments,
-  offsetFromRoot,
-  updateJson,
-  updateProjectConfiguration,
-} from '@nx/devkit';
+import type { TargetConfiguration } from '@nx/devkit/workspace';
+import type { Tree } from '@nx/devkit/generators';
+import { joinPathFragments, offsetFromRoot } from '@nx/devkit/utils';
+import { updateJson, updateProjectConfiguration } from '@nx/devkit/generators';
 import { getRootTsConfigPathInTree } from '@nx/js';
 import { basename } from 'path';
 import type { GeneratorOptions } from '../../schema';

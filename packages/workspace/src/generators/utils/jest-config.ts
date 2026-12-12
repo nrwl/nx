@@ -1,4 +1,5 @@
-import { joinPathFragments, type Tree } from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { type Tree } from '@nx/devkit/generators';
 
 export function findRootJestConfig(tree: Tree): string | null {
   if (tree.exists('jest.config.js')) {

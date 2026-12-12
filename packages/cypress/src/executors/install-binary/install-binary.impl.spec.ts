@@ -1,22 +1,20 @@
-import { logger, type ExecutorContext } from '@nx/devkit';
-import {
-  FileLock,
-  openUserLock,
-  runCommandsExecutor,
-} from '@nx/devkit/internal';
+import { logger } from '@nx/devkit/utils';
+import { type ExecutorContext } from '@nx/devkit/executors';
+import { FileLock, openUserLock } from '@nx/devkit/internals/utils';
+import { runCommandsExecutor } from '@nx/devkit/internals/executors';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import installBinaryExecutor from './install-binary.impl';
 
-vi.mock('@nx/devkit/internal', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@nx/devkit/internal')>();
-  return {
-    ...actual,
-    openUserLock: vi.fn(),
-    runCommandsExecutor: vi.fn(),
-  };
-});
+vi.mock('@nx/devkit/internals/utils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nx/devkit/internals/utils')>()),
+  openUserLock: vi.fn(),
+}));
+vi.mock('@nx/devkit/internals/executors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nx/devkit/internals/executors')>()),
+  runCommandsExecutor: vi.fn(),
+}));
 
 const CYPRESS_ENV = [
   'CYPRESS_RUN_BINARY',

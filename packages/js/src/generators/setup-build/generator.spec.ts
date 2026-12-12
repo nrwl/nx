@@ -6,7 +6,7 @@ import {
   readProjectConfiguration,
   Tree,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 
 import { setupBuildGenerator } from './generator';
 

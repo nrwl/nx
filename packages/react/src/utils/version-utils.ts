@@ -1,9 +1,9 @@
 import {
   type Tree,
-  createProjectGraphAsync,
   getDependencyVersionFromPackageJson,
-} from '@nx/devkit';
-import { getInstalledPackageVersionFromGraph } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
+import { getInstalledPackageVersionFromGraph } from '@nx/devkit/internals/utils';
 import { clean, coerce, major } from 'semver';
 import {
   reactDomV18Version,

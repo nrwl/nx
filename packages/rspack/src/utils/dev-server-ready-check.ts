@@ -1,13 +1,15 @@
 import {
   getForwardedArgs,
-  getInstalledPackageVersion,
   getServerAddress,
   parseCacArgs,
-  readModulePackageJson,
   resolveStartupHost,
   runReadyCheck,
   type ServerAddress,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/executors';
+import {
+  getInstalledPackageVersion,
+  readModulePackageJson,
+} from '@nx/devkit/internals/utils';
 import type { Configuration } from '@rspack/core';
 import { existsSync } from 'fs';
 import { dirname, extname, resolve } from 'path';

@@ -2,11 +2,11 @@ export {
   createProjectGraphAsync,
   readCachedProjectGraph,
   readProjectsConfigurationFromProjectGraph,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
 export {
   buildProjectGraphAndSourceMapsWithoutDaemon,
   createProjectGraphAndSourceMapsAsync,
   handleProjectGraphError,
   preventRecursionInGraphConstruction,
   readCachedProjectConfiguration,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/project-graph';

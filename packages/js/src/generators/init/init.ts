@@ -1,4 +1,4 @@
-import { detectFormatterInTree } from '@nx/devkit/internal';
+import { detectFormatterInTree } from '@nx/devkit/internals/generators';
 import {
   addDependenciesToPackageJson,
   ensurePackage,
@@ -8,7 +8,7 @@ import {
   readJson,
   runTasksInSerial,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { join } from 'path';
 import { assertSupportedTypescriptVersion } from '../../utils/assert-supported-typescript-version';
 import { addTypescriptPlugin } from '../../utils/typescript/add-typescript-plugin';

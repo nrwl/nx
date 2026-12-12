@@ -1,11 +1,7 @@
-import { Tree } from '@nx/devkit';
-import {
-  AggregatedLog,
-  ensureTypescript,
-  tsquery,
-  printNodeUpdate,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
+import { Tree } from '@nx/devkit/generators';
+import { AggregatedLog } from '@nx/devkit/internals/generators';
+import { ensureTypescript, tsquery } from '@nx/devkit/internals/utils';
+import { printNodeUpdate, type TypescriptAst } from '@nx/devkit/internals/js';
 import type { Node, ObjectLiteralExpression } from 'typescript';
 import { findNextConfigPath } from './utils';
 

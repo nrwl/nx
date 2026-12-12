@@ -4,9 +4,9 @@ import {
   readNxJson,
   updateNxJson,
   updateProjectConfiguration,
-  type TargetConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
 import { allTargetOptions } from '../../utils/targets';
 
 // Application builders whose SSR `experimentalPlatform` option Angular v22

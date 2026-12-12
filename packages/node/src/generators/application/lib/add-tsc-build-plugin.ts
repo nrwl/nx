@@ -1,11 +1,7 @@
-import {
-  type ExpandedPluginConfiguration,
-  joinPathFragments,
-  readNxJson,
-  type Tree,
-  updateNxJson,
-} from '@nx/devkit';
-import { findMatchingConfigFiles } from '@nx/devkit/internal';
+import { type ExpandedPluginConfiguration } from '@nx/devkit/workspace';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { readNxJson, type Tree, updateNxJson } from '@nx/devkit/generators';
+import { findMatchingConfigFiles } from '@nx/devkit/internals/graph-plugins';
 
 const tsPlugin = '@nx/js/typescript';
 const appBuildConfigName = 'tsconfig.app.json';

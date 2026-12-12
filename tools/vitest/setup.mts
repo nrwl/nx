@@ -199,12 +199,15 @@ const emptyProjectGraphAndMaps = {
   });
 
   register('nx/src/project-graph/project-graph', graphPatch);
-  register('@nx/devkit', (actual) => ({
-    ...graphPatch(actual),
-    // Resolve through the hook above, which finds this repo's source, rather
-    // than installing the package into a temp dir.
+  // Resolve through the hook above, which finds this repo's source, rather
+  // than installing the package into a temp dir.
+  const ensurePackagePatch = (actual: any) => ({
+    ...actual,
     ensurePackage: (pkg: string) => require(pkg),
-  }));
+  });
+  register('@nx/devkit', (actual) => ensurePackagePatch(graphPatch(actual)));
+  register('@nx/devkit/project-graph', graphPatch);
+  register('@nx/devkit/generators', ensurePackagePatch);
 
   Module._load = function (request: string, parent: any, isMain: boolean) {
     if (patches.size) {
@@ -242,12 +245,36 @@ vi.doMock('@nx/devkit', async () => ({
    */
   ensurePackage: vi.fn((pkg: string) => require(pkg)),
 }));
+vi.doMock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
+  createProjectGraphAsync: vi.fn(async () => emptyProjectGraph),
+}));
+vi.doMock('@nx/devkit/generators', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/generators')),
+  ensurePackage: vi.fn((pkg: string) => require(pkg)),
+}));
 
 /**
- * A spec's own `vi.mock('@nx/devkit')` (e.g. via `mock-project-graph`) replaces
+ * A spec's own `vi.mock('@nx/devkit')` or `vi.mock('@nx/devkit/generators')` replaces
  * the mock above and spreads the real module, so also mock `ensurePackage`
  * where it is defined; otherwise it installs packages into a temp dir.
  */
+/**
+ * devkit's `src/nx` shims `require` the nx topic files natively, which loads a
+ * second copy of nx that spec mocks never reach. Serve them from vitest's
+ * module graph so a spec mocks the topic file the shim stands in for.
+ */
+for (const kind of ['devkit-exports', 'devkit-internals']) {
+  const shimDir = path.join(realWorkspaceRoot, 'packages/devkit/src/nx', kind);
+  for (const shim of fs.readdirSync(shimDir)) {
+    const topic = shim.replace(/\.ts$/, '');
+    vi.doMock(
+      path.join(shimDir, shim),
+      () => import(`nx/src/${kind}/${topic}`)
+    );
+  }
+}
+
 const devkitPackageJsonPath = path.join(
   realWorkspaceRoot,
   'packages/devkit/src/utils/package-json.ts'

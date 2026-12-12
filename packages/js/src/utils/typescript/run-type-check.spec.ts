@@ -1,4 +1,4 @@
-import { getTypescriptBackend } from '@nx/devkit/internal';
+import { getTypescriptBackend } from '@nx/devkit/internals/js';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { type WatchListener, watch as fsWatch } from 'fs';
 import {

@@ -1,11 +1,11 @@
-import { addPlugin } from '@nx/devkit/internal';
+import { addPlugin } from '@nx/devkit/internals/generators';
 import {
   addDependenciesToPackageJson,
-  createProjectGraphAsync,
   formatFiles,
   GeneratorCallback,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
 import {
   nxVersion,
   rollupVersion,

@@ -4,14 +4,11 @@ import {
   processTargetOutputs,
   toProjectRelativePath,
   type InferredTargetConfiguration,
-} from '@nx/devkit/internal';
-import {
-  createProjectGraphAsync,
-  formatFiles,
-  logger,
-  type TargetConfiguration,
-  type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/internals/generators';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
+import { formatFiles, type Tree } from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
 import { createNodesV2, type CypressPluginOptions } from '../../plugins/plugin';
 import { assertSupportedCypressVersion } from '../../utils/assert-supported-cypress-version';
 import { addBuildTargetToComponentTestingPreset } from './lib/add-build-target-to-ct-preset';

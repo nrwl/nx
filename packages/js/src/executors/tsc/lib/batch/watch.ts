@@ -1,7 +1,7 @@
-import { logger } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
 import { join } from 'path';
 import type { TaskInfo } from './types';
-import { daemonClient } from '@nx/devkit/internal';
+import { daemonClient } from '@nx/devkit/internals/project-graph';
 
 export async function watchTaskProjectsPackageJsonFileChanges(
   taskInfos: TaskInfo[],

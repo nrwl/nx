@@ -1,13 +1,15 @@
+import type {
+  ProjectGraphProjectNode,
+  TargetConfiguration,
+  TargetDefaultArrayEntry,
+  TargetDefaults,
+  Tree,
+} from 'nx/src/devkit-exports';
 import {
   getProjects,
   readNxJson,
   updateProjectConfiguration,
-  type ProjectGraphProjectNode,
-  type TargetConfiguration,
-  type TargetDefaultArrayEntry,
-  type TargetDefaults,
-  type Tree,
-} from 'nx/src/devkit-exports';
+} from '../nx/devkit-exports/generators';
 import { formatFiles } from './format-files';
 import { readTargetDefaultsForTarget } from './target-defaults-utils';
 

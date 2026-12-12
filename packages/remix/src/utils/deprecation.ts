@@ -1,4 +1,4 @@
-import { logger } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
 
 // TODO(v25): Remove @nx/remix entirely - the plugin (createNodes), createWatchPaths,
 // plugins/component-testing and the convert-to-inferred generator (NXC-5166).

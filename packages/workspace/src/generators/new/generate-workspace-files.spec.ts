@@ -1,11 +1,7 @@
-import * as devkit from '@nx/devkit';
-import {
-  formatFiles,
-  readJson,
-  readJsonFile,
-  type NxJsonConfiguration,
-  type Tree,
-} from '@nx/devkit';
+import * as devkit from '@nx/devkit/workspace';
+import { formatFiles, readJson, type Tree } from '@nx/devkit/generators';
+import { readJsonFile } from '@nx/devkit/utils';
+import { type NxJsonConfiguration } from '@nx/devkit/workspace';
 import { createTree } from '@nx/devkit/testing';
 import Ajv from 'ajv';
 import { Preset } from '../utils/presets';

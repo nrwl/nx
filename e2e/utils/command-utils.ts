@@ -1,9 +1,9 @@
+import { output } from '@nx/devkit/utils';
 import {
-  output,
   PackageManager,
   ProjectConfiguration,
   TargetConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 import { ChildProcess, exec, execSync, ExecSyncOptions } from 'child_process';
 import { existsSync } from 'fs-extra';
 import * as isCI from 'is-ci';

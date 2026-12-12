@@ -1,9 +1,5 @@
-import type {
-  ExecutorContext,
-  ProjectGraphProjectNode,
-  Target,
-  TaskGraph,
-} from '@nx/devkit';
+import type { ExecutorContext, Target, TaskGraph } from '@nx/devkit/executors';
+import type { ProjectGraphProjectNode } from '@nx/devkit/project-graph';
 import type {
   ExecutorOptions,
   NormalizedExecutorOptions,

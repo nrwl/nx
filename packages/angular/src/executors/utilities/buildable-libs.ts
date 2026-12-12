@@ -1,4 +1,5 @@
-import { readCachedProjectGraph, type ExecutorContext } from '@nx/devkit';
+import { readCachedProjectGraph } from '@nx/devkit/project-graph';
+import { type ExecutorContext } from '@nx/devkit/executors';
 import {
   calculateProjectDependencies,
   createTmpTsConfig,

@@ -2,9 +2,9 @@ import {
   calculateHashesForCreateNodes,
   getNamedInputs,
   PluginCache,
-  workspaceDataDirectory,
-  hashObject,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/graph-plugins';
+import { workspaceDataDirectory } from '@nx/devkit/internals/workspace';
+import { hashObject } from '@nx/devkit/internals/utils';
 import { basename, dirname, join } from 'path';
 import { readdirSync } from 'fs';
 import {
@@ -13,11 +13,13 @@ import {
   createNodesFromFiles,
   CreateNodesResultArray,
   CreateNodes,
+} from '@nx/devkit/graph-plugins';
+import {
   detectPackageManager,
   getPackageManagerCommand,
-  joinPathFragments,
   type TargetConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { getLockFileName } from '@nx/js';
 import { type RollupOptions } from 'rollup';
 import {

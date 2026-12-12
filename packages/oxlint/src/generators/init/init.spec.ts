@@ -1,15 +1,15 @@
 import type { Mock } from 'vitest';
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
 import {
-  createProjectGraphAsync,
   readJson,
   readNxJson,
   updateNxJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { FsTree } from '@nx/devkit/internal';
+import { FsTree } from '@nx/devkit/internals/generators';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { initGenerator } from './init.js';
 

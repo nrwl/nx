@@ -1,4 +1,4 @@
-import type { Tree } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 
 // An older nx - `@nx/devkit`'s peer allows one a major back - exports none of
@@ -9,8 +9,8 @@ vi.mock('../../utils/nx-formatter-internals', () => ({
   }),
 }));
 
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/generators', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/generators')),
   ensurePackage: vi.fn(),
 }));
 

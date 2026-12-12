@@ -34,6 +34,12 @@ describe.each([
       'dir'
     );
     vi.resetModules();
+    // resetModules keeps mocked modules, so re-register the shared setup's
+    // shim mock to pick up the backend for this workspace root.
+    vi.doMock(
+      '../nx/devkit-internals/js',
+      () => import('nx/src/devkit-internals/js')
+    );
     (await import('nx/src/utils/workspace-root')).setWorkspaceRoot(fs.tempDir);
     const { getTypescriptBackend } = await import('nx/src/devkit-internals');
     expect(getTypescriptBackend().kind).toBe(backendKind);

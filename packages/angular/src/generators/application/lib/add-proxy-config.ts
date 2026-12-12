@@ -1,11 +1,11 @@
-import type { Tree } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
 import type { NormalizedSchema } from './normalized-schema';
 
 import {
   readProjectConfiguration,
   updateProjectConfiguration,
   updateJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 
 export function addProxyConfig(host: Tree, options: NormalizedSchema) {
   const projectConfig = readProjectConfiguration(host, options.name);

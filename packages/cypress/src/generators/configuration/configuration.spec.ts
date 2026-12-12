@@ -2,14 +2,14 @@ import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
 import {
   addProjectConfiguration,
-  ProjectConfiguration,
   readJson,
   readProjectConfiguration,
   Tree,
   updateJson,
   updateProjectConfiguration,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { ProjectConfiguration } from '@nx/devkit/workspace';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { cypressVersion, nxVersion } from '../../utils/versions';
 import cypressE2EConfigurationGenerator from './configuration';

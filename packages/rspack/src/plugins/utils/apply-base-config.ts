@@ -1,5 +1,6 @@
 import * as path from 'path';
-import { type ExecutorContext, readJsonFile } from '@nx/devkit';
+import { type ExecutorContext } from '@nx/devkit/executors';
+import { readJsonFile } from '@nx/devkit/utils';
 import { existsSync } from 'fs';
 import { LicenseWebpackPlugin } from 'license-webpack-plugin';
 import type {

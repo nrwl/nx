@@ -3,7 +3,7 @@ import {
   removePropertyFromJestConfig,
 } from './update-config';
 import { jestConfigObject } from './functions';
-import { Tree } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
 import { createTree } from '@nx/devkit/testing';
 
 describe('Update jest.config.js', () => {

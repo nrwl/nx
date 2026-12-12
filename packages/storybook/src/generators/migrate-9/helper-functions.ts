@@ -1,17 +1,18 @@
 import {
   generateFiles,
-  getPackageManagerCommand,
-  output,
   Tree,
-  workspaceRoot,
   visitNotIgnoredFiles,
-  joinPathFragments,
   readJson,
+} from '@nx/devkit/generators';
+import {
+  getPackageManagerCommand,
+  workspaceRoot,
   detectPackageManager,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { output, joinPathFragments } from '@nx/devkit/utils';
 import { readFileSync } from 'fs';
 import { dirname, join } from 'path';
-import { fileExists, type PackageJson } from '@nx/devkit/internal';
+import { fileExists, type PackageJson } from '@nx/devkit/internals/utils';
 
 export function onlyShowGuide(storybookProjects: {
   [key: string]: {

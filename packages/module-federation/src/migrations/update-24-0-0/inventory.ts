@@ -2,7 +2,7 @@ import {
   removeDependenciesFromPackageJson,
   visitNotIgnoredFiles,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { dirname, extname, join } from 'node:path/posix';
 
 export type Framework = 'react' | 'angular';

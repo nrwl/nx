@@ -1,4 +1,5 @@
-import { workspaceRoot, type Tree } from 'nx/src/devkit-exports';
+import type { Tree } from 'nx/src/devkit-exports';
+import { workspaceRoot } from '../nx/devkit-exports/workspace';
 import {
   clean,
   coerce,

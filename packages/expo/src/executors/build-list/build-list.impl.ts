@@ -1,5 +1,6 @@
-import { ExecutorContext, logger, names } from '@nx/devkit';
-import { signalToCode } from '@nx/devkit/internal';
+import { ExecutorContext } from '@nx/devkit/executors';
+import { logger, names } from '@nx/devkit/utils';
+import { signalToCode } from '@nx/devkit/internals/utils';
 import { resolve as pathResolve } from 'path';
 import { ChildProcess, fork } from 'child_process';
 

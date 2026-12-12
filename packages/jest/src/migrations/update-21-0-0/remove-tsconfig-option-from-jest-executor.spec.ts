@@ -5,10 +5,12 @@ import {
   readJson,
   readProjectConfiguration,
   updateJson,
+  type Tree,
+} from '@nx/devkit/generators';
+import {
   type NxJsonConfiguration,
   type ProjectConfiguration,
-  type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migration from './remove-tsconfig-option-from-jest-executor';
 

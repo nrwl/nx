@@ -1,4 +1,4 @@
-import { Tree, writeJson } from '@nx/devkit';
+import { Tree, writeJson } from '@nx/devkit/generators';
 import { getTsConfigBaseOptions } from '@nx/js/internal';
 
 export function createTsConfig(

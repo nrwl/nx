@@ -1,14 +1,14 @@
 import * as esbuild from 'esbuild';
 import * as path from 'path';
 import { existsSync, mkdirSync, writeFileSync, lstatSync } from 'fs';
+import { ExecutorContext } from '@nx/devkit/executors';
 import {
-  ExecutorContext,
   joinPathFragments,
   normalizePath,
-  ProjectGraphProjectNode,
   readJsonFile,
-  workspaceRoot,
-} from '@nx/devkit';
+} from '@nx/devkit/utils';
+import { ProjectGraphProjectNode } from '@nx/devkit/project-graph';
+import { workspaceRoot } from '@nx/devkit/workspace';
 
 import { getClientEnvironment } from '../../../utils/environment-variables';
 import { NormalizedEsBuildExecutorOptions } from '../schema';
@@ -146,7 +146,9 @@ export function buildEsbuildOptions(
 export function createPathsFromTsConfigReferences(
   context: ExecutorContext
 ): Record<string, string[]> {
-  const { findAllProjectNodeDependencies } = require('@nx/devkit/internal');
+  const {
+    findAllProjectNodeDependencies,
+  } = require('@nx/devkit/internals/project-graph');
   const {
     isValidPackageJsonBuildConfig,
     findRuntimeTsConfigName,

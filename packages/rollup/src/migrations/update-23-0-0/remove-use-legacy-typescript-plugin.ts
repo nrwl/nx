@@ -8,8 +8,8 @@ import {
   updateNxJson,
   updateProjectConfiguration,
   visitNotIgnoredFiles,
-} from '@nx/devkit';
-import { tsquery } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { tsquery } from '@nx/devkit/internals/utils';
 import type {
   PropertyAssignment,
   ShorthandPropertyAssignment,

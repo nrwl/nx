@@ -1,4 +1,5 @@
-import { joinPathFragments, type Tree } from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { type Tree } from '@nx/devkit/generators';
 import {
   getInstalledEslintVersion,
   isEslintConfigFile,
@@ -7,7 +8,7 @@ import {
 import { ensureTypescript } from '@nx/js/internal';
 import { dirname } from 'path';
 import { coerce } from 'semver';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 import type * as ts from 'typescript';
 import {
   getLoadedModuleSpecifier,

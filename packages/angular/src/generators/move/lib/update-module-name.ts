@@ -1,12 +1,10 @@
 import {
   getProjects,
-  joinPathFragments,
-  names,
-  normalizePath,
   readProjectConfiguration,
   Tree,
   visitNotIgnoredFiles,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, names, normalizePath } from '@nx/devkit/utils';
 import type { MoveImplOptions } from './types';
 import { getProjectSourceRoot } from '@nx/js/internal';
 

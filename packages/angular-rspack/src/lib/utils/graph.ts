@@ -2,7 +2,7 @@ import {
   createProjectGraphAsync,
   readCachedProjectGraph,
   type ProjectGraph,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
 
 export async function retrieveOrCreateProjectGraph(): Promise<ProjectGraph | null> {
   let projectGraph: ProjectGraph | null = null;

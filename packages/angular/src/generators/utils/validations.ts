@@ -1,4 +1,5 @@
-import { getProjects, output, type Tree } from '@nx/devkit';
+import { getProjects, type Tree } from '@nx/devkit/generators';
+import { output } from '@nx/devkit/utils';
 import { isUsingTsSolutionSetup } from '@nx/js/internal';
 
 export function validateProject(tree: Tree, projectName: string): void {

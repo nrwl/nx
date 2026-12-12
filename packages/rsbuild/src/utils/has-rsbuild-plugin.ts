@@ -1,4 +1,4 @@
-import { type Tree, readNxJson } from '@nx/devkit';
+import { type Tree, readNxJson } from '@nx/devkit/generators';
 import { minimatch } from 'minimatch';
 
 export function hasRsbuildPlugin(tree: Tree, projectPath?: string) {

@@ -6,8 +6,8 @@ import {
   validateNoDuplicateKeys,
 } from './nx-plugin-checks';
 
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/workspace')),
   workspaceRoot: '/root',
 }));
 

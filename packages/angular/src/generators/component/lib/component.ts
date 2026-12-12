@@ -1,5 +1,6 @@
-import type { Tree } from '@nx/devkit';
-import { logger, readProjectConfiguration, stripIndents } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { logger, stripIndents } from '@nx/devkit/utils';
+import { readProjectConfiguration } from '@nx/devkit/generators';
 import { ensureTypescript } from '@nx/js/internal';
 import type { StringLiteral } from 'typescript';
 import {
@@ -92,7 +93,7 @@ function shouldExportInEntryPoint(
   }
 
   ensureTypescript();
-  const { tsquery } = require('@nx/devkit/internal');
+  const { tsquery } = require('@nx/devkit/internals/utils');
   const moduleImportPath = getRelativeImportToFile(entryPoint, modulePath);
   const entryPointContent = tree.read(entryPoint, 'utf-8');
   const entryPointAst = tsquery.ast(entryPointContent);

@@ -1,16 +1,19 @@
 import {
   addDependenciesToPackageJson,
-  createProjectGraphAsync,
   formatFiles,
   GeneratorCallback,
   getDependencyVersionFromPackageJson,
   runTasksInSerial,
   Tree,
-  type ProjectGraph,
   updateJson,
   writeJson,
-} from '@nx/devkit';
-import { addPlugin, assertSupportedPackageVersion } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import {
+  createProjectGraphAsync,
+  type ProjectGraph,
+} from '@nx/devkit/project-graph';
+import { addPlugin } from '@nx/devkit/internals/generators';
+import { assertSupportedPackageVersion } from '@nx/devkit/internals/utils';
 import { createNodes } from '../../plugins/plugin.js';
 import { OXLINT_CONFIG_FILENAMES } from '../../utils/config-file.js';
 import {

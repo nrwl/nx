@@ -3,7 +3,7 @@ import {
   readNxJson,
   readProjectConfiguration,
   updateNxJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import update from './add-start-storybook-ready-when';
 

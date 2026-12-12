@@ -1,4 +1,6 @@
-import { globAsync, logger, Tree, workspaceRoot } from '@nx/devkit';
+import { globAsync, Tree } from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import {
   gradleProjectGraphPluginName,
   gradleProjectGraphVersion,

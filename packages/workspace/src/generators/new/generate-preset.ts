@@ -1,4 +1,4 @@
-import { addDependenciesToPackageJson, Tree } from '@nx/devkit';
+import { addDependenciesToPackageJson, Tree } from '@nx/devkit/generators';
 import { Preset } from '../utils/presets';
 import {
   angularCliVersion,
@@ -9,7 +9,7 @@ import { NormalizedSchema } from './new';
 import { join } from 'path';
 import yargsParser from 'yargs-parser';
 import { fork, ForkOptions } from 'child_process';
-import { getNxRequirePaths } from '@nx/devkit/internal';
+import { getNxRequirePaths } from '@nx/devkit/internals/workspace';
 
 export type PresetDependencies = ReturnType<typeof getPresetDependencies>;
 

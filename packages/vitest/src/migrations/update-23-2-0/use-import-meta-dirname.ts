@@ -1,14 +1,11 @@
 import {
   formatFiles,
-  logger,
   type Tree,
   visitNotIgnoredFiles,
-} from '@nx/devkit';
-import {
-  ensureTypescript,
-  hasParseErrors,
-  type TypescriptAst,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
+import { ensureTypescript } from '@nx/devkit/internals/utils';
+import { hasParseErrors, type TypescriptAst } from '@nx/devkit/internals/js';
 import type { Node } from 'typescript';
 
 // Only ESM-only extensions. A `.ts`/`.js` config can still be loaded as CJS,

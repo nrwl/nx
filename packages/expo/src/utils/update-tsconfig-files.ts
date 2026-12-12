@@ -2,8 +2,8 @@ import {
   Tree,
   updateJson,
   readProjectConfiguration,
-  joinPathFragments,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { join } from 'path';
 
 function determineTsConfig(tree: Tree, projectName: string) {

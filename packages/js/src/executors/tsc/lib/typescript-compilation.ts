@@ -1,4 +1,4 @@
-import { createAsyncIterable } from '@nx/devkit/internal';
+import { createAsyncIterable } from '@nx/devkit/internals/utils';
 import * as ts from 'typescript';
 import type { TransformerEntry } from '../../../utils/typescript/types';
 import { getCustomTrasformersFactory } from './get-custom-transformers-factory';

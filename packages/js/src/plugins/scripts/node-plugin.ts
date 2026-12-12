@@ -1,5 +1,6 @@
-import { readJsonFile, type TargetConfiguration } from '@nx/devkit';
-import { globWithWorkspaceContext } from '@nx/devkit/internal';
+import { readJsonFile } from '@nx/devkit/utils';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
+import { globWithWorkspaceContext } from '@nx/devkit/internals/workspace';
 import { existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import {

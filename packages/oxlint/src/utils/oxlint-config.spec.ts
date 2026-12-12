@@ -1,5 +1,6 @@
 import type { MockInstance } from 'vitest';
-import { logger, readJson, writeJson, type Tree } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
+import { readJson, writeJson, type Tree } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { addPluginsToOxlintConfig } from './oxlint-config';
 

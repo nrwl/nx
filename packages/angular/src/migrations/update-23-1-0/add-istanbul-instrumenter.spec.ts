@@ -2,9 +2,9 @@ import {
   addProjectConfiguration,
   readJson,
   updateJson,
-  type NxJsonConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { type NxJsonConfiguration } from '@nx/devkit/workspace';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migration from './add-istanbul-instrumenter';
 

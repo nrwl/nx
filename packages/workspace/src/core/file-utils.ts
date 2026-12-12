@@ -1,4 +1,4 @@
-export type { FileData } from '@nx/devkit';
+export type { FileData } from '@nx/devkit/project-graph';
 export {
   Change,
   DeletedFileChange,
@@ -12,4 +12,4 @@ export {
   isLockFileChange,
   isWholeFileChange,
   readPackageJson,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/project-graph';

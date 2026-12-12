@@ -2,15 +2,15 @@ import {
   forEachExecutorOptions,
   NoTargetsToMigrateError,
   findTargetDefault,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import {
   formatFiles,
   getProjects,
-  type TargetConfiguration,
   readNxJson,
   updateProjectConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
 import type { RollupExecutorOptions } from '../../executors/rollup/schema';
 import type { RollupPluginOptions } from '../../plugins/plugin';
 import { extractRollupConfigFromExecutorOptions } from './lib/extract-rollup-config-from-executor-options';

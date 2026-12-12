@@ -5,7 +5,7 @@ import {
   removeProjectConfiguration,
   type GeneratorCallback,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { isProjectIncludedInPackageManagerWorkspaces } from '../../utilities/package-manager-workspaces';
 import { addProjectToTsSolutionWorkspace } from '../../utilities/typescript/ts-solution-setup';
 import { checkDestination } from './lib/check-destination';

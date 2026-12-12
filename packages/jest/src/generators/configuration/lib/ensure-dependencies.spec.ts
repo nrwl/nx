@@ -1,14 +1,10 @@
-import {
-  detectPackageManager,
-  readJson,
-  updateJson,
-  type Tree,
-} from '@nx/devkit';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import { readJson, updateJson, type Tree } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { ensureDependencies } from './ensure-dependencies';
 
-jest.mock('@nx/devkit', () => ({
-  ...jest.requireActual('@nx/devkit'),
+jest.mock('@nx/devkit/workspace', () => ({
+  ...jest.requireActual('@nx/devkit/workspace'),
   detectPackageManager: jest.fn(),
 }));
 

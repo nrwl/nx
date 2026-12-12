@@ -1,19 +1,21 @@
 import {
   detectPackageManager,
-  generateFiles,
   getPackageManagerVersion,
-  names,
   type NxJsonConfiguration,
   type PackageManager,
+} from '@nx/devkit/workspace';
+import {
+  generateFiles,
   type Tree,
   updateJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { names } from '@nx/devkit/utils';
 import {
   connectToNxCloud,
-  createNxCloudOnboardingURL,
   setupAiAgentsGenerator,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
+import { createNxCloudOnboardingURL } from '@nx/devkit/internals/workspace';
 import { dump } from '@zkochan/js-yaml';
 import { join } from 'path';
 import { gte } from 'semver';

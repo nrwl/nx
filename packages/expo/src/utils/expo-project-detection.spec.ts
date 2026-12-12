@@ -1,7 +1,7 @@
-import { Tree } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { isExpoProject } from './expo-project-detection';
-import * as nxDevkitConfigUtils from '@nx/devkit/internal';
+import * as nxDevkitConfigUtils from '@nx/devkit/internals/graph-plugins';
 import * as path from 'path';
 
 describe('isExpoProject', () => {

@@ -23,7 +23,7 @@ function createTsResolverForRootDir(rootDir: string) {
     throw new Error(message);
   }
 
-  const devkitInternal: typeof import('@nx/devkit/internal') = require('@nx/devkit/internal');
+  const devkitInternal: typeof import('@nx/devkit/internals/js') = require('@nx/devkit/internals/js');
   const compilerOptions =
     devkitInternal.readTsConfigWithoutFiles(tsConfigPath).options;
   if (!compilerOptions.baseUrl) {

@@ -1,9 +1,9 @@
 import { join } from 'path';
-import { type Tree } from '@nx/devkit';
+import { type Tree } from '@nx/devkit/generators';
 import {
   assertSupportedPackageVersion,
   getResolvedPackageVersion,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/utils';
 import { lt, major } from 'semver';
 
 export const nxVersion = require(join('@nx/webpack', 'package.json')).version;

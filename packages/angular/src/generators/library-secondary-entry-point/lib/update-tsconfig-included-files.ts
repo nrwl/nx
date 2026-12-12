@@ -1,4 +1,5 @@
-import { joinPathFragments, updateJson, type Tree } from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { updateJson, type Tree } from '@nx/devkit/generators';
 import type { NormalizedGeneratorOptions } from '../schema';
 
 export function updateTsConfigIncludedFiles(

@@ -1,8 +1,9 @@
-import { TargetConfiguration, Tree } from '@nx/devkit';
+import { TargetConfiguration } from '@nx/devkit/workspace';
+import { Tree } from '@nx/devkit/generators';
 import {
   AggregatedLog,
   type InferredTargetConfiguration,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import type { NextServeBuilderOptions } from '../../../utils/types';
 
 type ServeTargetOptions = Record<string, unknown> & { args?: string[] };

@@ -1,22 +1,24 @@
 import {
   addDependenciesToPackageJson,
   type GeneratorCallback,
+  readJson,
+  type Tree,
+  updateJson,
+} from '@nx/devkit/generators';
+import {
   joinPathFragments,
   logger,
   names,
   offsetFromRoot,
   parseJson,
-  readJson,
-  type Tree,
-  updateJson,
-} from '@nx/devkit';
+} from '@nx/devkit/utils';
+import { ensureTypescript } from '@nx/devkit/internals/utils';
 import {
-  ensureTypescript,
   withSourceFileChecker,
   type SourceFileChecker,
   type SourceFileSymbol,
   type TypescriptAst,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/js';
 import type { Linter } from 'eslint';
 import {
   baseEsLintConfigFile,

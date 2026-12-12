@@ -1,5 +1,5 @@
 import type { DevTool, Mode } from '@rspack/core';
-import type { ProjectGraph } from '@nx/devkit';
+import type { ProjectGraph } from '@nx/devkit/project-graph';
 import type { AssetGlob } from '@nx/js/internal';
 
 export interface AssetGlobPattern {

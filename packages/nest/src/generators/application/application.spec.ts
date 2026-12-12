@@ -1,10 +1,10 @@
-import * as devkit from '@nx/devkit';
+import * as devkit from '@nx/devkit/generators';
 import type { MockInstance } from 'vitest';
 // Pin the detected package manager so inferred lock-file outputs (e.g.
 // prune-lockfile) and package-manager commands are deterministic regardless of
 // which package manager runs the tests.
-vi.mock('@nx/devkit', async () => {
-  const actual = await vi.importActual<any>('@nx/devkit');
+vi.mock('@nx/devkit/workspace', async () => {
+  const actual = await vi.importActual<any>('@nx/devkit/workspace');
   return {
     ...actual,
     detectPackageManager: vi.fn(() => 'npm'),
@@ -21,7 +21,7 @@ import {
   updateJson,
   writeJson,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { applicationGenerator } from './application';
 

@@ -13,7 +13,7 @@ export function pluginNxReadySignal(): RsbuildPlugin {
         return;
       }
       const { emitReadySignal } =
-        require('@nx/devkit') as typeof import('@nx/devkit');
+        require('@nx/devkit/executors') as typeof import('@nx/devkit/executors');
       const report = ({ port }: { port: number }) => {
         const { https, host } = api.getNormalizedConfig().server;
         emitReadySignal(

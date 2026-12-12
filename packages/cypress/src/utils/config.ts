@@ -1,4 +1,5 @@
-import { glob, joinPathFragments, type Tree } from '@nx/devkit';
+import { glob, type Tree } from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { ensureTypescript } from '@nx/js/internal';
 import type {
   BinaryExpression,
@@ -101,8 +102,8 @@ function addConfigProperty(
   if (/^\{\s*\}$/.test(config.getText())) {
     return `{\n  ${name}: ${value}\n}`;
   }
-  const { printNodeUpdate } = <typeof import('@nx/devkit/internal')>(
-    require('@nx/devkit/internal')
+  const { printNodeUpdate } = <typeof import('@nx/devkit/internals/js')>(
+    require('@nx/devkit/internals/js')
   );
   const { factory } = ensureTypescript();
   // The printer takes nodes, and the value is text.
@@ -131,7 +132,7 @@ export async function addDefaultE2EConfig(
   if (!cyConfigContents) {
     throw new Error('The passed in cypress config file is empty!');
   }
-  const { tsquery } = await import('@nx/devkit/internal');
+  const { tsquery } = await import('@nx/devkit/internals/utils');
   const ts = ensureTypescript();
 
   const isCommonJS =
@@ -216,7 +217,7 @@ export async function addDefaultCTConfig(
   if (!cyConfigContents) {
     throw new Error('The passed in cypress config file is empty!');
   }
-  const { tsquery } = await import('@nx/devkit/internal');
+  const { tsquery } = await import('@nx/devkit/internals/utils');
   const ts = ensureTypescript();
 
   const isCommonJS =
@@ -311,7 +312,7 @@ export async function addMountDefinition(cmpCommandFileContents: string) {
   if (!cmpCommandFileContents) {
     throw new Error('The passed in cypress component file is empty!');
   }
-  const { tsquery } = await import('@nx/devkit/internal');
+  const { tsquery } = await import('@nx/devkit/internals/utils');
   const ts = ensureTypescript();
   const hasMountCommand =
     tsquery.query<MethodSignature | PropertySignature>(
@@ -367,8 +368,8 @@ export function resolveCypressConfigObject(
 ): ObjectLiteralExpression | null {
   const ts = ensureTypescript();
 
-  const { tsquery } = <typeof import('@nx/devkit/internal')>(
-    require('@nx/devkit/internal')
+  const { tsquery } = <typeof import('@nx/devkit/internals/utils')>(
+    require('@nx/devkit/internals/utils')
   );
   const sourceFile = tsquery.ast(cypressConfigContents);
 

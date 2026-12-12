@@ -1,5 +1,5 @@
-import type { Tree } from '@nx/devkit';
-import { writeJson } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { writeJson } from '@nx/devkit/generators';
 import { componentGenerator } from '../component/component';
 import { librarySecondaryEntryPointGenerator } from '../library-secondary-entry-point/library-secondary-entry-point';
 import { createStorybookTestWorkspaceForLib } from '../utils/testing';

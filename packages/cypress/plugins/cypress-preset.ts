@@ -1,4 +1,5 @@
-import { getReadyUrl, workspaceRoot } from '@nx/devkit';
+import { getReadyUrl } from '@nx/devkit/executors';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { isUsingTsSolutionSetup } from '@nx/js/internal';
 import { execSync, spawn } from 'child_process';
 import { lstatSync } from 'fs';

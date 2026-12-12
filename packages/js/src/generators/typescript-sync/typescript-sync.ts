@@ -1,14 +1,10 @@
 import {
   createProjectGraphAsync,
-  formatFiles,
-  joinPathFragments,
-  logger,
-  parseJson,
-  readNxJson,
   type ProjectGraph,
   type ProjectGraphProjectNode,
-  type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
+import { formatFiles, readNxJson, type Tree } from '@nx/devkit/generators';
+import { joinPathFragments, logger, parseJson } from '@nx/devkit/utils';
 import ignore from 'ignore';
 import { applyEdits, modify } from 'jsonc-parser';
 import { dirname, normalize, relative } from 'node:path/posix';
@@ -17,10 +13,12 @@ import { assertSupportedTypescriptVersion } from '../../utils/assert-supported-t
 import {
   readTsConfig,
   readTsConfigWithoutFiles,
+  type TsConfigHost,
+} from '@nx/devkit/internals/js';
+import {
   SyncError,
   type SyncGeneratorResult,
-  type TsConfigHost,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/utils';
 
 interface Tsconfig {
   references?: Array<{ path: string }>;

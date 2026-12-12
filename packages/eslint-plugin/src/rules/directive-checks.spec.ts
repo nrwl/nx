@@ -1,5 +1,8 @@
-import { type ProjectGraph, type ProjectGraphProjectNode } from '@nx/devkit';
-import { createProjectRootMappings } from '@nx/devkit/internal';
+import {
+  type ProjectGraph,
+  type ProjectGraphProjectNode,
+} from '@nx/devkit/project-graph';
+import { createProjectRootMappings } from '@nx/devkit/internals/project-graph';
 import * as parser from '@typescript-eslint/parser';
 import { TSESLint } from '@typescript-eslint/utils';
 import directiveChecks, { RULE_NAME } from './directive-checks';

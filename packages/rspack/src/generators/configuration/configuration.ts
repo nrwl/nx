@@ -1,12 +1,11 @@
 import {
   formatFiles,
-  joinPathFragments,
-  offsetFromRoot,
   readProjectConfiguration,
   Tree,
-  workspaceRoot,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, offsetFromRoot } from '@nx/devkit/utils';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { relative } from 'path';
 import {
   assertNoRemovedExecutorTargets,

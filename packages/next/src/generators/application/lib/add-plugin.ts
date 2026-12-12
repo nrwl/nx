@@ -1,4 +1,4 @@
-import { Tree, readNxJson, updateNxJson } from '@nx/devkit';
+import { Tree, readNxJson, updateNxJson } from '@nx/devkit/generators';
 
 export function addPlugin(tree: Tree) {
   const nxJson = readNxJson(tree);

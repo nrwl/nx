@@ -1,9 +1,9 @@
+import type { TypescriptAst } from 'nx/src/devkit-internals';
 import {
   getTypescriptAst,
   requireClassicTypescript,
-  type TypescriptAst,
   useTemporaryTypescript,
-} from 'nx/src/devkit-internals';
+} from '../nx/devkit-internals/js';
 import {
   ensurePackage,
   errorCode,

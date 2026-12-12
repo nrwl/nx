@@ -3,7 +3,8 @@
 exports[`app > not nested > should generate files if bundler is vite 1`] = `
 "import { defineConfig, devices } from '@playwright/test';
 import { nxE2EPreset } from '@nx/playwright/preset';
-import { getReadyUrl, workspaceRoot } from '@nx/devkit';
+import { getReadyUrl } from '@nx/devkit/executors';
+import { workspaceRoot } from '@nx/devkit/workspace';
 
 const isCI = !!process.env['CI'];
 // getReadyUrl moves the address to the port the server task reported.
@@ -85,7 +86,8 @@ export default defineConfig({
 exports[`app > not nested > should setup playwright e2e project correctly for webpack 1`] = `
 "import { defineConfig, devices } from '@playwright/test';
 import { nxE2EPreset } from '@nx/playwright/preset';
-import { getReadyUrl, workspaceRoot } from '@nx/devkit';
+import { getReadyUrl } from '@nx/devkit/executors';
+import { workspaceRoot } from '@nx/devkit/workspace';
 
 const isCI = !!process.env['CI'];
 // For CI, you may want to set BASE_URL to the deployed application.
@@ -165,7 +167,8 @@ export default defineConfig({
 exports[`app > not nested > should use serve target and port if bundler=vite, e2eTestRunner=playwright 1`] = `
 "import { defineConfig, devices } from '@playwright/test';
 import { nxE2EPreset } from '@nx/playwright/preset';
-import { getReadyUrl, workspaceRoot } from '@nx/devkit';
+import { getReadyUrl } from '@nx/devkit/executors';
+import { workspaceRoot } from '@nx/devkit/workspace';
 
 const isCI = !!process.env['CI'];
 // getReadyUrl moves the address to the port the server task reported.

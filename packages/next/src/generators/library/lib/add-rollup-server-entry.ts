@@ -1,4 +1,5 @@
-import { joinPathFragments, Tree } from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { Tree } from '@nx/devkit/generators';
 import type { NormalizedSchema } from './normalize-options';
 
 /**

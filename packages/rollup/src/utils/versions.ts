@@ -1,6 +1,6 @@
 import { join } from 'path';
-import { type Tree } from '@nx/devkit';
-import { assertSupportedPackageVersion } from '@nx/devkit/internal';
+import { type Tree } from '@nx/devkit/generators';
+import { assertSupportedPackageVersion } from '@nx/devkit/internals/utils';
 
 export const nxVersion = require(join('@nx/rollup', 'package.json')).version;
 export const coreJsVersion = '^3.36.1';

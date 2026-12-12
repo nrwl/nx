@@ -1,18 +1,17 @@
 import {
   applyChangesToString,
   ChangeType,
-  names,
-  parseJson,
   StringChange,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { names, parseJson } from '@nx/devkit/utils';
 import {
   addSyntheticLeadingComment,
-  ensureTypescript,
   printList,
   printNode,
   printNodeUpdate,
   type TypescriptAst,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/js';
+import { ensureTypescript } from '@nx/devkit/internals/utils';
 import { Linter } from 'eslint';
 import type {
   ArrayLiteralExpression,

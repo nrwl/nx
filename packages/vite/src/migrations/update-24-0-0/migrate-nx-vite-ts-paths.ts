@@ -5,8 +5,8 @@ import {
   type StringChange,
   type Tree,
   visitNotIgnoredFiles,
-} from '@nx/devkit';
-import type { TypescriptAst } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 import type {
   ArrayLiteralExpression,
   CallExpression,
@@ -67,7 +67,7 @@ export default async function migrateNxViteTsPaths(tree: Tree): Promise<void> {
  * handles what this leaves behind.
  */
 function removePluginUsage(content: string): string {
-  const { tsquery, ensureTypescript } = require('@nx/devkit/internal');
+  const { tsquery, ensureTypescript } = require('@nx/devkit/internals/utils');
   const tsModule: TypescriptAst = ensureTypescript();
   const file = tsquery.ast(content);
 

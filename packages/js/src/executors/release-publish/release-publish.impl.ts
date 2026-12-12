@@ -1,10 +1,10 @@
 import {
   detectPackageManager,
   getPackageManagerCommand,
-  ExecutorContext,
-  readJsonFile,
-} from '@nx/devkit';
-import { safeExecFileSync } from '@nx/devkit/internal';
+} from '@nx/devkit/workspace';
+import { ExecutorContext } from '@nx/devkit/executors';
+import { readJsonFile } from '@nx/devkit/utils';
+import { safeExecFileSync } from '@nx/devkit/internals/executors';
 import { statSync } from 'fs';
 import { env as appendLocalEnv } from 'npm-run-path';
 import { join } from 'path';

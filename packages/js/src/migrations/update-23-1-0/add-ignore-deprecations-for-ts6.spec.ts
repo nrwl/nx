@@ -1,5 +1,5 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { readJson, type Tree } from '@nx/devkit';
+import { readJson, type Tree } from '@nx/devkit/generators';
 import update from './add-ignore-deprecations-for-ts6';
 
 describe('add-ignore-deprecations-for-ts6 migration', () => {

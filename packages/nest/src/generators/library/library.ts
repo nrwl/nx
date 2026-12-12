@@ -1,12 +1,12 @@
-import type { GeneratorCallback, Tree } from '@nx/devkit';
-import { logShowProjectCommand } from '@nx/devkit/internal';
+import type { GeneratorCallback, Tree } from '@nx/devkit/generators';
+import { logShowProjectCommand } from '@nx/devkit/internals/generators';
 import {
   formatFiles,
-  joinPathFragments,
   readJson,
   runTasksInSerial,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { libraryGenerator as jsLibraryGenerator } from '@nx/js';
 import { assertSupportedNestJsVersion } from '../../utils/assert-supported-nestjs-version';
 import { assertVitestSupported } from '../../utils/assert-vitest-supported';

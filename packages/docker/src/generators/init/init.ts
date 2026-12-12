@@ -5,9 +5,9 @@ import {
   addDependenciesToPackageJson,
   formatFiles,
   runTasksInSerial,
-  logger,
   updateNxJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
 import { InitGeneratorSchema } from './schema';
 import { nxVersion } from '../../utils/versions';
 

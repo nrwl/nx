@@ -1,5 +1,6 @@
 // nx-ignore-next-line
-import type { ProjectGraphProjectNode, TargetConfiguration } from '@nx/devkit';
+import type { ProjectGraphProjectNode } from '@nx/devkit/project-graph';
+import type { TargetConfiguration } from '@nx/devkit/workspace';
 // nx-ignore-next-line
 import { GraphError } from 'nx/src/command-line/graph/graph';
 

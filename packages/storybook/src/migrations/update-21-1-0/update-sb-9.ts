@@ -1,4 +1,5 @@
-import { Tree, output } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
+import { output } from '@nx/devkit/utils';
 import migrate9Generator from '../../generators/migrate-9/migrate-9';
 import { storybookMajorVersion } from '../../utils/utilities';
 

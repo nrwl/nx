@@ -1,32 +1,42 @@
+import { FsTree } from '@nx/devkit/internals/generators';
 import {
-  FsTree,
   getCatalogManager,
+  workspaceDataDirectory,
+} from '@nx/devkit/internals/workspace';
+import {
+  emitPluginWorkerLog,
   getNamedInputs,
+} from '@nx/devkit/internals/graph-plugins';
+import {
   hashFile,
   hashObject,
-  getLockFileName,
-  workspaceDataDirectory,
-  readLockFileSnapshot,
   type PackageJson,
+} from '@nx/devkit/internals/utils';
+import {
+  getLockFileName,
+  readLockFileSnapshot,
   readTsConfigWithoutFiles,
-  emitPluginWorkerLog,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/js';
 import {
   escapeGlob,
-  createNodesFromFiles,
-  detectPackageManager,
-  getPackageManagerCommand,
   joinPathFragments,
   normalizePath,
   readJsonFile,
   writeJsonFile,
+  hashArray,
+} from '@nx/devkit/utils';
+import {
+  createNodesFromFiles,
   type CreateNodesContext,
   type CreateNodes,
+} from '@nx/devkit/graph-plugins';
+import {
+  detectPackageManager,
+  getPackageManagerCommand,
   type NxJsonConfiguration,
   type ProjectConfiguration,
   type TargetConfiguration,
-  hashArray,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 import {
   existsSync,
   readdirSync,

@@ -1,17 +1,14 @@
 let projectGraph: ProjectGraph;
-jest.mock('@nx/devkit', () => ({
-  ...jest.requireActual<any>('@nx/devkit'),
+jest.mock('@nx/devkit/project-graph', () => ({
+  ...jest.requireActual<any>('@nx/devkit/project-graph'),
   createProjectGraphAsync: jest.fn().mockImplementation(async () => {
     return projectGraph;
   }),
 }));
 
-import {
-  addProjectConfiguration,
-  type ProjectGraph,
-  type TargetConfiguration,
-  type Tree,
-} from '@nx/devkit';
+import { addProjectConfiguration, type Tree } from '@nx/devkit/generators';
+import { type ProjectGraph } from '@nx/devkit/project-graph';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { createJestConfig } from './create-jest-config';
 

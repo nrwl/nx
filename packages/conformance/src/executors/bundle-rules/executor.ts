@@ -1,4 +1,6 @@
-import { PromiseExecutor, readJsonFile, workspaceRoot } from '@nx/devkit';
+import { PromiseExecutor } from '@nx/devkit/executors';
+import { readJsonFile } from '@nx/devkit/utils';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import type * as esbuild from 'esbuild';
 import {
   cpSync,

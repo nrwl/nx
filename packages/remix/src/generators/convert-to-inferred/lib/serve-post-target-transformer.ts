@@ -1,5 +1,6 @@
-import { type Tree, type TargetConfiguration } from '@nx/devkit';
-import { AggregatedLog } from '@nx/devkit/internal';
+import { type Tree } from '@nx/devkit/generators';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
+import { AggregatedLog } from '@nx/devkit/internals/generators';
 import { REMIX_PROPERTY_MAPPINGS } from './utils';
 
 export function servePostTargetTransformer(migrationLogs: AggregatedLog) {

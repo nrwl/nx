@@ -1,15 +1,15 @@
-import type { GeneratorCallback, Tree } from '@nx/devkit';
+import type { GeneratorCallback, Tree } from '@nx/devkit/generators';
 import {
   determineProjectNameAndRootOptions,
   ensureRootProjectName,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import {
   addDependenciesToPackageJson,
   formatFiles,
   runTasksInSerial,
   toJS,
   updateJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { normalizeLinterOption, isUsingTsSolutionSetup } from '@nx/js/internal';
 import { applicationGenerator as nodeApplicationGenerator } from '@nx/node';
 import { tslibVersion } from '@nx/node/internal';

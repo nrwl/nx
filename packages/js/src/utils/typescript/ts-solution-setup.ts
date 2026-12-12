@@ -1,25 +1,22 @@
 import {
   globAsync,
-  joinPathFragments,
-  offsetFromRoot,
-  output,
-  type ProjectConfiguration,
   readJson,
   readNxJson,
   type Tree,
   updateJson,
-  workspaceRoot,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, offsetFromRoot, output } from '@nx/devkit/utils';
+import { type ProjectConfiguration, workspaceRoot } from '@nx/devkit/workspace';
 import { existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path/posix';
-import { FsTree } from '@nx/devkit/internal';
+import { FsTree } from '@nx/devkit/internals/generators';
 import {
   getPackageManagerWorkspacesPatterns,
   getProjectPackageManagerWorkspaceState,
   isUsingPackageManagerWorkspaces,
 } from '../package-manager-workspaces';
 import { getNeededCompilerOptionOverrides } from './configuration';
-import type { JsonInput } from '@nx/devkit/internal';
+import type { JsonInput } from '@nx/devkit/internals/utils';
 
 export const TS_SOLUTION_SETUP_TSCONFIG_INPUT: JsonInput = {
   json: '{workspaceRoot}/tsconfig.json',

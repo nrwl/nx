@@ -1,13 +1,10 @@
 import type {
   ProjectConfiguration,
   TargetConfiguration,
-  Tree,
-} from '@nx/devkit';
-import {
-  joinPathFragments,
-  offsetFromRoot,
-  updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import type { Tree } from '@nx/devkit/generators';
+import { joinPathFragments, offsetFromRoot } from '@nx/devkit/utils';
+import { updateProjectConfiguration } from '@nx/devkit/generators';
 import { getRootTsConfigPathInTree } from '@nx/js';
 import { basename } from 'path';
 import type { Logger, ProjectMigrationInfo } from '../../utilities';

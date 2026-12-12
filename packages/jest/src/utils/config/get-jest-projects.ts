@@ -1,4 +1,5 @@
-import { createProjectGraphAsync, type TargetConfiguration } from '@nx/devkit';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
 import { join, parse } from 'path';
 import yargs from 'yargs-parser';
 

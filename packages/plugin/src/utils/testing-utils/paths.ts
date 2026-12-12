@@ -1,4 +1,4 @@
-import { workspaceRoot } from '@nx/devkit';
+import { workspaceRoot } from '@nx/devkit/workspace';
 
 export function tmpFolder() {
   return `${workspaceRoot}/tmp`;

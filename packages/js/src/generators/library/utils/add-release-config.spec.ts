@@ -1,19 +1,17 @@
 import {
   getPackageManagerCommand,
-  readJson,
-  Tree,
-  updateJson,
-  output,
   ProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { readJson, Tree, updateJson } from '@nx/devkit/generators';
+import { output } from '@nx/devkit/utils';
 import {
   addReleaseConfigForNonTsSolution,
   addReleaseConfigForTsSolution,
 } from './add-release-config';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 
-vi.mock('@nx/devkit', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@nx/devkit')>();
+vi.mock('@nx/devkit/workspace', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@nx/devkit/workspace')>();
   return {
     ...actual,
     getPackageManagerCommand: vi.fn(actual.getPackageManagerCommand),
@@ -29,8 +27,9 @@ describe('add release config', () => {
   });
 
   it('runs the installed nx rather than a package runner download', async () => {
-    const actual =
-      await vi.importActual<typeof import('@nx/devkit')>('@nx/devkit');
+    const actual = await vi.importActual<typeof import('@nx/devkit/workspace')>(
+      '@nx/devkit/workspace'
+    );
     vi.mocked(getPackageManagerCommand).mockReturnValueOnce(
       actual.getPackageManagerCommand('bun')
     );

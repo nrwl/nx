@@ -1,8 +1,8 @@
 import {
   createProjectGraphAsync,
-  logger,
   ProjectGraphProjectNode,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
+import { logger } from '@nx/devkit/utils';
 import { getProjectSourceRoot } from '@nx/js/internal';
 import type { NormalizedWebpackExecutorOptions } from '@nx/webpack';
 import { applyBaseConfig, applyWebConfig } from '@nx/webpack/internal';

@@ -1,13 +1,12 @@
 import type { BuilderContext } from '@angular-devkit/architect';
 import type { DevServerBuilderOptions } from '@angular-devkit/build-angular';
+import { joinPathFragments, normalizePath } from '@nx/devkit/utils';
+import { parseTargetString } from '@nx/devkit/executors';
 import {
-  joinPathFragments,
-  normalizePath,
-  parseTargetString,
   readCachedProjectGraph,
   readProjectsConfigurationFromProjectGraph,
-  workspaceRoot,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { getRootTsConfigPath } from '@nx/js';
 import type { DependentBuildableProjectNode } from '@nx/js/internal';
 import { existsSync } from 'fs';
@@ -25,11 +24,11 @@ import { patchBuilderContext } from '../../executors/utilities/patch-builder-con
 import { createTmpTsConfigForBuildableLibs } from '../utilities/buildable-libs';
 import { normalizeOptions } from './lib';
 import type { NormalizedSchema, Schema } from './schema';
+import { readNxJsonFromDisk as readNxJson } from '@nx/devkit/internals/workspace';
 import {
-  readNxJsonFromDisk as readNxJson,
   isNpmProject,
   readCachedProjectConfiguration,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/project-graph';
 
 type BuildTargetOptions = {
   tsConfig: string;

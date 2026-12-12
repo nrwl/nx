@@ -1,5 +1,5 @@
-import { emitReadySignal } from '@nx/devkit';
-import { getListeningUrl } from '@nx/devkit/internal';
+import { emitReadySignal } from '@nx/devkit/executors';
+import { getListeningUrl } from '@nx/devkit/internals/executors';
 import {
   type Configuration,
   type DevServer,
@@ -29,11 +29,11 @@ import {
 import { _createConfig, createConfig } from '../config/create-config';
 import type { AngularRspackPluginOptions } from '../models';
 
-vi.mock('@nx/devkit', async (importOriginal) => ({
+vi.mock('@nx/devkit/executors', async (importOriginal) => ({
   ...(await importOriginal()),
   emitReadySignal: vi.fn(() => true),
 }));
-vi.mock('@nx/devkit/internal', async (importOriginal) => ({
+vi.mock('@nx/devkit/internals/executors', async (importOriginal) => ({
   ...(await importOriginal()),
   getListeningUrl: vi.fn(() => 'https://localhost:4200/'),
 }));

@@ -1,10 +1,6 @@
-import {
-  type ExpandedPluginConfiguration,
-  readNxJson,
-  type Tree,
-  updateNxJson,
-} from '@nx/devkit';
-import { findMatchingConfigFiles } from '@nx/devkit/internal';
+import { type ExpandedPluginConfiguration } from '@nx/devkit/workspace';
+import { readNxJson, type Tree, updateNxJson } from '@nx/devkit/generators';
+import { findMatchingConfigFiles } from '@nx/devkit/internals/graph-plugins';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { addTscAppBuildPlugin } from './add-tsc-build-plugin';
 

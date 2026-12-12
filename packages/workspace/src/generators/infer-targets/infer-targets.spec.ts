@@ -1,7 +1,8 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { output, type Tree } from '@nx/devkit';
-import { NoTargetsToMigrateError } from '@nx/devkit/internal';
-import type { BatchConversionSession } from '@nx/devkit/internal';
+import { output } from '@nx/devkit/utils';
+import { type Tree } from '@nx/devkit/generators';
+import { NoTargetsToMigrateError } from '@nx/devkit/internals/generators';
+import type { BatchConversionSession } from '@nx/devkit/internals/generators';
 import { convertToInferredGenerator } from './infer-targets';
 
 // The session/finalize semantics (deferred staging, the combined verification
@@ -19,15 +20,19 @@ const mockGeneratorImpls: Record<
   (tree: Tree, options: unknown) => Promise<unknown>
 > = {};
 
-vi.mock('@nx/devkit/internal', async () => {
-  const actual = await vi.importActual<any>('@nx/devkit/internal');
+vi.mock('@nx/devkit/internals/graph-plugins', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/graph-plugins')),
+  findInstalledPlugins: () => [
+    { name: '@nx/a' },
+    { name: '@nx/b' },
+    { name: '@nx/c' },
+  ],
+}));
+
+vi.mock('@nx/devkit/internals/generators', async () => {
+  const actual = await vi.importActual<any>('@nx/devkit/internals/generators');
   return {
     ...actual,
-    findInstalledPlugins: () => [
-      { name: '@nx/a' },
-      { name: '@nx/b' },
-      { name: '@nx/c' },
-    ],
     getGeneratorInformation: (collectionName: string) => ({
       resolvedCollectionName: collectionName,
       generatorConfiguration: { hidden: false },
@@ -66,8 +71,8 @@ vi.mock('@nx/devkit/internal', async () => {
   };
 });
 
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
   createProjectGraphAsync: async () => ({ nodes: {}, dependencies: {} }),
 }));
 

@@ -2,14 +2,14 @@ import { withPnpm } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import {
   getProjects,
-  logger,
   readJson,
   readNxJson,
   readProjectConfiguration,
   Tree,
   updateJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
 
 import { Schema } from './schema';
 import { applicationGenerator } from './application';

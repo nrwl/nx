@@ -1,5 +1,5 @@
-import type { ExecutorContext } from '@nx/devkit';
-import { parseTargetString } from '@nx/devkit';
+import type { ExecutorContext } from '@nx/devkit/executors';
+import { parseTargetString } from '@nx/devkit/executors';
 import type {
   ExecutorOptions,
   NormalizedExecutorOptions,

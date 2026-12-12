@@ -8,6 +8,10 @@
  * It only uses language primitives and immutable objects
  * (the tree being the only exception).
  *
+ * @deprecated Import from the `@nx/devkit/<topic>` entry for the symbol
+ * instead, once your plugin requires nx 24.2 or later. Older nx versions don't
+ * ship the topic files those entries load. This barrel loads every topic. It
+ * will be removed in Nx 26.
  * @module @nx/devkit
  */
 

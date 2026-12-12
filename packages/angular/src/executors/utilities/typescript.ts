@@ -7,7 +7,7 @@
  * to be the original tsconfig file.
  */
 
-import { tsEnums } from '@nx/devkit/internal';
+import { tsEnums } from '@nx/devkit/internals/js';
 import { resolve } from 'path';
 import type * as ts from 'typescript';
 import { loadEsmModule } from './module-loader';

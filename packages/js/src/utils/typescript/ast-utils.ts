@@ -1,13 +1,13 @@
-import type { Tree } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
 import type * as ts from 'typescript';
 import { ensureTypescript } from './ensure-typescript';
 import type { Node, SyntaxKind } from 'typescript';
-import { workspaceRoot } from '@nx/devkit';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import {
   createTsModuleResolver,
   readTsConfigWithoutFiles,
   type TypescriptAst,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/js';
 import { getSourceNodes } from './get-source-nodes';
 
 const normalizedAppRoot = workspaceRoot.replace(/\\/g, '/');

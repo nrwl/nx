@@ -1,4 +1,4 @@
-import type { FileMapCache } from '@nx/devkit/internal';
+import type { FileMapCache } from '@nx/devkit/internals/project-graph';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Mock the terminal reporter before any other imports

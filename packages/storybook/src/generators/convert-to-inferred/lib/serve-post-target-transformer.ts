@@ -1,5 +1,10 @@
-import { joinPathFragments, TargetConfiguration, Tree } from '@nx/devkit';
-import { AggregatedLog, toProjectRelativePath } from '@nx/devkit/internal';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { TargetConfiguration } from '@nx/devkit/workspace';
+import { Tree } from '@nx/devkit/generators';
+import {
+  AggregatedLog,
+  toProjectRelativePath,
+} from '@nx/devkit/internals/generators';
 import {
   ensureViteConfigPathIsRelative,
   getConfigFilePath,

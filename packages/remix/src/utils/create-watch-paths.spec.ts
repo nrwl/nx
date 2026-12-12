@@ -1,5 +1,6 @@
-import * as devkit from '@nx/devkit';
-import { joinPathFragments, workspaceRoot } from '@nx/devkit';
+import * as devkit from '@nx/devkit/project-graph';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import {
   createWatchPaths,
   getRelativeDependencyPaths,

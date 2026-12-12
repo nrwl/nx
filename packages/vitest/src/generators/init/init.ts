@@ -1,15 +1,16 @@
-import { acknowledgeBuildScripts, addPlugin } from '@nx/devkit/internal';
+import { acknowledgeBuildScripts } from '@nx/devkit/internals/workspace';
+import { addPlugin } from '@nx/devkit/internals/generators';
 import {
   type Tree,
   type GeneratorCallback,
-  detectPackageManager,
   readNxJson,
   addDependenciesToPackageJson,
   formatFiles,
   runTasksInSerial,
   updateNxJson,
-  createProjectGraphAsync,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
 import { coerce } from 'semver';
 import { InitGeneratorSchema } from './schema';
 import {

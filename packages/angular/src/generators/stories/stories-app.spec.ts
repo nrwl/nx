@@ -1,6 +1,6 @@
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
-import type { Tree } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { componentGenerator } from '../component/component';
 import {
@@ -8,7 +8,7 @@ import {
   generateTestInlineScam,
 } from '../utils/testing';
 import { angularStoriesGenerator } from './stories';
-import { stripIndents } from '@nx/devkit';
+import { stripIndents } from '@nx/devkit/utils';
 
 describe('angularStories generator: applications', () => {
   let tree: Tree;

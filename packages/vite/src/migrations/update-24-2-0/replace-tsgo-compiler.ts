@@ -1,4 +1,9 @@
-import { formatFiles, readNxJson, updateNxJson, type Tree } from '@nx/devkit';
+import {
+  formatFiles,
+  readNxJson,
+  updateNxJson,
+  type Tree,
+} from '@nx/devkit/generators';
 
 // The plugin only checks whether `compiler` is `vue-tsc`, so `tsc` keeps the
 // targets `tsgo` produced. Removing the option would restore Vue projects' `vue-tsc`.

@@ -1,5 +1,5 @@
 import { ensureTypescript } from '@nx/js/internal';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 import type * as ts from 'typescript';
 
 // Loaded by parseFlatConfig. The other helpers only take nodes it produced.

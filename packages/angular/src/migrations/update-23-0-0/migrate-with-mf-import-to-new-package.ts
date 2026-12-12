@@ -3,8 +3,8 @@ import {
   addDependenciesToPackageJson,
   formatFiles,
   visitNotIgnoredFiles,
-} from '@nx/devkit';
-import { tsquery } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { tsquery } from '@nx/devkit/internals/utils';
 import { getProjectsFilteredByDependencies } from '../utils/projects';
 import { nxVersion } from '../../utils/versions';
 

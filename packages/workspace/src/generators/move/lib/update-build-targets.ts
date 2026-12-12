@@ -1,9 +1,9 @@
 import {
   getProjects,
-  TargetConfiguration,
   Tree,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { TargetConfiguration } from '@nx/devkit/workspace';
 import { NormalizedSchema } from '../schema';
 
 /**

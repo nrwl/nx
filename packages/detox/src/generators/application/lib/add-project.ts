@@ -1,11 +1,11 @@
 import {
   addProjectConfiguration,
-  joinPathFragments,
   Tree,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { NormalizedSchema } from './normalize-options';
-import { type PackageJson } from '@nx/devkit/internal';
+import { type PackageJson } from '@nx/devkit/internals/utils';
 
 export function addProject(host: Tree, options: NormalizedSchema) {
   const packageJson: PackageJson = {

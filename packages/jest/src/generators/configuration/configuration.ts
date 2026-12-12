@@ -1,14 +1,17 @@
 import {
   formatFiles,
   GeneratorCallback,
-  logger,
   readNxJson,
   readProjectConfiguration,
   runTasksInSerial,
   Tree,
   updateNxJson,
-} from '@nx/devkit';
-import { findTargetDefault, upsertTargetDefault } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
+import {
+  findTargetDefault,
+  upsertTargetDefault,
+} from '@nx/devkit/internals/generators';
 import { initGenerator as jsInitGenerator } from '@nx/js';
 import { isUsingTsSolutionSetup } from '@nx/js/internal';
 import type { JestPluginOptions } from '../../plugins/plugin';

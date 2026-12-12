@@ -1,4 +1,4 @@
-import { Tree, readJson, writeJson } from '@nx/devkit';
+import { Tree, readJson, writeJson } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import update from './remove-config-plugins-detox-for-expo-54';
 

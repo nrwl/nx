@@ -1,5 +1,8 @@
-import { logger } from '@nx/devkit';
-import { getInstalledPackageVersion, quoteShellArg } from '@nx/devkit/internal';
+import { logger } from '@nx/devkit/utils';
+import {
+  getInstalledPackageVersion,
+  quoteShellArg,
+} from '@nx/devkit/internals/utils';
 import { lt } from 'semver';
 import { supportsLibraryBuilder } from '../../../generators/utils/version-utils';
 

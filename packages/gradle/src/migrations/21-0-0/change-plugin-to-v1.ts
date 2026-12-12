@@ -1,4 +1,4 @@
-import { Tree, readNxJson, updateNxJson } from '@nx/devkit';
+import { Tree, readNxJson, updateNxJson } from '@nx/devkit/generators';
 import { hasGradlePlugin } from '../../utils/has-gradle-plugin';
 
 /* This function changes the plugin to v1

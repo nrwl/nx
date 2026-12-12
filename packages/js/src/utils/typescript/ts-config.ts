@@ -1,16 +1,12 @@
-import {
-  offsetFromRoot,
-  readJsonFile,
-  Tree,
-  updateJson,
-  workspaceRoot,
-} from '@nx/devkit';
+import { offsetFromRoot, readJsonFile } from '@nx/devkit/utils';
+import { Tree, updateJson } from '@nx/devkit/generators';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import {
   getTypescriptBackend,
   readTsConfig as readTsConfigWithBackend,
   readTsConfigWithoutFiles,
   unhandledTypescriptBackend,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/js';
 import { existsSync, readFileSync, realpathSync, statSync } from 'fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import type * as ts from 'typescript';

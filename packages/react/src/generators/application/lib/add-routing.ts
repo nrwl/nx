@@ -1,15 +1,15 @@
+import { joinPathFragments } from '@nx/devkit/utils';
 import {
-  joinPathFragments,
   Tree,
   applyChangesToString,
   addDependenciesToPackageJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { ensureTypescript } from '@nx/js/internal';
 import { addInitialRoutes } from '../../../utils/ast-utils';
 import { reactRouterDomVersion } from '../../../utils/versions';
 import { maybeJs } from '../../../utils/maybe-js';
 import { NormalizedSchema } from '../schema';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 
 let tsModule: TypescriptAst;
 

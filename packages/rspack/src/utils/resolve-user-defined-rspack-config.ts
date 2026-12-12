@@ -1,4 +1,4 @@
-import { loadConfigFile } from '@nx/devkit/internal';
+import { loadConfigFile } from '@nx/devkit/internals/graph-plugins';
 
 export async function resolveUserDefinedRspackConfig(
   path: string,

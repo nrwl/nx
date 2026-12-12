@@ -1,6 +1,7 @@
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { statSync } from 'node:fs';
-import { normalizePath, workspaceRoot } from '@nx/devkit';
+import { normalizePath } from '@nx/devkit/utils';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import type {
   AssetGlobPattern,
   NormalizedRollupWithNxPluginOptions,

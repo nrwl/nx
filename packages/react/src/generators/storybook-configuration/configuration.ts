@@ -5,7 +5,7 @@ import {
   type GeneratorCallback,
   runTasksInSerial,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { assertSupportedReactVersion } from '../../utils/assert-supported-react-version';
 import { getUiFramework } from '../../utils/framework';
 import { nxVersion, reactViteVersion } from '../../utils/versions';

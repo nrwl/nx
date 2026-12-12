@@ -1,16 +1,16 @@
-import { tsEnums, type PackageJson } from '@nx/devkit/internal';
+import { tsEnums } from '@nx/devkit/internals/js';
+import { type PackageJson } from '@nx/devkit/internals/utils';
 import {
   formatFiles,
   GeneratorCallback,
-  joinPathFragments,
-  offsetFromRoot,
   readJson,
   readProjectConfiguration,
   runTasksInSerial,
   Tree,
   updateJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, offsetFromRoot } from '@nx/devkit/utils';
 import { getUpdatedPackageJsonContent, readTsConfig } from '@nx/js';
 import {
   getImportPath,

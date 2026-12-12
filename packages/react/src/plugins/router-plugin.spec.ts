@@ -1,5 +1,5 @@
 import type { Mock } from 'vitest';
-import { type CreateNodesContext } from '@nx/devkit';
+import { type CreateNodesContext } from '@nx/devkit/graph-plugins';
 import { createNodes } from './router-plugin';
 import { resolveOptionalModule } from './router-plugin-utils';
 import {

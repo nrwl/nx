@@ -9,17 +9,15 @@ import {
 } from '@nx/cypress/internal';
 import {
   ExecutorContext,
-  joinPathFragments,
-  logger,
   parseTargetString,
-  readCachedProjectGraph,
   readTargetOptions,
-  stripIndents,
   Target,
-  workspaceRoot,
-} from '@nx/devkit';
+} from '@nx/devkit/executors';
+import { joinPathFragments, logger, stripIndents } from '@nx/devkit/utils';
+import { readCachedProjectGraph } from '@nx/devkit/project-graph';
+import { workspaceRoot } from '@nx/devkit/workspace';
 
-import { loadConfigFile } from '@nx/devkit/internal';
+import { loadConfigFile } from '@nx/devkit/internals/graph-plugins';
 import { getProjectSourceRoot } from '@nx/js/internal';
 import { existsSync, statSync } from 'fs';
 import { dirname, join } from 'path';

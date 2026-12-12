@@ -1,16 +1,13 @@
 import { existsSync } from 'fs';
 import { Module } from 'module';
+import type { GeneratorCallback, Tree } from 'nx/src/devkit-exports';
 import {
   detectPackageManager,
-  type GeneratorCallback,
-  output,
-  readJson,
-  readJsonFile,
-  type Tree,
-  updateJson,
   workspaceRoot,
-} from 'nx/src/devkit-exports';
-import { installPackageToTmp } from 'nx/src/devkit-internals';
+} from '../nx/devkit-exports/workspace';
+import { output, readJsonFile } from '../nx/devkit-exports/utils';
+import { readJson, updateJson } from '../nx/devkit-exports/generators';
+import { installPackageToTmp } from '../nx/devkit-internals/utils';
 import type {
   PackageJson,
   PackageJsonDependencySection,

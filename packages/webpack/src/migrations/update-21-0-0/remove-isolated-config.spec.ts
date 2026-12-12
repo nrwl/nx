@@ -3,7 +3,7 @@ import {
   addProjectConfiguration,
   readProjectConfiguration,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import update from './remove-isolated-config';
 
 describe('21.0.0 - remove isolatedConfig option', () => {

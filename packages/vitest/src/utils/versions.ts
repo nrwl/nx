@@ -2,11 +2,11 @@ import {
   getDependencyVersionFromPackageJson,
   readJson,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import {
   getDeclaredPackageVersion,
   getInstalledPackageVersion,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/utils';
 import { join } from 'path';
 import { clean, coerce, gte, intersects, major, validRange } from 'semver';
 

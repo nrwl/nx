@@ -1,9 +1,5 @@
-import {
-  readJson,
-  Tree,
-  writeJson,
-  type FileChange,
-} from 'nx/src/devkit-exports';
+import type { Tree, FileChange } from 'nx/src/devkit-exports';
+import { readJson, writeJson } from '../nx/devkit-exports/generators';
 import type { FormatterType, TreeIgnoreChecker } from 'nx/src/devkit-internals';
 import {
   createOxfmtIgnoreChecker,
@@ -13,7 +9,7 @@ import {
   isUsingPrettierInTree,
   oxfmtConfigFiles,
   sortObjectByKeys,
-} from 'nx/src/devkit-internals';
+} from '../nx/devkit-internals/generators';
 import * as path from 'path';
 import type * as Prettier from 'prettier';
 import { NOTHING_IGNORED } from '../utils/nx-ignore-internals';

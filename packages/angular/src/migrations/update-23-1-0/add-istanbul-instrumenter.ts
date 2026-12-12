@@ -2,9 +2,9 @@ import {
   addDependenciesToPackageJson,
   getProjects,
   readNxJson,
-  type TargetConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
 import { allTargetOptions } from '../../utils/targets';
 
 // In v22 `istanbul-lib-instrument` is an optional peer dependency of

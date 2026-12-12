@@ -1,11 +1,6 @@
-import type { Tree } from '@nx/devkit';
-import {
-  generateFiles,
-  joinPathFragments,
-  names,
-  offsetFromRoot,
-  updateJson,
-} from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { generateFiles, updateJson } from '@nx/devkit/generators';
+import { joinPathFragments, names, offsetFromRoot } from '@nx/devkit/utils';
 import { getRootTsConfigFileName } from '@nx/js';
 import { getProjectSourceRoot } from '@nx/js/internal';
 import { parse } from 'semver';

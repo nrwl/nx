@@ -1,12 +1,12 @@
 import {
   addDependenciesToPackageJson,
-  detectPackageManager,
   formatFiles,
   GeneratorCallback,
   getDependencyVersionFromPackageJson,
   Tree,
-} from '@nx/devkit';
-import { acknowledgeBuildScripts } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import { acknowledgeBuildScripts } from '@nx/devkit/internals/workspace';
 import { esbuildVersion } from '@nx/js/internal';
 import { assertSupportedEsbuildVersion } from '../../utils/assert-supported-esbuild-version';
 import { nxVersion } from '../../utils/versions';

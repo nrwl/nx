@@ -1,18 +1,19 @@
 import {
   addProjectConfiguration,
-  joinPathFragments,
   readNxJson,
   readProjectConfiguration,
   updateNxJson,
   updateProjectConfiguration,
   writeJson,
+  type Tree,
+} from '@nx/devkit/generators';
+import { joinPathFragments, logger } from '@nx/devkit/utils';
+import {
   type ExpandedPluginConfiguration,
   type ProjectConfiguration,
-  type ProjectGraph,
-  type Tree,
   detectPackageManager,
-  logger,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { type ProjectGraph } from '@nx/devkit/project-graph';
 import {
   mockCjsModule,
   resetCjsMocks,
@@ -20,18 +21,21 @@ import {
 } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { join } from 'node:path';
-import { getRelativeProjectJsonSchemaPath } from '@nx/devkit/internal';
+import { getRelativeProjectJsonSchemaPath } from '@nx/devkit/internals/generators';
 import type { RspackPluginOptions } from '../../plugins/plugin';
 import { convertToInferred } from './convert-to-inferred';
 import { getLockFileName } from '@nx/js';
 
 let fs: TempFs;
 let projectGraph: ProjectGraph;
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
   createProjectGraphAsync: vi
     .fn()
     .mockImplementation(() => Promise.resolve(projectGraph)),
+}));
+vi.mock('@nx/devkit/generators', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/generators')),
   updateProjectConfiguration: vi
     .fn()
     .mockImplementation((tree, projectName, projectConfiguration) => {

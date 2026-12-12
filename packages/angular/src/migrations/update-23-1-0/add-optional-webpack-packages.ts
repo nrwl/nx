@@ -1,17 +1,17 @@
 import {
   addDependenciesToPackageJson,
-  detectPackageManager,
   getProjects,
-  joinPathFragments,
-  type NxJsonConfiguration,
   readNxJson,
-  type TargetConfiguration,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import {
-  acknowledgeBuildScripts,
-  readTargetDefaultsForTarget,
-} from '@nx/devkit/internal';
+  detectPackageManager,
+  type NxJsonConfiguration,
+  type TargetConfiguration,
+} from '@nx/devkit/workspace';
+import { joinPathFragments } from '@nx/devkit/utils';
+import { acknowledgeBuildScripts } from '@nx/devkit/internals/workspace';
+import { readTargetDefaultsForTarget } from '@nx/devkit/internals/generators';
 import { nxVersion, webpackMergeVersion } from '../../utils/versions';
 
 const webpackExecutors = new Set([

@@ -1,19 +1,16 @@
-import {
-  determineArtifactNameAndDirectoryOptions,
-  PackageJson,
-} from '@nx/devkit/internal';
+import { determineArtifactNameAndDirectoryOptions } from '@nx/devkit/internals/generators';
+import { PackageJson } from '@nx/devkit/internals/utils';
 import {
   formatFiles,
   generateFiles,
-  joinPathFragments,
-  names,
   readJson,
   readProjectConfiguration,
   updateJson,
   writeJson,
-  type ExecutorsJson,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, names } from '@nx/devkit/utils';
+import { type ExecutorsJson } from '@nx/devkit/executors';
 import { isUsingTsSolutionSetup } from '@nx/js/internal';
 import { join } from 'path';
 import { getArtifactMetadataDirectory } from '../../utils/paths';

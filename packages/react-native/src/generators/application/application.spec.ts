@@ -7,7 +7,7 @@ import {
   readProjectConfiguration,
   updateJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { reactNativeApplicationGenerator } from './application';
 

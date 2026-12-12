@@ -2,18 +2,21 @@ import {
   addDependenciesToPackageJson,
   formatFiles,
   readJson,
-  type FileData,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { type FileData } from '@nx/devkit/project-graph';
 import { ensureTypescript } from '@nx/js/internal';
-import { fileDataDepTarget, readFileMapCache } from '@nx/devkit/internal';
+import {
+  fileDataDepTarget,
+  readFileMapCache,
+} from '@nx/devkit/internals/project-graph';
 import type { ImportDeclaration, ImportSpecifier, Node } from 'typescript';
 import { versions } from '../../generators/utils/version-utils';
 import { FileChangeRecorder } from '../../utils/file-change-recorder';
 import { getProjectsFilteredByDependencies } from '../utils/projects';
 
-let tsqueryAst: typeof import('@nx/devkit/internal').tsquery.ast;
-let tsqueryQuery: typeof import('@nx/devkit/internal').tsquery.query;
+let tsqueryAst: typeof import('@nx/devkit/internals/utils').tsquery.ast;
+let tsqueryQuery: typeof import('@nx/devkit/internals/utils').tsquery.query;
 
 const angularPluginTargetNames = ['npm:@nx/angular', 'npm:@nrwl/angular'];
 const dataPersistenceOperators = [
@@ -34,7 +37,7 @@ export default async function (tree: Tree): Promise<void> {
   }
 
   ensureTypescript();
-  const tsqueryModule = require('@nx/devkit/internal');
+  const tsqueryModule = require('@nx/devkit/internals/utils');
   tsqueryAst = tsqueryModule.tsquery.ast;
   tsqueryQuery = tsqueryModule.tsquery.query;
   const fileMapCache = readFileMapCache();

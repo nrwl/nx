@@ -1,14 +1,16 @@
 import {
   addDependenciesToPackageJson,
-  createProjectGraphAsync,
   generateFiles,
   GeneratorCallback,
   readProjectConfiguration,
-  readProjectsConfigurationFromProjectGraph,
   runTasksInSerial,
   updateJson,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import {
+  createProjectGraphAsync,
+  readProjectsConfigurationFromProjectGraph,
+} from '@nx/devkit/project-graph';
 import { type Schema } from './schema';
 import { normalizeOptions } from './lib';
 import { initGenerator as jsInitGenerator } from '@nx/js';

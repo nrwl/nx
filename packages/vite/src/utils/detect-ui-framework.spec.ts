@@ -1,9 +1,12 @@
 import type { MockedFunction } from 'vitest';
-import { createProjectGraphAsync, ProjectGraph } from '@nx/devkit';
+import {
+  createProjectGraphAsync,
+  ProjectGraph,
+} from '@nx/devkit/project-graph';
 import { detectUiFramework } from './detect-ui-framework';
 
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
   createProjectGraphAsync: vi.fn().mockImplementation(() => {
     throw new Error('createProjectGraphAsync stub is not configured');
   }),

@@ -1,5 +1,7 @@
-import { names, type TargetConfiguration, type Tree } from '@nx/devkit';
-import type { AggregatedLog } from '@nx/devkit/internal';
+import { names } from '@nx/devkit/utils';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
+import { type Tree } from '@nx/devkit/generators';
+import type { AggregatedLog } from '@nx/devkit/internals/generators';
 
 export function processBuildOptions(
   _tree: Tree,

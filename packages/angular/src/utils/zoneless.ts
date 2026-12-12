@@ -1,4 +1,7 @@
-import type { ProjectConfiguration, TargetConfiguration } from '@nx/devkit';
+import type {
+  ProjectConfiguration,
+  TargetConfiguration,
+} from '@nx/devkit/workspace';
 
 export function isZonelessApp(project: ProjectConfiguration): boolean {
   const buildTarget = findBuildTarget(project);

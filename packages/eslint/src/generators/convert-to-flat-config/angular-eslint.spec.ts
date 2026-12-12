@@ -1,6 +1,6 @@
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { readJson, updateJson, type Tree } from '@nx/devkit';
+import { readJson, updateJson, type Tree } from '@nx/devkit/generators';
 import { migrateAngularEslintV22FlatConfig } from './angular-eslint';
 
 describe('migrateAngularEslintV22FlatConfig', () => {

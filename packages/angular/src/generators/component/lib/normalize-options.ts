@@ -1,6 +1,7 @@
-import type { Tree } from '@nx/devkit';
-import { names, readProjectConfiguration } from '@nx/devkit';
-import { determineArtifactNameAndDirectoryOptions } from '@nx/devkit/internal';
+import type { Tree } from '@nx/devkit/generators';
+import { names } from '@nx/devkit/utils';
+import { readProjectConfiguration } from '@nx/devkit/generators';
+import { determineArtifactNameAndDirectoryOptions } from '@nx/devkit/internals/generators';
 import type { AngularProjectConfiguration } from '../../../utils/types';
 import { buildSelector, validateHtmlSelector } from '../../utils/selector';
 import { validateClassName } from '../../utils/validations';

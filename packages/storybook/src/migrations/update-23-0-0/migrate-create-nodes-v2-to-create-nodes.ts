@@ -2,12 +2,12 @@ import {
   applyChangesToString,
   ChangeType,
   formatFiles,
-  logger,
   type StringChange,
   type Tree,
   visitNotIgnoredFiles,
-} from '@nx/devkit';
-import type { TypescriptAst } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { logger } from '@nx/devkit/utils';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 import { ensureTypescript } from '@nx/js/internal';
 import type {
   ExportDeclaration,

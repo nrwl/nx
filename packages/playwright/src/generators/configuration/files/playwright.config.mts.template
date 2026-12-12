@@ -1,6 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 import { nxE2EPreset } from '@nx/playwright/preset';
-<% if (webServerCommand && webServerAddress) { %>import { getReadyUrl, workspaceRoot } from '@nx/devkit';<% } %>
+<% if (webServerCommand && webServerAddress) { %>import { getReadyUrl } from '@nx/devkit/executors';
+import { workspaceRoot } from '@nx/devkit/workspace';<% } %>
 
 <% const switchesOnCI = webServerCommand && webServerAddress && (ciWebServerCommand || ciWebServerAddress); %><% if (switchesOnCI) { %>const isCI = !!process.env['CI'];
 <% } %><% if (switchesOnCI && ciWebServerAddress) { %>// getReadyUrl moves the address to the port the server task reported.

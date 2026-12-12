@@ -1,19 +1,19 @@
 import {
   addBuildTargetDefaults,
   readTargetDefaultsForTarget,
-  mergeTargetConfigurations,
-  PackageJson,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
+import { mergeTargetConfigurations } from '@nx/devkit/internals/graph-plugins';
+import { PackageJson } from '@nx/devkit/internals/utils';
 import {
   formatFiles,
-  joinPathFragments,
   readJson,
   readNxJson,
   readProjectConfiguration,
   Tree,
   updateProjectConfiguration,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { getOutputDir, getUpdatedPackageJsonContent } from '@nx/js';
 import {
   getImportPath,

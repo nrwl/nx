@@ -1,5 +1,5 @@
 import { getImportPath } from './get-import-path';
-import { Tree, writeJson } from '@nx/devkit';
+import { Tree, writeJson } from '@nx/devkit/generators';
 import { createTree } from '@nx/devkit/testing';
 
 describe('getImportPath', () => {

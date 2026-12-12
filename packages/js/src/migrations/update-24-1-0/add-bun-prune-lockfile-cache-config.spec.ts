@@ -3,10 +3,12 @@ import {
   readNxJson,
   readProjectConfiguration,
   updateNxJson,
+  type Tree,
+} from '@nx/devkit/generators';
+import {
   type NxJsonConfiguration,
   type TargetConfiguration,
-  type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import update from './add-bun-prune-lockfile-cache-config';
 

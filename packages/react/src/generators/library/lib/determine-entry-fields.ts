@@ -1,5 +1,5 @@
 import type { NormalizedSchema } from '../schema';
-import { type PackageJson } from '@nx/devkit/internal';
+import { type PackageJson } from '@nx/devkit/internals/utils';
 
 export function determineEntryFields(
   options: NormalizedSchema

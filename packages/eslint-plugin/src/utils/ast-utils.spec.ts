@@ -3,8 +3,8 @@ import '@nx/devkit/internal-testing-utils/mock-fs';
 import { vol } from 'memfs';
 import { getRelativeImportPath } from './ast-utils';
 
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/workspace')),
   workspaceRoot: '/root',
 }));
 

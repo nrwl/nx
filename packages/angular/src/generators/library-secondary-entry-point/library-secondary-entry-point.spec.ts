@@ -3,21 +3,21 @@ import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
 import {
   addProjectConfiguration,
-  NxJsonConfiguration,
   readJson,
   readNxJson,
   Tree,
   updateJson,
   updateNxJson,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { NxJsonConfiguration } from '@nx/devkit/workspace';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { generateTestLibrary } from '../utils/testing';
 import { librarySecondaryEntryPointGenerator } from './library-secondary-entry-point';
-import * as devkitModule from '@nx/devkit';
+import * as devkitModule from '@nx/devkit/generators';
 
 describe('librarySecondaryEntryPoint generator', () => {
   let tree: Tree;

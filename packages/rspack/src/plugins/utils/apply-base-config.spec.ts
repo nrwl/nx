@@ -607,7 +607,7 @@ describe('apply-base-config unsupported transformers warning', () => {
   // Re-import so the set of already-warned projects starts empty.
   async function loadFresh() {
     vi.resetModules();
-    const { logger } = await import('@nx/devkit');
+    const { logger } = await import('@nx/devkit/utils');
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
     const { applyBaseConfig: applyBaseConfigFresh } =
       await import('./apply-base-config');

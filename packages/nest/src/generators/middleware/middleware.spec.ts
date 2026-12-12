@@ -1,4 +1,4 @@
-import type { Tree } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
 import { createTreeWithNestApplication } from '../utils/testing';
 import { middlewareGenerator } from './middleware';
 

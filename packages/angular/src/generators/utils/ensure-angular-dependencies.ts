@@ -4,9 +4,9 @@ import {
   readJson,
   type GeneratorCallback,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { getInstalledAngularDevkitVersion, versions } from './version-utils';
-import { type PackageJson } from '@nx/devkit/internal';
+import { type PackageJson } from '@nx/devkit/internals/utils';
 
 export function ensureAngularDependencies(
   tree: Tree,

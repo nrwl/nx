@@ -7,6 +7,14 @@
       {
         "paths": [
           {
+            "name": "@nx/devkit",
+            "message": "The '@nx/devkit' barrel is deprecated. Import from '@nx/devkit/<topic>' instead (see packages/devkit/CLAUDE.md)."
+          },
+          {
+            "name": "@nx/devkit/internal",
+            "message": "The '@nx/devkit/internal' barrel is deprecated. Import from '@nx/devkit/internals/<topic>' or '@nx/devkit/<topic>' instead (see packages/devkit/CLAUDE.md)."
+          },
+          {
             "name": "create-nx-workspace",
             "message": "Please import utils from nx or @nx/devkit instead."
           },
@@ -46,7 +54,7 @@
           },
           {
             "group": ["nx", "nx/**", "!nx/release", "!nx/release/**"],
-            "message": "Import from '@nx/devkit' or '@nx/devkit/internal' instead of 'nx' — devkit is the version-compatibility boundary (see packages/devkit/CLAUDE.md)."
+            "message": "Import from '@nx/devkit/<topic>' or '@nx/devkit/internals/<topic>' instead of 'nx' — devkit is the version-compatibility boundary (see packages/devkit/CLAUDE.md)."
           }
         ]
       }
@@ -60,6 +68,14 @@
           "error",
           {
             "paths": [
+              {
+                "name": "@nx/devkit",
+                "message": "The '@nx/devkit' barrel is deprecated. Import from '@nx/devkit/<topic>' instead (see packages/devkit/CLAUDE.md)."
+              },
+              {
+                "name": "@nx/devkit/internal",
+                "message": "The '@nx/devkit/internal' barrel is deprecated. Import from '@nx/devkit/internals/<topic>' or '@nx/devkit/<topic>' instead (see packages/devkit/CLAUDE.md)."
+              },
               {
                 "name": "create-nx-workspace",
                 "message": "Please import utils from nx or @nx/devkit instead."
@@ -88,7 +104,7 @@
               },
               {
                 "group": ["nx", "nx/**", "!nx/release", "!nx/release/**"],
-                "message": "Import from '@nx/devkit' or '@nx/devkit/internal' instead of 'nx' — devkit is the version-compatibility boundary (see packages/devkit/CLAUDE.md)."
+                "message": "Import from '@nx/devkit/<topic>' or '@nx/devkit/internals/<topic>' instead of 'nx' — devkit is the version-compatibility boundary (see packages/devkit/CLAUDE.md)."
               }
             ]
           }
@@ -102,6 +118,14 @@
           "error",
           {
             "paths": [
+              {
+                "name": "@nx/devkit",
+                "message": "The '@nx/devkit' barrel is deprecated. Import from '@nx/devkit/<topic>' instead (see packages/devkit/CLAUDE.md)."
+              },
+              {
+                "name": "@nx/devkit/internal",
+                "message": "The '@nx/devkit/internal' barrel is deprecated. Import from '@nx/devkit/internals/<topic>' or '@nx/devkit/<topic>' instead (see packages/devkit/CLAUDE.md)."
+              },
               {
                 "name": "create-nx-workspace",
                 "message": "Please import utils from nx or @nx/devkit instead."

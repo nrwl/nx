@@ -1,5 +1,5 @@
-import { readJsonFile } from '@nx/devkit';
-import type { ApiTypescriptBackend } from '@nx/devkit/internal';
+import { readJsonFile } from '@nx/devkit/utils';
+import type { ApiTypescriptBackend } from '@nx/devkit/internals/js';
 import { dirname, join } from 'path';
 import { stripVTControlCharacters } from 'util';
 

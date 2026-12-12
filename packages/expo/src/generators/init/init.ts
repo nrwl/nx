@@ -1,14 +1,15 @@
-import { acknowledgeBuildScripts, addPlugin } from '@nx/devkit/internal';
+import { acknowledgeBuildScripts } from '@nx/devkit/internals/workspace';
+import { addPlugin } from '@nx/devkit/internals/generators';
 import {
   addDependenciesToPackageJson,
-  createProjectGraphAsync,
-  detectPackageManager,
   formatFiles,
   GeneratorCallback,
   removeDependenciesFromPackageJson,
   runTasksInSerial,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
+import { detectPackageManager } from '@nx/devkit/workspace';
 import { coerce, major } from 'semver';
 import { createNodesV2 } from '../../../plugins/plugin';
 import { assertSupportedExpoVersion, nxVersion } from '../../utils/versions';

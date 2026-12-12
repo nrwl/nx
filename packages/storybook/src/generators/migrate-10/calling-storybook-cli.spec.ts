@@ -2,7 +2,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { execSync, spawnSync } from 'child_process';
-import { detectPackageManager, output } from '@nx/devkit';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import { output } from '@nx/devkit/utils';
 import { callUpgrade, checkStorybookInstalled } from './calling-storybook-cli';
 
 let workspace: string;
@@ -13,8 +14,8 @@ vi.mock('child_process', async (importOriginal) => ({
   spawnSync: vi.fn(),
 }));
 
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/workspace')),
   detectPackageManager: vi.fn(() => 'npm'),
   get workspaceRoot() {
     return workspace;
@@ -124,7 +125,7 @@ describe('callUpgrade', () => {
   // The helper remembers pnpm's answer, so each case loads a fresh copy.
   async function loadWithPnpmProbe(probe: Record<string, unknown>) {
     vi.resetModules();
-    const devkit = await import('@nx/devkit');
+    const devkit = await import('@nx/devkit/workspace');
     const childProcess = await import('child_process');
     vi.mocked(devkit.detectPackageManager).mockReturnValue('pnpm');
     vi.mocked(childProcess.spawnSync)

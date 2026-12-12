@@ -1,15 +1,15 @@
 import type { MockInstance } from 'vitest';
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
-import type { Tree } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
 import {
   readProjectConfiguration,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { generateTestApplication } from '../utils/testing';
 import { webWorkerGenerator } from './web-worker';
-import * as devkitModule from '@nx/devkit';
+import * as devkitModule from '@nx/devkit/generators';
 
 describe('webWorker generator', () => {
   let tree: Tree;

@@ -1,5 +1,6 @@
-import { processTargetOutputs } from '@nx/devkit/internal';
-import { type TargetConfiguration, type Tree } from '@nx/devkit';
+import { processTargetOutputs } from '@nx/devkit/internals/generators';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
+import { type Tree } from '@nx/devkit/generators';
 import { toProjectRelativePath } from './utils';
 
 export function buildPostTargetTransformer(

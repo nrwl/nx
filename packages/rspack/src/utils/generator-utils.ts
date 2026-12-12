@@ -1,13 +1,10 @@
-import { confirmationPrompt } from '@nx/devkit/internal';
+import { confirmationPrompt } from '@nx/devkit/internals/generators';
+import { joinPathFragments, logger, offsetFromRoot } from '@nx/devkit/utils';
 import {
-  joinPathFragments,
-  logger,
-  offsetFromRoot,
   type ProjectConfiguration,
-  readProjectConfiguration,
   TargetConfiguration,
-  Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { readProjectConfiguration, Tree } from '@nx/devkit/generators';
 import { ensureTypescript } from '@nx/js/internal';
 import { type RspackExecutorSchema } from '../executors/rspack/schema';
 import { type ConfigurationSchema } from '../generators/configuration/schema';
@@ -556,7 +553,7 @@ export function determineFrameworkAndTarget(
 ): { target?: 'node' | 'web'; framework?: Framework } {
   ensureTypescript();
 
-  const { tsquery } = require('@nx/devkit/internal');
+  const { tsquery } = require('@nx/devkit/internals/utils');
 
   // First try to infer if the target is node
   if (options.target !== 'node') {

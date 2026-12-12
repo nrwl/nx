@@ -1,4 +1,4 @@
-import { Tree } from '@nx/devkit';
+import { Tree } from '@nx/devkit/generators';
 
 export function updateGitIgnore(tree: Tree) {
   const contents = tree.read('.gitignore', 'utf-8') ?? '';

@@ -1,5 +1,6 @@
-import type { Tree } from '@nx/devkit';
-import { formatFiles, generateFiles, joinPathFragments } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { formatFiles, generateFiles } from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { assertSupportedAngularVersion } from '../../utils/assert-supported-angular-version';
 import { addToNgModule, findModule } from '../utils';
 import { normalizeOptions } from './lib';

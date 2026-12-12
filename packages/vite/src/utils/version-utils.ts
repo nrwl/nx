@@ -1,4 +1,7 @@
-import { getDependencyVersionFromPackageJson, type Tree } from '@nx/devkit';
+import {
+  getDependencyVersionFromPackageJson,
+  type Tree,
+} from '@nx/devkit/generators';
 import { clean, coerce, major } from 'semver';
 
 export function getInstalledViteVersion(tree: Tree): string | undefined {

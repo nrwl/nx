@@ -1,10 +1,9 @@
 import {
   generateFiles,
-  joinPathFragments,
-  normalizePath,
   readProjectConfiguration,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, normalizePath } from '@nx/devkit/utils';
 import { ensureTypescript, getProjectSourceRoot } from '@nx/js/internal';
 import { StorybookStoriesSchema } from '../stories';
 import {
@@ -13,7 +12,7 @@ import {
   getDefinePropsObject,
 } from './utils';
 import { join } from 'path';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 
 let tsModule: TypescriptAst;
 

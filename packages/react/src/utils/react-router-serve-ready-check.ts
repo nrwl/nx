@@ -2,7 +2,7 @@ import {
   getServerAddress,
   runReadyCheck,
   type ServerAddress,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/executors';
 
 /**
  * Where `react-router-serve` listens: on PORT and HOST from its env, or on

@@ -1,6 +1,10 @@
-import { type Tree, formatFiles, visitNotIgnoredFiles } from '@nx/devkit';
+import {
+  type Tree,
+  formatFiles,
+  visitNotIgnoredFiles,
+} from '@nx/devkit/generators';
 import picomatch = require('picomatch');
-import { tsquery } from '@nx/devkit/internal';
+import { tsquery } from '@nx/devkit/internals/utils';
 
 export default async function (tree: Tree) {
   visitNotIgnoredFiles(tree, '', (path) => {

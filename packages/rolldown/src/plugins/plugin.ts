@@ -1,20 +1,21 @@
 import {
   calculateHashesForCreateNodes,
   getNamedInputs,
-  hashObject,
   PluginCache,
-  workspaceDataDirectory,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/graph-plugins';
+import { hashObject } from '@nx/devkit/internals/utils';
+import { workspaceDataDirectory } from '@nx/devkit/internals/workspace';
 import {
   type CreateNodes,
   type CreateNodesContext,
   createNodesFromFiles,
+} from '@nx/devkit/graph-plugins';
+import {
   detectPackageManager,
   getPackageManagerCommand,
-  joinPathFragments,
-  normalizePath,
   type TargetConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import { joinPathFragments, normalizePath } from '@nx/devkit/utils';
 import { getLockFileName } from '@nx/js';
 import { TS_SOLUTION_SETUP_TSCONFIG_INPUT } from '@nx/js/internal';
 import { existsSync } from 'node:fs';

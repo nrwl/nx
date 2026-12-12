@@ -1,22 +1,22 @@
+import { createAsyncIterable, fileExists } from '@nx/devkit/internals/utils';
+import { daemonClient } from '@nx/devkit/internals/project-graph';
 import {
-  createAsyncIterable,
-  daemonClient,
   killProcessTreeGraceful,
-  fileExists,
   interpolate,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/executors';
 import chalk from 'chalk';
 import { ChildProcess, fork } from 'child_process';
 import {
   ExecutorContext,
-  isDaemonEnabled,
-  joinPathFragments,
-  logger,
   parseTargetString,
-  ProjectGraphProjectNode,
   readTargetOptions,
   runExecutor,
-} from '@nx/devkit';
+} from '@nx/devkit/executors';
+import {
+  isDaemonEnabled,
+  ProjectGraphProjectNode,
+} from '@nx/devkit/project-graph';
+import { joinPathFragments, logger } from '@nx/devkit/utils';
 import { randomUUID } from 'crypto';
 import * as path from 'path';
 import { join } from 'path';

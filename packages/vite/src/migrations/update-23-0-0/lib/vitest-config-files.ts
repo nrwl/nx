@@ -1,4 +1,4 @@
-import { visitNotIgnoredFiles, type Tree } from '@nx/devkit';
+import { visitNotIgnoredFiles, type Tree } from '@nx/devkit/generators';
 import picomatch = require('picomatch');
 
 // Vitest options can live in either `vitest.config.*` (dedicated) or

@@ -1,13 +1,14 @@
-import { acknowledgeBuildScripts, addPlugin } from '@nx/devkit/internal';
+import { acknowledgeBuildScripts } from '@nx/devkit/internals/workspace';
+import { addPlugin } from '@nx/devkit/internals/generators';
 import {
   addDependenciesToPackageJson,
-  detectPackageManager,
   removeDependenciesFromPackageJson,
   runTasksInSerial,
   type GeneratorCallback,
   type Tree,
-  createProjectGraphAsync,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import { createProjectGraphAsync } from '@nx/devkit/project-graph';
 import {
   getReactDependenciesVersionsToInstall,
   isReact18,

@@ -4,12 +4,12 @@ import {
   updateJson,
   visitNotIgnoredFiles,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import {
   tsquery,
   ensureTypescript,
   getInstalledPackageVersion,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/utils';
 import { addVitestTempFilesToGitIgnore } from '../../utils/ignore-vitest-temp-files';
 import { major } from 'semver';
 import type {

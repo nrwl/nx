@@ -1,20 +1,16 @@
-import {
-  determineArtifactNameAndDirectoryOptions,
-  PackageJson,
-  readNxMigrateConfig,
-} from '@nx/devkit/internal';
+import { determineArtifactNameAndDirectoryOptions } from '@nx/devkit/internals/generators';
+import { PackageJson, readNxMigrateConfig } from '@nx/devkit/internals/utils';
 import {
   formatFiles,
   generateFiles,
-  joinPathFragments,
-  offsetFromRoot,
   readJson,
   readProjectConfiguration,
   updateJson,
   updateProjectConfiguration,
   writeJson,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, offsetFromRoot } from '@nx/devkit/utils';
 import { isUsingTsSolutionSetup } from '@nx/js/internal';
 import { dirname, join } from 'node:path';
 import { getArtifactMetadataDirectory } from '../../utils/paths';

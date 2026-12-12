@@ -1,5 +1,5 @@
-import type { Tree } from '@nx/devkit';
-import { formatFiles } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/generators';
+import { formatFiles } from '@nx/devkit/generators';
 import type { NestSchematic, NormalizedOptions } from './types';
 
 export async function runNestSchematic(

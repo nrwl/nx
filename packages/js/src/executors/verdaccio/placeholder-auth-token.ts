@@ -1,4 +1,4 @@
-import { logger } from '@nx/devkit';
+import { logger } from '@nx/devkit/utils';
 
 // npm and bun refuse to publish to a registry without a token for it
 export const PLACEHOLDER_AUTH_TOKEN = 'secretVerdaccioToken';

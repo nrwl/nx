@@ -1,11 +1,11 @@
-import { forEachExecutorOptions } from '@nx/devkit/internal';
+import { forEachExecutorOptions } from '@nx/devkit/internals/generators';
 import {
   type Tree,
   formatFiles,
   updateJson,
   visitNotIgnoredFiles,
   readProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 
 export default async function removeDeprecatedOptions(tree: Tree) {
   const projects = new Set<string>();

@@ -1,12 +1,9 @@
-import {
-  findMatchingConfigFiles,
-  logShowProjectCommand,
-} from '@nx/devkit/internal';
+import { findMatchingConfigFiles } from '@nx/devkit/internals/graph-plugins';
+import { logShowProjectCommand } from '@nx/devkit/internals/generators';
 import {
   ensurePackage,
   formatFiles,
   GeneratorCallback,
-  joinPathFragments,
   readNxJson,
   readProjectConfiguration,
   runTasksInSerial,
@@ -15,7 +12,8 @@ import {
   updateNxJson,
   updateProjectConfiguration,
   updateTsConfigsToJs,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { configurationGenerator } from '@nx/jest';
 import { initGenerator as jsInitGenerator } from '@nx/js';
 import {

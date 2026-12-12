@@ -1,12 +1,8 @@
-import {
-  calculateHashesForCreateNodes,
-  globWithWorkspaceContext,
-} from '@nx/devkit/internal';
-import {
-  CreateNodesContext,
-  getOutputsForTargetAndConfiguration,
-  type ProjectGraphProjectNode,
-} from '@nx/devkit';
+import { calculateHashesForCreateNodes } from '@nx/devkit/internals/graph-plugins';
+import { globWithWorkspaceContext } from '@nx/devkit/internals/workspace';
+import { CreateNodesContext } from '@nx/devkit/graph-plugins';
+import { getOutputsForTargetAndConfiguration } from '@nx/devkit/executors';
+import { type ProjectGraphProjectNode } from '@nx/devkit/project-graph';
 import { minimatch } from 'minimatch';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { createNodesV2, EslintPluginOptions } from './plugin';
@@ -16,22 +12,22 @@ import { join } from 'path';
 // Covers the eslintrc path, which ESLint 10 removed.
 vi.mock('eslint', async () => vi.importActual('eslint-v9'));
 
-vi.mock('@nx/devkit/internal', async () => {
-  const actual = await vi.importActual<any>('@nx/devkit/internal');
+vi.mock('@nx/devkit/internals/graph-plugins', async () => {
+  const actual = await vi.importActual<any>(
+    '@nx/devkit/internals/graph-plugins'
+  );
   return {
     ...actual,
     calculateHashesForCreateNodes: vi.fn(actual.calculateHashesForCreateNodes),
-    globWithWorkspaceContext: vi.fn(actual.globWithWorkspaceContext),
   };
 });
 
-// The shared setup's `@nx/devkit` mock spreads the module, freezing
-// `workspaceRoot` before TempFs moves it; `getRootTsConfigFileName` reads it.
-vi.mock('@nx/devkit', async () => {
-  const actual = await vi.importActual<any>('@nx/devkit');
-  return Object.defineProperty({ ...actual }, 'workspaceRoot', {
-    get: () => actual.workspaceRoot,
-  });
+vi.mock('@nx/devkit/internals/workspace', async () => {
+  const actual = await vi.importActual<any>('@nx/devkit/internals/workspace');
+  return {
+    ...actual,
+    globWithWorkspaceContext: vi.fn(actual.globWithWorkspaceContext),
+  };
 });
 
 vi.mock('nx/src/utils/cache-directory', async () => ({

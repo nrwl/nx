@@ -1,12 +1,11 @@
-import { readJsonFile, type TargetConfiguration } from '@nx/devkit';
+import { readJsonFile } from '@nx/devkit/utils';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
 import { existsSync } from 'node:fs';
 import { extname, isAbsolute, relative, resolve } from 'node:path';
 import { join } from 'path';
 import type { ParsedCommandLine } from 'typescript';
-import {
-  type PackageManagerCommands,
-  type PackageJson,
-} from '@nx/devkit/internal';
+import { type PackageManagerCommands } from '@nx/devkit/internals/workspace';
+import { type PackageJson } from '@nx/devkit/internals/utils';
 import picomatch = require('picomatch');
 
 export type ExtendedConfigFile = {

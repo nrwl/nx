@@ -1,4 +1,4 @@
-import { workspaceRoot } from '@nx/devkit';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'path';
 

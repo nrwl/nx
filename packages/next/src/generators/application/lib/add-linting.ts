@@ -1,16 +1,13 @@
 import {
   addDependenciesToPackageJson,
-  detectPackageManager,
   GeneratorCallback,
-  joinPathFragments,
-  logger,
   runTasksInSerial,
   Tree,
-} from '@nx/devkit';
-import {
-  acknowledgeBuildScripts,
-  getResolvedPackageVersion,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import { joinPathFragments, logger } from '@nx/devkit/utils';
+import { acknowledgeBuildScripts } from '@nx/devkit/internals/workspace';
+import { getResolvedPackageVersion } from '@nx/devkit/internals/utils';
 import { major } from 'semver';
 import { addExtraEslintDependencies } from '@nx/react/internal';
 import { NormalizedSchema } from './normalize-options';

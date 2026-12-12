@@ -8,10 +8,10 @@ import {
   readProjectConfiguration,
   updateJson,
   writeJson,
-  type NxJsonConfiguration,
   type Tree,
-} from '@nx/devkit';
-import * as _configUtils from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { type NxJsonConfiguration } from '@nx/devkit/workspace';
+import * as _configUtils from '@nx/devkit/internals/graph-plugins';
 import { mkdirSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 
@@ -23,8 +23,8 @@ function readTargets(tree: Tree, projectName: string) {
   return targets;
 }
 
-vi.mock('@nx/devkit/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit/internal')),
+vi.mock('@nx/devkit/internals/graph-plugins', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/graph-plugins')),
   loadConfigFile: vi.fn().mockImplementation(async (path) => {
     return () => {
       return {};

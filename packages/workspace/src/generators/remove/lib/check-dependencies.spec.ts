@@ -1,10 +1,10 @@
+import { DependencyType } from '@nx/devkit/graph-plugins';
+import { ProjectGraph } from '@nx/devkit/project-graph';
 import {
-  DependencyType,
-  ProjectGraph,
   readProjectConfiguration,
   Tree,
   updateProjectConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { Schema } from '../schema';
 import { checkDependencies } from './check-dependencies';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';

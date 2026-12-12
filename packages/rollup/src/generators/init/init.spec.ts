@@ -1,14 +1,15 @@
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
-import { Tree, readJson, ProjectGraph } from '@nx/devkit';
+import { Tree, readJson } from '@nx/devkit/generators';
+import { ProjectGraph } from '@nx/devkit/project-graph';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { nxVersion, rollupVersion } from '../../utils/versions';
 
 import { rollupInitGenerator } from './init';
 
 let projectGraph: ProjectGraph;
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/project-graph', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/project-graph')),
   createProjectGraphAsync: vi.fn().mockImplementation(async () => {
     return projectGraph;
   }),

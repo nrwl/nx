@@ -7,11 +7,11 @@ export {
   createDirectory,
 } from './src/utilities/fileutils';
 
-export { names } from '@nx/devkit';
+export { names } from '@nx/devkit/utils';
 
 export { output } from './src/utilities/output';
 
-export { readPackageJson } from '@nx/devkit/internal';
+export { readPackageJson } from '@nx/devkit/internals/project-graph';
 
 export {
   getWorkspacePath,

@@ -2,16 +2,16 @@ import {
   logShowProjectCommand,
   confirmationPrompt,
   isInteractive,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
 import { assertSupportedReactVersion } from '../../utils/assert-supported-react-version';
 import {
   formatFiles,
   GeneratorCallback,
-  joinPathFragments,
   runTasksInSerial,
   Tree,
   updateJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { initGenerator as jsInitGenerator } from '@nx/js';
 import {
   addProjectToTsSolutionWorkspace,

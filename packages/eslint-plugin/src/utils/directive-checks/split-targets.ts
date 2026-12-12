@@ -1,13 +1,11 @@
-import {
-  normalizePath,
-  type ProjectGraphProjectNode,
-  type TargetConfiguration,
-} from '@nx/devkit';
+import { normalizePath } from '@nx/devkit/utils';
+import { type ProjectGraphProjectNode } from '@nx/devkit/project-graph';
+import { type TargetConfiguration } from '@nx/devkit/workspace';
 import {
   appliesTestFileDirective,
   recordedTestFile,
   type TestFileDirective,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/graph-plugins';
 import { relative } from 'node:path';
 
 export type SplitTarget = [name: string, configuration: TargetConfiguration];

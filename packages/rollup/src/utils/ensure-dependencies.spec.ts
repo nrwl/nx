@@ -1,15 +1,11 @@
 import type { Mock } from 'vitest';
-import {
-  detectPackageManager,
-  readJson,
-  updateJson,
-  type Tree,
-} from '@nx/devkit';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import { readJson, updateJson, type Tree } from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { ensureDependencies } from './ensure-dependencies';
 
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/workspace')),
   detectPackageManager: vi.fn(),
 }));
 

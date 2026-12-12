@@ -1,5 +1,5 @@
-import type { Tree } from '@nx/devkit';
-import { runNxSync } from '@nx/devkit/internal';
+import type { Tree } from '@nx/devkit/generators';
+import { runNxSync } from '@nx/devkit/internals/executors';
 
 export function formatFilesTask(tree: Tree): void {
   if (

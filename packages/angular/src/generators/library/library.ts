@@ -1,4 +1,4 @@
-import { logShowProjectCommand } from '@nx/devkit/internal';
+import { logShowProjectCommand } from '@nx/devkit/internals/generators';
 import {
   addDependenciesToPackageJson,
   formatFiles,
@@ -7,7 +7,7 @@ import {
   installPackagesTask,
   runTasksInSerial,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
 import { initGenerator as jsInitGenerator } from '@nx/js';
 import { releaseTasks } from '@nx/js/internal';
 import init from '../../generators/init/init';

@@ -17,8 +17,8 @@ vi.mock(
   async () =>
     (await vi.importActual<typeof import('node:path')>('node:path')).win32
 );
-vi.mock('nx/src/devkit-internals', () => ({
-  ...workspaceContext,
+vi.mock('nx/src/devkit-internals/workspace', () => workspaceContext);
+vi.mock('nx/src/devkit-internals/utils', () => ({
   hashObject: () => 'options',
 }));
 

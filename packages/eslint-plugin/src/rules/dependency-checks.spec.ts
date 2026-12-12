@@ -6,7 +6,7 @@ import type {
   ProjectFileMap,
   ProjectGraph,
   ProjectGraphExternalNode,
-} from '@nx/devkit';
+} from '@nx/devkit/project-graph';
 import { Linter } from 'eslint';
 import * as jsoncParser from 'jsonc-eslint-parser';
 import { createRequire } from 'node:module';
@@ -18,16 +18,16 @@ import { mockCjsModule } from '@nx/devkit/internal-testing-utils';
 mockCjsModule(import.meta.url, 'fs', memfs);
 const cjsRequire = createRequire(import.meta.url);
 delete cjsRequire.cache[cjsRequire.resolve('typescript')];
-import { detectPackageManager } from '@nx/devkit';
-import type { FileDataDependency } from '@nx/devkit/internal';
-import { createProjectRootMappings } from '@nx/devkit/internal';
+import { detectPackageManager } from '@nx/devkit/workspace';
+import type { FileDataDependency } from '@nx/devkit/internals/project-graph';
+import { createProjectRootMappings } from '@nx/devkit/internals/project-graph';
 import dependencyChecks, {
   Options,
   RULE_NAME as dependencyChecksRuleName,
 } from './dependency-checks';
 
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/workspace', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/workspace')),
   workspaceRoot: '/root',
 }));
 

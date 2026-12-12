@@ -1,5 +1,5 @@
-import type { Tree } from '@nx/devkit';
-import { isInteractive, selectPrompt } from '@nx/devkit/internal';
+import type { Tree } from '@nx/devkit/generators';
+import { isInteractive, selectPrompt } from '@nx/devkit/internals/generators';
 import { isUsingTsSolutionSetup } from './typescript/ts-solution-setup';
 import { detectLinters, type LinterType } from './linter';
 

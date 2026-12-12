@@ -1,10 +1,8 @@
+import { readNxJson, updateNxJson, type Tree } from '@nx/devkit/generators';
 import {
-  readNxJson,
-  updateNxJson,
   type ExpandedPluginConfiguration,
   type ProjectConfiguration,
-  type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/workspace';
 import picomatch = require('picomatch');
 
 export async function addPluginRegistrations<T extends object>(

@@ -1,10 +1,9 @@
 import {
   addDependenciesToPackageJson,
   applyChangesToString,
-  joinPathFragments,
-  names,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments, names } from '@nx/devkit/utils';
 import type * as ts from 'typescript';
 
 import { NormalizedSchema } from '../schema';
@@ -17,7 +16,7 @@ import {
 import { maybeJs } from '../../../utils/maybe-js';
 import { reactRouterDomVersion } from '../../../utils/versions';
 import { ensureTypescript } from '@nx/js/internal';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 
 let tsModule: TypescriptAst;
 

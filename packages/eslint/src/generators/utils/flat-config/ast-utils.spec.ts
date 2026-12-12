@@ -1,4 +1,5 @@
-import { ensureTypescript, printNode } from '@nx/devkit/internal';
+import { ensureTypescript } from '@nx/devkit/internals/utils';
+import { printNode } from '@nx/devkit/internals/js';
 import {
   addBlockToFlatConfigExport,
   addFlatCompatToFlatConfig,
@@ -15,7 +16,7 @@ import {
   removePredefinedConfigs,
   replaceOverride,
 } from './ast-utils';
-import { stripIndents } from '@nx/devkit';
+import { stripIndents } from '@nx/devkit/utils';
 
 const ts = ensureTypescript();
 

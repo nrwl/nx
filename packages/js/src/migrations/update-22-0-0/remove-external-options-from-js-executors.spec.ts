@@ -3,11 +3,13 @@ import {
   readJson,
   readProjectConfiguration,
   updateJson,
+  type Tree,
+} from '@nx/devkit/generators';
+import {
   type NxJsonConfiguration,
   type TargetConfiguration,
-  type Tree,
-} from '@nx/devkit';
-import * as devkit from '@nx/devkit';
+} from '@nx/devkit/workspace';
+import * as devkit from '@nx/devkit/generators';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migration, {
   executors,

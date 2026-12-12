@@ -1,11 +1,12 @@
 import { join } from 'node:path/posix';
-import { CreateNodesContext, hashArray } from 'nx/src/devkit-exports';
+import type { CreateNodesContext } from 'nx/src/devkit-exports';
+import { hashArray } from '../nx/devkit-exports/utils';
 
 import {
   hashMultiGlobWithWorkspaceContext,
-  hashObject,
   hashWithWorkspaceContext,
-} from 'nx/src/devkit-internals';
+} from '../nx/devkit-internals/workspace';
+import { hashObject } from '../nx/devkit-internals/utils';
 
 /**
  * @deprecated Use {@link calculateHashesForCreateNodes} instead, which batches

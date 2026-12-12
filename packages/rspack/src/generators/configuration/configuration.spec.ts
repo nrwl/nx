@@ -3,17 +3,16 @@ import {
   addProjectConfiguration,
   readJson,
   updateJson,
-  workspaceRoot,
   writeJson,
-  type TargetConfiguration,
   type Tree,
-} from '@nx/devkit';
-import { confirmationPrompt } from '@nx/devkit/internal';
+} from '@nx/devkit/generators';
+import { workspaceRoot, type TargetConfiguration } from '@nx/devkit/workspace';
+import { confirmationPrompt } from '@nx/devkit/internals/generators';
 import configurationGenerator from './configuration';
 import type { ConfigurationSchema } from './schema';
 
-vi.mock('@nx/devkit/internal', async () => {
-  const actual = await vi.importActual<any>('@nx/devkit/internal');
+vi.mock('@nx/devkit/internals/generators', async () => {
+  const actual = await vi.importActual<any>('@nx/devkit/internals/generators');
   return {
     ...actual,
     confirmationPrompt: vi.fn(actual.confirmationPrompt),

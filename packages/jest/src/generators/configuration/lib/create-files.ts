@@ -1,9 +1,9 @@
 import {
   generateFiles,
-  offsetFromRoot,
   readProjectConfiguration,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { offsetFromRoot } from '@nx/devkit/utils';
 import { addSwcTestConfig, getTsConfigModuleResolution } from '@nx/js/internal';
 import { join } from 'path';
 import type { JestPresetExtension } from '../../../utils/config/config-file';

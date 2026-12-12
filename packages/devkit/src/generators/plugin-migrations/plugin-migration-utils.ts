@@ -1,12 +1,12 @@
 import { relative, resolve } from 'node:path/posix';
-import {
-  readNxJson,
-  workspaceRoot,
-  type NxJsonConfiguration,
-  type TargetConfiguration,
-  type Tree,
+import type {
+  NxJsonConfiguration,
+  TargetConfiguration,
+  Tree,
 } from 'nx/src/devkit-exports';
-import { interpolate } from 'nx/src/devkit-internals';
+import { readNxJson } from '../../nx/devkit-exports/generators';
+import { workspaceRoot } from '../../nx/devkit-exports/workspace';
+import { interpolate } from '../../nx/devkit-internals/executors';
 
 /**
  * Iterate through the current target in the project.json and its options comparing it to the target created by the Plugin itself

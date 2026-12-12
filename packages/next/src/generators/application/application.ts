@@ -1,12 +1,12 @@
-import { logShowProjectCommand } from '@nx/devkit/internal';
+import { logShowProjectCommand } from '@nx/devkit/internals/generators';
 import {
   addDependenciesToPackageJson,
   formatFiles,
   GeneratorCallback,
-  joinPathFragments,
   runTasksInSerial,
   Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import { joinPathFragments } from '@nx/devkit/utils';
 import { assertSupportedNextVersion } from '../../utils/assert-supported-next-version';
 import { initGenerator as jsInitGenerator } from '@nx/js';
 import {

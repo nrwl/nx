@@ -1,8 +1,8 @@
 import { insertStatement } from './insert-statement';
-import { applyChangesToString, ChangeType, Tree } from '@nx/devkit';
+import { applyChangesToString, ChangeType, Tree } from '@nx/devkit/generators';
 import type { NamedImports } from 'typescript';
 import { ensureTypescript } from '../../utilities/typescript';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 
 let tsModule: TypescriptAst;
 

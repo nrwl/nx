@@ -1,4 +1,8 @@
-import { addDependenciesToPackageJson, readJson, type Tree } from '@nx/devkit';
+import {
+  addDependenciesToPackageJson,
+  readJson,
+  type Tree,
+} from '@nx/devkit/generators';
 import { TempFs, withPnpm } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { ensureDependencies } from './ensure-dependencies';

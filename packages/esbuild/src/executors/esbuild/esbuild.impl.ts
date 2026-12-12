@@ -1,7 +1,9 @@
 import * as pc from 'picocolors';
-import type { ExecutorContext } from '@nx/devkit';
-import { createAsyncIterable, TargetProjectLocator } from '@nx/devkit/internal';
-import { cacheDir, logger, stripIndents, writeJsonFile } from '@nx/devkit';
+import type { ExecutorContext } from '@nx/devkit/executors';
+import { createAsyncIterable } from '@nx/devkit/internals/utils';
+import { TargetProjectLocator } from '@nx/devkit/internals/js';
+import { cacheDir } from '@nx/devkit/workspace';
+import { logger, stripIndents, writeJsonFile } from '@nx/devkit/utils';
 import {
   copyAssets,
   copyPackageJson,

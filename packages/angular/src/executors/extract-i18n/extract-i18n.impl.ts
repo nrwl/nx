@@ -1,9 +1,9 @@
-import { parseTargetString, type ExecutorContext } from '@nx/devkit';
+import { parseTargetString, type ExecutorContext } from '@nx/devkit/executors';
 import { assertPackageIsInstalled } from '../utilities/builder-package';
 import { patchBuilderContext } from '../utilities/patch-builder-context';
 import type { ExtractI18nExecutorOptions } from './schema';
 import { createBuilderContext } from '@nx/devkit/ngcli-adapter';
-import { readCachedProjectConfiguration } from '@nx/devkit/internal';
+import { readCachedProjectConfiguration } from '@nx/devkit/internals/project-graph';
 
 export default async function* extractI18nExecutor(
   options: ExtractI18nExecutorOptions,

@@ -1,5 +1,5 @@
-import type { Tree } from '@nx/devkit';
-import { loadConfigFile } from '@nx/devkit/internal';
+import type { Tree } from '@nx/devkit/generators';
+import { loadConfigFile } from '@nx/devkit/internals/graph-plugins';
 import { join, relative } from 'path';
 
 const FILE_EXTENSION_REGEX = /\.[^.]+$/;

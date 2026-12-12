@@ -1,29 +1,23 @@
+import { acknowledgeBuildScripts } from '@nx/devkit/internals/workspace';
 import {
-  acknowledgeBuildScripts,
   determineProjectNameAndRootOptions,
   ensureRootProjectName,
   isInteractive,
   selectPrompt,
   addBuildTargetDefaults,
   logShowProjectCommand,
-  tsEnums,
-  type PackageJson,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/generators';
+import { tsEnums } from '@nx/devkit/internals/js';
+import { type PackageJson } from '@nx/devkit/internals/utils';
 import {
   addDependenciesToPackageJson,
   addProjectConfiguration,
-  detectPackageManager,
   ensurePackage,
   formatFiles,
   generateFiles,
   GeneratorCallback,
   getDependencyVersionFromPackageJson,
   installPackagesTask,
-  joinPathFragments,
-  names,
-  offsetFromRoot,
-  ProjectConfiguration,
-  TargetConfiguration,
   readNxJson,
   readProjectConfiguration,
   runTasksInSerial,
@@ -33,7 +27,13 @@ import {
   updateNxJson,
   updateProjectConfiguration,
   writeJson,
-} from '@nx/devkit';
+} from '@nx/devkit/generators';
+import {
+  detectPackageManager,
+  ProjectConfiguration,
+  TargetConfiguration,
+} from '@nx/devkit/workspace';
+import { joinPathFragments, names, offsetFromRoot } from '@nx/devkit/utils';
 import { join } from 'path';
 import type { CompilerOptions } from 'typescript';
 import { addLintingToProject } from '../../utils/add-linting-to-project';

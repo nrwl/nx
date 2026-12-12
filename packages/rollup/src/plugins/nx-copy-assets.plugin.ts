@@ -1,6 +1,7 @@
 import { isAbsolute, join, relative } from 'node:path';
 import type { Plugin } from 'rollup';
-import { isDaemonEnabled, workspaceRoot } from '@nx/devkit';
+import { isDaemonEnabled } from '@nx/devkit/project-graph';
+import { workspaceRoot } from '@nx/devkit/workspace';
 import { AssetGlob, CopyAssetsHandler } from '@nx/js/internal';
 export interface NxCopyAssetsPluginOptions {
   assets: (string | AssetGlob)[];

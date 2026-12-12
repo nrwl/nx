@@ -1,12 +1,12 @@
 import { handleDockerVersion } from './version-utils';
-import { selectPrompt } from '@nx/devkit/internal';
+import { selectPrompt } from '@nx/devkit/internals/generators';
 
 /** Minimal mock objects to satisfy types without importing full release graph machinery */
 const mockProjectNode: any = { name: 'my-app', data: { root: 'apps/my-app' } };
 const versionActionsVersion = '1.2.3';
 
-vi.mock('@nx/devkit/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit/internal')),
+vi.mock('@nx/devkit/internals/generators', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/generators')),
   selectPrompt: vi.fn(),
 }));
 

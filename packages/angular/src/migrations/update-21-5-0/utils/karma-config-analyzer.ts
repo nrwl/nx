@@ -24,7 +24,7 @@ import type {
   PropertyAssignment,
   StringLiteral,
 } from 'typescript';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst } from '@nx/devkit/internals/js';
 
 export interface RequireInfo {
   module: string;

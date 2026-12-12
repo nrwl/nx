@@ -6,11 +6,9 @@ import {
   createExecutorContext,
   getProjectConfigByPath,
 } from '@nx/cypress/internal';
-import {
-  ExecutorContext,
-  readCachedProjectGraph,
-  stripIndents,
-} from '@nx/devkit';
+import { ExecutorContext } from '@nx/devkit/executors';
+import { readCachedProjectGraph } from '@nx/devkit/project-graph';
+import { stripIndents } from '@nx/devkit/utils';
 import { getProjectSourceRoot } from '@nx/js/internal';
 import { assertPackageIsInstalled, applyReactConfig } from '@nx/react/internal';
 import type { NormalizedWebpackExecutorOptions } from '@nx/webpack';
