@@ -110,6 +110,10 @@ export class NativeDaemonClient implements DaemonClient {
     return this.enablement.enabled();
   }
 
+  nativeBinding(): NativeBinding {
+    return this.binding();
+  }
+
   warnIfDisabledByMarker(): void {
     this.enablement.warnIfDisabledByMarker();
   }

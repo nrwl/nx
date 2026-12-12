@@ -11,6 +11,7 @@ import { nativeTaskGraph } from '../hasher/native-task-hasher-impl';
 import { transformProjectGraphForRust } from '../native/transform-objects';
 import {
   hashTaskCommand,
+  daemonHashingOf,
   nativeHashingOf,
   type TaskHasher,
 } from '../hasher/task-hasher';
@@ -199,9 +200,10 @@ export class NativeTaskOrchestrator {
     private readonly hashingDeferredTaskIds?: ReadonlySet<string>
   ) {
     const nativeHashing = nativeHashingOf(hasher);
+    const daemonHashing = nativeHashing ? null : daemonHashingOf(hasher);
     const tasks = Object.values(taskGraph.tasks);
     const statics = tasks.map((task) =>
-      this.readTaskStatic(task, !!nativeHashing)
+      this.readTaskStatic(task, !!nativeHashing || !!daemonHashing)
     );
     // Hashing and readiness read the full graph; without either, the run's will do
     const runsOnFullGraph =
@@ -267,6 +269,13 @@ export class NativeTaskOrchestrator {
       },
       nativeHashing?.hasher ?? null,
       nativeHashing?.planner ?? null,
+      daemonHashing?.client ?? null,
+      daemonHashing && {
+        runnerOptions: daemonHashing.runnerOptions ?? null,
+        taskGraph: pruneTaskGraph(fullTaskGraph),
+        ultracacheConfigurationsVersion:
+          daemonHashing.ultracacheConfigurationsVersion,
+      },
       (call) => this.host(call),
       this.tui,
       findLifeCycle(this.options.lifeCycle, RustTuiSummaryLifeCycle)?.native ??

@@ -439,7 +439,7 @@ export declare class TaskIOService {
 export type TaskIoService = TaskIOService
 
 export declare class TaskOrchestrator {
-  constructor(graph: ExternalObject<TaskGraph>, projectGraph: ExternalObject<ProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, host: (call: HostCall) => Promise<any>, tui?: AppLifeCycle | undefined | null, tuiSummary?: TuiSummary | undefined | null)
+  constructor(graph: ExternalObject<TaskGraph>, projectGraph: ExternalObject<ProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, daemon: NativeDaemonClient | undefined | null, daemonHashing: DaemonHashing | undefined | null, host: (call: HostCall) => Promise<any>, tui?: AppLifeCycle | undefined | null, tuiSummary?: TuiSummary | undefined | null)
   init(): Promise<undefined>
   /**
    * `run()` between JS's `startCommand` and `endCommand`, after which the
@@ -938,6 +938,14 @@ export interface DaemonErrorDetails {
   tail?: string
   /** The error the daemon answered with. */
   daemonError?: unknown
+}
+
+/** What every daemon hashing request sends, as `DaemonBasedTaskHasher` would */
+export interface DaemonHashing {
+  runnerOptions: any
+  /** `pruneTaskGraph(fullTaskGraph)` */
+  taskGraph: TaskGraph
+  ultracacheConfigurationsVersion?: UltracacheConfigurationVersion
 }
 
 /**

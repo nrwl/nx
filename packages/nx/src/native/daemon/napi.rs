@@ -98,6 +98,13 @@ pub struct NativeDaemonClient {
     client: DaemonClient,
 }
 
+impl NativeDaemonClient {
+    /// The Rust client, for the native task orchestrator's hashing
+    pub(crate) fn client(&self) -> DaemonClient {
+        self.client.clone()
+    }
+}
+
 /// One registration; `unsubscribe` ends it.
 #[napi]
 pub struct NativeDaemonSubscription {

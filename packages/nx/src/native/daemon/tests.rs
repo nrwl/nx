@@ -1925,3 +1925,57 @@ async fn the_trace_log_leaves_out_the_env_plugins_inject_before_tasks() {
     assert!(log.contains("reply-marker"), "{log}");
     assert!(!log.contains("injected-secret"), "{log}");
 }
+
+#[tokio::test]
+async fn the_task_orchestrator_hashes_through_the_daemon_as_daemon_based_task_hasher_does() {
+    use crate::native::tasks::details::TaskDetails;
+    use crate::native::tasks::orchestrator::hashing::{DaemonHasher, TaskHashing};
+    let fake = Fake::new();
+    let (requests, record) = received();
+    let server = fake.serve(vec![Box::new(move |s| {
+        record(read_request(s));
+        respond(
+            s,
+            json!([{
+                "value": "full-a",
+                "details": { "command": "cmd-a", "nodes": { "n": "v" }, "implicitDeps": {}, "runtime": {} },
+                "inputs": { "files": ["a.ts"], "runtime": [], "environment": ["E"], "depOutputs": [], "external": [] },
+            }]),
+        );
+    })]);
+    let db = crate::native::db::shared_db_connection(fake.daemon_dir.clone(), None).unwrap();
+    let graph = json!({ "tasks": { "a": { "id": "a" }, "b": { "id": "b" } }, "roots": [] });
+    let hasher = DaemonHasher {
+        client: fake.client(),
+        runner_options: serde_json::from_value(json!({ "cacheDirectory": "c" })).unwrap(),
+        task_graph: serde_json::from_value(graph.clone()).unwrap(),
+        cwd: "/cwd".into(),
+        ultracache_configurations_version: None,
+        details: TaskDetails::new(&napi::bindgen_prelude::External::new(db)).unwrap(),
+    };
+    let envs = HashMap::from([(
+        "a".to_string(),
+        HashMap::from([("E".to_string(), "1".to_string())]),
+    )]);
+    let mut hashes = tokio::task::spawn_blocking(move || hasher.hash(vec!["a".into()], envs, true))
+        .await
+        .unwrap()
+        .unwrap();
+
+    join(server).await;
+    let request = requests.lock().unwrap().remove(0);
+    assert_eq!(request["type"], "HASH_TASKS");
+    assert_eq!(request["tasks"], json!([{ "id": "a" }]));
+    assert_eq!(request["taskGraph"], graph);
+    assert_eq!(request["runnerOptions"], json!({ "cacheDirectory": "c" }));
+    assert_eq!(request["collectInputs"], true);
+    assert_eq!(
+        request["taskEnvs"],
+        json!({ "envs": [{ "E": "1" }], "envIndexByTask": { "a": 0 } })
+    );
+    let hash = hashes.remove("a").unwrap();
+    assert_eq!(hash.value, "full-a");
+    assert_eq!(hash.command.as_deref(), Some("cmd-a"));
+    assert_eq!(hash.details, json!({ "n": "v" }));
+    assert_eq!(hash.inputs.unwrap().files, vec!["a.ts".to_string()]);
+}

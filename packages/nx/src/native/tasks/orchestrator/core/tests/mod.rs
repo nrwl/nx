@@ -296,6 +296,7 @@ impl TaskHashing for FakeHashing {
                     value: format!("p-{id}"),
                     details: json!({ "node": "v" }),
                     inputs: None,
+                    command: None,
                 };
                 (id, hash)
             })
