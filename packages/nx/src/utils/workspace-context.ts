@@ -6,6 +6,7 @@ import type {
   WorkspaceContext,
   WorkspaceContextOptions,
 } from '../native';
+import { realpathSync } from 'fs';
 import { performance } from 'perf_hooks';
 import {
   cacheDirectoryForWorkspace,
@@ -34,20 +35,19 @@ let contextGeneration = 0;
 const changeListeners = new Set<WorkspaceChangesListener>();
 const eventListeners = new Set<WatchEventsListener>();
 
-export function setupWorkspaceContext(
+function createWorkspaceContext(
   workspaceRoot: string,
   options?: WorkspaceContextOptions
 ): WorkspaceContext {
   const { WorkspaceContext } =
     require('../native') as typeof import('../native');
-  performance.mark('workspace-context');
   const workspaceDataDirectory =
     workspaceDataDirectoryForWorkspace(workspaceRoot);
   // Not the process-wide `cacheDir`, so a rebuilt context follows a moved cache.
   const cacheDirectory = cacheDirectoryForWorkspace(workspaceRoot);
   // A plugin worker is only asked for files after its host finished walking
   // and wrote the archive, so it loads that rather than walking again.
-  const context = (global as any).NX_PLUGIN_WORKER
+  return (global as any).NX_PLUGIN_WORKER
     ? WorkspaceContext.fromArchive(
         workspaceRoot,
         workspaceDataDirectory,
@@ -60,6 +60,14 @@ export function setupWorkspaceContext(
         cacheDirectory,
         options
       );
+}
+
+export function setupWorkspaceContext(
+  workspaceRoot: string,
+  options?: WorkspaceContextOptions
+): WorkspaceContext {
+  performance.mark('workspace-context');
+  const context = createWorkspaceContext(workspaceRoot, options);
   workspaceContext = context;
   contextOptions = options;
   contextRoot = workspaceRoot;
@@ -355,6 +363,34 @@ export async function expandFilesInputUsingContext(
     return context.expandFilesInput(globs, projectRoots);
   }
   return daemonClient.expandFilesInput(globs, projectRoots);
+}
+
+/**
+ * `expandFilesInputUsingContext` in this process, without the daemon, for
+ * callers that need the files synchronously. A root other than the shared
+ * context's, such as its realpath, gets a one-off context rather than
+ * replacing the shared one.
+ */
+export function expandFilesInputUsingContextSync(
+  workspaceRoot: string,
+  globs: string[],
+  projectRoots?: string[]
+): string[] {
+  const context =
+    workspaceContext &&
+    isSamePath(workspaceContext.workspaceRoot, workspaceRoot)
+      ? workspaceContext
+      : createWorkspaceContext(workspaceRoot);
+  return context.expandFilesInput(globs, projectRoots);
+}
+
+function isSamePath(a: string, b: string): boolean {
+  if (a === b) return true;
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return false;
+  }
 }
 
 export function updateProjectFiles(

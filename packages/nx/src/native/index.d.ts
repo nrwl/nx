@@ -29,6 +29,16 @@ interface DaemonProjectGraph {
   readonly __brand: unique symbol;
 }
 
+/**
+ * @deprecated Use `expandFilesInputUsingContext` from
+ * `nx/src/utils/workspace-context` instead. This will be removed in Nx 25.
+ */
+export declare function expandFilesInput(
+  workspaceRoot: string,
+  globs: Array<string>,
+  projectRoots?: Array<string> | undefined | null
+): Array<string>;
+
 export declare class ExternalObject<T> {
   readonly '': {
     readonly '': unique symbol
@@ -484,12 +494,12 @@ export declare class WorkspaceContext {
    * No disk-backed walk enters the workspace data directory or the Nx
    * cache directory, given as absolute paths.
    */
-  constructor(workspaceRoot: string, workspaceDataDirectory: string, cacheDirectory?: string | undefined | null, options?: WorkspaceContextOptions | undefined | null)
+  constructor(workspaceRoot: string, workspaceDataDirectory: string, cacheDirectory?: string | WorkspaceContextOptions | undefined | null, options?: WorkspaceContextOptions | undefined | null)
   /**
    * Loads the files the last walk recorded instead of walking. For a
    * process whose host already walked, such as a plugin worker.
    */
-  static fromArchive(workspaceRoot: string, workspaceDataDirectory: string, cacheDirectory?: string | undefined | null, options?: WorkspaceContextOptions | undefined | null): WorkspaceContext
+  static fromArchive(workspaceRoot: string, workspaceDataDirectory: string, cacheDirectory?: string | WorkspaceContextOptions | undefined | null, options?: WorkspaceContextOptions | undefined | null): WorkspaceContext
   get workspaceRoot(): string
   /**
    * Bumped once per applied batch that changed anything. Equal values
