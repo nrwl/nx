@@ -16,9 +16,9 @@ use super::super::host::{BatchEnd, BatchFork, Display, Host, JsHandle, TaskResul
 use super::super::output::{Entry, test_colors};
 use super::super::ready_when::{self, ReadyWhen};
 use super::{
-    ForkPlan, LocalCache, Orchestrator, OrchestratorConfig, ProcessEnv, ProducerReadyWhen,
-    ProducerWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskPlan, TaskRows, TaskStatic,
-    cannot_run_message,
+    ForkPlan, LocalCache, Orchestrator, OrchestratorConfig, OutputsDaemon, ProcessEnv,
+    ProducerReadyWhen, ProducerWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskPlan,
+    TaskRows, TaskStatic, cannot_run_message,
 };
 use crate::native::cache::cache::{CacheRestore, CachedOutputs, CachedResult};
 use crate::native::db::initialize::initialize_db;
@@ -31,7 +31,7 @@ use crate::native::tasks::types::Task;
 use crate::native::tasks::types::{
     TaskGraphEdge, TaskTarget, TaskUltracacheSettings, UltracacheMode,
 };
-use crate::native::workspace::outputs_tracking::OutputFile;
+use crate::native::workspace::outputs_tracking::{OutputFile, TaskOutputs};
 use napi::Either;
 use napi::bindgen_prelude::External;
 use nx_js_value::JsValue;
@@ -219,8 +219,10 @@ struct FakeHost {
     remote_hits: Option<HashMap<String, (i32, String)>>,
     remote_calls: RefCell<Vec<String>>,
     ci: bool,
-    /// The daemon says the outputs of tasks named `kept*` are on disk
+    /// The daemon says the outputs of the hashes `h-kept*` are on disk
     daemon: bool,
+    /// What the daemon was asked to record
+    recorded: RefCell<Vec<TaskOutputs>>,
     post_runs: RefCell<Vec<Value>>,
     events: Option<Arc<Mutex<Vec<String>>>>,
     http: Option<Rc<FakeRemote>>,
@@ -917,14 +919,7 @@ impl Host for FakeHost {
                         (None, Some(_)) => json!("http"),
                         (None, None) => Value::Null,
                     },
-                    "daemon": self.daemon,
                 }),
-                "outputsMatch" => payload["taskIds"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|id| json!(id.as_str().unwrap().starts_with("kept")))
-                    .collect(),
                 "remoteCacheRetrieve" => {
                     let remote = self.remote_hits.as_ref().expect("a remote cache");
                     let hash = payload["hash"].as_str().unwrap();
@@ -1269,8 +1264,33 @@ fn orchestrator(
         cache,
         http_cache_source,
         hashing,
+        host.daemon
+            .then(|| Rc::new(FakeDaemon(Rc::clone(&host))) as Rc<dyn OutputsDaemon>),
     );
     (host, o)
+}
+
+struct FakeDaemon(Rc<FakeHost>);
+
+impl OutputsDaemon for FakeDaemon {
+    fn outputs_match(
+        &self,
+        entries: Vec<TaskOutputs>,
+    ) -> LocalBoxFuture<'static, anyhow::Result<Vec<bool>>> {
+        let kept = entries.iter().map(|e| e.hash.starts_with("h-kept"));
+        futures::future::ok(kept.collect()).boxed_local()
+    }
+
+    fn record_outputs(
+        &self,
+        entries: Vec<TaskOutputs>,
+    ) -> LocalBoxFuture<'static, anyhow::Result<()>> {
+        let hashes: Vec<&str> = entries.iter().map(|e| e.hash.as_str()).collect();
+        let line = format!("daemonRecord {}", hashes.join(","));
+        self.0.log.borrow_mut().push(line);
+        self.0.recorded.borrow_mut().extend(entries);
+        futures::future::ok(()).boxed_local()
+    }
 }
 
 /// Runs `future` on a runtime like the orchestrator thread's

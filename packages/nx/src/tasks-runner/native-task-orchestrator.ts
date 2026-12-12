@@ -6,6 +6,7 @@ import type { NxJsonConfiguration } from '../config/nx-json';
 import type { ProjectGraph } from '../config/project-graph';
 import type { Task, TaskGraph } from '../config/task-graph';
 import type { DaemonClient } from '../daemon/client/daemon-client';
+import { toClientError } from '../daemon/client/native-client';
 import { getTaskDetails, hashTasks } from '../hasher/hash-task';
 import { nativeTaskGraph } from '../hasher/native-task-hasher-impl';
 import { transformProjectGraphForRust } from '../native/transform-objects';
@@ -25,9 +26,7 @@ import {
   TaskOrchestrator as RustTaskOrchestrator,
   type TaskStatic,
   type OrchestratorTaskResult,
-  type OutputFile,
   type ScheduledBatch,
-  type TaskOutputs,
   flushTerminal,
   silenceTerminal,
   taskGraphReference,
@@ -75,7 +74,6 @@ import {
 import { RustTuiSummaryLifeCycle } from './life-cycles/rust-tui-summary-life-cycle';
 import {
   getExecutorForTask,
-  getTaskHash,
   hashTaskOverrides,
   // TODO(v25): remove custom hasher support (NXC-5052).
   getCustomHasher,
@@ -85,6 +83,13 @@ import {
 /** `NX_NATIVE_EXPERIMENT=true` picks this orchestrator; WASM has no native half */
 export function nativeOrchestratorEnabled(): boolean {
   return nativeExperimentEnabled() && !IS_WASM;
+}
+
+/** Rust rejects a daemon failure as the daemon client's binding does */
+function clientErrors<T>(call: Promise<T>): Promise<T> {
+  return call.catch((e) => {
+    throw toClientError(e);
+  });
 }
 
 function findLifeCycle<T>(
@@ -193,14 +198,19 @@ export class NativeTaskOrchestrator {
     private readonly nxJson: NxJsonConfiguration,
     private readonly options: NxArgs & DefaultTasksRunnerOptions,
     private readonly bail: boolean | undefined,
-    private readonly daemon: DaemonClient,
+    daemon: DaemonClient,
     private readonly specifiedOutputStyle: OutputStyle | undefined,
     private readonly resolvedOutputStyle: OutputStyle,
     private readonly fullTaskGraph: TaskGraph = taskGraph,
     private readonly hashingDeferredTaskIds?: ReadonlySet<string>
   ) {
     const nativeHashing = nativeHashingOf(hasher);
-    const daemonHashing = nativeHashing ? null : daemonHashingOf(hasher);
+    // Rust calls the daemon itself, through the client it is handed
+    const nativeDaemon =
+      (daemon?.enabled() && daemon.nativeBinding?.()) || null;
+    const hashingRequest = nativeHashing ? null : daemonHashingOf(hasher);
+    const daemonHashing =
+      hashingRequest?.client === nativeDaemon ? hashingRequest : null;
     const tasks = Object.values(taskGraph.tasks);
     const statics = tasks.map((task) =>
       this.readTaskStatic(task, !!nativeHashing || !!daemonHashing)
@@ -269,7 +279,7 @@ export class NativeTaskOrchestrator {
       },
       nativeHashing?.hasher ?? null,
       nativeHashing?.planner ?? null,
-      daemonHashing?.client ?? null,
+      nativeDaemon,
       daemonHashing && {
         runnerOptions: daemonHashing.runnerOptions ?? null,
         taskGraph: pruneTaskGraph(fullTaskGraph),
@@ -338,7 +348,7 @@ export class NativeTaskOrchestrator {
   async init() {
     this.setupSignalHandlers();
     await this.ownTerminal();
-    await this.native.init();
+    await clientErrors(this.native.init());
   }
 
   // Rust writes the terminal itself, so JS's writes join its queue while it
@@ -368,7 +378,9 @@ export class NativeTaskOrchestrator {
 
     this.running = true;
     try {
-      const { statuses, execution, commandEnd } = await this.native.run();
+      const { statuses, execution, commandEnd } = await clientErrors(
+        this.native.run()
+      );
       if (execution) {
         const now = performance.now();
         performance.measure('task-execution', {
@@ -402,10 +414,8 @@ export class NativeTaskOrchestrator {
     batch: Batch,
     groupId: number
   ): Promise<TaskResult[]> {
-    const results = await this.native.applyFromCacheOrRunBatch(
-      doNotSkipCache,
-      batch.id,
-      groupId
+    const results = await clientErrors(
+      this.native.applyFromCacheOrRunBatch(doNotSkipCache, batch.id, groupId)
     );
     return results.map((r) => this.toTaskResult(r));
   }
@@ -415,10 +425,12 @@ export class NativeTaskOrchestrator {
     tasks: Task[],
     groupId: number
   ): Promise<TaskResult[]> {
-    const results = await this.native.resolveCachedTasks(
-      doNotSkipCache,
-      tasks.map((t) => t.id),
-      groupId
+    const results = await clientErrors(
+      this.native.resolveCachedTasks(
+        doNotSkipCache,
+        tasks.map((t) => t.id),
+        groupId
+      )
     );
     return results.map((r) => this.toTaskResult(r));
   }
@@ -429,7 +441,9 @@ export class NativeTaskOrchestrator {
     groupId: number
   ): Promise<TaskResult> {
     return this.toTaskResult(
-      await this.native.runTaskDirectly(doNotSkipCache, task.id, groupId)
+      await clientErrors(
+        this.native.runTaskDirectly(doNotSkipCache, task.id, groupId)
+      )
     );
   }
 
@@ -439,16 +453,18 @@ export class NativeTaskOrchestrator {
       (signal) => this.native.killContinuousTask(task.id, signal),
       (watch) => this.native.watchContinuousOutput(task.id, watch)
     );
-    const start = await this.native.startContinuousTask(
-      task.id,
-      groupId,
-      ({ output, isCommandHeader, exit }) => {
-        if (exit) {
-          nativeTask.exited(exit.code, exit.terminalOutput);
-        } else {
-          nativeTask.output(output!, isCommandHeader!);
+    const start = await clientErrors(
+      this.native.startContinuousTask(
+        task.id,
+        groupId,
+        ({ output, isCommandHeader, exit }) => {
+          if (exit) {
+            nativeTask.exited(exit.code, exit.terminalOutput);
+          } else {
+            nativeTask.output(output!, isCommandHeader!);
+          }
         }
-      }
+      )
     );
     if (!start.started) {
       return new NoopChildProcess({
@@ -614,18 +630,6 @@ export class NativeTaskOrchestrator {
     return this.taskGraph.tasks[taskId];
   }
 
-  private async recordOutputs(
-    record: { taskId: string; files?: OutputFile[] }[]
-  ) {
-    if (record.length === 0 || !this.daemon?.enabled()) return;
-    await this.daemon.recordOutputsHashBatch(
-      record.map(({ taskId, files }): TaskOutputs => {
-        const task = this.task(taskId);
-        return { outputs: task.outputs, hash: getTaskHash(task), files };
-      })
-    );
-  }
-
   private host({ kind, payload }: HostCall): Promise<unknown> {
     const handler = this.handlers[kind as keyof typeof this.handlers] as
       | ((payload: any) => Promise<unknown>)
@@ -689,7 +693,6 @@ export class NativeTaskOrchestrator {
           : this.remoteCache instanceof HttpRemoteCache
             ? 'http'
             : 'js',
-        daemon: !!this.daemon?.enabled(),
       };
     },
 
@@ -799,16 +802,6 @@ export class NativeTaskOrchestrator {
       }
     },
 
-    outputsMatch: async ({ taskIds }: { taskIds: string[] }) => {
-      if (!this.daemon?.enabled()) return null;
-      return this.daemon.outputsHashesMatchBatch(
-        taskIds.map((id) => {
-          const task = this.task(id);
-          return { outputs: task.outputs, hash: task.hash! };
-        })
-      );
-    },
-
     startTasks: async ({
       taskIds,
       groupId,
@@ -872,7 +865,6 @@ export class NativeTaskOrchestrator {
       results,
       print,
       endedAt,
-      record,
       end,
       times,
       groupId,
@@ -880,7 +872,6 @@ export class NativeTaskOrchestrator {
       results: OrchestratorTaskResult[];
       print: { taskId: string; status: TaskStatus }[];
       endedAt: number;
-      record: { taskId: string; files?: OutputFile[] }[];
       end: OrchestratorTaskResult[];
       times: ReportedTimes;
       groupId: number;
@@ -898,7 +889,6 @@ export class NativeTaskOrchestrator {
         // A batch's times, and a stop's, come with `endTasks`
         this.task(taskId).endTime ??= endedAt;
       }
-      await this.recordOutputs(record);
       if (end.length > 0) {
         await this.handlers.endTasks({
           results: end.map((r) => ({

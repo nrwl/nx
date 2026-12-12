@@ -57,6 +57,29 @@ describe('NativeTaskOrchestrator', () => {
     expect(orchestrator.executorSchemas).toEqual(['{"properties":{}}']);
   });
 
+  it("throws the daemon client's error for a daemon failure Rust rejects with", async () => {
+    const daemonError = {
+      name: 'DaemonProjectGraphError',
+      message: 'no graph',
+    };
+    const orchestrator = orchestratorWith({
+      native: {
+        runTaskDirectly: async () => {
+          throw Object.assign(new Error('no graph'), {
+            code: 'DAEMON_ERROR',
+            daemonError,
+          });
+        },
+      },
+    });
+
+    const error = await orchestrator
+      .runTaskDirectly(true, { id: 'a:build' }, 0)
+      .catch((e: unknown) => e);
+
+    expect(error).toBe(daemonError);
+  });
+
   describe('startContinuousTask', () => {
     const task = { id: 'app:serve' } as never;
     const withNative = () => {

@@ -12,7 +12,6 @@ use super::output::Entry;
 use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate};
 use crate::native::tasks::types::Task;
 pub use crate::native::tui::components::tasks_list::TaskStatus as TuiTaskStatus;
-use crate::native::workspace::outputs_tracking::OutputFile;
 
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 
@@ -170,15 +169,6 @@ pub struct CachedTask {
     pub outputs_below_a_link: Vec<String>,
 }
 
-/// Outputs for the daemon to record, with the files the cache wrote for them
-#[derive(Serialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct RecordedOutputs {
-    pub task_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub files: Option<Vec<OutputFile>>,
-}
-
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct PostRun<'a> {
@@ -188,7 +178,6 @@ pub struct PostRun<'a> {
     pub print: &'a [PrintedTask<'a>],
     /// Milliseconds since the epoch, as `Date.now()`
     pub ended_at: f64,
-    pub record: &'a [RecordedOutputs],
     pub end: &'a [TaskResult],
     /// Shown once JS has ended the tasks, as `endTasks` showed them
     #[serde(skip)]
@@ -216,7 +205,6 @@ pub struct RunOutcome {
 #[serde(rename_all = "camelCase")]
 pub struct InitData {
     pub remote_cache: Option<RemoteCacheKind>,
-    pub daemon: bool,
 }
 
 /// The remote cache JS chose: the self-hosted HTTP one, or one only JS can call
@@ -388,9 +376,8 @@ impl HostCalls<'_> {
             .await
     }
 
-    /// `postRunSteps`: prints `print`'s outputs, stamps end times,
-    /// persists terminal outputs, finishes `cached`, hands the daemon
-    /// `record`, then fires `endTasks` for `end`
+    /// `postRunSteps`: prints `print`'s outputs, stamps end times, then fires
+    /// `endTasks` for `end`
     pub async fn post_run_steps(&self, steps: &PostRun<'_>) -> anyhow::Result<()> {
         self.call_unit("postRunSteps", serde_json::to_value(steps)?)
             .await?;
@@ -484,12 +471,6 @@ impl HostCalls<'_> {
             .await
     }
 
-    /// Whether the daemon has each task's outputs on disk; none without a daemon
-    pub async fn outputs_match(&self, task_ids: &[String]) -> anyhow::Result<Option<Vec<bool>>> {
-        self.call("outputsMatch", json!({ "taskIds": task_ids }))
-            .await
-    }
-
     /// The TUI's estimated timings
     pub async fn show_estimated_timings(
         &self,
@@ -563,20 +544,4 @@ impl HostCalls<'_> {
     }
 
     // endregion
-}
-
-#[cfg(test)]
-mod tests {
-    use super::RecordedOutputs;
-
-    // The daemon's napi `TaskOutputs` rejects `files: null`
-    #[test]
-    fn recorded_outputs_omit_missing_files() {
-        let json = serde_json::to_value(RecordedOutputs {
-            task_id: "a:build".into(),
-            files: None,
-        })
-        .unwrap();
-        assert_eq!(json, serde_json::json!({ "taskId": "a:build" }));
-    }
 }

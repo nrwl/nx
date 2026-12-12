@@ -112,8 +112,17 @@ impl Orchestrator {
         } else {
             vec![]
         };
-        // Printed as the task exits, as TaskOrchestrator does, not after its cache write
-        let print_first = exited.filter(|_| !to_cache.is_empty());
+        // What the daemon records: not outputs it already matched
+        let recorded = |r: &TaskResult| {
+            let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+            self.daemon.is_some()
+                && !stop
+                && !self.graph[t].outputs.is_empty()
+                && r.status != TaskStatus::LocalCacheKeptExisting
+        };
+        // Printed as the task exits, as TaskOrchestrator does, not after its
+        // cache write or the daemon's record
+        let print_first = exited.filter(|_| !to_cache.is_empty() || results.iter().any(recorded));
         let print = async {
             let Some(id) = print_first else {
                 return Ok(());
@@ -142,19 +151,19 @@ impl Orchestrator {
             });
         }
 
-        let record: Vec<RecordedOutputs> = {
+        let record: Vec<TaskOutputs> = {
             let mut st = self.state.borrow_mut();
             let mut record = vec![];
             for r in results {
                 let t = self.graph.idx(&r.task_id).expect("result of a graph task");
                 let files = st.output_files.remove(&t);
-                if st.daemon
-                    && !stop
-                    && !self.graph[t].outputs.is_empty()
-                    && r.status != TaskStatus::LocalCacheKeptExisting
-                {
-                    record.push(RecordedOutputs {
-                        task_id: r.task_id.clone(),
+                if recorded(r) {
+                    let Some(hash) = st.hashes[t].clone() else {
+                        anyhow::bail!("Task {} has not been hashed", r.task_id);
+                    };
+                    record.push(TaskOutputs {
+                        outputs: self.graph[t].outputs.clone(),
+                        hash,
                         files,
                     });
                 }
@@ -182,6 +191,11 @@ impl Orchestrator {
             Ok(()) => self.finish_puts(&cached).await,
             Err(e) => Err(e),
         };
+        // Recorded before `endTasks`, as `postRunSteps` does
+        let posted = match (posted, &self.daemon) {
+            (Ok(()), Some(daemon)) if !record.is_empty() => daemon.record_outputs(record).await,
+            (posted, _) => posted,
+        };
         let posted = match posted {
             Ok(()) => {
                 self.calls()
@@ -189,7 +203,6 @@ impl Orchestrator {
                         results,
                         print: &print,
                         ended_at,
-                        record: &record,
                         end: &end,
                         statuses: &statuses,
                         times: &times,
