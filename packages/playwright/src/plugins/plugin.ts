@@ -13,6 +13,7 @@ import {
   PluginCache,
   getFilesInDirectoryUsingContext,
   applyTestFileDirectives,
+  isContainedRelativePath,
   quoteShellArg,
 } from '@nx/devkit/internal';
 import {
@@ -646,7 +647,12 @@ async function buildPlaywrightTargets(
           ...ciBaseTargetConfig,
           options: {
             ...ciBaseTargetConfig.options,
-            env: getAtomizedTaskEnvVars(reporterOutputs, outputSubfolder),
+            env: getAtomizedTaskEnvVars(
+              reporterOutputs,
+              outputSubfolder,
+              context.workspaceRoot,
+              projectRoot
+            ),
           },
           outputs: getAtomizedTaskOutputs(
             testOutput,
@@ -658,7 +664,11 @@ async function buildPlaywrightTargets(
           command: `${baseTargetConfig.command} ${quoteShellArg(
             relativeSpecFilePath
           )} --output=${quoteShellArg(
-            joinPathFragments(testOutput, outputSubfolder)
+            normalizeAtomizedTaskPath(
+              joinPathFragments(testOutput, outputSubfolder),
+              context.workspaceRoot,
+              projectRoot
+            )
           )}`,
           metadata: {
             technologies: ['playwright'],
@@ -1383,9 +1393,24 @@ function normalizeOutput(
   return joinPathFragments('{projectRoot}', pathRelativeToProjectRoot);
 }
 
+function normalizeAtomizedTaskPath(
+  path: string,
+  workspaceRoot: string,
+  projectRoot: string
+): string {
+  const fullProjectRoot = resolve(workspaceRoot, projectRoot);
+  const fullPath = resolve(fullProjectRoot, path);
+  if (!isContainedRelativePath(relative(workspaceRoot, fullPath))) {
+    return path;
+  }
+  return normalizePath(relative(fullProjectRoot, fullPath));
+}
+
 function getAtomizedTaskEnvVars(
   reporterOutputs: Array<ReporterOutput>,
-  outputSubfolder: string
+  outputSubfolder: string,
+  workspaceRoot: string,
+  projectRoot: string
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (let [reporter, output] of reporterOutputs) {
@@ -1399,6 +1424,8 @@ function getAtomizedTaskEnvVars(
       // add subfolder to the output to make them unique
       output = addSubfolderToOutput(output, outputSubfolder);
     }
+
+    output = normalizeAtomizedTaskPath(output, workspaceRoot, projectRoot);
 
     const outputExtname = parse(output).ext;
     const isFile = outputExtname !== '';
