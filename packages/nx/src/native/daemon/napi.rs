@@ -8,7 +8,7 @@ use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use super::client::{
     DaemonClient, DaemonClientHooks, DaemonClientOptions, LogHandler, ProgressHandler,
@@ -714,7 +714,11 @@ fn progress_handler(callback: ProgressCallback) -> ProgressHandler {
 }
 
 /// `{ projectGraph, sourceMaps }` the daemon sent, held in Rust.
-pub struct DaemonProjectGraph(Arc<Vec<u8>>);
+pub struct DaemonProjectGraph {
+    bytes: Arc<Vec<u8>>,
+    /// The hasher's graph, built once
+    hashing: Arc<OnceLock<std::result::Result<Arc<ProjectGraph>, String>>>,
+}
 
 /// The graph reply: its value, and a `handle` to the same graph in Rust.
 pub struct GraphReply(Arc<Vec<u8>>);
@@ -732,8 +736,15 @@ impl TypeName for GraphReply {
 impl ToNapiValue for GraphReply {
     unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
         let object = unsafe { payload_to_js_or_error(env, &val.0)? };
-        let handle =
-            unsafe { External::to_napi_value(env, External::new(DaemonProjectGraph(val.0)))? };
+        let handle = unsafe {
+            External::to_napi_value(
+                env,
+                External::new(DaemonProjectGraph {
+                    bytes: val.0,
+                    hashing: Default::default(),
+                }),
+            )?
+        };
         check_status!(unsafe {
             napi::sys::napi_set_named_property(env, object, c"handle".as_ptr(), handle)
         })?;
@@ -799,14 +810,39 @@ pub fn project_graph_for_hashing(
     executor_projects: HashMap<String, String>,
 ) -> Result<External<Arc<ProjectGraph>>> {
     // A sync call, so the environment is read on the JS thread.
-    let response: DaemonValue = deserialize(&graph.0, max_message_size())
-        .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    let max_message_size = max_message_size();
+    graph
+        .hashing
+        .get_or_init(|| build_hashing_graph(&graph.bytes, max_message_size, &executor_projects))
+        .clone()
+        .map(External::new)
+        .map_err(napi::Error::from_reason)
+}
+
+/// Starts building the hasher's graph off the JS thread, for
+/// `project_graph_for_hashing` to take or wait on.
+#[napi]
+pub fn prepare_project_graph_for_hashing(
+    graph: &External<DaemonProjectGraph>,
+    executor_projects: HashMap<String, String>,
+) {
+    let (bytes, hashing) = (Arc::clone(&graph.bytes), Arc::clone(&graph.hashing));
+    let max_message_size = max_message_size();
+    std::thread::spawn(move || {
+        hashing.get_or_init(|| build_hashing_graph(&bytes, max_message_size, &executor_projects));
+    });
+}
+
+fn build_hashing_graph(
+    bytes: &[u8],
+    max_message_size: Option<u64>,
+    executor_projects: &HashMap<String, String>,
+) -> std::result::Result<Arc<ProjectGraph>, String> {
+    let response: DaemonValue = deserialize(bytes, max_message_size).map_err(|e| e.to_string())?;
     let project_graph = response
         .get("projectGraph")
-        .ok_or_else(|| napi::Error::from_reason("The daemon sent no projectGraph"))?;
-    hashing_graph(project_graph, &executor_projects)
-        .map(|graph| External::new(Arc::new(graph)))
-        .map_err(napi::Error::from_reason)
+        .ok_or("The daemon sent no projectGraph")?;
+    hashing_graph(project_graph, executor_projects).map(Arc::new)
 }
 
 /// Options built from what JS passes: Node runs the daemon script from the
