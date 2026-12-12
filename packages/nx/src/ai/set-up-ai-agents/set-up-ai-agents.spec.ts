@@ -10,6 +10,7 @@ import * as installedNxVersionUtils from '../../utils/installed-nx-version';
 import { logger } from '../../utils/logger';
 import * as provenance from '../../utils/provenance';
 import * as packageJsonUtils from '../../utils/package-json';
+import { TempFs } from '../../internal-testing-utils/temp-fs';
 import { installAgentPluginsForUser } from './install-agent-plugins';
 
 vi.mock('./install-agent-plugins', () => ({
@@ -92,6 +93,36 @@ describe('setup-ai-agents generator', () => {
       expect(provenanceSpy).toHaveBeenCalledWith('nx', 'latest', tree.root);
       expect(installSpy).toHaveBeenCalledWith('nx', '1.0.0', expect.anything());
     } finally {
+      provenanceSpy.mockRestore();
+      installSpy.mockRestore();
+    }
+  });
+
+  it('loads the downloaded generator through the package exports map', async () => {
+    delete process.env.NX_AI_FILES_USE_LOCAL;
+    const install = new TempFs('nx-downloaded-generator-', false);
+    const cleanup = vi.fn().mockResolvedValue(undefined);
+    const provenanceSpy = vi
+      .spyOn(provenance, 'resolveVersionWithProvenance')
+      .mockResolvedValue('1.0.0');
+    const installSpy = vi
+      .spyOn(packageJsonUtils, 'installPackageToTmp')
+      .mockReturnValue({ tempDir: install.tempDir, cleanup });
+
+    try {
+      await install.createFiles({
+        'node_modules/nx/package.json': JSON.stringify({
+          name: 'nx',
+          exports: { './src/*.js': './dist/src/*.js' },
+        }),
+        'node_modules/nx/dist/src/ai/set-up-ai-agents/set-up-ai-agents.js':
+          'exports.setupAiAgentsGenerator = async (tree) => { tree.write("downloaded.txt", "downloaded"); };',
+      });
+      await setupAiAgentsGenerator(tree, { directory: '.' });
+      expect(tree.read('downloaded.txt', 'utf-8')).toBe('downloaded');
+      expect(cleanup).toHaveBeenCalledOnce();
+    } finally {
+      install.cleanup();
       provenanceSpy.mockRestore();
       installSpy.mockRestore();
     }
