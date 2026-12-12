@@ -1,4 +1,4 @@
-import * as cliCursor from 'cli-cursor';
+import { hideCursor, showCursor } from '../../utils/cursor';
 import { Task } from '../../config/task-graph';
 import { flushTerminal, type DynamicOutput } from '../../native';
 import { output } from '../../utils/output';
@@ -16,12 +16,12 @@ export async function createRustDynamicOutputRenderer(
   native.startClock();
   // Its ticker writes between JS's writes, whoever drives it
   const shared = shareTerminal();
-  cliCursor.hide();
+  hideCursor();
   const onResize = () => native.setColumns(process.stdout.columns);
   process.stdout.on('resize', onResize);
   process.on('exit', () => {
     native.stop();
-    cliCursor.show();
+    showCursor();
   });
   const onSignal = () => native.stopBySignal();
   process.on('SIGINT', onSignal);
@@ -34,7 +34,7 @@ export async function createRustDynamicOutputRenderer(
   ).then(() => {
     native.stop();
     process.stdout.off('resize', onResize);
-    cliCursor.show();
+    showCursor();
     unshareTerminal();
   });
 
