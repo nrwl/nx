@@ -608,5 +608,10 @@
     "name": "@cdwr/nx-payload",
     "description": "Generate Payload CMS apps on Next.js with Postgres or MongoDB, a Dockerfile and Docker Compose, with inferred targets for the Payload CLI",
     "url": "https://github.com/codeware-sthlm/cdwr/tree/main/packages/nx-payload"
+  },
+  {
+    "name": "@piper-dev/nx",
+    "description": "Independent package versions and dependency isolation for Nx monorepos: immutable artifacts, per-application snapshots and rollback",
+    "url": "https://github.com/mohamadgarmabi/piper/tree/main/packages/nx"
   }
 ]
