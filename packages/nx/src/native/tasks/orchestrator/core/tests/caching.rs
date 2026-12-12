@@ -216,16 +216,38 @@ fn hits_are_restored_unless_the_daemon_has_their_outputs() {
     assert_eq!(results["copied"].0["status"], "local-cache");
     assert_eq!(results["kept"].0["status"], "local-cache-kept-existing");
     // Only restored outputs are recorded, with the files the restore wrote
-    let record: Vec<Value> = host
-        .post_runs
-        .borrow()
-        .iter()
-        .flat_map(|p| p["record"].as_array().unwrap().clone())
-        .collect();
+    let recorded = serde_json::to_value(&*host.recorded.borrow()).unwrap();
     assert_eq!(
-        record,
-        [json!({ "taskId": "copied", "files": [{ "path": "out", "stamp": "1:1" }] })]
+        recorded,
+        json!([{
+            "outputs": ["{projectRoot}/dist"],
+            "hash": "h-copied",
+            "files": [{ "path": "out", "stamp": "1:1" }],
+        }])
     );
+    // Before `endTasks`, as `postRunSteps` records them
+    let log = host.log.borrow();
+    assert!(
+        position(&log, "daemonRecord h-copied") < position(&log, "postRunSteps copied,kept"),
+        "{log:#?}"
+    );
+}
+
+#[test]
+fn a_planned_task_prints_before_the_daemon_records_its_outputs() {
+    let host = FakeHost {
+        daemon: true,
+        ..Default::default()
+    };
+    let host = run_on(host, Arc::default(), false, true, &[("a", NONE)], 1, false);
+    let log = host.log.borrow();
+    let (printed, recorded, ended) = (
+        position(&log, "printTaskTerminalOutput a"),
+        position(&log, "daemonRecord h-a"),
+        position(&log, "postRunSteps a"),
+    );
+    assert!(printed < recorded && recorded < ended, "{log:#?}");
+    assert_eq!(host.recorded.borrow()[0].files, None);
 }
 
 #[test]

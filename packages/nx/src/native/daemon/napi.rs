@@ -648,6 +648,11 @@ impl<T: ToNapiValue> ToNapiValue for Reply<T> {
     }
 }
 
+/// What a failed call rejects with.
+pub(crate) fn rejection(env: &Env, error: DaemonClientError) -> napi::Error {
+    unsafe { js_error(env.raw(), error_details(error)) }.unwrap_or_else(|e| e)
+}
+
 /// What JS rebuilds the TS client's error from.
 fn error_details(error: DaemonClientError) -> DaemonErrorDetails {
     let mut details = DaemonErrorDetails {

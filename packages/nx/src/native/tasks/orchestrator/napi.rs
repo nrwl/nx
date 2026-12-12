@@ -15,8 +15,9 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::native::cache::cache::NxCache;
 use crate::native::cache::http_remote_cache::HttpRemoteCache;
+use crate::native::daemon::error::DaemonClientError;
 use crate::native::daemon::messages::UltracacheConfigurationVersion;
-use crate::native::daemon::napi::NativeDaemonClient;
+use crate::native::daemon::napi::{NativeDaemonClient, rejection as daemon_rejection};
 use crate::native::db::connection::NxDbConnection;
 use crate::native::ipc::value::DaemonValue;
 use crate::native::project_graph::types::ProjectGraph;
@@ -33,8 +34,8 @@ use crate::native::utils::socket_path::forked_process_socket_path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::core::{
-    self, BatchGraph, LivePids, Orchestrator, OrchestratorConfig, ProcessEnv, ReadyWhenInputs,
-    RemoteCache, RemoteCacheSource, TaskRows, kill_live_pids,
+    self, BatchGraph, LivePids, Orchestrator, OrchestratorConfig, OutputsDaemon, ProcessEnv,
+    ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskRows, kill_live_pids,
 };
 use super::graph::{IndexedTaskGraph, PerTask};
 use super::hashing::{DaemonHasher, NativeHasher, TaskHashing};
@@ -693,12 +694,20 @@ impl TaskOrchestrator {
                 .send(job)
                 .map_err(|_| "The task orchestrator has stopped"),
         };
-        env.spawn_future(async move {
-            sent.map_err(Error::from_reason)?;
-            rx.await
-                .map_err(|_| Error::from_reason("The task orchestrator has stopped"))?
-                .map_err(|e| Error::from_reason(format!("{:#}", e)))
-        })
+        env.spawn_future_with_callback(
+            async move {
+                sent.map_err(Error::from_reason)?;
+                rx.await
+                    .map_err(|_| Error::from_reason("The task orchestrator has stopped"))
+            },
+            |env, result: anyhow::Result<T>| {
+                result.map_err(|e| match e.downcast::<DaemonClientError>() {
+                    // As the daemon client's own calls reject, for JS to rebuild its error
+                    Ok(daemon) => daemon_rejection(env, daemon),
+                    Err(e) => Error::from_reason(format!("{:#}", e)),
+                })
+            },
+        )
     }
 }
 
@@ -740,7 +749,8 @@ impl TaskOrchestrator {
         // The in-process hasher's, so tasks without a custom hasher hash here
         hasher: Option<&TaskHasher>,
         planner: Option<&HashPlanner>,
-        // Or the daemon's, through the native client
+        // The daemon, where it is on: it checks and records outputs, and
+        // hashes where `daemon_hashing` says how
         daemon: Option<&NativeDaemonClient>,
         daemon_hashing: Option<DaemonHashing>,
         #[napi(ts_arg_type = "(call: HostCall) => Promise<any>")] host: HostFn,
@@ -965,7 +975,8 @@ impl TaskOrchestrator {
         );
         let details = TaskDetails::new(&External::new(Arc::clone(&history_db)))?;
         let task_history = NxTaskHistory::new(&External::new(history_db))?;
-        let hashing = match (hasher, planner, daemon, daemon_hashing) {
+        let daemon = daemon.map(NativeDaemonClient::client);
+        let hashing = match (hasher, planner, &daemon, daemon_hashing) {
             (Some(hasher), Some(planner), ..) => Some(Arc::new(NativeHasher {
                 hasher: hasher.clone(),
                 planner: planner.clone(),
@@ -974,7 +985,7 @@ impl TaskOrchestrator {
                 details,
             }) as Arc<dyn TaskHashing>),
             (_, _, Some(daemon), Some(request)) => Some(Arc::new(DaemonHasher {
-                client: daemon.client(),
+                client: daemon.clone(),
                 runner_options: request.runner_options,
                 task_graph: request.task_graph,
                 cwd: cwd.to_string_lossy().into_owned(),
@@ -1035,6 +1046,7 @@ impl TaskOrchestrator {
                             Rc::new(Arc::new(HttpRemoteCache::new())) as Rc<dyn RemoteCache>
                         }) as RemoteCacheSource),
                         hashing,
+                        daemon.map(|daemon| Rc::new(daemon) as Rc<dyn OutputsDaemon>),
                     );
                     while let Some(job) = jobs_rx.recv().await {
                         tokio::task::spawn_local(job(Rc::clone(&orchestrator)));
