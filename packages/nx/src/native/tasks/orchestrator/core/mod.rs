@@ -147,6 +147,8 @@ pub struct OrchestratorConfig {
     pub cache_failures: bool,
     pub batch_option: Option<bool>,
     pub initiating_task_ids: HashSet<String>,
+    /// `initiatingTasks` as given, not expanded through noops
+    pub initiating_tasks: HashSet<String>,
     /// `initiatingProject`, without which a streamed fork gets no pty
     pub initiating_project: Option<String>,
     /// The socket for ready signals, or why JS could not make one; `None`

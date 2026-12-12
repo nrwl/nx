@@ -849,6 +849,8 @@ impl TaskOrchestrator {
         // A forked executor's parent registers its processes and hears its pids
         let forked_executor =
             std::env::var_os("NX_FORKED_TASK_EXECUTOR").is_some_and(|v| !v.is_empty());
+        let initiating_tasks: HashSet<String> =
+            options.initiating_task_ids.iter().cloned().collect();
         let initiating_task_ids = graph.expand_through_noop(options.initiating_task_ids, |t| {
             project_graph.executor_name(t) == Ok(Some("nx:noop"))
         });
@@ -913,6 +915,7 @@ impl TaskOrchestrator {
             cache_failures: std::env::var("NX_CACHE_FAILURES").as_deref() == Ok("true"),
             batch_option: run.batch,
             initiating_task_ids,
+            initiating_tasks,
             // JS tests it for truth
             initiating_project: options.initiating_project.filter(|p| !p.is_empty()),
             ready_signal_socket,
