@@ -58,6 +58,17 @@ impl UltracacheConfigurations {
         }
     }
 
+    /// The same version, with an entry cache of its own
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn reopened(&self) -> Self {
+        Self::new(
+            self.resolution.clone(),
+            self.db.clone(),
+            self.version,
+            self.hash_folder_state,
+        )
+    }
+
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn with_folder_state(mut self, on: bool) -> Self {
         self.hash_folder_state = on;

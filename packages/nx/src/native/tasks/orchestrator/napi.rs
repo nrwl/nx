@@ -30,6 +30,7 @@ use crate::native::tasks::task_io::{
     threaded_subscribers,
 };
 use crate::native::tasks::types::{Task, TaskGraph, TaskGraphEdge};
+use crate::native::ultracache::UltracacheConfigurations;
 use crate::native::utils::socket_path::forked_process_socket_path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -285,6 +286,8 @@ pub struct OrchestratorOptions {
     /// `initiatingProject`
     pub initiating_project: Option<String>,
     pub hashing_deferred_task_ids: Vec<String>,
+    /// `ultracacheEligibilityOptions`' `customHasherTaskIds`, with `ultracache_configurations`
+    pub custom_hasher_task_ids: Option<Vec<String>>,
     /// The run's own tasks, where `graph` is the full task graph of an agent
     pub run_tasks: Option<Vec<Task>>,
     /// Each run task's hash, if hashed before the run
@@ -749,6 +752,8 @@ impl TaskOrchestrator {
         // The in-process hasher's, so tasks without a custom hasher hash here
         hasher: Option<&TaskHasher>,
         planner: Option<&HashPlanner>,
+        // The run's, which the in-process hasher plans from
+        ultracache_configurations: Option<&UltracacheConfigurations>,
         // The daemon, where it is on: it checks and records outputs, and
         // hashes where `daemon_hashing` says how
         daemon: Option<&NativeDaemonClient>,
@@ -982,6 +987,9 @@ impl TaskOrchestrator {
                 planner: planner.clone(),
                 graph: full_graph.clone(),
                 cwd: cwd.to_string_lossy().into_owned(),
+                ultracache_configurations: ultracache_configurations
+                    .map(UltracacheConfigurations::reopened),
+                custom_hasher_task_ids: options.custom_hasher_task_ids.unwrap_or_default(),
                 details,
             }) as Arc<dyn TaskHashing>),
             (_, _, Some(daemon), Some(request)) => Some(Arc::new(DaemonHasher {
