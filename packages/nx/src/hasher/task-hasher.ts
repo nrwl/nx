@@ -298,20 +298,22 @@ export class InProcessTaskHasher implements TaskHasher {
   }
 
   /**
-   * The native hasher and planner, for the native orchestrator to hash with
-   * off the JS thread. Null with Ultracache configurations, which plan in JS.
+   * The native hasher and planner, and the run's Ultracache configurations
+   * they plan from, for the native orchestrator to hash with off the JS thread.
    */
   nativeHashing(): {
     hasher: NativeTaskHasherImpl['hasher'];
     planner: NativeTaskHasherImpl['planner'];
+    ultracacheConfigurations?: UltracacheConfigurations;
   } | null {
-    if (
-      this.ultracacheConfigurations ||
-      !(this.taskHasher instanceof NativeTaskHasherImpl)
-    ) {
+    if (!(this.taskHasher instanceof NativeTaskHasherImpl)) {
       return null;
     }
-    return { hasher: this.taskHasher.hasher, planner: this.taskHasher.planner };
+    return {
+      hasher: this.taskHasher.hasher,
+      planner: this.taskHasher.planner,
+      ultracacheConfigurations: this.ultracacheConfigurations,
+    };
   }
 
   async hashTasks(
