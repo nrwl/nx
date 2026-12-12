@@ -36,7 +36,7 @@ import { output } from '../../utils/output';
 import { workspaceRoot } from '../../utils/workspace-root';
 
 import { TaskGraph } from '../../config/task-graph';
-import { daemonClient } from '../../daemon/client/client';
+import { daemonClient } from '../../daemon/client';
 import { getRootTsConfigPath } from '../../plugins/js/utils/typescript';
 import { pruneExternalNodes } from '../../project-graph/operators';
 import {

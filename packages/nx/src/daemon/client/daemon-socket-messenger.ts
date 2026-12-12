@@ -6,7 +6,7 @@ import {
 } from '../../utils/consume-messages-from-socket';
 import { workspaceRoot } from '../../utils/workspace-root';
 import { clientLogger } from '../logger';
-import { DaemonMessage } from '../message-types/daemon-message';
+import type { DaemonMessage } from '../message-types/messages';
 import { serialize } from '../socket-utils';
 
 /** The running daemon cannot serve this client and has to be replaced. */
@@ -35,7 +35,7 @@ export class DaemonModeMismatchError extends DaemonMismatchError {
 export class DaemonSocketMessenger {
   constructor(private socket: Socket) {}
 
-  sendMessage<T extends DaemonMessage>(messageToDaemon: T) {
+  sendMessage(messageToDaemon: DaemonMessage) {
     if (!this.socket) {
       throw new Error('Socket not initialized.');
     }

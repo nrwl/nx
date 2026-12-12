@@ -2,7 +2,7 @@ import { Socket } from 'net';
 import { ProjectGraph } from '../../config/project-graph';
 import { ConfigurationSourceMaps } from '../../project-graph/utils/project-configuration/source-maps';
 import { handleResult } from './server';
-import { isV8SerializerEnabled } from '../is-v8-serializer-enabled';
+import { clientFormat } from './client-socket-context';
 
 export let registeredProjectGraphListenerSockets: Socket[] = [];
 
@@ -34,7 +34,7 @@ export async function notifyProjectGraphListenerSockets(
             description: 'Project graph updated',
             response: { projectGraph, sourceMaps, error },
           }),
-        isV8SerializerEnabled() ? 'v8' : 'json'
+        clientFormat(socket)
       )
     )
   );

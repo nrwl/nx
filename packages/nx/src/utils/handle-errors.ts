@@ -60,7 +60,7 @@ export async function handleErrors(
       });
     }
     const { daemonClient } = await handleImport(
-      require.resolve('../daemon/client/client')
+      require.resolve('../daemon/client')
     );
     if (daemonClient.enabled()) {
       daemonClient.reset();

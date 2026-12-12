@@ -183,8 +183,8 @@ export class LoadedNxPlugin {
         if (
           isIsolationEnabled() ||
           (
-            await handleImport<typeof import('../../daemon/client/client')>(
-              '../../daemon/client/client.js',
+            await handleImport<typeof import('../../daemon/client')>(
+              '../../daemon/client.js',
               __dirname
             )
           ).isDaemonEnabled()

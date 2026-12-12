@@ -18,7 +18,6 @@ import {
   configurationsOf,
   type UltracacheConfigurationOutcome,
 } from '../../ultracache/store';
-import type { UltracacheConfigurationVersion } from '../../daemon/message-types/ultracache-configuration-version';
 import {
   createTaskGraph,
   createTaskGraphWithDependencyOverrides,
@@ -59,12 +58,13 @@ import {
 } from '../../hasher/task-planning-context';
 import { DependencyChanges } from './affected-project-graph-models';
 import type { TaskSelection } from '../../tasks-runner/run-command';
-import { daemonClient } from '../../daemon/client/client';
+import { daemonClient } from '../../daemon/client';
 import { isOnDaemon } from '../../daemon/is-on-daemon';
 import { getProjectGlobPatterns } from './affected-projects';
 import { lockFileDependencyChanges } from '../../plugins/js/project-graph/affected/lock-file-changes';
 import { packageJsonDependencyChanges } from '../../plugins/js/project-graph/affected/npm-packages';
 import { AUTO_AFFECTED_LOCK_FILES } from '../../plugins/js/lock-file/lock-file';
+import type { UltracacheConfigurationVersion } from '../../daemon/message-types/messages';
 
 /**
  * Whether `nx affected` selects the individual tasks whose inputs a change

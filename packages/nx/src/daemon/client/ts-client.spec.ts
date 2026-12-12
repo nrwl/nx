@@ -66,6 +66,12 @@ vi.mock('net', async () => {
   return { ...actual, connect: vi.fn(actual.connect) };
 });
 
+// Never actually register with metrics during tests.
+vi.mock('./requests', async () => ({
+  ...(await vi.importActual('./requests')),
+  registerDaemonProcessWithMetricsService: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock('../cache', async () => ({
   ...(await vi.importActual('../cache')),
   readDaemonProcessJsonCache: vi.fn(),
@@ -81,13 +87,13 @@ import { getDaemonProcessIdSync, readDaemonProcessJsonCache } from '../cache';
 import { connectToDaemonSocket } from '../socket-utils';
 import { DAEMON_OUTPUT_LOG_FILE as logFile } from '../tmp-dir';
 import { SOCKET_REFUSED_EXIT_CODE } from '../../utils/socket-refused-exit-code';
+import { daemonClient } from '../client';
 import {
-  DaemonClient,
-  daemonClient,
+  TsDaemonClient,
   daemonPermissionException,
   daemonProcessException,
   DaemonStatus,
-} from './client';
+} from './ts-client';
 import {
   DaemonModeMismatchError,
   VersionMismatchError,
@@ -115,12 +121,9 @@ type TestClient = {
     ignoreVersionMismatch: boolean;
   }) => Promise<{ available: boolean; refusal?: unknown }>;
   establishConnection: () => void;
-  registerDaemonProcessWithMetricsService: (
-    pid: number | null
-  ) => Promise<void>;
 };
 
-function asTest(client: DaemonClient): TestClient {
+function asTest(client: TsDaemonClient): TestClient {
   return client as unknown as TestClient;
 }
 
@@ -586,9 +589,9 @@ describe('startInBackground', () => {
 
 describe('hashTasks', () => {
   it('sends the daemon a graph without run results', async () => {
-    const { DaemonClient } = await import('./client');
+    const { TsDaemonClient } = await import('./ts-client');
     // The prototype alone: hashTasks touches nothing the constructor sets up.
-    const client = Object.create(DaemonClient.prototype);
+    const client = Object.create(TsDaemonClient.prototype);
     const send = vi
       .spyOn(client, 'sendToDaemonViaQueue')
       .mockResolvedValue([] as never);
@@ -626,18 +629,13 @@ describe('hashTasks', () => {
   });
 });
 
-describe('DaemonClient state machine', () => {
-  let daemon: DaemonClient;
+describe('TsDaemonClient state machine', () => {
+  let daemon: TsDaemonClient;
   let client: TestClient;
 
   beforeEach(() => {
-    daemon = new DaemonClient();
+    daemon = new TsDaemonClient();
     client = asTest(daemon);
-    // Never actually register with metrics during tests.
-    vi.spyOn(
-      client as unknown as { registerDaemonProcessWithMetricsService: any },
-      'registerDaemonProcessWithMetricsService'
-    ).mockResolvedValue(undefined);
   });
 
   afterEach(() => {
@@ -930,7 +928,7 @@ describe('streamed progress', () => {
   beforeEach(async () => {
     const { DelayedSpinner } = await import('../../utils/delayed-spinner');
     setMessage = vi.spyOn(DelayedSpinner.prototype, 'setMessage');
-    client = new DaemonClient() as unknown as ProgressClient;
+    client = new TsDaemonClient() as unknown as ProgressClient;
   });
 
   afterEach(() => vi.restoreAllMocks());
@@ -944,7 +942,7 @@ describe('streamed progress', () => {
       }
     );
 
-    await (client as unknown as DaemonClient).selectAffectedTasks(request);
+    await (client as unknown as TsDaemonClient).selectAffectedTasks(request);
 
     expect(setMessage).toHaveBeenCalledWith('Calculating affected tasks');
   });
@@ -962,7 +960,7 @@ describe('streamed progress', () => {
           })
       );
 
-    const daemon = client as unknown as DaemonClient;
+    const daemon = client as unknown as TsDaemonClient;
     const first = daemon.selectAffectedTasks(request);
     const second = daemon.selectAffectedTasks(request);
     await vi.waitFor(() => expect(daemonSend).toHaveBeenCalledTimes(1));

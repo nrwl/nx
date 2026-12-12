@@ -14,7 +14,7 @@ const daemon = vi.hoisted(() => ({
   enabled: vi.fn(() => false),
   selectAffectedTasks: vi.fn(),
 }));
-vi.mock('../../daemon/client/client', () => ({ daemonClient: daemon }));
+vi.mock('../../daemon/client', () => ({ daemonClient: daemon }));
 const onDaemon = vi.hoisted(() => ({ isOnDaemon: vi.fn(() => false) }));
 vi.mock('../../daemon/is-on-daemon', () => onDaemon);
 // Real executor lookups, except for projects a test gives a custom hasher.

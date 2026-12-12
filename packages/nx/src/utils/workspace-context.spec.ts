@@ -29,7 +29,7 @@ vi.mock('./cache-directory', () => ({
   cacheDirectoryForWorkspace: vi.fn().mockReturnValue('/virtual/tmp/nx-cache'),
 }));
 
-vi.mock('../daemon/client/client', () => ({
+vi.mock('../daemon/client', () => ({
   daemonClient: {
     enabled: () => mockEnabled(),
     glob: (...args: unknown[]) => mockDaemonGlob(...args),

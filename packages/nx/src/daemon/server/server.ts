@@ -11,7 +11,7 @@ import { fileSignature } from '../../utils/file-signature';
 import {
   consumeMessagesFromSocket,
   describeMessage,
-  isJsonMessage,
+  messageFormat,
   parseMessage,
 } from '../../utils/consume-messages-from-socket';
 import '../../utils/perf-logging';
@@ -22,96 +22,20 @@ import { isNxVersionMismatch } from '../is-nx-version-mismatch';
 import { getInstalledNxVersion } from '../../utils/installed-nx-version';
 import { serverLogger } from '../logger';
 import {
-  GET_CONFIGURE_AI_AGENTS_STATUS,
-  isHandleGetConfigureAiAgentsStatusMessage,
-  isHandleResetConfigureAiAgentsStatusMessage,
-  RESET_CONFIGURE_AI_AGENTS_STATUS,
-} from '../message-types/configure-ai-agents';
-import {
   assertNotForeignWorkspaceMessage,
   isDaemonMessage,
 } from '../message-types/daemon-message';
 import {
-  FLUSH_SYNC_GENERATOR_CHANGES_TO_DISK,
-  isHandleFlushSyncGeneratorChangesToDiskMessage,
-} from '../message-types/flush-sync-generator-changes-to-disk';
-import { isHandleForceShutdownMessage } from '../message-types/force-shutdown';
-import {
-  GET_CONTEXT_FILE_DATA,
-  isHandleContextFileDataMessage,
-} from '../message-types/get-context-file-data';
-import {
-  EXPAND_FILES_INPUT,
-  isHandleExpandFilesInputMessage,
-} from '../message-types/expand-files-input';
-import {
-  GET_FILES_IN_DIRECTORY,
-  isHandleGetFilesInDirectoryMessage,
-} from '../message-types/get-files-in-directory';
-import {
-  GET_NX_WORKSPACE_FILES,
-  isHandleNxWorkspaceFilesMessage,
-} from '../message-types/get-nx-workspace-files';
-import {
-  GET_REGISTERED_SYNC_GENERATORS,
-  isHandleGetRegisteredSyncGeneratorsMessage,
-} from '../message-types/get-registered-sync-generators';
-import {
-  GET_PLUGIN_CAPABILITIES,
-  isHandleGetPluginCapabilitiesMessage,
-} from '../message-types/get-plugin-capabilities';
-import {
-  SELECT_AFFECTED_TASKS,
-  isHandleSelectAffectedTasksMessage,
-} from '../message-types/select-affected-tasks';
-import {
-  GET_SYNC_GENERATOR_CHANGES,
-  isHandleGetSyncGeneratorChangesMessage,
-} from '../message-types/get-sync-generator-changes';
-import {
-  GLOB,
-  GLOB_PLUGIN_FILES,
-  isHandleGlobMessage,
-  isHandleGlobPluginFilesMessage,
-  isHandleMultiGlobMessage,
-  MULTI_GLOB,
-} from '../message-types/glob';
-import {
-  HASH_GLOB,
-  isHandleHashGlobMessage,
-  isHandleHashMultiGlobMessage,
-} from '../message-types/hash-glob';
-import {
-  GET_NX_CONSOLE_STATUS,
-  isHandleGetNxConsoleStatusMessage,
-  isHandleSetNxConsolePreferenceAndInstallMessage,
-  SET_NX_CONSOLE_PREFERENCE_AND_INSTALL,
-} from '../message-types/nx-console';
-import { isRegisterProjectGraphListenerMessage } from '../message-types/register-project-graph-listener';
-import {
-  isHandlePostTasksExecutionMessage,
-  isHandlePreTasksExecutionMessage,
-  isHandleShouldRunPostTasksExecutionMessage,
-  POST_TASKS_EXECUTION,
-  PRE_TASKS_EXECUTION,
-  SHOULD_RUN_POST_TASKS_EXECUTION,
-} from '../message-types/run-tasks-execution-hooks';
-import {
-  GET_ESTIMATED_TASK_TIMINGS,
-  GET_FLAKY_TASKS,
-  isHandleGetEstimatedTaskTimings,
-  isHandleGetFlakyTasksMessage,
-  isHandleWriteTaskRunsToHistoryMessage,
-  RECORD_TASK_RUNS,
-} from '../message-types/task-history';
-import {
-  isHandleUpdateWorkspaceContextMessage,
-  UPDATE_WORKSPACE_CONTEXT,
-} from '../message-types/update-workspace-context';
+  isDaemonRequest,
+  type DaemonMessage,
+  type DaemonRequestOf,
+  type DaemonRequestType,
+} from '../message-types/messages';
 import {
   getFullOsSocketPath,
   isWindows,
   killSocketOrPath,
+  serializedReply,
   serializeWithFallback,
 } from '../socket-utils';
 import { registerFileChangeListener } from './file-watching/file-change-events';
@@ -129,6 +53,9 @@ import { handleContextFileData } from './handle-context-file-data';
 import { handleFlushSyncGeneratorChangesToDisk } from './handle-flush-sync-generator-changes-to-disk';
 import { handleForceShutdown } from './handle-force-shutdown';
 import { handleClientEnv } from './handle-client-env';
+import { recordClientFormat } from './client-socket-context';
+import type { HandlerResult, RequestResult } from './handler-result';
+import type { SerializationFormat } from '../is-binary-serializer-enabled';
 import { handleGetFilesInDirectory } from './handle-get-files-in-directory';
 import { handleExpandFilesInput } from './handle-expand-files-input';
 import { handleGetRegisteredSyncGenerators } from './handle-get-registered-sync-generators';
@@ -213,12 +140,6 @@ let workspaceWatcherError: Error | undefined;
 global.NX_DAEMON = true;
 process.env.NX_DAEMON_PROCESS = 'true';
 
-export type HandlerResult = {
-  description: string;
-  error?: any;
-  response?: string | object | boolean;
-};
-
 let numberOfOpenConnections = 0;
 export const openSockets: Set<Socket> = new Set();
 
@@ -271,6 +192,10 @@ const server = createServer(async (socket) => {
 registerProcessTerminationListeners();
 
 export async function handleMessage(socket: Socket, data: Buffer) {
+  // Reply in the format the client used, errors included.
+  const mode = messageFormat(data);
+  recordClientFormat(socket, mode);
+
   if (workspaceWatcherError) {
     await respondWithErrorAndExit(
       socket,
@@ -290,8 +215,6 @@ export async function handleMessage(socket: Socket, data: Buffer) {
   resetInactivityTimeout(handleInactivityTimeout);
 
   const unparsedPayload = data;
-  // Reply in the format the client used.
-  const mode: 'json' | 'v8' = isJsonMessage(unparsedPayload) ? 'json' : 'v8';
 
   serverLogger.log(`Received raw message of length ${unparsedPayload.length}`);
 
@@ -307,8 +230,9 @@ export async function handleMessage(socket: Socket, data: Buffer) {
         )}`
       )
     );
+    return;
   }
-  const payload = parsed?.payload;
+  const payload = parsed.payload;
   serverLogger.log(`Received ${mode} message of type ${payload.type}`);
 
   // A mismatch means the client reached the wrong daemon (e.g. a shared
@@ -331,248 +255,190 @@ export async function handleMessage(socket: Socket, data: Buffer) {
   }
   resetIfCacheDirectoryMoved();
 
-  if (payload.type === 'PING') {
-    await handleResult(
+  if (isDaemonRequest(payload, 'PING')) {
+    return handleRequest(
       socket,
-      'PING',
-      () => Promise.resolve({ response: true, description: 'ping' }),
+      payload,
+      async () => ({ response: true, description: 'ping' }),
       mode
     );
-  } else if (payload.type === 'REQUEST_PROJECT_GRAPH') {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'REQUEST_PROJECT_GRAPH')) {
+    return handleRequest(
       socket,
-      'REQUEST_PROJECT_GRAPH',
+      payload,
       () => handleRequestProjectGraph(socket),
       mode
     );
-  } else if (payload.type === 'HASH_TASKS') {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'HASH_TASKS')) {
+    return handleRequest(socket, payload, () => handleHashTasks(payload), mode);
+  } else if (isDaemonRequest(payload, 'HASH_TASKS_UPFRONT')) {
+    return handleRequest(
       socket,
-      'HASH_TASKS',
-      () => handleHashTasks(payload),
-      mode
-    );
-  } else if (payload.type === 'HASH_TASKS_UPFRONT') {
-    await handleResult(
-      socket,
-      'HASH_TASKS_UPFRONT',
+      payload,
       () => handleHashTasksUpfront(payload),
       mode
     );
-  } else if (payload.type === 'PROCESS_IN_BACKGROUND') {
+  } else if (isDaemonRequest(payload, 'PROCESS_IN_BACKGROUND')) {
     // The client names the module to run, so its failure says nothing about
     // the daemon's health. Respond, but stay alive for other clients.
-    await handleResult(
+    return handleRequest(
       socket,
-      'PROCESS_IN_BACKGROUND',
+      payload,
       () => handleProcessInBackground(payload),
       mode,
       respondWithError
     );
-  } else if (payload.type === 'RECORD_OUTPUTS_HASH_BATCH') {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'RECORD_OUTPUTS_HASH_BATCH')) {
+    return handleRequest(
       socket,
-      'RECORD_OUTPUTS_HASH_BATCH',
+      payload,
       () => handleRecordOutputsHashBatch(payload),
       mode
     );
-  } else if (payload.type === 'OUTPUTS_HASHES_MATCH_BATCH') {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'OUTPUTS_HASHES_MATCH_BATCH')) {
+    return handleRequest(
       socket,
-      'OUTPUTS_HASHES_MATCH_BATCH',
+      payload,
       () => handleOutputsHashesMatchBatch(payload),
       mode
     );
-  } else if (payload.type === 'REQUEST_SHUTDOWN') {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'REQUEST_SHUTDOWN')) {
+    return handleRequest(
       socket,
-      'REQUEST_SHUTDOWN',
+      payload,
       () => handleRequestShutdown(server, numberOfOpenConnections),
       mode
     );
-  } else if (payload.type === 'REGISTER_FILE_WATCHER') {
-    // Registration throws on an invalid include/exclude glob. That is the
-    // client's mistake, so report it to that client and keep the daemon alive
-    // for every other watcher.
-    try {
-      registerFileWatcherSocket({ socket, config: payload.config });
-      // A client must not announce readiness until this socket is subscribed.
-      // Older clients do not request an acknowledgement and expect only changes.
-      if (payload.registrationId) {
-        await handleResult(
-          socket,
-          'REGISTER_FILE_WATCHER',
-          async () => ({
-            description: 'File watcher registered',
-            response: {
-              type: 'FILE_WATCHER_REGISTERED',
-              registrationId: payload.registrationId,
-            },
-          }),
-          mode
-        );
-      }
-    } catch (error) {
-      const normalizedError =
-        error instanceof Error ? error : new Error(String(error));
-      if (payload.registrationId) {
-        serverLogger.requestLog(
-          `Rejecting file watcher registration.`,
-          normalizedError.message
-        );
-        await handleResult(
-          socket,
-          'REGISTER_FILE_WATCHER',
-          async () => ({
-            description: 'File watcher registration failed',
-            response: {
-              type: 'FILE_WATCHER_REGISTRATION_FAILED',
-              registrationId: payload.registrationId,
-              message: normalizedError.message,
-            },
-          }),
-          mode
-        );
-      } else {
-        await respondWithError(
-          socket,
-          '[REGISTER_FILE_WATCHER]',
-          normalizedError
-        );
-      }
-    }
-  } else if (isRegisterProjectGraphListenerMessage(payload)) {
+  } else if (isDaemonRequest(payload, 'REGISTER_FILE_WATCHER')) {
+    return handleRegisterFileWatcher(socket, payload, mode);
+  } else if (isDaemonRequest(payload, 'REGISTER_PROJECT_GRAPH_LISTENER')) {
     registeredProjectGraphListenerSockets.push(socket);
-  } else if (isHandleGlobMessage(payload)) {
-    await handleResult(
+    return;
+  } else if (isDaemonRequest(payload, 'GLOB')) {
+    return handleRequest(
       socket,
-      GLOB,
+      payload,
       () => handleGlob(payload.globs, payload.exclude),
       mode
     );
-  } else if (isHandleMultiGlobMessage(payload)) {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'MULTI_GLOB')) {
+    return handleRequest(
       socket,
-      MULTI_GLOB,
+      payload,
       () => handleMultiGlob(payload.globs, payload.exclude),
       mode
     );
-  } else if (isHandleGlobPluginFilesMessage(payload)) {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'GLOB_PLUGIN_FILES')) {
+    return handleRequest(
       socket,
-      GLOB_PLUGIN_FILES,
+      payload,
       () => handleGlobPluginFiles(payload.plugins),
       mode
     );
-  } else if (isHandleNxWorkspaceFilesMessage(payload)) {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'GET_NX_WORKSPACE_FILES')) {
+    return handleRequest(
       socket,
-      GET_NX_WORKSPACE_FILES,
+      payload,
       () => handleNxWorkspaceFiles(payload.projectRootMap),
       mode
     );
-  } else if (isHandleGetFilesInDirectoryMessage(payload)) {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'GET_FILES_IN_DIRECTORY')) {
+    return handleRequest(
       socket,
-      GET_FILES_IN_DIRECTORY,
+      payload,
       () => handleGetFilesInDirectory(payload.dir),
       mode
     );
-  } else if (isHandleExpandFilesInputMessage(payload)) {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'EXPAND_FILES_INPUT')) {
+    return handleRequest(
       socket,
-      EXPAND_FILES_INPUT,
+      payload,
       () => handleExpandFilesInput(payload.globs, payload.projectRoots),
       mode
     );
-  } else if (isHandleContextFileDataMessage(payload)) {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'GET_CONTEXT_FILE_DATA')) {
+    return handleRequest(socket, payload, () => handleContextFileData(), mode);
+  } else if (isDaemonRequest(payload, 'HASH_GLOB')) {
+    return handleRequest(
       socket,
-      GET_CONTEXT_FILE_DATA,
-      () => handleContextFileData(),
-      mode
-    );
-  } else if (isHandleHashGlobMessage(payload)) {
-    await handleResult(
-      socket,
-      HASH_GLOB,
+      payload,
       () => handleHashGlob(payload.globs, payload.exclude),
       mode
     );
-  } else if (isHandleHashMultiGlobMessage(payload)) {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'HASH_MULTI_GLOB')) {
+    return handleRequest(
       socket,
-      HASH_GLOB,
+      payload,
       () => handleHashMultiGlob(payload.globGroups),
       mode
     );
-  } else if (isHandleGetFlakyTasksMessage(payload)) {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'GET_FLAKY_TASKS')) {
+    return handleRequest(
       socket,
-      GET_FLAKY_TASKS,
+      payload,
       () => handleGetFlakyTasks(payload.hashes),
       mode
     );
-  } else if (isHandleGetEstimatedTaskTimings(payload)) {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'GET_ESTIMATED_TASK_TIMINGS')) {
+    return handleRequest(
       socket,
-      GET_ESTIMATED_TASK_TIMINGS,
+      payload,
       () => handleGetEstimatedTaskTimings(payload.targets),
       mode
     );
-  } else if (isHandleWriteTaskRunsToHistoryMessage(payload)) {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'RECORD_TASK_RUNS')) {
+    return handleRequest(
       socket,
-      RECORD_TASK_RUNS,
+      payload,
       () => handleRecordTaskRuns(payload.taskRuns),
       mode
     );
-  } else if (isHandleForceShutdownMessage(payload)) {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'FORCE_SHUTDOWN')) {
+    return handleRequest(
       socket,
-      'FORCE_SHUTDOWN',
+      payload,
       () => handleForceShutdown(server),
       mode
     );
-  } else if (isHandleGetSyncGeneratorChangesMessage(payload)) {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'GET_SYNC_GENERATOR_CHANGES')) {
+    return handleRequest(
       socket,
-      GET_SYNC_GENERATOR_CHANGES,
+      payload,
       () => handleGetSyncGeneratorChanges(payload.generators),
       mode
     );
-  } else if (isHandleFlushSyncGeneratorChangesToDiskMessage(payload)) {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'CLEAR_CACHED_SYNC_GENERATOR_CHANGES')) {
+    return handleRequest(
       socket,
-      FLUSH_SYNC_GENERATOR_CHANGES_TO_DISK,
+      payload,
       () => handleFlushSyncGeneratorChangesToDisk(payload.generators),
       mode
     );
-  } else if (isHandleGetRegisteredSyncGeneratorsMessage(payload)) {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'GET_REGISTERED_SYNC_GENERATORS')) {
+    return handleRequest(
       socket,
-      GET_REGISTERED_SYNC_GENERATORS,
+      payload,
       () => handleGetRegisteredSyncGenerators(),
       mode
     );
-  } else if (isHandleGetPluginCapabilitiesMessage(payload)) {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'GET_PLUGIN_CAPABILITIES')) {
+    return handleRequest(
       socket,
-      GET_PLUGIN_CAPABILITIES,
+      payload,
       () => handleGetPluginCapabilities(),
       mode
     );
-  } else if (isHandleSelectAffectedTasksMessage(payload)) {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'SELECT_AFFECTED_TASKS')) {
+    return handleRequest(
       socket,
-      SELECT_AFFECTED_TASKS,
+      payload,
       () => handleSelectAffectedTasks(payload.request, socket),
       mode
     );
-  } else if (isHandleUpdateWorkspaceContextMessage(payload)) {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'UPDATE_WORKSPACE_CONTEXT')) {
+    return handleRequest(
       socket,
-      UPDATE_WORKSPACE_CONTEXT,
+      payload,
       () =>
         handleUpdateWorkspaceContext(
           payload.createdFiles,
@@ -581,57 +447,61 @@ export async function handleMessage(socket: Socket, data: Buffer) {
         ),
       mode
     );
-  } else if (isHandlePreTasksExecutionMessage(payload)) {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'PRE_TASKS_EXECUTION')) {
+    return handleRequest(
       socket,
-      PRE_TASKS_EXECUTION,
+      payload,
       () => handleRunPreTasksExecution(payload.context),
       mode
     );
-  } else if (isHandlePostTasksExecutionMessage(payload)) {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'POST_TASKS_EXECUTION')) {
+    return handleRequest(
       socket,
-      POST_TASKS_EXECUTION,
+      payload,
       () => handleRunPostTasksExecution(payload.context),
       mode
     );
-  } else if (isHandleShouldRunPostTasksExecutionMessage(payload)) {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'SHOULD_RUN_POST_TASKS_EXECUTION')) {
+    return handleRequest(
       socket,
-      SHOULD_RUN_POST_TASKS_EXECUTION,
+      payload,
       () => handleShouldRunPostTasksExecution(),
       mode
     );
-  } else if (isHandleGetNxConsoleStatusMessage(payload)) {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'GET_NX_CONSOLE_STATUS')) {
+    return handleRequest(
       socket,
-      GET_NX_CONSOLE_STATUS,
+      payload,
       () => handleGetNxConsoleStatus(),
       mode
     );
-  } else if (isHandleSetNxConsolePreferenceAndInstallMessage(payload)) {
-    await handleResult(
+  } else if (
+    isDaemonRequest(payload, 'SET_NX_CONSOLE_PREFERENCE_AND_INSTALL')
+  ) {
+    return handleRequest(
       socket,
-      SET_NX_CONSOLE_PREFERENCE_AND_INSTALL,
+      payload,
       () => handleSetNxConsolePreferenceAndInstall(payload.preference),
       mode
     );
-  } else if (isHandleGetConfigureAiAgentsStatusMessage(payload)) {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'GET_CONFIGURE_AI_AGENTS_STATUS')) {
+    return handleRequest(
       socket,
-      GET_CONFIGURE_AI_AGENTS_STATUS,
+      payload,
       () => handleGetConfigureAiAgentsStatus(),
       mode
     );
-  } else if (isHandleResetConfigureAiAgentsStatusMessage(payload)) {
-    await handleResult(
+  } else if (isDaemonRequest(payload, 'RESET_CONFIGURE_AI_AGENTS_STATUS')) {
+    return handleRequest(
       socket,
-      RESET_CONFIGURE_AI_AGENTS_STATUS,
+      payload,
       () => handleResetConfigureAiAgentsStatus(),
       mode
     );
   } else {
-    await respondWithErrorAndExit(
+    // Every request type has a guard; only a malformed message lands here.
+    payload satisfies never;
+    return respondWithErrorAndExit(
       socket,
       `Invalid payload from the client`,
       new Error(
@@ -644,11 +514,83 @@ export async function handleMessage(socket: Socket, data: Buffer) {
   }
 }
 
+/**
+ * `handleResult` for a request: the handler must produce its response type.
+ * The type comes from the request itself, so the label cannot drift from it.
+ */
+function handleRequest<K extends DaemonRequestType>(
+  socket: Socket,
+  request: { type: K },
+  hrFn: () => Promise<RequestResult<NoInfer<K>>>,
+  mode: SerializationFormat,
+  respondToError = respondWithErrorAndExit
+) {
+  return handleResult(socket, request.type, hrFn, mode, respondToError);
+}
+
+async function handleRegisterFileWatcher(
+  socket: Socket,
+  payload: DaemonRequestOf<'REGISTER_FILE_WATCHER'>,
+  mode: SerializationFormat
+) {
+  const { registrationId } = payload;
+  // Registration throws on an invalid include/exclude glob. That is the
+  // client's mistake, so report it to that client and keep the daemon alive
+  // for every other watcher.
+  try {
+    registerFileWatcherSocket({ socket, config: payload.config });
+    // A client must not announce readiness until this socket is subscribed.
+    // Older clients do not request an acknowledgement and expect only changes.
+    if (registrationId) {
+      await handleRequest(
+        socket,
+        payload,
+        async () => ({
+          description: 'File watcher registered',
+          response: {
+            type: 'FILE_WATCHER_REGISTERED' as const,
+            registrationId,
+          },
+        }),
+        mode
+      );
+    }
+  } catch (error) {
+    const normalizedError =
+      error instanceof Error ? error : new Error(String(error));
+    if (registrationId) {
+      serverLogger.requestLog(
+        `Rejecting file watcher registration.`,
+        normalizedError.message
+      );
+      await handleRequest(
+        socket,
+        payload,
+        async () => ({
+          description: 'File watcher registration failed',
+          response: {
+            type: 'FILE_WATCHER_REGISTRATION_FAILED' as const,
+            registrationId,
+            message: normalizedError.message,
+          },
+        }),
+        mode
+      );
+    } else {
+      await respondWithError(
+        socket,
+        '[REGISTER_FILE_WATCHER]',
+        normalizedError
+      );
+    }
+  }
+}
+
 export async function handleResult(
   socket: Socket,
   type: string,
   hrFn: () => Promise<HandlerResult>,
-  mode: 'json' | 'v8',
+  mode: SerializationFormat,
   respondToError = respondWithErrorAndExit
 ) {
   let hr: HandlerResult;
@@ -665,9 +607,10 @@ export async function handleResult(
     serverLogger.log(
       `Serializing response for ${type} message in ${mode} mode`
     );
-    const response =
-      typeof hr.response === 'string'
-        ? Buffer.from(hr.response, 'utf8')
+    const response = Buffer.isBuffer(hr.response)
+      ? hr.response
+      : typeof hr.response === 'string'
+        ? serializedReply(hr.response, mode)
         : serializeWithFallback(hr.response, mode);
     serverLogger.log(`Responding to ${type} message`);
     await respondToClient(socket, response, hr.description);
@@ -812,7 +755,7 @@ const handleWorkspaceChanges: WorkspaceChangesListener = (err, batch) => {
 
 function tryParsePayload(data: Buffer) {
   try {
-    return { payload: parseMessage<any>(data) };
+    return { payload: parseMessage<DaemonMessage>(data) };
   } catch {
     return undefined;
   }

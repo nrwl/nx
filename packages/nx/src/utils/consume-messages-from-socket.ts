@@ -1,5 +1,6 @@
 import type { Socket } from 'net';
 import { deserialize } from 'v8';
+import { decodeMessagePack, MESSAGE_PACK_MARKER } from './message-pack';
 
 export const MESSAGE_HEADER_PREFIX = 'NX_MSG_';
 const MESSAGE_HEADER_TERMINATOR = ':'.charCodeAt(0);
@@ -44,7 +45,7 @@ export function getMaxMessageSize(): number {
  */
 function daemonHoldsItsOwnLimit(): boolean {
   try {
-    return require('../daemon/client/client').daemonClient.enabled();
+    return require('../daemon/client').daemonClient.enabled();
   } catch {
     return true;
   }
@@ -252,12 +253,22 @@ export function consumeMessagesFromSocket(
   };
 }
 
+const V8_HEADER = 0xff;
+
 /**
- * v8-serialized payloads always begin with the 0xFF version header, which no
- * JSON document can start with.
+ * v8 payloads begin with the 0xFF version header and MessagePack payloads with
+ * 0xC1, a byte MessagePack itself never uses. No JSON document begins with
+ * either.
  */
-export function isJsonMessage(message: Buffer): boolean {
-  return message.length === 0 || message[0] !== 0xff;
+export function messageFormat(message: Buffer): 'json' | 'v8' | 'msgpack' {
+  switch (message[0]) {
+    case V8_HEADER:
+      return 'v8';
+    case MESSAGE_PACK_MARKER:
+      return 'msgpack';
+    default:
+      return 'json';
+  }
 }
 
 /**
@@ -293,15 +304,15 @@ function trimToCharBoundary(window: Buffer, from: 'start' | 'end'): Buffer {
 }
 
 /**
- * Render part of a message for an error message. A v8 payload is binary rather
- * than utf8 text — its 0xFF header alone can never decode — so it is rendered
- * as hex instead of as U+FFFD-riddled mojibake.
+ * Render part of a message for an error message. A binary payload is not utf8
+ * text, so it is rendered as hex instead of as U+FFFD-riddled mojibake.
  */
 export function describeMessage(
   message: Buffer,
   { maxBytes = 300, from = 'start' }: DescribeMessageOptions = {}
 ): string {
-  const json = isJsonMessage(message);
+  const format = messageFormat(message);
+  const json = format === 'json';
   const window =
     from === 'end'
       ? message.subarray(Math.max(0, message.length - maxBytes))
@@ -310,7 +321,7 @@ export function describeMessage(
   const elided = message.length - slice.length;
 
   return [
-    `${json ? 'json' : 'v8'}, ${message.length} bytes` +
+    `${format}, ${message.length} bytes` +
       (elided > 0
         ? `, ${from === 'end' ? 'last' : 'first'} ${slice.length} shown`
         : ''),
@@ -327,7 +338,12 @@ export interface DescribeMessageOptions {
  * Parse a message produced by `serialize()` in `daemon/socket-utils.ts`.
  */
 export function parseMessage<T = unknown>(message: Buffer): T {
-  return isJsonMessage(message)
-    ? JSON.parse(message.toString('utf8'))
-    : deserialize(message);
+  switch (messageFormat(message)) {
+    case 'v8':
+      return deserialize(message);
+    case 'msgpack':
+      return decodeMessagePack(message) as T;
+    case 'json':
+      return JSON.parse(message.toString('utf8'));
+  }
 }

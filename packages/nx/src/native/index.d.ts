@@ -25,6 +25,10 @@ interface HashInstruction {
   readonly __brand: unique symbol;
 }
 
+interface DaemonProjectGraph {
+  readonly __brand: unique symbol;
+}
+
 export declare class ExternalObject<T> {
   readonly '': {
     readonly '': unique symbol
@@ -155,6 +159,62 @@ export declare class ImportResult {
 export declare class LogMatcher {
   constructor(patterns: Array<string>)
   feed(chunk: string): boolean
+}
+
+export declare class NativeDaemonClient {
+  /**
+   * The environment is read once, here on the JS thread: Node writes
+   * `process.env` into the C environment without the lock Rust's env reads
+   * take, so reading it from a tokio thread can race a write and crash. It
+   * describes this client to the daemon on its first message, so later
+   * changes in this process do not need to reach it.
+   */
+  constructor(options: NativeDaemonClientOptions, onConnected?: (pid: number | null) => void, onLog?: (log: NativeDaemonLog) => void)
+  requestShutdown(): Promise<void>
+  /** `handle` keeps the graph in Rust for `projectGraphForHashing`. */
+  getProjectGraphAndSourceMaps(onProgress?: (message: string) => void): Promise<{ projectGraph: import('../config/project-graph').ProjectGraph; sourceMaps: import('../project-graph/utils/project-configuration/source-maps').ConfigurationSourceMaps; handle: ExternalObject<DaemonProjectGraph> }>
+  hashTasks(request: NativeHashTasksRequest): Promise<Array<import('../hasher/task-hasher').Hash>>
+  hashTasksUpfront(request: NativeHashTasksRequest): Promise<Record<string, import('../hasher/task-hasher').Hash>>
+  processInBackground(requirePath: string, data: any): Promise<any>
+  recordOutputsHashBatch(entries: Array<TaskOutputs>): Promise<void>
+  outputsHashesMatchBatch(entries: Array<TaskOutputs>): Promise<Array<boolean>>
+  glob(globs: Array<string>, exclude?: Array<string> | undefined | null): Promise<Array<string>>
+  multiGlob(globs: Array<string>, exclude?: Array<string> | undefined | null): Promise<Array<Array<string>>>
+  globPluginFiles(plugins: Array<PluginGlobs>): Promise<Array<Array<string>>>
+  getWorkspaceContextFileData(): Promise<Array<import('../config/project-graph').FileData>>
+  getWorkspaceFiles(projectRootMap: Record<string, string>): Promise<NxWorkspaceFiles>
+  getFilesInDirectory(dir: string): Promise<Array<string>>
+  expandFilesInput(globs: Array<string>, projectRoots: Array<string>): Promise<Array<string>>
+  hashGlob(globs: Array<string>, exclude?: Array<string> | undefined | null): Promise<string>
+  hashMultiGlob(globGroups: Array<Array<string>>): Promise<Array<string>>
+  getFlakyTasks(hashes: Array<string>): Promise<Array<string>>
+  getEstimatedTaskTimings(targets: Array<TaskTarget>): Promise<Record<string, number>>
+  recordTaskRuns(taskRuns: Array<TaskRun>): Promise<void>
+  getSyncGeneratorChanges(generators: Array<string>): Promise<Array<import('../utils/sync-generators').SyncGeneratorRunResult>>
+  flushSyncGeneratorChangesToDisk(generators: Array<string>): Promise<import('../utils/sync-generators').FlushSyncGeneratorChangesResult>
+  getRegisteredSyncGenerators(): Promise<RegisteredSyncGenerators>
+  getPluginCapabilities(): Promise<Array<import('../project-graph/plugins/nx-plugin-capabilities').NxPluginCapabilities>>
+  selectAffectedTasks(request: import('../project-graph/affected/affected-tasks').AffectedTasksRequest, onProgress?: (message: string) => void): Promise<SelectAffectedTasksResponse>
+  updateWorkspaceContext(createdFiles: Array<string>, updatedFiles: Array<string>, deletedFiles: Array<string>): Promise<void>
+  runPreTasksExecution(context: import('../project-graph/plugins').PreTasksExecutionContext): Promise<Array<NodeJS.ProcessEnv>>
+  shouldRunPostTasksExecution(): Promise<boolean>
+  runPostTasksExecution(context: import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext): Promise<void>
+  getNxConsoleStatus(): Promise<NxConsoleStatusResponse>
+  setNxConsolePreferenceAndInstall(preference: boolean): Promise<SetNxConsolePreferenceAndInstallResponse>
+  getConfigureAiAgentsStatus(): Promise<ConfigureAiAgentsStatusResponse>
+  resetConfigureAiAgentsStatus(): Promise<ResetConfigureAiAgentsStatusResponse>
+  isServerAvailable(): Promise<boolean>
+  startInBackground(): Promise<number>
+  stop(): void
+  reset(): Promise<void>
+  /** Resolves once the daemon acknowledges the registration. */
+  registerFileWatcher(config: FileWatcherConfig, callback: (event: NativeDaemonSubscriptionEvent) => void, onProgress?: (message: string) => void): Promise<NativeDaemonSubscription>
+  registerProjectGraphListener(callback: (event: NativeDaemonSubscriptionEvent) => void): Promise<NativeDaemonSubscription>
+}
+
+/** One registration; `unsubscribe` ends it. */
+export declare class NativeDaemonSubscription {
+  unsubscribe(): void
 }
 
 export declare class NxCache {
@@ -642,6 +702,11 @@ export interface AffectedTasksOptions {
   changedFileStatuses?: Record<string, 'added' | 'modified' | 'deleted'>
 }
 
+export interface AgentStatusInfo {
+  name: string
+  displayName: string
+}
+
 export interface BatchInfo {
   executorName: string
   taskIds: Array<string>
@@ -708,6 +773,11 @@ export interface ChangeBatch {
   deletedFiles: Array<string>
 }
 
+export interface ChangedFile {
+  path: string
+  type: 'create' | 'update' | 'delete'
+}
+
 /** How git saw a changed file between the two ends of the diff. */
 export declare const enum ChangedFileStatus {
   Added = 'added',
@@ -717,9 +787,172 @@ export declare const enum ChangedFileStatus {
 
 export declare function closeDbConnection(connection: ExternalObject<NxDbConnection>): void
 
+export interface ConfigureAiAgentsStatusResponse {
+  fullyConfiguredAgents: Array<AgentStatusInfo>
+  outdatedAgents: Array<AgentStatusInfo>
+  partiallyConfiguredAgents: Array<AgentStatusInfo>
+  nonConfiguredAgents: Array<AgentStatusInfo>
+}
+
 export declare function connectToNxDb(cacheDir: string, dbName?: string | undefined | null): ExternalObject<NxDbConnection>
 
 export declare function copy(src: string, dest: string): number
+
+/** `daemon_env` over `process.env`. */
+export declare function daemonEnv(env: NodeJS.ProcessEnv): Record<string, string>
+
+/** The fields every message carries beside its `type`. */
+export interface DaemonEnvelope {
+  /**
+   * The sender's workspace root. The daemon refuses a message from another
+   * workspace; an unstamped message is accepted.
+   */
+  workspaceRoot?: string
+  /** The client environment, sent on a client's first message. */
+  env?: Record<string, string>
+}
+
+/**
+ * Why a native daemon client call failed. The TS client rebuilds the error
+ * it would have thrown from this code.
+ */
+export declare const enum DaemonErrorCode {
+  DaemonNotRunning = 'DAEMON_NOT_RUNNING',
+  DaemonVersionMismatch = 'DAEMON_VERSION_MISMATCH',
+  DaemonModeMismatch = 'DAEMON_MODE_MISMATCH',
+  DaemonConnectPermissionDenied = 'DAEMON_CONNECT_PERMISSION_DENIED',
+  DaemonConnectNotFound = 'DAEMON_CONNECT_NOT_FOUND',
+  DaemonConnectRefused = 'DAEMON_CONNECT_REFUSED',
+  DaemonConnectReset = 'DAEMON_CONNECT_RESET',
+  DaemonConnectFailed = 'DAEMON_CONNECT_FAILED',
+  DaemonConnectionClosed = 'DAEMON_CONNECTION_CLOSED',
+  DaemonFraming = 'DAEMON_FRAMING',
+  DaemonDeserialize = 'DAEMON_DESERIALIZE',
+  DaemonError = 'DAEMON_ERROR',
+  DaemonTimeout = 'DAEMON_TIMEOUT',
+  DaemonStartRefusedBind = 'DAEMON_START_REFUSED_BIND',
+  DaemonStartFailed = 'DAEMON_START_FAILED',
+  DaemonPluginWorkerCannotStart = 'DAEMON_PLUGIN_WORKER_CANNOT_START',
+  DaemonPluginConnectionLost = 'DAEMON_PLUGIN_CONNECTION_LOST',
+  DaemonRegistrationFailed = 'DAEMON_REGISTRATION_FAILED',
+  DaemonIo = 'DAEMON_IO',
+  DaemonJson = 'DAEMON_JSON',
+  DaemonCallback = 'DAEMON_CALLBACK',
+}
+
+/** The fields of the error a failed native daemon client call rejects with. */
+export interface DaemonErrorDetails {
+  code: DaemonErrorCode
+  message: string
+  /** The socket a connect failure was about. */
+  socketPath?: string
+  /** The OS error behind a connect failure. */
+  detail?: string
+  /** The end of a response that could not be read. */
+  tail?: string
+  /** The error the daemon answered with. */
+  daemonError?: unknown
+}
+
+/**
+ * Messages the daemon pushes that do not answer a request, discriminated by
+ * `type`.
+ */
+export type DaemonPush =
+  | { type: 'UPDATE_PROGRESS_MESSAGE'; message: string }
+  | { type: 'EMIT_LOG'; level: 'log' | 'warn' | 'error'; message: string }
+  | { type: 'FILE_WATCHER_REGISTERED'; registrationId: string }
+  | { type: 'FILE_WATCHER_REGISTRATION_FAILED'; registrationId: string; message: string }
+
+/** Every message a client sends the daemon, discriminated by `type`. */
+export type DaemonRequest =
+  | { type: 'PING' }
+  | { type: 'REQUEST_PROJECT_GRAPH' }
+  | { type: 'REQUEST_SHUTDOWN' }
+  | { type: 'FORCE_SHUTDOWN' }
+  | { type: 'HASH_TASKS'; runnerOptions: any; taskEnvs: SharedTaskEnvs; tasks: import('../config/task-graph').Task[]; taskGraph: import('../config/task-graph').TaskGraph; cwd: string; collectInputs?: boolean; ultracacheConfigurationsVersion?: UltracacheConfigurationVersion }
+  | { type: 'HASH_TASKS_UPFRONT'; runnerOptions: any; taskEnvs: SharedTaskEnvs; tasks: import('../config/task-graph').Task[]; taskGraph: import('../config/task-graph').TaskGraph; cwd: string; collectInputs?: boolean; ultracacheConfigurationsVersion?: UltracacheConfigurationVersion }
+  | { type: 'PROCESS_IN_BACKGROUND'; requirePath: string; data?: any }
+  | { type: 'RECORD_OUTPUTS_HASH_BATCH'; data: Array<TaskOutputs> }
+  | { type: 'OUTPUTS_HASHES_MATCH_BATCH'; data: Array<TaskOutputs> }
+  | { type: 'GLOB'; globs: Array<string>; exclude?: Array<string> }
+  | { type: 'MULTI_GLOB'; globs: Array<string>; exclude?: Array<string> }
+  | { type: 'GLOB_PLUGIN_FILES'; plugins: PluginGlobs[] }
+  | { type: 'GET_CONTEXT_FILE_DATA' }
+  | { type: 'GET_NX_WORKSPACE_FILES'; projectRootMap: Record<string, string> }
+  | { type: 'GET_FILES_IN_DIRECTORY'; dir: string }
+  | { type: 'EXPAND_FILES_INPUT'; globs: Array<string>; projectRoots: Array<string> }
+  | { type: 'HASH_GLOB'; globs: Array<string>; exclude?: Array<string> }
+  | { type: 'HASH_MULTI_GLOB'; globGroups: Array<Array<string>> }
+  | { type: 'GET_FLAKY_TASKS'; hashes: Array<string> }
+  | { type: 'GET_ESTIMATED_TASK_TIMINGS'; targets: Array<TaskTarget> }
+  | { type: 'RECORD_TASK_RUNS'; taskRuns: TaskRun[] }
+  | { type: 'GET_SYNC_GENERATOR_CHANGES'; generators: Array<string> }
+  | { type: 'CLEAR_CACHED_SYNC_GENERATOR_CHANGES'; generators: Array<string> }
+  | { type: 'GET_REGISTERED_SYNC_GENERATORS' }
+  | { type: 'GET_PLUGIN_CAPABILITIES' }
+  | { type: 'SELECT_AFFECTED_TASKS'; request: import('../project-graph/affected/affected-tasks').AffectedTasksRequest }
+  | { type: 'UPDATE_WORKSPACE_CONTEXT'; createdFiles: Array<string>; updatedFiles: Array<string>; deletedFiles: Array<string> }
+  | { type: 'PRE_TASKS_EXECUTION'; context: import('../project-graph/plugins').PreTasksExecutionContext }
+  | { type: 'POST_TASKS_EXECUTION'; context: import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext }
+  | { type: 'SHOULD_RUN_POST_TASKS_EXECUTION' }
+  | { type: 'GET_NX_CONSOLE_STATUS' }
+  | { type: 'SET_NX_CONSOLE_PREFERENCE_AND_INSTALL'; preference: boolean }
+  | { type: 'GET_CONFIGURE_AI_AGENTS_STATUS' }
+  | { type: 'RESET_CONFIGURE_AI_AGENTS_STATUS' }
+  | { type: 'REGISTER_FILE_WATCHER'; config: FileWatcherConfig; registrationId?: string }
+  | { type: 'REGISTER_PROJECT_GRAPH_LISTENER' }
+
+/**
+ * The response to each request, keyed by request type. A test keeps the
+ * keys in step with `DaemonRequest`.
+ */
+export interface DaemonResponses {
+  PING: boolean
+  REQUEST_PROJECT_GRAPH: { projectGraph: import('../config/project-graph').ProjectGraph, sourceMaps: import('../project-graph/utils/project-configuration/source-maps').ConfigurationSourceMaps }
+  REQUEST_SHUTDOWN: void
+  FORCE_SHUTDOWN: void
+  HASH_TASKS: import('../hasher/task-hasher').Hash[]
+  HASH_TASKS_UPFRONT: Record<string, import('../hasher/task-hasher').Hash>
+  PROCESS_IN_BACKGROUND: unknown
+  RECORD_OUTPUTS_HASH_BATCH: void
+  OUTPUTS_HASHES_MATCH_BATCH: Array<boolean>
+  GLOB: Array<string>
+  MULTI_GLOB: Array<Array<string>>
+  GLOB_PLUGIN_FILES: Array<Array<string>>
+  GET_CONTEXT_FILE_DATA: import('../config/project-graph').FileData[]
+  GET_NX_WORKSPACE_FILES: NxWorkspaceFiles
+  GET_FILES_IN_DIRECTORY: Array<string>
+  EXPAND_FILES_INPUT: Array<string>
+  HASH_GLOB: string
+  HASH_MULTI_GLOB: Array<string>
+  GET_FLAKY_TASKS: Array<string>
+  GET_ESTIMATED_TASK_TIMINGS: Record<string, number>
+  RECORD_TASK_RUNS: void
+  GET_SYNC_GENERATOR_CHANGES: import('../utils/sync-generators').SyncGeneratorRunResult[]
+  CLEAR_CACHED_SYNC_GENERATOR_CHANGES: import('../utils/sync-generators').FlushSyncGeneratorChangesResult
+  GET_REGISTERED_SYNC_GENERATORS: RegisteredSyncGenerators
+  GET_PLUGIN_CAPABILITIES: import('../project-graph/plugins/nx-plugin-capabilities').NxPluginCapabilities[]
+  SELECT_AFFECTED_TASKS: SelectAffectedTasksResponse
+  UPDATE_WORKSPACE_CONTEXT: void
+  PRE_TASKS_EXECUTION: NodeJS.ProcessEnv[]
+  POST_TASKS_EXECUTION: void
+  SHOULD_RUN_POST_TASKS_EXECUTION: boolean
+  GET_NX_CONSOLE_STATUS: NxConsoleStatusResponse
+  SET_NX_CONSOLE_PREFERENCE_AND_INSTALL: SetNxConsolePreferenceAndInstallResponse
+  GET_CONFIGURE_AI_AGENTS_STATUS: ConfigureAiAgentsStatusResponse
+  RESET_CONFIGURE_AI_AGENTS_STATUS: ResetConfigureAiAgentsStatusResponse
+  /**
+   * The acknowledgement, when the registration asks for one. Changes then
+   * arrive as pushes.
+   */
+  REGISTER_FILE_WATCHER: Extract<DaemonPush, { type: 'FILE_WATCHER_REGISTERED' | 'FILE_WATCHER_REGISTRATION_FAILED' }>
+  /** Never answered; graph updates arrive as pushes. */
+  REGISTER_PROJECT_GRAPH_LISTENER: never
+}
+
+/** `daemon_spawn_env` over `process.env`. */
+export declare function daemonSpawnEnv(env: NodeJS.ProcessEnv): Record<string, string>
 
 export interface DepsOutputsInput {
   dependentTasksOutputFiles: string
@@ -843,6 +1076,21 @@ export interface FileSetInput {
    * its ultracache recording.
    */
   always?: boolean
+}
+
+/** What a file watcher registration receives when files change. */
+export interface FileWatcherChanges {
+  changedProjects: Array<string>
+  changedFiles: Array<ChangedFile>
+}
+
+export interface FileWatcherConfig {
+  watchProjects: 'all' | string[]
+  includeGlobalWorkspaceFiles?: boolean
+  includeDependencies?: boolean
+  allowPartialGraph?: boolean
+  includeFiles?: Array<string>
+  excludeFiles?: Array<string>
 }
 
 export declare function findImports(projectFileMap: Record<string, Array<string>>): Array<ImportResult>
@@ -1055,6 +1303,12 @@ export declare function isAiAgent(): boolean
 
 export declare function isEditorInstalled(editor: SupportedEditor): Promise<boolean>
 
+/**
+ * Whether a client's value for `key` is reflected into the daemon. Required
+ * settings are not: the daemon pins them itself.
+ */
+export declare function isReflectedDaemonEnvVar(key: string): boolean
+
 /** One entry of `jsonDiff`'s result: `type` is a `JsonDiffType` value. */
 export interface JsonChange {
   type: string
@@ -1155,12 +1409,55 @@ export interface MetricsUpdate {
   metadata: Metadata
 }
 
+export interface NativeDaemonClientOptions {
+  workspaceRoot: string
+  nxVersion: string
+  /**
+   * A plugin worker never starts a daemon or reflects its environment, and
+   * a lost connection is final for it.
+   */
+  isPluginWorker: boolean
+  /** The script this process's Node runs to start a daemon. */
+  daemonScript: string
+  /** Node arguments that precede the script. */
+  nodeArgs: Array<string>
+}
+
+/** A log line the daemon pushed while a request was in flight. */
+export interface NativeDaemonLog {
+  level: 'log' | 'warn' | 'error'
+  message: string
+}
+
+export interface NativeDaemonSubscriptionEvent {
+  /** `data`, `error`, `watcherFailed`, `reconnecting`, `reconnected` or `closed`. */
+  kind: string
+  data?: any
+  code?: DaemonErrorCode
+  message?: string
+}
+
 /**
  * `NX_NATIVE_EXPERIMENT=true` opts into native rewrites that are not the
  * default yet. The only reader of the variable. It ignores WASM: a feature
  * with no WASM build checks `IS_WASM` itself.
  */
 export declare function nativeExperimentEnabled(): boolean
+
+/** What `hashTasks` and `hashTasksUpfront` send. */
+export interface NativeHashTasksRequest {
+  runnerOptions: any
+  tasks: Array<Task>
+  taskGraph: TaskGraph
+  taskEnvs: SharedTaskEnvs
+  cwd: string
+  collectInputs?: boolean
+  ultracacheConfigurationsVersion?: UltracacheConfigurationVersion
+}
+
+export interface NxConsoleStatusResponse {
+  shouldPrompt: boolean
+}
 
 /** Stripped version of the NxJson interface for use in rust */
 export interface NxJson {
@@ -1268,6 +1565,13 @@ export interface ProjectGraph {
   externalNodes: Record<string, ExternalNode>
 }
 
+/**
+ * The hasher's graph, built from a graph the native client received instead
+ * of copied from JS. `executorProjects` maps each local `@nx/*` executor
+ * package to the project it loads from.
+ */
+export declare function projectGraphForHashing(graph: ExternalObject<DaemonProjectGraph>, executorProjects: Record<string, string>): ExternalObject<ProjectGraph>
+
 /** Exactly one of `url`, `port` or `command` is set. */
 export interface ReadinessProbeConfig {
   url?: string
@@ -1288,7 +1592,16 @@ export interface ReadinessProbeConfig {
  */
 export declare function readShebangHeaders(workspaceRoot: string, files: Array<string>): Array<ShebangFile>
 
+export interface RegisteredSyncGenerators {
+  globalGenerators: Array<string>
+  taskGenerators: Array<string>
+}
+
 export declare function remove(src: string): void
+
+export interface ResetConfigureAiAgentsStatusResponse {
+  success: boolean
+}
 
 /**
  * The daemon's own socket. Per run — the directory name hashes the pid, and
@@ -1325,6 +1638,24 @@ export declare const enum RunMode {
 
 export interface RuntimeInput {
   runtime: string
+}
+
+export interface SelectAffectedTasksResponse {
+  projectGraph: import('../config/project-graph').ProjectGraph
+  affectedTaskIds: Array<string>
+  taskGraph: import('../config/task-graph').TaskGraph
+  taskSelection: import('../tasks-runner/run-command').TaskSelection
+  explanation?: import('../project-graph/affected/affected-reasons').InternedExplanation
+}
+
+export interface SetNxConsolePreferenceAndInstallResponse {
+  installed: boolean
+}
+
+/** The env of every task, with each distinct env held once. */
+export interface SharedTaskEnvs {
+  envs: Array<Record<string, string>>
+  envIndexByTask: Record<string, number>
 }
 
 /**
@@ -1663,6 +1994,15 @@ export interface UltracacheConfigurationResolution {
   requestedCommit: string
   fetchedAt: number
   tasks: number
+}
+
+/**
+ * One stored version of a commit's Ultracache configurations, sent in place
+ * of the handle that cannot cross the socket.
+ */
+export interface UltracacheConfigurationVersion {
+  commit: string
+  fetchedAt: number
 }
 
 /**

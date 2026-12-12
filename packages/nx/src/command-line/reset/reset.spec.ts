@@ -25,7 +25,7 @@ vi.mock('../../nx-cloud/update-manager', () => ({
 }));
 vi.mock('../../utils/nx-cloud-utils', () => ({ isNxCloudUsed: () => true }));
 vi.mock('../../config/configuration', () => ({ readNxJson: () => ({}) }));
-vi.mock('../../daemon/client/client', () => ({
+vi.mock('../../daemon/client', () => ({
   daemonClient: { enabled: () => false },
 }));
 vi.mock('../../daemon/tmp-dir', () => ({
