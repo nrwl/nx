@@ -10,6 +10,7 @@ import {
   ExternalNode,
   ExternalObject,
   Project,
+  prepareProjectGraphForHashing,
   projectGraphForHashing,
   Target,
   ProjectGraph as RustProjectGraph,
@@ -35,6 +36,17 @@ export function adoptDaemonProjectGraph(
   handle: DaemonGraphHandle
 ): void {
   fromDaemon.set(graph, handle);
+}
+
+/**
+ * Starts building the daemon's graph in Rust off the JS thread, so a later
+ * `transformProjectGraphForRust` finds it built.
+ */
+export function prepareProjectGraphForRust(graph: ProjectGraph): void {
+  const handle = fromDaemon.get(graph);
+  if (handle && !transferred.has(graph)) {
+    prepareProjectGraphForHashing(handle, executorProjects(graph));
+  }
 }
 
 /**
