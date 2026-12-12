@@ -247,6 +247,16 @@ fn a_fork_gets_a_pty_where_forks_on_pseudo_terminal_gives_one() {
     assert!(!plan.pty && plan.command_label.is_none() && printed.is_none());
     let (plan, printed) = planned_fork("a", &[], initiated);
     assert!(!plan.pty && plan.command_label.is_none() && printed.is_none());
+    // A continuous dependency of a run-one stays off the terminal; the task
+    // asked for does not
+    let server = "serve-streamed-here";
+    let (plan, _) = planned_fork(server, &[], initiated);
+    assert!(!plan.pty);
+    let (plan, _) = planned_fork(server, &[], |c| {
+        initiated(c);
+        c.initiating_tasks = [server.to_string()].into();
+    });
+    assert!(plan.pty);
 }
 
 #[test]
