@@ -234,6 +234,22 @@ describe('normalizeOptions', () => {
     expect(normalized.security).toEqual({ allowedHosts: ['example.com'] });
   });
 
+  it.each([
+    [undefined, true],
+    [[], true],
+    [['zone.js'], false],
+  ])(
+    'should normalize polyfills %j to zoneless=%s',
+    async (polyfills, zoneless) => {
+      const normalized = await normalizeOptions({
+        ...baseOptions,
+        polyfills,
+      });
+
+      expect(normalized.zoneless).toBe(zoneless);
+    }
+  );
+
   it('should accept the "security.allowedHosts" option with an old "@angular/ssr" version in a browser-only build', async () => {
     const browserOnlyRoot = await mkdtemp(
       join(tmpdir(), 'normalize-options-browser-only-')
