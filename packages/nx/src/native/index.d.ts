@@ -29,6 +29,16 @@ interface DaemonProjectGraph {
   readonly __brand: unique symbol;
 }
 
+/**
+ * @deprecated Use `expandFilesInputUsingContext` from
+ * `nx/src/utils/workspace-context` instead. This will be removed in Nx 25.
+ */
+export declare function expandFilesInput(
+  workspaceRoot: string,
+  globs: Array<string>,
+  projectRoots?: Array<string> | undefined | null
+): Array<string>;
+
 export declare class ExternalObject<T> {
   readonly '': {
     readonly '': unique symbol
@@ -1026,12 +1036,6 @@ export declare const enum EventType {
    */
   rescan = 'rescan',
 }
-
-/**
- * @deprecated Use `WorkspaceContext.expandFilesInput` instead, which also
- * skips a configured cache directory. This will be removed in Nx 25.
- */
-export declare function expandFilesInput(workspaceRoot: string, globs: Array<string>, projectRoots?: Array<string> | undefined | null): Array<string>
 
 export declare function expandOutputs(directory: string, entries: Array<string>): Array<string>
 

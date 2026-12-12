@@ -28,3 +28,13 @@ interface HashInstruction {
 interface DaemonProjectGraph {
   readonly __brand: unique symbol;
 }
+
+/**
+ * @deprecated Use `expandFilesInputUsingContext` from
+ * `nx/src/utils/workspace-context` instead. This will be removed in Nx 25.
+ */
+export declare function expandFilesInput(
+  workspaceRoot: string,
+  globs: Array<string>,
+  projectRoots?: Array<string> | undefined | null
+): Array<string>;

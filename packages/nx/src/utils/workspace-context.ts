@@ -357,6 +357,21 @@ export async function expandFilesInputUsingContext(
   return daemonClient.expandFilesInput(globs, projectRoots);
 }
 
+/**
+ * `expandFilesInputUsingContext` in this process, without the daemon, for
+ * callers that need the files synchronously.
+ */
+export function expandFilesInputUsingContextSync(
+  workspaceRoot: string,
+  globs: string[],
+  projectRoots?: string[]
+): string[] {
+  return ensureContextAvailable(workspaceRoot).expandFilesInput(
+    globs,
+    projectRoots
+  );
+}
+
 export function updateProjectFiles(
   projectRootMappings: Record<string, string>,
   rustReferences: NxWorkspaceFilesExternals,

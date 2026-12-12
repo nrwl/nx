@@ -171,6 +171,10 @@ vi.doMock(workspaceContextPath, async () => {
     expandFilesInputUsingContext: guarded('expandFilesInputUsingContext', () =>
       Promise.resolve([])
     ),
+    expandFilesInputUsingContextSync: guarded(
+      'expandFilesInputUsingContextSync',
+      () => []
+    ),
     updateContextWithChangedFiles: realFn('updateContextWithChangedFiles'),
     trackedFilesInContext: guarded('trackedFilesInContext', () => []),
     recordOutputsInContext: guarded('recordOutputsInContext', () => undefined),
