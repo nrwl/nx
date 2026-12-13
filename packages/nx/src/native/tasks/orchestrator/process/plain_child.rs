@@ -567,7 +567,7 @@ mod tests {
 
     #[test]
     fn a_child_given_nx_output_writes_nx_own_fds() {
-        if std::env::var_os("NX_PLAIN_CHILD_INHERIT").is_some() {
+        if std::env::var_os("PLAIN_CHILD_INHERIT_TEST").is_some() {
             unsafe {
                 let flags = libc::fcntl(1, libc::F_GETFL);
                 assert_ne!(libc::fcntl(1, libc::F_SETFL, flags | libc::O_NONBLOCK), -1);
@@ -592,7 +592,7 @@ mod tests {
         );
         let out = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", &name, "--nocapture"])
-            .env("NX_PLAIN_CHILD_INHERIT", "1")
+            .env("PLAIN_CHILD_INHERIT_TEST", "1")
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout);
