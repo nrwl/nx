@@ -1,8 +1,14 @@
 import { writeFileSync } from 'fs';
+import { join } from 'path';
 import { fileSync } from 'tmp';
 import type { ProjectGraph } from '../../config/project-graph';
 import type { Task } from '../../config/task-graph';
-import { checkReadyWhen, getReadyWhen, normalizeReadyWhen } from './ready-when';
+import {
+  checkReadyWhen,
+  getReadyWhen,
+  normalizeReadyWhen,
+  readinessTimeoutError,
+} from './ready-when';
 
 vi.mock('../utils', async () => ({
   ...(await vi.importActual('../utils')),
@@ -430,6 +436,32 @@ describe('checkReadyWhen', () => {
   ])('rejects %j', (readyWhen, reason) => {
     expect(() => check(readyWhen)).toThrow(
       `Task "app:serve" has an invalid "readyWhen": ${reason}`
+    );
+  });
+});
+
+// `timeout_message` in `ready_when/mod.rs` replays these
+describe('readinessTimeoutError', () => {
+  it('writes the messages Rust repeats', async () => {
+    const cases = [
+      [1, 'port 4200'],
+      [1500, 'url http://localhost:4200'],
+      [60_000, 'logMatches "ready"'],
+      [3_723_000, 'signal'],
+      [1_073_741_824, 'command "curl localhost"'],
+      [2_147_483_647, 'port 0'],
+    ] as const;
+    const messages = cases.map(([timeout, description]) => ({
+      timeout,
+      description,
+      message: readinessTimeoutError('app:serve', { timeout, description })
+        .message,
+    }));
+    await expect(JSON.stringify(messages, null, 1) + '\n').toMatchFileSnapshot(
+      join(
+        __dirname,
+        '../../native/tasks/orchestrator/fixtures/readiness-timeouts.json'
+      )
     );
   });
 });
