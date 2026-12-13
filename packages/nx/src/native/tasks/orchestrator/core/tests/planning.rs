@@ -977,6 +977,32 @@ fn a_legacy_forked_server_checks_readiness_in_the_env_it_starts_with() {
 }
 
 #[test]
+fn a_forked_server_is_ready_once_its_log_matches() {
+    let dir = tempfile::tempdir().unwrap();
+    let inputs = json!({
+        "overrides": {}, "configuration": "", "options": {},
+        "readyWhen": { "logMatches": ["out"] }, "runCommands": false, "schema": 0,
+        "projectRoot": "", "projectName": "serve-fork", "relativeCwd": "",
+    });
+    let schema: JsValue = serde_json::from_str(r#"{ "properties": {} }"#).unwrap();
+    let inputs = parse_inputs(&inputs.to_string(), &[Some(Arc::new(schema))]).unwrap();
+    let host = FakeHost {
+        process_env: vars(&[("PATH", "/usr/bin:/bin")]),
+        fork_messages: HashMap::from([("serve-fork".into(), fork_message("serve-fork"))]),
+        fork_argv: fork_argv(&["serve-fork"]),
+        ready_when_inputs: HashMap::from([("serve-fork".into(), Arc::new(inputs))]),
+        ..Default::default()
+    };
+    let tasks = [("serve-fork", NONE), ("slow", &["~serve-fork"][..])];
+    let host = run_on(host, cache_in(&dir), false, false, &tasks, 1, false);
+    let readiness = calls_of(&host, "setTaskReadiness");
+    assert!(
+        readiness.contains(&json!({ "taskId": "serve-fork", "status": 1 })),
+        "{readiness:#?}"
+    );
+}
+
+#[test]
 fn a_legacy_forked_server_starts_here_and_hands_on_the_output_it_wrote() {
     let dir = tempfile::tempdir().unwrap();
     let servers = ["serve-direct", "serve-direct-unwritten"];
