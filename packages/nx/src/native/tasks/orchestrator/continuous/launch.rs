@@ -18,10 +18,7 @@ impl Orchestrator {
             Ok(data) => data.map_err(ReadinessError::Other)?,
             Err(e) => return Err(ReadinessError::Other(format!("{e:#}"))),
         };
-        let env = self
-            .ready_when_env(task, &inputs, &data, &HashMap::new())
-            .map_err(ReadinessError::Other)?;
-        self.check_ready_when_before_wait(task, &inputs, &data, env)?;
+        self.check_ready_when_before_wait(task, &inputs, &data)?;
         Ok(RustLaunch {
             ready_when: Some((inputs, data)),
         })
@@ -160,12 +157,14 @@ impl Orchestrator {
         task: TaskIdx,
         inputs: &ReadyWhenInputs,
         data: &ReadyWhenData,
-        env: Result<HashMap<String, String>, String>,
     ) -> Result<(), ReadinessError> {
         let id = self.id(task);
         let Some(producers) = self.config.ready_producers.get(&id) else {
             return Ok(());
         };
+        let env = self
+            .ready_when_env(task, inputs, data, &HashMap::new())
+            .map_err(ReadinessError::Other)?;
         let mut envs = vec![env];
         if producers
             .iter()
