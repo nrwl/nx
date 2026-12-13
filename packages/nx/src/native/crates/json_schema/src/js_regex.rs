@@ -2,11 +2,12 @@
 
 /// None when JS throws on the pattern, or may read it otherwise
 pub(super) fn test(pattern: &str, subject: &str) -> Option<bool> {
-    // Without the `u` flag JS reads an astral character as two UTF-16 units
-    if pattern.chars().any(|c| c > '\u{FFFF}') || reads_escapes_as_u_does(pattern) {
+    if reads_escapes_as_u_does(pattern) {
         return None;
     }
-    let regex = regress::Regex::new(pattern).ok()?;
+    // Without the `u` flag JS reads an astral character as two UTF-16 units
+    let units = pattern.encode_utf16().map(u32::from);
+    let regex = regress::Regex::from_unicode(units, regress::Flags::default()).ok()?;
     let units: Vec<u16> = subject.encode_utf16().collect();
     Some(regex.find_from_ucs2(&units, 0).next().is_some())
 }
@@ -266,6 +267,11 @@ mod tests {
         }
         assert_eq!(test("^.$", "😀"), Some(false));
         assert_eq!(test("^..$", "😀"), Some(true));
-        assert_eq!(test("😀", "a"), None);
+        // Node 26's answers: each astral character in a pattern is two units
+        assert_eq!(test("😀", "a"), Some(false));
+        assert_eq!(test("😀", "x😀"), Some(true));
+        assert_eq!(test("^😀+$", "😀😀"), Some(false));
+        assert_eq!(test("^[😀]{2}$", "😀"), Some(true));
+        assert_eq!(test("[😀-😂]", "a"), None);
     }
 }
