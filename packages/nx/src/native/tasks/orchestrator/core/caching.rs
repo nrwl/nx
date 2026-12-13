@@ -467,7 +467,7 @@ impl Orchestrator {
         mut hits: Vec<(TaskIdx, CacheHit)>,
         start: Option<(usize, &[TaskIdx])>,
     ) -> anyhow::Result<Vec<TaskResult>> {
-        db_cache_enabled(self.config.color_supported, self.config.tui_enabled);
+        db_cache_enabled(self.config.color_supported, self.config.tui.is_some());
         let checks: Vec<usize> = (0..hits.len())
             .filter(|&i| hits[i].1.local.is_some() && !self.graph[hits[i].0].outputs.is_empty())
             .collect();

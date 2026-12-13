@@ -356,7 +356,7 @@ export class NativeTaskOrchestrator {
   // Rust writes the terminal itself, so JS's writes join its queue while it
   // runs. The TUI swallows them instead.
   private async ownTerminal() {
-    if (this.tuiEnabled || this.ownsTerminal || this.disposed) return;
+    if (this.tui || this.ownsTerminal || this.disposed) return;
     this.ownsTerminal = true;
     await shareTerminal();
   }
