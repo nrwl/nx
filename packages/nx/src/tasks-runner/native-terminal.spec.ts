@@ -18,6 +18,15 @@ describe('shareTerminal', () => {
     expect(process.listenerCount('exit')).toBe(exitListeners);
   });
 
+  it('routes nothing for an owner that lets go before the share is ready', async () => {
+    const stdout = process.stdout.write;
+    const ready = shareTerminal();
+    unshareTerminal();
+    await ready;
+    expect(process.stdout.write).toBe(stdout);
+    expect(output.lineStartDelegate).toBeUndefined();
+  });
+
   it("hands output's cursor to Rust's queue and back", async () => {
     output.atLineStart = false;
     await shareTerminal();
