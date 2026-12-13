@@ -225,6 +225,12 @@ const SPACES = [
   'a',
 ];
 
+// JSON has no Infinity, NaN or -0, which a result may hold
+const tagNumbers = (_, v) =>
+  typeof v === 'number' && (!Number.isFinite(v) || Object.is(v, -0))
+    ? { $number: Object.is(v, -0) ? '-0' : String(v) }
+    : v;
+
 const TARGETED_CASES = [
   ...[1.9, 2, 5, 5.1].map((atLeast) => ({ options: { atLeast } })),
   ...[0, 0.1, 4.9, 5].map((between) => ({ options: { between } })),
@@ -235,7 +241,9 @@ const TARGETED_CASES = [
   ...[['a'], ['a', 'b']].map((pair) => ({ options: { pair } })),
   ...SPACES.map((space) => ({ options: { space } })),
   ...['a', 'a\n', 'ba'].map((end) => ({ options: { end } })),
-  { overrides: { numberFirst: '3' } },
+  ...['3', 'Infinity', '-Infinity', '-0', 'x'].map((numberFirst) => ({
+    overrides: { numberFirst },
+  })),
   { overrides: { arrayFirst: '3' } },
   { options: { targets: [{}, { weight: 2 }] } },
   ...[{ 'x-a': 1 }, { 'x-a': 'one' }, { 'y-a': 1 }].map((options) => ({
@@ -552,7 +560,7 @@ function generate(
         relativeCwd,
         verbose
       );
-      expected = { ok: JSON.stringify(r) };
+      expected = { ok: JSON.stringify(r, tagNumbers) };
     } catch (e) {
       expected = { error: e.message };
     } finally {
