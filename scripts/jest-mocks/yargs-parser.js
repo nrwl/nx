@@ -1,9 +1,10 @@
-// Require the real yargs-parser module by resolving its actual path
-// to avoid circular reference from moduleNameMapper
+// Absolute path: newer jest-resolve applies moduleNameMapper to
+// require.resolve('yargs-parser'), which would return this mock.
 const path = require('path');
-const realYargsParserPath = require.resolve('yargs-parser', {
-  paths: [path.join(__dirname, '../../node_modules')],
-});
+const realYargsParserPath = path.join(
+  __dirname,
+  '../../node_modules/yargs-parser'
+);
 const yargsParser = require(realYargsParserPath);
 
 // yargs-parser exports a function directly.
