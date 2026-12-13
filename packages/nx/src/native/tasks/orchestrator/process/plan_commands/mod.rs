@@ -8,6 +8,9 @@ use std::path::Path;
 use super::super::core::task_env::UNDEFINED_WHEN_UNSET;
 use super::super::output::output_style::CommandStyle;
 use super::run_commands::CommandsPlan;
+use crate::native::tasks::executor_options::{
+    CombineError, ExecutorOptions, RUN_COMMANDS_SCHEMA, combine_options_for_executor,
+};
 use crate::native::tasks::orchestrator::ready_when::tokens::{
     Scope, TokenError, parse_tokens, render_tokens,
 };
@@ -79,6 +82,33 @@ impl JsError {
             None => self.message.clone(),
         }
     }
+}
+
+/// The options `runTask` combines for a run-commands task, from the JSON of
+/// `{ overrides, configuration, options, configurations }`
+pub fn run_commands_options(input: &str, verbose: bool) -> Result<Object, PlanError> {
+    let task: JsValue = serde_json::from_str(input).map_err(|e| e.to_string())?;
+    match combine_options_for_executor(&task, &RUN_COMMANDS_SCHEMA, None, None, verbose) {
+        Ok(ExecutorOptions { options, warnings }) if warnings.is_empty() => Ok(options),
+        Err(CombineError::Thrown { message, warnings }) if warnings.is_empty() => {
+            let name = thrown_as_error(&message).then_some("Error");
+            Err(PlanError::thrown(JsError { name, message }))
+        }
+        Ok(_) | Err(CombineError::Thrown { .. }) => Err("JS logs deprecation warnings".into()),
+        Err(CombineError::Unmirrored(reason)) => Err(reason.into()),
+    }
+}
+
+/// Whether JS throws `message` as an `Error` rather than a `SchemaError`
+fn thrown_as_error(message: &str) -> bool {
+    [
+        "Options did not match schema",
+        "Invalid schema file.",
+        "$ref should",
+        "Cannot resolve ",
+    ]
+    .iter()
+    .any(|start| message.starts_with(start))
 }
 
 /// run-commands' `propKeys`
