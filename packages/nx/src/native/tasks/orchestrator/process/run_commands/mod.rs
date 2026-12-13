@@ -1332,7 +1332,9 @@ impl Orchestrator {
                 parts
             }
             Err(e) => {
-                output.push_str(&e.to_string());
+                let message = e.to_string();
+                handle.tap(&message);
+                output.push_str(&message);
                 return Ok(None);
             }
         };
