@@ -513,6 +513,33 @@ fn a_server_whose_check_reads_an_env_it_cannot_build_fails_before_its_wait() {
 }
 
 #[test]
+fn a_server_no_one_holds_still_fails_on_an_env_its_check_cannot_build() {
+    let workspace = tempfile::tempdir().unwrap();
+    let missing = workspace.path().join("missing.env");
+    let options = format!(
+        r#"{{ "command": "echo serving; sleep 30", "envFile": "{}" }}"#,
+        missing.display()
+    );
+    let host = planned_server(
+        workspace.path(),
+        json!({ "url": "http://localhost:{env.PORT}" }),
+        &options,
+    );
+    let host = run_server(host, async |_, _| {});
+    let [printed] = calls_of(&host, "printTaskTerminalOutput")
+        .try_into()
+        .unwrap();
+    assert_eq!(
+        printed["terminalOutput"],
+        format!(
+            "Cannot open {}: {}",
+            missing.display(),
+            std::fs::read(&missing).unwrap_err()
+        )
+    );
+}
+
+#[test]
 fn a_server_whose_check_reads_an_env_rust_cannot_build_cannot_run() {
     let workspace = tempfile::tempdir().unwrap();
     let host = FakeHost {
