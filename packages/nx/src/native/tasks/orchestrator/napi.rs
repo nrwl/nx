@@ -53,7 +53,6 @@ use super::task_reads::{self, TaskReads};
 use crate::native::tasks::running_tasks_service::RunningTasksService;
 use crate::native::tasks::task_history::NxTaskHistory;
 use crate::native::terminal;
-use crate::native::tui::components::tasks_list::TaskStatus as TuiTaskStatus;
 use crate::native::tui::lifecycle::AppLifeCycle;
 use nx_js_value::JsValue;
 
@@ -182,11 +181,7 @@ impl Host for TsfnHost {
                         app.set_task_status(update.task_id.clone(), status);
                     }
                     if let Some(summary) = &self.summary {
-                        match status {
-                            TuiTaskStatus::Stopped => summary.stopped(&update.task_id),
-                            TuiTaskStatus::Skipped => summary.skipped(&update.task_id),
-                            _ => {}
-                        }
+                        summary.set(&update.task_id, status);
                     }
                 }
             }

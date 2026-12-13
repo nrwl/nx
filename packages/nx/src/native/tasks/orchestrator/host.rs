@@ -545,3 +545,29 @@ impl HostCalls<'_> {
 
     // endregion
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_status_update_shows_its_display_status_or_its_run_status() {
+        let update = |status, display| StatusUpdate {
+            task_id: "a".into(),
+            status,
+            display,
+        };
+        assert_eq!(
+            update(TaskStatus::Success, Some(TuiTaskStatus::Shared)).shown(),
+            Some(TuiTaskStatus::Shared)
+        );
+        assert_eq!(
+            update(TaskStatus::LocalCacheKeptExisting, None).shown(),
+            Some(TuiTaskStatus::LocalCacheKeptExisting)
+        );
+        assert_eq!(
+            update(TaskStatus::Stopped, None).shown(),
+            Some(TuiTaskStatus::Stopped)
+        );
+    }
+}
