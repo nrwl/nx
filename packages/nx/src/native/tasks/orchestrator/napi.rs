@@ -48,6 +48,7 @@ use super::output::dynamic::{DynamicOutput, DynamicOutputOptions, DynamicTask};
 use super::output::static_output::{TerminalOutput, TerminalOutputOptions, TerminalTask};
 use super::output::tui_summary::{SummaryStatuses, TuiSummary, TuiSummaryOptions};
 use super::output::{self, Entry};
+use super::process::node_fork;
 use super::ready_when::{self, ReadyWhen, ReadyWhenConfig};
 use super::task_reads::{self, TaskReads};
 use crate::native::tasks::running_tasks_service::RunningTasksService;
@@ -268,11 +269,12 @@ pub struct OrchestratorOptions {
     pub life_cycles: LifeCyclesOptions,
     /// `process.execPath`
     pub exec_path: String,
-    /// `forkedNodeArgv(cli)`, which forked executors run: `fork.js` follows
-    /// `execPath` on Windows
+    /// `forkedNodeArgv(cli)`, which forked executors run
     pub fork_argv: Vec<String>,
     /// `forkedNodeArgv(workerPath)`, which batch workers run
     pub batch_worker_argv: Vec<String>,
+    /// `fork.js`, which forks them on Windows
+    pub fork_relay: String,
     pub bail: bool,
     /// `picocolors`' `isColorSupported`
     pub color_supported: bool,
@@ -912,7 +914,7 @@ impl TaskOrchestrator {
                     if may_batch(run.batch, batch_mode.as_deref(), prefer))
             })
             .then(|| core::BatchWorker {
-                argv: options.batch_worker_argv,
+                argv: node_fork::through_relay(options.batch_worker_argv, &options.fork_relay),
                 env: core::batch_env(
                     &process_env,
                     &options.workspace_root,
@@ -938,7 +940,7 @@ impl TaskOrchestrator {
             color_supported: options.color_supported,
             workspace_root: options.workspace_root.into(),
             exec_path: options.exec_path,
-            fork_argv: options.fork_argv,
+            fork_argv: node_fork::through_relay(options.fork_argv, &options.fork_relay),
             fork_cwd: cwd.to_string_lossy().into_owned(),
             batch_worker,
             process_env,

@@ -177,8 +177,8 @@ pub struct OrchestratorConfig {
     pub life_cycles: Option<super::life_cycles::LifeCycleSet>,
     /// `process.execPath`
     pub exec_path: String,
-    /// `forkedNodeArgv(cli)`, which forked executors run: `fork.js` follows
-    /// `execPath` on Windows
+    /// `forkedNodeArgv(cli)`, through `fork.js` on Windows, which forked
+    /// executors run
     pub fork_argv: Vec<String>,
     /// Where forked executors run
     pub fork_cwd: String,
