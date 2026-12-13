@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use super::windows_args::env_block;
+use super::windows_args::{env_block, with_required_vars};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
@@ -136,7 +136,8 @@ pub(super) fn spawn(spawn: Spawn) -> io::Result<Spawned> {
     let mut command_line = wide(&spawn.command_line);
     let application = spawn.application.map(wide);
     let cwd = wide(spawn.cwd);
-    let mut env = env_block(spawn.env)?;
+    let env = with_required_vars(spawn.env, |name| std::env::var(name).ok());
+    let mut env = env_block(&env)?;
     let stdin = duplicate_std(STD_INPUT_HANDLE)?;
     let (stdout, stdout_end) = output(spawn.inherit_output, STD_OUTPUT_HANDLE)?;
     let (stderr, stderr_end) = output(spawn.inherit_output, STD_ERROR_HANDLE)?;
