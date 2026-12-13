@@ -1117,7 +1117,17 @@ mod tests {
         );
         assert!(nests_too_deep(&config(&json!({ "command": deep }))));
         let shallow = "{options.unset ?? ".repeat(64) + "4200" + &"}".repeat(64);
-        assert!(!nests_too_deep(&config(&json!({ "port": shallow }))));
+        assert!(!nests_too_deep(&config(
+            &json!({ "port": shallow.clone() })
+        )));
+        // Half of the orchestrator thread's stack
+        let resolved = std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(move || check_of(json!({ "port": shallow })))
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(resolved, Ok(wait(600_000, "port 4200")));
     }
 
     #[test]

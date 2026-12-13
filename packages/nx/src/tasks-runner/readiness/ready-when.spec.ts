@@ -457,7 +457,7 @@ describe('readinessTimeoutError', () => {
       message: readinessTimeoutError('app:serve', { timeout, description })
         .message,
     }));
-    await expect(JSON.stringify(messages, null, 1) + '\n').toMatchFileSnapshot(
+    await expect(JSON.stringify(messages, null, 2) + '\n').toMatchFileSnapshot(
       join(
         __dirname,
         '../../native/tasks/orchestrator/fixtures/readiness-timeouts.json'
