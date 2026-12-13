@@ -21,12 +21,13 @@ use crate::native::tui::components::tasks_list;
 pub struct SummaryStatuses(Arc<Mutex<Vec<(String, bool)>>>);
 
 impl SummaryStatuses {
-    pub fn stopped(&self, task_id: &str) {
-        self.push(task_id, true);
-    }
-
-    pub fn skipped(&self, task_id: &str) {
-        self.push(task_id, false);
+    /// Keeps only a stop or a skip, as `setTaskStatus` does
+    pub fn set(&self, task_id: &str, status: tasks_list::TaskStatus) {
+        match status {
+            tasks_list::TaskStatus::Stopped => self.push(task_id, true),
+            tasks_list::TaskStatus::Skipped => self.push(task_id, false),
+            _ => {}
+        }
     }
 
     fn push(&self, task_id: &str, stopped: bool) {
@@ -644,8 +645,9 @@ mod tests {
         let mut summary = run_many(2);
         summary.start_tasks(tasks(&["a:t", "b:t"]));
         let marks = summary.marks();
-        marks.stopped("a:t");
-        marks.skipped("b:t");
+        marks.set("a:t", tasks_list::TaskStatus::Stopped);
+        marks.set("b:t", tasks_list::TaskStatus::Skipped);
+        marks.set("b:t", tasks_list::TaskStatus::Success);
         assert_eq!(summary.in_progress.len(), 2);
         summary.end_command();
         assert!(summary.in_progress.is_empty());
@@ -655,13 +657,13 @@ mod tests {
 
         let mut summary = run_many(1);
         summary.start_tasks(tasks(&["a:t"]));
-        summary.marks().skipped("a:t");
+        summary.marks().set("a:t", tasks_list::TaskStatus::Skipped);
         summary.end_tasks(vec![]);
         assert!(summary.skipped.contains("a:t"));
 
         let mut summary = run_many(1);
         summary.start_tasks(tasks(&["a:t"]));
-        summary.marks().skipped("a:t");
+        summary.marks().set("a:t", tasks_list::TaskStatus::Skipped);
         summary.print_summary("t".into(), None);
         assert!(summary.skipped.contains("a:t"));
     }

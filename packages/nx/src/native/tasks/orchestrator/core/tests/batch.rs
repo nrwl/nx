@@ -21,6 +21,26 @@ fn a_batch_stopped_before_its_fork_stops_each_task_at_rust_s_stamp() {
 }
 
 #[test]
+fn a_batch_stopped_while_its_graphs_load_forks_no_worker() {
+    let host = FakeHost {
+        batch_worker: Some(batch_worker(REPORTS)),
+        slow_calls: vec![("forkJson", Duration::from_millis(200))],
+        ..Default::default()
+    };
+    let (host, o) = orchestrator(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
+    let batch = batch_of(&[0]);
+    let (results, _) = block_on(async {
+        futures::join!(o.run_batch_worker(&batch), async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            o.request_stop();
+        })
+    });
+    assert_eq!(results.unwrap()[0].status, TaskStatus::Stopped);
+    assert!(calls_of(&host, "batchStart").is_empty());
+    assert!(o.batch_pids.lock().unwrap().is_empty());
+}
+
+#[test]
 fn a_batch_worker_gets_its_graphs_the_project_graph_and_its_env() {
     let dir = assert_fs::TempDir::new().unwrap();
     let sent = dir.path().join("sent");
