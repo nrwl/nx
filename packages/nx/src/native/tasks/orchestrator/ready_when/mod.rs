@@ -872,6 +872,25 @@ mod tests {
     const TASK: &str = "app:serve";
 
     #[test]
+    fn writes_the_timeout_messages_js_does() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            timeout: u32,
+            description: String,
+            message: String,
+        }
+        // `ready-when.spec.ts` writes these from `readinessTimeoutError`
+        let cases: Vec<Case> =
+            serde_json::from_str(include_str!("../fixtures/readiness-timeouts.json")).unwrap();
+        for case in cases {
+            assert_eq!(
+                timeout_message("app:serve", case.timeout, &case.description),
+                case.message
+            );
+        }
+    }
+
+    #[test]
     fn a_command_check_s_debug_hides_its_env() {
         let check = ReadyCheck::Command {
             command: "curl".into(),
