@@ -381,6 +381,30 @@ fn a_command_check_here_reads_the_options_in_js_order_after_their_warnings() {
 }
 
 #[test]
+fn a_server_s_option_warnings_are_logged_when_nx_tui_is_set_but_no_tui_runs() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = planned_server(
+        workspace.path(),
+        json!({ "logMatches": ["serving"] }),
+        r#"{ "command": "echo serving; sleep 30", "color": true }"#,
+    );
+    let tasks = [("serve", NONE), ("slowest", &["~serve"][..])];
+    let (host, mut o) = orchestrator(host, Arc::default(), false, false, &tasks, 1, false);
+    Rc::get_mut(&mut o).unwrap().config.tui_enabled = true;
+    let (_, warned) = warned(|| {
+        block_on(async {
+            o.init().await.unwrap();
+            o.run_loops(1, 1).await.unwrap();
+            logged(&host, "publishReadiness serve").await;
+            o.request_stop();
+            o.cleanup().await.unwrap();
+        })
+    });
+    // JS's `logger.warn` writes it, and only a TUI's patched streams drop it
+    assert_eq!(warned, ["Option \"color\" is deprecated: Use FORCE_COLOR."]);
+}
+
+#[test]
 fn a_run_commands_check_here_reads_the_env_its_command_runs_with() {
     let workspace = tempfile::tempdir().unwrap();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

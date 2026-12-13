@@ -10,6 +10,7 @@ import { performance } from 'perf_hooks';
 import { customDimensions } from '../analytics';
 import { NativeRunningTask } from './running-tasks/native-running-task';
 import { SharedRunningTask } from './running-tasks/shared-running-task';
+import * as nativeTerminal from './native-terminal';
 import * as utils from './utils';
 
 // Built without its constructor, which starts the Rust orchestrator
@@ -243,6 +244,26 @@ describe('NativeTaskOrchestrator', () => {
     await orchestrator.dispose();
 
     expect(calls).toEqual(['kill', 'dispose']);
+  });
+
+  describe('the terminal', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    const shared = async (tui: object | null) => {
+      const share = vi
+        .spyOn(nativeTerminal, 'shareTerminal')
+        .mockResolvedValue(undefined);
+      await orchestratorWith({ tuiEnabled: true, tui }).ownTerminal();
+      return share.mock.calls.length;
+    };
+
+    it('is shared with Rust when NX_TUI is set but no TUI runs', async () => {
+      expect(await shared(null)).toBe(1);
+    });
+
+    it('is left to a TUI that runs', async () => {
+      expect(await shared({})).toBe(0);
+    });
   });
 
   describe("the Rust life cycles' end", () => {

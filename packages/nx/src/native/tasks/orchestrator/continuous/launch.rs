@@ -144,7 +144,7 @@ impl Orchestrator {
             Err(CombineError::Unmirrored(reason)) => return cannot_run(&reason),
         };
         // The TUI drops what `logger.warn` writes
-        if !self.config.tui_enabled {
+        if self.config.tui.is_none() {
             for warning in &warnings {
                 logger_warn(warning, self.config.color_supported);
             }

@@ -1013,9 +1013,9 @@ impl TaskOrchestrator {
 
         let task_io = threaded_subscribers();
         let (jobs_tx, mut jobs_rx) = mpsc::unbounded_channel::<Job>();
-        let terminal = terminal::Owner::new(config.tui_enabled);
+        let terminal = terminal::Owner::new(config.tui.is_some());
         // As `getCache` calls it
-        core::db_cache_enabled(config.color_supported, config.tui_enabled);
+        core::db_cache_enabled(config.color_supported, config.tui.is_some());
         std::thread::Builder::new()
             .name("nx-task-orchestrator".into())
             .spawn(move || {
@@ -1039,7 +1039,7 @@ impl TaskOrchestrator {
                         Rc::new(TsfnHost {
                             call: host,
                             colors: config.color_supported,
-                            tui: config.tui_enabled,
+                            tui: config.tui.is_some(),
                             task_io,
                             app: config.tui.clone(),
                             summary,
