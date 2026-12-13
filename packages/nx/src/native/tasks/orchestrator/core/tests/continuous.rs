@@ -570,6 +570,22 @@ fn a_shared_server_whose_option_defaults_nest_deeper_than_serde_reads_fails_with
 }
 
 #[test]
+fn a_server_whose_options_hold_a_number_json_cannot_carry_fails_with_why() {
+    let workspace = tempfile::tempdir().unwrap();
+    let mut host = planned_server(workspace.path(), json!({ "port": 0 }), SERVING);
+    // `--port=1e999`, which the schema reads as a number
+    let inputs = r#"{ "overrides": { "port": "1e999" }, "configuration": "", "options": {},
+         "readyWhen": { "port": 0 }, "runCommands": true, "schema": 0,
+         "projectRoot": "apps/serve", "projectName": "serve", "relativeCwd": "" }"#;
+    let schema: JsValue = serde_json::from_str(SERVE_SCHEMA).unwrap();
+    let inputs = parse_inputs(inputs, &[Some(Arc::new(schema))]).unwrap();
+    host.ready_when_inputs
+        .insert("serve".into(), Arc::new(inputs));
+    let host = run_server(host, async |_, _| {});
+    assert_cannot_run(&host, "JSON cannot carry a number its options hold");
+}
+
+#[test]
 fn a_server_whose_options_rust_does_not_mirror_fails_with_why() {
     let workspace = tempfile::tempdir().unwrap();
     let host = planned_server_with_schema(
@@ -592,9 +608,13 @@ fn a_server_given_no_signal_socket_never_starts() {
     assert_never_started(&host);
     let printed = calls_of(&host, "printTaskTerminalOutput");
     assert!(
-        printed[0]
-            .to_string()
-            .contains("Nx gave this run no socket for ready signals"),
+        printed[0]["terminalOutput"]
+            .as_str()
+            .unwrap()
+            .contains(&cannot_run_message(
+                "serve",
+                "Nx gave this run no socket for ready signals"
+            )),
         "{printed:#?}"
     );
 }

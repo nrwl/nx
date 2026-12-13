@@ -619,7 +619,12 @@ impl Orchestrator {
         let path = match &self.config.ready_signal_socket {
             Some(Ok(path)) => path.clone(),
             Some(Err(e)) => return Err(e.clone()),
-            None => return Err("Nx gave this run no socket for ready signals".into()),
+            None => {
+                return Err(cannot_run_message(
+                    id,
+                    "Nx gave this run no socket for ready signals",
+                ));
+            }
         };
         let server = Rc::clone(self.state.borrow_mut().ready_signal.get_or_insert_with(|| {
             let max_message_size = plan_commands::read_env(
