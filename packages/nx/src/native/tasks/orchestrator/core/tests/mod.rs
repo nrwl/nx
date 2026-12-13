@@ -834,13 +834,10 @@ impl Host for FakeHost {
                 redirects,
             } => {
                 use std::io::Read;
-                let log = log.map(|log| match log {
-                    Ok(mut file) => {
-                        let mut text = String::new();
-                        file.0.read_to_string(&mut text).unwrap();
-                        json!(text)
-                    }
-                    Err(e) => json!({ "error": e }),
+                let log = log.map(|mut file| {
+                    let mut text = String::new();
+                    file.0.read_to_string(&mut text).unwrap();
+                    json!(text)
                 });
                 (
                     "batchFold",
