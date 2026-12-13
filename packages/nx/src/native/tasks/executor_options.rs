@@ -3,7 +3,6 @@
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-use super::orchestrator::core::{JsError, PlanError};
 use nx_js_value::{
     JsObject, JsValue, OBJECT_PROTOTYPE, array_index, assign, field, includes, is, strict_equals,
     string_to_number,
@@ -13,7 +12,7 @@ use nx_json_schema::{Check, Fail, normalized_primitive_type, unmirrored};
 pub(crate) type Object = JsObject<JsValue>;
 
 /// nx ships it with its native binary
-static RUN_COMMANDS_SCHEMA: LazyLock<JsValue> = LazyLock::new(|| {
+pub(crate) static RUN_COMMANDS_SCHEMA: LazyLock<JsValue> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../executors/run-commands/schema.json"))
         .expect("run-commands' schema is JSON")
 });
@@ -59,33 +58,6 @@ pub fn combine_options_for_executor(
         Err(Fail::Thrown(message)) => Err(CombineError::Thrown { message, warnings }),
         Err(Fail::Unmirrored(reason)) => Err(CombineError::Unmirrored(reason)),
     }
-}
-
-/// The options `runTask` combines for a run-commands task, from the JSON of
-/// `{ overrides, configuration, options, configurations }`
-pub fn run_commands_options(input: &str, verbose: bool) -> Result<Object, PlanError> {
-    let task: JsValue = serde_json::from_str(input).map_err(|e| e.to_string())?;
-    match combine_options_for_executor(&task, &RUN_COMMANDS_SCHEMA, None, None, verbose) {
-        Ok(ExecutorOptions { options, warnings }) if warnings.is_empty() => Ok(options),
-        Err(CombineError::Thrown { message, warnings }) if warnings.is_empty() => {
-            let name = thrown_as_error(&message).then_some("Error");
-            Err(PlanError::thrown(JsError { name, message }))
-        }
-        Ok(_) | Err(CombineError::Thrown { .. }) => Err("JS logs deprecation warnings".into()),
-        Err(CombineError::Unmirrored(reason)) => Err(reason.into()),
-    }
-}
-
-/// Whether JS throws `message` as an `Error` rather than a `SchemaError`
-fn thrown_as_error(message: &str) -> bool {
-    [
-        "Options did not match schema",
-        "Invalid schema file.",
-        "$ref should",
-        "Cannot resolve ",
-    ]
-    .iter()
-    .any(|start| message.starts_with(start))
 }
 
 fn combine(

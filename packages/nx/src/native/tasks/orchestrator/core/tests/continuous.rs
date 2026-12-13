@@ -1703,7 +1703,7 @@ fn a_server_holds_its_row_until_it_stops() {
         ))))
         .unwrap()
     };
-    let mut elsewhere = open();
+    let elsewhere = open();
     let id = "serve-ready-on-start".to_string();
     let host = FakeHost {
         rows: RefCell::new(Some(Box::new(RefCell::new(open())))),

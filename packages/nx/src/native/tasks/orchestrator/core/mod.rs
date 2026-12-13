@@ -56,7 +56,6 @@ mod task_rows;
 #[cfg(all(test, unix))]
 mod tests;
 use super::output::paint;
-use crate::native::tasks::executor_options::run_commands_options;
 pub use batch::BatchGraph;
 use caching::*;
 pub use caching::{
@@ -69,7 +68,7 @@ pub use continuous::{
 };
 use nx_dotenv::DotEnvFiles;
 pub(crate) use plan_commands::{JsError, PlanError};
-use plan_commands::{PlanContext, plan_plain_commands};
+use plan_commands::{PlanContext, plan_plain_commands, run_commands_options};
 pub use run_commands::{CommandsPlan, ForkPlan, LivePids, TaskPlan, kill_live_pids};
 pub use schedule_oracle::StaticOracle;
 use task_env::{DotEnvTarget, OutputPath, TaskEnvs, child_env};
