@@ -180,7 +180,7 @@ pub fn spawn(cmd: &CommandBuilder, tty: &Path, fd3: Option<BorrowedFd>) -> Optio
             }
             let mut mask: libc::sigset_t = std::mem::zeroed();
             libc::sigemptyset(&mut mask);
-            let flags = libc::POSIX_SPAWN_SETSID
+            let flags = libc::POSIX_SPAWN_SETSID as c_int
                 | libc::POSIX_SPAWN_SETSIGDEF
                 | libc::POSIX_SPAWN_SETSIGMASK;
             let close_from = if fd3.is_some() { 4 } else { 3 };

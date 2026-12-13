@@ -259,7 +259,7 @@ fn addchdir() -> Option<FileActionPath> {
 }
 
 #[cfg(target_os = "linux")]
-const POSIX_SPAWN_SETSID: c_int = libc::POSIX_SPAWN_SETSID;
+const POSIX_SPAWN_SETSID: c_int = libc::POSIX_SPAWN_SETSID as c_int;
 /// `sys/spawn.h`; the libc crate has no Apple value
 #[cfg(target_vendor = "apple")]
 const POSIX_SPAWN_SETSID: c_int = 0x0400;
