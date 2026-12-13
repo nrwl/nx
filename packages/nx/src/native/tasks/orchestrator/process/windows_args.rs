@@ -55,6 +55,37 @@ pub(super) fn env_block(env: &HashMap<String, String>) -> io::Result<Vec<u16>> {
     Ok(block)
 }
 
+/// libuv's `required_vars`, which `make_program_env` copies from nx's own env
+/// into a child's env that lacks them
+const REQUIRED_VARS: [&str; 11] = [
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "LOGONSERVER",
+    "PATH",
+    "SYSTEMDRIVE",
+    "SYSTEMROOT",
+    "TEMP",
+    "USERDOMAIN",
+    "USERNAME",
+    "USERPROFILE",
+    "WINDIR",
+];
+
+pub(super) fn with_required_vars(
+    env: &HashMap<String, String>,
+    parent: impl Fn(&str) -> Option<String>,
+) -> HashMap<String, String> {
+    let mut env = env.clone();
+    for name in REQUIRED_VARS {
+        if !env.keys().any(|key| key.eq_ignore_ascii_case(name))
+            && let Some(value) = parent(name)
+        {
+            env.insert(name.to_string(), value);
+        }
+    }
+    env
+}
+
 /// Windows folds case one UTF-16 unit at a time, so `ß` stays `ß`, not `SS`
 fn upcase_units(key: &str) -> Vec<u16> {
     key.encode_utf16()
@@ -109,5 +140,26 @@ mod tests {
         assert_eq!(env_block(&HashMap::new()).unwrap(), [0, 0]);
         let bad = HashMap::from([("A=B".to_string(), String::new())]);
         assert!(env_block(&bad).is_err());
+    }
+
+    #[test]
+    fn fills_in_the_vars_libuv_requires_from_nx_s_env() {
+        let env = HashMap::from([
+            ("Path".to_string(), "C:\\bin".to_string()),
+            ("A".to_string(), "1".to_string()),
+        ]);
+        let parent = |name: &str| match name {
+            "PATH" => Some("C:\\other".to_string()),
+            "SYSTEMROOT" => Some("C:\\Windows".to_string()),
+            _ => None,
+        };
+        assert_eq!(
+            with_required_vars(&env, parent),
+            HashMap::from([
+                ("Path".to_string(), "C:\\bin".to_string()),
+                ("A".to_string(), "1".to_string()),
+                ("SYSTEMROOT".to_string(), "C:\\Windows".to_string()),
+            ])
+        );
     }
 }
