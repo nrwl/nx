@@ -1,5 +1,4 @@
 import { setImmediate as nextTurn } from 'node:timers/promises';
-import { join } from 'path';
 import { TaskStatus as NativeTaskStatus } from '../native';
 import { SchemaError } from '../utils/params';
 import {
@@ -359,25 +358,9 @@ describe('nxJsonForRust', () => {
 });
 
 describe('forkedNodeArgv', () => {
-  const platform = process.platform;
-  afterEach(() => {
-    Object.defineProperty(process, 'platform', { value: platform });
-  });
-
   it('forks the script with Node and its exec args', () => {
-    Object.defineProperty(process, 'platform', { value: 'linux' });
     expect(forkedNodeArgv('/s.js')).toEqual([
       process.execPath,
-      ...process.execArgv,
-      '/s.js',
-    ]);
-  });
-
-  it('forks it through fork.js on Windows', () => {
-    Object.defineProperty(process, 'platform', { value: 'win32' });
-    expect(forkedNodeArgv('/s.js')).toEqual([
-      process.execPath,
-      join(__dirname, 'fork.js'),
       ...process.execArgv,
       '/s.js',
     ]);

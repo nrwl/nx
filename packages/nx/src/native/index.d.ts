@@ -1681,13 +1681,12 @@ export interface OrchestratorOptions {
   lifeCycles: LifeCyclesOptions
   /** `process.execPath` */
   execPath: string
-  /**
-   * `forkedNodeArgv(cli)`, which forked executors run: `fork.js` follows
-   * `execPath` on Windows
-   */
+  /** `forkedNodeArgv(cli)`, which forked executors run */
   forkArgv: Array<string>
   /** `forkedNodeArgv(workerPath)`, which batch workers run */
   batchWorkerArgv: Array<string>
+  /** `fork.js`, which forks them on Windows */
+  forkRelay: string
   bail: boolean
   /** `picocolors`' `isColorSupported` */
   colorSupported: boolean

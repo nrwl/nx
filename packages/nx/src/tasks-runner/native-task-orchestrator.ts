@@ -154,12 +154,8 @@ type ReportedTimes = {
   endTime: number;
 }[];
 
-// Rust cannot hand a forked Node its IPC channel on Windows, so `fork.js`
-// forks it there, as the pseudo-terminal's forks do
 export function forkedNodeArgv(script: string): string[] {
-  const relay =
-    process.platform === 'win32' ? [join(__dirname, 'fork.js')] : [];
-  return [process.execPath, ...relay, ...process.execArgv, script];
+  return [process.execPath, ...process.execArgv, script];
 }
 
 /**
@@ -267,6 +263,7 @@ export class NativeTaskOrchestrator {
         execPath: process.execPath,
         forkArgv: forkedNodeArgv(getCliPath()),
         batchWorkerArgv: forkedNodeArgv(workerPath),
+        forkRelay: join(__dirname, 'fork.js'),
         bail: !!bail,
         colorSupported: pc.isColorSupported,
         initiatingTaskIds: initiatingTasks.map((t) => t.id),

@@ -67,6 +67,19 @@ struct Head {
     cmd: Option<Value>,
 }
 
+/// `argv` with `fork.js` after its `execPath` on Windows, where Rust cannot
+/// hand Node its IPC channel, so `fork.js` forks the script as the
+/// pseudo-terminal's forks do
+pub(in crate::native::tasks::orchestrator) fn through_relay(
+    mut argv: Vec<String>,
+    relay: &str,
+) -> Vec<String> {
+    if cfg!(windows) {
+        argv.insert(1, relay.to_string());
+    }
+    argv
+}
+
 /// `fork(argv[last], { execArgv, stdio: ['inherit', 'pipe', 'pipe', 'ipc'] })`,
 /// or with all of its output `inherit`ed. Not in a session of its own, as
 /// Node's fork isn't detached.
@@ -224,6 +237,12 @@ mod tests {
 
     fn sh(script: &str) -> Vec<String> {
         vec!["/bin/sh".into(), "-c".into(), script.into()]
+    }
+
+    #[test]
+    fn forks_without_the_relay_off_windows() {
+        let argv = vec!["node".to_string(), "s.js".to_string()];
+        assert_eq!(through_relay(argv.clone(), "fork.js"), argv);
     }
 
     fn run<T>(f: impl std::future::Future<Output = T>) -> T {
