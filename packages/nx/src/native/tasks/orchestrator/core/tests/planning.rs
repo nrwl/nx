@@ -1100,7 +1100,8 @@ fn a_server_whose_ready_when_rust_cannot_read_fails_with_why() {
         (false, Err(executor_error.clone()), &executor_error),
         (true, Err(executor_error.clone()), &executor_error),
     ] {
-        let rows = rows.then(|| Box::new(ServeElsewhere) as Box<dyn TaskRows>);
+        let rows =
+            rows.then(|| Box::new(ServeElsewhere(TaskReadiness::Ready)) as Box<dyn TaskRows>);
         let workspace = tempfile::tempdir().unwrap();
         let host = FakeHost {
             rows: RefCell::new(rows),
