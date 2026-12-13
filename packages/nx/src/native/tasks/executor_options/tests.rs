@@ -141,6 +141,30 @@ fn leaves_a_ref_cycle_to_js() {
     }
 }
 
+/// As the corpus's `tagNumbers` writes the numbers JSON cannot hold
+fn tagged(value: &JsValue) -> JsValue {
+    match value {
+        JsValue::Number(n) if !n.is_finite() || (*n == 0.0 && n.is_sign_negative()) => {
+            let text = match *n == 0.0 {
+                true => "-0".to_string(),
+                false => nx_js_value::number_to_string(*n),
+            };
+            let mut tag = Object::default();
+            tag.set("$number", JsValue::String(text));
+            JsValue::Object(tag)
+        }
+        JsValue::Array(items) => JsValue::Array(items.iter().map(tagged).collect()),
+        JsValue::Object(object) => {
+            let mut out = Object::default();
+            for (key, value) in object.entries() {
+                out.set(&key, tagged(value));
+            }
+            JsValue::Object(out)
+        }
+        other => other.clone(),
+    }
+}
+
 /// Replays `combineOptionsForExecutor`'s results for random input to many
 /// schemas, from `fixtures/gen-schemas-corpus.js`: `fixtures/schemas-corpus.json`,
 /// which `parity-corpora.spec.ts` keeps in step with JS, or `EXECUTOR_OPTIONS_CORPUS`
@@ -184,7 +208,7 @@ fn matches_combine_options_for_executor_for_any_schema() {
             case.verbose,
         );
         let got = match got {
-            Ok(o) => Ok((JsValue::Object(o.options).stringify(), o.warnings)),
+            Ok(o) => Ok((tagged(&JsValue::Object(o.options)).stringify(), o.warnings)),
             Err(CombineError::Thrown { message, warnings }) => Err((message, warnings)),
             Err(CombineError::Unmirrored(reason)) => {
                 *left_to_js.entry(reason).or_default() += 1;
