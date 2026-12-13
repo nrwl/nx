@@ -51,10 +51,10 @@ impl Orchestrator {
                     probe = Some(rust_probe);
                 }
                 Ok(None) => check.ready_on_start = true,
-                Err(NormalizeError::Invalid(e)) if self.config.waited_producers.contains(&id) => {
-                    return Err(ReadinessError::Other(e.0));
+                Err(NormalizeError::Invalid(e)) => {
+                    let reason = self.unchecked_reason(&id, e);
+                    check.unchecked_reason = Some(reason.map_err(ReadinessError::Other)?);
                 }
-                Err(NormalizeError::Invalid(e)) => check.unchecked_reason = Some(e.0),
                 Err(NormalizeError::Env(e)) => return Err(ReadinessError::Other(e)),
             }
         }
@@ -189,10 +189,25 @@ impl Orchestrator {
         // As `getReadinessCheck` rethrows the last
         match failure {
             Some(NormalizeError::Env(e)) => Err(ReadinessError::Other(e)),
-            Some(NormalizeError::Invalid(e)) if self.config.waited_producers.contains(&id) => {
-                Err(ReadinessError::Other(e.0))
+            Some(NormalizeError::Invalid(e)) => {
+                let reason = self.unchecked_reason(&id, e);
+                reason.map(drop).map_err(ReadinessError::Other)
             }
-            _ => Ok(()),
+            None => Ok(()),
+        }
+    }
+
+    /// `getReadinessCheck`'s rule for an invalid `readyWhen`: it fails a
+    /// server something waits for, and leaves any other unchecked, for this
+    /// reason
+    fn unchecked_reason(
+        &self,
+        id: &str,
+        invalid: ready_when::InvalidReadyWhen,
+    ) -> Result<String, String> {
+        match self.config.waited_producers.contains(id) {
+            true => Err(invalid.0),
+            false => Ok(invalid.0),
         }
     }
 
@@ -222,9 +237,8 @@ impl Orchestrator {
                 )),
                 unchecked_reason: None,
             }),
-            Err(e) if self.config.waited_producers.contains(&id) => Err(anyhow::Error::msg(e.0)),
             Err(e) => Ok(SharedCheck {
-                unchecked_reason: Some(e.0),
+                unchecked_reason: Some(self.unchecked_reason(&id, e).map_err(anyhow::Error::msg)?),
                 ..SharedCheck::default()
             }),
         }
