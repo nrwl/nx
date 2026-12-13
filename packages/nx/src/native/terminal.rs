@@ -85,6 +85,8 @@ pub fn send(pieces: Vec<Piece>) {
 
 /// Native orchestrators alive, and those of them under the TUI
 static OWNERS: AtomicUsize = AtomicUsize::new(0);
+/// Where the writer thread left the cursor
+static AT_LINE_START: AtomicBool = AtomicBool::new(true);
 static TUI_OWNERS: AtomicUsize = AtomicUsize::new(0);
 
 /// Held while a native orchestrator lives: native logs then join the queue,
@@ -181,6 +183,7 @@ fn write_all(rx: mpsc::Receiver<Queued>) {
     let mut lines = Lines::default();
     let mut streams = [Stream::default(), Stream::default()];
     for queued in rx {
+        AT_LINE_START.store(lines.at_line_start, Ordering::Relaxed);
         match queued {
             Queued::Piece(Piece::File(OpenFile(mut file))) => {
                 use std::io::Read;
@@ -355,6 +358,21 @@ pub fn write_terminal(chunk: Either<String, Buffer>, stderr: bool) {
 #[napi]
 pub fn ensure_terminal_line_start() {
     send(vec![Piece::FreshLine]);
+}
+
+/// Starts the queue's cursor where JS's `output` left it, as the queue takes over
+#[napi]
+pub fn note_terminal_line_start(at_line_start: bool) {
+    send(vec![Piece::External {
+        ends_line: at_line_start,
+    }]);
+}
+
+/// Whether the cursor is at a line's start once everything queued is written
+#[napi]
+pub fn terminal_at_line_start() -> bool {
+    flush();
+    AT_LINE_START.load(Ordering::Relaxed)
 }
 
 /// Drops what is queued for the terminal from now on

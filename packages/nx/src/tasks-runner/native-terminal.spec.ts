@@ -17,4 +17,15 @@ describe('shareTerminal', () => {
     expect(output.lineStartDelegate).toBeUndefined();
     expect(process.listenerCount('exit')).toBe(exitListeners);
   });
+
+  it("hands output's cursor to Rust's queue and back", async () => {
+    output.atLineStart = false;
+    await shareTerminal();
+    unshareTerminal();
+    expect(output.atLineStart).toBe(false);
+    await shareTerminal();
+    process.stdout.write('\n');
+    unshareTerminal();
+    expect(output.atLineStart).toBe(true);
+  });
 });
