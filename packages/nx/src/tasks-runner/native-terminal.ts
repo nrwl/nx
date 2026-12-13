@@ -1,6 +1,8 @@
 import {
   ensureTerminalLineStart,
   flushTerminal,
+  noteTerminalLineStart,
+  terminalAtLineStart,
   writeTerminal,
 } from '../native';
 import { output } from '../utils/output';
@@ -50,6 +52,7 @@ export function shareTerminal(): Promise<void> {
       };
       [process.stdout.write, process.stderr.write] =
         sharedTerminal.saved.routed;
+      noteTerminalLineStart(output.atLineStart);
       output.lineStartDelegate = ensureTerminalLineStart;
       process.on('exit', flushTerminalOnExit);
     });
@@ -62,7 +65,7 @@ export function unshareTerminal() {
   if (sharedTerminal.owners === 0 || --sharedTerminal.owners > 0) return;
   const saved = sharedTerminal.saved;
   if (!saved) return;
-  flushTerminal();
+  output.atLineStart = terminalAtLineStart();
   // A write someone swapped in since, such as the Ctrl-C no-op, stays
   if (process.stdout.write === saved.routed[0])
     process.stdout.write = saved.stdout;

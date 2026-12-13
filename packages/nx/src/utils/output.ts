@@ -230,7 +230,8 @@ class CLIOutput {
    * through {@link writeToStream}, {@link writeTaskOutputChunk} or
    * {@link noteExternalWrite}.
    */
-  private atLineStart = true;
+  /** @internal */
+  atLineStart = true;
 
   private writeToStream(str: string, stream: WriteStream = process.stdout) {
     // stdout and stderr share one cursor wherever this matters — a CI log, a

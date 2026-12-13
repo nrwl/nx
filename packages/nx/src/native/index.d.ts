@@ -1621,6 +1621,9 @@ export interface NativeHashTasksRequest {
   ultracacheConfigurationsVersion?: UltracacheConfigurationVersion
 }
 
+/** Starts the queue's cursor where JS's `output` left it, as the queue takes over */
+export declare function noteTerminalLineStart(atLineStart: boolean): void
+
 export declare function notifyTaskInputs(taskId: string, inputs: HashInputs): void
 
 export declare function notifyTaskOutputs(taskId: string, outputs: Array<string>): void
@@ -2411,6 +2414,9 @@ export interface TaskUltracacheSettings {
    */
   excludeFolderStateHash?: boolean
 }
+
+/** Whether the cursor is at a line's start once everything queued is written */
+export declare function terminalAtLineStart(): boolean
 
 export interface TerminalOutputRecord {
   hash: string
