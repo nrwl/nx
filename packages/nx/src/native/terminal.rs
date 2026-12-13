@@ -6,9 +6,9 @@
 
 #[cfg(not(unix))]
 use std::io::{self, Write};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
+use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 
 use napi::Either;
@@ -53,20 +53,24 @@ pub enum Piece {
 pub const EOL: &str = if cfg!(windows) { "\r\n" } else { "\n" };
 
 enum Queued {
-    Piece(Piece),
+    /// One call's pieces, which stay together when threads send at once
+    Pieces(Vec<Piece>),
     Flush(Sender<()>),
 }
 
-fn queue() -> &'static Sender<Queued> {
-    static QUEUE: OnceLock<Sender<Queued>> = OnceLock::new();
-    QUEUE.get_or_init(|| {
-        let (tx, rx) = mpsc::channel();
-        std::thread::Builder::new()
-            .name("nx-terminal".into())
-            .spawn(move || write_all(rx))
-            .expect("the terminal writer thread");
-        tx
-    })
+/// The writer thread's queue, or `None` if the thread could not start
+fn queue() -> Option<&'static Sender<Queued>> {
+    static QUEUE: OnceLock<Option<Sender<Queued>>> = OnceLock::new();
+    QUEUE
+        .get_or_init(|| {
+            let (tx, rx) = mpsc::channel();
+            std::thread::Builder::new()
+                .name("nx-terminal".into())
+                .spawn(move || write_all(rx))
+                .ok()
+                .map(|_| tx)
+        })
+        .as_ref()
 }
 
 /// Queues `pieces`, in order with every other write
@@ -75,17 +79,22 @@ pub fn send(pieces: Vec<Piece>) {
     let Some(pieces) = capture::take(pieces) else {
         return;
     };
-    // One call's pieces stay together when threads send at once
-    static SENDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _sending = SENDING.lock().unwrap_or_else(|e| e.into_inner());
-    for piece in pieces {
-        let _ = queue().send(Queued::Piece(piece));
+    match queue() {
+        Some(queue) => {
+            let _ = queue.send(Queued::Pieces(pieces));
+        }
+        // With no writer thread, the sender writes
+        None => {
+            static WRITER: LazyLock<Mutex<Writer>> = LazyLock::new(Mutex::default);
+            let mut writer = WRITER.lock().unwrap_or_else(|e| e.into_inner());
+            writer.write(pieces);
+        }
     }
 }
 
 /// Native orchestrators alive, and those of them under the TUI
 static OWNERS: AtomicUsize = AtomicUsize::new(0);
-/// Where the writer thread left the cursor
+/// Where the writer left the cursor
 static AT_LINE_START: AtomicBool = AtomicBool::new(true);
 static TUI_OWNERS: AtomicUsize = AtomicUsize::new(0);
 
@@ -151,7 +160,8 @@ pub fn flush() {
         return;
     }
     let (done, wait) = mpsc::channel();
-    if queue().send(Queued::Flush(done)).is_ok()
+    if let Some(queue) = queue()
+        && queue.send(Queued::Flush(done)).is_ok()
         && let Some(at) = wait_while_writing(&wait, &WRITTEN, &POLLING, STALL)
     {
         STALLED_AT.store(at, Ordering::Relaxed);
@@ -180,34 +190,50 @@ fn wait_while_writing(
 }
 
 fn write_all(rx: mpsc::Receiver<Queued>) {
-    let mut lines = Lines::default();
-    let mut streams = [Stream::default(), Stream::default()];
+    let mut writer = Writer::default();
     for queued in rx {
-        AT_LINE_START.store(lines.at_line_start, Ordering::Relaxed);
         match queued {
-            Queued::Piece(Piece::File(OpenFile(mut file))) => {
-                use std::io::Read;
-                let mut chunk = vec![0; 64 * 1024];
-                // A read that fails ends the copy, as a throwing stream would
-                while let Ok(read @ 1..) = file.read(&mut chunk) {
-                    let text = chunk[..read].to_vec();
-                    if let Some((text, _)) = lines.resolve(Piece::Text {
-                        text,
-                        stderr: false,
-                    }) {
-                        streams[0].write(&text, false);
-                    }
-                }
-            }
-            Queued::Piece(piece) => {
-                if let Some((text, stderr)) = lines.resolve(piece) {
-                    streams[stderr as usize].write(&text, stderr);
-                }
-            }
+            Queued::Pieces(pieces) => writer.write(pieces),
             Queued::Flush(done) => {
                 let _ = done.send(());
             }
         }
+    }
+}
+
+/// Writes pieces to fd 1 and fd 2, in the order it is given them
+#[derive(Default)]
+struct Writer {
+    lines: Lines,
+    streams: [Stream; 2],
+}
+
+impl Writer {
+    fn write(&mut self, pieces: Vec<Piece>) {
+        for piece in pieces {
+            match piece {
+                Piece::File(OpenFile(mut file)) => {
+                    use std::io::Read;
+                    let mut chunk = vec![0; 64 * 1024];
+                    // A read that fails ends the copy, as a throwing stream would
+                    while let Ok(read @ 1..) = file.read(&mut chunk) {
+                        let text = chunk[..read].to_vec();
+                        if let Some((text, _)) = self.lines.resolve(Piece::Text {
+                            text,
+                            stderr: false,
+                        }) {
+                            self.streams[0].write(&text, false);
+                        }
+                    }
+                }
+                piece => {
+                    if let Some((text, stderr)) = self.lines.resolve(piece) {
+                        self.streams[stderr as usize].write(&text, stderr);
+                    }
+                }
+            }
+        }
+        AT_LINE_START.store(self.lines.at_line_start, Ordering::Relaxed);
     }
 }
 
@@ -243,7 +269,7 @@ impl Lines {
             }
             Piece::FreshLine => {}
             Piece::External { ends_line } => self.at_line_start = ends_line,
-            // The writer thread copies it
+            // The writer copies it
             Piece::File(_) => {}
         }
         None
