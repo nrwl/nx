@@ -562,7 +562,7 @@ fn a_shared_server_whose_option_defaults_nest_deeper_than_serde_reads_fails_with
     );
     // Read here through the shared check, which plans nothing
     let host = FakeHost {
-        rows: RefCell::new(Some(Box::new(ServeElsewhere))),
+        rows: RefCell::new(Some(Box::new(ServeElsewhere(TaskReadiness::Ready)))),
         ..planned_server_with_schema(workspace.path(), json!({ "port": 4999 }), &options, &schema)
     };
     let host = run_server(host, async |_, _| {});
@@ -1475,12 +1475,57 @@ fn a_log_check_here_times_out_on_a_match_only_in_the_command_header() {
 fn rust_reads_the_ready_when_of_a_server_another_process_runs() {
     let workspace = tempfile::tempdir().unwrap();
     let host = FakeHost {
-        rows: RefCell::new(Some(Box::new(ServeElsewhere))),
+        rows: RefCell::new(Some(Box::new(ServeElsewhere(TaskReadiness::Ready)))),
         ..planned_server(workspace.path(), json!({ "port": 4999 }), SERVING)
     };
-    run_server(host, async |host, _| {
+    let host = run_server(host, async |host, _| {
         logged_message(host, WAITING_ELSEWHERE).await
     });
+    assert_eq!(
+        calls_of(&host, "setTaskReadiness"),
+        [json!({ "taskId": "serve", "status": 1 })]
+    );
+}
+
+#[test]
+fn a_waited_server_another_process_runs_times_out_while_its_row_is_not_ready() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = FakeHost {
+        rows: RefCell::new(Some(Box::new(ServeElsewhere(TaskReadiness::Pending)))),
+        waited_producers: HashSet::from(["serve".to_string()]),
+        ..planned_server(
+            workspace.path(),
+            json!({ "port": 4999, "timeout": 300 }),
+            SERVING,
+        )
+    };
+    let host = run_server(host, async |_, _| {});
+    let failure = ready_when::timeout_message("serve", 300, "port 4999");
+    assert_eq!(errors_logged(&host), [failure.as_str()]);
+    let [ended] = calls_of(&host, "endTasks").try_into().unwrap();
+    assert_eq!(ended["results"][0]["terminalOutput"], failure);
+}
+
+#[test]
+fn a_waited_server_another_process_runs_fails_on_an_invalid_ready_when() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = FakeHost {
+        rows: RefCell::new(Some(Box::new(ServeElsewhere(TaskReadiness::Ready)))),
+        waited_producers: HashSet::from(["serve".to_string()]),
+        ..planned_server(
+            workspace.path(),
+            json!({ "url": "{options.nope}" }),
+            SERVING,
+        )
+    };
+    let host = run_server(host, async |_, _| {});
+    let [printed] = calls_of(&host, "printTaskTerminalOutput")
+        .try_into()
+        .unwrap();
+    assert_eq!(
+        printed["terminalOutput"],
+        "Task \"serve\" has an invalid \"readyWhen\": \"{options.nope}\" has no value."
+    );
 }
 
 #[test]

@@ -1943,7 +1943,8 @@ fn stop_a_server_around_its_probe(in_flight: bool) {
 }
 
 /// Rows in which another process runs `serve`, which is ready
-struct ServeElsewhere;
+/// A row another process holds for `serve`, at this readiness
+struct ServeElsewhere(TaskReadiness);
 
 impl TaskRows for ServeElsewhere {
     fn running(&self, ids: &[String]) -> anyhow::Result<Vec<String>> {
@@ -1956,7 +1957,7 @@ impl TaskRows for ServeElsewhere {
         Ok(())
     }
     fn readiness(&self, _: &str) -> anyhow::Result<Option<TaskReadiness>> {
-        Ok(Some(TaskReadiness::Ready))
+        Ok(Some(self.0))
     }
     fn publish(&self, _: &str, _: TaskReadiness, _: Option<&str>) -> anyhow::Result<()> {
         Ok(())
