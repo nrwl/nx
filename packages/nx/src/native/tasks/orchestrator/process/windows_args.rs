@@ -32,7 +32,7 @@ pub(super) fn append_arg(line: &mut String, arg: &str, force_quotes: bool) {
 /// Sorted without regard to case, as `CreateProcessW` wants it
 pub(super) fn env_block(env: &HashMap<String, String>) -> io::Result<Vec<u16>> {
     let mut entries: Vec<_> = env.iter().collect();
-    entries.sort_by_cached_key(|(key, _)| key.to_uppercase().encode_utf16().collect::<Vec<_>>());
+    entries.sort_by_cached_key(|(key, _)| upcase_units(key));
     let mut block = vec![];
     for (key, value) in entries {
         // `=C:` and its like start with `=`
@@ -53,6 +53,19 @@ pub(super) fn env_block(env: &HashMap<String, String>) -> io::Result<Vec<u16>> {
     }
     block.push(0);
     Ok(block)
+}
+
+/// Windows folds case one UTF-16 unit at a time, so `ß` stays `ß`, not `SS`
+fn upcase_units(key: &str) -> Vec<u16> {
+    key.encode_utf16()
+        .map(|unit| {
+            let mut upper = char::from_u32(u32::from(unit)).map(char::to_uppercase);
+            match upper.as_mut().map(|u| (u.next(), u.next())) {
+                Some((Some(c), None)) => u16::try_from(u32::from(c)).unwrap_or(unit),
+                _ => unit,
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -87,6 +100,12 @@ mod tests {
         ]);
         let block = String::from_utf16(&env_block(&env).unwrap()).unwrap();
         assert_eq!(block, "=C:=C:\\\0a=1\0B=2\0_X=3\0Äpfel=4\0\0");
+        let folded = HashMap::from([
+            ("ß".to_string(), "1".to_string()),
+            ("ST".to_string(), "2".to_string()),
+        ]);
+        let block = String::from_utf16(&env_block(&folded).unwrap()).unwrap();
+        assert_eq!(block, "ST=2\0ß=1\0\0");
         assert_eq!(env_block(&HashMap::new()).unwrap(), [0, 0]);
         let bad = HashMap::from([("A=B".to_string(), String::new())]);
         assert!(env_block(&bad).is_err());
