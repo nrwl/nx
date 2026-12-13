@@ -91,6 +91,7 @@ mod tests {
     fn skips_external_nodes() {
         let graph = graph(&[
             ("npm:a", &["npm:b"]),
+            ("npm:c", &["app"]),
             ("app", &["npm:b"]),
             ("lib", &["app"]),
         ]);

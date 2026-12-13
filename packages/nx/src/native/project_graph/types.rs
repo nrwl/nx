@@ -93,3 +93,22 @@ impl ProjectGraph {
         Ok(self.target_of(task)?.and_then(|t| t.executor.as_deref()))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_task_whose_project_is_missing_has_no_executor() {
+        let graph = ProjectGraph::default();
+        let error = graph
+            .executor_name(&Task::new("gone", "build"))
+            .unwrap_err();
+        assert!(
+            error.starts_with(
+                r#"Task "gone:build" references project "gone", which does not exist"#
+            ),
+            "{error}"
+        );
+    }
+}
