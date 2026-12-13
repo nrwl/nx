@@ -1,15 +1,31 @@
 //! `new RegExp(pattern).test(subject)`, through `regress`, an ECMAScript regex engine
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 /// None when JS throws on the pattern, or may read it otherwise
 pub(super) fn test(pattern: &str, subject: &str) -> Option<bool> {
+    thread_local! {
+        // A merge tests each of a schema's patterns once per key
+        static COMPILED: RefCell<HashMap<String, Option<regress::Regex>>> = RefCell::default();
+    }
+    COMPILED.with_borrow_mut(|compiled| {
+        if !compiled.contains_key(pattern) {
+            compiled.insert(pattern.to_string(), compile(pattern));
+        }
+        let regex = compiled[pattern].as_ref()?;
+        let units: Vec<u16> = subject.encode_utf16().collect();
+        Some(regex.find_from_ucs2(&units, 0).next().is_some())
+    })
+}
+
+fn compile(pattern: &str) -> Option<regress::Regex> {
     if reads_escapes_as_u_does(pattern) {
         return None;
     }
     // Without the `u` flag JS reads an astral character as two UTF-16 units
     let units = pattern.encode_utf16().map(u32::from);
-    let regex = regress::Regex::from_unicode(units, regress::Flags::default()).ok()?;
-    let units: Vec<u16> = subject.encode_utf16().collect();
-    Some(regex.find_from_ucs2(&units, 0).next().is_some())
+    regress::Regex::from_unicode(units, regress::Flags::default()).ok()
 }
 
 /// `regress` reads `\u{…}`, escaped surrogate pairs and `\u+041` unlike JS without the `u` flag
@@ -45,6 +61,15 @@ mod tests {
         assert_eq!(test("\\\\u{2}", "\\uu"), Some(true));
         assert_eq!(test("\\u0041", "A"), Some(true));
         assert_eq!(test("\\u+041", "A"), None);
+    }
+
+    #[test]
+    fn answers_the_same_for_a_pattern_it_has_compiled() {
+        for _ in 0..2 {
+            assert_eq!(test("^a+$", "aa"), Some(true));
+            assert_eq!(test("^a+$", "ab"), Some(false));
+            assert_eq!(test("(", "a"), None);
+        }
     }
 
     #[test]
