@@ -15,6 +15,7 @@ use super::static_output::TerminalOutput;
 use super::test_colors;
 use super::tui_summary::TuiSummary;
 use crate::native::terminal::{Lines, capture};
+use crate::native::tui::components::tasks_list::TaskStatus as TuiTaskStatus;
 
 #[derive(Deserialize)]
 struct Call {
@@ -44,8 +45,8 @@ impl Call {
         let op = self.op.as_str();
         match renderer {
             Renderer::Static(r) => match op {
-                "startCommand" => r.start_command(self.arg(0), self.arg(1)),
-                "endCommand" => r.end_command(self.arg(0), self.arg(1)),
+                "writeStart" => r.write_start(self.arg(0)),
+                "writeEnd" => r.write_end(self.arg(0)),
                 "endTasks" => r.end_tasks(self.arg(0)),
                 "printTaskTerminalOutput" => {
                     r.print_task_terminal_output(self.arg(0), self.arg(1), self.arg(2))
@@ -55,11 +56,11 @@ impl Call {
                 _ => panic!("TerminalOutput.{op}"),
             },
             Renderer::Dynamic(r) => match op {
-                "startCommand" => {
-                    r.start_command();
+                "writeStart" => {
+                    r.write_start();
                 }
                 "startClock" => r.start_clock(),
-                "endCommand" => r.end_command(),
+                "writeEnd" => r.write_end(),
                 "startTasks" => r.start_tasks(self.arg(0)),
                 "printTaskTerminalOutput" => {
                     r.print_task_terminal_output(self.arg(0), self.arg(1), self.arg(2))
@@ -80,8 +81,15 @@ impl Call {
                 "printTaskTerminalOutput" => {
                     r.print_task_terminal_output(self.arg(0), self.arg(1), self.arg(2))
                 }
-                "setTaskStopped" => r.set_task_stopped(self.arg(0)),
-                "setTaskSkipped" => r.set_task_skipped(self.arg(0)),
+                // JS sends the napi enum's number
+                "setTaskStatus" => r.set_task_status(
+                    self.arg(0),
+                    match self.arg::<u32>(1) {
+                        2 => TuiTaskStatus::Skipped,
+                        9 => TuiTaskStatus::Stopped,
+                        _ => TuiTaskStatus::InProgress,
+                    },
+                ),
                 "endTasks" => r.end_tasks(self.arg(0)),
                 "batchOutputAvailable" => r.batch_output_available(self.arg(0), self.arg(1)),
                 "endCommand" => r.end_command(),

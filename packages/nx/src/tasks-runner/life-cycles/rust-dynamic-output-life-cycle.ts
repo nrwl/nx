@@ -1,10 +1,8 @@
 import { hideCursor, showCursor } from '../../utils/cursor';
-import { Task } from '../../config/task-graph';
 import { flushTerminal, type DynamicOutput } from '../../native';
 import { output } from '../../utils/output';
-import type { LifeCycle, TaskResult } from '../life-cycle';
+import { CompositeLifeCycle, type LifeCycle } from '../life-cycle';
 import { shareTerminal, unshareTerminal } from '../native-terminal';
-import type { TaskStatus } from '../tasks-runner';
 
 /**
  * What the native orchestrator runs in place of the dynamic run-one and
@@ -38,38 +36,26 @@ export async function createRustDynamicOutputRenderer(
     unshareTerminal();
   });
 
-  const lifeCycle: LifeCycle = {
-    // The orchestrator thread waits on this call, before init and after
-    // cleanup, so JS's pending writes go first and the queue is written
-    // before JS writes again
-    async startCommand() {
-      await shared;
-      await output.drain();
-      const done = native.startCommand();
-      flushTerminal();
-      if (done) resolveRenderIsDone();
+  const lifeCycle = new CompositeLifeCycle([
+    native,
+    {
+      // The orchestrator thread waits on this call, before init and after
+      // cleanup, so JS's pending writes go first and the queue is written
+      // before JS writes again
+      async startCommand() {
+        await shared;
+        await output.drain();
+        const done = native.writeStart();
+        flushTerminal();
+        if (done) resolveRenderIsDone();
+      },
+      async endCommand() {
+        await output.drain();
+        native.writeEnd();
+        flushTerminal();
+        resolveRenderIsDone();
+      },
     },
-    async endCommand() {
-      await output.drain();
-      native.endCommand();
-      flushTerminal();
-      resolveRenderIsDone();
-    },
-    startTasks(tasks: Task[]) {
-      native.startTasks(tasks.map((task) => task.id));
-    },
-    printTaskTerminalOutput(
-      task: Task,
-      status: TaskStatus,
-      terminalOutput: string
-    ) {
-      native.printTaskTerminalOutput(task.id, status, terminalOutput ?? '');
-    },
-    endTasks(taskResults: TaskResult[]) {
-      native.endTasks(
-        taskResults.map(({ task, status }) => ({ taskId: task.id, status }))
-      );
-    },
-  };
+  ]);
   return { lifeCycle, renderIsDone };
 }

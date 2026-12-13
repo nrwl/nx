@@ -1,5 +1,5 @@
 //! The dynamic terminal life cycles, run-one's and run-many's: a footer
-//! redrawn in place every 100ms. JS's `RustDynamicOutputLifeCycle` calls them.
+//! redrawn in place every 100ms. It sits in JS's life cycle composite.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -10,7 +10,7 @@ use napi_derive::napi;
 use super::super::host::TaskStatus;
 use super::{
     self as output, CROSS, ELLIPSIS, EXTENDED_LEFT_PAD, FAILED_TO_PRINT, LEFT_PAD, NEXT_TRACK, Out,
-    SPACER, TICK, parse_status,
+    OutputResult, OutputTask, SPACER, TICK, parse_status,
 };
 use crate::native::terminal::{self, EOL};
 use crate::native::tui::status_icons::THROBBER_CHARS;
@@ -46,13 +46,6 @@ pub struct DynamicOutputOptions {
     pub grouping: bool,
     pub colors: bool,
     pub columns: Option<u32>,
-}
-
-#[napi(object)]
-#[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
-pub struct DynamicResult {
-    pub task_id: String,
-    pub status: String,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -154,9 +147,10 @@ impl DynamicOutput {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Whether rendering is done, as run-many's is with no projects
+    /// What `startCommand` writes, and whether rendering is done, as run-many's
+    /// is with no projects. JS calls it once its own writes are out
     #[napi]
-    pub fn start_command(&self) -> bool {
+    pub fn write_start(&self) -> bool {
         let mut state = self.lock();
         let mut out = state.out();
         let done = state.start_command(&mut out);
@@ -170,8 +164,9 @@ impl DynamicOutput {
         self.lock().start = Instant::now();
     }
 
+    /// What `endCommand` writes; JS calls it once its own writes are out
     #[napi]
-    pub fn end_command(&self) {
+    pub fn write_end(&self) {
         let mut state = self.lock();
         state.ticking = false;
         let mut out = state.out();
@@ -184,12 +179,12 @@ impl DynamicOutput {
     }
 
     #[napi]
-    pub fn start_tasks(&self, task_ids: Vec<String>) {
+    pub fn start_tasks(&self, tasks: Vec<OutputTask>) {
         let mut state = self.lock();
         let mut out = state.out();
-        let tasks: Vec<usize> = task_ids
+        let tasks: Vec<usize> = tasks
             .iter()
-            .filter_map(|id| state.index.get(id).copied())
+            .filter_map(|task| state.index.get(&task.id).copied())
             .collect();
         let now = Instant::now();
         for &task in &tasks {
@@ -211,11 +206,18 @@ impl DynamicOutput {
     }
 
     #[napi]
-    pub fn print_task_terminal_output(&self, task_id: String, status: String, output: String) {
+    pub fn print_task_terminal_output(
+        &self,
+        task: OutputTask,
+        status: String,
+        output: Option<String>,
+    ) {
         let mut state = self.lock();
-        let (Some(&task), Some(status)) = (state.index.get(&task_id), parse_status(&status)) else {
+        let (Some(&index), Some(status)) = (state.index.get(&task.id), parse_status(&status))
+        else {
             return;
         };
+        let (task_id, task, output) = (task.id, index, output.unwrap_or_default());
         if state.options.run_one && state.is_initiating(task) {
             let mut out = state.out();
             out.command_output(&task_id, status, &output, state.options.grouping);
@@ -226,12 +228,12 @@ impl DynamicOutput {
     }
 
     #[napi]
-    pub fn end_tasks(&self, results: Vec<DynamicResult>) {
+    pub fn end_tasks(&self, results: Vec<OutputResult>) {
         let mut state = self.lock();
         let mut out = state.out();
         for r in results {
             let (Some(&task), Some(status)) =
-                (state.index.get(&r.task_id), parse_status(&r.status))
+                (state.index.get(&r.task.id), parse_status(&r.status))
             else {
                 continue;
             };

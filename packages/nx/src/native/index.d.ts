@@ -93,14 +93,18 @@ export declare class ChildProcess {
 }
 
 export declare class DynamicOutput {
-  /** Whether rendering is done, as run-many's is with no projects */
-  startCommand(): boolean
+  /**
+   * What `startCommand` writes, and whether rendering is done, as run-many's
+   * is with no projects. JS calls it once its own writes are out
+   */
+  writeStart(): boolean
   /** Where JS builds its renderer, after `getRunner`, which this predates */
   startClock(): void
-  endCommand(): void
-  startTasks(taskIds: Array<string>): void
-  printTaskTerminalOutput(taskId: string, status: string, output: string): void
-  endTasks(results: Array<DynamicResult>): void
+  /** What `endCommand` writes; JS calls it once its own writes are out */
+  writeEnd(): void
+  startTasks(tasks: Array<OutputTask>): void
+  printTaskTerminalOutput(task: OutputTask, status: string, output?: string | undefined | null): void
+  endTasks(results: Array<OutputResult>): void
   setColumns(columns?: number | undefined | null): void
   /** `clearInterval`, for an exit or the end of rendering */
   stop(): void
@@ -509,22 +513,23 @@ export declare class TaskOrchestrator {
 }
 
 export declare class TerminalOutput {
-  /** `targets` is `formatTargetsAndProjects`' text, when there are tasks */
-  startCommand(targets?: string | undefined | null, columns?: number | undefined | null): void
-  endCommand(targets?: string | undefined | null, columns?: number | undefined | null): void
-  endTasks(results: Array<TerminalResult>): void
-  printTaskTerminalOutput(taskId: string, status: string, output: string): void
+  /** What `startCommand` writes; JS calls it once its own writes are out */
+  writeStart(columns?: number | undefined | null): void
+  /** What `endCommand` writes; JS calls it once its own writes are out */
+  writeEnd(columns?: number | undefined | null): void
+  endTasks(results: Array<OutputResult>): void
+  printTaskTerminalOutput(task: OutputTask, status: string, output?: string | undefined | null): void
   setCloudLink(label: string, url: string): void
   batchOutputAvailable(batchId: string, path: string): void
 }
 
 export declare class TuiSummary {
-  startTasks(taskIds: Array<string>): void
+  startTasks(tasks: Array<OutputTask>): void
   appendTaskOutput(taskId: string, output: string): void
-  printTaskTerminalOutput(taskId: string, status: string, output: string): void
-  setTaskStopped(taskId: string): void
-  setTaskSkipped(taskId: string): void
-  endTasks(results: Array<TuiSummaryResult>): void
+  printTaskTerminalOutput(task: OutputTask, status: string, output?: string | undefined | null): void
+  /** Only stopped and skipped tasks change the summary */
+  setTaskStatus(taskId: string, status: TaskStatus): void
+  endTasks(results: Array<OutputResult>): void
   batchOutputAvailable(batchId: string, path: string): void
   endCommand(): void
   /** `targets` is `formatTargetsAndProjects`' text */
@@ -1099,11 +1104,6 @@ export declare function diffJson(lhs: string, rhs: string): Array<JsonChange> | 
  * order. `nx release` version plans ignore implicit and config-derived touches.
  */
 export declare function directlyTouchedProjects(projectGraph: ExternalObject<ProjectGraph>, touchedFiles: Array<string>): Array<string>
-
-export interface DynamicResult {
-  taskId: string
-  status: string
-}
 
 /** `output`'s `ensureLineStart`, decided where the queue is written */
 export declare function ensureTerminalLineStart(): void
@@ -1722,6 +1722,13 @@ export interface OutputFile {
   stamp: string
 }
 
+/** The fields of a JS `TaskResult` the renderers read */
+export interface OutputResult {
+  task: OutputTask
+  status: string
+  terminalOutput?: string
+}
+
 /** What JS knows of a run that its renderer needs */
 export interface OutputSettings {
   /**
@@ -1739,8 +1746,13 @@ export interface OutputSettings {
   runOne: boolean
   /** Run-one's target */
   target?: string
-  /** `formatTargetsAndProjects`' text, for dynamic output */
+  /**
+   * `formatTargetsAndProjects`' text, for dynamic output, and for run-one
+   * and run-many static output with tasks
+   */
   targets?: string
+  /** `cacheDir`, where static output finds task logs */
+  cacheDir: string
   /** `overrides.verbose === true` */
   verbose: boolean
   /** `args.parallel`, when an integer */
@@ -1751,6 +1763,12 @@ export interface OutputSettings {
   continuousLeaf: boolean
   colors: boolean
   columns?: number
+}
+
+/** The fields of a JS `Task` the renderers read */
+export interface OutputTask {
+  id: string
+  hash?: string
 }
 
 /**
@@ -2403,14 +2421,6 @@ export interface TerminalOutputRecord {
   size: number
 }
 
-export interface TerminalResult {
-  taskId: string
-  status: string
-  hasOutput: boolean
-  /** `terminalOutputPathForHash(task.hash)`, for a task with a hash */
-  logPath?: string
-}
-
 export interface TerminalTask {
   id: string
   project: string
@@ -2441,12 +2451,6 @@ export interface TuiCliArgs {
 export interface TuiConfig {
   autoExit?: boolean | number | undefined
   suppressHints?: boolean
-}
-
-export interface TuiSummaryResult {
-  taskId: string
-  status: string
-  terminalOutput?: string
 }
 
 /** The Ultracache configurations the Nx Cloud client read for HEAD, as JS hands them over. */

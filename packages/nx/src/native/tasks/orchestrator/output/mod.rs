@@ -2,6 +2,7 @@
 //! `output` formats it, for `crate::native::terminal` to write
 
 use colored::Colorize;
+use napi_derive::napi;
 
 use crate::native::terminal::{EOL, OpenFile, Piece};
 
@@ -13,6 +14,23 @@ pub mod dynamic;
 pub(super) mod output_style;
 pub mod static_output;
 pub mod tui_summary;
+
+/// The fields of a JS `Task` the renderers read
+#[napi(object)]
+#[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct OutputTask {
+    pub id: String,
+    pub hash: Option<String>,
+}
+
+/// The fields of a JS `TaskResult` the renderers read
+#[napi(object)]
+#[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct OutputResult {
+    pub task: OutputTask,
+    pub status: String,
+    pub terminal_output: Option<String>,
+}
 
 /// Text for the terminal, by what it is
 pub enum Entry<'a> {

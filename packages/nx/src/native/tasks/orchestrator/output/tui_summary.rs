@@ -1,5 +1,5 @@
 //! What the TUI leaves behind once it exits: each task's output and a summary.
-//! JS's `getRustTuiTerminalSummaryLifeCycle` calls it.
+//! It sits in JS's life cycle composite under the TUI.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -10,9 +10,10 @@ use napi_derive::napi;
 use super::super::host::TaskStatus;
 use super::{
     self as output, CROSS, ELLIPSIS, EXTENDED_LEFT_PAD, FAILED_TO_PRINT, LEFT_PAD, NEXT_TRACK, Out,
-    SPACER, SQUARE, TICK, parse_status,
+    OutputResult, OutputTask, SPACER, SQUARE, TICK, parse_status,
 };
 use crate::native::terminal::{self, EOL};
+use crate::native::tui::components::tasks_list;
 
 /// Tasks the orchestrator marks stopped or skipped, from its own thread; the
 /// summary applies them before its next call, as JS's `setTaskStatus` would land
@@ -99,14 +100,6 @@ pub struct TuiSummaryOptions {
     pub colors: bool,
 }
 
-#[napi(object)]
-#[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
-pub struct TuiSummaryResult {
-    pub task_id: String,
-    pub status: String,
-    pub terminal_output: Option<String>,
-}
-
 #[napi]
 pub struct TuiSummary {
     options: TuiSummaryOptions,
@@ -155,9 +148,9 @@ impl TuiSummary {
     }
 
     #[napi]
-    pub fn start_tasks(&mut self, task_ids: Vec<String>) {
+    pub fn start_tasks(&mut self, tasks: Vec<OutputTask>) {
         self.apply_marks();
-        for id in task_ids {
+        for OutputTask { id, .. } in tasks {
             self.chunks.entry(id.clone()).or_default();
             self.started.insert(id.clone());
             self.in_progress.insert(id);
@@ -173,43 +166,49 @@ impl TuiSummary {
     }
 
     #[napi]
-    pub fn print_task_terminal_output(&mut self, task_id: String, status: String, output: String) {
+    pub fn print_task_terminal_output(
+        &mut self,
+        task: OutputTask,
+        status: String,
+        output: Option<String>,
+    ) {
         self.apply_marks();
         let Some(status) = parse_status(&status) else {
             return;
         };
+        let (task_id, output) = (task.id, output.unwrap_or_default());
         self.statuses.insert(task_id.clone(), status);
         if !output.is_empty() && !matches!(status, TaskStatus::Failure | TaskStatus::Success) {
             self.outputs.insert(task_id, output);
         }
     }
 
+    /// Only stopped and skipped tasks change the summary
     #[napi]
-    pub fn set_task_stopped(&mut self, task_id: String) {
+    pub fn set_task_status(&mut self, task_id: String, status: tasks_list::TaskStatus) {
         self.apply_marks();
-        self.mark(task_id, true);
+        match status {
+            tasks_list::TaskStatus::Stopped => self.mark(task_id, true),
+            tasks_list::TaskStatus::Skipped => self.mark(task_id, false),
+            _ => {}
+        }
     }
 
     #[napi]
-    pub fn set_task_skipped(&mut self, task_id: String) {
-        self.apply_marks();
-        self.mark(task_id, false);
-    }
-
-    #[napi]
-    pub fn end_tasks(&mut self, results: Vec<TuiSummaryResult>) {
+    pub fn end_tasks(&mut self, results: Vec<OutputResult>) {
         self.apply_marks();
         for r in results {
+            let task_id = r.task.id;
             self.completed += 1;
-            self.in_progress.shift_remove(&r.task_id);
-            self.skipped.shift_remove(&r.task_id);
+            self.in_progress.shift_remove(&task_id);
+            self.skipped.shift_remove(&task_id);
             let Some(status) = parse_status(&r.status) else {
                 continue;
             };
-            self.statuses.insert(r.task_id.clone(), status);
+            self.statuses.insert(task_id.clone(), status);
             match status {
                 TaskStatus::Stopped => {
-                    self.stopped.insert(r.task_id.clone());
+                    self.stopped.insert(task_id.clone());
                 }
                 TaskStatus::RemoteCache
                 | TaskStatus::LocalCache
@@ -220,13 +219,13 @@ impl TuiSummary {
                 TaskStatus::Success => self.succeeded += 1,
                 TaskStatus::Failure => {
                     self.failures += 1;
-                    self.failed.insert(r.task_id.clone());
+                    self.failed.insert(task_id.clone());
                 }
                 TaskStatus::Skipped => {}
             }
             if let Some(output) = r.terminal_output {
-                self.chunks.remove(&r.task_id);
-                self.outputs.insert(r.task_id, output);
+                self.chunks.remove(&task_id);
+                self.outputs.insert(task_id, output);
             }
         }
     }
@@ -617,6 +616,15 @@ mod tests {
     use super::*;
     use crate::native::terminal::Piece;
 
+    fn tasks(ids: &[&str]) -> Vec<OutputTask> {
+        ids.iter()
+            .map(|id| OutputTask {
+                id: id.to_string(),
+                hash: None,
+            })
+            .collect()
+    }
+
     fn run_many(task_count: u32) -> TuiSummary {
         TuiSummary::new(TuiSummaryOptions {
             task_count,
@@ -634,7 +642,7 @@ mod tests {
     #[test]
     fn applies_the_orchestrator_s_marks_before_its_next_call() {
         let mut summary = run_many(2);
-        summary.start_tasks(vec!["a:t".into(), "b:t".into()]);
+        summary.start_tasks(tasks(&["a:t", "b:t"]));
         let marks = summary.marks();
         marks.stopped("a:t");
         marks.skipped("b:t");
@@ -646,13 +654,13 @@ mod tests {
         assert_eq!(summary.statuses.get("b:t"), Some(&TaskStatus::Skipped));
 
         let mut summary = run_many(1);
-        summary.start_tasks(vec!["a:t".into()]);
+        summary.start_tasks(tasks(&["a:t"]));
         summary.marks().skipped("a:t");
         summary.end_tasks(vec![]);
         assert!(summary.skipped.contains("a:t"));
 
         let mut summary = run_many(1);
-        summary.start_tasks(vec!["a:t".into()]);
+        summary.start_tasks(tasks(&["a:t"]));
         summary.marks().skipped("a:t");
         summary.print_summary("t".into(), None);
         assert!(summary.skipped.contains("a:t"));
@@ -661,9 +669,9 @@ mod tests {
     #[test]
     fn summarizes_a_cancelled_run_many_as_the_tui_summary_does() {
         let mut summary = run_many(3);
-        summary.start_tasks(vec!["a:t".into(), "b:t".into(), "c:t".into()]);
-        let result = |id: &str, status: &str, output: &str| TuiSummaryResult {
-            task_id: id.into(),
+        summary.start_tasks(tasks(&["a:t", "b:t", "c:t"]));
+        let result = |id: &str, status: &str, output: &str| OutputResult {
+            task: tasks(&[id]).remove(0),
             status: status.into(),
             terminal_output: Some(output.into()),
         };
