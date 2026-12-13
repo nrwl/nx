@@ -316,7 +316,7 @@ impl Orchestrator {
     }
 
     /// `renderBatchOutputSafely`: the fold, if any, then each task through
-    /// the life cycle. A log that cannot be read is warned of, and ends it.
+    /// the life cycle. A print that fails is warned of, and ends it.
     async fn render_batch(
         &self,
         batch_id: &str,
@@ -324,15 +324,9 @@ impl Orchestrator {
         prints: &[&TaskResult],
     ) -> anyhow::Result<()> {
         if let Some(fold) = fold {
-            let log = fold.captured_output_path.map(|path| {
-                std::fs::File::open(path)
-                    .map(OpenFile)
-                    .map_err(|e| format!("{path}: {e}"))
-            });
-            let failed = match &log {
-                Some(Err(e)) => Some(e.clone()),
-                _ => None,
-            };
+            let log = fold
+                .captured_output_path
+                .and_then(|path| std::fs::File::open(path).ok().map(OpenFile));
             let redirects: Vec<(String, TaskStatus)> = fold
                 .redirects
                 .iter()
@@ -348,16 +342,17 @@ impl Orchestrator {
                 trailer: fold.trailer,
                 redirects: &redirects,
             });
-            if let Some(e) = failed {
-                tracing::warn!("Could not render output for batch {batch_id}\n\n{e}");
-                return Ok(());
-            }
         }
         for r in prints {
             let output = r.terminal_output.as_deref().unwrap_or_default();
-            self.calls()
+            let printed = self
+                .calls()
                 .print_task_terminal_output(&r.task_id, r.status, output)
-                .await?;
+                .await;
+            if let Err(e) = printed {
+                tracing::warn!("Could not render output for batch {batch_id}\n\n{e}");
+                break;
+            }
         }
         Ok(())
     }

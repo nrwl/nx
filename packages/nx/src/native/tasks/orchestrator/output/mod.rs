@@ -49,9 +49,8 @@ pub enum Entry<'a> {
         label: &'a str,
         worst: TaskStatus,
         grouping: bool,
-        /// The worker's log, opened, or why it could not be: then the caller
-        /// warns of it after the fold
-        log: Option<Result<OpenFile, String>>,
+        /// The worker's log, if it could be opened
+        log: Option<OpenFile>,
         trailer: Option<&'a str>,
         /// Each task's command and status
         redirects: &'a [(String, TaskStatus)],
@@ -106,15 +105,10 @@ pub fn render(entry: Entry, colors: bool) -> Vec<Piece> {
             out.write(&header, false);
             out.newline(false);
             out.newline(false);
-            let failed = match log {
-                Some(Err(_)) => true,
-                Some(Ok(file)) => {
-                    out.pieces.push(Piece::File(file));
-                    false
-                }
-                None => false,
-            };
-            if let (false, Some(trailer)) = (failed, trailer) {
+            if let Some(file) = log {
+                out.pieces.push(Piece::File(file));
+            }
+            if let Some(trailer) = trailer {
                 out.fresh_line();
                 out.write(&format!("{trailer}{EOL}"), false);
             }
@@ -122,11 +116,9 @@ pub fn render(entry: Entry, colors: bool) -> Vec<Piece> {
             if grouping {
                 out.write(&format!("::endgroup::{EOL}"), false);
             }
-            if !failed {
-                let note = format!("(output in \"{label}\" above)");
-                for (command, status) in redirects {
-                    out.command_redirect(command, *status, &note);
-                }
+            let note = format!("(output in \"{label}\" above)");
+            for (command, status) in redirects {
+                out.command_redirect(command, *status, &note);
             }
             out.pieces
         }
@@ -523,16 +515,19 @@ mod tests {
             redirects: &redirects,
         };
         let note = "(output in \"batch exec 1\" above)";
-        let opened = Some(Ok(OpenFile(std::fs::File::open(&path).unwrap())));
+        let opened = Some(OpenFile(std::fs::File::open(&path).unwrap()));
         assert_eq!(
             written(fold(opened)),
             format!(
                 "{EOL}::group::\u{274c} > batch exec 1{EOL}{EOL}log\nboom{EOL}::endgroup::{EOL}{CROSS}  nx run a:t  {note}{EOL}{SQUARE}  nx run b:t  {note}{EOL}"
             )
         );
+        // `copyFileToStream` skips a log it cannot open
         assert_eq!(
-            written(fold(Some(Err("gone".into())))),
-            format!("{EOL}::group::\u{274c} > batch exec 1{EOL}{EOL}::endgroup::{EOL}")
+            written(fold(None)),
+            format!(
+                "{EOL}::group::\u{274c} > batch exec 1{EOL}{EOL}boom{EOL}::endgroup::{EOL}{CROSS}  nx run a:t  {note}{EOL}{SQUARE}  nx run b:t  {note}{EOL}"
+            )
         );
     }
 }
