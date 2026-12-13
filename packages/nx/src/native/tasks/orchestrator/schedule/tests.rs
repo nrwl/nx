@@ -2,6 +2,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use super::{BatchExecutorInfo, BatchMode, ScheduleOracle, ScheduledBatch, TasksSchedule};
+use crate::native::project_graph::types::ProjectGraph;
+use crate::native::project_graph::utils::count_dependents;
 use crate::native::tasks::orchestrator::graph::{IndexedTaskGraph, TaskIdx};
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 use crate::native::tasks::task_history::test_history;
@@ -182,23 +184,24 @@ impl Fixture {
         probed
     }
 
-    /// Transitive dependents of each task's project, as `count_dependents`
     fn project_dependencies(&self) -> HashMap<String, f64> {
-        let mut counts = HashMap::new();
-        for task in &self.tasks {
-            let project = task.target.project.as_str();
-            let mut seen: HashSet<&str> = HashSet::new();
-            let mut stack = vec![project];
-            while let Some(p) = stack.pop() {
-                for (source, target) in &self.project_deps {
-                    if target == p && seen.insert(source) {
-                        stack.push(source);
-                    }
-                }
-            }
-            counts.insert(project.to_string(), seen.len() as f64);
+        let mut graph = ProjectGraph::default();
+        let projects = self.tasks.iter().map(|t| t.target.project.as_str());
+        let edges = self
+            .project_deps
+            .iter()
+            .flat_map(|(s, t)| [s.as_str(), t.as_str()]);
+        for project in projects.clone().chain(edges) {
+            graph.nodes.entry(project.to_string()).or_default();
         }
-        counts
+        for (source, target) in &self.project_deps {
+            graph
+                .dependencies
+                .entry(source.clone())
+                .or_default()
+                .push(target.clone());
+        }
+        count_dependents(&graph, projects)
     }
 
     fn build(self) -> Harness {
@@ -450,6 +453,23 @@ impl Harness {
 
 fn some(id: &str) -> Option<String> {
     Some(id.to_string())
+}
+
+#[test]
+fn tasks_with_more_task_dependents_go_before_more_depended_on_projects() {
+    let mut s = Fixture::new()
+        .task("b:build", BUILD)
+        .task("a:build", BUILD)
+        .task("c:build", BUILD)
+        .dep("c:build", "a:build")
+        .roots(&["b:build", "a:build"])
+        .project_dep("x", "b")
+        .project_dep("y", "b")
+        .batch_mode(env_batch_off())
+        .build();
+    s.schedule_next_tasks();
+    assert_eq!(s.next_task(), some("a:build"));
+    assert_eq!(s.next_task(), some("b:build"));
 }
 
 mod dependent_tasks {
@@ -954,13 +974,6 @@ mod prefer_batch {
 
     #[test]
     fn should_not_batch_when_batch_not_specified_and_prefer_batch_not_set() {
-        let mut s = schedule(None, false);
-        assert!(s.next_batch().is_none());
-        assert!(s.next_task().is_some());
-    }
-
-    #[test]
-    fn should_not_batch_when_prefer_batch_is_explicitly_false() {
         let mut s = schedule(None, false);
         assert!(s.next_batch().is_none());
         assert!(s.next_task().is_some());
