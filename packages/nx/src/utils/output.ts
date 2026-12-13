@@ -29,12 +29,10 @@ export function isStaticOutputStyle(outputStyle: string | undefined): boolean {
 }
 
 /**
- * Whether a style puts task output on the terminal at all.
+ * Whether a style prints task logs on the terminal.
  *
- * `summary` does not - it prints a status line and the path to each task's log,
- * deliberately addressing the output instead of reproducing it. So every
- * decision that would put a task's bytes on the terminal has to consult this
- * first, including ones that bypass the life cycle: both batch folds and
+ * `summary` can show one short compiler error but never a task's full log.
+ * This also governs paths that bypass the life cycle: both batch folds and
  * `BatchProcess`'s live forward write to `output` directly, and under `summary`
  * each would dump exactly what the style exists to keep off the screen.
  *
@@ -53,10 +51,8 @@ export function printsTaskOutput(outputStyle: string | undefined): boolean {
  * agree on this, so they read it from here rather than each deriving it.
  *
  * Two styles collapse. `static-failures-only` shows only what failed, and is
- * what a run that named no style gets; `summary` withholds task output
- * altogether, addressing each log by path instead, and outranks `verbose` -
- * asking for more detail cannot turn a style whose whole contract is "the
- * output is on disk" back into one that prints. Every other style prints in
+ * what a run that named no style gets. `summary` addresses each log by path
+ * even with `verbose` enabled. Every other style prints in
  * full because it was asked for explicitly. Note the static life cycles serve more
  * styles than the static-sounding ones: `shouldUseDynamicLifeCycle` bails on
  * `isCI()` before it looks at the style at all, so in CI `dynamic` and `tui`
