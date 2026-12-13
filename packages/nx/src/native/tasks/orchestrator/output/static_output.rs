@@ -1,13 +1,14 @@
 //! The static terminal life cycles: run-one's, run-many's, summary's and the
-//! programmatic runner's. JS's `RustTerminalOutputLifeCycle` calls them, in its
-//! place in the composite, and they write through the terminal queue.
+//! programmatic runner's. It sits in JS's life cycle composite, and writes
+//! through the terminal queue.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use napi_derive::napi;
 
 use super::super::host::TaskStatus;
-use super::{CROSS, Out, parse_status};
+use super::{CROSS, Out, OutputResult, OutputTask, parse_status};
 use crate::native::terminal;
 
 #[napi(object)]
@@ -31,19 +32,13 @@ pub struct TerminalOutputOptions {
     pub override_lines: Vec<String>,
     /// `printsFullTaskOutput(args)`
     pub prints_full_output: bool,
+    /// `formatTargetsAndProjects`' text, for run-one and run-many with tasks
+    pub targets: Option<String>,
+    /// Where task logs are, as `terminalOutputPathForHash` finds them
+    pub cache_dir: String,
     /// `isLogGroupingEnabled()`
     pub grouping: bool,
     pub colors: bool,
-}
-
-#[napi(object)]
-#[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
-pub struct TerminalResult {
-    pub task_id: String,
-    pub status: String,
-    pub has_output: bool,
-    /// `terminalOutputPathForHash(task.hash)`, for a task with a hash
-    pub log_path: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -69,6 +64,8 @@ pub struct TerminalOutput {
     initiating_project: Option<String>,
     override_lines: Vec<String>,
     prints_full_output: bool,
+    targets: String,
+    cache_dir: String,
     grouping: bool,
     colors: bool,
     completed: Vec<bool>,
@@ -115,6 +112,8 @@ impl TerminalOutput {
             initiating_project: options.initiating_project,
             override_lines: options.override_lines,
             prints_full_output: options.prints_full_output,
+            targets: options.targets.unwrap_or_default(),
+            cache_dir: options.cache_dir,
             grouping: options.grouping,
             colors: options.colors,
             failed: vec![],
@@ -128,32 +127,39 @@ impl TerminalOutput {
         })
     }
 
-    /// `targets` is `formatTargetsAndProjects`' text, when there are tasks
+    /// What `startCommand` writes; JS calls it once its own writes are out
     #[napi]
-    pub fn start_command(&self, targets: Option<String>, columns: Option<u32>) {
+    pub fn write_start(&self, columns: Option<u32>) {
         let mut out = Out::new(self.colors);
-        self.write_start(&mut out, targets.as_deref().unwrap_or(""), columns);
+        self.write_start_to(&mut out, &self.targets, columns);
+        terminal::send(out.pieces);
+    }
+
+    /// What `endCommand` writes; JS calls it once its own writes are out
+    #[napi]
+    pub fn write_end(&self, columns: Option<u32>) {
+        let mut out = Out::new(self.colors);
+        self.write_end_to(&mut out, &self.targets, columns);
         terminal::send(out.pieces);
     }
 
     #[napi]
-    pub fn end_command(&self, targets: Option<String>, columns: Option<u32>) {
-        let mut out = Out::new(self.colors);
-        self.write_end(&mut out, targets.as_deref().unwrap_or(""), columns);
-        terminal::send(out.pieces);
-    }
-
-    #[napi]
-    pub fn end_tasks(&mut self, results: Vec<TerminalResult>) {
+    pub fn end_tasks(&mut self, results: Vec<OutputResult>) {
         for r in results {
-            let Some(&task) = self.index.get(&r.task_id) else {
+            let Some(&task) = self.index.get(&r.task.id) else {
                 continue;
             };
             self.completed[task] = true;
             let ended = Ended {
                 task,
-                has_output: r.has_output,
-                log_path: r.log_path,
+                has_output: r.terminal_output.is_some_and(|o| !o.is_empty()),
+                log_path: r.task.hash.map(|hash| {
+                    Path::new(&self.cache_dir)
+                        .join("terminalOutputs")
+                        .join(hash)
+                        .to_string_lossy()
+                        .into_owned()
+                }),
             };
             match parse_status(&r.status) {
                 Some(TaskStatus::Failure) => self.failed.push(ended),
@@ -177,12 +183,20 @@ impl TerminalOutput {
     }
 
     #[napi]
-    pub fn print_task_terminal_output(&mut self, task_id: String, status: String, output: String) {
-        let (Some(&task), Some(status)) = (self.index.get(&task_id), parse_status(&status)) else {
+    pub fn print_task_terminal_output(
+        &mut self,
+        task: OutputTask,
+        status: String,
+        output: Option<String>,
+    ) {
+        if self.style == Style::Summary {
+            return;
+        }
+        let (Some(&task), Some(status)) = (self.index.get(&task.id), parse_status(&status)) else {
             return;
         };
         let mut out = Out::new(self.colors);
-        self.write_task(&mut out, task, status, &output);
+        self.write_task(&mut out, task, status, output.as_deref().unwrap_or(""));
         terminal::send(out.pieces);
     }
 
@@ -222,7 +236,7 @@ impl TerminalOutput {
         }
     }
 
-    fn write_start(&self, out: &mut Out, targets: &str, columns: Option<u32>) {
+    fn write_start_to(&self, out: &mut Out, targets: &str, columns: Option<u32>) {
         match self.style {
             // No runner starts or ends the programmatic runner's life cycle
             Style::Summary | Style::InvokeRunner => {}
@@ -256,7 +270,7 @@ impl TerminalOutput {
         }
     }
 
-    fn write_end(&self, out: &mut Out, targets: &str, columns: Option<u32>) {
+    fn write_end_to(&self, out: &mut Out, targets: &str, columns: Option<u32>) {
         match self.style {
             Style::Summary => self.write_summary(out),
             Style::InvokeRunner => {}
@@ -501,6 +515,8 @@ mod tests {
             initiating_project: None,
             override_lines: vec![],
             prints_full_output: false,
+            targets: None,
+            cache_dir: "/cache".into(),
             grouping: false,
             colors: false,
         })
@@ -511,11 +527,13 @@ mod tests {
         output.end_tasks(
             results
                 .iter()
-                .map(|(id, status)| TerminalResult {
-                    task_id: id.to_string(),
+                .map(|(id, status)| OutputResult {
+                    task: OutputTask {
+                        id: id.to_string(),
+                        hash: None,
+                    },
                     status: status.to_string(),
-                    has_output: true,
-                    log_path: None,
+                    terminal_output: Some("output".into()),
                 })
                 .collect(),
         );
@@ -551,6 +569,8 @@ mod tests {
             initiating_project: Some("@s:app".into()),
             override_lines: vec![],
             prints_full_output: false,
+            targets: None,
+            cache_dir: "/cache".into(),
             grouping: false,
             colors: false,
         })
@@ -576,7 +596,7 @@ mod tests {
         );
         ended(&mut many, &[("a:t", "success"), ("b:t", "failure")]);
         let mut out = Out::new(false);
-        many.write_end(&mut out, "t for 3 projects", None);
+        many.write_end_to(&mut out, "t for 3 projects", None);
         assert_eq!(
             text(out),
             "\n\n\n NX   Running t for 3 projects failed\n\n\

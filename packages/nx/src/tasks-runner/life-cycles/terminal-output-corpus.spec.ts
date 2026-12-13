@@ -46,6 +46,7 @@ vi.mock('picocolors', async (importOriginal) => {
 });
 vi.mock('../../native', async (importOriginal) => {
   const { isLogGroupingEnabled } = await import('../../utils/output');
+  const real = await importOriginal<Record<string, any>>();
   const createOutput = (settings: any) => {
     const cls =
       settings.kind === 'dynamic'
@@ -58,23 +59,25 @@ vi.mock('../../native', async (importOriginal) => {
       op: 'createOutput',
       args: [settings, isLogGroupingEnabled()],
     });
+    // Only the class's own methods, as the composite looks for hooks
     return new Proxy(
       {},
       {
-        get:
-          (_, op: string) =>
-          (...args: unknown[]) => {
-            native.calls.push({ cls, op, args });
-            // run-many with no projects is done once it starts
-            if (cls === 'DynamicOutput' && op === 'startCommand') {
-              return !settings.runOne && settings.projectNames.length === 0;
-            }
-          },
+        get: (_, op: string) =>
+          typeof real[cls].prototype[op] === 'function'
+            ? (...args: unknown[]) => {
+                native.calls.push({ cls, op, args });
+                // run-many with no projects is done once it starts
+                if (cls === 'DynamicOutput' && op === 'writeStart') {
+                  return !settings.runOne && settings.projectNames.length === 0;
+                }
+              }
+            : undefined,
       }
     );
   };
   return {
-    ...(await importOriginal<object>()),
+    ...real,
     createOutput,
     flushTerminal: () => {},
   };
@@ -94,6 +97,10 @@ vi.mock('../native-terminal', () => ({
 }));
 vi.mock('../terminal-output-path', () => ({
   terminalOutputPathForHash: (hash: string) => `/cache/terminalOutputs/${hash}`,
+}));
+vi.mock('../../utils/cache-directory', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  cacheDir: '/cache',
 }));
 vi.mock('./task-history-life-cycle', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -212,7 +219,12 @@ describe('the terminal corpus Rust replays', () => {
             expect(await record(false, scenario)).toEqual([]);
             const calls = native.calls;
             corpus[variant][name] = {
-              calls: JSON.parse(JSON.stringify(calls)),
+              // napi reads only these fields of a task
+              calls: JSON.parse(
+                JSON.stringify(calls, (_, v) =>
+                  v?.target && v.id ? { id: v.id, hash: v.hash } : v
+                )
+              ),
               js,
             };
           }
@@ -298,12 +310,9 @@ async function make0(js: boolean, kind: Kind, p: any): Promise<Made> {
               p.tasks,
               p.args
             )
-          : new rustStatic.RustTerminalOutputLifeCycle(
+          : rustStatic.createRustTerminalOutputLifeCycle(
               createNativeOutput('runOne', p),
-              'runOne',
-              p.tasks,
-              p.projectNames,
-              p.args
+              'runOne'
             ),
       };
     case 'staticMany':
@@ -315,32 +324,27 @@ async function make0(js: boolean, kind: Kind, p: any): Promise<Made> {
               p.args,
               p.overrides
             )
-          : new rustStatic.RustTerminalOutputLifeCycle(
+          : rustStatic.createRustTerminalOutputLifeCycle(
               createNativeOutput('runMany', p),
-              'runMany',
-              p.tasks,
-              p.projectNames,
-              p.args
+              'runMany'
             ),
       };
     case 'summary':
       return {
         lc: js
           ? new summary.SummaryTerminalOutputLifeCycle(p.tasks)
-          : new rustStatic.RustTerminalOutputLifeCycle(
+          : rustStatic.createRustTerminalOutputLifeCycle(
               createNativeOutput('summary', p),
-              'summary',
-              p.tasks
+              'summary'
             ),
       };
     case 'invoke':
       return {
         lc: js
           ? new invoke.InvokeRunnerTerminalOutputLifeCycle(p.tasks)
-          : new rustStatic.RustTerminalOutputLifeCycle(
+          : rustStatic.createRustTerminalOutputLifeCycle(
               createNativeOutput('invokeRunner', p),
-              'invokeRunner',
-              p.tasks
+              'invokeRunner'
             ),
       };
     case 'dynOne':

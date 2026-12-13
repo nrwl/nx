@@ -30,6 +30,7 @@ import {
   flushTerminal,
   silenceTerminal,
   taskGraphReference,
+  TuiSummary,
 } from '../native';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
 import { ultracacheEligibilityOptions } from '../ultracache/overrides';
@@ -72,7 +73,6 @@ import {
   printFlakyTasksMessage,
   setNativeFlakyTasks,
 } from './life-cycles/task-history-life-cycle';
-import { RustTuiSummaryLifeCycle } from './life-cycles/rust-tui-summary-life-cycle';
 import {
   getExecutorForTask,
   hashTaskOverrides,
@@ -294,8 +294,7 @@ export class NativeTaskOrchestrator {
       },
       (call) => this.host(call),
       this.tui,
-      findLifeCycle(this.options.lifeCycle, RustTuiSummaryLifeCycle)?.native ??
-        null
+      findLifeCycle(this.options.lifeCycle, TuiSummary)
     );
     // Not `this`: the source outlives the run until the next one replaces it
     const native = this.native;

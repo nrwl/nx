@@ -535,8 +535,11 @@ pub struct OutputSettings {
     pub run_one: bool,
     /// Run-one's target
     pub target: Option<String>,
-    /// `formatTargetsAndProjects`' text, for dynamic output
+    /// `formatTargetsAndProjects`' text, for dynamic output, and for run-one
+    /// and run-many static output with tasks
     pub targets: Option<String>,
+    /// `cacheDir`, where static output finds task logs
+    pub cache_dir: String,
     /// `overrides.verbose === true`
     pub verbose: bool,
     /// `args.parallel`, when an integer
@@ -604,6 +607,8 @@ pub(super) fn build_output(
             initiating_project: settings.initiating_project,
             override_lines: settings.override_lines,
             prints_full_output: settings.prints_full_output,
+            targets: settings.targets,
+            cache_dir: settings.cache_dir,
             grouping,
             colors: settings.colors,
         })?),

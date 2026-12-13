@@ -7,6 +7,7 @@ import {
   type TerminalOutput,
   type TuiSummary,
 } from '../../native';
+import { cacheDir } from '../../utils/cache-directory';
 import { isNxCloudUsed } from '../../utils/nx-cloud-utils';
 import { printsFullTaskOutput } from '../../utils/output';
 import { getLeafTasks } from '../task-graph-utils';
@@ -82,11 +83,14 @@ export function createNativeOutput<K extends NativeOutputKind>(
     runOne,
     target,
     targets:
-      kind !== 'dynamic'
-        ? undefined
-        : runOne
+      kind === 'dynamic'
+        ? runOne
           ? formatTargetsAndProjects([initiatingProject!], [target!], tasks)
-          : formatTargetsAndProjects(projectNames, args.targets, tasks),
+          : formatTargetsAndProjects(projectNames, args.targets, tasks)
+        : (kind === 'runOne' || kind === 'runMany') && tasks.length > 0
+          ? formatTargetsAndProjects(projectNames, args.targets, tasks)
+          : undefined,
+    cacheDir,
     verbose: overrides.verbose === true,
     parallel: Number.isInteger(args.parallel) ? args.parallel : undefined,
     viewLogs: !isStatic && !isNxCloudUsed(readNxJson()),
