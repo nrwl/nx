@@ -52,17 +52,23 @@ pub(super) fn read_env<'e>(
     env: &'e HashMap<String, String>,
     name: &str,
     case_insensitive: bool,
-) -> Option<&'e str> {
+) -> Result<Option<&'e str>, String> {
     if let Some(value) = env.get(name) {
-        return Some(value);
+        return Ok(Some(value));
     }
     if !case_insensitive {
-        return None;
+        return Ok(None);
     }
     let upper_name = name.to_uppercase();
-    env.iter()
-        .find(|(key, _)| key.to_uppercase() == upper_name)
-        .map(|(_, value)| value.as_str())
+    let mut found = env
+        .iter()
+        .filter(|(key, _)| key.to_uppercase() == upper_name);
+    match (found.next(), found.next()) {
+        (None, _) => Ok(None),
+        (Some((_, value)), None) => Ok(Some(value)),
+        // JS reads the first set, which a map doesn't keep
+        _ => Err(format!("The env spells {name} in more than one case")),
+    }
 }
 
 #[cfg(test)]
@@ -93,9 +99,17 @@ mod tests {
     #[test]
     fn reads_env_names_case_insensitively_on_request() {
         let env = HashMap::from([("Path".to_string(), "/bin".to_string())]);
-        assert_eq!(read_env(&env, "Path", false), Some("/bin"));
-        assert_eq!(read_env(&env, "PATH", false), None);
-        assert_eq!(read_env(&env, "PATH", true), Some("/bin"));
-        assert_eq!(read_env(&env, "HOME", true), None);
+        assert_eq!(read_env(&env, "Path", false), Ok(Some("/bin")));
+        assert_eq!(read_env(&env, "PATH", false), Ok(None));
+        assert_eq!(read_env(&env, "PATH", true), Ok(Some("/bin")));
+        assert_eq!(read_env(&env, "HOME", true), Ok(None));
+        let both = HashMap::from([
+            ("Path".to_string(), "/bin".to_string()),
+            ("path".to_string(), "/usr/bin".to_string()),
+        ]);
+        assert_eq!(
+            read_env(&both, "PATH", true),
+            Err("The env spells PATH in more than one case".into())
+        );
     }
 }

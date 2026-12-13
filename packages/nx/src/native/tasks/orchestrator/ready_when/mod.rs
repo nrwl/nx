@@ -246,7 +246,7 @@ pub struct Resolved {
     pub check: ResolvedCheck,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ReadyCheck {
     Url(String),
     /// `host` as written: [`NormalizedReadyWhen::to_probe_config`] resolves `local-ip`
@@ -261,6 +261,27 @@ pub enum ReadyCheck {
     },
     LogMatches(Vec<String>),
     Signal,
+}
+
+/// Prints how many env vars a command has, never their values
+impl std::fmt::Debug for ReadyCheck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Url(url) => f.debug_tuple("Url").field(url).finish(),
+            Self::Port { port, host } => f
+                .debug_struct("Port")
+                .field("port", port)
+                .field("host", host)
+                .finish(),
+            Self::Command { command, env } => f
+                .debug_struct("Command")
+                .field("command", command)
+                .field("env", &format_args!("{} vars", env.len()))
+                .finish(),
+            Self::LogMatches(patterns) => f.debug_tuple("LogMatches").field(patterns).finish(),
+            Self::Signal => f.write_str("Signal"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -293,7 +314,9 @@ pub fn resolve(
     let env = env.map_or(Env::Unknown, Env::Known);
     resolve_in(config, task_id, data, env).map_err(|e| match e {
         NormalizeError::Invalid(e) => e,
-        NormalizeError::Env(_) => unreachable!("only an env that failed to build fails to read"),
+        NormalizeError::Env(_) => {
+            unreachable!("only a built env fails to read, and callers pass none")
+        }
     })
 }
 
@@ -420,7 +443,7 @@ pub fn check(
 #[derive(Debug, PartialEq)]
 pub enum NormalizeError {
     Invalid(InvalidReadyWhen),
-    /// What building the env threw
+    /// What building the env threw, or why a name in it cannot be read
     Env(String),
 }
 
@@ -819,7 +842,7 @@ impl ReadyWhenScope<'_> {
         match self.resolver.env {
             Env::Unknown => Err(RenderError::EnvUnknown),
             Env::Failed(error) => Err(RenderError::EnvFailed(error.to_string())),
-            Env::Known(env) => Ok(read_env(env, name, cfg!(windows))),
+            Env::Known(env) => read_env(env, name, cfg!(windows)).map_err(RenderError::EnvFailed),
         }
     }
 
@@ -847,6 +870,18 @@ mod tests {
     use serde_json::json;
 
     const TASK: &str = "app:serve";
+
+    #[test]
+    fn a_command_check_s_debug_hides_its_env() {
+        let check = ReadyCheck::Command {
+            command: "curl".into(),
+            env: HashMap::from([("TOKEN".to_string(), "secret".to_string())]),
+        };
+        assert_eq!(
+            format!("{check:?}"),
+            r#"Command { command: "curl", env: 1 vars }"#
+        );
+    }
 
     #[test]
     fn only_a_signal_check_may_report_a_url() {
