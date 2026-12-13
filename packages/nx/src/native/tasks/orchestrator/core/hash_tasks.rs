@@ -149,9 +149,8 @@ impl Orchestrator {
             })
             .collect();
         blocking(move || details.record_details(rows)).await?;
-        for info in inputs {
-            self.host.task_inputs(info).await?;
-        }
+        futures::future::try_join_all(inputs.into_iter().map(|info| self.host.task_inputs(info)))
+            .await?;
         let mut st = self.state.borrow_mut();
         for (&t, hashed) in to_hash.iter().zip(hashed) {
             st.hashes[t] = Some(hashed.value);
