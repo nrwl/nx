@@ -489,6 +489,22 @@ fn a_server_whose_check_reads_an_env_it_cannot_build_fails_before_its_wait() {
 }
 
 #[test]
+fn a_server_whose_check_reads_an_env_rust_cannot_build_cannot_run() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = FakeHost {
+        ready_producers: HashMap::from([("serve".to_string(), vec!["elsewhere".to_string()])]),
+        producer_ready_whens: unread_producer("elsewhere", "The wait was reached."),
+        ..planned_server(
+            workspace.path(),
+            json!({ "url": "http://localhost:{env.PORT}" }),
+            r#"{ "command": "echo serving; sleep 30", "envFile": "~/.env" }"#,
+        )
+    };
+    let host = run_server(host, async |_, _| {});
+    assert_cannot_run(&host, "dotenv reads a leading ~ as the home directory");
+}
+
+#[test]
 fn a_waited_server_whose_check_fails_even_with_a_url_fails_before_its_wait() {
     let workspace = tempfile::tempdir().unwrap();
     let host = waiting_on_a_url_producer(
