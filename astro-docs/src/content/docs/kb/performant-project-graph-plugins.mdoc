@@ -6,7 +6,7 @@ topics:
   - 'Extending Nx'
 ---
 
-Your plugin's `createNodes` function runs every time Nx computes the project graph, which happens before _any_ task is restored from cache. If it does expensive work for every matching file, that cost is paid on every command (`nx build`, `nx graph`, even editor integrations), and it is paid by every developer and every CI machine. A plugin that recomputes everything from scratch is a common cause of slow graph creation, and the cost is magnified on Windows, where filesystem and process-spawn operations are significantly more expensive than on Linux or macOS.
+By default, your plugin's `createNodes` function runs every time Nx computes the project graph, which happens before _any_ task is restored from cache. With the experimental [`NX_PLUGIN_CACHE`](/docs/reference/environment-variables) set to `true`, Nx skips a call when nothing your plugin read has changed. If it does expensive work for every matching file, that cost is paid on every command (`nx build`, `nx graph`, even editor integrations), and it is paid by every developer and every CI machine. A plugin that recomputes everything from scratch is a common cause of slow graph creation, and the cost is magnified on Windows, where filesystem and process-spawn operations are significantly more expensive than on Linux or macOS.
 
 The patterns below are the ones the first-party Nx plugins use to keep graph creation fast. They assume you've already [created a plugin](/docs/kb/add-language-support) with a working `createNodes` function.
 
