@@ -24,7 +24,7 @@ import {
 import { consumeMessage, isPluginWorkerMessage } from './messaging';
 import { setPluginWorkerHostSocket } from './worker-streaming';
 
-import { appendFileSync, unlinkSync } from 'fs';
+import { unlinkSync } from 'fs';
 import { createServer } from 'net';
 import { startAnalytics } from '../../../analytics';
 import { applyDaemonEnvFromClient } from '../../../daemon/client/daemon-environment';
@@ -34,6 +34,7 @@ import { SOCKET_REFUSED_EXIT_CODE } from '../../../utils/socket-refused-exit-cod
 import { isSandbox } from '../../../utils/is-sandbox';
 import { ANALYTICS_INPUTS_ENV } from '../../../analytics/analytics-inputs';
 import { recordFieldReads } from './field-reads';
+import { traced } from './traced-call';
 import { REPO_KEY_ENV } from '../../../utils/workspace-id';
 import { PACKAGE_MANAGER_ENV } from '../../../utils/host-value';
 import '../../../utils/perf-logging';
@@ -104,53 +105,6 @@ function recordPluginEnvReads() {
   require('../../../devkit-exports');
   require('../../../devkit-internals');
   return recordEnvReads();
-}
-
-// The host attributes the reads between a call's markers to that call. Opened
-// write-only, so the tracer never records the marker writes as reads.
-function markTrace(kind: 'begin' | 'end', traceId: string | undefined) {
-  if (traceId && process.env.FSTRACE_OUT) {
-    appendFileSync(process.env.FSTRACE_OUT, `!${kind} ${traceId}\n`);
-  }
-}
-
-/**
- * Runs a graph hook between its trace markers, recording the environment it
- * reads on top of what loading read. With `bypassPluginCaches` the plugin's own
- * result caches are off for the call, so it reads every input.
- */
-async function traced<T>(
-  traceId: string | undefined,
-  bypassPluginCaches: boolean | undefined,
-  call: () => T | Promise<T>
-): Promise<{ result: T; envReads: EnvReads | undefined }> {
-  const pluginCaches = process.env.NX_CACHE_PROJECT_GRAPH;
-  if (bypassPluginCaches) {
-    process.env.NX_CACHE_PROJECT_GRAPH = 'false';
-  }
-  markTrace('begin', traceId);
-  const envRecorder = traceId ? recordEnvReads() : null;
-  try {
-    const result = await call();
-    const callEnvReads = envRecorder?.stop();
-    return {
-      result,
-      envReads: callEnvReads && {
-        names: [...(loadEnvReads?.names ?? []), ...callEnvReads.names],
-        all: !!loadEnvReads?.all || callEnvReads.all,
-      },
-    };
-  } finally {
-    envRecorder?.stop();
-    markTrace('end', traceId);
-    if (bypassPluginCaches) {
-      if (pluginCaches === undefined) {
-        delete process.env.NX_CACHE_PROJECT_GRAPH;
-      } else {
-        process.env.NX_CACHE_PROJECT_GRAPH = pluginCaches;
-      }
-    }
-  }
 }
 
 const socketPath = process.argv[2];
@@ -337,6 +291,7 @@ const server = createServer((socket) => {
               const { result, envReads } = await traced(
                 traceId,
                 bypassPluginCaches,
+                loadEnvReads,
                 () =>
                   requireHook(plugin, 'createNodes')[1](configFiles, context)
               );
@@ -352,6 +307,7 @@ const server = createServer((socket) => {
               const { result, envReads } = await traced(
                 traceId,
                 bypassPluginCaches,
+                loadEnvReads,
                 () =>
                   requireHook(
                     plugin,
@@ -375,6 +331,7 @@ const server = createServer((socket) => {
               const { result, envReads } = await traced(
                 traceId,
                 bypassPluginCaches,
+                loadEnvReads,
                 () => requireHook(plugin, 'createMetadata')(graph, context)
               );
               return { metadata: result, envReads, success: true as const };
