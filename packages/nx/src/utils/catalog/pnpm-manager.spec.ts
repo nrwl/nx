@@ -1064,4 +1064,101 @@ catalogs:
       `);
     });
   });
+
+  describe('grouped default catalog (catalog.entries)', () => {
+    const groupedWorkspace = `
+packages:
+  - 'apps/*'
+catalog:
+  unused: prune
+  mode: strict
+  entries:
+    react: ^18.0.0
+    lodash: ^4.17.21
+catalogs:
+  react17:
+    react: ^17.0.0
+`;
+
+    it('should read the entries of a grouped default catalog', () => {
+      tree.write('pnpm-workspace.yaml', groupedWorkspace);
+
+      const result = manager.getCatalogDefinitions(tree);
+
+      expect(result?.catalog).toStrictEqual({
+        react: '^18.0.0',
+        lodash: '^4.17.21',
+      });
+      expect(result?.catalogs).toStrictEqual({ react17: { react: '^17.0.0' } });
+    });
+
+    it('should resolve catalog: and catalog:default from catalog.entries', () => {
+      tree.write('pnpm-workspace.yaml', groupedWorkspace);
+
+      expect(manager.resolveCatalogReference(tree, 'react', 'catalog:')).toBe(
+        '^18.0.0'
+      );
+      expect(
+        manager.resolveCatalogReference(tree, 'lodash', 'catalog:default')
+      ).toBe('^4.17.21');
+      expect(
+        manager.resolveCatalogReference(tree, 'react', 'catalog:react17')
+      ).toBe('^17.0.0');
+    });
+
+    it('should validate references against catalog.entries', () => {
+      tree.write('pnpm-workspace.yaml', groupedWorkspace);
+
+      expect(() =>
+        manager.validateCatalogReference(tree, 'react', 'catalog:')
+      ).not.toThrow();
+      expect(() =>
+        manager.validateCatalogReference(tree, 'unused', 'catalog:')
+      ).toThrow(/Package "unused" not found/);
+    });
+
+    it('should return catalog: references for a package in catalog.entries', () => {
+      tree.write('pnpm-workspace.yaml', groupedWorkspace);
+
+      expect(
+        manager.getCatalogReferencesForPackage(tree, 'lodash')
+      ).toStrictEqual([{ catalogRef: 'catalog:', versionSpec: '^4.17.21' }]);
+    });
+
+    it('should keep a flat catalog with a package named entries as flat', () => {
+      tree.write(
+        'pnpm-workspace.yaml',
+        `
+catalog:
+  entries: ^1.0.0
+  react: ^18.0.0
+`
+      );
+
+      expect(manager.getCatalogDefinitions(tree)?.catalog).toStrictEqual({
+        entries: '^1.0.0',
+        react: '^18.0.0',
+      });
+    });
+
+    it('should update versions inside catalog.entries', () => {
+      tree.write('pnpm-workspace.yaml', groupedWorkspace);
+
+      manager.updateCatalogVersions(tree, [
+        { packageName: 'react', version: '^18.3.0' },
+        { packageName: 'zod', version: '^4.0.0', catalogName: 'default' },
+      ]);
+
+      const result = load(tree.read('pnpm-workspace.yaml', 'utf-8'));
+      expect(result.catalog).toStrictEqual({
+        unused: 'prune',
+        mode: 'strict',
+        entries: {
+          react: '^18.3.0',
+          lodash: '^4.17.21',
+          zod: '^4.0.0',
+        },
+      });
+    });
+  });
 });

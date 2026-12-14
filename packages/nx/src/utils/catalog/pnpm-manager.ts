@@ -5,6 +5,7 @@ import {
   type CatalogManager,
 } from './manager';
 import {
+  isGroupedDefaultCatalog,
   readCatalogDefinitions,
   updateCatalogVersionsInFile,
 } from './manager-utils';
@@ -50,11 +51,15 @@ export class PnpmCatalogManager implements CatalogManager {
   }
 
   getCatalogDefinitions(treeOrRoot: Tree | string): CatalogDefinitions | null {
-    return readCatalogDefinitions(
+    const definitions = readCatalogDefinitions(
       PNPM_WORKSPACE_FILENAME,
       treeOrRoot,
       this.definitionsByRoot
     );
+    if (!isGroupedDefaultCatalog(definitions?.catalog)) {
+      return definitions;
+    }
+    return { ...definitions, catalog: definitions.catalog.entries };
   }
 
   resolveCatalogReference(
@@ -223,6 +228,8 @@ export class PnpmCatalogManager implements CatalogManager {
       catalogName?: string;
     }>
   ): void {
-    updateCatalogVersionsInFile(PNPM_WORKSPACE_FILENAME, treeOrRoot, updates);
+    updateCatalogVersionsInFile(PNPM_WORKSPACE_FILENAME, treeOrRoot, updates, {
+      groupedDefaultCatalog: true,
+    });
   }
 }
