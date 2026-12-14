@@ -112,7 +112,7 @@ interface Fingerprints {
 export interface CallTrace {
   reads: string[];
   listings: string[];
-  /** Paths it checked for with `stat` or `access`. */
+  /** Paths it checked with `stat`, `access` or `readlink`. */
   probes: string[];
   writes: string[];
   /** Whether it started a child process, whose environment reads go untraced. */

@@ -6,6 +6,8 @@ import { CreateNodesCache } from './evaluation-cache';
 import { IsolatedPlugin } from './isolated-plugin';
 
 const mocks = vi.hoisted(() => ({
+  stamp: 0n,
+  stampAtSpawn: 0n,
   tracing: true,
   carry: true,
   loadStore: vi.fn(),
@@ -54,7 +56,7 @@ vi.mock('./evaluation-cache', async (importOriginal) => {
   };
   return {
     ...(await importOriginal<typeof import('./evaluation-cache')>()),
-    startStamp: () => 1n,
+    startStamp: () => ++mocks.stamp,
     readLoadTrace: () => trace,
     readCallTrace: () => trace,
     LoadResultCache: class {
@@ -151,7 +153,10 @@ describe('IsolatedPlugin caches', () => {
       unref: () => {},
       kill: () => true,
     });
-    vi.mocked(spawn).mockReturnValue(worker as any);
+    vi.mocked(spawn).mockImplementation(() => {
+      mocks.stampAtSpawn = mocks.stamp;
+      return worker as any;
+    });
     vi.mocked(waitForSocketConnection).mockResolvedValue(
       Object.assign(new PassThrough(), {
         unref: () => {},
@@ -210,9 +215,10 @@ describe('IsolatedPlugin caches', () => {
       workspaceRoot: '/root',
     } as any);
 
-    expect(mocks.evaluationStore.mock.calls[0][3]).toMatchObject({
-      loadStartedNs: 1n,
-    });
+    const [, , , call, callStartedNs] = mocks.evaluationStore.mock.calls[0];
+    expect(call.loadStartedNs).toBeDefined();
+    expect(call.loadStartedNs).toBeLessThanOrEqual(mocks.stampAtSpawn);
+    expect(call.loadStartedNs).toBeLessThan(callStartedNs);
   });
 
   describe('a createNodes call', () => {
