@@ -16,6 +16,7 @@
 #include <mach-o/dyld.h>
 #include <mach-o/fat.h>
 #include <mach-o/loader.h>
+#include <paths.h>
 #include <spawn.h>
 #include <stdarg.h>
 #include <stdatomic.h>
@@ -418,27 +419,6 @@ static char **carry_env(char *const envp[]) {
   return out;
 }
 
-// Searches PATH in order, where an empty entry, including a leading or trailing `:`, is the
-// current directory. An empty PATH is left to libc. Each candidate is logged as checked, so a
-// tool added earlier on PATH is a change.
-static int resolve_in_path(const char *file, char *out, size_t n) {
-  if (strchr(file, '/')) return snprintf(out, n, "%s", file) > 0;
-  const char *path = getenv("PATH");
-  if (!path) path = "/usr/bin:/bin";
-  if (!*path) return 0;
-  for (;;) {
-    const char *colon = strchr(path, ':');
-    size_t len = colon ? (size_t)(colon - path) : strlen(path);
-    int w = len ? snprintf(out, n, "%.*s/%s", (int)len, path, file) : snprintf(out, n, "./%s", file);
-    if (w > 0 && (size_t)w < n) {
-      record_as("!probe ", AT_FDCWD, out);
-      if (access(out, X_OK) == 0) return 1;
-    }
-    if (!colon) return 0;
-    path = colon + 1;
-  }
-}
-
 static int my_execve(const char *path, char *const argv[], char *const envp[]) {
   record_exec(path);
   // execvp tries each PATH candidate here, so one that fails is logged as checked too.
@@ -473,17 +453,69 @@ static int my_posix_spawn(pid_t *pid, const char *path, const posix_spawn_file_a
 }
 
 // posix_spawnp reaches posix_spawn inside libsystem_kernel, where interposing does not
-// apply, so it is resolved here and routed through the same path.
+// apply, so its PATH search is repeated here, following libc's posix_spawnp, and each
+// candidate goes through the same path. Each is logged as checked, so a tool added earlier on
+// PATH is a change.
 static int spawnp_resolved(pid_t *pid, const char *file, const posix_spawn_file_actions_t *fa,
                            const posix_spawnattr_t *attr, char *const argv[], char *const envp[]) {
-  char path[PATH_MAX];
-  if (!resolve_in_path(file, path, sizeof path)) {
-    char **env = carry_env(envp);
-    int r = posix_spawnp(pid, file, fa, attr, argv, env);
-    free(env);
-    return r;
+  char buf[PATH_MAX];
+  const char *bp = file, *op = NULL;
+  int searching = !strchr(file, '/');
+  if (searching) {
+    if (!*file) return ENOENT;
+    op = getenv("PATH");
+    if (!op) op = _PATH_DEFPATH;
+    bp = buf;
   }
-  return spawn_resolved(pid, path, fa, attr, argv, envp);
+  size_t ln = strlen(file);
+  int eacces = 0;
+  for (;;) {
+    if (searching) {
+      if (!op) return eacces ? EACCES : ENOENT;
+      const char *np = strchr(op, ':');
+      if (!np) np = op + strlen(op);
+      // An empty entry, including a leading or trailing `:`, is the current directory.
+      const char *dir = np == op ? "." : op;
+      size_t lp = np == op ? 1 : (size_t)(np - op);
+      op = *np ? np + 1 : NULL;
+      if (lp + ln + 2 > sizeof buf) return ENAMETOOLONG;
+      memcpy(buf, dir, lp);
+      buf[lp] = '/';
+      memcpy(buf + lp + 1, file, ln + 1);
+    }
+    record_as("!probe ", AT_FDCWD, bp);
+    int err = spawn_resolved(pid, bp, fa, attr, argv, envp);
+    struct stat sb;
+    switch (err) {
+      case 0:
+      case E2BIG:
+      case ENOMEM:
+      case ETXTBSY:
+        return err;
+      case ELOOP:
+      case ENAMETOOLONG:
+      case ENOENT:
+      case ENOTDIR:
+        break;
+      case ENOEXEC: {
+        size_t argc = argc_of(argv);
+        char **sh = calloc(argc + 2 > 3 ? argc + 2 : 3, sizeof *sh);
+        if (!sh) return err;
+        sh[0] = argc ? argv[0] : "sh";
+        sh[1] = (char *)bp;
+        if (argc) memcpy(sh + 2, argv + 1, argc * sizeof *sh);
+        err = spawn_resolved(pid, _PATH_BSHELL, fa, attr, sh, envp);
+        free(sh);
+        return err;
+      }
+      default:
+        // EACCES may be a directory or a non-executable file the search skips.
+        if (stat(bp, &sb) != 0) break;
+        if (err != EACCES) return err;
+        eacces = 1;
+    }
+    if (!searching) return err;
+  }
 }
 
 static int my_posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t *fa,
