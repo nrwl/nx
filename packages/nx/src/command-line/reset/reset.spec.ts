@@ -99,6 +99,19 @@ describe('nx reset', () => {
     expect(exit).not.toHaveBeenCalled();
   });
 
+  it('keeps the Nx Cloud cleanup out of the CLI usage analytics', async () => {
+    delete process.env.NX_CLOUD_DISABLE_ANALYTICS;
+    let duringCleanup: string | undefined;
+    invoke.mockImplementation(async () => {
+      duringCleanup = process.env.NX_CLOUD_DISABLE_ANALYTICS;
+    });
+
+    await resetHandler({});
+
+    expect(duringCleanup).toBe('true');
+    expect(process.env.NX_CLOUD_DISABLE_ANALYTICS).toBeUndefined();
+  });
+
   it('marks each finished step as a success', async () => {
     invoke.mockResolvedValue(undefined);
 
