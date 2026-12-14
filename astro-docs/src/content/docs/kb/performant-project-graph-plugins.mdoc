@@ -200,7 +200,7 @@ With the experimental `NX_PLUGIN_CACHE=true`, Nx reuses your results in a copy o
 Two patterns quietly dominate graph-creation time:
 
 - **Spawning a child process per file.** If your plugin shells out to a tool to read configuration, the process-startup cost is paid for every project and is especially expensive on Windows. Batch the work into a single invocation where possible, or read the configuration directly instead of shelling out.
-- **Heavy imports at module load.** Everything imported at the top of your plugin entry point is loaded every time Nx loads the plugin, even on a full cache hit. Keep top-level imports light and `await import(...)` heavy or rarely-used dependencies inside the code path that actually needs them.
+- **Heavy imports at module load.** Everything imported at the top of your plugin entry point is loaded every time Nx loads the plugin, even when your plugin's own cache answers every file. Keep top-level imports light and `await import(...)` heavy or rarely-used dependencies inside the code path that actually needs them.
 
 ## Declare your hooks in a plugin manifest
 
