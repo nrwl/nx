@@ -1,4 +1,5 @@
 import {
+  appendFileSync,
   chmodSync,
   cpSync,
   existsSync,
@@ -8,6 +9,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -27,6 +29,7 @@ vi.mock('node:fs', async (importOriginal) => {
   return {
     ...fs,
     readdirSync: vi.fn(fs.readdirSync),
+    readSync: vi.fn(fs.readSync),
     statSync: vi.fn(fs.statSync),
   };
 });
@@ -273,6 +276,51 @@ describe('readCallTrace', () => {
       resolve('/ws/plugin.config.json'),
       resolve('/ws/nx.json'),
     ]);
+  });
+
+  describe("one worker's log read across calls", () => {
+    let m: ReturnType<typeof markers>;
+    const append = (...lines: string[]) =>
+      appendFileSync(logPath, lines.map((l) => l + '\n').join(''));
+    beforeEach(() => {
+      m = markers();
+      write(workerScript, '/ws/plugin.js');
+    });
+
+    it('should give each call the load and its own reads', () => {
+      append('!begin a', '/ws/a.js', '!end a');
+      expect(readCallTrace(m, 'a')?.reads).toEqual(
+        [workerScript, '/ws/plugin.js', '/ws/a.js'].map((p) => resolve(p))
+      );
+
+      append('!begin b', '/ws/b.js', '!end b');
+      expect(readCallTrace(m, 'b')?.reads).toEqual(
+        [workerScript, '/ws/plugin.js', '/ws/b.js'].map((p) => resolve(p))
+      );
+    });
+
+    it('should wait for a line still being written', () => {
+      append('!begin a');
+      appendFileSync(logPath, '/ws/libs/a/conf');
+      expect(readCallTrace(m, 'a')).toBeNull();
+
+      append('ig.json', '!end a');
+      expect(readCallTrace(m, 'a')?.reads).toContain(
+        resolve('/ws/libs/a/config.json')
+      );
+    });
+
+    it('should read each part of the log once', () => {
+      vi.mocked(readSync).mockClear();
+      for (let i = 0; i < 50; i++) {
+        append(`!begin c${i}`, `/ws/libs/p${i}/project.json`, `!end c${i}`);
+        expect(readCallTrace(m, `c${i}`)).not.toBeNull();
+      }
+      const requested = vi
+        .mocked(readSync)
+        .mock.calls.reduce((sum, call) => sum + Number(call[3]), 0);
+      expect(requested).toBe(statSync(logPath).size);
+    });
   });
 
   it('should mark a call that started a child process', () => {

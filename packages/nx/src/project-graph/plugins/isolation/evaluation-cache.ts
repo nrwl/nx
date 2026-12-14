@@ -1,10 +1,13 @@
 import {
   type BigIntStats,
+  closeSync,
   existsSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
-  readFileSync,
+  readSync,
   readlinkSync,
   rmSync,
   statSync,
@@ -370,7 +373,12 @@ export function readCallTrace(
   markers: TraceMarkers,
   traceId: string
 ): CallTrace | null {
-  return readTrace(markers, traceId);
+  const log = traceLogOf(markers);
+  if (!log.advance()) return null;
+  const call = log.finished.get(traceId);
+  if (!call) return null;
+  log.finished.delete(traceId);
+  return log.traceOf(call);
 }
 
 /**
@@ -379,7 +387,8 @@ export function readCallTrace(
  * is already in the log.
  */
 export function readLoadTrace(markers: TraceMarkers): CallTrace | null {
-  return readTrace(markers, null);
+  const log = traceLogOf(markers);
+  return log.advance() ? log.traceOf(null) : null;
 }
 
 /**
@@ -405,104 +414,182 @@ function parentsLeftByDotDot(raw: string): string[] | null {
   return parents;
 }
 
-function readTrace(
-  markers: TraceMarkers,
-  traceId: string | null
-): CallTrace | null {
-  let lines: string[];
-  try {
-    lines = readFileSync(markers.logPath, 'utf8').split('\n');
-  } catch {
-    return null;
-  }
-  const reads = new Set<string>();
-  const listings = new Set<string>();
-  const probes = new Set<string>();
-  const writes = new Set<string>();
-  const loaded = new Set<string>();
-  let spawned = false;
-  // Reads before any call marker are the worker loading the plugin.
-  let phase: 'load' | 'other' | 'call' | 'done' = 'load';
-  const record = (into: Set<string>, path: string) => {
-    if (isNoise(path)) return;
-    into.add(path);
-    if (phase === 'load') loaded.add(path);
+interface TraceSpan {
+  reads: Set<string>;
+  listings: Set<string>;
+  probes: Set<string>;
+  writes: Set<string>;
+  spawned: boolean;
+  sawWorkerScript: boolean;
+  distrusted: boolean;
+}
+
+function newSpan(): TraceSpan {
+  return {
+    reads: new Set(),
+    listings: new Set(),
+    probes: new Set(),
+    writes: new Set(),
+    spawned: false,
+    sawWorkerScript: false,
+    distrusted: false,
   };
-  let sawWorkerScript = false;
-  for (const line of lines) {
-    if (!line) continue;
+}
+
+/** Finished calls kept for their caller to read. Older ones read as untraced. */
+const MAX_FINISHED_CALLS = 64;
+
+/**
+ * A worker's read log, parsed as it grows. The worker appends to it for its
+ * whole life, so each read parses only the complete lines added since the last.
+ */
+class TraceLog {
+  private offset = 0;
+  private load = newSpan();
+  private loadDone = false;
+  private readonly active = new Map<string, TraceSpan>();
+  readonly finished = new Map<string, TraceSpan>();
+
+  constructor(private readonly markers: TraceMarkers) {}
+
+  /** Parses what was appended since the last call. `false` when unreadable. */
+  advance(): boolean {
+    let fd: number;
+    try {
+      fd = openSync(this.markers.logPath, 'r');
+    } catch {
+      return false;
+    }
+    try {
+      const size = fstatSync(fd).size;
+      if (size <= this.offset) return true;
+      const bytes = Buffer.alloc(size - this.offset);
+      let filled = 0;
+      while (filled < bytes.length) {
+        const n = readSync(
+          fd,
+          bytes,
+          filled,
+          bytes.length - filled,
+          this.offset + filled
+        );
+        if (n === 0) break;
+        filled += n;
+      }
+      // A line still being written is left for the next read.
+      const end = bytes.lastIndexOf(0x0a, filled - 1);
+      if (end < 0) return true;
+      this.offset += end + 1;
+      for (const line of bytes.toString('utf8', 0, end).split('\n')) {
+        this.parse(line);
+      }
+      return true;
+    } catch {
+      return false;
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  /** The load plus `call`, or the load alone, or `null` when either is untrusted. */
+  traceOf(call: TraceSpan | null): CallTrace | null {
+    if (this.load.distrusted || call?.distrusted) return null;
+    if (!this.load.sawWorkerScript && !call?.sawWorkerScript) return null;
+    const union = (key: 'reads' | 'listings' | 'probes' | 'writes') => [
+      ...new Set([...this.load[key], ...(call?.[key] ?? [])]),
+    ];
+    return {
+      reads: union('reads'),
+      listings: union('listings'),
+      probes: union('probes'),
+      writes: union('writes'),
+      spawned: this.load.spawned || !!call?.spawned,
+      loaded: [...this.load.reads, ...this.load.listings, ...this.load.probes],
+    };
+  }
+
+  private parse(line: string): void {
+    if (!line) return;
     if (line.startsWith('!begin ')) {
-      if (traceId === null) break;
-      if (line === `!begin ${traceId}`) phase = 'call';
-      else if (phase === 'load') phase = 'other';
-      continue;
+      // Reads before any call marker are the worker loading the plugin.
+      this.loadDone = true;
+      this.active.set(line.slice(7), newSpan());
+      return;
     }
     if (line.startsWith('!end ')) {
-      if (line === `!end ${traceId}`) phase = 'done';
-      continue;
+      const id = line.slice(5);
+      const span = this.active.get(id);
+      if (span) {
+        this.active.delete(id);
+        this.finished.set(id, span);
+        if (this.finished.size > MAX_FINISHED_CALLS) {
+          this.finished.delete(this.finished.keys().next().value!);
+        }
+      }
+      return;
     }
-    if (phase !== 'load' && phase !== 'call') continue;
+    // A line belongs to the load, or to every call open when it was written.
+    const spans = this.loadDone ? [...this.active.values()] : [this.load];
+    if (spans.length === 0) return;
+    const distrust = (reason: string) => {
+      logger.verbose(`[plugin-evaluation-cache] untraced: ${reason}`);
+      for (const span of spans) span.distrusted = true;
+    };
+    const record = (key: 'reads' | 'listings' | 'probes', path: string) => {
+      if (isNoise(path)) return;
+      for (const span of spans) span[key].add(path);
+    };
     // A path that is not UTF-8 would be fingerprinted under the wrong name.
     if (line.includes('\uFFFD')) {
-      logger.verbose(
-        `[plugin-evaluation-cache] untraced: a logged path is not valid UTF-8`
-      );
-      return null;
+      return distrust('a logged path is not valid UTF-8');
     }
-    if (line.startsWith('!untraced ')) {
-      logger.verbose(`[plugin-evaluation-cache] untraced: ${line.slice(10)}`);
-      return null;
-    }
+    if (line.startsWith('!untraced ')) return distrust(line.slice(10));
     const parents = parentsLeftByDotDot(
       line.replace(/^!(list|probe|write|failed) /, '')
     );
     if (!parents) {
-      logger.verbose(
-        `[plugin-evaluation-cache] untraced: ${line} steps out of a symlink or a missing directory with ..`
+      return distrust(
+        `${line} steps out of a symlink or a missing directory with ..`
       );
-      return null;
     }
-    for (const parent of parents) record(probes, parent);
+    for (const parent of parents) record('probes', parent);
     if (line.startsWith('!failed ')) {
       const path = resolve(line.slice(8));
-      if (isNoise(path)) continue;
-      logger.verbose(
-        `[plugin-evaluation-cache] untraced: an open of ${path} failed for a reason no fingerprint covers`
+      if (isNoise(path)) return;
+      return distrust(
+        `an open of ${path} failed for a reason no fingerprint covers`
       );
-      return null;
     }
-    if (line.startsWith('!list ')) {
-      record(listings, resolve(line.slice(6)));
-      continue;
-    }
-    if (line.startsWith('!probe ')) {
-      record(probes, resolve(line.slice(7)));
-      continue;
-    }
+    if (line.startsWith('!list '))
+      return record('listings', resolve(line.slice(6)));
+    if (line.startsWith('!probe '))
+      return record('probes', resolve(line.slice(7)));
     if (line.startsWith('!write ')) {
       const path = resolve(line.slice(7));
-      if (!isNoise(path)) writes.add(path);
-      continue;
+      if (!isNoise(path)) for (const span of spans) span.writes.add(path);
+      return;
     }
     if (line.startsWith('!exec ')) {
-      spawned = true;
-      continue;
+      for (const span of spans) span.spawned = true;
+      return;
     }
     const path = resolve(line);
-    if (samePath(path, markers.workerScript)) sawWorkerScript = true;
-    record(reads, path);
+    if (samePath(path, this.markers.workerScript)) {
+      for (const span of spans) span.sawWorkerScript = true;
+    }
+    record('reads', path);
   }
-  const finished = traceId === null || phase === 'done';
-  return sawWorkerScript && finished
-    ? {
-        reads: [...reads],
-        listings: [...listings],
-        probes: [...probes],
-        writes: [...writes],
-        spawned,
-        loaded: [...loaded],
-      }
-    : null;
+}
+
+const traceLogs = new WeakMap<TraceMarkers, TraceLog>();
+
+function traceLogOf(markers: TraceMarkers): TraceLog {
+  let log = traceLogs.get(markers);
+  if (!log) {
+    log = new TraceLog(markers);
+    traceLogs.set(markers, log);
+  }
+  return log;
 }
 
 /**
