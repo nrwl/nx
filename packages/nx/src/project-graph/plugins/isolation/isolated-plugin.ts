@@ -7,6 +7,7 @@ import path = require('path');
 import type { PluginConfiguration } from '../../../config/nx-json';
 import type { ProjectGraph } from '../../../config/project-graph';
 import {
+  getDaemonClientEnvGeneration,
   getLiveClientBerryEnv,
   withTrustedBerryBinFolders,
 } from '../../../daemon/client/daemon-environment';
@@ -166,6 +167,8 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   private readTrace: TraceMarkers | null = null;
   /** When the traced worker started loading the plugin. */
   private loadStartedNs: bigint | null = null;
+  /** The daemon client env generation the worker's env matches. */
+  private workerEnvGeneration = 0;
   /**
    * Whether createNodes ran in the current worker for the graph being built, as
    * opposed to being answered from cache. A plugin whose `createDependencies`
@@ -297,6 +300,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
 
   private async spawnAndConnect(): Promise<LoadResultPayload> {
     const startedNs = isReadTracingEnabled() ? startStamp() : null;
+    const envGeneration = getDaemonClientEnvGeneration();
     const { worker, socket, readTrace } = await startPluginWorker(
       this.name,
       this.root,
@@ -310,6 +314,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     this.socket = socket;
     this.readTrace = readTrace;
     this.loadStartedNs = startedNs;
+    this.workerEnvGeneration = envGeneration;
 
     this.registerProcessMetrics();
 
@@ -354,7 +359,13 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       );
       this.dropReadTrace();
     }
-    if (this.loadCache && trace && envReads && startedNs) {
+    if (
+      this.loadCache &&
+      trace &&
+      envReads &&
+      startedNs &&
+      this.envHeldSince(envGeneration)
+    ) {
       try {
         this.loadCache.store(
           loadResult,
@@ -893,6 +904,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     const traceId = readTrace ? this.generateTxId(`${hook}Trace`) : undefined;
     const startedNs = readTrace ? startStamp() : null;
     const bypassPluginCaches = !!startedNs && firstEntry;
+    const envGeneration = getDaemonClientEnvGeneration();
     let stored = false;
     try {
       const result = await send({ traceId, bypassPluginCaches });
@@ -900,7 +912,20 @@ export class IsolatedPlugin implements LoadedNxPlugin {
         throw result.error;
       }
       const ok = result as Extract<R, { success: true }>;
-      if (store && readTrace && traceId && startedNs && ok.envReads) {
+      const envHeld = this.envHeldSince(envGeneration);
+      if (!envHeld && store && readTrace) {
+        logger.verbose(
+          `[isolated-plugin] not caching ${hook} results for "${this.name}": the environment changed while it ran`
+        );
+      }
+      if (
+        envHeld &&
+        store &&
+        readTrace &&
+        traceId &&
+        startedNs &&
+        ok.envReads
+      ) {
         try {
           const trace = readCallTrace(readTrace, traceId);
           if (trace) {
@@ -1058,6 +1083,17 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     this.shutdown();
   }
 
+  /**
+   * Whether the worker ran under the env a cache key hashes now: the daemon's
+   * env has not changed since `generation`, and the worker had it then.
+   */
+  private envHeldSince(generation: number): boolean {
+    return (
+      getDaemonClientEnvGeneration() === generation &&
+      this.workerEnvGeneration === generation
+    );
+  }
+
   async setWorkerEnv(env: Record<string, string>): Promise<void> {
     // A restart may have spawned under the previous client env but not yet
     // finished loading. Wait for that worker so it receives the update too.
@@ -1069,6 +1105,8 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     if (!this._alive) {
       return;
     }
+    // The update reaches the worker before any request sent after it.
+    this.workerEnvGeneration = getDaemonClientEnvGeneration();
     const result = await this.sendRequest('setWorkerEnv', env);
     if (result.success === false) {
       throw result.error;
