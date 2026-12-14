@@ -867,7 +867,7 @@ impl PluginHost {
         };
         let mut bytes = vec![0u8; HEADER_ROOM];
         bytes.push(message_pack::MESSAGE_PACK_MARKER);
-        message_pack::write(&mut bytes, &envelope)
+        message_pack::write_message(&mut bytes, &envelope)
             .map_err(|e| PluginHostError::Io(e.to_string()))?;
         Ok(Frame::new(bytes))
     }
