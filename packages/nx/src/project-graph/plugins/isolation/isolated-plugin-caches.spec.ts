@@ -50,6 +50,7 @@ vi.mock('./evaluation-cache', async (importOriginal) => {
     probes: [],
     writes: [],
     spawned: false,
+    loaded: [],
   };
   return {
     ...(await importOriginal<typeof import('./evaluation-cache')>()),
@@ -142,10 +143,7 @@ describe('IsolatedPlugin caches', () => {
     vi.clearAllMocks();
   });
 
-  it('still loads the plugin when its load result cannot be written', async () => {
-    mocks.loadStore.mockImplementation(() => {
-      throw new Error('ENOSPC: no space left on device');
-    });
+  function startWorker() {
     const worker = Object.assign(new EventEmitter(), {
       pid: 4242,
       stdout: new PassThrough(),
@@ -174,11 +172,47 @@ describe('IsolatedPlugin caches', () => {
     vi.spyOn(IsolatedPlugin.prototype as any, 'shutdown').mockReturnValue(
       undefined
     );
+  }
+
+  it('still loads the plugin when its load result cannot be written', async () => {
+    mocks.loadStore.mockImplementation(() => {
+      throw new Error('ENOSPC: no space left on device');
+    });
+    startWorker();
 
     const plugin = await IsolatedPlugin.load('test-plugin', '/root');
 
     expect(mocks.loadStore).toHaveBeenCalled();
     expect(plugin.name).toBe('test-plugin');
+  });
+
+  it("checks a call's load-time reads against when the worker started loading", async () => {
+    startWorker();
+    vi.spyOn(
+      IsolatedPlugin.prototype as any,
+      'sendLoadMessage'
+    ).mockResolvedValue({
+      name: 'test-plugin',
+      createNodesPattern: '**/config.js',
+      envReads: noEnv,
+    });
+    const plugin = await IsolatedPlugin.load('test-plugin', '/root');
+    vi.spyOn(plugin as any, 'ensureAlive').mockResolvedValue(undefined);
+    vi.spyOn(plugin as any, 'sendRequest').mockResolvedValue({
+      success: true,
+      result: [],
+      envReads: noEnv,
+    });
+    mocks.evaluationStore.mockResolvedValue(true);
+
+    await plugin.createNodes![1](['a/config.js'], {
+      nxJsonConfiguration: {},
+      workspaceRoot: '/root',
+    } as any);
+
+    expect(mocks.evaluationStore.mock.calls[0][3]).toMatchObject({
+      loadStartedNs: 1n,
+    });
   });
 
   describe('a createNodes call', () => {

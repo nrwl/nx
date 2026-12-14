@@ -44,7 +44,14 @@ vi.mock('./evaluation-cache', async (importOriginal) => ({
   startStamp: () => 1n,
   readLoadTrace: () =>
     mocks.loadTraced
-      ? { reads: [], listings: [], probes: [], writes: [], spawned: false }
+      ? {
+          reads: [],
+          listings: [],
+          probes: [],
+          writes: [],
+          spawned: false,
+          loaded: [],
+        }
       : null,
   LoadResultCache: class {
     lookup() {

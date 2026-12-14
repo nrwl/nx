@@ -76,6 +76,7 @@ const reads = (files: string[], probes: string[] = []) => ({
   probes,
   writes: [],
   spawned: false,
+  loaded: [],
   env: noEnv,
 });
 
@@ -149,6 +150,7 @@ describe('readCallTrace', () => {
       probes: [],
       writes: [],
       spawned: false,
+      loaded: [workerScript],
     });
   });
 
@@ -166,6 +168,7 @@ describe('readCallTrace', () => {
       probes: [],
       writes: [resolve('/ws/tmp.mjs')],
       spawned: false,
+      loaded: [workerScript],
     });
   });
 
@@ -201,6 +204,7 @@ describe('readCallTrace', () => {
       probes: [resolve('/ws/pnpm-workspace.yaml')],
       writes: [],
       spawned: false,
+      loaded: [workerScript],
     });
   });
 
@@ -237,6 +241,7 @@ describe('readCallTrace', () => {
         probes: [join(dir, 'real'), join(dir, 'other')],
         writes: [],
         spawned: true,
+        loaded: [workerScript],
       });
     }
   );
@@ -254,6 +259,22 @@ describe('readCallTrace', () => {
     }
   );
 
+  it('should list what the worker touched while loading as loaded', () => {
+    write(
+      workerScript,
+      '/ws/plugin.config.json',
+      '!probe /ws/nx.json',
+      '!begin a',
+      '/ws/libs/a.js',
+      '!end a'
+    );
+    expect(readCallTrace(markers(), 'a')?.loaded).toEqual([
+      workerScript,
+      resolve('/ws/plugin.config.json'),
+      resolve('/ws/nx.json'),
+    ]);
+  });
+
   it('should mark a call that started a child process', () => {
     write(workerScript, '!begin a', '!exec /usr/bin/mvn', '!end a');
     expect(readCallTrace(markers(), 'a')).toEqual({
@@ -262,6 +283,7 @@ describe('readCallTrace', () => {
       probes: [],
       writes: [],
       spawned: true,
+      loaded: [workerScript],
     });
   });
 
@@ -488,6 +510,7 @@ describe('CreateNodesCache', () => {
     probes,
     writes,
     spawned: false,
+    loaded: [],
     env: noEnv,
   });
   let cache: CreateNodesCache;
@@ -751,6 +774,56 @@ describe('CreateNodesCache', () => {
     } finally {
       vi.mocked(statSync).mockImplementation(real);
     }
+  });
+
+  describe('with inputs the worker read while loading', () => {
+    // `a` changes after the worker loaded it and before the call started.
+    const editedBetweenLoadAndCall = async () => {
+      const loadStartedNs = startStamp()!;
+      writeFileSync(a, 'edited after the worker read it');
+      return { loadStartedNs, callStartedNs: await stampAfter(a) };
+    };
+
+    it('should not store when one changed after the load started', async () => {
+      const { loadStartedNs, callStartedNs } = await editedBetweenLoadAndCall();
+      expect(
+        await cache.store(
+          configFiles,
+          context,
+          [...results],
+          { ...t([a, b]), loaded: [a], loadStartedNs },
+          callStartedNs,
+          true
+        )
+      ).toBe(false);
+    });
+
+    it('should store when only an input read by the call itself changed before it', async () => {
+      const { loadStartedNs, callStartedNs } = await editedBetweenLoadAndCall();
+      expect(
+        await cache.store(
+          configFiles,
+          context,
+          [...results],
+          { ...t([a, b]), loaded: [b], loadStartedNs },
+          callStartedNs,
+          true
+        )
+      ).toBe(true);
+    });
+
+    it('should not store without the time the load started', async () => {
+      expect(
+        await cache.store(
+          configFiles,
+          context,
+          [...results],
+          { ...t([a, b]), loaded: [a] },
+          later(),
+          true
+        )
+      ).toBe(false);
+    });
   });
 
   it('should not store when an input is edited between its stat and its hash', async () => {
@@ -1123,7 +1196,7 @@ describe('CreateNodesCache', () => {
         configFiles,
         context,
         [...results],
-        { ...trace, env: noEnv },
+        { ...trace, env: noEnv, loadStartedNs: later() },
         later(),
         true
       );

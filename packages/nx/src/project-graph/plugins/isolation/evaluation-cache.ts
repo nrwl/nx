@@ -117,11 +117,15 @@ export interface CallTrace {
   writes: string[];
   /** Whether it started a child process, whose environment reads go untraced. */
   spawned: boolean;
+  /** Paths the worker read, listed or probed while loading the plugin. */
+  loaded: string[];
 }
 
 /** A traced call's file activity and the environment variables it read. */
 export interface CallReads extends CallTrace {
   env: EnvReads;
+  /** When the worker started loading, which the paths in `loaded` date from. */
+  loadStartedNs?: bigint;
 }
 
 export interface TraceMarkers {
@@ -415,9 +419,15 @@ function readTrace(
   const listings = new Set<string>();
   const probes = new Set<string>();
   const writes = new Set<string>();
+  const loaded = new Set<string>();
   let spawned = false;
   // Reads before any call marker are the worker loading the plugin.
   let phase: 'load' | 'other' | 'call' | 'done' = 'load';
+  const record = (into: Set<string>, path: string) => {
+    if (isNoise(path)) return;
+    into.add(path);
+    if (phase === 'load') loaded.add(path);
+  };
   let sawWorkerScript = false;
   for (const line of lines) {
     if (!line) continue;
@@ -452,7 +462,7 @@ function readTrace(
       );
       return null;
     }
-    for (const parent of parents) if (!isNoise(parent)) probes.add(parent);
+    for (const parent of parents) record(probes, parent);
     if (line.startsWith('!failed ')) {
       const path = resolve(line.slice(8));
       if (isNoise(path)) continue;
@@ -462,13 +472,11 @@ function readTrace(
       return null;
     }
     if (line.startsWith('!list ')) {
-      const dir = resolve(line.slice(6));
-      if (!isNoise(dir)) listings.add(dir);
+      record(listings, resolve(line.slice(6)));
       continue;
     }
     if (line.startsWith('!probe ')) {
-      const path = resolve(line.slice(7));
-      if (!isNoise(path)) probes.add(path);
+      record(probes, resolve(line.slice(7)));
       continue;
     }
     if (line.startsWith('!write ')) {
@@ -482,7 +490,7 @@ function readTrace(
     }
     const path = resolve(line);
     if (samePath(path, markers.workerScript)) sawWorkerScript = true;
-    if (!isNoise(path)) reads.add(path);
+    record(reads, path);
   }
   const finished = traceId === null || phase === 'done';
   return sawWorkerScript && finished
@@ -492,6 +500,7 @@ function readTrace(
         probes: [...probes],
         writes: [...writes],
         spawned,
+        loaded: [...loaded],
       }
     : null;
 }
@@ -623,9 +632,9 @@ function restatted(
 }
 
 /**
- * Fingerprints what a traced run read, listed and probed, or `null` when any of
- * it changed at or after `startedNs`, because the run may have seen either
- * version.
+ * Fingerprints what a traced run read, listed and probed, or `null` when any
+ * path changed at or after `startedOf(path)`, the time the run could first
+ * have seen it, because the run may have seen either version.
  */
 function fingerprintTrace(
   plugin: string,
@@ -633,7 +642,7 @@ function fingerprintTrace(
   dirs: Iterable<string>,
   probed: Iterable<string>,
   written: ReadonlySet<string>,
-  startedNs: bigint,
+  startedOf: (path: string) => bigint,
   previous?: Fingerprints | null
 ): Fingerprints | null {
   // A file whose stat matches the previous entry keeps its portable part.
@@ -644,14 +653,16 @@ function fingerprintTrace(
     );
     return null;
   };
-  const changedDuringCall = (s: BigIntStats) =>
-    s.mtimeNs >= startedNs || (ownCtime(s) ?? 0n) >= startedNs;
+  const changedDuringCall = (path: string, s: BigIntStats) => {
+    const startedNs = startedOf(path);
+    return s.mtimeNs >= startedNs || (ownCtime(s) ?? 0n) >= startedNs;
+  };
 
   // Creating or removing a path touches its nearest surviving ancestor.
   const addedOrRemovedDuringCall = (path: string): boolean => {
     for (let dir = dirname(path); ; dir = dirname(dir)) {
       try {
-        return changedDuringCall(statSync(dir, { bigint: true }));
+        return changedDuringCall(path, statSync(dir, { bigint: true }));
       } catch {
         if (dirname(dir) === dir) return false;
       }
@@ -680,7 +691,7 @@ function fingerprintTrace(
         if (!isUnder(path, workspaceDataDirectory)) listed.add(path);
         continue;
       }
-      if (changedDuringCall(s)) return changed(path);
+      if (changedDuringCall(path, s)) return changed(path);
       const stat = describe(s);
       const before = known.get(toStored(path));
       if (before?.startsWith(`${stat}|`)) {
@@ -707,7 +718,7 @@ function fingerprintTrace(
     // Fingerprint before stat, so an entry added in between moves the mtime.
     const fp = listingFingerprint(dir);
     try {
-      if (changedDuringCall(statSync(dir, { bigint: true })))
+      if (changedDuringCall(dir, statSync(dir, { bigint: true })))
         return changed(dir);
     } catch {
       if (addedOrRemovedDuringCall(dir)) return changed(dir);
@@ -793,7 +804,7 @@ export class LoadResultCache<T> {
       call.listings.filter((d) => !isUnder(d, workspaceDataDirectory)),
       call.probes.filter((p) => !isPluginCache(p)),
       new Set(call.writes),
-      startedNs,
+      () => startedNs,
       this.read()
     );
     if (!fingerprints) return;
@@ -1047,13 +1058,24 @@ class HookCache<T, Extra extends object = object> {
     }
     for (const [dir] of previous?.listings ?? []) dirs.add(fromStored(dir));
 
+    const { loadStartedNs } = call;
+    if (call.loaded.length && loadStartedNs === undefined) {
+      logger.verbose(
+        `[plugin-evaluation-cache] not caching ${this.plugin}: the worker's load has no start time to check its reads against`
+      );
+      return null;
+    }
+    // The worker read these while loading, before the call started, and its
+    // result may come from what it kept of them.
+    const loaded = new Set(call.loaded);
     const fingerprints = fingerprintTrace(
       this.plugin,
       paths,
       dirs,
       probes,
       new Set(call.writes),
-      callStartedNs,
+      (path) =>
+        loaded.has(path) ? (loadStartedNs ?? callStartedNs) : callStartedNs,
       existing[0] ?? null
     );
     if (!fingerprints) return null;

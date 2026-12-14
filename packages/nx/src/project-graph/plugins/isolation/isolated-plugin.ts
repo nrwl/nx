@@ -164,6 +164,8 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   private lifecycle: PluginLifecycleManager | undefined;
   private workerHooks = new Set<Hook>();
   private readTrace: TraceMarkers | null = null;
+  /** When the traced worker started loading the plugin. */
+  private loadStartedNs: bigint | null = null;
   /**
    * Whether createNodes ran in the current worker for the graph being built, as
    * opposed to being answered from cache. A plugin whose `createDependencies`
@@ -294,7 +296,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   }
 
   private async spawnAndConnect(): Promise<LoadResultPayload> {
-    const startedNs = this.loadCache && startStamp();
+    const startedNs = isReadTracingEnabled() ? startStamp() : null;
     const { worker, socket, readTrace } = await startPluginWorker(
       this.name,
       this.root,
@@ -307,6 +309,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     this.worker = worker;
     this.socket = socket;
     this.readTrace = readTrace;
+    this.loadStartedNs = startedNs;
 
     this.registerProcessMetrics();
 
@@ -903,7 +906,11 @@ export class IsolatedPlugin implements LoadedNxPlugin {
           if (trace) {
             stored = await store(
               ok,
-              { ...trace, env: ok.envReads },
+              {
+                ...trace,
+                env: ok.envReads,
+                loadStartedNs: this.loadStartedNs ?? undefined,
+              },
               startedNs,
               bypassPluginCaches
             );
