@@ -2,6 +2,10 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { spawn } from 'child_process';
 import { waitForSocketConnection } from '../../../utils/wait-for-socket-connection';
+import {
+  applyDaemonEnvFromClient,
+  getDaemonClientEnvGeneration,
+} from '../../../daemon/client/daemon-environment';
 import { CreateNodesCache } from './evaluation-cache';
 import { IsolatedPlugin } from './isolated-plugin';
 
@@ -125,6 +129,7 @@ async function loadPlugin(hooks: object = {}): Promise<IsolatedPlugin> {
     'spawnAndConnect'
   ).mockImplementation(async function (this: any) {
     this.readTrace = { logPath: '/log', workerScript: '/worker.js' };
+    this.workerEnvGeneration = getDaemonClientEnvGeneration();
     return {
       name: 'test-plugin',
       createNodesPattern: '**/config.js',
@@ -568,6 +573,78 @@ describe('IsolatedPlugin caches', () => {
       expect(
         (plugin as any).sendRequest.mock.calls.map(([type]) => type)
       ).toEqual(['createNodes', 'createMetadata']);
+    });
+  });
+  describe('an environment change', () => {
+    const switchEnv = (value: string) =>
+      applyDaemonEnvFromClient({ ...process.env, PLUGIN_CACHE_SPEC: value });
+    const call = (plugin: IsolatedPlugin) =>
+      plugin.createNodes![1](['a/config.js'], {
+        nxJsonConfiguration: {},
+        workspaceRoot: '/root',
+      } as any);
+    const answer = { success: true, result: [], envReads: noEnv };
+
+    beforeEach(() => {
+      mocks.evaluationStore.mockResolvedValue(true);
+    });
+    afterEach(() => {
+      delete process.env.PLUGIN_CACHE_SPEC;
+    });
+
+    it('does not store a call the daemon env changed during', async () => {
+      const plugin = await loadPlugin();
+      vi.spyOn(plugin as any, 'sendRequest').mockImplementation(async () => {
+        switchEnv('during');
+        return answer;
+      });
+
+      await call(plugin);
+
+      expect(mocks.evaluationStore).not.toHaveBeenCalled();
+    });
+
+    it('does not store a call the daemon env changed during and back', async () => {
+      switchEnv('before');
+      const plugin = await loadPlugin();
+      vi.spyOn(plugin as any, 'sendRequest').mockImplementation(async () => {
+        switchEnv('during');
+        switchEnv('before');
+        return answer;
+      });
+
+      await call(plugin);
+
+      expect(mocks.evaluationStore).not.toHaveBeenCalled();
+    });
+
+    it('does not store a call sent before the worker got the new env', async () => {
+      const plugin = await loadPlugin();
+      vi.spyOn(plugin as any, 'sendRequest').mockResolvedValue(answer);
+      switchEnv('changed');
+
+      await call(plugin);
+      expect(mocks.evaluationStore).not.toHaveBeenCalled();
+
+      (plugin as any)._alive = true;
+      await plugin.setWorkerEnv({ PLUGIN_CACHE_SPEC: 'changed' });
+      await call(plugin);
+      expect(mocks.evaluationStore).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not store a load the daemon env changed during', async () => {
+      startWorker();
+      vi.spyOn(
+        IsolatedPlugin.prototype as any,
+        'sendLoadMessage'
+      ).mockImplementation(async () => {
+        switchEnv('during load');
+        return { name: 'test-plugin', envReads: noEnv };
+      });
+
+      await IsolatedPlugin.load('test-plugin', '/root');
+
+      expect(mocks.loadStore).not.toHaveBeenCalled();
     });
   });
 });
