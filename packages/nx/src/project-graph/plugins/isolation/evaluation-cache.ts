@@ -738,6 +738,42 @@ function fingerprintTrace(
 }
 
 /**
+ * A path the previous entry recorded that this call did not touch and that has
+ * changed since, or `null`. The call may have answered from what the worker
+ * kept of the old version, such as a module `require` cached.
+ */
+function changedCarriedInput(
+  previous: Fingerprints,
+  call: CallTrace,
+  now: Fingerprints
+): string | null {
+  const touched = new Set(
+    [...call.reads, ...call.listings, ...call.probes, ...call.writes].map(
+      toStored
+    )
+  );
+  const content = (fp: string) => fp.slice(fp.indexOf('|') + 1);
+  const carried = <F extends string>(
+    before: Array<[string, F]>,
+    after: Array<[string, F]>,
+    same: (a: F, b: F) => boolean
+  ) => {
+    const current = new Map(after);
+    for (const [path, fp] of before) {
+      if (touched.has(path)) continue;
+      const fpNow = current.get(path);
+      if (fpNow === undefined || !same(fp, fpNow)) return path;
+    }
+    return null;
+  };
+  return (
+    carried(previous.inputs, now.inputs, (a, b) => content(a) === content(b)) ??
+    carried(previous.listings, now.listings, (a, b) => a === b) ??
+    carried(previous.probes, now.probes, (a, b) => a === b)
+  );
+}
+
+/**
  * Saves the new stats a hit took on. A hit is valid without them, so a failed
  * write only costs later lookups: the portable check again, or a miss if the
  * write left the file cut short.
@@ -1079,6 +1115,13 @@ class HookCache<T, Extra extends object = object> {
       existing[0] ?? null
     );
     if (!fingerprints) return null;
+    const stale = previous && changedCarriedInput(previous, call, fingerprints);
+    if (stale) {
+      logger.verbose(
+        `[plugin-evaluation-cache] not caching ${this.plugin}: ${stale} changed, and the call answered without reading it again`
+      );
+      return null;
+    }
     const env = mergeEnvReads(previous?.env, envOf(call));
     const entry: HookEntry = {
       key: this.key(scope, env),
