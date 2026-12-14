@@ -1205,6 +1205,67 @@ describe('CreateNodesCache', () => {
       expect(cache.canCarryForward()).toBe(true);
     });
 
+    describe('an input the call did not read again', () => {
+      const store = (
+        call: ReturnType<typeof t>,
+        startedNs: bigint,
+        bypassed: boolean
+      ) =>
+        cache.store(
+          configFiles,
+          context,
+          [...results],
+          call,
+          startedNs,
+          bypassed
+        );
+
+      it('should not store once it changed, since the worker may hold the old version', async () => {
+        expect(await store(t([a]), later(), true)).toBe(true);
+        writeFileSync(a, 'edited after the first call read it');
+
+        expect(await store(t([b]), await stampAfter(a), false)).toBe(false);
+      });
+
+      it('should store when the call read the changed input itself', async () => {
+        expect(await store(t([a]), later(), true)).toBe(true);
+        writeFileSync(a, 'edited after the first call read it');
+
+        expect(await store(t([a, b]), await stampAfter(a), false)).toBe(true);
+      });
+
+      it('should store while it is unchanged', async () => {
+        expect(await store(t([a]), later(), true)).toBe(true);
+
+        expect(await store(t([b]), later(), false)).toBe(true);
+      });
+
+      it('should not store once a listing it carries changed', async () => {
+        expect(await store(t([a], [dir]), later(), true)).toBe(true);
+        writeFileSync(join(dir, 'added.txt'), '');
+
+        expect(await store(t([a]), await stampAfter(dir), false)).toBe(false);
+      });
+
+      it('should not store once a path it checked for appeared', async () => {
+        const checked = join(dir, 'checked.json');
+        expect(await store(t([a], [], [], [checked]), later(), true)).toBe(
+          true
+        );
+        writeFileSync(checked, '{}');
+
+        expect(await store(t([a]), await stampAfter(dir), false)).toBe(false);
+      });
+
+      it('should store again from a call that reads everything after one went away', async () => {
+        expect(await store(t([a, b]), later(), true)).toBe(true);
+        rmSync(b);
+
+        expect(await store(t([a]), await stampAfter(dir), false)).toBe(false);
+        expect(await store(t([a]), later(), true)).toBe(true);
+      });
+    });
+
     const pluginCache = join(dataDir, 'vite-options.hash');
     beforeEach(() => writeFileSync(pluginCache, '{}'));
     afterEach(() => rmSync(pluginCache, { force: true }));
