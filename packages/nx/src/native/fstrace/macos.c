@@ -419,7 +419,8 @@ static char **carry_env(char *const envp[]) {
 }
 
 // Searches PATH in order, where an empty entry, including a leading or trailing `:`, is the
-// current directory. An empty PATH is left to libc.
+// current directory. An empty PATH is left to libc. Each candidate is logged as checked, so a
+// tool added earlier on PATH is a change.
 static int resolve_in_path(const char *file, char *out, size_t n) {
   if (strchr(file, '/')) return snprintf(out, n, "%s", file) > 0;
   const char *path = getenv("PATH");
@@ -429,7 +430,10 @@ static int resolve_in_path(const char *file, char *out, size_t n) {
     const char *colon = strchr(path, ':');
     size_t len = colon ? (size_t)(colon - path) : strlen(path);
     int w = len ? snprintf(out, n, "%.*s/%s", (int)len, path, file) : snprintf(out, n, "./%s", file);
-    if (w > 0 && (size_t)w < n && access(out, X_OK) == 0) return 1;
+    if (w > 0 && (size_t)w < n) {
+      record_as("!probe ", AT_FDCWD, out);
+      if (access(out, X_OK) == 0) return 1;
+    }
     if (!colon) return 0;
     path = colon + 1;
   }
@@ -437,6 +441,8 @@ static int resolve_in_path(const char *file, char *out, size_t n) {
 
 static int my_execve(const char *path, char *const argv[], char *const envp[]) {
   record_exec(path);
+  // execvp tries each PATH candidate here, so one that fails is logged as checked too.
+  record_as("!probe ", AT_FDCWD, path);
   exec_plan plan;
   int redirect = plan_exec(path, argv, &plan);
   char **env = carry_env(envp);
@@ -462,6 +468,7 @@ static int spawn_resolved(pid_t *pid, const char *path, const posix_spawn_file_a
 static int my_posix_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa,
                           const posix_spawnattr_t *attr, char *const argv[], char *const envp[]) {
   record_exec(path);
+  record_as("!probe ", AT_FDCWD, path);
   return spawn_resolved(pid, path, fa, attr, argv, envp);
 }
 
