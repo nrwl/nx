@@ -1,11 +1,11 @@
 use crate::ide::detection::{SupportedEditor, get_current_editor};
 use crate::utils::command::create_command;
-use napi::Error;
+use anyhow::{Result, anyhow};
 use tracing::{debug, trace};
 
 const NX_CONSOLE_EXTENSION_ID: &str = "nrwl.angular-console";
 
-fn is_nx_console_installed(command: &str) -> Result<bool, Error> {
+fn is_nx_console_installed(command: &str) -> Result<bool> {
     debug!(
         "Checking if Nx Console extension is installed with: {} --list-extensions",
         command
@@ -23,10 +23,7 @@ fn is_nx_console_installed(command: &str) -> Result<bool, Error> {
             }
             _ => {
                 debug!("Failed to execute command: {}", e);
-                return Err(Error::from_reason(format!(
-                    "Failed to run command '{}': {}",
-                    command, e
-                )));
+                return Err(anyhow!("Failed to run command '{}': {}", command, e));
             }
         },
     };
@@ -60,7 +57,7 @@ fn is_nx_console_installed(command: &str) -> Result<bool, Error> {
     Ok(false)
 }
 
-fn install_extension(command: &str) -> Result<bool, Error> {
+fn install_extension(command: &str) -> Result<bool> {
     debug!(
         "Attempting to install Nx Console extension with: {} --install-extension {}",
         command, NX_CONSOLE_EXTENSION_ID
@@ -82,10 +79,7 @@ fn install_extension(command: &str) -> Result<bool, Error> {
             }
             _ => {
                 debug!("Failed to execute command: {}", e);
-                return Err(Error::from_reason(format!(
-                    "Failed to run command '{}': {}",
-                    command, e
-                )));
+                return Err(anyhow!("Failed to run command '{}': {}", command, e));
             }
         },
     };
@@ -124,7 +118,6 @@ fn install_extension(command: &str) -> Result<bool, Error> {
     Ok(false)
 }
 
-#[napi]
 pub async fn can_install_nx_console() -> bool {
     let current_editor = get_current_editor();
     debug!("Detected editor: {:?}", current_editor);
@@ -132,7 +125,6 @@ pub async fn can_install_nx_console() -> bool {
     can_install_nx_console_for_editor(*current_editor).await
 }
 
-#[napi]
 pub async fn can_install_nx_console_for_editor(editor: SupportedEditor) -> bool {
     if let Some(command) = get_command_for_editor(&editor) {
         if let Ok(installed) = is_nx_console_installed(&command) {
@@ -145,7 +137,6 @@ pub async fn can_install_nx_console_for_editor(editor: SupportedEditor) -> bool 
     }
 }
 
-#[napi]
 pub async fn install_nx_console() -> bool {
     let current_editor = get_current_editor();
     debug!("Detected editor: {:?}", current_editor);
@@ -153,7 +144,6 @@ pub async fn install_nx_console() -> bool {
     return install_nx_console_for_editor(*current_editor).await;
 }
 
-#[napi]
 pub async fn install_nx_console_for_editor(editor: SupportedEditor) -> bool {
     if let Some(command) = get_command_for_editor(&editor) {
         debug!("Attempting to install Nx Console for {:?}", editor);
@@ -246,7 +236,6 @@ fn get_command_for_editor(editor: &SupportedEditor) -> Option<&'static str> {
     }
 }
 
-#[napi]
 pub async fn is_editor_installed(editor: SupportedEditor) -> bool {
     if let Some(command) = get_command_for_editor(&editor) {
         // Just check if the command exists and is executable
