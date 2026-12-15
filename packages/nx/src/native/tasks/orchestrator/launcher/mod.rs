@@ -1,8 +1,8 @@
-//! Runs the tasks the host planned: `nx:run-commands` on a pseudo terminal or
-//! as plain child processes, as `runCommands` does, and JS executors forked
-//! over pipes, on a pseudo terminal or writing their own output, as
-//! `forkProcessWithPrefixAndNotTTY`, `forkProcessWithPseudoTerminal` and
-//! `forkProcessDirectOutputCapture` do.
+//! Starts a planned task's processes, reads their output and stops them:
+//! `nx:run-commands` on a pseudo terminal or as plain child processes, as
+//! `runCommands` does, and JS executors forked over pipes, on a pseudo
+//! terminal or writing their own output, as `forkProcessWithPrefixAndNotTTY`,
+//! `forkProcessWithPseudoTerminal` and `forkProcessDirectOutputCapture` do.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -14,10 +14,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::FutureExt;
+use futures::future::LocalBoxFuture;
 use napi::Either;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::{mpsc, oneshot, watch};
 
+use crate::native::metrics::collector::TaskProcessRegistrar;
 use crate::native::profiler;
 use crate::native::pseudo_terminal::child_process::ChildProcess;
 use crate::native::pseudo_terminal::process_killer::{
@@ -29,17 +31,17 @@ use crate::native::pseudo_terminal::pseudo_terminal::{
 use crate::native::pseudo_terminal::utf8_carry::Utf8Carry;
 use crate::native::tasks::readiness::LogMatcher;
 use crate::native::terminal;
+use crate::native::tui::lifecycle::AppLifeCycle;
 
-use super::super::core::JsError;
-use super::super::core::Orchestrator;
-use super::super::graph::TaskIdx;
-use super::super::host::RunOutcome;
-use super::super::host::TaskStatus;
-use super::super::output::output_style::{self, CommandStyle, Prefixer};
+use super::core::JsError;
+use super::core::task_env::ProcessEnv;
+use super::graph::{IndexedTaskGraph, TaskIdx};
+use super::host::{Host, HostCalls, RunOutcome, TaskStatus};
+use super::output::output_style::{self, CommandStyle, Prefixer};
 use crate::native::tasks::orchestrator::output::paint;
 
 mod parallel;
-use super::{node_fork, plain_child};
+use super::process::{node_fork, plain_child};
 use parallel::ParallelChild;
 
 /// As `whenStdioClosed`: a descendant can hold the pipes open. JS waits on a
@@ -516,7 +518,95 @@ fn uses_pty(
         && (plan.ready_when.is_empty() || continuous)
 }
 
-impl Orchestrator {
+/// What the launcher reads of the run's options
+pub(in crate::native::tasks::orchestrator) struct LaunchConfig {
+    pub pty_supported: bool,
+    pub tui_enabled: bool,
+    pub color_supported: bool,
+    pub notify_task_pids: bool,
+    pub process_env: ProcessEnv,
+    pub tui: Option<AppLifeCycle>,
+    pub task_processes: Option<TaskProcessRegistrar>,
+    pub live_pids: LivePids,
+}
+
+/// Runs a future on the orchestrator's thread, awaited or not
+pub(in crate::native::tasks::orchestrator) type Spawn = Box<dyn Fn(LocalBoxFuture<'static, ()>)>;
+
+/// Starts each task's processes, reads their output and stops them
+pub(in crate::native::tasks::orchestrator) struct TaskLauncher {
+    host: Rc<dyn Host>,
+    graph: Arc<IndexedTaskGraph>,
+    config: LaunchConfig,
+    spawn: Spawn,
+    /// Tasks whose processes this thread spawns, from their plan until they end
+    spawned: RefCell<HashMap<TaskIdx, Rc<SpawnedTask>>>,
+}
+
+impl TaskLauncher {
+    pub(in crate::native::tasks::orchestrator) fn new(
+        host: Rc<dyn Host>,
+        graph: Arc<IndexedTaskGraph>,
+        config: LaunchConfig,
+        spawn: Spawn,
+    ) -> Self {
+        Self {
+            host,
+            graph,
+            config,
+            spawn,
+            spawned: RefCell::default(),
+        }
+    }
+
+    fn calls(&self) -> HostCalls<'_> {
+        HostCalls(&*self.host)
+    }
+
+    fn id(&self, idx: TaskIdx) -> String {
+        self.graph.id(idx).to_string()
+    }
+
+    fn live_pids(&self) -> &LivePids {
+        &self.config.live_pids
+    }
+
+    fn spawn_task(&self, f: impl Future<Output = ()> + 'static) {
+        (self.spawn)(f.boxed_local());
+    }
+
+    /// The pid half of `registerTaskProcessStart`
+    async fn task_process_started(&self, id: &str, pid: u32) -> anyhow::Result<()> {
+        if self.config.notify_task_pids
+            && self
+                .graph
+                .idx(id)
+                .is_some_and(|t| !self.graph[t].ultracache_off())
+        {
+            self.calls().task_process_started(id, pid).await?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::native::tasks::orchestrator) fn spawned(
+        &self,
+        task: TaskIdx,
+    ) -> Option<Rc<SpawnedTask>> {
+        self.spawned.borrow().get(&task).cloned()
+    }
+
+    /// Removes `handle`, if it is still the task's
+    pub(in crate::native::tasks::orchestrator) fn forget(
+        &self,
+        task: TaskIdx,
+        handle: &Rc<SpawnedTask>,
+    ) {
+        let mut spawned = self.spawned.borrow_mut();
+        if spawned.get(&task).is_some_and(|h| Rc::ptr_eq(h, handle)) {
+            spawned.remove(&task);
+        }
+    }
+
     /// `runCommands` builds the env inside its `try` for a lone pty command or
     /// parallel ones, so it throws the env's error, wrapped. Serial commands
     /// fail in their run instead
@@ -578,10 +668,7 @@ impl Orchestrator {
             output_watch: RefCell::default(),
             output_wanted: Cell::new(true),
         });
-        self.state
-            .borrow_mut()
-            .spawned
-            .insert(task, Rc::clone(&handle));
+        self.spawned.borrow_mut().insert(task, Rc::clone(&handle));
         handle
     }
 
@@ -644,7 +731,7 @@ impl Orchestrator {
         // A `readyWhen` match ends the run with commands still running, which
         // a kill still reaches, as in `ParallelRunningTasks`
         if !handle.commands_left() {
-            self.state.borrow_mut().spawned.remove(&task);
+            self.spawned.borrow_mut().remove(&task);
         }
         outcome
     }
@@ -837,7 +924,9 @@ impl Orchestrator {
                     )
                     .await?;
                 if let Some(path) = &plan.output_path {
-                    return self.direct_output(task, path, code, signal).await;
+                    return self
+                        .direct_output(task, path, plan.stream_output, code, signal)
+                        .await;
                 }
                 code
             }
@@ -873,18 +962,19 @@ impl Orchestrator {
         &self,
         task: TaskIdx,
         path: &str,
+        stream_output: bool,
         code: i32,
         signal: Option<i32>,
     ) -> anyhow::Result<RunOutcome> {
         let id = self.id(task);
         let read = {
             let path = path.to_string();
-            super::super::core::caching::blocking(move || Ok(std::fs::read(path))).await?
+            super::core::caching::blocking(move || Ok(std::fs::read(path))).await?
         };
         match read {
             Ok(bytes) => {
                 let terminal_output = String::from_utf8_lossy(&bytes).into_owned();
-                if !self.statics[task].stream_output {
+                if !stream_output {
                     let status = match code {
                         0 => TaskStatus::Success,
                         _ => TaskStatus::Failure,
@@ -1222,7 +1312,7 @@ impl Orchestrator {
         #[cfg(windows)]
         let (messages, sender, start) = {
             let (messages, sender, env) = node_fork::channel(&plan.env)?;
-            let env = super::super::core::task_env::windows_env(&env);
+            let env = super::core::task_env::windows_env(&env);
             let start = move |terminal: &mut PseudoTerminal| {
                 terminal.run_argv(&argv, cwd, env, quiet, label)
             };
@@ -1405,7 +1495,7 @@ impl Orchestrator {
         task: TaskIdx,
         signal: Option<&Either<String, i32>>,
     ) -> bool {
-        let Some(handle) = self.state.borrow().spawned.get(&task).cloned() else {
+        let Some(handle) = self.spawned(task) else {
             return false;
         };
         let signal = handle.mark_killed(signal);

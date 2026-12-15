@@ -103,7 +103,7 @@ impl Orchestrator {
             .values()
             .cloned()
             .collect();
-        let _ = tokio::time::timeout(run_commands::CLOSE_AFTER_KILL, join_all(runs)).await;
+        let _ = tokio::time::timeout(launcher::CLOSE_AFTER_KILL, join_all(runs)).await;
         // Lets endTasks finish before run() returns
         let exits: Vec<SharedUnit> = self
             .state

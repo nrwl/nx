@@ -389,8 +389,16 @@ fn a_server_s_option_warnings_are_logged_when_nx_tui_is_set_but_no_tui_runs() {
         r#"{ "command": "echo serving; sleep 30", "color": true }"#,
     );
     let tasks = [("serve", NONE), ("slowest", &["~serve"][..])];
-    let (host, mut o) = orchestrator(host, Arc::default(), false, false, &tasks, 1, false);
-    Rc::get_mut(&mut o).unwrap().config.tui_enabled = true;
+    let (host, o) = orchestrator_with(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &tasks,
+        1,
+        false,
+        |config, _| config.tui_enabled = true,
+    );
     let (_, warned) = warned(|| {
         block_on(async {
             o.init().await.unwrap();
@@ -1149,7 +1157,7 @@ fn a_handle_hears_what_a_ready_when_leaves_until_its_pipes_close() {
         tokio::time::timeout(Duration::from_secs(5), exit)
             .await
             .expect("its commands never ended");
-        assert!(!o.state.borrow().spawned.contains_key(&serve));
+        assert!(o.launcher.spawned(serve).is_none());
     });
     let [exit] = handle_exits(&host).try_into().unwrap();
     assert_eq!(exit["code"], 0);
@@ -1269,7 +1277,7 @@ fn a_command_whose_watcher_fails_is_not_killed_by_its_pid_later() {
         tokio::time::timeout(Duration::from_secs(5), exit)
             .await
             .unwrap_or_else(|_| panic!("{:#?}", host.log.borrow()));
-        assert!(!o.state.borrow().spawned.contains_key(&serve));
+        assert!(o.launcher.spawned(serve).is_none());
         while !pid_file.exists() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -1599,7 +1607,7 @@ fn a_waited_server_another_process_runs_fails_on_an_invalid_ready_when() {
 fn a_server_another_process_runs_exits_once_its_row_is_gone() {
     let workspace = tempfile::tempdir().unwrap();
     let running = Rc::new(Cell::new(true));
-    let (host, mut o) = orchestrator(
+    let (host, o) = orchestrator_with(
         served_elsewhere(workspace.path(), &running),
         Arc::default(),
         false,
@@ -1607,13 +1615,11 @@ fn a_server_another_process_runs_exits_once_its_row_is_gone() {
         &[("serve", NONE)],
         1,
         false,
+        // So the run ends only with its exit
+        |config, _| {
+            config.initiating_task_ids.insert("serve".into());
+        },
     );
-    // So the run ends only with its exit
-    Rc::get_mut(&mut o)
-        .unwrap()
-        .config
-        .initiating_task_ids
-        .insert("serve".into());
     block_on(async {
         o.init().await.unwrap();
         let gone = async {
@@ -1635,7 +1641,7 @@ fn a_watch_that_cannot_read_the_rows_warns_once_and_keeps_polling() {
     let workspace = tempfile::tempdir().unwrap();
     // Running at start, then failed reads until the row is gone
     let reads = Rc::new(RefCell::new([true].into_iter().collect()));
-    let (_host, mut o) = orchestrator(
+    let (_host, o) = orchestrator_with(
         FakeHost {
             rows: RefCell::new(Some(Box::new(ServeElsewhereReads(Rc::clone(&reads))))),
             ..planned_server(workspace.path(), json!({ "port": 4999 }), SERVING)
@@ -1646,12 +1652,10 @@ fn a_watch_that_cannot_read_the_rows_warns_once_and_keeps_polling() {
         &[("serve", NONE)],
         1,
         false,
+        |config, _| {
+            config.initiating_task_ids.insert("serve".into());
+        },
     );
-    Rc::get_mut(&mut o)
-        .unwrap()
-        .config
-        .initiating_task_ids
-        .insert("serve".into());
     let traced = Traced::default();
     let _guard = traced.capture();
     let failed = || {
@@ -1936,7 +1940,7 @@ fn a_continuous_task_that_exits_while_needed_fails() {
 fn nx_stays_when_a_pty_fork_a_signal_ended_runs_in_the_tui() {
     let _real_pty = crate::native::pseudo_terminal::pseudo_terminal::lock_real_pty();
     let tasks = [("fork-pty-interrupted", NONE)];
-    let (host, mut o) = orchestrator(
+    let (host, o) = orchestrator_with(
         FakeHost::default(),
         Arc::default(),
         false,
@@ -1944,8 +1948,8 @@ fn nx_stays_when_a_pty_fork_a_signal_ended_runs_in_the_tui() {
         &tasks,
         1,
         false,
+        |config, _| config.tui_enabled = true,
     );
-    Rc::get_mut(&mut o).unwrap().config.tui_enabled = true;
     block_on(async {
         o.init().await.unwrap();
         tokio::time::timeout(Duration::from_secs(10), o.run_loops(1, 0))

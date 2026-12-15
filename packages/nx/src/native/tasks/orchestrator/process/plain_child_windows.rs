@@ -42,14 +42,14 @@ enum Waited {
 }
 
 /// Nx's stdin, which every child inherits
-pub(super) struct InheritedStdin;
+pub(in crate::native::tasks::orchestrator) struct InheritedStdin;
 
-pub(super) fn inherited_stdin() -> InheritedStdin {
+pub(in crate::native::tasks::orchestrator) fn inherited_stdin() -> InheritedStdin {
     InheritedStdin
 }
 
 /// The shell Node's `shell: true` runs
-pub(super) fn shell() -> String {
+pub(in crate::native::tasks::orchestrator) fn shell() -> String {
     std::env::var("ComSpec")
         .ok()
         .filter(|shell| !shell.is_empty())
@@ -57,7 +57,7 @@ pub(super) fn shell() -> String {
 }
 
 /// With `windowsHide`, as run-commands spawns
-pub(super) fn spawn(
+pub(in crate::native::tasks::orchestrator) fn spawn(
     command: &str,
     cwd: &str,
     env: &HashMap<String, String>,

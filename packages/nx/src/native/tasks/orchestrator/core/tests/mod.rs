@@ -1069,6 +1069,31 @@ fn orchestrator(
     parallel: usize,
     bail: bool,
 ) -> (Rc<FakeHost>, Rc<Orchestrator>) {
+    let unchanged = |_: &mut OrchestratorConfig, _: &mut PerTask<TaskStatic>| {};
+    orchestrator_with(
+        host,
+        cache,
+        cacheable,
+        has_outputs,
+        tasks,
+        parallel,
+        bail,
+        unchanged,
+    )
+}
+
+/// `orchestrator`, with its config and statics changed before it is built
+#[allow(clippy::too_many_arguments)]
+fn orchestrator_with(
+    host: FakeHost,
+    cache: Arc<FakeCache>,
+    cacheable: bool,
+    has_outputs: bool,
+    tasks: &[(&str, &[&str])],
+    parallel: usize,
+    bail: bool,
+    change: impl FnOnce(&mut OrchestratorConfig, &mut PerTask<TaskStatic>),
+) -> (Rc<FakeHost>, Rc<Orchestrator>) {
     let ids: Vec<&str> = tasks.iter().map(|(id, _)| *id).collect();
     let edges = |deps: &[&str]| -> Vec<TaskGraphEdge> {
         deps.iter()
@@ -1142,7 +1167,7 @@ fn orchestrator(
     let project_graph = Arc::new(project_graph(
         graph.tasks().map(|t| (t, executor_name(&t.id))),
     ));
-    let statics = ids
+    let mut statics: PerTask<TaskStatic> = ids
         .iter()
         .map(|id| {
             let executor_name = executor_name(id);
@@ -1243,6 +1268,7 @@ fn orchestrator(
     if let Some(configure) = host.configure {
         configure(&mut config);
     }
+    change(&mut config, &mut statics);
     let tracker = host.tracker.take();
     let rows = host
         .rows
@@ -1460,8 +1486,16 @@ fn planned_fork(
         fork_messages: HashMap::from([(id.to_string(), message.to_string())]),
         ..Default::default()
     };
-    let (_host, mut o) = orchestrator(host, Arc::default(), false, false, &[(id, NONE)], 1, false);
-    configure(&mut Rc::get_mut(&mut o).unwrap().config);
+    let (_host, o) = orchestrator_with(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[(id, NONE)],
+        1,
+        false,
+        |config, _| configure(config),
+    );
     block_on(async {
         o.init().await.unwrap();
         o.load_task_envs(&[ix(0)]).await;
@@ -1773,7 +1807,7 @@ fn assert_cannot_run(host: &FakeHost, reason: &str) {
 
 /// An orchestrator for `serve` alone, with `configure` applied
 fn configured(configure: fn(&mut OrchestratorConfig)) -> (Rc<FakeHost>, Rc<Orchestrator>) {
-    let (host, mut o) = orchestrator(
+    let (host, o) = orchestrator_with(
         FakeHost::default(),
         Arc::default(),
         false,
@@ -1781,15 +1815,15 @@ fn configured(configure: fn(&mut OrchestratorConfig)) -> (Rc<FakeHost>, Rc<Orche
         &[("serve", NONE)],
         1,
         false,
+        |config, _| configure(config),
     );
-    configure(&mut Rc::get_mut(&mut o).unwrap().config);
     (host, o)
 }
 
 /// `serve` alone in the graph, so it is the last task and gets a pty
 fn run_server_on_pty(host: FakeHost) -> Rc<FakeHost> {
     let _real_pty = crate::native::pseudo_terminal::pseudo_terminal::lock_real_pty();
-    let (host, mut o) = orchestrator(
+    let (host, o) = orchestrator_with(
         host,
         Arc::default(),
         false,
@@ -1797,8 +1831,8 @@ fn run_server_on_pty(host: FakeHost) -> Rc<FakeHost> {
         &[("serve", NONE)],
         1,
         false,
+        |config, _| config.pty_supported = true,
     );
-    Rc::get_mut(&mut o).unwrap().config.pty_supported = true;
     block_on(async {
         o.init().await.unwrap();
         o.run_loops(1, 1).await.unwrap();
@@ -1817,7 +1851,7 @@ fn run_initiating_server(
     during: impl AsyncFnOnce(&Rc<FakeHost>, &Rc<Orchestrator>),
 ) -> Rc<FakeHost> {
     let _real_pty = pty.then(crate::native::pseudo_terminal::pseudo_terminal::lock_real_pty);
-    let (host, mut o) = orchestrator(
+    let (host, o) = orchestrator_with(
         host,
         Arc::default(),
         false,
@@ -1825,10 +1859,11 @@ fn run_initiating_server(
         &[("serve", NONE)],
         1,
         false,
+        |config, _| {
+            config.initiating_task_ids.insert("serve".into());
+            config.pty_supported = pty;
+        },
     );
-    let config = &mut Rc::get_mut(&mut o).unwrap().config;
-    config.initiating_task_ids.insert("serve".into());
-    config.pty_supported = pty;
     block_on(async {
         o.init().await.unwrap();
         let run = tokio::time::timeout(Duration::from_secs(10), o.run_loops(1, 1));

@@ -44,7 +44,8 @@ use crate::native::tasks::types::Task;
 
 use super::batch;
 use super::continuous::{self, ready_signal};
-use super::process::{plan_commands, run_commands};
+use super::launcher::{self, LaunchConfig, TaskLauncher};
+use super::process::plan_commands;
 pub(super) mod caching;
 mod cleanup;
 mod completion;
@@ -66,10 +67,10 @@ pub use continuous::{
     LaunchCheck, ProbeVerdict, ProducerReadyWhen, ProducerWait, ReadyWait, ReadyWhenInputs,
     SharedCheck, StartOutcome,
 };
+pub use launcher::{CommandsPlan, ForkPlan, LivePids, TaskPlan, kill_live_pids};
 use nx_dotenv::DotEnvFiles;
 pub(crate) use plan_commands::{JsError, PlanError};
 use plan_commands::{PlanContext, plan_plain_commands, run_commands_options};
-pub use run_commands::{CommandsPlan, ForkPlan, LivePids, TaskPlan, kill_live_pids};
 pub use schedule_oracle::StaticOracle;
 use task_env::{DotEnvTarget, OutputPath, TaskEnvs, child_env};
 pub use task_env::{ProcessEnv, batch_env};
@@ -261,8 +262,6 @@ pub(super) struct State {
     pub(super) continuous_seq: usize,
     /// Resolves once the batch the coordinator is running has reported
     running_batch: Option<SharedUnit>,
-    /// Tasks whose processes this thread spawns, from their plan until they end
-    pub(super) spawned: HashMap<TaskIdx, Rc<run_commands::SpawnedTask>>,
     /// From `init`: the remote cache, if any
     remote: Option<Remote>,
     /// Files the cache wrote for each task, until the daemon records them
@@ -296,6 +295,7 @@ pub struct Orchestrator {
     /// Batch workers not yet reaped, which cleanup kills
     pub(super) batch_pids: LivePids,
     pub(super) schedule: RefCell<TasksSchedule>,
+    pub(super) launcher: Rc<TaskLauncher>,
     pub(super) state: RefCell<State>,
     wake: Notify,
     stop: Notify,
@@ -341,7 +341,23 @@ impl Orchestrator {
         );
         let task_envs = TaskEnvs::new(config.workspace_root.clone(), config.process_env.clone());
         let env_files = RefCell::new(DotEnvFiles::new(&config.process_env.0));
-        Rc::new(Self {
+        let launch_config = LaunchConfig {
+            pty_supported: config.pty_supported,
+            tui_enabled: config.tui_enabled,
+            color_supported: config.color_supported,
+            notify_task_pids: config.notify_task_pids,
+            process_env: config.process_env.clone(),
+            tui: config.tui.clone(),
+            task_processes: config.task_processes.clone(),
+            live_pids: Arc::clone(&config.live_pids),
+        };
+        Rc::new_cyclic(|this| Self {
+            launcher: Rc::new(TaskLauncher::new(
+                Rc::clone(&host),
+                Arc::clone(&graph),
+                launch_config,
+                Self::spawner(this.clone()),
+            )),
             host,
             state: RefCell::new(State {
                 hashes: graph.tasks().map(|t| t.hash.clone()).collect(),
@@ -388,19 +404,6 @@ impl Orchestrator {
         idxs.iter().map(|&i| self.id(i)).collect()
     }
 
-    /// The pid half of `registerTaskProcessStart`
-    pub(super) async fn task_process_started(&self, id: &str, pid: u32) -> anyhow::Result<()> {
-        if self.config.notify_task_pids
-            && self
-                .graph
-                .idx(id)
-                .is_some_and(|t| !self.graph[t].ultracache_off())
-        {
-            self.calls().task_process_started(id, pid).await?;
-        }
-        Ok(())
-    }
-
     pub fn task_idx(&self, id: &str) -> anyhow::Result<TaskIdx> {
         self.graph
             .idx(id)
@@ -440,6 +443,15 @@ impl Orchestrator {
         self.tasks.borrow_mut().spawn_local(task);
         self.spawned.notify_one();
         rx
+    }
+
+    /// `spawn_task`, for a part that holds no orchestrator
+    fn spawner(this: std::rc::Weak<Self>) -> launcher::Spawn {
+        Box::new(move |task| {
+            if let Some(this) = this.upgrade() {
+                drop(this.spawn_task(task));
+            }
+        })
     }
 
     /// `spawn_task`, awaitable many times. Awaiters panic too, after the task,
@@ -1252,7 +1264,7 @@ impl Orchestrator {
         let url_env = self.ready_url_env(task);
         let (plan, logged) = self.plan_in_rust(task, &url_env).await;
         let (outcome, planned) = {
-            let plan = self.throw_env_error(task, plan, is_last_task);
+            let plan = self.launcher.throw_env_error(task, plan, is_last_task);
             let printed = plan.printed_by_host();
             let warnings = self.logged_warnings(&plan);
             self.state.borrow_mut().running_discrete.insert(task, false);
@@ -1272,12 +1284,15 @@ impl Orchestrator {
                 for warning in &warnings {
                     logger_warn(warning, self.config.color_supported);
                 }
-                (self.run_planned(task, plan, is_last_task).await?, printed)
+                (
+                    self.launcher.run_planned(task, plan, is_last_task).await?,
+                    printed,
+                )
             } else {
                 // Spawns without awaiting `startTasks`; the host queue still runs it first
                 let (started, outcome) = futures::join!(
                     self.pre_run_steps(&starting, group_id),
-                    self.run_planned(task, plan, is_last_task)
+                    self.launcher.run_planned(task, plan, is_last_task)
                 );
                 (started.and(outcome)?, printed)
             }
@@ -1363,7 +1378,7 @@ impl Orchestrator {
     // region stop
 
     pub(super) async fn kill(self: &Rc<Self>, idx: TaskIdx) {
-        if !self.kill_spawned(idx, None).await {
+        if !self.launcher.kill_spawned(idx, None).await {
             self.detach_shared_task(idx);
         }
     }

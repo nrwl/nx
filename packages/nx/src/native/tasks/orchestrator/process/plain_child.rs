@@ -68,7 +68,7 @@ impl Exit {
 }
 
 /// The shell `spawn` runs
-pub(super) fn shell() -> &'static str {
+pub(in crate::native::tasks::orchestrator) fn shell() -> &'static str {
     "/bin/sh"
 }
 
@@ -88,13 +88,13 @@ pub(super) struct Launch<'a> {
 }
 
 /// fd 0, if it is open
-pub(super) fn inherited_stdin() -> Option<BorrowedFd<'static>> {
+pub(in crate::native::tasks::orchestrator) fn inherited_stdin() -> Option<BorrowedFd<'static>> {
     // SAFETY: fd 0 stays open for the process's life once it is open here
     (unsafe { libc::fcntl(0, libc::F_GETFD) } != -1).then(|| unsafe { BorrowedFd::borrow_raw(0) })
 }
 
 /// `/bin/sh -c command` in a session of its own
-pub(super) fn spawn(
+pub(in crate::native::tasks::orchestrator) fn spawn(
     command: &str,
     cwd: &str,
     env: &HashMap<String, String>,
