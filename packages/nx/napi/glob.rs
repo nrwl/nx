@@ -1,6 +1,6 @@
 pub mod plugin_globs;
 
-use crate::native::glob;
+use nx_core::glob;
 
 #[napi]
 /// Checks which `paths` match the given `globs`, using the same glob engine

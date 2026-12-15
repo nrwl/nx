@@ -1,4 +1,4 @@
-use crate::native::cache::validate_outputs;
+use nx_core::cache::validate_outputs;
 
 #[napi]
 pub fn validate_outputs(outputs: Vec<String>) -> anyhow::Result<()> {

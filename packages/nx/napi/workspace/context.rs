@@ -10,14 +10,14 @@ use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Env, Task};
 
 use crate::glob::plugin_globs::PluginGlobs;
-use crate::native::project_graph::utils::ProjectRootMappings;
-use crate::native::workspace::context;
-use crate::native::workspace::types::ProjectFiles;
 use crate::types::FileData;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::watch::types::WatchEvent;
 use crate::workspace::outputs_tracking::TaskOutputs;
 use crate::workspace::types::{NxWorkspaceFiles, UpdatedWorkspaceFiles};
+use nx_core::project_graph::utils::ProjectRootMappings;
+use nx_core::workspace::context;
+use nx_core::workspace::types::ProjectFiles;
 
 #[napi(object)]
 #[derive(Default)]

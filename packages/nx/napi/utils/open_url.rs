@@ -5,7 +5,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 #[napi]
 pub fn open_url(url: String) -> bool {
-    crate::native::utils::open_url::open_url_native(&url)
+    nx_core::utils::open_url::open_url_native(&url)
 }
 
 /// wasm can't spawn a child process, so opening a browser is a no-op there. This
