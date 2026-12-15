@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use napi_derive::napi;
-
 /// Configuration for the metrics collector
 #[derive(Debug, Clone)]
 pub struct CollectorConfig {
@@ -53,7 +51,6 @@ impl BatchRegistration {
 }
 
 /// Process metadata (static, doesn't change during process lifetime)
-#[napi(object)]
 #[derive(Debug, Clone)]
 pub struct ProcessMetadata {
     pub ppid: i32,
@@ -67,7 +64,6 @@ pub struct ProcessMetadata {
 }
 
 /// Process metrics (dynamic, changes every collection)
-#[napi(object)]
 #[derive(Debug, Clone, Copy)]
 pub struct ProcessMetrics {
     pub pid: i32,
@@ -76,7 +72,6 @@ pub struct ProcessMetrics {
 }
 
 /// Group type discriminator
-#[napi(string_enum)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GroupType {
     MainCLI,
@@ -89,7 +84,6 @@ pub enum GroupType {
 
 /// Group information - union of different process group types
 /// Use group_type to discriminate which optional fields are present
-#[napi(object)]
 #[derive(Debug, Clone)]
 pub struct GroupInfo {
     /// Type discriminator: MainCLI, Daemon, Task, or Batch
@@ -103,17 +97,15 @@ pub struct GroupInfo {
 }
 
 /// Combined metadata for groups and processes
-#[napi(object)]
 #[derive(Debug, Clone)]
 pub struct Metadata {
     /// Group-level metadata
     pub groups: HashMap<String, GroupInfo>,
-    /// Process-level metadata (keyed by PID as string for NAPI compatibility)
+    /// Process-level metadata (keyed by PID as string for JS compatibility)
     pub processes: HashMap<String, ProcessMetadata>,
 }
 
 /// Metrics update sent every collection cycle
-#[napi(object)]
 #[derive(Debug, Clone)]
 pub struct MetricsUpdate {
     pub timestamp: i64,
@@ -122,7 +114,6 @@ pub struct MetricsUpdate {
 }
 
 /// System information (static system-level data)
-#[napi(object)]
 #[derive(Debug, Clone)]
 pub struct SystemInfo {
     pub cpu_cores: u32,

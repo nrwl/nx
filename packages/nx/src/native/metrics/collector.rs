@@ -19,7 +19,6 @@ use crate::metrics::types::{
     MetricsUpdate, ProcessMetadata, ProcessMetrics, SystemInfo,
 };
 use crate::utils::time::current_timestamp_millis;
-use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 
 type ParentToChildrenMap = HashMap<i32, Vec<i32>>;
 
@@ -161,9 +160,14 @@ struct MetricsCollectionResult {
     processes: Vec<ProcessMetrics>,
 }
 
+/// Receives each metrics update. An `Err` carries why delivery failed and
+/// removes the subscriber.
+pub type MetricsCallback =
+    Arc<dyn Fn(MetricsUpdate) -> std::result::Result<(), String> + Send + Sync>;
+
 /// Subscriber state for tracking metadata delivery
 pub(crate) struct SubscriberState {
-    pub callback: Arc<ThreadsafeFunction<MetricsUpdate>>,
+    pub callback: MetricsCallback,
     pub needs_full_metadata: bool,
 }
 
@@ -1176,7 +1180,6 @@ impl ProcessMetricsCollector {
                         metadata,
                     };
 
-                    // Clone ThreadsafeFunction (cheap - internally Arc-based)
                     (idx, state.callback.clone(), update)
                 })
                 .collect::<Vec<_>>()
@@ -1185,9 +1188,8 @@ impl ProcessMetricsCollector {
         // Notify subscribers and track which ones failed
         let mut failed_indices = Vec::new();
         for (idx, callback, update) in notifications {
-            let status = callback.call(Ok(update), ThreadsafeFunctionCallMode::NonBlocking);
-            if !matches!(status, napi::Status::Ok) {
-                tracing::debug!("Failed to notify subscriber at index {}: {:?}", idx, status);
+            if let Err(status) = callback(update) {
+                tracing::debug!("Failed to notify subscriber at index {}: {}", idx, status);
                 failed_indices.push(idx);
             }
         }
@@ -1300,17 +1302,15 @@ impl ProcessMetricsCollector {
             .register_batch(batch_id, task_ids, pid);
     }
 
-    /// Subscribe to push-based metrics notifications from TypeScript
-    pub fn subscribe(&self, callback: ThreadsafeFunction<MetricsUpdate>) -> anyhow::Result<()> {
+    /// Subscribe to push-based metrics notifications
+    pub fn subscribe(&self, callback: MetricsCallback) {
         // Store callback for future updates
         // The subscriber will receive full metadata on first update via needs_full_metadata flag
         let mut subscribers = self.subscribers.lock();
         subscribers.push(SubscriberState {
-            callback: Arc::new(callback),
+            callback,
             needs_full_metadata: true,
         });
-
-        Ok(())
     }
 }
 
@@ -1331,7 +1331,7 @@ impl Drop for ProcessMetricsCollector {
 static PROCESS_METRICS: OnceLock<ProcessMetricsCollector> = OnceLock::new();
 
 /// This process's collector, which registers the process as the CLI
-pub(crate) fn process_metrics() -> &'static ProcessMetricsCollector {
+pub fn process_metrics() -> &'static ProcessMetricsCollector {
     PROCESS_METRICS.get_or_init(|| {
         let collector = ProcessMetricsCollector::new();
         collector.register_main_cli_process(std::process::id() as i32);
@@ -1400,7 +1400,7 @@ mod tests {
         assert!(detected as u64 <= host);
     }
 
-    // Helper to create a test CollectionRunner without NAPI dependencies
+    // Helper to create a test CollectionRunner
     fn create_test_runner() -> (CollectionRunner, Receiver<MetricsCollectionResult>) {
         let (tx, rx) = unbounded::<MetricsCollectionResult>();
 
