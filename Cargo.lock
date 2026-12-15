@@ -2580,12 +2580,18 @@ name = "nx"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "hashbrown 0.14.5",
+ "indexmap",
  "napi",
  "napi-build",
  "napi-derive",
  "nix 0.30.1",
  "nx_core",
+ "rand 0.9.5",
+ "serde",
+ "serde_json",
  "static_vcruntime",
+ "strum 0.28.0",
  "tikv-jemallocator",
  "winres",
 ]

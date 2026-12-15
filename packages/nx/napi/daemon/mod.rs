@@ -10,28 +10,34 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::client::{
-    DaemonClient, DaemonClientHooks, DaemonClientOptions, LogHandler, ProgressHandler,
+use messages::{
+    ConfigureAiAgentsStatusResponse, DaemonErrorCode, DaemonErrorDetails, NxConsoleStatusResponse,
+    RegisteredSyncGenerators, ResetConfigureAiAgentsStatusResponse,
+    SetNxConsolePreferenceAndInstallResponse, SharedTaskEnvs, UltracacheConfigurationVersion,
 };
-use super::error::DaemonClientError;
-use super::graph::hashing_graph;
-use super::launcher::DaemonLauncher;
-use super::messages::{
-    ConfigureAiAgentsStatusResponse, DaemonErrorCode, DaemonErrorDetails, DaemonRequest,
-    EmitLogLevel, NxConsoleStatusResponse, RegisteredSyncGenerators,
-    ResetConfigureAiAgentsStatusResponse, SetNxConsolePreferenceAndInstallResponse, SharedTaskEnvs,
-    UltracacheConfigurationVersion,
+use nx_core::daemon::client::{
+    ConnectedHandler, DaemonClient, DaemonClientHooks, DaemonClientOptions, LogHandler,
+    ProgressHandler,
 };
-use super::subscription::{SubscriptionEvent, SubscriptionHandle};
-use crate::daemon_environment::{daemon_env, daemon_spawn_env};
-use crate::ipc::framing::{describe_tail, deserialize, max_message_size};
+use nx_core::daemon::error::DaemonClientError;
+use nx_core::daemon::graph::hashing_graph;
+use nx_core::daemon::launcher::DaemonLauncher;
+use nx_core::daemon::messages::{DaemonRequest, EmitLogLevel};
+use nx_core::daemon::subscription::{SubscriptionCallback, SubscriptionEvent, SubscriptionHandle};
+use nx_core::daemon_environment::{daemon_env, daemon_spawn_env};
+use nx_core::ipc::framing::{describe_tail, deserialize, max_message_size};
+use nx_core::ipc::value::DaemonValue;
+use nx_core::project_graph::hashing::HashingProjectGraph;
+use nx_core::utils::native_experiment::native_experiment_enabled;
+use nx_core::utils::socket_path::workspace_data_directory;
+
+use crate::ipc::js::Js;
 use crate::ipc::to_js::payload_to_js;
-use crate::ipc::value::{DaemonValue, type_of};
-use crate::project_graph::hashing::HashingProjectGraph;
+use crate::ipc::value::type_of;
 use crate::tasks::types::TaskTarget;
-use crate::utils::native_experiment::native_experiment_enabled;
-use crate::utils::socket_path::workspace_data_directory;
 use crate::workspace::outputs_tracking::TaskOutputs;
+
+pub mod messages;
 
 #[napi(object)]
 pub struct NativeDaemonClientOptions {
@@ -50,11 +56,11 @@ pub struct NativeDaemonClientOptions {
 #[napi(object, object_to_js = false)]
 pub struct NativeHashTasksRequest {
     #[napi(ts_type = "any")]
-    pub runner_options: DaemonValue,
+    pub runner_options: Js<DaemonValue>,
     #[napi(ts_type = "Array<Task>")]
-    pub tasks: DaemonValue,
+    pub tasks: Js<DaemonValue>,
     #[napi(ts_type = "TaskGraph")]
-    pub task_graph: DaemonValue,
+    pub task_graph: Js<DaemonValue>,
     pub task_envs: SharedTaskEnvs,
     pub cwd: String,
     pub collect_inputs: Option<bool>,
@@ -154,7 +160,7 @@ impl NativeDaemonClient {
             on_connected: on_connected.map(|callback| {
                 Arc::new(move |pid: Option<u32>| {
                     callback.call(pid, ThreadsafeFunctionCallMode::NonBlocking);
-                }) as super::client::ConnectedHandler
+                }) as ConnectedHandler
             }),
         };
         Ok(Self {
@@ -186,13 +192,15 @@ impl NativeDaemonClient {
     #[napi(ts_return_type = "Promise<Array<import('../hasher/task-hasher').Hash>>")]
     pub async fn hash_tasks(&self, request: NativeHashTasksRequest) -> Result<Reply<Payload>> {
         let request = DaemonRequest::HashTasks {
-            runner_options: request.runner_options,
-            task_envs: request.task_envs,
-            tasks: request.tasks,
-            task_graph: request.task_graph,
+            runner_options: request.runner_options.0,
+            task_envs: request.task_envs.into(),
+            tasks: request.tasks.0,
+            task_graph: request.task_graph.0,
             cwd: request.cwd,
             collect_inputs: request.collect_inputs,
-            ultracache_configurations_version: request.ultracache_configurations_version,
+            ultracache_configurations_version: request
+                .ultracache_configurations_version
+                .map(Into::into),
         };
         self.call_value(request, None).await
     }
@@ -203,13 +211,15 @@ impl NativeDaemonClient {
         request: NativeHashTasksRequest,
     ) -> Result<Reply<Payload>> {
         let request = DaemonRequest::HashTasksUpfront {
-            runner_options: request.runner_options,
-            task_envs: request.task_envs,
-            tasks: request.tasks,
-            task_graph: request.task_graph,
+            runner_options: request.runner_options.0,
+            task_envs: request.task_envs.into(),
+            tasks: request.tasks.0,
+            task_graph: request.task_graph.0,
             cwd: request.cwd,
             collect_inputs: request.collect_inputs,
-            ultracache_configurations_version: request.ultracache_configurations_version,
+            ultracache_configurations_version: request
+                .ultracache_configurations_version
+                .map(Into::into),
         };
         self.call_value(request, None).await
     }
@@ -233,7 +243,9 @@ impl NativeDaemonClient {
     #[napi(ts_return_type = "Promise<void>")]
     pub async fn record_outputs_hash_batch(&self, entries: Vec<TaskOutputs>) -> Result<Reply<()>> {
         self.call_value(
-            DaemonRequest::RecordOutputsHashBatch { data: entries },
+            DaemonRequest::RecordOutputsHashBatch {
+                data: entries.into_iter().map(Into::into).collect(),
+            },
             None,
         )
         .await
@@ -246,7 +258,9 @@ impl NativeDaemonClient {
         entries: Vec<TaskOutputs>,
     ) -> Result<Reply<Payload>> {
         self.call_value(
-            DaemonRequest::OutputsHashesMatchBatch { data: entries },
+            DaemonRequest::OutputsHashesMatchBatch {
+                data: entries.into_iter().map(Into::into).collect(),
+            },
             None,
         )
         .await
@@ -275,9 +289,9 @@ impl NativeDaemonClient {
     #[napi(ts_return_type = "Promise<Array<Array<string>>>")]
     pub async fn glob_plugin_files(
         &self,
-        #[napi(ts_arg_type = "Array<PluginGlobs>")] plugins: DaemonValue,
+        #[napi(ts_arg_type = "Array<PluginGlobs>")] plugins: Js<DaemonValue>,
     ) -> Result<Reply<Payload>> {
-        self.call_value(DaemonRequest::GlobPluginFiles { plugins }, None)
+        self.call_value(DaemonRequest::GlobPluginFiles { plugins: plugins.0 }, None)
             .await
     }
 
@@ -348,18 +362,28 @@ impl NativeDaemonClient {
         &self,
         targets: Vec<TaskTarget>,
     ) -> Result<Reply<Payload>> {
-        self.call_value(DaemonRequest::GetEstimatedTaskTimings { targets }, None)
-            .await
+        self.call_value(
+            DaemonRequest::GetEstimatedTaskTimings {
+                targets: targets.into_iter().map(Into::into).collect(),
+            },
+            None,
+        )
+        .await
     }
 
     #[napi(ts_return_type = "Promise<void>")]
     pub async fn record_task_runs(
         &self,
-        #[napi(ts_arg_type = "Array<TaskRun>")] task_runs: DaemonValue,
+        #[napi(ts_arg_type = "Array<TaskRun>")] task_runs: Js<DaemonValue>,
     ) -> Result<Reply<()>> {
-        self.call_value(DaemonRequest::RecordTaskRuns { task_runs }, None)
-            .await
-            .map(|reply| reply.map(drop))
+        self.call_value(
+            DaemonRequest::RecordTaskRuns {
+                task_runs: task_runs.0,
+            },
+            None,
+        )
+        .await
+        .map(|reply| reply.map(drop))
     }
 
     #[napi(
@@ -407,11 +431,14 @@ impl NativeDaemonClient {
         #[napi(
             ts_arg_type = "import('../project-graph/affected/affected-tasks').AffectedTasksRequest"
         )]
-        request: DaemonValue,
+        request: Js<DaemonValue>,
         #[napi(ts_arg_type = "(message: string) => void")] on_progress: Option<ProgressCallback>,
     ) -> Result<Reply<Payload>> {
-        self.call_value(DaemonRequest::SelectAffectedTasks { request }, on_progress)
-            .await
+        self.call_value(
+            DaemonRequest::SelectAffectedTasks { request: request.0 },
+            on_progress,
+        )
+        .await
     }
 
     #[napi(ts_return_type = "Promise<void>")]
@@ -435,10 +462,13 @@ impl NativeDaemonClient {
     pub async fn run_pre_tasks_execution(
         &self,
         #[napi(ts_arg_type = "import('../project-graph/plugins').PreTasksExecutionContext")]
-        context: DaemonValue,
+        context: Js<DaemonValue>,
     ) -> Result<Reply<Payload>> {
-        self.call_value(DaemonRequest::PreTasksExecution { context }, None)
-            .await
+        self.call_value(
+            DaemonRequest::PreTasksExecution { context: context.0 },
+            None,
+        )
+        .await
     }
 
     #[napi(ts_return_type = "Promise<boolean>")]
@@ -453,11 +483,14 @@ impl NativeDaemonClient {
         #[napi(
             ts_arg_type = "import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext"
         )]
-        context: DaemonValue,
+        context: Js<DaemonValue>,
     ) -> Result<Reply<()>> {
-        self.call_value(DaemonRequest::PostTasksExecution { context }, None)
-            .await
-            .map(|reply| reply.map(drop))
+        self.call_value(
+            DaemonRequest::PostTasksExecution { context: context.0 },
+            None,
+        )
+        .await
+        .map(|reply| reply.map(drop))
     }
 
     #[napi(ts_return_type = "Promise<NxConsoleStatusResponse>")]
@@ -517,12 +550,12 @@ impl NativeDaemonClient {
     #[napi(ts_return_type = "Promise<NativeDaemonSubscription>")]
     pub async fn register_file_watcher(
         &self,
-        #[napi(ts_arg_type = "FileWatcherConfig")] config: DaemonValue,
+        #[napi(ts_arg_type = "FileWatcherConfig")] config: Js<DaemonValue>,
         #[napi(ts_arg_type = "(event: NativeDaemonSubscriptionEvent) => void")]
         callback: EventCallback,
         #[napi(ts_arg_type = "(message: string) => void")] on_progress: Option<ProgressCallback>,
     ) -> Result<Reply<NativeDaemonSubscription>> {
-        let config = match config.deserialize_into() {
+        let config = match config.0.deserialize_into() {
             Ok(config) => config,
             Err(e) => return Ok(Reply(Err(DaemonClientError::Json(e)))),
         };
@@ -530,7 +563,7 @@ impl NativeDaemonClient {
             .client
             .register_file_watcher(
                 config,
-                forward(callback, self.client.inner.options.max_message_size),
+                forward(callback, self.client.max_message_size()),
                 on_progress.map(progress_handler),
             )
             .await;
@@ -545,10 +578,7 @@ impl NativeDaemonClient {
     ) -> Result<Reply<NativeDaemonSubscription>> {
         let handle = self
             .client
-            .register_project_graph_listener(forward(
-                callback,
-                self.client.inner.options.max_message_size,
-            ))
+            .register_project_graph_listener(forward(callback, self.client.max_message_size()))
             .await;
         Ok(Reply(handle).map(|handle| NativeDaemonSubscription { handle }))
     }
@@ -599,17 +629,17 @@ pub struct Omittable(Option<DaemonValue>);
 
 impl TypeName for Omittable {
     fn type_name() -> &'static str {
-        DaemonValue::type_name()
+        "DaemonValue"
     }
 
     fn value_type() -> ValueType {
-        DaemonValue::value_type()
+        ValueType::Unknown
     }
 }
 
 impl ValidateNapiValue for Omittable {
-    unsafe fn validate(env: sys::napi_env, napi_val: sys::napi_value) -> Result<sys::napi_value> {
-        unsafe { DaemonValue::validate(env, napi_val) }
+    unsafe fn validate(_env: sys::napi_env, _napi_val: sys::napi_value) -> Result<sys::napi_value> {
+        Ok(std::ptr::null_mut())
     }
 }
 
@@ -618,7 +648,8 @@ impl FromNapiValue for Omittable {
         if unsafe { type_of(env, napi_val)? } == sys::ValueType::napi_undefined {
             return Ok(Self(None));
         }
-        unsafe { DaemonValue::from_napi_value(env, napi_val) }.map(|value| Self(Some(value)))
+        unsafe { Js::<DaemonValue>::from_napi_value(env, napi_val) }
+            .map(|value| Self(Some(value.0)))
     }
 }
 
@@ -644,7 +675,7 @@ impl<T: ToNapiValue> ToNapiValue for Reply<T> {
 /// What JS rebuilds the TS client's error from.
 fn error_details(error: DaemonClientError) -> DaemonErrorDetails {
     let mut details = DaemonErrorDetails {
-        code: error.code(),
+        code: error.code().into(),
         message: error.to_string(),
         socket_path: None,
         detail: None,
@@ -672,7 +703,7 @@ fn error_details(error: DaemonClientError) -> DaemonErrorDetails {
 /// An `Error` with the details as fields, wrapped so napi rejects with it.
 unsafe fn js_error(env: napi::sys::napi_env, details: DaemonErrorDetails) -> Result<napi::Error> {
     use napi::sys;
-    let code = unsafe { <&str>::to_napi_value(env, <&str>::from(details.code))? };
+    let code = unsafe { DaemonErrorCode::to_napi_value(env, details.code)? };
     let message = unsafe { String::to_napi_value(env, details.message)? };
     let mut error = std::ptr::null_mut();
     check_status!(unsafe { sys::napi_create_error(env, code, message, &mut error) })?;
@@ -684,7 +715,7 @@ unsafe fn js_error(env: napi::sys::napi_env, details: DaemonErrorDetails) -> Res
     ];
     for (name, value) in fields {
         if let Some(value) = value {
-            let value = unsafe { DaemonValue::to_napi_value(env, value)? };
+            let value = unsafe { Js(value).to_napi_value_inner(env)? };
             check_status!(unsafe {
                 sys::napi_set_named_property(env, error, name.as_ptr(), value)
             })?;
@@ -753,10 +784,10 @@ unsafe fn payload_to_js_or_error(
     env: napi::sys::napi_env,
     payload: &[u8],
 ) -> Result<napi::sys::napi_value> {
-    let to_js = crate::profiler::start();
+    let to_js = nx_core::profiler::start();
     let converted = unsafe { payload_to_js(env, payload) };
     if to_js.is_some() {
-        crate::profiler::record(
+        nx_core::profiler::record(
             &format!(
                 "native daemon client: convert {} bytes to JS",
                 payload.len()
@@ -824,10 +855,7 @@ fn client_options(options: NativeDaemonClientOptions) -> Result<DaemonClientOpti
 }
 
 /// Hands subscription events to JS on its thread.
-fn forward(
-    callback: EventCallback,
-    max_message_size: Option<u64>,
-) -> super::subscription::SubscriptionCallback {
+fn forward(callback: EventCallback, max_message_size: Option<u64>) -> SubscriptionCallback {
     Arc::new(move |event: SubscriptionEvent| {
         callback.call(
             to_js_event(event, max_message_size),
@@ -854,7 +882,9 @@ fn to_js_event(
                 ),
             }
         }
-        SubscriptionEvent::Error { code, message } => ("error", None, Some(code), Some(message)),
+        SubscriptionEvent::Error { code, message } => {
+            ("error", None, Some(code.into()), Some(message))
+        }
         SubscriptionEvent::WatcherFailed(message) => ("watcherFailed", None, None, Some(message)),
         SubscriptionEvent::Reconnecting => ("reconnecting", None, None, None),
         SubscriptionEvent::Reconnected => ("reconnected", None, None, None),
@@ -930,7 +960,7 @@ mod tests {
     fn error_details_carry_what_the_ts_client_rebuilds_from() {
         let refused = error_details(DaemonClientError::Connect {
             socket_path: PathBuf::from("/s/d.sock"),
-            failure: super::super::error::ConnectFailure::PermissionDenied,
+            failure: nx_core::daemon::error::ConnectFailure::PermissionDenied,
             message: "EACCES".into(),
         });
         assert_eq!(refused.code, DaemonErrorCode::DaemonConnectPermissionDenied);

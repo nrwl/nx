@@ -8,33 +8,36 @@ use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
 
-use super::client::{
-    IsolatedPluginClient, IsolatedPluginClientHooks, IsolatedPluginClientOptions, LogHandler,
-    MESSAGE_TIMEOUT, NO_TIMEOUT, OutputHandler, OutputStream, SpawnedHandler,
+use error::IsolatedPluginClientErrorCode;
+use indexmap::IndexMap;
+use messages::PluginWorkerLoadResult;
+use nx_core::config::nx_json::PluginConfiguration;
+use nx_core::daemon::messages::EmitLogLevel;
+use nx_core::ipc::value::DaemonValue;
+use nx_core::plugins::isolation::client::{
+    IsolatedPluginClient, IsolatedPluginClientHooks, LogHandler, OutputHandler, OutputStream,
+    SpawnedHandler,
 };
-use super::error::{Failure, IsolatedPluginClientError, IsolatedPluginClientErrorCode};
-use super::launcher::{IsolatedPluginLauncher, SocketPathSource, socket_id};
-use super::lifecycle::{PluginHook, PluginPhase};
-use super::messages::{
-    CreateNodesResults, MaybeStubbedPostTasksExecutionContext, PluginWorkerLoadResult,
+use nx_core::plugins::isolation::error::{Failure, IsolatedPluginClientError};
+use nx_core::plugins::isolation::launcher::{SocketPathSource, socket_id};
+use nx_core::plugins::isolation::lifecycle::{PluginHook, PluginPhase};
+use nx_core::plugins::isolation::messages::{
+    CreateNodesResults, MaybeStubbedPostTasksExecutionContext,
 };
-use crate::config::nx_json::PluginConfiguration;
-use crate::ipc::framing::max_message_size;
-use crate::ipc::js::Js;
-use crate::ipc::value::DaemonValue;
-use crate::plugins::public_api::{
+use nx_core::plugins::isolation::spawn::{ClientLimits, PluginSpec, WorkerSpec, client_from_spec};
+use nx_core::plugins::public_api::{
     CreateDependenciesContext, CreateMetadataContext, CreateNodesContext, PreTasksExecutionContext,
     ProjectsMetadata, RawProjectGraphDependency,
 };
-use crate::project_graph::ProjectGraph;
-use crate::utils::socket_path::PluginSocketDir;
-use indexmap::IndexMap;
+use nx_core::project_graph::ProjectGraph;
+use nx_core::utils::socket_path::PluginSocketDir;
 
-// Long enough to bridge two hook calls of one command, such as resolving a
-// local plugin and then building the graph.
-const SHUTDOWN_GRACE: Duration = Duration::from_secs(1);
+use crate::ipc::js::Js;
+
+pub mod error;
+pub mod lifecycle;
+pub mod messages;
 
 #[napi(object, object_to_js = false)]
 pub struct PluginHookCallOptions {
@@ -112,8 +115,8 @@ impl NativeIsolatedPluginClient {
     ) -> Self {
         let workspace_root = options.workspace_root.clone();
         Self {
-            client: client_from_options(
-                options,
+            client: client_from_spec(
+                options.into(),
                 client_hooks(on_log, on_output, on_spawned),
                 ClientLimits::from_env(),
                 plugin_sockets(&workspace_root),
@@ -135,7 +138,7 @@ impl NativeIsolatedPluginClient {
 
     #[napi(ts_return_type = "Promise<PluginWorkerLoadResult>")]
     pub async fn load(&self) -> Result<Reply<PluginWorkerLoadResult>> {
-        Ok(Reply(self.client.load().await))
+        Ok(Reply(self.client.load().await.map(Into::into)))
     }
 
     #[napi(
@@ -258,10 +261,6 @@ pub(crate) fn plugin_sockets(workspace_root: &str) -> SocketPathSource {
     Arc::new(move || dir.as_ref().map_err(Clone::clone)?.socket(socket_id()))
 }
 
-fn env_is_true(name: &str) -> bool {
-    std::env::var(name).is_ok_and(|value| value == "true")
-}
-
 /// What a call settles with, converted on the JS thread.
 pub struct Reply<T>(std::result::Result<T, Failure>);
 
@@ -281,7 +280,7 @@ impl<T: ToNapiValue> ToNapiValue for Reply<T> {
             Ok(value) => unsafe { T::to_napi_value(env, value) },
             Err(Failure::Client(error)) => Err(unsafe { client_error(env, &error)? }),
             Err(Failure::Worker(error)) => {
-                let value = unsafe { DaemonValue::to_napi_value(env, error)? };
+                let value = unsafe { Js(error).to_napi_value_inner(env)? };
                 Err(napi::Error::from(unsafe {
                     Unknown::from_napi_value(env, value)?
                 }))
@@ -296,7 +295,7 @@ pub(crate) unsafe fn client_error(
     error: &IsolatedPluginClientError,
 ) -> Result<napi::Error> {
     use napi::sys;
-    let code: IsolatedPluginClientErrorCode = error.code();
+    let code: IsolatedPluginClientErrorCode = error.code().into();
     let code = unsafe { IsolatedPluginClientErrorCode::to_napi_value(env, code)? };
     let message = unsafe { String::to_napi_value(env, error.to_string())? };
     let mut js_error = std::ptr::null_mut();
@@ -310,7 +309,7 @@ pub(crate) unsafe fn client_error(
             (c"signal", exit.signal.clone().map(DaemonValue::String)),
         ];
         for (name, value) in fields {
-            let value = unsafe { DaemonValue::to_napi_value(env, value.unwrap_or_default())? };
+            let value = unsafe { Js(value.unwrap_or_default()).to_napi_value_inner(env)? };
             check_status!(unsafe {
                 sys::napi_set_named_property(env, js_error, name.as_ptr(), value)
             })?;
@@ -331,9 +330,9 @@ pub(crate) fn client_hooks(
         on_log: on_log.map(|callback| {
             Arc::new(move |level, message| {
                 let level: &str = match level {
-                    crate::daemon::messages::EmitLogLevel::Log => "log",
-                    crate::daemon::messages::EmitLogLevel::Warn => "warn",
-                    crate::daemon::messages::EmitLogLevel::Error => "error",
+                    EmitLogLevel::Log => "log",
+                    EmitLogLevel::Warn => "warn",
+                    EmitLogLevel::Error => "error",
                 };
                 callback.call(
                     PluginWorkerLog {
@@ -367,52 +366,22 @@ pub(crate) fn client_hooks(
     }
 }
 
-/// The limits a client enforces, read from the environment on the JS thread.
-#[derive(Clone, Copy, Debug)]
-pub struct ClientLimits {
-    no_timeouts: bool,
-    max_message_size: Option<u64>,
-}
-
-impl ClientLimits {
-    pub fn from_env() -> Self {
+impl From<NativeIsolatedPluginClientOptions> for PluginSpec {
+    fn from(options: NativeIsolatedPluginClientOptions) -> Self {
         Self {
-            no_timeouts: env_is_true("NX_PLUGIN_NO_TIMEOUTS"),
-            max_message_size: max_message_size(),
+            plugin: options.plugin.0,
+            name: options.name,
+            root: options.root,
+            plugin_path: options.plugin_path,
+            should_register_ts_transpiler: options.should_register_ts_transpiler,
+            workspace_root: options.workspace_root,
+            worker: WorkerSpec {
+                program: options.worker.program,
+                args: options.worker.args,
+                socket_arg: options.worker.socket_arg as usize,
+                cwd: options.worker.cwd,
+                env: options.worker.env,
+            },
         }
     }
-}
-
-/// A client for one plugin.
-pub(crate) fn client_from_options(
-    options: NativeIsolatedPluginClientOptions,
-    hooks: IsolatedPluginClientHooks,
-    limits: ClientLimits,
-    sockets: SocketPathSource,
-) -> IsolatedPluginClient {
-    let launcher = IsolatedPluginLauncher::new(
-        options.worker.program,
-        options.worker.args,
-        options.worker.socket_arg as usize,
-        options.worker.cwd.into(),
-        sockets,
-        options.worker.env,
-    );
-    let options = IsolatedPluginClientOptions {
-        name: options.name,
-        plugin: options.plugin.0,
-        root: options.root,
-        plugin_path: options.plugin_path,
-        should_register_ts_transpiler: options.should_register_ts_transpiler,
-        workspace_root: options.workspace_root,
-        message_timeout: if limits.no_timeouts {
-            NO_TIMEOUT
-        } else {
-            MESSAGE_TIMEOUT
-        },
-        max_message_size: limits.max_message_size,
-        shutdown_grace: SHUTDOWN_GRACE,
-        launcher,
-    };
-    IsolatedPluginClient::new(options, hooks)
 }

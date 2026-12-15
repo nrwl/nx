@@ -18,12 +18,6 @@ use crate::plugins::public_api::{
 use crate::project_graph::ProjectGraph;
 
 #[derive(Debug, Clone, Serialize)]
-#[napi(
-    discriminant = "type",
-    discriminant_case = "camelCase",
-    object_to_js = false,
-    object_from_js = false
-)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum PluginWorkerRequest {
     Load { payload: PluginWorkerLoadPayload },
@@ -50,10 +44,8 @@ impl PluginWorkerRequest {
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[napi(object, object_to_js = false, object_from_js = false)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginWorkerLoadPayload {
-    #[napi(ts_type = "import('../config/nx-json').PluginConfiguration")]
     pub plugin: PluginConfiguration,
     pub root: String,
     pub name: String,
@@ -63,45 +55,32 @@ pub struct PluginWorkerLoadPayload {
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[napi(object, object_to_js = false, object_from_js = false)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateNodesPayload {
     pub config_files: Vec<String>,
-    #[napi(ts_type = "import('../project-graph/plugins/public-api').CreateNodesContext")]
     pub context: CreateNodesContext,
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[napi(object, object_to_js = false, object_from_js = false)]
 pub struct CreateDependenciesPayload {
-    #[napi(ts_type = "import('../project-graph/plugins/public-api').CreateDependenciesContext")]
     #[serde(serialize_with = "shared")]
     pub context: Arc<CreateDependenciesContext>,
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[napi(object, object_to_js = false, object_from_js = false)]
 pub struct CreateMetadataPayload {
-    #[napi(ts_type = "import('../config/project-graph').ProjectGraph")]
     #[serde(serialize_with = "shared")]
     pub graph: Arc<ProjectGraph>,
-    #[napi(ts_type = "import('../project-graph/plugins/public-api').CreateMetadataContext")]
     pub context: CreateMetadataContext,
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[napi(object, object_to_js = false, object_from_js = false)]
 pub struct PreTasksExecutionPayload {
-    #[napi(ts_type = "import('../project-graph/plugins/public-api').PreTasksExecutionContext")]
     pub context: PreTasksExecutionContext,
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[napi(object, object_to_js = false, object_from_js = false)]
 pub struct PostTasksExecutionPayload {
-    #[napi(
-        ts_type = "import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext"
-    )]
     pub context: MaybeStubbedPostTasksExecutionContext,
 }
 
@@ -165,7 +144,6 @@ pub struct Envelope<'a> {
 
 /// What a plugin offers, from a successful `loadResult`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[napi(object, object_from_js = false)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginWorkerLoadResult {
     pub name: String,

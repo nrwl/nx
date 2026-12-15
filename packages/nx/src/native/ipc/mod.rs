@@ -1,11 +1,10 @@
 //! The socket message format Nx processes share: `NX_MSG_` framing around a
-//! JSON or MessagePack payload, and its conversion to and from JS values.
+//! JSON or MessagePack payload.
 
 pub mod connection;
 pub mod decode;
 pub mod framing;
-pub mod js;
 pub mod message_pack;
 pub mod serde_value;
-pub mod to_js;
+pub mod sink_serializer;
 pub mod value;

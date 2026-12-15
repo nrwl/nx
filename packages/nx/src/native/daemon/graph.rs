@@ -161,7 +161,7 @@ fn input_list(inputs: &DaemonValue) -> Result<Vec<JsInputs>> {
         .collect()
 }
 
-/// The variant napi would pick: the first whose required field is present.
+/// The variant the JS conversion picks: the first whose required field is present.
 fn input(input: &DaemonValue) -> Result<JsInputs> {
     if let Some(s) = input.as_str() {
         return Ok(Either9::B(s.to_owned()));

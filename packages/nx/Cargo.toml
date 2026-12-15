@@ -23,6 +23,11 @@ napi = { version = "3.16.3", default-features = false, features = [
 ] }
 napi-derive = '3.7.2'
 anyhow = "1.0.71"
+hashbrown = "0.14.5"
+indexmap = { version = "2.13.0", features = ["serde"] }
+rand = "0.9.0"
+serde = { version = "1.0.219", features = ["derive", "rc"] }
+serde_json = "1.0.140"
 
 # Windows excluded: tikv-jemalloc-sys fails to build with MSVC (spaces in cl.exe path break configure).
 # Track https://github.com/tikv/jemallocator/pull/99 for upstream fix.
@@ -39,6 +44,13 @@ winres = "0.1"
 path = 'napi/lib.rs'
 # Adding 'rlib' makes Cargo silently skip LTO for the cdylib.
 crate-type = ['cdylib']
+
+[dev-dependencies]
+# Test binaries have no Node to link N-API against, so load its symbols at runtime.
+napi = { version = "3.16.3", default-features = false, features = [
+  "dyn-symbols",
+] }
+strum = "0.28"
 
 [build-dependencies]
 napi-build = '2.7.0'
