@@ -1,1 +1,1 @@
-mod ts_import_locators;
+pub mod ts_import_locators;
