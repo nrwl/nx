@@ -1,7 +1,6 @@
 use crate::glob::{NxGlobSet, build_glob_set};
 use crate::project_graph::hashing::HashingProjectGraph;
 use indexmap::IndexSet;
-use napi::bindgen_prelude::External;
 use regex::{Regex, RegexBuilder};
 use std::sync::Arc;
 
@@ -171,18 +170,6 @@ pub fn find_unmatched_patterns<'a>(
         }
     }
     Ok(unmatched)
-}
-
-#[napi]
-pub fn unmatched_project_patterns(
-    project_graph: &External<Arc<HashingProjectGraph>>,
-    patterns: Vec<String>,
-) -> anyhow::Result<Vec<String>> {
-    let patterns: Vec<&str> = patterns.iter().map(String::as_str).collect();
-    Ok(find_unmatched_patterns(&patterns, project_graph)?
-        .into_iter()
-        .map(String::from)
-        .collect())
 }
 
 fn apply<'a>(matched: &mut IndexSet<&'a str>, name: &'a str, exclude: bool) {
