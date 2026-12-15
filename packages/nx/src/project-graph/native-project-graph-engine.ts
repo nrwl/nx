@@ -11,10 +11,7 @@ import {
   type WorkspaceContext,
 } from '../native';
 import { getNxRequirePaths } from '../utils/installation-directory';
-import {
-  getReadyWorkspaceContext,
-  getWorkspaceContext,
-} from '../utils/workspace-context';
+import { getWorkspaceContext } from '../utils/workspace-context';
 import { workspaceRoot } from '../utils/workspace-root';
 import {
   readNativeGraphInput,
@@ -79,7 +76,8 @@ export async function watchProjectGraphWithEngine(
   fileMapCachePath: string,
   onStatus: (status: ProjectGraphStatus) => void
 ): Promise<WorkspaceContext> {
-  const context = await getReadyWorkspaceContext(workspaceRoot);
+  // Plugins start loading while the context walks the files.
+  const context = getWorkspaceContext(workspaceRoot);
   configure(context);
   context.watchProjectGraph(fileMapCachePath, onStatus);
   return context;
