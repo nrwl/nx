@@ -6,10 +6,10 @@ use serde_json::Value;
 use tracing::{debug, debug_span, trace};
 use xxhash_rust::xxh3::Xxh3;
 
-use crate::native::glob::build_glob_set;
-use crate::native::hasher::hash;
-use crate::native::tasks::hashers::hash_workspace_files::globs_from_workspace_globs;
-use crate::native::types::FileData;
+use crate::glob::build_glob_set;
+use crate::hasher::hash;
+use crate::tasks::hashers::hash_workspace_files::globs_from_workspace_globs;
+use crate::types::FileData;
 
 #[derive(Clone)]
 pub struct JsonHashResult {

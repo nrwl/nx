@@ -8,9 +8,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::oneshot;
 
 use super::PluginFailure;
-use crate::native::project_graph::configuration::create_nodes::{
-    NodesPlugin, PluginCreateNodesResults,
-};
+use crate::project_graph::configuration::create_nodes::{NodesPlugin, PluginCreateNodesResults};
 
 pub(crate) type Call =
     oneshot::Receiver<std::result::Result<PluginCreateNodesResults, PluginFailure>>;

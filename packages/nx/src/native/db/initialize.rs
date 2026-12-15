@@ -1,9 +1,9 @@
-use crate::native::db::connection::NxDbConnection;
-use crate::native::tasks::details::SCHEMA as TASK_DETAILS_SCHEMA;
-use crate::native::tasks::running_tasks_service::READINESS_SCHEMA as RUNNING_TASK_READINESS_SCHEMA;
-use crate::native::tasks::running_tasks_service::SCHEMA as RUNNING_TASKS_SCHEMA;
-use crate::native::tasks::task_history::SCHEMA as TASK_HISTORY_SCHEMA;
-use crate::native::tasks::task_invocation_tracker::SCHEMA as TASK_INVOCATIONS_SCHEMA;
+use crate::db::connection::NxDbConnection;
+use crate::tasks::details::SCHEMA as TASK_DETAILS_SCHEMA;
+use crate::tasks::running_tasks_service::READINESS_SCHEMA as RUNNING_TASK_READINESS_SCHEMA;
+use crate::tasks::running_tasks_service::SCHEMA as RUNNING_TASKS_SCHEMA;
+use crate::tasks::task_history::SCHEMA as TASK_HISTORY_SCHEMA;
+use crate::tasks::task_invocation_tracker::SCHEMA as TASK_INVOCATIONS_SCHEMA;
 use rusqlite::vtab::array;
 use rusqlite::{Connection, OpenFlags};
 use std::fs::{File, remove_file, write};
@@ -16,11 +16,11 @@ pub const DB_VERSION: &str = "7";
 
 // Error reporting constants - static strings to avoid allocations in error paths
 const REPORTING_INSTRUCTIONS_PERSISTENT: &str = "If the issue persists, please help us improve Nx by capturing logs and reporting this issue:\n\
-      1. Run: NX_NATIVE_FILE_LOGGING=nx::native::db=trace nx <your-command>\n\
+      1. Run: NX_NATIVE_FILE_LOGGING=nx_core::db=trace nx <your-command>\n\
       2. Create an issue at https://github.com/nrwl/nx/issues/new/choose and include the .nx/workspace-data/nx.log file";
 
 const REPORTING_INSTRUCTIONS_IMMEDIATE: &str = "Please help us improve Nx by capturing logs and reporting this issue:\n\
-      1. Run: NX_NATIVE_FILE_LOGGING=nx::native::db=trace nx <your-command>\n\
+      1. Run: NX_NATIVE_FILE_LOGGING=nx_core::db=trace nx <your-command>\n\
       2. Create an issue at https://github.com/nrwl/nx/issues/new/choose and include the .nx/workspace-data/nx.log file";
 
 /// Returns reporting instructions for error messages.

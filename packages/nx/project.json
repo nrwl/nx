@@ -114,7 +114,11 @@
         "parallel": false
       }
     },
-    "test-native": {},
+    "test-native": {
+      "options": {
+        "package": ["nx", "nx_core", "nx_cli"]
+      }
+    },
     "format-native": {
       "command": "cargo fmt",
       "cache": true,
@@ -133,7 +137,7 @@
       "command": "tsx scripts/expand-deps.ts nx"
     },
     "lint-native": {
-      "command": "cargo clippy",
+      "command": "cargo clippy --workspace",
       "cache": true,
       "inputs": ["native"],
       "options": {

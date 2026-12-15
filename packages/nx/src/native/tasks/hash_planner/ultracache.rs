@@ -1,9 +1,9 @@
-use crate::native::glob::{NxGlobSet, NxGlobSetBuilder};
-use crate::native::tasks::plan::{Plan, PlanBuilder, kind};
-use crate::native::tasks::recorded_globs::RecordedGlobs;
-use crate::native::tasks::types::{HashInstruction, InstructionPool, Task, TaskGraph};
-use crate::native::tasks::ultracache_eligibility::{self, UltracacheTask};
-use crate::native::types::Input;
+use crate::glob::{NxGlobSet, NxGlobSetBuilder};
+use crate::tasks::plan::{Plan, PlanBuilder, kind};
+use crate::tasks::recorded_globs::RecordedGlobs;
+use crate::tasks::types::{HashInstruction, InstructionPool, Task, TaskGraph};
+use crate::tasks::ultracache_eligibility::{self, UltracacheTask};
+use crate::types::Input;
 use std::sync::OnceLock;
 
 use super::deferral::{upstream_output_roots, walk_root};
@@ -273,14 +273,12 @@ pub(super) fn retained_inputs<'a>(inputs: &[Input<'a>]) -> Vec<Input<'a>> {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod always_tests {
     use super::*;
-    use crate::native::project_graph::hashing::{HashingProjectGraph, Project, Target};
-    use crate::native::test_utils::{
+    use crate::project_graph::hashing::{HashingProjectGraph, Project, Target};
+    use crate::test_utils::{
         UltracacheImport, excluding_unstable_files, including_unstable_files, task_graph,
         ultracache_configurations, ultracache_configurations_imported,
     };
-    use crate::native::types::{
-        DepsOutputsInput, FileSetInput, InputsInput, JsInputs, JsonInput, NxJson,
-    };
+    use crate::types::{DepsOutputsInput, FileSetInput, InputsInput, JsInputs, JsonInput, NxJson};
     use napi::Either;
     use napi::bindgen_prelude::{Either9, External};
     use std::collections::HashMap;
@@ -533,7 +531,7 @@ mod always_tests {
         let configurations = configurations.with_folder_state(true);
         let mut graph = task_graph(&[("e2e:e2e", &[]), ("e2e:lint", &[])], &[]);
         graph.tasks.get_mut("e2e:lint").unwrap().ultracache =
-            Some(crate::native::tasks::types::TaskUltracacheSettings {
+            Some(crate::tasks::types::TaskUltracacheSettings {
                 exclude_folder_state_hash: Some(true),
                 ..Default::default()
             });

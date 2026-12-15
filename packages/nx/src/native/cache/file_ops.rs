@@ -11,7 +11,7 @@ use itertools::Either;
 use rayon::prelude::*;
 use tracing::{debug, trace};
 
-use crate::native::glob::glob_transform::partition_glob;
+use crate::glob::glob_transform::partition_glob;
 
 /// Pool for copying the entries of a directory tree in parallel, kept apart
 /// from the global rayon pool. A third of the available parallelism and never
@@ -499,7 +499,7 @@ fn copy_dir_all(
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::native::cache::expand_outputs::_expand_outputs;
+    use crate::cache::expand_outputs::_expand_outputs;
     use assert_fs::TempDir;
     use assert_fs::fixture::ChildPath;
     use assert_fs::prelude::*;

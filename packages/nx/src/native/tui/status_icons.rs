@@ -3,9 +3,9 @@ use ratatui::{
     text::Span,
 };
 
-use crate::native::tui::components::tasks_list::TaskStatus;
-use crate::native::tui::lifecycle::BatchStatus;
-use crate::native::tui::theme::THEME;
+use crate::tui::components::tasks_list::TaskStatus;
+use crate::tui::lifecycle::BatchStatus;
+use crate::tui::theme::THEME;
 
 /// Throbber animation characters for running/in-progress status
 const THROBBER_CHARS: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];

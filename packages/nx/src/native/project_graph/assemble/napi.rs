@@ -14,26 +14,26 @@ use super::cache::{CacheInputs, FileMapCache, read_file_map_cache, write_file_ma
 use super::output::{GraphOutput, NativeGraphOutput};
 use super::pipeline::{GraphState, PipelineOutcome, WorkspaceFileReferences};
 use super::{GraphError, GraphHook, GraphPlugin, PluginFailure, file_map_from_workspace};
-use crate::native::config::nx_json::NxJsonConfiguration;
-use crate::native::config::project::ProjectConfiguration;
-use crate::native::ipc::js::Js;
-use crate::native::ipc::value::DaemonValue;
-use crate::native::plugins::isolation::client::IsolatedPluginClient;
-use crate::native::plugins::isolation::error::Failure;
-use crate::native::plugins::public_api::{
+use crate::config::nx_json::NxJsonConfiguration;
+use crate::config::project::ProjectConfiguration;
+use crate::ipc::js::Js;
+use crate::ipc::value::DaemonValue;
+use crate::plugins::isolation::client::IsolatedPluginClient;
+use crate::plugins::isolation::error::Failure;
+use crate::plugins::public_api::{
     CreateDependenciesContext, CreateMetadataContext, ProjectsMetadata, RawProjectGraphDependency,
 };
-use crate::native::plugins::public_api::{CreateNodesContext, CreateNodesResult};
-use crate::native::profiler;
-use crate::native::project_graph::ProjectGraph;
-use crate::native::project_graph::configuration::create_nodes::{CreateNodesFailure, NodesPlugin};
-use crate::native::project_graph::configuration::merge::{ConfigurationError, MergeCause};
-use crate::native::project_graph::configuration::target_normalization::ProjectConfigurationError;
-use crate::native::project_graph::core_plugins::{CorePlugin, PackageJsonEnvironment};
-use crate::native::project_graph::file_map::FileMap;
-use crate::native::types::FileData as WorkspaceFileData;
-use crate::native::workspace::types::NxWorkspaceFilesExternals;
-use crate::native::workspace::types::ProjectFiles;
+use crate::plugins::public_api::{CreateNodesContext, CreateNodesResult};
+use crate::profiler;
+use crate::project_graph::ProjectGraph;
+use crate::project_graph::configuration::create_nodes::{CreateNodesFailure, NodesPlugin};
+use crate::project_graph::configuration::merge::{ConfigurationError, MergeCause};
+use crate::project_graph::configuration::target_normalization::ProjectConfigurationError;
+use crate::project_graph::core_plugins::{CorePlugin, PackageJsonEnvironment};
+use crate::project_graph::file_map::FileMap;
+use crate::types::FileData as WorkspaceFileData;
+use crate::workspace::types::NxWorkspaceFilesExternals;
+use crate::workspace::types::ProjectFiles;
 use indexmap::IndexMap;
 use std::collections::HashMap;
 

@@ -10,24 +10,18 @@ use indexmap::IndexMap;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex, RwLock};
-use tokio::sync::oneshot;
 
-use crate::native::config::nx_json::{NxJsonConfiguration, PluginConfiguration};
-use crate::native::config::project::ProjectConfiguration;
-use crate::native::glob::plugin_globs::PluginGlobs;
-use crate::native::ipc::value::DaemonValue;
-use crate::native::plugins::isolation::client::{IsolatedPluginClient, IsolatedPluginClientHooks};
-use crate::native::plugins::isolation::error::Failure;
-use crate::native::plugins::isolation::launcher::SocketPathSource;
-use crate::native::plugins::isolation::lifecycle::{PluginHook, PluginPhase};
-use crate::native::plugins::isolation::napi::{
-    ClientLimits, NativeIsolatedPluginClientOptions, client_from_options,
-};
-use crate::native::plugins::public_api::CreateNodesContext;
-use crate::native::project_graph::assemble::PluginFailure;
-use crate::native::project_graph::assemble::napi::failure;
-use crate::native::project_graph::configuration::create_nodes::PluginCreateNodesResults;
-use crate::native::project_graph::core_plugins::CorePlugin;
+use crate::config::nx_json::{NxJsonConfiguration, PluginConfiguration};
+use crate::config::project::ProjectConfiguration;
+use crate::glob::plugin_globs::PluginGlobs;
+use crate::ipc::value::DaemonValue;
+use crate::plugins::isolation::client::{IsolatedPluginClient, IsolatedPluginClientHooks};
+use crate::plugins::isolation::error::Failure;
+use crate::plugins::isolation::launcher::SocketPathSource;
+use crate::plugins::isolation::spawn::{ClientLimits, PluginSpec, client_from_spec};
+use crate::plugins::public_api::CreateNodesContext;
+use crate::project_graph::assemble::prefetch;
+use crate::project_graph::core_plugins::CorePlugin;
 
 /// What JS needs to resolve the configured plugins: the entries from
 /// nx.json, and the projects the default plugins find, which locate local
@@ -40,11 +34,10 @@ pub struct PluginResolution {
     pub projects: Option<IndexMap<String, ProjectConfiguration>>,
 }
 
-/// A plugin JS resolved: its host's options, its position in nx.json
-/// `plugins`, and whether it is one of Nx's default plugins.
-#[napi(object, object_to_js = false)]
+/// A plugin JS resolved: how to host it, its position in nx.json `plugins`,
+/// and whether it is one of Nx's default plugins.
 pub struct ResolvedPlugin {
-    pub options: NativeIsolatedPluginClientOptions,
+    pub spec: PluginSpec,
     pub index: Option<u32>,
     pub is_default: bool,
 }
@@ -59,7 +52,7 @@ pub enum PluginSource {
     Core(CorePlugin),
 }
 
-type PrefetchedCall = oneshot::Receiver<Result<PluginCreateNodesResults, PluginFailure>>;
+type PrefetchedCall = prefetch::Call;
 
 /// A createNodes call started when the plugin loaded, with the files it ran on.
 pub struct Prefetch {
@@ -112,14 +105,9 @@ impl RegisteredPlugin {
     }
 
     fn release(&self, call: PrefetchedCall) {
-        let PluginSource::Hosted(host) = &self.source else {
-            return;
-        };
-        let host = host.clone();
-        napi::bindgen_prelude::spawn(async move {
-            let _ = call.await;
-            host.notify_phase_aborted(PluginPhase::Graph, PluginHook::CreateNodes);
-        });
+        if let PluginSource::Hosted(host) = &self.source {
+            prefetch::release(host, call);
+        }
     }
 }
 
@@ -166,7 +154,6 @@ fn thrown_message(thrown: &DaemonValue) -> Option<&str> {
 }
 
 /// A plugin whose worker did not take the environment it was sent.
-#[napi(object, object_from_js = false)]
 pub struct PluginEnvFailure {
     pub plugin: String,
     pub message: String,
@@ -296,14 +283,14 @@ impl PluginRegistry {
         let mut specified = Vec::new();
         let mut defaults = Vec::new();
         let load = |plugin: ResolvedPlugin| {
-            let name = plugin.options.name.clone();
+            let name = plugin.spec.name.clone();
             let mut hooks = self.hooks.clone();
             if let Some(on_spawned) = &self.on_spawned {
                 let on_spawned = Arc::clone(on_spawned);
                 let (spawned_name, index) = (name.clone(), plugin.index);
                 hooks.on_spawned = Some(Arc::new(move |pid| on_spawned(pid, &spawned_name, index)));
             }
-            let host = client_from_options(plugin.options, hooks, self.limits, self.sockets());
+            let host = client_from_spec(plugin.spec, hooks, self.limits, self.sockets());
             let glob = glob.clone();
             let context = Arc::clone(&context);
             async move {
@@ -415,17 +402,6 @@ fn prefetch(plugin: &Arc<RegisteredPlugin>, glob: &GlobPlugin, context: &CreateN
     let Ok(config_files) = glob(&plugin.globs()) else {
         return;
     };
-    let (sender, call) = oneshot::channel();
-    let host = host.clone();
-    let files = config_files.clone();
-    let context = context.clone();
-    napi::bindgen_prelude::spawn(async move {
-        let result = host
-            .create_nodes(files, context, false)
-            .await
-            .map(Option::unwrap_or_default)
-            .map_err(failure);
-        let _ = sender.send(result);
-    });
+    let call = prefetch::start(host, config_files.clone(), context.clone());
     *plugin.prefetch.lock().unwrap() = Some(Prefetch { config_files, call });
 }

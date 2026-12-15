@@ -144,10 +144,10 @@ pub(crate) fn collect_workspace_file_paths_cached(
 
 #[cfg(test)]
 mod test {
-    use crate::native::hasher::hash;
+    use crate::hasher::hash;
 
     use super::*;
-    use crate::native::types::FileData;
+    use crate::types::FileData;
 
     fn index(files: &[FileData]) -> WorkspaceFileIndex {
         WorkspaceFileIndex::new(Arc::new(files.to_vec()))

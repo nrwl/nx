@@ -281,9 +281,9 @@ fn read_manifest_with_budget(path: &Path, mut budget: u64) -> Result<ManifestFil
 }
 
 pub(super) fn read(manifest: &ManifestFile, dir: &Path) -> Result<CompactSet> {
-    let start = crate::native::profiler::start();
+    let start = crate::profiler::start();
     let set = read_objects(manifest, dir);
-    crate::native::profiler::record("ultracache::verify_files", start);
+    crate::profiler::record("ultracache::verify_files", start);
     set
 }
 

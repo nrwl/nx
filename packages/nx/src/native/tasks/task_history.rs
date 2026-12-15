@@ -1,5 +1,5 @@
-use crate::native::db::connection::NxDbConnection;
-use crate::native::tasks::types::TaskTarget;
+use crate::db::connection::NxDbConnection;
+use crate::tasks::types::TaskTarget;
 use napi::bindgen_prelude::External;
 use rusqlite::{params, types::Value};
 use std::collections::HashMap;
@@ -151,8 +151,8 @@ impl NxTaskHistory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::db::initialize::initialize_db;
-    use crate::native::tasks::details::{HashedTask, TaskDetails};
+    use crate::db::initialize::initialize_db;
+    use crate::tasks::details::{HashedTask, TaskDetails};
     use std::path::Path;
 
     type Db = External<Arc<Mutex<NxDbConnection>>>;

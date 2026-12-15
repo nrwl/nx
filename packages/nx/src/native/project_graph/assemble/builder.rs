@@ -4,12 +4,10 @@ use anyhow::{anyhow, bail};
 use indexmap::{IndexMap, IndexSet};
 use std::collections::{HashMap, HashSet};
 
-use crate::native::project_graph::file_map::{
-    DependencyType, FileData, FileDataDependency, FileMap,
-};
+use crate::project_graph::file_map::{DependencyType, FileData, FileDataDependency, FileMap};
 
-use crate::native::plugins::public_api::RawProjectGraphDependency;
-use crate::native::project_graph::{
+use crate::plugins::public_api::RawProjectGraphDependency;
+use crate::project_graph::{
     ProjectGraph, ProjectGraphDependency, ProjectGraphExternalNode, ProjectGraphProjectNode,
 };
 
@@ -423,8 +421,8 @@ pub fn dependency_type_name(kind: DependencyType) -> &'static str {
     }
 }
 
-fn project_type_name(kind: crate::native::project_graph::ProjectType) -> &'static str {
-    use crate::native::project_graph::ProjectType;
+fn project_type_name(kind: crate::project_graph::ProjectType) -> &'static str {
+    use crate::project_graph::ProjectType;
     match kind {
         ProjectType::App => "app",
         ProjectType::E2e => "e2e",

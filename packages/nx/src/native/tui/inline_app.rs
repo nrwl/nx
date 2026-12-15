@@ -14,11 +14,11 @@ use tracing::debug;
 /// Duration before status messages are automatically cleared
 const STATUS_MESSAGE_DURATION: std::time::Duration = std::time::Duration::from_secs(3);
 
-use crate::native::tui::components::nx_paragraph::NxParagraph;
-use crate::native::tui::utils::{
+use crate::tui::components::nx_paragraph::NxParagraph;
+use crate::tui::utils::{
     calculate_actual_duration_ms, format_duration_with_estimate, get_task_status_style,
 };
-use crate::native::{
+use crate::{
     pseudo_terminal::pseudo_terminal::PtyHandles,
     tasks::types::{Task, TaskGraph},
 };
@@ -665,7 +665,7 @@ impl TuiApp for InlineApp {
         }
     }
 
-    fn end_tasks(&mut self, mut task_results: Vec<crate::native::tasks::types::TaskResult>) {
+    fn end_tasks(&mut self, mut task_results: Vec<crate::tasks::types::TaskResult>) {
         debug!(
             "Ending tasks in InlineApp - {:?}. Selected task: {:?}",
             task_results.iter().map(|t| &t.task.id).collect::<Vec<_>>(),
@@ -760,7 +760,7 @@ impl InlineApp {
                     let lines_to_render = buffered_scrollback_lines.len();
                     let batch = &buffered_scrollback_lines[..];
 
-                    use crate::native::tui::theme::THEME;
+                    use crate::tui::theme::THEME;
                     use ratatui::style::Style;
                     use ratatui::text::Line;
 
@@ -828,7 +828,7 @@ impl InlineApp {
     }
 
     fn render_inline_status(&self, f: &mut ratatui::Frame, area: ratatui::layout::Rect) {
-        use crate::native::tui::theme::THEME;
+        use crate::tui::theme::THEME;
         use ratatui::style::Style;
 
         let (task_name, status, status_style, duration_text) =
@@ -1050,7 +1050,7 @@ impl InlineApp {
             }
         }
 
-        use crate::native::tui::theme::THEME;
+        use crate::tui::theme::THEME;
         use ratatui::layout::Alignment;
         use ratatui::style::Style;
         use ratatui::widgets::{Block, Borders};
@@ -1069,8 +1069,8 @@ impl InlineApp {
         area: ratatui::layout::Rect,
         pty: &Arc<PtyInstance>,
     ) {
-        use crate::native::tui::theme::THEME;
-        use crate::native::tui::vt100_adapter::Vt100CttScreen;
+        use crate::tui::theme::THEME;
+        use crate::tui::vt100_adapter::Vt100CttScreen;
         use ratatui::style::Style;
         use ratatui::widgets::Block;
         use tui_term::widget::PseudoTerminal;
@@ -1092,8 +1092,8 @@ impl InlineApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::tasks::types::TaskResult;
-    use crate::native::tui::config;
+    use crate::tasks::types::TaskResult;
+    use crate::tui::config;
     use crossterm::event::KeyEvent;
     use tokio::sync::mpsc;
 
@@ -1462,9 +1462,9 @@ mod tests {
             code: 0,
             terminal_output: None,
         }];
-        let before_end = crate::native::utils::time::current_timestamp_millis();
+        let before_end = crate::utils::time::current_timestamp_millis();
         app.end_tasks(results);
-        let after_end = crate::native::utils::time::current_timestamp_millis();
+        let after_end = crate::utils::time::current_timestamp_millis();
 
         // Verify timing recorded
         let state_ref = app.get_state();
@@ -1740,8 +1740,8 @@ mod tests {
 #[cfg(test)]
 mod integration_tests {
     use super::*;
-    use crate::native::tasks::types::TaskResult;
-    use crate::native::tui::config;
+    use crate::tasks::types::TaskResult;
+    use crate::tui::config;
 
     fn create_test_task(id: &str) -> Task {
         Task::new(id, "build").with_project_root(format!("/tmp/{}", id))

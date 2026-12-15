@@ -11,7 +11,7 @@ use tokio::task::AbortHandle;
 
 use super::error::{Failure, IsolatedPluginClientError};
 use super::messages::{HookOutcome, PluginWorkerLoadResult};
-use crate::native::ipc::framing::write_frame;
+use crate::ipc::framing::write_frame;
 
 pub(super) type Reply = Result<(String, Answer), Failure>;
 

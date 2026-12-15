@@ -1,5 +1,5 @@
-use crate::native::hasher::hash;
-use crate::native::utils::command::create_shell_command;
+use crate::hasher::hash;
+use crate::utils::command::create_shell_command;
 use dashmap::DashMap;
 use std::collections::HashMap;
 #[cfg(target_os = "windows")]

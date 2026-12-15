@@ -1,5 +1,5 @@
-use crate::native::glob::{NxGlobSet, build_glob_set};
-use crate::native::project_graph::hashing::HashingProjectGraph;
+use crate::glob::{NxGlobSet, build_glob_set};
+use crate::project_graph::hashing::HashingProjectGraph;
 use indexmap::IndexSet;
 use napi::bindgen_prelude::External;
 use regex::{Regex, RegexBuilder};
@@ -346,7 +346,7 @@ fn get_matching_strings<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::project_graph::hashing::Project;
+    use crate::project_graph::hashing::Project;
     use std::collections::HashMap;
 
     fn graph(projects: &[(&str, &str, &[&str])]) -> HashingProjectGraph {

@@ -12,10 +12,10 @@ use std::thread::JoinHandle;
 
 use super::cache::{FileMapCache, write_file_map_cache};
 use super::napi::Shared;
-use crate::native::ipc::js::Js;
-use crate::native::profiler;
-use crate::native::project_graph::ProjectGraph;
-use crate::native::project_graph::configuration::source_maps::ConfigurationSourceMaps;
+use crate::ipc::js::Js;
+use crate::profiler;
+use crate::project_graph::ProjectGraph;
+use crate::project_graph::configuration::source_maps::ConfigurationSourceMaps;
 
 pub type NativeGraphOutput = Arc<GraphOutput>;
 

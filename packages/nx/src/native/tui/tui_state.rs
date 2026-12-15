@@ -7,10 +7,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::native::ide::nx_console::messaging::NxConsoleMessageConnection;
-use crate::native::tasks::running_tasks_service::TaskReadiness;
-use crate::native::tasks::types::{Task, TaskGraph};
-use crate::native::utils::time::current_timestamp_millis;
+use crate::ide::nx_console::messaging::NxConsoleMessageConnection;
+use crate::tasks::running_tasks_service::TaskReadiness;
+use crate::tasks::types::{Task, TaskGraph};
+use crate::utils::time::current_timestamp_millis;
 
 // Re-export for backward compatibility with places that use TuiState timing
 
@@ -757,7 +757,7 @@ static_assertions::assert_impl_all!(TuiState: Send);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::tui::config;
+    use crate::tui::config;
 
     fn create_test_task(id: &str) -> Task {
         Task::new(id, "build").with_project_root(format!("/tmp/{}", id))
@@ -1046,7 +1046,7 @@ mod tests {
 
     #[test]
     fn test_task_timing() {
-        use crate::native::utils::time::current_timestamp_millis;
+        use crate::utils::time::current_timestamp_millis;
 
         let mut state = create_test_state();
 
@@ -1173,7 +1173,7 @@ mod tests {
 #[cfg(test)]
 mod integration_tests {
     use super::*;
-    use crate::native::tui::config;
+    use crate::tui::config;
 
     #[test]
     fn test_shared_state_across_threads() {

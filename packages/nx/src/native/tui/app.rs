@@ -20,11 +20,11 @@ use tokio::sync::mpsc::UnboundedSender;
 use tracing::{debug, trace};
 use tui_logger::{LevelFilter, TuiLoggerSmartWidget, TuiWidgetEvent, TuiWidgetState};
 
-use crate::native::tui::tui::Tui;
+use crate::tui::tui::Tui;
 // Opening a URL is best-effort (NXC-3940): a missing opener can never crash the
 // TUI. The shared impl is container-aware on WSL.
-use crate::native::utils::open_url::open_url_native as open_url;
-use crate::native::{
+use crate::utils::open_url::open_url_native as open_url;
+use crate::{
     pseudo_terminal::pseudo_terminal::PtyHandles,
     tasks::types::{Task, TaskResult},
 };
@@ -54,13 +54,13 @@ use super::pty::PtyInstance;
 use super::theme::THEME;
 use super::tui;
 use super::utils::write_output_to_pty;
-use crate::native::ide::nx_console::messaging::NxConsoleMessageConnection;
-use crate::native::tui::graph_utils::get_failed_dependencies;
-use crate::native::tui::tui_core::{AutoExitDecision, QuitDecision, TuiCore};
-use crate::native::tui::tui_state::TuiState;
-use crate::native::utils::time::current_timestamp_millis;
+use crate::ide::nx_console::messaging::NxConsoleMessageConnection;
+use crate::tui::graph_utils::get_failed_dependencies;
+use crate::tui::tui_core::{AutoExitDecision, QuitDecision, TuiCore};
+use crate::tui::tui_state::TuiState;
+use crate::utils::time::current_timestamp_millis;
 
-use crate::native::tui::lifecycle::BatchInfo;
+use crate::tui::lifecycle::BatchInfo;
 
 #[derive(Debug, Clone)]
 pub struct BatchState {
@@ -1489,7 +1489,7 @@ impl App {
             Action::ToggleMouseCapture => {
                 self.mouse_capture_enabled = !self.mouse_capture_enabled;
                 if self.mouse_capture_enabled {
-                    let _ = crate::native::tui::tui::enable_mouse_capture();
+                    let _ = crate::tui::tui::enable_mouse_capture();
                     // Returning to in-app behavior; drop the explanatory hint.
                     if let Some(hint_popup) = self
                         .components
@@ -1502,7 +1502,7 @@ impl App {
                     }
                 } else {
                     // The disable sequence resets ?1003 too.
-                    let _ = crate::native::tui::tui::disable_mouse_capture();
+                    let _ = crate::tui::tui::disable_mouse_capture();
                     self.any_motion_capture_enabled = false;
                     // In-app selections can no longer be updated by the mouse.
                     self.clear_all_pane_selections();
@@ -2535,9 +2535,9 @@ impl App {
         if wanted != self.any_motion_capture_enabled {
             self.any_motion_capture_enabled = wanted;
             let _ = if wanted {
-                crate::native::tui::tui::enable_any_motion_capture()
+                crate::tui::tui::enable_any_motion_capture()
             } else {
-                crate::native::tui::tui::disable_any_motion_capture()
+                crate::tui::tui::disable_any_motion_capture()
             };
         }
     }
@@ -3921,7 +3921,7 @@ impl App {
 
 // === TuiApp Trait Implementation ===
 
-use crate::native::tui::tui_app::TuiApp;
+use crate::tui::tui_app::TuiApp;
 
 impl TuiApp for App {
     // === Core Access ===
@@ -4122,10 +4122,10 @@ impl TuiApp for App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::tasks::types::TaskGraph;
-    use crate::native::tui::config;
-    use crate::native::tui::lifecycle::TuiMode;
-    use crate::native::tui::tui_state::TuiState;
+    use crate::tasks::types::TaskGraph;
+    use crate::tui::config;
+    use crate::tui::lifecycle::TuiMode;
+    use crate::tui::tui_state::TuiState;
     use hashbrown::HashSet;
     use std::collections::HashMap;
 
@@ -4164,7 +4164,7 @@ mod tests {
 
     #[test]
     fn completed_task_timing_survives_mode_switch() {
-        use crate::native::tui::inline_app::InlineApp;
+        use crate::tui::inline_app::InlineApp;
 
         #[derive(Clone, Copy, Debug)]
         enum TimingSource {
@@ -4296,7 +4296,7 @@ mod tests {
     fn started_task_timing_survives_mode_switch() {
         let mut app =
             create_test_app_with_tasks(vec![Task::new("z", "build"), Task::new("a", "build")]);
-        let start_time = crate::native::utils::time::current_timestamp_millis() - 10_000;
+        let start_time = crate::utils::time::current_timestamp_millis() - 10_000;
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
 
         for (finished_project, starts, expected) in [

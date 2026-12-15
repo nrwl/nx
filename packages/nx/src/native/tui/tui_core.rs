@@ -32,8 +32,8 @@ use parking_lot::Mutex;
 use std::sync::Arc;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::native::tasks::types::{Task, TaskResult};
-use crate::native::utils::time::current_timestamp_millis;
+use crate::tasks::types::{Task, TaskResult};
+use crate::utils::time::current_timestamp_millis;
 
 use super::action::Action;
 use super::components::tasks_list::TaskStatus;
@@ -207,7 +207,7 @@ impl TuiCore {
 
     /// Get task count from task graph
     pub fn get_task_count(&self) -> usize {
-        use crate::native::tui::graph_utils::get_task_count;
+        use crate::tui::graph_utils::get_task_count;
         let state = self.state.lock();
         get_task_count(state.task_graph())
     }
@@ -263,7 +263,7 @@ impl TuiCore {
         let user_has_interacted = state.has_user_interacted();
         let should_exit_automatically = state.tui_config().auto_exit.should_exit_automatically();
         let task_count = {
-            use crate::native::tui::graph_utils::get_task_count;
+            use crate::tui::graph_utils::get_task_count;
             get_task_count(state.task_graph())
         };
         drop(state);

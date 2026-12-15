@@ -11,10 +11,10 @@ use napi::threadsafe_function::ThreadsafeFunction;
 use napi::{Status, bindgen_prelude::Unknown};
 
 #[cfg(not(test))]
-use crate::native::ide::nx_console::messaging::NxConsoleMessageConnection;
-use crate::native::pseudo_terminal::pseudo_terminal::{MasterArc, ParserArc, WriterArc};
-use crate::native::tasks::running_tasks_service::TaskReadiness;
-use crate::native::tasks::types::{Task, TaskGraph, TaskResult};
+use crate::ide::nx_console::messaging::NxConsoleMessageConnection;
+use crate::pseudo_terminal::pseudo_terminal::{MasterArc, ParserArc, WriterArc};
+use crate::tasks::running_tasks_service::TaskReadiness;
+use crate::tasks::types::{Task, TaskGraph, TaskResult};
 
 #[cfg(not(test))]
 use super::action::Action;

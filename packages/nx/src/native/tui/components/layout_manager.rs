@@ -1,6 +1,6 @@
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 
-use crate::native::tui::lifecycle::RunMode;
+use crate::tui::lifecycle::RunMode;
 
 /// Represents the available layout modes for the TUI application.
 ///

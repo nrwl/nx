@@ -1,5 +1,5 @@
-use crate::native::tui::lifecycle::TuiMode;
-use crate::native::tui::theme::THEME;
+use crate::tui::lifecycle::TuiMode;
+use crate::tui::theme::THEME;
 use color_eyre::eyre::Result;
 use crossterm::{
     cursor,

@@ -1,7 +1,7 @@
-use crate::native::tasks::inputs::get_inputs_for_dependency_group;
-use crate::native::tasks::plan::PlanBuilder;
-use crate::native::tasks::types::{HashInstruction, InstructionPool};
-use crate::native::types::Input;
+use crate::tasks::inputs::get_inputs_for_dependency_group;
+use crate::tasks::plan::PlanBuilder;
+use crate::tasks::types::{HashInstruction, InstructionPool};
+use crate::types::Input;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 

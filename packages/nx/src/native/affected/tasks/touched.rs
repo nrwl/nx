@@ -9,12 +9,12 @@ use std::collections::{HashMap, HashSet};
 use super::changed_contents::ChangedContents;
 use super::dependent_outputs::is_path_prefix;
 use super::plan_ids::referenced_ids;
-use crate::native::affected::project_paths::ProjectRoots;
-use crate::native::glob::{build_glob_set, normalize_glob, partition_glob};
-use crate::native::project_graph::hashing::{ExternalNode, HashingProjectGraph};
-use crate::native::tasks::hashers::{FileSet, ScopedMatcher, globs_from_workspace_globs};
-use crate::native::tasks::types::{HashInstruction, HashPlans, JsonFileSetInput};
-use crate::native::utils::path::normalize_js_path;
+use crate::affected::project_paths::ProjectRoots;
+use crate::glob::{build_glob_set, normalize_glob, partition_glob};
+use crate::project_graph::hashing::{ExternalNode, HashingProjectGraph};
+use crate::tasks::hashers::{FileSet, ScopedMatcher, globs_from_workspace_globs};
+use crate::tasks::types::{HashInstruction, HashPlans, JsonFileSetInput};
+use crate::utils::path::normalize_js_path;
 
 /// The externals a change moved, as the matcher asks about them.
 pub(crate) struct ChangedExternals<'a> {
@@ -524,10 +524,10 @@ fn instruction_matches_detail(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::tasks::types::InstructionPool;
-    use crate::native::test_utils::{graph_of_roots as graph, hash_plans, strings};
-    use crate::native::types::FileData;
-    use crate::native::workspace::types::ProjectFiles;
+    use crate::tasks::types::InstructionPool;
+    use crate::test_utils::{graph_of_roots as graph, hash_plans, strings};
+    use crate::types::FileData;
+    use crate::workspace::types::ProjectFiles;
     use std::sync::Arc;
 
     /// The tasks with any input match: what selection treats as touched.
@@ -720,7 +720,7 @@ mod tests {
 
     #[test]
     fn the_folder_state_reads_whether_a_change_added_edited_or_deleted_a_file() {
-        use crate::native::affected::tasks::changed_contents::ChangedFileStatus::{
+        use crate::affected::tasks::changed_contents::ChangedFileStatus::{
             self, Added, Deleted, Modified,
         };
         let g = graph(&[("a", "libs/a")]);
@@ -1218,7 +1218,7 @@ mod tests {
         let id = pool.intern(HashInstruction::WorkspaceFileSet(strings(&[
             "{workspaceRoot}/x.txt",
         ])));
-        let plan = crate::native::tasks::plan::Plan::from_ids([id], &pool);
+        let plan = crate::tasks::plan::Plan::from_ids([id], &pool);
         let p = HashPlans {
             pool,
             plans: HashMap::from([

@@ -2,8 +2,8 @@ pub mod connection;
 pub(crate) mod initialize;
 pub mod repo_keys;
 
-use crate::native::machine_id::get_machine_id;
-use crate::native::{db::connection::NxDbConnection, hasher::hash};
+use crate::machine_id::get_machine_id;
+use crate::{db::connection::NxDbConnection, hasher::hash};
 use napi::bindgen_prelude::External;
 use std::fs::{create_dir_all, read_dir, remove_file};
 use std::path::{Path, PathBuf};

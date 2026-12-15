@@ -17,7 +17,7 @@
 //! set of mouse modes (no all-motion tracking), so bare hover produces no
 //! events to react to — see `tui.rs`.
 
-use crate::native::tui::strings::{display_width, fit_with_ellipsis};
+use crate::tui::strings::{display_width, fit_with_ellipsis};
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
@@ -25,7 +25,7 @@ use ratatui::{
     widgets::StatefulWidget,
 };
 
-use crate::native::tui::theme::THEME;
+use crate::tui::theme::THEME;
 
 /// A single rendered link's clickable rect and the resource it opens.
 #[derive(Debug, Clone, PartialEq, Eq)]

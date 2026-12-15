@@ -1,7 +1,7 @@
 use std::io;
 
 use super::messages::DaemonErrorCode;
-use crate::native::ipc::framing::FrameError;
+use crate::ipc::framing::FrameError;
 use std::path::PathBuf;
 
 /// Why a dial failed, in the terms `daemon/client/ts-client.ts` reports.

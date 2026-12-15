@@ -1,5 +1,5 @@
 #[cfg(not(target_arch = "wasm32"))]
-use crate::native::project_graph::engine::napi::GraphEngine;
+use crate::project_graph::engine::napi::GraphEngine;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -7,40 +7,38 @@ use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::native::glob::plugin_globs::{PluginGlobMatcher, PluginGlobs};
-use crate::native::glob::{build_glob_set, glob_files::glob_files};
-use crate::native::hasher::hash;
-use crate::native::project_graph::utils::{ProjectRootMappings, find_project_for_path};
-use crate::native::types::FileData;
+use crate::glob::plugin_globs::{PluginGlobMatcher, PluginGlobs};
+use crate::glob::{build_glob_set, glob_files::glob_files};
+use crate::hasher::hash;
+use crate::project_graph::utils::{ProjectRootMappings, find_project_for_path};
+use crate::types::FileData;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::native::utils::file_lock::FileLock;
+use crate::utils::file_lock::FileLock;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::native::utils::git::parent_gitignore_files;
-use crate::native::utils::{Normalize, NxCondvar, NxMutex, gather_stamp, path::get_child_files};
+use crate::utils::git::parent_gitignore_files;
+use crate::utils::{Normalize, NxCondvar, NxMutex, gather_stamp, path::get_child_files};
 #[cfg(not(target_arch = "wasm32"))]
-use crate::native::walker::nx_walker_with_ignore_files;
-use crate::native::walker::{IGNORE_FILE_NAMES, nx_walker};
+use crate::walker::nx_walker_with_ignore_files;
+use crate::walker::{IGNORE_FILE_NAMES, nx_walker};
 #[cfg(not(target_arch = "wasm32"))]
-use crate::native::watch::types::{EventType, WatchEvent};
+use crate::watch::types::{EventType, WatchEvent};
 #[cfg(not(target_arch = "wasm32"))]
-use crate::native::watch::{
+use crate::watch::{
     FlushMode, WatchEventCallback, WatchSession, create_filter, default_watch_ignores,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use crate::native::workspace::files_archive::archive_modified_at;
-use crate::native::workspace::files_archive::{
+use crate::workspace::files_archive::archive_modified_at;
+use crate::workspace::files_archive::{
     FilesArchive, NxFileHashes, read_files_archive, write_files_archive,
 };
-use crate::native::workspace::files_hashing::{
-    GatheredHashes, full_files_hash, selective_files_hash,
-};
-use crate::native::workspace::glob_hashing::{hash_glob_groups, needs_scan};
-use crate::native::workspace::ignored_index::{CatchUp, IgnoredIndex, IgnoredIndexReader};
-use crate::native::workspace::outputs_tracking::{OutputRecords, TaskOutputs};
-use crate::native::workspace::types::{
+use crate::workspace::files_hashing::{GatheredHashes, full_files_hash, selective_files_hash};
+use crate::workspace::glob_hashing::{hash_glob_groups, needs_scan};
+use crate::workspace::ignored_index::{CatchUp, IgnoredIndex, IgnoredIndexReader};
+use crate::workspace::outputs_tracking::{OutputRecords, TaskOutputs};
+use crate::workspace::types::{
     FileMap, NxWorkspaceFilesExternals, ProjectFiles, UpdatedWorkspaceFiles,
 };
-use crate::native::workspace::{types::NxWorkspaceFiles, workspace_files};
+use crate::workspace::{types::NxWorkspaceFiles, workspace_files};
 use itertools::Either;
 #[cfg(not(target_arch = "wasm32"))]
 use napi::bindgen_prelude::AsyncTask;
@@ -1262,7 +1260,7 @@ impl WorkspaceContext {
         let events = Publisher::default();
         let mut skipped = vec![cache_dir.clone()];
         skipped.extend(nx_cache_dir);
-        let skipped = crate::native::walker::skippable_dirs(&workspace_root_path, &skipped);
+        let skipped = crate::walker::skippable_dirs(&workspace_root_path, &skipped);
 
         #[cfg(not(target_arch = "wasm32"))]
         let (files, ignored, watch) =
@@ -1273,7 +1271,7 @@ impl WorkspaceContext {
                 // admitted path inside one, the daemon's process file, wins.
                 let extra_globs: Vec<String> = skipped
                     .iter()
-                    .map(|dir| format!("/{}", crate::native::glob::escape_glob_literal(dir)))
+                    .map(|dir| format!("/{}", crate::glob::escape_glob_literal(dir)))
                     .chain(
                         options
                             .always_watch
@@ -1372,14 +1370,14 @@ impl WorkspaceContext {
     fn index_watch(
         workspace_root_path: &Path,
         extra_globs: &[String],
-    ) -> std::result::Result<crate::native::workspace::ignored_index::Watch, String> {
+    ) -> std::result::Result<crate::workspace::ignored_index::Watch, String> {
         let origin = dunce::canonicalize(workspace_root_path)
             .unwrap_or_else(|_| workspace_root_path.to_path_buf());
         let mut globs = default_watch_ignores();
         globs.extend(extra_globs.iter().cloned());
         let filter = create_filter(&origin.to_string_lossy(), &globs, None)
             .map_err(|e| format!("failed to build the watch gate: {e}"))?;
-        Ok(crate::native::workspace::ignored_index::Watch {
+        Ok(crate::workspace::ignored_index::Watch {
             // Only ever asked about a prefix, which is a directory.
             delivers_under: Arc::new(move |path: &str| filter.admits(&origin.join(path), true)),
         })
@@ -1968,7 +1966,7 @@ impl WorkspaceContext {
         globs: Vec<String>,
         project_roots: Option<Vec<String>>,
     ) -> anyhow::Result<Vec<String>> {
-        crate::native::tasks::hashers::expand_files_input(
+        crate::tasks::hashers::expand_files_input(
             &self.workspace_root_path,
             &globs,
             project_roots,
@@ -2088,8 +2086,8 @@ impl WorkspaceContext {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::workspace::files_archive::{NxFileHashed, archive_path};
-    use crate::native::workspace::ignored_index::RunStage;
+    use crate::workspace::files_archive::{NxFileHashed, archive_path};
+    use crate::workspace::ignored_index::RunStage;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
 

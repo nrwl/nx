@@ -12,10 +12,10 @@ use super::changed_contents::{ChangedContents, ChangedFileStatus, FileRevisions}
 use super::dependency_closure::dependency_closure;
 use super::dependent_outputs::compute_dependent_output_edges;
 use super::touched::{ChangedExternals, InputMatches, TaskInputMatches, compute_input_matches};
-use crate::native::glob::build_glob_set;
-use crate::native::project_graph::hashing::HashingProjectGraph;
-use crate::native::tasks::types::{HashPlans, TaskGraph};
-use crate::native::workspace::types::ProjectFiles;
+use crate::glob::build_glob_set;
+use crate::project_graph::hashing::HashingProjectGraph;
+use crate::tasks::types::{HashPlans, TaskGraph};
+use crate::workspace::types::ProjectFiles;
 
 #[napi(object)]
 pub struct AffectedTasksOptions {
@@ -371,10 +371,8 @@ fn affected_through_output_reads(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::tasks::types::HashInstruction;
-    use crate::native::test_utils::{
-        edges_to, graph_of_roots as graph, hash_plans, strings, task_graph,
-    };
+    use crate::tasks::types::HashInstruction;
+    use crate::test_utils::{edges_to, graph_of_roots as graph, hash_plans, strings, task_graph};
 
     /// Builds a one-task plan from the given instructions.
     fn plans(task: &str, instructions: Vec<HashInstruction>) -> HashPlans {
@@ -386,7 +384,7 @@ mod tests {
     fn options(always_touched: &[&str]) -> AffectedTasksOptions {
         AffectedTasksOptions {
             project_glob_patterns: strings(&["**/project.json", "**/package.json"]),
-            workspace_root: format!("{}/../..", env!("CARGO_MANIFEST_DIR")),
+            workspace_root: format!("{}/../../../..", env!("CARGO_MANIFEST_DIR")),
             always_touched_task_ids: strings(always_touched),
             changed_externals: vec![],
             changed_external_types: vec![],
@@ -408,9 +406,9 @@ mod tests {
 
     #[test]
     fn a_named_input_of_only_negations_selects_the_task_and_its_dependents() {
-        use crate::native::project_graph::hashing::{HashingProjectGraph, Project, Target};
-        use crate::native::tasks::hash_planner::HashPlanner;
-        use crate::native::types::NxJson;
+        use crate::project_graph::hashing::{HashingProjectGraph, Project, Target};
+        use crate::tasks::hash_planner::HashPlanner;
+        use crate::types::NxJson;
         use napi::bindgen_prelude::{Either9, External};
         use std::collections::HashMap;
         use std::sync::Arc;

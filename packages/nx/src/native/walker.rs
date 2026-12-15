@@ -6,11 +6,9 @@ use std::sync::{Arc, OnceLock};
 use anyhow::{Context, Result};
 use parking_lot::Mutex;
 
-use crate::native::glob::{NxGlobSet, build_glob_set};
+use crate::glob::{NxGlobSet, build_glob_set};
 
-use crate::native::utils::{
-    Normalize, get_metadata_key, get_mod_time, git::parent_gitignore_files,
-};
+use crate::utils::{Normalize, get_metadata_key, get_mod_time, git::parent_gitignore_files};
 use walkdir::WalkDir;
 
 #[derive(PartialEq, Debug, Ord, PartialOrd, Eq, Clone)]

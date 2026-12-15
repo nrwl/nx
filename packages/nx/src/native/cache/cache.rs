@@ -11,17 +11,17 @@ use rayon::prelude::*;
 use regex::Regex;
 use rusqlite::{params, types::Value};
 
-use crate::native::cache::expand_outputs::{
+use crate::cache::expand_outputs::{
     _expand_outputs, all_literal, ensure_negated_outputs_kept, normalize_outputs,
     outputs_below_a_link,
 };
-use crate::native::cache::file_ops::{
+use crate::cache::file_ops::{
     copy_and_list, copy_outputs_into_workspace, find_link_leaving_workspace, outputs_to_copy,
 };
-use crate::native::db::connection::NxDbConnection;
-use crate::native::pseudo_terminal::strip_queries::strip_queries;
-use crate::native::utils::Normalize;
-use crate::native::workspace::outputs_tracking::OutputFile;
+use crate::db::connection::NxDbConnection;
+use crate::pseudo_terminal::strip_queries::strip_queries;
+use crate::utils::Normalize;
+use crate::workspace::outputs_tracking::OutputFile;
 use napi::bindgen_prelude::External;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -772,7 +772,7 @@ impl NxCache {
         cached_result: CachedResult,
         outputs: Vec<String>,
     ) -> anyhow::Result<(i64, Option<Vec<OutputFile>>)> {
-        let restore_start = crate::native::profiler::start();
+        let restore_start = crate::profiler::start();
         let outputs_path = Path::new(&cached_result.outputs_path);
 
         let outputs = normalize_outputs(&self.workspace_root, outputs)?;
@@ -781,7 +781,7 @@ impl NxCache {
         ensure_negated_outputs_kept(&self.workspace_root, &outputs, &expanded_outputs)?;
 
         if expanded_outputs.is_empty() {
-            crate::native::profiler::record("cache::copy_files_from_cache", restore_start);
+            crate::profiler::record("cache::copy_files_from_cache", restore_start);
             // Nothing was copied, so the workspace may still hold output files
             // this call never looked at. `None` keeps the caller globbing.
             return Ok((0, None));
@@ -812,7 +812,7 @@ impl NxCache {
             present.sort();
             restored == present
         };
-        crate::native::profiler::record("cache::copy_files_from_cache", restore_start);
+        crate::profiler::record("cache::copy_files_from_cache", restore_start);
         Ok((size, exact.then_some(files)))
     }
 
@@ -1165,7 +1165,7 @@ mod test {
     /// `cache_dir` (two workspaces on one cache directory).
     fn cache_with(workspace: &Path, db: &Path, cache_dir: &Path) -> NxCache {
         create_dir_all(workspace).unwrap();
-        let db = crate::native::db::initialize::initialize_db(db).unwrap();
+        let db = crate::db::initialize::initialize_db(db).unwrap();
         NxCache::new(
             workspace.to_path_buf(),
             cache_dir.to_path_buf(),

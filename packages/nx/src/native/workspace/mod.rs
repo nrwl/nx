@@ -1,5 +1,5 @@
-use crate::native::types::FileData;
-use crate::native::workspace::types::NxWorkspaceFilesExternals;
+use crate::types::FileData;
+use crate::workspace::types::NxWorkspaceFilesExternals;
 use napi::bindgen_prelude::External;
 use std::collections::HashMap;
 use std::sync::Arc;

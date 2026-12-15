@@ -20,8 +20,8 @@ use std::sync::Arc;
 use xxhash_rust::xxh3::Xxh3;
 
 use super::once_cache::OnceCache;
-use crate::native::project_graph::utils::{ProjectRootMappings, find_project_for_path};
-use crate::native::types::FileData;
+use crate::project_graph::utils::{ProjectRootMappings, find_project_for_path};
+use crate::types::FileData;
 
 /// Persisted folder-state digests, keyed by folder. The file map they are
 /// computed from is fixed for the hasher's lifetime.
@@ -119,8 +119,8 @@ pub(crate) fn hash_folder_state_cached(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::project_graph::hashing::Project;
-    use crate::native::project_graph::utils::create_project_root_mappings;
+    use crate::project_graph::hashing::Project;
+    use crate::project_graph::utils::create_project_root_mappings;
 
     /// Projects as (name, root, files); every file also joins the workspace list.
     struct Workspace {

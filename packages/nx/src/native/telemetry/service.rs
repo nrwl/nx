@@ -46,7 +46,7 @@ pub(crate) struct TelemetryOptions {
 
 /// Type alias for the DB connection shared between modules.
 pub(crate) type DbConnection =
-    std::sync::Arc<std::sync::Mutex<crate::native::db::connection::NxDbConnection>>;
+    std::sync::Arc<std::sync::Mutex<crate::db::connection::NxDbConnection>>;
 
 /// Internal telemetry service - not exposed to JavaScript
 pub struct TelemetryService {
@@ -67,7 +67,7 @@ pub struct TelemetryService {
 impl TelemetryService {
     pub fn new(opts: TelemetryOptions) -> Result<Self> {
         // Detect AI agent from environment variables
-        let is_ai_agent = crate::native::utils::ai::is_ai_agent();
+        let is_ai_agent = crate::utils::ai::is_ai_agent();
 
         let mut common_request_parameters = HashMap::new();
         common_request_parameters
@@ -543,7 +543,7 @@ fn send_queued(
 /// Write a session ID and activity timestamp to the metadata table
 /// inside a single transaction.
 pub(crate) fn persist_session_to_db(
-    conn: &mut crate::native::db::connection::NxDbConnection,
+    conn: &mut crate::db::connection::NxDbConnection,
     session_id: &str,
 ) {
     let sid = session_id.to_string();

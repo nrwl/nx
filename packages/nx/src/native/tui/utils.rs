@@ -1,8 +1,8 @@
 use hashbrown::HashSet;
 use std::borrow::Cow;
 
-use crate::native::tui::components::tasks_list::{TaskItem, TaskStatus};
-use crate::native::utils::time::current_timestamp_millis;
+use crate::tui::components::tasks_list::{TaskItem, TaskStatus};
+use crate::utils::time::current_timestamp_millis;
 
 /// The single duration formatter — used by the task list, terminal report, and TUI
 /// popup. Exposed to JS as `formatDuration` so all three share one implementation.

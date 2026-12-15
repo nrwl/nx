@@ -1,7 +1,7 @@
 //! Turning a changed path into the project that owns it.
 
-use crate::native::project_graph::hashing::HashingProjectGraph;
-use crate::native::project_graph::utils::{
+use crate::project_graph::hashing::HashingProjectGraph;
+use crate::project_graph::utils::{
     ProjectRootMappings, create_project_root_mappings, find_project_for_path,
 };
 
@@ -27,7 +27,7 @@ impl ProjectRoots {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::test_utils::graph_of_roots as graph;
+    use crate::test_utils::graph_of_roots as graph;
 
     #[test]
     fn resolves_the_innermost_owning_project() {

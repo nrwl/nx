@@ -1,6 +1,6 @@
 use super::*;
-use crate::native::db::initialize::initialize_db;
-use crate::native::ultracache::Entries;
+use crate::db::initialize::initialize_db;
+use crate::ultracache::Entries;
 use serde_json::{Value as Json, json};
 use sha2::{Digest, Sha256};
 use std::fs;

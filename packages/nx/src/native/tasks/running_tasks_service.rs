@@ -1,5 +1,5 @@
-use crate::native::db::connection::NxDbConnection;
-use crate::native::utils::Normalize;
+use crate::db::connection::NxDbConnection;
+use crate::utils::Normalize;
 use hashbrown::HashSet;
 use napi::bindgen_prelude::External;
 use std::env::args_os;
@@ -251,7 +251,7 @@ impl Drop for RunningTasksService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::db::initialize::initialize_db;
+    use crate::db::initialize::initialize_db;
     use std::env::args_os;
     use std::ffi::OsString;
 

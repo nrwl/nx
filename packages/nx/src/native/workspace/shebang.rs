@@ -1,4 +1,4 @@
-use crate::native::utils::path::escapes_workspace;
+use crate::utils::path::escapes_workspace;
 use rayon::prelude::*;
 use std::fs::File;
 use std::io::Read;

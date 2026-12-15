@@ -17,9 +17,9 @@ use tokio_util::sync::CancellationToken;
 use vte::{Parser, Perform};
 
 #[cfg(unix)]
-use crate::native::pseudo_terminal::process_killer::kill_process_group_and_strays;
+use crate::pseudo_terminal::process_killer::kill_process_group_and_strays;
 #[cfg(windows)]
-use crate::native::pseudo_terminal::process_killer::kill_process_tree_internal;
+use crate::pseudo_terminal::process_killer::kill_process_tree_internal;
 
 const DEFAULT_INTERVAL: Duration = Duration::from_millis(250);
 // Killed processes exit at once; past this, waiting for them would only hang
@@ -1017,7 +1017,7 @@ mod tests {
                 .args([
                     "--ignored",
                     "--exact",
-                    "native::tasks::readiness::tests::url_wait_with_env_proxy",
+                    "tasks::readiness::tests::url_wait_with_env_proxy",
                 ])
                 .env("READINESS_TEST_URL", "http://app.example.invalid:8080/")
                 .env("HTTP_PROXY", &proxy)
@@ -1127,7 +1127,7 @@ mod tests {
         let proxy = connect_proxy(tls_server(served.clone()));
         let ca = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/src/native/tasks/readiness/fixtures/ca.pem"
+            "/tasks/readiness/fixtures/ca.pem"
         );
         for trusted in [false, true] {
             let before = served.load(Ordering::SeqCst);
@@ -1136,7 +1136,7 @@ mod tests {
                 .args([
                     "--ignored",
                     "--exact",
-                    "native::tasks::readiness::tests::url_wait_with_env_proxy",
+                    "tasks::readiness::tests::url_wait_with_env_proxy",
                 ])
                 .env("READINESS_TEST_URL", "https://app.example.invalid/")
                 .env("HTTPS_PROXY", &proxy)
@@ -1197,7 +1197,7 @@ mod tests {
             .args([
                 "--ignored",
                 "--exact",
-                "native::tasks::readiness::tests::cold_url_wait",
+                "tasks::readiness::tests::cold_url_wait",
             ])
             .status()
             .unwrap();

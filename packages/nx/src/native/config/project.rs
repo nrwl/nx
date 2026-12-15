@@ -10,7 +10,7 @@ use super::nx_json::{
     CurrentVersionResolver, FallbackCurrentVersionResolver, ManifestRootToUpdate,
     NxReleaseDockerConfiguration, StringOrStrings, True, TrueOr, VersionPrefix,
 };
-use crate::native::ipc::value::DaemonValue;
+use crate::ipc::value::DaemonValue;
 
 /// Keeps `null` apart from a missing key in `T | null` fields.
 fn nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(

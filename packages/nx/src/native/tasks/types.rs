@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::{collections::HashMap, fmt, ptr};
 
-use crate::native::glob::partition_glob;
+use crate::glob::partition_glob;
 use dashmap::DashMap;
 use napi::{
     bindgen_prelude::{ToNapiValue, check_status},
@@ -456,9 +456,7 @@ impl HashInstruction {
     /// The folder state under `root`, a project root as the project graph
     /// spells it: no trailing `/`, and `.` for the workspace root.
     pub fn folder_state(root: &str) -> Self {
-        HashInstruction::FolderState(crate::native::project_graph::utils::normalize_project_root(
-            root,
-        ))
+        HashInstruction::FolderState(crate::project_graph::utils::normalize_project_root(root))
     }
 
     /// An `IgnoredFileSet` that no project scopes.

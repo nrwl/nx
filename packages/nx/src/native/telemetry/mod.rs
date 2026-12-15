@@ -9,7 +9,7 @@
 //!
 //! # Example usage from Rust code:
 //! ```rust,no_run
-//! use nx::native::telemetry::track_rust_event;
+//! use nx_core::telemetry::track_rust_event;
 //! use std::collections::HashMap;
 //!
 //! let mut params = HashMap::new();
@@ -25,7 +25,7 @@ use once_cell::sync::OnceCell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use crate::native::db::connection::NxDbConnection;
+use crate::db::connection::NxDbConnection;
 use constants::SESSION_TIMEOUT_SECS;
 use constants::event_dimension;
 use service::{TelemetryOptions, TelemetryService, is_session_within_rate, persist_session_to_db};
@@ -314,7 +314,7 @@ fn get_or_create_session_id(connection: &External<Arc<Mutex<NxDbConnection>>>) -
 
 #[cfg(test)]
 mod tests {
-    use crate::native::db::initialize::initialize_db;
+    use crate::db::initialize::initialize_db;
 
     use super::*;
 

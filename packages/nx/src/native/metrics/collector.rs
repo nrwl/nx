@@ -15,11 +15,11 @@ use sysinfo::{
 };
 use tracing::{error, trace};
 
-use crate::native::metrics::types::{
+use crate::metrics::types::{
     BatchRegistration, CollectorConfig, GroupInfo, GroupType, IndividualTaskRegistration, Metadata,
     MetricsUpdate, ProcessMetadata, ProcessMetrics, SystemInfo,
 };
-use crate::native::utils::time::current_timestamp_millis;
+use crate::utils::time::current_timestamp_millis;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 
 type ParentToChildrenMap = HashMap<i32, Vec<i32>>;

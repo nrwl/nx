@@ -1,4 +1,4 @@
-use crate::native::db::connection::NxDbConnection;
+use crate::db::connection::NxDbConnection;
 use napi::bindgen_prelude::External;
 use rusqlite::params;
 use std::sync::{Arc, Mutex};

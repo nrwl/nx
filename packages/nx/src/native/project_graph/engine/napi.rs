@@ -14,22 +14,20 @@ use super::registry::{
     OnSpawned, PluginEnvFailure, PluginRegistry, PluginResolution, RegisteredPlugin, RegistryError,
     ResolvedPlugin,
 };
-use crate::native::ipc::js::Js;
-use crate::native::plugins::isolation::error::{Failure, IsolatedPluginClientError};
-use crate::native::plugins::isolation::napi::{
+use crate::ipc::js::Js;
+use crate::plugins::isolation::error::{Failure, IsolatedPluginClientError};
+use crate::plugins::isolation::napi::{
     ClientLimits, PluginWorkerLog, PluginWorkerOutput, Weak, client_error, client_hooks,
     plugin_sockets,
 };
-use crate::native::project_graph::assemble::cache::read_file_map_cache;
-use crate::native::project_graph::assemble::napi::{
+use crate::project_graph::assemble::cache::read_file_map_cache;
+use crate::project_graph::assemble::napi::{
     BuiltGraph, HookSettledCallback, NativeGraphInput, NativeProjectGraphBuild,
     ResolveExecutorsCallback, executor_resolver, hook_settled_handler,
 };
-use crate::native::project_graph::assemble::pipeline::{
-    GraphState, PreviousBuild, WorkspaceSnapshot,
-};
-use crate::native::types::FileData;
-use crate::native::workspace::context::{Snapshotter, WorkspaceContext};
+use crate::project_graph::assemble::pipeline::{GraphState, PreviousBuild, WorkspaceSnapshot};
+use crate::types::FileData;
+use crate::workspace::context::{Snapshotter, WorkspaceContext};
 
 type ReadInputsCallback =
     ThreadsafeFunction<(), Promise<Js<NativeGraphInput>>, (), Status, false, false>;

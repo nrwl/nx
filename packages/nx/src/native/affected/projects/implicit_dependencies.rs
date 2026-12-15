@@ -4,10 +4,10 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use tracing::trace;
 
 use super::locators::all_project_names;
-use crate::native::glob::normalize_glob;
-use crate::native::project_graph::hashing::{HashingProjectGraph, Project, Target};
-use crate::native::tasks::hashers::FileSet;
-use crate::native::types::{JsInputs, NxJson};
+use crate::glob::normalize_glob;
+use crate::project_graph::hashing::{HashingProjectGraph, Project, Target};
+use crate::tasks::hashers::FileSet;
+use crate::types::{JsInputs, NxJson};
 
 /// What a matched implicit pattern marks affected.
 enum Implicit<'a> {
@@ -158,14 +158,14 @@ fn collect_filesets<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::test_utils::{files, graph, project};
+    use crate::test_utils::{files, graph, project};
 
     fn string_inputs(values: &[&str]) -> Vec<JsInputs> {
         values.iter().map(|v| Either9::B(v.to_string())).collect()
     }
 
     fn fileset_inputs(values: &[(&str, bool)]) -> Vec<JsInputs> {
-        use crate::native::types::FileSetInput;
+        use crate::types::FileSetInput;
         values
             .iter()
             .map(|(fileset, include_ignored)| {

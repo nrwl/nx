@@ -23,15 +23,15 @@ use super::messages::{
     UltracacheConfigurationVersion,
 };
 use super::subscription::{SubscriptionEvent, SubscriptionHandle};
-use crate::native::daemon_environment::{daemon_env, daemon_spawn_env};
-use crate::native::ipc::framing::{describe_tail, deserialize, max_message_size};
-use crate::native::ipc::to_js::payload_to_js;
-use crate::native::ipc::value::{DaemonValue, type_of};
-use crate::native::project_graph::hashing::HashingProjectGraph;
-use crate::native::tasks::types::TaskTarget;
-use crate::native::utils::native_experiment::native_experiment_enabled;
-use crate::native::utils::socket_path::workspace_data_directory;
-use crate::native::workspace::outputs_tracking::TaskOutputs;
+use crate::daemon_environment::{daemon_env, daemon_spawn_env};
+use crate::ipc::framing::{describe_tail, deserialize, max_message_size};
+use crate::ipc::to_js::payload_to_js;
+use crate::ipc::value::{DaemonValue, type_of};
+use crate::project_graph::hashing::HashingProjectGraph;
+use crate::tasks::types::TaskTarget;
+use crate::utils::native_experiment::native_experiment_enabled;
+use crate::utils::socket_path::workspace_data_directory;
+use crate::workspace::outputs_tracking::TaskOutputs;
 
 #[napi(object)]
 pub struct NativeDaemonClientOptions {
@@ -753,10 +753,10 @@ unsafe fn payload_to_js_or_error(
     env: napi::sys::napi_env,
     payload: &[u8],
 ) -> Result<napi::sys::napi_value> {
-    let to_js = crate::native::profiler::start();
+    let to_js = crate::profiler::start();
     let converted = unsafe { payload_to_js(env, payload) };
     if to_js.is_some() {
-        crate::native::profiler::record(
+        crate::profiler::record(
             &format!(
                 "native daemon client: convert {} bytes to JS",
                 payload.len()

@@ -14,11 +14,11 @@ use rayon::prelude::*;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use crate::native::glob::expand_literal_braces;
-use crate::native::tasks::types::{HashInstruction, HashPlans};
-use crate::native::utils::path::{escapes_workspace, parent_dirs};
-use crate::native::walker::{DiskWalkIgnores, PathPredicate, is_normalized_disk_root};
-use crate::native::workspace::ignored_index::IgnoredIndex;
+use crate::glob::expand_literal_braces;
+use crate::tasks::types::{HashInstruction, HashPlans};
+use crate::utils::path::{escapes_workspace, parent_dirs};
+use crate::walker::{DiskWalkIgnores, PathPredicate, is_normalized_disk_root};
+use crate::workspace::ignored_index::IgnoredIndex;
 
 #[derive(Default)]
 struct Read {
@@ -41,7 +41,7 @@ pub(crate) struct DiskBatch {
 
 /// The distinct disk-backed groups `plans` hash.
 fn disk_groups(plans: &HashPlans) -> Vec<u32> {
-    use crate::native::tasks::plan::{Plan, kind};
+    use crate::tasks::plan::{Plan, kind};
     let disk: Vec<_> = plans
         .plans
         .values()
@@ -144,7 +144,7 @@ impl DiskBatch {
         let preparation = timer.elapsed().as_secs_f64();
         let listing = index.listing(workspace, roots.clone(), tracked_literals)?;
         let counts = &listing.counts;
-        tracing::debug!(target: "nx::native::tasks::task_hasher",
+        tracing::debug!(target: "nx_core::tasks::task_hasher",
             "disk listing: {} roots, {} directory reads, {} files in {:.3}s (+ {:.3}s setup)",
             counts.requested_roots, counts.read_dir_calls, counts.files,
             counts.scan_seconds, preparation);
@@ -419,7 +419,7 @@ fn kept_roots(
 mod tests {
     use super::super::{Source, expand_globs};
     use super::*;
-    use crate::native::workspace::ignored_index::Watch;
+    use crate::workspace::ignored_index::Watch;
     use assert_fs::TempDir;
 
     /// A batch over one walk of `roots`, answering for each of them.
@@ -435,8 +435,8 @@ mod tests {
 
     #[test]
     fn large_disk_groups_read_cold_files_in_parallel_and_share_results() -> Result<()> {
-        use crate::native::tasks::hashers::fold_file_hashes;
-        use crate::native::test_utils::hash_plans;
+        use crate::tasks::hashers::fold_file_hashes;
+        use crate::test_utils::hash_plans;
         use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
         use std::time::Duration;
 
@@ -514,7 +514,7 @@ mod tests {
 
     #[test]
     fn repeated_pruned_walks_share_only_the_listing_for_the_same_skips() -> Result<()> {
-        use crate::native::walker::read_directory;
+        use crate::walker::read_directory;
         let temp = TempDir::new()?;
         let root = temp.path();
         std::fs::create_dir_all(root.join("pkg/nested"))?;
@@ -551,7 +551,7 @@ mod tests {
 
     #[test]
     fn groups_with_existing_excluded_subtrees_keep_the_pruned_walk() -> Result<()> {
-        use crate::native::test_utils::hash_plans;
+        use crate::test_utils::hash_plans;
 
         let temp = TempDir::new()?;
         let workspace = temp.path();
@@ -614,8 +614,8 @@ mod tests {
 
     #[test]
     fn shared_ids_match_independent_hash_and_paths_for_learned_and_declared_groups() -> Result<()> {
-        use crate::native::tasks::hashers::hash_files;
-        use crate::native::workspace::ignored_index::RunStage;
+        use crate::tasks::hashers::hash_files;
+        use crate::workspace::ignored_index::RunStage;
         let temp = TempDir::new()?;
         let root = temp.path();
         std::fs::create_dir_all(root.join("p/nested"))?;

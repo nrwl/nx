@@ -43,8 +43,8 @@ pub fn get_machine_id() -> String {
 
     #[cfg(target_arch = "wasm32")]
     {
-        use crate::native::hasher::hash;
-        use crate::native::utils::command::create_shell_command;
+        use crate::hasher::hash;
+        use crate::utils::command::create_shell_command;
         use std::fs::read_to_string;
 
         hash(

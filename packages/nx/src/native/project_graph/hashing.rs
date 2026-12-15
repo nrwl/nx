@@ -1,4 +1,4 @@
-use crate::native::types::JsInputs;
+use crate::types::JsInputs;
 use std::collections::HashMap;
 
 #[napi(object)]

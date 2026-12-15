@@ -4,9 +4,9 @@ mod glob_parser;
 pub mod glob_transform;
 pub mod plugin_globs;
 
-pub(crate) use crate::native::glob::glob_parser::{literal_segment, parse_glob};
-use crate::native::glob::glob_transform::convert_glob;
-pub(crate) use crate::native::glob::glob_transform::{
+pub(crate) use crate::glob::glob_parser::{literal_segment, parse_glob};
+use crate::glob::glob_transform::convert_glob;
+pub(crate) use crate::glob::glob_transform::{
     expand_literal_braces, fileset_patterns, normalize_glob, partition_glob, partition_unsigned,
 };
 use dashmap::DashMap;
@@ -261,7 +261,7 @@ pub fn match_glob_paths(globs: Vec<String>, paths: Vec<String>) -> anyhow::Resul
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::native::utils::Normalize;
+    use crate::utils::Normalize;
 
     /// Pins convert_glob, partition_glob and the narrowing prefix for a corpus
     /// of real globs, so a change to them shows up as a snapshot diff.

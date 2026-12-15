@@ -1,6 +1,6 @@
 use super::process_killer::{ProcessKiller, normalize_signal};
-use crate::native::pseudo_terminal::pseudo_terminal::{MasterArc, ParserArc, PtyOutput, WriterArc};
-use crate::native::tui::terminal_parser::TerminalParser;
+use crate::pseudo_terminal::pseudo_terminal::{MasterArc, ParserArc, PtyOutput, WriterArc};
+use crate::tui::terminal_parser::TerminalParser;
 use crossbeam_channel::Sender;
 use crossbeam_channel::{Receiver, bounded, select};
 use napi::Either;
