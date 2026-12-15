@@ -249,10 +249,6 @@ pub(crate) fn escape_glob_literal(path: &str) -> String {
         .collect()
 }
 
-#[napi]
-/// Checks which `paths` match the given `globs`, using the same glob engine
-/// as the task hasher (`build_glob_set`). Used to statically match
-/// `dependentTasksOutputFiles` globs against candidate paths.
 pub fn match_glob_paths(globs: Vec<String>, paths: Vec<String>) -> anyhow::Result<Vec<bool>> {
     let glob_set = build_glob_set(&globs)?;
     Ok(paths.iter().map(|path| glob_set.is_match(path)).collect())
