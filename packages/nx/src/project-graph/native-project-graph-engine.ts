@@ -1,0 +1,157 @@
+import type { PluginConfiguration } from '../config/nx-json';
+import { readNxJson } from '../config/nx-json';
+import type { ProjectConfiguration } from '../config/workspace-json-project-json';
+import { getPluginOsSocketPath } from '../daemon/socket-utils';
+import {
+  IS_WASM,
+  nativeExperimentEnabled,
+  type GraphPluginInfo,
+  type ResolvedPlugin,
+  type WorkspaceContext,
+} from '../native';
+import { getNxRequirePaths } from '../utils/installation-directory';
+import { getReadyWorkspaceContext } from '../utils/workspace-context';
+import { workspaceRoot } from '../utils/workspace-root';
+import {
+  readNativeGraphInput,
+  resolveContinuousExecutors,
+  toNativeGraphBuild,
+  trackGraphHooks,
+  type NativeGraphBuild,
+} from './build-project-graph-native';
+import type { NativeFileMapCache } from './nx-deps-cache';
+import { getDefaultPlugins } from './plugins/get-plugins';
+import { isIsolationEnabled } from './plugins/isolation/enabled';
+import {
+  getPluginWorkerSocketId,
+  handlePluginWorkerNotification,
+  pluginWorkerTemplate,
+  registerPluginWorkerMetrics,
+} from './plugins/isolation/isolated-plugin';
+import { isNativeCorePluginPath } from './plugins/native-core-plugins';
+import type { NxPluginCapabilities } from './plugins/nx-plugin-capabilities';
+import { resolveNxPluginFromProjects } from './plugins/resolve-plugin';
+
+/**
+ * Whether the workspace context builds the graph: Rust loads the plugins and
+ * runs every step, and JS answers only what needs Node.
+ */
+export function usesNativeProjectGraphEngine(): boolean {
+  return !IS_WASM && nativeExperimentEnabled() && isIsolationEnabled();
+}
+
+let configured: WorkspaceContext | undefined;
+
+function configure(context: WorkspaceContext): void {
+  if (configured === context) {
+    return;
+  }
+  context.configureProjectGraph(
+    () => readNativeGraphInput(readNxJson(workspaceRoot)),
+    resolvePlugins,
+    resolveContinuousExecutors,
+    ({ level, message }) =>
+      handlePluginWorkerNotification({
+        type: 'emitLog',
+        level: level as 'log' | 'warn' | 'error',
+        message,
+      }),
+    // Through Node's streams, which the TUI silences while it draws.
+    ({ stream, chunk }) =>
+      (stream === 'stdout' ? process.stdout : process.stderr).write(chunk),
+    ({ pid, name, index }) => registerPluginWorkerMetrics(pid, name, index)
+  );
+  configured = context;
+}
+
+/** Stops the engine's plugin workers, for a process that is shutting down. */
+export function disposeNativeProjectGraphEngine(): void {
+  configured?.disposeProjectGraph();
+  configured = undefined;
+}
+
+/**
+ * Builds the graph in the workspace context, with the file map cache read
+ * from disk, and the capabilities of the plugins it ran.
+ */
+export async function buildProjectGraphWithEngine(
+  fileMapCache: NativeFileMapCache | null
+): Promise<NativeGraphBuild & { capabilities: NxPluginCapabilities[] }> {
+  const context = await getReadyWorkspaceContext(workspaceRoot);
+  configure(context);
+  let plugins: GraphPluginInfo[] = [];
+  let progress: ReturnType<typeof trackGraphHooks> | undefined;
+  try {
+    const build = await context.buildProjectGraph(
+      fileMapCache,
+      (ready) => {
+        plugins = ready;
+        progress = trackGraphHooks(
+          ready.map((plugin) => ({
+            name: plugin.name,
+            hasCreateNodes: !!plugin.createNodesPattern,
+            hasCreateDependencies: plugin.hasCreateDependencies,
+            hasCreateMetadata: plugin.hasCreateMetadata,
+          }))
+        );
+      },
+      (settled) => progress?.settled(settled)
+    );
+    return {
+      ...toNativeGraphBuild(build),
+      capabilities: plugins.map(({ name: _, ...capabilities }) => capabilities),
+    };
+  } finally {
+    progress?.cleanup();
+  }
+}
+
+/**
+ * Resolves each configured plugin, and Nx's default plugins that still run in
+ * a worker, to the options its host starts the worker with. `projects` are
+ * what the default plugins found, which locate local plugins.
+ */
+async function resolvePlugins({
+  plugins,
+  projects,
+}: {
+  plugins: PluginConfiguration[];
+  projects: Record<string, ProjectConfiguration>;
+}): Promise<ResolvedPlugin[]> {
+  // Throws for a refused NX_SOCKET_DIR, and warns once about a fallback.
+  getPluginOsSocketPath(getPluginWorkerSocketId());
+  const paths = getNxRequirePaths(workspaceRoot);
+  const resolve = (
+    plugin: PluginConfiguration,
+    index: number | undefined,
+    isDefault: boolean
+  ): ResolvedPlugin => {
+    const moduleName = typeof plugin === 'string' ? plugin : plugin.plugin;
+    const { name, pluginPath, shouldRegisterTSTranspiler } =
+      resolveNxPluginFromProjects(moduleName, workspaceRoot, paths, projects);
+    return {
+      options: {
+        plugin,
+        name,
+        root: workspaceRoot,
+        pluginPath,
+        shouldRegisterTSTranspiler,
+        workspaceRoot,
+        worker: pluginWorkerTemplate(
+          name,
+          workspaceRoot,
+          pluginPath,
+          shouldRegisterTSTranspiler
+        ),
+      },
+      index,
+      isDefault,
+    };
+  };
+  return [
+    ...plugins.map((plugin, index) => resolve(plugin, index, false)),
+    ...getDefaultPlugins(workspaceRoot)
+      .filter((path) => !isNativeCorePluginPath(path))
+      .map((path) => resolve(path, undefined, true)),
+  ];
+}

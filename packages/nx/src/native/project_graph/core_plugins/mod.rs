@@ -54,6 +54,17 @@ impl CorePlugin {
         }
     }
 
+    /// Its createNodes glob, as the TS plugin declares it.
+    pub fn create_nodes_pattern(self) -> &'static str {
+        match self {
+            Self::PackageJson => "{package.json,**/package.json,project.json,**/project.json}",
+            Self::ProjectJson => "{project.json,**/project.json}",
+        }
+    }
+
+    /// Nx's default plugins Rust runs, in the order they merge.
+    pub const DEFAULTS: [CorePlugin; 2] = [Self::PackageJson, Self::ProjectJson];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::PackageJson => package_json::NAME,

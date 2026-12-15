@@ -13,8 +13,8 @@ use std::sync::Arc;
 use super::cache::{CacheInputs, FileMapCache, read_file_map_cache, write_file_map_cache};
 use super::output::{GraphOutput, NativeGraphOutput};
 use super::pipeline::{
-    FileChanges, GraphState, PipelineInput, PipelinePlugin, PreviousBuild, WorkspaceSnapshot,
-    build_project_graph_from_plugins,
+    FileChanges, GraphState, PipelineInput, PipelineOutcome, PipelinePlugin, PreviousBuild,
+    WorkspaceSnapshot, build_project_graph_from_plugins,
 };
 use super::prefetch::NativeCreateNodesPrefetch;
 use super::{GraphError, GraphHook, GraphPlugin, PluginFailure, file_map_from_workspace};
@@ -72,11 +72,11 @@ pub struct NativeGraphPlugin {
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeGraphInput {
-    nx_json: NxJsonConfiguration,
-    workspace_root: String,
-    cache_inputs: CacheInputs,
+    pub(crate) nx_json: NxJsonConfiguration,
+    pub(crate) workspace_root: String,
+    pub(crate) cache_inputs: CacheInputs,
     /// What the package.json core plugin reads from the environment.
-    package_json: PackageJsonEnvironment,
+    pub(crate) package_json: PackageJsonEnvironment,
 }
 
 /// Files changed since the build whose state is passed along.
@@ -95,7 +95,7 @@ pub struct GraphHookSettled {
 }
 
 /// Strong: the build is waiting on the hooks it reports.
-type HookSettledCallback =
+pub(crate) type HookSettledCallback =
     ThreadsafeFunction<GraphHookSettled, Unknown<'static>, GraphHookSettled, Status, false, false>;
 
 /// The executors normalization asks about, and the merged projects' slice
@@ -107,7 +107,7 @@ pub struct ExecutorLookup {
 }
 
 /// Answers whether each executor's schema says it is `continuous`.
-type ResolveExecutorsCallback = ThreadsafeFunction<
+pub(crate) type ResolveExecutorsCallback = ThreadsafeFunction<
     Js<ExecutorLookup>,
     Promise<HashMap<String, bool>>,
     Js<ExecutorLookup>,
@@ -255,46 +255,8 @@ pub fn build_project_graph_native(
     let resolve_executors = Arc::new(resolve_executors);
 
     let promise = env.spawn_future(async move {
-        let on_settled = |hook: GraphHook, plugin: &str, duration: std::time::Duration| {
-            // The JS side measures the other hooks per plugin.
-            if hook == GraphHook::CreateNodes && profiler::enabled() {
-                profiler::record_ms(
-                    &format!("{plugin}:createNodes"),
-                    duration.as_secs_f64() * 1000.0,
-                );
-            }
-            if let Some(callback) = &on_hook_settled {
-                callback.call(
-                    GraphHookSettled {
-                        hook: match hook {
-                            GraphHook::CreateNodes => "createNodes",
-                            GraphHook::CreateDependencies => "createDependencies",
-                            GraphHook::CreateMetadata => "createMetadata",
-                        }
-                        .into(),
-                        plugin: plugin.into(),
-                        duration_ms: duration.as_secs_f64() * 1000.0,
-                    },
-                    ThreadsafeFunctionCallMode::NonBlocking,
-                );
-            }
-        };
-        let resolve = move |executors: Vec<String>, projects| {
-            let callback = Arc::clone(&resolve_executors);
-            async move {
-                let answers = callback
-                    .call_async(Js(ExecutorLookup {
-                        executors,
-                        projects,
-                    }))
-                    .await
-                    .map_err(|e| anyhow::anyhow!(e.to_string()))?
-                    .await
-                    .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-                Ok(answers)
-            }
-            .boxed()
-        };
+        let on_settled = hook_settled_handler(on_hook_settled.map(Arc::new));
+        let resolve = executor_resolver(resolve_executors);
         let outcome = build_project_graph_from_plugins(
             PipelineInput {
                 nx_json: input.nx_json,
@@ -313,36 +275,7 @@ pub fn build_project_graph_native(
         )
         .await
         .map_err(|e| Error::from_reason(e.to_string()))?;
-
-        let file_map_cache = outcome
-            .state
-            .as_ref()
-            .and_then(|state| state.file_map_cache())
-            .map(External::new);
-        let graph = Arc::new(outcome.graph);
-        let output = GraphOutput::new(Arc::clone(&graph), Arc::new(outcome.source_maps));
-        Ok(NativeProjectGraphBuild {
-            project_graph: Js(graph),
-            output: External::new(Arc::new(output)),
-            file_references: NxWorkspaceFilesExternals {
-                project_files: External::new(outcome.file_references.project_files),
-                global_files: External::new(outcome.file_references.global_files),
-                all_workspace_files: External::new(outcome.file_references.all_workspace_files),
-                ignored_index: External::new(outcome.file_references.reader),
-            },
-            state: outcome.state.map(|state| External::new(Arc::new(state))),
-            file_map_cache,
-            configuration_errors: Js(outcome
-                .configuration_errors
-                .into_iter()
-                .map(ConfigurationErrorOutput::from)
-                .collect()),
-            errors: Js(outcome
-                .graph_errors
-                .into_iter()
-                .map(ErrorOutput::from)
-                .collect()),
-        })
+        Ok(build_output(outcome))
     })?;
     // SAFETY: the promise is a GC-managed JS value that outlives this frame.
     Ok(unsafe {
@@ -382,11 +315,101 @@ pub fn write_native_file_map_cache(
     write_file_map_cache(cache, Path::new(&path))
 }
 
-struct HostedNodes {
-    host: PluginHost,
-    name: String,
-    index: Option<u32>,
-    context: Arc<CreateNodesContext>,
+/// Reports each settled plugin hook to JS, and records createNodes as a
+/// native span; the JS side measures the other hooks per plugin.
+pub(crate) fn hook_settled_handler(
+    callback: Option<Arc<HookSettledCallback>>,
+) -> impl Fn(GraphHook, &str, std::time::Duration) + Send + Sync {
+    move |hook, plugin, duration| {
+        if hook == GraphHook::CreateNodes && profiler::enabled() {
+            profiler::record_ms(
+                &format!("{plugin}:createNodes"),
+                duration.as_secs_f64() * 1000.0,
+            );
+        }
+        if let Some(callback) = &callback {
+            callback.call(
+                GraphHookSettled {
+                    hook: match hook {
+                        GraphHook::CreateNodes => "createNodes",
+                        GraphHook::CreateDependencies => "createDependencies",
+                        GraphHook::CreateMetadata => "createMetadata",
+                    }
+                    .into(),
+                    plugin: plugin.into(),
+                    duration_ms: duration.as_secs_f64() * 1000.0,
+                },
+                ThreadsafeFunctionCallMode::NonBlocking,
+            );
+        }
+    }
+}
+
+/// Asks JS whether each executor is `continuous`.
+pub(crate) fn executor_resolver(
+    callback: Arc<ResolveExecutorsCallback>,
+) -> impl Fn(
+    Vec<String>,
+    IndexMap<String, ProjectConfiguration>,
+) -> BoxFuture<'static, anyhow::Result<HashMap<String, bool>>>
++ Send
++ Sync {
+    move |executors, projects| {
+        let callback = Arc::clone(&callback);
+        async move {
+            let answers = callback
+                .call_async(Js(ExecutorLookup {
+                    executors,
+                    projects,
+                }))
+                .await
+                .map_err(|e| anyhow::anyhow!(e.to_string()))?
+                .await
+                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            Ok(answers)
+        }
+        .boxed()
+    }
+}
+
+/// A pipeline outcome as JS receives it.
+pub(crate) fn build_output(outcome: PipelineOutcome) -> NativeProjectGraphBuild {
+    let file_map_cache = outcome
+        .state
+        .as_ref()
+        .and_then(|state| state.file_map_cache())
+        .map(External::new);
+    let graph = Arc::new(outcome.graph);
+    let output = GraphOutput::new(Arc::clone(&graph), Arc::new(outcome.source_maps));
+    NativeProjectGraphBuild {
+        project_graph: Js(graph),
+        output: External::new(Arc::new(output)),
+        file_references: NxWorkspaceFilesExternals {
+            project_files: External::new(outcome.file_references.project_files),
+            global_files: External::new(outcome.file_references.global_files),
+            all_workspace_files: External::new(outcome.file_references.all_workspace_files),
+            ignored_index: External::new(outcome.file_references.reader),
+        },
+        state: outcome.state.map(|state| External::new(Arc::new(state))),
+        file_map_cache,
+        configuration_errors: Js(outcome
+            .configuration_errors
+            .into_iter()
+            .map(ConfigurationErrorOutput::from)
+            .collect()),
+        errors: Js(outcome
+            .graph_errors
+            .into_iter()
+            .map(ErrorOutput::from)
+            .collect()),
+    }
+}
+
+pub(crate) struct HostedNodes {
+    pub(crate) host: PluginHost,
+    pub(crate) name: String,
+    pub(crate) index: Option<u32>,
+    pub(crate) context: Arc<CreateNodesContext>,
 }
 
 impl NodesPlugin for HostedNodes {
@@ -419,7 +442,7 @@ impl NodesPlugin for HostedNodes {
 }
 
 /// A core plugin has no graph hooks.
-struct CoreGraphPlugin(CorePlugin);
+pub(crate) struct CoreGraphPlugin(pub(crate) CorePlugin);
 
 impl GraphPlugin for CoreGraphPlugin {
     fn name(&self) -> &str {
@@ -453,11 +476,11 @@ impl GraphPlugin for CoreGraphPlugin {
     }
 }
 
-struct HostedPlugin {
-    host: PluginHost,
-    name: String,
-    has_create_dependencies: bool,
-    has_create_metadata: bool,
+pub(crate) struct HostedPlugin {
+    pub(crate) host: PluginHost,
+    pub(crate) name: String,
+    pub(crate) has_create_dependencies: bool,
+    pub(crate) has_create_metadata: bool,
 }
 
 impl GraphPlugin for HostedPlugin {
@@ -494,7 +517,7 @@ impl GraphPlugin for HostedPlugin {
     }
 }
 
-pub(super) fn failure(failure: Failure) -> PluginFailure {
+pub(crate) fn failure(failure: Failure) -> PluginFailure {
     match failure {
         Failure::Worker(value) => PluginFailure::Thrown(value),
         Failure::Host(error) => PluginFailure::Host {

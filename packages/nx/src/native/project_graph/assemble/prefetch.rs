@@ -21,7 +21,8 @@ use crate::native::project_graph::configuration::create_nodes::{
     NodesPlugin, PluginCreateNodesResults,
 };
 
-type Call = oneshot::Receiver<std::result::Result<PluginCreateNodesResults, PluginFailure>>;
+pub(crate) type Call =
+    oneshot::Receiver<std::result::Result<PluginCreateNodesResults, PluginFailure>>;
 
 #[napi]
 pub struct NativeCreateNodesPrefetch {
@@ -87,9 +88,18 @@ impl NativeCreateNodesPrefetch {
 
 /// Answers createNodes with the prefetched call, and calls the plugin again
 /// only if that call was already taken.
-struct PrefetchedNodes {
+pub(crate) struct PrefetchedNodes {
     call: Arc<Mutex<Option<Call>>>,
     fallback: Arc<dyn NodesPlugin>,
+}
+
+impl PrefetchedNodes {
+    pub(crate) fn new(call: Call, fallback: Arc<dyn NodesPlugin>) -> Self {
+        Self {
+            call: Arc::new(Mutex::new(Some(call))),
+            fallback,
+        }
+    }
 }
 
 impl NodesPlugin for PrefetchedNodes {

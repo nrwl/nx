@@ -19,6 +19,11 @@ import {
 import { FileLock, IS_WASM } from '../native';
 import { workspaceDataDirectory } from '../utils/cache-directory';
 import { preventRecursionInGraphConstruction } from './prevent-recursion';
+import {
+  buildProjectGraphWithEngine,
+  usesNativeProjectGraphEngine,
+} from './native-project-graph-engine';
+import type { NxPluginCapabilities } from './plugins/nx-plugin-capabilities';
 import { DelayedSpinner } from '../utils/delayed-spinner';
 import { fileExists } from '../utils/fileutils';
 import { isSandbox } from '../utils/is-sandbox';
@@ -165,12 +170,6 @@ export async function buildProjectGraphAndSourceMapsWithoutDaemon() {
   const nxJson = readNxJson();
   refreshWorkspaceContext(workspaceRoot);
 
-  const separatedPlugins = await getPluginsSeparated(nxJson, workspaceRoot, {
-    prefetchCreateNodes: true,
-  });
-  const plugins = separatedPlugins.specifiedPlugins.concat(
-    separatedPlugins.defaultPlugins
-  );
   const cacheEnabled = process.env.NX_CACHE_PROJECT_GRAPH !== 'false';
 
   let build: {
@@ -180,12 +179,11 @@ export async function buildProjectGraphAndSourceMapsWithoutDaemon() {
     errors: ProjectGraphErrorTypes[];
     output?: NativeGraphOutput;
   };
-  if (canBuildProjectGraphNatively(plugins)) {
+  let capabilities: () => NxPluginCapabilities[];
+  if (usesNativeProjectGraphEngine()) {
     performance.mark('build-project-graph-using-project-file-map:start');
-    build = await buildProjectGraphNative(
-      separatedPlugins as NativeGraphPlugins,
-      nxJson,
-      { fileMapCache: cacheEnabled ? readNativeFileMapCache() : null }
+    const built = await buildProjectGraphWithEngine(
+      cacheEnabled ? readNativeFileMapCache() : null
     );
     performance.mark('build-project-graph-using-project-file-map:end');
     performance.measure(
@@ -193,13 +191,20 @@ export async function buildProjectGraphAndSourceMapsWithoutDaemon() {
       'build-project-graph-using-project-file-map:start',
       'build-project-graph-using-project-file-map:end'
     );
+    build = built;
+    capabilities = () => built.capabilities;
   } else {
+    const separatedPlugins = await getPluginsSeparated(nxJson);
+    const plugins = separatedPlugins.specifiedPlugins.concat(
+      separatedPlugins.defaultPlugins
+    );
     build = await buildProjectGraphInTs(
       separatedPlugins,
       plugins,
       nxJson,
       cacheEnabled
     );
+    capabilities = () => plugins.map((plugin) => plugin.capabilities());
   }
   const { projectGraph, projectFileMapCache, errors } = build;
   const graphOutput = build.output;
@@ -210,10 +215,7 @@ export async function buildProjectGraphAndSourceMapsWithoutDaemon() {
     const computedAt = Date.now();
     // Before the graph, so a cached graph never lacks its row.
     if (errors.length === 0) {
-      getNxPluginCapabilitiesStore()?.record(
-        computedAt,
-        plugins.map((plugin) => plugin.capabilities())
-      );
+      getNxPluginCapabilitiesStore()?.record(computedAt, capabilities());
     }
     if (graphOutput && errors.length === 0) {
       await writeNativeCache(
