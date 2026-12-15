@@ -48,6 +48,17 @@ const VALID_AUTHORS_FOR_LATEST = [
       windowsHide: false,
     });
 
+    // The binary is built for the host only and ships in no package until
+    // it has a platform package of its own.
+    execSync(
+      'rm -f ./packages/nx/dist/src/native/nx ./packages/nx/dist/src/native/nx.exe',
+      {
+        stdio: [0, 1, 2],
+        maxBuffer: LARGE_BUFFER,
+        windowsHide: false,
+      }
+    );
+
     execSync('pnpm nx run-many --target=artifacts', {
       stdio: [0, 1, 2],
       maxBuffer: LARGE_BUFFER,
