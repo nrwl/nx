@@ -131,8 +131,10 @@ pub type OptionalRootProjectConfiguration = ProjectConfiguration<Option<String>>
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OwnedFilesLocation {
-    pub start_line: f64,
-    pub end_line: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_line: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_line: Option<f64>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
@@ -141,8 +143,10 @@ pub struct OwnedFilesLocation {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OwnedFilesSource {
-    pub file_path: String,
-    pub location: OwnedFilesLocation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<OwnedFilesLocation>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
@@ -151,7 +155,8 @@ pub struct OwnedFilesSource {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OwnedFiles {
-    pub files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_config: Option<OwnedFilesSource>,
     #[serde(flatten)]
@@ -162,7 +167,8 @@ pub struct OwnedFiles {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectOwner {
-    pub owned_files: Vec<OwnedFiles>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owned_files: Option<Vec<OwnedFiles>>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
@@ -171,7 +177,8 @@ pub struct ProjectOwner {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectMetadataJs {
-    pub package_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package_version: Option<String>,
     /// Untyped: real `exports` nest conditions deeper than `PackageJson['exports']` declares.
@@ -219,8 +226,10 @@ pub struct TargetMetadataHelpExample {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TargetMetadataHelp {
-    pub command: String,
-    pub example: TargetMetadataHelpExample,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub example: Option<TargetMetadataHelpExample>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
@@ -507,6 +516,20 @@ mod tests {
         let parsed: T = serde_json::from_value(json.clone()).unwrap();
         assert_eq!(serde_json::to_value(&parsed).unwrap(), json);
         parsed
+    }
+
+    #[test]
+    fn passes_through_metadata_a_plugin_leaves_incomplete() {
+        // @nx/gradle writes `help` without `example`; the TS host passes it on.
+        round_trip::<ProjectMetadata>(json!({
+            "targetGroups": {},
+            "js": { "packageVersion": "1.0.0" },
+            "owners": { "@team": { "ownedFiles": [{ "fromConfig": {} }] } },
+        }));
+        round_trip::<TargetConfiguration>(json!({
+            "executor": "nx:run-commands",
+            "metadata": { "help": { "command": "./gradlew help --task build" } },
+        }));
     }
 
     fn project_json() -> Value {
