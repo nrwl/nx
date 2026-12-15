@@ -1,5 +1,5 @@
+use anyhow::{Result, anyhow};
 use crossbeam_channel::{self, Receiver, Sender};
-use napi::bindgen_prelude::*;
 use parking_lot::Mutex;
 use reqwest::{Client, ClientBuilder};
 use std::collections::HashMap;
@@ -249,7 +249,7 @@ impl TelemetryService {
 
         if let Some(tx) = self.event_tx.lock().as_ref() {
             tx.send(event)
-                .map_err(|_| Error::from_reason("Telemetry channel closed"))?;
+                .map_err(|_| anyhow!("Telemetry channel closed"))?;
         }
 
         Ok(())
@@ -276,7 +276,7 @@ impl TelemetryService {
 
         if let Some(tx) = self.page_view_tx.lock().as_ref() {
             tx.send(page_view)
-                .map_err(|_| Error::from_reason("Telemetry channel closed"))?;
+                .map_err(|_| anyhow!("Telemetry channel closed"))?;
         }
 
         Ok(())
@@ -286,13 +286,13 @@ impl TelemetryService {
         let (tx, rx) = crossbeam_channel::bounded(0); // Rendezvous channel
         self.flush_tx
             .send(tx)
-            .map_err(|_| Error::from_reason("Telemetry channel closed"))?;
+            .map_err(|_| anyhow!("Telemetry channel closed"))?;
 
         // Wait before closing the event channels: select! picks at random among
         // ready arms, so a closed channel could end the loop before the flush.
         let result = match rx.recv() {
             Ok(result) => result,
-            Err(_) => Err(Error::from_reason("Flush reply channel closed")),
+            Err(_) => Err(anyhow!("Flush reply channel closed")),
         };
 
         self.event_tx.lock().take();
@@ -716,14 +716,14 @@ async fn send_request(
         .body(body)
         .send()
         .await
-        .map_err(|e| Error::from_reason(format!("Request error: {}", e)))?;
+        .map_err(|e| anyhow!("Request error: {}", e))?;
 
     let status = response.status();
     if !status.is_success() && status.as_u16() != 204 {
-        return Err(Error::from_reason(format!(
+        return Err(anyhow!(
             "Analytics reporting failed with status: {}",
             status
-        )));
+        ));
     }
 
     Ok(())
