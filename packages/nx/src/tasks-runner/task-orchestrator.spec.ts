@@ -109,7 +109,6 @@ describe('TaskOrchestrator', () => {
       orchestrator.hashingDeferredTaskIds = deferredTaskIds;
       orchestrator.nxJson = {};
       orchestrator.taskDetails = null;
-      orchestrator.taskInvocationTracker = null;
       orchestrator.completedTasks = new Map();
       orchestrator.options = { lifeCycle: { scheduleTask: vi.fn() } };
       orchestrator.forkedProcessTaskRunner = {
@@ -1961,7 +1960,7 @@ describe('TaskOrchestrator', () => {
       process.env = originalEnv;
     });
 
-    function detect(ancestors: Task[]) {
+    function detect(ancestors: Task[], running: Task = task) {
       process.env = {
         ...originalEnv,
         NX_INVOCATION_ANCESTORS: serializeInvocationAncestors(ancestors),
@@ -1972,7 +1971,7 @@ describe('TaskOrchestrator', () => {
       const error = vi.spyOn(output, 'error').mockImplementation(() => {});
       try {
         const orchestrator: any = Object.create(TaskOrchestrator.prototype);
-        orchestrator.detectTaskInvocationLoop(task);
+        orchestrator.detectTaskInvocationLoop(running);
         return {
           exits: exit.mock.calls,
           bodyLines: error.mock.calls.flatMap(([e]) => e.bodyLines ?? []),
@@ -1988,6 +1987,12 @@ describe('TaskOrchestrator', () => {
 
       expect(exits).toEqual([[1]]);
       expect(bodyLines).toContain('  app:build -> app:build');
+    });
+
+    it('should run a task its parent ran with other overrides', () => {
+      const withFlag = { ...task, overrides: { flag: true } } as Task;
+
+      expect(detect([task], withFlag)).toEqual({ exits: [], bodyLines: [] });
     });
 
     it('should run a task that no ancestor task is running', () => {
