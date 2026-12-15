@@ -1,3 +1,5 @@
+#[cfg(not(target_arch = "wasm32"))]
+pub mod assemble;
 mod dependency;
 mod external_node;
 pub mod file_map;

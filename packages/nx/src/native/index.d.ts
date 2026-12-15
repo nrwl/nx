@@ -38,6 +38,9 @@ export declare function expandFilesInput(
   globs: Array<string>,
   projectRoots?: Array<string> | undefined | null
 ): Array<string>;
+interface NativeFileMapCache {
+  readonly __brand: unique symbol;
+}
 
 export declare class ExternalObject<T> {
   readonly '': {
@@ -672,6 +675,11 @@ export declare class WorkspaceContext {
   /** On wasm the files are gathered when the context is constructed. */
   ready(): void
   getWorkspaceFiles(projectRootMap: Record<string, string>): NxWorkspaceFiles
+  /**
+   * `getWorkspaceFiles` without copying the files into JS, for a graph
+   * build that reads them in Rust. `null` when the workspace has no files.
+   */
+  getWorkspaceFileReferences(projectRootMap: Record<string, string>): NxWorkspaceFilesExternals | null
   glob(globs: Array<string>, exclude?: Array<string> | undefined | null): Array<string>
   /**
    * Performs multiple glob pattern matches against workspace files in parallel
@@ -872,6 +880,12 @@ export declare const enum BatchStatus {
   Success = 'Success',
   Failure = 'Failure',
 }
+
+/**
+ * Builds the project graph with every plugin hosted by the Rust plugin host,
+ * from the files a workspace context found. `hosts[i]` serves `plugins[i]`.
+ */
+export declare function buildProjectGraphNative(input: import('../project-graph/build-project-graph-native').NativeProjectGraphBuildInput, projectFiles: ExternalObject<Record<string, Array<FileData>>> | null, globalFiles: ExternalObject<Array<FileData>> | null, hosts: Array<NativePluginWorkerHost>, plugins: Array<NativeGraphPlugin>, previousCache?: ExternalObject<NativeFileMapCache> | null): Promise<NativeProjectGraphBuild>
 
 /** What `put` copied into the cache. */
 export interface CachedOutputs {
@@ -1669,6 +1683,15 @@ export interface NativeDaemonSubscriptionEvent {
  */
 export declare function nativeExperimentEnabled(): boolean
 
+/** What the assembler needs to know of a plugin besides its host. */
+export interface NativeGraphPlugin {
+  name: string
+  hasCreateDependencies: boolean
+  hasCreateMetadata: boolean
+  /** Restarts the worker when it stopped since the last hook. */
+  spawn: PluginWorkerSpawn
+}
+
 /** What `hashTasks` and `hashTasksUpfront` send. */
 export interface NativeHashTasksRequest {
   runnerOptions: any
@@ -1711,6 +1734,14 @@ export declare function noteTerminalLineStart(atLineStart: boolean): void
 export declare function notifyTaskInputs(taskId: string, inputs: HashInputs): void
 
 export declare function notifyTaskOutputs(taskId: string, outputs: Array<string>): void
+export interface NativeProjectGraphBuild {
+  projectGraph: import('../config/project-graph').ProjectGraph
+  /** Only a graph without errors has one. */
+  fileMapCache?: ExternalObject<NativeFileMapCache>
+  errors: Array<import('../project-graph/build-project-graph-native').NativeProjectGraphError>
+  /** `[project, key, plugin]` for each source-map entry project metadata now owns. */
+  sourceMapUpdates: Array<[project: string, key: string, plugin: string]>
+}
 
 export interface NxConsoleStatusResponse {
   shouldPrompt: boolean
@@ -2096,6 +2127,9 @@ export interface ReadinessProbeConfig {
   interval?: number
 }
 
+/** `null` when the file is missing or unreadable. */
+export declare function readNativeFileMapCache(path: string): ExternalObject<NativeFileMapCache> | null
+
 /**
  * The `files` (workspace-relative) that start with `#!`, each with its header
  * (see `read_shebang_header`), read in parallel and sorted by path. Files that
@@ -2108,6 +2142,11 @@ export declare function readShebangHeaders(workspaceRoot: string, files: Array<s
 export declare function registerBatch(batchId: string, taskIds: Array<string>, pid: number): void
 
 export declare function registerDaemonProcess(pid: number): void
+/**
+ * The JS file map of a workspace context's files, for callers that still
+ * read `getFileMap().fileMap`.
+ */
+export declare function readWorkspaceFileMap(projectFiles: ExternalObject<Record<string, Array<FileData>>>, globalFiles: ExternalObject<Array<FileData>>): import('../config/project-graph').FileMap
 
 export interface RegisteredSyncGenerators {
   globalGenerators: Array<string>
@@ -2756,3 +2795,4 @@ export declare const enum WorkspaceErrors {
 
 /** Queues JS's write to stdout or stderr, while the native orchestrator owns them */
 export declare function writeTerminal(chunk: string | Buffer, stderr: boolean): void
+export declare function writeNativeFileMapCache(cache: ExternalObject<NativeFileMapCache>, path: string): void

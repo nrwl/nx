@@ -1557,6 +1557,18 @@ impl WorkspaceContext {
         .map_err(anyhow::Error::from)
     }
 
+    /// `getWorkspaceFiles` without copying the files into JS, for a graph
+    /// build that reads them in Rust. `null` when the workspace has no files.
+    #[napi]
+    pub fn get_workspace_file_references(
+        &self,
+        project_root_map: HashMap<String, String>,
+    ) -> anyhow::Result<Option<NxWorkspaceFilesExternals>> {
+        Ok(self
+            .get_workspace_files(project_root_map)?
+            .external_references)
+    }
+
     #[cfg(test)]
     fn ignored_index(&self) -> Arc<IgnoredIndex> {
         Arc::clone(&self.ignored)
