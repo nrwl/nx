@@ -4,8 +4,8 @@ mod frames;
 pub mod launcher;
 pub mod lifecycle;
 pub mod messages;
-pub mod napi;
 mod shutdown;
+pub mod spawn;
 #[cfg(all(test, unix))]
 mod tests;
 mod turns;

@@ -2,9 +2,6 @@ use std::fmt;
 
 use crate::ipc::value::DaemonValue;
 
-/// Lets `isolation/native-isolated-plugin.ts` tell failures apart, and mark
-/// the ones that kept a worker from starting.
-#[napi(string_enum = "UPPER_SNAKE")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IsolatedPluginClientErrorCode {
     PluginWorkerExitedBeforeConnect,
