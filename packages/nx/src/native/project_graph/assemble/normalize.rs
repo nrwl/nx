@@ -32,6 +32,32 @@ impl MatchableProjects for Projects {
     }
 }
 
+/// What pattern matching reads of a project.
+struct MatchNode {
+    root: String,
+    tags: Vec<String>,
+}
+
+impl MatchableProjects for IndexMap<String, MatchNode> {
+    fn names(&self) -> Vec<&str> {
+        self.keys().map(String::as_str).collect()
+    }
+
+    fn key(&self, name: &str) -> Option<&str> {
+        self.get_key_value(name).map(|(k, _)| k.as_str())
+    }
+
+    fn root(&self, name: &str) -> Option<&str> {
+        self.get(name).map(|p| p.root.as_str())
+    }
+
+    fn tags(&self, name: &str) -> &[String] {
+        self.get(name)
+            .map(|p| p.tags.as_slice())
+            .unwrap_or_default()
+    }
+}
+
 /// Expands each project's implicit dependencies, defaults its targets, and
 /// adds its node.
 pub fn normalize_project_nodes(
@@ -41,7 +67,16 @@ pub fn normalize_project_nodes(
 ) -> anyhow::Result<()> {
     // Sorted so expanded implicit dependencies, and the project hashes that
     // include them, do not depend on discovery order.
-    let mut sorted: Projects = projects.clone();
+    let mut sorted: IndexMap<String, MatchNode> = projects
+        .iter()
+        .map(|(name, project)| {
+            let node = MatchNode {
+                root: project.root.clone(),
+                tags: project.tags.clone().unwrap_or_default(),
+            };
+            (name.clone(), node)
+        })
+        .collect();
     sorted.sort_keys();
 
     let mut to_add = Vec::with_capacity(projects.len());
@@ -88,7 +123,7 @@ pub fn normalize_project_nodes(
 fn normalize_implicit_dependencies(
     source: &str,
     implicit_dependencies: Option<&[String]>,
-    projects: &Projects,
+    projects: &impl MatchableProjects,
 ) -> anyhow::Result<Vec<String>> {
     let Some(implicit_dependencies) = implicit_dependencies.filter(|d| !d.is_empty()) else {
         return Ok(Vec::new());

@@ -5,15 +5,22 @@ import type {
   ProjectGraphExternalNode,
 } from '../config/project-graph';
 import type { ProjectConfiguration } from '../config/workspace-json-project-json';
+import { performance } from 'perf_hooks';
+import { customDimensions, PERF_SPAN_SAMPLE_RATE } from '../analytics';
 import {
   buildProjectGraphNative as buildNative,
+  type GraphHookSettled,
   IS_WASM,
+  type NativeGraphPlugin,
   nativeExperimentEnabled,
   type NxWorkspaceFilesExternals,
 } from '../native';
 import { LOCKFILES } from '../plugins/js/lock-file/lock-file-names';
 import { isTypeScriptResolvable } from '../plugins/js/utils/typescript';
+import { DelayedSpinner } from '../utils/delayed-spinner';
 import { output } from '../utils/output';
+import { formatPluginProgressText } from '../utils/plugin-progress-text';
+import { ProgressTopics } from '../utils/progress-topics';
 import { nxVersion } from '../utils/versions';
 import { hashWithWorkspaceContext } from '../utils/workspace-context';
 import { workspaceRoot } from '../utils/workspace-root';
@@ -136,15 +143,26 @@ export async function buildProjectGraphNative(
     },
   };
   const graphPlugins = plugins.map((plugin) => plugin.graphPlugin());
-  const build = await buildNative(
-    input,
-    rustReferences?.projectFiles ?? null,
-    rustReferences?.globalFiles ?? null,
-    graphPlugins.map(({ host }) => host),
-    graphPlugins.map(({ plugin }) => plugin),
-    fileMapCache
-  );
+  const progress = trackGraphHooks(graphPlugins.map(({ plugin }) => plugin));
+  let build: Awaited<ReturnType<typeof buildNative>>;
+  try {
+    build = await buildNative(
+      input,
+      rustReferences?.projectFiles ?? null,
+      rustReferences?.globalFiles ?? null,
+      graphPlugins.map(({ host }) => host),
+      graphPlugins.map(({ plugin }) => plugin),
+      fileMapCache,
+      progress.settled
+    );
+  } finally {
+    progress.cleanup();
+  }
 
+  const projectGraph: ProjectGraph = {
+    ...build.projectGraph,
+    externalNodes: { ...externalNodes },
+  };
   for (const [project, key, plugin] of build.sourceMapUpdates) {
     if (sourceMap[project]) {
       sourceMap[project][key] = [null, plugin];
@@ -154,12 +172,94 @@ export async function buildProjectGraphNative(
   if (build.errors.length > 0) {
     throw new AggregateProjectGraphError(
       build.errors.map(toGraphError),
-      build.projectGraph
+      projectGraph
     );
   }
   return {
-    projectGraph: build.projectGraph,
+    projectGraph,
     projectFileMapCache: build.fileMapCache!,
+  };
+}
+
+/**
+ * The spinner and performance measures the TS assembler reports for its
+ * plugin hooks, driven by the hooks Rust reports as they settle.
+ */
+function trackGraphHooks(plugins: NativeGraphPlugin[]) {
+  type Hook = 'createDependencies' | 'createMetadata';
+  const pending: Record<Hook, Set<string>> = {
+    createDependencies: new Set(
+      plugins.filter((p) => p.hasCreateDependencies).map((p) => p.name)
+    ),
+    createMetadata: new Set(
+      plugins.filter((p) => p.hasCreateMetadata).map((p) => p.name)
+    ),
+  };
+  const titles: Record<Hook, string> = {
+    createDependencies: 'Creating project graph dependencies',
+    createMetadata: 'Creating project metadata',
+  };
+  let open: Hook | undefined;
+  let spinner: DelayedSpinner | undefined;
+
+  const start = (hook: Hook) => {
+    open = hook;
+    performance.mark(`${hook}:start`);
+    // The TS assembler shows no metadata spinner without metadata hooks.
+    if (hook === 'createDependencies' || pending[hook].size) {
+      spinner = new DelayedSpinner(
+        formatPluginProgressText(titles[hook], pending[hook]),
+        { progressTopic: ProgressTopics.GraphConstruction }
+      );
+    }
+  };
+  const finish = (hook: Hook) => {
+    open = undefined;
+    spinner?.cleanup();
+    spinner = undefined;
+    performance.mark(`${hook}:end`);
+    performance.measure(hook, `${hook}:start`, `${hook}:end`);
+  };
+  const settle = (hook: Hook) => {
+    if (pending[hook].size) {
+      return;
+    }
+    finish(hook);
+    if (hook === 'createDependencies') {
+      start('createMetadata');
+      settle('createMetadata');
+    }
+  };
+
+  start('createDependencies');
+  settle('createDependencies');
+
+  return {
+    settled({ hook, plugin, durationMs }: GraphHookSettled) {
+      const end = performance.now();
+      performance.measure(`${plugin}:${hook}`, {
+        start: end - durationMs,
+        end,
+        detail: {
+          track: true,
+          ...(customDimensions && {
+            [customDimensions.sampleRate]: PERF_SPAN_SAMPLE_RATE,
+          }),
+        },
+      });
+      const settledHook = hook as Hook;
+      pending[settledHook].delete(plugin);
+      spinner?.setMessage(
+        formatPluginProgressText(titles[settledHook], pending[settledHook])
+      );
+      settle(settledHook);
+    },
+    /** Closes a phase the build left open, as when it failed. */
+    cleanup() {
+      if (open) {
+        finish(open);
+      }
+    },
   };
 }
 

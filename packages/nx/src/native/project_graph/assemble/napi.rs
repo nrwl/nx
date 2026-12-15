@@ -5,13 +5,14 @@
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use napi::bindgen_prelude::*;
+use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use serde::Serialize;
 use std::path::Path;
 use std::sync::Arc;
 
 use super::cache::{FileMapCache, read_file_map_cache, write_file_map_cache};
 use super::{
-    AssembleInput, GraphError, GraphPlugin, PluginFailure, assemble_project_graph,
+    AssembleInput, GraphError, GraphHook, GraphPlugin, PluginFailure, assemble_project_graph,
     file_map_from_workspace,
 };
 use crate::native::ipc::js::Js;
@@ -39,8 +40,21 @@ pub struct NativeGraphPlugin {
 }
 
 #[napi(object, object_from_js = false)]
+pub struct GraphHookSettled {
+    /// `createDependencies` or `createMetadata`.
+    pub hook: String,
+    pub plugin: String,
+    pub duration_ms: f64,
+}
+
+/// Strong: the build is waiting on the hooks it reports.
+type HookSettledCallback =
+    ThreadsafeFunction<GraphHookSettled, Unknown<'static>, GraphHookSettled, Status, false, false>;
+
+#[napi(object, object_from_js = false)]
 pub struct NativeProjectGraphBuild {
-    #[napi(ts_type = "import('../config/project-graph').ProjectGraph")]
+    /// Without `externalNodes`, which the caller already holds.
+    #[napi(ts_type = "Omit<import('../config/project-graph').ProjectGraph, 'externalNodes'>")]
     pub project_graph: Js<ProjectGraph>,
     /// Only a graph without errors has one.
     #[napi(ts_type = "ExternalObject<NativeFileMapCache>")]
@@ -57,6 +71,7 @@ pub struct NativeProjectGraphBuild {
 /// Builds the project graph with every plugin hosted by the Rust plugin host,
 /// from the files a workspace context found. `hosts[i]` serves `plugins[i]`.
 #[napi(ts_return_type = "Promise<NativeProjectGraphBuild>")]
+#[allow(clippy::too_many_arguments)]
 pub fn build_project_graph_native(
     env: Env,
     #[napi(
@@ -72,6 +87,9 @@ pub fn build_project_graph_native(
     plugins: Vec<NativeGraphPlugin>,
     #[napi(ts_arg_type = "ExternalObject<NativeFileMapCache> | null")] previous_cache: Option<
         &External<NativeFileMapCache>,
+    >,
+    #[napi(ts_arg_type = "(settled: GraphHookSettled) => void")] on_hook_settled: Option<
+        HookSettledCallback,
     >,
 ) -> Result<PromiseRaw<'static, NativeProjectGraphBuild>> {
     if hosts.len() != plugins.len() {
@@ -105,11 +123,30 @@ pub fn build_project_graph_native(
                 .map(Vec::as_slice)
                 .unwrap_or_default(),
         );
-        let assembled = assemble_project_graph(input, file_map, previous_cache, &graph_plugins)
-            .await
-            .map_err(|e| Error::from_reason(e.to_string()))?;
+        let on_settled = |hook: GraphHook, plugin: &str, duration: std::time::Duration| {
+            if let Some(callback) = &on_hook_settled {
+                callback.call(
+                    GraphHookSettled {
+                        hook: match hook {
+                            GraphHook::CreateDependencies => "createDependencies",
+                            GraphHook::CreateMetadata => "createMetadata",
+                        }
+                        .into(),
+                        plugin: plugin.into(),
+                        duration_ms: duration.as_secs_f64() * 1000.0,
+                    },
+                    ThreadsafeFunctionCallMode::NonBlocking,
+                );
+            }
+        };
+        let assembled =
+            assemble_project_graph(input, file_map, previous_cache, &graph_plugins, &on_settled)
+                .await
+                .map_err(|e| Error::from_reason(e.to_string()))?;
+        let mut graph = assembled.graph;
+        graph.external_nodes = None;
         Ok(NativeProjectGraphBuild {
-            project_graph: Js(assembled.graph),
+            project_graph: Js(graph),
             file_map_cache: assembled
                 .file_map_cache
                 .map(|cache| External::new(Arc::new(cache))),

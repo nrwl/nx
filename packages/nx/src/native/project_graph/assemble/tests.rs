@@ -127,7 +127,7 @@ async fn assemble(
     cache: Option<Arc<FileMapCache>>,
     plugins: &[Arc<dyn GraphPlugin>],
 ) -> anyhow::Result<Assembled> {
-    assemble_project_graph(input.input, input.file_map, cache, plugins).await
+    assemble_project_graph(input.input, input.file_map, cache, plugins, &|_, _, _| {}).await
 }
 
 fn two_projects() -> Input {
@@ -438,5 +438,38 @@ async fn hashes_external_nodes_like_hash_object() {
     assert_eq!(
         cache::hash_external_nodes(&two_projects().input.external_nodes),
         expected
+    );
+}
+
+#[tokio::test]
+async fn reports_each_hook_as_it_settles() {
+    let plugins = as_plugins(vec![
+        FakePlugin::new("deps").with_deps(|_| Ok(vec![])),
+        FakePlugin::new("meta")
+            .with_deps(|_| Err(PluginFailure::Message("no".into())))
+            .with_metadata(|_| Ok(ProjectsMetadata::default())),
+    ]);
+    let settled = Mutex::new(Vec::new());
+
+    let input = two_projects();
+    assemble_project_graph(
+        input.input,
+        input.file_map,
+        None,
+        &plugins,
+        &|hook, plugin, _| {
+            settled.lock().unwrap().push((hook, plugin.to_string()));
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        settled.into_inner().unwrap(),
+        [
+            (GraphHook::CreateDependencies, "deps".to_string()),
+            (GraphHook::CreateDependencies, "meta".to_string()),
+            (GraphHook::CreateMetadata, "meta".to_string()),
+        ]
     );
 }

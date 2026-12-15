@@ -85,11 +85,12 @@ pub fn find_matching_projects<'a, P: MatchableProjects>(
         if string_pattern.is_empty() || string_pattern.starts_with("nx-cloud:") {
             continue;
         }
-        if string_pattern != "*" && !string_pattern.starts_with('!') {
-            if let Some(name) = projects.key(string_pattern) {
-                matched.insert(name);
-                continue;
-            }
+        if string_pattern != "*"
+            && !string_pattern.starts_with('!')
+            && let Some(name) = projects.key(string_pattern)
+        {
+            matched.insert(name);
+            continue;
         }
 
         let pattern = parse_string_pattern(string_pattern, projects);
