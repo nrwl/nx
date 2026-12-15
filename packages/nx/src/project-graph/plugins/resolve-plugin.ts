@@ -37,34 +37,16 @@ export async function resolveNxPlugin(
   root: string,
   paths: string[]
 ) {
-  // Default plugins (see `getDefaultPlugins` in `get-plugins.ts`) are passed
-  // as absolute file paths to compiled bundles inside `nx` itself; they are
-  // never workspace-local. Skip the project load entirely for them to avoid
-  // recursing through `retrieveProjectConfigurationsWithoutPluginInference`,
-  // which itself triggers default-plugin loading.
-  if (!path.isAbsolute(moduleName)) {
-    let resolvedFromNode: string | undefined;
-    try {
-      resolvedFromNode = require.resolve(moduleName, { paths });
-    } catch {}
-
-    // Load projects if Node couldn't resolve (so the local fallback can run)
-    // OR if Node resolved to a workspace-internal path (a symlinked workspace
-    // package whose source-first lookup should win over the symlinked dist).
-    if (
-      !resolvedFromNode ||
-      isWorkspaceLocalResolution(resolvedFromNode, root)
-    ) {
-      // Lazy: retrieve-workspace-files reaches the daemon client through
-      // workspace-context, and only this local-plugin fallback needs it.
-      const { retrieveProjectConfigurationsWithoutPluginInference } =
-        require('../utils/retrieve-workspace-files') as typeof import('../utils/retrieve-workspace-files');
-      projectsWithoutInferencePromise ??=
-        retrieveProjectConfigurationsWithoutPluginInference(root, {
-          holdForGraphBuild: true,
-        });
-      projectsWithoutInference ??= await projectsWithoutInferencePromise;
-    }
+  if (needsWorkspaceProjects(moduleName, root, paths)) {
+    // Lazy: retrieve-workspace-files reaches the daemon client through
+    // workspace-context, and only this local-plugin fallback needs it.
+    const { retrieveProjectConfigurationsWithoutPluginInference } =
+      require('../utils/retrieve-workspace-files') as typeof import('../utils/retrieve-workspace-files');
+    projectsWithoutInferencePromise ??=
+      retrieveProjectConfigurationsWithoutPluginInference(root, {
+        holdForGraphBuild: true,
+      });
+    projectsWithoutInference ??= await projectsWithoutInferencePromise;
   }
 
   const { pluginPath, name, shouldRegisterTSTranspiler } = getPluginPathAndName(
@@ -74,6 +56,44 @@ export async function resolveNxPlugin(
     root
   );
   return { pluginPath, name, shouldRegisterTSTranspiler };
+}
+
+/** `resolveNxPlugin`, with the projects that locate local plugins given. */
+export function resolveNxPluginFromProjects(
+  moduleName: string,
+  root: string,
+  paths: string[],
+  projects: Record<string, ProjectConfiguration>
+) {
+  return getPluginPathAndName(
+    moduleName,
+    paths,
+    needsWorkspaceProjects(moduleName, root, paths) ? projects : undefined,
+    root
+  );
+}
+
+/**
+ * Whether resolving the plugin needs the workspace's projects: Node cannot
+ * resolve it, or resolves it to a workspace-internal path (a symlinked
+ * workspace package whose source-first lookup should win over the symlinked
+ * dist). Default plugins are absolute paths into `nx` itself, never local.
+ */
+function needsWorkspaceProjects(
+  moduleName: string,
+  root: string,
+  paths: string[]
+): boolean {
+  if (path.isAbsolute(moduleName)) {
+    return false;
+  }
+  let resolvedFromNode: string | undefined;
+  try {
+    resolvedFromNode = require.resolve(moduleName, { paths });
+  } catch {}
+  return (
+    !resolvedFromNode || isWorkspaceLocalResolution(resolvedFromNode, root)
+  );
 }
 
 /**
