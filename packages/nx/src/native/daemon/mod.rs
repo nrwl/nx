@@ -5,6 +5,7 @@ pub mod graph;
 pub mod launcher;
 pub mod log_rotation;
 pub mod messages;
+pub mod server;
 pub mod subscription;
 pub mod tap;
 

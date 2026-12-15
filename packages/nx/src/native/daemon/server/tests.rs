@@ -1,0 +1,417 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use interprocess::local_socket::tokio::{Stream, prelude::*};
+use interprocess::local_socket::{GenericFilePath, ToFsName};
+use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt;
+
+use crate::daemon::discovery::{process_id, server_process_json};
+use crate::ipc::framing::{read_frame, write_frame};
+
+use super::host::HostLauncher;
+use super::host_protocol::{Frame, FrameKind};
+use super::{DaemonArgs, serve};
+
+struct Daemon {
+    root: tempfile::TempDir,
+    server: tokio::task::JoinHandle<i32>,
+}
+
+impl Daemon {
+    fn data_dir(&self) -> PathBuf {
+        self.root.path().join(".nx/workspace-data")
+    }
+
+    fn daemon_dir(&self) -> PathBuf {
+        self.data_dir().join("d")
+    }
+
+    async fn connect(&self) -> Stream {
+        let json = server_process_json(&self.daemon_dir());
+        for _ in 0..500 {
+            if let Ok(contents) = std::fs::read(&json) {
+                let value: Value = serde_json::from_slice(&contents).unwrap();
+                let path = value["socketPath"].as_str().unwrap().to_string();
+                if let Ok(stream) =
+                    Stream::connect(Path::new(&path).to_fs_name::<GenericFilePath>().unwrap()).await
+                {
+                    return stream;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the daemon never listened");
+    }
+}
+
+/// A fake JS host that answers every client message with `{"host": <type>}`,
+/// and reports the env it received the same way.
+fn echo_host() -> HostLauncher {
+    HostLauncher::InProcess(Arc::new(|path: PathBuf| {
+        tokio::spawn(async move {
+            let stream = Stream::connect(path.to_fs_name::<GenericFilePath>().unwrap())
+                .await
+                .unwrap();
+            let (mut reader, mut writer) = stream.split();
+            let mut env = Value::Null;
+            while let Ok(Some(payload)) = read_frame(&mut reader, None).await {
+                let frame = Frame::decode(payload).unwrap();
+                match frame.kind {
+                    FrameKind::ClientData => {
+                        let message: Value = serde_json::from_slice(&frame.body).unwrap();
+                        let reply = json!({ "host": message["type"], "env": env }).to_string();
+                        let out = format!("NX_MSG_{}:{reply}", reply.len());
+                        let data =
+                            Frame::new(FrameKind::ClientData, frame.connection, out.into_bytes());
+                        write_frame(&mut writer, &data.encode()).await.unwrap();
+                        if message["type"] == "PROCESS_IN_BACKGROUND" {
+                            // Leaves, as a host does when a handler exits it.
+                            let _ = writer.shutdown().await;
+                            return;
+                        }
+                    }
+                    FrameKind::Control => {
+                        let control: crate::ipc::value::DaemonValue =
+                            crate::ipc::framing::deserialize(&frame.body, None).unwrap();
+                        let control = serde_json::to_value(&control).unwrap();
+                        if control["type"] == "CLIENT_ENV" {
+                            env = control["env"].clone();
+                        }
+                    }
+                    FrameKind::ClientEnd => {}
+                }
+            }
+        });
+    }))
+}
+
+async fn start_daemon() -> Daemon {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("nx.json"), "{}").unwrap();
+    std::fs::create_dir_all(root.path().join("libs/a")).unwrap();
+    std::fs::write(root.path().join("libs/a/index.ts"), "export {}").unwrap();
+    std::fs::write(root.path().join("README.md"), "# ws").unwrap();
+    let args = DaemonArgs {
+        workspace_root: root.path().display().to_string(),
+        workspace_data_directory: root.path().join(".nx/workspace-data"),
+        cache_directory: None,
+        nx_version: "0.0.0-test".into(),
+        installed_nx_package_json: None,
+        node: PathBuf::from("node"),
+        node_args: vec![],
+        js_host_script: PathBuf::from("unused"),
+        relaunch: vec![],
+    };
+    let server = tokio::spawn(serve(args, echo_host()));
+    Daemon { root, server }
+}
+
+async fn request(stream: &mut Stream, message: Value) -> Value {
+    write_frame(stream, message.to_string().as_bytes())
+        .await
+        .unwrap();
+    let reply = read_frame(stream, None).await.unwrap().expect("a reply");
+    serde_json::from_slice(&reply).unwrap()
+}
+
+async fn stop(daemon: Daemon, stream: &mut Stream) {
+    assert_eq!(
+        request(stream, json!({"type": "FORCE_SHUTDOWN"})).await,
+        json!({})
+    );
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(10), daemon.server)
+            .await
+            .unwrap()
+            .unwrap(),
+        0
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn answers_workspace_requests_from_rust() {
+    let daemon = start_daemon().await;
+    let mut stream = daemon.connect().await;
+
+    assert_eq!(
+        request(&mut stream, json!({"type": "PING"})).await,
+        json!(true)
+    );
+    assert_eq!(
+        request(&mut stream, json!({"type": "GLOB", "globs": ["**/*.ts"]})).await,
+        json!(["libs/a/index.ts"])
+    );
+    assert_eq!(
+        request(
+            &mut stream,
+            json!({"type": "MULTI_GLOB", "globs": ["*.md", "**/*.ts"]})
+        )
+        .await,
+        json!([["README.md"], ["libs/a/index.ts"]])
+    );
+    let hash = request(
+        &mut stream,
+        json!({"type": "HASH_GLOB", "globs": ["**/*.ts"]}),
+    )
+    .await;
+    assert!(hash.as_str().is_some_and(|hash| !hash.is_empty()), "{hash}");
+    let files = request(&mut stream, json!({"type": "GET_CONTEXT_FILE_DATA"})).await;
+    let names: Vec<&str> = files
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file["file"].as_str().unwrap())
+        .collect();
+    assert!(
+        names.contains(&"README.md") && names.contains(&"libs/a/index.ts"),
+        "{names:?}"
+    );
+    assert_eq!(
+        request(
+            &mut stream,
+            json!({"type": "GET_FILES_IN_DIRECTORY", "dir": "libs/a"})
+        )
+        .await,
+        json!(["libs/a/index.ts"])
+    );
+    let workspace_files = request(
+        &mut stream,
+        json!({"type": "GET_NX_WORKSPACE_FILES", "projectRootMap": {"libs/a": "a"}}),
+    )
+    .await;
+    assert_eq!(
+        workspace_files["projectFileMap"]["a"][0]["file"],
+        "libs/a/index.ts"
+    );
+
+    stop(daemon, &mut stream).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tracks_outputs_and_task_history() {
+    let daemon = start_daemon().await;
+    let mut stream = daemon.connect().await;
+
+    std::fs::create_dir_all(daemon.root.path().join("dist")).unwrap();
+    std::fs::write(daemon.root.path().join("dist/out.js"), "out").unwrap();
+    let outputs = json!([{"outputs": ["dist"], "hash": "h1"}]);
+    assert_eq!(
+        request(
+            &mut stream,
+            json!({"type": "RECORD_OUTPUTS_HASH_BATCH", "data": outputs})
+        )
+        .await,
+        json!({})
+    );
+    assert_eq!(
+        request(
+            &mut stream,
+            json!({"type": "OUTPUTS_HASHES_MATCH_BATCH", "data": outputs})
+        )
+        .await,
+        json!([true])
+    );
+
+    assert_eq!(
+        request(
+            &mut stream,
+            json!({"type": "GET_FLAKY_TASKS", "hashes": ["h1"]})
+        )
+        .await,
+        json!([])
+    );
+    assert_eq!(
+        request(
+            &mut stream,
+            json!({"type": "GET_ESTIMATED_TASK_TIMINGS", "targets": [{"project": "a", "target": "build"}]})
+        )
+        .await,
+        json!({})
+    );
+
+    stop(daemon, &mut stream).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bad_request_gets_an_error_and_the_daemon_keeps_serving() {
+    let daemon = start_daemon().await;
+    let mut stream = daemon.connect().await;
+
+    let unknown = request(&mut stream, json!({"type": "NOT_A_MESSAGE"})).await;
+    assert_eq!(
+        unknown["error"]["message"],
+        "Unsupported message type 'NOT_A_MESSAGE'"
+    );
+    assert_eq!(unknown["projectGraph"], Value::Null);
+
+    let bad_glob = request(&mut stream, json!({"type": "GLOB", "globs": ["[unclosed"]})).await;
+    assert!(bad_glob["error"]["message"].is_string(), "{bad_glob}");
+
+    let foreign = request(
+        &mut stream,
+        json!({"type": "PING", "workspaceRoot": "/somewhere/else"}),
+    )
+    .await;
+    assert!(
+        foreign["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("received a message from a different workspace"),
+        "{foreign}"
+    );
+
+    assert_eq!(
+        request(&mut stream, json!({"type": "PING"})).await,
+        json!(true)
+    );
+    stop(daemon, &mut stream).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn forwards_js_requests_and_the_clients_env_to_the_host() {
+    let daemon = start_daemon().await;
+    let mut stream = daemon.connect().await;
+
+    // The env arrives on a message Rust answers, and still reaches the host.
+    assert_eq!(
+        request(
+            &mut stream,
+            json!({"type": "PING", "env": {"NX_TEST_VAR": "1"}})
+        )
+        .await,
+        json!(true)
+    );
+    for kind in [
+        "REQUEST_PROJECT_GRAPH",
+        "GET_SYNC_GENERATOR_CHANGES",
+        "PRE_TASKS_EXECUTION",
+        "POST_TASKS_EXECUTION",
+    ] {
+        assert_eq!(
+            request(&mut stream, json!({"type": kind})).await,
+            json!({"host": kind, "env": {"NX_TEST_VAR": "1"}})
+        );
+    }
+
+    stop(daemon, &mut stream).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_that_exits_closes_its_clients_and_a_new_one_starts() {
+    let daemon = start_daemon().await;
+    let mut first = daemon.connect().await;
+    let mut bystander = daemon.connect().await;
+
+    assert_eq!(
+        request(
+            &mut first,
+            json!({"type": "PROCESS_IN_BACKGROUND", "requirePath": "x"})
+        )
+        .await["host"],
+        "PROCESS_IN_BACKGROUND"
+    );
+    // The host left, so the client that reached it is disconnected.
+    let closed = tokio::time::timeout(Duration::from_secs(5), read_frame(&mut first, None))
+        .await
+        .unwrap();
+    assert!(matches!(closed, Ok(None) | Err(_)), "{closed:?}");
+
+    // A client that never reached it is unaffected, and a new host serves it.
+    assert_eq!(
+        request(&mut bystander, json!({"type": "PING"})).await,
+        json!(true)
+    );
+    assert_eq!(
+        request(&mut bystander, json!({"type": "REQUEST_PROJECT_GRAPH"})).await["host"],
+        "REQUEST_PROJECT_GRAPH"
+    );
+
+    stop(daemon, &mut bystander).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_malformed_frame_gets_an_error_and_a_closed_connection() {
+    let daemon = start_daemon().await;
+    let mut stream = daemon.connect().await;
+
+    stream.write_all(b"GARBAGE").await.unwrap();
+    let reply = read_frame(&mut stream, None).await.unwrap().unwrap();
+    let reply: Value = serde_json::from_slice(&reply).unwrap();
+    assert!(reply["error"]["message"].is_string(), "{reply}");
+    assert!(matches!(
+        read_frame(&mut stream, None).await,
+        Ok(None) | Err(_)
+    ));
+
+    let mut stream = daemon.connect().await;
+    stop(daemon, &mut stream).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn writes_its_process_file_and_removes_it_on_shutdown() {
+    let daemon = start_daemon().await;
+    let mut stream = daemon.connect().await;
+
+    let contents: Value =
+        serde_json::from_slice(&std::fs::read(server_process_json(&daemon.daemon_dir())).unwrap())
+            .unwrap();
+    assert_eq!(contents["processId"], std::process::id());
+    assert_eq!(contents["nxVersion"], "0.0.0-test");
+    assert_eq!(contents["nativeExperiment"], true);
+
+    // One open connection, the one asking: the daemon stops.
+    assert_eq!(
+        request(&mut stream, json!({"type": "REQUEST_SHUTDOWN"})).await,
+        json!({})
+    );
+    let daemon_dir = daemon.daemon_dir();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(10), daemon.server)
+            .await
+            .unwrap()
+            .unwrap(),
+        0
+    );
+    assert_eq!(process_id(&daemon_dir), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shutdown_request_waits_for_other_connections() {
+    let daemon = start_daemon().await;
+    let mut asking = daemon.connect().await;
+    let mut other = daemon.connect().await;
+    assert_eq!(
+        request(&mut other, json!({"type": "PING"})).await,
+        json!(true)
+    );
+
+    assert_eq!(
+        request(&mut asking, json!({"type": "REQUEST_SHUTDOWN"})).await,
+        json!({})
+    );
+    assert_eq!(
+        request(&mut asking, json!({"type": "PING"})).await,
+        json!(true)
+    );
+
+    stop(daemon, &mut other).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn answers_message_pack_in_message_pack() {
+    let daemon = start_daemon().await;
+    let mut stream = daemon.connect().await;
+
+    let message =
+        crate::ipc::message_pack::encode(&json!({"type": "GLOB", "globs": ["*.md"]})).unwrap();
+    write_frame(&mut stream, &message).await.unwrap();
+    let reply = read_frame(&mut stream, None).await.unwrap().unwrap();
+    assert_eq!(reply[0], crate::ipc::message_pack::MESSAGE_PACK_MARKER);
+    let reply: crate::ipc::value::DaemonValue =
+        crate::ipc::framing::deserialize(&reply, None).unwrap();
+    assert_eq!(serde_json::to_value(&reply).unwrap(), json!(["README.md"]));
+
+    stop(daemon, &mut stream).await;
+}

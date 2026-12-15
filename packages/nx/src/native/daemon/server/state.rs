@@ -1,0 +1,310 @@
+//! What the daemon's tasks share: the workspace context, task history, the
+//! open client connections and the link to the JS host.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use parking_lot::Mutex;
+use tokio::sync::{mpsc, watch};
+
+use crate::db::connection::NxDbConnection;
+use crate::tasks::task_history::NxTaskHistory;
+use crate::watch::types::WatchEvent;
+use crate::workspace::context::{ChangeBatch, WorkspaceContext};
+
+use super::ServerOptions;
+use super::host::{HostLauncher, HostLink};
+use super::host_protocol::{DaemonToHost, Frame, FrameKind};
+use super::log;
+
+/// Bytes queued for a client's socket, or the order to close it.
+#[derive(Debug)]
+pub enum ClientOut {
+    Bytes(Vec<u8>),
+    Close,
+}
+
+struct Client {
+    tx: mpsc::UnboundedSender<ClientOut>,
+    /// The env this client sent with its first message.
+    env: Option<HashMap<String, String>>,
+    /// The host generation this client's env and messages have reached.
+    host_generation: Option<u64>,
+    /// Registered a file watcher or graph listener, which keeps the daemon up.
+    listener: bool,
+}
+
+const IGNORE_FILE_NAMES: [&str; 2] = [".gitignore", ".nxignore"];
+
+pub struct State {
+    pub options: ServerOptions,
+    context: WorkspaceContext,
+    db: Mutex<Option<Arc<std::sync::Mutex<NxDbConnection>>>>,
+    clients: Mutex<HashMap<u32, Client>>,
+    next_client: AtomicU32,
+    host: Mutex<Option<HostLink>>,
+    host_generation: AtomicU64,
+    launcher: HostLauncher,
+    /// Serializes taking changes from the context with sending them, so the
+    /// host applies batches in the order the context produced them.
+    forwarding: Mutex<()>,
+    last_activity: Mutex<Instant>,
+    watcher_error: Mutex<Option<String>>,
+    shutdown: watch::Sender<Option<String>>,
+}
+
+impl State {
+    pub fn new(
+        options: ServerOptions,
+        context: WorkspaceContext,
+        launcher: HostLauncher,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            options,
+            context,
+            db: Mutex::new(None),
+            clients: Mutex::new(HashMap::new()),
+            next_client: AtomicU32::new(1),
+            host: Mutex::new(None),
+            host_generation: AtomicU64::new(0),
+            launcher,
+            forwarding: Mutex::new(()),
+            last_activity: Mutex::new(Instant::now()),
+            watcher_error: Mutex::new(None),
+            shutdown: watch::channel(None).0,
+        })
+    }
+
+    pub fn context(&self) -> &WorkspaceContext {
+        &self.context
+    }
+
+    pub fn task_history(&self) -> anyhow::Result<NxTaskHistory> {
+        let mut db = self.db.lock();
+        if db.is_none() {
+            *db = Some(crate::db::connect_to_nx_db(
+                self.options.workspace_data_directory.clone(),
+                None,
+            )?);
+        }
+        NxTaskHistory::new(db.as_ref().expect("connected above"))
+    }
+
+    // ----- lifecycle -----
+
+    pub fn touch(&self) {
+        *self.last_activity.lock() = Instant::now();
+    }
+
+    pub fn idle_for(&self) -> Duration {
+        self.last_activity.lock().elapsed()
+    }
+
+    pub fn has_listeners(&self) -> bool {
+        self.clients.lock().values().any(|client| client.listener)
+    }
+
+    pub fn shutdown(&self, reason: impl Into<String>) {
+        let reason = reason.into();
+        self.shutdown.send_if_modified(|current| {
+            if current.is_some() {
+                return false;
+            }
+            *current = Some(reason);
+            true
+        });
+    }
+
+    pub fn shutdown_requested(&self) -> watch::Receiver<Option<String>> {
+        self.shutdown.subscribe()
+    }
+
+    pub fn watcher_error(&self) -> Option<String> {
+        self.watcher_error.lock().clone()
+    }
+
+    // ----- clients -----
+
+    pub fn add_client(&self, tx: mpsc::UnboundedSender<ClientOut>) -> u32 {
+        let id = self.next_client.fetch_add(1, Ordering::Relaxed);
+        self.clients.lock().insert(
+            id,
+            Client {
+                tx,
+                env: None,
+                host_generation: None,
+                listener: false,
+            },
+        );
+        self.touch();
+        id
+    }
+
+    pub fn open_connections(&self) -> usize {
+        self.clients.lock().len()
+    }
+
+    pub fn remove_client(&self, id: u32) {
+        let removed = self.clients.lock().remove(&id);
+        if let Some(Client {
+            host_generation: Some(generation),
+            ..
+        }) = removed
+        {
+            self.send_to_host(generation, Frame::new(FrameKind::ClientEnd, id, Vec::new()));
+        }
+    }
+
+    pub fn set_client_env(&self, id: u32, env: HashMap<String, String>) {
+        let mut clients = self.clients.lock();
+        if let Some(client) = clients.get_mut(&id) {
+            client.env = Some(env.clone());
+            if let Some(generation) = client.host_generation {
+                drop(clients);
+                if let Ok(frame) = Frame::control(id, &DaemonToHost::ClientEnv { env }) {
+                    self.send_to_host(generation, frame);
+                }
+            }
+        }
+    }
+
+    pub fn write_to_client(&self, id: u32, out: ClientOut) {
+        if let Some(client) = self.clients.lock().get(&id) {
+            let _ = client.tx.send(out);
+        }
+    }
+
+    // ----- the JS host -----
+
+    /// Sends a client message to the JS host, starting the host if none runs.
+    /// Pending workspace changes go first, so the host answers from the files
+    /// a request made after them expects.
+    pub fn forward_to_host(self: &Arc<Self>, id: u32, payload: Vec<u8>, kind: &str) {
+        let generation = self.ensure_host();
+        self.take_and_forward(|| self.context.settle());
+
+        let env = {
+            let mut clients = self.clients.lock();
+            let Some(client) = clients.get_mut(&id) else {
+                return;
+            };
+            if matches!(
+                kind,
+                "REGISTER_FILE_WATCHER" | "REGISTER_PROJECT_GRAPH_LISTENER"
+            ) {
+                client.listener = true;
+            }
+            if client.host_generation == Some(generation) {
+                None
+            } else {
+                client.host_generation = Some(generation);
+                client.env.clone()
+            }
+        };
+        if let Some(env) = env
+            && let Ok(frame) = Frame::control(id, &DaemonToHost::ClientEnv { env })
+        {
+            self.send_to_host(generation, frame);
+        }
+        self.send_to_host(generation, Frame::new(FrameKind::ClientData, id, payload));
+    }
+
+    fn ensure_host(self: &Arc<Self>) -> u64 {
+        let mut host = self.host.lock();
+        if let Some(link) = host.as_ref() {
+            return link.generation;
+        }
+        let generation = self.host_generation.fetch_add(1, Ordering::Relaxed) + 1;
+        log(format!("Starting the JS host ({generation})"));
+        *host = Some(self.launcher.start(Arc::clone(self), generation));
+        generation
+    }
+
+    fn send_to_host(&self, generation: u64, frame: Frame) {
+        if let Some(link) = self.host.lock().as_ref()
+            && link.generation == generation
+        {
+            link.send(frame);
+        }
+    }
+
+    fn send_control_to_running_host(&self, message: &DaemonToHost) {
+        if let Some(link) = self.host.lock().as_ref()
+            && let Ok(frame) = Frame::control(0, message)
+        {
+            link.send(frame);
+        }
+    }
+
+    /// The host is gone. Every client that reached it loses its connection,
+    /// as clients of a TS daemon did when it exited; the next request that
+    /// needs JS starts a new host.
+    pub fn host_exited(&self, generation: u64, reason: &str) {
+        {
+            let mut host = self.host.lock();
+            match host.as_ref() {
+                Some(link) if link.generation == generation => *host = None,
+                _ => return,
+            }
+        }
+        log(format!("The JS host ({generation}) stopped: {reason}"));
+        for client in self.clients.lock().values() {
+            if client.host_generation == Some(generation) {
+                let _ = client.tx.send(ClientOut::Close);
+            }
+        }
+    }
+
+    pub fn stop_host(&self, reason: &str) {
+        self.send_control_to_running_host(&DaemonToHost::Shutdown {
+            reason: reason.to_string(),
+        });
+        if let Some(link) = self.host.lock().take() {
+            link.kill();
+        }
+    }
+
+    // ----- workspace changes -----
+
+    /// Hands a batch the context applied to the JS host. An edit to an
+    /// ignore file stops the daemon, because the watch's ignore rules are
+    /// fixed when it starts.
+    pub fn forward_changes(&self, batch: ChangeBatch) {
+        if batch.is_empty() {
+            return;
+        }
+        self.touch();
+        let changed_ignore_file = batch
+            .created_files
+            .iter()
+            .chain(&batch.updated_files)
+            .map(|file| file.file.as_str())
+            .chain(batch.deleted_files.iter().map(String::as_str))
+            .any(|path| IGNORE_FILE_NAMES.contains(&path.rsplit('/').next().unwrap_or(path)));
+        if changed_ignore_file {
+            self.shutdown("Stopping the daemon the set of ignored files changed (native)");
+            return;
+        }
+        self.send_control_to_running_host(&DaemonToHost::WorkspaceChanges {
+            batch: batch.into(),
+        });
+    }
+
+    /// Takes the changes the watch delivered and sends them on, in order.
+    pub fn take_and_forward(&self, take: impl FnOnce() -> ChangeBatch) {
+        let _order = self.forwarding.lock();
+        self.forward_changes(take());
+    }
+
+    pub fn forward_watch_events(&self, events: Vec<WatchEvent>) {
+        self.send_control_to_running_host(&DaemonToHost::WatchEvents { events });
+    }
+
+    pub fn record_watcher_error(&self, message: String) {
+        log(format!("Unexpected workspace watcher error: {message}"));
+        *self.watcher_error.lock() = Some(message.clone());
+        self.send_control_to_running_host(&DaemonToHost::WatcherError { message });
+    }
+}
