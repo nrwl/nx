@@ -702,6 +702,11 @@ export declare class WorkspaceContext {
    */
   incrementalUpdate(updatedFiles: Array<string>, deletedFiles: Array<string>): ChangeBatch
   updateProjectFiles(projectRootMappings: Record<string, string>, projectFiles: ExternalObject<Record<string, Array<FileData>>>, globalFiles: ExternalObject<Array<FileData>>, updatedFiles: Record<string, string>, deletedFiles: Array<string>): UpdatedWorkspaceFiles
+  /**
+   * `updateProjectFiles` without copying the files into JS, for a graph
+   * build that reads them in Rust.
+   */
+  updateProjectFileReferences(projectRootMappings: Record<string, string>, projectFiles: ExternalObject<Record<string, Array<FileData>>>, globalFiles: ExternalObject<Array<FileData>>, updatedFiles: Record<string, string>, deletedFiles: Array<string>): NxWorkspaceFilesExternals
   allFileData(): Array<FileData>
   /**
    * Recover from dropped watch events: re-walk, and report what changed

@@ -1723,10 +1723,71 @@ impl WorkspaceContext {
         updated_files: HashMap<String, String>,
         deleted_files: Vec<String>,
     ) -> UpdatedWorkspaceFiles {
+        let (project_files_map, non_project_files) = self.apply_project_file_updates(
+            project_root_mappings,
+            project_files,
+            global_files,
+            updated_files,
+            deleted_files,
+        );
+        UpdatedWorkspaceFiles {
+            file_map: FileMap {
+                project_file_map: project_files_map.clone(),
+                non_project_files: non_project_files.clone(),
+            },
+            external_references: self.file_references(project_files_map, non_project_files),
+        }
+    }
+
+    /// `updateProjectFiles` without copying the files into JS, for a graph
+    /// build that reads them in Rust.
+    #[napi]
+    pub fn update_project_file_references(
+        &self,
+        #[napi(ts_arg_type = "Record<string, string>")] project_root_mappings: ProjectRootMappings,
+        #[napi(ts_arg_type = "ExternalObject<Record<string, Array<FileData>>>")]
+        project_files: &External<Arc<ProjectFiles>>,
+        #[napi(ts_arg_type = "ExternalObject<Array<FileData>>")] global_files: &External<
+            Arc<Vec<FileData>>,
+        >,
+        updated_files: HashMap<String, String>,
+        deleted_files: Vec<String>,
+    ) -> NxWorkspaceFilesExternals {
+        let (project_files_map, non_project_files) = self.apply_project_file_updates(
+            project_root_mappings,
+            project_files,
+            global_files,
+            updated_files,
+            deleted_files,
+        );
+        self.file_references(project_files_map, non_project_files)
+    }
+
+    fn file_references(
+        &self,
+        project_files: ProjectFiles,
+        global_files: Vec<FileData>,
+    ) -> NxWorkspaceFilesExternals {
+        NxWorkspaceFilesExternals {
+            project_files: External::new(Arc::new(project_files)),
+            global_files: External::new(Arc::new(global_files)),
+            all_workspace_files: External::new(Arc::new(self.current_files())),
+            ignored_index: External::new(Arc::new(self.reader())),
+        }
+    }
+
+    fn apply_project_file_updates(
+        &self,
+        project_root_mappings: ProjectRootMappings,
+        project_files: &Arc<ProjectFiles>,
+        global_files: &Arc<Vec<FileData>>,
+        updated_files: HashMap<String, String>,
+        deleted_files: Vec<String>,
+    ) -> (ProjectFiles, Vec<FileData>) {
         trace!("updating project files");
         trace!("{project_root_mappings:?}");
         let deleted_files: Vec<&str> = deleted_files.iter().map(|s| s.as_str()).collect();
-        let mut project_files_map: ProjectFiles = (***project_files).clone();
+        let mut project_files_map: ProjectFiles = (**project_files).clone();
         let mut global_files = global_files
             .iter()
             .map(|f| (f.file.clone(), f.hash.clone()))
@@ -1803,18 +1864,7 @@ impl WorkspaceContext {
             .map(|(file, hash)| FileData { file, hash })
             .collect::<Vec<_>>();
 
-        UpdatedWorkspaceFiles {
-            file_map: FileMap {
-                project_file_map: project_files_map.clone(),
-                non_project_files: non_project_files.clone(),
-            },
-            external_references: NxWorkspaceFilesExternals {
-                project_files: External::new(Arc::new(project_files_map)),
-                global_files: External::new(Arc::new(non_project_files)),
-                all_workspace_files: External::new(Arc::new(self.current_files())),
-                ignored_index: External::new(Arc::new(self.reader())),
-            },
-        }
+        (project_files_map, non_project_files)
     }
 
     #[napi]

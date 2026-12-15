@@ -4,7 +4,7 @@ import { readNxJson } from '../../config/nx-json';
 import { FileData, FileMap, ProjectGraph } from '../../config/project-graph';
 import { ProjectConfiguration } from '../../config/workspace-json-project-json';
 import { hashArray, hashObject } from '../../hasher/file-hasher';
-import { NxWorkspaceFilesExternals } from '../../native';
+import { NxWorkspaceFilesExternals, readWorkspaceFileMap } from '../../native';
 import type { ChangeBatch } from '../../native';
 import { buildProjectGraphUsingProjectFileMap as buildProjectGraphUsingFileMap } from '../../project-graph/build-project-graph';
 import {
@@ -17,7 +17,10 @@ import {
   ProjectConfigurationsError,
   isAggregateProjectGraphError,
 } from '../../project-graph/error-types';
-import { updateFileMap } from '../../project-graph/file-map-utils';
+import {
+  updateFileMap,
+  updateFileReferences,
+} from '../../project-graph/file-map-utils';
 import {
   type AnyFileMapCache,
   isNativeFileMapCache,
@@ -41,6 +44,7 @@ import {
 } from '../../project-graph/utils/retrieve-workspace-files';
 import { fileExists } from '../../utils/fileutils';
 import {
+  getNxWorkspaceFileReferencesFromContext,
   isEmptyBatch,
   isWatchingWorkspaceContext,
   resetWorkspaceContext,
@@ -91,9 +95,10 @@ let cachedSerializedProjectGraphPromise:
   | Promise<SerializedProjectGraph>
   | null
   | undefined;
+/** `fileMap` is unset when only the Rust assembler reads the files. */
 export let fileMapWithFiles:
   | {
-      fileMap: FileMap;
+      fileMap: FileMap | undefined;
       rustReferences: NxWorkspaceFilesExternals | undefined;
     }
   | undefined;
@@ -547,8 +552,20 @@ type FileMapUpdate = {
 async function processCollectedUpdatedAndDeletedFiles(
   { projects, projectRootMap }: ConfigurationResult,
   updatedFileHashes: Record<string, string>,
-  deletedFiles: string[]
+  deletedFiles: string[],
+  filesInRust: boolean
 ): Promise<FileMapUpdate> {
+  const retrieve = async (): Promise<FileMapUpdate['fileMap']> =>
+    filesInRust
+      ? {
+          fileMap: undefined,
+          rustReferences:
+            (await getNxWorkspaceFileReferencesFromContext(
+              workspaceRoot,
+              projectRootMap
+            )) ?? undefined,
+        }
+      : retrieveWorkspaceFiles(workspaceRoot, projectRootMap);
   try {
     const configHash = computeWorkspaceConfigHash(projects);
 
@@ -557,8 +574,7 @@ async function processCollectedUpdatedAndDeletedFiles(
     // gate the commit on its staleness check, so a slower stale compute
     // can't clobber a faster newer one's already-committed state.
     if (configHash !== storedWorkspaceConfigHash) {
-      const fresh = await retrieveWorkspaceFiles(workspaceRoot, projectRootMap);
-      return { fileMap: fresh, configHash };
+      return { fileMap: await retrieve(), configHash };
     }
 
     // Config unchanged → patch the existing file map in place.
@@ -568,19 +584,28 @@ async function processCollectedUpdatedAndDeletedFiles(
         throw new Error('The stored file map has no workspace file references');
       }
       return {
-        fileMap: updateFileMap(
-          projects,
-          rustReferences,
-          updatedFileHashes,
-          deletedFiles
-        ),
+        fileMap: filesInRust
+          ? {
+              fileMap: undefined,
+              rustReferences: updateFileReferences(
+                projects,
+                rustReferences,
+                updatedFileHashes,
+                deletedFiles
+              ),
+            }
+          : updateFileMap(
+              projects,
+              rustReferences,
+              updatedFileHashes,
+              deletedFiles
+            ),
         configHash,
       };
     }
 
     // No prior map (first compute on this daemon).
-    const fresh = await retrieveWorkspaceFiles(workspaceRoot, projectRootMap);
-    return { fileMap: fresh, configHash };
+    return { fileMap: await retrieve(), configHash };
   } catch (e) {
     // this is expected
     // for instance, project.json can be incorrect or a file we are trying to has
@@ -698,7 +723,11 @@ async function processFilesAndCreateAndSerializeProjectGraph(
     const fileMapUpdate = await processCollectedUpdatedAndDeletedFiles(
       projectConfigurationsResult,
       updatedFileHashes,
-      deletedFiles
+      deletedFiles,
+      canBuildProjectGraphNatively(
+        plugins,
+        projectConfigurationsResult.projects
+      )
     );
 
     const stalePreCreateDependencies = chainToLatest(true);
@@ -892,7 +921,13 @@ async function createAndSerializeProjectGraph({
       : await buildProjectGraphUsingFileMap(
           projects,
           externalNodes,
-          copyFileMap(fileMapWithFiles.fileMap),
+          copyFileMap(
+            fileMapWithFiles.fileMap ??
+              readWorkspaceFileMap(
+                rustReferences!.projectFiles,
+                rustReferences!.globalFiles
+              )
+          ),
           rustReferences,
           previousCache && !isNativeFileMapCache(previousCache)
             ? previousCache
