@@ -8,7 +8,7 @@ use super::builder::GraphBuilder;
 use crate::native::ipc::value::DaemonValue;
 use crate::native::models::graph::{ProjectGraphProjectNode, ProjectType as NodeType};
 use crate::native::models::project::{ProjectConfiguration, ProjectType};
-use crate::native::utils::{MatchableProjects, find_matching_projects};
+use crate::native::utils::{MatchRules, MatchableProjects, find_matching_projects};
 
 pub type Projects = IndexMap<String, ProjectConfiguration>;
 
@@ -137,7 +137,7 @@ fn normalize_implicit_dependencies(
         Vec::new()
     } else {
         let patterns: Vec<&str> = positive.iter().chain(&negative).copied().collect();
-        find_matching_projects(&patterns, projects)?
+        find_matching_projects(&patterns, projects, MatchRules::TypeScript)?
             .into_iter()
             .filter(|name| *name != source)
             .map(String::from)
@@ -146,7 +146,7 @@ fn normalize_implicit_dependencies(
 
     let excluded: Vec<&str> = negative.iter().map(|d| &d[1..]).collect();
     deps.extend(
-        find_matching_projects(&excluded, projects)?
+        find_matching_projects(&excluded, projects, MatchRules::TypeScript)?
             .into_iter()
             .map(|name| format!("!{name}")),
     );
@@ -223,7 +223,8 @@ pub fn workspace_validity_error(projects: &Projects) -> anyhow::Result<Option<St
                 continue;
             }
             if !projects.contains_key(project_name)
-                && find_matching_projects(&[implicit.as_str()], projects)?.is_empty()
+                && find_matching_projects(&[implicit.as_str()], projects, MatchRules::TypeScript)?
+                    .is_empty()
             {
                 unresolved.push(implicit.as_str());
             }
