@@ -869,14 +869,22 @@ function onEngineStatus({ status, generation, error }: ProjectGraphStatus) {
       error ? `: ${error}` : ''
     }`
   );
-  if (status === 'updated') {
+  // A serve still waiting on the engine is handed this revision already.
+  if (status === 'updated' && !engineServing?.waiting) {
     void serveEngineGraph();
   }
 }
 
-/** A serve in flight, shared by callers that want the same generation. */
+/**
+ * A serve in flight, shared by callers that want the same generation.
+ * `waiting` holds until the engine hands it a revision.
+ */
 let engineServing:
-  | { generation: number; promise: Promise<SerializedProjectGraph> }
+  | {
+      generation: number;
+      promise: Promise<SerializedProjectGraph>;
+      waiting: boolean;
+    }
   | undefined;
 
 /**
@@ -887,27 +895,34 @@ async function serveEngineGraph(): Promise<SerializedProjectGraph> {
   const context = await watchProjectGraphWithEngine(nxFileMap, onEngineStatus);
   const generation = context.projectGraphGeneration();
   if (engineServing?.generation !== generation) {
-    const promise = serveEngineRevision(context).finally(() => {
-      if (engineServing?.promise === promise) engineServing = undefined;
+    const serving = {
+      generation,
+      waiting: true,
+      promise: undefined as unknown as Promise<SerializedProjectGraph>,
+    };
+    serving.promise = serveEngineRevision(context, serving).finally(() => {
+      if (engineServing === serving) engineServing = undefined;
     });
-    engineServing = { generation, promise };
+    engineServing = serving;
   }
   return engineServing.promise;
 }
 
 async function serveEngineRevision(
-  context: WorkspaceContext
+  context: WorkspaceContext,
+  serving: { waiting: boolean }
 ): Promise<SerializedProjectGraph> {
   try {
     const { revision, build } = await currentProjectGraphFromEngine(
       context,
       engineServed?.revision
     );
+    serving.waiting = false;
     if (!build) {
       // A reset can drop the served revision while this call waits.
       return engineServed?.revision === revision
         ? engineServed.result
-        : serveEngineRevision(context);
+        : serveEngineRevision(context, serving);
     }
     if (engineServed && engineServed.revision >= revision) {
       return engineServed.revision === revision
@@ -947,13 +962,19 @@ function serializeEngineBuild(build: NativeGraphBuild): SerializedProjectGraph {
       )
     );
   }
-  const serialized = serializeNativeGraph(build.output);
+  // Only a JSON client reads the serialized graph.
+  let serialized: ReturnType<typeof serializeNativeGraph> | undefined;
+  const json = () => (serialized ??= serializeNativeGraph(build.output));
   return {
     error: null,
     projectGraph: build.projectGraph,
     projectFileMapCache: build.projectFileMapCache!,
-    serializedProjectGraph: serialized.projectGraph,
-    serializedSourceMaps: serialized.sourceMaps,
+    get serializedProjectGraph() {
+      return json().projectGraph;
+    },
+    get serializedSourceMaps() {
+      return json().sourceMaps;
+    },
     sourceMaps: build.sourceMaps,
     rustReferences: build.rustReferences,
     nativeOutput: build.output,
