@@ -428,6 +428,13 @@ fn sink_error(message: String) -> JsError {
 }
 
 impl<'s, S: Sink> SinkSerializer<'s, S> {
+    pub(crate) fn new(sink: &'s mut S) -> Self {
+        Self {
+            sink,
+            bigint: false,
+        }
+    }
+
     fn wrap(sink: &mut S, variant: &str, value: S::Value) -> JsResult<S::Value> {
         let key = sink.key(variant, false).map_err(sink_error)?;
         sink.object(vec![(key, value)]).map_err(sink_error)
