@@ -11,7 +11,6 @@ pub mod file_map;
 #[cfg(not(target_arch = "wasm32"))]
 mod graph;
 pub mod hashing;
-pub mod transfer_project_graph;
 pub mod utils;
 
 #[cfg(not(target_arch = "wasm32"))]

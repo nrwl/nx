@@ -6,10 +6,9 @@ use crate::tasks::plan_memo::PlanMemo;
 use crate::tasks::types::{
     ALWAYS_ON_WORKSPACE_FILES, HashInstruction, HashPlans, InstructionPool, TaskGraph,
 };
-use crate::tasks::ultracache_eligibility::{self, EligibilityInputs, UltracacheEligibilityOptions};
+use crate::tasks::ultracache_eligibility::{self, EligibilityInputs};
 use crate::types::NxJson;
 use crate::ultracache::UltracacheConfigurations;
-use napi::bindgen_prelude::{ClassInstance, External};
 use rayon::prelude::*;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
@@ -36,7 +35,6 @@ pub(super) const ROOT_TSCONFIG_FILES: [&str; 2] = ["tsconfig.base.json", "tsconf
 /// Hashed by the always-on workspace fileset every plan carries.
 pub(super) const ALWAYS_ON_FILES: [&str; 3] = ["nx.json", ".gitignore", ".nxignore"];
 
-#[napi]
 pub struct HashPlanner {
     nx_json: NxJson,
     project_graph: Arc<HashingProjectGraph>,
@@ -69,15 +67,8 @@ pub struct HashPlanner {
     plan_memo: PlanMemo,
 }
 
-#[napi]
 impl HashPlanner {
-    #[napi(constructor)]
-    pub fn new(
-        nx_json: NxJson,
-        #[napi(ts_arg_type = "ExternalObject<HashingProjectGraph>")] project_graph: &External<
-            Arc<HashingProjectGraph>,
-        >,
-    ) -> Self {
+    pub fn new(nx_json: NxJson, project_graph: &Arc<HashingProjectGraph>) -> Self {
         Self {
             nx_json,
             project_graph: Arc::clone(project_graph),
@@ -365,48 +356,6 @@ impl HashPlanner {
             })
             .collect())
     }
-
-    /// `configurations` is this run's Ultracache configurations; a task with an
-    /// eligible entry hashes its observed reads instead of its declared
-    /// filesets, except `always` ones.
-    /// `options` carries the task ids decided in JS, where executors and
-    /// target configuration are resolved.
-    #[napi(ts_return_type = "Record<string, string[]>")]
-    pub fn get_plans(
-        &self,
-        task_ids: Vec<String>,
-        task_graph: TaskGraph,
-        configurations: Option<ClassInstance<'_, UltracacheConfigurations>>,
-        options: Option<UltracacheEligibilityOptions>,
-    ) -> anyhow::Result<HashMap<String, Vec<HashInstruction>>> {
-        let task_ids: Vec<&str> = task_ids.iter().map(|s| s.as_str()).collect();
-        let options = options.unwrap_or_default();
-        self.get_plans_materialized(
-            task_ids,
-            task_graph,
-            configurations.as_deref(),
-            options.custom_hasher_task_ids.as_deref().unwrap_or(&[]),
-        )
-    }
-
-    #[napi(ts_return_type = "ExternalObject<Record<string, Array<HashInstruction>>>")]
-    pub fn get_plans_reference(
-        &self,
-        task_ids: Vec<String>,
-        task_graph: TaskGraph,
-        configurations: Option<ClassInstance<'_, UltracacheConfigurations>>,
-        options: Option<UltracacheEligibilityOptions>,
-    ) -> anyhow::Result<External<HashPlans>> {
-        let task_ids: Vec<&str> = task_ids.iter().map(|s| s.as_str()).collect();
-        let options = options.unwrap_or_default();
-        let plans = self.get_plans_internal(
-            task_ids,
-            task_graph,
-            configurations.as_deref(),
-            options.custom_hasher_task_ids.as_deref().unwrap_or(&[]),
-        )?;
-        Ok(External::new(plans))
-    }
 }
 
 fn hashes_all_externals(instructions: Option<&[HashInstruction]>) -> bool {
@@ -422,8 +371,7 @@ mod plan_memo_tests {
     use super::*;
     use crate::project_graph::hashing::{Project, Target};
     use crate::test_utils::task_graph;
-    use crate::types::DepsOutputsInput;
-    use napi::bindgen_prelude::Either9;
+    use crate::types::{DepsOutputsInput, JsInputs};
 
     /// `app:build` reads `lib:build`'s outputs, so its plan embeds them.
     fn planner() -> HashPlanner {
@@ -442,15 +390,18 @@ mod plan_memo_tests {
             nodes: HashMap::from([
                 (
                     "lib".into(),
-                    project("libs/lib", vec![Either9::B("{projectRoot}/**/*".into())]),
+                    project(
+                        "libs/lib",
+                        vec![JsInputs::String("{projectRoot}/**/*".into())],
+                    ),
                 ),
                 (
                     "app".into(),
                     project(
                         "apps/app",
                         vec![
-                            Either9::B("{projectRoot}/**/*".into()),
-                            Either9::G(DepsOutputsInput {
+                            JsInputs::String("{projectRoot}/**/*".into()),
+                            JsInputs::DepsOutputs(DepsOutputsInput {
                                 dependent_tasks_output_files: "**/*.js".into(),
                                 transitive: None,
                             }),
@@ -464,10 +415,7 @@ mod plan_memo_tests {
             ]),
             external_nodes: HashMap::new(),
         };
-        HashPlanner::new(
-            NxJson { named_inputs: None },
-            &External::new(Arc::new(graph)),
-        )
+        HashPlanner::new(NxJson { named_inputs: None }, &Arc::new(graph))
     }
 
     fn graph(lib_outputs: &[&str]) -> TaskGraph {
@@ -527,8 +475,7 @@ mod continuous_inputs_tests {
     use super::*;
     use crate::project_graph::hashing::{Project, Target};
     use crate::test_utils::{edges_to, task_graph};
-    use crate::types::DepsOutputsInput;
-    use napi::bindgen_prelude::Either9;
+    use crate::types::{DepsOutputsInput, JsInputs};
 
     fn planner() -> HashPlanner {
         let project = |root: &str, target: &str, inputs| Project {
@@ -542,7 +489,7 @@ mod continuous_inputs_tests {
             )]),
             ..Default::default()
         };
-        let files = || Either9::B("{projectRoot}/**/*".into());
+        let files = || JsInputs::String("{projectRoot}/**/*".into());
         let graph = HashingProjectGraph {
             nodes: HashMap::from([
                 ("e2e".into(), project("apps/e2e", "e2e", vec![files()])),
@@ -553,7 +500,7 @@ mod continuous_inputs_tests {
                         "serve",
                         vec![
                             files(),
-                            Either9::G(DepsOutputsInput {
+                            JsInputs::DepsOutputs(DepsOutputsInput {
                                 dependent_tasks_output_files: "**/*.js".into(),
                                 transitive: None,
                             }),
@@ -569,10 +516,7 @@ mod continuous_inputs_tests {
                 .collect(),
             external_nodes: HashMap::new(),
         };
-        HashPlanner::new(
-            NxJson { named_inputs: None },
-            &External::new(Arc::new(graph)),
-        )
+        HashPlanner::new(NxJson { named_inputs: None }, &Arc::new(graph))
     }
 
     fn graph(continuous: &[(&str, &[&str])], without_inputs: &[(&str, &[&str])]) -> TaskGraph {

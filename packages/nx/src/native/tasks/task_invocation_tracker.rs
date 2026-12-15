@@ -1,5 +1,4 @@
 use crate::db::connection::NxDbConnection;
-use napi::bindgen_prelude::External;
 use rusqlite::params;
 use std::sync::{Arc, Mutex};
 use tracing::debug;
@@ -19,7 +18,6 @@ pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS task_invocations (
 /// recursion whose arguments keep changing at three nested Nx processes.
 const MAX_ANCESTOR_INVOCATIONS_PER_TASK: usize = 2;
 
-#[napi(object)]
 #[derive(Clone, Debug)]
 pub struct InvocationRecord {
     pub pid: u32,
@@ -36,18 +34,6 @@ struct InvocationRow {
     overrides_hash: String,
 }
 
-/// Tracks which tasks each Nx process in a nested process tree is running, so
-/// that a task which re-invokes itself can be reported instead of looping
-/// forever.
-///
-/// Every process in the tree shares a `root_pid`, but sharing a root does not
-/// imply a parent/child relationship: sibling Nx processes are common and
-/// legitimate (N atomized e2e specs each spawning the same `serve-static` web
-/// server, or two parallel tasks that each shell out to `nx run lib:build`).
-/// Only an invocation belonging to an actual *ancestor* of this process is a
-/// loop, so the check is scoped to `ancestor_pids` rather than to the whole
-/// tree.
-#[napi]
 pub struct TaskInvocationTracker {
     db: Arc<Mutex<NxDbConnection>>,
     root_pid: u32,
@@ -56,13 +42,9 @@ pub struct TaskInvocationTracker {
     ancestor_pids: Vec<u32>,
 }
 
-#[napi]
 impl TaskInvocationTracker {
-    #[napi(constructor)]
     pub fn new(
-        #[napi(ts_arg_type = "ExternalObject<NxDbConnection>")] db: &External<
-            Arc<Mutex<NxDbConnection>>,
-        >,
+        db: &Arc<Mutex<NxDbConnection>>,
         root_pid: u32,
         ancestor_pids: Vec<u32>,
     ) -> anyhow::Result<Self> {
@@ -73,19 +55,6 @@ impl TaskInvocationTracker {
         })
     }
 
-    /// Register a task as invoked by the process identified by `pid`.
-    ///
-    /// Returns the invocation chain when an ancestor process is already running
-    /// this task, which is a genuine loop. The chain lists every task invoked
-    /// along the ancestry path, outermost first. Returns `null` when the task
-    /// was registered, including when a *sibling* process is already running it.
-    ///
-    /// An ancestor running this task with the *same* overrides is a loop
-    /// immediately. An ancestor running it with different overrides is allowed
-    /// up to `MAX_ANCESTOR_INVOCATIONS_PER_TASK`, which lets a terminating
-    /// `app:build -> app:build --flag` chain through while still bounding a
-    /// recursion whose forwarded arguments grow on every hop.
-    #[napi]
     pub fn register_task(
         &self,
         pid: u32,
@@ -132,10 +101,6 @@ impl TaskInvocationTracker {
         Ok(None)
     }
 
-    /// Remove a task invocation record after the task completes. Scoped to the
-    /// registering process so that a sibling finishing the same task does not
-    /// drop this process's record.
-    #[napi]
     pub fn unregister_task(&self, pid: u32, task_id: String) -> anyhow::Result<()> {
         self.db.lock().unwrap().execute(
             "DELETE FROM task_invocations WHERE root_pid = ?1 AND pid = ?2 AND task_id = ?3",
@@ -148,8 +113,6 @@ impl TaskInvocationTracker {
         Ok(())
     }
 
-    /// Clean up stale invocations older than 1 day (handles PID recycling).
-    #[napi]
     pub fn cleanup_stale(&self) -> anyhow::Result<()> {
         let deleted = self.db.lock().unwrap().execute(
             "DELETE FROM task_invocations WHERE created_at < datetime('now', '-1 day')",

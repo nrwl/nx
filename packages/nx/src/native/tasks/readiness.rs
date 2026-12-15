@@ -26,7 +26,6 @@ const DEFAULT_INTERVAL: Duration = Duration::from_millis(250);
 const REAP_MS: u64 = 1000;
 
 /// Exactly one of `url`, `port` or `command` is set.
-#[napi(object)]
 pub struct ReadinessProbeConfig {
     pub url: Option<String>,
     pub port: Option<u32>,
@@ -322,9 +321,6 @@ fn extra_roots(path: &Path) -> Vec<CertificateDer<'static>> {
         .collect()
 }
 
-/// Retries a probe until it passes, the timeout elapses or `cancel` is called.
-/// A failing attempt is never an error.
-#[napi]
 pub struct ReadinessProbe {
     probe: Probe,
     timeout: Duration,
@@ -332,9 +328,7 @@ pub struct ReadinessProbe {
     token: CancellationToken,
 }
 
-#[napi]
 impl ReadinessProbe {
-    #[napi(constructor)]
     pub fn new(config: ReadinessProbeConfig, cwd: String) -> anyhow::Result<Self> {
         Ok(Self {
             probe: Probe::from_config(&config, cwd)?,
@@ -346,8 +340,6 @@ impl ReadinessProbe {
         })
     }
 
-    /// False once the timeout elapses or `cancel` is called.
-    #[napi]
     pub async fn wait(&self) -> anyhow::Result<bool> {
         let deadline = Instant::now() + self.timeout;
         while !self.token.is_cancelled() && Instant::now() < deadline {
@@ -362,7 +354,6 @@ impl ReadinessProbe {
         Ok(false)
     }
 
-    #[napi]
     pub fn cancel(&self) {
         self.token.cancel();
     }
@@ -534,9 +525,6 @@ fn kill_command(shell_pid: i32) {
     kill_process_tree_internal(shell_pid, Some("SIGKILL"));
 }
 
-/// Done once every pattern has appeared in the fed output, in any order, even
-/// split across chunks or interleaved with terminal control sequences.
-#[napi]
 pub struct LogMatcher {
     pending: Vec<String>,
     parser: Parser,
@@ -558,9 +546,7 @@ impl Perform for Visible {
     }
 }
 
-#[napi]
 impl LogMatcher {
-    #[napi(constructor)]
     pub fn new(patterns: Vec<String>) -> Self {
         Self {
             pending: patterns,
@@ -569,7 +555,6 @@ impl LogMatcher {
         }
     }
 
-    #[napi]
     pub fn feed(&mut self, chunk: String) -> bool {
         self.parser.advance(&mut self.visible, chunk.as_bytes());
         let tail = &mut self.visible.0;

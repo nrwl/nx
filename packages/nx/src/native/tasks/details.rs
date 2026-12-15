@@ -1,5 +1,4 @@
 use crate::db::connection::NxDbConnection;
-use napi::bindgen_prelude::External;
 use rusqlite::params;
 use std::sync::{Arc, Mutex};
 use tracing::trace;
@@ -11,7 +10,6 @@ pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS task_details (
     configuration  TEXT
 );";
 
-#[napi(object)]
 #[derive(Default, Clone, Debug)]
 pub struct HashedTask {
     pub hash: String,
@@ -20,23 +18,15 @@ pub struct HashedTask {
     pub configuration: Option<String>,
 }
 
-#[napi]
 pub struct TaskDetails {
     db: Arc<Mutex<NxDbConnection>>,
 }
 
-#[napi]
 impl TaskDetails {
-    #[napi(constructor)]
-    pub fn new(
-        #[napi(ts_arg_type = "ExternalObject<NxDbConnection>")] db: &External<
-            Arc<Mutex<NxDbConnection>>,
-        >,
-    ) -> anyhow::Result<Self> {
+    pub fn new(db: &Arc<Mutex<NxDbConnection>>) -> anyhow::Result<Self> {
         Ok(Self { db: Arc::clone(db) })
     }
 
-    #[napi]
     pub fn record_task_details(&self, tasks: Vec<HashedTask>) -> anyhow::Result<()> {
         trace!("Recording task details");
         self.db.lock().unwrap().transaction(|conn| {

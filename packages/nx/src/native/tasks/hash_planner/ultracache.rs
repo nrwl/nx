@@ -279,8 +279,6 @@ mod always_tests {
         ultracache_configurations, ultracache_configurations_imported,
     };
     use crate::types::{DepsOutputsInput, FileSetInput, InputsInput, JsInputs, JsonInput, NxJson};
-    use napi::Either;
-    use napi::bindgen_prelude::{Either9, External};
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -301,7 +299,7 @@ mod always_tests {
     }
 
     fn named(input: &str, dependencies: bool, always: bool) -> JsInputs {
-        Either9::A(InputsInput {
+        JsInputs::Inputs(InputsInput {
             input: input.into(),
             dependencies: Some(dependencies),
             projects: None,
@@ -310,25 +308,25 @@ mod always_tests {
     }
 
     fn selected(projects: &[&str], always: bool) -> JsInputs {
-        Either9::A(InputsInput {
+        JsInputs::Inputs(InputsInput {
             input: "default".into(),
             dependencies: None,
-            projects: Some(Either::B(projects.iter().map(|p| p.to_string()).collect())),
+            projects: Some(projects.iter().map(|p| p.to_string()).collect()),
             always: Some(always),
         })
     }
 
     fn selected_dependencies(projects: &[&str], always: bool) -> JsInputs {
-        Either9::A(InputsInput {
+        JsInputs::Inputs(InputsInput {
             input: "default".into(),
             dependencies: Some(true),
-            projects: Some(Either::B(projects.iter().map(|p| p.to_string()).collect())),
+            projects: Some(projects.iter().map(|p| p.to_string()).collect()),
             always: Some(always),
         })
     }
 
     fn fileset(fileset: &str, always: bool) -> JsInputs {
-        Either9::C(FileSetInput {
+        JsInputs::FileSet(FileSetInput {
             fileset: fileset.into(),
             dependencies: None,
             include_ignored: None,
@@ -337,7 +335,7 @@ mod always_tests {
     }
 
     fn ignored_fileset(fileset: &str, dependencies: bool, always: bool) -> JsInputs {
-        Either9::C(FileSetInput {
+        JsInputs::FileSet(FileSetInput {
             fileset: fileset.into(),
             dependencies: Some(dependencies),
             include_ignored: Some(true),
@@ -378,11 +376,11 @@ mod always_tests {
         }
         HashPlanner::new(
             NxJson { named_inputs: None },
-            &External::new(Arc::new(HashingProjectGraph {
+            &Arc::new(HashingProjectGraph {
                 nodes,
                 dependencies,
                 external_nodes: HashMap::new(),
-            })),
+            }),
         )
     }
 
@@ -999,7 +997,7 @@ mod always_tests {
         let planner = planner(
             vec![(
                 "e2e:e2e",
-                vec![Either9::G(DepsOutputsInput {
+                vec![JsInputs::DepsOutputs(DepsOutputsInput {
                     dependent_tasks_output_files: "**/*.d.ts".into(),
                     transitive: None,
                 })],
@@ -1075,7 +1073,7 @@ mod always_tests {
     fn keeps_every_form_of_always_input() {
         let own_named = |always| named("default", false, always);
         let dependency_fileset = |always| {
-            Either9::C(FileSetInput {
+            JsInputs::FileSet(FileSetInput {
                 fileset: "{projectRoot}/**/*".into(),
                 dependencies: Some(true),
                 include_ignored: None,
@@ -1083,7 +1081,7 @@ mod always_tests {
             })
         };
         let json = |always| {
-            Either9::I(JsonInput {
+            JsInputs::Json(JsonInput {
                 json: "{projectRoot}/package.json".into(),
                 fields: None,
                 exclude_fields: None,
@@ -1117,7 +1115,7 @@ mod always_tests {
 
     #[test]
     fn a_declared_json_input_survives_a_recording_only_where_read() {
-        let json = Either9::I(JsonInput {
+        let json = JsInputs::Json(JsonInput {
             json: "{projectRoot}/package.json".into(),
             fields: None,
             exclude_fields: None,
@@ -1181,7 +1179,7 @@ mod always_tests {
         let planner = planner(
             vec![
                 ("e2e:e2e", vec![selected_dependencies(&["app"], false)]),
-                ("app:build", vec![Either9::B("^default".into())]),
+                ("app:build", vec![JsInputs::String("^default".into())]),
             ],
             &[("app", &["feature"]), ("feature", &["feature2"])],
         );

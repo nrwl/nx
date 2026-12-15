@@ -8,14 +8,14 @@ use tempfile::TempDir;
 
 fn store(dir: &TempDir) -> UltracacheConfigurationStore {
     let conn = initialize_db(&dir.path().join("store.db")).unwrap();
-    UltracacheConfigurationStore::new(&External::new(Arc::new(Mutex::new(conn)))).unwrap()
+    UltracacheConfigurationStore::new(&Arc::new(Mutex::new(conn))).unwrap()
 }
 
 fn import(
     store: &UltracacheConfigurationStore,
     commit: &str,
     json: &str,
-) -> napi::Result<UltracacheConfigurations, String> {
+) -> Result<UltracacheConfigurations, StoreError> {
     store.import_set(UltracacheConfigurationImportOptions {
         requested_commit: commit.into(),
         configurations_json: json.into(),
@@ -33,7 +33,7 @@ fn import_files(
     store: &UltracacheConfigurationStore,
     dir: &TempDir,
     manifest: &Json,
-) -> napi::Result<UltracacheConfigurations, String> {
+) -> Result<UltracacheConfigurations, StoreError> {
     let path = dir.path().join("manifest.json");
     fs::write(&path, serde_json::to_vec(manifest).unwrap()).unwrap();
     store.import_files(
@@ -68,7 +68,7 @@ fn legacy_imports_share_lists_and_each_version_stays_pinned() {
     }"#,
     )
     .unwrap();
-    let pinned = first.resolution().fetched_at;
+    let pinned = first.resolution_ref().fetched_at;
     // The existing version may even be ahead of the wall clock.
     db.db
         .lock()
@@ -85,8 +85,8 @@ fn legacy_imports_share_lists_and_each_version_stays_pinned() {
         r#"{"a":{"commit":"head","inputs":["different"]}}"#,
     )
     .unwrap();
-    assert_eq!(latest.resolution().fetched_at, pinned + 1001);
-    assert_eq!(db.get("head".into()).unwrap().resolution().tasks, 1);
+    assert_eq!(latest.resolution_ref().fetched_at, pinned + 1001);
+    assert_eq!(db.get("head".into()).unwrap().resolution_ref().tasks, 1);
     let old = reopened.entries_for(&["a", "b", "c"]).unwrap();
     assert_eq!(old.tasks.len(), 2);
     assert_eq!(old.tasks["a"].include_unstable_files, Some(false));
@@ -158,14 +158,14 @@ fn reads_pre_dictionary_json_rows_and_reports_corruption() {
     }
     drop(conn);
     let old = db.get("head".into()).unwrap();
-    assert_eq!(old.resolution().fetched_at, pin);
+    assert_eq!(old.resolution_ref().fetched_at, pin);
     let first = old.entries_for(&["a"]).unwrap();
     let next = old.entries_for(&["b"]).unwrap();
     assert_eq!(inputs(&first, "a"), ["a", "shared"]);
     assert_eq!(first.tasks["a"].inputs[1], next.tasks["b"].inputs[0]);
     assert!(old.entries_for(&["bad"]).is_err());
     let fresh = import(&db, "head", "{}").unwrap();
-    assert!(fresh.resolution().fetched_at > pin);
+    assert!(fresh.resolution_ref().fetched_at > pin);
     assert!(db.get_version("head".into(), pin).is_some());
     db.db
         .lock()
@@ -180,7 +180,10 @@ fn reads_pre_dictionary_json_rows_and_reports_corruption() {
 fn refuses_a_pin_that_a_legacy_writer_reused_for_another_version() {
     let dir = tempfile::tempdir().unwrap();
     let db = store(&dir);
-    let pin = import(&db, "head", "{}").unwrap().resolution().fetched_at;
+    let pin = import(&db, "head", "{}")
+        .unwrap()
+        .resolution_ref()
+        .fetched_at;
     db.db
         .lock()
         .unwrap()
@@ -336,11 +339,11 @@ fn imports_a_large_mixed_bundle_once_and_reopens_only_the_requested_globs() {
         tasks.insert(id.clone(), task(&logical));
     }
     let imported = import_files(&db, &dir, &manifest).unwrap();
-    assert_eq!(imported.resolution().tasks, 40_002);
+    assert_eq!(imported.resolution_ref().tasks, 40_002);
     assert_eq!(imported.cached_counts(), (0, 0, 0));
     fs::remove_file(dir.path().join(format!("{page_id}.json"))).unwrap();
     let worker = store(&dir)
-        .get_version("head".into(), imported.resolution().fetched_at)
+        .get_version("head".into(), imported.resolution_ref().fetched_at)
         .unwrap();
     let one = worker.entries_for(&["p0:build"]).unwrap();
     assert_eq!(inputs(&one, "p0:build"), ["!*.bad", "a"]);
@@ -375,14 +378,14 @@ fn importing_a_commits_newest_bundle_again_reuses_it_without_reading_its_objects
     let pin = |manifest: &Json| {
         import_files(&db, &dir, manifest)
             .unwrap()
-            .resolution()
+            .resolution_ref()
             .fetched_at
     };
     let first = pin(&manifest(1));
     fs::remove_file(dir.path().join(format!("{id}.json"))).unwrap();
     let again = import_files(&db, &dir, &manifest(1)).unwrap();
-    assert_eq!(again.resolution().fetched_at, first);
-    assert_eq!(again.resolution().tasks, 1);
+    assert_eq!(again.resolution_ref().fetched_at, first);
+    assert_eq!(again.resolution_ref().tasks, 1);
     assert!(import_files(&db, &dir, &manifest(2)).is_err());
     let path = dir.path().join("manifest.json");
     let other_commit = |db: &UltracacheConfigurationStore| {
@@ -423,7 +426,7 @@ fn publishing_deletes_the_versions_fetched_more_than_a_day_before() {
         "tasks":{"p":task(&id)},"artifacts":{&id:{"sizeBytes":config.len()}}});
     let pin = import_files(&db, &dir, &manifest)
         .unwrap()
-        .resolution()
+        .resolution_ref()
         .fetched_at
         - (RETENTION_MILLIS + 1);
     import(&db, "kept", r#"{"p":{"commit":"kept","inputs":["a"]}}"#).unwrap();
@@ -488,7 +491,7 @@ fn imports_a_bundle_again_once_its_stored_set_is_half_way_to_expiring() {
         "tasks":{"p":task(&id)},"artifacts":{&id:{"sizeBytes":config.len()}}});
     let first = import_files(&db, &dir, &manifest)
         .unwrap()
-        .resolution()
+        .resolution_ref()
         .fetched_at;
     let age = |millis: i64| {
         db.db
@@ -503,12 +506,12 @@ fn imports_a_bundle_again_once_its_stored_set_is_half_way_to_expiring() {
     age(RETENTION_MILLIS / 2 - 60_000);
     let reused = import_files(&db, &dir, &manifest).unwrap();
     assert_eq!(
-        reused.resolution().fetched_at,
+        reused.resolution_ref().fetched_at,
         first - (RETENTION_MILLIS / 2 - 60_000)
     );
     age(RETENTION_MILLIS / 2 + 1);
     let fresh = import_files(&db, &dir, &manifest).unwrap();
-    assert!(fresh.resolution().fetched_at >= first);
+    assert!(fresh.resolution_ref().fetched_at >= first);
 }
 
 #[test]
@@ -533,7 +536,10 @@ fn a_version_dated_in_the_future_does_not_expire_other_commits() {
 fn rejects_corrupt_objects_references_and_versions_atomically() {
     let dir = tempfile::tempdir().unwrap();
     let db = store(&dir);
-    let existing = import(&db, "head", "{}").unwrap().resolution().fetched_at;
+    let existing = import(&db, "head", "{}")
+        .unwrap()
+        .resolution_ref()
+        .fetched_at;
     let page = br#"{"glob":0}"#;
     let page_id = object(&dir, page);
     let logical = format!(
@@ -550,7 +556,7 @@ fn rejects_corrupt_objects_references_and_versions_atomically() {
             "INVALID_RESPONSE"
         );
         assert_eq!(
-            db.get("head".into()).unwrap().resolution().fetched_at,
+            db.get("head".into()).unwrap().resolution_ref().fetched_at,
             existing
         );
     };
@@ -714,7 +720,7 @@ fn distinct_artifacts_intern_shared_page_strings_on_disk_and_in_the_worker() {
     ).unwrap().unwrap();
     assert_eq!(counts, (SHARED + ARTIFACTS, 4 * (SHARED + 1) * ARTIFACTS));
     let reopened = store(&dir)
-        .get_version("head".into(), imported.resolution().fetched_at)
+        .get_version("head".into(), imported.resolution_ref().fetched_at)
         .unwrap();
     let a = reopened.entries_for(&["p0"]).unwrap();
     let b = reopened.entries_for(&["p1"]).unwrap();
@@ -749,7 +755,7 @@ fn the_folder_state_switch_is_pinned_with_its_version() {
 
     let reopen = |imported: &UltracacheConfigurations| {
         store(&dir)
-            .get_version("head".into(), imported.resolution().fetched_at)
+            .get_version("head".into(), imported.resolution_ref().fetched_at)
             .unwrap()
             .hashes_folder_state()
     };
@@ -776,8 +782,8 @@ fn the_folder_state_switch_is_pinned_with_its_version() {
     // A later import of the same commit is a new pin; the earlier one keeps its switch.
     let later = import(&db, "rehash", json).unwrap();
     assert_ne!(
-        later.resolution().fetched_at,
-        rehashed.resolution().fetched_at
+        later.resolution_ref().fetched_at,
+        rehashed.resolution_ref().fetched_at
     );
     assert!(!reopen_commit(&dir, "rehash", &later));
     assert!(reopen_commit(&dir, "rehash", &rehashed));
@@ -785,7 +791,7 @@ fn the_folder_state_switch_is_pinned_with_its_version() {
 
 fn reopen_commit(dir: &TempDir, commit: &str, imported: &UltracacheConfigurations) -> bool {
     store(dir)
-        .get_version(commit.into(), imported.resolution().fetched_at)
+        .get_version(commit.into(), imported.resolution_ref().fetched_at)
         .unwrap()
         .hashes_folder_state()
 }
