@@ -4,23 +4,23 @@ import { readNxJson } from '../../config/nx-json';
 import { FileData, FileMap, ProjectGraph } from '../../config/project-graph';
 import { ProjectConfiguration } from '../../config/workspace-json-project-json';
 import { hashArray, hashObject } from '../../hasher/file-hasher';
-import { NxWorkspaceFilesExternals, readWorkspaceFileMap } from '../../native';
+import { NxWorkspaceFilesExternals } from '../../native';
 import type { ChangeBatch } from '../../native';
 import { buildProjectGraphUsingProjectFileMap as buildProjectGraphUsingFileMap } from '../../project-graph/build-project-graph';
 import {
   buildProjectGraphNative,
   canBuildProjectGraphNatively,
+  type NativeGraphPlugins,
+  type NativeGraphState,
 } from '../../project-graph/build-project-graph-native';
 import {
   coerceToError,
   DaemonProjectGraphError,
   ProjectConfigurationsError,
+  type ProjectGraphErrorTypes,
   isAggregateProjectGraphError,
 } from '../../project-graph/error-types';
-import {
-  updateFileMap,
-  updateFileReferences,
-} from '../../project-graph/file-map-utils';
+import { updateFileMap } from '../../project-graph/file-map-utils';
 import {
   type AnyFileMapCache,
   isNativeFileMapCache,
@@ -44,7 +44,6 @@ import {
 } from '../../project-graph/utils/retrieve-workspace-files';
 import { fileExists } from '../../utils/fileutils';
 import {
-  getNxWorkspaceFileReferencesFromContext,
   isEmptyBatch,
   isWatchingWorkspaceContext,
   resetWorkspaceContext,
@@ -80,6 +79,8 @@ type SerializedProjectGraph =
       serializedSourceMaps: string;
       sourceMaps: ConfigurationSourceMaps;
       rustReferences: NxWorkspaceFilesExternals | null;
+      /** Where the next Rust build starts from; unset on the TS path. */
+      nativeState?: NativeGraphState | null;
     }
   | {
       error: Error;
@@ -103,6 +104,7 @@ export let fileMapWithFiles:
     }
   | undefined;
 export let currentProjectFileMapCache: AnyFileMapCache | undefined;
+let currentNativeGraphState: NativeGraphState | undefined;
 export let currentProjectGraph: ProjectGraph | undefined;
 export let currentSourceMaps: ConfigurationSourceMaps | undefined;
 
@@ -190,6 +192,7 @@ function kickOffRecompute(): Promise<SerializedProjectGraph> {
         if (result.projectFileMapCache) {
           currentProjectFileMapCache = result.projectFileMapCache;
         }
+        currentNativeGraphState = result.nativeState ?? undefined;
         // The graph identity ties the candidate's generation to exactly this
         // result; a chained result never matches (its computation's kickoff
         // replaced the cached pointer, failing the identity check above).
@@ -552,20 +555,9 @@ type FileMapUpdate = {
 async function processCollectedUpdatedAndDeletedFiles(
   { projects, projectRootMap }: ConfigurationResult,
   updatedFileHashes: Record<string, string>,
-  deletedFiles: string[],
-  filesInRust: boolean
+  deletedFiles: string[]
 ): Promise<FileMapUpdate> {
-  const retrieve = async (): Promise<FileMapUpdate['fileMap']> =>
-    filesInRust
-      ? {
-          fileMap: undefined,
-          rustReferences:
-            (await getNxWorkspaceFileReferencesFromContext(
-              workspaceRoot,
-              projectRootMap
-            )) ?? undefined,
-        }
-      : retrieveWorkspaceFiles(workspaceRoot, projectRootMap);
+  const retrieve = () => retrieveWorkspaceFiles(workspaceRoot, projectRootMap);
   try {
     const configHash = computeWorkspaceConfigHash(projects);
 
@@ -584,22 +576,12 @@ async function processCollectedUpdatedAndDeletedFiles(
         throw new Error('The stored file map has no workspace file references');
       }
       return {
-        fileMap: filesInRust
-          ? {
-              fileMap: undefined,
-              rustReferences: updateFileReferences(
-                projects,
-                rustReferences,
-                updatedFileHashes,
-                deletedFiles
-              ),
-            }
-          : updateFileMap(
-              projects,
-              rustReferences,
-              updatedFileHashes,
-              deletedFiles
-            ),
+        fileMap: updateFileMap(
+          projects,
+          rustReferences,
+          updatedFileHashes,
+          deletedFiles
+        ),
         configHash,
       };
     }
@@ -699,6 +681,125 @@ async function processFilesAndCreateAndSerializeProjectGraph(
     const nxJson = readNxJson(workspaceRoot);
     global.NX_GRAPH_CREATION = true;
 
+    // An error result is never cached, notified, or persisted, so a queued
+    // dotenv edit that may already have fixed the failing input earns one
+    // retry instead of surfacing the error. The peek consumes nothing (a
+    // successful successor's drain classifies the entries against a real
+    // graph, which these branches may lack: `g.projectGraph` can be null
+    // here) and a persistent error retries once, because the successor
+    // claims a generation above every recorded stamp. Content hashes are
+    // dropped, though: one recorded during this failed computation could
+    // suppress a callback landing while the successor reads. The catch at
+    // the end of this function stays excluded: a throw there can predate
+    // projectConfigurationsResult and the plugin hooks' balancing, and the
+    // next request recomputes at a fresh generation anyway.
+    const retryForPendingDotEnv = () => {
+      if (!hasPendingDotEnvEvidence(myGeneration)) return null;
+      clearDotEnvFileHashes();
+      invalidateGraphCache();
+      return chainToLatest(false);
+    };
+
+    const fail = (
+      errors: ProjectGraphErrorTypes[],
+      graph: ProjectGraph | null,
+      sourceMaps: ConfigurationSourceMaps
+    ) =>
+      retryForPendingDotEnv() ??
+      errorResult(new DaemonProjectGraphError(errors, graph, sourceMaps));
+
+    const serve = (g: SerializedProjectGraph & { error: null }) => {
+      // Replay the dotenv events no committed root could classify on arrival
+      // against the graph about to be served. Runs after the last staleness
+      // gate so a stale compute leaves the queue for its successor, and only
+      // on the success path: an error result is never notified or persisted.
+      // Queue evidence is decisive here even for files the file-change stream
+      // covers: the two streams deliver independently, so tracking alone does
+      // not prove that watcher's recomputation was already scheduled.
+      let staleDotEnv: boolean;
+      try {
+        const pending = drainPendingDotEnvEvents(g.projectGraph, myGeneration);
+        staleDotEnv = pending.overflowed || pending.invalidating.length > 0;
+      } catch (e) {
+        serverLogger.log(
+          `Failed to re-check pending dotenv changes; recomputing to be safe: ${
+            e instanceof Error ? e.message : e
+          }`
+        );
+        staleDotEnv = true;
+      }
+      if (staleDotEnv) {
+        // This graph read the file before the queued edit landed. The bump plus
+        // chain hands every awaiting caller the successor's result and keeps
+        // this one from being notified or persisted.
+        invalidateGraphCache();
+        return successorOf(myPromise);
+      }
+      servedGraphCandidate = {
+        graph: g.projectGraph,
+        generation: myGeneration,
+      };
+      return g;
+    };
+
+    // Drain only after committing — a stale compute that returns at a
+    // staleness check must leave its snapshot in `collected*` so the newer
+    // compute still sees those files. Match version-stamps so a file
+    // modified mid-flight (higher version) stays queued for reprocessing.
+    const drainProcessedChanges = () => {
+      for (const [f, { version }] of updatedFilesSnapshot) {
+        if (collectedUpdatedFiles.get(f)?.version === version) {
+          collectedUpdatedFiles.delete(f);
+        }
+      }
+      for (const [f, version] of deletedFilesSnapshot) {
+        if (collectedDeletedFiles.get(f) === version) {
+          collectedDeletedFiles.delete(f);
+        }
+      }
+    };
+
+    if (canBuildProjectGraphNatively(plugins)) {
+      const previous = currentNativeGraphState;
+      const build = await buildProjectGraphNative(
+        separatedPlugins as NativeGraphPlugins,
+        nxJson,
+        previous
+          ? {
+              state: previous,
+              changes: { updatedFiles: updatedFileHashes, deletedFiles },
+            }
+          : { fileMapCache: readNativeFileMapCache() }
+      );
+      delete global.NX_GRAPH_CREATION;
+
+      // Every graph hook ran in Rust, so the phase counters are balanced.
+      const staleNativeBuild = chainToLatest(false);
+      if (staleNativeBuild) return staleNativeBuild;
+
+      fileMapWithFiles = {
+        fileMap: undefined,
+        rustReferences: build.rustReferences,
+      };
+      drainProcessedChanges();
+      currentProjectGraph = build.projectGraph;
+      currentSourceMaps = build.sourceMaps;
+
+      if (build.errors.length > 0) {
+        return fail(build.errors, build.projectGraph, build.sourceMaps);
+      }
+      return serve({
+        error: null,
+        projectGraph: build.projectGraph,
+        projectFileMapCache: build.projectFileMapCache!,
+        serializedProjectGraph: JSON.stringify(build.projectGraph),
+        serializedSourceMaps: JSON.stringify(build.sourceMaps),
+        sourceMaps: build.sourceMaps,
+        rustReferences: build.rustReferences,
+        nativeState: build.state,
+      });
+    }
+
     let projectConfigurationsResult: ConfigurationResult;
     let projectConfigurationsError: ProjectConfigurationsError | undefined;
 
@@ -723,11 +824,7 @@ async function processFilesAndCreateAndSerializeProjectGraph(
     const fileMapUpdate = await processCollectedUpdatedAndDeletedFiles(
       projectConfigurationsResult,
       updatedFileHashes,
-      deletedFiles,
-      canBuildProjectGraphNatively(
-        plugins,
-        projectConfigurationsResult.projects
-      )
+      deletedFiles
     );
 
     const stalePreCreateDependencies = chainToLatest(true);
@@ -738,24 +835,7 @@ async function processFilesAndCreateAndSerializeProjectGraph(
     // can't clobber a newer compute's write.
     fileMapWithFiles = fileMapUpdate.fileMap;
     storedWorkspaceConfigHash = fileMapUpdate.configHash;
-
-    // Drain only after committing — a stale compute that returns at the
-    // staleness check above must leave its snapshot in `collected*` so the
-    // newer compute still sees those files. Removing them earlier would
-    // make the next compute snapshot empty and the file changes vanish
-    // from the daemon's view (project graph misses recently added files).
-    // Match version-stamps so a file modified mid-flight (higher version)
-    // stays in the queue for reprocessing.
-    for (const [f, { version }] of updatedFilesSnapshot) {
-      if (collectedUpdatedFiles.get(f)?.version === version) {
-        collectedUpdatedFiles.delete(f);
-      }
-    }
-    for (const [f, version] of deletedFilesSnapshot) {
-      if (collectedDeletedFiles.get(f) === version) {
-        collectedDeletedFiles.delete(f);
-      }
-    }
+    drainProcessedChanges();
 
     const g = await createAndSerializeProjectGraph(projectConfigurationsResult);
 
@@ -772,70 +852,18 @@ async function processFilesAndCreateAndSerializeProjectGraph(
         ? g.error
         : null;
 
-    // An error result is never cached, notified, or persisted, so a queued
-    // dotenv edit that may already have fixed the failing input earns one
-    // retry instead of surfacing the error. The peek consumes nothing (a
-    // successful successor's drain classifies the entries against a real
-    // graph, which these branches may lack: `g.projectGraph` can be null
-    // here) and a persistent error retries once, because the successor
-    // claims a generation above every recorded stamp. Content hashes are
-    // dropped, though: one recorded during this failed computation could
-    // suppress a callback landing while the successor reads. The catch at
-    // the end of this function stays excluded: a throw there can predate
-    // projectConfigurationsResult and the plugin hooks' balancing, and the
-    // next request recomputes at a fresh generation anyway.
-    const retryForPendingDotEnv = () => {
-      if (!hasPendingDotEnvEvidence(myGeneration)) return null;
-      clearDotEnvFileHashes();
-      invalidateGraphCache();
-      return chainToLatest(false);
-    };
-
     if (g.error && !aggregate) {
       return retryForPendingDotEnv() ?? errorResult(g.error);
     }
     if (aggregate) errors.push(...aggregate.errors);
     if (errors.length > 0) {
-      return (
-        retryForPendingDotEnv() ??
-        errorResult(
-          new DaemonProjectGraphError(
-            errors,
-            g.projectGraph,
-            projectConfigurationsResult.sourceMaps
-          )
-        )
+      return fail(
+        errors,
+        g.projectGraph,
+        projectConfigurationsResult.sourceMaps
       );
     }
-
-    // Replay the dotenv events no committed root could classify on arrival
-    // against the graph about to be served. Runs after the last staleness
-    // gate so a stale compute leaves the queue for its successor, and only
-    // on the success path: an error result is never notified or persisted.
-    // Queue evidence is decisive here even for files the file-change stream
-    // covers: the two streams deliver independently, so tracking alone does
-    // not prove that watcher's recomputation was already scheduled.
-    let staleDotEnv: boolean;
-    try {
-      const pending = drainPendingDotEnvEvents(g.projectGraph, myGeneration);
-      staleDotEnv = pending.overflowed || pending.invalidating.length > 0;
-    } catch (e) {
-      serverLogger.log(
-        `Failed to re-check pending dotenv changes; recomputing to be safe: ${
-          e instanceof Error ? e.message : e
-        }`
-      );
-      staleDotEnv = true;
-    }
-    if (staleDotEnv) {
-      // This graph read the file before the queued edit landed. The bump plus
-      // chain hands every awaiting caller the successor's result and keeps
-      // this one from being notified or persisted.
-      invalidateGraphCache();
-      return successorOf(myPromise);
-    }
-    servedGraphCandidate = { graph: g.projectGraph, generation: myGeneration };
-    return g;
+    return serve(g as SerializedProjectGraph & { error: null });
   } catch (err) {
     return errorResult(coerceToError(err));
   }
@@ -898,43 +926,23 @@ async function createAndSerializeProjectGraph({
 }: ConfigurationResult): Promise<SerializedProjectGraph> {
   try {
     performance.mark('create-project-graph-start');
-    if (!fileMapWithFiles) {
+    if (!fileMapWithFiles?.fileMap) {
       throw new Error('The workspace file map has not been computed');
     }
     const rustReferences = fileMapWithFiles.rustReferences;
-    const plugins = await getPlugins(readNxJson(workspaceRoot));
     const previousCache = currentProjectFileMapCache;
-    const { projectGraph, projectFileMapCache } = canBuildProjectGraphNatively(
-      plugins,
-      projects
-    )
-      ? await buildProjectGraphNative(
-          projects,
-          externalNodes,
-          rustReferences ?? null,
-          previousCache && isNativeFileMapCache(previousCache)
-            ? previousCache
-            : readNativeFileMapCache(),
-          plugins,
-          sourceMaps
-        )
-      : await buildProjectGraphUsingFileMap(
-          projects,
-          externalNodes,
-          copyFileMap(
-            fileMapWithFiles.fileMap ??
-              readWorkspaceFileMap(
-                rustReferences!.projectFiles,
-                rustReferences!.globalFiles
-              )
-          ),
-          rustReferences,
-          previousCache && !isNativeFileMapCache(previousCache)
-            ? previousCache
-            : readFileMapCache(),
-          plugins,
-          sourceMaps
-        );
+    const { projectGraph, projectFileMapCache } =
+      await buildProjectGraphUsingFileMap(
+        projects,
+        externalNodes,
+        copyFileMap(fileMapWithFiles.fileMap),
+        rustReferences,
+        previousCache && !isNativeFileMapCache(previousCache)
+          ? previousCache
+          : readFileMapCache(),
+        await getPlugins(readNxJson(workspaceRoot)),
+        sourceMaps
+      );
 
     currentProjectGraph = projectGraph;
     currentSourceMaps = sourceMaps;
@@ -1011,6 +1019,7 @@ export function resetIfCacheDirectoryMoved(): void {
 
 async function resetInternalState() {
   cachedSerializedProjectGraphPromise = undefined;
+  currentNativeGraphState = undefined;
   servedGraphState = null;
   servedGraphCandidate = null;
   fileMapWithFiles = undefined;

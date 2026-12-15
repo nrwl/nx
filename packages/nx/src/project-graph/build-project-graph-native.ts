@@ -1,12 +1,12 @@
 import type { NxJsonConfiguration } from '../config/nx-json';
-import { readNxJson } from '../config/configuration';
-import type {
-  ProjectGraph,
-  ProjectGraphExternalNode,
-} from '../config/project-graph';
+import type { ProjectGraph } from '../config/project-graph';
 import type { ProjectConfiguration } from '../config/workspace-json-project-json';
 import { performance } from 'perf_hooks';
 import { customDimensions, PERF_SPAN_SAMPLE_RATE } from '../analytics';
+import {
+  getExecutorInformation,
+  parseExecutor,
+} from '../command-line/run/executor-utils';
 import {
   buildProjectGraphNative as buildNative,
   type GraphHookSettled,
@@ -18,11 +18,15 @@ import {
 import { LOCKFILES } from '../plugins/js/lock-file/lock-file-names';
 import { isTypeScriptResolvable } from '../plugins/js/utils/typescript';
 import { DelayedSpinner } from '../utils/delayed-spinner';
+import { NX_PREFIX } from '../utils/logger';
 import { output } from '../utils/output';
 import { formatPluginProgressText } from '../utils/plugin-progress-text';
 import { ProgressTopics } from '../utils/progress-topics';
 import { nxVersion } from '../utils/versions';
-import { hashWithWorkspaceContext } from '../utils/workspace-context';
+import {
+  getReadyWorkspaceContext,
+  hashWithWorkspaceContext,
+} from '../utils/workspace-context';
 import { workspaceRoot } from '../utils/workspace-root';
 import {
   hashCatalogDefinitions,
@@ -31,13 +35,20 @@ import {
   readRootTsConfig,
 } from './build-project-graph';
 import {
-  AggregateProjectGraphError,
+  AggregateCreateNodesError,
   coerceToError,
   CreateMetadataError,
+  formatAggregateCreateNodesError,
+  isAggregateCreateNodesError,
+  MergeNodesError,
+  MultipleProjectsWithSameNameError,
   ProcessDependenciesError,
+  type ProjectGraphErrorTypes,
+  ProjectsWithNoNameError,
   WorkspaceValidityError,
 } from './error-types';
 import type { NativeFileMapCache } from './nx-deps-cache';
+import type { CreateNodesHandoff } from './plugins/create-nodes-handoff';
 import {
   NativeIsolatedPlugin,
   toPluginError,
@@ -46,8 +57,6 @@ import type { LoadedNxPlugin } from './plugins/loaded-nx-plugin';
 import type { ConfigurationSourceMaps } from './utils/project-configuration/source-maps';
 
 export interface NativeProjectGraphBuildInput {
-  projectRootMap: Record<string, ProjectConfiguration>;
-  externalNodes: Record<string, ProjectGraphExternalNode>;
   nxJson: NxJsonConfiguration;
   workspaceRoot: string;
   cacheInputs: {
@@ -76,47 +85,87 @@ export type NativeProjectGraphError =
   | { type: 'processDependencies'; plugin: string; cause: NativeErrorCause }
   | { type: 'createMetadata'; plugin: string; cause: NativeErrorCause };
 
+export type NativeConfigurationError =
+  | {
+      type: 'createNodes';
+      pluginName: string;
+      pluginIndex: number | null;
+      cause: NativeErrorCause;
+    }
+  | {
+      type: 'mergeNodes';
+      file: string;
+      pluginName: string;
+      pluginIndex: number | null;
+      cause: { name: string; message: string; nxPrefixed: boolean };
+    }
+  | {
+      type: 'projectsWithNoName';
+      projectRoots: string[];
+      projects: Record<string, string>;
+    }
+  | {
+      type: 'multipleProjectsWithSameName';
+      conflicts: Array<[string, string[]]>;
+      projects: Record<string, string>;
+      worktreeAdvice: {
+        ignoreTargets: string[];
+        explainsAllConflicts: boolean;
+      } | null;
+    }
+  | { type: 'workspaceValidity'; message: string };
+
+type NativeBuild = Awaited<ReturnType<typeof buildNative>>;
+export type NativeGraphState = NonNullable<NativeBuild['state']>;
+
+export interface NativeGraphPlugins {
+  specifiedPlugins: NativeIsolatedPlugin[];
+  defaultPlugins: NativeIsolatedPlugin[];
+  /** Default plugins' createNodes results computed while loading plugins. */
+  defaultPluginsCreateNodes?: CreateNodesHandoff;
+}
+
+export interface NativeGraphBuild {
+  projectGraph: ProjectGraph;
+  sourceMaps: ConfigurationSourceMaps;
+  rustReferences: NxWorkspaceFilesExternals;
+  /** Set only without errors; persist it with `writeCache`. */
+  projectFileMapCache: NativeFileMapCache | null;
+  /** Set only without errors; where a daemon's next build starts from. */
+  state: NativeGraphState | null;
+  errors: ProjectGraphErrorTypes[];
+}
+
 /**
- * Whether the Rust assembler can build the graph: it calls hooks only
+ * Whether Rust can build the graph from createNodes on: it calls hooks only
  * through the Rust plugin host, so every plugin must be hosted there.
  */
 export function canBuildProjectGraphNatively(
-  plugins: LoadedNxPlugin[],
-  projectRootMap: Record<string, ProjectConfiguration>
+  plugins: LoadedNxPlugin[]
 ): plugins is NativeIsolatedPlugin[] {
-  if (IS_WASM || !nativeExperimentEnabled()) {
-    return false;
-  }
-  if (!plugins.every((plugin) => plugin instanceof NativeIsolatedPlugin)) {
-    return false;
-  }
-  // Rust reads implicitDependencies as an array; the TS check reports the rest.
-  return Object.values(projectRootMap).every(
-    (project) =>
-      !project.implicitDependencies ||
-      Array.isArray(project.implicitDependencies)
+  return (
+    !IS_WASM &&
+    nativeExperimentEnabled() &&
+    plugins.every((plugin) => plugin instanceof NativeIsolatedPlugin)
   );
 }
 
 /**
- * `buildProjectGraphUsingProjectFileMap` run by the Rust assembler, which
- * reads the workspace files behind `rustReferences` where they already are.
- * Its file map cache is a Rust handle; persist it with `writeCache`.
+ * Builds the project graph in Rust from the loaded plugins: createNodes,
+ * merging project configurations, workspace files and assembly. A daemon
+ * passes the previous build's `state` and the files changed since.
  */
 export async function buildProjectGraphNative(
-  projectRootMap: Record<string, ProjectConfiguration>,
-  externalNodes: Record<string, ProjectGraphExternalNode>,
-  rustReferences: NxWorkspaceFilesExternals | null,
-  fileMapCache: NativeFileMapCache | null,
-  plugins: NativeIsolatedPlugin[],
-  sourceMap: ConfigurationSourceMaps
-): Promise<{
-  projectGraph: ProjectGraph;
-  projectFileMapCache: NativeFileMapCache;
-}> {
-  hydrateFileMapReferences(rustReferences);
-
-  const nxJson = readNxJson();
+  plugins: NativeGraphPlugins,
+  nxJson: NxJsonConfiguration,
+  previous: {
+    /** A daemon's previous build, and the files changed since. */
+    state?: NativeGraphState;
+    changes?: { updatedFiles: Record<string, string>; deletedFiles: string[] };
+    /** The file map cache read from disk, when there is no state. */
+    fileMapCache?: NativeFileMapCache | null;
+  } = {}
+): Promise<NativeGraphBuild> {
   if (nxJson.implicitDependencies) {
     output.warn({
       title:
@@ -128,72 +177,160 @@ export async function buildProjectGraphNative(
     });
   }
 
-  const input: NativeProjectGraphBuildInput = {
-    projectRootMap,
-    externalNodes,
-    nxJson,
-    workspaceRoot,
-    cacheInputs: {
-      nxVersion,
-      packageJsonDeps: readCombinedDeps(),
-      pathMappings: readRootTsConfig()?.compilerOptions?.paths || {},
-      lockFileHash: await hashWithWorkspaceContext(workspaceRoot, LOCKFILES),
-      typescriptResolvable: isTypeScriptResolvable(),
-      catalogsHash: hashCatalogDefinitions(),
-    },
-  };
-  const graphPlugins = plugins.map((plugin) => plugin.graphPlugin());
-  const progress = trackGraphHooks(graphPlugins.map(({ plugin }) => plugin));
-  let build: Awaited<ReturnType<typeof buildNative>>;
+  const context = await getReadyWorkspaceContext(workspaceRoot);
+  const ordered = [
+    ...plugins.specifiedPlugins.map((plugin) => ({ plugin, isDefault: false })),
+    ...plugins.defaultPlugins.map((plugin) => ({ plugin, isDefault: true })),
+  ];
+  const configFiles = globConfigFiles(context, ordered);
+  const nxJsonKey = JSON.stringify(nxJson);
+  const handoff = plugins.defaultPluginsCreateNodes;
+
+  let build: NativeBuild;
   try {
-    build = await buildNative(
-      input,
-      rustReferences?.projectFiles ?? null,
-      rustReferences?.globalFiles ?? null,
-      graphPlugins.map(({ host }) => host),
-      graphPlugins.map(({ plugin }) => plugin),
-      fileMapCache,
-      progress.settled
-    );
-  } finally {
-    progress.cleanup();
-  }
+    const nativePlugins = ordered.map(({ plugin, isDefault }, i) => {
+      const { host, plugin: graphPlugin } = plugin.graphPlugin();
+      const files = configFiles[i];
+      const held =
+        isDefault && files
+          ? handoff?.take(plugin, files, nxJsonKey)
+          : undefined;
+      return {
+        host,
+        plugin: {
+          ...graphPlugin,
+          isDefault,
+          createNodesFiles: files ?? undefined,
+          heldCreateNodes: held,
+        } satisfies NativeGraphPlugin,
+      };
+    });
 
-  const projectGraph: ProjectGraph = {
-    ...build.projectGraph,
-    externalNodes: { ...externalNodes },
-  };
-  for (const [project, key, plugin] of build.sourceMapUpdates) {
-    if (sourceMap[project]) {
-      sourceMap[project][key] = [null, plugin];
+    const progress = trackGraphHooks(nativePlugins.map(({ plugin }) => plugin));
+    try {
+      build = await buildNative(
+        {
+          nxJson,
+          workspaceRoot,
+          cacheInputs: {
+            nxVersion,
+            packageJsonDeps: readCombinedDeps(),
+            pathMappings: readRootTsConfig()?.compilerOptions?.paths || {},
+            lockFileHash: await hashWithWorkspaceContext(
+              workspaceRoot,
+              LOCKFILES
+            ),
+            typescriptResolvable: isTypeScriptResolvable(),
+            catalogsHash: hashCatalogDefinitions(),
+          },
+        },
+        context,
+        nativePlugins.map(({ host }) => host),
+        nativePlugins.map(({ plugin }) => plugin),
+        previous.state ?? null,
+        previous.changes ?? null,
+        previous.fileMapCache ?? null,
+        resolveContinuousExecutors,
+        progress.settled
+      );
+    } finally {
+      progress.cleanup();
     }
+  } finally {
+    handoff?.release();
   }
 
-  if (build.errors.length > 0) {
-    throw new AggregateProjectGraphError(
-      build.errors.map(toGraphError),
-      projectGraph
-    );
-  }
+  hydrateFileMapReferences(build.fileReferences);
+  const projectGraph = build.projectGraph;
   return {
     projectGraph,
-    projectFileMapCache: build.fileMapCache!,
+    sourceMaps: build.sourceMaps,
+    rustReferences: build.fileReferences,
+    projectFileMapCache: build.fileMapCache ?? null,
+    state: build.state ?? null,
+    errors: [
+      ...build.configurationErrors.map((error) =>
+        toConfigurationError(error, projectGraph)
+      ),
+      ...build.errors.map(toGraphError),
+    ],
   };
 }
 
+/** Each plugin's createNodes config files, or `null` without createNodes. */
+function globConfigFiles(
+  context: Awaited<ReturnType<typeof getReadyWorkspaceContext>>,
+  ordered: Array<{ plugin: NativeIsolatedPlugin; isDefault: boolean }>
+): Array<string[] | null> {
+  const files: Array<string[] | null> = ordered.map(() => null);
+  // Globbed per set, as `retrieveProjectConfigurations` does.
+  for (const isDefault of [false, true]) {
+    const withNodes = ordered
+      .map((entry, i) => ({ ...entry, i }))
+      .filter((entry) => entry.isDefault === isDefault)
+      .filter(({ plugin }) => !!plugin.createNodes?.[0]);
+    const globbed = context.globPluginFiles(
+      withNodes.map(({ plugin }) => ({
+        pattern: plugin.createNodes![0],
+        include: plugin.include,
+        exclude: plugin.exclude,
+        name: plugin.name,
+        index: plugin.index,
+      }))
+    );
+    withNodes.forEach(({ i }, j) => (files[i] = globbed[j] ?? []));
+  }
+  return files;
+}
+
 /**
- * The spinner and performance measures the TS assembler reports for its
- * plugin hooks, driven by the hooks Rust reports as they settle.
+ * Whether each executor's schema marks it `continuous`, resolved against the
+ * merged projects as TS normalization does.
+ */
+async function resolveContinuousExecutors({
+  executors,
+  projects,
+}: {
+  executors: string[];
+  projects: Record<string, ProjectConfiguration>;
+}): Promise<Record<string, boolean>> {
+  const answers: Record<string, boolean> = {};
+  for (const executor of executors) {
+    try {
+      const [nodeModule, name] = parseExecutor(executor);
+      const { schema } = getExecutorInformation(
+        nodeModule,
+        name,
+        workspaceRoot,
+        projects
+      );
+      // Only a truthy `continuous` is copied onto the target.
+      if (schema.continuous) {
+        answers[executor] = true;
+      }
+    } catch {
+      // An executor that cannot be resolved is not continuous.
+    }
+  }
+  return answers;
+}
+
+/**
+ * The spinner and performance measures the TS path reports for plugin
+ * hooks, driven by the hooks Rust reports as they settle.
  */
 function trackGraphHooks(plugins: NativeGraphPlugin[]) {
-  type Hook = 'createDependencies' | 'createMetadata';
+  type Hook = 'createNodes' | 'createDependencies' | 'createMetadata';
+  const order: Hook[] = ['createNodes', 'createDependencies', 'createMetadata'];
   // Counted, since nx.json may configure one plugin more than once.
   const pending: Record<Hook, Map<string, number>> = {
+    createNodes: new Map(),
     createDependencies: new Map(),
     createMetadata: new Map(),
   };
   for (const plugin of plugins) {
     for (const [hook, has] of [
+      ['createNodes', !!plugin.createNodesFiles],
       ['createDependencies', plugin.hasCreateDependencies],
       ['createMetadata', plugin.hasCreateMetadata],
     ] as const) {
@@ -205,20 +342,22 @@ function trackGraphHooks(plugins: NativeGraphPlugin[]) {
       }
     }
   }
-  const progressText = (hook: Hook) =>
-    formatPluginProgressText(titles[hook], new Set(pending[hook].keys()));
   const titles: Record<Hook, string> = {
+    createNodes: 'Creating project graph nodes',
     createDependencies: 'Creating project graph dependencies',
     createMetadata: 'Creating project metadata',
   };
+  const progressText = (hook: Hook) =>
+    formatPluginProgressText(titles[hook], new Set(pending[hook].keys()));
+  // From the first hook's start, as the TS path measures its Promise.all.
+  const firstStart: Partial<Record<Hook, number>> = {};
   let open: Hook | undefined;
   let spinner: DelayedSpinner | undefined;
 
   const start = (hook: Hook) => {
     open = hook;
-    performance.mark(`${hook}:start`);
-    // The TS assembler shows no metadata spinner without metadata hooks.
-    if (hook === 'createDependencies' || pending[hook].size) {
+    // The TS path shows no metadata spinner without metadata hooks.
+    if (hook !== 'createMetadata' || pending[hook].size) {
       spinner = new DelayedSpinner(progressText(hook), {
         progressTopic: ProgressTopics.GraphConstruction,
       });
@@ -228,37 +367,47 @@ function trackGraphHooks(plugins: NativeGraphPlugin[]) {
     open = undefined;
     spinner?.cleanup();
     spinner = undefined;
-    performance.mark(`${hook}:end`);
-    performance.measure(hook, `${hook}:start`, `${hook}:end`);
+    // createNodes reports its own measure, `build-project-configs`, in TS.
+    if (hook !== 'createNodes') {
+      const end = performance.now();
+      performance.measure(hook, { start: firstStart[hook] ?? end, end });
+    }
   };
   const settle = (hook: Hook) => {
     if (pending[hook].size) {
       return;
     }
     finish(hook);
-    if (hook === 'createDependencies') {
-      start('createMetadata');
-      settle('createMetadata');
+    const next = order[order.indexOf(hook) + 1];
+    if (next) {
+      start(next);
+      settle(next);
     }
   };
 
-  start('createDependencies');
-  settle('createDependencies');
+  start('createNodes');
+  settle('createNodes');
 
   return {
     settled({ hook, plugin, durationMs }: GraphHookSettled) {
       const end = performance.now();
-      performance.measure(`${plugin}:${hook}`, {
-        start: end - durationMs,
-        end,
-        detail: {
-          track: true,
-          ...(customDimensions && {
-            [customDimensions.sampleRate]: PERF_SPAN_SAMPLE_RATE,
-          }),
-        },
-      });
       const settledHook = hook as Hook;
+      if (settledHook !== 'createNodes') {
+        performance.measure(`${plugin}:${hook}`, {
+          start: end - durationMs,
+          end,
+          detail: {
+            track: true,
+            ...(customDimensions && {
+              [customDimensions.sampleRate]: PERF_SPAN_SAMPLE_RATE,
+            }),
+          },
+        });
+      }
+      firstStart[settledHook] = Math.min(
+        firstStart[settledHook] ?? Infinity,
+        end - durationMs
+      );
       const left = (pending[settledHook].get(plugin) ?? 1) - 1;
       if (left > 0) {
         pending[settledHook].set(plugin, left);
@@ -277,6 +426,63 @@ function trackGraphHooks(plugins: NativeGraphPlugin[]) {
   };
 }
 
+function toConfigurationError(
+  error: NativeConfigurationError,
+  graph: ProjectGraph
+): ProjectGraphErrorTypes {
+  const projects = (names: Record<string, string>) =>
+    Object.fromEntries(
+      Object.entries(names).map(([name, root]) => [
+        name,
+        graph.nodes[name]?.data ?? ({ root } as ProjectConfiguration),
+      ])
+    );
+  switch (error.type) {
+    case 'createNodes': {
+      // As `createProjectConfigurationsWithPlugins` catches a plugin's error.
+      const thrown = toThrown(error.cause);
+      const aggregate: AggregateCreateNodesError = isAggregateCreateNodesError(
+        thrown
+      )
+        ? thrown
+        : new AggregateCreateNodesError([[null, thrown as Error]], []);
+      if (error.pluginIndex !== null) {
+        aggregate.pluginIndex = error.pluginIndex;
+      }
+      formatAggregateCreateNodesError(aggregate, error.pluginName);
+      return aggregate;
+    }
+    case 'mergeNodes': {
+      const message = error.cause.nxPrefixed
+        ? `${NX_PREFIX} ${error.cause.message}`
+        : error.cause.message;
+      const cause =
+        error.cause.name === 'TypeError'
+          ? new TypeError(message)
+          : Object.assign(new Error(message), { name: error.cause.name });
+      return new MergeNodesError({
+        file: error.file,
+        pluginName: error.pluginName,
+        error: cause,
+        pluginIndex: error.pluginIndex ?? undefined,
+      });
+    }
+    case 'projectsWithNoName':
+      return new ProjectsWithNoNameError(
+        error.projectRoots,
+        projects(error.projects)
+      );
+    case 'multipleProjectsWithSameName':
+      return new MultipleProjectsWithSameNameError(
+        new Map(error.conflicts),
+        projects(error.projects),
+        error.worktreeAdvice ?? undefined
+      );
+    case 'workspaceValidity':
+      return new WorkspaceValidityError(error.message);
+  }
+}
+
 function toGraphError(
   error: NativeProjectGraphError
 ): WorkspaceValidityError | ProcessDependenciesError | CreateMetadataError {
@@ -292,22 +498,25 @@ function toGraphError(
   }
 }
 
-/** The error the TS assembler would have caught for the same failure. */
-function toCause(cause: NativeErrorCause): Error {
+/** What a hook rejected with on the TS path, before the caller coerced it. */
+function toThrown(cause: NativeErrorCause): unknown {
   switch (cause.kind) {
     case 'thrown':
-      return coerceToError(cause.value);
+      return cause.value;
     case 'host':
-      return coerceToError(
-        toPluginError(
-          Object.assign(new Error(cause.message), {
-            code: cause.code,
-            exitCode: cause.exitCode,
-            signal: cause.signal,
-          })
-        )
+      return toPluginError(
+        Object.assign(new Error(cause.message), {
+          code: cause.code,
+          exitCode: cause.exitCode,
+          signal: cause.signal,
+        })
       );
     case 'message':
       return new Error(cause.message);
   }
+}
+
+/** The error the TS assembler would have caught for the same failure. */
+function toCause(cause: NativeErrorCause): Error {
+  return coerceToError(toThrown(cause));
 }

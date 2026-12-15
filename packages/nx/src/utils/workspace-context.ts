@@ -98,18 +98,6 @@ export async function getNxWorkspaceFilesFromContext(
 }
 
 /**
- * The workspace files as Rust handles, without copying them into JS. Always
- * reads this process's context, since a daemon cannot send the handles.
- */
-export async function getNxWorkspaceFileReferencesFromContext(
-  workspaceRoot: string,
-  projectRootMap: Record<string, string>
-) {
-  const context = await ensureFilesReady(workspaceRoot);
-  return context.getWorkspaceFileReferences(projectRootMap);
-}
-
-/**
  * Sync method to get files matching globs from workspace context.
  * NOTE: This method will create the workspace context if it doesn't exist.
  * It should only be used within Nx internal in code paths that **must** be sync.
@@ -420,20 +408,11 @@ export function updateProjectFiles(
   );
 }
 
-/** `updateProjectFiles` that leaves the files in Rust. */
-export function updateProjectFileReferences(
-  projectRootMappings: Record<string, string>,
-  rustReferences: NxWorkspaceFilesExternals,
-  updatedFiles: Record<string, string>,
-  deletedFiles: string[]
-) {
-  return workspaceContext?.updateProjectFileReferences(
-    projectRootMappings,
-    rustReferences.projectFiles,
-    rustReferences.globalFiles,
-    updatedFiles,
-    deletedFiles
-  );
+/** The workspace context once its files are ready, for a native graph build. */
+export function getReadyWorkspaceContext(
+  workspaceRoot: string
+): Promise<WorkspaceContext> {
+  return ensureFilesReady(workspaceRoot);
 }
 
 /**

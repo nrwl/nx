@@ -1557,18 +1557,6 @@ impl WorkspaceContext {
         .map_err(anyhow::Error::from)
     }
 
-    /// `getWorkspaceFiles` without copying the files into JS, for a graph
-    /// build that reads them in Rust. `null` when the workspace has no files.
-    #[napi]
-    pub fn get_workspace_file_references(
-        &self,
-        project_root_map: HashMap<String, String>,
-    ) -> anyhow::Result<Option<NxWorkspaceFilesExternals>> {
-        Ok(self
-            .get_workspace_files(project_root_map)?
-            .external_references)
-    }
-
     #[cfg(test)]
     fn ignored_index(&self) -> Arc<IgnoredIndex> {
         Arc::clone(&self.ignored)
@@ -1723,7 +1711,7 @@ impl WorkspaceContext {
         updated_files: HashMap<String, String>,
         deleted_files: Vec<String>,
     ) -> UpdatedWorkspaceFiles {
-        let (project_files_map, non_project_files) = self.apply_project_file_updates(
+        let (project_files_map, non_project_files) = Self::apply_project_file_updates(
             project_root_mappings,
             project_files,
             global_files,
@@ -1739,28 +1727,10 @@ impl WorkspaceContext {
         }
     }
 
-    /// `updateProjectFiles` without copying the files into JS, for a graph
-    /// build that reads them in Rust.
-    #[napi]
-    pub fn update_project_file_references(
-        &self,
-        #[napi(ts_arg_type = "Record<string, string>")] project_root_mappings: ProjectRootMappings,
-        #[napi(ts_arg_type = "ExternalObject<Record<string, Array<FileData>>>")]
-        project_files: &External<Arc<ProjectFiles>>,
-        #[napi(ts_arg_type = "ExternalObject<Array<FileData>>")] global_files: &External<
-            Arc<Vec<FileData>>,
-        >,
-        updated_files: HashMap<String, String>,
-        deleted_files: Vec<String>,
-    ) -> NxWorkspaceFilesExternals {
-        let (project_files_map, non_project_files) = self.apply_project_file_updates(
-            project_root_mappings,
-            project_files,
-            global_files,
-            updated_files,
-            deleted_files,
-        );
-        self.file_references(project_files_map, non_project_files)
+    /// The files and ignored-index reader a graph build takes off the JS
+    /// thread, as `getWorkspaceFiles` would read them now.
+    pub(crate) fn snapshot(&self) -> (Vec<FileData>, IgnoredIndexReader) {
+        (self.current_files(), self.reader())
     }
 
     fn file_references(
@@ -1776,8 +1746,9 @@ impl WorkspaceContext {
         }
     }
 
-    fn apply_project_file_updates(
-        &self,
+    /// The project files after `updated_files` and `deleted_files`, with each
+    /// file placed under the project `project_root_mappings` gives it.
+    pub(crate) fn apply_project_file_updates(
         project_root_mappings: ProjectRootMappings,
         project_files: &Arc<ProjectFiles>,
         global_files: &Arc<Vec<FileData>>,
