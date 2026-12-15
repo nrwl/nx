@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::native::workspace::shebang;
+use nx_core::workspace::shebang;
 
 /// A workspace file that starts with `#!`, with its header (see
 /// `read_shebang_header`).

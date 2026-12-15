@@ -3,9 +3,9 @@ use std::sync::{Arc, Mutex};
 
 use napi::bindgen_prelude::{Either, External};
 
-use crate::native::cache::{cache, max_cache_size};
-use crate::native::db::connection::NxDbConnection;
 use crate::workspace::outputs_tracking::OutputFile;
+use nx_core::cache::{cache, max_cache_size};
+use nx_core::db::connection::NxDbConnection;
 
 /// What `put` copied into the cache.
 #[napi(object)]

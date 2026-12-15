@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use napi::Status;
 
 use crate::cache::cache::CachedResult;
-use crate::native::cache::errors::HttpRemoteCacheErrors;
-use crate::native::cache::http_remote_cache;
+use nx_core::cache::errors::HttpRemoteCacheErrors;
+use nx_core::cache::http_remote_cache;
 
 #[napi]
 pub struct HttpRemoteCache {

@@ -1,4 +1,4 @@
-use crate::native::watch::types;
+use nx_core::watch::types;
 
 #[napi(string_enum)]
 pub enum EventType {

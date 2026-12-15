@@ -8,5 +8,5 @@ pub const IS_WASM: bool = false;
 
 #[napi]
 pub fn get_binary_target() -> String {
-    crate::native::metadata::get_binary_target()
+    nx_core::metadata::get_binary_target()
 }

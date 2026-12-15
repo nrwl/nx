@@ -1,4 +1,4 @@
-use crate::native::cache::file_ops;
+use nx_core::cache::file_ops;
 
 #[napi]
 pub fn remove(src: String) -> anyhow::Result<()> {

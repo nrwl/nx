@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use crate::native::utils::json_diff;
+use nx_core::utils::json_diff;
 
 #[napi(object)]
 pub struct JsonChangeValue {

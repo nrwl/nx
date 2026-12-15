@@ -1,4 +1,4 @@
-use crate::native::glob::plugin_globs;
+use nx_core::glob::plugin_globs;
 
 /// The globs that decide which files a plugin's `createNodes` receives.
 #[napi(object)]

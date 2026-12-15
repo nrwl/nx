@@ -4,5 +4,5 @@ use std::path::PathBuf;
 /// Returns `None` when already in the main repo (or not in a git repo at all).
 #[napi]
 pub fn get_main_worktree_root(workspace_root: PathBuf) -> anyhow::Result<Option<String>> {
-    crate::native::worktree::get_main_worktree_root(workspace_root)
+    nx_core::worktree::get_main_worktree_root(workspace_root)
 }

@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use napi::bindgen_prelude::External;
 
-use crate::native::project_graph::types::ProjectGraph;
-use crate::native::utils::find_unmatched_patterns;
+use nx_core::project_graph::types::ProjectGraph;
+use nx_core::utils::find_unmatched_patterns;
 
 #[napi]
 pub fn unmatched_project_patterns(
