@@ -654,7 +654,7 @@ export function reasonToError(reason: unknown): Error {
   return new Error(String(reason));
 }
 
-function getDefaultPlugins(root: string) {
+export function getDefaultPlugins(root: string) {
   return [
     join(__dirname, '../../plugins/js'),
     ...(shouldMergeAngularProjects(root, false)

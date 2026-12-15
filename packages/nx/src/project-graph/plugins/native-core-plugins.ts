@@ -63,6 +63,11 @@ export function readPackageJsonEnvironment(
   };
 }
 
+/** Whether Rust runs this default plugin itself, with no worker. */
+export function isNativeCorePluginPath(pluginPath: string): boolean {
+  return pluginPath in nativeCorePlugins;
+}
+
 const loaded = new WeakSet<LoadedNxPlugin>();
 
 export function loadNativeCorePlugin(

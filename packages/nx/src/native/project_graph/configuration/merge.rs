@@ -80,6 +80,13 @@ pub struct MergedNodes {
     pub source_maps: ConfigurationSourceMaps,
 }
 
+impl MergedNodes {
+    /// The merged projects by root, before targets are finished.
+    pub fn root_map(&self) -> &IndexMap<String, ProjectConfiguration> {
+        self.manager.get_root_map()
+    }
+}
+
 pub struct ProjectConfigurations {
     /// Project configurations by root.
     pub projects: IndexMap<String, ProjectConfiguration>,

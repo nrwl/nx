@@ -1,3 +1,5 @@
+#[cfg(not(target_arch = "wasm32"))]
+use crate::native::project_graph::engine::napi::GraphEngine;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -85,6 +87,9 @@ pub struct WorkspaceContext {
     /// watch and stop hearing it once the context stops watching.
     #[cfg(not(target_arch = "wasm32"))]
     watch: Arc<Mutex<Option<WatchSession>>>,
+    /// Builds the project graph once `configureProjectGraph` set it up.
+    #[cfg(not(target_arch = "wasm32"))]
+    graph_engine: Mutex<Option<Arc<GraphEngine>>>,
 }
 
 /// Sorted by path, which is the order every reader hands out.
@@ -1305,6 +1310,8 @@ impl WorkspaceContext {
             cache_dir,
             #[cfg(not(target_arch = "wasm32"))]
             watch: Arc::new(Mutex::new(watch)),
+            #[cfg(not(target_arch = "wasm32"))]
+            graph_engine: Mutex::new(None),
         })
     }
 
@@ -1724,6 +1731,20 @@ impl WorkspaceContext {
 
     /// The files and ignored-index reader a graph build takes off the JS
     /// thread, as `getWorkspaceFiles` would read them now.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn graph_engine(&self) -> Option<Arc<GraphEngine>> {
+        self.graph_engine.lock().clone()
+    }
+
+    /// Replaces the graph engine, returning the one it replaced.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn set_graph_engine(
+        &self,
+        engine: Option<Arc<GraphEngine>>,
+    ) -> Option<Arc<GraphEngine>> {
+        std::mem::replace(&mut *self.graph_engine.lock(), engine)
+    }
+
     pub(crate) fn snapshot(&self) -> (Vec<FileData>, IgnoredIndexReader) {
         (self.current_files(), self.reader())
     }

@@ -233,25 +233,17 @@ export async function buildProjectGraphNative(
       };
     });
 
-    const progress = trackGraphHooks(nativePlugins.map(({ plugin }) => plugin));
+    const progress = trackGraphHooks(
+      nativePlugins.map(({ plugin }) => ({
+        name: plugin.name,
+        hasCreateNodes: !!plugin.createNodesFiles,
+        hasCreateDependencies: plugin.hasCreateDependencies,
+        hasCreateMetadata: plugin.hasCreateMetadata,
+      }))
+    );
     try {
       build = await buildNative(
-        {
-          nxJson,
-          workspaceRoot,
-          packageJson: readPackageJsonEnvironment(workspaceRoot),
-          cacheInputs: {
-            nxVersion,
-            packageJsonDeps: readCombinedDeps(),
-            pathMappings: readRootTsConfig()?.compilerOptions?.paths || {},
-            lockFileHash: await hashWithWorkspaceContext(
-              workspaceRoot,
-              LOCKFILES
-            ),
-            typescriptResolvable: isTypeScriptResolvable(),
-            catalogsHash: hashCatalogDefinitions(),
-          },
-        },
+        await readNativeGraphInput(nxJson),
         context,
         nativePlugins.map(({ host }) => host),
         nativePlugins.map(({ plugin }) => plugin),
@@ -271,6 +263,30 @@ export async function buildProjectGraphNative(
     for (const prefetch of prefetches) prefetch.release();
   }
 
+  return toNativeGraphBuild(build);
+}
+
+/** What a Rust graph build reads besides the plugins and the files. */
+export async function readNativeGraphInput(
+  nxJson: NxJsonConfiguration
+): Promise<NativeProjectGraphBuildInput> {
+  return {
+    nxJson,
+    workspaceRoot,
+    packageJson: readPackageJsonEnvironment(workspaceRoot),
+    cacheInputs: {
+      nxVersion,
+      packageJsonDeps: readCombinedDeps(),
+      pathMappings: readRootTsConfig()?.compilerOptions?.paths || {},
+      lockFileHash: await hashWithWorkspaceContext(workspaceRoot, LOCKFILES),
+      typescriptResolvable: isTypeScriptResolvable(),
+      catalogsHash: hashCatalogDefinitions(),
+    },
+  };
+}
+
+/** A Rust build's result as the graph's callers receive it. */
+export function toNativeGraphBuild(build: NativeBuild): NativeGraphBuild {
   hydrateFileMapReferences(build.fileReferences);
   const projectGraph = build.projectGraph;
   const graphOutput = build.output;
@@ -342,7 +358,7 @@ function globConfigFiles(
  * Whether each executor's schema marks it `continuous`, resolved against the
  * merged projects as TS normalization does.
  */
-async function resolveContinuousExecutors({
+export async function resolveContinuousExecutors({
   executors,
   projects,
 }: {
@@ -374,7 +390,15 @@ async function resolveContinuousExecutors({
  * The spinner and performance measures the TS path reports for plugin
  * hooks, driven by the hooks Rust reports as they settle.
  */
-function trackGraphHooks(plugins: NativeGraphPlugin[]) {
+/** A plugin a Rust build runs, and which graph hooks it has. */
+export interface GraphHookPlugin {
+  name: string;
+  hasCreateNodes: boolean;
+  hasCreateDependencies: boolean;
+  hasCreateMetadata: boolean;
+}
+
+export function trackGraphHooks(plugins: GraphHookPlugin[]) {
   type Hook = 'createNodes' | 'createDependencies' | 'createMetadata';
   const order: Hook[] = ['createNodes', 'createDependencies', 'createMetadata'];
   // Counted, since nx.json may configure one plugin more than once.
@@ -385,7 +409,7 @@ function trackGraphHooks(plugins: NativeGraphPlugin[]) {
   };
   for (const plugin of plugins) {
     for (const [hook, has] of [
-      ['createNodes', !!plugin.createNodesFiles],
+      ['createNodes', plugin.hasCreateNodes],
       ['createDependencies', plugin.hasCreateDependencies],
       ['createMetadata', plugin.hasCreateMetadata],
     ] as const) {
