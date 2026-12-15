@@ -180,29 +180,20 @@ fn json_files_in_diff<'c>(
 }
 
 /// A changed file that reached a task, and the input pattern it reached it by.
-#[napi(object)]
 #[derive(Clone, Debug)]
 pub struct InputMatch {
     pub file: String,
-    /// The fileset that matched. Absent for an instruction with no pattern to
-    /// name, such as the root tsconfig.
     pub pattern: Option<String>,
 }
 
 /// What reached one task: the files its filesets matched and the packages it
 /// hashes that moved.
-#[napi(object)]
 #[derive(Clone, Debug, Default)]
 pub struct TaskInputMatches {
     pub files: Vec<InputMatch>,
-    /// External node names the plan hashes one by one that moved.
     pub packages: Vec<String>,
-    /// The plan hashes every external dependency, and one moved.
     pub all_externals: bool,
-    /// Changed config files of the projects whose configuration the plan hashes.
     pub project_configs: Vec<String>,
-    /// Ecosystems a change moved whole, without naming packages, that the plan
-    /// hashes packages of. Reported once rather than per package.
     pub moved_ecosystems: Vec<String>,
 }
 
