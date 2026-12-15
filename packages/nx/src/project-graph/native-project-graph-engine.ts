@@ -19,7 +19,6 @@ import {
   trackGraphHooks,
   type NativeGraphBuild,
 } from './build-project-graph-native';
-import type { NativeFileMapCache } from './nx-deps-cache';
 import { getDefaultPlugins } from './plugins/get-plugins';
 import { isIsolationEnabled } from './plugins/isolation/enabled';
 import {
@@ -64,6 +63,14 @@ function configure(context: WorkspaceContext): void {
   configured = context;
 }
 
+/**
+ * Makes the next build start from the file map cache on disk instead of
+ * updating the last one.
+ */
+export function resetNativeProjectGraphEngine(): void {
+  configured?.resetProjectGraph();
+}
+
 /** Stops the engine's plugin workers, for a process that is shutting down. */
 export function disposeNativeProjectGraphEngine(): void {
   configured?.disposeProjectGraph();
@@ -71,11 +78,12 @@ export function disposeNativeProjectGraphEngine(): void {
 }
 
 /**
- * Builds the graph in the workspace context, with the file map cache read
- * from disk, and the capabilities of the plugins it ran.
+ * Builds the graph in the workspace context, and returns it with the
+ * capabilities of the plugins it ran. The context updates its last build;
+ * its first reads the file map cache at `fileMapCachePath`, when given.
  */
 export async function buildProjectGraphWithEngine(
-  fileMapCache: NativeFileMapCache | null
+  fileMapCachePath: string | null
 ): Promise<NativeGraphBuild & { capabilities: NxPluginCapabilities[] }> {
   const context = await getReadyWorkspaceContext(workspaceRoot);
   configure(context);
@@ -83,7 +91,7 @@ export async function buildProjectGraphWithEngine(
   let progress: ReturnType<typeof trackGraphHooks> | undefined;
   try {
     const build = await context.buildProjectGraph(
-      fileMapCache,
+      fileMapCachePath,
       (ready) => {
         plugins = ready;
         progress = trackGraphHooks(

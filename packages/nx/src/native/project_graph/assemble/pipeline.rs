@@ -86,7 +86,7 @@ pub struct PipelineOutcome {
     pub graph_errors: Vec<GraphError>,
     pub file_references: WorkspaceFileReferences,
     /// Set only for a build without errors, which alone may seed a later one.
-    pub state: Option<GraphState>,
+    pub state: Option<Arc<GraphState>>,
 }
 
 /// Where a build starts: a previous build's state and the files changed since,
@@ -220,13 +220,14 @@ pub async fn build_project_graph_from_plugins(
         }
     }
 
-    let state =
-        (configuration_errors.is_empty() && assembled.errors.is_empty()).then(|| GraphState {
+    let state = (configuration_errors.is_empty() && assembled.errors.is_empty()).then(|| {
+        Arc::new(GraphState {
             root_map,
             project_files: Arc::clone(&file_references.project_files),
             global_files: Arc::clone(&file_references.global_files),
             file_map_cache: assembled.file_map_cache.map(Arc::new),
-        });
+        })
+    });
 
     Ok(PipelineOutcome {
         graph: assembled.graph,

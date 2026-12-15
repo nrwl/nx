@@ -55,11 +55,11 @@ import {
   type AnyFileMapCache,
   type NativeFileMapCache,
   readFileMapCache,
-  readNativeFileMapCache,
   readProjectGraphCache,
   readSourceMapsCache,
   writeCache,
   writeNativeCache,
+  nxFileMap,
 } from './nx-deps-cache';
 import {
   getNxPluginCapabilitiesStore,
@@ -183,7 +183,7 @@ export async function buildProjectGraphAndSourceMapsWithoutDaemon() {
   if (usesNativeProjectGraphEngine()) {
     performance.mark('build-project-graph-using-project-file-map:start');
     const built = await buildProjectGraphWithEngine(
-      cacheEnabled ? readNativeFileMapCache() : null
+      cacheEnabled ? nxFileMap : null
     );
     performance.mark('build-project-graph-using-project-file-map:end');
     performance.measure(

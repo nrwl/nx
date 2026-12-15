@@ -15,7 +15,7 @@ use crate::native::project_graph::assemble::napi::{
     CoreGraphPlugin, HostedNodes, HostedPlugin, NativeGraphInput,
 };
 use crate::native::project_graph::assemble::pipeline::{
-    PipelineInput, PipelineOutcome, PipelinePlugin, PreviousBuild, ResolveExecutors,
+    FileChanges, PipelineInput, PipelineOutcome, PipelinePlugin, PreviousBuild, ResolveExecutors,
     WorkspaceSnapshot, build_project_graph_from_plugins,
 };
 use crate::native::project_graph::assemble::prefetch::PrefetchedNodes;
@@ -207,4 +207,72 @@ fn default_projects(
     merge_create_nodes_results(&[], &results, nx_json, &mut errors)
         .map(|merged| merged.root_map().clone())
         .unwrap_or_default()
+}
+
+/// What changed between a previous build's files and `current`, both sorted
+/// by path: files added or rehashed, and files gone.
+pub fn diff_files(previous: &[FileData], current: &[FileData]) -> FileChanges {
+    let mut changes = FileChanges::default();
+    let (mut old, mut new) = (previous.iter().peekable(), current.iter().peekable());
+    loop {
+        match (old.peek(), new.peek()) {
+            (Some(o), Some(n)) => match o.file.cmp(&n.file) {
+                std::cmp::Ordering::Less => {
+                    changes.deleted.push(o.file.clone());
+                    old.next();
+                }
+                std::cmp::Ordering::Greater => {
+                    changes.updated.insert(n.file.clone(), n.hash.clone());
+                    new.next();
+                }
+                std::cmp::Ordering::Equal => {
+                    if o.hash != n.hash {
+                        changes.updated.insert(n.file.clone(), n.hash.clone());
+                    }
+                    old.next();
+                    new.next();
+                }
+            },
+            (Some(o), None) => {
+                changes.deleted.push(o.file.clone());
+                old.next();
+            }
+            (None, Some(n)) => {
+                changes.updated.insert(n.file.clone(), n.hash.clone());
+                new.next();
+            }
+            (None, None) => return changes,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn files(entries: &[(&str, &str)]) -> Vec<FileData> {
+        entries
+            .iter()
+            .map(|(file, hash)| FileData {
+                file: (*file).into(),
+                hash: (*hash).into(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn diffs_added_rehashed_and_deleted_files() {
+        let previous = files(&[("a.ts", "1"), ("b.ts", "1"), ("d.ts", "1")]);
+        let current = files(&[("a.ts", "1"), ("b.ts", "2"), ("c.ts", "1")]);
+
+        let changes = diff_files(&previous, &current);
+
+        let mut updated: Vec<_> = changes.updated.into_iter().collect();
+        updated.sort();
+        assert_eq!(
+            updated,
+            [("b.ts".into(), "2".into()), ("c.ts".into(), "1".into())]
+        );
+        assert_eq!(changes.deleted, ["d.ts"]);
+    }
 }
