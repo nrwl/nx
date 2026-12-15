@@ -257,7 +257,7 @@ impl PluginHost {
 
     pub async fn create_dependencies(
         &self,
-        context: CreateDependenciesContext,
+        context: Arc<CreateDependenciesContext>,
         spawn: Option<WorkerSpawn>,
     ) -> Result<Option<Vec<RawProjectGraphDependency>>, Failure> {
         let request = PluginWorkerRequest::CreateDependencies {
@@ -271,7 +271,7 @@ impl PluginHost {
 
     pub async fn create_metadata(
         &self,
-        graph: ProjectGraph,
+        graph: Arc<ProjectGraph>,
         context: CreateMetadataContext,
         spawn: Option<WorkerSpawn>,
     ) -> Result<Option<ProjectsMetadata>, Failure> {
