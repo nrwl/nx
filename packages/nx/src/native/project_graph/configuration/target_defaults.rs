@@ -20,7 +20,7 @@ use crate::native::models::plugins::{CreateNodesResult, CreateNodesResultArray};
 use crate::native::models::project::{
     OptionalRootProjectConfiguration, ProjectConfiguration, TargetConfiguration,
 };
-use crate::native::utils::{MatchableProjects, find_matching_projects};
+use crate::native::utils::{MatchRules, MatchableProjects, find_matching_projects};
 
 #[derive(Debug, thiserror::Error)]
 pub enum TargetDefaultsError {
@@ -608,7 +608,7 @@ fn entry_filter_matches(
             name: project_name,
             node: project_node,
         };
-        let matched = find_matching_projects(&patterns, &project)
+        let matched = find_matching_projects(&patterns, &project, MatchRules::TypeScript)
             .map_err(TargetDefaultsError::FindMatchingProjects)?;
         if matched.is_empty() {
             return Ok(false);
