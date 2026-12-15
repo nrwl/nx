@@ -207,11 +207,15 @@ describe('WorkspaceContext graph engine', () => {
     fs.createFileSync('apps/app/other.ts', 'other');
     context.incrementalUpdate(['apps/app/other.ts'], []);
     const changed = await context.projectGraph();
+    fs.createFileSync('libs/extra/project.json', JSON.stringify({ name: 'x' }));
+    context.incrementalUpdate(['libs/extra/project.json'], []);
+    const added = await context.projectGraph();
     context.invalidateProjectGraph();
     const forced = await context.projectGraph();
 
     expect(changed.revision).toBeGreaterThan(first.revision);
-    expect(forced.revision).toBeGreaterThan(changed.revision);
+    expect(Object.keys(added.build!.projectGraph.nodes)).toContain('x');
+    expect(forced.revision).toBeGreaterThan(added.revision);
     const known = await context.projectGraph(forced.revision);
     expect(known.revision).toBe(forced.revision);
     expect(known.build).toBeUndefined();
