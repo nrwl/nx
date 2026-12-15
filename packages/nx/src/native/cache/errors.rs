@@ -1,14 +1,12 @@
 use std::{error::Error, fmt::Write, future::Future, pin::Pin};
 
-use napi::Status;
 use reqwest::Response;
 use thiserror::Error;
 
 /// Errors surfaced from the self-hosted HTTP remote cache.
 ///
 /// Each variant is either *fatal* or *recoverable*, and that classification is
-/// the contract `cache.ts` depends on — see `From<HttpRemoteCacheErrors> for
-/// napi::Error` below for how it crosses into JS.
+/// the contract `cache.ts` depends on — see `is_fatal`.
 ///
 /// Recoverable means the run can continue by recomputing the task, because the
 /// remote cache is unreachable, slow, rate limiting us, or serving damaged
@@ -183,29 +181,5 @@ pub fn convert_request_error(err: &reqwest::Error, uploading: bool) -> HttpRemot
         }
     } else {
         HttpRemoteCacheErrors::RequestError(message)
-    }
-}
-
-impl From<HttpRemoteCacheErrors> for napi::Error<HttpRemoteCacheErrors> {
-    fn from(err: HttpRemoteCacheErrors) -> Self {
-        napi::Error::new(err.clone(), err.to_string())
-    }
-}
-
-// we need to implement this conversion to Status because napi::Error only accepts Status
-// waiting for this to close https://github.com/napi-rs/napi-rs/issues/2178#issuecomment-2401184010
-//
-// `Status` is a closed enum, so it is also the only channel we have for telling
-// JS whether a failure is fatal. It arrives as `error.code`, and `cache.ts`
-// reads it through `isFatalRemoteCacheError`. Keep the two in sync: a fatal
-// variant must map to `InvalidArg`, a recoverable one to `GenericFailure`.
-impl From<HttpRemoteCacheErrors> for napi::Error {
-    fn from(err: HttpRemoteCacheErrors) -> Self {
-        let status = if err.is_fatal() {
-            Status::InvalidArg
-        } else {
-            Status::GenericFailure
-        };
-        napi::Error::new(status, err.to_string())
     }
 }

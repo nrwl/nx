@@ -1,17 +1,7 @@
-use napi::bindgen_prelude::Either;
-
-/// `parseMaxCacheSize`: a number with an optional unit (KB, MB, GB). A number
-/// counts as JS's string for it, as `toString()` makes one
-#[napi]
-pub fn parse_max_cache_size(max_cache_size: Either<f64, String>) -> napi::Result<f64> {
-    let text = match max_cache_size {
-        Either::A(n) => nx_js_value::number_to_string(n),
-        Either::B(s) => s,
-    };
+/// `parseMaxCacheSize`: a number with an optional unit (KB, MB, GB)
+pub fn parse_max_cache_size(text: &str) -> Result<f64, String> {
     let invalid = |why: String| {
-        napi::Error::from_reason(format!(
-            "Invalid max cache size specified in nx.json: {text}{why}"
-        ))
+        format!("Invalid max cache size specified in nx.json: {text}{why}")
     };
     // /^(?<size>[\d|.]+)\s?((?<unit>[KMG]?B)?)$/
     let size_len = text

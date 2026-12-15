@@ -49,7 +49,6 @@ pub mod cache;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod daemon;
 pub mod daemon_environment;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod db;
 pub mod glob;
 pub mod hasher;
