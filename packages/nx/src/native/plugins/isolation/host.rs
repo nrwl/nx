@@ -10,7 +10,7 @@ use interprocess::local_socket::{GenericFilePath, ToFsName};
 use serde::de::IgnoredAny;
 use std::collections::HashMap;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -66,18 +66,23 @@ pub struct PluginHostOptions {
     /// How long a worker no session needs stays up, so two hook calls of one
     /// command share it.
     pub shutdown_grace: Duration,
+    pub worker: WorkerTemplate,
+    /// A fresh socket path for each worker the host starts.
+    pub socket_path: SocketPathSource,
 }
 
-/// How to start a worker. The caller builds it each time the host needs one,
-/// since the environment a worker inherits changes while the host runs.
+/// How to start a worker. Each spawn puts a fresh socket path into `args` at
+/// `socket_arg`.
 #[derive(Debug, Clone)]
-pub struct WorkerSpawn {
+pub struct WorkerTemplate {
     pub program: String,
     pub args: Vec<String>,
-    pub socket_path: PathBuf,
+    pub socket_arg: usize,
     pub cwd: PathBuf,
-    pub env: HashMap<String, String>,
 }
+
+/// Fails with why no socket path could be had.
+pub type SocketPathSource = Arc<dyn Fn() -> Result<PathBuf, String> + Send + Sync>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputStream {
@@ -167,6 +172,8 @@ struct State {
     runtime: Option<tokio::runtime::Handle>,
     shutdown_timer: Option<(u64, AbortHandle)>,
     next_timer: u64,
+    /// What the next worker starts with.
+    spawn_env: HashMap<String, String>,
 }
 
 struct Inner {
@@ -181,9 +188,14 @@ pub struct PluginHost {
 }
 
 impl PluginHost {
-    pub fn new(options: PluginHostOptions, hooks: PluginHostHooks) -> Self {
+    pub fn new(
+        options: PluginHostOptions,
+        hooks: PluginHostHooks,
+        spawn_env: HashMap<String, String>,
+    ) -> Self {
         let state = State {
             name: options.name.clone(),
+            spawn_env,
             ..State::default()
         };
         Self {
@@ -209,8 +221,8 @@ impl PluginHost {
 
     /// Starts the first worker and reads what the plugin offers. A failure
     /// shuts the worker down: a timed-out one is still running.
-    pub async fn load(&self, spawn: WorkerSpawn) -> Result<PluginWorkerLoadResult, Failure> {
-        let result = match self.spawn_and_connect(spawn).await {
+    pub async fn load(&self) -> Result<PluginWorkerLoadResult, Failure> {
+        let result = match self.spawn_and_connect().await {
             Ok(result) => result,
             Err(failure) => {
                 self.shutdown();
@@ -241,7 +253,6 @@ impl PluginHost {
         config_files: Vec<String>,
         context: CreateNodesContext,
         standalone: bool,
-        spawn: Option<WorkerSpawn>,
     ) -> Result<Option<CreateNodesResults>, Failure> {
         let request = PluginWorkerRequest::CreateNodes {
             payload: CreateNodesPayload {
@@ -250,7 +261,7 @@ impl PluginHost {
             },
         };
         let outcome = self
-            .call_hook(PluginHook::CreateNodes, standalone, spawn, request)
+            .call_hook(PluginHook::CreateNodes, standalone, request)
             .await?;
         Ok(outcome.map(|o| o.result.unwrap_or_default()))
     }
@@ -258,13 +269,12 @@ impl PluginHost {
     pub async fn create_dependencies(
         &self,
         context: Arc<CreateDependenciesContext>,
-        spawn: Option<WorkerSpawn>,
     ) -> Result<Option<Vec<RawProjectGraphDependency>>, Failure> {
         let request = PluginWorkerRequest::CreateDependencies {
             payload: CreateDependenciesPayload { context },
         };
         let outcome = self
-            .call_hook(PluginHook::CreateDependencies, false, spawn, request)
+            .call_hook(PluginHook::CreateDependencies, false, request)
             .await?;
         Ok(outcome.map(|o| o.dependencies.unwrap_or_default()))
     }
@@ -273,13 +283,12 @@ impl PluginHost {
         &self,
         graph: Arc<ProjectGraph>,
         context: CreateMetadataContext,
-        spawn: Option<WorkerSpawn>,
     ) -> Result<Option<ProjectsMetadata>, Failure> {
         let request = PluginWorkerRequest::CreateMetadata {
             payload: CreateMetadataPayload { graph, context },
         };
         let outcome = self
-            .call_hook(PluginHook::CreateMetadata, false, spawn, request)
+            .call_hook(PluginHook::CreateMetadata, false, request)
             .await?;
         Ok(outcome.map(|o| o.metadata.unwrap_or_default()))
     }
@@ -287,13 +296,12 @@ impl PluginHost {
     pub async fn pre_tasks_execution(
         &self,
         context: PreTasksExecutionContext,
-        spawn: Option<WorkerSpawn>,
     ) -> Result<Option<IndexMap<String, String>>, Failure> {
         let request = PluginWorkerRequest::PreTasksExecution {
             payload: PreTasksExecutionPayload { context },
         };
         let outcome = self
-            .call_hook(PluginHook::PreTasksExecution, false, spawn, request)
+            .call_hook(PluginHook::PreTasksExecution, false, request)
             .await?;
         Ok(outcome.map(|o| o.mutations.unwrap_or_default()))
     }
@@ -301,12 +309,11 @@ impl PluginHost {
     pub async fn post_tasks_execution(
         &self,
         context: MaybeStubbedPostTasksExecutionContext,
-        spawn: Option<WorkerSpawn>,
     ) -> Result<(), Failure> {
         let request = PluginWorkerRequest::PostTasksExecution {
             payload: PostTasksExecutionPayload { context },
         };
-        self.call_hook(PluginHook::PostTasksExecution, false, spawn, request)
+        self.call_hook(PluginHook::PostTasksExecution, false, request)
             .await
             .map(drop)
     }
@@ -316,12 +323,11 @@ impl PluginHost {
         &self,
         hook: PluginHook,
         standalone: bool,
-        spawn: Option<WorkerSpawn>,
         request: PluginWorkerRequest,
     ) -> Result<Option<HookOutcome>, Failure> {
         self.with_lifecycle(|lifecycle| lifecycle.enter(hook, standalone))?;
         self.cancel_scheduled_shutdown();
-        let result = self.run_hook(hook, spawn, request).await;
+        let result = self.run_hook(hook, request).await;
         if self.with_lifecycle(|lifecycle| lifecycle.exit(hook, standalone))? {
             self.schedule_shutdown(hook);
         }
@@ -343,10 +349,9 @@ impl PluginHost {
     async fn run_hook(
         &self,
         hook: PluginHook,
-        spawn: Option<WorkerSpawn>,
         request: PluginWorkerRequest,
     ) -> Result<Option<HookOutcome>, Failure> {
-        self.ensure_alive(spawn).await?;
+        self.ensure_alive().await?;
         let offered = self.state().worker_hooks.contains(&hook);
         let result = if offered {
             let sent = request.kind();
@@ -368,9 +373,8 @@ impl PluginHost {
     }
 
     /// Restarts a stopped worker. Concurrent callers share one restart, and a
-    /// failed one is retried by the next caller. A spawn is never reused: a
-    /// caller that saw the worker up and passed none is asked for a fresh one.
-    async fn ensure_alive(&self, spawn: Option<WorkerSpawn>) -> Result<(), Failure> {
+    /// failed one is retried by the next caller.
+    async fn ensure_alive(&self) -> Result<(), Failure> {
         let connecting = {
             let mut state = self.state();
             if state.alive {
@@ -379,13 +383,12 @@ impl PluginHost {
             match &state.connecting {
                 Some((_, connecting)) => connecting.clone(),
                 None => {
-                    let spawn = spawn.ok_or(PluginHostError::NeedsSpawn)?;
                     debug!("[plugin-client] restarting worker for \"{}\"", state.name);
                     state.generation += 1;
                     let generation = state.generation;
                     let host = self.clone();
                     let connecting = async move {
-                        let result = host.spawn_and_connect(spawn).await;
+                        let result = host.spawn_and_connect().await;
                         if result.is_err() {
                             let mut state = host.state();
                             if matches!(&state.connecting, Some((g, _)) if *g == generation) {
@@ -406,11 +409,16 @@ impl PluginHost {
         Ok(())
     }
 
-    /// Forwards env to a running worker. A worker still starting gets it
-    /// once it loads; a stopped one inherits it when it next starts.
-    pub async fn set_worker_env(&self, env: HashMap<String, String>) -> Result<(), Failure> {
+    /// Forwards `env` to a running worker. A worker still starting gets it
+    /// once it loads. The next worker the host starts gets `spawn_env`.
+    pub async fn set_worker_env(
+        &self,
+        env: HashMap<String, String>,
+        spawn_env: HashMap<String, String>,
+    ) -> Result<(), Failure> {
         let connecting = {
-            let state = self.state();
+            let mut state = self.state();
+            state.spawn_env = spawn_env;
             (!state.alive)
                 .then(|| state.connecting.as_ref().map(|(_, c)| c.clone()))
                 .flatten()
@@ -546,19 +554,26 @@ impl PluginHost {
         self.shutdown();
     }
 
-    async fn spawn_and_connect(
-        &self,
-        spawn: WorkerSpawn,
-    ) -> Result<PluginWorkerLoadResult, Failure> {
-        let name = self.state().name.clone();
-        let mut child = command(&spawn).spawn().map_err(|e| {
-            debug!("[isolated-plugin] could not spawn worker for \"{name}\": {e}");
-            PluginHostError::StartFailed { name: name.clone() }
-        })?;
+    async fn spawn_and_connect(&self) -> Result<PluginWorkerLoadResult, Failure> {
+        let (name, env) = {
+            let state = self.state();
+            (state.name.clone(), state.spawn_env.clone())
+        };
+        let socket_path =
+            (self.inner.options.socket_path)().map_err(|detail| PluginHostError::SocketPath {
+                name: name.clone(),
+                detail,
+            })?;
+        let mut child = command(&self.inner.options.worker, &socket_path, &env)
+            .spawn()
+            .map_err(|e| {
+                debug!("[isolated-plugin] could not spawn worker for \"{name}\": {e}");
+                PluginHostError::StartFailed { name: name.clone() }
+            })?;
         let pid = child.id();
         debug!(
             "[isolated-plugin] spawned worker for \"{name}\" (pid: {pid:?}, socket: {})",
-            spawn.socket_path.display()
+            socket_path.display()
         );
         if let (Some(pid), Some(on_spawned)) = (pid, &self.inner.hooks.on_spawned) {
             on_spawned(pid);
@@ -573,7 +588,9 @@ impl PluginHost {
         }
         let (exited, kill) = watch_exit(child);
 
-        let stream = self.connect(&spawn, &name, exited.clone(), kill).await?;
+        let stream = self
+            .connect(&socket_path, &name, exited.clone(), kill)
+            .await?;
         debug!("[isolated-plugin] connected to worker for \"{name}\" (pid: {pid:?})");
         let (reader, writer) = stream.split();
         widen_socket_buffers(&writer);
@@ -612,7 +629,7 @@ impl PluginHost {
     /// operating system refuses the connection, which retrying cannot change.
     async fn connect(
         &self,
-        spawn: &WorkerSpawn,
+        socket_path: &Path,
         name: &str,
         mut exited: watch::Receiver<Option<WorkerExit>>,
         kill: oneshot::Sender<()>,
@@ -631,7 +648,7 @@ impl PluginHost {
             if let Some(exit) = exited.borrow().clone() {
                 return Err(early_exit(exit).into());
             }
-            match dial(&spawn.socket_path).await {
+            match dial(socket_path).await {
                 Ok(stream) => return Ok(stream),
                 Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
                     // Left running, it would report its own connect timeout
@@ -639,7 +656,7 @@ impl PluginHost {
                     let _ = kill.send(());
                     return Err(PluginHostError::ConnectRefused {
                         name: name.to_string(),
-                        detail: describe_connect_error(&e, &spawn.socket_path),
+                        detail: describe_connect_error(&e, socket_path),
                     }
                     .into());
                 }
@@ -943,14 +960,23 @@ fn require_message_pack(frame: &[u8]) -> Result<(), FrameError> {
     )))
 }
 
-fn command(spawn: &WorkerSpawn) -> tokio::process::Command {
-    let mut command = tokio::process::Command::new(&spawn.program);
+fn command(
+    template: &WorkerTemplate,
+    socket_path: &Path,
+    env: &HashMap<String, String>,
+) -> tokio::process::Command {
+    let (before, after) = template
+        .args
+        .split_at(template.socket_arg.min(template.args.len()));
+    let mut command = tokio::process::Command::new(&template.program);
     command
-        .args(&spawn.args)
+        .args(before)
+        .arg(socket_path)
+        .args(after)
         .env_clear()
-        .envs(&spawn.env)
+        .envs(env)
         .envs(MESSAGE_PACK_ENV)
-        .current_dir(&spawn.cwd)
+        .current_dir(&template.cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

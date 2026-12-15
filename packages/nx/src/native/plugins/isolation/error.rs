@@ -15,7 +15,6 @@ pub enum PluginHostErrorCode {
     PluginWorkerTimeout,
     PluginWorkerUnexpectedResult,
     PluginWorkerNotConnected,
-    PluginWorkerNeedsSpawn,
     PluginWorkerLifecycle,
     PluginWorkerIo,
 }
@@ -92,9 +91,8 @@ pub enum PluginHostError {
     UnexpectedResult(String),
     #[error("The plugin worker socket is not connected")]
     NotConnected,
-    /// The worker stopped after the caller saw it up; call again with a spawn.
-    #[error("The plugin worker for this call has stopped and needs a new spawn")]
-    NeedsSpawn,
+    #[error("Nx could not choose a socket path for the plugin worker for \"{name}\": {detail}")]
+    SocketPath { name: String, detail: String },
     #[error("{0}")]
     Lifecycle(String),
     #[error("{0}")]
@@ -107,13 +105,12 @@ impl PluginHostError {
         match self {
             Self::ExitedBeforeConnect { .. } => Code::PluginWorkerExitedBeforeConnect,
             Self::ConnectRefused { .. } => Code::PluginWorkerConnectRefused,
-            Self::StartFailed { .. } => Code::PluginWorkerStartFailed,
+            Self::StartFailed { .. } | Self::SocketPath { .. } => Code::PluginWorkerStartFailed,
             Self::Exited { .. } => Code::PluginWorkerExited,
             Self::Framing(_) => Code::PluginWorkerFraming,
             Self::Timeout(_) => Code::PluginWorkerTimeout,
             Self::UnexpectedResult(_) => Code::PluginWorkerUnexpectedResult,
             Self::NotConnected => Code::PluginWorkerNotConnected,
-            Self::NeedsSpawn => Code::PluginWorkerNeedsSpawn,
             Self::Lifecycle(_) => Code::PluginWorkerLifecycle,
             Self::Io(_) => Code::PluginWorkerIo,
         }
