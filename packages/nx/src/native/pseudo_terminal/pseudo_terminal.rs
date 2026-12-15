@@ -23,10 +23,10 @@ use std::{
 use tracing::debug;
 use tracing::log::trace;
 
-use crate::native::tui::terminal_parser::TerminalParser;
+use crate::tui::terminal_parser::TerminalParser;
 
 use super::os;
-use crate::native::pseudo_terminal::{child_process::ChildProcess, process_killer::ProcessKiller};
+use crate::pseudo_terminal::{child_process::ChildProcess, process_killer::ProcessKiller};
 
 pub enum PtyOutput {
     CommandHeader(String),

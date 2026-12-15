@@ -3,7 +3,7 @@
 //! This VFS wraps it to keep an empty file named by this process's pid inside
 //! while the lock is held. It also gives SQLite its random bytes.
 
-use crate::native::utils::process_id;
+use crate::utils::process_id;
 use rand::TryRngCore;
 use rand::rngs::OsRng;
 use rusqlite::ffi;

@@ -1,8 +1,8 @@
-use crate::native::tasks::hashing::hashers::OnceCache;
-use crate::native::tasks::hashing::inputs::get_inputs_for_dependency_group;
-use crate::native::tasks::hashing::plan::{Plan, PlanBuilder};
-use crate::native::tasks::types::{HashInstruction, Task, TaskGraph};
-use crate::native::types::Input;
+use crate::tasks::hashing::hashers::OnceCache;
+use crate::tasks::hashing::inputs::get_inputs_for_dependency_group;
+use crate::tasks::hashing::plan::{Plan, PlanBuilder};
+use crate::tasks::types::{HashInstruction, Task, TaskGraph};
+use crate::types::Input;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -646,16 +646,14 @@ fn propagates_unchanged(before: &Input, after: &Input) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::project_graph::hashing::{
-        ExternalNode, HashingProjectGraph, Project, Target,
-    };
-    use crate::native::tasks::hashing::plan::InstructionIdSet;
-    use crate::native::test_utils::edges_to;
-    use crate::native::types::NxJson;
+    use crate::project_graph::hashing::{ExternalNode, HashingProjectGraph, Project, Target};
+    use crate::tasks::hashing::plan::InstructionIdSet;
+    use crate::test_utils::edges_to;
+    use crate::types::NxJson;
     use napi::bindgen_prelude::External;
 
     fn mixed_cycle_planner(with_outputs: bool) -> HashPlanner {
-        use crate::native::config::project::{InputDefinition, InputEntry};
+        use crate::config::project::{InputDefinition, InputEntry};
         let edges = [
             ("app", vec!["cycle-a", "cycle-b", "branch", "leaf"]),
             ("cycle-a", vec!["cycle-b", "branch"]),

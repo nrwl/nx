@@ -2,17 +2,15 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde_json::Value;
 
-use crate::native::daemon::client::DaemonClient;
-use crate::native::daemon::messages::{
-    DaemonRequest, SharedTaskEnvs, UltracacheConfigurationVersion,
-};
-use crate::native::ipc::value::DaemonValue;
-pub use crate::native::tasks::details::HashedTask as DetailsRow;
-use crate::native::tasks::details::TaskDetails;
-use crate::native::tasks::hashing::hash_planner::HashPlanner;
-use crate::native::tasks::hashing::task_hasher::{HashDetails, HashInputs, TaskHasher};
-use crate::native::tasks::types::TaskGraph;
-use crate::native::ultracache::UltracacheConfigurations;
+use crate::daemon::client::DaemonClient;
+use crate::daemon::messages::{DaemonRequest, SharedTaskEnvs, UltracacheConfigurationVersion};
+use crate::ipc::value::DaemonValue;
+pub use crate::tasks::details::HashedTask as DetailsRow;
+use crate::tasks::details::TaskDetails;
+use crate::tasks::hashing::hash_planner::HashPlanner;
+use crate::tasks::hashing::task_hasher::{HashDetails, HashInputs, TaskHasher};
+use crate::tasks::types::TaskGraph;
+use crate::ultracache::UltracacheConfigurations;
 
 /// A task's hash as `TaskHasherImpl` returns it: before its command is folded
 /// in, unless `command` is set
@@ -244,7 +242,7 @@ fn partial_hash(hash: &HashDetails, collect_inputs: bool) -> PartialHash {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::types::{SharedStr, SharedStrMap};
+    use crate::types::{SharedStr, SharedStrMap};
     use serde_json::json;
 
     fn details() -> HashDetails {

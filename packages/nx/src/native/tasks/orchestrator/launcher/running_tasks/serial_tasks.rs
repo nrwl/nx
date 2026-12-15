@@ -5,12 +5,12 @@ use std::rc::Rc;
 
 use super::parallel_tasks::non_zero_warning;
 use super::{RunningTask, Stream, TaskLauncher};
-use crate::native::profiler;
-use crate::native::tasks::graph::TaskIdx;
-use crate::native::tasks::orchestrator::command_planning::CommandsPlan;
-use crate::native::tasks::orchestrator::host::RunOutcome;
-use crate::native::tasks::orchestrator::output::output_style::Prefixer;
-use crate::native::tasks::orchestrator::output::paint;
+use crate::profiler;
+use crate::tasks::graph::TaskIdx;
+use crate::tasks::orchestrator::command_planning::CommandsPlan;
+use crate::tasks::orchestrator::host::RunOutcome;
+use crate::tasks::orchestrator::output::output_style::Prefixer;
+use crate::tasks::orchestrator::output::paint;
 use nx_child_process::plain_child;
 
 impl TaskLauncher {

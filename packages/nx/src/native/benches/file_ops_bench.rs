@@ -30,7 +30,7 @@ fn copy_no_exists_guard(src: &Path, dest: &Path) -> u64 {
     fs::copy(src, dest).unwrap()
 }
 
-const LOREM_MD: &str = include_str!("../../../benchmarks/lorem.md");
+const LOREM_MD: &str = include_str!("../../../../../benchmarks/lorem.md");
 
 // ── benchmarks ───────────────────────────────────────────────────────────────
 

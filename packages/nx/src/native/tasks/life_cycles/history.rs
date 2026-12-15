@@ -5,9 +5,9 @@
 use std::collections::HashMap;
 
 use super::{CommandEnd, EndedTask, LifeCycle};
-use crate::native::tasks::task_history::{NxTaskHistory, TaskRun};
-use crate::native::tasks::task_status::TaskStatus;
-use crate::native::tasks::types::Task;
+use crate::tasks::task_history::{NxTaskHistory, TaskRun};
+use crate::tasks::task_status::TaskStatus;
+use crate::tasks::types::Task;
 
 struct Ended {
     id: String,
@@ -149,14 +149,13 @@ mod tests {
 
     use super::super::run_information::tests::task;
     use super::*;
-    use crate::native::db::connection::NxDbConnection;
+    use crate::db::connection::NxDbConnection;
 
     fn history() -> (History, Arc<Mutex<NxDbConnection>>) {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         rusqlite::vtab::array::load_module(&conn).unwrap();
-        conn.execute_batch(crate::native::tasks::details::SCHEMA)
-            .unwrap();
-        conn.execute_batch(crate::native::tasks::task_history::SCHEMA)
+        conn.execute_batch(crate::tasks::details::SCHEMA).unwrap();
+        conn.execute_batch(crate::tasks::task_history::SCHEMA)
             .unwrap();
         // Hashing writes these first
         conn.execute_batch(

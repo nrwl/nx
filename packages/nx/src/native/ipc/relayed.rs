@@ -65,11 +65,11 @@ impl<'de, T> Deserialize<'de> for Relayed<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::config::nx_json::NxJsonConfiguration;
-    use crate::native::config::project::ProjectConfiguration;
-    use crate::native::ipc::message_pack;
-    use crate::native::plugins::public_api::CreateNodesResult;
-    use crate::native::project_graph::ProjectGraph;
+    use crate::config::nx_json::NxJsonConfiguration;
+    use crate::config::project::ProjectConfiguration;
+    use crate::ipc::message_pack;
+    use crate::plugins::public_api::CreateNodesResult;
+    use crate::project_graph::ProjectGraph;
     use serde_json::json;
 
     fn encoded<T: Serialize>(value: &T) -> DaemonValue {

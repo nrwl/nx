@@ -9,8 +9,8 @@ use ratatui::{
 use std::any::Any;
 use std::time::{Duration, Instant};
 
-use crate::native::tui::components::nx_paragraph::NxParagraph;
-use crate::native::tui::theme::THEME;
+use crate::tui::components::nx_paragraph::NxParagraph;
+use crate::tui::theme::THEME;
 
 use super::{Component, ModalPopup};
 

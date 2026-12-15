@@ -15,10 +15,10 @@ use napi::bindgen_prelude::External;
 use napi_derive::napi;
 
 use super::task_status::TaskStatus;
-use crate::native::db::connection::NxDbConnection;
-use crate::native::tasks::graph::IndexedTaskGraph;
-use crate::native::tasks::task_history::NxTaskHistory;
-use crate::native::tasks::types::Task;
+use crate::db::connection::NxDbConnection;
+use crate::tasks::graph::IndexedTaskGraph;
+use crate::tasks::task_history::NxTaskHistory;
+use crate::tasks::types::Task;
 pub use performance::{PerformanceEnv, PerformanceSummary, TaskDurationRow};
 
 /// A task's result, with the times its JS `Task` carries when `endTasks` runs

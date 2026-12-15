@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use anyhow::Context;
 
-use crate::native::glob::{NxGlobSet, build_glob_set};
+use crate::glob::{NxGlobSet, build_glob_set};
 
 /// The globs that decide which files a plugin's `createNodes` receives.
 #[napi(object)]

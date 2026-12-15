@@ -21,11 +21,11 @@ use std::fmt;
 use serde_json::Value;
 
 use super::probes::ReadinessProbeConfig;
-use crate::native::tasks::orchestrator::command_planning::tokens::{
+use crate::tasks::orchestrator::command_planning::tokens::{
     Scope, TokenError, parse_tokens, render_tokens,
 };
-use crate::native::tasks::orchestrator::task_env::read_env;
-use crate::native::tui::utils::format_duration;
+use crate::tasks::orchestrator::task_env::read_env;
+use crate::tui::utils::format_duration;
 use nx_js_value::number_to_string;
 use read::read_path;
 pub use startup_host::resolve_startup_host;

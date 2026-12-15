@@ -73,12 +73,12 @@ impl<T: Serialize> Js<T> {
 
 impl<T: Serialize + Send + 'static> ToNapiValue for Js<T> {
     unsafe fn to_napi_value(env: sys::napi_env, val: Self) -> Result<sys::napi_value> {
-        let span = crate::native::profiler::start();
+        let span = crate::profiler::start();
         let value = unsafe { val.to_napi_value_inner(env) };
         drop_off_thread(val.0);
         if span.is_some() {
             let name = format!("napi::toJs<{}>", std::any::type_name::<T>());
-            crate::native::profiler::record(&name, span);
+            crate::profiler::record(&name, span);
         }
         value
     }

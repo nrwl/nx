@@ -11,7 +11,7 @@ use napi::bindgen_prelude::{FromNapiValue, Function, FunctionRef, JsValue, ToNap
 use napi::threadsafe_function::ThreadsafeFunction;
 use napi::{Env, Result, sys};
 
-use crate::native::tasks::hashing::task_hasher::HashInputs;
+use crate::tasks::hashing::task_hasher::HashInputs;
 
 /// The pid of a task's main process, not of the processes it spawns
 #[napi(object)]
@@ -262,8 +262,7 @@ pub struct StartedTaskUltracache {
 #[napi]
 pub fn register_task_process_start(env: Env, task: StartedTask, pid: u32) {
     #[cfg(not(target_arch = "wasm32"))]
-    crate::native::metrics::collector::process_metrics()
-        .register_task_process(task.id.clone(), pid as i32);
+    crate::metrics::collector::process_metrics().register_task_process(task.id.clone(), pid as i32);
     let off = task.ultracache.and_then(|u| u.mode).as_deref() == Some("off");
     if !off {
         notify(

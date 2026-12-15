@@ -5,7 +5,7 @@ use super::*;
 
 impl Orchestrator {
     /// Stamps each task's start and tells the life cycles, as `preRunSteps` does
-    pub(in crate::native::tasks::orchestrator) async fn pre_run_steps(
+    pub(in crate::tasks::orchestrator) async fn pre_run_steps(
         &self,
         tasks: &[TaskIdx],
         group_id: usize,
@@ -64,7 +64,7 @@ impl Orchestrator {
             .await
     }
 
-    pub(in crate::native::tasks::orchestrator) async fn post_run_steps(
+    pub(in crate::tasks::orchestrator) async fn post_run_steps(
         self: &Rc<Self>,
         results: &[TaskResult],
         should_cache: bool,
@@ -241,7 +241,7 @@ impl Orchestrator {
         self.schedule_next_tasks_and_release_threads().await
     }
 
-    pub(in crate::native::tasks::orchestrator) async fn schedule_next_tasks_and_release_threads(
+    pub(in crate::tasks::orchestrator) async fn schedule_next_tasks_and_release_threads(
         &self,
     ) -> anyhow::Result<()> {
         if !self.stop_requested() {
@@ -255,7 +255,7 @@ impl Orchestrator {
         self.runs.record(idx, status);
     }
 
-    pub(in crate::native::tasks::orchestrator) async fn complete(
+    pub(in crate::tasks::orchestrator) async fn complete(
         self: &Rc<Self>,
         results: &[TaskResult],
         group_id: usize,
@@ -265,7 +265,7 @@ impl Orchestrator {
         self.complete_with_display(with_display, group_id).await
     }
 
-    pub(in crate::native::tasks::orchestrator) async fn complete_with_display(
+    pub(in crate::tasks::orchestrator) async fn complete_with_display(
         self: &Rc<Self>,
         results: Vec<(TaskResult, Option<TuiTaskStatus>)>,
         group_id: usize,
@@ -292,7 +292,7 @@ impl Orchestrator {
 
     /// `printTaskTerminalOutput` for a planned task that did not stream, as
     /// `TaskOrchestrator` prints it once the task exits
-    pub(in crate::native::tasks::orchestrator) async fn print_planned_output(
+    pub(in crate::tasks::orchestrator) async fn print_planned_output(
         &self,
         task_id: &str,
         code: i32,

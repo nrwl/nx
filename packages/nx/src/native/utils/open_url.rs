@@ -5,7 +5,7 @@
 //! caller can fall back to printing the URL.
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::native::utils::command::create_command;
+use crate::utils::command::create_command;
 #[cfg(not(target_arch = "wasm32"))]
 use std::process::{Command, Stdio};
 #[cfg(all(

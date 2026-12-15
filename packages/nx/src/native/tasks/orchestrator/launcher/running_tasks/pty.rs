@@ -9,15 +9,13 @@ use tokio::sync::mpsc;
 
 use super::running_task::Watched;
 use super::{DRAIN_AFTER_EXIT, RunningTask, Stream, TaskLauncher};
-use crate::native::profiler;
-use crate::native::pseudo_terminal::child_process::ChildProcess;
-use crate::native::pseudo_terminal::process_killer::kill_process_tree_graceful;
-use crate::native::pseudo_terminal::pseudo_terminal::{
-    PseudoTerminal, PseudoTerminalOptions, PtyOutput,
-};
-use crate::native::tasks::orchestrator::command_planning::{CommandsPlan, ForkPlan};
-use crate::native::tasks::orchestrator::output::output_style::Prefixer;
-use crate::native::terminal;
+use crate::profiler;
+use crate::pseudo_terminal::child_process::ChildProcess;
+use crate::pseudo_terminal::process_killer::kill_process_tree_graceful;
+use crate::pseudo_terminal::pseudo_terminal::{PseudoTerminal, PseudoTerminalOptions, PtyOutput};
+use crate::tasks::orchestrator::command_planning::{CommandsPlan, ForkPlan};
+use crate::tasks::orchestrator::output::output_style::Prefixer;
+use crate::terminal;
 use nx_child_process::node_fork;
 
 enum PtyEvent {

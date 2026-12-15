@@ -1,4 +1,4 @@
-use crate::native::glob::glob_group::GlobGroup;
+use crate::glob::glob_group::GlobGroup;
 use nom::branch::alt;
 use nom::bytes::complete::{is_not, tag, take_till, take_until, take_while, take_while1};
 use nom::combinator::{eof, map, map_parser, not, verify};
@@ -386,8 +386,8 @@ pub fn parse_glob(input: &str) -> anyhow::Result<(bool, Vec<Vec<GlobGroup<'_>>>)
 
 #[cfg(test)]
 mod test {
-    use crate::native::glob::glob_group::GlobGroup;
-    use crate::native::glob::glob_parser::{parse_glob, special_char_alone};
+    use crate::glob::glob_group::GlobGroup;
+    use crate::glob::glob_parser::{parse_glob, special_char_alone};
 
     #[test]
     fn a_special_character_that_begins_no_group_is_literal() {

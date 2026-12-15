@@ -1,5 +1,5 @@
-use crate::native::config::project::{InputDefinition, InputEntry};
-use crate::native::config::ts_types::StringOrStrings;
+use crate::config::project::{InputDefinition, InputEntry};
+use crate::config::ts_types::StringOrStrings;
 
 impl<'a> From<&'a InputEntry> for Input<'a> {
     fn from(value: &'a InputEntry) -> Self {

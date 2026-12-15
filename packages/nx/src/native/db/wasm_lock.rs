@@ -2,7 +2,7 @@
 //! holds an empty file named by its owner's pid: see `lock_owner`.
 
 use super::lock_owner::lock_dir;
-use crate::native::utils::process_id;
+use crate::utils::process_id;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -85,7 +85,7 @@ pub(super) fn remove_stale_sqlite_lock_when_busy(db_path: &Path) {
     remove_stale_sqlite_lock(
         db_path,
         super::lock_owner::holds_a_lock(),
-        crate::native::utils::process_is_alive,
+        crate::utils::process_is_alive,
     );
     if let Some(setup_lock) = setup_lock {
         unlock_file(&setup_lock);

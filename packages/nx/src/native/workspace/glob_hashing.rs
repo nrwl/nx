@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 use rayon::prelude::*;
 use xxhash_rust::xxh3;
 
-use crate::native::glob::{build_glob_set, literal_segment};
-use crate::native::utils::{Normalize, path::get_child_files};
-use crate::native::workspace::context::Files;
+use crate::glob::{build_glob_set, literal_segment};
+use crate::utils::{Normalize, path::get_child_files};
+use crate::workspace::context::Files;
 
 /// Globs that resolve without a scan: `<dir>/**/*` is a contiguous range of
 /// the path-ordered table, a plain path is one lookup.

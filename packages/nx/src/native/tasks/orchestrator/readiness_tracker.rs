@@ -19,7 +19,7 @@ type OnChange = Box<dyn Fn(&str, TaskReadiness)>;
 pub(super) struct ReadinessConfig {
     pub tui_enabled: bool,
     pub prints_task_output: bool,
-    pub tui: Option<crate::native::tui::lifecycle::AppLifeCycle>,
+    pub tui: Option<crate::tui::lifecycle::AppLifeCycle>,
     pub ready_producers: HashMap<String, Vec<String>>,
 }
 

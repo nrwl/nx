@@ -18,23 +18,21 @@ use super::{
     LocalCache, Orchestrator, OrchestratorConfig, OutputsDaemon, ProcessEnv, ProducerReadyWhen,
     ProducerWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource, RunningTasksTable, TaskStatic,
 };
-use crate::native::cache::cache::{CacheRestore, CachedOutputs, CachedResult};
-use crate::native::config::project::{TaskUltracacheSettings, UltracacheMode};
-use crate::native::db::initialize::initialize_db;
-use crate::native::project_graph::hashing::{HashingProjectGraph, Target};
-use crate::native::tasks::graph::IndexedTaskGraph;
-use crate::native::tasks::graph::{PerTask, TaskIdx};
-use crate::native::tasks::hashing::task_hashing::{
-    DetailsRow, PartialHash, SettledHashes, TaskHashing,
-};
-use crate::native::tasks::orchestrator::launcher::readiness::ready_when::{self, ReadyWhen};
-use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
-use crate::native::tasks::task_history::test_history;
-use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
-use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate};
-use crate::native::tasks::types::Task;
-use crate::native::tasks::types::{TaskGraphEdge, TaskTarget};
-use crate::native::workspace::outputs_tracking::{OutputFile, TaskOutputs};
+use crate::cache::cache::{CacheRestore, CachedOutputs, CachedResult};
+use crate::config::project::{TaskUltracacheSettings, UltracacheMode};
+use crate::db::initialize::initialize_db;
+use crate::project_graph::hashing::{HashingProjectGraph, Target};
+use crate::tasks::graph::IndexedTaskGraph;
+use crate::tasks::graph::{PerTask, TaskIdx};
+use crate::tasks::hashing::task_hashing::{DetailsRow, PartialHash, SettledHashes, TaskHashing};
+use crate::tasks::orchestrator::launcher::readiness::ready_when::{self, ReadyWhen};
+use crate::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
+use crate::tasks::task_history::test_history;
+use crate::tasks::task_invocation_tracker::TaskInvocationTracker;
+use crate::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate};
+use crate::tasks::types::Task;
+use crate::tasks::types::{TaskGraphEdge, TaskTarget};
+use crate::workspace::outputs_tracking::{OutputFile, TaskOutputs};
 use napi::Either;
 use napi::bindgen_prelude::External;
 use nx_js_value::JsValue;
@@ -118,7 +116,7 @@ struct FakeHost {
     chunk_delay: Duration,
     /// Given to the orchestrator
     tracker: RefCell<Option<TaskInvocationTracker>>,
-    life_cycles: Option<crate::native::tasks::life_cycles::LifeCycleSet>,
+    life_cycles: Option<crate::tasks::life_cycles::LifeCycleSet>,
     /// Given to the orchestrator in place of `FakeRunningTasks`
     running_tasks: RefCell<Option<Box<dyn RunningTasksTable>>>,
     /// Each server target's `readyWhen`

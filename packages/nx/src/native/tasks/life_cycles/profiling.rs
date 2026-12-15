@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use super::{CommandEnd, EndedTask, LifeCycle, LifeCycleWrite, truthy};
-use crate::native::tasks::types::Task;
+use crate::tasks::types::Task;
 use nx_js_value::{JsObject, JsValue};
 
 pub(super) struct Profiling {
@@ -136,7 +136,7 @@ impl Profiling {
 mod tests {
     use super::super::run_information::tests::task;
     use super::*;
-    use crate::native::tasks::task_status::TaskStatus;
+    use crate::tasks::task_status::TaskStatus;
 
     #[test]
     fn writes_the_trace_as_task_profiling_does() {

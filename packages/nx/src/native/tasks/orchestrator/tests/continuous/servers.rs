@@ -121,7 +121,7 @@ fn a_readiness_report_that_fails_warns_and_the_run_goes_on() {
 fn rust_probes_a_server_and_records_its_readiness() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let (life_cycles, heard) = crate::native::tasks::life_cycles::tests::hearing();
+    let (life_cycles, heard) = crate::tasks::life_cycles::tests::hearing();
     let host = run_probed_server(
         FakeHost {
             life_cycles: Some(life_cycles),
@@ -617,7 +617,7 @@ fn a_continuous_task_that_exits_while_needed_fails() {
 
 #[test]
 fn nx_stays_when_a_pty_fork_a_signal_ended_runs_in_the_tui() {
-    let _real_pty = crate::native::pseudo_terminal::pseudo_terminal::lock_real_pty();
+    let _real_pty = crate::pseudo_terminal::pseudo_terminal::lock_real_pty();
     let tasks = [("fork-pty-interrupted", NONE)];
     let (host, o) = orchestrator_with(
         FakeHost::default(),

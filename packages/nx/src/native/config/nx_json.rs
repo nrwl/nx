@@ -6,7 +6,7 @@ use super::project::{InputEntry, TargetConfiguration};
 use super::ts_types::{
     BooleanOr, False, MaybeAbsent, StringOrFalse, StringOrNumber, StringOrStrings, TrueOr,
 };
-use crate::native::ipc::value::DaemonValue;
+use crate::ipc::value::DaemonValue;
 
 /// The `'*'` literal in `ImplicitDependencyEntry` in config/nx-json.ts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -786,7 +786,7 @@ pub struct NxJsonConfiguration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::config::ts_types::BoolLiteral;
+    use crate::config::ts_types::BoolLiteral;
     use serde_json::{Value, json};
 
     fn round_trip(json: Value) -> NxJsonConfiguration {

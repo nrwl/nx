@@ -8,10 +8,10 @@
 //! graph, a task graph, a plugin context) stay untyped and are named by their
 //! TS type.
 
-use crate::native::ipc::js::Js;
-use crate::native::ipc::value::DaemonValue;
-use crate::native::tasks::types::TaskTarget;
-use crate::native::workspace::outputs_tracking::TaskOutputs;
+use crate::ipc::js::Js;
+use crate::ipc::value::DaemonValue;
+use crate::tasks::types::TaskTarget;
+use crate::workspace::outputs_tracking::TaskOutputs;
 use napi::bindgen_prelude::{Result, ToNapiValue};
 use napi::sys;
 use serde::{Deserialize, Serialize};

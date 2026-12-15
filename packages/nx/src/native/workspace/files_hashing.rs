@@ -6,10 +6,10 @@ use rayon::prelude::*;
 use tracing::trace;
 use xxhash_rust::xxh3::xxh3_64;
 
-use crate::native::hasher::hash_file_path;
-use crate::native::utils::{get_metadata_key, get_mod_time};
-use crate::native::walker::NxFile;
-use crate::native::workspace::files_archive::{FilesArchive, NxFileHashed, NxFileHashes};
+use crate::hasher::hash_file_path;
+use crate::utils::{get_metadata_key, get_mod_time};
+use crate::walker::NxFile;
+use crate::workspace::files_archive::{FilesArchive, NxFileHashed, NxFileHashes};
 
 /// Each file's hash as the gather that produced the files read it, kept so a
 /// later read can take it by `selective_files_hash`'s rule. Keyed by a digest
@@ -143,9 +143,9 @@ mod tests {
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
 
-    use crate::native::utils::{get_metadata_key, get_mod_time};
-    use crate::native::walker::nx_walker;
-    use crate::native::workspace::files_archive::{FilesArchive, NxFileHashed, NxFileHashes};
+    use crate::utils::{get_metadata_key, get_mod_time};
+    use crate::walker::nx_walker;
+    use crate::workspace::files_archive::{FilesArchive, NxFileHashed, NxFileHashes};
 
     fn setup_fs() -> TempDir {
         let temp = TempDir::new().unwrap();

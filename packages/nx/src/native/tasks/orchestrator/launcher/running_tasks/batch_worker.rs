@@ -10,14 +10,14 @@ use futures::FutureExt;
 use futures::future::LocalBoxFuture;
 use tokio::sync::oneshot;
 
-use crate::native::profiler;
+use crate::profiler;
 
 use super::child::{Pipe, signal_to_code};
 use super::{DRAIN_AFTER_EXIT, TaskLauncher};
-use crate::native::tasks::batch_graph::BatchGraph;
-use crate::native::tasks::graph::{IndexedTaskGraph, TaskIdx};
-use crate::native::tasks::orchestrator::host::{BatchEnd, BatchFork, EdgePayload, ForkJson};
-use crate::native::tasks::types::TaskGraphEdge;
+use crate::tasks::batch_graph::BatchGraph;
+use crate::tasks::graph::{IndexedTaskGraph, TaskIdx};
+use crate::tasks::orchestrator::host::{BatchEnd, BatchFork, EdgePayload, ForkJson};
+use crate::tasks::types::TaskGraphEdge;
 use nx_child_process::node_fork::{self, NodeChild};
 use nx_child_process::plain_child;
 
@@ -156,7 +156,7 @@ struct WorkerBatch {
 impl TaskLauncher {
     /// `runBatch`'s fork, built here. `ready` runs once it is built and
     /// says whether to still fork it; `None` when it says not to
-    pub(in crate::native::tasks::orchestrator) async fn run_batch(
+    pub(in crate::tasks::orchestrator) async fn run_batch(
         self: &Rc<Self>,
         batch: &BatchGraph,
         capture: bool,
@@ -206,7 +206,7 @@ impl TaskLauncher {
 
     /// Resolves once the worker reports its results or ends without them. A
     /// worker that lingers is read until it exits, and killed at cleanup.
-    pub(in crate::native::tasks::orchestrator) async fn fork_batch(
+    pub(in crate::tasks::orchestrator) async fn fork_batch(
         self: &Rc<Self>,
         batch: &BatchGraph,
         fork: BatchFork,

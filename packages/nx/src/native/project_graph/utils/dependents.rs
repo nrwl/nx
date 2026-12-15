@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::native::project_graph::hashing::HashingProjectGraph;
+use crate::project_graph::hashing::HashingProjectGraph;
 
 /// `findAllProjectNodeDependencies(project, reverse(graph)).length` for each
 /// project: how many projects depend on it, directly or not. A project in a
@@ -38,7 +38,7 @@ pub fn count_dependents<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::project_graph::hashing::{ExternalNode, Project};
+    use crate::project_graph::hashing::{ExternalNode, Project};
 
     fn graph(edges: &[(&str, &[&str])]) -> HashingProjectGraph {
         let mut graph = HashingProjectGraph::default();

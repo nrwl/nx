@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
-use crate::native::tasks::graph::{IndexedTaskGraph, TaskIdx};
-use crate::native::tasks::types::TaskGraphEdge;
+use crate::tasks::graph::{IndexedTaskGraph, TaskIdx};
+use crate::tasks::types::TaskGraphEdge;
 
 /// `Batch.taskGraph`: edges are aligned with `tasks`
 #[derive(Debug, Clone)]
@@ -94,11 +94,7 @@ impl BatchGraph {
         levels
     }
 
-    pub(in crate::native::tasks) fn deps_of(
-        &self,
-        graph: &IndexedTaskGraph,
-        t: TaskIdx,
-    ) -> Vec<TaskIdx> {
+    pub(in crate::tasks) fn deps_of(&self, graph: &IndexedTaskGraph, t: TaskIdx) -> Vec<TaskIdx> {
         let i = self
             .tasks
             .iter()

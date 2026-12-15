@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 use itertools::Itertools;
 use sha2::{Digest, Sha256};
 
-use crate::native::utils::owned_dir::{
+use crate::utils::owned_dir::{
     DirRefusal, canonical_dir, describe_refusal, ensure_owned_private_dir, ensure_safe_ancestry,
     ensure_safe_shared_root, is_owned_unshared_dir, is_peer_writable, not_created, remedy_for,
     resolve_path, user_segment,
@@ -686,9 +686,8 @@ fn legacy_nx_console_socket_dir(
     env: Option<&HashMap<String, String>>,
 ) -> PathBuf {
     configured_socket_dir(env).unwrap_or_else(|| {
-        let hash = crate::native::hasher::hash(
-            format!("{},nx-console", workspace_root.to_lowercase()).as_bytes(),
-        );
+        let hash =
+            crate::hasher::hash(format!("{},nx-console", workspace_root.to_lowercase()).as_bytes());
         super::os_temp_dir().join(hash)
     })
 }
@@ -1158,7 +1157,7 @@ mod tests {
     #[cfg(all(not(windows), not(target_family = "wasm")))]
     #[test]
     fn a_tier_under_a_world_writable_level_is_not_established() {
-        use crate::native::utils::owned_dir::chmod_real_directory_for_testing;
+        use crate::utils::owned_dir::chmod_real_directory_for_testing;
 
         let temp = TempDir::new().unwrap();
         let loose = temp.path().join("loose");
@@ -1192,7 +1191,7 @@ mod tests {
     /// configured name resolves to that directory.
     #[cfg(all(not(windows), not(target_family = "wasm")))]
     fn link_planted_above(temp: &TempDir) -> (PathBuf, PathBuf) {
-        use crate::native::utils::owned_dir::chmod_real_directory_for_testing;
+        use crate::utils::owned_dir::chmod_real_directory_for_testing;
 
         let victim = temp.path().join("home").join("checkout");
         std::fs::create_dir_all(&victim).unwrap();
@@ -1226,7 +1225,7 @@ mod tests {
     #[cfg(all(not(windows), not(target_family = "wasm")))]
     #[test]
     fn a_configured_socket_dir_under_a_group_writable_dir_of_ours_is_used() {
-        use crate::native::utils::owned_dir::chmod_real_directory_for_testing;
+        use crate::utils::owned_dir::chmod_real_directory_for_testing;
 
         let temp = TempDir::new().unwrap();
         let ws = workspace();
@@ -1333,7 +1332,7 @@ mod tests {
 
         assert_eq!(
             legacy,
-            std::env::temp_dir().join(crate::native::hasher::hash(b"/workspace/one,nx-console"))
+            std::env::temp_dir().join(crate::hasher::hash(b"/workspace/one,nx-console"))
         );
     }
 
@@ -1350,7 +1349,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let dir = temp.path().join("console");
         std::fs::create_dir(&dir).unwrap();
-        crate::native::utils::owned_dir::chmod_real_directory_for_testing(&dir, 0o755);
+        crate::utils::owned_dir::chmod_real_directory_for_testing(&dir, 0o755);
 
         assert_eq!(
             legacy_console_socket_in(&dir),
@@ -1364,7 +1363,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let dir = temp.path().join("console");
         std::fs::create_dir(&dir).unwrap();
-        crate::native::utils::owned_dir::chmod_real_directory_for_testing(&dir, 0o777);
+        crate::utils::owned_dir::chmod_real_directory_for_testing(&dir, 0o777);
 
         assert_eq!(legacy_console_socket_in(&dir), None);
     }
@@ -1385,7 +1384,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let target = temp.path().join("target");
         std::fs::create_dir(&target).unwrap();
-        crate::native::utils::owned_dir::chmod_real_directory_for_testing(&target, 0o755);
+        crate::utils::owned_dir::chmod_real_directory_for_testing(&target, 0o755);
         let link = temp.path().join("console");
         std::os::unix::fs::symlink(&target, &link).unwrap();
 
@@ -1411,7 +1410,7 @@ mod tests {
         let ws = workspace();
         let victim = temp.path().join("victim");
         std::fs::create_dir(&victim).unwrap();
-        crate::native::utils::owned_dir::chmod_real_directory_for_testing(&victim, 0o755);
+        crate::utils::owned_dir::chmod_real_directory_for_testing(&victim, 0o755);
         let squatted = temp.path().join("squatted");
         std::os::unix::fs::symlink(&victim, &squatted).unwrap();
         let env = env_with(&[("NX_SOCKET_DIR", &format!("{}/", squatted.display()))]);

@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use crate::native::tasks::types::TaskGraph;
+use crate::tasks::types::TaskGraph;
 
 /// The given tasks plus everything they depend on, sorted. Ids the graph does
 /// not contain are dropped.
@@ -50,8 +50,8 @@ pub(crate) fn walk_dependencies<'a: 'b, 'b>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::tasks::types::{Task, TaskGraphEdge};
-    use crate::native::test_utils::{edges_to, strings};
+    use crate::tasks::types::{Task, TaskGraphEdge};
+    use crate::test_utils::{edges_to, strings};
     use std::collections::HashMap;
 
     fn graph(deps: &[(&str, &[&str])], continuous: &[(&str, &[&str])]) -> TaskGraph {

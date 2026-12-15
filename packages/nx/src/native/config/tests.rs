@@ -45,7 +45,7 @@ fn assert_round_trips<T: DeserializeOwned + Serialize>(file: &Path) {
 /// project.json in this repo reads and writes back unchanged.
 #[test]
 fn every_config_file_in_this_repo_round_trips() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
     assert_round_trips::<NxJsonConfiguration>(&root.join("nx.json"));
     let listed = std::process::Command::new("git")
         .arg("-C")

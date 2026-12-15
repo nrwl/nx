@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use anyhow::*;
 
-use crate::native::hasher::hash;
-use crate::native::project_graph::utils::find_project_for_path;
+use crate::hasher::hash;
+use crate::project_graph::utils::find_project_for_path;
 
 pub fn hash_tsconfig_selectively(
     project_name: &str,
@@ -44,8 +44,8 @@ fn remove_other_project_paths(
 mod test {
     use std::collections::HashMap;
 
-    use crate::native::project_graph::hashing::Project;
-    use crate::native::project_graph::utils::create_project_root_mappings;
+    use crate::project_graph::hashing::Project;
+    use crate::project_graph::utils::create_project_root_mappings;
 
     use super::*;
 

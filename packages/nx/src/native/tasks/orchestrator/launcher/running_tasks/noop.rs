@@ -1,9 +1,9 @@
 //! `NoopChildProcess`: a task whose result is known before anything starts
 
 use super::TaskLauncher;
-use crate::native::tasks::graph::TaskIdx;
-use crate::native::tasks::orchestrator::command_planning::JsError;
-use crate::native::tasks::orchestrator::host::RunOutcome;
+use crate::tasks::graph::TaskIdx;
+use crate::tasks::orchestrator::command_planning::JsError;
+use crate::tasks::orchestrator::host::RunOutcome;
 
 impl TaskLauncher {
     /// `nx:noop`

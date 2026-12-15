@@ -1,7 +1,7 @@
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use crate::native::ipc::relayed::Relayed;
+use crate::ipc::relayed::Relayed;
 
 use super::dependency::ProjectGraphDependency;
 use super::external_node::ProjectGraphExternalNode;

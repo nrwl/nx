@@ -1,4 +1,4 @@
-use crate::native::tui::clipboard::copy_to_clipboard;
+use crate::tui::clipboard::copy_to_clipboard;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
 use ratatui::{
     buffer::Buffer,
@@ -14,17 +14,17 @@ use std::{io, sync::Arc, time::Instant};
 use tracing::debug;
 use tui_term::widget::PseudoTerminal;
 
-use crate::native::tui::components::dependency_view::ReadinessLabel;
-use crate::native::tui::components::nx_paragraph::NxParagraph;
-use crate::native::tui::components::search_filter::{SessionEvent, interpret_session_key};
-use crate::native::tui::components::tasks_list::TaskStatus;
-use crate::native::tui::scroll_momentum::{ScrollDirection, ScrollMomentum};
-use crate::native::tui::theme::THEME;
-use crate::native::tui::utils::{
+use crate::tui::components::dependency_view::ReadinessLabel;
+use crate::tui::components::nx_paragraph::NxParagraph;
+use crate::tui::components::search_filter::{SessionEvent, interpret_session_key};
+use crate::tui::components::tasks_list::TaskStatus;
+use crate::tui::scroll_momentum::{ScrollDirection, ScrollMomentum};
+use crate::tui::theme::THEME;
+use crate::tui::utils::{
     format_duration_with_estimate, get_task_status_icon, get_task_status_style,
 };
-use crate::native::tui::vt100_adapter::Vt100CttScreen;
-use crate::native::tui::{action::Action, pty::PtyInstance};
+use crate::tui::vt100_adapter::Vt100CttScreen;
+use crate::tui::{action::Action, pty::PtyInstance};
 
 /// A text selection within a terminal pane, tracked in absolute content
 /// (visual-row, column) coordinates so it stays anchored to the text as the
@@ -774,7 +774,7 @@ impl<'a> TerminalPane<'a> {
     /// This provides consistent scrollbar calculations even when PTY hasn't been resized yet.
     fn calculate_content_rows_for_viewport(
         &self,
-        pty: &crate::native::tui::pty::PtyInstance,
+        pty: &crate::tui::pty::PtyInstance,
         expected_viewport_height: u16,
     ) -> usize {
         // Try to get current content rows from PTY
@@ -839,7 +839,7 @@ impl<'a> TerminalPane<'a> {
 
         let actual_ms = match state.task_status {
             TaskStatus::InProgress => {
-                let current_ms = crate::native::utils::time::current_timestamp_millis();
+                let current_ms = crate::utils::time::current_timestamp_millis();
                 current_ms.saturating_sub(start)
             }
             TaskStatus::Success
@@ -1328,7 +1328,7 @@ mod tests {
     /// a match sits past that smaller width but within the real one.
     #[test]
     fn search_highlights_wrap_against_the_parser_width_not_cached_dimensions() {
-        use crate::native::tui::pty::PtyInstance;
+        use crate::tui::pty::PtyInstance;
         use ratatui::style::Modifier;
         use std::sync::Arc;
 
@@ -1410,7 +1410,7 @@ mod tests {
     /// the query text — this makes any highlight drift visible in review.
     #[test]
     fn search_highlight_overlay_snapshot() {
-        use crate::native::tui::pty::PtyInstance;
+        use crate::tui::pty::PtyInstance;
         use ratatui::style::Modifier;
         use std::sync::Arc;
 
@@ -1486,7 +1486,7 @@ mod tests {
     /// the query is drift between the match basis and the rendered grid.
     #[test]
     fn search_highlights_align_with_matches_through_the_render_path() {
-        use crate::native::tui::pty::PtyInstance;
+        use crate::tui::pty::PtyInstance;
         use ratatui::style::Modifier;
         use std::sync::Arc;
 

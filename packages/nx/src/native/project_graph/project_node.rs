@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-use crate::native::config::project::ProjectConfiguration;
-use crate::native::ipc::relayed::Relayed;
+use crate::config::project::ProjectConfiguration;
+use crate::ipc::relayed::Relayed;
 
 /// The `type` of a `ProjectGraphProjectNode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

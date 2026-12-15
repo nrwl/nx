@@ -2,10 +2,10 @@ use rayon::prelude::*;
 use std::path::{Path, PathBuf};
 use tracing::{debug, trace};
 
-use crate::native::glob::{build_glob_set, glob_transform::partition_glob};
-use crate::native::utils::Normalize;
-use crate::native::utils::path::escapes_workspace;
-use crate::native::walker::nx_walker_sync_under;
+use crate::glob::{build_glob_set, glob_transform::partition_glob};
+use crate::utils::Normalize;
+use crate::utils::path::escapes_workspace;
+use crate::walker::nx_walker_sync_under;
 
 #[napi]
 pub fn expand_outputs(directory: PathBuf, entries: Vec<String>) -> anyhow::Result<Vec<String>> {
@@ -790,7 +790,7 @@ mod test {
     #[cfg(unix)]
     fn should_handle_cache_put_and_restore_with_symlinks() {
         // Full reproduction of issue #34013 including the cache put and restore cycle
-        use crate::native::cache::file_ops::_copy;
+        use crate::cache::file_ops::_copy;
         use std::os::unix::fs::symlink;
 
         let workspace = TempDir::new().unwrap();

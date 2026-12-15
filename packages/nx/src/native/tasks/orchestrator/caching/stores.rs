@@ -39,9 +39,8 @@ pub trait LocalCache: Send + Sync {
     fn files_in_sync(&self) -> anyhow::Result<bool>;
     /// `batchOutputPathForKey`: where a batch's worker log is captured
     fn batch_output_path(&self, key: &str) -> String {
-        let dir = crate::native::cache::cache::batch_outputs_path(std::path::Path::new(
-            &self.cache_directory(),
-        ));
+        let dir =
+            crate::cache::cache::batch_outputs_path(std::path::Path::new(&self.cache_directory()));
         dir.join(format!("{key}.log"))
             .to_string_lossy()
             .into_owned()
@@ -128,7 +127,7 @@ impl LocalCache for NxCache {
     fn finish_run(&self) -> anyhow::Result<()> {
         self.remove_old_cache_records()?;
         // Batch workers write these logs whichever cache is active
-        crate::native::cache::cache::sweep_batch_outputs(self.cache_directory.clone().into())
+        crate::cache::cache::sweep_batch_outputs(self.cache_directory.clone().into())
     }
 }
 
@@ -234,7 +233,7 @@ impl RemoteCache for Arc<HttpRemoteCache> {
     }
 }
 
-pub(in crate::native::tasks::orchestrator) fn on_napi_runtime<T: Send + 'static>(
+pub(in crate::tasks::orchestrator) fn on_napi_runtime<T: Send + 'static>(
     work: impl std::future::Future<Output = ::napi::Result<T>> + Send + 'static,
 ) -> LocalBoxFuture<'static, ::napi::Result<T>> {
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -252,12 +251,12 @@ pub(in crate::native::tasks::orchestrator) fn on_napi_runtime<T: Send + 'static>
 }
 
 /// Where local misses are fetched from and new entries uploaded to
-pub(in crate::native::tasks::orchestrator) type Remote = Rc<dyn RemoteCache>;
+pub(in crate::tasks::orchestrator) type Remote = Rc<dyn RemoteCache>;
 
 /// Nx Cloud and the npm-package caches, which JS loads. JS answers a failure
 /// it degrades with `error`, and throws one `handleRemoteCacheError` rethrows
-pub(in crate::native::tasks::orchestrator) struct JsRemoteCache(
-    pub(in crate::native::tasks::orchestrator) Rc<dyn Host>,
+pub(in crate::tasks::orchestrator) struct JsRemoteCache(
+    pub(in crate::tasks::orchestrator) Rc<dyn Host>,
 );
 
 #[derive(Deserialize)]

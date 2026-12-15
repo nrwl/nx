@@ -11,8 +11,8 @@ use notify::{Event, EventKind};
 use parking_lot::RwLock;
 use tracing::trace;
 
-use crate::native::watch::utils::canonicalize_event_paths;
-use crate::native::watch::watch_filterer::WatchFilterer;
+use crate::watch::utils::canonicalize_event_paths;
+use crate::watch::watch_filterer::WatchFilterer;
 
 /// A notify event with a per-path stat computed on demand. A stat is a
 /// syscall (on Windows a `CreateFileW` + `GetFileInformationByHandle`), and
@@ -267,12 +267,12 @@ pub(super) fn transform_event_to_watch_events(
 struct FolderEventRules {
     stamp: Option<(SystemTime, u64)>,
     nxignore: ignore::gitignore::Gitignore,
-    hardcoded: std::sync::Arc<crate::native::glob::NxGlobSet>,
+    hardcoded: std::sync::Arc<crate::glob::NxGlobSet>,
 }
 
 fn folder_event_rules(origin: &str) -> anyhow::Result<Arc<FolderEventRules>> {
-    use crate::native::glob::build_glob_set;
-    use crate::native::walker::HARDCODED_IGNORE_PATTERNS;
+    use crate::glob::build_glob_set;
+    use crate::walker::HARDCODED_IGNORE_PATTERNS;
     use ignore::gitignore::GitignoreBuilder;
 
     static RULES: OnceLock<RwLock<HashMap<String, Arc<FolderEventRules>>>> = OnceLock::new();
@@ -388,7 +388,7 @@ fn relative_to_origin(path: &Path, origin: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::watch::watch_filterer::create_filter;
+    use crate::watch::watch_filterer::create_filter;
     use tempfile::TempDir;
 
     #[test]

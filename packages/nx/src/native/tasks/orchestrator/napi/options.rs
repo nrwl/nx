@@ -21,8 +21,8 @@ pub struct TaskStatic {
 pub struct ScheduledBatch {
     pub id: String,
     pub executor_name: String,
-    pub dependencies: IndexMap<String, Vec<crate::native::tasks::types::TaskGraphEdge>>,
-    pub continuous_dependencies: IndexMap<String, Vec<crate::native::tasks::types::TaskGraphEdge>>,
+    pub dependencies: IndexMap<String, Vec<crate::tasks::types::TaskGraphEdge>>,
+    pub continuous_dependencies: IndexMap<String, Vec<crate::tasks::types::TaskGraphEdge>>,
     pub roots: Vec<String>,
 }
 
@@ -67,7 +67,7 @@ pub struct OrchestratorOptions {
     pub shared_workspace_data_directory: String,
     /// `cacheDir`
     pub cache_directory: String,
-    pub nx_json: crate::native::types::NxJson,
+    pub nx_json: crate::types::NxJson,
     pub life_cycles: LifeCyclesOptions,
     /// `process.execPath`
     pub exec_path: String,

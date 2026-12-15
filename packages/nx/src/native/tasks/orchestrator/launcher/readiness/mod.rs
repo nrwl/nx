@@ -11,12 +11,10 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use super::{PlannedLaunch, TaskLauncher, cannot_run_message};
-use crate::native::tasks::executor_options::{
-    CombineError, ExecutorOptions, combine_options_for_executor,
-};
-use crate::native::tasks::graph::TaskIdx;
-use crate::native::tasks::orchestrator::caching::logger_warn;
-use crate::native::tasks::orchestrator::task_env::read_env;
+use crate::tasks::executor_options::{CombineError, ExecutorOptions, combine_options_for_executor};
+use crate::tasks::graph::TaskIdx;
+use crate::tasks::orchestrator::caching::logger_warn;
+use crate::tasks::orchestrator::task_env::read_env;
 use nx_js_value::JsValue;
 use probes::ReadinessProbe;
 use ready_signal::{ReadySignal, ReadySignalServer};
@@ -66,7 +64,7 @@ pub struct ProducerReadyWhen {
 impl ProducerReadyWhen {
     /// Why a producer with a readyWhen but no inputs Rust reads fails: the
     /// error `getReadyWhenInputs` throws first, as it reads the executor's schema
-    pub(in crate::native::tasks::orchestrator) fn unread(&self, id: &str) -> Option<String> {
+    pub(in crate::tasks::orchestrator) fn unread(&self, id: &str) -> Option<String> {
         if !self.has_config || self.inputs.is_some() {
             return None;
         }
@@ -88,7 +86,7 @@ pub struct LaunchCheck {
 /// What `getReadyWhenInputs` reads, as JS sends it
 #[derive(Debug)]
 pub struct ReadyWhenInputs {
-    pub(in crate::native::tasks::orchestrator) config: ReadyWhenConfig,
+    pub(in crate::tasks::orchestrator) config: ReadyWhenConfig,
     run_commands: bool,
     /// Holds `overrides`, `configuration`, `options` and `configurations`
     task: JsValue,
@@ -130,7 +128,7 @@ impl ReadyWhenInputs {
 }
 
 /// A server this thread plans, with what its `readyWhen` reads
-pub(in crate::native::tasks::orchestrator) struct RustLaunch {
+pub(in crate::tasks::orchestrator) struct RustLaunch {
     ready_when: Option<(Arc<ReadyWhenInputs>, ReadyWhenData)>,
 }
 
@@ -143,12 +141,11 @@ pub struct SharedCheck {
 }
 
 /// A server's check, its probe here, and its plan here with the command it logs
-pub(in crate::native::tasks::orchestrator) type Prepared =
-    (LaunchCheck, Option<RustProbe>, PlannedLaunch);
+pub(in crate::tasks::orchestrator) type Prepared = (LaunchCheck, Option<RustProbe>, PlannedLaunch);
 
 /// A probe this thread runs, and the env its server starts with
-pub(in crate::native::tasks::orchestrator) struct RustProbe {
-    pub(in crate::native::tasks::orchestrator) ready_when: NormalizedReadyWhen,
+pub(in crate::tasks::orchestrator) struct RustProbe {
+    pub(in crate::tasks::orchestrator) ready_when: NormalizedReadyWhen,
     env: HashMap<String, String>,
 }
 
@@ -161,7 +158,7 @@ pub enum ProbeVerdict {
 
 impl TaskLauncher {
     /// What `startContinuousTask` checks before the wait for producers
-    pub(in crate::native::tasks::orchestrator) async fn prepare_launch(
+    pub(in crate::tasks::orchestrator) async fn prepare_launch(
         &self,
         task: TaskIdx,
         hash: Option<&str>,
@@ -183,7 +180,7 @@ impl TaskLauncher {
     }
 
     /// The check `startContinuousTask` resolves after the wait, and the plan
-    pub(in crate::native::tasks::orchestrator) async fn resolve_launch(
+    pub(in crate::tasks::orchestrator) async fn resolve_launch(
         self: &Rc<Self>,
         task: TaskIdx,
         hash: Option<&str>,
@@ -232,7 +229,7 @@ impl TaskLauncher {
 
     /// `getReadyWhenInputs`' data, having logged the warnings JS logs, or the
     /// error JS throws, or why Rust cannot read it as JS would
-    pub(in crate::native::tasks::orchestrator) async fn ready_when_data(
+    pub(in crate::tasks::orchestrator) async fn ready_when_data(
         &self,
         id: &str,
         inputs: &ReadyWhenInputs,
@@ -328,7 +325,7 @@ impl TaskLauncher {
     }
 
     /// `getReadinessCheck` for a task another process runs, read here
-    pub(in crate::native::tasks::orchestrator) async fn shared_readiness_check(
+    pub(in crate::tasks::orchestrator) async fn shared_readiness_check(
         &self,
         task: TaskIdx,
     ) -> anyhow::Result<SharedCheck> {
@@ -374,10 +371,7 @@ impl TaskLauncher {
     }
 
     /// `getReadyWhenWait` for a producer, or what it threw
-    pub(in crate::native::tasks::orchestrator) async fn producer_wait(
-        &self,
-        id: &str,
-    ) -> ProducerWait {
+    pub(in crate::tasks::orchestrator) async fn producer_wait(&self, id: &str) -> ProducerWait {
         let ready_when = match self.graph.idx(id) {
             Some(p) => self.producer_ready_when(p),
             None => match self.config.producer_ready_whens.get(id) {
@@ -426,7 +420,7 @@ impl TaskLauncher {
     }
 
     /// `waitForReadiness`; `matched` settles once a log check's output matches
-    pub(in crate::native::tasks::orchestrator) async fn probe(
+    pub(in crate::tasks::orchestrator) async fn probe(
         &self,
         id: &str,
         ready_when: &NormalizedReadyWhen,
@@ -536,7 +530,7 @@ impl TaskLauncher {
         Some(self.ready_signal.borrow().as_ref()?.subscribe(id))
     }
 
-    pub(in crate::native::tasks::orchestrator) fn close_ready_signal(&self) {
+    pub(in crate::tasks::orchestrator) fn close_ready_signal(&self) {
         let server = self.ready_signal.borrow_mut().take();
         if let Some(server) = server {
             server.close();

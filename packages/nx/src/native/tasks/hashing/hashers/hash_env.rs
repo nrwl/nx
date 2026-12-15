@@ -1,4 +1,4 @@
-use crate::native::hasher::hash;
+use crate::hasher::hash;
 use std::collections::HashMap;
 
 pub fn hash_env(env_name: &str, env: &HashMap<String, String>) -> String {

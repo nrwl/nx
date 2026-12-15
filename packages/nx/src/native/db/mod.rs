@@ -7,8 +7,8 @@ pub mod repo_keys;
 #[cfg(any(target_arch = "wasm32", all(test, unix)))]
 mod wasm_lock;
 
-use crate::native::machine_id::get_machine_id;
-use crate::native::{db::connection::NxDbConnection, hasher::hash};
+use crate::machine_id::get_machine_id;
+use crate::{db::connection::NxDbConnection, hasher::hash};
 use napi::bindgen_prelude::External;
 use std::collections::HashMap;
 use std::fs::{create_dir_all, read_dir, remove_file};
@@ -97,7 +97,7 @@ fn open_nx_db(
         "This WASM build of Nx has no SQLite unix-dotfile VFS to wrap."
     );
 
-    trace_span!("process", id = crate::native::utils::process_id()).in_scope(|| {
+    trace_span!("process", id = crate::utils::process_id()).in_scope(|| {
         trace!("Creating connection to {:?}", db_path);
         let lock_file = initialize::create_lock_file(&db_path)?;
 
@@ -105,7 +105,7 @@ fn open_nx_db(
         wasm_lock::remove_stale_sqlite_lock(
             &db_path,
             lock_owner::holds_a_lock(),
-            crate::native::utils::process_is_alive,
+            crate::utils::process_is_alive,
         );
         let c = initialize::initialize_db(&db_path)
             .inspect_err(|_| initialize::unlock_file(&lock_file))?;

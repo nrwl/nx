@@ -6,12 +6,12 @@ use std::rc::Rc;
 
 use super::child::{Ipc, signal_name};
 use super::{RunningTask, Stream, TaskLauncher};
-use crate::native::profiler;
-use crate::native::tasks::graph::TaskIdx;
-use crate::native::tasks::orchestrator::command_planning::ForkPlan;
-use crate::native::tasks::orchestrator::host::{RunOutcome, TaskStatus};
-use crate::native::tasks::orchestrator::output::output_style::Prefixer;
-use crate::native::terminal;
+use crate::profiler;
+use crate::tasks::graph::TaskIdx;
+use crate::tasks::orchestrator::command_planning::ForkPlan;
+use crate::tasks::orchestrator::host::{RunOutcome, TaskStatus};
+use crate::tasks::orchestrator::output::output_style::Prefixer;
+use crate::terminal;
 use nx_child_process::node_fork;
 
 impl TaskLauncher {

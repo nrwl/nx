@@ -308,7 +308,7 @@ impl LifeCycle for FakeTui {
     fn end_command<'a>(
         &'a self,
         _batch_logs: &'a [(String, String)],
-        _ended: &'a mut Option<crate::native::tasks::life_cycles::CommandEnd>,
+        _ended: &'a mut Option<crate::tasks::life_cycles::CommandEnd>,
     ) -> Hook<'a> {
         async move {
             if self.0.tui {

@@ -13,15 +13,15 @@ use super::target_merging::{
 };
 use super::utils::{get_property, own_keys};
 use super::value::{Object, Value, js_insert};
-use crate::native::config::nx_json::{
+use crate::config::nx_json::{
     TargetDefaultArrayEntry, TargetDefaultFilter, TargetDefaultValue, TargetDefaults,
 };
-use crate::native::config::project::{
+use crate::config::project::{
     OptionalRootProjectConfiguration, ProjectConfiguration, TargetConfiguration,
 };
-use crate::native::ipc::relayed::Relayed;
-use crate::native::plugins::public_api::{CreateNodesResult, CreateNodesResultArray};
-use crate::native::utils::{MatchRules, MatchableProjects, find_matching_projects};
+use crate::ipc::relayed::Relayed;
+use crate::plugins::public_api::{CreateNodesResult, CreateNodesResultArray};
+use crate::utils::{MatchRules, MatchableProjects, find_matching_projects};
 
 #[derive(Debug, thiserror::Error)]
 pub enum TargetDefaultsError {
@@ -30,7 +30,7 @@ pub enum TargetDefaultsError {
     #[error(transparent)]
     FindMatchingProjects(anyhow::Error),
     #[error(transparent)]
-    Relay(#[from] crate::native::ipc::message_pack::Error),
+    Relay(#[from] crate::ipc::message_pack::Error),
 }
 
 type Result<T> = std::result::Result<T, TargetDefaultsError>;
@@ -564,7 +564,7 @@ fn ordered_matching_keys<'a, 'b>(
 /// `minimatch(name, pattern)`, through the glob engine `find_matching_projects`
 /// uses. A pattern it cannot parse matches nothing.
 fn minimatch(name: &str, pattern: &str) -> bool {
-    crate::native::glob::build_glob_set(&[pattern]).is_ok_and(|glob| glob.is_match(name))
+    crate::glob::build_glob_set(&[pattern]).is_ok_and(|glob| glob.is_match(name))
 }
 
 /// `isGlobPattern` in utils/globs.ts.

@@ -1,5 +1,5 @@
-use crate::native::config::project::InputEntry;
-use crate::native::tasks::types::Task;
+use crate::config::project::InputEntry;
+use crate::tasks::types::Task;
 use std::collections::HashMap;
 
 #[napi(object)]

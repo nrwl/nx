@@ -1,4 +1,4 @@
-use crate::native::db::connection::NxDbConnection;
+use crate::db::connection::NxDbConnection;
 use napi::bindgen_prelude::External;
 use rusqlite::params;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -220,7 +220,7 @@ impl TaskInvocationTracker {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::native::db::connection::NxDbConnection;
+    use crate::db::connection::NxDbConnection;
     use rusqlite::Connection;
 
     pub(crate) const ROOT_PID: u32 = 100;

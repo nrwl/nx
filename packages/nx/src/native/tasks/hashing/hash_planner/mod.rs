@@ -1,16 +1,16 @@
-use crate::native::project_graph::hashing::HashingProjectGraph;
-use crate::native::tasks::hashing::dep_outputs::collect_continuous_dependencies;
-use crate::native::tasks::hashing::hashers::OnceCache;
-use crate::native::tasks::hashing::inputs::get_inputs;
-use crate::native::tasks::hashing::plan_memo::PlanMemo;
-use crate::native::tasks::hashing::ultracache_eligibility::{
+use crate::project_graph::hashing::HashingProjectGraph;
+use crate::tasks::hashing::dep_outputs::collect_continuous_dependencies;
+use crate::tasks::hashing::hashers::OnceCache;
+use crate::tasks::hashing::inputs::get_inputs;
+use crate::tasks::hashing::plan_memo::PlanMemo;
+use crate::tasks::hashing::ultracache_eligibility::{
     self, EligibilityInputs, UltracacheEligibilityOptions,
 };
-use crate::native::tasks::types::{
+use crate::tasks::types::{
     ALWAYS_ON_WORKSPACE_FILES, HashInstruction, HashPlans, InstructionPool, TaskGraph,
 };
-use crate::native::types::NxJson;
-use crate::native::ultracache::UltracacheConfigurations;
+use crate::types::NxJson;
+use crate::ultracache::UltracacheConfigurations;
 use napi::bindgen_prelude::{ClassInstance, External};
 use rayon::prelude::*;
 use std::collections::{BTreeSet, HashMap};
@@ -384,23 +384,20 @@ impl HashPlanner {
             );
         }
 
-        crate::native::profiler::record_ms(
+        crate::profiler::record_ms(
             "hash_planner::setup_external_deps",
             setup_duration.as_secs_f64() * 1000.0,
         );
-        crate::native::profiler::record_ms(
+        crate::profiler::record_ms(
             "hash_planner::parallel_planning",
             parallel_duration.as_secs_f64() * 1000.0,
         );
-        crate::native::profiler::record_ms(
-            "hash_planner::total",
-            total_duration.as_secs_f64() * 1000.0,
-        );
+        crate::profiler::record_ms("hash_planner::total", total_duration.as_secs_f64() * 1000.0);
 
         let plans = memo.finish(planned, &task_ids);
         let deferral_start = std::time::Instant::now();
         let deferred = deferred_tasks(&plans, pool, task_graph);
-        crate::native::profiler::record_ms(
+        crate::profiler::record_ms(
             "hash_planner::deferral",
             deferral_start.elapsed().as_secs_f64() * 1000.0,
         );
@@ -526,9 +523,9 @@ fn hashes_all_externals(instructions: Option<&[HashInstruction]>) -> bool {
 #[cfg(test)]
 mod plan_memo_tests {
     use super::*;
-    use crate::native::config::project::{InputDefinition, InputEntry};
-    use crate::native::project_graph::hashing::{Project, Target};
-    use crate::native::test_utils::task_graph;
+    use crate::config::project::{InputDefinition, InputEntry};
+    use crate::project_graph::hashing::{Project, Target};
+    use crate::test_utils::task_graph;
 
     /// `app:build` reads `lib:build`'s outputs, so its plan embeds them.
     fn planner() -> HashPlanner {
@@ -655,9 +652,9 @@ mod plan_memo_tests {
 #[cfg(test)]
 mod continuous_inputs_tests {
     use super::*;
-    use crate::native::config::project::{InputDefinition, InputEntry};
-    use crate::native::project_graph::hashing::{Project, Target};
-    use crate::native::test_utils::{edges_to, task_graph};
+    use crate::config::project::{InputDefinition, InputEntry};
+    use crate::project_graph::hashing::{Project, Target};
+    use crate::test_utils::{edges_to, task_graph};
 
     fn planner() -> HashPlanner {
         let project = |root: &str, target: &str, inputs| Project {

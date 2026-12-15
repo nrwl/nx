@@ -90,7 +90,7 @@ impl Orchestrator {
     }
 
     /// The producer is outside this graph, so no skip reaches the waiter
-    pub(in crate::native::tasks::orchestrator) async fn skip_waiter(
+    pub(in crate::tasks::orchestrator) async fn skip_waiter(
         self: &Rc<Self>,
         task: TaskIdx,
         group_id: usize,
@@ -134,7 +134,7 @@ impl Orchestrator {
     }
 
     /// `failTaskBeforeStart`
-    pub(in crate::native::tasks::orchestrator) async fn fail_task_before_start(
+    pub(in crate::tasks::orchestrator) async fn fail_task_before_start(
         self: &Rc<Self>,
         task: TaskIdx,
         group_id: usize,

@@ -4,9 +4,9 @@
 
 use std::collections::HashMap;
 
-use crate::native::config::project::InputEntry;
-use crate::native::ipc::value::DaemonValue;
-use crate::native::project_graph::hashing::{ExternalNode, HashingProjectGraph, Project, Target};
+use crate::config::project::InputEntry;
+use crate::ipc::value::DaemonValue;
+use crate::project_graph::hashing::{ExternalNode, HashingProjectGraph, Project, Target};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -237,7 +237,7 @@ fn input(input: &DaemonValue) -> Result<InputEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::config::project::InputDefinition;
+    use crate::config::project::InputDefinition;
 
     fn value(json: &str) -> DaemonValue {
         serde_json::from_str(json).unwrap()

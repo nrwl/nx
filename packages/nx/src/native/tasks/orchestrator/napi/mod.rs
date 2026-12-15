@@ -1,4 +1,4 @@
-use crate::native::metrics::collector::process_metrics;
+use crate::metrics::collector::process_metrics;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -13,25 +13,25 @@ use napi::threadsafe_function::ThreadsafeFunction;
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::native::cache::cache::NxCache;
-use crate::native::cache::http_remote_cache::HttpRemoteCache;
-use crate::native::daemon::error::DaemonClientError;
-use crate::native::daemon::messages::UltracacheConfigurationVersion;
-use crate::native::daemon::napi::{NativeDaemonClient, rejection as daemon_rejection};
-use crate::native::db::connection::NxDbConnection;
-use crate::native::ipc::value::DaemonValue;
-use crate::native::project_graph::hashing::HashingProjectGraph;
-use crate::native::tasks::details::TaskDetails;
-use crate::native::tasks::hashing::hash_planner::HashPlanner;
-use crate::native::tasks::hashing::task_hasher::TaskHasher;
-use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
-use crate::native::tasks::task_io::{
+use crate::cache::cache::NxCache;
+use crate::cache::http_remote_cache::HttpRemoteCache;
+use crate::daemon::error::DaemonClientError;
+use crate::daemon::messages::UltracacheConfigurationVersion;
+use crate::daemon::napi::{NativeDaemonClient, rejection as daemon_rejection};
+use crate::db::connection::NxDbConnection;
+use crate::ipc::value::DaemonValue;
+use crate::project_graph::hashing::HashingProjectGraph;
+use crate::tasks::details::TaskDetails;
+use crate::tasks::hashing::hash_planner::HashPlanner;
+use crate::tasks::hashing::task_hasher::TaskHasher;
+use crate::tasks::task_invocation_tracker::TaskInvocationTracker;
+use crate::tasks::task_io::{
     self, TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate, ThreadedSubscribers,
     threaded_subscribers,
 };
-use crate::native::tasks::types::{Task, TaskGraph, TaskGraphEdge};
-use crate::native::ultracache::UltracacheConfigurations;
-use crate::native::utils::socket_path::forked_process_socket_path;
+use crate::tasks::types::{Task, TaskGraph, TaskGraphEdge};
+use crate::ultracache::UltracacheConfigurations;
+use crate::utils::socket_path::forked_process_socket_path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::host::{Host, OrchestratorTaskResult, StatusUpdate};
@@ -47,15 +47,15 @@ use super::{
     BatchGraph, LivePids, Orchestrator, OrchestratorConfig, OutputsDaemon, ProcessEnv,
     ReadyWhenInputs, RemoteCache, RemoteCacheSource, RunningTasksTable, kill_live_pids,
 };
-use crate::native::tasks::graph::{IndexedTaskGraph, PerTask};
-use crate::native::tasks::hashing::task_hashing::{DaemonHasher, NativeHasher, TaskHashing};
-use crate::native::tasks::life_cycles::{
+use crate::tasks::graph::{IndexedTaskGraph, PerTask};
+use crate::tasks::hashing::task_hashing::{DaemonHasher, NativeHasher, TaskHashing};
+use crate::tasks::life_cycles::{
     CommandEnd, LifeCycleSet, LifeCyclesOptions, PerformanceEnv, PerformanceSummary,
 };
-use crate::native::tasks::running_tasks_service::RunningTasksService;
-use crate::native::tasks::task_history::NxTaskHistory;
-use crate::native::terminal;
-use crate::native::tui::lifecycle::{AppLifeCycle, PerformanceSummaryPayload};
+use crate::tasks::running_tasks_service::RunningTasksService;
+use crate::tasks::task_history::NxTaskHistory;
+use crate::terminal;
+use crate::tui::lifecycle::{AppLifeCycle, PerformanceSummaryPayload};
 use nx_child_process::node_fork;
 use nx_js_value::JsValue;
 
@@ -81,7 +81,7 @@ fn db_connection(
     directory: PathBuf,
     db_name: Option<String>,
 ) -> Result<Arc<Mutex<NxDbConnection>>> {
-    crate::native::db::shared_db_connection(directory, db_name)
+    crate::db::shared_db_connection(directory, db_name)
         .map_err(|e| Error::from_reason(e.to_string()))
 }
 
@@ -377,7 +377,7 @@ impl TaskOrchestrator {
             do_not_skip_cache: run.skip_nx_cache != Some(true),
             capture_stderr: run.capture_stderr == Some(true),
             tui_enabled,
-            ci: crate::native::utils::ci::is_ci(),
+            ci: crate::utils::ci::is_ci(),
             prints_task_output,
             prints_full_task_output,
             // `shouldGroupBatchOutput()`
@@ -412,7 +412,7 @@ impl TaskOrchestrator {
             tui: tui.clone(),
         };
         let live_pids = Arc::clone(&config.live_pids);
-        let max_cache_size = crate::native::cache::cache::resolve_max_cache_size(
+        let max_cache_size = crate::cache::cache::resolve_max_cache_size(
             options.nx_json.max_cache_size.as_ref(),
             &options.cache_directory,
         )?;
