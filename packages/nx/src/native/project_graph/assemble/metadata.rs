@@ -120,14 +120,12 @@ fn set(target: &mut DaemonValue, key: String, value: DaemonValue) {
         DaemonValue::Object(map) => {
             map.insert(key, value);
         }
-        DaemonValue::Array(items) => {
-            if let Ok(index) = key.parse::<usize>() {
-                if index >= items.len() {
-                    items.resize(index + 1, DaemonValue::Null);
-                }
-                items[index] = value;
-            }
-        }
+        // JS would leave holes past the end; only an append is kept.
+        DaemonValue::Array(items) => match key.parse::<usize>() {
+            Ok(index) if index < items.len() => items[index] = value,
+            Ok(index) if index == items.len() => items.push(value),
+            _ => {}
+        },
         _ => {}
     }
 }

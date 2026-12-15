@@ -1565,8 +1565,12 @@ export interface NativeGraphPlugin {
   name: string
   hasCreateDependencies: boolean
   hasCreateMetadata: boolean
-  /** Restarts the worker when it stopped since the last hook. */
-  spawn: PluginWorkerSpawn
+  /**
+   * Restart the worker when it stopped before that hook. Each is a fresh
+   * spawn, since the host never reuses one.
+   */
+  createDependenciesSpawn: PluginWorkerSpawn
+  createMetadataSpawn: PluginWorkerSpawn
 }
 
 /** What `hashTasks` and `hashTasksUpfront` send. */
@@ -1816,7 +1820,7 @@ export declare function readShebangHeaders(workspaceRoot: string, files: Array<s
 
 /**
  * The JS file map of a workspace context's files, for callers that still
- * read `getFileMap().fileMap`.
+ * read `getFileMap().fileMap`. Its files carry no `deps`.
  */
 export declare function readWorkspaceFileMap(projectFiles: ExternalObject<Record<string, Array<FileData>>>, globalFiles: ExternalObject<Array<FileData>>): import('../config/project-graph').FileMap
 
