@@ -12,6 +12,7 @@ opt-level = "z"
 strip = "none"
 
 [dependencies]
+anyhow = "1.0.71"
 nx_core = { path = "src/native" }
 napi = { version = "3.16.3", default-features = false, features = [
   "error_anyhow",

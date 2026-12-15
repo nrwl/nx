@@ -1,9 +1,8 @@
 use std::collections::HashMap;
-use tracing::trace;
+
+use nx_core::pseudo_terminal::pseudo_terminal::{PseudoTerminal, PseudoTerminalOptions};
 
 use super::child_process::ChildProcess;
-use super::os;
-use super::pseudo_terminal::{PseudoTerminal, PseudoTerminalOptions};
 
 #[napi]
 pub struct RustPseudoTerminal {
@@ -19,6 +18,7 @@ impl RustPseudoTerminal {
         Ok(Self { pseudo_terminal })
     }
 
+    #[allow(clippy::too_many_arguments)]
     #[napi]
     pub fn run_command(
         &mut self,
@@ -30,19 +30,23 @@ impl RustPseudoTerminal {
         tty: Option<bool>,
         command_label: Option<String>,
     ) -> napi::Result<ChildProcess> {
-        self.pseudo_terminal.run_command(
-            command,
-            command_dir,
-            js_env,
-            exec_argv,
-            quiet,
-            tty,
-            command_label,
-        )
+        Ok(self
+            .pseudo_terminal
+            .run_command(
+                command,
+                command_dir,
+                js_env,
+                exec_argv,
+                quiet,
+                tty,
+                command_label,
+            )?
+            .into())
     }
 
     /// This allows us to run a pseudoterminal with a fake node ipc channel
     /// this makes it possible to be backwards compatible with the old implementation
+    #[allow(clippy::too_many_arguments)]
     #[napi]
     pub fn fork(
         &mut self,
@@ -55,22 +59,19 @@ impl RustPseudoTerminal {
         quiet: bool,
         command_label: Option<String>,
     ) -> napi::Result<ChildProcess> {
-        let command = format!("node {}", os::handle_path_space(fork_script));
-
-        let mut js_env = js_env.unwrap_or_default();
-        js_env.insert("NX_PSEUDO_IPC_PATH".to_string(), pseudo_ipc_path);
-        js_env.insert("NX_PSEUDO_IPC_FORK_ID".to_string(), id);
-
-        trace!("nx_fork command: {}", &command);
-        self.run_command(
-            command,
-            command_dir,
-            Some(js_env),
-            exec_argv,
-            Some(quiet),
-            Some(true),
-            command_label,
-        )
+        Ok(self
+            .pseudo_terminal
+            .fork(
+                id,
+                fork_script,
+                pseudo_ipc_path,
+                command_dir,
+                js_env,
+                exec_argv,
+                quiet,
+                command_label,
+            )?
+            .into())
     }
 
     /// Release the pty master and slave file descriptors. Idempotent, and a

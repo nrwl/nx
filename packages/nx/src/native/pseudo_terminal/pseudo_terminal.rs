@@ -1,11 +1,10 @@
-use anyhow::anyhow;
+use anyhow::{Result, anyhow};
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use crossterm::{
     terminal,
     terminal::{disable_raw_mode, enable_raw_mode},
     tty::IsTty,
 };
-use napi::bindgen_prelude::*;
 use parking_lot::{Mutex, RwLock};
 use portable_pty::{
     CommandBuilder, MasterPty, NativePtySystem, PtyPair, PtySize, PtySystem, SlavePty,
@@ -187,7 +186,7 @@ impl PseudoTerminal {
         quiet: Option<bool>,
         tty: Option<bool>,
         command_label: Option<String>,
-    ) -> napi::Result<ChildProcess> {
+    ) -> Result<ChildProcess> {
         let command_dir = get_directory(command_dir)?;
 
         let quiet = quiet.unwrap_or(false);
@@ -258,7 +257,7 @@ impl PseudoTerminal {
                 if let Some(open) = open {
                     close_open_pty(open, &self.live_writer);
                 }
-                return Err(err.into());
+                return Err(err);
             }
         };
         self.running.store(true, Ordering::SeqCst);
@@ -353,6 +352,38 @@ impl PseudoTerminal {
             exit_to_process_rx,
         ))
     }
+
+    /// Runs `node <fork_script>` with a fake node IPC channel, so the child
+    /// sees the same channel the old fork implementation gave it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fork(
+        &mut self,
+        id: String,
+        fork_script: String,
+        pseudo_ipc_path: String,
+        command_dir: Option<String>,
+        js_env: Option<HashMap<String, String>>,
+        exec_argv: Option<Vec<String>>,
+        quiet: bool,
+        command_label: Option<String>,
+    ) -> Result<ChildProcess> {
+        let command = format!("node {}", os::handle_path_space(fork_script));
+
+        let mut js_env = js_env.unwrap_or_default();
+        js_env.insert("NX_PSEUDO_IPC_PATH".to_string(), pseudo_ipc_path);
+        js_env.insert("NX_PSEUDO_IPC_FORK_ID".to_string(), id);
+
+        tracing::trace!("nx_fork command: {}", &command);
+        self.run_command(
+            command,
+            command_dir,
+            Some(js_env),
+            exec_argv,
+            Some(quiet),
+            Some(true),
+            command_label,
+        )
+    }
 }
 
 impl Drop for PseudoTerminal {
@@ -361,7 +392,7 @@ impl Drop for PseudoTerminal {
     }
 }
 
-fn lock_ready_pty(pty: &PseudoTerminal) -> napi::Result<parking_lot::MutexGuard<'_, PtyInner>> {
+fn lock_ready_pty(pty: &PseudoTerminal) -> Result<parking_lot::MutexGuard<'_, PtyInner>> {
     let size = pty.size;
     let parser = pty.parser.clone();
     let quiet = pty.quiet.clone();
@@ -402,7 +433,7 @@ fn create_open_pty(
     size: (u16, u16),
     live_writer: &LiveWriter,
     read: PtyReadState,
-) -> napi::Result<OpenPty> {
+) -> Result<OpenPty> {
     let PtyReadState {
         parser,
         quiet,
