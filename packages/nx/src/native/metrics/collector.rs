@@ -3,7 +3,6 @@ use anyhow::Result;
 use crossbeam_channel::Receiver;
 use crossbeam_channel::{Sender, unbounded};
 use dashmap::{DashMap, DashSet};
-use napi_derive::napi;
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -20,7 +19,6 @@ use crate::metrics::types::{
     MetricsUpdate, ProcessMetadata, ProcessMetrics, SystemInfo,
 };
 use crate::utils::time::current_timestamp_millis;
-use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 
 type ParentToChildrenMap = HashMap<i32, Vec<i32>>;
 
@@ -162,9 +160,14 @@ struct MetricsCollectionResult {
     processes: Vec<ProcessMetrics>,
 }
 
+/// Receives each metrics update. An `Err` carries why delivery failed and
+/// removes the subscriber.
+pub type MetricsCallback =
+    Arc<dyn Fn(MetricsUpdate) -> std::result::Result<(), String> + Send + Sync>;
+
 /// Subscriber state for tracking metadata delivery
 pub(crate) struct SubscriberState {
-    pub callback: Arc<ThreadsafeFunction<MetricsUpdate>>,
+    pub callback: MetricsCallback,
     pub needs_full_metadata: bool,
 }
 
@@ -921,7 +924,6 @@ impl CollectionRunner {
 
 /// High-performance metrics collector for Nx tasks
 /// Thread-safe and designed for minimal overhead
-#[napi]
 pub struct ProcessMetricsCollector {
     /// Configuration for the collector
     config: CollectorConfig,
@@ -959,10 +961,8 @@ pub struct ProcessMetricsCollector {
     is_collecting: Arc<AtomicBool>,
 }
 
-#[napi]
 impl ProcessMetricsCollector {
     /// Create a new ProcessMetricsCollector with default configuration
-    #[napi(constructor)]
     pub fn new() -> Self {
         Self::with_config(CollectorConfig::default())
     }
@@ -1006,7 +1006,6 @@ impl ProcessMetricsCollector {
 
     /// Start metrics collection
     /// Idempotent - safe to call multiple times
-    #[napi]
     pub fn start_collection(&self) -> anyhow::Result<()> {
         // Atomically check if collection is not running and start it
         // If already running, this is a no-op (idempotent behavior)
@@ -1137,7 +1136,6 @@ impl ProcessMetricsCollector {
                         metadata,
                     };
 
-                    // Clone ThreadsafeFunction (cheap - internally Arc-based)
                     (idx, state.callback.clone(), update)
                 })
                 .collect::<Vec<_>>()
@@ -1146,9 +1144,8 @@ impl ProcessMetricsCollector {
         // Notify subscribers and track which ones failed
         let mut failed_indices = Vec::new();
         for (idx, callback, update) in notifications {
-            let status = callback.call(Ok(update), ThreadsafeFunctionCallMode::NonBlocking);
-            if !matches!(status, napi::Status::Ok) {
-                tracing::debug!("Failed to notify subscriber at index {}: {:?}", idx, status);
+            if let Err(status) = callback(update) {
+                tracing::debug!("Failed to notify subscriber at index {}: {}", idx, status);
                 failed_indices.push(idx);
             }
         }
@@ -1169,7 +1166,6 @@ impl ProcessMetricsCollector {
 
     /// Stop metrics collection
     /// Returns true if collection was stopped, false if not running
-    #[napi]
     pub fn stop_collection(&self) -> anyhow::Result<bool> {
         if !self.is_collecting.load(Ordering::Acquire) {
             return Ok(false);
@@ -1204,7 +1200,6 @@ impl ProcessMetricsCollector {
 
     /// Get system information (CPU cores and total memory)
     /// This is separate from the collection interval and meant to be called imperatively
-    #[napi]
     pub fn get_system_info(&self) -> SystemInfo {
         SystemInfo {
             cpu_cores: self.cpu_cores,
@@ -1213,7 +1208,6 @@ impl ProcessMetricsCollector {
     }
 
     /// Register the main CLI process for metrics collection
-    #[napi]
     pub fn register_main_cli_process(&self, pid: i32) {
         trace!("Registering main CLI process: pid={}", pid);
         *self.main_cli_pid.lock() = Some(pid);
@@ -1223,7 +1217,6 @@ impl ProcessMetricsCollector {
     }
 
     /// Register a subprocess of the main CLI for metrics collection
-    #[napi]
     pub fn register_main_cli_subprocess(&self, pid: i32, alias: Option<String>) {
         trace!(
             "Registering main CLI subprocess: pid={}, alias={:?}",
@@ -1236,7 +1229,6 @@ impl ProcessMetricsCollector {
     }
 
     /// Register the daemon process for metrics collection
-    #[napi]
     pub fn register_daemon_process(&self, pid: i32) {
         let mut daemon_pid = self.daemon_pid.lock();
         *daemon_pid = Some(pid);
@@ -1246,7 +1238,6 @@ impl ProcessMetricsCollector {
 
     /// Register a process for a specific task
     /// Automatically creates the task if it doesn't exist
-    #[napi]
     pub fn register_task_process(&self, task_id: String, pid: i32) {
         trace!("Registering task process: task_id={}, pid={}", task_id, pid);
         self.individual_tasks
@@ -1260,7 +1251,6 @@ impl ProcessMetricsCollector {
     }
 
     /// Register a batch with multiple tasks sharing a worker
-    #[napi]
     pub fn register_batch(&self, batch_id: String, task_ids: Vec<String>, pid: i32) {
         trace!(
             "Registering batch: batch_id={}, task_count={}, pid={}",
@@ -1277,18 +1267,15 @@ impl ProcessMetricsCollector {
         trace!("Batch registered: batch_id={}, pid={}", batch_id, pid);
     }
 
-    /// Subscribe to push-based metrics notifications from TypeScript
-    #[napi(ts_args_type = "callback: (err: Error | null, event: MetricsUpdate) => void")]
-    pub fn subscribe(&self, callback: ThreadsafeFunction<MetricsUpdate>) -> anyhow::Result<()> {
+    /// Subscribe to push-based metrics notifications
+    pub fn subscribe(&self, callback: MetricsCallback) {
         // Store callback for future updates
         // The subscriber will receive full metadata on first update via needs_full_metadata flag
         let mut subscribers = self.subscribers.lock();
         subscribers.push(SubscriberState {
-            callback: Arc::new(callback),
+            callback,
             needs_full_metadata: true,
         });
-
-        Ok(())
     }
 }
 
@@ -1367,7 +1354,7 @@ mod tests {
         assert!(detected as u64 <= host);
     }
 
-    // Helper to create a test CollectionRunner without NAPI dependencies
+    // Helper to create a test CollectionRunner
     fn create_test_runner() -> (CollectionRunner, Receiver<MetricsCollectionResult>) {
         let (tx, rx) = unbounded::<MetricsCollectionResult>();
 
