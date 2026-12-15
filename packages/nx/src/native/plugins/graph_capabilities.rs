@@ -1,5 +1,4 @@
 use crate::db::connection::NxDbConnection;
-use napi::bindgen_prelude::External;
 use rusqlite::params;
 use std::sync::{Arc, Mutex};
 
@@ -15,7 +14,6 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS nx_plugin_capabilities (
     has_post_tasks_execution   INTEGER NOT NULL
 );";
 
-#[napi(object)]
 #[derive(Clone, Debug)]
 pub struct CachedPluginCapabilities {
     pub create_nodes_pattern: Option<String>,
@@ -25,20 +23,13 @@ pub struct CachedPluginCapabilities {
     pub has_post_tasks_execution: bool,
 }
 
-#[napi]
 pub struct NxPluginCapabilities {
     db: Arc<Mutex<NxDbConnection>>,
 }
 
-#[napi]
 impl NxPluginCapabilities {
-    #[napi(constructor)]
-    pub fn new(
-        #[napi(ts_arg_type = "ExternalObject<NxDbConnection>")] db: &External<
-            Arc<Mutex<NxDbConnection>>,
-        >,
-    ) -> anyhow::Result<Self> {
-        let service = Self { db: Arc::clone(db) };
+    pub fn new(db: Arc<Mutex<NxDbConnection>>) -> anyhow::Result<Self> {
+        let service = Self { db };
         {
             let db = service.db.lock().unwrap();
             db.execute_batch(SCHEMA)?;
@@ -46,7 +37,6 @@ impl NxPluginCapabilities {
         Ok(service)
     }
 
-    #[napi]
     pub fn record(
         &self,
         computed_at: i64,
@@ -79,8 +69,7 @@ impl NxPluginCapabilities {
     }
 
     /// The capabilities recorded with the graph computed at `computed_at`, or
-    /// null when what is recorded belongs to another build or nothing is.
-    #[napi]
+    /// `None` when what is recorded belongs to another build or nothing is.
     pub fn get(&self, computed_at: i64) -> anyhow::Result<Option<Vec<CachedPluginCapabilities>>> {
         let db = self.db.lock().unwrap();
         let mut query = db.prepare(

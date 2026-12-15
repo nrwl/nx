@@ -19,7 +19,6 @@ use swc_ecma_lexer::token::Word::{Ident, Keyword};
 use swc_ecma_lexer::token::{BinOpToken, Token, TokenAndSpan};
 use swc_ecma_lexer::{StringInput, Syntax, TsSyntax};
 
-#[napi]
 #[derive(Debug)]
 pub struct ImportResult {
     pub file: String,
@@ -773,8 +772,7 @@ fn process_file(
     }))
 }
 
-#[napi]
-fn find_imports(
+pub fn find_imports(
     project_file_map: HashMap<String, Vec<String>>,
 ) -> anyhow::Result<Vec<ImportResult>> {
     let files_to_process: Vec<(&String, &String)> = project_file_map

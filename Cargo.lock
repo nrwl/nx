@@ -2615,6 +2615,7 @@ dependencies = [
 name = "nx"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "napi",
  "napi-build",
  "napi-derive",
