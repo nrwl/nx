@@ -281,7 +281,6 @@ mod always_tests {
         ultracache_configurations, ultracache_configurations_imported,
     };
     use crate::types::NxJson;
-    use napi::bindgen_prelude::External;
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -387,15 +386,12 @@ mod always_tests {
                 .extend(deps.iter().map(|d| d.to_string()));
         }
         HashPlanner::new(
-            NxJson {
-                named_inputs: None,
-                max_cache_size: None,
-            },
-            &External::new(Arc::new(HashingProjectGraph {
+            NxJson { named_inputs: None, max_cache_size: None },
+            &Arc::new(HashingProjectGraph {
                 nodes,
                 dependencies,
                 external_nodes: HashMap::new(),
-            })),
+            }),
         )
     }
 

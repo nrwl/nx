@@ -3,6 +3,10 @@
 #[macro_use]
 extern crate napi_derive;
 
+pub mod project_graph;
+pub mod tasks;
+pub mod ultracache;
+
 // Windows excluded: tikv-jemalloc-sys fails to build with MSVC.
 // Track https://github.com/tikv/jemallocator/pull/99
 #[cfg(any(target_os = "linux", target_os = "macos"))]
