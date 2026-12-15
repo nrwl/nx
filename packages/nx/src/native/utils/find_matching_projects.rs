@@ -62,19 +62,34 @@ impl ProjectPatternType {
     }
 }
 
-/// `findMatchingProjects` in utils/find-matching-projects.ts. Matches keep
-/// the order they were first selected in.
+/// Which rules a pattern is read by.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MatchRules {
+    /// The task hasher's: a name matches exactly or as a glob, and a leading
+    /// exclusion starts from an empty selection. `unmatchedProjectPatterns`
+    /// reports patterns by these rules.
+    Hasher,
+    /// `findMatchingProjects` in utils/find-matching-projects.ts, which graph
+    /// construction uses: an unlabeled name also matches whole words
+    /// case-insensitively, a leading exclusion narrows every project, and
+    /// empty and `nx-cloud:` patterns are skipped.
+    TypeScript,
+}
+
+/// The projects `patterns` select. Matches keep the order they were first
+/// selected in.
 pub fn find_matching_projects<'a, P: MatchableProjects>(
     patterns: &[&str],
     projects: &'a P,
+    rules: MatchRules,
 ) -> anyhow::Result<Vec<&'a str>> {
-    if patterns.iter().all(|p| p.is_empty()) {
+    let typescript = rules == MatchRules::TypeScript;
+    if patterns.is_empty() || (typescript && patterns.iter().all(|p| p.is_empty())) {
         return Ok(vec![]);
     }
 
-    // A leading exclusion narrows every project, not an empty selection.
     let mut patterns = patterns.to_vec();
-    if patterns[0].starts_with('!') {
+    if typescript && patterns[0].starts_with('!') {
         patterns.insert(0, "*");
     }
 
@@ -82,7 +97,7 @@ pub fn find_matching_projects<'a, P: MatchableProjects>(
     let mut matched: IndexSet<&'a str> = IndexSet::new();
 
     for string_pattern in patterns {
-        if string_pattern.is_empty() || string_pattern.starts_with("nx-cloud:") {
+        if typescript && (string_pattern.is_empty() || string_pattern.starts_with("nx-cloud:")) {
             continue;
         }
         if string_pattern != "*"
@@ -101,9 +116,13 @@ pub fn find_matching_projects<'a, P: MatchableProjects>(
             continue;
         }
         match pattern.pattern_type {
-            ProjectPatternType::Name => {
-                add_matching_projects_by_name(&project_names, projects, &pattern, &mut matched)
-            }
+            ProjectPatternType::Name => add_matching_projects_by_name(
+                &project_names,
+                projects,
+                &pattern,
+                rules,
+                &mut matched,
+            ),
             ProjectPatternType::Tag => {
                 add_matching_projects_by_tag(&project_names, projects, &pattern, &mut matched)
             }
@@ -112,7 +131,13 @@ pub fn find_matching_projects<'a, P: MatchableProjects>(
             }
             ProjectPatternType::Unlabeled => {
                 let original_size = matched.len();
-                add_matching_projects_by_name(&project_names, projects, &pattern, &mut matched);
+                add_matching_projects_by_name(
+                    &project_names,
+                    projects,
+                    &pattern,
+                    rules,
+                    &mut matched,
+                );
                 if matched.len() != original_size {
                     continue;
                 }
@@ -137,7 +162,7 @@ pub fn find_unmatched_patterns<'a>(
 ) -> anyhow::Result<Vec<&'a str>> {
     let mut unmatched = vec![];
     for pattern in patterns.iter().filter(|p| !p.starts_with('!')) {
-        if find_matching_projects(&[*pattern], project_graph)?.is_empty() {
+        if find_matching_projects(&[*pattern], project_graph, MatchRules::Hasher)?.is_empty() {
             unmatched.push(*pattern);
         }
     }
@@ -203,6 +228,7 @@ fn add_matching_projects_by_name<'a, P: MatchableProjects>(
     project_names: &[&'a str],
     projects: &'a P,
     pattern: &ProjectPattern,
+    rules: MatchRules,
     matched: &mut IndexSet<&'a str>,
 ) {
     if let Some(name) = projects.key(pattern.value) {
@@ -210,7 +236,7 @@ fn add_matching_projects_by_name<'a, P: MatchableProjects>(
         return;
     }
 
-    if !is_glob_pattern(pattern.value) {
+    if rules == MatchRules::TypeScript && !is_glob_pattern(pattern.value) {
         let Ok(value) = RegexBuilder::new(&regex::escape(pattern.value))
             .case_insensitive(true)
             .build()
@@ -340,7 +366,11 @@ mod tests {
     }
 
     fn matching(patterns: &[&str], graph: &HashingProjectGraph) -> Vec<String> {
-        let mut found: Vec<String> = find_matching_projects(patterns, graph)
+        matching_by(patterns, graph, MatchRules::TypeScript)
+    }
+
+    fn matching_by(patterns: &[&str], graph: &HashingProjectGraph, rules: MatchRules) -> Vec<String> {
+        let mut found: Vec<String> = find_matching_projects(patterns, graph, rules)
             .unwrap()
             .into_iter()
             .map(String::from)
@@ -399,6 +429,23 @@ mod tests {
         assert_eq!(matching(&["foo"], &graph), ["foo"]);
         assert_eq!(matching(&["bar"], &graph), ["foo_bar"]);
         assert_eq!(matching(&["core"], &graph), ["Foo.Core"]);
+    }
+
+    #[test]
+    fn the_hasher_matches_names_exactly_and_a_leading_exclusion_selects_nothing() {
+        let graph = graph(&[
+            ("@acme/shop-ui", "libs/shop-ui", &[]),
+            ("shop-api", "apps/shop-api", &["x"]),
+        ]);
+        let hasher = |patterns: &[&str]| matching_by(patterns, &graph, MatchRules::Hasher);
+        assert!(hasher(&["shop-ui"]).is_empty());
+        assert!(hasher(&["Shop-API"]).is_empty());
+        assert_eq!(hasher(&["shop-*"]), ["shop-api"]);
+        assert!(hasher(&["!tag:x"]).is_empty());
+        assert_eq!(
+            find_unmatched_patterns(&["shop-ui", "shop-api"], &graph).unwrap(),
+            ["shop-ui"]
+        );
     }
 
     #[test]
