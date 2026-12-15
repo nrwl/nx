@@ -119,7 +119,9 @@ export class NativeDaemonClient implements DaemonClient {
         nxVersion,
         isPluginWorker: !!global.NX_PLUGIN_WORKER,
         daemonScript: join(__dirname, '../server/start.js'),
-        nativeDaemon: global.NX_PLUGIN_WORKER ? undefined : nativeDaemonLaunch(),
+        nativeDaemon: global.NX_PLUGIN_WORKER
+          ? undefined
+          : nativeDaemonLaunch(),
         // A plugin worker never starts a daemon.
         nodeArgs: global.NX_PLUGIN_WORKER
           ? []
