@@ -420,6 +420,22 @@ export function updateProjectFiles(
   );
 }
 
+/** `updateProjectFiles` that leaves the files in Rust. */
+export function updateProjectFileReferences(
+  projectRootMappings: Record<string, string>,
+  rustReferences: NxWorkspaceFilesExternals,
+  updatedFiles: Record<string, string>,
+  deletedFiles: string[]
+) {
+  return workspaceContext?.updateProjectFileReferences(
+    projectRootMappings,
+    rustReferences.projectFiles,
+    rustReferences.globalFiles,
+    updatedFiles,
+    deletedFiles
+  );
+}
+
 /**
  * Waits for the walk behind the context without holding the event loop. The
  * native readers block the calling thread until the files exist, so the async
