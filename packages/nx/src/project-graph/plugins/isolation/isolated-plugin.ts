@@ -6,6 +6,7 @@ import path = require('path');
 
 import type { PluginConfiguration } from '../../../config/nx-json';
 import type { ProjectGraph } from '../../../config/project-graph';
+import type { PluginWorkerTemplate } from '../../../native';
 import {
   getLiveClientBerryEnv,
   withTrustedBerryBinFolders,
@@ -754,25 +755,12 @@ export function pluginWorkerSpawn(
   pluginPath: string,
   shouldRegisterTSTranspiler: boolean
 ): PluginWorkerSpawn {
-  const isWorkerTypescript = path.extname(__filename) === '.ts';
-  const workerPath = path.join(
-    __dirname,
-    isWorkerTypescript ? 'plugin-worker.ts' : 'plugin-worker.js'
+  const { args, socketArg, ...template } = pluginWorkerTemplate(
+    name,
+    root,
+    pluginPath,
+    shouldRegisterTSTranspiler
   );
-
-  const env = withTrustedBerryBinFolders({
-    ...process.env,
-    ...getLiveClientBerryEnv(),
-    ...(isWorkerTypescript
-      ? {
-          SWC_NODE_PROJECT: path.join(
-            __dirname,
-            '../../../../tsconfig.lib.json'
-          ),
-        }
-      : {}),
-  });
-
   // Keep the host pid readable for diagnostics, the counter collision-free
   // within this process, and entropy for a reused pid across process runs. The
   // suffix is a base36 counter plus four random bytes: eleven characters after
@@ -781,27 +769,67 @@ export function pluginWorkerSpawn(
   // keeps the socket path inside the 95-character budget `assertValidSocketPath`
   // enforces.
   const socketPath = getPluginOsSocketPath(getPluginWorkerSocketId());
+  return {
+    ...template,
+    args: [...args.slice(0, socketArg), socketPath, ...args.slice(socketArg)],
+    socketPath,
+  };
+}
 
+/** The worker's environment as a spawn now would set it. */
+export function pluginWorkerEnv(): Record<string, string> {
+  return definedEnv(
+    withTrustedBerryBinFolders({
+      ...process.env,
+      ...getLiveClientBerryEnv(),
+      ...(isWorkerTypescript()
+        ? {
+            SWC_NODE_PROJECT: path.join(
+              __dirname,
+              '../../../../tsconfig.lib.json'
+            ),
+          }
+        : {}),
+    })
+  );
+}
+
+function isWorkerTypescript(): boolean {
+  return path.extname(__filename) === '.ts';
+}
+
+export function pluginWorkerTemplate(
+  name: string,
+  root: string,
+  pluginPath: string,
+  shouldRegisterTSTranspiler: boolean
+): PluginWorkerTemplate {
+  const workerPath = path.join(
+    __dirname,
+    isWorkerTypescript() ? 'plugin-worker.ts' : 'plugin-worker.js'
+  );
+  const nodeArgs = [
+    // Spawn the worker with the same resolve conditions Nx uses for plugin
+    // entries so the plugin's transitive workspace imports resolve to source.
+    ...getPluginResolveConditionNodeArgs(),
+    // swc transpiles without type-checking: ~7x faster to boot, and this is
+    // paid once per worker spawn.
+    //
+    // Resolve the register hook to an absolute path: the worker is spawned
+    // with `cwd: root` (the workspace root), and node resolves a bare
+    // `--require` specifier relative to the child's cwd. A workspace root
+    // without a hoisted `node_modules/@swc-node/register` (e.g. temp/virtual
+    // test workspaces) would otherwise fail with "Cannot find module
+    // '@swc-node/register'" and the worker would exit before connecting.
+    ...(isWorkerTypescript()
+      ? ['--require', require.resolve('@swc-node/register')]
+      : []),
+    workerPath,
+  ];
   return {
     program: process.execPath,
     args: [
-      // Spawn the worker with the same resolve conditions Nx uses for plugin
-      // entries so the plugin's transitive workspace imports resolve to source.
-      ...getPluginResolveConditionNodeArgs(),
-      // swc transpiles without type-checking: ~7x faster to boot, and this is
-      // paid once per worker spawn.
-      //
-      // Resolve the register hook to an absolute path: the worker is spawned
-      // with `cwd: root` (the workspace root), and node resolves a bare
-      // `--require` specifier relative to the child's cwd. A workspace root
-      // without a hoisted `node_modules/@swc-node/register` (e.g. temp/virtual
-      // test workspaces) would otherwise fail with "Cannot find module
-      // '@swc-node/register'" and the worker would exit before connecting.
-      ...(isWorkerTypescript
-        ? ['--require', require.resolve('@swc-node/register')]
-        : []),
-      workerPath,
-      socketPath,
+      ...nodeArgs,
       name,
       // The host's root. The worker validates against this rather than re-resolving,
       // so the two agree by construction.
@@ -815,9 +843,9 @@ export function pluginWorkerSpawn(
       pluginPath,
       shouldRegisterTSTranspiler ? '1' : '0',
     ],
-    socketPath,
+    socketArg: nodeArgs.length,
     cwd: root,
-    env: definedEnv(env),
+    env: pluginWorkerEnv(),
   };
 }
 

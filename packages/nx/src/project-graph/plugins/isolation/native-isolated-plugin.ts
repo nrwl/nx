@@ -1,5 +1,6 @@
 import type { PluginConfiguration } from '../../../config/nx-json';
 import { sandboxSocketHint } from '../../../daemon/sandbox-socket-hint';
+import { getPluginOsSocketPath } from '../../../daemon/socket-utils';
 import {
   NativePluginWorkerHost,
   PluginHostErrorCode,
@@ -15,11 +16,12 @@ import { resolveNxPlugin } from '../resolve-plugin';
 import { stubTerminalOutputs } from '../task-results-stub';
 import type { IsolatedNxPlugin } from './isolated-nx-plugin';
 import {
+  getPluginWorkerSocketId,
   handlePluginWorkerNotification,
   markWorkerStartupFailure,
-  pluginWorkerSpawn,
+  pluginWorkerEnv,
+  pluginWorkerTemplate,
   registerPluginWorkerMetrics,
-  type PluginWorkerSpawn,
 } from './isolated-plugin';
 import type { Hook, Phase } from './plugin-lifecycle-manager';
 
@@ -48,6 +50,9 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
     const moduleName = typeof plugin === 'string' ? plugin : plugin.plugin;
     const { name, pluginPath, shouldRegisterTSTranspiler } =
       await resolveNxPlugin(moduleName, root, getNxRequirePaths(root));
+    // The host resolves each worker's socket itself. Resolving one here
+    // throws for a refused NX_SOCKET_DIR and warns once about a fallback.
+    getPluginOsSocketPath(getPluginWorkerSocketId());
 
     const instance = new NativeIsolatedPlugin(
       plugin,
@@ -59,7 +64,7 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
     );
     const loadSentAt = performance.now();
     try {
-      instance.setupHooks(await instance.host.load(instance.workerSpawn()));
+      instance.setupHooks(await instance.host.load());
     } catch (e) {
       throw toPluginError(e);
     } finally {
@@ -73,10 +78,10 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
 
   private constructor(
     plugin: PluginConfiguration,
-    private readonly root: string,
+    root: string,
     name: string,
-    private readonly pluginPath: string,
-    private readonly shouldRegisterTSTranspiler: boolean,
+    pluginPath: string,
+    shouldRegisterTSTranspiler: boolean,
     public readonly index?: number
   ) {
     this.name = name;
@@ -88,6 +93,12 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
         pluginPath,
         shouldRegisterTSTranspiler,
         workspaceRoot,
+        worker: pluginWorkerTemplate(
+          name,
+          root,
+          pluginPath,
+          shouldRegisterTSTranspiler
+        ),
       },
       (log) =>
         handlePluginWorkerNotification({
@@ -114,20 +125,6 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
     };
   }
 
-  /** A fresh spawn when the host has no worker up to answer the next call. */
-  private respawn(): PluginWorkerSpawn | undefined {
-    return this.host.alive ? undefined : this.workerSpawn();
-  }
-
-  private workerSpawn(): PluginWorkerSpawn {
-    return pluginWorkerSpawn(
-      this.name,
-      this.root,
-      this.pluginPath,
-      this.shouldRegisterTSTranspiler
-    );
-  }
-
   private setupHooks(loaded: PluginWorkerLoadResult): void {
     const self = this as {
       -readonly [K in keyof NativeIsolatedPlugin]: NativeIsolatedPlugin[K];
@@ -141,53 +138,39 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
         loaded.createNodesPattern,
         (configFiles, context, options) =>
           this.hook(
-            (spawn) =>
-              this.host.createNodes(configFiles, context, options, spawn),
+            () => this.host.createNodes(configFiles, context, options),
             []
           ),
       ];
     }
     if (loaded.hasCreateDependencies) {
       self.createDependencies = (context) =>
-        this.hook((spawn) => this.host.createDependencies(context, spawn), []);
+        this.hook(() => this.host.createDependencies(context), []);
     }
     if (loaded.hasCreateMetadata) {
       self.createMetadata = (graph, context) =>
-        this.hook(
-          (spawn) => this.host.createMetadata(graph, context, spawn),
-          {}
-        );
+        this.hook(() => this.host.createMetadata(graph, context), {});
     }
     if (loaded.hasPreTasksExecution) {
       self.preTasksExecution = (context) =>
-        this.hook((spawn) => this.host.preTasksExecution(context, spawn), {});
+        this.hook(() => this.host.preTasksExecution(context), {});
     }
     if (loaded.hasPostTasksExecution) {
       self.postTasksExecution = (context) =>
         this.hook(
-          (spawn) =>
-            this.host.postTasksExecution(stubTerminalOutputs(context), spawn),
+          () => this.host.postTasksExecution(stubTerminalOutputs(context)),
           undefined
         );
     }
   }
 
-  /**
-   * A `null` result is a hook the worker withdrew on a respawn. A worker that
-   * stopped after `respawn` saw it up is asked for once more, with a spawn.
-   */
+  /** A `null` result is a hook the worker withdrew on a respawn. */
   private async hook<T>(
-    send: (spawn: PluginWorkerSpawn | undefined) => Promise<T | null>,
+    send: () => Promise<T | null>,
     withdrawn: T
   ): Promise<T> {
     try {
-      const result = await send(this.respawn()).catch((e) => {
-        if (e?.code !== PluginHostErrorCode.PluginWorkerNeedsSpawn) {
-          throw e;
-        }
-        return send(this.workerSpawn());
-      });
-      return result ?? withdrawn;
+      return (await send()) ?? withdrawn;
     } catch (e) {
       throw toPluginError(e);
     }
@@ -195,7 +178,9 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
 
   async setWorkerEnv(env: Record<string, string>): Promise<void> {
     try {
-      await this.host.setWorkerEnv(env);
+      // A worker started later inherits the daemon's updated environment,
+      // as one the TS host starts does.
+      await this.host.setWorkerEnv(env, pluginWorkerEnv());
     } catch (e) {
       throw toPluginError(e);
     }

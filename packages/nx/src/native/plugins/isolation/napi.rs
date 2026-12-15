@@ -8,12 +8,13 @@ use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use super::error::{Failure, PluginHostError, PluginHostErrorCode};
 use super::host::{
     LogHandler, MESSAGE_TIMEOUT, NO_TIMEOUT, OutputHandler, OutputStream, PluginHost,
-    PluginHostHooks, PluginHostOptions, SpawnedHandler, WorkerSpawn,
+    PluginHostHooks, PluginHostOptions, SpawnedHandler, WorkerTemplate,
 };
 use super::lifecycle::{PluginHook, PluginPhase};
 use super::messages::{
@@ -28,6 +29,7 @@ use crate::native::models::plugins::{
     CreateDependenciesContext, CreateMetadataContext, CreateNodesContext, PreTasksExecutionContext,
     ProjectsMetadata, RawProjectGraphDependency,
 };
+use crate::native::utils::socket_path::plugin_socket_path;
 use indexmap::IndexMap;
 
 // Long enough to bridge two hook calls of one command, such as resolving a
@@ -52,29 +54,19 @@ pub struct NativePluginWorkerHostOptions {
     #[napi(js_name = "shouldRegisterTSTranspiler")]
     pub should_register_ts_transpiler: bool,
     pub workspace_root: String,
+    pub worker: PluginWorkerTemplate,
 }
 
-/// How to start a worker: the command, the socket it will listen on, and the
-/// environment it inherits.
+/// How to start a worker. The host puts each worker's socket path into
+/// `args` at `socketArg`.
 #[napi(object, object_to_js = false)]
-pub struct PluginWorkerSpawn {
+pub struct PluginWorkerTemplate {
     pub program: String,
     pub args: Vec<String>,
-    pub socket_path: String,
+    pub socket_arg: u32,
     pub cwd: String,
+    /// What the first worker inherits, until `setWorkerEnv` replaces it.
     pub env: HashMap<String, String>,
-}
-
-impl From<PluginWorkerSpawn> for WorkerSpawn {
-    fn from(spawn: PluginWorkerSpawn) -> Self {
-        Self {
-            program: spawn.program,
-            args: spawn.args,
-            socket_path: spawn.socket_path.into(),
-            cwd: spawn.cwd.into(),
-            env: spawn.env,
-        }
-    }
 }
 
 #[napi(object, object_from_js = false)]
@@ -104,7 +96,7 @@ impl NativePluginWorkerHost {
     /// The environment is read here, on the JS thread.
     #[napi(constructor)]
     pub fn new(
-        options: NativePluginWorkerHostOptions,
+        mut options: NativePluginWorkerHostOptions,
         #[napi(ts_arg_type = "(log: PluginWorkerLog) => void")] on_log: Option<
             Weak<PluginWorkerLog>,
         >,
@@ -113,6 +105,7 @@ impl NativePluginWorkerHost {
         >,
         #[napi(ts_arg_type = "(pid: number) => void")] on_spawned: Option<Weak<u32>>,
     ) -> Self {
+        let spawn_env = std::mem::take(&mut options.worker.env);
         let no_timeouts = env_is_true("NX_PLUGIN_NO_TIMEOUTS");
         let hooks = PluginHostHooks {
             on_log: on_log.map(|callback| {
@@ -152,6 +145,13 @@ impl NativePluginWorkerHost {
                 }) as SpawnedHandler
             }),
         };
+        let worker = WorkerTemplate {
+            program: options.worker.program,
+            args: options.worker.args,
+            socket_arg: options.worker.socket_arg as usize,
+            cwd: options.worker.cwd.into(),
+        };
+        let workspace_root = options.workspace_root.clone();
         let options = PluginHostOptions {
             name: options.name,
             plugin: options.plugin.0,
@@ -166,14 +166,15 @@ impl NativePluginWorkerHost {
             },
             max_message_size: max_message_size(),
             shutdown_grace: SHUTDOWN_GRACE,
+            worker,
+            socket_path: Arc::new(move || plugin_socket_path(&workspace_root, socket_id())),
         };
         Self {
-            host: PluginHost::new(options, hooks),
+            host: PluginHost::new(options, hooks, spawn_env),
         }
     }
 
-    /// Whether a worker is up. A hook call on a host that is not up needs a
-    /// spawn to restart it with.
+    /// Whether a worker is up. A hook call on a host that is not up starts one.
     #[napi(getter)]
     pub fn alive(&self) -> bool {
         self.host.alive()
@@ -185,8 +186,8 @@ impl NativePluginWorkerHost {
     }
 
     #[napi(ts_return_type = "Promise<PluginWorkerLoadResult>")]
-    pub async fn load(&self, spawn: PluginWorkerSpawn) -> Result<Reply<PluginWorkerLoadResult>> {
-        Ok(Reply(self.host.load(spawn.into()).await))
+    pub async fn load(&self) -> Result<Reply<PluginWorkerLoadResult>> {
+        Ok(Reply(self.host.load().await))
     }
 
     #[napi(
@@ -198,12 +199,11 @@ impl NativePluginWorkerHost {
         #[napi(ts_arg_type = "import('../project-graph/plugins/public-api').CreateNodesContext")]
         context: Js<CreateNodesContext>,
         options: Option<PluginHookCallOptions>,
-        spawn: Option<PluginWorkerSpawn>,
     ) -> Result<Reply<Option<Js<CreateNodesResults>>>> {
         let standalone = options.and_then(|o| o.standalone).unwrap_or(false);
         let result = self
             .host
-            .create_nodes(config_files, context.0, standalone, spawn.map(Into::into))
+            .create_nodes(config_files, context.0, standalone)
             .await;
         Ok(Reply(result.map(|r| r.map(Js))))
     }
@@ -217,12 +217,8 @@ impl NativePluginWorkerHost {
             ts_arg_type = "import('../project-graph/plugins/public-api').CreateDependenciesContext"
         )]
         context: Js<CreateDependenciesContext>,
-        spawn: Option<PluginWorkerSpawn>,
     ) -> Result<Reply<Option<Js<Vec<RawProjectGraphDependency>>>>> {
-        let result = self
-            .host
-            .create_dependencies(Arc::new(context.0), spawn.map(Into::into))
-            .await;
+        let result = self.host.create_dependencies(Arc::new(context.0)).await;
         Ok(Reply(result.map(|r| r.map(Js))))
     }
 
@@ -238,11 +234,10 @@ impl NativePluginWorkerHost {
             ts_arg_type = "import('../project-graph/plugins/public-api').CreateMetadataContext"
         )]
         context: Js<CreateMetadataContext>,
-        spawn: Option<PluginWorkerSpawn>,
     ) -> Result<Reply<Option<Js<ProjectsMetadata>>>> {
         let result = self
             .host
-            .create_metadata(Arc::new(graph.0), context.0, spawn.map(Into::into))
+            .create_metadata(Arc::new(graph.0), context.0)
             .await;
         Ok(Reply(result.map(|r| r.map(Js))))
     }
@@ -254,12 +249,8 @@ impl NativePluginWorkerHost {
             ts_arg_type = "import('../project-graph/plugins/public-api').PreTasksExecutionContext"
         )]
         context: Js<PreTasksExecutionContext>,
-        spawn: Option<PluginWorkerSpawn>,
     ) -> Result<Reply<Option<Js<IndexMap<String, String>>>>> {
-        let result = self
-            .host
-            .pre_tasks_execution(context.0, spawn.map(Into::into))
-            .await;
+        let result = self.host.pre_tasks_execution(context.0).await;
         Ok(Reply(result.map(|r| r.map(Js))))
     }
 
@@ -270,19 +261,20 @@ impl NativePluginWorkerHost {
             ts_arg_type = "import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext"
         )]
         context: Js<MaybeStubbedPostTasksExecutionContext>,
-        spawn: Option<PluginWorkerSpawn>,
     ) -> Result<Reply<()>> {
-        let result = self
-            .host
-            .post_tasks_execution(context.0, spawn.map(Into::into))
-            .await;
+        let result = self.host.post_tasks_execution(context.0).await;
         Ok(Reply(result))
     }
 
-    /// Resolves without sending when no worker is running to take it.
+    /// Sends `env` to a running worker, and starts the next worker with
+    /// `spawnEnv`. Resolves without sending when no worker is running.
     #[napi(ts_return_type = "Promise<void>")]
-    pub async fn set_worker_env(&self, env: HashMap<String, String>) -> Result<Reply<()>> {
-        Ok(Reply(self.host.set_worker_env(env).await))
+    pub async fn set_worker_env(
+        &self,
+        env: HashMap<String, String>,
+        spawn_env: HashMap<String, String>,
+    ) -> Result<Reply<()>> {
+        Ok(Reply(self.host.set_worker_env(env, spawn_env).await))
     }
 
     #[napi]
@@ -304,6 +296,29 @@ impl NativePluginWorkerHost {
     pub fn shutdown(&self) {
         self.host.shutdown();
     }
+}
+
+/// The pid for diagnostics, a counter so ids never repeat in this process,
+/// and random bytes for a pid reused across runs.
+fn socket_id() -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let random = u32::from_be_bytes(rand::random());
+    format!("{}-{}-{random:08x}", std::process::id(), base36(counter))
+}
+
+fn base36(mut n: u64) -> String {
+    const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let mut digits = Vec::new();
+    loop {
+        digits.push(DIGITS[(n % 36) as usize]);
+        n /= 36;
+        if n == 0 {
+            break;
+        }
+    }
+    digits.reverse();
+    String::from_utf8(digits).expect("ASCII digits")
 }
 
 fn env_is_true(name: &str) -> bool {

@@ -8,7 +8,7 @@ import {
   type PluginWorkerOutput,
 } from '../../../native';
 import type { IsolatedNxPlugin } from './isolated-nx-plugin';
-import { IsolatedPlugin, type PluginWorkerSpawn } from './isolated-plugin';
+import { IsolatedPlugin } from './isolated-plugin';
 import { NativeIsolatedPlugin } from './native-isolated-plugin';
 
 const fakeWorker = join(__dirname, '__fixtures__', 'fake-plugin-worker.js');
@@ -18,7 +18,6 @@ const swcRegister = require.resolve('@swc-node/register');
 // directions and only the socket carries JSON.
 describe('native plugin worker host binding', () => {
   let dir: string;
-  let workers = 0;
   let hosts: NativePluginWorkerHost[];
 
   beforeEach(() => {
@@ -33,7 +32,8 @@ describe('native plugin worker host binding', () => {
 
   function host(
     onLog?: (log: PluginWorkerLog) => void,
-    onOutput?: (output: PluginWorkerOutput) => void
+    onOutput?: (output: PluginWorkerOutput) => void,
+    args = ['--require', swcRegister, fakeWorker]
   ) {
     const created = new NativePluginWorkerHost(
       {
@@ -43,28 +43,22 @@ describe('native plugin worker host binding', () => {
         pluginPath: fakeWorker,
         shouldRegisterTSTranspiler: false,
         workspaceRoot: dir,
+        worker: {
+          program: process.execPath,
+          args,
+          socketArg: args.length,
+          cwd: dir,
+          env: {
+            PATH: process.env.PATH ?? '',
+            SWC_NODE_PROJECT: join(__dirname, '../../../../tsconfig.lib.json'),
+          },
+        },
       },
       onLog,
       onOutput
     );
     hosts.push(created);
     return created;
-  }
-
-  function spawn(
-    args = ['--require', swcRegister, fakeWorker]
-  ): PluginWorkerSpawn {
-    const socketPath = join(dir, `worker-${workers++}.sock`);
-    return {
-      program: process.execPath,
-      args: [...args, socketPath],
-      socketPath,
-      cwd: dir,
-      env: {
-        PATH: process.env.PATH ?? '',
-        SWC_NODE_PROJECT: join(__dirname, '../../../../tsconfig.lib.json'),
-      },
-    };
   }
 
   const nxJsonConfiguration = {
@@ -79,7 +73,7 @@ describe('native plugin worker host binding', () => {
 
   it('passes typed contexts and results through as values', async () => {
     const native = host();
-    const loaded = await native.load(spawn());
+    const loaded = await native.load();
     expect(loaded).toMatchObject({
       name: 'fake-plugin',
       createNodesPattern: '**/project.json',
@@ -108,7 +102,7 @@ describe('native plugin worker host binding', () => {
 
   it("rejects with the error value a plugin's hook threw", async () => {
     const native = host();
-    await native.load(spawn());
+    await native.load();
 
     await expect(
       native.preTasksExecution(preTasksContext('--fail=boom'))
@@ -122,7 +116,7 @@ describe('native plugin worker host binding', () => {
       (log) => logs.push(log),
       (o) => output.push(`${o.stream}:${o.chunk.toString()}`)
     );
-    await native.load(spawn());
+    await native.load();
     await native.preTasksExecution(preTasksContext('--log=careful'));
     await new Promise((resolve) => setTimeout(resolve, 50));
 
@@ -131,10 +125,8 @@ describe('native plugin worker host binding', () => {
   });
 
   it('reports a worker that exits before connecting', async () => {
-    const native = host();
-    const error = await native
-      .load(spawn(['-e', 'process.exit(78)']))
-      .catch((e) => e);
+    const native = host(undefined, undefined, ['-e', 'process.exit(78)']);
+    const error = await native.load().catch((e) => e);
 
     expect(error).toBeInstanceOf(Error);
     expect(error.code).toBe(
@@ -146,19 +138,14 @@ describe('native plugin worker host binding', () => {
     );
   });
 
-  it('asks for a spawn to restart a stopped worker, and restarts with it', async () => {
+  it('restarts a stopped worker on the next call', async () => {
     const native = host();
-    await native.load(spawn());
+    await native.load();
     const first = native.pid;
     native.shutdown();
     expect(native.alive).toBe(false);
 
-    const refused = await native
-      .preTasksExecution(preTasksContext())
-      .catch((e) => e);
-    expect(refused.code).toBe(PluginHostErrorCode.PluginWorkerNeedsSpawn);
-
-    await native.preTasksExecution(preTasksContext(), spawn());
+    await native.preTasksExecution(preTasksContext());
     expect(native.alive).toBe(true);
     expect(native.pid).not.toBe(first);
   });

@@ -230,20 +230,20 @@ export declare class NativeDaemonSubscription {
 export declare class NativePluginWorkerHost {
   /** The environment is read here, on the JS thread. */
   constructor(options: NativePluginWorkerHostOptions, onLog?: (log: PluginWorkerLog) => void, onOutput?: (output: PluginWorkerOutput) => void, onSpawned?: (pid: number) => void)
-  /**
-   * Whether a worker is up. A hook call on a host that is not up needs a
-   * spawn to restart it with.
-   */
+  /** Whether a worker is up. A hook call on a host that is not up starts one. */
   get alive(): boolean
   get pid(): number | null
-  load(spawn: PluginWorkerSpawn): Promise<PluginWorkerLoadResult>
-  createNodes(configFiles: Array<string>, context: import('../project-graph/plugins/public-api').CreateNodesContext, options?: PluginHookCallOptions | undefined | null, spawn?: PluginWorkerSpawn | undefined | null): Promise<Array<readonly [plugin: string, file: string, result: import('../project-graph/plugins/public-api').CreateNodesResult]> | null>
-  createDependencies(context: import('../project-graph/plugins/public-api').CreateDependenciesContext, spawn?: PluginWorkerSpawn | undefined | null): Promise<Array<import('../project-graph/project-graph-builder').RawProjectGraphDependency> | null>
-  createMetadata(graph: import('../config/project-graph').ProjectGraph, context: import('../project-graph/plugins/public-api').CreateMetadataContext, spawn?: PluginWorkerSpawn | undefined | null): Promise<import('../project-graph/plugins/public-api').ProjectsMetadata | null>
-  preTasksExecution(context: import('../project-graph/plugins/public-api').PreTasksExecutionContext, spawn?: PluginWorkerSpawn | undefined | null): Promise<Record<string, string> | null>
-  postTasksExecution(context: import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext, spawn?: PluginWorkerSpawn | undefined | null): Promise<void>
-  /** Resolves without sending when no worker is running to take it. */
-  setWorkerEnv(env: Record<string, string>): Promise<void>
+  load(): Promise<PluginWorkerLoadResult>
+  createNodes(configFiles: Array<string>, context: import('../project-graph/plugins/public-api').CreateNodesContext, options?: PluginHookCallOptions | undefined | null): Promise<Array<readonly [plugin: string, file: string, result: import('../project-graph/plugins/public-api').CreateNodesResult]> | null>
+  createDependencies(context: import('../project-graph/plugins/public-api').CreateDependenciesContext): Promise<Array<import('../project-graph/project-graph-builder').RawProjectGraphDependency> | null>
+  createMetadata(graph: import('../config/project-graph').ProjectGraph, context: import('../project-graph/plugins/public-api').CreateMetadataContext): Promise<import('../project-graph/plugins/public-api').ProjectsMetadata | null>
+  preTasksExecution(context: import('../project-graph/plugins/public-api').PreTasksExecutionContext): Promise<Record<string, string> | null>
+  postTasksExecution(context: import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext): Promise<void>
+  /**
+   * Sends `env` to a running worker, and starts the next worker with
+   * `spawnEnv`. Resolves without sending when no worker is running.
+   */
+  setWorkerEnv(env: Record<string, string>, spawnEnv: Record<string, string>): Promise<void>
   notifyPhaseAborted(phase: string, lastCompletedHook: string): void
   dispose(): void
   shutdown(): void
@@ -1527,6 +1527,7 @@ export interface NativePluginWorkerHostOptions {
   pluginPath: string
   shouldRegisterTSTranspiler: boolean
   workspaceRoot: string
+  worker: PluginWorkerTemplate
 }
 
 export interface NxConsoleStatusResponse {
@@ -1636,7 +1637,6 @@ export declare const enum PluginHostErrorCode {
   PluginWorkerTimeout = 'PLUGIN_WORKER_TIMEOUT',
   PluginWorkerUnexpectedResult = 'PLUGIN_WORKER_UNEXPECTED_RESULT',
   PluginWorkerNotConnected = 'PLUGIN_WORKER_NOT_CONNECTED',
-  PluginWorkerNeedsSpawn = 'PLUGIN_WORKER_NEEDS_SPAWN',
   PluginWorkerLifecycle = 'PLUGIN_WORKER_LIFECYCLE',
   PluginWorkerIo = 'PLUGIN_WORKER_IO',
 }
@@ -1684,14 +1684,15 @@ export type PluginWorkerRequest =
   | { type: 'setWorkerEnv'; payload: Record<string, string> }
 
 /**
- * How to start a worker: the command, the socket it will listen on, and the
- * environment it inherits.
+ * How to start a worker. The host puts each worker's socket path into
+ * `args` at `socketArg`.
  */
-export interface PluginWorkerSpawn {
+export interface PluginWorkerTemplate {
   program: string
   args: Array<string>
-  socketPath: string
+  socketArg: number
   cwd: string
+  /** What the first worker inherits, until `setWorkerEnv` replaces it. */
   env: Record<string, string>
 }
 
