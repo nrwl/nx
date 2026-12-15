@@ -87,14 +87,6 @@ pub fn record_ms(name: &str, duration_ms: f64) {
 /// reports only what was recorded since the first. This keeps a long-lived
 /// process (e.g. the daemon) from growing the list without bound and stops
 /// repeat calls from double-reporting the same span.
-///
-/// ```js
-/// // TypeScript
-/// import { getNativeTimings } from './native';
-/// const raw = getNativeTimings();
-/// const entries = raw ? JSON.parse(raw) : [];
-/// ```
-#[napi]
 pub fn get_native_timings() -> Option<String> {
     if !ENABLED.load(Ordering::Relaxed) {
         return None;
