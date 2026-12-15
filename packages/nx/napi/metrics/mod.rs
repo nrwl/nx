@@ -1,11 +1,15 @@
 //! The process metrics collector's JS API
 
-use anyhow::Result;
-use napi::threadsafe_function::ThreadsafeFunction;
-use napi_derive::napi;
+use std::sync::Arc;
 
-use super::collector::process_metrics;
-use super::types::{MetricsUpdate, SystemInfo};
+use anyhow::Result;
+use napi::Status;
+use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
+use nx_core::metrics::collector::process_metrics;
+
+use types::{MetricsUpdate, SystemInfo};
+
+pub mod types;
 
 /// Idempotent
 #[napi]
@@ -21,13 +25,19 @@ pub fn stop_process_metrics_collection() -> Result<bool> {
 
 #[napi(ts_args_type = "callback: (err: Error | null, event: MetricsUpdate) => void")]
 pub fn subscribe_to_process_metrics(callback: ThreadsafeFunction<MetricsUpdate>) -> Result<()> {
-    process_metrics().subscribe(callback)
+    process_metrics().subscribe(Arc::new(move |update| {
+        match callback.call(Ok(update.into()), ThreadsafeFunctionCallMode::NonBlocking) {
+            Status::Ok => Ok(()),
+            status => Err(format!("{:?}", status)),
+        }
+    }));
+    Ok(())
 }
 
 /// CPU cores and total memory, as the collector sees them
 #[napi]
 pub fn get_process_metrics_system_info() -> SystemInfo {
-    process_metrics().get_system_info()
+    process_metrics().get_system_info().into()
 }
 
 /// A subprocess of the CLI, such as a plugin worker
