@@ -432,9 +432,12 @@ impl Orchestrator {
             ));
         }
         let (tx, rx) = tokio::sync::oneshot::channel();
-        self.tasks.borrow_mut().spawn_local(async move {
+        // Boxed, so tokio's task code is compiled once and not per future
+        let task = async move {
             let _ = tx.send(f.await);
-        });
+        }
+        .boxed_local();
+        self.tasks.borrow_mut().spawn_local(task);
         self.spawned.notify_one();
         rx
     }
