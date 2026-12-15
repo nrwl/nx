@@ -6,7 +6,6 @@ use anyhow::Context;
 use crate::glob::{NxGlobSet, build_glob_set};
 
 /// The globs that decide which files a plugin's `createNodes` receives.
-#[napi(object)]
 #[derive(Debug, Clone, Default)]
 pub struct PluginGlobs {
     /// The plugin's `createNodes` pattern. Omitted, every file passes it.
