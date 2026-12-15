@@ -25,15 +25,17 @@ describe('WorkspaceContext graph engine', () => {
 
   async function engine(
     nxJson: Record<string, unknown>,
-    workerScript = fakeWorker
+    workerScript = fakeWorker,
+    writeFiles = true
   ) {
-    fs.createFilesSync({
-      'nx.json': JSON.stringify(nxJson),
-      'package.json': JSON.stringify({ name: 'root' }),
-      'apps/app/project.json': JSON.stringify({ name: 'app' }),
-      'apps/app/main.ts': 'main',
-      'libs/lib/project.json': JSON.stringify({ name: 'lib' }),
-    });
+    if (writeFiles)
+      fs.createFilesSync({
+        'nx.json': JSON.stringify(nxJson),
+        'package.json': JSON.stringify({ name: 'root' }),
+        'apps/app/project.json': JSON.stringify({ name: 'app' }),
+        'apps/app/main.ts': 'main',
+        'libs/lib/project.json': JSON.stringify({ name: 'lib' }),
+      });
     const { WorkspaceContext } = await import('../native');
     const context = new WorkspaceContext(
       fs.tempDir,
@@ -160,10 +162,11 @@ describe('WorkspaceContext graph engine', () => {
 
     // Projects keep their roots, so the build updates the last one's files.
     fs.createFileSync('apps/app/other.ts', 'other');
+    fs.removeFileSync('apps/app/main.ts');
     context.incrementalUpdate(['apps/app/other.ts'], ['apps/app/main.ts']);
     const updated = await context.buildProjectGraph(null);
-    context.resetProjectGraph();
-    const fresh = await context.buildProjectGraph(null);
+    const { context: other } = await engine(nxJson, fakeWorker, false);
+    const fresh = await other.buildProjectGraph(null);
 
     expect(updated.projectGraph).toEqual(fresh.projectGraph);
     expect(Object.keys(updated.projectGraph.nodes).sort()).toEqual([
@@ -181,6 +184,31 @@ describe('WorkspaceContext graph engine', () => {
       'apps/app/other.ts',
       'apps/app/project.json',
     ]);
+  });
+
+  it('rebuilds a watched graph when its files change', async () => {
+    const { context } = await engine({ fakeNodes: {}, fakeDependencies: [] });
+    const statuses: string[] = [];
+    context.watchProjectGraph(null, ({ status }) => statuses.push(status));
+
+    const first = await context.projectGraph();
+    fs.createFileSync('apps/app/other.ts', 'other');
+    context.incrementalUpdate(['apps/app/other.ts'], []);
+    const changed = await context.projectGraph();
+    context.invalidateProjectGraph();
+    const forced = await context.projectGraph();
+
+    expect(changed.revision).toBeGreaterThan(first.revision);
+    expect(forced.revision).toBeGreaterThan(changed.revision);
+    const { readWorkspaceFileMap } = await import('../native');
+    const { projectFiles, globalFiles } = changed.build.fileReferences;
+    expect(
+      readWorkspaceFileMap(projectFiles, globalFiles).projectFileMap.app.map(
+        (f) => f.file
+      )
+    ).toContain('apps/app/other.ts');
+    expect(statuses[0]).toBe('pending');
+    expect(statuses).toContain('updated');
   });
 
   it('fails the build when a plugin does not load', async () => {

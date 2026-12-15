@@ -14,7 +14,7 @@ use super::cache::{CacheInputs, FileMapCache, read_file_map_cache, write_file_ma
 use super::output::{GraphOutput, NativeGraphOutput};
 use super::pipeline::{
     FileChanges, GraphState, PipelineInput, PipelineOutcome, PipelinePlugin, PreviousBuild,
-    WorkspaceSnapshot, build_project_graph_from_plugins,
+    WorkspaceFileReferences, WorkspaceSnapshot, build_project_graph_from_plugins,
 };
 use super::prefetch::NativeCreateNodesPrefetch;
 use super::{GraphError, GraphHook, GraphPlugin, PluginFailure, file_map_from_workspace};
@@ -137,11 +137,11 @@ pub struct NativeProjectGraphBuild {
     #[napi(
         ts_type = "Array<import('../project-graph/build-project-graph-native').NativeConfigurationError>"
     )]
-    pub configuration_errors: Js<Vec<ConfigurationErrorOutput>>,
+    pub configuration_errors: Js<Arc<Vec<ConfigurationErrorOutput>>>,
     #[napi(
         ts_type = "Array<import('../project-graph/build-project-graph-native').NativeProjectGraphError>"
     )]
-    pub errors: Js<Vec<ErrorOutput>>,
+    pub errors: Js<Arc<Vec<ErrorOutput>>>,
 }
 
 /// Builds the project graph from the plugins up: createNodes, merging
@@ -374,34 +374,77 @@ pub(crate) fn executor_resolver(
 
 /// A pipeline outcome as JS receives it.
 pub(crate) fn build_output(outcome: PipelineOutcome) -> NativeProjectGraphBuild {
-    let file_map_cache = outcome
-        .state
-        .as_ref()
-        .and_then(|state| state.file_map_cache())
-        .map(External::new);
-    let graph = Arc::new(outcome.graph);
-    let output = GraphOutput::new(Arc::clone(&graph), Arc::new(outcome.source_maps));
-    NativeProjectGraphBuild {
-        project_graph: Js(graph),
-        output: External::new(Arc::new(output)),
-        file_references: NxWorkspaceFilesExternals {
-            project_files: External::new(outcome.file_references.project_files),
-            global_files: External::new(outcome.file_references.global_files),
-            all_workspace_files: External::new(outcome.file_references.all_workspace_files),
-            ignored_index: External::new(outcome.file_references.reader),
-        },
-        state: outcome.state.map(External::new),
-        file_map_cache,
-        configuration_errors: Js(outcome
-            .configuration_errors
-            .into_iter()
-            .map(ConfigurationErrorOutput::from)
-            .collect()),
-        errors: Js(outcome
-            .graph_errors
-            .into_iter()
-            .map(ErrorOutput::from)
-            .collect()),
+    BuiltGraph::from(outcome).output()
+}
+
+/// A finished build, which any number of callers can read.
+pub(crate) struct BuiltGraph {
+    graph: Arc<ProjectGraph>,
+    output: Arc<GraphOutput>,
+    file_references: WorkspaceFileReferences,
+    state: Option<Arc<GraphState>>,
+    configuration_errors: Arc<Vec<ConfigurationErrorOutput>>,
+    errors: Arc<Vec<ErrorOutput>>,
+}
+
+impl From<PipelineOutcome> for BuiltGraph {
+    fn from(outcome: PipelineOutcome) -> Self {
+        let graph = Arc::new(outcome.graph);
+        Self {
+            output: Arc::new(GraphOutput::new(
+                Arc::clone(&graph),
+                Arc::new(outcome.source_maps),
+            )),
+            graph,
+            file_references: outcome.file_references,
+            state: outcome.state,
+            configuration_errors: Arc::new(
+                outcome
+                    .configuration_errors
+                    .into_iter()
+                    .map(ConfigurationErrorOutput::from)
+                    .collect(),
+            ),
+            errors: Arc::new(
+                outcome
+                    .graph_errors
+                    .into_iter()
+                    .map(ErrorOutput::from)
+                    .collect(),
+            ),
+        }
+    }
+}
+
+impl BuiltGraph {
+    pub(crate) fn state(&self) -> Option<&Arc<GraphState>> {
+        self.state.as_ref()
+    }
+
+    pub(crate) fn files(&self) -> &Arc<Vec<WorkspaceFileData>> {
+        &self.file_references.all_workspace_files
+    }
+
+    pub(crate) fn output(&self) -> NativeProjectGraphBuild {
+        let files = &self.file_references;
+        NativeProjectGraphBuild {
+            project_graph: Js(Arc::clone(&self.graph)),
+            output: External::new(Arc::clone(&self.output)),
+            file_references: NxWorkspaceFilesExternals {
+                project_files: External::new(Arc::clone(&files.project_files)),
+                global_files: External::new(Arc::clone(&files.global_files)),
+                all_workspace_files: External::new(Arc::clone(&files.all_workspace_files)),
+                ignored_index: External::new(Arc::clone(&files.reader)),
+            },
+            file_map_cache: self
+                .state
+                .as_ref()
+                .and_then(|state| state.file_map_cache())
+                .map(External::new),
+            state: self.state.clone().map(External::new),
+            configuration_errors: Js(Arc::clone(&self.configuration_errors)),
+            errors: Js(Arc::clone(&self.errors)),
+        }
     }
 }
 

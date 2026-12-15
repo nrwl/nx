@@ -4,23 +4,28 @@
 use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use tokio::sync::Notify;
 
 use super::build::{build, diff_files};
-use super::registry::{OnSpawned, PluginRegistry, PluginResolution, ResolvedPlugin};
+use super::registry::{
+    OnSpawned, PluginRegistry, PluginResolution, RegisteredPlugin, ResolvedPlugin,
+};
 use crate::native::ipc::js::Js;
 use crate::native::plugins::isolation::napi::{
     HostLimits, PluginWorkerLog, PluginWorkerOutput, Weak, host_hooks,
 };
 use crate::native::project_graph::assemble::cache::read_file_map_cache;
 use crate::native::project_graph::assemble::napi::{
-    HookSettledCallback, NativeGraphInput, NativeProjectGraphBuild, ResolveExecutorsCallback,
-    build_output, executor_resolver, hook_settled_handler,
+    BuiltGraph, HookSettledCallback, NativeGraphInput, NativeProjectGraphBuild,
+    ResolveExecutorsCallback, executor_resolver, hook_settled_handler,
 };
 use crate::native::project_graph::assemble::pipeline::{
     GraphState, PreviousBuild, WorkspaceSnapshot,
 };
 use crate::native::types::FileData;
-use crate::native::workspace::context::WorkspaceContext;
+use crate::native::workspace::context::{Snapshotter, WorkspaceContext};
+use crate::native::workspace::ignored_index::IgnoredIndexReader;
 
 type ReadInputsCallback =
     ThreadsafeFunction<(), Promise<Js<NativeGraphInput>>, (), Status, false, false>;
@@ -55,6 +60,19 @@ pub struct GraphPluginInfo {
     pub has_post_tasks_execution: bool,
 }
 
+impl From<&Arc<RegisteredPlugin>> for GraphPluginInfo {
+    fn from(plugin: &Arc<RegisteredPlugin>) -> Self {
+        Self {
+            name: plugin.name.clone(),
+            create_nodes_pattern: plugin.create_nodes_pattern.clone(),
+            has_create_dependencies: plugin.has_create_dependencies,
+            has_create_metadata: plugin.has_create_metadata,
+            has_pre_tasks_execution: plugin.has_pre_tasks_execution,
+            has_post_tasks_execution: plugin.has_post_tasks_execution,
+        }
+    }
+}
+
 /// A plugin worker a host started.
 #[napi(object, object_from_js = false)]
 pub struct SpawnedPluginWorker {
@@ -63,12 +81,195 @@ pub struct SpawnedPluginWorker {
     pub index: Option<u32>,
 }
 
+/// Where a watched graph stands: changed and rebuilding, or rebuilt for the
+/// files as of `generation`.
+#[napi(object, object_from_js = false)]
+pub struct ProjectGraphStatus {
+    #[napi(ts_type = "'pending' | 'updated' | 'failed'")]
+    pub status: String,
+    pub generation: u32,
+    /// Why the build failed, for `failed`.
+    pub error: Option<String>,
+}
+
+/// A watched graph's build. `revision` changes only when the graph is
+/// rebuilt; a change that leaves the files as they were keeps it.
+#[napi(object, object_from_js = false)]
+pub struct ProjectGraphRevision {
+    pub revision: u32,
+    pub build: NativeProjectGraphBuild,
+}
+
 /// What a context builds its graph with.
 pub struct GraphEngine {
     registry: PluginRegistry,
     read_inputs: Arc<ReadInputsCallback>,
     resolve_executors: Arc<ResolveExecutorsCallback>,
     last: std::sync::Mutex<Option<LastBuild>>,
+    watch: Watch,
+}
+
+/// The recompute a watched engine runs whenever its context's files change.
+#[derive(Default)]
+struct Watch {
+    /// Bumped by every change; a build is current while it matches.
+    generation: AtomicU32,
+    pending: AtomicBool,
+    /// Set by a change outside the files, which rebuilds even when they are
+    /// as the last build saw them.
+    forced: AtomicBool,
+    revisions: AtomicU32,
+    started: AtomicBool,
+    stopped: AtomicBool,
+    wake: Notify,
+    finished: std::sync::Mutex<Option<Arc<Finished>>>,
+    settled: Notify,
+    on_status: std::sync::Mutex<Option<Weak<ProjectGraphStatus>>>,
+}
+
+struct Finished {
+    generation: u32,
+    revision: u32,
+    result: std::result::Result<Arc<BuiltGraph>, String>,
+}
+
+impl GraphEngine {
+    fn status(&self, status: &str, generation: u32, error: Option<String>) {
+        if let Some(callback) = self.watch.on_status.lock().unwrap().as_ref() {
+            callback.call(
+                ProjectGraphStatus {
+                    status: status.into(),
+                    generation,
+                    error,
+                },
+                ThreadsafeFunctionCallMode::NonBlocking,
+            );
+        }
+    }
+
+    /// Marks the graph stale and wakes the recompute.
+    fn invalidate(&self) {
+        let generation = self.watch.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        if !self.watch.pending.swap(true, Ordering::SeqCst) {
+            self.status("pending", generation, None);
+        }
+        self.watch.wake.notify_one();
+    }
+
+    /// Rebuilds until the graph matches the latest change, one build at a time.
+    async fn recompute(
+        self: Arc<Self>,
+        snapshot: Snapshotter,
+        file_map_cache_path: Option<String>,
+    ) {
+        loop {
+            if self.watch.stopped.load(Ordering::SeqCst) {
+                return;
+            }
+            let (files, reader) = snapshot();
+            let generation = self.watch.generation.load(Ordering::SeqCst);
+            let finished = self.watch.finished.lock().unwrap().clone();
+            if finished.as_ref().is_none_or(|f| f.generation != generation) {
+                let forced = self.watch.forced.swap(false, Ordering::SeqCst);
+                let unchanged = finished.filter(|f| {
+                    !forced
+                        && f.result
+                            .as_ref()
+                            .is_ok_and(|built| same_files(built.files(), &files))
+                });
+                let finished = match unchanged {
+                    Some(f) => Finished {
+                        generation,
+                        revision: f.revision,
+                        result: f.result.clone(),
+                    },
+                    None => Finished {
+                        generation,
+                        revision: self.watch.revisions.fetch_add(1, Ordering::SeqCst) + 1,
+                        result: self
+                            .run(files, reader, file_map_cache_path.as_deref(), None, None)
+                            .await
+                            .map(Arc::new)
+                            .map_err(|e| e.to_string()),
+                    },
+                };
+                let failure = finished.result.as_ref().err().cloned();
+                *self.watch.finished.lock().unwrap() = Some(Arc::new(finished));
+                self.watch.settled.notify_waiters();
+                if self.watch.generation.load(Ordering::SeqCst) == generation {
+                    self.watch.pending.store(false, Ordering::SeqCst);
+                    match failure {
+                        Some(error) => self.status("failed", generation, Some(error)),
+                        None => self.status("updated", generation, None),
+                    }
+                }
+            }
+            if self.watch.generation.load(Ordering::SeqCst) == generation {
+                self.watch.wake.notified().await;
+            }
+        }
+    }
+
+    /// Builds from `files`, updating the last build without errors, or
+    /// starting from the file map cache at `file_map_cache_path` without one.
+    async fn run(
+        &self,
+        files: Vec<FileData>,
+        reader: IgnoredIndexReader,
+        file_map_cache_path: Option<&str>,
+        on_hook_settled: Option<HookSettledCallback>,
+        on_plugins_ready: Option<PluginsReadyCallback>,
+    ) -> Result<BuiltGraph> {
+        let input = self
+            .read_inputs
+            .call_async(())
+            .await
+            .map_err(|e| Error::from_reason(e.to_string()))?
+            .await?
+            .0;
+        let on_settled = hook_settled_handler(on_hook_settled.map(Arc::new));
+        let resolve = executor_resolver(Arc::clone(&self.resolve_executors));
+        let last = self.last.lock().unwrap().clone();
+        let previous = match last {
+            Some(last) => PreviousBuild {
+                changes: Some(diff_files(&last.files, &files)),
+                state: Some(last.state),
+                cache: None,
+            },
+            None => PreviousBuild {
+                cache: file_map_cache_path
+                    .and_then(|path| read_file_map_cache(std::path::Path::new(path)))
+                    .map(Arc::new),
+                ..Default::default()
+            },
+        };
+        let built = build(
+            &self.registry,
+            input,
+            WorkspaceSnapshot { files, reader },
+            previous,
+            &resolve,
+            &on_settled,
+            &|plugins| {
+                if let Some(ready) = &on_plugins_ready {
+                    ready.call(
+                        plugins.iter().map(GraphPluginInfo::from).collect(),
+                        ThreadsafeFunctionCallMode::NonBlocking,
+                    );
+                }
+            },
+        )
+        .await
+        .map_err(|e| Error::from_reason(e.to_string()))?;
+        let built = BuiltGraph::from(built.outcome);
+        if let Some(state) = built.state() {
+            *self.last.lock().unwrap() = Some(LastBuild {
+                state: Arc::clone(state),
+                files: Arc::clone(built.files()),
+            });
+        }
+        Ok(built)
+    }
 }
 
 /// The last build without errors: its state, and the files it was built from,
@@ -143,9 +344,10 @@ impl WorkspaceContext {
             read_inputs: Arc::new(read_inputs),
             resolve_executors: Arc::new(resolve_executors),
             last: std::sync::Mutex::new(None),
+            watch: Watch::default(),
         };
         if let Some(previous) = self.set_graph_engine(Some(Arc::new(engine))) {
-            napi::bindgen_prelude::spawn(async move { previous.registry.dispose().await });
+            self.stop_engine(previous);
         }
     }
 
@@ -166,94 +368,128 @@ impl WorkspaceContext {
             HookSettledCallback,
         >,
     ) -> Result<PromiseRaw<'static, NativeProjectGraphBuild>> {
-        let engine = self
-            .graph_engine()
-            .ok_or_else(|| Error::from_reason("The project graph engine is not configured"))?;
+        let engine = self.configured_engine()?;
         let (files, reader) = self.snapshot();
         let promise = env.spawn_future(async move {
-            let input = engine
-                .read_inputs
-                .call_async(())
-                .await
-                .map_err(|e| Error::from_reason(e.to_string()))?
-                .await?
-                .0;
-            let on_settled = hook_settled_handler(on_hook_settled.map(Arc::new));
-            let resolve = executor_resolver(Arc::clone(&engine.resolve_executors));
-            let ready = on_plugins_ready.map(Arc::new);
-            let last = engine.last.lock().unwrap().clone();
-            let previous = match last {
-                Some(last) => PreviousBuild {
-                    changes: Some(diff_files(&last.files, &files)),
-                    state: Some(last.state),
-                    cache: None,
-                },
-                None => PreviousBuild {
-                    cache: file_map_cache_path
-                        .and_then(|path| read_file_map_cache(std::path::Path::new(&path)))
-                        .map(Arc::new),
-                    ..Default::default()
-                },
-            };
-            let built = build(
-                &engine.registry,
-                input,
-                WorkspaceSnapshot { files, reader },
-                previous,
-                &resolve,
-                &on_settled,
-                &|plugins| {
-                    if let Some(ready) = &ready {
-                        ready.call(
-                            plugins
-                                .iter()
-                                .map(|plugin| GraphPluginInfo {
-                                    name: plugin.name.clone(),
-                                    create_nodes_pattern: plugin.create_nodes_pattern.clone(),
-                                    has_create_dependencies: plugin.has_create_dependencies,
-                                    has_create_metadata: plugin.has_create_metadata,
-                                    has_pre_tasks_execution: plugin.has_pre_tasks_execution,
-                                    has_post_tasks_execution: plugin.has_post_tasks_execution,
-                                })
-                                .collect(),
-                            ThreadsafeFunctionCallMode::NonBlocking,
-                        );
-                    }
-                },
-            )
-            .await
-            .map_err(|e| Error::from_reason(e.to_string()))?;
-            if let Some(state) = &built.outcome.state {
-                *engine.last.lock().unwrap() = Some(LastBuild {
-                    state: Arc::clone(state),
-                    files: Arc::clone(&built.outcome.file_references.all_workspace_files),
-                });
-            }
-            Ok(build_output(built.outcome))
+            let built = engine
+                .run(
+                    files,
+                    reader,
+                    file_map_cache_path.as_deref(),
+                    on_hook_settled,
+                    on_plugins_ready,
+                )
+                .await?;
+            Ok(built.output())
         })?;
-        // SAFETY: the promise is a GC-managed JS value that outlives this frame.
-        Ok(unsafe {
-            std::mem::transmute::<
-                PromiseRaw<'_, NativeProjectGraphBuild>,
-                PromiseRaw<'static, NativeProjectGraphBuild>,
-            >(promise)
-        })
+        Ok(unsafe { static_promise(promise) })
     }
 
-    /// Forgets the last build, so the next one starts from the file map cache
-    /// on disk instead of updating it.
+    /// Rebuilds the graph whenever this context's files change, reporting
+    /// each change and each rebuild to `onStatus`. The first build reads the
+    /// file map cache at `fileMapCachePath`, when given.
     #[napi]
-    pub fn reset_project_graph(&self) {
-        if let Some(engine) = self.graph_engine() {
-            *engine.last.lock().unwrap() = None;
+    pub fn watch_project_graph(
+        &self,
+        file_map_cache_path: Option<String>,
+        #[napi(ts_arg_type = "(status: ProjectGraphStatus) => void")] on_status: Weak<
+            ProjectGraphStatus,
+        >,
+    ) -> Result<()> {
+        let engine = self.configured_engine()?;
+        *engine.watch.on_status.lock().unwrap() = Some(on_status);
+        if engine.watch.started.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
+        let observed = Arc::downgrade(&engine);
+        self.observe_changes(Some(Arc::new(move || {
+            if let Some(engine) = observed.upgrade() {
+                engine.invalidate();
+            }
+        })));
+        engine.invalidate();
+        napi::bindgen_prelude::spawn(engine.recompute(self.snapshotter(), file_map_cache_path));
+        Ok(())
+    }
+
+    /// The watched graph for the files as of now, once it is rebuilt.
+    #[napi(ts_return_type = "Promise<ProjectGraphRevision>")]
+    pub fn project_graph(&self, env: Env) -> Result<PromiseRaw<'static, ProjectGraphRevision>> {
+        let engine = self.configured_engine()?;
+        if !engine.watch.started.load(Ordering::SeqCst) {
+            return Err(Error::from_reason("The project graph is not watched"));
+        }
+        let promise = env.spawn_future(async move {
+            loop {
+                let settled = engine.watch.settled.notified();
+                if engine.watch.stopped.load(Ordering::SeqCst) {
+                    return Err(Error::from_reason("The project graph engine was disposed"));
+                }
+                let generation = engine.watch.generation.load(Ordering::SeqCst);
+                let finished = engine.watch.finished.lock().unwrap().clone();
+                if let Some(finished) = finished.filter(|f| f.generation == generation) {
+                    return match &finished.result {
+                        Ok(built) => Ok(ProjectGraphRevision {
+                            revision: finished.revision,
+                            build: built.output(),
+                        }),
+                        Err(error) => Err(Error::from_reason(error.clone())),
+                    };
+                }
+                settled.await;
+            }
+        })?;
+        Ok(unsafe { static_promise(promise) })
+    }
+
+    /// Marks the watched graph stale for a change outside the files, such as
+    /// the environment plugins run in.
+    #[napi]
+    pub fn invalidate_project_graph(&self) {
+        if let Some(engine) = self.graph_engine()
+            && engine.watch.started.load(Ordering::SeqCst)
+        {
+            engine.watch.forced.store(true, Ordering::SeqCst);
+            engine.invalidate();
         }
     }
 
-    /// Stops the engine's plugin workers.
+    /// Stops the engine's recompute and plugin workers.
     #[napi]
     pub fn dispose_project_graph(&self) {
         if let Some(engine) = self.set_graph_engine(None) {
-            napi::bindgen_prelude::spawn(async move { engine.registry.dispose().await });
+            self.stop_engine(engine);
         }
     }
+}
+
+impl WorkspaceContext {
+    fn configured_engine(&self) -> Result<Arc<GraphEngine>> {
+        self.graph_engine()
+            .ok_or_else(|| Error::from_reason("The project graph engine is not configured"))
+    }
+
+    fn stop_engine(&self, engine: Arc<GraphEngine>) {
+        if engine.watch.started.load(Ordering::SeqCst) {
+            self.observe_changes(None);
+        }
+        engine.watch.stopped.store(true, Ordering::SeqCst);
+        engine.watch.wake.notify_one();
+        engine.watch.settled.notify_waiters();
+        napi::bindgen_prelude::spawn(async move { engine.registry.dispose().await });
+    }
+}
+
+/// Whether two sorted file lists hold the same paths with the same hashes.
+fn same_files(a: &[FileData], b: &[FileData]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|(a, b)| a.file == b.file && a.hash == b.hash)
+}
+
+/// # Safety
+/// The promise is a GC-managed JS value that outlives the frame it was made in.
+unsafe fn static_promise<T>(promise: PromiseRaw<'_, T>) -> PromiseRaw<'static, T> {
+    unsafe { std::mem::transmute::<PromiseRaw<'_, T>, PromiseRaw<'static, T>>(promise) }
 }
