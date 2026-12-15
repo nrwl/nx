@@ -1,20 +1,6 @@
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'fs';
-import { tmpdir } from 'os';
+import { readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import {
-  buildProjectGraphNative,
-  NativePluginWorkerHost,
-  readNativeFileMapCache,
-  WorkspaceContext,
-  writeNativeFileMapCache,
-} from '../native';
-import type { NativeProjectGraphBuildInput } from './build-project-graph-native';
+import { TempFs } from '../internal-testing-utils/temp-fs';
 
 const fakeWorker = join(
   __dirname,
@@ -22,113 +8,101 @@ const fakeWorker = join(
 );
 const swcRegister = require.resolve('@swc-node/register');
 
-// The real binding against a fake worker: the Rust assembler reads the files a
-// workspace context found and calls hooks through the Rust plugin host.
-describe('buildProjectGraphNative binding', () => {
-  let dir: string;
-  let workers = 0;
-  let hosts: NativePluginWorkerHost[];
+// The Rust pipeline through its binding, against a fake worker the Rust
+// host runs.
+describe('buildProjectGraphNative', () => {
+  let fs: TempFs;
+  let shutdown: Array<() => void>;
 
   beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'nx-native-graph-'));
-    hosts = [];
-    for (const file of ['apps/app/main.ts', 'libs/lib/index.ts']) {
-      mkdirSync(join(dir, file, '..'), { recursive: true });
-      writeFileSync(join(dir, file), file);
-    }
+    fs = new TempFs('native-graph');
+    shutdown = [];
   });
 
   afterEach(() => {
-    hosts.forEach((host) => host.shutdown());
-    rmSync(dir, { recursive: true, force: true });
+    shutdown.forEach((stop) => stop());
+    fs.cleanup();
   });
 
-  function plugin(name: string) {
+  const nodes = {
+    'apps/app/project.json': {
+      projects: { 'apps/app': { name: 'app', projectType: 'application' } },
+    },
+    'libs/lib/project.json': {
+      projects: { 'libs/lib': { name: 'lib' } },
+    },
+  };
+
+  async function setup(nxJson: Record<string, unknown>) {
+    fs.createFilesSync({
+      'nx.json': JSON.stringify(nxJson),
+      'package.json': JSON.stringify({ name: 'root' }),
+      'apps/app/project.json': '{}',
+      'apps/app/main.ts': 'main',
+      'libs/lib/project.json': '{}',
+      'libs/lib/index.ts': 'lib',
+    });
+    vi.resetModules();
+    const { setWorkspaceRoot } = await import('../utils/workspace-root');
+    setWorkspaceRoot(fs.tempDir);
+  }
+
+  async function plugin() {
+    const { NativePluginWorkerHost } = await import('../native');
     const host = new NativePluginWorkerHost({
-      plugin: name,
-      name,
-      root: dir,
+      plugin: 'fake-plugin',
+      name: 'fake-plugin',
+      root: fs.tempDir,
       pluginPath: fakeWorker,
       shouldRegisterTSTranspiler: false,
-      workspaceRoot: dir,
-    });
-    hosts.push(host);
-    const spawn = () => {
-      const socketPath = join(dir, `worker-${workers++}.sock`);
-      return {
+      workspaceRoot: fs.tempDir,
+      worker: {
         program: process.execPath,
-        args: ['--require', swcRegister, fakeWorker, socketPath],
-        socketPath,
-        cwd: dir,
+        args: ['--require', swcRegister, fakeWorker],
+        socketArg: 3,
+        cwd: fs.tempDir,
         env: {
           PATH: process.env.PATH ?? '',
           SWC_NODE_PROJECT: join(__dirname, '../../tsconfig.lib.json'),
         },
-      };
-    };
-    return {
-      host,
-      spawn,
-      plugin: {
-        name,
-        hasCreateDependencies: true,
-        hasCreateMetadata: true,
-        createDependenciesSpawn: spawn(),
-        createMetadataSpawn: spawn(),
       },
-    };
-  }
-
-  function input(
-    nxJson: Record<string, unknown>
-  ): NativeProjectGraphBuildInput {
+    });
+    shutdown.push(() => host.shutdown());
+    await host.load();
     return {
-      projectRootMap: {
-        'apps/app': {
-          name: 'app',
-          root: 'apps/app',
-          projectType: 'application',
+      name: 'fake-plugin',
+      index: 0,
+      createNodes: ['**/project.json'],
+      graphPlugin: () => ({
+        host,
+        plugin: {
+          name: 'fake-plugin',
+          index: 0,
+          hasCreateDependencies: true,
+          hasCreateMetadata: true,
         },
-        'libs/lib': { name: 'lib', root: 'libs/lib', projectType: 'library' },
-      },
-      externalNodes: {},
-      nxJson,
-      workspaceRoot: dir,
-      cacheInputs: {
-        nxVersion: '0.0.0',
-        packageJsonDeps: {},
-        pathMappings: {},
-        lockFileHash: 'lock',
-        typescriptResolvable: true,
-        catalogsHash: 'catalogs',
-      },
-    };
+      }),
+    } as any;
   }
 
   async function build(
     nxJson: Record<string, unknown>,
-    cache: ReturnType<typeof readNativeFileMapCache> = null
+    previous: Parameters<
+      typeof import('./build-project-graph-native').buildProjectGraphNative
+    >[2] = {}
   ) {
-    const { host, spawn, plugin: graphPlugin } = plugin('fake-plugin');
-    await host.load(spawn());
-    // Opens the graph phase, as project configuration does before a build.
-    await host.createNodes([], { nxJsonConfiguration: {}, workspaceRoot: dir });
-    const files = new WorkspaceContext(
-      dir,
-      join(dir, '.nx/workspace-data')
-    ).getWorkspaceFileReferences({ 'apps/app': 'app', 'libs/lib': 'lib' });
+    const { buildProjectGraphNative } =
+      await import('./build-project-graph-native');
     return buildProjectGraphNative(
-      input(nxJson) as any,
-      files!.projectFiles,
-      files!.globalFiles,
-      [host],
-      [graphPlugin],
-      cache
+      { specifiedPlugins: [await plugin()], defaultPlugins: [] },
+      nxJson as any,
+      previous
     );
   }
 
-  it('builds the graph from the hooks a hosted plugin answers', async () => {
-    const result = await build({
+  it('builds from createNodes up and hands back a state and a cache', async () => {
+    const nxJson = {
+      fakeNodes: nodes,
       fakeDependencies: [
         {
           type: 'static',
@@ -137,87 +111,114 @@ describe('buildProjectGraphNative binding', () => {
           sourceFile: 'apps/app/main.ts',
         },
       ],
-      fakeMetadata: { app: { metadata: { technologies: ['fake'] } } },
-    });
+    };
+    await setup(nxJson);
+
+    const result = await build(nxJson);
 
     expect(result.errors).toEqual([]);
-    expect(result.projectGraph.dependencies).toEqual({
-      app: [{ type: 'static', source: 'app', target: 'lib' }],
-      lib: [],
-    });
-    expect(result.projectGraph.nodes.app).toMatchObject({
-      type: 'app',
-      data: { metadata: { technologies: ['fake'] }, implicitDependencies: [] },
-    });
-    expect(result.sourceMapUpdates).toEqual([
-      ['app', 'metadata.technologies', 'fake-plugin'],
-      ['app', 'metadata.technologies.0', 'fake-plugin'],
+    expect(Object.keys(result.projectGraph.nodes).sort()).toEqual([
+      'app',
+      'lib',
     ]);
-
-    const path = join(dir, 'file-map.json');
-    writeNativeFileMapCache(result.fileMapCache!, path);
-    const written = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(written.fileMap.projectFileMap.app).toEqual([
-      { file: 'apps/app/main.ts', hash: expect.any(String), deps: ['lib'] },
-    ]);
-    expect(readNativeFileMapCache(path)).not.toBeNull();
-    expect(readNativeFileMapCache(join(dir, 'missing.json'))).toBeNull();
-  });
-
-  it('keeps the cached dependencies of files that did not change', async () => {
-    const first = await build({
-      fakeDependencies: [
-        {
-          type: 'static',
-          source: 'app',
-          target: 'lib',
-          sourceFile: 'apps/app/main.ts',
-        },
-      ],
-    });
-
-    const second = await build({ fakeDependencies: [] }, first.fileMapCache);
-
-    expect(second.projectGraph.dependencies.app).toEqual([
+    expect(result.projectGraph.dependencies.app).toEqual([
       { type: 'static', source: 'app', target: 'lib' },
     ]);
-  });
+    expect(result.sourceMaps['apps/app'].name).toEqual([
+      'apps/app/project.json',
+      'fake-plugin',
+    ]);
+    expect(result.state).not.toBeNull();
 
-  it('reports what a plugin threw and leaves no cache', async () => {
-    const result = await build({ fakeFail: 'no graph today' });
-
-    expect(result.fileMapCache).toBeUndefined();
-    expect(result.errors).toEqual([
-      {
-        type: 'processDependencies',
-        plugin: 'fake-plugin',
-        cause: {
-          kind: 'thrown',
-          value: { name: 'PluginError', message: 'no graph today' },
-        },
-      },
-      {
-        type: 'createMetadata',
-        plugin: 'fake-plugin',
-        cause: {
-          kind: 'thrown',
-          value: { name: 'PluginError', message: 'no graph today' },
-        },
-      },
+    const { writeNativeFileMapCache } = await import('../native');
+    const path = join(fs.tempDir, 'file-map.json');
+    writeNativeFileMapCache(result.projectFileMapCache!, path);
+    expect(
+      JSON.parse(readFileSync(path, 'utf-8')).fileMap.projectFileMap.app
+    ).toEqual([
+      { file: 'apps/app/main.ts', hash: expect.any(String), deps: ['lib'] },
+      { file: 'apps/app/project.json', hash: expect.any(String) },
     ]);
   });
 
-  it('attributes a dependency the graph refuses to its plugin', async () => {
-    const result = await build({
-      fakeDependencies: [{ type: 'static', source: 'app', target: 'lib' }],
+  it('updates from the previous state as a fresh build would', async () => {
+    const nxJson = { fakeNodes: nodes };
+    await setup(nxJson);
+    const first = await build(nxJson);
+
+    writeFileSync(join(fs.tempDir, 'libs/lib/extra.ts'), 'extra');
+    const { updateFilesInContext } = await import('../utils/workspace-context');
+    updateFilesInContext(fs.tempDir, ['libs/lib/extra.ts'], []);
+    const changes = {
+      updatedFiles: {
+        'libs/lib/extra.ts': (await import('../hasher/file-hasher')).hashFile(
+          join(fs.tempDir, 'libs/lib/extra.ts')
+        )!,
+      },
+      deletedFiles: [],
+    };
+
+    const incremental = await build(nxJson, {
+      state: first.state!,
+      changes,
     });
+    const fresh = await build(nxJson);
 
-    expect(result.errors).toEqual([
-      {
-        type: 'processDependencies',
-        plugin: 'fake-plugin',
-        cause: { kind: 'message', message: 'Source project file is required' },
-      },
+    expect(incremental.projectGraph).toEqual(fresh.projectGraph);
+    const { readWorkspaceFileMap } = await import('../native');
+    const files = (references: typeof incremental.rustReferences) =>
+      readWorkspaceFileMap(references.projectFiles, references.globalFiles);
+    expect(files(incremental.rustReferences)).toEqual(
+      files(fresh.rustReferences)
+    );
+    expect(
+      files(incremental.rustReferences).projectFileMap.lib.map((f) => f.file)
+    ).toContain('libs/lib/extra.ts');
+  });
+
+  it('restarts a worker that exited between builds', async () => {
+    const nxJson = { fakeNodes: nodes, fakeDependencies: [] };
+    await setup(nxJson);
+    const { buildProjectGraphNative } =
+      await import('./build-project-graph-native');
+    const fake = await plugin();
+    const { host } = fake.graphPlugin();
+    const plugins = { specifiedPlugins: [fake], defaultPlugins: [] };
+    expect(
+      (await buildProjectGraphNative(plugins, nxJson as any)).errors
+    ).toEqual([]);
+
+    const exited = host.pid!;
+    process.kill(exited);
+    await vi.waitFor(() => expect(host.alive).toBe(false));
+
+    const rebuilt = await buildProjectGraphNative(plugins, nxJson as any);
+    expect(rebuilt.errors).toEqual([]);
+    expect(Object.keys(rebuilt.projectGraph.nodes).sort()).toEqual([
+      'app',
+      'lib',
     ]);
+    expect(host.pid).not.toBe(exited);
+  });
+
+  it('reports a plugin whose createNodes fails as TS does', async () => {
+    const nxJson = {
+      fakeNodes: nodes,
+      fakeDependencies: [],
+      fakeFail: 'no nodes today',
+      fakeFailHooks: ['createNodes'],
+    };
+    await setup(nxJson);
+
+    const result = await build(nxJson);
+
+    expect(result.state).toBeNull();
+    expect(result.errors.map((e: any) => e.name)).toEqual([
+      'AggregateCreateNodesError',
+    ]);
+    // TS tests `pluginIndex` for truthiness, so index 0 names no location.
+    expect((result.errors[0] as any).message).toContain(
+      'An error occurred while processing files for the fake-plugin plugin.'
+    );
   });
 });

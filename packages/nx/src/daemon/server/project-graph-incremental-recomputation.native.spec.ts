@@ -6,7 +6,7 @@ import { TempFs } from '../../internal-testing-utils/temp-fs';
 // See project-graph-incremental-recomputation.spec.ts.
 vi.mock('../../utils/perf-logging', () => ({}));
 
-describe('daemon recomputation with the Rust assembler', () => {
+describe('daemon recomputation through the Rust pipeline', () => {
   let fs: TempFs;
 
   beforeEach(() => {
@@ -19,7 +19,7 @@ describe('daemon recomputation with the Rust assembler', () => {
     fs.cleanup();
   });
 
-  it('hands each build the file map cache the last winning build returned', async () => {
+  it('starts each build from the state the last winning build returned', async () => {
     fs.createFilesSync({
       'nx.json': JSON.stringify({}),
       'package.json': JSON.stringify({ name: 'root' }),
@@ -30,25 +30,24 @@ describe('daemon recomputation with the Rust assembler', () => {
     const { setWorkspaceRoot } = await import('../../utils/workspace-root');
     setWorkspaceRoot(fs.tempDir);
 
-    // Real handles, so persisting the graph writes them as it would in Nx.
+    // A real cache handle, so persisting the graph writes it as Nx would.
     const { readNativeFileMapCache } = await import('../../native');
-    const handle = (name: string) => {
-      const path = join(fs.tempDir, `${name}.json`);
-      writeFileSync(
-        path,
-        JSON.stringify({
-          version: '6.0',
-          nxVersion: name,
-          pathMappings: {},
-          nxJsonPlugins: [],
-          fileMap: { nonProjectFiles: [], projectFileMap: {} },
-        })
-      );
-      return readNativeFileMapCache(path)!;
-    };
-    const caches = [handle('first'), handle('second')];
+    const cachePath = join(fs.tempDir, 'cache.json');
+    writeFileSync(
+      cachePath,
+      JSON.stringify({
+        version: '6.0',
+        nxVersion: 'x',
+        pathMappings: {},
+        nxJsonPlugins: [],
+        fileMap: { nonProjectFiles: [], projectFileMap: {} },
+      })
+    );
+    const cache = readNativeFileMapCache(cachePath)!;
+    // States are opaque to the daemon; identity is all it may rely on.
+    const states = [{ build: 1 }, { build: 2 }];
 
-    const previousCaches: unknown[] = [];
+    const previous: Array<{ state?: unknown; changes?: unknown }> = [];
     vi.doMock('../../project-graph/plugins/get-plugins', async () => ({
       ...(await vi.importActual('../../project-graph/plugins/get-plugins')),
       getPlugins: async () => [],
@@ -60,15 +59,18 @@ describe('daemon recomputation with the Rust assembler', () => {
     vi.doMock('../../project-graph/build-project-graph-native', () => ({
       canBuildProjectGraphNatively: () => true,
       buildProjectGraphNative: async (
-        _projects: unknown,
-        _externalNodes: unknown,
-        _files: unknown,
-        previousCache: unknown
+        _plugins: unknown,
+        _nxJson: unknown,
+        options: { state?: unknown; changes?: unknown }
       ) => {
-        previousCaches.push(previousCache);
+        previous.push(options);
         return {
           projectGraph: { nodes: {}, dependencies: {}, externalNodes: {} },
-          projectFileMapCache: caches[previousCaches.length - 1],
+          sourceMaps: {},
+          rustReferences: null,
+          projectFileMapCache: cache,
+          state: states[previous.length - 1],
+          errors: [],
         };
       },
     }));
@@ -80,9 +82,9 @@ describe('daemon recomputation with the Rust assembler', () => {
     invalidateGraphCache();
     expect((await getCachedSerializedProjectGraphPromise()).error).toBeNull();
 
-    // The first build finds no persisted cache in the fresh workspace. The
-    // second gets the handle itself, not a re-read of the persisted copy.
-    expect(previousCaches[0]).toBeNull();
-    expect(previousCaches[1]).toBe(caches[0]);
+    // The first build has no state yet; the second gets the first's.
+    expect(previous[0].state).toBeUndefined();
+    expect(previous[1].state).toBe(states[0]);
+    expect(previous[1].changes).toEqual({ updatedFiles: {}, deletedFiles: [] });
   });
 });

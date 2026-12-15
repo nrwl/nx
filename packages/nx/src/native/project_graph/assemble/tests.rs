@@ -69,7 +69,7 @@ impl GraphPlugin for FakePlugin {
 
     fn create_dependencies(
         &self,
-        context: CreateDependenciesContext,
+        context: Arc<CreateDependenciesContext>,
     ) -> BoxFuture<'static, Result<Option<Vec<RawProjectGraphDependency>>, PluginFailure>> {
         self.seen_files_to_process
             .lock()
@@ -81,7 +81,7 @@ impl GraphPlugin for FakePlugin {
 
     fn create_metadata(
         &self,
-        graph: ProjectGraph,
+        graph: Arc<ProjectGraph>,
         _context: CreateMetadataContext,
     ) -> BoxFuture<'static, Result<Option<ProjectsMetadata>, PluginFailure>> {
         let result = (self.metadata.as_ref().unwrap())(&graph).map(Some);

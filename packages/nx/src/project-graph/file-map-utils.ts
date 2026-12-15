@@ -11,7 +11,6 @@ import type {
 import { NxWorkspaceFilesExternals } from '../native';
 import {
   getAllFileDataInContext,
-  updateProjectFileReferences,
   updateProjectFiles,
 } from '../utils/workspace-context';
 import { workspaceRoot } from '../utils/workspace-root';
@@ -113,25 +112,4 @@ export function updateFileMap(
     fileMap: updates.fileMap,
     rustReferences: updates.externalReferences,
   };
-}
-
-/** `updateFileMap` for a graph build that reads the files in Rust. */
-export function updateFileReferences(
-  projectsConfigurations: Record<string, ProjectConfiguration>,
-  rustReferences: NxWorkspaceFilesExternals,
-  updatedFiles: Record<string, string>,
-  deletedFiles: string[]
-): NxWorkspaceFilesExternals {
-  const references = updateProjectFileReferences(
-    Object.fromEntries(
-      createProjectRootMappingsFromProjectConfigurations(projectsConfigurations)
-    ),
-    rustReferences,
-    updatedFiles,
-    deletedFiles
-  );
-  if (!references) {
-    throw new Error('The workspace context is not initialized');
-  }
-  return references;
 }

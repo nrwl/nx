@@ -4,11 +4,12 @@
 
 pub mod builder;
 pub mod cache;
-mod metadata;
 mod normalize;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod napi;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod pipeline;
 
 #[cfg(test)]
 mod tests;
@@ -26,6 +27,8 @@ use crate::native::models::plugins::{
     CreateDependenciesContext, CreateMetadataContext, ProjectsMetadata, RawProjectGraphDependency,
 };
 use crate::native::models::project::ProjectConfiguration;
+use crate::native::project_graph::configuration::source_maps::SourceMap;
+use crate::native::project_graph::configuration::target_merging::merge_metadata;
 use crate::native::types::FileData as WorkspaceFileData;
 use crate::native::workspace::types::ProjectFiles;
 use builder::{GraphBuilder, restore_cached_deps};
@@ -35,12 +38,14 @@ use cache::{
 };
 use normalize::{Projects, normalize_project_nodes, workspace_validity_error};
 
-pub use metadata::SourceMapKey;
+/// A source-map key a `createMetadata` merge attributed to a plugin.
+pub type SourceMapKey = String;
 
 pub const PROJECT_GRAPH_VERSION: &str = "6.0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GraphHook {
+    CreateNodes,
     CreateDependencies,
     CreateMetadata,
 }
@@ -69,11 +74,11 @@ pub trait GraphPlugin: Send + Sync {
     fn has_create_metadata(&self) -> bool;
     fn create_dependencies(
         &self,
-        context: CreateDependenciesContext,
+        context: Arc<CreateDependenciesContext>,
     ) -> BoxFuture<'static, Result<Option<Vec<RawProjectGraphDependency>>, PluginFailure>>;
     fn create_metadata(
         &self,
-        graph: ProjectGraph,
+        graph: Arc<ProjectGraph>,
         context: CreateMetadataContext,
     ) -> BoxFuture<'static, Result<Option<ProjectsMetadata>, PluginFailure>>;
 }
@@ -164,14 +169,14 @@ pub async fn assemble_project_graph(
     normalize_project_nodes(&mut projects, &workspace_root, &mut builder)?;
     let (init_graph, file_map) = builder.finish()?;
 
-    let context = CreateDependenciesContext {
+    let context = Arc::new(CreateDependenciesContext {
         external_nodes: Some(external_nodes),
         projects,
         nx_json_configuration: nx_json,
         file_map,
         files_to_process,
         workspace_root,
-    };
+    });
 
     let mut builder = GraphBuilder::new(init_graph, context.file_map.clone());
     errors.extend(run_create_dependencies(plugins, &context, &mut builder, on_settled).await);
@@ -209,7 +214,7 @@ pub async fn assemble_project_graph(
 
 async fn run_create_dependencies(
     plugins: &[Arc<dyn GraphPlugin>],
-    context: &CreateDependenciesContext,
+    context: &Arc<CreateDependenciesContext>,
     builder: &mut GraphBuilder,
     on_settled: &OnHookSettled<'_>,
 ) -> Vec<GraphError> {
@@ -218,9 +223,9 @@ async fn run_create_dependencies(
         .filter(|p| p.has_create_dependencies())
         .collect();
     let results = join_all(plugins.iter().map(|plugin| {
-        let started = Instant::now();
-        let settled = plugin.create_dependencies(context.clone());
+        let settled = plugin.create_dependencies(Arc::clone(context));
         async move {
+            let started = Instant::now();
             let result = settled.await;
             on_settled(
                 GraphHook::CreateDependencies,
@@ -259,23 +264,26 @@ type MetadataOutcome = (
 );
 
 async fn apply_project_metadata(
-    mut graph: ProjectGraph,
+    graph: ProjectGraph,
     plugins: &[Arc<dyn GraphPlugin>],
     context: CreateMetadataContext,
     on_settled: &OnHookSettled<'_>,
 ) -> anyhow::Result<MetadataOutcome> {
     let plugins: Vec<&Arc<dyn GraphPlugin>> =
         plugins.iter().filter(|p| p.has_create_metadata()).collect();
+    let shared = Arc::new(graph);
     let results = join_all(plugins.iter().map(|plugin| {
-        let started = Instant::now();
-        let settled = plugin.create_metadata(graph.clone(), context.clone());
+        let settled = plugin.create_metadata(Arc::clone(&shared), context.clone());
         async move {
+            let started = Instant::now();
             let result = settled.await;
             on_settled(GraphHook::CreateMetadata, plugin.name(), started.elapsed());
             result
         }
     }))
     .await;
+    // A host that has not yet dropped a written request still holds a reference.
+    let mut graph = Arc::try_unwrap(shared).unwrap_or_else(|shared| (*shared).clone());
 
     let mut errors = Vec::new();
     let mut source_map_updates = Vec::new();
@@ -295,11 +303,18 @@ async fn apply_project_metadata(
             else {
                 continue;
             };
-            let (merged, keys) =
-                metadata::merge_project_metadata(node.data.metadata.as_deref(), &incoming)?;
+            let mut recorded = SourceMap::new();
+            let merged = merge_metadata(
+                Some(&mut recorded),
+                Some(&(None, plugin.name().to_string())),
+                "metadata",
+                &incoming,
+                node.data.metadata.as_deref_mut(),
+            )?;
             node.data.metadata = Some(Box::new(merged));
             source_map_updates.extend(
-                keys.into_iter()
+                recorded
+                    .into_keys()
                     .map(|key| (project.clone(), key, plugin.name().to_string())),
             );
         }
