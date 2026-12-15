@@ -2,22 +2,18 @@ use std::fmt;
 use std::marker::PhantomData;
 
 use indexmap::IndexMap;
-use napi::bindgen_prelude::{FromNapiValue, Result, TypeName, ValidateNapiValue, ValueType};
-use napi::sys;
 use serde::de::value::{MapAccessDeserializer, StrDeserializer};
 use serde::de::{DeserializeSeed, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_with::skip_serializing_none;
-use std::ptr;
 
 use super::nx_json::{
     CurrentVersionResolver, FallbackCurrentVersionResolver, ManifestRootToUpdate,
     NxReleaseDockerConfiguration, VersionPrefix,
 };
 use super::ts_types::{MaybeAbsent, StringOrNumber, StringOrStrings, True, TrueOr};
-use crate::ipc::js::Js;
 use crate::ipc::serde_value::to_value;
-use crate::ipc::value::{DaemonValue, type_of};
+use crate::ipc::value::DaemonValue;
 
 /// Keeps `null` apart from a missing key in `T | null` fields.
 fn nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
@@ -573,33 +569,6 @@ pub enum InputDefinition {
 pub enum InputEntry {
     Named(String),
     Definition(InputDefinition),
-}
-
-impl TypeName for InputEntry {
-    fn type_name() -> &'static str {
-        "InputEntry"
-    }
-
-    fn value_type() -> ValueType {
-        ValueType::Unknown
-    }
-}
-
-impl ValidateNapiValue for InputEntry {
-    unsafe fn validate(_env: sys::napi_env, _value: sys::napi_value) -> Result<sys::napi_value> {
-        Ok(ptr::null_mut())
-    }
-}
-
-impl FromNapiValue for InputEntry {
-    unsafe fn from_napi_value(env: sys::napi_env, value: sys::napi_value) -> Result<Self> {
-        // Most inputs are strings, which need no serde reader.
-        if unsafe { type_of(env, value)? } == sys::ValueType::napi_string {
-            return unsafe { String::from_napi_value(env, value) }.map(InputEntry::Named);
-        }
-        unsafe { Js::from_napi_value(env, value) }
-            .map(|Js(definition)| Self::Definition(definition))
-    }
 }
 
 /// `TargetConfiguration` in config/workspace-json-project-json.ts.

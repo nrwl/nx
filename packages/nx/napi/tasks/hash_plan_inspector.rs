@@ -2,9 +2,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use napi::bindgen_prelude::External;
-use nx_core::tasks::FileData;
 use nx_core::tasks::hash_plan_inspector as core;
 use nx_core::tasks::types::HashPlans;
+use nx_core::types::FileData;
 use nx_core::workspace::ignored_index::IgnoredIndexReader;
 
 use crate::tasks::task_hasher::HashInputs;

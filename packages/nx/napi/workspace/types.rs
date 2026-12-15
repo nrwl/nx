@@ -1,15 +1,17 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use napi::bindgen_prelude::*;
 
-use crate::native::types::FileData;
-use crate::native::workspace::ignored_index::IgnoredIndexReader;
-use crate::native::workspace::types::{self, ProjectFiles};
+use nx_core::workspace::ignored_index::IgnoredIndexReader;
+use nx_core::workspace::types::{self, ProjectFiles};
+
+use crate::types::FileData;
 
 #[napi(object, object_from_js = false)]
 pub struct NxWorkspaceFiles {
     #[napi(ts_type = "Record<string, Array<FileData>>")]
-    pub project_file_map: ProjectFiles,
+    pub project_file_map: HashMap<String, Vec<FileData>>,
     pub global_files: Vec<FileData>,
     pub external_references: Option<NxWorkspaceFilesExternals>,
 }
@@ -17,8 +19,8 @@ pub struct NxWorkspaceFiles {
 impl From<types::NxWorkspaceFiles> for NxWorkspaceFiles {
     fn from(files: types::NxWorkspaceFiles) -> Self {
         Self {
-            project_file_map: files.project_file_map,
-            global_files: files.global_files,
+            project_file_map: project_file_map(files.project_file_map),
+            global_files: file_data(files.global_files),
             external_references: files.external_references.map(Into::into),
         }
     }
@@ -30,8 +32,8 @@ impl From<types::NxWorkspaceFiles> for NxWorkspaceFiles {
 pub struct NxWorkspaceFilesExternals {
     #[napi(ts_type = "ExternalObject<Record<string, Array<FileData>>>")]
     pub project_files: External<Arc<ProjectFiles>>,
-    pub global_files: External<Arc<Vec<FileData>>>,
-    pub all_workspace_files: External<Arc<Vec<FileData>>>,
+    pub global_files: External<Arc<Vec<nx_core::types::FileData>>>,
+    pub all_workspace_files: External<Arc<Vec<nx_core::types::FileData>>>,
     #[napi(ts_type = "ExternalObject<IgnoredIndexReader>")]
     pub ignored_index: External<Arc<IgnoredIndexReader>>,
 }
@@ -57,8 +59,8 @@ impl From<types::UpdatedWorkspaceFiles> for UpdatedWorkspaceFiles {
     fn from(updated: types::UpdatedWorkspaceFiles) -> Self {
         Self {
             file_map: FileMap {
-                project_file_map: updated.file_map.project_file_map,
-                non_project_files: updated.file_map.non_project_files,
+                project_file_map: project_file_map(updated.file_map.project_file_map),
+                non_project_files: file_data(updated.file_map.non_project_files),
             },
             external_references: updated.external_references.into(),
         }
@@ -68,6 +70,17 @@ impl From<types::UpdatedWorkspaceFiles> for UpdatedWorkspaceFiles {
 #[napi(object)]
 pub struct FileMap {
     #[napi(ts_type = "Record<string, Array<FileData>>")]
-    pub project_file_map: ProjectFiles,
+    pub project_file_map: HashMap<String, Vec<FileData>>,
     pub non_project_files: Vec<FileData>,
+}
+
+fn file_data(files: Vec<nx_core::types::FileData>) -> Vec<FileData> {
+    files.into_iter().map(Into::into).collect()
+}
+
+fn project_file_map(files: ProjectFiles) -> HashMap<String, Vec<FileData>> {
+    files
+        .into_iter()
+        .map(|(project, files)| (project, file_data(files)))
+        .collect()
 }

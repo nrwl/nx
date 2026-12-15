@@ -3,12 +3,12 @@ use std::sync::Arc;
 
 use napi::bindgen_prelude::{ClassInstance, External};
 use nx_core::project_graph::types::ProjectGraph;
-use nx_core::tasks::NxJson;
 use nx_core::tasks::hash_planner as core;
 use nx_core::tasks::types::HashPlans;
 
 use crate::tasks::types::TaskGraph;
 use crate::tasks::ultracache_eligibility::UltracacheEligibilityOptions;
+use crate::types::NxJson;
 use crate::ultracache::UltracacheConfigurations;
 
 #[napi]
@@ -26,7 +26,7 @@ impl HashPlanner {
         >,
     ) -> Self {
         Self {
-            inner: core::HashPlanner::new(nx_json, project_graph),
+            inner: core::HashPlanner::new(nx_json.into(), project_graph),
         }
     }
 

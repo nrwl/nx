@@ -1,23 +1,8 @@
 use std::collections::HashMap;
 
-use napi::bindgen_prelude::Either9;
 use nx_core::project_graph::types as core;
-use nx_core::tasks::{
-    DepsOutputsInput, EnvironmentInput, ExternalDependenciesInput, FileSetInput, InputsInput,
-    JsonInput, RuntimeInput, WorkingDirectoryInput,
-};
 
-pub type JsInputs = Either9<
-    InputsInput,
-    String,
-    FileSetInput,
-    RuntimeInput,
-    EnvironmentInput,
-    ExternalDependenciesInput,
-    DepsOutputsInput,
-    WorkingDirectoryInput,
-    JsonInput,
->;
+use crate::types::{JsInputEntry, core_inputs, core_named_inputs};
 
 #[napi(object)]
 pub struct ExternalNode {
@@ -33,9 +18,9 @@ pub struct ExternalNode {
 pub struct Target {
     pub executor: Option<String>,
     #[napi(
-        ts_type = "Array<InputsInput | string | FileSetInput | RuntimeInput | EnvironmentInput | ExternalDependenciesInput | DepsOutputsInput | WorkingDirectoryInput | JsonInput>"
+        ts_type = "Array<import('../config/workspace-json-project-json').InputDefinition | string>"
     )]
-    pub inputs: Option<Vec<JsInputs>>,
+    pub inputs: Option<Vec<JsInputEntry>>,
     pub outputs: Option<Vec<String>>,
     pub options: Option<String>,
     pub configurations: Option<String>,
@@ -48,9 +33,9 @@ pub struct Target {
 pub struct Project {
     pub root: String,
     #[napi(
-        ts_type = "Record<string, Array<InputsInput | string | FileSetInput | RuntimeInput | EnvironmentInput | ExternalDependenciesInput | DepsOutputsInput | WorkingDirectoryInput | JsonInput>>"
+        ts_type = "Record<string, Array<import('../config/workspace-json-project-json').InputDefinition | string>>"
     )]
-    pub named_inputs: Option<HashMap<String, Vec<JsInputs>>>,
+    pub named_inputs: Option<HashMap<String, Vec<JsInputEntry>>>,
     pub tags: Option<Vec<String>>,
     pub targets: HashMap<String, Target>,
 }
@@ -77,7 +62,7 @@ impl From<Target> for core::Target {
     fn from(target: Target) -> Self {
         Self {
             executor: target.executor,
-            inputs: target.inputs,
+            inputs: target.inputs.map(core_inputs),
             outputs: target.outputs,
             options: target.options,
             configurations: target.configurations,
@@ -91,7 +76,7 @@ impl From<Project> for core::Project {
     fn from(project: Project) -> Self {
         Self {
             root: project.root,
-            named_inputs: project.named_inputs,
+            named_inputs: project.named_inputs.map(core_named_inputs),
             tags: project.tags,
             targets: project
                 .targets

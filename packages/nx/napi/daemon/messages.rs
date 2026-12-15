@@ -5,12 +5,13 @@
 
 use nx_core::daemon::messages as core;
 use nx_core::ipc::value::DaemonValue;
-use nx_core::tasks::types::TaskTarget;
-use nx_core::workspace::outputs_tracking::TaskOutputs;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 use core::{EmitLogLevel, WatchProjects};
+
+use crate::tasks::types::TaskTarget;
+use crate::workspace::outputs_tracking::TaskOutputs;
 
 /// Every message a client sends the daemon, discriminated by `type`.
 #[napi(

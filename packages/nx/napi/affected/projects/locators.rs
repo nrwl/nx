@@ -5,7 +5,8 @@ use napi::bindgen_prelude::{External, Promise};
 use napi::threadsafe_function::ThreadsafeFunction;
 use nx_core::affected::projects::locators as core;
 use nx_core::project_graph::types::ProjectGraph;
-use nx_core::tasks::NxJson;
+
+use crate::types::NxJson;
 
 /// A locator implemented in JavaScript, called once per run with the changed paths.
 ///
@@ -52,7 +53,7 @@ pub async fn locate_touched_projects(
 ) -> napi::Result<Vec<String>> {
     let graph = Arc::clone(project_graph);
     let mut touched =
-        core::locate_touched_projects(&graph, &nx_json, &touched_files, &options.into())?;
+        core::locate_touched_projects(&graph, &nx_json.into(), &touched_files, &options.into())?;
 
     for locator in js_locators {
         let promise = locator.call_async(touched_files.clone()).await?;

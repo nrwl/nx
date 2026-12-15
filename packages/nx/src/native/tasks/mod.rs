@@ -7,7 +7,6 @@ mod utils;
 pub mod batch_graph;
 pub mod details;
 #[cfg(not(target_arch = "wasm32"))]
-mod napi_compat;
 pub(crate) mod executor_options;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod graph;

@@ -6,9 +6,11 @@ use napi::sys;
 use nx_core::project_graph::types::ProjectGraph;
 use nx_core::tasks::task_hasher as core;
 use nx_core::tasks::types::HashPlans;
-use nx_core::tasks::{FileData, SharedStr, SharedStrMap};
+use nx_core::types::FileData;
 use nx_core::workspace::ignored_index::IgnoredIndexReader;
 use nx_core::workspace::types::ProjectFiles;
+
+use crate::types::{SharedStrMap, install_handle_cache};
 
 /// NAPI-compatible struct for returning hash inputs to JavaScript
 #[napi(object)]
@@ -50,7 +52,7 @@ impl From<core::HashDetails> for HashDetails {
     fn from(details: core::HashDetails) -> Self {
         Self {
             value: details.value,
-            details: details.details,
+            details: details.details.into(),
             inputs: details.inputs.into(),
         }
     }
@@ -76,7 +78,7 @@ pub struct TaskHashes(core::TaskHashes);
 
 impl ToNapiValue for TaskHashes {
     unsafe fn to_napi_value(env: sys::napi_env, val: Self) -> napi::Result<sys::napi_value> {
-        let _guard = SharedStr::install_handle_cache();
+        let _guard = install_handle_cache();
         let mut object = Object::new(&Env::from(env))?;
         for (task_id, details) in val.0.0 {
             object.set(task_id, HashDetails::from(details))?;
