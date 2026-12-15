@@ -1,5 +1,5 @@
 #[cfg(not(target_arch = "wasm32"))]
-use crate::project_graph::engine::napi::GraphEngine;
+use crate::project_graph::engine::graph::GraphEngine;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -40,33 +40,17 @@ use crate::workspace::types::{
 };
 use crate::workspace::{types::NxWorkspaceFiles, workspace_files};
 use itertools::Either;
-#[cfg(not(target_arch = "wasm32"))]
-use napi::bindgen_prelude::AsyncTask;
-use napi::bindgen_prelude::External;
-#[cfg(not(target_arch = "wasm32"))]
-use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
-#[cfg(not(target_arch = "wasm32"))]
-use napi::{Env, Task};
 use parking_lot::Mutex;
 use rayon::prelude::*;
 use tracing::{trace, warn};
 use xxhash_rust::xxh3;
 
-#[napi(object)]
 #[derive(Default, Debug, Clone)]
 pub struct WorkspaceContextOptions {
-    /// Keep the files current from a watcher the context owns. Watching
-    /// starts before the scan, so nothing written after construction is
-    /// missed. Off by default; ignored on wasm, which has no watcher.
     pub watch: Option<bool>,
-    /// Paths the watch reports even though a hardcoded ignore covers them,
-    /// as the daemon does for its own process file. They reach the event
-    /// stream only, never the files: the workspace ignore rules still decide
-    /// what enters those.
     pub always_watch: Option<Vec<String>>,
 }
 
-#[napi]
 pub struct WorkspaceContext {
     workspace_root: String,
     workspace_root_path: PathBuf,
@@ -157,23 +141,14 @@ fn waits_started_on(lock_path: &Path) -> usize {
         .count()
 }
 
-/// Waits for the walk behind a context on a libuv thread, so JS can await the
-/// files without holding its own thread while the walk runs.
+/// Waits for the walk behind a context, apart from the context itself.
 #[cfg(not(target_arch = "wasm32"))]
 pub struct FilesReady(FileState);
 
 #[cfg(not(target_arch = "wasm32"))]
-impl Task for FilesReady {
-    type Output = ();
-    type JsValue = ();
-
-    fn compute(&mut self) -> napi::Result<()> {
+impl FilesReady {
+    pub fn wait(&self) {
         self.0.wait_ready();
-        Ok(())
-    }
-
-    fn resolve(&mut self, _env: Env, _output: ()) -> napi::Result<()> {
-        Ok(())
     }
 }
 
@@ -347,10 +322,7 @@ fn acquire_files(
 
 /// What one application of changes did to the files. `seq` is the context's
 /// change sequence afterwards; it is unchanged, and the lists empty, when
-/// nothing the batch reported was really different. A path can reach a
-/// consumer in more than one batch (see `settle`): the one with the higher
-/// `seq` holds its later state.
-#[napi(object)]
+/// nothing the batch reported was really different.
 #[derive(Default, Debug, Clone)]
 pub struct ChangeBatch {
     pub seq: i64,
@@ -1057,10 +1029,9 @@ fn drain_watch(
 
 /// Word for the change subscriber that the context has changes it has not
 /// handed out: delivered by the watch and not yet applied, or applied by a
-/// walk or a read and not yet taken. Converting it for JavaScript applies
-/// what the watch delivered and takes everything applied since the last take,
-/// on the JS thread, so every change reaches the daemon exactly once and in
-/// order, and the watch thread never reads or hashes files.
+/// walk or a read and not yet taken. The subscriber calls `take` on its own
+/// thread, so every change reaches it exactly once and in order, and the
+/// watch thread never reads or hashes files.
 #[derive(Clone)]
 pub struct PendingChanges {
     files: FileState,
@@ -1077,7 +1048,7 @@ impl PendingChanges {
         }
     }
 
-    fn take(self) -> ChangeBatch {
+    pub fn take(self) -> ChangeBatch {
         self.files.ingest(
             &self.workspace_root,
             &self.cache_dir,
@@ -1088,33 +1059,14 @@ impl PendingChanges {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-impl napi::bindgen_prelude::ToNapiValue for PendingChanges {
-    unsafe fn to_napi_value(
-        env: napi::sys::napi_env,
-        pending: Self,
-    ) -> napi::Result<napi::sys::napi_value> {
-        // A panic must reach the subscriber as an error, not unwind into Node.
-        let batch = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pending.take()))
-            .map_err(|_| {
-                napi::Error::new(
-                    napi::Status::GenericFailure,
-                    "failed to apply the changes the watch delivered",
-                )
-            })?;
-        unsafe { ChangeBatch::to_napi_value(env, batch) }
-    }
-}
-
 /// Where what the context produces goes. The daemon subscribes once; until
 /// then deliveries are dropped, and an error is held for the subscriber that
 /// arrives.
-pub(crate) type Sink<T> = Arc<dyn Fn(std::result::Result<T, String>) + Send + Sync + 'static>;
+pub type Sink<T> = Arc<dyn Fn(std::result::Result<T, String>) + Send + Sync + 'static>;
 
 /// A snapshot of the files and a reader of the ignored index, from any thread.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) type Snapshotter =
-    Arc<dyn Fn() -> (Vec<FileData>, IgnoredIndexReader) + Send + Sync + 'static>;
+pub type Snapshotter = Arc<dyn Fn() -> (Vec<FileData>, IgnoredIndexReader) + Send + Sync + 'static>;
 
 struct Publisher<T>(Arc<Mutex<PublisherState<T>>>);
 
@@ -1189,57 +1141,39 @@ impl<T> Publisher<T> {
     }
 }
 
-fn legacy_options(
-    cache_directory: Option<napi::Either<String, WorkspaceContextOptions>>,
-    options: Option<WorkspaceContextOptions>,
-) -> (Option<String>, WorkspaceContextOptions) {
-    match cache_directory {
-        Some(napi::Either::B(legacy)) => (None, legacy),
-        Some(napi::Either::A(dir)) => (Some(dir), options.unwrap_or_default()),
-        None => (None, options.unwrap_or_default()),
-    }
-}
-
-#[napi]
 impl WorkspaceContext {
     /// No disk-backed walk enters the workspace data directory or the Nx
     /// cache directory, given as absolute paths.
-    // TODO(v25): drop options in third place, the pre-24.2 signature Nx
-    // Console still uses.
-    #[napi(constructor)]
     pub fn new(
         workspace_root: String,
         workspace_data_directory: String,
-        cache_directory: Option<napi::Either<String, WorkspaceContextOptions>>,
+        cache_directory: Option<String>,
         options: Option<WorkspaceContextOptions>,
-    ) -> napi::Result<Self> {
+    ) -> anyhow::Result<Self> {
         trace!(?workspace_root);
-        let (cache_directory, options) = legacy_options(cache_directory, options);
         Self::build(
             workspace_root,
             workspace_data_directory,
             cache_directory,
-            options,
+            options.unwrap_or_default(),
             false,
         )
     }
 
     /// Loads the files the last walk recorded instead of walking. For a
     /// process whose host already walked, such as a plugin worker.
-    #[napi(factory)]
     pub fn from_archive(
         workspace_root: String,
         workspace_data_directory: String,
-        cache_directory: Option<napi::Either<String, WorkspaceContextOptions>>,
+        cache_directory: Option<String>,
         options: Option<WorkspaceContextOptions>,
-    ) -> napi::Result<Self> {
+    ) -> anyhow::Result<Self> {
         trace!(?workspace_root, "from archive");
-        let (cache_directory, options) = legacy_options(cache_directory, options);
         Self::build(
             workspace_root,
             workspace_data_directory,
             cache_directory,
-            options,
+            options.unwrap_or_default(),
             true,
         )
     }
@@ -1253,7 +1187,7 @@ impl WorkspaceContext {
         nx_cache_dir: Option<String>,
         options: WorkspaceContextOptions,
         trust_archive: bool,
-    ) -> napi::Result<Self> {
+    ) -> anyhow::Result<Self> {
         let workspace_root_path = PathBuf::from(&workspace_root);
         let batches = Publisher::default();
         #[cfg(not(target_arch = "wasm32"))]
@@ -1265,7 +1199,7 @@ impl WorkspaceContext {
         #[cfg(not(target_arch = "wasm32"))]
         let (files, ignored, watch) =
             if options.watch.unwrap_or(false) && workspace_root_path.exists() {
-                let failed = |msg| napi::Error::new(napi::Status::GenericFailure, msg);
+                let failed = anyhow::Error::msg::<String>;
                 // A watch glob set is a list of ignores, so admitting a path is
                 // a negation in it. The skipped directories come first so an
                 // admitted path inside one, the daemon's process file, wins.
@@ -1480,7 +1414,7 @@ impl WorkspaceContext {
     /// Takes snapshots of the files from any thread, caught up as the
     /// context's own reads are.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn snapshotter(&self) -> Snapshotter {
+    pub fn snapshotter(&self) -> Snapshotter {
         let catch_up = self.catch_up();
         let files = self.files.clone();
         let ignored = Arc::clone(&self.ignored);
@@ -1496,7 +1430,7 @@ impl WorkspaceContext {
     /// Calls `observer` whenever the context's files may have changed: a
     /// batch the watch delivered, or one a caller took.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn observe_changes(&self, observer: Option<Arc<dyn Fn() + Send + Sync>>) {
+    pub fn observe_changes(&self, observer: Option<Arc<dyn Fn() + Send + Sync>>) {
         self.batches.observe(observer);
     }
 
@@ -1527,9 +1461,6 @@ impl WorkspaceContext {
         }
     }
 
-    // A `&self` getter, not a pub field: napi field getters borrow exclusively,
-    // which throws while `ready()` holds its borrow.
-    #[napi(getter)]
     pub fn workspace_root(&self) -> String {
         self.workspace_root.clone()
     }
@@ -1537,20 +1468,14 @@ impl WorkspaceContext {
     /// Bumped once per applied batch that changed anything. Equal values
     /// mean equal files, so a consumer that remembers the value it computed
     /// from can skip recomputing.
-    #[napi]
     pub fn change_seq(&self) -> i64 {
         self.files.change_seq() as i64
     }
 
     /// Walks the workspace again into this context, so it and the archive
     /// include writes made since the last walk. Does nothing while a walk is
-    /// in progress. Await `ready()` before reading. What the walk finds
+    /// in progress. Wait on `files_ready` before reading. What the walk finds
     /// changed goes to the subscriber.
-    ///
-    /// For a graph built without the daemon, where nothing watches: see
-    /// `refreshWorkspaceContext`, called by
-    /// `buildProjectGraphAndSourceMapsWithoutDaemon`.
-    #[napi]
     pub fn refresh(&self) -> bool {
         if !self.files.begin_walk() {
             return false;
@@ -1583,21 +1508,13 @@ impl WorkspaceContext {
         true
     }
 
-    /// Resolves once the files behind this context exist. The readers below
-    /// block the calling thread until they do; awaiting this first keeps a
-    /// plugin host responsive while its workers are connecting.
+    /// The readers block the calling thread until the files behind this
+    /// context exist; this waits for them without the context.
     #[cfg(not(target_arch = "wasm32"))]
-    #[napi(ts_return_type = "Promise<void>")]
-    pub fn ready(&self) -> AsyncTask<FilesReady> {
-        AsyncTask::new(FilesReady(self.files.clone()))
+    pub fn files_ready(&self) -> FilesReady {
+        FilesReady(self.files.clone())
     }
 
-    /// On wasm the files are gathered when the context is constructed.
-    #[cfg(target_arch = "wasm32")]
-    #[napi]
-    pub fn ready(&self) {}
-
-    #[napi]
     pub fn get_workspace_files(
         &self,
         project_root_map: HashMap<String, String>,
@@ -1607,7 +1524,6 @@ impl WorkspaceContext {
             self.current_files(),
             Arc::new(self.reader()),
         )
-        .map_err(anyhow::Error::from)
     }
 
     #[cfg(test)]
@@ -1615,12 +1531,11 @@ impl WorkspaceContext {
         Arc::clone(&self.ignored)
     }
 
-    #[napi]
     pub fn glob(
         &self,
         globs: Vec<String>,
         exclude: Option<Vec<String>>,
-    ) -> napi::Result<Vec<String>> {
+    ) -> anyhow::Result<Vec<String>> {
         self.apply_delivered();
         // Invalid patterns must also wait for an in-progress walk.
         self.files.wait_ready();
@@ -1634,12 +1549,11 @@ impl WorkspaceContext {
     /// @returns An array of arrays, where each inner array contains the file paths
     /// that matched the corresponding glob pattern in the input. The outer array maintains the same order
     /// as the input globs.
-    #[napi]
     pub fn multi_glob(
         &self,
         globs: Vec<String>,
         exclude: Option<Vec<String>>,
-    ) -> napi::Result<Vec<Vec<String>>> {
+    ) -> anyhow::Result<Vec<Vec<String>>> {
         let file_data = self.current_files();
 
         globs
@@ -1654,8 +1568,7 @@ impl WorkspaceContext {
 
     /// The files each plugin's `createNodes` pattern, `include` and `exclude`
     /// select, one list per plugin in input order.
-    #[napi]
-    pub fn glob_plugin_files(&self, plugins: Vec<PluginGlobs>) -> napi::Result<Vec<Vec<String>>> {
+    pub fn glob_plugin_files(&self, plugins: &[PluginGlobs]) -> anyhow::Result<Vec<Vec<String>>> {
         let matchers = plugins
             .iter()
             .map(PluginGlobMatcher::new)
@@ -1679,11 +1592,10 @@ impl WorkspaceContext {
             .unwrap_or_else(|| vec![Vec::new(); matchers.len()]))
     }
 
-    #[napi]
     pub fn hash_files_matching_globs(
         &self,
         glob_groups: Vec<Vec<String>>,
-    ) -> napi::Result<Vec<String>> {
+    ) -> anyhow::Result<Vec<String>> {
         // Lookups run under the lock; a group that must scan the whole table
         // works on a copy so the watch is not held up behind it.
         let hashed = self.with_current_files(|files| {
@@ -1701,12 +1613,11 @@ impl WorkspaceContext {
         Ok(hashes)
     }
 
-    #[napi]
     pub fn hash_files_matching_glob(
         &self,
         globs: Vec<String>,
         exclude: Option<Vec<String>>,
-    ) -> napi::Result<String> {
+    ) -> anyhow::Result<String> {
         if exclude.as_ref().is_none_or(|exclude| exclude.is_empty()) {
             let mut hashes = self.hash_files_matching_globs(vec![globs])?;
             return Ok(hashes.remove(0));
@@ -1727,7 +1638,6 @@ impl WorkspaceContext {
     /// Applies changes a caller learned of on its own. Waits through a walk in
     /// progress so the answer reflects them. Returns what really changed; the
     /// batch is not published to subscribers, only told to the observer.
-    #[napi]
     pub fn incremental_update(
         &self,
         updated_files: Vec<String>,
@@ -1756,15 +1666,11 @@ impl WorkspaceContext {
         batch
     }
 
-    #[napi]
     pub fn update_project_files(
         &self,
-        #[napi(ts_arg_type = "Record<string, string>")] project_root_mappings: ProjectRootMappings,
-        #[napi(ts_arg_type = "ExternalObject<Record<string, Array<FileData>>>")]
-        project_files: &External<Arc<ProjectFiles>>,
-        #[napi(ts_arg_type = "ExternalObject<Array<FileData>>")] global_files: &External<
-            Arc<Vec<FileData>>,
-        >,
+        project_root_mappings: ProjectRootMappings,
+        project_files: &ProjectFiles,
+        global_files: &[FileData],
         updated_files: HashMap<String, String>,
         deleted_files: Vec<String>,
     ) -> UpdatedWorkspaceFiles {
@@ -1787,16 +1693,13 @@ impl WorkspaceContext {
     /// The files and ignored-index reader a graph build takes off the JS
     /// thread, as `getWorkspaceFiles` would read them now.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn graph_engine(&self) -> Option<Arc<GraphEngine>> {
+    pub fn graph_engine(&self) -> Option<Arc<GraphEngine>> {
         self.graph_engine.lock().clone()
     }
 
     /// Replaces the graph engine, returning the one it replaced.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn set_graph_engine(
-        &self,
-        engine: Option<Arc<GraphEngine>>,
-    ) -> Option<Arc<GraphEngine>> {
+    pub fn set_graph_engine(&self, engine: Option<Arc<GraphEngine>>) -> Option<Arc<GraphEngine>> {
         std::mem::replace(&mut *self.graph_engine.lock(), engine)
     }
 
@@ -1806,10 +1709,10 @@ impl WorkspaceContext {
         global_files: Vec<FileData>,
     ) -> NxWorkspaceFilesExternals {
         NxWorkspaceFilesExternals {
-            project_files: External::new(Arc::new(project_files)),
-            global_files: External::new(Arc::new(global_files)),
-            all_workspace_files: External::new(Arc::new(self.current_files())),
-            ignored_index: External::new(Arc::new(self.reader())),
+            project_files: Arc::new(project_files),
+            global_files: Arc::new(global_files),
+            all_workspace_files: Arc::new(self.current_files()),
+            ignored_index: Arc::new(self.reader()),
         }
     }
 
@@ -1817,15 +1720,15 @@ impl WorkspaceContext {
     /// file placed under the project `project_root_mappings` gives it.
     pub(crate) fn apply_project_file_updates(
         project_root_mappings: ProjectRootMappings,
-        project_files: &Arc<ProjectFiles>,
-        global_files: &Arc<Vec<FileData>>,
+        project_files: &ProjectFiles,
+        global_files: &[FileData],
         updated_files: HashMap<String, String>,
         deleted_files: Vec<String>,
     ) -> (ProjectFiles, Vec<FileData>) {
         trace!("updating project files");
         trace!("{project_root_mappings:?}");
         let deleted_files: Vec<&str> = deleted_files.iter().map(|s| s.as_str()).collect();
-        let mut project_files_map: ProjectFiles = (**project_files).clone();
+        let mut project_files_map: ProjectFiles = project_files.clone();
         let mut global_files = global_files
             .iter()
             .map(|f| (f.file.clone(), f.hash.clone()))
@@ -1906,7 +1809,6 @@ impl WorkspaceContext {
         (project_files_map, non_project_files)
     }
 
-    #[napi]
     pub fn all_file_data(&self) -> Vec<FileData> {
         self.current_files()
     }
@@ -1915,7 +1817,6 @@ impl WorkspaceContext {
     /// against the files this context was holding. The fresh files are
     /// adopted, so the caller only has to feed the returned changes through
     /// its normal recomputation path; subscribers do not see them.
-    #[napi]
     pub fn rescan_and_diff(&self) -> ChangeBatch {
         self.files.ingest(
             &self.workspace_root_path,
@@ -1929,7 +1830,6 @@ impl WorkspaceContext {
     /// the ignore rules applied. A path it does not hold is gitignored, gone,
     /// or not yet reported. Applies what the watch delivered first, as every
     /// other read of the files does, so a write already reported counts.
-    #[napi]
     pub fn tracked_files(&self, paths: Vec<String>) -> Vec<String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -1943,14 +1843,12 @@ impl WorkspaceContext {
 
     /// Remembers each task's outputs, as given or else as they are on disk
     /// now, so `outputs_unchanged` can tell whether they still are.
-    #[napi]
     pub fn record_outputs(&self, entries: Vec<TaskOutputs>) {
         self.outputs
             .record(&self.workspace_root_path, &self.reader(), entries);
     }
 
     /// Whether each task's outputs are still as last recorded for its hash.
-    #[napi]
     pub fn outputs_unchanged(&self, entries: Vec<TaskOutputs>) -> Vec<bool> {
         self.outputs
             .unchanged(&self.workspace_root_path, &self.reader(), entries)
@@ -1960,7 +1858,6 @@ impl WorkspaceContext {
     /// skipping what this context's index skips. Given the workspace's
     /// project roots, an entry skips projects nested below the one it reads
     /// from, as hashing does.
-    #[napi]
     pub fn expand_files_input(
         &self,
         globs: Vec<String>,
@@ -1974,7 +1871,6 @@ impl WorkspaceContext {
         )
     }
 
-    #[napi]
     pub fn get_files_in_directory(&self, directory: String) -> Vec<String> {
         // A replacement character can match distinct non-UTF-8 paths after normalization.
         if directory.contains('\u{fffd}') {
@@ -1994,64 +1890,23 @@ impl WorkspaceContext {
     }
 }
 
-/// The watch-only half of the API, in its own block: napi registers every
-/// method an impl block declares, so these cannot sit behind a per-method cfg.
 #[cfg(not(target_arch = "wasm32"))]
-#[napi]
 impl WorkspaceContext {
-    /// Subscribes to the context's changes: the callback is called whenever
-    /// something was applied or delivered, with everything not yet taken by
-    /// it or by `settle`. Replaces any earlier subscriber.
-    #[napi]
-    pub fn on_changes(
-        &self,
-        // napi calls the callback with one argument on failure, a JsError,
-        // so a watch error arrives as (Error, undefined).
-        #[napi(ts_arg_type = "(err: Error | null, batch: ChangeBatch | null) => void")]
-        callback: ThreadsafeFunction<PendingChanges>,
-    ) {
-        self.batches.subscribe(Arc::new(move |result| match result {
-            Ok(delivery) => {
-                callback.call(Ok(delivery), ThreadsafeFunctionCallMode::NonBlocking);
-            }
-            Err(message) => {
-                callback.call(
-                    Err(napi::Error::new(napi::Status::GenericFailure, message)),
-                    ThreadsafeFunctionCallMode::NonBlocking,
-                );
-            }
-        }));
+    /// Subscribes to the context's changes. Replaces any earlier subscriber.
+    pub fn on_changes(&self, sink: Sink<PendingChanges>) {
+        self.batches.subscribe(sink);
     }
 
-    /// Subscribes to every event the watch delivers, whether or not it
-    /// concerns the files: writes under ignored directories included, and
-    /// the `rescan` marker when the kernel dropped events. Replaces any
-    /// earlier subscriber. Batches applied to the files are `onChanges`.
-    #[napi]
-    pub fn on_watch_events(
-        &self,
-        // See `on_changes`: a failure arrives as (Error, undefined).
-        #[napi(ts_arg_type = "(err: Error | null, events: WatchEvent[] | null) => void")]
-        callback: ThreadsafeFunction<Vec<WatchEvent>>,
-    ) {
-        self.events.subscribe(Arc::new(move |result| match result {
-            Ok(events) => {
-                callback.call(Ok(events), ThreadsafeFunctionCallMode::NonBlocking);
-            }
-            Err(message) => {
-                callback.call(
-                    Err(napi::Error::new(napi::Status::GenericFailure, message)),
-                    ThreadsafeFunctionCallMode::NonBlocking,
-                );
-            }
-        }));
+    /// Subscribes to every event the watch delivers. Replaces any earlier
+    /// subscriber.
+    pub fn on_watch_events(&self, sink: Sink<Vec<WatchEvent>>) {
+        self.events.subscribe(sink);
     }
 
     /// Applies everything the watch has delivered, waiting out the kernel hop,
     /// then takes every change applied and not yet taken, one entry per path
     /// at its latest state. The change subscriber takes from the same place,
     /// so no change is handed out twice.
-    #[napi]
     pub fn settle(&self) -> ChangeBatch {
         self.drain(FlushMode::Settled, WhenScanning::Wait);
         let batch = self.files.take_pending();
@@ -2063,8 +1918,7 @@ impl WorkspaceContext {
 
     /// Takes every change applied and not yet taken, without waiting for the
     /// watch: for a caller that just applied changes itself, through
-    /// `incrementalUpdate` or `rescanAndDiff`.
-    #[napi]
+    /// `incremental_update` or `rescan_and_diff`.
     pub fn take_applied_changes(&self) -> ChangeBatch {
         let batch = self.files.take_pending();
         if !batch.is_empty() {
@@ -2075,7 +1929,6 @@ impl WorkspaceContext {
 
     /// Stops the watcher and forgets the subscribers. The files stay as they
     /// were; reads no longer pull anything in.
-    #[napi]
     pub fn stop_watching(&self) {
         *self.watch.lock() = None;
         self.batches.clear();
@@ -2669,7 +2522,7 @@ mod tests {
         let list = |l: &[&str]| Some(l.iter().map(|s| s.to_string()).collect());
 
         let matched = ctx
-            .glob_plugin_files(vec![
+            .glob_plugin_files(&[
                 PluginGlobs {
                     pattern: Some("**/*.ts".into()),
                     include: list(&["apps/api/src/*"]),
@@ -2839,9 +2692,7 @@ mod tests {
             let ctx = WorkspaceContext::new(
                 root.to_string_lossy().to_string(),
                 data.to_string_lossy().to_string(),
-                Some(napi::Either::A(
-                    root.join("tmp/nx-cache").to_string_lossy().into_owned(),
-                )),
+                Some(root.join("tmp/nx-cache").to_string_lossy().into_owned()),
                 Some(WorkspaceContextOptions {
                     watch: Some(watch),
                     ..Default::default()
@@ -3659,9 +3510,7 @@ mod tests {
         let ctx = WorkspaceContext::new(
             root.to_string_lossy().to_string(),
             root.join("tmp/data").to_string_lossy().to_string(),
-            Some(napi::Either::A(
-                root.join("tmp/nx-cache").to_string_lossy().into_owned(),
-            )),
+            Some(root.join("tmp/nx-cache").to_string_lossy().into_owned()),
             Some(WorkspaceContextOptions {
                 watch: Some(true),
                 always_watch: Some(vec!["tmp/data/d/server-process.json".into()]),
