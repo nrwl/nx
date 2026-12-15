@@ -788,6 +788,7 @@ impl IgnoredIndex {
 pub(crate) type CatchUp = Arc<dyn Fn() + Send + Sync>;
 
 #[napi]
+#[derive(Clone)]
 pub struct IgnoredIndexReader {
     index: Arc<IgnoredIndex>,
     catch_up: CatchUp,

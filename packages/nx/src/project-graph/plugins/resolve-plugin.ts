@@ -79,7 +79,7 @@ export function resolveNxPluginFromProjects(
  * workspace package whose source-first lookup should win over the symlinked
  * dist). Default plugins are absolute paths into `nx` itself, never local.
  */
-function needsWorkspaceProjects(
+export function needsWorkspaceProjects(
   moduleName: string,
   root: string,
   paths: string[]
