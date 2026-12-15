@@ -38,7 +38,7 @@ mod tests {
     use super::*;
 
     fn parse(text: &str) -> Result<f64, String> {
-        parse_max_cache_size(Either::B(text.into())).map_err(|e| e.reason)
+        parse_max_cache_size(text)
     }
 
     #[test]
@@ -54,10 +54,6 @@ mod tests {
         assert_eq!(parse("1\u{feff}KB"), Ok(1024.0));
         assert!(parse("1\u{85}KB").is_err());
         assert_eq!(
-            parse_max_cache_size(Either::A(1024.0)).map_err(|e| e.reason),
-            Ok(1024.0)
-        );
-        assert_eq!(
             parse("1TB"),
             Err("Invalid max cache size specified in nx.json: 1TB. Must be a number followed by an optional unit (KB, MB, GB)".into())
         );
@@ -70,7 +66,7 @@ mod tests {
             Err("Invalid max cache size specified in nx.json: |1 (|1 is not a number)".into())
         );
         assert_eq!(
-            parse_max_cache_size(Either::A(-1.0)).map_err(|e| e.reason),
+            parse("-1"),
             Err("Invalid max cache size specified in nx.json: -1. Must be a number followed by an optional unit (KB, MB, GB)".into())
         );
     }
@@ -83,8 +79,7 @@ mod tests {
         if std::env::var_os("NX_MAX_CACHE_SIZE").is_some() {
             return;
         }
-        let resolve =
-            |v: serde_json::Value| resolve_max_cache_size(Some(&v), "/").map_err(|e| e.reason);
+        let resolve = |v: serde_json::Value| resolve_max_cache_size(Some(&v), "/");
         assert_eq!(resolve(json!("2KB")), Ok(2048));
         assert_eq!(resolve(json!(512)), Ok(512));
         assert_eq!(resolve(json!(["10KB"])), Ok(10240));

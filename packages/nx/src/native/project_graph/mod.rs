@@ -13,7 +13,6 @@ pub mod hashing;
 #[allow(clippy::module_inception)]
 mod project_graph;
 mod project_node;
-pub mod transfer_project_graph;
 pub mod utils;
 
 pub use dependency::*;

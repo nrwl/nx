@@ -346,7 +346,6 @@ pub struct TargetMetadata {
 /// How a target's tasks participate in Ultracache. Nx Cloud only: nothing in
 /// the OSS runner records or applies IO, so every mode behaves as `Off` without
 /// it.
-#[napi(string_enum = "lowercase")]
 #[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum UltracacheMode {
@@ -365,13 +364,11 @@ pub enum UltracacheMode {
 }
 
 /// Ultracache settings of a task's target
-#[napi(object)]
 #[skip_serializing_none]
 #[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskUltracacheSettings {
     /// How this target's tasks participate. Defaults to `on`.
-    #[napi(ts_type = "'on' | 'warn' | 'error' | 'off'")]
     pub mode: Option<UltracacheMode>,
     /// Collect successful stat metadata accesses as inputs. Defaults to `false`.
     /// Missing-path probes are tracked independently of this setting.
