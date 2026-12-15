@@ -6,6 +6,7 @@ import {
   IS_WASM,
   nativeExperimentEnabled,
   type GraphPluginInfo,
+  type ProjectGraphStatus,
   type ResolvedPlugin,
   type WorkspaceContext,
 } from '../native';
@@ -64,11 +65,37 @@ function configure(context: WorkspaceContext): void {
 }
 
 /**
- * Makes the next build start from the file map cache on disk instead of
- * updating the last one.
+ * Has the workspace context rebuild the graph whenever its files change,
+ * reporting each change and rebuild to `onStatus`. Idempotent per context;
+ * the first build reads the file map cache at `fileMapCachePath`.
  */
-export function resetNativeProjectGraphEngine(): void {
-  configured?.resetProjectGraph();
+export async function watchProjectGraphWithEngine(
+  fileMapCachePath: string,
+  onStatus: (status: ProjectGraphStatus) => void
+): Promise<WorkspaceContext> {
+  const context = await getReadyWorkspaceContext(workspaceRoot);
+  configure(context);
+  context.watchProjectGraph(fileMapCachePath, onStatus);
+  return context;
+}
+
+/**
+ * The watched graph for the files as of now, once the workspace context has
+ * rebuilt it.
+ */
+export async function currentProjectGraphFromEngine(
+  context: WorkspaceContext
+): Promise<NativeGraphBuild & { revision: number }> {
+  const { revision, build } = await context.projectGraph();
+  return { ...toNativeGraphBuild(build), revision };
+}
+
+/**
+ * Marks the watched graph stale for a change the workspace context cannot
+ * see, such as the environment plugins run in.
+ */
+export function invalidateNativeProjectGraph(): void {
+  configured?.invalidateProjectGraph();
 }
 
 /** Stops the engine's plugin workers, for a process that is shutting down. */

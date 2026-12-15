@@ -5,13 +5,18 @@ import { FileData, FileMap, ProjectGraph } from '../../config/project-graph';
 import { ProjectConfiguration } from '../../config/workspace-json-project-json';
 import { hashArray, hashObject } from '../../hasher/file-hasher';
 import { NxWorkspaceFilesExternals } from '../../native';
-import type { ChangeBatch } from '../../native';
+import type { ChangeBatch, ProjectGraphStatus } from '../../native';
 import { buildProjectGraphUsingProjectFileMap as buildProjectGraphUsingFileMap } from '../../project-graph/build-project-graph';
-import { type NativeGraphOutput } from '../../project-graph/build-project-graph-native';
 import {
-  buildProjectGraphWithEngine,
-  resetNativeProjectGraphEngine,
+  type NativeGraphBuild,
+  type NativeGraphOutput,
+} from '../../project-graph/build-project-graph-native';
+import {
+  currentProjectGraphFromEngine,
+  disposeNativeProjectGraphEngine,
+  invalidateNativeProjectGraph,
   usesNativeProjectGraphEngine,
+  watchProjectGraphWithEngine,
 } from '../../project-graph/native-project-graph-engine';
 import {
   coerceToError,
@@ -175,13 +180,9 @@ function kickOffRecompute(): Promise<SerializedProjectGraph> {
       const nxJson = readNxJson(workspaceRoot);
       const myPluginsHash = hashObject(nxJson.plugins ?? []);
 
-      // The workspace context's engine loads its own plugins. Awaited either
-      // way: the code below reads `myPromise`, assigned once this yields.
-      const plugins = await (usesNativeProjectGraphEngine()
-        ? undefined
-        : getPluginsSeparated(nxJson, workspaceRoot, {
-            prefetchCreateNodes: true,
-          }));
+      const plugins = await getPluginsSeparated(nxJson, workspaceRoot, {
+        prefetchCreateNodes: true,
+      });
 
       // Plugin set we just loaded may already be stale vs disk.
       if (isStale(myPluginsHash)) return chainToSuccessor(myPromise);
@@ -271,6 +272,12 @@ export async function getCachedSerializedProjectGraphPromise(
   }
   let graphPromise = cachedSerializedProjectGraphPromise;
   try {
+    if (usesNativeProjectGraphEngine()) {
+      await flushPendingWorkspaceChanges();
+      await resetInternalStateIfNxDepsMissing();
+      return await serveEngineGraph();
+    }
+
     // Drain anything the native watcher has buffered before deciding
     // whether the cached graph is fresh. Without this, a file change
     // that already arrived in the watcher's accumulator but hasn't
@@ -505,18 +512,7 @@ function scheduleAppliedChanges(batch: ChangeBatch) {
     return;
   }
 
-  ++fileChangeCounter;
   const { createdFiles, updatedFiles, deletedFiles } = batch;
-
-  for (const { file, hash } of [...createdFiles, ...updatedFiles]) {
-    collectedDeletedFiles.delete(file);
-    collectedUpdatedFiles.set(file, { version: fileChangeCounter, hash });
-  }
-  for (const file of deletedFiles) {
-    collectedUpdatedFiles.delete(file);
-    collectedDeletedFiles.set(file, fileChangeCounter);
-  }
-
   const createdFileNames = fileNames(createdFiles);
   const updatedFileNames = fileNames(updatedFiles);
   notifyFileChangeListeners({
@@ -525,6 +521,19 @@ function scheduleAppliedChanges(batch: ChangeBatch) {
     deletedFiles,
   });
   notifyFileWatcherSockets(createdFileNames, updatedFileNames, deletedFiles);
+
+  // The engine rebuilds on its own when the workspace context's files change.
+  if (usesNativeProjectGraphEngine()) return;
+
+  ++fileChangeCounter;
+  for (const { file, hash } of [...createdFiles, ...updatedFiles]) {
+    collectedDeletedFiles.delete(file);
+    collectedUpdatedFiles.set(file, { version: fileChangeCounter, hash });
+  }
+  for (const file of deletedFiles) {
+    collectedUpdatedFiles.delete(file);
+    collectedDeletedFiles.set(file, fileChangeCounter);
+  }
   // Mark older builds stale before the new rebuild waits for plugins.
   ++recomputationGeneration;
   kickOffRecompute();
@@ -532,7 +541,9 @@ function scheduleAppliedChanges(batch: ChangeBatch) {
 
 /** Computes the first project graph, unless one is already on its way. */
 export function scheduleInitialProjectGraphComputation() {
-  if (!cachedSerializedProjectGraphPromise) {
+  if (usesNativeProjectGraphEngine()) {
+    void serveEngineGraph();
+  } else if (!cachedSerializedProjectGraphPromise) {
     kickOffRecompute();
   }
 }
@@ -636,6 +647,7 @@ export function invalidateGraphCache() {
   cachedSerializedProjectGraphPromise = null;
   ++recomputationGeneration;
   servedGraphState = null;
+  invalidateNativeProjectGraph();
 }
 
 /**
@@ -647,17 +659,14 @@ export function getRecomputationGeneration(): number {
   return recomputationGeneration;
 }
 
-/**
- * Without `separatedPlugins`, the workspace context's engine builds the graph
- * with the plugins it loads itself.
- */
 async function processFilesAndCreateAndSerializeProjectGraph(
-  separatedPlugins: SeparatedPlugins | undefined,
+  separatedPlugins: SeparatedPlugins,
   myPromise: Promise<SerializedProjectGraph>
 ): Promise<SerializedProjectGraph> {
-  const plugins = separatedPlugins
-    ? [...separatedPlugins.specifiedPlugins, ...separatedPlugins.defaultPlugins]
-    : [];
+  const plugins = [
+    ...separatedPlugins.specifiedPlugins,
+    ...separatedPlugins.defaultPlugins,
+  ];
   const myGeneration = ++recomputationGeneration;
   // A hash recorded before this claim can describe bytes this computation
   // never reads (a callback classified between a forced invalidation and this
@@ -776,38 +785,6 @@ async function processFilesAndCreateAndSerializeProjectGraph(
       }
     };
 
-    if (!separatedPlugins) {
-      const build = await buildProjectGraphWithEngine(nxFileMap);
-      delete global.NX_GRAPH_CREATION;
-
-      // Every graph hook ran in Rust, so the phase counters are balanced.
-      const staleNativeBuild = chainToLatest(false);
-      if (staleNativeBuild) return staleNativeBuild;
-
-      fileMapWithFiles = {
-        fileMap: undefined,
-        rustReferences: build.rustReferences,
-      };
-      drainProcessedChanges();
-      currentProjectGraph = build.projectGraph;
-      currentSourceMaps = build.sourceMaps;
-
-      if (build.errors.length > 0) {
-        return fail(build.errors, build.projectGraph, build.sourceMaps);
-      }
-      const serialized = serializeNativeGraph(build.output);
-      return serve({
-        error: null,
-        projectGraph: build.projectGraph,
-        projectFileMapCache: build.projectFileMapCache!,
-        serializedProjectGraph: serialized.projectGraph,
-        serializedSourceMaps: serialized.sourceMaps,
-        sourceMaps: build.sourceMaps,
-        rustReferences: build.rustReferences,
-        nativeOutput: build.output,
-      });
-    }
-
     let projectConfigurationsResult: ConfigurationResult;
     let projectConfigurationsError: ProjectConfigurationsError | undefined;
 
@@ -875,6 +852,84 @@ async function processFilesAndCreateAndSerializeProjectGraph(
   } catch (err) {
     return errorResult(coerceToError(err));
   }
+}
+
+/** What the engine's latest revision served, committed once per revision. */
+let engineServed:
+  | { revision: number; result: SerializedProjectGraph }
+  | undefined;
+
+function onEngineStatus({ status, generation, error }: ProjectGraphStatus) {
+  serverLogger.watcherLog(
+    `Project graph ${status} (generation ${generation})${
+      error ? `: ${error}` : ''
+    }`
+  );
+  if (status === 'updated') {
+    void serveEngineGraph();
+  }
+}
+
+/**
+ * Serves the workspace context's graph for the files as of now, committing
+ * each newer revision once: the daemon's state, its listeners, and the cache.
+ */
+async function serveEngineGraph(): Promise<SerializedProjectGraph> {
+  try {
+    const context = await watchProjectGraphWithEngine(
+      nxFileMap,
+      onEngineStatus
+    );
+    const build = await currentProjectGraphFromEngine(context);
+    if (engineServed && engineServed.revision >= build.revision) {
+      return engineServed.revision === build.revision
+        ? engineServed.result
+        : serializeEngineBuild(build);
+    }
+    const result = serializeEngineBuild(build);
+    engineServed = { revision: build.revision, result };
+    fileMapWithFiles = {
+      fileMap: undefined,
+      rustReferences: build.rustReferences,
+    };
+    currentProjectGraph = build.projectGraph;
+    currentSourceMaps = build.sourceMaps;
+    if (result.projectGraph) {
+      currentProjectFileMapCache = result.projectFileMapCache;
+      notifyProjectGraphRecomputationListeners(
+        result.projectGraph,
+        result.sourceMaps,
+        null
+      );
+      persistProjectGraphToDisk(result);
+    }
+    return result;
+  } catch (e) {
+    return errorResult(coerceToError(e));
+  }
+}
+
+function serializeEngineBuild(build: NativeGraphBuild): SerializedProjectGraph {
+  if (build.errors.length > 0) {
+    return errorResult(
+      new DaemonProjectGraphError(
+        build.errors,
+        build.projectGraph,
+        build.sourceMaps
+      )
+    );
+  }
+  const serialized = serializeNativeGraph(build.output);
+  return {
+    error: null,
+    projectGraph: build.projectGraph,
+    projectFileMapCache: build.projectFileMapCache!,
+    serializedProjectGraph: serialized.projectGraph,
+    serializedSourceMaps: serialized.sourceMaps,
+    sourceMaps: build.sourceMaps,
+    rustReferences: build.rustReferences,
+    nativeOutput: build.output,
+  };
 }
 
 function errorResult(error: Error): SerializedProjectGraph {
@@ -1046,7 +1101,9 @@ export function resetIfCacheDirectoryMoved(): void {
 async function resetInternalState() {
   nativePersistGeneration++;
   cachedSerializedProjectGraphPromise = undefined;
-  resetNativeProjectGraphEngine();
+  // The context is replaced below, and its engine with it.
+  disposeNativeProjectGraphEngine();
+  engineServed = undefined;
   servedGraphState = null;
   servedGraphCandidate = null;
   fileMapWithFiles = undefined;
@@ -1069,7 +1126,10 @@ async function resetInternalStateIfNxDepsMissing() {
     return;
   }
   try {
-    if (!fileExists(nxProjectGraph) && cachedSerializedProjectGraphPromise) {
+    if (
+      !fileExists(nxProjectGraph) &&
+      (cachedSerializedProjectGraphPromise || engineServed)
+    ) {
       await resetInternalState();
     }
   } catch {
