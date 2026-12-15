@@ -164,7 +164,8 @@ describe('project graph assembly parity', () => {
           name: 'fake-plugin',
           hasCreateDependencies: true,
           hasCreateMetadata: true,
-          spawn,
+          createDependenciesSpawn: spawn,
+          createMetadataSpawn: spawn,
         },
       }),
     };

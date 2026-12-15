@@ -2,7 +2,7 @@ use crate::native::glob::{NxGlobSet, build_glob_set};
 use crate::native::project_graph::hashing::HashingProjectGraph;
 use indexmap::IndexSet;
 use napi::bindgen_prelude::External;
-use regex::RegexBuilder;
+use regex::{Regex, RegexBuilder};
 use std::sync::Arc;
 
 /// The projects a pattern can select, in the order matches are reported.
@@ -211,8 +211,14 @@ fn add_matching_projects_by_name<'a, P: MatchableProjects>(
     }
 
     if !is_glob_pattern(pattern.value) {
+        let Ok(value) = RegexBuilder::new(&regex::escape(pattern.value))
+            .case_insensitive(true)
+            .build()
+        else {
+            return;
+        };
         for name in project_names {
-            if contains_as_word(name, pattern.value) {
+            if contains_as_word(name, &value) {
                 apply(matched, name, pattern.exclude);
             }
         }
@@ -270,19 +276,12 @@ fn is_glob_pattern(pattern: &str) -> bool {
         .any(|c| matches!(c, '*' | '|' | '{' | '}' | '(' | ')' | '['))
 }
 
-/// Whether `value` occurs in `name`, case-insensitively, with no letter,
-/// digit, `@` or `-` on either side, so `foo` matches `foo_bar` but not
-/// `foo-e2e`.
-fn contains_as_word(name: &str, value: &str) -> bool {
-    let Ok(regex) = RegexBuilder::new(&regex::escape(value))
-        .case_insensitive(true)
-        .build()
-    else {
-        return false;
-    };
+/// Whether `value` matches in `name` with no letter, digit, `@` or `-` on
+/// either side, so `foo` matches `foo_bar` but not `foo-e2e`.
+fn contains_as_word(name: &str, value: &Regex) -> bool {
     let is_word = |c: char| c.is_ascii_alphanumeric() || c == '@' || c == '-';
     let mut start = 0;
-    while let Some(found) = regex.find_at(name, start) {
+    while let Some(found) = value.find_at(name, start) {
         let before = name[..found.start()].chars().next_back();
         let after = name[found.end()..].chars().next();
         if !before.is_some_and(is_word) && !after.is_some_and(is_word) {

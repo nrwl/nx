@@ -442,7 +442,7 @@ async fn hashes_external_nodes_like_hash_object() {
 }
 
 #[tokio::test]
-async fn reports_each_hook_as_it_settles() {
+async fn reports_every_hook_it_runs_by_phase() {
     let plugins = as_plugins(vec![
         FakePlugin::new("deps").with_deps(|_| Ok(vec![])),
         FakePlugin::new("meta")

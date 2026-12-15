@@ -35,8 +35,10 @@ pub struct NativeGraphPlugin {
     pub name: String,
     pub has_create_dependencies: bool,
     pub has_create_metadata: bool,
-    /// Restarts the worker when it stopped since the last hook.
-    pub spawn: PluginWorkerSpawn,
+    /// Restart the worker when it stopped before that hook. Each is a fresh
+    /// spawn, since the host never reuses one.
+    pub create_dependencies_spawn: PluginWorkerSpawn,
+    pub create_metadata_spawn: PluginWorkerSpawn,
 }
 
 #[napi(object, object_from_js = false)]
@@ -103,7 +105,8 @@ pub fn build_project_graph_native(
         .map(|(host, plugin)| {
             Arc::new(HostedPlugin {
                 host: host.plugin_host(),
-                spawn: plugin.spawn.into(),
+                create_dependencies_spawn: plugin.create_dependencies_spawn.into(),
+                create_metadata_spawn: plugin.create_metadata_spawn.into(),
                 name: plugin.name,
                 has_create_dependencies: plugin.has_create_dependencies,
                 has_create_metadata: plugin.has_create_metadata,
@@ -168,7 +171,7 @@ pub fn build_project_graph_native(
 }
 
 /// The JS file map of a workspace context's files, for callers that still
-/// read `getFileMap().fileMap`.
+/// read `getFileMap().fileMap`. Its files carry no `deps`.
 #[napi(ts_return_type = "import('../config/project-graph').FileMap")]
 pub fn read_workspace_file_map(
     #[napi(ts_arg_type = "ExternalObject<Record<string, Array<FileData>>>")]
@@ -198,7 +201,8 @@ pub fn write_native_file_map_cache(
 
 struct HostedPlugin {
     host: PluginHost,
-    spawn: WorkerSpawn,
+    create_dependencies_spawn: WorkerSpawn,
+    create_metadata_spawn: WorkerSpawn,
     name: String,
     has_create_dependencies: bool,
     has_create_metadata: bool,
@@ -225,7 +229,7 @@ impl GraphPlugin for HostedPlugin {
         std::result::Result<Option<Vec<RawProjectGraphDependency>>, PluginFailure>,
     > {
         let host = self.host.clone();
-        let spawn = self.spawn.clone();
+        let spawn = self.create_dependencies_spawn.clone();
         async move {
             host.create_dependencies(context, Some(spawn))
                 .await
@@ -240,7 +244,7 @@ impl GraphPlugin for HostedPlugin {
         context: CreateMetadataContext,
     ) -> BoxFuture<'static, std::result::Result<Option<ProjectsMetadata>, PluginFailure>> {
         let host = self.host.clone();
-        let spawn = self.spawn.clone();
+        let spawn = self.create_metadata_spawn.clone();
         async move {
             host.create_metadata(graph, context, Some(spawn))
                 .await

@@ -53,23 +53,28 @@ describe('buildProjectGraphNative binding', () => {
       workspaceRoot: dir,
     });
     hosts.push(host);
-    const socketPath = join(dir, `worker-${workers++}.sock`);
+    const spawn = () => {
+      const socketPath = join(dir, `worker-${workers++}.sock`);
+      return {
+        program: process.execPath,
+        args: ['--require', swcRegister, fakeWorker, socketPath],
+        socketPath,
+        cwd: dir,
+        env: {
+          PATH: process.env.PATH ?? '',
+          SWC_NODE_PROJECT: join(__dirname, '../../tsconfig.lib.json'),
+        },
+      };
+    };
     return {
       host,
+      spawn,
       plugin: {
         name,
         hasCreateDependencies: true,
         hasCreateMetadata: true,
-        spawn: {
-          program: process.execPath,
-          args: ['--require', swcRegister, fakeWorker, socketPath],
-          socketPath,
-          cwd: dir,
-          env: {
-            PATH: process.env.PATH ?? '',
-            SWC_NODE_PROJECT: join(__dirname, '../../tsconfig.lib.json'),
-          },
-        },
+        createDependenciesSpawn: spawn(),
+        createMetadataSpawn: spawn(),
       },
     };
   }
@@ -104,8 +109,8 @@ describe('buildProjectGraphNative binding', () => {
     nxJson: Record<string, unknown>,
     cache: ReturnType<typeof readNativeFileMapCache> = null
   ) {
-    const { host, plugin: graphPlugin } = plugin('fake-plugin');
-    await host.load(graphPlugin.spawn);
+    const { host, spawn, plugin: graphPlugin } = plugin('fake-plugin');
+    await host.load(spawn());
     // Opens the graph phase, as project configuration does before a build.
     await host.createNodes([], { nxJsonConfiguration: {}, workspaceRoot: dir });
     const files = new WorkspaceContext(
