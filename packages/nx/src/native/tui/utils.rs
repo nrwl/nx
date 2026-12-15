@@ -5,9 +5,8 @@ use crate::tui::components::tasks_list::{TaskItem, TaskStatus};
 use crate::utils::time::current_timestamp_millis;
 
 /// The single duration formatter — used by the task list, terminal report, and TUI
-/// popup. Exposed to JS as `formatDuration` so all three share one implementation.
+/// popup, so all three share one implementation.
 /// 0 (or sub-millisecond) → "<1ms", then "470ms", "13.4s", "1m 30s".
-#[napi(js_name = "formatDuration")]
 pub fn format_duration(ms: f64) -> String {
     if ms < 1000.0 {
         let rounded = ms.round() as i64;

@@ -105,22 +105,20 @@ pub(super) struct TuiLifeCycle {
 impl TuiLifeCycle {
     fn print(&self, outputs: &[Printed]) {
         for o in outputs {
-            self.app.print_task_terminal_output_from_rust(
-                o.task_id.to_string(),
-                o.terminal_output.to_string(),
-            );
+            self.app
+                .show_task_terminal_output(o.task_id.to_string(), o.terminal_output.to_string());
         }
     }
 }
 
 impl LifeCycle for TuiLifeCycle {
     fn start_command(&self, total: usize, _discrete: usize) -> Hook<'_> {
-        self.app.start_command_from_rust(Some(total as u32));
+        self.app.start_command(Some(total as u32));
         heard()
     }
 
     fn command_failed(&self) {
-        self.app.end_command_from_rust(None);
+        self.app.end_command(None);
     }
 
     fn end_command<'a>(
@@ -130,7 +128,7 @@ impl LifeCycle for TuiLifeCycle {
     ) -> Hook<'a> {
         async move {
             let summary = HostCalls(&*self.host).exit_summary().await;
-            self.app.end_command_from_rust(summary);
+            self.app.end_command(summary);
             Ok(())
         }
         .boxed_local()
@@ -141,7 +139,7 @@ impl LifeCycle for TuiLifeCycle {
             start_time: Some(now as i64),
             ..t.clone()
         });
-        self.app.start_tasks_from_rust(started.collect());
+        self.app.start_tasks(started.collect());
         heard()
     }
 
@@ -163,7 +161,7 @@ impl LifeCycle for TuiLifeCycle {
                 code: e.code,
                 terminal_output: e.terminal_output.map(str::to_string),
             });
-            self.app.end_tasks_from_rust(results.collect());
+            self.app.end_tasks(results.collect());
         }
         heard()
     }
@@ -184,7 +182,7 @@ impl LifeCycle for TuiLifeCycle {
 
     fn set_estimated_task_timings<'a>(&'a self, timings: &'a HashMap<String, f64>) -> Hook<'a> {
         let timings = timings.iter().map(|(id, &ms)| (id.clone(), ms as i64));
-        let _ = self.app.set_estimated_task_timings(timings.collect());
+        self.app.set_estimated_task_timings(timings.collect());
         heard()
     }
 }

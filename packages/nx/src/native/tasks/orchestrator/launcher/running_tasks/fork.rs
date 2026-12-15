@@ -38,7 +38,7 @@ impl TaskLauncher {
         }
         // As `runTask` does for a forked task without a pty
         let pane = self.config.tui.as_ref().map(|tui| {
-            tui.register_running_plain_task(id.clone());
+            tui.register_running_task_with_empty_parser(id.clone());
             id.as_str()
         });
         let prefixer = plan

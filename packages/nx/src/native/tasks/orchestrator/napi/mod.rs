@@ -578,8 +578,8 @@ impl TaskOrchestrator {
     #[napi]
     pub fn end_tui(&self, thread_count: u32, summary: Option<PerformanceSummaryPayload>) {
         if let Some(tui) = &self.tui {
-            tui.start_command_from_rust(Some(thread_count));
-            tui.end_command_from_rust(summary);
+            tui.start_command(Some(thread_count));
+            tui.end_command(summary);
         }
     }
 
