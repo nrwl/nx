@@ -788,7 +788,7 @@ export declare const enum BatchStatus {
  * Builds the project graph with every plugin hosted by the Rust plugin host,
  * from the files a workspace context found. `hosts[i]` serves `plugins[i]`.
  */
-export declare function buildProjectGraphNative(input: import('../project-graph/build-project-graph-native').NativeProjectGraphBuildInput, projectFiles: ExternalObject<Record<string, Array<FileData>>> | null, globalFiles: ExternalObject<Array<FileData>> | null, hosts: Array<NativePluginWorkerHost>, plugins: Array<NativeGraphPlugin>, previousCache?: ExternalObject<NativeFileMapCache> | null): Promise<NativeProjectGraphBuild>
+export declare function buildProjectGraphNative(input: import('../project-graph/build-project-graph-native').NativeProjectGraphBuildInput, projectFiles: ExternalObject<Record<string, Array<FileData>>> | null, globalFiles: ExternalObject<Array<FileData>> | null, hosts: Array<NativePluginWorkerHost>, plugins: Array<NativeGraphPlugin>, previousCache?: ExternalObject<NativeFileMapCache> | null, onHookSettled?: (settled: GraphHookSettled) => void): Promise<NativeProjectGraphBuild>
 
 /** What `put` copied into the cache. */
 export interface CachedOutputs {
@@ -1265,6 +1265,13 @@ export declare function getUltracacheDeferredTaskIds(configurations: UltracacheC
 /** The eligibility report, for the run summary and the skipped task report. */
 export declare function getUltracacheReport(configurations: UltracacheConfigurations, tasks: Record<string, TaskUltracacheSettings | null>, options?: UltracacheEligibilityOptions | undefined | null): UltracacheReport
 
+export interface GraphHookSettled {
+  /** `createDependencies` or `createMetadata`. */
+  hook: string
+  plugin: string
+  durationMs: number
+}
+
 /**
  * Group information - union of different process group types
  * Use group_type to discriminate which optional fields are present
@@ -1585,7 +1592,8 @@ export interface NativeIsolatedPluginClientOptions {
 }
 
 export interface NativeProjectGraphBuild {
-  projectGraph: import('../config/project-graph').ProjectGraph
+  /** Without `externalNodes`, which the caller already holds. */
+  projectGraph: Omit<import('../config/project-graph').ProjectGraph, 'externalNodes'>
   /** Only a graph without errors has one. */
   fileMapCache?: ExternalObject<NativeFileMapCache>
   errors: Array<import('../project-graph/build-project-graph-native').NativeProjectGraphError>

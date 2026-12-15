@@ -39,10 +39,6 @@ impl GraphBuilder {
         )
     }
 
-    pub fn into_parts(self) -> (ProjectGraph, FileMap) {
-        (self.graph, self.file_map)
-    }
-
     pub fn file_map_mut(&mut self) -> &mut FileMap {
         &mut self.file_map
     }
@@ -61,15 +57,15 @@ impl GraphBuilder {
     }
 
     pub fn add_node(&mut self, node: ProjectGraphProjectNode) -> anyhow::Result<()> {
-        if let Some(existing) = self.graph.nodes.get(&node.name) {
-            if existing.kind != node.kind {
-                bail!(
-                    "Multiple projects are named \"{}\". One is of type \"{}\" and the other is of type \"{}\". Please resolve the conflicting project names.",
-                    node.name,
-                    project_type_name(node.kind),
-                    project_type_name(existing.kind)
-                );
-            }
+        if let Some(existing) = self.graph.nodes.get(&node.name)
+            && existing.kind != node.kind
+        {
+            bail!(
+                "Multiple projects are named \"{}\". One is of type \"{}\" and the other is of type \"{}\". Please resolve the conflicting project names.",
+                node.name,
+                project_type_name(node.kind),
+                project_type_name(existing.kind)
+            );
         }
         self.graph.nodes.insert(node.name.clone(), node);
         Ok(())
@@ -192,7 +188,9 @@ impl GraphBuilder {
         Ok(())
     }
 
-    pub fn get_updated_project_graph(&mut self) -> anyhow::Result<ProjectGraph> {
+    /// `getUpdatedProjectGraph`, handing back the graph and the file map
+    /// whose deps it read.
+    pub fn finish(mut self) -> anyhow::Result<(ProjectGraph, FileMap)> {
         let node_names: Vec<String> = self.graph.nodes.keys().cloned().collect();
         for source in &node_names {
             let already_set = self.already_set_target_deps(source);
@@ -246,7 +244,7 @@ impl GraphBuilder {
                     });
             }
         }
-        Ok(self.graph.clone())
+        Ok((self.graph, self.file_map))
     }
 
     fn validate_dependency(
@@ -267,12 +265,11 @@ impl GraphBuilder {
                     bail!("Source project file is required for \"dynamic\" dependencies");
                 }
             }
-            RawProjectGraphDependency::Static { source_file, .. } => {
+            RawProjectGraphDependency::Static { source_file, .. }
                 if self.graph.nodes.contains_key(source)
-                    && source_file.as_deref().is_none_or(str::is_empty)
-                {
-                    bail!("Source project file is required");
-                }
+                    && source_file.as_deref().is_none_or(str::is_empty) =>
+            {
+                bail!("Source project file is required")
             }
             _ => {}
         }
@@ -291,13 +288,12 @@ impl GraphBuilder {
         if source_is_external && target_is_project {
             bail!("External projects can't depend on internal projects");
         }
-        if let Some(source_file) = source_file {
-            if source_is_project
-                && self.project_file_position(source, source_file).is_none()
-                && self.non_project_file_position(source_file).is_none()
-            {
-                bail!("Source file \"{source_file}\" does not exist in the workspace.");
-            }
+        if let Some(source_file) = source_file
+            && source_is_project
+            && self.project_file_position(source, source_file).is_none()
+            && self.non_project_file_position(source_file).is_none()
+        {
+            bail!("Source file \"{source_file}\" does not exist in the workspace.");
         }
         Ok(())
     }

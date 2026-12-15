@@ -17,6 +17,7 @@ use futures::future::{BoxFuture, join_all};
 use indexmap::IndexMap;
 use serde::Deserialize;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::native::ipc::value::DaemonValue;
 use crate::native::models::graph::{FileData, FileMap, ProjectGraph, ProjectGraphExternalNode};
@@ -37,6 +38,15 @@ use normalize::{Projects, normalize_project_nodes, workspace_validity_error};
 pub use metadata::SourceMapKey;
 
 pub const PROJECT_GRAPH_VERSION: &str = "6.0";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphHook {
+    CreateDependencies,
+    CreateMetadata,
+}
+
+/// Told when one plugin's hook settles, with how long it ran.
+pub type OnHookSettled<'a> = dyn Fn(GraphHook, &str, Duration) + Send + Sync + 'a;
 
 /// What a hook failed with: the value a plugin threw, or a host failure.
 #[derive(Debug, Clone)]
@@ -107,6 +117,7 @@ pub async fn assemble_project_graph(
     file_map: FileMap,
     previous_cache: Option<Arc<FileMapCache>>,
     plugins: &[Arc<dyn GraphPlugin>],
+    on_settled: &OnHookSettled<'_>,
 ) -> anyhow::Result<Assembled> {
     let AssembleInput {
         project_root_map,
@@ -151,8 +162,7 @@ pub async fn assemble_project_graph(
         builder.add_external_node(node.clone())?;
     }
     normalize_project_nodes(&mut projects, &workspace_root, &mut builder)?;
-    let init_graph = builder.get_updated_project_graph()?;
-    let (_, file_map) = builder.into_parts();
+    let (init_graph, file_map) = builder.finish()?;
 
     let context = CreateDependenciesContext {
         external_nodes: Some(external_nodes),
@@ -164,23 +174,21 @@ pub async fn assemble_project_graph(
     };
 
     let mut builder = GraphBuilder::new(init_graph, context.file_map.clone());
-    errors.extend(run_create_dependencies(plugins, &context, &mut builder).await);
-    let graph_with_deps = builder.get_updated_project_graph()?;
-    let (_, file_map) = builder.into_parts();
+    errors.extend(run_create_dependencies(plugins, &context, &mut builder, on_settled).await);
+    let (graph_with_deps, file_map) = builder.finish()?;
 
     let metadata_context = CreateMetadataContext {
         nx_json_configuration: context.nx_json_configuration.clone(),
         workspace_root: context.workspace_root.clone(),
     };
     let (updated_graph, metadata_errors, source_map_updates) =
-        apply_project_metadata(graph_with_deps, plugins, metadata_context).await?;
+        apply_project_metadata(graph_with_deps, plugins, metadata_context, on_settled).await?;
     errors.extend(metadata_errors);
 
     let mut builder = GraphBuilder::new(updated_graph, file_map);
     restore_cached_deps(builder.file_map_mut(), &cached_file_data);
     apply_implicit_dependencies(&context.projects, &mut builder)?;
-    let graph = builder.get_updated_project_graph()?;
-    let (_, file_map) = builder.into_parts();
+    let (graph, file_map) = builder.finish()?;
 
     let file_map_cache = errors.is_empty().then(|| {
         create_file_map_cache(
@@ -203,16 +211,25 @@ async fn run_create_dependencies(
     plugins: &[Arc<dyn GraphPlugin>],
     context: &CreateDependenciesContext,
     builder: &mut GraphBuilder,
+    on_settled: &OnHookSettled<'_>,
 ) -> Vec<GraphError> {
     let plugins: Vec<&Arc<dyn GraphPlugin>> = plugins
         .iter()
         .filter(|p| p.has_create_dependencies())
         .collect();
-    let results = join_all(
-        plugins
-            .iter()
-            .map(|plugin| plugin.create_dependencies(context.clone())),
-    )
+    let results = join_all(plugins.iter().map(|plugin| {
+        let started = Instant::now();
+        let settled = plugin.create_dependencies(context.clone());
+        async move {
+            let result = settled.await;
+            on_settled(
+                GraphHook::CreateDependencies,
+                plugin.name(),
+                started.elapsed(),
+            );
+            result
+        }
+    }))
     .await;
 
     let mut errors = Vec::new();
@@ -245,14 +262,19 @@ async fn apply_project_metadata(
     mut graph: ProjectGraph,
     plugins: &[Arc<dyn GraphPlugin>],
     context: CreateMetadataContext,
+    on_settled: &OnHookSettled<'_>,
 ) -> anyhow::Result<MetadataOutcome> {
     let plugins: Vec<&Arc<dyn GraphPlugin>> =
         plugins.iter().filter(|p| p.has_create_metadata()).collect();
-    let results = join_all(
-        plugins
-            .iter()
-            .map(|plugin| plugin.create_metadata(graph.clone(), context.clone())),
-    )
+    let results = join_all(plugins.iter().map(|plugin| {
+        let started = Instant::now();
+        let settled = plugin.create_metadata(graph.clone(), context.clone());
+        async move {
+            let result = settled.await;
+            on_settled(GraphHook::CreateMetadata, plugin.name(), started.elapsed());
+            result
+        }
+    }))
     .await;
 
     let mut errors = Vec::new();
