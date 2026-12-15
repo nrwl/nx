@@ -148,6 +148,30 @@ describe('MessagePack codec', () => {
     expect(many - once).toBeLessThan(100 * 4);
   });
 
+  it('shrinks a map header when JSON leaves keys out', () => {
+    const object: Record<string, unknown> = { skipped: undefined };
+    for (let i = 0; i < 15; i++) {
+      object[`key${i}`] = i;
+    }
+    const encoded = encodeMessagePack(object);
+    expect(encoded[1]).toBe(0x8f);
+    expect(decodeMessagePack(encoded)).toEqual(
+      JSON.parse(JSON.stringify(object))
+    );
+  });
+
+  it('numbers the long strings it stops tracking', () => {
+    const unique = Array.from(
+      { length: 4096 },
+      (_, i) => `libs/project-${i}/src/a-file.ts`
+    );
+    const long = 'libs/a-path-longer-than-sixteen-bytes';
+    const value = [...unique, long, 'x', long, 'x'];
+    const encoded = encodeMessagePack(value);
+    expect(encoded.toString('latin1').split(long).length - 1).toBe(2);
+    expect(decodeMessagePack(encoded)).toEqual(value);
+  });
+
   it('keeps a __proto__ key as an own property', () => {
     const decoded = roundTrip(
       JSON.parse('{"__proto__":{"polluted":1}}')
