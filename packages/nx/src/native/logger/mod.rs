@@ -102,10 +102,7 @@ where
 /// - `NX_NATIVE_LOGGING=nx_core::tasks::hashers::hash_project_files=trace` - enable all logs for the `hash_project_files` module
 /// - `NX_NATIVE_LOGGING=[{project_name=project}]` - enable logs that contain the project in its span
 /// NX_NATIVE_FILE_LOGGING acts the same but logs to .nx/workspace-data/nx.log instead of stdout
-///
-/// Runs once when the native module is loaded, so nothing else has to call it.
-#[module_init]
-fn enable_logger() {
+pub fn enable_logger() {
     crate::profiler::init();
     initialize_logger();
 }
