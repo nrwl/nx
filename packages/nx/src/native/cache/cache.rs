@@ -24,19 +24,14 @@ use crate::glob::glob_transform::partition_glob;
 use crate::pseudo_terminal::strip_queries::strip_queries;
 use crate::utils::Normalize;
 use crate::workspace::outputs_tracking::OutputFile;
-use napi::bindgen_prelude::External;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// What `put` copied into the cache.
-#[napi(object)]
 pub struct CachedOutputs {
-    /// The output entries that exist, as `expand_outputs` finds them.
     pub expanded_outputs: Vec<String>,
-    /// Each file copied, stamped as it is in the workspace.
     pub files: Vec<OutputFile>,
-    /// Outputs that exist only through a linked directory. When there are
-    /// any, nothing is stored and the task is not cached.
+    /// When there are any, nothing is stored and the task is not cached.
     pub outputs_below_a_link: Vec<String>,
 }
 
@@ -102,7 +97,6 @@ pub(crate) fn batch_outputs_path(cache_path: &Path) -> PathBuf {
 /// anything written within `BATCH_OUTPUT_MIN_EVICTION_AGE`. That is
 /// last-write, not creation, so a batch silent through a long quiet phase is
 /// not protected.
-#[napi]
 pub fn sweep_batch_outputs(cache_path: PathBuf) -> anyhow::Result<()> {
     sweep_batch_outputs_with(
         &batch_outputs_path(&cache_path),
@@ -185,16 +179,14 @@ fn sweep_batch_outputs_with(
     Ok(())
 }
 
-#[napi(object)]
 #[derive(Clone, Debug)]
 pub struct TerminalOutputRecord {
     pub hash: String,
     /// Byte length of the terminal output written for this hash, so these
-    /// files are counted against `maxCacheSize` like any other cache content.
+    /// files are counted against `max_cache_size` like any other cache content.
     pub size: i64,
 }
 
-#[napi(object)]
 #[derive(Default, Clone, Debug)]
 pub struct CachedResult {
     pub code: i16,
@@ -236,7 +228,6 @@ fn outputs_overlap(roots: &[Vec<String>]) -> bool {
     })
 }
 
-#[napi]
 #[derive(Clone)]
 pub struct NxCache {
     pub cache_directory: String,
@@ -251,16 +242,11 @@ pub struct NxCache {
     headroom: Arc<AtomicI64>,
 }
 
-#[napi]
 impl NxCache {
-    #[napi(constructor)]
     pub fn new(
         workspace_root: PathBuf,
         cache_path: PathBuf,
-        #[napi(ts_arg_type = "ExternalObject<NxDbConnection>")] db_connection: &External<
-            Arc<Mutex<NxDbConnection>>,
-        >,
-        // TODO: this is unused by Nx but still required by Nx Cloud
+        db_connection: Arc<Mutex<NxDbConnection>>,
         link_task_details: Option<bool>,
         max_cache_size: Option<i64>,
     ) -> anyhow::Result<Self> {
@@ -270,7 +256,7 @@ impl NxCache {
         let max_cache_size = max_cache_size.unwrap_or(0);
 
         let r = Self {
-            db: Arc::clone(db_connection),
+            db: db_connection,
             workspace_root,
             cache_directory: cache_path.to_normalized_string(),
             cache_path,
@@ -321,7 +307,6 @@ impl NxCache {
         Ok(())
     }
 
-    #[napi]
     pub fn get(&self, hash: String) -> anyhow::Result<Option<CachedResult>> {
         let start = Instant::now();
         trace!("GET {}", &hash);
@@ -352,7 +337,6 @@ impl NxCache {
         Ok(result)
     }
 
-    #[napi]
     /// Batch version of get() that fetches multiple cache entries in a single
     /// SQL query and reads terminal output files in parallel via Rayon.
     pub fn get_batch(&self, hashes: Vec<String>) -> anyhow::Result<Vec<Option<CachedResult>>> {
@@ -452,7 +436,6 @@ impl NxCache {
         })
     }
 
-    #[napi]
     pub fn put(
         &self,
         hash: String,
@@ -548,7 +531,6 @@ impl NxCache {
     /// Restores and records a result fetched from a remote cache, returning
     /// its terminal output as stored for replay. Returns `None`, discarding
     /// the artifact, when its outputs hold a link that leaves the workspace.
-    #[napi]
     pub fn apply_remote_cache_results(
         &self,
         hash: String,
@@ -599,7 +581,6 @@ impl NxCache {
     /// is never touched, and a row that already has artifacts keeps the size
     /// `put` recorded, so a rewrite can neither demote a real entry nor replace
     /// its whole-entry size with the terminal output's.
-    #[napi]
     pub fn record_terminal_outputs(
         &self,
         records: Vec<TerminalOutputRecord>,
@@ -640,7 +621,6 @@ impl NxCache {
         self.cache_path.join("terminalOutputs").join(hash)
     }
 
-    #[napi]
     pub fn get_task_outputs_path(&self, hash: String) -> String {
         self.get_task_outputs_path_internal(&hash)
             .to_normalized_string()
@@ -675,7 +655,6 @@ impl NxCache {
     /// `holder` unpins them or the pin is a day old, so a remote cache upload
     /// reading `<cacheDir>/<hash>` does not lose it midway. Pinning again
     /// renews the pin.
-    #[napi]
     pub fn pin(&self, hashes: Vec<String>, holder: String) -> anyhow::Result<()> {
         self.db.lock().unwrap().transaction(|conn| {
             let mut insert = conn.prepare(
@@ -689,7 +668,6 @@ impl NxCache {
         })
     }
 
-    #[napi]
     pub fn unpin(&self, hashes: Vec<String>, holder: String) -> anyhow::Result<()> {
         self.db.lock().unwrap().transaction(|conn| {
             let mut delete =
@@ -701,7 +679,6 @@ impl NxCache {
         })
     }
 
-    #[napi]
     pub fn get_cache_size(&self) -> anyhow::Result<i64> {
         self.db
             .lock()
@@ -801,7 +778,6 @@ impl NxCache {
     /// when those are all the output files the workspace now holds: every
     /// output a path, and each one that exists replaced from the cache. A
     /// glob or a negation can leave other matching files in place.
-    #[napi]
     pub fn copy_files_from_cache(
         &self,
         cached_result: CachedResult,
@@ -881,7 +857,6 @@ impl NxCache {
         Ok((size, exact.then_some(files)))
     }
 
-    #[napi]
     pub fn remove_old_cache_records(&self) -> anyhow::Result<()> {
         let outdated_cache = self
             .db
@@ -947,7 +922,6 @@ impl NxCache {
         }
     }
 
-    #[napi]
     pub fn check_cache_fs_in_sync(&self) -> anyhow::Result<bool> {
         // Checks that the number of cache records in the database
         // matches the number of cache directories on the filesystem.
@@ -997,25 +971,24 @@ impl NxCache {
 pub fn resolve_max_cache_size(
     nx_json: Option<&serde_json::Value>,
     cache_path: &str,
-) -> napi::Result<i64> {
-    use napi::bindgen_prelude::Either;
+) -> Result<i64, String> {
     use serde_json::Value;
-    let raw = match (std::env::var("NX_MAX_CACHE_SIZE").ok(), nx_json) {
-        (Some(env), _) => Either::B(env),
-        // napi reads null as absent
+    let text = match (std::env::var("NX_MAX_CACHE_SIZE").ok(), nx_json) {
+        (Some(env), _) => env,
+        // null reads as absent
         (None, None | Some(Value::Null)) => {
             return Ok(get_default_max_cache_size(cache_path.into()));
         }
-        (None, Some(Value::Number(n))) => Either::A(n.as_f64().unwrap_or(f64::NAN)),
-        (None, Some(Value::String(s))) => Either::B(s.clone()),
+        (None, Some(Value::Number(n))) => {
+            nx_js_value::number_to_string(n.as_f64().unwrap_or(f64::NAN))
+        }
+        (None, Some(Value::String(s))) => s.clone(),
         // Its `toString()`
-        (None, Some(other)) => Either::B(
-            serde_json::from_value::<nx_js_value::JsValue>(other.clone())
-                .map_err(|e| napi::Error::from_reason(e.to_string()))?
-                .template(),
-        ),
+        (None, Some(other)) => serde_json::from_value::<nx_js_value::JsValue>(other.clone())
+            .map_err(|e| e.to_string())?
+            .template(),
     };
-    Ok(super::max_cache_size::parse_max_cache_size(raw)? as i64)
+    Ok(super::max_cache_size::parse_max_cache_size(&text)? as i64)
 }
 
 /// A tenth of the filesystem that holds `cache_path`, asked of that one
@@ -1023,8 +996,7 @@ pub fn resolve_max_cache_size(
 /// not exist yet). Listing every mounted disk instead costs, on macOS, IOKit
 /// and CacheDelete round trips per mount on the thread that is about to run
 /// tasks, and those stall while disk images attach or detach.
-#[napi]
-fn get_default_max_cache_size(cache_path: PathBuf) -> i64 {
+pub fn get_default_max_cache_size(cache_path: PathBuf) -> i64 {
     // WASI cannot ask a filesystem for its size.
     #[cfg(target_arch = "wasm32")]
     let _ = cache_path;
@@ -1264,7 +1236,7 @@ mod test {
         NxCache::new(
             workspace.to_path_buf(),
             cache_dir.to_path_buf(),
-            &External::new(Arc::new(Mutex::new(db))),
+            Arc::new(Mutex::new(db)),
             None,
             None,
         )
@@ -1470,7 +1442,7 @@ mod test {
         ];
         for &(outputs, files) in cases {
             let temp = TempDir::new().unwrap();
-            let mut cache = cache_in(&temp);
+            let cache = cache_in(&temp);
             let hash = "1".to_string();
             record_task(&cache, &hash);
             let built = b"built";
@@ -1622,7 +1594,7 @@ mod test {
     #[test]
     fn put_does_not_read_an_output_through_a_link() {
         let temp = TempDir::new().unwrap();
-        let mut cache = cache_in(&temp);
+        let cache = cache_in(&temp);
         record_task(&cache, "1");
         let elsewhere = temp.path().join("elsewhere");
         create_dir_all(elsewhere.join("api")).unwrap();
@@ -1717,7 +1689,7 @@ mod test {
     #[test]
     fn a_task_with_no_outputs_still_hits() {
         let temp = TempDir::new().unwrap();
-        let mut cache = cache_in(&temp);
+        let cache = cache_in(&temp);
         // `put` creates the directory whether or not anything is copied into
         // it, so the directory check cannot turn these into misses.
         record_task(&cache, "1");
@@ -2123,7 +2095,7 @@ mod test {
     #[test]
     fn apply_remote_cache_results_strips_queries_and_clipboard_writes_from_terminal_output() {
         let temp = TempDir::new().unwrap();
-        let mut cache = cache_in(&temp);
+        let cache = cache_in(&temp);
         record_task(&cache, "1");
         let outputs_path = temp.path().join("cache/1");
         create_dir_all(&outputs_path).unwrap();

@@ -34,7 +34,6 @@ pub fn in_copy_pool<R: Send>(f: impl FnOnce() -> R + Send) -> R {
     COPY_POOL.install(f)
 }
 
-#[napi]
 pub fn remove(src: String) -> anyhow::Result<()> {
     fs_extra::remove_items(&[src]).map_err(|err| match err.kind {
         ErrorKind::Io(err_kind) => anyhow::Error::new(err_kind),
@@ -42,7 +41,6 @@ pub fn remove(src: String) -> anyhow::Result<()> {
     })
 }
 
-#[napi]
 pub fn copy(src: String, dest: String) -> anyhow::Result<i64> {
     _copy(src, dest)
 }
