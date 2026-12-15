@@ -84,7 +84,7 @@ pub struct PluginWorkerOutput {
 }
 
 /// Held weakly: a worker's callbacks must not keep the client process alive.
-type Weak<T> = ThreadsafeFunction<T, Unknown<'static>, T, Status, false, true>;
+pub(crate) type Weak<T> = ThreadsafeFunction<T, Unknown<'static>, T, Status, false, true>;
 
 /// A hook's promise. `null` means the worker no longer offers the hook.
 type HookPromise<'env, T> = PromiseRaw<'env, Reply<Option<Js<T>>>>;
@@ -95,9 +95,9 @@ pub struct NativeIsolatedPluginClient {
     workspace_root: String,
 }
 
-impl NativePluginWorkerHost {
-    pub(crate) fn plugin_host(&self) -> PluginHost {
-        self.host.clone()
+impl NativeIsolatedPluginClient {
+    pub(crate) fn plugin_client(&self) -> IsolatedPluginClient {
+        self.client.clone()
     }
 }
 
@@ -116,72 +116,14 @@ impl NativeIsolatedPluginClient {
         >,
         #[napi(ts_arg_type = "(pid: number) => void")] on_spawned: Option<Weak<u32>>,
     ) -> Self {
-        let no_timeouts = env_is_true("NX_PLUGIN_NO_TIMEOUTS");
-        let hooks = IsolatedPluginClientHooks {
-            on_log: on_log.map(|callback| {
-                Arc::new(move |level, message| {
-                    let level: &str = match level {
-                        crate::native::daemon::messages::EmitLogLevel::Log => "log",
-                        crate::native::daemon::messages::EmitLogLevel::Warn => "warn",
-                        crate::native::daemon::messages::EmitLogLevel::Error => "error",
-                    };
-                    callback.call(
-                        PluginWorkerLog {
-                            level: level.into(),
-                            message,
-                        },
-                        ThreadsafeFunctionCallMode::NonBlocking,
-                    );
-                }) as LogHandler
-            }),
-            on_output: on_output.map(|callback| {
-                Arc::new(move |stream, chunk: Vec<u8>| {
-                    let stream = match stream {
-                        OutputStream::Stdout => "stdout",
-                        OutputStream::Stderr => "stderr",
-                    };
-                    callback.call(
-                        PluginWorkerOutput {
-                            stream: stream.into(),
-                            chunk: chunk.into(),
-                        },
-                        ThreadsafeFunctionCallMode::NonBlocking,
-                    );
-                }) as OutputHandler
-            }),
-            on_spawned: on_spawned.map(|callback| {
-                Arc::new(move |pid| {
-                    callback.call(pid, ThreadsafeFunctionCallMode::NonBlocking);
-                }) as SpawnedHandler
-            }),
-        };
         let workspace_root = options.workspace_root.clone();
-        let launcher = IsolatedPluginLauncher::new(
-            options.worker.program,
-            options.worker.args,
-            options.worker.socket_arg as usize,
-            options.worker.cwd.into(),
-            plugin_sockets(&workspace_root),
-            options.worker.env,
-        );
-        let options = IsolatedPluginClientOptions {
-            name: options.name,
-            plugin: options.plugin.0,
-            root: options.root,
-            plugin_path: options.plugin_path,
-            should_register_ts_transpiler: options.should_register_ts_transpiler,
-            workspace_root: options.workspace_root,
-            message_timeout: if no_timeouts {
-                NO_TIMEOUT
-            } else {
-                MESSAGE_TIMEOUT
-            },
-            max_message_size: max_message_size(),
-            shutdown_grace: SHUTDOWN_GRACE,
-            launcher,
-        };
         Self {
-            client: IsolatedPluginClient::new(options, hooks),
+            client: client_from_options(
+                options,
+                client_hooks(on_log, on_output, on_spawned),
+                ClientLimits::from_env(),
+                plugin_sockets(&workspace_root),
+            ),
             workspace_root,
         }
     }
@@ -383,4 +325,100 @@ unsafe fn client_error(
     Ok(napi::Error::from(unsafe {
         Unknown::from_napi_value(env, js_error)?
     }))
+}
+
+/// The hooks a client reports a worker's logs, output and spawns through.
+pub(crate) fn client_hooks(
+    on_log: Option<Weak<PluginWorkerLog>>,
+    on_output: Option<Weak<PluginWorkerOutput>>,
+    on_spawned: Option<Weak<u32>>,
+) -> IsolatedPluginClientHooks {
+    IsolatedPluginClientHooks {
+        on_log: on_log.map(|callback| {
+            Arc::new(move |level, message| {
+                let level: &str = match level {
+                    crate::native::daemon::messages::EmitLogLevel::Log => "log",
+                    crate::native::daemon::messages::EmitLogLevel::Warn => "warn",
+                    crate::native::daemon::messages::EmitLogLevel::Error => "error",
+                };
+                callback.call(
+                    PluginWorkerLog {
+                        level: level.into(),
+                        message,
+                    },
+                    ThreadsafeFunctionCallMode::NonBlocking,
+                );
+            }) as LogHandler
+        }),
+        on_output: on_output.map(|callback| {
+            Arc::new(move |stream, chunk: Vec<u8>| {
+                let stream = match stream {
+                    OutputStream::Stdout => "stdout",
+                    OutputStream::Stderr => "stderr",
+                };
+                callback.call(
+                    PluginWorkerOutput {
+                        stream: stream.into(),
+                        chunk: chunk.into(),
+                    },
+                    ThreadsafeFunctionCallMode::NonBlocking,
+                );
+            }) as OutputHandler
+        }),
+        on_spawned: on_spawned.map(|callback| {
+            Arc::new(move |pid| {
+                callback.call(pid, ThreadsafeFunctionCallMode::NonBlocking);
+            }) as SpawnedHandler
+        }),
+    }
+}
+
+/// The limits a client enforces, read from the environment on the JS thread.
+#[derive(Clone, Copy, Debug)]
+pub struct ClientLimits {
+    no_timeouts: bool,
+    max_message_size: Option<u64>,
+}
+
+impl ClientLimits {
+    pub fn from_env() -> Self {
+        Self {
+            no_timeouts: env_is_true("NX_PLUGIN_NO_TIMEOUTS"),
+            max_message_size: max_message_size(),
+        }
+    }
+}
+
+/// A client for one plugin.
+pub(crate) fn client_from_options(
+    options: NativeIsolatedPluginClientOptions,
+    hooks: IsolatedPluginClientHooks,
+    limits: ClientLimits,
+    sockets: SocketPathSource,
+) -> IsolatedPluginClient {
+    let launcher = IsolatedPluginLauncher::new(
+        options.worker.program,
+        options.worker.args,
+        options.worker.socket_arg as usize,
+        options.worker.cwd.into(),
+        sockets,
+        options.worker.env,
+    );
+    let options = IsolatedPluginClientOptions {
+        name: options.name,
+        plugin: options.plugin.0,
+        root: options.root,
+        plugin_path: options.plugin_path,
+        should_register_ts_transpiler: options.should_register_ts_transpiler,
+        workspace_root: options.workspace_root,
+        message_timeout: if limits.no_timeouts {
+            NO_TIMEOUT
+        } else {
+            MESSAGE_TIMEOUT
+        },
+        max_message_size: limits.max_message_size,
+        shutdown_grace: SHUTDOWN_GRACE,
+        launcher,
+    };
+    IsolatedPluginClient::new(options, hooks)
 }
