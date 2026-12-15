@@ -11,7 +11,10 @@ import {
   type WorkspaceContext,
 } from '../native';
 import { getNxRequirePaths } from '../utils/installation-directory';
-import { getReadyWorkspaceContext } from '../utils/workspace-context';
+import {
+  getReadyWorkspaceContext,
+  getWorkspaceContext,
+} from '../utils/workspace-context';
 import { workspaceRoot } from '../utils/workspace-root';
 import {
   readNativeGraphInput,
@@ -30,7 +33,10 @@ import {
 } from './plugins/isolation/isolated-plugin';
 import { isNativeCorePluginPath } from './plugins/native-core-plugins';
 import type { NxPluginCapabilities } from './plugins/nx-plugin-capabilities';
-import { resolveNxPluginFromProjects } from './plugins/resolve-plugin';
+import {
+  needsWorkspaceProjects,
+  resolveNxPluginFromProjects,
+} from './plugins/resolve-plugin';
 
 /**
  * Whether the workspace context builds the graph: Rust loads the plugins and
@@ -81,13 +87,14 @@ export async function watchProjectGraphWithEngine(
 
 /**
  * The watched graph for the files as of now, once the workspace context has
- * rebuilt it.
+ * rebuilt it; only its revision when that is `knownRevision`.
  */
 export async function currentProjectGraphFromEngine(
-  context: WorkspaceContext
-): Promise<NativeGraphBuild & { revision: number }> {
-  const { revision, build } = await context.projectGraph();
-  return { ...toNativeGraphBuild(build), revision };
+  context: WorkspaceContext,
+  knownRevision?: number
+): Promise<{ revision: number; build?: NativeGraphBuild }> {
+  const { revision, build } = await context.projectGraph(knownRevision);
+  return { revision, build: build ? toNativeGraphBuild(build) : undefined };
 }
 
 /**
@@ -112,7 +119,8 @@ export function disposeNativeProjectGraphEngine(): void {
 export async function buildProjectGraphWithEngine(
   fileMapCachePath: string | null
 ): Promise<NativeGraphBuild & { capabilities: NxPluginCapabilities[] }> {
-  const context = await getReadyWorkspaceContext(workspaceRoot);
+  // Plugins start loading while the context walks the files.
+  const context = getWorkspaceContext(workspaceRoot);
   configure(context);
   let plugins: GraphPluginInfo[] = [];
   let progress: ReturnType<typeof trackGraphHooks> | undefined;
@@ -144,14 +152,15 @@ export async function buildProjectGraphWithEngine(
 /**
  * Resolves each configured plugin, and Nx's default plugins that still run in
  * a worker, to the options its host starts the worker with. `projects` are
- * what the default plugins found, which locate local plugins.
+ * what the default plugins found, which locate local plugins; without them,
+ * the plugins that need them are left out.
  */
 async function resolvePlugins({
   plugins,
   projects,
 }: {
   plugins: PluginConfiguration[];
-  projects: Record<string, ProjectConfiguration>;
+  projects: Record<string, ProjectConfiguration> | null;
 }): Promise<ResolvedPlugin[]> {
   // Throws for a refused NX_SOCKET_DIR, and warns once about a fallback.
   getPluginOsSocketPath(getPluginWorkerSocketId());
@@ -163,7 +172,12 @@ async function resolvePlugins({
   ): ResolvedPlugin => {
     const moduleName = typeof plugin === 'string' ? plugin : plugin.plugin;
     const { name, pluginPath, shouldRegisterTSTranspiler } =
-      resolveNxPluginFromProjects(moduleName, workspaceRoot, paths, projects);
+      resolveNxPluginFromProjects(
+        moduleName,
+        workspaceRoot,
+        paths,
+        projects ?? {}
+      );
     return {
       options: {
         plugin,
@@ -183,8 +197,15 @@ async function resolvePlugins({
       isDefault,
     };
   };
+  const moduleName = (plugin: PluginConfiguration) =>
+    typeof plugin === 'string' ? plugin : plugin.plugin;
   return [
-    ...plugins.map((plugin, index) => resolve(plugin, index, false)),
+    ...plugins.flatMap((plugin, index) =>
+      projects ||
+      !needsWorkspaceProjects(moduleName(plugin), workspaceRoot, paths)
+        ? [resolve(plugin, index, false)]
+        : []
+    ),
     ...getDefaultPlugins(workspaceRoot)
       .filter((path) => !isNativeCorePluginPath(path))
       .map((path) => resolve(path, undefined, true)),

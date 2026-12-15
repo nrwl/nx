@@ -3,8 +3,10 @@
 //! runs the core plugins itself, and starts each hosted plugin's createNodes
 //! as soon as it loads. Hosts are reused until nx.json's `plugins` change.
 
-use futures::future::{BoxFuture, join_all};
+use futures::TryFutureExt;
+use futures::future::{BoxFuture, Shared, join_all};
 use indexmap::IndexMap;
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 use tokio::sync::oneshot;
 
@@ -25,11 +27,11 @@ use crate::native::project_graph::core_plugins::CorePlugin;
 
 /// What JS needs to resolve the configured plugins: the entries from
 /// nx.json, and the projects the default plugins find, which locate local
-/// plugins.
+/// plugins. Without `projects`, JS leaves out the plugins that need them.
 #[derive(serde::Serialize)]
 pub struct PluginResolution {
     pub plugins: Vec<PluginConfiguration>,
-    pub projects: IndexMap<String, ProjectConfiguration>,
+    pub projects: Option<IndexMap<String, ProjectConfiguration>>,
 }
 
 /// A plugin JS resolved: its host's options, its position in nx.json
@@ -165,6 +167,9 @@ pub type OnSpawned = Arc<dyn Fn(u32, &str, Option<u32>) + Send + Sync>;
 /// Globs a plugin's config files against the build's workspace snapshot.
 pub type GlobPlugin = dyn Fn(&PluginGlobs) -> anyhow::Result<Vec<String>> + Send + Sync;
 
+/// The build's glob, once its snapshot is taken.
+pub type PendingGlob = Shared<BoxFuture<'static, Arc<GlobPlugin>>>;
+
 pub struct PluginRegistry {
     resolve: Arc<ResolvePlugins>,
     hooks: PluginHostHooks,
@@ -190,14 +195,15 @@ impl PluginRegistry {
     }
 
     /// The plugins for this nx.json, loading them when its `plugins` changed.
-    /// `projects` are what the default plugins found, for locating local
-    /// plugins; `glob` selects a plugin's config files for its prefetch.
+    /// Plugins Node can resolve on its own start loading at once; `projects`,
+    /// what the default plugins found, is awaited only to locate local
+    /// plugins. `glob` selects a plugin's config files for its prefetch.
     pub async fn plugins_for(
         &self,
         nx_json: &NxJsonConfiguration,
         workspace_root: &str,
-        projects: impl FnOnce() -> IndexMap<String, ProjectConfiguration>,
-        glob: Arc<GlobPlugin>,
+        projects: impl Future<Output = IndexMap<String, ProjectConfiguration>>,
+        glob: PendingGlob,
     ) -> Result<Arc<LoadedPlugins>, RegistryError> {
         let configured = nx_json.plugins.clone().unwrap_or_default();
         let plugins_key = serde_json::to_string(&configured).unwrap_or_default();
@@ -208,12 +214,17 @@ impl PluginRegistry {
         if let Some(previous) = loaded.take() {
             dispose(&previous);
         }
-        let resolved = (self.resolve)(PluginResolution {
-            plugins: configured,
-            projects: projects(),
-        })
-        .await
-        .map_err(|e| RegistryError::Resolve(e.to_string()))?;
+        let resolve = |projects| {
+            (self.resolve)(PluginResolution {
+                plugins: configured.clone(),
+                projects,
+            })
+            .map_err(|e| RegistryError::Resolve(e.to_string()))
+        };
+        let resolved = resolve(None).await?;
+        let local: Vec<u32> = (0..configured.len() as u32)
+            .filter(|index| !resolved.iter().any(|p| p.index == Some(*index)))
+            .collect();
 
         let context = Arc::new(CreateNodesContext {
             nx_json_configuration: nx_json.clone(),
@@ -221,7 +232,7 @@ impl PluginRegistry {
         });
         let mut specified = Vec::new();
         let mut defaults = Vec::new();
-        let loads = resolved.into_iter().map(|plugin| {
+        let load = |plugin: ResolvedPlugin| {
             let name = plugin.options.name.clone();
             let mut hooks = self.hooks.clone();
             if let Some(on_spawned) = &self.on_spawned {
@@ -230,7 +241,7 @@ impl PluginRegistry {
                 hooks.on_spawned = Some(Arc::new(move |pid| on_spawned(pid, &spawned_name, index)));
             }
             let host = host_from_options(plugin.options, hooks, self.limits);
-            let glob = Arc::clone(&glob);
+            let glob = glob.clone();
             let context = Arc::clone(&context);
             async move {
                 let load = host.load().await.map_err(|failure| {
@@ -254,12 +265,26 @@ impl PluginRegistry {
                     source: PluginSource::Hosted(host),
                     prefetch: Mutex::new(None),
                 });
-                prefetch(&registered, glob.as_ref(), &context);
+                prefetch(&registered, glob.await.as_ref(), &context);
                 Ok::<_, RegistryError>(registered)
             }
-        });
+        };
+        let local_loads = async {
+            if local.is_empty() {
+                return Ok(Vec::new());
+            }
+            let resolved = resolve(Some(projects.await)).await?;
+            let loads = resolved
+                .into_iter()
+                .filter(|p| p.index.is_some_and(|index| local.contains(&index)))
+                .map(load);
+            Ok(join_all(loads).await)
+        };
+        let (results, local_results) =
+            futures::join!(join_all(resolved.into_iter().map(load)), local_loads);
         let mut failures = Vec::new();
-        for result in join_all(loads).await {
+        let local_results = local_results.unwrap_or_else(|failure| vec![Err(failure)]);
+        for result in results.into_iter().chain(local_results) {
             match result {
                 Ok(plugin) if plugin.is_default => defaults.push(plugin),
                 Ok(plugin) => specified.push(plugin),

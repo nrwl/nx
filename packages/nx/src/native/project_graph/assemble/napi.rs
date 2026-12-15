@@ -10,7 +10,9 @@ use serde::Serialize;
 use std::path::Path;
 use std::sync::Arc;
 
-use super::cache::{CacheInputs, FileMapCache, read_file_map_cache, write_file_map_cache};
+use super::cache::{
+    CacheInputs, FileMapCache, hash_lock_files, read_file_map_cache, write_file_map_cache,
+};
 use super::output::{GraphOutput, NativeGraphOutput};
 use super::pipeline::{
     FileChanges, GraphState, PipelineInput, PipelineOutcome, PipelinePlugin, PreviousBuild,
@@ -75,6 +77,8 @@ pub struct NativeGraphInput {
     pub(crate) nx_json: NxJsonConfiguration,
     pub(crate) workspace_root: String,
     pub(crate) cache_inputs: CacheInputs,
+    /// The lock files whose hashes `cache_inputs.lock_file_hash` combines.
+    pub(crate) lock_files: Vec<String>,
     /// What the package.json core plugin reads from the environment.
     pub(crate) package_json: PackageJsonEnvironment,
 }
@@ -246,6 +250,8 @@ pub fn build_project_graph_native(
         })
         .collect::<Result<Vec<PipelinePlugin>>>()?;
     let (files, reader) = context.snapshot();
+    let mut input = input;
+    input.cache_inputs.lock_file_hash = hash_lock_files(&files, &input.lock_files)?;
     let previous = previous.map(|state| Arc::clone(state));
     let previous_cache = previous_cache.map(|cache| Arc::clone(cache));
     let changes = changes.map(|changes| FileChanges {

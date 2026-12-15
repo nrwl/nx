@@ -408,6 +408,14 @@ export function updateProjectFiles(
   );
 }
 
+/**
+ * The workspace context, whose files may still be being walked; a native
+ * reader that needs them waits off the JS thread.
+ */
+export function getWorkspaceContext(workspaceRoot: string): WorkspaceContext {
+  return ensureContextAvailable(workspaceRoot);
+}
+
 /** The workspace context once its files are ready, for a native graph build. */
 export function getReadyWorkspaceContext(
   workspaceRoot: string

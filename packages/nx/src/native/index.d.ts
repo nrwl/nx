@@ -559,7 +559,7 @@ export declare class WorkspaceContext {
    * Sets up the graph engine. Plugin hosts start on the first build; the
    * environment they read is captured here, on the JS thread.
    */
-  configureProjectGraph(readInputs: () => Promise<import('../project-graph/build-project-graph-native').NativeProjectGraphBuildInput>, resolvePlugins: (resolution: { plugins: import('../config/nx-json').PluginConfiguration[]; projects: Record<string, import('../config/workspace-json-project-json').ProjectConfiguration> }) => Promise<ResolvedPlugin[]>, resolveExecutors: (lookup: { executors: string[]; projects: Record<string, import('../config/workspace-json-project-json').ProjectConfiguration> }) => Promise<Record<string, boolean>>, onLog?: (log: PluginWorkerLog) => void, onOutput?: (output: PluginWorkerOutput) => void, onSpawned?: (worker: SpawnedPluginWorker) => void): void
+  configureProjectGraph(readInputs: () => Promise<import('../project-graph/build-project-graph-native').NativeProjectGraphBuildInput>, resolvePlugins: (resolution: { plugins: import('../config/nx-json').PluginConfiguration[]; projects: Record<string, import('../config/workspace-json-project-json').ProjectConfiguration> | null }) => Promise<ResolvedPlugin[]>, resolveExecutors: (lookup: { executors: string[]; projects: Record<string, import('../config/workspace-json-project-json').ProjectConfiguration> }) => Promise<Record<string, boolean>>, onLog?: (log: PluginWorkerLog) => void, onOutput?: (output: PluginWorkerOutput) => void, onSpawned?: (worker: SpawnedPluginWorker) => void): void
   /**
    * Builds the graph from this context's files, updating the last build
    * without errors from the files changed since. A context's first build
@@ -574,8 +574,16 @@ export declare class WorkspaceContext {
    * file map cache at `fileMapCachePath`, when given.
    */
   watchProjectGraph(fileMapCachePath: string | undefined | null, onStatus: (status: ProjectGraphStatus) => void): void
-  /** The watched graph for the files as of now, once it is rebuilt. */
-  projectGraph(): Promise<ProjectGraphRevision>
+  /**
+   * The watched graph for the files as of now, once it is rebuilt; without
+   * its build when that is `knownRevision`.
+   */
+  projectGraph(knownRevision?: number | undefined | null): Promise<ProjectGraphRevision>
+  /**
+   * The generation of the files the watched graph is being built for:
+   * bumped by every change, and reached by `projectGraph`.
+   */
+  projectGraphGeneration(): number
   /**
    * Marks the watched graph stale for a change outside the files, such as
    * the environment plugins run in.
@@ -1894,11 +1902,12 @@ export declare function projectGraphForHashing(graph: ExternalObject<DaemonProje
 
 /**
  * A watched graph's build. `revision` changes only when the graph is
- * rebuilt; a change that leaves the files as they were keeps it.
+ * rebuilt; a change that leaves the files as they were keeps it. `build` is
+ * unset for the revision the caller already has.
  */
 export interface ProjectGraphRevision {
   revision: number
-  build: NativeProjectGraphBuild
+  build?: NativeProjectGraphBuild
 }
 
 /**

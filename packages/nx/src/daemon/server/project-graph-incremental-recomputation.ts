@@ -5,7 +5,11 @@ import { FileData, FileMap, ProjectGraph } from '../../config/project-graph';
 import { ProjectConfiguration } from '../../config/workspace-json-project-json';
 import { hashArray, hashObject } from '../../hasher/file-hasher';
 import { NxWorkspaceFilesExternals } from '../../native';
-import type { ChangeBatch, ProjectGraphStatus } from '../../native';
+import type {
+  ChangeBatch,
+  ProjectGraphStatus,
+  WorkspaceContext,
+} from '../../native';
 import { buildProjectGraphUsingProjectFileMap as buildProjectGraphUsingFileMap } from '../../project-graph/build-project-graph';
 import {
   type NativeGraphBuild,
@@ -870,24 +874,48 @@ function onEngineStatus({ status, generation, error }: ProjectGraphStatus) {
   }
 }
 
+/** A serve in flight, shared by callers that want the same generation. */
+let engineServing:
+  | { generation: number; promise: Promise<SerializedProjectGraph> }
+  | undefined;
+
 /**
  * Serves the workspace context's graph for the files as of now, committing
  * each newer revision once: the daemon's state, its listeners, and the cache.
  */
 async function serveEngineGraph(): Promise<SerializedProjectGraph> {
+  const context = await watchProjectGraphWithEngine(nxFileMap, onEngineStatus);
+  const generation = context.projectGraphGeneration();
+  if (engineServing?.generation !== generation) {
+    const promise = serveEngineRevision(context).finally(() => {
+      if (engineServing?.promise === promise) engineServing = undefined;
+    });
+    engineServing = { generation, promise };
+  }
+  return engineServing.promise;
+}
+
+async function serveEngineRevision(
+  context: WorkspaceContext
+): Promise<SerializedProjectGraph> {
   try {
-    const context = await watchProjectGraphWithEngine(
-      nxFileMap,
-      onEngineStatus
+    const { revision, build } = await currentProjectGraphFromEngine(
+      context,
+      engineServed?.revision
     );
-    const build = await currentProjectGraphFromEngine(context);
-    if (engineServed && engineServed.revision >= build.revision) {
-      return engineServed.revision === build.revision
+    if (!build) {
+      // A reset can drop the served revision while this call waits.
+      return engineServed?.revision === revision
+        ? engineServed.result
+        : serveEngineRevision(context);
+    }
+    if (engineServed && engineServed.revision >= revision) {
+      return engineServed.revision === revision
         ? engineServed.result
         : serializeEngineBuild(build);
     }
     const result = serializeEngineBuild(build);
-    engineServed = { revision: build.revision, result };
+    engineServed = { revision, result };
     fileMapWithFiles = {
       fileMap: undefined,
       rustReferences: build.rustReferences,
@@ -1104,6 +1132,7 @@ async function resetInternalState() {
   // The context is replaced below, and its engine with it.
   disposeNativeProjectGraphEngine();
   engineServed = undefined;
+  engineServing = undefined;
   servedGraphState = null;
   servedGraphCandidate = null;
   fileMapWithFiles = undefined;

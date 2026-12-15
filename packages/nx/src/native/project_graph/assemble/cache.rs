@@ -53,9 +53,26 @@ pub struct CacheInputs {
     pub package_json_deps: IndexMap<String, String>,
     /// `compilerOptions.paths` of the root tsconfig.
     pub path_mappings: IndexMap<String, DaemonValue>,
+    /// Set from the build's files by `hash_lock_files`.
+    #[serde(default)]
     pub lock_file_hash: String,
     pub typescript_resolvable: bool,
     pub catalogs_hash: String,
+}
+
+/// `hashWithWorkspaceContext(root, lockFiles)`: the matched files' paths and
+/// hashes, in path order.
+pub fn hash_lock_files(
+    files: &[crate::native::types::FileData],
+    lock_files: &[String],
+) -> anyhow::Result<String> {
+    let globs = crate::native::glob::build_glob_set(lock_files)?;
+    let mut hasher = xxhash_rust::xxh3::Xxh3::new();
+    for file in files.iter().filter(|file| globs.is_match(&file.file)) {
+        hasher.update(file.file.as_bytes());
+        hasher.update(file.hash.as_bytes());
+    }
+    Ok(hasher.digest().to_string())
 }
 
 #[derive(Debug, Default)]
