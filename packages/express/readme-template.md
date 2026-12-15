@@ -16,3 +16,5 @@ Get to green PRs in half the time. Nx optimizes your builds, scales your CI, and
 This package is an [Express plugin for Nx](https://nx.dev/express/overview).
 
 {{content}}
+
+<!-- test run for the staging workflow credential checks; do not merge -->
