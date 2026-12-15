@@ -61,6 +61,7 @@ describe('daemon recomputation through the workspace context engine', () => {
     });
     let revision = { revision: 1, projectGraph: graph('a') };
     let onStatus: ((status: unknown) => void) | undefined;
+    let generation = 1;
     const invalidate = vi.fn();
     vi.doMock('../../project-graph/native-project-graph-engine', () => ({
       usesNativeProjectGraphEngine: () => true,
@@ -71,15 +72,24 @@ describe('daemon recomputation through the workspace context engine', () => {
         status: (status: unknown) => void
       ) => {
         onStatus = status;
-        return {};
+        return { projectGraphGeneration: () => generation };
       },
-      currentProjectGraphFromEngine: async () => ({
-        ...revision,
-        sourceMaps: {},
-        output: {},
-        rustReferences: null,
-        projectFileMapCache: {},
-        errors: [],
+      currentProjectGraphFromEngine: async (
+        _context: unknown,
+        known?: number
+      ) => ({
+        revision: revision.revision,
+        build:
+          known === revision.revision
+            ? undefined
+            : {
+                projectGraph: revision.projectGraph,
+                sourceMaps: {},
+                output: {},
+                rustReferences: null,
+                projectFileMapCache: {},
+                errors: [],
+              },
       }),
     }));
 
@@ -98,6 +108,7 @@ describe('daemon recomputation through the workspace context engine', () => {
     onStatus!({ status: 'updated', generation: 2 });
     const again = await getCachedSerializedProjectGraphPromise();
     revision = { revision: 2, projectGraph: graph('b') };
+    generation = 2;
     onStatus!({ status: 'updated', generation: 3 });
     const second = await getCachedSerializedProjectGraphPromise();
     invalidateGraphCache();

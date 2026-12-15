@@ -3,6 +3,7 @@
 
 use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
+use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use tokio::sync::Notify;
@@ -25,7 +26,6 @@ use crate::native::project_graph::assemble::pipeline::{
 };
 use crate::native::types::FileData;
 use crate::native::workspace::context::{Snapshotter, WorkspaceContext};
-use crate::native::workspace::ignored_index::IgnoredIndexReader;
 
 type ReadInputsCallback =
     ThreadsafeFunction<(), Promise<Js<NativeGraphInput>>, (), Status, false, false>;
@@ -93,11 +93,12 @@ pub struct ProjectGraphStatus {
 }
 
 /// A watched graph's build. `revision` changes only when the graph is
-/// rebuilt; a change that leaves the files as they were keeps it.
+/// rebuilt; a change that leaves the files as they were keeps it. `build` is
+/// unset for the revision the caller already has.
 #[napi(object, object_from_js = false)]
 pub struct ProjectGraphRevision {
     pub revision: u32,
-    pub build: NativeProjectGraphBuild,
+    pub build: Option<NativeProjectGraphBuild>,
 }
 
 /// What a context builds its graph with.
@@ -187,7 +188,12 @@ impl GraphEngine {
                         generation,
                         revision: self.watch.revisions.fetch_add(1, Ordering::SeqCst) + 1,
                         result: self
-                            .run(files, reader, file_map_cache_path.as_deref(), None, None)
+                            .run(
+                                std::future::ready(WorkspaceSnapshot { files, reader }),
+                                file_map_cache_path.as_deref(),
+                                None,
+                                None,
+                            )
                             .await
                             .map(Arc::new)
                             .map_err(|e| e.to_string()),
@@ -214,8 +220,7 @@ impl GraphEngine {
     /// starting from the file map cache at `file_map_cache_path` without one.
     async fn run(
         &self,
-        files: Vec<FileData>,
-        reader: IgnoredIndexReader,
+        snapshot: impl Future<Output = WorkspaceSnapshot> + Send + 'static,
         file_map_cache_path: Option<&str>,
         on_hook_settled: Option<HookSettledCallback>,
         on_plugins_ready: Option<PluginsReadyCallback>,
@@ -230,9 +235,9 @@ impl GraphEngine {
         let on_settled = hook_settled_handler(on_hook_settled.map(Arc::new));
         let resolve = executor_resolver(Arc::clone(&self.resolve_executors));
         let last = self.last.lock().unwrap().clone();
-        let previous = match last {
+        let previous = |files: &[FileData]| match last {
             Some(last) => PreviousBuild {
-                changes: Some(diff_files(&last.files, &files)),
+                changes: Some(diff_files(&last.files, files)),
                 state: Some(last.state),
                 cache: None,
             },
@@ -246,7 +251,7 @@ impl GraphEngine {
         let built = build(
             &self.registry,
             input,
-            WorkspaceSnapshot { files, reader },
+            snapshot,
             previous,
             &resolve,
             &on_settled,
@@ -293,7 +298,7 @@ impl WorkspaceContext {
         )]
         read_inputs: ReadInputsCallback,
         #[napi(
-            ts_arg_type = "(resolution: { plugins: import('../config/nx-json').PluginConfiguration[]; projects: Record<string, import('../config/workspace-json-project-json').ProjectConfiguration> }) => Promise<ResolvedPlugin[]>"
+            ts_arg_type = "(resolution: { plugins: import('../config/nx-json').PluginConfiguration[]; projects: Record<string, import('../config/workspace-json-project-json').ProjectConfiguration> | null }) => Promise<ResolvedPlugin[]>"
         )]
         resolve_plugins: ResolvePluginsCallback,
         #[napi(
@@ -369,12 +374,17 @@ impl WorkspaceContext {
         >,
     ) -> Result<PromiseRaw<'static, NativeProjectGraphBuild>> {
         let engine = self.configured_engine()?;
-        let (files, reader) = self.snapshot();
+        let snapshotter = self.snapshotter();
         let promise = env.spawn_future(async move {
+            // Waits out the walk off the JS thread while plugins load.
+            let snapshot = tokio::task::spawn_blocking(move || snapshotter());
+            let snapshot = async move {
+                let (files, reader) = snapshot.await.expect("the workspace snapshot panicked");
+                WorkspaceSnapshot { files, reader }
+            };
             let built = engine
                 .run(
-                    files,
-                    reader,
+                    snapshot,
                     file_map_cache_path.as_deref(),
                     on_hook_settled,
                     on_plugins_ready,
@@ -412,9 +422,14 @@ impl WorkspaceContext {
         Ok(())
     }
 
-    /// The watched graph for the files as of now, once it is rebuilt.
+    /// The watched graph for the files as of now, once it is rebuilt; without
+    /// its build when that is `knownRevision`.
     #[napi(ts_return_type = "Promise<ProjectGraphRevision>")]
-    pub fn project_graph(&self, env: Env) -> Result<PromiseRaw<'static, ProjectGraphRevision>> {
+    pub fn project_graph(
+        &self,
+        env: Env,
+        known_revision: Option<u32>,
+    ) -> Result<PromiseRaw<'static, ProjectGraphRevision>> {
         let engine = self.configured_engine()?;
         if !engine.watch.started.load(Ordering::SeqCst) {
             return Err(Error::from_reason("The project graph is not watched"));
@@ -431,7 +446,8 @@ impl WorkspaceContext {
                     return match &finished.result {
                         Ok(built) => Ok(ProjectGraphRevision {
                             revision: finished.revision,
-                            build: built.output(),
+                            build: (known_revision != Some(finished.revision))
+                                .then(|| built.output()),
                         }),
                         Err(error) => Err(Error::from_reason(error.clone())),
                     };
@@ -440,6 +456,14 @@ impl WorkspaceContext {
             }
         })?;
         Ok(unsafe { static_promise(promise) })
+    }
+
+    /// The generation of the files the watched graph is being built for:
+    /// bumped by every change, and reached by `projectGraph`.
+    #[napi]
+    pub fn project_graph_generation(&self) -> u32 {
+        self.graph_engine()
+            .map_or(0, |engine| engine.watch.generation.load(Ordering::SeqCst))
     }
 
     /// Marks the watched graph stale for a change outside the files, such as

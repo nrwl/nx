@@ -26,10 +26,7 @@ import { output } from '../utils/output';
 import { formatPluginProgressText } from '../utils/plugin-progress-text';
 import { ProgressTopics } from '../utils/progress-topics';
 import { nxVersion } from '../utils/versions';
-import {
-  getReadyWorkspaceContext,
-  hashWithWorkspaceContext,
-} from '../utils/workspace-context';
+import { getReadyWorkspaceContext } from '../utils/workspace-context';
 import { workspaceRoot } from '../utils/workspace-root';
 import {
   hashCatalogDefinitions,
@@ -71,10 +68,11 @@ export interface NativeProjectGraphBuildInput {
     nxVersion: string;
     packageJsonDeps: Record<string, string>;
     pathMappings: Record<string, unknown>;
-    lockFileHash: string;
     typescriptResolvable: boolean;
     catalogsHash: string;
   };
+  /** Hashed in Rust from the build's files, as `cacheInputs.lockFileHash`. */
+  lockFiles: string[];
   packageJson: PackageJsonEnvironment;
 }
 
@@ -278,10 +276,10 @@ export async function readNativeGraphInput(
       nxVersion,
       packageJsonDeps: readCombinedDeps(),
       pathMappings: readRootTsConfig()?.compilerOptions?.paths || {},
-      lockFileHash: await hashWithWorkspaceContext(workspaceRoot, LOCKFILES),
       typescriptResolvable: isTypeScriptResolvable(),
       catalogsHash: hashCatalogDefinitions(),
     },
+    lockFiles: LOCKFILES,
   };
 }
 

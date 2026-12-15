@@ -26,7 +26,10 @@ describe('WorkspaceContext graph engine', () => {
   async function engine(
     nxJson: Record<string, unknown>,
     workerScript = fakeWorker,
-    writeFiles = true
+    writeFiles = true,
+    // Resolves the plugin only once the core plugins' projects are known, as
+    // JS does for a plugin in the workspace.
+    local = false
   ) {
     if (writeFiles)
       fs.createFilesSync({
@@ -59,13 +62,14 @@ describe('WorkspaceContext graph engine', () => {
           nxVersion: '0.0.0',
           packageJsonDeps: {},
           pathMappings: {},
-          lockFileHash: '',
           typescriptResolvable: false,
           catalogsHash: '',
         },
+        lockFiles: ['package-lock.json'],
       }),
       async (resolution) => {
         resolutions.push(resolution);
+        if (local && !resolution.projects) return [];
         return [
           {
             options: {
@@ -101,14 +105,20 @@ describe('WorkspaceContext graph engine', () => {
   }
 
   it('builds with the plugins it resolved and the core plugins', async () => {
-    const { context, spawned, resolutions } = await engine({
-      fakeNodes: {
-        'apps/app/project.json': {
-          projects: { 'apps/app': { name: 'app', tags: ['fake'] } },
+    const { context, spawned, resolutions } = await engine(
+      {
+        plugins: ['fake-plugin'],
+        fakeNodes: {
+          'apps/app/project.json': {
+            projects: { 'apps/app': { name: 'app', tags: ['fake'] } },
+          },
         },
+        fakeDependencies: [],
       },
-      fakeDependencies: [],
-    });
+      fakeWorker,
+      true,
+      true
+    );
     let ready: unknown[] = [];
 
     const build = await context.buildProjectGraph(
@@ -125,9 +135,11 @@ describe('WorkspaceContext graph engine', () => {
     // The fake plugin's tags merge over the project.json core plugin's node.
     expect(build.projectGraph.nodes.app.data.tags).toEqual(['fake']);
     expect(spawned).toEqual(['fake-plugin']);
+    // A plugin JS cannot resolve without projects waits for the core plugins.
     expect(resolutions).toEqual([
+      { plugins: ['fake-plugin'], projects: null },
       {
-        plugins: [],
+        plugins: ['fake-plugin'],
         projects: expect.objectContaining({
           'apps/app': expect.objectContaining({ name: 'app' }),
           'libs/lib': expect.objectContaining({ name: 'lib' }),
@@ -200,8 +212,11 @@ describe('WorkspaceContext graph engine', () => {
 
     expect(changed.revision).toBeGreaterThan(first.revision);
     expect(forced.revision).toBeGreaterThan(changed.revision);
+    const known = await context.projectGraph(forced.revision);
+    expect(known.revision).toBe(forced.revision);
+    expect(known.build).toBeUndefined();
     const { readWorkspaceFileMap } = await import('../native');
-    const { projectFiles, globalFiles } = changed.build.fileReferences;
+    const { projectFiles, globalFiles } = changed.build!.fileReferences;
     expect(
       readWorkspaceFileMap(projectFiles, globalFiles).projectFileMap.app.map(
         (f) => f.file

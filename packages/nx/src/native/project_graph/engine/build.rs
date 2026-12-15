@@ -4,13 +4,18 @@
 use indexmap::IndexMap;
 use std::sync::Arc;
 
+use futures::FutureExt;
+use std::future::Future;
+
 use super::registry::{
-    GlobPlugin, LoadedPlugins, PluginRegistry, PluginSource, RegisteredPlugin, RegistryError,
+    GlobPlugin, LoadedPlugins, PendingGlob, PluginRegistry, PluginSource, RegisteredPlugin,
+    RegistryError,
 };
 use crate::native::glob::plugin_globs::{PluginGlobMatcher, PluginGlobs};
 use crate::native::models::nx_json::NxJsonConfiguration;
 use crate::native::models::plugins::CreateNodesContext;
 use crate::native::models::project::ProjectConfiguration;
+use crate::native::project_graph::assemble::cache::hash_lock_files;
 use crate::native::project_graph::assemble::napi::{
     CoreGraphPlugin, HostedNodes, HostedPlugin, NativeGraphInput,
 };
@@ -44,38 +49,56 @@ pub struct Built {
     pub plugins: Arc<LoadedPlugins>,
 }
 
-/// Builds the graph from `files` with the registry's plugins.
+/// Builds the graph with the registry's plugins from the workspace snapshot
+/// `snapshot` resolves to. Plugins start loading before it does; `previous`
+/// says where the build starts, given the snapshot's files.
+#[allow(clippy::too_many_arguments)]
 pub async fn build(
     registry: &PluginRegistry,
-    input: NativeGraphInput,
-    snapshot: WorkspaceSnapshot,
-    previous: PreviousBuild,
+    mut input: NativeGraphInput,
+    snapshot: impl Future<Output = WorkspaceSnapshot> + Send + 'static,
+    previous: impl FnOnce(&[FileData]) -> PreviousBuild,
     resolve_executors: &ResolveExecutors,
     on_settled: &OnHookSettled<'_>,
     on_plugins_ready: &(dyn Fn(&[Arc<RegisteredPlugin>]) + Sync),
 ) -> Result<Built, BuildError> {
-    let WorkspaceSnapshot { files, reader } = snapshot;
-    let files = Arc::new(files);
-    let glob: Arc<GlobPlugin> = {
-        let files = Arc::clone(&files);
-        Arc::new(move |globs: &PluginGlobs| glob_files(&files, globs))
-    };
+    let snapshot = snapshot
+        .map(|WorkspaceSnapshot { files, reader }| (Arc::new(files), reader))
+        .boxed()
+        .shared();
+    let pending_glob: PendingGlob = snapshot
+        .clone()
+        .map(|(files, _)| {
+            Arc::new(move |globs: &PluginGlobs| glob_files(&files, globs)) as Arc<GlobPlugin>
+        })
+        .boxed()
+        .shared();
     let core = Arc::new(CoreContext {
         workspace_root: (&input.workspace_root).into(),
         nx_json: input.nx_json.clone(),
         package_json: input.package_json.clone(),
     });
+    let projects = {
+        let (glob, core) = (pending_glob.clone(), Arc::clone(&core));
+        let nx_json = input.nx_json.clone();
+        async move { default_projects(&core, glob.await.as_ref(), &nx_json) }
+    };
 
     let plugins = registry
         .plugins_for(
             &input.nx_json,
             &input.workspace_root,
-            || default_projects(&core, glob.as_ref(), &input.nx_json),
-            Arc::clone(&glob),
+            projects,
+            pending_glob.clone(),
         )
         .await
         .map_err(BuildError::Plugins)?;
     on_plugins_ready(&plugins.plugins);
+    let (files, reader) = snapshot.await;
+    let glob = pending_glob.await;
+    input.cache_inputs.lock_file_hash = hash_lock_files(&files, &input.lock_files)
+        .map_err(|e| BuildError::Inputs(e.to_string()))?;
+    let previous = previous(&files);
 
     let nodes_context = Arc::new(CreateNodesContext {
         nx_json_configuration: input.nx_json.clone(),
