@@ -187,14 +187,26 @@ export async function buildProjectGraphNative(
  */
 function trackGraphHooks(plugins: NativeGraphPlugin[]) {
   type Hook = 'createDependencies' | 'createMetadata';
-  const pending: Record<Hook, Set<string>> = {
-    createDependencies: new Set(
-      plugins.filter((p) => p.hasCreateDependencies).map((p) => p.name)
-    ),
-    createMetadata: new Set(
-      plugins.filter((p) => p.hasCreateMetadata).map((p) => p.name)
-    ),
+  // Counted, since nx.json may configure one plugin more than once.
+  const pending: Record<Hook, Map<string, number>> = {
+    createDependencies: new Map(),
+    createMetadata: new Map(),
   };
+  for (const plugin of plugins) {
+    for (const [hook, has] of [
+      ['createDependencies', plugin.hasCreateDependencies],
+      ['createMetadata', plugin.hasCreateMetadata],
+    ] as const) {
+      if (has) {
+        pending[hook].set(
+          plugin.name,
+          (pending[hook].get(plugin.name) ?? 0) + 1
+        );
+      }
+    }
+  }
+  const progressText = (hook: Hook) =>
+    formatPluginProgressText(titles[hook], new Set(pending[hook].keys()));
   const titles: Record<Hook, string> = {
     createDependencies: 'Creating project graph dependencies',
     createMetadata: 'Creating project metadata',
@@ -207,10 +219,9 @@ function trackGraphHooks(plugins: NativeGraphPlugin[]) {
     performance.mark(`${hook}:start`);
     // The TS assembler shows no metadata spinner without metadata hooks.
     if (hook === 'createDependencies' || pending[hook].size) {
-      spinner = new DelayedSpinner(
-        formatPluginProgressText(titles[hook], pending[hook]),
-        { progressTopic: ProgressTopics.GraphConstruction }
-      );
+      spinner = new DelayedSpinner(progressText(hook), {
+        progressTopic: ProgressTopics.GraphConstruction,
+      });
     }
   };
   const finish = (hook: Hook) => {
@@ -248,10 +259,13 @@ function trackGraphHooks(plugins: NativeGraphPlugin[]) {
         },
       });
       const settledHook = hook as Hook;
-      pending[settledHook].delete(plugin);
-      spinner?.setMessage(
-        formatPluginProgressText(titles[settledHook], pending[settledHook])
-      );
+      const left = (pending[settledHook].get(plugin) ?? 1) - 1;
+      if (left > 0) {
+        pending[settledHook].set(plugin, left);
+      } else {
+        pending[settledHook].delete(plugin);
+      }
+      spinner?.setMessage(progressText(settledHook));
       settle(settledHook);
     },
     /** Closes a phase the build left open, as when it failed. */
