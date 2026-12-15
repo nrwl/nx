@@ -94,7 +94,12 @@ libc = "0.2"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 hickory-resolver = "0.25"
-tokio = { version = "1.44.0", features = ["net", "process"] }
+tokio = { version = "1.44.0", features = [
+  "net",
+  "process",
+  "rt-multi-thread",
+  "signal",
+] }
 vte = "0.14"
 arboard = { version = "3.4.1", default-features = false, features = [
   "wayland-data-control",

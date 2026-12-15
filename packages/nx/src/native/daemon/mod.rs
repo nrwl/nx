@@ -4,6 +4,7 @@ pub mod error;
 pub mod graph;
 pub mod launcher;
 pub mod messages;
+pub mod server;
 pub mod subscription;
 pub mod tap;
 
