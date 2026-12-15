@@ -56,12 +56,9 @@ pub enum DaemonRequest {
     },
     /// `HASH_TASKS`, answering each task with its hash or its error
     HashTasksSettled {
-        #[napi(ts_type = "any")]
         runner_options: DaemonValue,
         task_envs: SharedTaskEnvs,
-        #[napi(ts_type = "import('../config/task-graph').Task[]")]
         tasks: DaemonValue,
-        #[napi(ts_type = "import('../config/task-graph').TaskGraph")]
         task_graph: DaemonValue,
         cwd: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]

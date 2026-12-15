@@ -1,5 +1,3 @@
-use napi::Either;
-use napi_derive::napi;
 use std::collections::{HashMap, HashSet, VecDeque};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, Signal, System};
 use tracing::debug;
@@ -20,10 +18,15 @@ fn signal_number_to_name(num: i32) -> &'static str {
     }
 }
 
+pub enum ProcessSignal {
+    Name(String),
+    Number(i32),
+}
+
 /// Normalize a signal that can be either a string or number to an Option<&str>.
-pub(crate) fn normalize_signal(signal: Option<&Either<String, i32>>) -> Option<&'static str> {
+pub(crate) fn normalize_signal(signal: Option<&ProcessSignal>) -> Option<&'static str> {
     signal.map(|s| match s {
-        Either::A(string) => match string.as_str() {
+        ProcessSignal::Name(string) => match string.as_str() {
             "SIGHUP" => "SIGHUP",
             "SIGINT" => "SIGINT",
             "SIGQUIT" => "SIGQUIT",
@@ -34,7 +37,7 @@ pub(crate) fn normalize_signal(signal: Option<&Either<String, i32>>) -> Option<&
                 "SIGTERM"
             }
         },
-        Either::B(num) => signal_number_to_name(*num),
+        ProcessSignal::Number(num) => signal_number_to_name(*num),
     })
 }
 
@@ -61,8 +64,7 @@ fn map_signal(signal: Option<&str>) -> Signal {
 ///
 /// Sends the requested signal but does NOT wait for processes to exit.
 /// Use `killProcessTreeGraceful` when cleanup handlers must run.
-#[napi(ts_args_type = "rootPid: number, signal?: string | number | undefined | null")]
-pub fn kill_process_tree(root_pid: i32, signal: Option<Either<String, i32>>) {
+pub fn kill_process_tree(root_pid: i32, signal: Option<ProcessSignal>) {
     let signal_str = normalize_signal(signal.as_ref());
     kill_process_tree_internal(root_pid, signal_str);
 }
@@ -167,7 +169,7 @@ fn snapshot_and_signal(root_pid: i32, signal: Signal) -> Vec<Pid> {
     to_kill
 }
 
-/// Internal implementation shared by ProcessKiller and the napi fire-and-forget function.
+/// Internal implementation shared by ProcessKiller and `kill_process_tree`.
 pub(crate) fn kill_process_tree_internal(root_pid: i32, signal: Option<&str>) {
     snapshot_and_signal(root_pid, map_signal(signal));
 }
@@ -177,12 +179,9 @@ pub(crate) fn kill_process_tree_internal(root_pid: i32, signal: Option<&str>) {
 /// Signals leaf processes first, waits for them to exit, then signals
 /// their parents (now leaves). Repeats until the tree is empty or the
 /// grace period expires, then force-kills survivors.
-#[napi(
-    ts_args_type = "rootPid: number, signal?: string | number | undefined | null, gracePeriodMs?: number | undefined | null"
-)]
 pub async fn kill_process_tree_graceful(
     root_pid: i32,
-    signal: Option<Either<String, i32>>,
+    signal: Option<ProcessSignal>,
     grace_period_ms: Option<u32>,
 ) {
     let grace_ms = grace_period_ms.unwrap_or_else(|| {
