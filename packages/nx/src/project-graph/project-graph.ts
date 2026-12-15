@@ -26,7 +26,10 @@ import { logger } from '../utils/logger';
 import { output } from '../utils/output';
 import { stripIndents } from '../utils/strip-indents';
 import { workspaceRoot } from '../utils/workspace-root';
-import { refreshWorkspaceContext } from '../utils/workspace-context';
+import {
+  getNxWorkspaceFileReferencesFromContext,
+  refreshWorkspaceContext,
+} from '../utils/workspace-context';
 import {
   buildProjectGraphUsingProjectFileMap,
   hydrateFileMap,
@@ -40,8 +43,13 @@ import {
   StaleProjectGraphCacheError,
 } from './error-types';
 import {
-  type FileMapCache,
+  buildProjectGraphNative,
+  canBuildProjectGraphNatively,
+} from './build-project-graph-native';
+import {
+  type AnyFileMapCache,
   readFileMapCache,
+  readNativeFileMapCache,
   readProjectGraphCache,
   readSourceMapsCache,
   writeCache,
@@ -174,30 +182,48 @@ export async function buildProjectGraphAndSourceMapsWithoutDaemon() {
     configurationResult;
   performance.mark('retrieve-project-configurations:end');
 
-  performance.mark('retrieve-workspace-files:start');
-  const { fileMap, rustReferences } = await retrieveWorkspaceFiles(
-    workspaceRoot,
-    projectRootMap
-  );
-  performance.mark('retrieve-workspace-files:end');
-
   const cacheEnabled = process.env.NX_CACHE_PROJECT_GRAPH !== 'false';
-  performance.mark('build-project-graph-using-project-file-map:start');
   let projectGraphError: AggregateProjectGraphError | undefined;
   let projectGraphResult: {
     projectGraph: ProjectGraph;
-    projectFileMapCache: FileMapCache | null;
+    projectFileMapCache: AnyFileMapCache | null;
   };
   try {
-    projectGraphResult = await buildProjectGraphUsingProjectFileMap(
-      projects,
-      externalNodes,
-      fileMap,
-      rustReferences,
-      cacheEnabled ? readFileMapCache() : null,
-      plugins,
-      sourceMaps
-    );
+    if (canBuildProjectGraphNatively(plugins, projects)) {
+      // The Rust build reads the files where the workspace context keeps them.
+      performance.mark('retrieve-workspace-files:start');
+      const rustReferences = await getNxWorkspaceFileReferencesFromContext(
+        workspaceRoot,
+        projectRootMap
+      );
+      performance.mark('retrieve-workspace-files:end');
+      performance.mark('build-project-graph-using-project-file-map:start');
+      projectGraphResult = await buildProjectGraphNative(
+        projects,
+        externalNodes,
+        rustReferences,
+        cacheEnabled ? readNativeFileMapCache() : null,
+        plugins,
+        sourceMaps
+      );
+    } else {
+      performance.mark('retrieve-workspace-files:start');
+      const { fileMap, rustReferences } = await retrieveWorkspaceFiles(
+        workspaceRoot,
+        projectRootMap
+      );
+      performance.mark('retrieve-workspace-files:end');
+      performance.mark('build-project-graph-using-project-file-map:start');
+      projectGraphResult = await buildProjectGraphUsingProjectFileMap(
+        projects,
+        externalNodes,
+        fileMap,
+        rustReferences,
+        cacheEnabled ? readFileMapCache() : null,
+        plugins,
+        sourceMaps
+      );
+    }
   } catch (e) {
     if (isAggregateProjectGraphError(e)) {
       projectGraphResult = {
