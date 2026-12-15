@@ -121,6 +121,10 @@ vi.doMock(workspaceContextPath, async () => {
           externalReferences: {},
         })
     ),
+    getNxWorkspaceFileReferencesFromContext: guarded(
+      'getNxWorkspaceFileReferencesFromContext',
+      () => Promise.resolve(null)
+    ),
     globWithWorkspaceContext: guarded('globWithWorkspaceContext', () =>
       Promise.resolve([])
     ),
