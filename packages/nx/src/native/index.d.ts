@@ -653,6 +653,19 @@ export declare class UltracacheConfigurationStore {
 
 export declare class WorkspaceContext {
   /**
+   * Sets up the graph engine. Plugin hosts start on the first build; the
+   * environment they read is captured here, on the JS thread.
+   */
+  configureProjectGraph(readInputs: () => Promise<import('../project-graph/build-project-graph-native').NativeProjectGraphBuildInput>, resolvePlugins: (resolution: { plugins: import('../config/nx-json').PluginConfiguration[]; projects: Record<string, import('../config/workspace-json-project-json').ProjectConfiguration> }) => Promise<ResolvedPlugin[]>, resolveExecutors: (lookup: { executors: string[]; projects: Record<string, import('../config/workspace-json-project-json').ProjectConfiguration> }) => Promise<Record<string, boolean>>, onLog?: (log: PluginWorkerLog) => void, onOutput?: (output: PluginWorkerOutput) => void, onSpawned?: (worker: SpawnedPluginWorker) => void): void
+  /**
+   * Builds the graph from this context's files. `previousCache` is the file
+   * map cache read from disk; `onPluginsReady` hears which plugins the
+   * build runs before any hook does, and `onHookSettled` each hook's end.
+   */
+  buildProjectGraph(previousCache?: ExternalObject<NativeFileMapCache> | null, onPluginsReady?: (plugins: GraphPluginInfo[]) => void, onHookSettled?: (settled: GraphHookSettled) => void): Promise<NativeProjectGraphBuild>
+  /** Stops the engine's plugin workers. */
+  disposeProjectGraph(): void
+  /**
    * No disk-backed walk enters the workspace data directory or the Nx
    * cache directory, given as absolute paths.
    */
@@ -1424,6 +1437,19 @@ export interface GraphHookSettled {
   hook: string
   plugin: string
   durationMs: number
+}
+
+/**
+ * A plugin a build is about to run: its name and the capabilities its
+ * worker reported.
+ */
+export interface GraphPluginInfo {
+  name: string
+  createNodesPattern?: string
+  hasCreateDependencies: boolean
+  hasCreateMetadata: boolean
+  hasPreTasksExecution: boolean
+  hasPostTasksExecution: boolean
 }
 
 /**
@@ -2245,6 +2271,16 @@ export interface ResetConfigureAiAgentsStatusResponse {
  */
 export declare function resolveDaemonSocketPath(workspaceRoot: string, env?: Record<string, string> | undefined | null): SocketDirDetails
 
+/**
+ * A plugin JS resolved: its host's options, its position in nx.json
+ * `plugins`, and whether it is one of Nx's default plugins.
+ */
+export interface ResolvedPlugin {
+  options: NativePluginWorkerHostOptions
+  index?: number
+  isDefault: boolean
+}
+
 /** A forked task process's socket, in the daemon's per-run directory. */
 export declare function resolveForkedProcessSocketPath(workspaceRoot: string, id: string, env?: Record<string, string> | undefined | null): SocketDirDetails
 
@@ -2399,6 +2435,12 @@ export declare function startProcessMetricsCollection(): void
 
 /** Returns false if collection was not running */
 export declare function stopProcessMetricsCollection(): boolean
+/** A plugin worker a host started. */
+export interface SpawnedPluginWorker {
+  pid: number
+  name: string
+  index?: number
+}
 
 /** A stored key, which is `null` for a workspace with no identity. */
 export interface StoredRepoKey {

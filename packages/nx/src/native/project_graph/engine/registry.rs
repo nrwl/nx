@@ -1,0 +1,343 @@
+//! The plugins a graph build runs. JS resolves each configured plugin to the
+//! options its worker host needs; the registry starts and loads those hosts,
+//! runs the core plugins itself, and starts each hosted plugin's createNodes
+//! as soon as it loads. Hosts are reused until nx.json's `plugins` change.
+
+use futures::future::{BoxFuture, join_all};
+use indexmap::IndexMap;
+use std::sync::{Arc, Mutex};
+use tokio::sync::oneshot;
+
+use crate::native::glob::plugin_globs::PluginGlobs;
+use crate::native::models::nx_json::{NxJsonConfiguration, PluginConfiguration};
+use crate::native::models::plugins::CreateNodesContext;
+use crate::native::models::project::ProjectConfiguration;
+use crate::native::plugins::isolation::error::Failure;
+use crate::native::plugins::isolation::host::{PluginHost, PluginHostHooks};
+use crate::native::plugins::isolation::lifecycle::{PluginHook, PluginPhase};
+use crate::native::plugins::isolation::napi::{
+    HostLimits, NativePluginWorkerHostOptions, host_from_options,
+};
+use crate::native::project_graph::assemble::PluginFailure;
+use crate::native::project_graph::assemble::napi::failure;
+use crate::native::project_graph::configuration::create_nodes::PluginCreateNodesResults;
+use crate::native::project_graph::core_plugins::CorePlugin;
+
+/// What JS needs to resolve the configured plugins: the entries from
+/// nx.json, and the projects the default plugins find, which locate local
+/// plugins.
+#[derive(serde::Serialize)]
+pub struct PluginResolution {
+    pub plugins: Vec<PluginConfiguration>,
+    pub projects: IndexMap<String, ProjectConfiguration>,
+}
+
+/// A plugin JS resolved: its host's options, its position in nx.json
+/// `plugins`, and whether it is one of Nx's default plugins.
+#[napi(object, object_to_js = false)]
+pub struct ResolvedPlugin {
+    pub options: NativePluginWorkerHostOptions,
+    pub index: Option<u32>,
+    pub is_default: bool,
+}
+
+pub type ResolvePlugins = dyn Fn(PluginResolution) -> BoxFuture<'static, anyhow::Result<Vec<ResolvedPlugin>>>
+    + Send
+    + Sync;
+
+/// What a plugin answers to: a worker host, or a core plugin run in Rust.
+pub enum PluginSource {
+    Hosted(PluginHost),
+    Core(CorePlugin),
+}
+
+type PrefetchedCall = oneshot::Receiver<Result<PluginCreateNodesResults, PluginFailure>>;
+
+/// A createNodes call started when the plugin loaded, with the files it ran on.
+pub struct Prefetch {
+    pub config_files: Vec<String>,
+    pub call: PrefetchedCall,
+}
+
+pub struct RegisteredPlugin {
+    pub name: String,
+    pub index: Option<u32>,
+    pub is_default: bool,
+    pub include: Option<Vec<String>>,
+    pub exclude: Option<Vec<String>>,
+    pub create_nodes_pattern: Option<String>,
+    pub has_create_dependencies: bool,
+    pub has_create_metadata: bool,
+    pub has_pre_tasks_execution: bool,
+    pub has_post_tasks_execution: bool,
+    pub source: PluginSource,
+    prefetch: Mutex<Option<Prefetch>>,
+}
+
+impl RegisteredPlugin {
+    pub fn globs(&self) -> PluginGlobs {
+        PluginGlobs {
+            pattern: self.create_nodes_pattern.clone(),
+            include: self.include.clone(),
+            exclude: self.exclude.clone(),
+            name: Some(self.name.clone()),
+            index: self.index,
+        }
+    }
+
+    /// The prefetched call, when it ran on exactly `config_files`. A call on
+    /// other files is released, and the caller runs the plugin itself.
+    pub fn take_prefetch(&self, config_files: &[String]) -> Option<PrefetchedCall> {
+        let prefetch = self.prefetch.lock().unwrap().take()?;
+        if prefetch.config_files == config_files {
+            return Some(prefetch.call);
+        }
+        self.release(prefetch.call);
+        None
+    }
+
+    /// Releases a prefetched call nothing took, once it settles.
+    pub fn release_prefetch(&self) {
+        if let Some(prefetch) = self.prefetch.lock().unwrap().take() {
+            self.release(prefetch.call);
+        }
+    }
+
+    fn release(&self, call: PrefetchedCall) {
+        let PluginSource::Hosted(host) = &self.source else {
+            return;
+        };
+        let host = host.clone();
+        napi::bindgen_prelude::spawn(async move {
+            let _ = call.await;
+            host.notify_phase_aborted(PluginPhase::Graph, PluginHook::CreateNodes);
+        });
+    }
+}
+
+/// Every plugin a build runs, specified plugins first, as nx.json orders them.
+pub struct LoadedPlugins {
+    plugins_key: String,
+    pub plugins: Vec<Arc<RegisteredPlugin>>,
+}
+
+/// Why the plugins could not be loaded.
+#[derive(Debug)]
+pub enum RegistryError {
+    /// JS could not resolve the configured plugins.
+    Resolve(String),
+    /// A plugin's worker failed to start or load.
+    Load { plugin: String, failure: Failure },
+}
+
+impl std::fmt::Display for RegistryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Resolve(message) => f.write_str(message),
+            Self::Load {
+                failure: Failure::Host(error),
+                ..
+            } => write!(f, "{error}"),
+            Self::Load {
+                plugin,
+                failure: Failure::Worker(thrown),
+            } => {
+                let message = match thrown {
+                    crate::native::ipc::value::DaemonValue::Object(error) => error
+                        .get("message")
+                        .and_then(|m| m.as_str())
+                        .map(str::to_string),
+                    _ => None,
+                };
+                write!(
+                    f,
+                    "Could not load plugin \"{plugin}\": {}",
+                    message.unwrap_or_else(|| "it threw while loading".into())
+                )
+            }
+        }
+    }
+}
+
+/// Hears each worker a host starts: its pid, plugin name and nx.json index.
+pub type OnSpawned = Arc<dyn Fn(u32, &str, Option<u32>) + Send + Sync>;
+
+/// Globs a plugin's config files against the build's workspace snapshot.
+pub type GlobPlugin = dyn Fn(&PluginGlobs) -> anyhow::Result<Vec<String>> + Send + Sync;
+
+pub struct PluginRegistry {
+    resolve: Arc<ResolvePlugins>,
+    hooks: PluginHostHooks,
+    on_spawned: Option<OnSpawned>,
+    limits: HostLimits,
+    loaded: tokio::sync::Mutex<Option<Arc<LoadedPlugins>>>,
+}
+
+impl PluginRegistry {
+    pub fn new(
+        resolve: Arc<ResolvePlugins>,
+        hooks: PluginHostHooks,
+        on_spawned: Option<OnSpawned>,
+        limits: HostLimits,
+    ) -> Self {
+        Self {
+            resolve,
+            hooks,
+            on_spawned,
+            limits,
+            loaded: tokio::sync::Mutex::new(None),
+        }
+    }
+
+    /// The plugins for this nx.json, loading them when its `plugins` changed.
+    /// `projects` are what the default plugins found, for locating local
+    /// plugins; `glob` selects a plugin's config files for its prefetch.
+    pub async fn plugins_for(
+        &self,
+        nx_json: &NxJsonConfiguration,
+        workspace_root: &str,
+        projects: impl FnOnce() -> IndexMap<String, ProjectConfiguration>,
+        glob: Arc<GlobPlugin>,
+    ) -> Result<Arc<LoadedPlugins>, RegistryError> {
+        let configured = nx_json.plugins.clone().unwrap_or_default();
+        let plugins_key = serde_json::to_string(&configured).unwrap_or_default();
+        let mut loaded = self.loaded.lock().await;
+        if let Some(current) = loaded.as_ref().filter(|l| l.plugins_key == plugins_key) {
+            return Ok(Arc::clone(current));
+        }
+        if let Some(previous) = loaded.take() {
+            dispose(&previous);
+        }
+        let resolved = (self.resolve)(PluginResolution {
+            plugins: configured,
+            projects: projects(),
+        })
+        .await
+        .map_err(|e| RegistryError::Resolve(e.to_string()))?;
+
+        let context = Arc::new(CreateNodesContext {
+            nx_json_configuration: nx_json.clone(),
+            workspace_root: workspace_root.into(),
+        });
+        let mut specified = Vec::new();
+        let mut defaults = Vec::new();
+        let loads = resolved.into_iter().map(|plugin| {
+            let name = plugin.options.name.clone();
+            let mut hooks = self.hooks.clone();
+            if let Some(on_spawned) = &self.on_spawned {
+                let on_spawned = Arc::clone(on_spawned);
+                let (spawned_name, index) = (name.clone(), plugin.index);
+                hooks.on_spawned = Some(Arc::new(move |pid| on_spawned(pid, &spawned_name, index)));
+            }
+            let host = host_from_options(plugin.options, hooks, self.limits);
+            let glob = Arc::clone(&glob);
+            let context = Arc::clone(&context);
+            async move {
+                let load = host.load().await.map_err(|failure| {
+                    host.dispose();
+                    RegistryError::Load {
+                        plugin: name,
+                        failure,
+                    }
+                })?;
+                let registered = Arc::new(RegisteredPlugin {
+                    name: load.name,
+                    index: plugin.index,
+                    is_default: plugin.is_default,
+                    include: load.include,
+                    exclude: load.exclude,
+                    create_nodes_pattern: load.create_nodes_pattern,
+                    has_create_dependencies: load.has_create_dependencies,
+                    has_create_metadata: load.has_create_metadata,
+                    has_pre_tasks_execution: load.has_pre_tasks_execution,
+                    has_post_tasks_execution: load.has_post_tasks_execution,
+                    source: PluginSource::Hosted(host),
+                    prefetch: Mutex::new(None),
+                });
+                prefetch(&registered, glob.as_ref(), &context);
+                Ok::<_, RegistryError>(registered)
+            }
+        });
+        let mut failures = Vec::new();
+        for result in join_all(loads).await {
+            match result {
+                Ok(plugin) if plugin.is_default => defaults.push(plugin),
+                Ok(plugin) => specified.push(plugin),
+                Err(failure) => failures.push(failure),
+            }
+        }
+        if let Some(failure) = failures.into_iter().next() {
+            for plugin in specified.iter().chain(&defaults) {
+                if let PluginSource::Hosted(host) = &plugin.source {
+                    host.dispose();
+                }
+            }
+            return Err(failure);
+        }
+        defaults.extend(CorePlugin::DEFAULTS.into_iter().map(|core| {
+            Arc::new(RegisteredPlugin {
+                name: core.name().into(),
+                index: None,
+                is_default: true,
+                include: None,
+                exclude: None,
+                create_nodes_pattern: Some(core.create_nodes_pattern().into()),
+                has_create_dependencies: false,
+                has_create_metadata: false,
+                has_pre_tasks_execution: false,
+                has_post_tasks_execution: false,
+                source: PluginSource::Core(core),
+                prefetch: Mutex::new(None),
+            })
+        }));
+        specified.sort_by_key(|plugin| plugin.index);
+        let plugins = Arc::new(LoadedPlugins {
+            plugins_key,
+            plugins: specified.into_iter().chain(defaults).collect(),
+        });
+        *loaded = Some(Arc::clone(&plugins));
+        Ok(plugins)
+    }
+
+    /// Stops every worker; the next build loads the plugins again.
+    pub async fn dispose(&self) {
+        if let Some(previous) = self.loaded.lock().await.take() {
+            dispose(&previous);
+        }
+    }
+}
+
+fn dispose(plugins: &LoadedPlugins) {
+    for plugin in &plugins.plugins {
+        plugin.release_prefetch();
+        if let PluginSource::Hosted(host) = &plugin.source {
+            host.dispose();
+        }
+    }
+}
+
+/// Starts a hosted plugin's createNodes on the files it matches now.
+fn prefetch(plugin: &Arc<RegisteredPlugin>, glob: &GlobPlugin, context: &CreateNodesContext) {
+    let PluginSource::Hosted(host) = &plugin.source else {
+        return;
+    };
+    if plugin.is_default || plugin.create_nodes_pattern.is_none() {
+        return;
+    }
+    let Ok(config_files) = glob(&plugin.globs()) else {
+        return;
+    };
+    let (sender, call) = oneshot::channel();
+    let host = host.clone();
+    let files = config_files.clone();
+    let context = context.clone();
+    napi::bindgen_prelude::spawn(async move {
+        let result = host
+            .create_nodes(files, context, false)
+            .await
+            .map(Option::unwrap_or_default)
+            .map_err(failure);
+        let _ = sender.send(result);
+    });
+    *plugin.prefetch.lock().unwrap() = Some(Prefetch { config_files, call });
+}
