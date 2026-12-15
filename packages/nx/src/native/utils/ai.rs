@@ -145,10 +145,7 @@ fn is_grok_ai() -> bool {
     }
 }
 
-/// Detects which AI agent is running and returns its name.
 /// Returns None if no agent is detected or when running inside the Nx daemon.
-/// Filtering against supported agents should be done on the TypeScript side.
-#[napi]
 pub fn detect_ai_agent() -> Option<String> {
     if env::var("NX_DAEMON_PROCESS").is_ok() {
         return None;
@@ -183,7 +180,6 @@ pub fn detect_ai_agent() -> Option<String> {
 /// Always returns false when running inside the Nx daemon, since the daemon
 /// is a long-lived process that should not inherit AI agent behavior from
 /// the client that connected to it.
-#[napi]
 pub fn is_ai_agent() -> bool {
     if env::var("NX_DAEMON_PROCESS").is_ok() {
         return false;
