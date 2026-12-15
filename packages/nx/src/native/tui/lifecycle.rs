@@ -1,92 +1,34 @@
-use napi::bindgen_prelude::External;
-use napi::bindgen_prelude::*;
 use parking_lot::{Mutex, MutexGuard};
 use std::io::Write;
 use std::sync::Arc;
 use tracing::{debug, trace};
 
-#[cfg(not(test))]
-use napi::threadsafe_function::ThreadsafeFunction;
-#[cfg(not(test))]
-use napi::{Status, bindgen_prelude::Unknown};
-
-#[cfg(not(test))]
 use crate::ide::nx_console::messaging::NxConsoleMessageConnection;
-use crate::pseudo_terminal::pseudo_terminal::{MasterArc, ParserArc, WriterArc};
+use crate::pseudo_terminal::pseudo_terminal::PtyHandles;
 use crate::tasks::running_tasks_service::TaskReadiness;
 use crate::tasks::types::{Task, TaskGraph, TaskResult};
 
-#[cfg(not(test))]
 use super::action::Action;
 use super::app::App;
 use super::components::tasks_list::TaskStatus;
-use super::config::{AutoExit, TuiCliArgs as RustTuiCliArgs, TuiConfig as RustTuiConfig};
+use super::config::TuiConfig;
 use super::inline_app::InlineApp;
-#[cfg(not(test))]
 use super::tui::{Event, Tui};
 use super::tui_app::TuiApp;
-use super::tui_state::TuiState;
+use super::tui_state::{DoneCallback, ForcedShutdownCallback, TuiState};
 
-#[napi(object)]
-#[derive(Clone)]
-pub struct TuiCliArgs {
-    #[napi(ts_type = "string[] | undefined")]
-    pub targets: Option<Vec<String>>,
-
-    #[napi(ts_type = "boolean | number | undefined")]
-    pub tui_auto_exit: Option<Either<bool, u32>>,
-}
-
-impl From<TuiCliArgs> for RustTuiCliArgs {
-    fn from(js: TuiCliArgs) -> Self {
-        let js_auto_exit = js.tui_auto_exit.map(|value| match value {
-            Either::A(bool_value) => AutoExit::Boolean(bool_value),
-            Either::B(int_value) => AutoExit::Integer(int_value),
-        });
-        Self {
-            targets: js.targets.unwrap_or_default(),
-            tui_auto_exit: js_auto_exit,
-        }
-    }
-}
-
-#[napi(object)]
-pub struct TuiConfig {
-    #[napi(ts_type = "boolean | number | undefined")]
-    pub auto_exit: Option<Either<bool, u32>>,
-    pub suppress_hints: Option<bool>,
-}
-
-impl From<(TuiConfig, &RustTuiCliArgs)> for RustTuiConfig {
-    fn from((js_tui_config, rust_tui_cli_args): (TuiConfig, &RustTuiCliArgs)) -> Self {
-        let js_auto_exit = js_tui_config.auto_exit.map(|value| match value {
-            Either::A(bool_value) => AutoExit::Boolean(bool_value),
-            Either::B(int_value) => AutoExit::Integer(int_value),
-        });
-        // Pass the converted JSON config value(s) and cli_args to instantiate the config with
-        RustTuiConfig::new(
-            js_auto_exit,
-            js_tui_config.suppress_hints,
-            rust_tui_cli_args,
-        )
-    }
-}
-
-#[napi]
 #[derive(Clone, Copy)]
 pub enum RunMode {
     RunOne,
     RunMany,
 }
 
-#[napi(object)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BatchInfo {
     pub executor_name: String,
     pub task_ids: Vec<String>,
 }
 
-#[napi(string_enum)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatchStatus {
     Running,
@@ -94,9 +36,7 @@ pub enum BatchStatus {
     Failure,
 }
 
-/// A docs link rendered as an OSC 8 hyperlink. Both fields come from TS so the
-/// popup never hardcodes a URL.
-#[napi(object)]
+/// A docs link rendered as an OSC 8 hyperlink.
 #[derive(Debug, Clone, Default)]
 pub struct Link {
     pub text: String,
@@ -105,7 +45,6 @@ pub struct Link {
 
 /// Cache hits vs total; present only when there was a cache outcome. A bypassed
 /// cache is signalled separately by `cache_skipped`.
-#[napi(object)]
 #[derive(Debug, Clone, Default)]
 pub struct CacheStat {
     pub hits: u32,
@@ -114,7 +53,6 @@ pub struct CacheStat {
 
 /// Structured run report shown in the exit-countdown popup. The TUI builds the
 /// visual from these numbers rather than receiving a pre-formatted string.
-#[napi(object)]
 #[derive(Debug, Clone, Default)]
 pub struct PerformanceSummaryPayload {
     pub run_duration_ms: f64,
@@ -139,11 +77,10 @@ pub enum TuiMode {
 /// Enum wrapper for either full-screen or inline TUI app
 ///
 /// This allows AppLifeCycle to hold either App or InlineApp in the same field,
-/// while still being able to call app-specific methods and work with NAPI bindings.
+/// while still being able to call app-specific methods.
 ///
 /// We use an enum instead of trait object (Arc<Mutex<dyn TuiApp>>) because:
-/// - NAPI methods can't be called through trait objects
-/// - Easier to downcast for TypeScript bindings
+/// - Easier to downcast
 /// - Clear which type we have at compile time
 pub enum TuiAppInstance {
     FullScreen(Arc<Mutex<App>>),
@@ -216,11 +153,10 @@ impl Clone for TuiAppInstance {
 /// 2. Switches the terminal viewport
 /// 3. Creates a new app instance for the target mode
 /// 4. Initializes the new app with action handlers
-/// 5. Updates the shared app reference so NAPI methods see the new app
+/// 5. Updates the shared app reference so AppLifeCycle methods see the new app
 ///
 /// Returns `Some(new_mode)` on success, `None` on failure.
 /// On failure, the caller should break out of the event loop.
-#[cfg(not(test))]
 async fn switch_mode(
     shared_app: &SharedAppInstance,
     tui: &mut Tui,
@@ -297,7 +233,7 @@ async fn switch_mode(
             .ok();
     }
 
-    // Update the shared reference so NAPI methods see the new app
+    // Update the shared reference so AppLifeCycle methods see the new app
     *shared_app.lock() = new_app;
 
     debug!("Switched to {:?} mode", target_mode);
@@ -309,7 +245,7 @@ async fn switch_mode(
 ///
 /// This is wrapped in Arc<Mutex<>> so that:
 /// 1. The async event loop can update it during mode switches
-/// 2. NAPI methods always see the current app (not a stale clone)
+/// 2. AppLifeCycle methods always see the current app (not a stale clone)
 type SharedAppInstance = Arc<Mutex<TuiAppInstance>>;
 
 /// Helper to execute a closure with access to the TUI app from a SharedAppInstance
@@ -331,7 +267,6 @@ fn prime_env_caches() {
     crossterm::style::Colored::ansi_color_disabled_memoized();
 }
 
-#[napi]
 #[derive(Clone)]
 pub struct AppLifeCycle {
     app: SharedAppInstance,
@@ -352,15 +287,12 @@ impl AppLifeCycle {
     }
 }
 
-#[napi]
 impl AppLifeCycle {
-    #[napi(constructor)]
     pub fn new(
         tasks: Vec<Task>,
         initiating_tasks: Vec<String>,
         run_mode: RunMode,
         pinned_tasks: Vec<String>,
-        tui_cli_args: TuiCliArgs,
         tui_config: TuiConfig,
         title_text: String,
         workspace_root: String,
@@ -368,12 +300,6 @@ impl AppLifeCycle {
         ready_dependencies: std::collections::HashMap<String, Vec<String>>,
         is_cloud_enabled: Option<bool>,
     ) -> Self {
-        // Get the target names from nx_args.targets
-        let rust_tui_cli_args = tui_cli_args.into();
-
-        // Convert JSON TUI configuration to our Rust TuiConfig
-        let rust_tui_config = RustTuiConfig::from((tui_config, &rust_tui_cli_args));
-
         let initiating_tasks = initiating_tasks.into_iter().collect();
         let tasks = tasks.into_iter().collect();
 
@@ -383,7 +309,7 @@ impl AppLifeCycle {
             initiating_tasks,
             run_mode,
             pinned_tasks,
-            rust_tui_config,
+            tui_config,
             title_text,
             task_graph,
             std::collections::HashMap::new(), // estimated_task_timings - will be set later
@@ -399,7 +325,7 @@ impl AppLifeCycle {
         debug!("Creating AppLifeCycle in {:?} mode", tui_mode);
 
         // Create the appropriate app based on mode, passing the shared state
-        // Wrap in Arc<Mutex<>> so mode switches in the event loop are visible to NAPI methods
+        // Wrap in Arc<Mutex<>> so mode switches in the event loop are visible to AppLifeCycle methods
         let app = {
             let app = App::with_state(shared_state, tui_mode).unwrap();
             let app_instance = TuiAppInstance::FullScreen(Arc::new(Mutex::new(app)));
@@ -412,62 +338,35 @@ impl AppLifeCycle {
         }
     }
 
-    #[napi]
-    pub fn start_command(&self, thread_count: Option<u32>) -> napi::Result<()> {
+    pub fn start_command(&self, thread_count: Option<u32>) {
         self.with_app(|app| app.start_command(thread_count));
-        Ok(())
     }
 
-    #[napi]
-    pub fn schedule_task(&self, _task: Task) -> napi::Result<()> {
-        // Always intentional noop
-        Ok(())
-    }
-
-    #[napi]
-    pub fn start_tasks(&self, tasks: Vec<Task>, _metadata: Object) -> napi::Result<()> {
+    pub fn start_tasks(&self, tasks: Vec<Task>) {
         self.with_app(|app| app.start_tasks(tasks));
-        Ok(())
     }
 
-    #[napi]
-    pub fn print_task_terminal_output(
-        &self,
-        task: Task,
-        _status: String,
-        output: String,
-    ) -> napi::Result<()> {
+    pub fn print_task_terminal_output(&self, task: Task, output: String) {
         debug!("Received task terminal output for {}", task.id);
         self.with_app(|app| app.print_task_terminal_output(task.id, output));
-        Ok(())
     }
 
-    #[napi]
-    pub fn end_tasks(&self, task_results: Vec<TaskResult>, _metadata: Object) -> napi::Result<()> {
+    pub fn end_tasks(&self, task_results: Vec<TaskResult>) {
         self.with_app(|app| app.end_tasks(task_results));
-        Ok(())
     }
 
-    #[napi(async_runtime)]
-    pub fn end_command(&self, summary: Option<PerformanceSummaryPayload>) -> napi::Result<()> {
+    pub fn end_command(&self, summary: Option<PerformanceSummaryPayload>) {
         self.with_app(|app| {
             if let Some(summary) = summary {
                 app.set_exit_summary(summary);
             }
             app.end_command();
         });
-        Ok(())
     }
 
-    // Rust-only lifecycle method
-    // This method is excluded from test builds because it uses ThreadsafeFunction
-    // which requires Node.js runtime symbols.
-    #[cfg(not(test))]
-    #[napi(js_name = "__init")]
-    pub fn __init(
-        &self,
-        done_callback: ThreadsafeFunction<(), Unknown<'static>, (), Status, false>,
-    ) -> napi::Result<()> {
+    /// Enters the terminal and spawns the event loop onto the current Tokio
+    /// runtime, so the caller must be inside one.
+    pub fn init(&self, done_callback: DoneCallback) -> color_eyre::Result<()> {
         debug!("AppLifeCycle::__init called");
 
         // Always start in FullScreen mode
@@ -479,11 +378,10 @@ impl AppLifeCycle {
         prime_env_caches();
 
         // Create Tui with FullScreen viewport
-        let mut tui = Tui::new().map_err(|e| napi::Error::from_reason(e.to_string()))?;
+        let mut tui = Tui::new()?;
 
         // Enter terminal in FullScreen mode
-        tui.enter(initial_mode)
-            .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+        tui.enter(initial_mode)?;
 
         // Set panic hook (identical for both modes)
         std::panic::set_hook(Box::new(move |panic_info| {
@@ -531,7 +429,7 @@ impl AppLifeCycle {
         // The TUI event reader is already running — enter() called start()
         // synchronously so EventStream::new() ran before any stdin bytes had
         // a chance to leak into the read buffer.
-        spawn(async move {
+        tokio::spawn(async move {
             // Set up console messenger (identical for both modes)
             {
                 let connection = NxConsoleMessageConnection::connect(console_socket_paths).await;
@@ -686,21 +584,14 @@ impl AppLifeCycle {
         Ok(())
     }
 
-    #[napi]
-    pub fn register_running_task(
-        &self,
-        task_id: String,
-        pty_handles: &External<(ParserArc, WriterArc, MasterArc)>,
-    ) {
-        self.with_app(|app| app.register_running_interactive_task(task_id, &**pty_handles));
+    pub fn register_running_task(&self, task_id: String, pty_handles: &PtyHandles) {
+        self.with_app(|app| app.register_running_interactive_task(task_id, pty_handles));
     }
 
-    #[napi]
     pub fn register_running_task_with_empty_parser(&self, task_id: String) {
         self.with_app(|app| app.register_running_non_interactive_task(task_id));
     }
 
-    #[napi]
     pub fn append_task_output(&self, task_id: String, output: String, is_pty_output: bool) {
         // If its from a pty, we already have it in the parser, so we don't need to append it again
         if !is_pty_output {
@@ -708,83 +599,53 @@ impl AppLifeCycle {
         }
     }
 
-    #[napi]
     pub fn set_task_status(&self, task_id: String, status: TaskStatus) {
         self.with_app(|app| app.update_task_status(&task_id, status));
     }
 
-    #[napi]
     pub fn set_task_readiness(&self, task_id: String, readiness: TaskReadiness) {
         self.with_app(|app| app.update_task_readiness(&task_id, readiness));
     }
 
-    #[napi]
     pub fn set_task_timing(&self, task_id: String, start_time: i64, end_time: i64) {
         self.with_app(|app| app.set_task_timing(task_id, start_time, end_time));
     }
 
-    // This method is excluded from test builds because it uses ThreadsafeFunction
-    // which requires Node.js runtime symbols.
-    #[cfg(not(test))]
-    #[napi]
     pub fn register_forced_shutdown_callback(
         &self,
-        forced_shutdown_callback: ThreadsafeFunction<(), Unknown<'static>, (), Status, false>,
-    ) -> napi::Result<()> {
+        forced_shutdown_callback: ForcedShutdownCallback,
+    ) {
         self.with_app(|app| app.set_forced_shutdown_callback(forced_shutdown_callback));
-        Ok(())
     }
 
-    // Rust-only lifecycle method
-    #[napi(js_name = "__setCloudMessage")]
-    pub fn __set_cloud_message(&self, message: String) {
+    pub fn set_cloud_message(&self, message: String) {
         self.with_app(|app| app.set_cloud_message(Some(message)));
     }
 
-    #[napi]
-    pub fn set_estimated_task_timings(
-        &self,
-        timings: std::collections::HashMap<String, i64>,
-    ) -> napi::Result<()> {
+    pub fn set_estimated_task_timings(&self, timings: std::collections::HashMap<String, i64>) {
         self.with_app(|app| app.set_estimated_task_timings(timings));
-        Ok(())
     }
 
-    // Batch lifecycle methods
-    #[napi]
-    pub fn register_running_batch(
-        &self,
-        batch_id: String,
-        batch_info: BatchInfo,
-    ) -> napi::Result<()> {
+    pub fn register_running_batch(&self, batch_id: String, batch_info: BatchInfo) {
         self.with_app(|app| app.register_running_batch(batch_id, batch_info));
-        Ok(())
     }
 
-    #[napi]
-    pub fn append_batch_output(&self, batch_id: String, output: String) -> napi::Result<()> {
+    pub fn append_batch_output(&self, batch_id: String, output: String) {
         self.with_app(|app| app.append_batch_output(batch_id, output));
-        Ok(())
     }
 
-    #[napi]
-    pub fn set_batch_status(&self, batch_id: String, status: BatchStatus) -> napi::Result<()> {
+    pub fn set_batch_status(&self, batch_id: String, status: BatchStatus) {
         self.with_app(|app| app.set_batch_status(batch_id, status));
-        Ok(())
     }
 
     /// Set a clickable Nx Cloud link in the TUI: `label` is the text shown,
-    /// `url` is opened when it's clicked. This is a `LifeCycle` method so the Nx
-    /// Cloud client can call it via the lifecycle it already receives.
-    #[napi]
-    pub fn set_cloud_link(&self, label: String, url: String) -> napi::Result<()> {
+    /// `url` is opened when it's clicked.
+    pub fn set_cloud_link(&self, label: String, url: String) {
         self.with_app(|app| app.set_cloud_link(label, url));
-        Ok(())
     }
 }
 
-#[napi]
-pub fn restore_terminal() -> napi::Result<()> {
+pub fn restore_terminal() -> std::io::Result<()> {
     // Clear terminal progress indicator
     App::clear_terminal_progress();
 

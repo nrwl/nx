@@ -2,10 +2,6 @@ use color_eyre::eyre::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 use super::scroll_momentum::ScrollDirection;
-#[cfg(not(test))]
-use napi::threadsafe_function::ThreadsafeFunction;
-#[cfg(not(test))]
-use napi::{Status, bindgen_prelude::Unknown};
 use parking_lot::Mutex;
 use ratatui::layout::{Alignment, Position, Rect, Size};
 use ratatui::style::Modifier;
@@ -53,6 +49,7 @@ use super::lifecycle::{BatchStatus, PerformanceSummaryPayload, RunMode, TuiMode}
 use super::pty::PtyInstance;
 use super::theme::THEME;
 use super::tui;
+use super::tui_state::{DoneCallback, ForcedShutdownCallback};
 use super::utils::write_output_to_pty;
 use crate::ide::nx_console::messaging::NxConsoleMessageConnection;
 use crate::tui::graph_utils::get_failed_dependencies;
@@ -1833,18 +1830,13 @@ impl App {
         }
     }
 
-    #[cfg(not(test))]
-    pub fn set_done_callback(
-        &mut self,
-        done_callback: ThreadsafeFunction<(), Unknown<'static>, (), Status, false>,
-    ) {
+    pub fn set_done_callback(&mut self, done_callback: DoneCallback) {
         self.core.state().lock().set_done_callback(done_callback);
     }
 
-    #[cfg(not(test))]
     pub fn set_forced_shutdown_callback(
         &mut self,
-        forced_shutdown_callback: ThreadsafeFunction<(), Unknown<'static>, (), Status, false>,
+        forced_shutdown_callback: ForcedShutdownCallback,
     ) {
         self.core
             .state()
@@ -4107,7 +4099,7 @@ impl TuiApp for App {
         App::set_batch_status(self, batch_id, status);
     }
 
-    /// Override the trait default (which only stores in state) so the napi
+    /// Override the trait default (which only stores in state) so the lifecycle's
     /// `&mut dyn TuiApp` call reaches the inherent method, which also
     /// invalidates the cached layout (cloud content can change the bar height).
     fn set_cloud_message(&mut self, message: Option<String>) {

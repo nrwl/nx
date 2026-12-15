@@ -1,8 +1,4 @@
 use hashbrown::{HashMap as HashbrownHashMap, HashSet};
-#[cfg(not(test))]
-use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
-#[cfg(not(test))]
-use napi::{Status, bindgen_prelude::Unknown};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,18 +17,8 @@ use super::graph_utils::is_task_continuous;
 use super::lifecycle::{BatchInfo, BatchStatus, PerformanceSummaryPayload, RunMode};
 use super::pty::PtyInstance;
 
-// In test mode, use a stub type instead of the real NAPI ThreadsafeFunction.
-// This is necessary because ThreadsafeFunction requires NAPI symbols that are
-// only available when running in Node.js, not in standalone Rust test binaries.
-#[cfg(test)]
-pub type DoneCallback = ();
-#[cfg(test)]
-pub type ForcedShutdownCallback = ();
-
-#[cfg(not(test))]
-pub type DoneCallback = ThreadsafeFunction<(), Unknown<'static>, (), Status, false>;
-#[cfg(not(test))]
-pub type ForcedShutdownCallback = ThreadsafeFunction<(), Unknown<'static>, (), Status, false>;
+pub type DoneCallback = Arc<dyn Fn() + Send + Sync>;
+pub type ForcedShutdownCallback = Arc<dyn Fn() + Send + Sync>;
 
 /// Batch metadata stored for mode switching persistence
 #[derive(Debug, Clone)]
@@ -440,18 +426,13 @@ impl TuiState {
     }
 
     // === Callback Methods ===
-    //
-    // These methods are only available in non-test builds because they require
-    // NAPI symbols that are provided by Node.js at runtime.
 
     /// Set the done callback
-    #[cfg(not(test))]
     pub fn set_done_callback(&mut self, callback: DoneCallback) {
         self.done_callback = Some(callback);
     }
 
     /// Set the forced shutdown callback
-    #[cfg(not(test))]
     pub fn set_forced_shutdown_callback(&mut self, callback: ForcedShutdownCallback) {
         self.forced_shutdown_callback = Some(callback);
     }
@@ -459,37 +440,24 @@ impl TuiState {
     /// Call the done callback if it exists
     /// Can be called multiple times safely
     /// If is_forced_shutdown is true, also calls the forced_shutdown_callback first
-    #[cfg(not(test))]
     pub fn call_done_callback(&self) {
         // Call forced shutdown callback first if this was a forced shutdown
         if self.is_forced_shutdown {
             if let Some(callback) = &self.forced_shutdown_callback {
-                callback.call((), ThreadsafeFunctionCallMode::Blocking);
+                callback();
             }
         }
         // Then call the regular done callback
         if let Some(callback) = &self.done_callback {
-            callback.call((), ThreadsafeFunctionCallMode::Blocking);
+            callback();
         }
     }
 
     /// Call the forced shutdown callback if it exists (standalone, without done callback)
-    #[cfg(not(test))]
     pub fn call_forced_shutdown_callback(&self) {
         if let Some(callback) = &self.forced_shutdown_callback {
-            callback.call((), ThreadsafeFunctionCallMode::Blocking);
+            callback();
         }
-    }
-
-    // Test-mode stubs for callback methods
-    #[cfg(test)]
-    pub fn call_done_callback(&self) {
-        // No-op in test mode
-    }
-
-    #[cfg(test)]
-    pub fn call_forced_shutdown_callback(&self) {
-        // No-op in test mode
     }
 
     // === Console Messenger Methods ===

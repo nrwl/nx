@@ -153,7 +153,6 @@ impl TaskItem {
     }
 }
 
-#[napi]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TaskStatus {
     // Explicit statuses that can come from the task runner
@@ -214,14 +213,6 @@ impl std::str::FromStr for TaskStatus {
             _ => Err(format!("Unknown task status: {}", s)),
         }
     }
-}
-
-#[napi]
-pub fn parse_task_status(string_status: String) -> napi::Result<TaskStatus> {
-    string_status
-        .as_str()
-        .parse()
-        .map_err(napi::Error::from_reason)
 }
 
 /// Represents a batch group container that can hold multiple tasks.
