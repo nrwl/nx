@@ -221,7 +221,7 @@ impl NativePluginWorkerHost {
     ) -> Result<Reply<Option<Js<Vec<RawProjectGraphDependency>>>>> {
         let result = self
             .host
-            .create_dependencies(context.0, spawn.map(Into::into))
+            .create_dependencies(Arc::new(context.0), spawn.map(Into::into))
             .await;
         Ok(Reply(result.map(|r| r.map(Js))))
     }
@@ -242,7 +242,7 @@ impl NativePluginWorkerHost {
     ) -> Result<Reply<Option<Js<ProjectsMetadata>>>> {
         let result = self
             .host
-            .create_metadata(graph.0, context.0, spawn.map(Into::into))
+            .create_metadata(Arc::new(graph.0), context.0, spawn.map(Into::into))
             .await;
         Ok(Reply(result.map(|r| r.map(Js))))
     }
