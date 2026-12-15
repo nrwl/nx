@@ -390,7 +390,7 @@ pub(crate) fn build_output(outcome: PipelineOutcome) -> NativeProjectGraphBuild 
             all_workspace_files: External::new(outcome.file_references.all_workspace_files),
             ignored_index: External::new(outcome.file_references.reader),
         },
-        state: outcome.state.map(|state| External::new(Arc::new(state))),
+        state: outcome.state.map(External::new),
         file_map_cache,
         configuration_errors: Js(outcome
             .configuration_errors

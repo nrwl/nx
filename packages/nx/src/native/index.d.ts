@@ -658,11 +658,18 @@ export declare class WorkspaceContext {
    */
   configureProjectGraph(readInputs: () => Promise<import('../project-graph/build-project-graph-native').NativeProjectGraphBuildInput>, resolvePlugins: (resolution: { plugins: import('../config/nx-json').PluginConfiguration[]; projects: Record<string, import('../config/workspace-json-project-json').ProjectConfiguration> }) => Promise<ResolvedPlugin[]>, resolveExecutors: (lookup: { executors: string[]; projects: Record<string, import('../config/workspace-json-project-json').ProjectConfiguration> }) => Promise<Record<string, boolean>>, onLog?: (log: PluginWorkerLog) => void, onOutput?: (output: PluginWorkerOutput) => void, onSpawned?: (worker: SpawnedPluginWorker) => void): void
   /**
-   * Builds the graph from this context's files. `previousCache` is the file
-   * map cache read from disk; `onPluginsReady` hears which plugins the
-   * build runs before any hook does, and `onHookSettled` each hook's end.
+   * Builds the graph from this context's files, updating the last build
+   * without errors from the files changed since. A context's first build
+   * reads the file map cache at `fileMapCachePath`, when given;
+   * `onPluginsReady` hears which plugins the build runs before any hook
+   * does, and `onHookSettled` each hook's end.
    */
-  buildProjectGraph(previousCache?: ExternalObject<NativeFileMapCache> | null, onPluginsReady?: (plugins: GraphPluginInfo[]) => void, onHookSettled?: (settled: GraphHookSettled) => void): Promise<NativeProjectGraphBuild>
+  buildProjectGraph(fileMapCachePath?: string | undefined | null, onPluginsReady?: (plugins: GraphPluginInfo[]) => void, onHookSettled?: (settled: GraphHookSettled) => void): Promise<NativeProjectGraphBuild>
+  /**
+   * Forgets the last build, so the next one starts from the file map cache
+   * on disk instead of updating it.
+   */
+  resetProjectGraph(): void
   /** Stops the engine's plugin workers. */
   disposeProjectGraph(): void
   /**

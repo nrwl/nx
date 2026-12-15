@@ -7,13 +7,12 @@ import { hashArray, hashObject } from '../../hasher/file-hasher';
 import { NxWorkspaceFilesExternals } from '../../native';
 import type { ChangeBatch } from '../../native';
 import { buildProjectGraphUsingProjectFileMap as buildProjectGraphUsingFileMap } from '../../project-graph/build-project-graph';
+import { type NativeGraphOutput } from '../../project-graph/build-project-graph-native';
 import {
-  buildProjectGraphNative,
-  canBuildProjectGraphNatively,
-  type NativeGraphOutput,
-  type NativeGraphPlugins,
-  type NativeGraphState,
-} from '../../project-graph/build-project-graph-native';
+  buildProjectGraphWithEngine,
+  resetNativeProjectGraphEngine,
+  usesNativeProjectGraphEngine,
+} from '../../project-graph/native-project-graph-engine';
 import {
   coerceToError,
   DaemonProjectGraphError,
@@ -29,10 +28,10 @@ import {
   type NativeFileMapCache,
   nxProjectGraph,
   readFileMapCache,
-  readNativeFileMapCache,
   writeCache,
   writeCacheIfStale,
   writeNativeCache,
+  nxFileMap,
 } from '../../project-graph/nx-deps-cache';
 import { serializeNativeGraph } from '../../native';
 import {
@@ -84,8 +83,6 @@ type SerializedProjectGraph =
       serializedSourceMaps: string;
       sourceMaps: ConfigurationSourceMaps;
       rustReferences: NxWorkspaceFilesExternals | null;
-      /** Where the next Rust build starts from; unset on the TS path. */
-      nativeState?: NativeGraphState | null;
       /** The Rust build's serialized graph; unset on the TS path. */
       nativeOutput?: NativeGraphOutput;
     }
@@ -111,7 +108,6 @@ export let fileMapWithFiles:
     }
   | undefined;
 export let currentProjectFileMapCache: AnyFileMapCache | undefined;
-let currentNativeGraphState: NativeGraphState | undefined;
 export let currentProjectGraph: ProjectGraph | undefined;
 export let currentSourceMaps: ConfigurationSourceMaps | undefined;
 
@@ -179,9 +175,13 @@ function kickOffRecompute(): Promise<SerializedProjectGraph> {
       const nxJson = readNxJson(workspaceRoot);
       const myPluginsHash = hashObject(nxJson.plugins ?? []);
 
-      const plugins = await getPluginsSeparated(nxJson, workspaceRoot, {
-        prefetchCreateNodes: true,
-      });
+      // The workspace context's engine loads its own plugins. Awaited either
+      // way: the code below reads `myPromise`, assigned once this yields.
+      const plugins = await (usesNativeProjectGraphEngine()
+        ? undefined
+        : getPluginsSeparated(nxJson, workspaceRoot, {
+            prefetchCreateNodes: true,
+          }));
 
       // Plugin set we just loaded may already be stale vs disk.
       if (isStale(myPluginsHash)) return chainToSuccessor(myPromise);
@@ -201,7 +201,6 @@ function kickOffRecompute(): Promise<SerializedProjectGraph> {
         if (result.projectFileMapCache) {
           currentProjectFileMapCache = result.projectFileMapCache;
         }
-        currentNativeGraphState = result.nativeState ?? undefined;
         // The graph identity ties the candidate's generation to exactly this
         // result; a chained result never matches (its computation's kickoff
         // replaced the cached pointer, failing the identity check above).
@@ -648,14 +647,17 @@ export function getRecomputationGeneration(): number {
   return recomputationGeneration;
 }
 
+/**
+ * Without `separatedPlugins`, the workspace context's engine builds the graph
+ * with the plugins it loads itself.
+ */
 async function processFilesAndCreateAndSerializeProjectGraph(
-  separatedPlugins: SeparatedPlugins,
+  separatedPlugins: SeparatedPlugins | undefined,
   myPromise: Promise<SerializedProjectGraph>
 ): Promise<SerializedProjectGraph> {
-  const plugins = [
-    ...separatedPlugins.specifiedPlugins,
-    ...separatedPlugins.defaultPlugins,
-  ];
+  const plugins = separatedPlugins
+    ? [...separatedPlugins.specifiedPlugins, ...separatedPlugins.defaultPlugins]
+    : [];
   const myGeneration = ++recomputationGeneration;
   // A hash recorded before this claim can describe bytes this computation
   // never reads (a callback classified between a forced invalidation and this
@@ -774,18 +776,8 @@ async function processFilesAndCreateAndSerializeProjectGraph(
       }
     };
 
-    if (canBuildProjectGraphNatively(plugins)) {
-      const previous = currentNativeGraphState;
-      const build = await buildProjectGraphNative(
-        separatedPlugins as NativeGraphPlugins,
-        nxJson,
-        previous
-          ? {
-              state: previous,
-              changes: { updatedFiles: updatedFileHashes, deletedFiles },
-            }
-          : { fileMapCache: readNativeFileMapCache() }
-      );
+    if (!separatedPlugins) {
+      const build = await buildProjectGraphWithEngine(nxFileMap);
       delete global.NX_GRAPH_CREATION;
 
       // Every graph hook ran in Rust, so the phase counters are balanced.
@@ -812,7 +804,6 @@ async function processFilesAndCreateAndSerializeProjectGraph(
         serializedSourceMaps: serialized.sourceMaps,
         sourceMaps: build.sourceMaps,
         rustReferences: build.rustReferences,
-        nativeState: build.state,
         nativeOutput: build.output,
       });
     }
@@ -1055,7 +1046,7 @@ export function resetIfCacheDirectoryMoved(): void {
 async function resetInternalState() {
   nativePersistGeneration++;
   cachedSerializedProjectGraphPromise = undefined;
-  currentNativeGraphState = undefined;
+  resetNativeProjectGraphEngine();
   servedGraphState = null;
   servedGraphCandidate = null;
   fileMapWithFiles = undefined;
