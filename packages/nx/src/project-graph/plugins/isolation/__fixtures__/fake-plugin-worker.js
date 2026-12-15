@@ -2,7 +2,9 @@
 // `node fake-plugin-worker.js <socket path>`. Each hook answers in its typed
 // shape; `createNodes` puts the context it received into each project's
 // metadata. A context whose `argv` holds `--fail=<message>` answers with a
-// plugin error, and one holding `--log=<message>` first emits a log. It
+// plugin error, and one holding `--log=<message>` first emits a log. A
+// graph hook answers with the `fakeDependencies`, `fakeMetadata` or
+// `fakeFail` its context's nx.json carries. It
 // speaks MessagePack, as the native host requires, so it runs under
 // `@swc-node/register` to load Nx's encoder.
 const { createServer } = require('net');
@@ -26,7 +28,8 @@ function flag(request, name) {
 }
 
 function answer(request) {
-  const fail = flag(request, 'fail');
+  const nxJson = request.payload?.context?.nxJsonConfiguration ?? {};
+  const fail = flag(request, 'fail') ?? nxJson.fakeFail;
   if (fail) {
     return { success: false, error: { name: 'PluginError', message: fail } };
   }
@@ -60,10 +63,12 @@ function answer(request) {
     case 'createDependencies':
       return {
         success: true,
-        dependencies: [{ type: 'static', source: 'a', target: 'b' }],
+        dependencies: nxJson.fakeDependencies ?? [
+          { type: 'static', source: 'a', target: 'b' },
+        ],
       };
     case 'createMetadata':
-      return { success: true, metadata: {} };
+      return { success: true, metadata: nxJson.fakeMetadata ?? {} };
     case 'preTasksExecution':
       return { success: true, mutations: { FAKE: '1' } };
     default:

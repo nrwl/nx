@@ -19,6 +19,10 @@ import {
   writeJsonFile,
 } from '../utils/fileutils';
 import { logger } from '../utils/logger';
+import {
+  readNativeFileMapCache as readNativeFileMapCacheFile,
+  writeNativeFileMapCache,
+} from '../native';
 import { createSerializableError } from '../utils/serializable-error';
 import { nxVersion } from '../utils/versions';
 import {
@@ -39,6 +43,19 @@ export interface FileMapCache {
   lockFileHash?: string;
   typescriptResolvable?: boolean;
   catalogsHash?: string;
+}
+
+/** A file map cache the Rust assembler holds. */
+export type NativeFileMapCache = NonNullable<
+  ReturnType<typeof readNativeFileMapCacheFile>
+>;
+
+export type AnyFileMapCache = FileMapCache | NativeFileMapCache;
+
+export function isNativeFileMapCache(
+  cache: AnyFileMapCache
+): cache is NativeFileMapCache {
+  return !('fileMap' in cache);
 }
 
 export const nxProjectGraph = join(
@@ -90,6 +107,15 @@ export function readFileMapCache(): null | FileMapCache {
   performance.mark('read cache:end');
   performance.measure('read cache', 'read cache:start', 'read cache:end');
   return data ?? null;
+}
+
+export function readNativeFileMapCache(): NativeFileMapCache | null {
+  performance.mark('read cache:start');
+  ensureCacheDirectory();
+  const cache = readNativeFileMapCacheFile(nxFileMap);
+  performance.mark('read cache:end');
+  performance.measure('read cache', 'read cache:start', 'read cache:end');
+  return cache;
 }
 
 export function readProjectGraphCache(
@@ -218,7 +244,7 @@ export function createProjectFileMapCache(
 let lastWrittenCacheMtimeMs: number | undefined;
 
 export function writeCache(
-  cache: FileMapCache | null,
+  cache: AnyFileMapCache | null,
   projectGraph: ProjectGraph,
   sourceMaps: ConfigurationSourceMaps,
   errors: ProjectGraphErrorTypes[],
@@ -253,7 +279,11 @@ export function writeCache(
       // if there were errors, the errors make the filemap invalid
       // TODO: We should be able to keep the valid part of the filemap if the errors being thrown told us which parts of the filemap were invalid
       if (errors.length === 0 && cache) {
-        writeJsonFile(tmpFileMapPath, cache);
+        if (isNativeFileMapCache(cache)) {
+          writeNativeFileMapCache(cache, tmpFileMapPath);
+        } else {
+          writeJsonFile(tmpFileMapPath, cache);
+        }
         renameSync(tmpFileMapPath, nxFileMap);
       }
 
@@ -307,7 +337,7 @@ export function writeCache(
  * to repeated client requests).
  */
 export function writeCacheIfStale(
-  cache: FileMapCache,
+  cache: AnyFileMapCache,
   projectGraph: ProjectGraph,
   sourceMaps: ConfigurationSourceMaps,
   errors: ProjectGraphErrorTypes[]

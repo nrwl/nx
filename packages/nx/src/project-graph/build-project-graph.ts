@@ -11,7 +11,7 @@ import {
 } from '../config/project-graph';
 import { ProjectConfiguration } from '../config/workspace-json-project-json';
 import { hashFile, hashObject } from '../hasher/file-hasher';
-import { NxWorkspaceFilesExternals } from '../native';
+import { NxWorkspaceFilesExternals, readWorkspaceFileMap } from '../native';
 import { LOCKFILES } from '../plugins/js/lock-file/lock-file-names';
 import {
   getRootTsConfigPath,
@@ -67,6 +67,12 @@ export function getFileMap(): {
   /** @deprecated always `[]`; kept so cached nx-cloud workers that destructure it don't see `undefined`. */
   allWorkspaceFiles: FileData[];
 } {
+  if (!storedFileMap && storedRustReferences) {
+    storedFileMap = readWorkspaceFileMap(
+      storedRustReferences.projectFiles,
+      storedRustReferences.globalFiles
+    );
+  }
   if (!!storedFileMap) {
     return {
       fileMap: storedFileMap,
@@ -104,6 +110,17 @@ export function hydrateFileMap(
   storedRustReferences = Array.isArray(rustReferencesOrAllFiles)
     ? (maybeRustReferences ?? null)
     : (rustReferencesOrAllFiles ?? null);
+}
+
+/**
+ * Stores a native build's file references. The JS file map is read from
+ * them only when a caller asks for it.
+ */
+export function hydrateFileMapReferences(
+  rustReferences: NxWorkspaceFilesExternals | null
+): void {
+  storedFileMap = null;
+  storedRustReferences = rustReferences;
 }
 
 export async function buildProjectGraphUsingProjectFileMap(
@@ -222,7 +239,7 @@ export async function buildProjectGraphUsingProjectFileMap(
   };
 }
 
-function readCombinedDeps() {
+export function readCombinedDeps() {
   const installationPackageJsonPath = join(
     workspaceRoot,
     '.nx',
@@ -438,7 +455,7 @@ async function updateProjectGraphWithPlugins(
   return updatedGraph;
 }
 
-function readRootTsConfig() {
+export function readRootTsConfig() {
   try {
     const tsConfigPath = getRootTsConfigPath();
     if (tsConfigPath) {
@@ -534,7 +551,7 @@ export async function applyProjectMetadata(
 // catalogs while the contents of their files stay the same.
 let catalogsHashMemo: { filesKey: string; hash: string } | undefined;
 
-function hashCatalogDefinitions(): string {
+export function hashCatalogDefinitions(): string {
   const manager = getCatalogManager(workspaceRoot);
   const filesKey = manager
     ? [

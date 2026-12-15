@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use crate::native::ipc::relayed::Relayed;
 
 /// `DependencyType` in config/project-graph.ts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DependencyType {
     #[default]

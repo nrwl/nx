@@ -90,6 +90,12 @@ pub struct NativeIsolatedPluginClient {
     workspace_root: String,
 }
 
+impl NativePluginWorkerHost {
+    pub(crate) fn plugin_host(&self) -> PluginHost {
+        self.host.clone()
+    }
+}
+
 #[napi]
 impl NativeIsolatedPluginClient {
     /// Only this and `setSpawnEnv` read the environment. Both run on the JS
