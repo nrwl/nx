@@ -115,7 +115,9 @@ pub(in crate::native::tasks::orchestrator) fn fork(
 
 /// `env` with what tells Node its channel is on fd 3
 #[cfg(unix)]
-pub(super) fn channel_env(env: &HashMap<String, String>) -> HashMap<String, String> {
+pub(in crate::native::tasks::orchestrator) fn channel_env(
+    env: &HashMap<String, String>,
+) -> HashMap<String, String> {
     let mut env = env.clone();
     env.insert("NODE_CHANNEL_FD".into(), "3".into());
     env.insert("NODE_CHANNEL_SERIALIZATION_MODE".into(), "json".into());
@@ -124,7 +126,9 @@ pub(super) fn channel_env(env: &HashMap<String, String>) -> HashMap<String, Stri
 
 /// The parent's side of a channel whose other end the child has on fd 3
 #[cfg(unix)]
-pub(super) fn connect(parent: UnixStream) -> io::Result<(IpcReceiver, IpcSender)> {
+pub(in crate::native::tasks::orchestrator) fn connect(
+    parent: UnixStream,
+) -> io::Result<(IpcReceiver, IpcSender)> {
     parent.set_nonblocking(true)?;
     let (read, write) = tokio::net::UnixStream::from_std(parent)?.into_split();
     Ok((

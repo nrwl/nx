@@ -7,6 +7,7 @@ pub mod core;
 pub mod graph;
 pub mod hashing;
 pub mod host;
+mod launcher;
 pub mod life_cycles;
 mod napi;
 pub mod output;

@@ -13,8 +13,7 @@ use tokio::sync::mpsc;
 use crate::native::pseudo_terminal::process_killer::kill_process_tree_graceful;
 use crate::native::tasks::readiness::LogMatcher;
 
-use super::{CommandsPlan, SpawnedTask, Stream};
-use crate::native::tasks::orchestrator::core::Orchestrator;
+use super::{CommandsPlan, SpawnedTask, Stream, TaskLauncher};
 use crate::native::tasks::orchestrator::graph::TaskIdx;
 use crate::native::tasks::orchestrator::host::RunOutcome;
 use crate::native::tasks::orchestrator::output::output_style::{self, CommandStyle, Prefixer};
@@ -60,7 +59,7 @@ struct ReadyMatcher {
 }
 
 /// A command's `RunningNodeProcess` state, which `watch_child` reports to
-pub(in super::super) struct ParallelChild {
+pub(super) struct ParallelChild {
     index: usize,
     style: Option<CommandStyle>,
     shared: Rc<Shared>,
@@ -98,7 +97,7 @@ impl ParallelChild {
     }
 
     /// `addColorAndPrefix`
-    pub(in super::super) fn style<'t>(&self, text: &'t str) -> Cow<'t, str> {
+    pub(super) fn style<'t>(&self, text: &'t str) -> Cow<'t, str> {
         match &self.style {
             Some(style) => Cow::Owned(output_style::add_color_and_prefix(
                 text,
@@ -122,7 +121,7 @@ impl ParallelChild {
     }
 
     /// A chunk as the command printed it, after `output` took it in
-    pub(in super::super) fn chunk(&self, raw: &str, stderr: bool, output: &str) {
+    pub(super) fn chunk(&self, raw: &str, stderr: bool, output: &str) {
         if !self.shared.ready_when.is_empty() && self.completes_ready_when(raw, stderr) {
             let _ = self.shared.events.send(Event::Ready {
                 index: self.index,
@@ -161,7 +160,7 @@ impl ParallelChild {
         matched_now && all(&found)
     }
 
-    pub(in super::super) fn exited(&self, code: i32) {
+    pub(super) fn exited(&self, code: i32) {
         self.exited.set(true);
         self.shared.failed.borrow_mut()[self.index] = code != 0;
         if code != 0 {
@@ -221,8 +220,8 @@ fn exited_before_ready_warning(plan: &CommandsPlan, found: &[bool]) -> String {
     format!("Warning: {exited} exited before printing the readyWhen text {missing}")
 }
 
-impl Orchestrator {
-    pub(in super::super) async fn run_parallel(
+impl TaskLauncher {
+    pub(super) async fn run_parallel(
         self: &Rc<Self>,
         task: TaskIdx,
         plan: &CommandsPlan,
@@ -348,7 +347,7 @@ impl Orchestrator {
     }
 
     /// SIGTERM, not awaited, as `terminateRemainingProcesses` sends it
-    fn kill_command(self: &Rc<Self>, pid: u32) {
+    fn kill_command(&self, pid: u32) {
         self.spawn_task(async move {
             kill_process_tree_graceful(pid as i32, Some(Either::A("SIGTERM".into())), None).await;
         });
@@ -356,7 +355,7 @@ impl Orchestrator {
 
     /// The first failure, at its exit, stops the commands still running
     fn fail_fast(
-        self: &Rc<Self>,
+        &self,
         children: &[Rc<ParallelChild>],
         failed: &mut Option<usize>,
         index: usize,
@@ -377,7 +376,7 @@ impl Orchestrator {
     }
 
     async fn until_all_exit(
-        self: &Rc<Self>,
+        &self,
         plan: &CommandsPlan,
         children: &[Rc<ParallelChild>],
         rx: &mut mpsc::UnboundedReceiver<Event>,

@@ -11,6 +11,5 @@ pub(super) mod plain_child;
 #[path = "plain_child_windows.rs"]
 pub(super) mod plain_child;
 pub(super) mod plan_commands;
-pub(super) mod run_commands;
 #[cfg(any(windows, test))]
 mod windows_args;

@@ -21,7 +21,7 @@ use nx_js_value::JsValue;
 
 use super::graph::{EdgeKind, TaskIdx};
 use super::host::{JsHandle, TaskResult, TaskStatus, TuiTaskStatus};
-use super::process::run_commands::{Forwarded, SpawnedTask};
+use super::launcher::{Forwarded, SpawnedTask};
 use super::ready_when::{
     self, DEFAULT_READY_TIMEOUT, NormalizeError, NormalizedReadyWhen, ReadyCheck, ReadyWhenConfig,
     ReadyWhenData,
@@ -380,7 +380,7 @@ impl Orchestrator {
             for warning in self.logged_warnings(&plan) {
                 logger_warn(&warning, self.config.color_supported);
             }
-            let handle = self.spawned_handle(task);
+            let handle = self.launcher.spawned_handle(task);
             // From its first header: JS keeps what comes before a caller subscribes
             if let Some(js_handle) = js_handle {
                 self.watch_continuous_output(task, js_handle);
@@ -425,7 +425,7 @@ impl Orchestrator {
             let _ = gate_tx.send(());
             if self.state.borrow().continuous_runs.contains_key(&task) {
                 // Its run releases the claim as it ends
-                self.kill_spawned(task, None).await;
+                self.launcher.kill_spawned(task, None).await;
             } else {
                 // Nothing releases the claim until the entry below exists
                 self.release_row(&id)?;
@@ -575,7 +575,7 @@ impl Orchestrator {
         unchecked: Option<String>,
     ) {
         let id = self.id(task);
-        let plan = self.throw_env_error(task, plan, is_last_task);
+        let plan = self.launcher.throw_env_error(task, plan, is_last_task);
         let printed = plan.printed_by_host();
         let written = matches!(&plan, TaskPlan::Fork(fork) if fork.output_path.is_some());
         let warn = async {
@@ -586,7 +586,8 @@ impl Orchestrator {
             anyhow::Ok(())
         };
         let (ran, warned) = futures::join!(
-            self.run_spawned(task, plan, is_last_task, Rc::clone(&handle)),
+            self.launcher
+                .run_spawned(task, plan, is_last_task, Rc::clone(&handle)),
             warn
         );
         let (code, output) = match ran {
@@ -615,14 +616,7 @@ impl Orchestrator {
             } else {
                 handle.output_drained().await;
                 // Its commands may have ended since its run did
-                let mut st = self.state.borrow_mut();
-                if st
-                    .spawned
-                    .get(&task)
-                    .is_some_and(|h| Rc::ptr_eq(h, &handle))
-                {
-                    st.spawned.remove(&task);
-                }
+                self.launcher.forget(task, &handle);
             }
             let failure = self.readiness_failure_reason(task);
             if let Err(e) = self
@@ -709,16 +703,11 @@ impl Orchestrator {
         self.spawn_task(async move {
             handle.commands_gone().await;
             handle.output_drained().await;
-            let mut st = this.state.borrow_mut();
-            if st
-                .spawned
-                .get(&task)
-                .is_some_and(|h| Rc::ptr_eq(h, &handle))
-            {
-                st.spawned.remove(&task);
-            }
-            st.continuous_commands_left.remove(&task);
-            drop(st);
+            this.launcher.forget(task, &handle);
+            this.state
+                .borrow_mut()
+                .continuous_commands_left
+                .remove(&task);
             let _ = gone_tx.send(());
         });
     }
@@ -915,12 +904,7 @@ impl Orchestrator {
         task: TaskIdx,
         js_handle: Rc<dyn JsHandle>,
     ) {
-        let watch = self
-            .state
-            .borrow_mut()
-            .spawned
-            .get(&task)
-            .and_then(|h| h.watch_output());
+        let watch = self.launcher.spawned(task).and_then(|h| h.watch_output());
         let Some((mut chunks, drained_tx)) = watch else {
             return;
         };
@@ -946,7 +930,7 @@ impl Orchestrator {
     /// Whether a JS handle reads its task's output: JS stops it once nothing
     /// subscribed in the turn the handle was returned
     pub fn want_continuous_output(&self, task: TaskIdx, wanted: bool) {
-        if let Some(handle) = self.state.borrow_mut().spawned.get(&task) {
+        if let Some(handle) = self.launcher.spawned(task) {
             handle.output_wanted.set(wanted);
         }
     }
@@ -957,7 +941,7 @@ impl Orchestrator {
         task: TaskIdx,
         signal: Option<&Either<String, i32>>,
     ) {
-        if !self.kill_spawned(task, signal).await {
+        if !self.launcher.kill_spawned(task, signal).await {
             self.detach_shared_task(task);
         }
     }

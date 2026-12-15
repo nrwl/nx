@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use super::super::core::task_env::UNDEFINED_WHEN_UNSET;
+use super::super::launcher::CommandsPlan;
 use super::super::output::output_style::CommandStyle;
-use super::run_commands::CommandsPlan;
 use crate::native::tasks::executor_options::{
     CombineError, ExecutorOptions, RUN_COMMANDS_SCHEMA, combine_options_for_executor,
 };

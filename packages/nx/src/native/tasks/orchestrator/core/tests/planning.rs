@@ -576,7 +576,7 @@ fn run_commands_throws_an_env_error_only_where_its_try_builds_the_env() {
             env_error: Some("E".into()),
         });
         matches!(
-            o.throw_env_error(serve, plan, is_last_task),
+            o.launcher.throw_env_error(serve, plan, is_last_task),
             TaskPlan::Thrown { .. }
         )
     };
@@ -688,10 +688,18 @@ fn plans_tasks_under_a_tui_js_holds_and_drops_what_its_panes_would_get() {
         )]),
         ..Default::default()
     };
-    let (host, mut o) = orchestrator(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
     // No `AppLifeCycle` came with the TUI. JS's pane calls then reach no life
     // cycle that takes them
-    Rc::get_mut(&mut o).unwrap().config.tui_enabled = true;
+    let (host, o) = orchestrator_with(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE)],
+        1,
+        false,
+        |config, _| config.tui_enabled = true,
+    );
     block_on(async {
         o.init().await.unwrap();
         tokio::time::timeout(Duration::from_secs(10), o.run_loops(1, 0))
@@ -1047,9 +1055,16 @@ fn a_task_whose_dotenv_vault_rust_cannot_decrypt_fails_before_it_starts() {
             process_env: vars(&[("PATH", "/usr/bin:/bin"), ("DOTENV_KEY", "k")]),
             ..Default::default()
         };
-        let (host, mut o) =
-            orchestrator(host, Arc::default(), false, false, &[(id, NONE)], 1, false);
-        Rc::get_mut(&mut o).unwrap().config.notify_task_pids = true;
+        let (host, o) = orchestrator_with(
+            host,
+            Arc::default(),
+            false,
+            false,
+            &[(id, NONE)],
+            1,
+            false,
+            |config, _| config.notify_task_pids = true,
+        );
         block_on(async {
             o.init().await.unwrap();
             o.run_loops(1, 0).await.unwrap();
@@ -1097,9 +1112,16 @@ fn a_task_whose_input_rust_cannot_read_fails_with_why() {
             workspace: Some(workspace.path().into()),
             ..Default::default()
         };
-        let (host, mut o) =
-            orchestrator(host, Arc::default(), false, false, &[(id, NONE)], 1, false);
-        set(&mut Rc::get_mut(&mut o).unwrap().statics[ix(0)], unparsed);
+        let (host, o) = orchestrator_with(
+            host,
+            Arc::default(),
+            false,
+            false,
+            &[(id, NONE)],
+            1,
+            false,
+            |_, statics| set(&mut statics[ix(0)], unparsed),
+        );
         block_on(async {
             o.init().await.unwrap();
             o.run_loops(1, 0).await.unwrap();
@@ -1133,7 +1155,7 @@ fn a_server_whose_ready_when_rust_cannot_read_fails_with_why() {
             rows: RefCell::new(rows),
             ..planned_server(workspace.path(), json!({ "port": 0 }), SERVING)
         };
-        let (host, mut o) = orchestrator(
+        let (host, o) = orchestrator_with(
             host,
             Arc::default(),
             false,
@@ -1141,10 +1163,11 @@ fn a_server_whose_ready_when_rust_cannot_read_fails_with_why() {
             &[("serve", NONE), ("slowest", &["~serve"])],
             1,
             false,
+            |_, statics| {
+                statics[ix(0)].ready_when = None;
+                statics[ix(0)].batch_info = batch_info;
+            },
         );
-        let serve = &mut Rc::get_mut(&mut o).unwrap().statics[ix(0)];
-        serve.ready_when = None;
-        serve.batch_info = batch_info;
         block_on(async {
             o.init().await.unwrap();
             o.run_loops(1, 1).await.unwrap();
