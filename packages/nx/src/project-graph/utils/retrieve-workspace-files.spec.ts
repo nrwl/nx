@@ -317,7 +317,7 @@ describe('retrieve-workspace-files', () => {
         {
           specifiedPlugins: [],
           defaultPlugins: [plugin],
-          defaultPluginsCreateNodes: handoff,
+          createNodesHandoff: handoff,
         },
         fs.tempDir,
         nxJson
@@ -444,7 +444,7 @@ describe('retrieve-workspace-files', () => {
       vi.spyOn(getPlugins, 'getPluginsSeparated').mockResolvedValue({
         specifiedPlugins: [],
         defaultPlugins: [plugin],
-        defaultPluginsCreateNodes: offered(),
+        createNodesHandoff: offered(),
       });
       const calls = recordCreateNodesOptions(plugin);
 

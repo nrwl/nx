@@ -45,3 +45,7 @@ interface NativeFileMapCache {
 interface NativeGraphState {
   readonly __brand: unique symbol;
 }
+
+interface NativeGraphOutput {
+  readonly __brand: unique symbol;
+}

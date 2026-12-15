@@ -16,6 +16,8 @@ describe('daemon recomputation through the Rust pipeline', () => {
   afterEach(() => {
     vi.doUnmock('../../project-graph/build-project-graph-native');
     vi.doUnmock('../../project-graph/plugins/get-plugins');
+    vi.doUnmock('../../project-graph/nx-deps-cache');
+    vi.doUnmock('../../native');
     fs.cleanup();
   });
 
@@ -56,6 +58,14 @@ describe('daemon recomputation through the Rust pipeline', () => {
         defaultPlugins: [],
       }),
     }));
+    vi.doMock('../../native', async () => ({
+      ...(await vi.importActual('../../native')),
+      serializeNativeGraph: () => ({ projectGraph: '{}', sourceMaps: '{}' }),
+    }));
+    vi.doMock('../../project-graph/nx-deps-cache', async () => ({
+      ...(await vi.importActual('../../project-graph/nx-deps-cache')),
+      writeNativeCache: async () => {},
+    }));
     vi.doMock('../../project-graph/build-project-graph-native', () => ({
       canBuildProjectGraphNatively: () => true,
       buildProjectGraphNative: async (
@@ -70,6 +80,7 @@ describe('daemon recomputation through the Rust pipeline', () => {
           rustReferences: null,
           projectFileMapCache: cache,
           state: states[previous.length - 1],
+          output: {},
           errors: [],
         };
       },

@@ -10,6 +10,7 @@ import { buildProjectGraphUsingProjectFileMap as buildProjectGraphUsingFileMap }
 import {
   buildProjectGraphNative,
   canBuildProjectGraphNatively,
+  type NativeGraphOutput,
   type NativeGraphPlugins,
   type NativeGraphState,
 } from '../../project-graph/build-project-graph-native';
@@ -23,13 +24,17 @@ import {
 import { updateFileMap } from '../../project-graph/file-map-utils';
 import {
   type AnyFileMapCache,
+  isCacheStale,
   isNativeFileMapCache,
+  type NativeFileMapCache,
   nxProjectGraph,
   readFileMapCache,
   readNativeFileMapCache,
   writeCache,
   writeCacheIfStale,
+  writeNativeCache,
 } from '../../project-graph/nx-deps-cache';
+import { serializeNativeGraph } from '../../native';
 import {
   getPlugins,
   getPluginsSeparated,
@@ -81,6 +86,8 @@ type SerializedProjectGraph =
       rustReferences: NxWorkspaceFilesExternals | null;
       /** Where the next Rust build starts from; unset on the TS path. */
       nativeState?: NativeGraphState | null;
+      /** The Rust build's serialized graph; unset on the TS path. */
+      nativeOutput?: NativeGraphOutput;
     }
   | {
       error: Error;
@@ -172,7 +179,9 @@ function kickOffRecompute(): Promise<SerializedProjectGraph> {
       const nxJson = readNxJson(workspaceRoot);
       const myPluginsHash = hashObject(nxJson.plugins ?? []);
 
-      const plugins = await getPluginsSeparated(nxJson, workspaceRoot);
+      const plugins = await getPluginsSeparated(nxJson, workspaceRoot, {
+        prefetchCreateNodes: true,
+      });
 
       // Plugin set we just loaded may already be stale vs disk.
       if (isStale(myPluginsHash)) return chainToSuccessor(myPromise);
@@ -357,12 +366,18 @@ export async function getCachedSerializedProjectGraphPromise(
       result.projectFileMapCache &&
       result.sourceMaps
     ) {
-      writeCacheIfStale(
-        result.projectFileMapCache,
-        result.projectGraph,
-        result.sourceMaps,
-        extractErrors(result.error)
-      );
+      if (result.nativeOutput) {
+        if (isCacheStale()) {
+          persistNativeGraph(result.nativeOutput, result.projectFileMapCache);
+        }
+      } else {
+        writeCacheIfStale(
+          result.projectFileMapCache,
+          result.projectGraph,
+          result.sourceMaps,
+          extractErrors(result.error)
+        );
+      }
     }
 
     const errors = extractErrors(result.error);
@@ -788,15 +803,17 @@ async function processFilesAndCreateAndSerializeProjectGraph(
       if (build.errors.length > 0) {
         return fail(build.errors, build.projectGraph, build.sourceMaps);
       }
+      const serialized = serializeNativeGraph(build.output);
       return serve({
         error: null,
         projectGraph: build.projectGraph,
         projectFileMapCache: build.projectFileMapCache!,
-        serializedProjectGraph: JSON.stringify(build.projectGraph),
-        serializedSourceMaps: JSON.stringify(build.sourceMaps),
+        serializedProjectGraph: serialized.projectGraph,
+        serializedSourceMaps: serialized.sourceMaps,
         sourceMaps: build.sourceMaps,
         rustReferences: build.rustReferences,
         nativeState: build.state,
+        nativeOutput: build.output,
       });
     }
 
@@ -894,6 +911,10 @@ function persistProjectGraphToDisk(result: SerializedProjectGraph) {
   ) {
     return;
   }
+  if (result.nativeOutput) {
+    persistNativeGraph(result.nativeOutput, result.projectFileMapCache);
+    return;
+  }
   writeCache(
     result.projectFileMapCache,
     result.projectGraph,
@@ -902,6 +923,20 @@ function persistProjectGraphToDisk(result: SerializedProjectGraph) {
     Date.now()
   );
   cacheHasBeenPersisted = true;
+}
+
+// Rust writes off the JS thread; chained so an older graph never lands last,
+// and dropped when a reset comes between queueing and writing.
+let nativePersist: Promise<void> = Promise.resolve();
+let nativePersistGeneration = 0;
+
+function persistNativeGraph(output: NativeGraphOutput, cache: AnyFileMapCache) {
+  const generation = nativePersistGeneration;
+  nativePersist = nativePersist.then(async () => {
+    if (generation !== nativePersistGeneration) return;
+    await writeNativeCache(output, cache as NativeFileMapCache, Date.now());
+    if (generation === nativePersistGeneration) cacheHasBeenPersisted = true;
+  });
 }
 
 function copyFileData<T extends FileData>(d: T[]) {
@@ -1018,6 +1053,7 @@ export function resetIfCacheDirectoryMoved(): void {
 }
 
 async function resetInternalState() {
+  nativePersistGeneration++;
   cachedSerializedProjectGraphPromise = undefined;
   currentNativeGraphState = undefined;
   servedGraphState = null;

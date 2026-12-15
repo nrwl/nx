@@ -2,6 +2,7 @@
 //! createNodes, merging project configurations, workspace files and graph
 //! assembly, with plugin results never leaving Rust.
 
+use crate::native::profiler;
 use futures::future::BoxFuture;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -138,18 +139,23 @@ pub async fn build_project_graph_from_plugins(
             }
         }
     }
+    let span = profiler::start();
     let ((specified_results, mut configuration_errors), (default_results, default_errors)) = futures::join!(
         create_nodes_for(specified, on_settled),
         create_nodes_for(default, on_settled)
     );
     configuration_errors.extend(default_errors);
+    profiler::record("projectGraph::createNodes", span);
 
+    let span = profiler::start();
     let merged = merge_create_nodes_results(
         &specified_results,
         &default_results,
         &nx_json,
         &mut configuration_errors,
     )?;
+    profiler::record("projectGraph::merge", span);
+    let span = profiler::start();
     let asked: BTreeSet<String> = executors_to_resolve(&merged, &workspace_root);
     let continuous = if asked.is_empty() {
         HashMap::new()
@@ -160,6 +166,8 @@ pub async fn build_project_graph_from_plugins(
         )
         .await?
     };
+    profiler::record("projectGraph::resolveExecutors", span);
+    let span = profiler::start();
     let configurations = finish_project_configurations(
         merged,
         &workspace_root,
@@ -167,6 +175,9 @@ pub async fn build_project_graph_from_plugins(
         &mut configuration_errors,
     )?;
 
+    profiler::record("projectGraph::finishConfigurations", span);
+
+    let span = profiler::start();
     let root_map: HashMap<String, String> = configurations
         .project_root_map
         .iter()
@@ -178,6 +189,9 @@ pub async fn build_project_graph_from_plugins(
         &file_references.global_files,
     );
 
+    profiler::record("projectGraph::workspaceFiles", span);
+
+    let span = profiler::start();
     let mut source_maps = configurations.source_maps;
     let assembled = assemble_project_graph(
         AssembleInput {
@@ -196,6 +210,7 @@ pub async fn build_project_graph_from_plugins(
         on_settled,
     )
     .await?;
+    profiler::record("projectGraph::assemble", span);
 
     // `applyProjectMetadata` indexes the root-keyed source maps by project
     // name, so an update lands only where a project's name is its root.
