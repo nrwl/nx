@@ -1,23 +1,8 @@
 use std::collections::HashMap;
 
-use napi::bindgen_prelude::Either9;
 use nx_core::project_graph::types as core;
-use nx_core::tasks::{
-    DepsOutputsInput, EnvironmentInput, ExternalDependenciesInput, FileSetInput, InputsInput,
-    JsonInput, RuntimeInput, WorkingDirectoryInput,
-};
 
-pub type JsInputs = Either9<
-    InputsInput,
-    String,
-    FileSetInput,
-    RuntimeInput,
-    EnvironmentInput,
-    ExternalDependenciesInput,
-    DepsOutputsInput,
-    WorkingDirectoryInput,
-    JsonInput,
->;
+use crate::types::{JsInputs, core_input, core_named_inputs};
 
 #[napi(object)]
 pub struct ExternalNode {
@@ -77,7 +62,9 @@ impl From<Target> for core::Target {
     fn from(target: Target) -> Self {
         Self {
             executor: target.executor,
-            inputs: target.inputs,
+            inputs: target
+                .inputs
+                .map(|inputs| inputs.into_iter().map(core_input).collect()),
             outputs: target.outputs,
             options: target.options,
             configurations: target.configurations,
@@ -91,7 +78,7 @@ impl From<Project> for core::Project {
     fn from(project: Project) -> Self {
         Self {
             root: project.root,
-            named_inputs: project.named_inputs,
+            named_inputs: project.named_inputs.map(core_named_inputs),
             tags: project.tags,
             targets: project
                 .targets

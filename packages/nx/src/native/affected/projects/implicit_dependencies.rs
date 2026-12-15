@@ -1,4 +1,3 @@
-use napi::bindgen_prelude::Either9;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use tracing::trace;
@@ -135,7 +134,7 @@ fn collect_filesets<'a>(
 ) {
     for input in inputs {
         match input {
-            Either9::B(value) => {
+            JsInputs::String(value) => {
                 if let Some(referenced) = named_inputs.get(value.as_str()) {
                     if visiting.insert(value.as_str()) {
                         collect_filesets(referenced, named_inputs, visiting, out);
@@ -145,7 +144,7 @@ fn collect_filesets<'a>(
                     out.push(rest);
                 }
             }
-            Either9::C(file_set) => {
+            JsInputs::FileSet(file_set) => {
                 if let Some(rest) = file_set.fileset.strip_prefix(WORKSPACE_ROOT) {
                     out.push(rest);
                 }
@@ -161,7 +160,10 @@ mod tests {
     use crate::test_utils::{files, graph, project};
 
     fn string_inputs(values: &[&str]) -> Vec<JsInputs> {
-        values.iter().map(|v| Either9::B(v.to_string())).collect()
+        values
+            .iter()
+            .map(|v| JsInputs::String(v.to_string()))
+            .collect()
     }
 
     fn fileset_inputs(values: &[(&str, bool)]) -> Vec<JsInputs> {
@@ -169,7 +171,7 @@ mod tests {
         values
             .iter()
             .map(|(fileset, include_ignored)| {
-                Either9::C(FileSetInput {
+                JsInputs::FileSet(FileSetInput {
                     fileset: (*fileset).to_string(),
                     dependencies: None,
                     include_ignored: Some(*include_ignored),

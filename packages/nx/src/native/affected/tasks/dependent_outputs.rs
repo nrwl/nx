@@ -552,13 +552,12 @@ mod tests {
     fn a_planned_task_output_still_names_its_producer() {
         use crate::project_graph::hashing::{HashingProjectGraph, Project, Target};
         use crate::tasks::hash_planner::HashPlanner;
-        use crate::types::{DepsOutputsInput, NxJson};
-        use napi::bindgen_prelude::Either9;
+        use crate::types::{DepsOutputsInput, JsInputs, NxJson};
 
         let target = |reads_outputs: bool| Target {
             executor: None,
             inputs: reads_outputs.then(|| {
-                vec![Either9::G(DepsOutputsInput {
+                vec![JsInputs::DepsOutputs(DepsOutputsInput {
                     dependent_tasks_output_files: "**/*.js".into(),
                     transitive: Some(false),
                 })]

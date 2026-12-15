@@ -805,8 +805,7 @@ mod tests {
     #[test]
     fn external_dependencies_input_hashes_every_version_without_a_bare_registry_node() {
         use crate::test_utils::task_graph;
-        use crate::types::ExternalDependenciesInput;
-        use napi::bindgen_prelude::Either9;
+        use crate::types::{ExternalDependenciesInput, JsInputs};
 
         for with_link in [false, true] {
             let mut nodes = vec![
@@ -833,9 +832,11 @@ mod tests {
                         "check".into(),
                         Target {
                             executor: Some("nx:run-commands".into()),
-                            inputs: Some(vec![Either9::F(ExternalDependenciesInput {
-                                external_dependencies: vec!["is-number".into()],
-                            })]),
+                            inputs: Some(vec![JsInputs::ExternalDependencies(
+                                ExternalDependenciesInput {
+                                    external_dependencies: vec!["is-number".into()],
+                                },
+                            )]),
                             ..Default::default()
                         },
                     )]),
@@ -873,19 +874,18 @@ mod tests {
             DepsOutputsInput, EnvironmentInput, ExternalDependenciesInput, InputsInput, JsInputs,
             RuntimeInput,
         };
-        use napi::bindgen_prelude::{Either, Either9};
 
-        let caret = || Either9::B("^probeext".to_string());
+        let caret = || JsInputs::String("^probeext".to_string());
         let selected_project = || {
-            Either9::A(InputsInput {
+            JsInputs::Inputs(InputsInput {
                 input: "probeext".into(),
                 dependencies: None,
-                projects: Some(Either::B(vec!["lib".into()])),
+                projects: Some(vec!["lib".into()]),
                 always: None,
             })
         };
         let deps_outputs = || {
-            Either9::G(DepsOutputsInput {
+            JsInputs::DepsOutputs(DepsOutputsInput {
                 dependent_tasks_output_files: "**/*.js".into(),
                 transitive: None,
             })
@@ -910,7 +910,7 @@ mod tests {
                 )])
             };
             let no_externals = || {
-                Either9::F(ExternalDependenciesInput {
+                JsInputs::ExternalDependencies(ExternalDependenciesInput {
                     external_dependencies: vec![],
                 })
             };
@@ -924,13 +924,13 @@ mod tests {
                 },
             );
             let mut probeext: Vec<JsInputs> = vec![
-                Either9::F(ExternalDependenciesInput {
+                JsInputs::ExternalDependencies(ExternalDependenciesInput {
                     external_dependencies: vec!["probe-pkg".into()],
                 }),
-                Either9::E(EnvironmentInput {
+                JsInputs::Environment(EnvironmentInput {
                     env: "PROBE_ENV".into(),
                 }),
-                Either9::D(RuntimeInput {
+                JsInputs::Runtime(RuntimeInput {
                     runtime: "echo probe".into(),
                 }),
             ];
@@ -983,8 +983,7 @@ mod nested_project_tests {
     use super::*;
     use crate::project_graph::hashing::{Project, Target};
     use crate::test_utils::{excluding_unstable_files, including_unstable_files, task_graph};
-    use crate::types::{FileSetInput, NxJson};
-    use napi::bindgen_prelude::Either9;
+    use crate::types::{FileSetInput, JsInputs, NxJson};
 
     /// `gradle` holds `batch-runner`; only `gradle:build` declares inputs.
     fn planner() -> HashPlanner {
@@ -1000,7 +999,7 @@ mod nested_project_tests {
             ..Default::default()
         };
         let ignored = |fileset: &str| {
-            Either9::C(FileSetInput {
+            JsInputs::FileSet(FileSetInput {
                 fileset: fileset.into(),
                 dependencies: None,
                 include_ignored: Some(true),

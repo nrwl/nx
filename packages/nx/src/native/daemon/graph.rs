@@ -2,8 +2,6 @@
 //! native client's graph is not copied back from JS. Mirrors
 //! `toRustProjectGraph` in `native/transform-objects.ts`.
 
-use napi::Either;
-use napi::bindgen_prelude::Either9;
 use std::collections::HashMap;
 
 use crate::ipc::value::DaemonValue;
@@ -164,16 +162,16 @@ fn input_list(inputs: &DaemonValue) -> Result<Vec<JsInputs>> {
 /// The variant the JS conversion picks: the first whose required field is present.
 fn input(input: &DaemonValue) -> Result<JsInputs> {
     if let Some(s) = input.as_str() {
-        return Ok(Either9::B(s.to_owned()));
+        return Ok(JsInputs::String(s.to_owned()));
     }
     let field = |name| string(input.get(name));
     let flag = |name| input.get(name).and_then(DaemonValue::as_bool);
     if let Some(input_name) = field("input") {
         let projects = match input.get("projects") {
-            Some(DaemonValue::String(project)) => Some(Either::A(project.clone())),
-            projects => strings(projects).map(Either::B),
+            Some(DaemonValue::String(project)) => Some(vec![project.clone()]),
+            projects => strings(projects),
         };
-        return Ok(Either9::A(InputsInput {
+        return Ok(JsInputs::Inputs(InputsInput {
             input: input_name,
             dependencies: flag("dependencies"),
             projects,
@@ -181,7 +179,7 @@ fn input(input: &DaemonValue) -> Result<JsInputs> {
         }));
     }
     if let Some(fileset) = field("fileset") {
-        return Ok(Either9::C(FileSetInput {
+        return Ok(JsInputs::FileSet(FileSetInput {
             fileset,
             dependencies: flag("dependencies"),
             include_ignored: flag("includeIgnored"),
@@ -189,27 +187,29 @@ fn input(input: &DaemonValue) -> Result<JsInputs> {
         }));
     }
     if let Some(runtime) = field("runtime") {
-        return Ok(Either9::D(RuntimeInput { runtime }));
+        return Ok(JsInputs::Runtime(RuntimeInput { runtime }));
     }
     if let Some(env) = field("env") {
-        return Ok(Either9::E(EnvironmentInput { env }));
+        return Ok(JsInputs::Environment(EnvironmentInput { env }));
     }
     if let Some(external_dependencies) = strings(input.get("externalDependencies")) {
-        return Ok(Either9::F(ExternalDependenciesInput {
+        return Ok(JsInputs::ExternalDependencies(ExternalDependenciesInput {
             external_dependencies,
         }));
     }
     if let Some(dependent_tasks_output_files) = field("dependentTasksOutputFiles") {
-        return Ok(Either9::G(DepsOutputsInput {
+        return Ok(JsInputs::DepsOutputs(DepsOutputsInput {
             dependent_tasks_output_files,
             transitive: flag("transitive"),
         }));
     }
     if let Some(working_directory) = field("workingDirectory") {
-        return Ok(Either9::H(WorkingDirectoryInput { working_directory }));
+        return Ok(JsInputs::WorkingDirectory(WorkingDirectoryInput {
+            working_directory,
+        }));
     }
     if let Some(json) = field("json") {
-        return Ok(Either9::I(JsonInput {
+        return Ok(JsInputs::Json(JsonInput {
             json,
             fields: strings(input.get("fields")),
             exclude_fields: strings(input.get("excludeFields")),
@@ -277,15 +277,17 @@ mod tests {
         assert_eq!(app.root, "apps/app");
         assert_eq!(app.tags.as_deref(), Some(&["web".to_owned()][..]));
         let prod = &app.named_inputs.as_ref().unwrap()["prod"];
-        assert!(matches!(&prod[0], Either9::B(s) if s == "default"));
-        assert!(matches!(&prod[1], Either9::C(f) if f.include_ignored == Some(true)));
+        assert!(matches!(&prod[0], JsInputs::String(s) if s == "default"));
+        assert!(matches!(&prod[1], JsInputs::FileSet(f) if f.include_ignored == Some(true)));
 
         let build = &app.targets["build"];
         assert_eq!(build.executor_project.as_deref(), Some("js"));
         assert_eq!(build.options.as_deref(), Some(r#"{"main":"a.ts","n":1}"#));
         assert_eq!(build.configurations.as_deref(), Some(r#"{"prod":{}}"#));
         assert_eq!(build.parallelism, Some(false));
-        assert!(matches!(&build.inputs.as_ref().unwrap()[2], Either9::E(e) if e.env == "CI"));
+        assert!(
+            matches!(&build.inputs.as_ref().unwrap()[2], JsInputs::Environment(e) if e.env == "CI")
+        );
 
         let lint = &graph.nodes["app"].targets["lint"];
         assert_eq!(

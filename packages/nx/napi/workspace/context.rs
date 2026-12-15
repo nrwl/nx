@@ -11,12 +11,12 @@ use napi::{Env, Task};
 
 use crate::glob::plugin_globs::PluginGlobs;
 use crate::native::project_graph::utils::ProjectRootMappings;
-use crate::native::types::FileData;
 use crate::native::workspace::context;
-use crate::native::workspace::outputs_tracking::TaskOutputs;
 use crate::native::workspace::types::ProjectFiles;
+use crate::types::FileData;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::watch::types::WatchEvent;
+use crate::workspace::outputs_tracking::TaskOutputs;
 use crate::workspace::types::{NxWorkspaceFiles, UpdatedWorkspaceFiles};
 
 #[napi(object)]
@@ -59,8 +59,8 @@ impl From<context::ChangeBatch> for ChangeBatch {
     fn from(batch: context::ChangeBatch) -> Self {
         Self {
             seq: batch.seq,
-            created_files: batch.created_files,
-            updated_files: batch.updated_files,
+            created_files: batch.created_files.into_iter().map(Into::into).collect(),
+            updated_files: batch.updated_files.into_iter().map(Into::into).collect(),
             deleted_files: batch.deleted_files,
         }
     }
@@ -288,7 +288,7 @@ impl WorkspaceContext {
         #[napi(ts_arg_type = "ExternalObject<Record<string, Array<FileData>>>")]
         project_files: &External<Arc<ProjectFiles>>,
         #[napi(ts_arg_type = "ExternalObject<Array<FileData>>")] global_files: &External<
-            Arc<Vec<FileData>>,
+            Arc<Vec<nx_core::types::FileData>>,
         >,
         updated_files: HashMap<String, String>,
         deleted_files: Vec<String>,
@@ -306,7 +306,11 @@ impl WorkspaceContext {
 
     #[napi]
     pub fn all_file_data(&self) -> Vec<FileData> {
-        self.inner.all_file_data()
+        self.inner
+            .all_file_data()
+            .into_iter()
+            .map(Into::into)
+            .collect()
     }
 
     /// Recover from dropped watch events: re-walk, and report what changed
@@ -331,13 +335,15 @@ impl WorkspaceContext {
     /// now, so `outputs_unchanged` can tell whether they still are.
     #[napi]
     pub fn record_outputs(&self, entries: Vec<TaskOutputs>) {
-        self.inner.record_outputs(entries)
+        self.inner
+            .record_outputs(entries.into_iter().map(Into::into).collect())
     }
 
     /// Whether each task's outputs are still as last recorded for its hash.
     #[napi]
     pub fn outputs_unchanged(&self, entries: Vec<TaskOutputs>) -> Vec<bool> {
-        self.inner.outputs_unchanged(entries)
+        self.inner
+            .outputs_unchanged(entries.into_iter().map(Into::into).collect())
     }
 
     /// The files an `includeIgnored` fileset group matches on disk, sorted,

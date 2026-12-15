@@ -407,10 +407,12 @@ pub(super) fn get_named_inputs<'a>(nx_json: &'a NxJson, project: &'a Project) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use napi::bindgen_prelude::Either9;
 
     fn strings(values: &[&str]) -> Vec<JsInputs> {
-        values.iter().map(|v| Either9::B(v.to_string())).collect()
+        values
+            .iter()
+            .map(|v| JsInputs::String(v.to_string()))
+            .collect()
     }
 
     #[test]

@@ -5,7 +5,7 @@ use napi::bindgen_prelude::External;
 
 use crate::native::cache::cache;
 use crate::native::db::connection::NxDbConnection;
-use crate::native::workspace::outputs_tracking::OutputFile;
+use crate::workspace::outputs_tracking::OutputFile;
 
 /// What `put` copied into the cache.
 #[napi(object)]
@@ -23,7 +23,7 @@ impl From<cache::CachedOutputs> for CachedOutputs {
     fn from(outputs: cache::CachedOutputs) -> Self {
         Self {
             expanded_outputs: outputs.expanded_outputs,
-            files: outputs.files,
+            files: outputs.files.into_iter().map(Into::into).collect(),
             outputs_below_a_link: outputs.outputs_below_a_link,
         }
     }
@@ -221,8 +221,10 @@ impl NxCache {
         cached_result: CachedResult,
         outputs: Vec<String>,
     ) -> anyhow::Result<Option<Vec<OutputFile>>> {
-        self.inner
-            .copy_files_from_cache(cached_result.into(), outputs)
+        Ok(self
+            .inner
+            .copy_files_from_cache(cached_result.into(), outputs)?
+            .map(|files| files.into_iter().map(Into::into).collect()))
     }
 
     #[napi]
