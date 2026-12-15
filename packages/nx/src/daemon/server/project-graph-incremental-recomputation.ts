@@ -8,6 +8,10 @@ import { NxWorkspaceFilesExternals } from '../../native';
 import type { ChangeBatch } from '../../native';
 import { buildProjectGraphUsingProjectFileMap as buildProjectGraphUsingFileMap } from '../../project-graph/build-project-graph';
 import {
+  buildProjectGraphNative,
+  canBuildProjectGraphNatively,
+} from '../../project-graph/build-project-graph-native';
+import {
   coerceToError,
   DaemonProjectGraphError,
   ProjectConfigurationsError,
@@ -15,9 +19,11 @@ import {
 } from '../../project-graph/error-types';
 import { updateFileMap } from '../../project-graph/file-map-utils';
 import {
-  FileMapCache,
+  type AnyFileMapCache,
+  isNativeFileMapCache,
   nxProjectGraph,
   readFileMapCache,
+  readNativeFileMapCache,
   writeCache,
   writeCacheIfStale,
 } from '../../project-graph/nx-deps-cache';
@@ -65,7 +71,7 @@ type SerializedProjectGraph =
   | {
       error: null;
       projectGraph: ProjectGraph;
-      projectFileMapCache: FileMapCache;
+      projectFileMapCache: AnyFileMapCache;
       serializedProjectGraph: string;
       serializedSourceMaps: string;
       sourceMaps: ConfigurationSourceMaps;
@@ -91,7 +97,7 @@ export let fileMapWithFiles:
       rustReferences: NxWorkspaceFilesExternals | undefined;
     }
   | undefined;
-export let currentProjectFileMapCache: FileMapCache | undefined;
+export let currentProjectFileMapCache: AnyFileMapCache | undefined;
 export let currentProjectGraph: ProjectGraph | undefined;
 export let currentSourceMaps: ConfigurationSourceMaps | undefined;
 
@@ -866,18 +872,34 @@ async function createAndSerializeProjectGraph({
     if (!fileMapWithFiles) {
       throw new Error('The workspace file map has not been computed');
     }
-    const fileMap = copyFileMap(fileMapWithFiles.fileMap);
     const rustReferences = fileMapWithFiles.rustReferences;
-    const { projectGraph, projectFileMapCache } =
-      await buildProjectGraphUsingFileMap(
-        projects,
-        externalNodes,
-        fileMap,
-        rustReferences,
-        currentProjectFileMapCache || readFileMapCache(),
-        await getPlugins(readNxJson(workspaceRoot)),
-        sourceMaps
-      );
+    const plugins = await getPlugins(readNxJson(workspaceRoot));
+    const previousCache = currentProjectFileMapCache;
+    const { projectGraph, projectFileMapCache } = canBuildProjectGraphNatively(
+      plugins,
+      projects
+    )
+      ? await buildProjectGraphNative(
+          projects,
+          externalNodes,
+          rustReferences ?? null,
+          previousCache && isNativeFileMapCache(previousCache)
+            ? previousCache
+            : readNativeFileMapCache(),
+          plugins,
+          sourceMaps
+        )
+      : await buildProjectGraphUsingFileMap(
+          projects,
+          externalNodes,
+          copyFileMap(fileMapWithFiles.fileMap),
+          rustReferences,
+          previousCache && !isNativeFileMapCache(previousCache)
+            ? previousCache
+            : readFileMapCache(),
+          plugins,
+          sourceMaps
+        );
 
     currentProjectGraph = projectGraph;
     currentSourceMaps = sourceMaps;
