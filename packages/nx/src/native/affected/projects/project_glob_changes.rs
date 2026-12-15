@@ -1,4 +1,3 @@
-use napi::bindgen_prelude::*;
 use std::path::{Component, Path};
 use tracing::trace;
 
@@ -14,7 +13,7 @@ pub(super) fn projects_from_project_glob_changes(
     graph: &HashingProjectGraph,
     touched_files: &[String],
     options: &AffectedOptions,
-) -> Result<Vec<String>> {
+) -> anyhow::Result<Vec<String>> {
     if options.project_glob_patterns.is_empty() {
         return Ok(Vec::new());
     }

@@ -1,4 +1,4 @@
-use napi::bindgen_prelude::*;
+use napi::bindgen_prelude::Either9;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use tracing::trace;
@@ -21,7 +21,7 @@ pub(super) fn implicitly_touched_projects(
     graph: &HashingProjectGraph,
     nx_json: &NxJson,
     touched_files: &[String],
-) -> Result<Vec<String>> {
+) -> anyhow::Result<Vec<String>> {
     // BTreeMap so the scan, and its logs, run in a stable order.
     let mut implicits: std::collections::BTreeMap<&str, Implicit> = Default::default();
     implicits.insert("nx.json", Implicit::AllProjects);

@@ -1,10 +1,8 @@
 //! Decides which tasks a change affects: the tasks it touches directly, then
 //! everything that reads their outputs, then what those need in order to run.
 
-use napi::bindgen_prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Instant;
 use tracing::{debug, trace};
 
@@ -17,99 +15,35 @@ use crate::project_graph::hashing::HashingProjectGraph;
 use crate::tasks::types::{HashPlans, TaskGraph};
 use crate::workspace::types::ProjectFiles;
 
-#[napi(object)]
 pub struct AffectedTasksOptions {
-    /// `createNodes` globs of every loaded plugin. Resolved in TypeScript because
-    /// `getPlugins` is async and spawns plugin workers.
     pub project_glob_patterns: Vec<String>,
     pub workspace_root: String,
-    /// Tasks touched whatever their plan says: those of projects a dependency
-    /// change names outright (`projectsAffectedByDependencyUpdates`, or a
-    /// workspace project the root package.json depends on), and those whose
-    /// executor hashes outside its plan. Ids not in the task graph are ignored.
     pub always_touched_task_ids: Vec<String>,
-    /// External node names whose version or integrity moved. A plan carries them
-    /// as `External(name)`, so a package is matched the way a path is.
     pub changed_externals: Vec<String>,
-    /// Ecosystems whose manifest changed without the change being pinnable to
-    /// packages, `npm` for a lock file. Every node of that type counts as
-    /// moved, and a node of any other type does not: a pnpm lock file cannot
-    /// have moved a Maven artifact.
     pub changed_external_types: Vec<String>,
-    /// Projects `--exclude` names. Their tasks are dropped from the selection
-    /// after the walk, so they still carry a change to the tasks reading them.
     pub excluded_projects: Vec<String>,
-    /// The targets the command asked for. The graph also holds what they depend
-    /// on, which carries a change but is only ever run as a dependency.
     pub targets: Vec<String>,
-    /// Where a field-filtered JSON input's file is read at both ends of the diff.
-    /// Unset, as for `--files`, such a file counts as changed whole.
     pub revisions: Option<FileRevisions>,
-    /// The runner's `selectivelyHashTsConfig`: a task hashes only its own
-    /// project's tsconfig `paths` entries, rather than none.
     pub selectively_hash_ts_config: bool,
-    /// Whether to return why each task was reached, for `--explain`.
     pub explain: bool,
-    /// Whether each changed file was added, edited or deleted, keyed by its
-    /// path as in the changed files. Unset when the files were named rather
-    /// than diffed (`--files`, `--stdin`): the folder-state check then guesses.
-    #[napi(ts_type = "Record<string, 'added' | 'modified' | 'deleted'>")]
     pub changed_file_statuses: Option<HashMap<String, ChangedFileStatus>>,
 }
 
-#[napi(object)]
 pub struct AffectedTaskSelection {
-    /// Every affected task, sorted.
     pub affected: Vec<String>,
-    /// `affected` plus everything it depends on, sorted: what a run keeps.
     pub required: Vec<String>,
-    /// Why the change reached each task. Only when `explain` was asked for.
     pub explanation: Option<AffectedTaskExplanation>,
 }
 
-/// Why the change reached each task. Covers every task it reached, not just
-/// the selection, so a reason naming a producer can be looked up too.
-#[napi(object)]
 pub struct AffectedTaskExplanation {
-    /// The reached tasks the change touched directly, sorted: a matched input,
-    /// or always touched. Every other reached task was carried through outputs.
     pub touched: Vec<String>,
-    /// Consumer -> the reached producers whose outputs it reads.
     pub producers_of: HashMap<String, Vec<String>>,
-    /// Changed project configs no longer on disk. Every task was seeded for them.
     pub deleted_project_configs: Vec<String>,
-    /// What each matching plan instruction matched. Shared rather than copied
-    /// per task: one lib's fileset can be in the plan of every dependent.
     pub input_matches: Vec<TaskInputMatches>,
-    /// Per reached task, the indexes of the matches above that its plan holds.
     pub task_input_matches: HashMap<String, Vec<u32>>,
 }
 
-#[napi]
-pub fn affected_tasks(
-    project_graph: &External<Arc<HashingProjectGraph>>,
-    #[napi(ts_arg_type = "ExternalObject<Record<string, Array<HashInstruction>>>")]
-    hash_plans: &External<HashPlans>,
-    task_graph: TaskGraph,
-    changed_files: Vec<String>,
-    options: AffectedTasksOptions,
-    // Each project's files in the file map the hash reads, for the
-    // folder-state check. Unset when the caller has none: any change then
-    // counts as moving a folder's state.
-    #[napi(ts_arg_type = "ExternalObject<Record<string, Array<FileData>>> | undefined | null")]
-    project_files: Option<&External<Arc<ProjectFiles>>>,
-) -> Result<AffectedTaskSelection> {
-    Ok(compute_affected_task_selection(
-        project_graph,
-        hash_plans,
-        &task_graph,
-        &changed_files,
-        project_files.map(|files| files.as_ref().as_ref()),
-        &options,
-    )?)
-}
-
-pub(crate) fn compute_affected_task_selection(
+pub fn compute_affected_task_selection(
     graph: &HashingProjectGraph,
     hash_plans: &HashPlans,
     task_graph: &TaskGraph,
@@ -408,8 +342,7 @@ mod tests {
     fn a_named_input_of_only_negations_selects_the_task_and_its_dependents() {
         use crate::project_graph::hashing::{HashingProjectGraph, Project, Target};
         use crate::tasks::hash_planner::HashPlanner;
-        use crate::types::NxJson;
-        use napi::bindgen_prelude::{Either9, External};
+        use crate::types::{JsInputs, NxJson};
         use std::collections::HashMap;
         use std::sync::Arc;
 
@@ -417,14 +350,14 @@ mod tests {
             root: root.into(),
             named_inputs: Some(HashMap::from([(
                 "production".into(),
-                vec![Either9::B("!{projectRoot}/**/*.spec.ts".into())],
+                vec![JsInputs::String("!{projectRoot}/**/*.spec.ts".into())],
             )])),
             targets: HashMap::from([(
                 "build".into(),
                 Target {
                     inputs: Some(vec![
-                        Either9::B("production".into()),
-                        Either9::B("^production".into()),
+                        JsInputs::String("production".into()),
+                        JsInputs::String("^production".into()),
                     ]),
                     ..Default::default()
                 },
@@ -443,8 +376,7 @@ mod tests {
             external_nodes: HashMap::new(),
         });
         let tasks = || task_graph(&[("app:build", &[]), ("lib:build", &[])], &[]);
-        let planner =
-            HashPlanner::new(NxJson { named_inputs: None }, &External::new(graph.clone()));
+        let planner = HashPlanner::new(NxJson { named_inputs: None }, &graph.clone());
         let plans = planner
             .get_plans_internal(vec!["app:build", "lib:build"], tasks(), None, &[])
             .unwrap();
