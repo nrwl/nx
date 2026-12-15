@@ -19,7 +19,6 @@ use crate::workspace::ignored_index::{
     FileStamp, IgnoredIndex, IgnoredIndexReader, now_secs, stamp_of,
 };
 
-#[napi(object)]
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TaskOutputs {
     pub outputs: Vec<String>,
@@ -32,7 +31,6 @@ pub struct TaskOutputs {
 }
 
 /// A workspace-relative file with the stamp it was left with.
-#[napi(object)]
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct OutputFile {
     pub path: String,

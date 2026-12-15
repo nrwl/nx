@@ -1,10 +1,7 @@
 use indexmap::IndexMap;
-use napi::bindgen_prelude::{Array, FromNapiValue, Result, TypeName, ValidateNapiValue, ValueType};
-use napi::{check_status, sys};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_with::skip_serializing_none;
 use std::ops::Deref;
-use std::ptr;
 
 use super::nx_json::{
     CurrentVersionResolver, FallbackCurrentVersionResolver, ManifestRootToUpdate,
@@ -15,9 +12,8 @@ use super::tolerant::{
     list_from_authored, place, spread_object, tolerant_deserialize, tolerant_object,
 };
 use super::ts_types::{MaybeAbsent, StringOrNumber, StringOrStrings, True, TrueOr};
-use crate::ipc::js;
 use crate::ipc::serde_value::to_value;
-use crate::ipc::value::{DaemonValue, JsReader, type_of};
+use crate::ipc::value::DaemonValue;
 use crate::project_graph::configuration::utils::{is_truthy, js_to_string};
 use crate::project_graph::configuration::value::js_insert;
 
@@ -718,7 +714,7 @@ pub enum InputEntry {
     Definition(InputDefinition),
 }
 
-/// A list of inputs as napi reads it, with one reader for all its objects.
+/// A target's or named input's list of inputs.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct InputEntries(Vec<InputEntry>);
 
@@ -739,48 +735,6 @@ impl Deref for InputEntries {
 
     fn deref(&self) -> &[InputEntry] {
         &self.0
-    }
-}
-
-impl TypeName for InputEntries {
-    fn type_name() -> &'static str {
-        "InputEntries"
-    }
-
-    fn value_type() -> ValueType {
-        ValueType::Object
-    }
-}
-
-impl ValidateNapiValue for InputEntries {
-    unsafe fn validate(env: sys::napi_env, value: sys::napi_value) -> Result<sys::napi_value> {
-        unsafe { Array::validate(env, value) }
-    }
-}
-
-impl FromNapiValue for InputEntries {
-    unsafe fn from_napi_value(env: sys::napi_env, value: sys::napi_value) -> Result<Self> {
-        let mut len = 0;
-        check_status!(
-            unsafe { sys::napi_get_array_length(env, value, &mut len) },
-            "Failed to get Array length"
-        )?;
-        let mut entries = Vec::with_capacity(len as usize);
-        let mut reader = None;
-        for index in 0..len {
-            let mut item = ptr::null_mut();
-            check_status!(unsafe { sys::napi_get_element(env, value, index, &mut item) })?;
-            // Most inputs are strings, which need no serde reader.
-            entries.push(
-                if unsafe { type_of(env, item)? } == sys::ValueType::napi_string {
-                    InputEntry::Named(unsafe { String::from_napi_value(env, item)? })
-                } else {
-                    let reader = reader.get_or_insert_with(|| JsReader::new(env));
-                    InputEntry::Definition(unsafe { js::read(reader, item)? })
-                },
-            );
-        }
-        Ok(Self(entries))
     }
 }
 

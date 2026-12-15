@@ -3,12 +3,12 @@ use std::sync::Arc;
 use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use nx_core::pseudo_terminal::pseudo_terminal::{MasterArc, ParserArc, WriterArc};
-use nx_core::tasks::running_tasks_service::TaskReadiness;
-use nx_core::tasks::types::{Task, TaskGraph, TaskResult};
 use nx_core::tui::config::{AutoExit, TuiCliArgs as RustTuiCliArgs, TuiConfig as RustTuiConfig};
 use nx_core::tui::lifecycle as core;
 
 use super::components::tasks_list::TaskStatus;
+use crate::tasks::running_tasks_service::TaskReadiness;
+use crate::tasks::types::{Task, TaskGraph, TaskResult};
 
 #[napi(object)]
 #[derive(Clone)]
@@ -201,14 +201,14 @@ impl AppLifeCycle {
         let rust_tui_config = to_rust_tui_config(tui_config, &rust_tui_cli_args);
         Self {
             inner: core::AppLifeCycle::new(
-                tasks,
+                tasks.into_iter().map(Into::into).collect(),
                 initiating_tasks,
                 run_mode.into(),
                 pinned_tasks,
                 rust_tui_config,
                 title_text,
                 workspace_root,
-                task_graph,
+                task_graph.into(),
                 ready_dependencies,
                 is_cloud_enabled,
             ),
@@ -229,7 +229,8 @@ impl AppLifeCycle {
 
     #[napi]
     pub fn start_tasks(&self, tasks: Vec<Task>, _metadata: Object) -> napi::Result<()> {
-        self.inner.start_tasks(tasks);
+        self.inner
+            .start_tasks(tasks.into_iter().map(Into::into).collect());
         Ok(())
     }
 
@@ -240,13 +241,14 @@ impl AppLifeCycle {
         _status: String,
         output: String,
     ) -> napi::Result<()> {
-        self.inner.print_task_terminal_output(task, output);
+        self.inner.print_task_terminal_output(task.into(), output);
         Ok(())
     }
 
     #[napi]
     pub fn end_tasks(&self, task_results: Vec<TaskResult>, _metadata: Object) -> napi::Result<()> {
-        self.inner.end_tasks(task_results);
+        self.inner
+            .end_tasks(task_results.into_iter().map(Into::into).collect());
         Ok(())
     }
 
@@ -293,7 +295,7 @@ impl AppLifeCycle {
 
     #[napi]
     pub fn set_task_readiness(&self, task_id: String, readiness: TaskReadiness) {
-        self.inner.set_task_readiness(task_id, readiness);
+        self.inner.set_task_readiness(task_id, readiness.into());
     }
 
     #[napi]

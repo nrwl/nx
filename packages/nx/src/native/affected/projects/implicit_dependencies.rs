@@ -1,4 +1,3 @@
-use napi::bindgen_prelude::Either9;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use tracing::trace;
