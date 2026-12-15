@@ -17,7 +17,7 @@ impl TaskLauncher {
     /// `runCommands`' `NoopChildProcess`, which `runTask` gives a pane
     pub(super) fn run_no_commands(&self, task: TaskIdx) -> RunOutcome {
         if let Some(tui) = &self.config.tui {
-            tui.register_running_plain_task(self.id(task));
+            tui.register_running_task_with_empty_parser(self.id(task));
         }
         Self::run_noop()
     }

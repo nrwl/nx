@@ -28,7 +28,7 @@ impl TaskLauncher {
         // As `runTask` does for a `RunningNodeProcess`
         let pane = self.config.tui.as_ref().filter(|_| !pty);
         if let Some(tui) = pane {
-            tui.register_running_plain_task(id.clone());
+            tui.register_running_task_with_empty_parser(id.clone());
             self.append_warnings(&id, plan);
         }
         let pane = pane.map(|_| id.as_str());
@@ -58,7 +58,7 @@ impl TaskLauncher {
             // gave it a plain pane, pty or not
             if let Some(message) = &plan.env_error {
                 if let Some(tui) = self.config.tui.as_ref().filter(|_| pty) {
-                    tui.register_running_plain_task(id.clone());
+                    tui.register_running_task_with_empty_parser(id.clone());
                     self.append_warnings(&id, plan);
                 }
                 if let Some(tui) = &self.config.tui {

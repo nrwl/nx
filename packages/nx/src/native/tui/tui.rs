@@ -353,13 +353,11 @@ impl Tui {
         let _cancellation_token = self.cancellation_token.clone();
         let _event_tx = self.event_tx.clone();
         debug!("start(): spawning new event task");
-        // Use napi's bindgen_prelude::spawn so this works from any thread
-        // (e.g. the JS main thread that calls __init), not only from inside a
-        // Tokio runtime context. This lets enter() couple raw-mode entry with
-        // EventStream creation synchronously, closing a race where bytes
-        // queued in stdin (OSC color-query replies, leftover prompt input)
-        // get parsed as keypresses.
-        self.task = Some(napi::bindgen_prelude::spawn(async move {
+        // start() stays synchronous so enter() can couple raw-mode entry with
+        // EventStream creation, closing a race where bytes queued in stdin
+        // (OSC color-query replies, leftover prompt input) get parsed as
+        // keypresses. Callers must be inside a Tokio runtime context.
+        self.task = Some(tokio::spawn(async move {
             debug!("Event task spawned - inside async block");
             debug!("Event task: creating EventStream");
             let mut reader = crossterm::event::EventStream::new();

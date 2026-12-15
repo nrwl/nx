@@ -255,7 +255,7 @@ impl TaskLauncher {
             kill_process_tree_graceful(pid as i32, Some(Either::A(signal.into())), None).await;
         }
         if let Some(tui) = &self.config.tui {
-            tui.register_running_pty_task(id.to_string(), &pty_handles);
+            tui.register_running_task(id.to_string(), &pty_handles);
         }
         if let Some(task_processes) = &self.config.task_processes {
             task_processes.register_task_process(id.to_string(), pid as i32);
