@@ -901,6 +901,27 @@ pub fn resolve_plugin_socket_path(
     ))
 }
 
+/// A plugin worker's socket for a caller with no one to warn: a fallback
+/// directory is used as is, and anything else `adopt()` would throw on is an
+/// error naming why.
+pub(crate) fn plugin_socket_path(workspace_root: &str, id: String) -> Result<PathBuf, String> {
+    match resolve_socket_path(SocketKind::Plugin(id), workspace_root, None) {
+        Ok(resolution) if resolution.too_long => Err(format!(
+            "{} is longer than {MAX_SOCKET_PATH} characters. Set NX_SOCKET_DIR to a shorter path.",
+            display(&resolution.path)
+        )),
+        Ok(resolution) => Ok(resolution.path),
+        Err(SocketDirError::InvalidConfigured { dir, .. }) => Err(format!(
+            "NX_SOCKET_DIR ({}) cannot be the socket directory.",
+            display(&dir)
+        )),
+        Err(SocketDirError::NothingEstablishable { refusal }) => Err(format!(
+            "no socket directory could be established: {}.",
+            describe_refusal(&refusal)
+        )),
+    }
+}
+
 /// Where the Nx Console socket lives, for whoever binds or connects to it.
 ///
 /// `env` is for callers that load a workspace `.env` into a copy rather than
