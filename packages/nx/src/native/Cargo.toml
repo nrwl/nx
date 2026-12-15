@@ -29,15 +29,6 @@ indexmap = { version = "2.13.0", features = ["serde"] }
 jsonc-parser = { version = "0.32.3", features = ["serde", "preserve_order"] }
 once_cell = "1.18.0"
 parking_lot = { version = "0.12.1", features = ["send_guard"] }
-napi = { version = "3.16.3", default-features = false, features = [
-  "error_anyhow",
-  "napi6",
-  "tokio_rt",
-  "async",
-  "chrono_date",
-  "serde-json",
-] }
-napi-derive = '3.7.2'
 nom = '7.1.3'
 regex-automata = "0.4"
 regex = "1.9.1"
@@ -144,10 +135,6 @@ path = 'lib.rs'
 assert_fs = "1.0.10"
 criterion = { version = "0.5", features = ["html_reports"] }
 insta = "1.42.2"
-# Test binaries have no Node to link N-API against, so load its symbols at runtime.
-napi = { version = "3.16.3", default-features = false, features = [
-  "dyn-symbols",
-] }
 swc_ecma_parser = "45.1.5"
 swc_ecma_visit = "29.0.0"
 tempfile = "3.13.0"

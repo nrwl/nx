@@ -186,7 +186,7 @@ mod tests {
                     .collect(),
             )
             .unwrap();
-        let mut history = NxTaskHistory::new(&db).unwrap();
+        let history = NxTaskHistory::new(&db).unwrap();
         history
             .record_task_runs(
                 runs.iter()
@@ -306,7 +306,7 @@ mod tests {
             ("h3", "success", 7),
             ("h4", "success", 3),
         ];
-        let mut history = NxTaskHistory::new(&db).unwrap();
+        let history = NxTaskHistory::new(&db).unwrap();
         history
             .record_task_runs(
                 runs.iter()

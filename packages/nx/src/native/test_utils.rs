@@ -155,14 +155,12 @@ pub(crate) fn ultracache_configurations_imported(
     crate::ultracache::UltracacheConfigurations,
 ) {
     use crate::ultracache::{UltracacheConfigurationImportOptions, UltracacheConfigurationStore};
-    use napi::bindgen_prelude::External;
     use sha2::{Digest, Sha256};
     use std::sync::Mutex;
 
     let dir = tempfile::tempdir().unwrap();
     let db = crate::db::initialize::initialize_db(&dir.path().join("test.db")).unwrap();
-    let store =
-        UltracacheConfigurationStore::new(&External::new(Arc::new(Mutex::new(db)))).unwrap();
+    let store = UltracacheConfigurationStore::new(&Arc::new(Mutex::new(db))).unwrap();
     let commit = "c".repeat(40);
     let configurations = match import {
         UltracacheImport::Json(hash_folder_state) => {
