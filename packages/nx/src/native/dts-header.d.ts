@@ -41,3 +41,7 @@ export declare function expandFilesInput(
 interface NativeFileMapCache {
   readonly __brand: unique symbol;
 }
+
+interface NativeGraphState {
+  readonly __brand: unique symbol;
+}

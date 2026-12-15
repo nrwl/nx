@@ -42,6 +42,10 @@ interface NativeFileMapCache {
   readonly __brand: unique symbol;
 }
 
+interface NativeGraphState {
+  readonly __brand: unique symbol;
+}
+
 export declare class ExternalObject<T> {
   readonly '': {
     readonly '': unique symbol
@@ -578,11 +582,6 @@ export declare class WorkspaceContext {
   /** On wasm the files are gathered when the context is constructed. */
   ready(): void
   getWorkspaceFiles(projectRootMap: Record<string, string>): NxWorkspaceFiles
-  /**
-   * `getWorkspaceFiles` without copying the files into JS, for a graph
-   * build that reads them in Rust. `null` when the workspace has no files.
-   */
-  getWorkspaceFileReferences(projectRootMap: Record<string, string>): NxWorkspaceFilesExternals | null
   glob(globs: Array<string>, exclude?: Array<string> | undefined | null): Array<string>
   /**
    * Performs multiple glob pattern matches against workspace files in parallel
@@ -605,11 +604,6 @@ export declare class WorkspaceContext {
    */
   incrementalUpdate(updatedFiles: Array<string>, deletedFiles: Array<string>): ChangeBatch
   updateProjectFiles(projectRootMappings: Record<string, string>, projectFiles: ExternalObject<Record<string, Array<FileData>>>, globalFiles: ExternalObject<Array<FileData>>, updatedFiles: Record<string, string>, deletedFiles: Array<string>): UpdatedWorkspaceFiles
-  /**
-   * `updateProjectFiles` without copying the files into JS, for a graph
-   * build that reads them in Rust.
-   */
-  updateProjectFileReferences(projectRootMappings: Record<string, string>, projectFiles: ExternalObject<Record<string, Array<FileData>>>, globalFiles: ExternalObject<Array<FileData>>, updatedFiles: Record<string, string>, deletedFiles: Array<string>): NxWorkspaceFilesExternals
   allFileData(): Array<FileData>
   /**
    * Recover from dropped watch events: re-walk, and report what changed
@@ -790,10 +784,11 @@ export declare const enum BatchStatus {
 }
 
 /**
- * Builds the project graph with every plugin hosted by the Rust plugin host,
- * from the files a workspace context found. `hosts[i]` serves `plugins[i]`.
+ * Builds the project graph from the plugins up: createNodes, merging
+ * project configurations, workspace files and assembly, with every plugin
+ * hosted by the Rust plugin host. `hosts[i]` serves `plugins[i]`.
  */
-export declare function buildProjectGraphNative(input: import('../project-graph/build-project-graph-native').NativeProjectGraphBuildInput, projectFiles: ExternalObject<Record<string, Array<FileData>>> | null, globalFiles: ExternalObject<Array<FileData>> | null, hosts: Array<NativePluginWorkerHost>, plugins: Array<NativeGraphPlugin>, previousCache?: ExternalObject<NativeFileMapCache> | null, onHookSettled?: (settled: GraphHookSettled) => void): Promise<NativeProjectGraphBuild>
+export declare function buildProjectGraphNative(input: import('../project-graph/build-project-graph-native').NativeProjectGraphBuildInput, context: WorkspaceContext, hosts: Array<NativePluginWorkerHost>, plugins: Array<NativeGraphPlugin>, previous: ExternalObject<NativeGraphState> | null, changes: NativeFileChanges | undefined | null, previousCache: ExternalObject<NativeFileMapCache> | null, resolveExecutors: (lookup: { executors: string[]; projects: Record<string, import('../config/workspace-json-project-json').ProjectConfiguration> }) => Promise<Record<string, boolean>>, onHookSettled?: (settled: GraphHookSettled) => void): Promise<NativeProjectGraphBuild>
 
 /** What `put` copied into the cache. */
 export interface CachedOutputs {
@@ -1271,7 +1266,7 @@ export declare function getUltracacheDeferredTaskIds(configurations: UltracacheC
 export declare function getUltracacheReport(configurations: UltracacheConfigurations, tasks: Record<string, TaskUltracacheSettings | null>, options?: UltracacheEligibilityOptions | undefined | null): UltracacheReport
 
 export interface GraphHookSettled {
-  /** `createDependencies` or `createMetadata`. */
+  /** `createNodes`, `createDependencies` or `createMetadata`. */
   hook: string
   plugin: string
   durationMs: number
@@ -1565,17 +1560,31 @@ export interface NativeDaemonSubscriptionEvent {
  */
 export declare function nativeExperimentEnabled(): boolean
 
-/** What the assembler needs to know of a plugin besides its host. */
+/** Files changed since the build whose state is passed along. */
+export interface NativeFileChanges {
+  updatedFiles: Record<string, string>
+  deletedFiles: Array<string>
+}
+
+/** A plugin as the graph build calls it, besides its host. */
 export interface NativeGraphPlugin {
   name: string
+  /** Its position in nx.json `plugins`; unset for default plugins. */
+  index?: number
+  /** Default plugins merge after nx.json's plugins and target defaults. */
+  isDefault: boolean
+  /**
+   * The config files its createNodes pattern matched; unset when it has
+   * no createNodes.
+   */
+  createNodesFiles?: Array<string>
+  /**
+   * Results computed earlier for those files, which stand in for running
+   * createNodes again.
+   */
+  heldCreateNodes?: Array<readonly [plugin: string, file: string, result: import('../project-graph/plugins/public-api').CreateNodesResult]>
   hasCreateDependencies: boolean
   hasCreateMetadata: boolean
-  /**
-   * Restart the worker when it stopped before that hook. Each is a fresh
-   * spawn, since the host never reuses one.
-   */
-  createDependenciesSpawn: PluginWorkerSpawn
-  createMetadataSpawn: PluginWorkerSpawn
 }
 
 /** What `hashTasks` and `hashTasksUpfront` send. */
@@ -1601,13 +1610,18 @@ export interface NativeIsolatedPluginClientOptions {
 }
 
 export interface NativeProjectGraphBuild {
-  /** Without `externalNodes`, which the caller already holds. */
-  projectGraph: Omit<import('../config/project-graph').ProjectGraph, 'externalNodes'>
-  /** Only a graph without errors has one. */
+  projectGraph: import('../config/project-graph').ProjectGraph
+  sourceMaps: import('../project-graph/utils/project-configuration/source-maps').ConfigurationSourceMaps
+  fileReferences: NxWorkspaceFilesExternals
+  /**
+   * What the next build of a daemon starts from; only a build without
+   * errors has one.
+   */
+  state?: ExternalObject<NativeGraphState>
+  /** The file map cache to persist; only a build without errors has one. */
   fileMapCache?: ExternalObject<NativeFileMapCache>
+  configurationErrors: Array<import('../project-graph/build-project-graph-native').NativeConfigurationError>
   errors: Array<import('../project-graph/build-project-graph-native').NativeProjectGraphError>
-  /** `[project, key, plugin]` for each source-map entry project metadata now owns. */
-  sourceMapUpdates: Array<[project: string, key: string, plugin: string]>
 }
 
 export interface NxConsoleStatusResponse {

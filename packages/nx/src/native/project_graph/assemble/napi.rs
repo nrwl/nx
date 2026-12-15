@@ -10,40 +10,78 @@ use serde::Serialize;
 use std::path::Path;
 use std::sync::Arc;
 
-use super::cache::{FileMapCache, read_file_map_cache, write_file_map_cache};
-use super::{
-    AssembleInput, GraphError, GraphHook, GraphPlugin, PluginFailure, assemble_project_graph,
-    file_map_from_workspace,
+use super::cache::{CacheInputs, FileMapCache, read_file_map_cache, write_file_map_cache};
+use super::pipeline::{
+    FileChanges, GraphState, PipelineInput, PipelinePlugin, PreviousBuild, WorkspaceSnapshot,
+    build_project_graph_from_plugins,
 };
+use super::{GraphError, GraphHook, GraphPlugin, PluginFailure, file_map_from_workspace};
 use crate::native::ipc::js::Js;
 use crate::native::ipc::value::DaemonValue;
 use crate::native::models::graph::{FileMap, ProjectGraph};
+use crate::native::models::nx_json::NxJsonConfiguration;
 use crate::native::models::plugins::{
     CreateDependenciesContext, CreateMetadataContext, ProjectsMetadata, RawProjectGraphDependency,
 };
+use crate::native::models::plugins::{CreateNodesContext, CreateNodesResult};
+use crate::native::models::project::ProjectConfiguration;
 use crate::native::plugins::isolation::error::Failure;
-use crate::native::plugins::isolation::host::{PluginHost, WorkerSpawn};
-use crate::native::plugins::isolation::napi::{NativePluginWorkerHost, PluginWorkerSpawn};
+use crate::native::plugins::isolation::host::PluginHost;
+use crate::native::plugins::isolation::napi::NativePluginWorkerHost;
+use crate::native::project_graph::configuration::create_nodes::{
+    CreateNodesFailure, NodesPlugin, NodesPluginRun,
+};
+use crate::native::project_graph::configuration::merge::{ConfigurationError, MergeCause};
+use crate::native::project_graph::configuration::source_maps::ConfigurationSourceMaps;
+use crate::native::project_graph::configuration::target_normalization::ProjectConfigurationError;
 use crate::native::types::FileData as WorkspaceFileData;
+use crate::native::workspace::context::WorkspaceContext;
+use crate::native::workspace::types::NxWorkspaceFilesExternals;
 use crate::native::workspace::types::ProjectFiles;
+use indexmap::IndexMap;
+use std::collections::HashMap;
 
 pub type NativeFileMapCache = Arc<FileMapCache>;
 
-/// What the assembler needs to know of a plugin besides its host.
+/// A plugin as the graph build calls it, besides its host.
 #[napi(object, object_to_js = false)]
 pub struct NativeGraphPlugin {
     pub name: String,
+    /// Its position in nx.json `plugins`; unset for default plugins.
+    pub index: Option<u32>,
+    /// Default plugins merge after nx.json's plugins and target defaults.
+    pub is_default: bool,
+    /// The config files its createNodes pattern matched; unset when it has
+    /// no createNodes.
+    pub create_nodes_files: Option<Vec<String>>,
+    /// Results computed earlier for those files, which stand in for running
+    /// createNodes again.
+    #[napi(
+        ts_type = "Array<readonly [plugin: string, file: string, result: import('../project-graph/plugins/public-api').CreateNodesResult]>"
+    )]
+    pub held_create_nodes: Option<Js<Vec<(String, String, CreateNodesResult)>>>,
     pub has_create_dependencies: bool,
     pub has_create_metadata: bool,
-    /// Restart the worker when it stopped before that hook. Each is a fresh
-    /// spawn, since the host never reuses one.
-    pub create_dependencies_spawn: PluginWorkerSpawn,
-    pub create_metadata_spawn: PluginWorkerSpawn,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeGraphInput {
+    nx_json: NxJsonConfiguration,
+    workspace_root: String,
+    cache_inputs: CacheInputs,
+}
+
+/// Files changed since the build whose state is passed along.
+#[napi(object, object_to_js = false)]
+pub struct NativeFileChanges {
+    pub updated_files: HashMap<String, String>,
+    pub deleted_files: Vec<String>,
 }
 
 #[napi(object, object_from_js = false)]
 pub struct GraphHookSettled {
-    /// `createDependencies` or `createMetadata`.
+    /// `createNodes`, `createDependencies` or `createMetadata`.
     pub hook: String,
     pub plugin: String,
     pub duration_ms: f64,
@@ -53,25 +91,55 @@ pub struct GraphHookSettled {
 type HookSettledCallback =
     ThreadsafeFunction<GraphHookSettled, Unknown<'static>, GraphHookSettled, Status, false, false>;
 
+/// The executors normalization asks about, and the merged projects' slice
+/// that locates local plugins.
+#[derive(serde::Serialize)]
+pub struct ExecutorLookup {
+    executors: Vec<String>,
+    projects: IndexMap<String, ProjectConfiguration>,
+}
+
+/// Answers whether each executor's schema says it is `continuous`.
+type ResolveExecutorsCallback = ThreadsafeFunction<
+    Js<ExecutorLookup>,
+    Promise<HashMap<String, bool>>,
+    Js<ExecutorLookup>,
+    Status,
+    false,
+    false,
+>;
+
+pub type NativeGraphState = Arc<GraphState>;
+
 #[napi(object, object_from_js = false)]
 pub struct NativeProjectGraphBuild {
-    /// Without `externalNodes`, which the caller already holds.
-    #[napi(ts_type = "Omit<import('../config/project-graph').ProjectGraph, 'externalNodes'>")]
+    #[napi(ts_type = "import('../config/project-graph').ProjectGraph")]
     pub project_graph: Js<ProjectGraph>,
-    /// Only a graph without errors has one.
+    #[napi(
+        ts_type = "import('../project-graph/utils/project-configuration/source-maps').ConfigurationSourceMaps"
+    )]
+    pub source_maps: Js<ConfigurationSourceMaps>,
+    pub file_references: NxWorkspaceFilesExternals,
+    /// What the next build of a daemon starts from; only a build without
+    /// errors has one.
+    #[napi(ts_type = "ExternalObject<NativeGraphState>")]
+    pub state: Option<External<NativeGraphState>>,
+    /// The file map cache to persist; only a build without errors has one.
     #[napi(ts_type = "ExternalObject<NativeFileMapCache>")]
     pub file_map_cache: Option<External<NativeFileMapCache>>,
+    #[napi(
+        ts_type = "Array<import('../project-graph/build-project-graph-native').NativeConfigurationError>"
+    )]
+    pub configuration_errors: Js<Vec<ConfigurationErrorOutput>>,
     #[napi(
         ts_type = "Array<import('../project-graph/build-project-graph-native').NativeProjectGraphError>"
     )]
     pub errors: Js<Vec<ErrorOutput>>,
-    /// `[project, key, plugin]` for each source-map entry project metadata now owns.
-    #[napi(ts_type = "Array<[project: string, key: string, plugin: string]>")]
-    pub source_map_updates: Js<Vec<(String, String, String)>>,
 }
 
-/// Builds the project graph with every plugin hosted by the Rust plugin host,
-/// from the files a workspace context found. `hosts[i]` serves `plugins[i]`.
+/// Builds the project graph from the plugins up: createNodes, merging
+/// project configurations, workspace files and assembly, with every plugin
+/// hosted by the Rust plugin host. `hosts[i]` serves `plugins[i]`.
 #[napi(ts_return_type = "Promise<NativeProjectGraphBuild>")]
 #[allow(clippy::too_many_arguments)]
 pub fn build_project_graph_native(
@@ -79,17 +147,21 @@ pub fn build_project_graph_native(
     #[napi(
         ts_arg_type = "import('../project-graph/build-project-graph-native').NativeProjectGraphBuildInput"
     )]
-    input: Js<AssembleInput>,
-    #[napi(ts_arg_type = "ExternalObject<Record<string, Array<FileData>>> | null")]
-    project_files: Option<&External<Arc<ProjectFiles>>>,
-    #[napi(ts_arg_type = "ExternalObject<Array<FileData>> | null")] global_files: Option<
-        &External<Arc<Vec<WorkspaceFileData>>>,
-    >,
+    input: Js<NativeGraphInput>,
+    context: &WorkspaceContext,
     hosts: Vec<ClassInstance<'_, NativePluginWorkerHost>>,
     plugins: Vec<NativeGraphPlugin>,
+    #[napi(ts_arg_type = "ExternalObject<NativeGraphState> | null")] previous: Option<
+        &External<NativeGraphState>,
+    >,
+    changes: Option<NativeFileChanges>,
     #[napi(ts_arg_type = "ExternalObject<NativeFileMapCache> | null")] previous_cache: Option<
         &External<NativeFileMapCache>,
     >,
+    #[napi(
+        ts_arg_type = "(lookup: { executors: string[]; projects: Record<string, import('../config/workspace-json-project-json').ProjectConfiguration> }) => Promise<Record<string, boolean>>"
+    )]
+    resolve_executors: ResolveExecutorsCallback,
     #[napi(ts_arg_type = "(settled: GraphHookSettled) => void")] on_hook_settled: Option<
         HookSettledCallback,
     >,
@@ -99,38 +171,56 @@ pub fn build_project_graph_native(
             "Each plugin needs exactly one plugin host",
         ));
     }
-    let graph_plugins: Vec<Arc<dyn GraphPlugin>> = hosts
+    let input = input.0;
+    let nodes_context = Arc::new(CreateNodesContext {
+        nx_json_configuration: input.nx_json.clone(),
+        workspace_root: input.workspace_root.clone(),
+    });
+    let pipeline_plugins: Vec<PipelinePlugin> = hosts
         .iter()
         .zip(plugins)
         .map(|(host, plugin)| {
-            Arc::new(HostedPlugin {
-                host: host.plugin_host(),
-                create_dependencies_spawn: plugin.create_dependencies_spawn.into(),
-                create_metadata_spawn: plugin.create_metadata_spawn.into(),
-                name: plugin.name,
-                has_create_dependencies: plugin.has_create_dependencies,
-                has_create_metadata: plugin.has_create_metadata,
-            }) as Arc<dyn GraphPlugin>
+            let host = host.plugin_host();
+            let nodes = plugin
+                .create_nodes_files
+                .map(|config_files| NodesPluginRun {
+                    plugin: Arc::new(HostedNodes {
+                        host: host.clone(),
+                        name: plugin.name.clone(),
+                        index: plugin.index,
+                        context: Arc::clone(&nodes_context),
+                    }) as Arc<dyn NodesPlugin>,
+                    config_files,
+                    held: plugin.held_create_nodes.map(|held| held.0),
+                });
+            PipelinePlugin {
+                nodes,
+                graph: Arc::new(HostedPlugin {
+                    host,
+                    name: plugin.name,
+                    has_create_dependencies: plugin.has_create_dependencies,
+                    has_create_metadata: plugin.has_create_metadata,
+                }),
+                is_default: plugin.is_default,
+            }
         })
         .collect();
+    let (files, reader) = context.snapshot();
+    let previous = previous.map(|state| Arc::clone(state));
     let previous_cache = previous_cache.map(|cache| Arc::clone(cache));
-    let project_files = project_files.map(|files| Arc::clone(files));
-    let global_files = global_files.map(|files| Arc::clone(files));
-    let input = input.0;
+    let changes = changes.map(|changes| FileChanges {
+        updated: changes.updated_files,
+        deleted: changes.deleted_files,
+    });
+    let resolve_executors = Arc::new(resolve_executors);
 
     let promise = env.spawn_future(async move {
-        let file_map = file_map_from_workspace(
-            project_files.as_deref().unwrap_or(&Default::default()),
-            global_files
-                .as_deref()
-                .map(Vec::as_slice)
-                .unwrap_or_default(),
-        );
         let on_settled = |hook: GraphHook, plugin: &str, duration: std::time::Duration| {
             if let Some(callback) = &on_hook_settled {
                 callback.call(
                     GraphHookSettled {
                         hook: match hook {
+                            GraphHook::CreateNodes => "createNodes",
                             GraphHook::CreateDependencies => "createDependencies",
                             GraphHook::CreateMetadata => "createMetadata",
                         }
@@ -142,23 +232,67 @@ pub fn build_project_graph_native(
                 );
             }
         };
-        let assembled =
-            assemble_project_graph(input, file_map, previous_cache, &graph_plugins, &on_settled)
-                .await
-                .map_err(|e| Error::from_reason(e.to_string()))?;
-        let mut graph = assembled.graph;
-        graph.external_nodes = None;
+        let resolve = move |executors: Vec<String>, projects| {
+            let callback = Arc::clone(&resolve_executors);
+            async move {
+                let answers = callback
+                    .call_async(Js(ExecutorLookup {
+                        executors,
+                        projects,
+                    }))
+                    .await
+                    .map_err(|e| anyhow::anyhow!(e.to_string()))?
+                    .await
+                    .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+                Ok(answers)
+            }
+            .boxed()
+        };
+        let outcome = build_project_graph_from_plugins(
+            PipelineInput {
+                nx_json: input.nx_json,
+                workspace_root: input.workspace_root,
+                cache_inputs: input.cache_inputs,
+            },
+            pipeline_plugins,
+            WorkspaceSnapshot { files, reader },
+            PreviousBuild {
+                state: previous,
+                changes,
+                cache: previous_cache,
+            },
+            &resolve,
+            &on_settled,
+        )
+        .await
+        .map_err(|e| Error::from_reason(e.to_string()))?;
+
+        let file_map_cache = outcome
+            .state
+            .as_ref()
+            .and_then(|state| state.file_map_cache())
+            .map(External::new);
         Ok(NativeProjectGraphBuild {
-            project_graph: Js(graph),
-            file_map_cache: assembled
-                .file_map_cache
-                .map(|cache| External::new(Arc::new(cache))),
-            errors: Js(assembled
-                .errors
+            project_graph: Js(outcome.graph),
+            source_maps: Js(outcome.source_maps),
+            file_references: NxWorkspaceFilesExternals {
+                project_files: External::new(outcome.file_references.project_files),
+                global_files: External::new(outcome.file_references.global_files),
+                all_workspace_files: External::new(outcome.file_references.all_workspace_files),
+                ignored_index: External::new(outcome.file_references.reader),
+            },
+            state: outcome.state.map(|state| External::new(Arc::new(state))),
+            file_map_cache,
+            configuration_errors: Js(outcome
+                .configuration_errors
+                .into_iter()
+                .map(ConfigurationErrorOutput::from)
+                .collect()),
+            errors: Js(outcome
+                .graph_errors
                 .into_iter()
                 .map(ErrorOutput::from)
                 .collect()),
-            source_map_updates: Js(assembled.source_map_updates),
         })
     })?;
     // SAFETY: the promise is a GC-managed JS value that outlives this frame.
@@ -199,10 +333,44 @@ pub fn write_native_file_map_cache(
     write_file_map_cache(cache, Path::new(&path))
 }
 
+struct HostedNodes {
+    host: PluginHost,
+    name: String,
+    index: Option<u32>,
+    context: Arc<CreateNodesContext>,
+}
+
+impl NodesPlugin for HostedNodes {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn index(&self) -> Option<u32> {
+        self.index
+    }
+
+    fn create_nodes(
+        &self,
+        config_files: Vec<String>,
+    ) -> BoxFuture<
+        'static,
+        std::result::Result<Vec<(String, String, CreateNodesResult)>, PluginFailure>,
+    > {
+        let host = self.host.clone();
+        let context = (*self.context).clone();
+        async move {
+            Ok(host
+                .create_nodes(config_files, context, false)
+                .await
+                .map_err(failure)?
+                .unwrap_or_default())
+        }
+        .boxed()
+    }
+}
+
 struct HostedPlugin {
     host: PluginHost,
-    create_dependencies_spawn: WorkerSpawn,
-    create_metadata_spawn: WorkerSpawn,
     name: String,
     has_create_dependencies: bool,
     has_create_metadata: bool,
@@ -223,34 +391,22 @@ impl GraphPlugin for HostedPlugin {
 
     fn create_dependencies(
         &self,
-        context: CreateDependenciesContext,
+        context: Arc<CreateDependenciesContext>,
     ) -> BoxFuture<
         'static,
         std::result::Result<Option<Vec<RawProjectGraphDependency>>, PluginFailure>,
     > {
         let host = self.host.clone();
-        let spawn = self.create_dependencies_spawn.clone();
-        async move {
-            host.create_dependencies(context, Some(spawn))
-                .await
-                .map_err(failure)
-        }
-        .boxed()
+        async move { host.create_dependencies(context).await.map_err(failure) }.boxed()
     }
 
     fn create_metadata(
         &self,
-        graph: ProjectGraph,
+        graph: Arc<ProjectGraph>,
         context: CreateMetadataContext,
     ) -> BoxFuture<'static, std::result::Result<Option<ProjectsMetadata>, PluginFailure>> {
         let host = self.host.clone();
-        let spawn = self.create_metadata_spawn.clone();
-        async move {
-            host.create_metadata(graph, context, Some(spawn))
-                .await
-                .map_err(failure)
-        }
-        .boxed()
+        async move { host.create_metadata(graph, context).await.map_err(failure) }.boxed()
     }
 }
 
@@ -337,6 +493,113 @@ impl From<GraphError> for ErrorOutput {
                 plugin,
                 cause: cause.into(),
             },
+        }
+    }
+}
+
+/// A `ProjectConfigurationsError` entry, as TS rebuilds its class.
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ConfigurationErrorOutput {
+    #[serde(rename_all = "camelCase")]
+    CreateNodes {
+        plugin_name: String,
+        plugin_index: Option<u32>,
+        cause: CauseOutput,
+    },
+    #[serde(rename_all = "camelCase")]
+    MergeNodes {
+        file: String,
+        plugin_name: String,
+        plugin_index: Option<u32>,
+        cause: MergeCauseOutput,
+    },
+    #[serde(rename_all = "camelCase")]
+    ProjectsWithNoName {
+        project_roots: Vec<String>,
+        /// Name to root.
+        projects: IndexMap<String, String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    MultipleProjectsWithSameName {
+        conflicts: Vec<(String, Vec<String>)>,
+        /// Name to root.
+        projects: IndexMap<String, String>,
+        worktree_advice: Option<WorktreeAdviceOutput>,
+    },
+    WorkspaceValidity {
+        message: String,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeCauseOutput {
+    name: String,
+    message: String,
+    nx_prefixed: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeAdviceOutput {
+    ignore_targets: Vec<String>,
+    explains_all_conflicts: bool,
+}
+
+impl From<ConfigurationError> for ConfigurationErrorOutput {
+    fn from(error: ConfigurationError) -> Self {
+        match error {
+            ConfigurationError::CreateNodes(CreateNodesFailure {
+                plugin_name,
+                plugin_index,
+                cause,
+            }) => Self::CreateNodes {
+                plugin_name,
+                plugin_index,
+                cause: cause.into(),
+            },
+            ConfigurationError::MergeNodes {
+                file,
+                plugin_name,
+                plugin_index,
+                cause:
+                    MergeCause {
+                        name,
+                        message,
+                        nx_prefixed,
+                    },
+            } => Self::MergeNodes {
+                file,
+                plugin_name,
+                plugin_index,
+                cause: MergeCauseOutput {
+                    name,
+                    message,
+                    nx_prefixed,
+                },
+            },
+            ConfigurationError::Project(ProjectConfigurationError::ProjectsWithNoName(error)) => {
+                Self::ProjectsWithNoName {
+                    project_roots: error.project_roots,
+                    projects: error.projects,
+                }
+            }
+            ConfigurationError::Project(
+                ProjectConfigurationError::MultipleProjectsWithSameName(error),
+            ) => Self::MultipleProjectsWithSameName {
+                conflicts: error.conflicts.into_iter().collect(),
+                projects: error.projects,
+                worktree_advice: error.worktree_advice.map(|advice| WorktreeAdviceOutput {
+                    ignore_targets: advice.ignore_targets,
+                    explains_all_conflicts: advice.explains_all_conflicts,
+                }),
+            },
+            ConfigurationError::Project(ProjectConfigurationError::WorkspaceValidity(error)) => {
+                Self::WorkspaceValidity {
+                    message: error.message,
+                }
+            }
         }
     }
 }
