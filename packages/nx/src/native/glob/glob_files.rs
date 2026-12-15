@@ -9,7 +9,7 @@ pub fn glob_files(
     files: &[FileData],
     globs: Arc<NxGlobSet>,
     exclude: Option<Vec<String>>,
-) -> napi::Result<impl ParallelIterator<Item = &FileData>> {
+) -> anyhow::Result<impl ParallelIterator<Item = &FileData>> {
     let exclude_glob_set = match exclude {
         Some(exclude) => {
             if exclude.is_empty() {

@@ -139,13 +139,8 @@ impl PluginGlobMatcher {
     }
 }
 
-#[napi]
-/// The `files` that pass a plugin's `createNodes` pattern, `include` and
-/// `exclude`, in input order. Matches the way the project graph finds each
-/// plugin's config files.
-pub fn match_plugin_files(files: Vec<String>, globs: PluginGlobs) -> napi::Result<Vec<String>> {
-    let matcher = PluginGlobMatcher::new(&globs)
-        .map_err(|error| napi::Error::from_reason(format!("{error:?}")))?;
+pub fn match_plugin_files(files: Vec<String>, globs: PluginGlobs) -> anyhow::Result<Vec<String>> {
+    let matcher = PluginGlobMatcher::new(&globs)?;
     Ok(files
         .into_iter()
         .filter(|file| matcher.is_match(file))
@@ -297,24 +292,24 @@ mod test {
         let mut bad = globs(None, &["apps/[a"], &[]);
         bad.name = Some("@nx/vite/plugin".into());
         bad.index = Some(3);
-        // The reason is the message JS sees.
-        let error = match_plugin_files(vec![], bad).unwrap_err().reason.clone();
+        // The Debug form is the message JS sees.
+        let error = format!("{:?}", match_plugin_files(vec![], bad).unwrap_err());
         assert!(
             error.contains("@nx/vite/plugin (nx.json plugins[3])"),
             "{error}"
         );
         assert!(error.contains("apps/[a"), "{error}");
 
-        let error = match_plugin_files(vec![], globs(None, &["apps/[a"], &[]))
-            .unwrap_err()
-            .reason
-            .clone();
+        let error = format!(
+            "{:?}",
+            match_plugin_files(vec![], globs(None, &["apps/[a"], &[])).unwrap_err()
+        );
         assert!(error.contains("apps/[a"), "{error}");
 
-        let error = match_plugin_files(vec![], globs(None, &["apps/[[:punct:]]"], &[]))
-            .unwrap_err()
-            .reason
-            .clone();
+        let error = format!(
+            "{:?}",
+            match_plugin_files(vec![], globs(None, &["apps/[[:punct:]]"], &[])).unwrap_err()
+        );
         assert!(
             error.contains("invalid pattern \"apps/[[:punct:]]\""),
             "{error}"

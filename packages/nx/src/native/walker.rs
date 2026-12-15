@@ -294,27 +294,13 @@ pub(crate) const TRANSIENT_FILE_GLOBS: &[&str] = &[
 ];
 
 /// Directories the walker and the watcher never enter.
-pub(crate) const HARDCODED_IGNORE_PATTERNS: &[&str] = &[
+pub const HARDCODED_IGNORE_PATTERNS: &[&str] = &[
     "**/node_modules",
     "**/.git",
     "**/.nx/cache",
     "**/.nx/workspace-data",
     "**/.yarn/cache",
 ];
-
-/// The same list, for JavaScript callers that walk a tree rather than the
-/// filesystem - `visitNotIgnoredFiles` - so both sides apply one baseline
-/// instead of maintaining a second copy that drifts.
-///
-/// The patterns are gitignore-shaped, so they read the same to the `ignore`
-/// crate here and the `ignore` npm package there.
-#[napi]
-pub fn get_hardcoded_ignore_patterns() -> Vec<String> {
-    HARDCODED_IGNORE_PATTERNS
-        .iter()
-        .map(|pattern| pattern.to_string())
-        .collect()
-}
 
 /// The per-directory files a walk reads ignore rules from.
 pub(crate) const IGNORE_FILE_NAMES: [&str; 2] = [".gitignore", ".nxignore"];

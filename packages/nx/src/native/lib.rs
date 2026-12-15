@@ -21,7 +21,7 @@ pub(crate) mod test_utils;
 mod types;
 pub mod ultracache;
 pub mod utils;
-mod walker;
+pub mod walker;
 pub mod workspace;
 
 pub mod config;
