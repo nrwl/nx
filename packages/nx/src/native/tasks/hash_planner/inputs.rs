@@ -506,7 +506,7 @@ impl HashPlanner {
             if *always_input {
                 self.ensure_every_pattern_matches(&task.id, input, projects)?;
             }
-            let projects = find_matching_projects(projects, &self.project_graph)?;
+            let projects = find_matching_projects(projects, self.project_graph.as_ref())?;
             for project in projects {
                 if *dependencies {
                     // Resolved as the project's own `^input`. The propagated input never

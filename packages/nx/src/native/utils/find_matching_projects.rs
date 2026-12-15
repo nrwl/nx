@@ -1,9 +1,43 @@
 use crate::native::glob::{NxGlobSet, build_glob_set};
-use crate::native::project_graph::hashing::{HashingProjectGraph, Project};
-use hashbrown::HashSet;
+use crate::native::project_graph::hashing::HashingProjectGraph;
+use indexmap::IndexSet;
 use napi::bindgen_prelude::External;
-use std::collections::HashMap;
+use regex::RegexBuilder;
 use std::sync::Arc;
+
+/// The projects a pattern can select, in the order matches are reported.
+pub trait MatchableProjects {
+    fn names(&self) -> Vec<&str>;
+    /// The stored name equal to `name`, borrowed from the projects.
+    fn key(&self, name: &str) -> Option<&str>;
+
+    fn contains(&self, name: &str) -> bool {
+        self.key(name).is_some()
+    }
+    fn root(&self, name: &str) -> Option<&str>;
+    fn tags(&self, name: &str) -> &[String];
+}
+
+impl MatchableProjects for HashingProjectGraph {
+    fn names(&self) -> Vec<&str> {
+        self.nodes.keys().map(String::as_str).collect()
+    }
+
+    fn key(&self, name: &str) -> Option<&str> {
+        self.nodes.get_key_value(name).map(|(k, _)| k.as_str())
+    }
+
+    fn root(&self, name: &str) -> Option<&str> {
+        self.nodes.get(name).map(|p| p.root.as_str())
+    }
+
+    fn tags(&self, name: &str) -> &[String] {
+        self.nodes
+            .get(name)
+            .and_then(|p| p.tags.as_deref())
+            .unwrap_or_default()
+    }
+}
 
 struct ProjectPattern<'a> {
     exclude: bool,
@@ -28,90 +62,70 @@ impl ProjectPatternType {
     }
 }
 
-// Find matching project names given a list of potential project names or globs
-pub fn find_matching_projects<'a>(
-    patterns: &[&'a str],
-    project_graph: &'a HashingProjectGraph,
+/// `findMatchingProjects` in utils/find-matching-projects.ts. Matches keep
+/// the order they were first selected in.
+pub fn find_matching_projects<'a, P: MatchableProjects>(
+    patterns: &[&str],
+    projects: &'a P,
 ) -> anyhow::Result<Vec<&'a str>> {
-    if patterns.is_empty() {
+    if patterns.iter().all(|p| p.is_empty()) {
         return Ok(vec![]);
     }
 
-    let mut matched_projects: HashSet<&str> = HashSet::new();
+    // A leading exclusion narrows every project, not an empty selection.
+    let mut patterns = patterns.to_vec();
+    if patterns[0].starts_with('!') {
+        patterns.insert(0, "*");
+    }
 
-    let project_names = project_graph
-        .nodes
-        .keys()
-        .map(|k| k.as_str())
-        .collect::<Vec<_>>();
+    let project_names = projects.names();
+    let mut matched: IndexSet<&'a str> = IndexSet::new();
 
-    for pattern in patterns {
-        let pattern = parse_string_pattern(pattern, &project_graph.nodes);
+    for string_pattern in patterns {
+        if string_pattern.is_empty() || string_pattern.starts_with("nx-cloud:") {
+            continue;
+        }
+        if string_pattern != "*" && !string_pattern.starts_with('!') {
+            if let Some(name) = projects.key(string_pattern) {
+                matched.insert(name);
+                continue;
+            }
+        }
+
+        let pattern = parse_string_pattern(string_pattern, projects);
         if pattern.value == "*" {
-            for project_name in &project_names {
-                if pattern.exclude {
-                    matched_projects.remove(project_name);
-                } else {
-                    matched_projects.insert(project_name);
-                }
+            for name in &project_names {
+                apply(&mut matched, name, pattern.exclude);
             }
             continue;
         }
-        let projects = &project_graph.nodes;
         match pattern.pattern_type {
-            ProjectPatternType::Name => add_matching_projects_by_name(
-                &project_names,
-                projects,
-                &pattern,
-                &mut matched_projects,
-            )?,
-            ProjectPatternType::Tag => add_matching_projects_by_tag(
-                &project_names,
-                projects,
-                &pattern,
-                &mut matched_projects,
-            )?,
-
-            ProjectPatternType::Directory => add_matching_projects_by_directory(
-                &project_names,
-                projects,
-                &pattern,
-                &mut matched_projects,
-            )?,
-            // we can waterfall through the different types until we find a match
-            _ => {
-                // The size of the selected and excluded projects set, before we
-                // start updating it with this pattern. If the size changes, we
-                // know we found a match and can skip the other types.
-                let original_size = matched_projects.len();
-                add_matching_projects_by_name(
-                    &project_names,
-                    projects,
-                    &pattern,
-                    &mut matched_projects,
-                )?;
-                if matched_projects.len() != original_size {
-                    // There was some match by name, don't check other types
+            ProjectPatternType::Name => {
+                add_matching_projects_by_name(&project_names, projects, &pattern, &mut matched)
+            }
+            ProjectPatternType::Tag => {
+                add_matching_projects_by_tag(&project_names, projects, &pattern, &mut matched)
+            }
+            ProjectPatternType::Directory => {
+                add_matching_projects_by_directory(&project_names, projects, &pattern, &mut matched)
+            }
+            ProjectPatternType::Unlabeled => {
+                let original_size = matched.len();
+                add_matching_projects_by_name(&project_names, projects, &pattern, &mut matched);
+                if matched.len() != original_size {
                     continue;
                 }
-
                 add_matching_projects_by_directory(
                     &project_names,
                     projects,
                     &pattern,
-                    &mut matched_projects,
-                )?;
-                if matched_projects.len() != original_size {
-                    // There was some match by directory, don't check other types
-                    // Note - this doesn't do anything currently, but preps for future
-                    // types
-                    continue;
-                }
+                    &mut matched,
+                );
             }
         }
     }
 
-    Ok(matched_projects.iter().copied().collect())
+    Ok(matched.into_iter().collect())
 }
 
 /// The patterns that select no project when matched alone, as the task hasher
@@ -141,136 +155,144 @@ pub fn unmatched_project_patterns(
         .collect())
 }
 
-fn parse_string_pattern<'a>(
+fn apply<'a>(matched: &mut IndexSet<&'a str>, name: &'a str, exclude: bool) {
+    if exclude {
+        matched.shift_remove(name);
+    } else {
+        matched.insert(name);
+    }
+}
+
+fn parse_string_pattern<'a, P: MatchableProjects>(
     pattern: &'a str,
-    projects: &HashMap<String, Project>,
+    projects: &P,
 ) -> ProjectPattern<'a> {
     let is_exclude = pattern.starts_with('!');
     let pattern = if is_exclude { &pattern[1..] } else { pattern };
 
-    let index_of_first_potential_separator = pattern.find(':');
-
-    if projects.contains_key(pattern) {
-        ProjectPattern {
+    if projects.contains(pattern) {
+        return ProjectPattern {
             exclude: is_exclude,
             pattern_type: ProjectPatternType::Name,
             value: pattern,
-        }
-    } else if index_of_first_potential_separator.is_none() {
-        ProjectPattern {
+        };
+    }
+    let Some(separator) = pattern.find(':') else {
+        return ProjectPattern {
             exclude: is_exclude,
             pattern_type: ProjectPatternType::Unlabeled,
             value: pattern,
-        }
-    } else {
-        let index_of_first_separator =
-            index_of_first_potential_separator.expect("separator was already checked");
-        let (prefix, value) = pattern.split_at(index_of_first_separator);
-        match ProjectPatternType::from_label(prefix) {
-            Some(pattern_type) => ProjectPattern {
-                exclude: is_exclude,
-                pattern_type,
-                value: &value[1..],
-            },
-            None => ProjectPattern {
-                exclude: is_exclude,
-                pattern_type: ProjectPatternType::Unlabeled,
-                value: pattern,
-            },
-        }
+        };
+    };
+    match ProjectPatternType::from_label(&pattern[..separator]) {
+        Some(pattern_type) => ProjectPattern {
+            exclude: is_exclude,
+            pattern_type,
+            value: &pattern[separator + 1..],
+        },
+        None => ProjectPattern {
+            exclude: is_exclude,
+            pattern_type: ProjectPatternType::Unlabeled,
+            value: pattern,
+        },
     }
 }
 
-fn add_matching_projects_by_name<'a>(
+fn add_matching_projects_by_name<'a, P: MatchableProjects>(
     project_names: &[&'a str],
-    projects: &'a HashMap<String, Project>,
+    projects: &'a P,
     pattern: &ProjectPattern,
-    matched_projects: &mut HashSet<&'a str>,
-) -> anyhow::Result<()> {
-    if let Some(project_name) = projects
-        .get_key_value(pattern.value)
-        .map(|(k, _)| k.as_str())
-    {
-        if pattern.exclude {
-            matched_projects.remove(pattern.value);
-        } else {
-            matched_projects.insert(project_name);
-        }
-        return Ok(());
+    matched: &mut IndexSet<&'a str>,
+) {
+    if let Some(name) = projects.key(pattern.value) {
+        apply(matched, name, pattern.exclude);
+        return;
     }
 
-    let glob = pattern_glob(pattern.value);
-    get_matching_strings(pattern.value, glob.as_deref(), project_names)
-        .iter()
-        .for_each(|item| {
-            if pattern.exclude {
-                matched_projects.remove(item);
-            } else {
-                matched_projects.insert(item);
+    if !is_glob_pattern(pattern.value) {
+        for name in project_names {
+            if contains_as_word(name, pattern.value) {
+                apply(matched, name, pattern.exclude);
             }
-        });
+        }
+        return;
+    }
 
-    Ok(())
-}
-fn add_matching_projects_by_directory<'a>(
-    project_names: &[&'a str],
-    projects: &HashMap<String, Project>,
-    pattern: &ProjectPattern,
-    matched_projects: &mut HashSet<&'a str>,
-) -> anyhow::Result<()> {
     let glob = pattern_glob(pattern.value);
-    for project_name in project_names {
-        let Some(root) = projects.get(*project_name).map(|p| p.root.as_str()) else {
+    for name in get_matching_strings(pattern.value, glob.as_deref(), project_names) {
+        apply(matched, name, pattern.exclude);
+    }
+}
+
+fn add_matching_projects_by_directory<'a, P: MatchableProjects>(
+    project_names: &[&'a str],
+    projects: &P,
+    pattern: &ProjectPattern,
+    matched: &mut IndexSet<&'a str>,
+) {
+    let glob = pattern_glob(pattern.value);
+    for name in project_names {
+        let Some(root) = projects.root(name) else {
             continue;
         };
-
         if !get_matching_strings(pattern.value, glob.as_deref(), &[root]).is_empty() {
-            if pattern.exclude {
-                matched_projects.remove(project_name);
-            } else {
-                matched_projects.insert(project_name);
-            }
+            apply(matched, name, pattern.exclude);
         }
     }
-
-    Ok(())
 }
 
-fn add_matching_projects_by_tag<'a>(
+fn add_matching_projects_by_tag<'a, P: MatchableProjects>(
     project_names: &[&'a str],
-    projects: &HashMap<String, Project>,
+    projects: &P,
     pattern: &ProjectPattern,
-    matched_projects: &mut HashSet<&'a str>,
-) -> anyhow::Result<()> {
-    let glob = pattern_glob(pattern.value);
-    for project_name in project_names {
-        let project_tags = projects
-            .get(*project_name)
-            .and_then(|p| p.tags.as_ref())
-            .map(|tags| tags.iter().map(|tag| tag.as_str()).collect::<Vec<_>>());
-        let Some(tags) = project_tags else {
-            continue;
-        };
-
-        if tags.contains(&pattern.value) {
-            if pattern.exclude {
-                matched_projects.remove(project_name);
-            } else {
-                matched_projects.insert(project_name);
-            }
-            continue;
-        }
-
-        if !get_matching_strings(pattern.value, glob.as_deref(), &tags).is_empty() {
-            if pattern.exclude {
-                matched_projects.remove(project_name);
-            } else {
-                matched_projects.insert(project_name);
-            }
+    matched: &mut IndexSet<&'a str>,
+) {
+    let glob = is_glob_pattern(pattern.value)
+        .then(|| pattern_glob(pattern.value))
+        .flatten();
+    for name in project_names {
+        let tags = projects.tags(name);
+        let selected = tags.iter().any(|tag| tag == pattern.value)
+            || glob
+                .as_deref()
+                .is_some_and(|glob| tags.iter().any(|tag| glob.is_match(tag)));
+        if selected {
+            apply(matched, name, pattern.exclude);
         }
     }
+}
 
-    Ok(())
+/// `isGlobPattern` in utils/globs.ts.
+fn is_glob_pattern(pattern: &str) -> bool {
+    pattern
+        .chars()
+        .any(|c| matches!(c, '*' | '|' | '{' | '}' | '(' | ')' | '['))
+}
+
+/// Whether `value` occurs in `name`, case-insensitively, with no letter,
+/// digit, `@` or `-` on either side, so `foo` matches `foo_bar` but not
+/// `foo-e2e`.
+fn contains_as_word(name: &str, value: &str) -> bool {
+    let Ok(regex) = RegexBuilder::new(&regex::escape(value))
+        .case_insensitive(true)
+        .build()
+    else {
+        return false;
+    };
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '@' || c == '-';
+    let mut start = 0;
+    while let Some(found) = regex.find_at(name, start) {
+        let before = name[..found.start()].chars().next_back();
+        let after = name[found.end()..].chars().next();
+        if !before.is_some_and(is_word) && !after.is_some_and(is_word) {
+            return true;
+        }
+        let Some(next) = name[found.start()..].chars().next() else {
+            break;
+        };
+        start = found.start() + next.len_utf8();
+    }
+    false
 }
 
 /// A pattern that is not a valid glob (`tag:wip(`) still matches exactly.
@@ -293,6 +315,8 @@ fn get_matching_strings<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::project_graph::hashing::Project;
+    use std::collections::HashMap;
 
     fn graph(projects: &[(&str, &str, &[&str])]) -> HashingProjectGraph {
         let nodes = projects
@@ -355,5 +379,31 @@ mod tests {
         );
         assert_eq!(matching(&[":gradle-*"], &graph), [":gradle-lib"]);
         assert!(matching(&["typo:app"], &graph).is_empty());
+    }
+
+    #[test]
+    fn a_leading_exclusion_starts_from_every_project() {
+        let graph = graph(&[("a", "libs/a", &[]), ("b", "libs/b", &["x"])]);
+        assert_eq!(matching(&["!tag:x"], &graph), ["a"]);
+    }
+
+    #[test]
+    fn an_unlabeled_name_matches_whole_words_only() {
+        let graph = graph(&[
+            ("foo", "libs/foo", &[]),
+            ("foo_bar", "libs/foo_bar", &[]),
+            ("foo-e2e", "apps/foo-e2e", &[]),
+            ("Foo.Core", "libs/core", &[]),
+        ]);
+        assert_eq!(matching(&["foo"], &graph), ["foo"]);
+        assert_eq!(matching(&["bar"], &graph), ["foo_bar"]);
+        assert_eq!(matching(&["core"], &graph), ["Foo.Core"]);
+    }
+
+    #[test]
+    fn skips_cross_workspace_and_empty_patterns() {
+        let graph = graph(&[("a", "libs/a", &[])]);
+        assert!(matching(&["nx-cloud:a"], &graph).is_empty());
+        assert!(matching(&["", ""], &graph).is_empty());
     }
 }
