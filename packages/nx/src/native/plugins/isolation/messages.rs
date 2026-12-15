@@ -6,6 +6,7 @@
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::native::ipc::value::DaemonValue;
 use crate::native::models::graph::ProjectGraph;
@@ -74,14 +75,14 @@ pub struct CreateNodesPayload {
 #[napi(object, object_to_js = false, object_from_js = false)]
 pub struct CreateDependenciesPayload {
     #[napi(ts_type = "import('../project-graph/plugins/public-api').CreateDependenciesContext")]
-    pub context: CreateDependenciesContext,
+    pub context: Arc<CreateDependenciesContext>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[napi(object, object_to_js = false, object_from_js = false)]
 pub struct CreateMetadataPayload {
     #[napi(ts_type = "import('../config/project-graph').ProjectGraph")]
-    pub graph: ProjectGraph,
+    pub graph: Arc<ProjectGraph>,
     #[napi(ts_type = "import('../project-graph/plugins/public-api').CreateMetadataContext")]
     pub context: CreateMetadataContext,
 }
