@@ -97,8 +97,9 @@ function setThroughAliases(
   parent.set(targetPath[targetPath.length - 1], value);
 }
 
-// pnpm's grouped `catalog` form. Any other key means the flat form, so a
-// package named `entries` stays a package.
+// pnpm's grouped catalog form, used by the default catalog and by each named
+// catalog. Any other key means the flat form, so a package named `entries`
+// stays a package.
 const GROUPED_CATALOG_KEYS = new Set([
   'entries',
   'mode',
@@ -110,7 +111,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-export function isGroupedDefaultCatalog(
+export function isGroupedCatalog(
   catalog: unknown
 ): catalog is { entries: Record<string, string> } {
   return (
@@ -120,9 +121,9 @@ export function isGroupedDefaultCatalog(
   );
 }
 
-function isGroupedDefaultCatalogNode(doc: Document): boolean {
-  const catalog = resolveAt(doc, ['catalog']);
-  if (!yaml().isMap(catalog) || !isMapAt(doc, ['catalog', 'entries'])) {
+function isGroupedCatalogNode(doc: Document, path: string[]): boolean {
+  const catalog = resolveAt(doc, path);
+  if (!yaml().isMap(catalog) || !isMapAt(doc, [...path, 'entries'])) {
     return false;
   }
   return catalog.items.every(
@@ -214,7 +215,7 @@ export function updateCatalogVersionsInFile(
      * Write default catalog entries under `catalog.entries` when the file uses
      * pnpm's grouped `catalog` form.
      */
-    groupedDefaultCatalog?: boolean;
+    groupedCatalogs?: boolean;
   }
 ): void {
   const aliasDefaultCatalog = options?.aliasDefaultCatalog ?? true;
@@ -284,10 +285,10 @@ export function updateCatalogVersionsInFile(
       throw new Error(unresolvedAliases.join('\n'));
     }
 
-    const defaultCatalogPath =
-      options?.groupedDefaultCatalog && isGroupedDefaultCatalogNode(doc)
-        ? ['catalog', 'entries']
-        : ['catalog'];
+    const entriesPath = (path: string[]): string[] =>
+      options?.groupedCatalogs && isGroupedCatalogNode(doc, path)
+        ? [...path, 'entries']
+        : path;
 
     let hasChanges = false;
     for (const update of updates) {
@@ -305,14 +306,17 @@ export function updateCatalogVersionsInFile(
         // "default" is an ordinary named catalog and the default route is
         // always the `catalog` field.
         if (!aliasDefaultCatalog || isMapAt(doc, ['catalog'])) {
-          targetPath = [...defaultCatalogPath, packageName];
+          targetPath = [...entriesPath(['catalog']), packageName];
         } else if (existsAt(doc, ['catalogs', 'default'])) {
-          targetPath = ['catalogs', 'default', packageName];
+          targetPath = [...entriesPath(['catalogs', 'default']), packageName];
         } else {
           targetPath = ['catalog', packageName];
         }
       } else {
-        targetPath = ['catalogs', normalizedCatalogName, packageName];
+        targetPath = [
+          ...entriesPath(['catalogs', normalizedCatalogName]),
+          packageName,
+        ];
       }
 
       if (getValueAt(doc, targetPath) !== version) {

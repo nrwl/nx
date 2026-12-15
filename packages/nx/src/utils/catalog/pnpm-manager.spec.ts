@@ -1065,7 +1065,7 @@ catalogs:
     });
   });
 
-  describe('grouped default catalog (catalog.entries)', () => {
+  describe('grouped catalog form (entries)', () => {
     const groupedWorkspace = `
 packages:
   - 'apps/*'
@@ -1158,6 +1158,45 @@ catalog:
           lodash: '^4.17.21',
           zod: '^4.0.0',
         },
+      });
+    });
+
+    const groupedNamedWorkspace = `
+catalog:
+  react: ^18.0.0
+catalogs:
+  legacy:
+    unused: prune
+    entries:
+      react: ^17.0.0
+  tools:
+    eslint: ^9.0.0
+`;
+
+    it('should read and resolve a grouped named catalog', () => {
+      tree.write('pnpm-workspace.yaml', groupedNamedWorkspace);
+
+      expect(manager.getCatalogDefinitions(tree)?.catalogs).toStrictEqual({
+        legacy: { react: '^17.0.0' },
+        tools: { eslint: '^9.0.0' },
+      });
+      expect(
+        manager.resolveCatalogReference(tree, 'react', 'catalog:legacy')
+      ).toBe('^17.0.0');
+    });
+
+    it('should update versions inside a grouped named catalog', () => {
+      tree.write('pnpm-workspace.yaml', groupedNamedWorkspace);
+
+      manager.updateCatalogVersions(tree, [
+        { packageName: 'react', version: '^17.0.2', catalogName: 'legacy' },
+        { packageName: 'eslint', version: '^9.1.0', catalogName: 'tools' },
+      ]);
+
+      const result = load(tree.read('pnpm-workspace.yaml', 'utf-8'));
+      expect(result.catalogs).toStrictEqual({
+        legacy: { unused: 'prune', entries: { react: '^17.0.2' } },
+        tools: { eslint: '^9.1.0' },
       });
     });
   });
