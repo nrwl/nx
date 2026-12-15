@@ -11,9 +11,12 @@ import {
   buildProjectGraphNative as buildNative,
   type GraphHookSettled,
   IS_WASM,
+  type NativeCreateNodesPrefetch,
   type NativeGraphPlugin,
+  type NativePluginWorkerHost,
   nativeExperimentEnabled,
   type NxWorkspaceFilesExternals,
+  readNativeSourceMaps,
 } from '../native';
 import { LOCKFILES } from '../plugins/js/lock-file/lock-file-names';
 import { isTypeScriptResolvable } from '../plugins/js/utils/typescript';
@@ -54,6 +57,11 @@ import {
   toPluginError,
 } from './plugins/isolation/native-isolated-plugin';
 import type { LoadedNxPlugin } from './plugins/loaded-nx-plugin';
+import {
+  isNativeCorePlugin,
+  type PackageJsonEnvironment,
+  readPackageJsonEnvironment,
+} from './plugins/native-core-plugins';
 import type { ConfigurationSourceMaps } from './utils/project-configuration/source-maps';
 
 export interface NativeProjectGraphBuildInput {
@@ -67,6 +75,7 @@ export interface NativeProjectGraphBuildInput {
     typescriptResolvable: boolean;
     catalogsHash: string;
   };
+  packageJson: PackageJsonEnvironment;
 }
 
 type NativeErrorCause =
@@ -118,16 +127,24 @@ export type NativeConfigurationError =
 type NativeBuild = Awaited<ReturnType<typeof buildNative>>;
 export type NativeGraphState = NonNullable<NativeBuild['state']>;
 
+/** A plugin the Rust build runs: hosted in a worker, or a Rust core plugin. */
+export type NativeGraphPluginSource = NativeIsolatedPlugin | LoadedNxPlugin;
+
 export interface NativeGraphPlugins {
-  specifiedPlugins: NativeIsolatedPlugin[];
-  defaultPlugins: NativeIsolatedPlugin[];
-  /** Default plugins' createNodes results computed while loading plugins. */
-  defaultPluginsCreateNodes?: CreateNodesHandoff;
+  specifiedPlugins: NativeGraphPluginSource[];
+  defaultPlugins: NativeGraphPluginSource[];
+  /** createNodes calls made while loading plugins, for the build to take. */
+  createNodesHandoff?: CreateNodesHandoff;
 }
+
+export type NativeGraphOutput = NativeBuild['output'];
 
 export interface NativeGraphBuild {
   projectGraph: ProjectGraph;
-  sourceMaps: ConfigurationSourceMaps;
+  /** Converted from Rust on first read. */
+  readonly sourceMaps: ConfigurationSourceMaps;
+  /** The source maps and serialized graph, held in Rust. */
+  output: NativeGraphOutput;
   rustReferences: NxWorkspaceFilesExternals;
   /** Set only without errors; persist it with `writeCache`. */
   projectFileMapCache: NativeFileMapCache | null;
@@ -142,11 +159,14 @@ export interface NativeGraphBuild {
  */
 export function canBuildProjectGraphNatively(
   plugins: LoadedNxPlugin[]
-): plugins is NativeIsolatedPlugin[] {
+): boolean {
   return (
     !IS_WASM &&
     nativeExperimentEnabled() &&
-    plugins.every((plugin) => plugin instanceof NativeIsolatedPlugin)
+    plugins.every(
+      (plugin) =>
+        plugin instanceof NativeIsolatedPlugin || isNativeCorePlugin(plugin)
+    )
   );
 }
 
@@ -184,19 +204,26 @@ export async function buildProjectGraphNative(
   ];
   const configFiles = globConfigFiles(context, ordered);
   const nxJsonKey = JSON.stringify(nxJson);
-  const handoff = plugins.defaultPluginsCreateNodes;
+  const handoff = plugins.createNodesHandoff;
 
   let build: NativeBuild;
+  const prefetches: NativeCreateNodesPrefetch[] = [];
   try {
     const nativePlugins = ordered.map(({ plugin, isDefault }, i) => {
-      const { host, plugin: graphPlugin } = plugin.graphPlugin();
+      const { host, plugin: graphPlugin } = graphPluginOf(plugin);
       const files = configFiles[i];
       const held =
         isDefault && files
           ? handoff?.take(plugin, files, nxJsonKey)
           : undefined;
+      const prefetch =
+        !isDefault && files
+          ? handoff?.takePrefetch(plugin, files, nxJsonKey)
+          : undefined;
+      if (prefetch) prefetches.push(prefetch);
       return {
         host,
+        prefetch: prefetch ?? null,
         plugin: {
           ...graphPlugin,
           isDefault,
@@ -212,6 +239,7 @@ export async function buildProjectGraphNative(
         {
           nxJson,
           workspaceRoot,
+          packageJson: readPackageJsonEnvironment(workspaceRoot),
           cacheInputs: {
             nxVersion,
             packageJsonDeps: readCombinedDeps(),
@@ -227,6 +255,7 @@ export async function buildProjectGraphNative(
         context,
         nativePlugins.map(({ host }) => host),
         nativePlugins.map(({ plugin }) => plugin),
+        nativePlugins.map(({ prefetch }) => prefetch),
         previous.state ?? null,
         previous.changes ?? null,
         previous.fileMapCache ?? null,
@@ -238,13 +267,20 @@ export async function buildProjectGraphNative(
     }
   } finally {
     handoff?.release();
+    // Only a call the build never reached is still held.
+    for (const prefetch of prefetches) prefetch.release();
   }
 
   hydrateFileMapReferences(build.fileReferences);
   const projectGraph = build.projectGraph;
+  const graphOutput = build.output;
+  let sourceMaps: ConfigurationSourceMaps | undefined;
   return {
     projectGraph,
-    sourceMaps: build.sourceMaps,
+    get sourceMaps() {
+      return (sourceMaps ??= readNativeSourceMaps(graphOutput));
+    },
+    output: graphOutput,
     rustReferences: build.fileReferences,
     projectFileMapCache: build.fileMapCache ?? null,
     state: build.state ?? null,
@@ -258,9 +294,28 @@ export async function buildProjectGraphNative(
 }
 
 /** Each plugin's createNodes config files, or `null` without createNodes. */
+/** A core plugin runs in Rust, so it has no host. */
+function graphPluginOf(plugin: NativeGraphPluginSource): {
+  host: NativePluginWorkerHost | null;
+  plugin: Omit<NativeGraphPlugin, 'isDefault' | 'createNodesFiles'>;
+} {
+  if (!isNativeCorePlugin(plugin)) {
+    return (plugin as NativeIsolatedPlugin).graphPlugin();
+  }
+  return {
+    host: null,
+    plugin: {
+      name: plugin.name,
+      index: plugin.index,
+      hasCreateDependencies: false,
+      hasCreateMetadata: false,
+    },
+  };
+}
+
 function globConfigFiles(
   context: Awaited<ReturnType<typeof getReadyWorkspaceContext>>,
-  ordered: Array<{ plugin: NativeIsolatedPlugin; isDefault: boolean }>
+  ordered: Array<{ plugin: NativeGraphPluginSource; isDefault: boolean }>
 ): Array<string[] | null> {
   const files: Array<string[] | null> = ordered.map(() => null);
   // Globbed per set, as `retrieveProjectConfigurations` does.

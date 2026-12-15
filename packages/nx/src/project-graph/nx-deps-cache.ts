@@ -22,7 +22,9 @@ import { logger } from '../utils/logger';
 import {
   readNativeFileMapCache as readNativeFileMapCacheFile,
   writeNativeFileMapCache,
+  writeNativeGraphCache,
 } from '../native';
+import type { NativeGraphOutput } from './build-project-graph-native';
 import { createSerializableError } from '../utils/serializable-error';
 import { nxVersion } from '../utils/versions';
 import {
@@ -328,6 +330,49 @@ export function writeCache(
 }
 
 /**
+ * `writeCache` for an error-free Rust build: Rust writes the files from the
+ * graph it serialized, off the JS thread.
+ */
+export async function writeNativeCache(
+  output: NativeGraphOutput,
+  cache: NativeFileMapCache | null,
+  computedAt: number
+): Promise<void> {
+  performance.mark('write cache:start');
+  try {
+    await writeNativeGraphCache(
+      output,
+      cache,
+      {
+        projectGraph: nxProjectGraph,
+        sourceMaps: nxSourceMaps,
+        fileMap: nxFileMap,
+      },
+      computedAt
+    );
+    if (isOnDaemon()) {
+      serverLogger.log(`Wrote project graph cache to ${nxProjectGraph}`);
+    }
+    try {
+      lastWrittenCacheMtimeMs = statSync(nxProjectGraph).mtimeMs;
+    } catch {
+      lastWrittenCacheMtimeMs = undefined;
+    }
+  } catch (err) {
+    logger.warn(
+      `Failed to write project graph cache to ${nxProjectGraph} and ${nxFileMap}: ${
+        err instanceof Error ? err.message : err
+      }. Continuing without cache.`
+    );
+    tryRemoveFile(nxProjectGraph);
+    tryRemoveFile(nxFileMap);
+    tryRemoveFile(nxSourceMaps);
+  }
+  performance.mark('write cache:end');
+  performance.measure('write cache', 'write cache:start', 'write cache:end');
+}
+
+/**
  * Writes the cache only if the on-disk cache file has been modified since
  * this process last wrote it (i.e. an external process overwrote it), or
  * if this process has never written the cache.
@@ -342,17 +387,25 @@ export function writeCacheIfStale(
   sourceMaps: ConfigurationSourceMaps,
   errors: ProjectGraphErrorTypes[]
 ): void {
+  if (!isCacheStale()) {
+    return;
+  }
+  writeCache(cache, projectGraph, sourceMaps, errors, Date.now());
+}
+
+/** Whether the on-disk cache is not the one this process last wrote. */
+export function isCacheStale(): boolean {
   if (lastWrittenCacheMtimeMs !== undefined) {
     try {
       const currentMtimeMs = statSync(nxProjectGraph).mtimeMs;
       if (currentMtimeMs === lastWrittenCacheMtimeMs) {
-        return;
+        return false;
       }
     } catch {
       // File doesn't exist or can't be stat'd — proceed with write
     }
   }
-  writeCache(cache, projectGraph, sourceMaps, errors, Date.now());
+  return true;
 }
 
 export function shouldRecomputeWholeGraph(

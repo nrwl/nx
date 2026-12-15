@@ -496,7 +496,7 @@ fn read_json_name(path: &Path) -> Option<Value> {
     }
 }
 
-fn json_to_value(value: JsonValue<'_>) -> Value {
+pub(crate) fn json_to_value(value: JsonValue<'_>) -> Value {
     match value {
         JsonValue::Null => Value::Null,
         JsonValue::Boolean(b) => Value::Bool(b),

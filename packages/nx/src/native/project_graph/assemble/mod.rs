@@ -8,12 +8,15 @@ mod normalize;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod napi;
+pub mod output;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pipeline;
+pub mod prefetch;
 
 #[cfg(test)]
 mod tests;
 
+use crate::native::profiler;
 use futures::future::{BoxFuture, join_all};
 use indexmap::IndexMap;
 use serde::Deserialize;
@@ -139,6 +142,7 @@ pub async fn assemble_project_graph(
         projects.insert(name, project);
     }
 
+    let span = profiler::start();
     let mut errors = Vec::new();
     if let Some(message) = workspace_validity_error(&projects)? {
         errors.push(GraphError::WorkspaceValidity(message));
@@ -178,10 +182,15 @@ pub async fn assemble_project_graph(
         workspace_root,
     });
 
+    profiler::record("projectGraph::assemble::nodes", span);
+
+    let span = profiler::start();
     let mut builder = GraphBuilder::new(init_graph, context.file_map.clone());
     errors.extend(run_create_dependencies(plugins, &context, &mut builder, on_settled).await);
     let (graph_with_deps, file_map) = builder.finish()?;
+    profiler::record("projectGraph::assemble::createDependencies", span);
 
+    let span = profiler::start();
     let metadata_context = CreateMetadataContext {
         nx_json_configuration: context.nx_json_configuration.clone(),
         workspace_root: context.workspace_root.clone(),
@@ -189,12 +198,17 @@ pub async fn assemble_project_graph(
     let (updated_graph, metadata_errors, source_map_updates) =
         apply_project_metadata(graph_with_deps, plugins, metadata_context, on_settled).await?;
     errors.extend(metadata_errors);
+    profiler::record("projectGraph::assemble::createMetadata", span);
 
+    let span = profiler::start();
     let mut builder = GraphBuilder::new(updated_graph, file_map);
     restore_cached_deps(builder.file_map_mut(), &cached_file_data);
     apply_implicit_dependencies(&context.projects, &mut builder)?;
     let (graph, file_map) = builder.finish()?;
 
+    profiler::record("projectGraph::assemble::implicitDependencies", span);
+
+    let span = profiler::start();
     let file_map_cache = errors.is_empty().then(|| {
         create_file_map_cache(
             &context.nx_json_configuration,
@@ -203,6 +217,8 @@ pub async fn assemble_project_graph(
             external_nodes_hash,
         )
     });
+
+    profiler::record("projectGraph::assemble::fileMapCache", span);
 
     Ok(Assembled {
         graph,

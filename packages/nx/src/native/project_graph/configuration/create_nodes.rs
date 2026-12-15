@@ -143,7 +143,7 @@ fn partial_results(cause: &PluginFailure) -> Vec<(String, CreateNodesResult)> {
 
 /// Reads a result through MessagePack, the format workers send it in, which
 /// keeps key order (and with it `"..."` positions) intact.
-fn typed_result(result: &Value) -> Option<CreateNodesResult> {
+pub(crate) fn typed_result(result: &Value) -> Option<CreateNodesResult> {
     let payload = message_pack::encode(result).ok()?;
     message_pack::deserialize(&payload, None).ok()
 }

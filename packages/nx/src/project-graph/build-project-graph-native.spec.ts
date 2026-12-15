@@ -141,6 +141,38 @@ describe('buildProjectGraphNative', () => {
     ]);
   });
 
+  it('writes the graph cache from the graph it serialized', async () => {
+    const nxJson = { fakeNodes: nodes, fakeDependencies: [] };
+    await setup(nxJson);
+    const result = await build(nxJson);
+    const { serializeNativeGraph, writeNativeGraphCache } =
+      await import('../native');
+    const paths = {
+      projectGraph: join(fs.tempDir, 'out/project-graph.json'),
+      sourceMaps: join(fs.tempDir, 'out/source-maps.json'),
+      fileMap: join(fs.tempDir, 'out/file-map.json'),
+    };
+
+    await writeNativeGraphCache(
+      result.output,
+      result.projectFileMapCache,
+      paths,
+      1234
+    );
+
+    const read = (path: string) => JSON.parse(readFileSync(path, 'utf-8'));
+    expect(read(paths.projectGraph)).toEqual({
+      ...result.projectGraph,
+      errors: [],
+      computedAt: 1234,
+    });
+    expect(read(paths.sourceMaps)).toEqual(result.sourceMaps);
+    expect(read(paths.fileMap).fileMap.projectFileMap.app).toHaveLength(2);
+    const serialized = serializeNativeGraph(result.output);
+    expect(JSON.parse(serialized.projectGraph)).toEqual(result.projectGraph);
+    expect(JSON.parse(serialized.sourceMaps)).toEqual(result.sourceMaps);
+  });
+
   it('updates from the previous state as a fresh build would', async () => {
     const nxJson = { fakeNodes: nodes };
     await setup(nxJson);
@@ -174,6 +206,68 @@ describe('buildProjectGraphNative', () => {
     expect(
       files(incremental.rustReferences).projectFileMap.lib.map((f) => f.file)
     ).toContain('libs/lib/extra.ts');
+  });
+
+  async function prefetchFor(nxJson: Record<string, unknown>, files: string[]) {
+    const { NativeCreateNodesPrefetch } = await import('../native');
+    const { CreateNodesHandoff } =
+      await import('./plugins/create-nodes-handoff');
+    const fake = await plugin();
+    // Tags its projects, so the graph shows which call it took.
+    const tagged = {
+      fakeNodes: {
+        'apps/app/project.json': {
+          projects: { 'apps/app': { name: 'app', tags: ['prefetched'] } },
+        },
+        'libs/lib/project.json': nodes['libs/lib/project.json'],
+      },
+    };
+    const handoff = new CreateNodesHandoff();
+    handoff.holdPrefetch(
+      fake as any,
+      files,
+      JSON.stringify(nxJson),
+      NativeCreateNodesPrefetch.start(
+        fake.graphPlugin().host,
+        files,
+        tagged as any,
+        fs.tempDir
+      )
+    );
+    return {
+      specifiedPlugins: [fake],
+      defaultPlugins: [],
+      createNodesHandoff: handoff,
+    };
+  }
+
+  it('takes the createNodes call a plugin started as it loaded', async () => {
+    const nxJson = { fakeNodes: nodes, fakeDependencies: [] };
+    await setup(nxJson);
+    const { buildProjectGraphNative } =
+      await import('./build-project-graph-native');
+    const plugins = await prefetchFor(nxJson, [
+      'apps/app/project.json',
+      'libs/lib/project.json',
+    ]);
+
+    const result = await buildProjectGraphNative(plugins as any, nxJson as any);
+
+    expect(result.errors).toEqual([]);
+    expect(result.projectGraph.nodes.app.data.tags).toEqual(['prefetched']);
+  });
+
+  it('calls the plugin itself when the prefetched files differ', async () => {
+    const nxJson = { fakeNodes: nodes, fakeDependencies: [] };
+    await setup(nxJson);
+    const { buildProjectGraphNative } =
+      await import('./build-project-graph-native');
+    const plugins = await prefetchFor(nxJson, ['apps/app/project.json']);
+
+    const result = await buildProjectGraphNative(plugins as any, nxJson as any);
+
+    expect(result.errors).toEqual([]);
+    expect(result.projectGraph.nodes.app.data.tags).toEqual([]);
   });
 
   it('restarts a worker that exited between builds', async () => {

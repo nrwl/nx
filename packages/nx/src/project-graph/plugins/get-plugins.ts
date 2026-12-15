@@ -34,7 +34,10 @@ import { isSandbox } from '../../utils/is-sandbox';
 import { isAiAgent } from '../../native';
 import { output } from '../../utils/output';
 import type { LoadedNxPlugin } from './loaded-nx-plugin';
-import type { CreateNodesHandoff } from './create-nodes-handoff';
+import { CreateNodesHandoff } from './create-nodes-handoff';
+import { NativeIsolatedPlugin } from './isolation/native-isolated-plugin';
+import { loadNativeCorePlugin } from './native-core-plugins';
+import { getReadyWorkspaceContext } from '../../utils/workspace-context';
 import {
   cleanupPluginTSTranspiler,
   pluginTranspilerIsRegistered,
@@ -68,11 +71,12 @@ export interface SeparatedPlugins {
   specifiedPlugins: LoadedNxPlugin[];
   defaultPlugins: LoadedNxPlugin[];
   /**
-   * The default plugins' createNodes calls made while resolving local plugins
-   * during this load, held for the graph build. Only the load's own callers
-   * get it; it is released by the next call for plugins.
+   * createNodes calls made during this load, held for the graph build: the
+   * default plugins' calls while resolving local plugins, and with
+   * `prefetchCreateNodes`, each native plugin's own once it loaded. Only the
+   * load's own callers get it; it is released by the next call for plugins.
    */
-  defaultPluginsCreateNodes?: CreateNodesHandoff;
+  createNodesHandoff?: CreateNodesHandoff;
 }
 
 // Offered by a resolution pass, then attached to the load that ran it.
@@ -232,10 +236,10 @@ export async function getPlugins(
   nxJson: NxJsonConfiguration,
   root = workspaceRoot
 ): Promise<LoadedNxPlugin[]> {
-  const { specifiedPlugins, defaultPlugins, defaultPluginsCreateNodes } =
+  const { specifiedPlugins, defaultPlugins, createNodesHandoff } =
     await getPluginsSeparated(nxJson, root);
   // No graph build follows here.
-  defaultPluginsCreateNodes?.release();
+  createNodesHandoff?.release();
   return specifiedPlugins.concat(defaultPlugins);
 }
 
@@ -251,7 +255,13 @@ export async function getPlugins(
  */
 export async function getPluginsSeparated(
   nxJson: NxJsonConfiguration,
-  root = workspaceRoot
+  root = workspaceRoot,
+  {
+    prefetchCreateNodes = false,
+  }: {
+    /** A graph build follows: start native plugins' createNodes as they load. */
+    prefetchCreateNodes?: boolean;
+  } = {}
 ): Promise<SeparatedPlugins> {
   const pluginsConfiguration = nxJson.plugins ?? [];
   const pluginsConfigurationHash = hashObject([
@@ -284,11 +294,16 @@ export async function getPluginsSeparated(
   const load = async (): Promise<SeparatedPlugins> => {
     offeredHandoff?.release();
     offeredHandoff = undefined;
+    const prefetched =
+      prefetchCreateNodes && !pendingPluginsPromise
+        ? new CreateNodesHandoff()
+        : undefined;
     const results = await Promise.allSettled([
       getOnlyDefaultPlugins(root),
       (pendingPluginsPromise ??= loadSpecifiedNxPlugins(
         pluginsConfiguration,
-        root
+        root,
+        prefetched && { handoff: prefetched, nxJson }
       )),
     ]);
 
@@ -306,6 +321,7 @@ export async function getPluginsSeparated(
     }
 
     if (errors.length > 0) {
+      prefetched?.release();
       throw new AggregateError(errors, errors.map((e) => e.message).join('\n'));
     }
 
@@ -321,14 +337,18 @@ export async function getPluginsSeparated(
       currentPluginsConfigurationHash = pluginsConfigurationHash;
     }
 
-    const handoff = offeredHandoff;
+    // Offered while the plugins loaded, after this closure cleared it.
+    const offered = offeredHandoff as CreateNodesHandoff | undefined;
+    const handoff = prefetched
+      ? (offered?.adopt(prefetched) ?? prefetched)
+      : offered;
     offeredHandoff = undefined;
     if (!handoff) {
       return separatedPlugins;
     }
     outstandingHandoff?.release();
     outstandingHandoff = handoff;
-    return { ...separatedPlugins, defaultPluginsCreateNodes: handoff };
+    return { ...separatedPlugins, createNodesHandoff: handoff };
   };
   const loadPromise = load();
 
@@ -429,11 +449,50 @@ function pluginLabel(plugin: PluginConfiguration): string {
   return typeof plugin === 'string' ? plugin : plugin.plugin;
 }
 
+/**
+ * Starts a native plugin's createNodes as soon as it loaded, for the graph
+ * build to take, rather than after every plugin has. A plugin it cannot start
+ * for is left to the build.
+ */
+async function prefetchNativeCreateNodes(
+  plugin: LoadedNxPlugin,
+  root: string,
+  handoff: CreateNodesHandoff,
+  nxJson: NxJsonConfiguration,
+  nxJsonKey: string
+): Promise<void> {
+  if (!(plugin instanceof NativeIsolatedPlugin) || !plugin.createNodes) {
+    return;
+  }
+  try {
+    const [configFiles = []] = (
+      await getReadyWorkspaceContext(root)
+    ).globPluginFiles([
+      {
+        pattern: plugin.createNodes[0],
+        include: plugin.include,
+        exclude: plugin.exclude,
+        name: plugin.name,
+        index: plugin.index,
+      },
+    ]);
+    handoff.holdPrefetch(
+      plugin,
+      configFiles,
+      nxJsonKey,
+      plugin.prefetchCreateNodes(configFiles, nxJson)
+    );
+  } catch {
+    // The build runs the plugin's createNodes itself.
+  }
+}
+
 async function loadPlugins(
   loader: string,
   pluginConfigurations: PluginConfiguration[],
   root: string,
-  assignIndexes: boolean
+  assignIndexes: boolean,
+  onLoaded?: (plugin: LoadedNxPlugin) => Promise<void>
 ): Promise<PromiseSettledResult<LoadedNxPlugin>[]> {
   const loads = pluginConfigurations.map((plugin, index) => ({
     plugin,
@@ -447,13 +506,18 @@ async function loadPlugins(
       const label = pluginLabel(plugin);
       performance.mark(`Load Nx Plugin: ${label} - start`);
 
-      const res = await loadingMethod(plugin, root, index);
+      const res =
+        (loader === 'default' &&
+          typeof plugin === 'string' &&
+          loadNativeCorePlugin(plugin)) ||
+        (await loadingMethod(plugin, root, index));
       performance.mark(`Load Nx Plugin: ${label} - end`);
       performance.measure(
         `Load Nx Plugin: ${label}`,
         `Load Nx Plugin: ${label} - start`,
         `Load Nx Plugin: ${label} - end`
       );
+      await onLoaded?.(res);
 
       return res;
     })
@@ -522,7 +586,8 @@ async function loadDefaultNxPlugins(
 
 async function loadSpecifiedNxPlugins(
   pluginsConfigurations: PluginConfiguration[],
-  root = workspaceRoot
+  root = workspaceRoot,
+  prefetch?: { handoff: CreateNodesHandoff; nxJson: NxJsonConfiguration }
 ): Promise<LoadedNxPlugin[]> {
   performance.mark('loadSpecifiedNxPlugins:start');
 
@@ -533,11 +598,21 @@ async function loadSpecifiedNxPlugins(
   // resolve it to the workspace root. Runs only when the plugin set changed.
   resetResolvePluginCache();
 
+  const nxJsonKey = prefetch && JSON.stringify(prefetch.nxJson);
   const results = await loadPlugins(
     'specified',
     pluginsConfigurations,
     root,
-    true
+    true,
+    prefetch &&
+      ((plugin) =>
+        prefetchNativeCreateNodes(
+          plugin,
+          root,
+          prefetch.handoff,
+          prefetch.nxJson,
+          nxJsonKey!
+        ))
   );
   performance.mark('loadSpecifiedNxPlugins:end');
   performance.measure(
