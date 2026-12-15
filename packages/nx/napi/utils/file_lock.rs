@@ -2,9 +2,9 @@
 use napi::bindgen_prelude::*;
 use std::path::PathBuf;
 
-use crate::native::utils::file_lock;
+use nx_core::utils::file_lock;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::native::utils::file_lock::FileLockError;
+use nx_core::utils::file_lock::FileLockError;
 
 #[napi]
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]

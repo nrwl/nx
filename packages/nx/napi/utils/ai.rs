@@ -1,4 +1,4 @@
-use crate::native::utils::ai;
+use nx_core::utils::ai;
 
 /// Detects which AI agent is running and returns its name.
 /// Returns None if no agent is detected or when running inside the Nx daemon.

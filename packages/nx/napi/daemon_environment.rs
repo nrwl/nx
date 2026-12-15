@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::native::daemon_environment::{self, daemon_env, daemon_spawn_env, defined};
+use nx_core::daemon_environment::{self, daemon_env, daemon_spawn_env, defined};
 
 /// Whether a client's value for `key` is reflected into the daemon. Required
 /// settings are not: the daemon pins them itself.

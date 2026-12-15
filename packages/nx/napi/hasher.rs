@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::native::hasher;
+use nx_core::hasher;
 
 #[napi]
 pub fn hash_array(input: Vec<Option<String>>) -> String {

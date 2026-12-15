@@ -14,5 +14,5 @@
 /// ```
 #[napi]
 pub fn get_native_timings() -> Option<String> {
-    crate::native::profiler::get_native_timings()
+    nx_core::profiler::get_native_timings()
 }

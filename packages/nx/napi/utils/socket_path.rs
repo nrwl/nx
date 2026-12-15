@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::native::utils::socket_path::{self, SocketKind};
+use nx_core::utils::socket_path::{self, SocketKind};
 
 /// One resolved socket location, and everything `daemon/tmp-dir.ts` needs to
 /// explain it. Every user-facing sentence is rendered on the TypeScript side,

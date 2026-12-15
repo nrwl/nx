@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::native::cache::expand_outputs;
+use nx_core::cache::expand_outputs;
 
 #[napi]
 pub fn expand_outputs(directory: PathBuf, entries: Vec<String>) -> anyhow::Result<Vec<String>> {

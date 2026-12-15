@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 
 use napi::bindgen_prelude::External;
 
-use crate::native::db;
-use crate::native::db::connection::NxDbConnection;
+use nx_core::db;
+use nx_core::db::connection::NxDbConnection;
 
 #[napi]
 pub fn connect_to_nx_db(

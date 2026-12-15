@@ -1,4 +1,4 @@
-use crate::native::walker::HARDCODED_IGNORE_PATTERNS;
+use nx_core::walker::HARDCODED_IGNORE_PATTERNS;
 
 /// The same list, for JavaScript callers that walk a tree rather than the
 /// filesystem - `visitNotIgnoredFiles` - so both sides apply one baseline
