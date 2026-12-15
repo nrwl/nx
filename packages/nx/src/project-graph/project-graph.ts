@@ -43,15 +43,18 @@ import {
 import {
   buildProjectGraphNative,
   canBuildProjectGraphNatively,
+  type NativeGraphOutput,
   type NativeGraphPlugins,
 } from './build-project-graph-native';
 import {
   type AnyFileMapCache,
+  type NativeFileMapCache,
   readFileMapCache,
   readNativeFileMapCache,
   readProjectGraphCache,
   readSourceMapsCache,
   writeCache,
+  writeNativeCache,
 } from './nx-deps-cache';
 import {
   getNxPluginCapabilitiesStore,
@@ -162,34 +165,44 @@ export async function buildProjectGraphAndSourceMapsWithoutDaemon() {
   const nxJson = readNxJson();
   refreshWorkspaceContext(workspaceRoot);
 
-  const separatedPlugins = await getPluginsSeparated(nxJson);
+  const separatedPlugins = await getPluginsSeparated(nxJson, workspaceRoot, {
+    prefetchCreateNodes: true,
+  });
   const plugins = separatedPlugins.specifiedPlugins.concat(
     separatedPlugins.defaultPlugins
   );
   const cacheEnabled = process.env.NX_CACHE_PROJECT_GRAPH !== 'false';
 
-  let projectGraph: ProjectGraph;
-  let sourceMaps: ConfigurationSourceMaps;
-  let projectFileMapCache: AnyFileMapCache | null;
-  let errors: ProjectGraphErrorTypes[];
+  let build: {
+    projectGraph: ProjectGraph;
+    readonly sourceMaps: ConfigurationSourceMaps;
+    projectFileMapCache: AnyFileMapCache | null;
+    errors: ProjectGraphErrorTypes[];
+    output?: NativeGraphOutput;
+  };
   if (canBuildProjectGraphNatively(plugins)) {
     performance.mark('build-project-graph-using-project-file-map:start');
-    const build = await buildProjectGraphNative(
+    build = await buildProjectGraphNative(
       separatedPlugins as NativeGraphPlugins,
       nxJson,
       { fileMapCache: cacheEnabled ? readNativeFileMapCache() : null }
     );
     performance.mark('build-project-graph-using-project-file-map:end');
-    ({ projectGraph, sourceMaps, projectFileMapCache, errors } = build);
+    performance.measure(
+      'createProjectGraphAsync >> build-project-graph-using-project-file-map',
+      'build-project-graph-using-project-file-map:start',
+      'build-project-graph-using-project-file-map:end'
+    );
   } else {
-    ({ projectGraph, sourceMaps, projectFileMapCache, errors } =
-      await buildProjectGraphInTs(
-        separatedPlugins,
-        plugins,
-        nxJson,
-        cacheEnabled
-      ));
+    build = await buildProjectGraphInTs(
+      separatedPlugins,
+      plugins,
+      nxJson,
+      cacheEnabled
+    );
   }
+  const { projectGraph, projectFileMapCache, errors } = build;
+  const graphOutput = build.output;
 
   delete global.NX_GRAPH_CREATION;
 
@@ -202,20 +215,30 @@ export async function buildProjectGraphAndSourceMapsWithoutDaemon() {
         plugins.map((plugin) => plugin.capabilities())
       );
     }
-    writeCache(
-      projectFileMapCache,
-      projectGraph,
-      sourceMaps,
-      errors,
-      computedAt
-    );
+    if (graphOutput && errors.length === 0) {
+      await writeNativeCache(
+        graphOutput,
+        projectFileMapCache as NativeFileMapCache | null,
+        computedAt
+      );
+    } else {
+      writeCache(
+        projectFileMapCache,
+        projectGraph,
+        build.sourceMaps,
+        errors,
+        computedAt
+      );
+    }
   }
 
   if (errors.length > 0) {
-    throw new ProjectGraphError(errors, projectGraph, sourceMaps);
-  } else {
-    return { projectGraph, sourceMaps };
+    throw new ProjectGraphError(errors, projectGraph, build.sourceMaps);
   }
+  return build as {
+    projectGraph: ProjectGraph;
+    readonly sourceMaps: ConfigurationSourceMaps;
+  };
 }
 
 async function buildProjectGraphInTs(
@@ -249,6 +272,11 @@ async function buildProjectGraphInTs(
   const { projects, externalNodes, sourceMaps, projectRootMap } =
     configurationResult;
   performance.mark('retrieve-project-configurations:end');
+  performance.measure(
+    'createProjectGraphAsync >> retrieve-project-configurations',
+    'retrieve-project-configurations:start',
+    'retrieve-project-configurations:end'
+  );
 
   performance.mark('retrieve-workspace-files:start');
   const { fileMap, rustReferences } = await retrieveWorkspaceFiles(
@@ -256,6 +284,11 @@ async function buildProjectGraphInTs(
     projectRootMap
   );
   performance.mark('retrieve-workspace-files:end');
+  performance.measure(
+    'createProjectGraphAsync >> retrieve-workspace-files',
+    'retrieve-workspace-files:start',
+    'retrieve-workspace-files:end'
+  );
 
   performance.mark('build-project-graph-using-project-file-map:start');
   let projectGraphError: AggregateProjectGraphError | undefined;
@@ -282,6 +315,11 @@ async function buildProjectGraphInTs(
     }
   }
   performance.mark('build-project-graph-using-project-file-map:end');
+  performance.measure(
+    'createProjectGraphAsync >> build-project-graph-using-project-file-map',
+    'build-project-graph-using-project-file-map:start',
+    'build-project-graph-using-project-file-map:end'
+  );
 
   return {
     projectGraph,
@@ -490,21 +528,6 @@ export async function createProjectGraphAndSourceMapsAsync(
     }
     try {
       const res = await buildProjectGraphAndSourceMapsWithoutDaemon();
-      performance.measure(
-        'createProjectGraphAsync >> retrieve-project-configurations',
-        'retrieve-project-configurations:start',
-        'retrieve-project-configurations:end'
-      );
-      performance.measure(
-        'createProjectGraphAsync >> retrieve-workspace-files',
-        'retrieve-workspace-files:start',
-        'retrieve-workspace-files:end'
-      );
-      performance.measure(
-        'createProjectGraphAsync >> build-project-graph-using-project-file-map',
-        'build-project-graph-using-project-file-map:start',
-        'build-project-graph-using-project-file-map:end'
-      );
       performance.mark('createProjectGraphAsync:end');
       performance.measure('createProjectGraphAsync', {
         start: 'createProjectGraphAsync:start',
