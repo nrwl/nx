@@ -666,11 +666,19 @@ export declare class WorkspaceContext {
    */
   buildProjectGraph(fileMapCachePath?: string | undefined | null, onPluginsReady?: (plugins: GraphPluginInfo[]) => void, onHookSettled?: (settled: GraphHookSettled) => void): Promise<NativeProjectGraphBuild>
   /**
-   * Forgets the last build, so the next one starts from the file map cache
-   * on disk instead of updating it.
+   * Rebuilds the graph whenever this context's files change, reporting
+   * each change and each rebuild to `onStatus`. The first build reads the
+   * file map cache at `fileMapCachePath`, when given.
    */
-  resetProjectGraph(): void
-  /** Stops the engine's plugin workers. */
+  watchProjectGraph(fileMapCachePath: string | undefined | null, onStatus: (status: ProjectGraphStatus) => void): void
+  /** The watched graph for the files as of now, once it is rebuilt. */
+  projectGraph(): Promise<ProjectGraphRevision>
+  /**
+   * Marks the watched graph stale for a change outside the files, such as
+   * the environment plugins run in.
+   */
+  invalidateProjectGraph(): void
+  /** Stops the engine's recompute and plugin workers. */
   disposeProjectGraph(): void
   /**
    * No disk-backed walk enters the workspace data directory or the Nx
@@ -727,7 +735,7 @@ export declare class WorkspaceContext {
   /**
    * Applies changes a caller learned of on its own. Waits through a walk in
    * progress so the answer reflects them. Returns what really changed; the
-   * batch is not published to subscribers.
+   * batch is not published to subscribers, only told to the observer.
    */
   incrementalUpdate(updatedFiles: Array<string>, deletedFiles: Array<string>): ChangeBatch
   updateProjectFiles(projectRootMappings: Record<string, string>, projectFiles: ExternalObject<Record<string, Array<FileData>>>, globalFiles: ExternalObject<Array<FileData>>, updatedFiles: Record<string, string>, deletedFiles: Array<string>): UpdatedWorkspaceFiles
@@ -2214,6 +2222,26 @@ export interface Project {
  * package to the project it loads from.
  */
 export declare function projectGraphForHashing(graph: ExternalObject<DaemonProjectGraph>, executorProjects: Record<string, string>): ExternalObject<HashingProjectGraph>
+
+/**
+ * A watched graph's build. `revision` changes only when the graph is
+ * rebuilt; a change that leaves the files as they were keeps it.
+ */
+export interface ProjectGraphRevision {
+  revision: number
+  build: NativeProjectGraphBuild
+}
+
+/**
+ * Where a watched graph stands: changed and rebuilding, or rebuilt for the
+ * files as of `generation`.
+ */
+export interface ProjectGraphStatus {
+  status: 'pending' | 'updated' | 'failed'
+  generation: number
+  /** Why the build failed, for `failed`. */
+  error?: string
+}
 
 /** Exactly one of `url`, `port` or `command` is set. */
 export interface ReadinessProbeConfig {

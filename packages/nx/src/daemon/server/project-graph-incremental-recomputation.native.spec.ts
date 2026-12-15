@@ -1,3 +1,6 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+
 import { TempFs } from '../../internal-testing-utils/temp-fs';
 
 // See project-graph-incremental-recomputation.spec.ts.
@@ -18,7 +21,7 @@ describe('daemon recomputation through the workspace context engine', () => {
     fs.cleanup();
   });
 
-  it('builds through the engine without loading plugins in JS', async () => {
+  it("serves the engine's revisions, committing each once, without loading plugins in JS", async () => {
     fs.createFilesSync({
       'nx.json': JSON.stringify({}),
       'package.json': JSON.stringify({ name: 'root' }),
@@ -37,44 +40,73 @@ describe('daemon recomputation through the workspace context engine', () => {
       ...(await vi.importActual('../../native')),
       serializeNativeGraph: () => ({ projectGraph: '{}', sourceMaps: '{}' }),
     }));
-    vi.doMock('../../project-graph/nx-deps-cache', async () => ({
-      ...(await vi.importActual('../../project-graph/nx-deps-cache')),
-      writeNativeCache: async () => {},
-    }));
-    const projectGraph = { nodes: {}, dependencies: {}, externalNodes: {} };
-    const builds: Array<string | null> = [];
+    vi.doMock('../../project-graph/nx-deps-cache', async () => {
+      const actual = await vi.importActual<
+        typeof import('../../project-graph/nx-deps-cache')
+      >('../../project-graph/nx-deps-cache');
+      return {
+        ...actual,
+        // Leaves the graph file a persisted cache leaves, so a later request
+        // does not take it for a deleted cache and reset.
+        writeNativeCache: async () => {
+          mkdirSync(dirname(actual.nxProjectGraph), { recursive: true });
+          writeFileSync(actual.nxProjectGraph, '{}');
+        },
+      };
+    });
+    const graph = (name: string) => ({
+      nodes: { [name]: { name, type: 'lib', data: { root: name } } },
+      dependencies: {},
+      externalNodes: {},
+    });
+    let revision = { revision: 1, projectGraph: graph('a') };
+    let onStatus: ((status: unknown) => void) | undefined;
+    const invalidate = vi.fn();
     vi.doMock('../../project-graph/native-project-graph-engine', () => ({
       usesNativeProjectGraphEngine: () => true,
-      resetNativeProjectGraphEngine: () => {},
       disposeNativeProjectGraphEngine: () => {},
-      buildProjectGraphWithEngine: async (fileMapCachePath: string | null) => {
-        builds.push(fileMapCachePath);
-        return {
-          projectGraph,
-          sourceMaps: {},
-          output: {},
-          rustReferences: null,
-          projectFileMapCache: {},
-          state: null,
-          errors: [],
-          capabilities: [],
-        };
+      invalidateNativeProjectGraph: invalidate,
+      watchProjectGraphWithEngine: async (
+        _path: string,
+        status: (status: unknown) => void
+      ) => {
+        onStatus = status;
+        return {};
       },
+      currentProjectGraphFromEngine: async () => ({
+        ...revision,
+        sourceMaps: {},
+        output: {},
+        rustReferences: null,
+        projectFileMapCache: {},
+        errors: [],
+      }),
     }));
 
-    const { getCachedSerializedProjectGraphPromise, invalidateGraphCache } =
-      await import('./project-graph-incremental-recomputation');
-    const { nxFileMap } = await import('../../project-graph/nx-deps-cache');
+    const {
+      getCachedSerializedProjectGraphPromise,
+      invalidateGraphCache,
+      registerProjectGraphRecomputationListener,
+    } = await import('./project-graph-incremental-recomputation');
+    const notified: unknown[] = [];
+    registerProjectGraphRecomputationListener((projectGraph) =>
+      notified.push(projectGraph)
+    );
 
     const first = await getCachedSerializedProjectGraphPromise();
+    // A change that leaves the files as they were keeps the revision.
+    onStatus!({ status: 'updated', generation: 2 });
+    const again = await getCachedSerializedProjectGraphPromise();
+    revision = { revision: 2, projectGraph: graph('b') };
+    onStatus!({ status: 'updated', generation: 3 });
+    const second = await getCachedSerializedProjectGraphPromise();
     invalidateGraphCache();
-    await getCachedSerializedProjectGraphPromise();
 
     expect(first.error).toBeNull();
-    expect(first.projectGraph).toBe(projectGraph);
-    // The engine keeps its last build; the daemon passes only where the
-    // cache on disk is, for the engine's first build.
-    expect(builds).toEqual([nxFileMap, nxFileMap]);
+    expect(again).toBe(first);
+    expect(second.projectGraph).toEqual(graph('b'));
+    expect(notified).toEqual([graph('a'), graph('b')]);
+    expect(invalidate).toHaveBeenCalled();
     expect(getPluginsSeparated).not.toHaveBeenCalled();
   });
 });
