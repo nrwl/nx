@@ -7,7 +7,6 @@ use crate::utils::Normalize;
 use crate::utils::path::escapes_workspace;
 use crate::walker::nx_walker_sync_under;
 
-#[napi]
 pub fn expand_outputs(directory: PathBuf, entries: Vec<String>) -> anyhow::Result<Vec<String>> {
     _expand_outputs(directory, entries)
 }
@@ -148,7 +147,6 @@ fn exists_below_no_link(directory: &Path, path: &str) -> bool {
             .any(|parent| parent.is_symlink())
 }
 
-#[napi]
 /// Statically checks which `paths` would be captured by the given output
 /// `entries`, without touching the file system. Mirrors `expand_outputs`
 /// semantics: entries match themselves and anything nested under them (so a
@@ -359,7 +357,6 @@ pub(crate) fn copied_files(directory: &Path, dir: &str) -> Option<Vec<String>> {
     )
 }
 
-#[napi]
 /// Batch version of get_files_for_outputs that processes multiple output
 /// entries in parallel using Rayon. Each entry is a list of output paths
 /// for a single task.

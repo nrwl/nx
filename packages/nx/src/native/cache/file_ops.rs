@@ -27,7 +27,6 @@ static COPY_POOL: LazyLock<rayon::ThreadPool> = LazyLock::new(|| {
         .expect("failed to build the copy thread pool")
 });
 
-#[napi]
 pub fn remove(src: String) -> anyhow::Result<()> {
     fs_extra::remove_items(&[src]).map_err(|err| match err.kind {
         ErrorKind::Io(err_kind) => anyhow::Error::new(err_kind),
@@ -35,7 +34,6 @@ pub fn remove(src: String) -> anyhow::Result<()> {
     })
 }
 
-#[napi]
 pub fn copy(src: String, dest: String) -> anyhow::Result<i64> {
     _copy(src, dest)
 }
