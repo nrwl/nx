@@ -1,4 +1,4 @@
-use crate::native::tasks::types::{Task, TaskResult};
+use crate::tasks::types::{Task, TaskResult};
 
 use super::{
     app::Focus,

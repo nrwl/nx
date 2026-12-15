@@ -48,7 +48,7 @@ where
             let mut message = String::new();
             ctx.field_format()
                 .format_fields(format::Writer::new(&mut message), event)?;
-            return writer.write_str(&output_warn(&message, ansi, crate::native::terminal::EOL));
+            return writer.write_str(&output_warn(&message, ansi, crate::terminal::EOL));
         }
 
         match level {
@@ -135,14 +135,14 @@ where
 /// - `NX_NATIVE_LOGGING=trace|warn|debug|error|info` - enable all logs for all crates and modules
 /// - `NX_NATIVE_LOGGING=off` - disable all logging
 /// - `NX_NATIVE_LOGGING=nx=trace` - enable all logs for the `nx` (this) crate
-/// - `NX_NATIVE_LOGGING=nx::native::tasks::hashing::hashers::hash_project_files=trace` - enable all logs for the `hash_project_files` module
+/// - `NX_NATIVE_LOGGING=nx_core::tasks::hashing::hashers::hash_project_files=trace` - enable all logs for the `hash_project_files` module
 /// - `NX_NATIVE_LOGGING=[{project_name=project}]` - enable logs that contain the project in its span
 /// NX_NATIVE_FILE_LOGGING acts the same but logs to .nx/workspace-data/nx.log instead of stdout
 ///
 /// Runs once when the native module is loaded, so nothing else has to call it.
 #[module_init]
 fn enable_logger() {
-    crate::native::profiler::init();
+    crate::profiler::init();
     initialize_logger();
 }
 
@@ -231,7 +231,7 @@ fn stdout_filter<S>(directives: Option<String>) -> impl tracing_subscriber::laye
     use tracing_subscriber::filter::{FilterExt, filter_fn};
     let env = directives
         .and_then(|d| EnvFilter::try_new(d).ok())
-        .unwrap_or_else(|| EnvFilter::new("nx::native=info"));
+        .unwrap_or_else(|| EnvFilter::new("nx=info"));
     filter_fn(|meta| *meta.level() <= Level::INFO && from_orchestrator(meta)).or(env)
 }
 
@@ -252,7 +252,7 @@ impl LogWriter {
     fn route(&self, _stderr: bool) -> LogWrite {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            use crate::native::terminal::{LogRoute, log_route};
+            use crate::terminal::{LogRoute, log_route};
             match log_route() {
                 LogRoute::Stdout => {}
                 LogRoute::Queue => return LogWrite::Queue { stderr: _stderr },
@@ -284,7 +284,7 @@ fn output_warn(message: &str, ansi: bool, eol: &str) -> String {
         Some((title, body)) => (title, Some(body)),
         None => (message, None),
     };
-    let title = crate::native::tasks::orchestrator::output::warn_title(title, ansi);
+    let title = crate::tasks::orchestrator::output::warn_title(title, ansi);
     let body = body.map_or(String::new(), |body| {
         format!("{eol}{}", body.replace('\n', eol))
     });
@@ -300,8 +300,8 @@ fn log_ansi(colors: bool, stdout_is_terminal: bool, terminal_owned: bool) -> boo
 fn terminal_owned() -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     return !matches!(
-        crate::native::terminal::log_route(),
-        crate::native::terminal::LogRoute::Stdout
+        crate::terminal::log_route(),
+        crate::terminal::LogRoute::Stdout
     );
     #[cfg(target_arch = "wasm32")]
     false
@@ -311,7 +311,7 @@ fn from_orchestrator(meta: &tracing::Metadata<'_>) -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     return meta
         .target()
-        .starts_with(crate::native::tasks::orchestrator::LOG_TARGET);
+        .starts_with(crate::tasks::orchestrator::LOG_TARGET);
     #[cfg(target_arch = "wasm32")]
     {
         let _ = meta;
@@ -325,7 +325,7 @@ impl std::io::Write for LogWrite {
             LogWrite::Stdout(out) => out.write(buf),
             #[cfg(not(target_arch = "wasm32"))]
             LogWrite::Queue { stderr } => {
-                crate::native::terminal::send(vec![crate::native::terminal::Piece::Text {
+                crate::terminal::send(vec![crate::terminal::Piece::Text {
                     text: buf.to_vec(),
                     stderr: *stderr,
                 }]);
@@ -381,7 +381,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_native_orchestrator_s_logs_join_the_terminal_queue_or_the_tui_s_alone() {
-        use crate::native::terminal::{Owner, Piece, capture};
+        use crate::terminal::{Owner, Piece, capture};
         let _lock = OWNER.lock();
         let logged = |tui: bool| {
             capture::sent(|| {
@@ -390,11 +390,11 @@ mod tests {
                 tracing::subscriber::with_default(
                     tracing_subscriber::registry().with(layer),
                     || {
-                        const ORCHESTRATOR: &str = "nx::native::tasks::orchestrator";
+                        const ORCHESTRATOR: &str = "nx_core::tasks::orchestrator";
                         tracing::warn!(target: ORCHESTRATOR, "careful");
                         tracing::warn!(target: ORCHESTRATOR, "title\n\nbody");
                         tracing::info!(target: ORCHESTRATOR, "hi");
-                        tracing::warn!(target: "nx::native::hasher", "elsewhere");
+                        tracing::warn!(target: "nx_core::hasher", "elsewhere");
                     },
                 );
             })
@@ -403,7 +403,7 @@ mod tests {
             text: text.as_bytes().to_vec(),
             stderr,
         };
-        use crate::native::terminal::EOL;
+        use crate::terminal::EOL;
         assert_eq!(
             logged(false),
             [
@@ -449,17 +449,17 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn nx_native_logging_does_not_silence_the_orchestrator_s_messages() {
-        use crate::native::terminal::{Owner, capture};
+        use crate::terminal::{Owner, capture};
         let _lock = OWNER.lock();
         let sent = capture::sent(|| {
             let _owner = Owner::new(false);
             let layer = stdout_layer(false, false, LogWriter)
                 .with_filter(stdout_filter(Some("false".into())));
             tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
-                const ORCHESTRATOR: &str = "nx::native::tasks::orchestrator";
+                const ORCHESTRATOR: &str = "nx_core::tasks::orchestrator";
                 tracing::info!(target: ORCHESTRATOR, "shown");
                 tracing::debug!(target: ORCHESTRATOR, "debug");
-                tracing::info!(target: "nx::native::hasher", "elsewhere");
+                tracing::info!(target: "nx_core::hasher", "elsewhere");
             });
         });
         assert_eq!(sent.len(), 1, "{sent:?}");

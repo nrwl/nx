@@ -3,9 +3,9 @@ use ratatui::{
     text::Span,
 };
 
-use crate::native::tui::components::tasks_list::TaskStatus;
-use crate::native::tui::lifecycle::BatchStatus;
-use crate::native::tui::theme::THEME;
+use crate::tui::components::tasks_list::TaskStatus;
+use crate::tui::lifecycle::BatchStatus;
+use crate::tui::theme::THEME;
 
 pub(crate) const TICK: &str = "✔";
 pub(crate) const CROSS: &str = "✖";

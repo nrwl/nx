@@ -2,8 +2,8 @@
 //! engine: brace groups, the directory a glob is read from, slash
 //! normalization, and the conversion the engine needs.
 
-use crate::native::glob::glob_group::GlobGroup;
-use crate::native::glob::glob_parser::{literal_segment, parse_glob};
+use crate::glob::glob_group::GlobGroup;
+use crate::glob::glob_parser::{literal_segment, parse_glob};
 use itertools::Itertools;
 use regex::Regex;
 use std::borrow::Cow;

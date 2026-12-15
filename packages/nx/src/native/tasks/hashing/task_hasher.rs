@@ -5,18 +5,18 @@ use std::sync::Arc;
 
 use hashbrown::HashSet;
 
-use crate::native::glob::{normalize_glob, partition_glob};
-use crate::native::{
+use crate::glob::{normalize_glob, partition_glob};
+use crate::{
     hasher::hash,
     project_graph::{hashing::HashingProjectGraph, utils::create_project_root_mappings},
     tasks::types::{HashInstruction, HashPlans, InstructionFlags, InstructionPool, flag},
     types::{NapiDashMap, SharedStr, SharedStrMap},
 };
-use crate::native::{
+use crate::{
     project_graph::utils::ProjectRootMappings,
     tasks::hashing::hashers::{TrackedScopes, hash_cwd, hash_env, hash_runtime},
 };
-use crate::native::{
+use crate::{
     tasks::hashing::hashers::{
         DiskBatch, FilesExpansion, FilesExpansionCache, FolderStateCache, JsonHashResult,
         ProjectFileIndicesCache, ProjectFileSetCache, Source, TrackedBatch, WorkspaceFileIndex,
@@ -876,7 +876,7 @@ impl TaskHasher {
     {
         // Runtime inputs start processes, which only the JS thread can on WASM.
         #[cfg(target_arch = "wasm32")]
-        return crate::native::utils::serve_commands_while(|| {
+        return crate::utils::serve_commands_while(|| {
             self.hash_plans_in_pool(
                 hash_plans,
                 cwd,
@@ -1587,7 +1587,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
-    use crate::native::workspace::ignored_index::IgnoredIndex;
+    use crate::workspace::ignored_index::IgnoredIndex;
 
     fn hasher(workspace_root: &Path, ignored_index: IgnoredIndexReader) -> TaskHasher {
         hasher_tracking(workspace_root, ignored_index, &[])
@@ -1620,7 +1620,7 @@ mod tests {
             .map(|project| {
                 (
                     project.to_string(),
-                    crate::native::project_graph::hashing::Project {
+                    crate::project_graph::hashing::Project {
                         root: format!("libs/{project}"),
                         ..Default::default()
                     },
@@ -1690,7 +1690,7 @@ mod tests {
             .iter()
             .map(|(task, instructions)| (task.as_str(), instructions.clone()))
             .collect();
-        let plans = crate::native::test_utils::hash_plans(&entries);
+        let plans = crate::test_utils::hash_plans(&entries);
         plans.pool.intern(HashInstruction::ignored_files(vec![
             "dist/unread/**".to_string(),
         ]));
@@ -1753,7 +1753,7 @@ mod tests {
         }
         let reader = IgnoredIndexReader::new(Arc::new(IgnoredIndex::new(None)), Arc::new(|| {}));
         let hasher = hasher(temp.path(), reader);
-        let plans = crate::native::test_utils::hash_plans(plans);
+        let plans = crate::test_utils::hash_plans(plans);
         let env = HashMap::new();
         let hashes = hasher
             .hash_plans_impl(
@@ -1780,7 +1780,7 @@ mod tests {
 
     #[test]
     fn batched_disk_hashing_preserves_noncanonical_root_spelling() -> anyhow::Result<()> {
-        use crate::native::test_utils::hash_plans;
+        use crate::test_utils::hash_plans;
 
         let temp = assert_fs::TempDir::new()?;
         let root = temp.path();
@@ -1850,8 +1850,8 @@ mod tests {
     #[test]
     fn a_watched_listing_does_not_answer_for_a_subdirectory_its_walk_skipped() -> anyhow::Result<()>
     {
-        use crate::native::test_utils::hash_plans;
-        use crate::native::workspace::ignored_index::Watch;
+        use crate::test_utils::hash_plans;
+        use crate::workspace::ignored_index::Watch;
 
         let temp = assert_fs::TempDir::new()?;
         let root = temp.path();
@@ -1894,8 +1894,8 @@ mod tests {
 
     #[test]
     fn a_configured_cache_write_never_changes_an_up_front_hash() -> anyhow::Result<()> {
-        use crate::native::test_utils::hash_plans;
-        use crate::native::workspace::ignored_index::Watch;
+        use crate::test_utils::hash_plans;
+        use crate::workspace::ignored_index::Watch;
 
         let temp = assert_fs::TempDir::new()?;
         let root = temp.path();
@@ -1962,8 +1962,8 @@ mod tests {
     #[test]
     fn watched_batches_reuse_listings_up_front_and_read_live_disk_after_tasks() -> anyhow::Result<()>
     {
-        use crate::native::test_utils::hash_plans;
-        use crate::native::workspace::ignored_index::Watch;
+        use crate::test_utils::hash_plans;
+        use crate::workspace::ignored_index::Watch;
 
         let temp = assert_fs::TempDir::new()?;
         let root = temp.path();
@@ -2029,8 +2029,8 @@ mod tests {
 
     #[test]
     fn batched_hashes_and_inputs_observe_each_runs_file_policy() -> anyhow::Result<()> {
-        use crate::native::tasks::hashing::hashers::{hash_project_files, hash_workspace_files};
-        use crate::native::test_utils::hash_plans;
+        use crate::tasks::hashing::hashers::{hash_project_files, hash_workspace_files};
+        use crate::test_utils::hash_plans;
         use std::collections::BTreeSet;
         let temp = assert_fs::TempDir::new()?;
         let root = temp.path();
@@ -2379,7 +2379,7 @@ mod tests {
         }
         let reader = IgnoredIndexReader::new(Arc::new(IgnoredIndex::new(None)), Arc::new(|| {}));
         let hasher = hasher_tracking(temp.path(), reader, files);
-        let plans = crate::native::test_utils::hash_plans(&[("e2e:typecheck", plan)]);
+        let plans = crate::test_utils::hash_plans(&[("e2e:typecheck", plan)]);
         let env = HashMap::new();
         let hashes = hasher
             .hash_plans_impl(
@@ -2690,8 +2690,8 @@ mod tests {
 
     #[test]
     fn repeated_hash_plans_for_reuses_only_needed_tracked_indices() -> anyhow::Result<()> {
-        use crate::native::tasks::hashing::hashers::hash_project_files;
-        use crate::native::test_utils::hash_plans;
+        use crate::tasks::hashing::hashers::hash_project_files;
+        use crate::test_utils::hash_plans;
 
         let temp = assert_fs::TempDir::new()?;
         let reader = IgnoredIndexReader::new(Arc::new(IgnoredIndex::new(None)), Arc::new(|| {}));
@@ -2770,7 +2770,7 @@ mod tests {
 
     #[test]
     fn repeated_hash_plans_reuse_tracked_values_by_pool_id() -> anyhow::Result<()> {
-        use crate::native::test_utils::hash_plans;
+        use crate::test_utils::hash_plans;
 
         let temp = assert_fs::TempDir::new()?;
         let reader = IgnoredIndexReader::new(Arc::new(IgnoredIndex::new(None)), Arc::new(|| {}));

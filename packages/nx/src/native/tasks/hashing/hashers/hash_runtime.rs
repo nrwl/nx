@@ -1,4 +1,4 @@
-use crate::native::hasher::hash;
+use crate::hasher::hash;
 use dashmap::DashMap;
 use nx_child_process::Command;
 use std::collections::HashMap;

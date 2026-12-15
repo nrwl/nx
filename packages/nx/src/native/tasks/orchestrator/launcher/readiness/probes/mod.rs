@@ -17,9 +17,9 @@ use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 #[cfg(unix)]
-use crate::native::pseudo_terminal::process_killer::kill_process_group_and_strays;
+use crate::pseudo_terminal::process_killer::kill_process_group_and_strays;
 #[cfg(windows)]
-use crate::native::pseudo_terminal::process_killer::kill_process_tree_internal;
+use crate::pseudo_terminal::process_killer::kill_process_tree_internal;
 
 const DEFAULT_INTERVAL: Duration = Duration::from_millis(250);
 // Killed processes exit at once; past this, waiting for them would only hang

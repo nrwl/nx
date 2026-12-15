@@ -18,7 +18,7 @@ use super::search_filter::FilterProps;
 use super::task_selection_manager::{
     ScrollMetrics, SelectionEntry, SelectionMode, TaskSection, TaskSelectionManager,
 };
-use crate::native::{
+use crate::{
     tasks::types::{Task, TaskResult},
     tui::{
         action::Action,
@@ -2747,16 +2747,16 @@ impl Component for TasksList {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::tui::app::Focus;
-    use crate::native::tui::lifecycle::RunMode;
+    use crate::tui::app::Focus;
+    use crate::tui::lifecycle::RunMode;
     use hashbrown::HashSet;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
     // Canonical TuiState handle for the list to read/write filter text.
     fn test_tui_state() -> Arc<Mutex<TuiState>> {
-        use crate::native::tasks::types::TaskGraph;
-        use crate::native::tui::config::{TuiCliArgs, TuiConfig};
+        use crate::tasks::types::TaskGraph;
+        use crate::tui::config::{TuiCliArgs, TuiConfig};
         use std::collections::HashMap as StdHashMap;
 
         let cli_args = TuiCliArgs {
@@ -6309,9 +6309,9 @@ mod tests {
     /// verdict shortens before it drops.
     #[test]
     fn readiness_words_follow_the_row_width() {
-        use crate::native::tasks::running_tasks_service::TaskReadiness;
-        use crate::native::tasks::types::{TaskGraph, TaskGraphEdge};
-        use crate::native::tui::config::{TuiCliArgs, TuiConfig};
+        use crate::tasks::running_tasks_service::TaskReadiness;
+        use crate::tasks::types::{TaskGraph, TaskGraphEdge};
+        use crate::tui::config::{TuiCliArgs, TuiConfig};
         use std::collections::HashMap as StdHashMap;
 
         let tasks = vec![

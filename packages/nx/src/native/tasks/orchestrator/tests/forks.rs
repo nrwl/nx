@@ -35,7 +35,7 @@ fn a_forked_executor_is_told_what_to_run_and_its_messages_go_to_the_parent() {
 
 #[test]
 fn a_fork_on_a_pty_has_it_as_its_terminal_and_its_channel_on_fd3() {
-    let _real_pty = crate::native::pseudo_terminal::pseudo_terminal::lock_real_pty();
+    let _real_pty = crate::pseudo_terminal::pseudo_terminal::lock_real_pty();
     let host = run_on(
         FakeHost::default(),
         Arc::default(),
@@ -62,7 +62,7 @@ fn a_fork_on_a_pty_has_it_as_its_terminal_and_its_channel_on_fd3() {
 
 #[test]
 fn nx_exits_with_a_pty_fork_a_signal_ended() {
-    let _real_pty = crate::native::pseudo_terminal::pseudo_terminal::lock_real_pty();
+    let _real_pty = crate::pseudo_terminal::pseudo_terminal::lock_real_pty();
     let host = run_on(
         FakeHost::default(),
         Arc::default(),
@@ -119,7 +119,7 @@ fn a_planned_task_in_an_invocation_loop_is_reported_once_it_has_started() {
 
 #[test]
 fn a_pty_fork_that_cannot_start_fails_with_why() {
-    let _real_pty = crate::native::pseudo_terminal::pseudo_terminal::lock_real_pty();
+    let _real_pty = crate::pseudo_terminal::pseudo_terminal::lock_real_pty();
     let host = run_on(
         FakeHost::default(),
         Arc::default(),

@@ -405,16 +405,16 @@ fn url_skips_the_proxy_for_a_no_proxy_form_reqwest_misses() {
     ] {
         let before = requests.load(Ordering::SeqCst);
         let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--ignored",
-                    "--exact",
-                    "native::tasks::orchestrator::launcher::readiness::probes::tests::url_wait_with_env_proxy",
-                ])
-                .env("READINESS_TEST_URL", "http://app.example.invalid:8080/")
-                .env("HTTP_PROXY", &proxy)
-                .env("NO_PROXY", no_proxy)
-                .status()
-                .unwrap();
+            .args([
+                "--ignored",
+                "--exact",
+                "tasks::orchestrator::launcher::readiness::probes::tests::url_wait_with_env_proxy",
+            ])
+            .env("READINESS_TEST_URL", "http://app.example.invalid:8080/")
+            .env("HTTP_PROXY", &proxy)
+            .env("NO_PROXY", no_proxy)
+            .status()
+            .unwrap();
         assert!(status.success(), "{no_proxy}");
         assert_eq!(
             requests.load(Ordering::SeqCst) > before,
@@ -522,15 +522,15 @@ fn url_trusts_the_roots_node_extra_ca_certs_adds() {
         let before = served.load(Ordering::SeqCst);
         let mut child = std::process::Command::new(std::env::current_exe().unwrap());
         child
-                .args([
-                    "--ignored",
-                    "--exact",
-                    "native::tasks::orchestrator::launcher::readiness::probes::tests::url_wait_with_env_proxy",
-                ])
-                .env("READINESS_TEST_URL", "https://app.example.invalid/")
-                .env("HTTPS_PROXY", &proxy)
-                .env("NO_PROXY", "")
-                .env_remove("NODE_EXTRA_CA_CERTS");
+            .args([
+                "--ignored",
+                "--exact",
+                "tasks::orchestrator::launcher::readiness::probes::tests::url_wait_with_env_proxy",
+            ])
+            .env("READINESS_TEST_URL", "https://app.example.invalid/")
+            .env("HTTPS_PROXY", &proxy)
+            .env("NO_PROXY", "")
+            .env_remove("NODE_EXTRA_CA_CERTS");
         if trusted {
             child.env("NODE_EXTRA_CA_CERTS", ca);
         }
@@ -586,7 +586,7 @@ fn url_cold_client_setup_counts_against_the_timeout() {
         .args([
             "--ignored",
             "--exact",
-            "native::tasks::orchestrator::launcher::readiness::probes::tests::cold_url_wait",
+            "tasks::orchestrator::launcher::readiness::probes::tests::cold_url_wait",
         ])
         .status()
         .unwrap();

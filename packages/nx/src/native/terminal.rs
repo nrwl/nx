@@ -340,7 +340,7 @@ pub(crate) mod capture {
 #[derive(Default)]
 struct Stream {
     #[cfg(not(unix))]
-    carry: crate::native::pseudo_terminal::utf8_carry::Utf8Carry,
+    carry: crate::pseudo_terminal::utf8_carry::Utf8Carry,
 }
 
 /// All of `bytes` to `fd`, waiting while it is full: libuv leaves a stdio pipe
@@ -522,7 +522,7 @@ mod tests {
             .args([
                 "--ignored",
                 "--exact",
-                "native::terminal::tests::queues_then_flushes_then_exits",
+                "terminal::tests::queues_then_flushes_then_exits",
             ])
             .env("TERMINAL_FLUSH_CHILD_TEST", "1")
             .stdout(std::process::Stdio::piped())

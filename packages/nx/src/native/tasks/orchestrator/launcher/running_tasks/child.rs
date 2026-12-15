@@ -15,9 +15,9 @@ use tokio::sync::oneshot;
 
 use super::parallel_tasks::ParallelChild;
 use super::{DRAIN_AFTER_EXIT, RunningTask, Stream, TaskLauncher};
-use crate::native::pseudo_terminal::process_killer::kill_process_tree_graceful;
-use crate::native::pseudo_terminal::utf8_carry::Utf8Carry;
-use crate::native::tasks::orchestrator::output::output_style;
+use crate::pseudo_terminal::process_killer::kill_process_tree_graceful;
+use crate::pseudo_terminal::utf8_carry::Utf8Carry;
+use crate::tasks::orchestrator::output::output_style;
 use nx_child_process::{node_fork, plain_child};
 
 /// A forked child's channel and the message that starts it
@@ -52,12 +52,12 @@ pub(super) fn signal_name(_: i32) -> &'static str {
 /// What JS reads as a child's code. Windows has no signals, and a code Node
 /// reads as unsigned stays signed here.
 #[cfg(windows)]
-pub(in crate::native::tasks::orchestrator) fn signal_to_code(status: &ExitStatus) -> i32 {
+pub(in crate::tasks::orchestrator) fn signal_to_code(status: &ExitStatus) -> i32 {
     status.code().unwrap_or(1)
 }
 
 #[cfg(unix)]
-pub(in crate::native::tasks::orchestrator) fn signal_to_code(status: &ExitStatus) -> i32 {
+pub(in crate::tasks::orchestrator) fn signal_to_code(status: &ExitStatus) -> i32 {
     status
         .code()
         .unwrap_or_else(|| signal_code(status.signal().map_or("null", signal_name)))
@@ -75,7 +75,7 @@ pub(super) fn signal_code(signal: &str) -> i32 {
 }
 
 /// One of a child's output pipes, until it closes
-pub(in crate::native::tasks::orchestrator) struct Pipe<R> {
+pub(in crate::tasks::orchestrator) struct Pipe<R> {
     reader: Option<R>,
     pub carry: Utf8Carry,
     buf: Vec<u8>,
@@ -288,7 +288,7 @@ impl TaskLauncher {
     }
 
     /// Resolves once every output reader has ended
-    pub(in crate::native::tasks::orchestrator) async fn readers_ended(&self) {
+    pub(in crate::tasks::orchestrator) async fn readers_ended(&self) {
         loop {
             let readers = std::mem::take(&mut *self.readers.borrow_mut());
             if readers.is_empty() {

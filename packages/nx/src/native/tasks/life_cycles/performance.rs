@@ -7,9 +7,9 @@ use std::sync::Arc;
 use napi_derive::napi;
 
 use super::{EndedTask, LifeCycle};
-use crate::native::tasks::graph::{EdgeKind, IndexedTaskGraph};
-use crate::native::tasks::task_status::TaskStatus;
-use crate::native::tasks::types::TaskGraphEdge;
+use crate::tasks::graph::{EdgeKind, IndexedTaskGraph};
+use crate::tasks::task_status::TaskStatus;
+use crate::tasks::types::TaskGraphEdge;
 
 /// Gap (ms) still counted as the same pre-dispatch hashing phase
 const PRE_DISPATCH_HASH_GAP: f64 = 1000.0;
@@ -629,9 +629,9 @@ mod tests {
     use serde::Deserialize;
 
     use super::*;
-    use crate::native::tasks::graph::TaskIdx;
-    use crate::native::tasks::types::TaskGraphEdge;
-    use crate::native::tasks::types::{Task, TaskTarget};
+    use crate::tasks::graph::TaskIdx;
+    use crate::tasks::types::TaskGraphEdge;
+    use crate::tasks::types::{Task, TaskTarget};
 
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]

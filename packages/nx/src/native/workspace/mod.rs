@@ -1,5 +1,5 @@
-use crate::native::types::FileData;
-use crate::native::workspace::types::NxWorkspaceFilesExternals;
+use crate::types::FileData;
+use crate::workspace::types::NxWorkspaceFilesExternals;
 use napi::bindgen_prelude::External;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -9,7 +9,7 @@ mod errors;
 mod files_archive;
 mod files_hashing;
 mod glob_hashing;
-pub(in crate::native) mod ignored_dotenv;
+pub(crate) mod ignored_dotenv;
 pub mod ignored_index;
 pub mod outputs_tracking;
 pub mod shebang;

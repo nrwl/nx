@@ -5,15 +5,15 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use super::{CoreContext, CoreOutcome, dirname, read_json, to_value, typed};
-use crate::native::config::project::{ProjectMetadata, TargetConfiguration};
-use crate::native::project_graph::configuration::target_defaults::{
+use crate::config::project::{ProjectMetadata, TargetConfiguration};
+use crate::project_graph::configuration::target_defaults::{
     TargetDefaultsLookup, read_target_defaults_for_target,
 };
-use crate::native::project_graph::configuration::target_merging::{
+use crate::project_graph::configuration::target_merging::{
     merge_metadata, merge_target_configurations,
 };
-use crate::native::project_graph::configuration::utils::is_truthy;
-use crate::native::project_graph::configuration::value::{Object, Value, js_insert};
+use crate::project_graph::configuration::utils::is_truthy;
+use crate::project_graph::configuration::value::{Object, Value, js_insert};
 
 pub const NAME: &str = "nx/core/package-json";
 
@@ -79,7 +79,7 @@ fn in_package_json_workspaces(environment: &PackageJsonEnvironment, path: &str) 
 /// `minimatch`, through the glob engine the rest of the graph build uses.
 /// Unlike minimatch, a wildcard matches a leading `.`.
 fn glob_match(pattern: &str, path: &str) -> bool {
-    crate::native::glob::build_glob_set(&[pattern]).is_ok_and(|glob| glob.is_match(path))
+    crate::glob::build_glob_set(&[pattern]).is_ok_and(|glob| glob.is_match(path))
 }
 
 /// `createNodeFromPackageJson` without a cache.
@@ -87,7 +87,7 @@ fn create_node(
     context: &CoreContext,
     file: &str,
     in_workspaces: bool,
-) -> Result<crate::native::plugins::public_api::CreateNodesResult, String> {
+) -> Result<crate::plugins::public_api::CreateNodesResult, String> {
     let Value::Object(mut json) = read_json(&context.workspace_root.join(file), file)? else {
         return Err(format!("{file} is not an object"));
     };

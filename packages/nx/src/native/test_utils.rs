@@ -3,9 +3,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::native::config::project::TaskUltracacheSettings;
-use crate::native::project_graph::hashing::{HashingProjectGraph, Project};
-use crate::native::tasks::types::{
+use crate::config::project::TaskUltracacheSettings;
+use crate::project_graph::hashing::{HashingProjectGraph, Project};
+use crate::tasks::types::{
     HashInstruction, HashPlans, InstructionPool, Task, TaskGraph, TaskGraphEdge, TaskTarget,
 };
 
@@ -66,7 +66,7 @@ pub(crate) fn hash_plans(entries: &[(&str, Vec<HashInstruction>)]) -> HashPlans 
                 let ids = instructions.iter().map(|i| pool.intern(i.clone()));
                 (
                     task.to_string(),
-                    crate::native::tasks::hashing::plan::Plan::from_ids(ids, &pool),
+                    crate::tasks::hashing::plan::Plan::from_ids(ids, &pool),
                 )
             })
             .collect(),
@@ -132,7 +132,7 @@ pub(crate) fn ultracache_configurations(
     entries: &[(&str, &[&str])],
 ) -> (
     tempfile::TempDir,
-    crate::native::ultracache::UltracacheConfigurations,
+    crate::ultracache::UltracacheConfigurations,
 ) {
     ultracache_configurations_imported(entries, UltracacheImport::Json(None))
 }
@@ -153,17 +153,15 @@ pub(crate) fn ultracache_configurations_imported(
     import: UltracacheImport,
 ) -> (
     tempfile::TempDir,
-    crate::native::ultracache::UltracacheConfigurations,
+    crate::ultracache::UltracacheConfigurations,
 ) {
-    use crate::native::ultracache::{
-        UltracacheConfigurationImportOptions, UltracacheConfigurationStore,
-    };
+    use crate::ultracache::{UltracacheConfigurationImportOptions, UltracacheConfigurationStore};
     use napi::bindgen_prelude::External;
     use sha2::{Digest, Sha256};
     use std::sync::Mutex;
 
     let dir = tempfile::tempdir().unwrap();
-    let db = crate::native::db::initialize::initialize_db(&dir.path().join("test.db")).unwrap();
+    let db = crate::db::initialize::initialize_db(&dir.path().join("test.db")).unwrap();
     let store =
         UltracacheConfigurationStore::new(&External::new(Arc::new(Mutex::new(db)))).unwrap();
     let commit = "c".repeat(40);

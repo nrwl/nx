@@ -57,7 +57,7 @@ pub fn get_machine_id() -> String {
                         .ok()
                         .filter(|id| !id.is_empty())
                         .or_else(machine_id_from_command),
-                    || crate::native::utils::host_name().map(String::from),
+                    || crate::utils::host_name().map(String::from),
                 )
             })
             .clone()
@@ -85,7 +85,7 @@ fn machine_id_from_command() -> Option<String> {
             .filter(|output| output.success())?;
         String::from_utf8(output.stdout).ok()
     };
-    match crate::native::utils::host_platform()? {
+    match crate::utils::host_platform()? {
         "darwin" => ioreg_uuid(&stdout(Command::new("ioreg").args(IOREG_ARGS))?),
         "win32" => reg_machine_guid(&stdout(Command::new("reg").args(REG_ARGS))?),
         _ => None,

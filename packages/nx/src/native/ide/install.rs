@@ -1,5 +1,5 @@
-use crate::native::ide::detection::{SupportedEditor, get_current_editor};
-use crate::native::utils::command::create_command;
+use crate::ide::detection::{SupportedEditor, get_current_editor};
+use crate::utils::command::create_command;
 use napi::Error;
 use tracing::{debug, trace};
 

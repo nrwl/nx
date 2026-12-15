@@ -5,12 +5,12 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
-use crate::native::tasks::running_tasks_service::TaskReadiness;
-use crate::native::tasks::task_history::NxTaskHistory;
+use crate::tasks::running_tasks_service::TaskReadiness;
+use crate::tasks::task_history::NxTaskHistory;
 
 use super::batch_graph::BatchGraph;
 use super::graph::{EdgeKind, IndexedTaskGraph, PerTask, RemainingGraph, TaskIdx};
-use crate::native::tasks::types::Task;
+use crate::tasks::types::Task;
 
 #[cfg(test)]
 mod tests;

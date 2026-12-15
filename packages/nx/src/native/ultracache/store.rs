@@ -15,8 +15,8 @@ use super::{
     UltracacheConfigurationImportOptions, UltracacheConfigurationResolution,
     UltracacheConfigurations, files,
 };
-use crate::native::db::connection::NxDbConnection;
-use crate::native::utils::time::current_timestamp_millis;
+use crate::db::connection::NxDbConnection;
+use crate::utils::time::current_timestamp_millis;
 
 pub type Db = Arc<Mutex<NxDbConnection>>;
 
@@ -236,7 +236,7 @@ impl UltracacheConfigurationStore {
         set: CompactSet,
         manifest_sha: Option<&str>,
     ) -> napi::Result<UltracacheConfigurations, String> {
-        let start = crate::native::profiler::start();
+        let start = crate::profiler::start();
         let tasks = set.tasks.len() as u32;
         // A page can also describe recorded outputs and other tasks in the workspace.
         // Persist only the strings this snapshot needs for hashing.
@@ -299,7 +299,7 @@ impl UltracacheConfigurationStore {
             }
             Ok((version, fetched_at))
         }).map_err(|err| napi::Error::new("WRITE_FAILED".into(), err.to_string()))?;
-        crate::native::profiler::record("ultracache::publish", start);
+        crate::profiler::record("ultracache::publish", start);
         Ok(UltracacheConfigurations::new(
             UltracacheConfigurationResolution {
                 requested_commit: commit,

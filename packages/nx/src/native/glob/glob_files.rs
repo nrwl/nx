@@ -1,8 +1,8 @@
 use rayon::prelude::*;
 use std::sync::Arc;
 
-use crate::native::glob::{NxGlobSet, build_glob_set};
-use crate::native::types::FileData;
+use crate::glob::{NxGlobSet, build_glob_set};
+use crate::types::FileData;
 
 /// Get workspace config files based on provided globs
 pub fn glob_files(

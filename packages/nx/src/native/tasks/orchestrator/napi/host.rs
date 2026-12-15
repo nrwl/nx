@@ -77,7 +77,7 @@ impl Host for TsfnHost {
         payload: Value,
     ) -> LocalBoxFuture<'_, anyhow::Result<Value>> {
         async move {
-            let start = crate::native::profiler::start();
+            let start = crate::profiler::start();
             let promise = self
                 .call
                 .call_async(HostCall {
@@ -88,7 +88,7 @@ impl Host for TsfnHost {
                 .map_err(|e| anyhow::anyhow!("{}", e.reason))?;
             let result = promise.await.map_err(|e| anyhow::anyhow!("{}", e.reason));
             if start.is_some() {
-                crate::native::profiler::record(&format!("orchestrator:host:{kind}"), start);
+                crate::profiler::record(&format!("orchestrator:host:{kind}"), start);
             }
             result
         }

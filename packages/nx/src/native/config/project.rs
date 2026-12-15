@@ -15,11 +15,11 @@ use super::tolerant::{
     list_from_authored, place, spread_object, tolerant_deserialize, tolerant_object,
 };
 use super::ts_types::{MaybeAbsent, StringOrNumber, StringOrStrings, True, TrueOr};
-use crate::native::ipc::js;
-use crate::native::ipc::serde_value::to_value;
-use crate::native::ipc::value::{DaemonValue, JsReader, type_of};
-use crate::native::project_graph::configuration::utils::{is_truthy, js_to_string};
-use crate::native::project_graph::configuration::value::js_insert;
+use crate::ipc::js;
+use crate::ipc::serde_value::to_value;
+use crate::ipc::value::{DaemonValue, JsReader, type_of};
+use crate::project_graph::configuration::utils::{is_truthy, js_to_string};
+use crate::project_graph::configuration::value::js_insert;
 
 /// A `"..."` key, with the keys authored before and after it.
 /// A key's position relative to the spread decides which side of a merge

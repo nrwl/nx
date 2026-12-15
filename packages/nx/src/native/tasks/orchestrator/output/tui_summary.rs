@@ -13,9 +13,9 @@ use super::{
     self as output, CROSS, ELLIPSIS, EXTENDED_LEFT_PAD, FAILED_TO_PRINT, LEFT_PAD, NEXT_TRACK, Out,
     OutputResult, OutputTask, SPACER, SQUARE, TICK, parse_status,
 };
-use crate::native::tasks::task_status::TaskStatus;
-use crate::native::terminal::{self, EOL};
-use crate::native::tui::components::tasks_list;
+use crate::tasks::task_status::TaskStatus;
+use crate::terminal::{self, EOL};
+use crate::tui::components::tasks_list;
 
 /// Tasks the orchestrator marks stopped or skipped, and the output the TUI
 /// shows, from other threads; the summary applies them before its next call,
@@ -610,7 +610,7 @@ impl TuiSummary {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::terminal::Piece;
+    use crate::terminal::Piece;
 
     fn tasks(ids: &[&str]) -> Vec<OutputTask> {
         ids.iter()

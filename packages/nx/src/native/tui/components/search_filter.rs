@@ -22,7 +22,7 @@ use ratatui::{
 };
 
 use super::nx_paragraph::NxParagraph;
-use crate::native::tui::theme::THEME;
+use crate::tui::theme::THEME;
 
 /// The whole-row input display for a session that is being typed.
 pub struct SearchFilterInput<'a> {

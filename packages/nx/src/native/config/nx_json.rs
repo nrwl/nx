@@ -8,10 +8,10 @@ use super::tolerant::{Object, TolerantObject, place_by_serde, spread_object, tol
 use super::ts_types::{
     BooleanOr, False, MaybeAbsent, StringOrFalse, StringOrNumber, StringOrStrings, TrueOr,
 };
-use crate::native::ipc::serde_value::from_value;
-use crate::native::ipc::value::DaemonValue;
-use crate::native::project_graph::configuration::utils::{is_truthy, js_to_string};
-use crate::native::project_graph::configuration::value::spread_entries;
+use crate::ipc::serde_value::from_value;
+use crate::ipc::value::DaemonValue;
+use crate::project_graph::configuration::utils::{is_truthy, js_to_string};
+use crate::project_graph::configuration::value::spread_entries;
 
 /// The `'*'` literal in `ImplicitDependencyEntry` in config/nx-json.ts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -881,7 +881,7 @@ impl<'de> Deserialize<'de> for NxJsonConfiguration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::config::ts_types::BoolLiteral;
+    use crate::config::ts_types::BoolLiteral;
     use serde_json::{Value, json};
 
     fn round_trip(json: Value) -> NxJsonConfiguration {

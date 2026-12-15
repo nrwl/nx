@@ -11,8 +11,8 @@ use std::sync::Arc;
 use super::implicit_dependencies::implicitly_touched_projects;
 use super::project_glob_changes::projects_from_project_glob_changes;
 use super::touched_projects::touched_projects;
-use crate::native::project_graph::hashing::HashingProjectGraph;
-use crate::native::types::NxJson;
+use crate::project_graph::hashing::HashingProjectGraph;
+use crate::types::NxJson;
 
 /// A locator implemented in JavaScript, called once per run with the changed paths.
 ///

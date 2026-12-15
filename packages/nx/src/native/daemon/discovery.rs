@@ -4,7 +4,7 @@ use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
 use super::error::{ConnectFailure, DaemonClientError, Result};
-use crate::native::ipc::connection::Connection;
+use crate::ipc::connection::Connection;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -74,7 +74,7 @@ pub async fn dial(socket_path: &Path) -> Result<Connection> {
 
 #[cfg(unix)]
 fn judge_socket_dir(socket_path: &Path) -> Result<()> {
-    use crate::native::utils::owned_dir::{
+    use crate::utils::owned_dir::{
         DirRefusal, describe_refusal, is_owned_private_dir, is_safe_ancestry,
     };
 

@@ -21,18 +21,18 @@ use super::messages::{
     CreateNodesResults, EnvMutations, MaybeStubbedPostTasksExecutionContext,
     PluginWorkerLoadPayload, PluginWorkerLoadResult,
 };
-use crate::native::config::nx_json::PluginConfiguration;
-use crate::native::daemon::messages::EmitLog;
-use crate::native::ipc::framing::max_message_size;
-use crate::native::ipc::js::Js;
-use crate::native::ipc::relayed::Relayed;
-use crate::native::ipc::value::DaemonValue;
-use crate::native::plugins::public_api::{
+use crate::config::nx_json::PluginConfiguration;
+use crate::daemon::messages::EmitLog;
+use crate::ipc::framing::max_message_size;
+use crate::ipc::js::Js;
+use crate::ipc::relayed::Relayed;
+use crate::ipc::value::DaemonValue;
+use crate::plugins::public_api::{
     CreateDependenciesContext, CreateMetadataContext, CreateNodesContext, PreTasksExecutionContext,
     ProjectsMetadata, RawProjectGraphDependency,
 };
-use crate::native::project_graph::ProjectGraph;
-use crate::native::utils::socket_path::PluginSocketDir;
+use crate::project_graph::ProjectGraph;
+use crate::utils::socket_path::PluginSocketDir;
 
 // Long enough to bridge two hook calls of one command, such as resolving a
 // local plugin and then building the graph.

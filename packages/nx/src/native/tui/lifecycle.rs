@@ -11,12 +11,10 @@ use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Status, bindgen_prelude::Unknown};
 
 #[cfg(not(test))]
-use crate::native::ide::nx_console::messaging::NxConsoleMessageConnection;
-use crate::native::pseudo_terminal::pseudo_terminal::{
-    MasterArc, ParserArc, PtyHandles, WriterArc,
-};
-use crate::native::tasks::running_tasks_service::TaskReadiness;
-use crate::native::tasks::types::{Task, TaskGraph, TaskResult};
+use crate::ide::nx_console::messaging::NxConsoleMessageConnection;
+use crate::pseudo_terminal::pseudo_terminal::{MasterArc, ParserArc, PtyHandles, WriterArc};
+use crate::tasks::running_tasks_service::TaskReadiness;
+use crate::tasks::types::{Task, TaskGraph, TaskResult};
 
 #[cfg(not(test))]
 use super::action::Action;
@@ -342,7 +340,7 @@ pub struct AppLifeCycle {
     app: SharedAppInstance,
     workspace_root: Arc<String>,
     /// The native orchestrator's summary, which hears what the TUI shows
-    summary: Option<crate::native::tasks::orchestrator::output::tui_summary::SummaryStatuses>,
+    summary: Option<crate::tasks::orchestrator::output::tui_summary::SummaryStatuses>,
 }
 
 impl std::fmt::Debug for AppLifeCycle {
@@ -354,7 +352,7 @@ impl std::fmt::Debug for AppLifeCycle {
 impl AppLifeCycle {
     pub(crate) fn with_summary(
         mut self,
-        summary: Option<crate::native::tasks::orchestrator::output::tui_summary::SummaryStatuses>,
+        summary: Option<crate::tasks::orchestrator::output::tui_summary::SummaryStatuses>,
     ) -> Self {
         self.summary = summary;
         self
@@ -363,7 +361,7 @@ impl AppLifeCycle {
     /// What hears a pty's output, which reaches the TUI on its own
     pub(crate) fn summary(
         &self,
-    ) -> Option<crate::native::tasks::orchestrator::output::tui_summary::SummaryStatuses> {
+    ) -> Option<crate::tasks::orchestrator::output::tui_summary::SummaryStatuses> {
         self.summary.clone()
     }
 

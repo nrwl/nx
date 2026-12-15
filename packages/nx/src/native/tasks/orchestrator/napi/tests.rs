@@ -1,6 +1,6 @@
 use super::*;
-use crate::native::project_graph::hashing::{Project, Target};
-use crate::native::tasks::types::TaskTarget;
+use crate::project_graph::hashing::{Project, Target};
+use crate::tasks::types::TaskTarget;
 
 fn task(id: &str, continuous: bool) -> Task {
     let (project, target) = id.split_once(':').unwrap();

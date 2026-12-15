@@ -127,7 +127,7 @@ fn assert_cannot_run(host: &FakeHost, reason: &str) {
 
 /// `serve` alone in the graph, so it is the last task and gets a pty
 fn run_server_on_pty(host: FakeHost) -> Rc<FakeHost> {
-    let _real_pty = crate::native::pseudo_terminal::pseudo_terminal::lock_real_pty();
+    let _real_pty = crate::pseudo_terminal::pseudo_terminal::lock_real_pty();
     let (host, o) = orchestrator_with(
         host,
         Arc::default(),
@@ -155,7 +155,7 @@ fn run_initiating_server(
     pty: bool,
     during: impl AsyncFnOnce(&Rc<FakeHost>, &Rc<Orchestrator>),
 ) -> Rc<FakeHost> {
-    let _real_pty = pty.then(crate::native::pseudo_terminal::pseudo_terminal::lock_real_pty);
+    let _real_pty = pty.then(crate::pseudo_terminal::pseudo_terminal::lock_real_pty);
     let (host, o) = orchestrator_with(
         host,
         Arc::default(),

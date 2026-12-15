@@ -6,9 +6,9 @@ use napi_derive::napi;
 
 use super::host::{Host, HostCalls, StatusUpdate};
 use super::life_cycle::{Hook, LifeCycle, Printed, TasksEnded, heard};
-use crate::native::tasks::running_tasks_service::TaskReadiness;
-use crate::native::tasks::types::{Task, TaskGraph, TaskResult as LifeCycleTaskResult};
-use crate::native::tui::lifecycle::{AppLifeCycle, RunMode, TuiCliArgs, TuiConfig};
+use crate::tasks::running_tasks_service::TaskReadiness;
+use crate::tasks::types::{Task, TaskGraph, TaskResult as LifeCycleTaskResult};
+use crate::tui::lifecycle::{AppLifeCycle, RunMode, TuiCliArgs, TuiConfig};
 
 /// What the native orchestrator needs to make the run's TUI
 #[napi(object)]
@@ -126,7 +126,7 @@ impl LifeCycle for TuiLifeCycle {
     fn end_command<'a>(
         &'a self,
         _batch_logs: &'a [(String, String)],
-        _ended: &'a mut Option<crate::native::tasks::life_cycles::CommandEnd>,
+        _ended: &'a mut Option<crate::tasks::life_cycles::CommandEnd>,
     ) -> Hook<'a> {
         async move {
             let summary = HostCalls(&*self.host).exit_summary().await;
@@ -192,7 +192,7 @@ impl LifeCycle for TuiLifeCycle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::tasks::types::{Task, TaskGraphEdge, TaskTarget};
+    use crate::tasks::types::{Task, TaskGraphEdge, TaskTarget};
 
     fn graph(ids: &[&str], continuous: &[(&str, &str)]) -> TaskGraph {
         TaskGraph {

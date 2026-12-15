@@ -27,11 +27,11 @@ use super::launcher::IsolatedPluginLauncher;
 use super::lifecycle::{PluginHook, PluginPhase};
 use super::messages::PluginWorkerLoadPayload;
 use super::messages::{CreateNodesResults, EnvMutations, MaybeStubbedPostTasksExecutionContext};
-use crate::native::daemon::messages::EmitLogLevel;
-use crate::native::ipc::framing::{read_frame, write_frame};
-use crate::native::ipc::message_pack;
-use crate::native::ipc::value::DaemonValue;
-use crate::native::plugins::public_api::{
+use crate::daemon::messages::EmitLogLevel;
+use crate::ipc::framing::{read_frame, write_frame};
+use crate::ipc::message_pack;
+use crate::ipc::value::DaemonValue;
+use crate::plugins::public_api::{
     CreateNodesContext, PostTasksExecutionContext, PreTasksExecutionContext,
 };
 

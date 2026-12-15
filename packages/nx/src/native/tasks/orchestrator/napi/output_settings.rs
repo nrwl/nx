@@ -46,7 +46,7 @@ pub fn create_output(
 }
 
 /// `createOutput`, with `isLogGroupingEnabled()`
-pub(in crate::native::tasks::orchestrator) fn build_output(
+pub(in crate::tasks::orchestrator) fn build_output(
     settings: OutputSettings,
     grouping: bool,
 ) -> napi::Result<Either3<TerminalOutput, DynamicOutput, TuiSummary>> {

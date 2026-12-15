@@ -1,5 +1,5 @@
-use crate::native::config::dir::get_user_config_dir;
-use crate::native::utils::json::{JsonResult, read_json_file};
+use crate::config::dir::get_user_config_dir;
+use crate::utils::json::{JsonResult, read_json_file};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;

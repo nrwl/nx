@@ -14,8 +14,8 @@ use super::dynamic::DynamicOutput;
 use super::static_output::TerminalOutput;
 use super::test_colors;
 use super::tui_summary::TuiSummary;
-use crate::native::terminal::{Lines, capture};
-use crate::native::tui::components::tasks_list::TaskStatus as TuiTaskStatus;
+use crate::terminal::{Lines, capture};
+use crate::tui::components::tasks_list::TaskStatus as TuiTaskStatus;
 
 #[derive(Deserialize)]
 struct Call {

@@ -2,7 +2,7 @@
 //! createNodes, merging project configurations, workspace files and graph
 //! assembly, with plugin results never leaving Rust.
 
-use crate::native::profiler;
+use crate::profiler;
 use futures::future::BoxFuture;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -12,22 +12,22 @@ use super::{
     AssembleInput, GraphError, GraphPlugin, OnHookSettled, assemble_project_graph,
     file_map_from_workspace,
 };
-use crate::native::config::nx_json::NxJsonConfiguration;
-use crate::native::config::project::ProjectConfiguration;
-use crate::native::project_graph::ProjectGraph;
-use crate::native::project_graph::configuration::create_nodes::{
+use crate::config::nx_json::NxJsonConfiguration;
+use crate::config::project::ProjectConfiguration;
+use crate::project_graph::ProjectGraph;
+use crate::project_graph::configuration::create_nodes::{
     CreateNodesResultEntry, NodesPluginRun, run_create_nodes,
 };
-use crate::native::project_graph::configuration::merge::{
+use crate::project_graph::configuration::merge::{
     ConfigurationError, executor_lookup_projects, executors_to_resolve,
     finish_project_configurations, merge_create_nodes_results,
 };
-use crate::native::project_graph::configuration::source_maps::ConfigurationSourceMaps;
-use crate::native::types::FileData;
-use crate::native::workspace::context::WorkspaceContext;
-use crate::native::workspace::ignored_index::IgnoredIndexReader;
-use crate::native::workspace::types::ProjectFiles;
-use crate::native::workspace::workspace_files::get_files;
+use crate::project_graph::configuration::source_maps::ConfigurationSourceMaps;
+use crate::types::FileData;
+use crate::workspace::context::WorkspaceContext;
+use crate::workspace::ignored_index::IgnoredIndexReader;
+use crate::workspace::types::ProjectFiles;
+use crate::workspace::workspace_files::get_files;
 use indexmap::IndexMap;
 
 pub struct PipelinePlugin {

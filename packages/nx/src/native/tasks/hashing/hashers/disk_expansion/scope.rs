@@ -10,7 +10,7 @@ use anyhow::Result;
 
 use super::entries::Positive;
 use super::expansion::parse_group;
-use crate::native::utils::path::parent_dirs;
+use crate::utils::path::parent_dirs;
 
 /// The project roots a group needs to decide ownership: each scoped entry's
 /// owner and every root nested below where it is read from.

@@ -6,10 +6,10 @@ use std::rc::Rc;
 use futures::FutureExt;
 
 use super::{CLOSE_AFTER_KILL, DRAIN_AFTER_EXIT, PlannedLaunch, TaskLauncher, uses_pty};
-use crate::native::tasks::graph::TaskIdx;
-use crate::native::tasks::orchestrator::command_planning::{CommandsPlan, TaskPlan};
-use crate::native::tasks::orchestrator::host::RunOutcome;
-use crate::native::tasks::orchestrator::output::output_style::Prefixer;
+use crate::tasks::graph::TaskIdx;
+use crate::tasks::orchestrator::command_planning::{CommandsPlan, TaskPlan};
+use crate::tasks::orchestrator::host::RunOutcome;
+use crate::tasks::orchestrator::output::output_style::Prefixer;
 
 mod batch_worker;
 pub use batch_worker::BatchWorker;
@@ -22,8 +22,8 @@ mod pty;
 mod running_task;
 mod serial_tasks;
 mod shared_task;
-pub(in crate::native::tasks::orchestrator) use native_task::JsHandle;
-pub(in crate::native::tasks::orchestrator) use running_task::RunningTask;
+pub(in crate::tasks::orchestrator) use native_task::JsHandle;
+pub(in crate::tasks::orchestrator) use running_task::RunningTask;
 use running_task::{Ended, Forwarded};
 pub use shared_task::RunningTasksTable;
 
@@ -64,7 +64,7 @@ impl TaskLauncher {
     /// A planned task's `RunningTask`, as JS's `runTask` returns. Its run
     /// starts once its results are awaited, so a caller that watches or kills
     /// it first misses nothing.
-    pub(in crate::native::tasks::orchestrator) fn launch(
+    pub(in crate::tasks::orchestrator) fn launch(
         self: &Rc<Self>,
         task: TaskIdx,
         planned: PlannedLaunch,

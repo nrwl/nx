@@ -6,9 +6,9 @@ use napi::bindgen_prelude::External;
 use rayon::prelude::*;
 use tracing::trace;
 
-use crate::native::types::FileData;
-use crate::native::workspace::ignored_index::IgnoredIndexReader;
-use crate::native::workspace::types::{FileLocation, NxWorkspaceFiles, NxWorkspaceFilesExternals};
+use crate::types::FileData;
+use crate::workspace::ignored_index::IgnoredIndexReader;
+use crate::workspace::types::{FileLocation, NxWorkspaceFiles, NxWorkspaceFilesExternals};
 
 pub(crate) fn get_files(
     project_root_map: HashMap<String, String>,

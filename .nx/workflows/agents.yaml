@@ -6,7 +6,7 @@ common-env-vars: &common-env-vars
   GIT_COMMITTER_EMAIL: test@users.noreply.github.com
   GIT_COMMITTER_NAME: Test
   SELECTED_PM: 'pnpm'
-  NX_NATIVE_LOGGING: 'nx::native::db'
+  NX_NATIVE_LOGGING: 'nx_core::db'
   # The release profile enables incremental compilation for local dev (see the
   # root Cargo.toml). Agents build each task once from a cold cache, so
   # incremental buys nothing here and only inflates the cargo cache.

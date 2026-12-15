@@ -14,10 +14,10 @@ use super::target_merging::{
 };
 use super::utils::{NX_SPREAD_TOKEN, is_truthy};
 use super::value::{Object, Value, is_typeof_object, js_insert};
-use crate::native::config::project::{
+use crate::config::project::{
     ProjectConfiguration, TargetConfiguration, TargetUltracacheSettings, project_name,
 };
-use crate::native::config::tolerant::TolerantObject;
+use crate::config::tolerant::TolerantObject;
 
 pub use git_worktrees::{WorktreeConflictAdvice, analyze_worktree_conflicts};
 

@@ -10,9 +10,9 @@ use rayon::prelude::*;
 use walkdir::WalkDir;
 
 use super::context::Files;
-use crate::native::glob::build_glob_set;
-use crate::native::hasher::hash_file_path;
-use crate::native::walker::HARDCODED_IGNORE_PATTERNS;
+use crate::glob::build_glob_set;
+use crate::hasher::hash_file_path;
+use crate::walker::HARDCODED_IGNORE_PATTERNS;
 
 /// How many directories a `.<id>.env` name may span. Any dot-directory could
 /// start one, so this keeps the search out of the depths of `.venv` or `.next`.
@@ -22,7 +22,7 @@ const MAX_SUFFIXED_DIRS: usize = 3;
 /// `.<id>.env`. An id can hold `/`, which nests the file under a directory
 /// named `.env.<id>` or `.<id>`. As in `classifyDotEnvChanges`, only names
 /// below the workspace root nest.
-pub(in crate::native) fn is_dotenv_path(path: &Path) -> bool {
+pub(crate) fn is_dotenv_path(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
         return false;
     };

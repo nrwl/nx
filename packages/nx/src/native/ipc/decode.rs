@@ -188,8 +188,8 @@ impl<'de, S: Sink> Visitor<'de> for SinkVisitor<'_, S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::ipc::message_pack::{deserialize, encode};
-    use crate::native::ipc::value::DaemonValue;
+    use crate::ipc::message_pack::{deserialize, encode};
+    use crate::ipc::value::DaemonValue;
     use indexmap::IndexMap;
 
     /// Builds a `DaemonValue`, so the JS driver can be checked against the

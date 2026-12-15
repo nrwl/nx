@@ -55,7 +55,7 @@ fn make_cache_entry(base: &Path, group: u32, sub: u32, leaf: u32) -> (PathBuf, S
     (base.to_path_buf(), relative)
 }
 
-const LOREM_MD: &str = include_str!("../../../benchmarks/lorem.md");
+const LOREM_MD: &str = include_str!("../../../../../benchmarks/lorem.md");
 
 fn bench_restore(c: &mut Criterion) {
     let mut group = c.benchmark_group("cache_restore");

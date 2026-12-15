@@ -8,8 +8,8 @@ use std::path::Path;
 use napi_derive::napi;
 
 use super::{CROSS, Out, OutputResult, OutputTask, parse_status};
-use crate::native::tasks::task_status::TaskStatus;
-use crate::native::terminal;
+use crate::tasks::task_status::TaskStatus;
+use crate::terminal;
 
 #[napi(object)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
@@ -527,7 +527,7 @@ impl TerminalOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::terminal::{EOL, Piece};
+    use crate::terminal::{EOL, Piece};
 
     fn output(style: &str, ids: &[&str]) -> TerminalOutput {
         TerminalOutput::new(TerminalOutputOptions {

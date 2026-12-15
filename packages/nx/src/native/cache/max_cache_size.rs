@@ -88,7 +88,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn resolves_nx_json_s_value_as_resolve_max_cache_size_does() {
-        use crate::native::cache::cache::resolve_max_cache_size;
+        use crate::cache::cache::resolve_max_cache_size;
         use serde_json::json;
         if std::env::var_os("NX_MAX_CACHE_SIZE").is_some() {
             return;

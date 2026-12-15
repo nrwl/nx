@@ -11,12 +11,12 @@ use napi::Either;
 use tokio::sync::mpsc;
 
 use super::super::log_matcher::LogMatcher;
-use crate::native::pseudo_terminal::process_killer::kill_process_tree_graceful;
+use crate::pseudo_terminal::process_killer::kill_process_tree_graceful;
 
 use super::{CommandsPlan, RunningTask, Stream, TaskLauncher};
-use crate::native::tasks::graph::TaskIdx;
-use crate::native::tasks::orchestrator::host::RunOutcome;
-use crate::native::tasks::orchestrator::output::output_style::{self, CommandStyle, Prefixer};
+use crate::tasks::graph::TaskIdx;
+use crate::tasks::orchestrator::host::RunOutcome;
+use crate::tasks::orchestrator::output::output_style::{self, CommandStyle, Prefixer};
 use nx_child_process::plain_child;
 
 /// Each says whether a sibling had failed when it was sent, as JS reads it then

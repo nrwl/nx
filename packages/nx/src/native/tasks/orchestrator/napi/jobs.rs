@@ -2,12 +2,12 @@
 
 use super::*;
 
-pub(in crate::native::tasks::orchestrator) type Job =
+pub(in crate::tasks::orchestrator) type Job =
     Box<dyn FnOnce(Rc<Orchestrator>) -> LocalBoxFuture<'static, ()> + Send>;
 
 /// The orchestrator thread's work: each job, then, once `dispose()` drops the
 /// sender, the shared tasks it still watches and the children it still reads
-pub(in crate::native::tasks::orchestrator) async fn serve_jobs(
+pub(in crate::tasks::orchestrator) async fn serve_jobs(
     orchestrator: Rc<Orchestrator>,
     mut jobs: mpsc::UnboundedReceiver<Job>,
 ) {

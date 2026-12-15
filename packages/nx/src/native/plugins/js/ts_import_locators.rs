@@ -805,8 +805,8 @@ fn find_imports(
 #[cfg(test)]
 mod find_imports {
     use super::*;
-    use crate::native::glob::build_glob_set;
-    use crate::native::walker::nx_walker;
+    use crate::glob::build_glob_set;
+    use crate::walker::nx_walker;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
     use std::env;

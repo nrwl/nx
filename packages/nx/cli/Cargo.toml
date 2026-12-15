@@ -1,0 +1,11 @@
+[package]
+name = 'nx_cli'
+version = '0.1.0'
+edition = '2024'
+
+[[bin]]
+name = 'nx'
+path = 'src/main.rs'
+
+[dependencies]
+nx_core = { path = "../src/native" }

@@ -88,7 +88,7 @@ impl CacheState {
     }
 }
 
-pub(in crate::native::tasks::orchestrator) async fn blocking<T: Send + 'static>(
+pub(in crate::tasks::orchestrator) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
 ) -> anyhow::Result<T> {
     tokio::task::spawn_blocking(work).await?
@@ -164,7 +164,7 @@ pub(super) async fn restore_outputs(
 pub(super) type Failed = Vec<(String, anyhow::Error)>;
 
 /// A cache hit, before its outputs are restored
-pub(in crate::native::tasks::orchestrator) struct CacheHit {
+pub(in crate::tasks::orchestrator) struct CacheHit {
     code: i32,
     terminal_output: String,
     /// The entry to restore outputs from; remote hits come restored
@@ -176,7 +176,7 @@ impl Orchestrator {
         self.graph[idx].cache && (self.config.cache_failures || code == 0)
     }
 
-    pub(in crate::native::tasks::orchestrator) async fn fetch_cache_hits(
+    pub(in crate::tasks::orchestrator) async fn fetch_cache_hits(
         &self,
         tasks: &[TaskIdx],
     ) -> anyhow::Result<Vec<(TaskIdx, CacheHit)>> {
@@ -242,7 +242,7 @@ impl Orchestrator {
 
     /// Restores the hits' outputs. `start`: the group to fire `scheduleTask`
     /// (for `schedule`) and `startTasks` in first
-    pub(in crate::native::tasks::orchestrator) async fn finalize_cache_hits(
+    pub(in crate::tasks::orchestrator) async fn finalize_cache_hits(
         &self,
         mut hits: Vec<(TaskIdx, CacheHit)>,
         start: Option<(usize, &[TaskIdx])>,
@@ -753,7 +753,7 @@ pub fn db_cache_enabled(colors: bool, tui: bool) {
 /// `logger.warn`
 pub fn logger_warn(message: &str, colors: bool) {
     let text = paint("bold", &paint("yellow", message, colors), colors);
-    crate::native::terminal::send(vec![crate::native::terminal::Piece::Text {
+    crate::terminal::send(vec![crate::terminal::Piece::Text {
         text: format!("{text}\n").into_bytes(),
         stderr: true,
     }]);
