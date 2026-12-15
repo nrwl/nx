@@ -129,6 +129,10 @@ impl DaemonClient {
         }
     }
 
+    pub fn max_message_size(&self) -> Option<u64> {
+        self.inner.options.max_message_size
+    }
+
     /// Sends a typed request and parses its response. Each frame is parsed
     /// once, its `type` and `error` read on the way.
     pub async fn request<T: DeserializeOwned>(

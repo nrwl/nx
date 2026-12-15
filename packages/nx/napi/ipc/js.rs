@@ -16,10 +16,11 @@ use std::fmt;
 use std::ptr;
 use std::sync::{OnceLock, mpsc};
 
-use super::decode::Sink;
-use super::message_pack::bigint_parts;
 use super::to_js::JsSink;
-use super::value::{BIGINT, DaemonValue, JsReader, Key, MAX_DEPTH, bigint_bytes, read_bigint};
+use super::value::{JsReader, Key, read_bigint};
+use nx_core::ipc::decode::Sink;
+use nx_core::ipc::message_pack::bigint_parts;
+use nx_core::ipc::value::{BIGINT, DaemonValue, MAX_DEPTH, bigint_bytes};
 
 type JsResult<T> = std::result::Result<T, JsError>;
 

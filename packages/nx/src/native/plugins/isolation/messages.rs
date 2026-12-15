@@ -19,12 +19,6 @@ use crate::plugins::public_api::{
 use crate::project_graph::ProjectGraph;
 
 #[derive(Debug, Clone, Serialize)]
-#[napi(
-    discriminant = "type",
-    discriminant_case = "camelCase",
-    object_to_js = false,
-    object_from_js = false
-)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum PluginWorkerRequest {
     Load { payload: PluginWorkerLoadPayload },
@@ -51,59 +45,43 @@ impl PluginWorkerRequest {
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[napi(object, object_to_js = false, object_from_js = false)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginWorkerLoadPayload {
-    #[napi(ts_type = "import('../config/nx-json').PluginConfiguration")]
     pub plugin: Relayed<PluginConfiguration>,
     pub root: String,
     pub name: String,
     pub plugin_path: String,
-    #[napi(js_name = "shouldRegisterTSTranspiler")]
     #[serde(rename = "shouldRegisterTSTranspiler")]
     pub should_register_ts_transpiler: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[napi(object, object_to_js = false, object_from_js = false)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateNodesPayload {
     pub config_files: Vec<String>,
-    #[napi(ts_type = "import('../project-graph/plugins/public-api').CreateNodesContext")]
     pub context: CreateNodesContext,
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[napi(object, object_to_js = false, object_from_js = false)]
 pub struct CreateDependenciesPayload {
-    #[napi(ts_type = "import('../project-graph/plugins/public-api').CreateDependenciesContext")]
     #[serde(serialize_with = "shared")]
     pub context: Arc<CreateDependenciesContext>,
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[napi(object, object_to_js = false, object_from_js = false)]
 pub struct CreateMetadataPayload {
-    #[napi(ts_type = "import('../config/project-graph').ProjectGraph")]
     #[serde(serialize_with = "shared")]
     pub graph: Arc<Relayed<ProjectGraph>>,
-    #[napi(ts_type = "import('../project-graph/plugins/public-api').CreateMetadataContext")]
     pub context: CreateMetadataContext,
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[napi(object, object_to_js = false, object_from_js = false)]
 pub struct PreTasksExecutionPayload {
-    #[napi(ts_type = "import('../project-graph/plugins/public-api').PreTasksExecutionContext")]
     pub context: PreTasksExecutionContext,
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[napi(object, object_to_js = false, object_from_js = false)]
 pub struct PostTasksExecutionPayload {
-    #[napi(
-        ts_type = "import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext"
-    )]
     pub context: MaybeStubbedPostTasksExecutionContext,
 }
 
@@ -172,18 +150,13 @@ pub struct Envelope<'a> {
 /// What a plugin offers, from a successful `loadResult`. What the plugin and
 /// `nx.json` wrote is relayed.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[napi(object, object_to_js = false, object_from_js = false)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginWorkerLoadResult {
-    #[napi(ts_type = "string")]
     pub name: Relayed<String>,
-    #[napi(ts_type = "Array<string>")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub include: Option<Relayed<Vec<String>>>,
-    #[napi(ts_type = "Array<string>")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exclude: Option<Relayed<Vec<String>>>,
-    #[napi(ts_type = "string")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub create_nodes_pattern: Option<Relayed<String>>,
     #[serde(default)]
