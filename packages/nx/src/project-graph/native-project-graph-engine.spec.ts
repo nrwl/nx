@@ -153,6 +153,36 @@ describe('WorkspaceContext graph engine', () => {
     expect(spawned).toEqual(['fake-plugin']);
   });
 
+  it('updates from its last build as a fresh build would', async () => {
+    const nxJson = { fakeNodes: {}, fakeDependencies: [] };
+    const { context } = await engine(nxJson);
+    await context.buildProjectGraph(null);
+
+    // Projects keep their roots, so the build updates the last one's files.
+    fs.createFileSync('apps/app/other.ts', 'other');
+    context.incrementalUpdate(['apps/app/other.ts'], ['apps/app/main.ts']);
+    const updated = await context.buildProjectGraph(null);
+    context.resetProjectGraph();
+    const fresh = await context.buildProjectGraph(null);
+
+    expect(updated.projectGraph).toEqual(fresh.projectGraph);
+    expect(Object.keys(updated.projectGraph.nodes).sort()).toEqual([
+      'app',
+      'lib',
+    ]);
+    const { readWorkspaceFileMap } = await import('../native');
+    const files = (build: typeof updated) =>
+      readWorkspaceFileMap(
+        build.fileReferences.projectFiles,
+        build.fileReferences.globalFiles
+      );
+    expect(files(updated)).toEqual(files(fresh));
+    expect(files(updated).projectFileMap.app.map((f) => f.file)).toEqual([
+      'apps/app/other.ts',
+      'apps/app/project.json',
+    ]);
+  });
+
   it('fails the build when a plugin does not load', async () => {
     const { context } = await engine(
       { fakeDependencies: [] },
