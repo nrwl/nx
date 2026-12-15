@@ -167,10 +167,31 @@ impl GraphEngine {
             if self.watch.stopped.load(Ordering::SeqCst) {
                 return;
             }
-            let (files, reader) = snapshot();
+            // Read before the snapshot, so a change it races is built again.
             let generation = self.watch.generation.load(Ordering::SeqCst);
             let finished = self.watch.finished.lock().unwrap().clone();
-            if finished.as_ref().is_none_or(|f| f.generation != generation) {
+            if finished.is_none() {
+                // The first build loads plugins while the walk finishes.
+                let snapshot = Arc::clone(&snapshot);
+                let pending = async move {
+                    let (files, reader) = tokio::task::spawn_blocking(move || snapshot())
+                        .await
+                        .expect("the workspace snapshot panicked");
+                    WorkspaceSnapshot { files, reader }
+                };
+                let result = self
+                    .run(pending, file_map_cache_path.as_deref(), None, None)
+                    .await;
+                self.finish(Finished {
+                    generation,
+                    revision: self.watch.revisions.fetch_add(1, Ordering::SeqCst) + 1,
+                    result: result.map(Arc::new).map_err(|e| e.to_string()),
+                });
+            } else if finished
+                .as_ref()
+                .is_some_and(|f| f.generation != generation)
+            {
+                let (files, reader) = snapshot();
                 let forced = self.watch.forced.swap(false, Ordering::SeqCst);
                 let unchanged = finished.filter(|f| {
                     !forced
@@ -199,19 +220,25 @@ impl GraphEngine {
                             .map_err(|e| e.to_string()),
                     },
                 };
-                let failure = finished.result.as_ref().err().cloned();
-                *self.watch.finished.lock().unwrap() = Some(Arc::new(finished));
-                self.watch.settled.notify_waiters();
-                if self.watch.generation.load(Ordering::SeqCst) == generation {
-                    self.watch.pending.store(false, Ordering::SeqCst);
-                    match failure {
-                        Some(error) => self.status("failed", generation, Some(error)),
-                        None => self.status("updated", generation, None),
-                    }
-                }
+                self.finish(finished);
             }
             if self.watch.generation.load(Ordering::SeqCst) == generation {
                 self.watch.wake.notified().await;
+            }
+        }
+    }
+
+    /// Records a build and tells waiters, and JS when it is current.
+    fn finish(&self, finished: Finished) {
+        let generation = finished.generation;
+        let failure = finished.result.as_ref().err().cloned();
+        *self.watch.finished.lock().unwrap() = Some(Arc::new(finished));
+        self.watch.settled.notify_waiters();
+        if self.watch.generation.load(Ordering::SeqCst) == generation {
+            self.watch.pending.store(false, Ordering::SeqCst);
+            match failure {
+                Some(error) => self.status("failed", generation, Some(error)),
+                None => self.status("updated", generation, None),
             }
         }
     }
