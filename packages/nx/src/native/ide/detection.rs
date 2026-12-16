@@ -17,22 +17,22 @@ static CURRENT_EDITOR: OnceLock<SupportedEditor> = OnceLock::new();
 pub fn get_current_editor() -> &'static SupportedEditor {
     CURRENT_EDITOR.get_or_init(|| {
         let env_map: HashMap<String, String> = std::env::vars().collect();
-        detect_editor(env_map)
+        detect_editor(&env_map)
     })
 }
 
-fn detect_editor(env_map: HashMap<String, String>) -> SupportedEditor {
+pub fn detect_editor(env_map: &HashMap<String, String>) -> SupportedEditor {
     // Check for Cursor-specific environment variable first
-    if get_env_var("CURSOR_TRACE_ID", &env_map).is_some() {
+    if get_env_var("CURSOR_TRACE_ID", env_map).is_some() {
         return SupportedEditor::Cursor;
     }
 
-    let term_editor = if let Some(term) = get_env_var("TERM_PROGRAM", &env_map) {
+    let term_editor = if let Some(term) = get_env_var("TERM_PROGRAM", env_map) {
         let term_lower = term.to_lowercase();
         match term_lower.as_str() {
             "vscode" => {
                 // Check if it's VS Code Insiders by looking at TERM_PROGRAM_VERSION
-                if let Some(version) = get_env_var("TERM_PROGRAM_VERSION", &env_map) {
+                if let Some(version) = get_env_var("TERM_PROGRAM_VERSION", env_map) {
                     if version.contains("-insider") {
                         SupportedEditor::VSCodeInsiders
                     } else {
@@ -60,7 +60,7 @@ fn detect_editor(env_map: HashMap<String, String>) -> SupportedEditor {
         term_editor,
         SupportedEditor::VSCode | SupportedEditor::VSCodeInsiders
     ) {
-        if let Some(vscode_git_var) = get_env_var("VSCODE_GIT_ASKPASS_NODE", &env_map) {
+        if let Some(vscode_git_var) = get_env_var("VSCODE_GIT_ASKPASS_NODE", env_map) {
             let vscode_git_var_lowercase = vscode_git_var.to_lowercase();
             if vscode_git_var_lowercase.contains("cursor") {
                 return SupportedEditor::Cursor;
@@ -70,7 +70,7 @@ fn detect_editor(env_map: HashMap<String, String>) -> SupportedEditor {
         }
 
         // VS Code releases are 1.x; forks that reuse TERM_PROGRAM=vscode report their own version.
-        if get_env_var("TERM_PROGRAM_VERSION", &env_map).is_some_and(|v| !v.starts_with("1.")) {
+        if get_env_var("TERM_PROGRAM_VERSION", env_map).is_some_and(|v| !v.starts_with("1.")) {
             return SupportedEditor::Unknown;
         }
 
@@ -97,7 +97,7 @@ mod tests {
             "VSCODE_GIT_ASKPASS_NODE".to_string(),
             "some/path/with/vscode/in/it".to_string(),
         );
-        assert_eq!(detect_editor(test_env), SupportedEditor::VSCode);
+        assert_eq!(detect_editor(&test_env), SupportedEditor::VSCode);
     }
 
     #[test]
@@ -109,7 +109,7 @@ mod tests {
             "VSCODE_GIT_ASKPASS_NODE".to_string(),
             "some/path/with/vscode-insiders/in/it".to_string(),
         );
-        assert_eq!(detect_editor(test_env), SupportedEditor::VSCode);
+        assert_eq!(detect_editor(&test_env), SupportedEditor::VSCode);
     }
 
     #[test]
@@ -124,7 +124,7 @@ mod tests {
             "VSCODE_GIT_ASKPASS_NODE".to_string(),
             "some/path/with/vscode/in/it".to_string(),
         );
-        assert_eq!(detect_editor(test_env), SupportedEditor::VSCodeInsiders);
+        assert_eq!(detect_editor(&test_env), SupportedEditor::VSCodeInsiders);
     }
 
     #[test]
@@ -135,7 +135,7 @@ mod tests {
             "VSCODE_GIT_ASKPASS_NODE".to_string(),
             "some/path/with/cursor/in/it".to_string(),
         );
-        assert_eq!(detect_editor(test_env), SupportedEditor::Cursor);
+        assert_eq!(detect_editor(&test_env), SupportedEditor::Cursor);
     }
 
     #[test]
@@ -146,14 +146,14 @@ mod tests {
             "VSCODE_GIT_ASKPASS_NODE".to_string(),
             "some/path/with/windsurf/in/it".to_string(),
         );
-        assert_eq!(detect_editor(test_env), SupportedEditor::Windsurf);
+        assert_eq!(detect_editor(&test_env), SupportedEditor::Windsurf);
     }
 
     #[test]
     fn test_detect_jetbrains() {
         let mut test_env = HashMap::new();
         test_env.insert("TERM_PROGRAM".to_string(), "jetbrains".to_string());
-        assert_eq!(detect_editor(test_env), SupportedEditor::JetBrains);
+        assert_eq!(detect_editor(&test_env), SupportedEditor::JetBrains);
     }
 
     #[test]
@@ -163,7 +163,7 @@ mod tests {
             "TERM_PROGRAM".to_string(),
             "some-unknown-editor".to_string(),
         );
-        assert_eq!(detect_editor(test_env), SupportedEditor::Unknown);
+        assert_eq!(detect_editor(&test_env), SupportedEditor::Unknown);
     }
 
     #[test]
@@ -175,7 +175,7 @@ mod tests {
             "some/path/with/vscode/in/it".to_string(),
         );
         // No VSCODE_GIT_ASKPASS_NODE set or doesn't contain "vscode"
-        assert_eq!(detect_editor(test_env), SupportedEditor::VSCode);
+        assert_eq!(detect_editor(&test_env), SupportedEditor::VSCode);
     }
 
     #[test]
@@ -186,7 +186,7 @@ mod tests {
             "VSCODE_GIT_ASKPASS_NODE".to_string(),
             "some/path/with/no/matching/editor".to_string(),
         );
-        assert_eq!(detect_editor(test_env), SupportedEditor::VSCode);
+        assert_eq!(detect_editor(&test_env), SupportedEditor::VSCode);
     }
 
     #[test]
@@ -197,7 +197,7 @@ mod tests {
             "VSCODE_GIT_ASKPASS_NODE".to_string(),
             "some/path/with/VSCODE/in/it".to_string(),
         );
-        assert_eq!(detect_editor(test_env), SupportedEditor::VSCode);
+        assert_eq!(detect_editor(&test_env), SupportedEditor::VSCode);
     }
 
     #[test]
@@ -208,7 +208,7 @@ mod tests {
             "TERM_PROGRAM_VERSION".to_string(),
             "1.104.0-insider".to_string(),
         );
-        assert_eq!(detect_editor(test_env), SupportedEditor::VSCodeInsiders);
+        assert_eq!(detect_editor(&test_env), SupportedEditor::VSCodeInsiders);
     }
 
     #[test]
@@ -216,7 +216,7 @@ mod tests {
         let mut test_env = HashMap::new();
         test_env.insert("TERM_PROGRAM".to_string(), "cursor".to_string());
         // No VSCODE_GIT_ASKPASS_NODE set
-        assert_eq!(detect_editor(test_env), SupportedEditor::Unknown);
+        assert_eq!(detect_editor(&test_env), SupportedEditor::Unknown);
     }
 
     #[test]
@@ -227,7 +227,7 @@ mod tests {
             "VSCODE_GIT_ASKPASS_NODE".to_string(),
             "some/path/with/no/matching/editor".to_string(),
         );
-        assert_eq!(detect_editor(test_env), SupportedEditor::Unknown);
+        assert_eq!(detect_editor(&test_env), SupportedEditor::Unknown);
     }
 
     #[test]
@@ -235,7 +235,7 @@ mod tests {
         let mut test_env = HashMap::new();
         test_env.insert("TERM_PROGRAM".to_string(), "windsurf".to_string());
         // No VSCODE_GIT_ASKPASS_NODE set
-        assert_eq!(detect_editor(test_env), SupportedEditor::Unknown);
+        assert_eq!(detect_editor(&test_env), SupportedEditor::Unknown);
     }
 
     #[test]
@@ -246,7 +246,7 @@ mod tests {
             "VSCODE_GIT_ASKPASS_NODE".to_string(),
             "some/path/with/no/matching/editor".to_string(),
         );
-        assert_eq!(detect_editor(test_env), SupportedEditor::Unknown);
+        assert_eq!(detect_editor(&test_env), SupportedEditor::Unknown);
     }
 
     #[test]
@@ -254,7 +254,7 @@ mod tests {
         let mut test_env = HashMap::new();
         test_env.insert("TERM_PROGRAM".to_string(), "vscode".to_string());
         test_env.insert("TERM_PROGRAM_VERSION".to_string(), "3.7.12".to_string());
-        assert_eq!(detect_editor(test_env), SupportedEditor::Unknown);
+        assert_eq!(detect_editor(&test_env), SupportedEditor::Unknown);
     }
 
     #[test]
@@ -266,13 +266,13 @@ mod tests {
             "VSCODE_GIT_ASKPASS_NODE".to_string(),
             "some/path/with/cursor/in/it".to_string(),
         );
-        assert_eq!(detect_editor(test_env), SupportedEditor::Cursor);
+        assert_eq!(detect_editor(&test_env), SupportedEditor::Cursor);
     }
 
     #[test]
     fn test_detect_cursor_via_trace_id() {
         let mut test_env = HashMap::new();
         test_env.insert("CURSOR_TRACE_ID".to_string(), "test-trace-id".to_string());
-        assert_eq!(detect_editor(test_env), SupportedEditor::Cursor);
+        assert_eq!(detect_editor(&test_env), SupportedEditor::Cursor);
     }
 }

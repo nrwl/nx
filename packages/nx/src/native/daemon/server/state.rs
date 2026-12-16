@@ -81,6 +81,22 @@ pub struct State {
     pub(super) prompts: super::prompts::Prompts,
 }
 
+/// `own` with the client's env applied and the reflected keys the client did
+/// not send removed, as `applyDaemonEnvFromClient` leaves `process.env`.
+fn with_client_env(
+    mut own: HashMap<String, String>,
+    client_env: Option<HashMap<String, String>>,
+) -> HashMap<String, String> {
+    if let Some(client_env) = client_env {
+        own.retain(|key, _| {
+            client_env.contains_key(key)
+                || !crate::daemon_environment::is_reflected_daemon_env_var(key.clone())
+        });
+        own.extend(client_env);
+    }
+    own
+}
+
 struct PendingCall {
     generation: u64,
     reply: tokio::sync::oneshot::Sender<Result<DaemonValue, String>>,
@@ -243,6 +259,12 @@ impl State {
                 }
             }
         }
+    }
+
+    /// The env the TS daemon runs a client's request under.
+    pub(super) fn request_env(&self, id: u32) -> HashMap<String, String> {
+        let client_env = self.clients.lock().get(&id).and_then(|c| c.env.clone());
+        with_client_env(std::env::vars().collect(), client_env)
     }
 
     pub fn write_to_client(&self, id: u32, out: ClientOut) {
@@ -500,4 +522,31 @@ pub(super) fn settles_before(kind: &str) -> bool {
             | "CLEAR_CACHED_SYNC_GENERATOR_CHANGES"
             | "GET_REGISTERED_SYNC_GENERATORS"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn a_request_runs_under_the_clients_env() {
+        let own = env(&[
+            ("NX_SKIP_VSCODE_EXTENSION_INSTALL", "true"),
+            ("TERM_PROGRAM", "vscode"),
+        ]);
+        let client = env(&[("TERM_PROGRAM", "cursor"), ("CODESPACES", "true")]);
+        assert_eq!(
+            with_client_env(own.clone(), Some(client.clone())),
+            client,
+            "the client's values win, and reflected keys it did not send are dropped"
+        );
+        assert_eq!(with_client_env(own.clone(), None), own);
+    }
 }
