@@ -11,9 +11,9 @@ use tokio::sync::oneshot;
 
 use crate::native::profiler;
 
-use super::super::super::host::{BatchEnd, BatchFork};
-use super::super::{DRAIN_AFTER_EXIT, Pipe, TaskLauncher, signal_to_code};
-use super::BatchGraph;
+use super::super::host::{BatchEnd, BatchFork};
+use super::{DRAIN_AFTER_EXIT, Pipe, TaskLauncher, signal_to_code};
+use crate::native::tasks::batch_graph::BatchGraph;
 use nx_child_process::node_fork::{self, NodeChild};
 use nx_child_process::plain_child;
 

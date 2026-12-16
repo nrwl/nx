@@ -45,7 +45,7 @@ use crate::native::tasks::graph::{IndexedTaskGraph, PerTask, TaskIdx};
 use crate::native::tasks::orchestrator::output::paint;
 use nx_dotenv::DotEnvFiles;
 
-pub(in crate::native::tasks::orchestrator) mod batch;
+mod batch_worker;
 mod parallel;
 mod planning;
 use nx_child_process::{node_fork, plain_child};
