@@ -109,29 +109,7 @@ async function computeAgentStatuses(): Promise<ConfigureAiAgentsStatusResponse> 
       });
     }
 
-    const { getAgentConfigurations, supportedAgents } = await import(
-      pathToFileURL(modulePath).href
-    );
-
-    const {
-      fullyConfiguredAgents,
-      partiallyConfiguredAgents,
-      nonConfiguredAgents,
-    } = await getAgentConfigurations([...supportedAgents], workspaceRoot);
-
-    const toStatusInfo = (agent: { name: string; displayName: string }) => ({
-      name: agent.name,
-      displayName: agent.displayName,
-    });
-
-    return {
-      fullyConfiguredAgents: fullyConfiguredAgents.map(toStatusInfo),
-      outdatedAgents: fullyConfiguredAgents
-        .filter((agent: { outdated: boolean }) => agent.outdated)
-        .map(toStatusInfo),
-      partiallyConfiguredAgents: partiallyConfiguredAgents.map(toStatusInfo),
-      nonConfiguredAgents: nonConfiguredAgents.map(toStatusInfo),
-    };
+    return await agentStatuses(await import(pathToFileURL(modulePath).href));
   } catch (error) {
     log(
       'Failed to compute agent configuration status from latest Nx. Error:',
@@ -139,4 +117,33 @@ async function computeAgentStatuses(): Promise<ConfigureAiAgentsStatusResponse> 
     );
     return { ...emptyStatus };
   }
+}
+
+/** The setup status of each agent `nx configure-ai-agents` supports. */
+export async function agentStatuses({
+  getAgentConfigurations,
+  supportedAgents,
+}: Pick<
+  typeof import('../../ai/utils'),
+  'getAgentConfigurations' | 'supportedAgents'
+>): Promise<ConfigureAiAgentsStatusResponse> {
+  const {
+    fullyConfiguredAgents,
+    partiallyConfiguredAgents,
+    nonConfiguredAgents,
+  } = await getAgentConfigurations([...supportedAgents], workspaceRoot);
+
+  const toStatusInfo = (agent: { name: string; displayName: string }) => ({
+    name: agent.name,
+    displayName: agent.displayName,
+  });
+
+  return {
+    fullyConfiguredAgents: fullyConfiguredAgents.map(toStatusInfo),
+    outdatedAgents: fullyConfiguredAgents
+      .filter((agent) => agent.outdated)
+      .map(toStatusInfo),
+    partiallyConfiguredAgents: partiallyConfiguredAgents.map(toStatusInfo),
+    nonConfiguredAgents: nonConfiguredAgents.map(toStatusInfo),
+  };
 }

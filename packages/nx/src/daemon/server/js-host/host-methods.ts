@@ -13,6 +13,7 @@ import {
   getCachedSerializedProjectGraphPromise,
 } from '../project-graph-incremental-recomputation';
 import { workspaceRoot } from '../../../utils/workspace-root';
+import { agentStatuses } from '../handle-configure-ai-agents';
 
 /**
  * What the Rust daemon asks the host for: the parts of a graph build that
@@ -43,6 +44,9 @@ export const hostMethods: Record<string, (args: any) => Promise<unknown>> = {
       executorProjects: projectGraph ? executorProjects(projectGraph) : {},
     };
   },
+  // Dry-runs the `set-up-ai-agents` generator of the workspace's Nx.
+  AI_AGENTS_STATUS: async () =>
+    agentStatuses(await import('../../../ai/utils.js')),
   CUSTOM_HASHER_TASK_IDS: async (taskGraph) => {
     const { projectGraph } = await getCachedSerializedProjectGraphPromise();
     return projectGraph
