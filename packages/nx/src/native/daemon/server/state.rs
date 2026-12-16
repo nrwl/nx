@@ -10,6 +10,7 @@ use parking_lot::Mutex;
 use tokio::sync::{mpsc, watch};
 
 use crate::db::connection::NxDbConnection;
+use crate::ipc::value::DaemonValue;
 use crate::tasks::task_history::NxTaskHistory;
 use crate::watch::types::WatchEvent;
 use crate::workspace::context::{ChangeBatch, WorkspaceContext};
@@ -53,6 +54,14 @@ pub struct State {
     last_activity: Mutex<Instant>,
     watcher_error: Mutex<Option<String>>,
     shutdown: watch::Sender<Option<String>>,
+    /// Calls made into the JS host, by id, with the host generation that has them.
+    calls: Mutex<HashMap<u64, PendingCall>>,
+    next_call: AtomicU64,
+}
+
+struct PendingCall {
+    generation: u64,
+    reply: tokio::sync::oneshot::Sender<Result<DaemonValue, String>>,
 }
 
 impl State {
@@ -74,6 +83,8 @@ impl State {
             last_activity: Mutex::new(Instant::now()),
             watcher_error: Mutex::new(None),
             shutdown: watch::channel(None).0,
+            calls: Mutex::new(HashMap::new()),
+            next_call: AtomicU64::new(1),
         })
     }
 
@@ -179,8 +190,8 @@ impl State {
     // ----- the JS host -----
 
     /// Sends a client message to the JS host, starting the host if none runs.
-    /// Pending workspace changes go first, so the host answers from the files
-    /// a request made after them expects.
+    /// Requests that read the graph (`settles_before`) first get the workspace
+    /// changes still in flight, as on the TS daemon.
     pub fn forward_to_host(self: &Arc<Self>, id: u32, payload: Vec<u8>, kind: &str) {
         let generation = self.ensure_host();
         if settles_before(kind) {
@@ -252,10 +263,51 @@ impl State {
             }
         }
         log(format!("The JS host ({generation}) stopped: {reason}"));
+        self.calls
+            .lock()
+            .retain(|_, call| call.generation != generation);
         for client in self.clients.lock().values() {
             if client.host_generation == Some(generation) {
                 let _ = client.tx.send(ClientOut::Close);
             }
+        }
+    }
+
+    /// Runs a JS-only function in the host, starting the host if none runs.
+    pub async fn call_host(
+        self: &Arc<Self>,
+        method: &str,
+        args: DaemonValue,
+    ) -> anyhow::Result<DaemonValue> {
+        let generation = self.ensure_host();
+        let id = self.next_call.fetch_add(1, Ordering::Relaxed);
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        self.calls
+            .lock()
+            .insert(id, PendingCall { generation, reply });
+        let frame = Frame::control(
+            0,
+            &DaemonToHost::Call {
+                id,
+                method: method.to_string(),
+                args,
+            },
+        )?;
+        self.send_to_host(generation, frame);
+        match answer.await {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(message)) => Err(anyhow::anyhow!(message)),
+            // Dropped by `host_exited`.
+            Err(_) => Err(anyhow::anyhow!(
+                "The JS host stopped before answering {method}"
+            )),
+        }
+    }
+
+    /// Settles a call the host answered.
+    pub fn complete_call(&self, id: u64, result: Result<DaemonValue, String>) {
+        if let Some(call) = self.calls.lock().remove(&id) {
+            let _ = call.reply.send(result);
         }
     }
 

@@ -197,6 +197,13 @@ async fn serve(
                         crate::ipc::framing::deserialize(&frame.body, None)?;
                     match message {
                         HostToDaemon::HostReady => log("The JS host is ready"),
+                        HostToDaemon::Reply { id, value, error } => state.complete_call(
+                            id,
+                            match error {
+                                Some(error) => Err(error),
+                                None => Ok(value.unwrap_or(crate::ipc::value::DaemonValue::Null)),
+                            },
+                        ),
                     }
                 }
             }

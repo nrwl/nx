@@ -32,6 +32,7 @@ import { cleanupPlugins } from '../../../project-graph/plugins/get-plugins';
 import { disposeNativeProjectGraphEngine } from '../../../project-graph/native-project-graph-engine';
 import { flushAnalytics } from '../../../analytics';
 import { ClientConnection } from './client-connection';
+import { hostMethods } from './host-methods';
 import {
   decodeControl,
   decodeHostFrame,
@@ -39,6 +40,7 @@ import {
   encodeHostFrame,
   HostFrameKind,
   type DaemonToHost,
+  type HostToDaemon,
 } from './protocol';
 
 /**
@@ -133,7 +135,27 @@ export class JsHost {
         return handleWorkspaceChanges(new Error(message.message), null);
       case 'SHUTDOWN':
         return exitHost(message.reason);
+      case 'CALL':
+        return this.answer(message.id, message.method, message.args);
     }
+  }
+
+  private async answer(id: number, method: string, args: unknown) {
+    let reply: HostToDaemon;
+    try {
+      const handler = hostMethods[method];
+      if (!handler) {
+        throw new Error(`The JS host has no method ${method}`);
+      }
+      reply = { type: 'REPLY', id, value: await handler(args) };
+    } catch (e) {
+      reply = {
+        type: 'REPLY',
+        id,
+        error: e instanceof Error ? e.message : String(e),
+      };
+    }
+    this.send(encodeControl(0, reply));
   }
 
   private dispatch(connection: ClientConnection, body: Buffer) {
