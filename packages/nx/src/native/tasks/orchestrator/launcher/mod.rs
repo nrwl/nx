@@ -468,6 +468,40 @@ pub(in crate::native::tasks::orchestrator) struct LaunchConfig {
 /// Runs a future on the orchestrator's thread, awaited or not
 pub(in crate::native::tasks::orchestrator) type Spawn = Box<dyn Fn(LocalBoxFuture<'static, ()>)>;
 
+/// A task's plan, kept from its caller, and the command it logs first
+pub(in crate::native::tasks::orchestrator) struct PlannedLaunch {
+    plan: TaskPlan,
+    logged: Option<String>,
+}
+
+impl PlannedLaunch {
+    pub(in crate::native::tasks::orchestrator) fn logged_command(&self) -> Option<&str> {
+        self.logged.as_deref()
+    }
+}
+
+/// A planned task and the handle its processes start under
+pub(in crate::native::tasks::orchestrator) struct PreparedLaunch {
+    task: TaskIdx,
+    plan: TaskPlan,
+    is_last_task: bool,
+    handle: Rc<SpawnedTask>,
+}
+
+impl PreparedLaunch {
+    pub(in crate::native::tasks::orchestrator) fn handle(&self) -> &Rc<SpawnedTask> {
+        &self.handle
+    }
+
+    pub(in crate::native::tasks::orchestrator) fn printed_by_host(&self) -> bool {
+        self.plan.printed_by_host()
+    }
+
+    pub(in crate::native::tasks::orchestrator) fn writes_own_output(&self) -> bool {
+        matches!(&self.plan, TaskPlan::Fork(fork) if fork.output_path.is_some())
+    }
+}
+
 /// Plans each task, starts its processes, reads their output and stops them
 pub(in crate::native::tasks::orchestrator) struct TaskLauncher {
     host: Rc<dyn Host>,
@@ -478,7 +512,7 @@ pub(in crate::native::tasks::orchestrator) struct TaskLauncher {
     cache: Arc<dyn LocalCache>,
     task_envs: Arc<TaskEnvs>,
     /// run-commands' `envFile`s, for plans made here
-    pub(in crate::native::tasks::orchestrator) env_files: RefCell<DotEnvFiles>,
+    env_files: RefCell<DotEnvFiles>,
     /// What `forkJson` returned for each key, asked once per run
     fork_json: RefCell<HashMap<ForkJson, SharedJson>>,
     spawn: Spawn,
@@ -638,7 +672,7 @@ impl TaskLauncher {
         }
     }
 
-    pub(in crate::native::tasks::orchestrator) async fn run_planned(
+    async fn run_planned(
         self: &Rc<Self>,
         task: TaskIdx,
         plan: TaskPlan,
@@ -648,11 +682,54 @@ impl TaskLauncher {
         self.run_spawned(task, plan, is_last_task, handle).await
     }
 
-    /// The handle a kill finds a task's processes by, from before they start
-    pub(in crate::native::tasks::orchestrator) fn spawned_handle(
+    /// Plans a task whose caller sets up its readiness and output between
+    /// its plan and its start
+    pub(in crate::native::tasks::orchestrator) async fn plan_launch(
+        self: &Rc<Self>,
+        task: TaskIdx,
+        hash: Option<&str>,
+        extra_env: &HashMap<String, String>,
+    ) -> PlannedLaunch {
+        let (plan, logged) = self.plan_in_rust(task, hash, extra_env).await;
+        PlannedLaunch { plan, logged }
+    }
+
+    pub(in crate::native::tasks::orchestrator) fn planned_warnings(
+        &self,
+        planned: &PlannedLaunch,
+    ) -> Vec<String> {
+        self.logged_warnings(&planned.plan)
+    }
+
+    pub(in crate::native::tasks::orchestrator) fn prepare_run(
         &self,
         task: TaskIdx,
-    ) -> Rc<SpawnedTask> {
+        planned: PlannedLaunch,
+        is_last_task: bool,
+    ) -> PreparedLaunch {
+        PreparedLaunch {
+            task,
+            plan: self.throw_env_error(task, planned.plan, is_last_task),
+            is_last_task,
+            handle: self.spawned_handle(task),
+        }
+    }
+
+    pub(in crate::native::tasks::orchestrator) async fn run_prepared(
+        self: &Rc<Self>,
+        launch: PreparedLaunch,
+    ) -> anyhow::Result<RunOutcome> {
+        let PreparedLaunch {
+            task,
+            plan,
+            is_last_task,
+            handle,
+        } = launch;
+        self.run_spawned(task, plan, is_last_task, handle).await
+    }
+
+    /// The handle a kill finds a task's processes by, from before they start
+    fn spawned_handle(&self, task: TaskIdx) -> Rc<SpawnedTask> {
         let handle = Rc::new(SpawnedTask {
             pids: RefCell::default(),
             watched: watch::Sender::new(0),
@@ -668,7 +745,7 @@ impl TaskLauncher {
         handle
     }
 
-    pub(in crate::native::tasks::orchestrator) async fn run_spawned(
+    async fn run_spawned(
         self: &Rc<Self>,
         task: TaskIdx,
         plan: TaskPlan,

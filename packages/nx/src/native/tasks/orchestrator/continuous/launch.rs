@@ -61,17 +61,11 @@ impl Orchestrator {
             env.extend(probe.env.clone());
         }
         let hash = self.hash(task);
-        let planned = self
-            .launcher
-            .plan_in_rust(task, hash.as_deref(), &env)
-            .await;
+        let planned = self.launcher.plan_launch(task, hash.as_deref(), &env).await;
         Ok((check, probe, planned))
     }
 
-    /// The env `getReadyWhen` reads: the task's, or for run-commands what
-    /// `processEnv` builds from the options its check reads. The outer `Err`
-    /// is the task's env failing. The inner one fails the task once a check
-    /// reads the env: what building it throws, or why Rust cannot build it.
+    /// The env `getReadyWhen` reads, as the launcher builds it
     pub(super) fn ready_when_env(
         &self,
         task: TaskIdx,
@@ -79,35 +73,10 @@ impl Orchestrator {
         data: &ReadyWhenData,
         extra_env: &HashMap<String, String>,
     ) -> Result<Result<HashMap<String, String>, String>, String> {
-        // As `startContinuousTask` reads the env it launches with
         let hash = self.hash(task);
-        let launcher = &self.launcher;
-        let output_path = launcher.direct_output_path(task, hash.as_deref()).flatten();
-        let output = output_path
-            .as_deref()
-            .map(|path| launcher.output_path(task, path));
-        let base_env = launcher.planned_env(task, hash.as_deref(), extra_env, output.as_ref())?;
-        if !inputs.run_commands {
-            return Ok(Ok(base_env));
-        }
-        let id = self.id(task);
-        let mut dotenv = launcher.env_files.borrow_mut();
-        let built = command_planning::ready_when_env(
-            &data.options_json,
-            &mut PlanContext {
-                task_id: &id,
-                root: &self.config.workspace_root.to_string_lossy(),
-                base_env,
-                exec_path: &self.config.exec_path,
-                color_supported: self.config.color_supported,
-                dotenv: &mut dotenv,
-                windows: cfg!(windows),
-            },
-        );
-        Ok(built.map_err(|e| match e {
-            PlanError::Thrown { error, .. } => error.message,
-            PlanError::Unread(reason) => cannot_run_message(&id, &reason),
-        }))
+        let options = inputs.run_commands.then_some(data.options_json.as_str());
+        self.launcher
+            .ready_when_env(task, hash.as_deref(), options, extra_env)
     }
 
     /// `getReadyWhenInputs`' data, having logged the warnings JS logs, or the
