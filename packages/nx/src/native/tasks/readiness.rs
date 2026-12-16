@@ -1,3 +1,5 @@
+pub mod ready_when;
+
 use once_cell::sync::OnceCell;
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -609,8 +611,6 @@ impl LogMatcher {
         self.pending.is_empty()
     }
 }
-
-pub mod ready_when;
 
 #[cfg(test)]
 mod tests {
