@@ -8,6 +8,7 @@
 pub const LOG_TARGET: &str = module_path!();
 
 mod batch;
+mod command_planning;
 mod continuous;
 pub mod graph;
 pub mod hashing;
@@ -16,7 +17,6 @@ mod launcher;
 pub mod life_cycles;
 mod napi;
 pub mod output;
-mod process;
 pub mod ready_when;
 pub mod schedule;
 mod task_reads;
@@ -61,7 +61,6 @@ use schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
 
 use continuous::ready_signal;
 use launcher::{LaunchConfig, TaskLauncher};
-use process::plan_commands;
 mod caching;
 mod cleanup;
 mod completion;
@@ -77,6 +76,8 @@ use caching::*;
 pub use caching::{
     LocalCache, OutputsDaemon, RemoteCache, RemoteCacheSource, db_cache_enabled, logger_warn,
 };
+pub(crate) use command_planning::{JsError, PlanError};
+use command_planning::{PlanContext, plan_plain_commands, run_commands_options};
 use continuous::{ContinuousEntry, Readiness, ReadinessError, StopReason, gate};
 pub use continuous::{
     LaunchCheck, ProbeVerdict, ProducerReadyWhen, ProducerWait, ReadyWait, ReadyWhenInputs,
@@ -85,8 +86,6 @@ pub use continuous::{
 pub use launcher::{CommandsPlan, ForkPlan, LivePids, TaskPlan, kill_live_pids};
 use nx_dotenv::DotEnvFiles;
 use output::paint;
-pub(crate) use plan_commands::{JsError, PlanError};
-use plan_commands::{PlanContext, plan_plain_commands, run_commands_options};
 pub use schedule_oracle::StaticOracle;
 use task_env::{DotEnvTarget, OutputPath, TaskEnvs, child_env};
 pub use task_env::{ProcessEnv, batch_env};

@@ -85,7 +85,7 @@ impl Orchestrator {
         }
         let id = self.id(task);
         let mut dotenv = self.env_files.borrow_mut();
-        let built = plan_commands::ready_when_env(
+        let built = command_planning::ready_when_env(
             &data.options_json,
             &mut PlanContext {
                 task_id: &id,

@@ -16,18 +16,18 @@ use nix::libc;
 use tokio::net::unix::pipe::Receiver;
 use tokio::sync::oneshot;
 
-pub(in crate::native::tasks::orchestrator) struct PlainChild {
+pub struct PlainChild {
     pub pid: u32,
     pub stdout: OwnedFd,
     pub stderr: OwnedFd,
 }
 
 /// A child's output pipe
-pub(in crate::native::tasks::orchestrator) type Output = Receiver;
+pub type Output = Receiver;
 
 /// A child's exit, waited for off this thread: tokio's SIGCHLD reaper misses
 /// exits once libuv takes over the signal
-pub(in crate::native::tasks::orchestrator) struct Exit {
+pub struct Exit {
     pid: u32,
     exited: oneshot::Receiver<()>,
 }
@@ -68,7 +68,7 @@ impl Exit {
 }
 
 /// The shell `spawn` runs
-pub(in crate::native::tasks::orchestrator) fn shell() -> &'static str {
+pub fn shell() -> &'static str {
     "/bin/sh"
 }
 
@@ -88,13 +88,13 @@ pub(super) struct Launch<'a> {
 }
 
 /// fd 0, if it is open
-pub(in crate::native::tasks::orchestrator) fn inherited_stdin() -> Option<BorrowedFd<'static>> {
+pub fn inherited_stdin() -> Option<BorrowedFd<'static>> {
     // SAFETY: fd 0 stays open for the process's life once it is open here
     (unsafe { libc::fcntl(0, libc::F_GETFD) } != -1).then(|| unsafe { BorrowedFd::borrow_raw(0) })
 }
 
 /// `/bin/sh -c command` in a session of its own
-pub(in crate::native::tasks::orchestrator) fn spawn(
+pub fn spawn(
     command: &str,
     cwd: &str,
     env: &HashMap<String, String>,

@@ -44,7 +44,6 @@ use super::output::dynamic::{DynamicOutput, DynamicOutputOptions, DynamicTask};
 use super::output::static_output::{TerminalOutput, TerminalOutputOptions, TerminalTask};
 use super::output::tui_summary::{SummaryStatuses, TuiSummary, TuiSummaryOptions};
 use super::output::{self, Entry};
-use super::process::node_fork;
 use super::ready_when::{self, ReadyWhen, ReadyWhenConfig};
 use super::task_reads::{self, TaskReads};
 use super::{
@@ -55,6 +54,7 @@ use crate::native::tasks::running_tasks_service::RunningTasksService;
 use crate::native::tasks::task_history::NxTaskHistory;
 use crate::native::terminal;
 use crate::native::tui::lifecycle::AppLifeCycle;
+use nx_child_process::node_fork;
 use nx_js_value::JsValue;
 
 #[napi(object)]

@@ -554,7 +554,7 @@ fn matches_plan_plain_commands_on_windows_on_a_corpus() {
 
 const FIXTURES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/src/native/tasks/orchestrator/process/plan_commands/fixtures"
+    "/src/native/tasks/orchestrator/command_planning/fixtures"
 );
 
 /// Rust words file errors its own way, so any file error matches Node's `Error: ECODE: ...`

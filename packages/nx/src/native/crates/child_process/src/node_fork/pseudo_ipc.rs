@@ -5,7 +5,7 @@ use std::io;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use super::super::super::continuous::ready_signal::{Frame, next_frame};
+use crate::frame::{Frame, next_frame};
 
 const FROM_CHILD: &str = r#"{"type":"TO_PARENT_FROM_CHILDREN","message":"#;
 const CHILD_READY: &str = r#"{"type":"CHILD_READY","#;
