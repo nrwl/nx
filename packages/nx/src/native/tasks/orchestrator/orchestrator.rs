@@ -4,84 +4,7 @@
 //! Runs on one thread, cooperatively: state only changes between awaits, as in
 //! the JS event loop, so the JS invariants about what can interleave hold here.
 
-/// The target of the orchestrator's own logs
-pub const LOG_TARGET: &str = module_path!();
-
-mod command_planning;
-mod continuous;
-pub mod hashing;
-pub mod host;
-mod launcher;
-mod napi;
-pub mod output;
-mod task_reads;
-
-use crate::native::metrics::collector::TaskProcessRegistrar;
-use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
-use std::sync::Arc;
-use std::time::Instant;
-
-use anyhow::anyhow;
-use futures::future::{LocalBoxFuture, Shared, join_all};
-use futures::{FutureExt, StreamExt, TryStreamExt};
-use tokio::sync::Notify;
-
-use crate::native::cache::cache::{
-    CacheRestore, CachedOutputs, CachedResult, NxCache, TerminalOutputRecord,
-};
-use crate::native::cache::http_remote_cache::HttpRemoteCache;
-use crate::native::daemon::client::DaemonClient;
-use crate::native::daemon::error::DaemonClientError;
-use crate::native::daemon::messages::DaemonRequest;
-use crate::native::hasher::hash_array;
-use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
-use crate::native::tasks::task_history::NxTaskHistory;
-use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
-use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate};
-use crate::native::workspace::outputs_tracking::{OutputFile, TaskOutputs};
-
-use super::graph::{EdgeKind, IndexedTaskGraph, PerTask, TaskIdx};
-use super::life_cycles::{CommandEnd, EndedTask, now_ms};
-use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
-use crate::native::project_graph::types::ProjectGraph;
-use crate::native::project_graph::utils::count_dependents;
-use crate::native::tasks::types::Task;
-use hashing::TaskHashing;
-use host::{
-    CachedTask, HashedTask, Host, HostCalls, JsHandle, PostRun, PrintedTask, RemoteCacheKind,
-    StatusUpdate, TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,
-};
-
-use continuous::ready_signal;
-use launcher::{LaunchConfig, PlanSources, TaskLauncher, printable_command};
-mod batch;
-mod caching;
-mod cleanup;
-mod completion;
-mod hash_tasks;
-mod schedule_oracle;
-mod task_env;
-mod task_rows;
-#[cfg(all(test, unix))]
-mod tests;
-pub use crate::native::tasks::batch_graph::BatchGraph;
-use caching::*;
-pub use caching::{
-    LocalCache, OutputsDaemon, RemoteCache, RemoteCacheSource, db_cache_enabled, logger_warn,
-};
-use continuous::{ContinuousEntry, Readiness, ReadinessError, StopReason, gate};
-pub use continuous::{
-    LaunchCheck, ProbeVerdict, ProducerReadyWhen, ProducerWait, ReadyWait, ReadyWhenInputs,
-    SharedCheck, StartOutcome,
-};
-pub use launcher::{BatchWorker, LivePids, kill_live_pids};
-use output::paint;
-pub use schedule_oracle::StaticOracle;
-use task_env::{DotEnvTarget, TaskEnvs};
-pub use task_env::{ProcessEnv, batch_env};
-pub use task_rows::TaskRows;
+use super::*;
 
 /// What the host knows about a task up front, so the schedule never waits on JS
 #[derive(Clone)]
@@ -163,7 +86,7 @@ pub struct OrchestratorConfig {
     pub tui: Option<crate::native::tui::lifecycle::AppLifeCycle>,
     /// The Rust life cycles; they start after JS's `startCommand` and end after
     /// its `endCommand`
-    pub life_cycles: Option<super::life_cycles::LifeCycleSet>,
+    pub life_cycles: Option<super::super::life_cycles::LifeCycleSet>,
     /// `process.execPath`
     pub exec_path: String,
     /// `forkedNodeArgv(cli)`, through `fork.js` on Windows, which forked
@@ -175,121 +98,121 @@ pub struct OrchestratorConfig {
 }
 
 type SharedHash = Shared<LocalBoxFuture<'static, Result<Option<String>, String>>>;
-type SharedUnit = Shared<LocalBoxFuture<'static, ()>>;
+pub(super) type SharedUnit = Shared<LocalBoxFuture<'static, ()>>;
 
 #[derive(Default)]
-struct State {
-    hashes: PerTask<Option<String>>,
-    processed: HashMap<TaskIdx, SharedHash>,
+pub(super) struct State {
+    pub(super) hashes: PerTask<Option<String>>,
+    pub(super) processed: HashMap<TaskIdx, SharedHash>,
     /// Sent to step 1's `hashTasks`, so it asks once per task
-    hash_requested: HashSet<TaskIdx>,
+    pub(super) hash_requested: HashSet<TaskIdx>,
     /// Hashes confirmed absent from the cache this run; see `cacheMissedHashes`
-    cache_missed_hashes: HashSet<String>,
-    completed: HashMap<TaskIdx, TaskStatus>,
-    completed_order: Vec<TaskIdx>,
+    pub(super) cache_missed_hashes: HashSet<String>,
+    pub(super) completed: HashMap<TaskIdx, TaskStatus>,
+    pub(super) completed_order: Vec<TaskIdx>,
     /// Each task's start and end, as its JS `Task` carries them
-    times: HashMap<TaskIdx, (Option<f64>, Option<f64>)>,
+    pub(super) times: HashMap<TaskIdx, (Option<f64>, Option<f64>)>,
     /// Tasks a batch worker reported times for, until `endTasks` hands JS `times`
-    reported_times: HashSet<TaskIdx>,
+    pub(super) reported_times: HashSet<TaskIdx>,
     /// Tasks Rust stopped, until `endTasks` hands JS their `times`' end
-    stopped_at: HashSet<TaskIdx>,
+    pub(super) stopped_at: HashSet<TaskIdx>,
     /// `batchOutputAvailable`'s calls, made once the run ends
-    batch_logs: Vec<(String, String)>,
+    pub(super) batch_logs: Vec<(String, String)>,
     pending_workers: HashMap<u64, SharedUnit>,
     /// Group of each worker that may give its slot back early, until it does
     worker_slots: HashMap<TaskIdx, usize>,
     /// Pending workers that gave their slot back and only finish post-run steps
     finishing_workers: usize,
     next_worker_id: u64,
-    groups: Vec<bool>,
-    overflow_group_start: usize,
+    pub(super) groups: Vec<bool>,
+    pub(super) overflow_group_start: usize,
     /// Tasks whose terminal output file this run wrote
-    persisted_outputs: HashSet<TaskIdx>,
+    pub(super) persisted_outputs: HashSet<TaskIdx>,
     /// When the loops started and finished, for JS's `task-execution` measure
     execution: (Option<Instant>, Option<Instant>),
-    bailed: bool,
-    stop_requested: bool,
-    readiness_settled: bool,
+    pub(super) bailed: bool,
+    pub(super) stop_requested: bool,
+    pub(super) readiness_settled: bool,
     /// Running discrete tasks and whether they are being stopped
-    running_discrete: HashMap<TaskIdx, bool>,
+    pub(super) running_discrete: HashMap<TaskIdx, bool>,
     /// Finished tasks whose `endTasks` is in flight with `postRunSteps`
-    ending: HashSet<TaskIdx>,
-    discrete_exit_handled: HashMap<TaskIdx, SharedUnit>,
+    pub(super) ending: HashSet<TaskIdx>,
+    pub(super) discrete_exit_handled: HashMap<TaskIdx, SharedUnit>,
     registered_invocations: HashSet<TaskIdx>,
     readiness_holds: Vec<String>,
-    cleanup: Option<Shared<LocalBoxFuture<'static, Result<(), String>>>>,
-    readiness: HashMap<TaskIdx, Readiness>,
+    pub(super) cleanup: Option<Shared<LocalBoxFuture<'static, Result<(), String>>>>,
+    pub(super) readiness: HashMap<TaskIdx, Readiness>,
     /// The probes this thread runs, which a stop waits for
-    probe_runs: Vec<SharedUnit>,
-    ready_signal: Option<Rc<ready_signal::ReadySignalServer>>,
+    pub(super) probe_runs: Vec<SharedUnit>,
+    pub(super) ready_signal: Option<Rc<ready_signal::ReadySignalServer>>,
     /// A readiness failure's completion, awaited by the producer's exit
-    readiness_failures: HashMap<TaskIdx, SharedUnit>,
+    pub(super) readiness_failures: HashMap<TaskIdx, SharedUnit>,
     /// Why a producer failed its check, appended to its kept output
-    readiness_failure_reasons: HashMap<TaskIdx, String>,
+    pub(super) readiness_failure_reasons: HashMap<TaskIdx, String>,
     /// Producers whose hold was logged; each is logged once
-    waiting_logged: HashSet<String>,
-    ready_urls: HashMap<String, String>,
-    running_continuous: HashMap<TaskIdx, ContinuousEntry>,
+    pub(super) waiting_logged: HashSet<String>,
+    pub(super) ready_urls: HashMap<String, String>,
+    pub(super) running_continuous: HashMap<TaskIdx, ContinuousEntry>,
     /// Group and claim of each continuous task started, kept past its entry
-    continuous_groups: HashMap<TaskIdx, (usize, bool)>,
-    continuous_exit_handled: HashMap<TaskIdx, SharedUnit>,
-    continuous_exit_senders: HashMap<TaskIdx, tokio::sync::oneshot::Sender<()>>,
+    pub(super) continuous_groups: HashMap<TaskIdx, (usize, bool)>,
+    pub(super) continuous_exit_handled: HashMap<TaskIdx, SharedUnit>,
+    pub(super) continuous_exit_senders: HashMap<TaskIdx, tokio::sync::oneshot::Sender<()>>,
     /// The JS handles to the continuous tasks this thread runs, until they exit
-    js_handles: HashMap<TaskIdx, Rc<dyn JsHandle>>,
+    pub(super) js_handles: HashMap<TaskIdx, Rc<dyn JsHandle>>,
     /// Open while commands a continuous task's exit left run
-    continuous_commands_left: HashMap<TaskIdx, SharedUnit>,
+    pub(super) continuous_commands_left: HashMap<TaskIdx, SharedUnit>,
     /// Open until a starting task's entry exists
-    continuous_start_gates: HashMap<TaskIdx, SharedUnit>,
+    pub(super) continuous_start_gates: HashMap<TaskIdx, SharedUnit>,
     /// Continuous tasks this thread runs, until their exit is handled
-    continuous_runs: HashMap<TaskIdx, SharedUnit>,
+    pub(super) continuous_runs: HashMap<TaskIdx, SharedUnit>,
     /// Servers another process runs that this thread watches; setting the flag
     /// stops the watch
-    shared_tasks: HashMap<TaskIdx, Rc<Cell<bool>>>,
-    continuous_tasks_started: usize,
-    continuous_seq: usize,
+    pub(super) shared_tasks: HashMap<TaskIdx, Rc<Cell<bool>>>,
+    pub(super) continuous_tasks_started: usize,
+    pub(super) continuous_seq: usize,
     /// Resolves once the batch the coordinator is running has reported
     running_batch: Option<SharedUnit>,
     /// From `init`: the remote cache, if any
-    remote: Option<Remote>,
+    pub(super) remote: Option<Remote>,
     /// Files the cache wrote for each task, until the daemon records them
-    output_files: HashMap<TaskIdx, Vec<OutputFile>>,
+    pub(super) output_files: HashMap<TaskIdx, Vec<OutputFile>>,
     /// Folds rendered for each batch id, which labels a re-run's fold
-    batch_fold_renders: HashMap<String, usize>,
+    pub(super) batch_fold_renders: HashMap<String, usize>,
 }
 
 pub struct Orchestrator {
-    host: Rc<dyn Host>,
-    graph: Arc<IndexedTaskGraph>,
-    config: OrchestratorConfig,
+    pub(super) host: Rc<dyn Host>,
+    pub(super) graph: Arc<IndexedTaskGraph>,
+    pub(super) config: OrchestratorConfig,
     project_graph: Arc<ProjectGraph>,
-    statics: Rc<PerTask<TaskStatic>>,
+    pub(super) statics: Rc<PerTask<TaskStatic>>,
     tracker: Option<TaskInvocationTracker>,
     /// None where JS has no `RunningTasksService`
-    rows: Option<Box<dyn TaskRows>>,
-    cache: Arc<dyn LocalCache>,
+    pub(super) rows: Option<Box<dyn TaskRows>>,
+    pub(super) cache: Arc<dyn LocalCache>,
     /// Without one, the HTTP cache is reached through the host
     http_cache_source: Option<RemoteCacheSource>,
     /// Without one, every task hashes through the host
-    hashing: Option<Arc<dyn TaskHashing>>,
+    pub(super) hashing: Option<Arc<dyn TaskHashing>>,
     /// Checks and records outputs, where the daemon is on
-    daemon: Option<Rc<dyn OutputsDaemon>>,
+    pub(super) daemon: Option<Rc<dyn OutputsDaemon>>,
     task_envs: Arc<TaskEnvs>,
     pid: u32,
-    schedule: RefCell<TasksSchedule>,
-    launcher: Rc<TaskLauncher>,
-    state: RefCell<State>,
+    pub(super) schedule: RefCell<TasksSchedule>,
+    pub(super) launcher: Rc<TaskLauncher>,
+    pub(super) state: RefCell<State>,
     wake: Notify,
-    stop: Notify,
+    pub(super) stop: Notify,
     /// Everything `spawn_task` started, which `watch_tasks` drains
     tasks: RefCell<tokio::task::JoinSet<()>>,
     /// Wakes `watch_tasks` when the set gains a task
     spawned: Rc<Notify>,
     watching: Cell<bool>,
     /// The first panic among the spawned tasks
-    panic: RefCell<Option<String>>,
+    pub(super) panic: RefCell<Option<String>>,
 }
 
-const AWAITED_PANIC: &str = "a task it awaited panicked";
+pub(super) const AWAITED_PANIC: &str = "a task it awaited panicked";
 
 pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     payload
@@ -383,15 +306,15 @@ impl Orchestrator {
         })
     }
 
-    fn calls(&self) -> HostCalls<'_> {
+    pub(super) fn calls(&self) -> HostCalls<'_> {
         HostCalls(&*self.host)
     }
 
-    fn id(&self, idx: TaskIdx) -> String {
+    pub(super) fn id(&self, idx: TaskIdx) -> String {
         self.graph.id(idx).to_string()
     }
 
-    fn ids(&self, idxs: &[TaskIdx]) -> Vec<String> {
+    pub(super) fn ids(&self, idxs: &[TaskIdx]) -> Vec<String> {
         idxs.iter().map(|&i| self.id(i)).collect()
     }
 
@@ -405,11 +328,11 @@ impl Orchestrator {
         self.state.borrow_mut().hashes[idx] = hash;
     }
 
-    fn hash(&self, idx: TaskIdx) -> Option<String> {
+    pub(super) fn hash(&self, idx: TaskIdx) -> Option<String> {
         self.state.borrow().hashes[idx].clone()
     }
 
-    fn is_completed(&self, idx: TaskIdx) -> bool {
+    pub(super) fn is_completed(&self, idx: TaskIdx) -> bool {
         self.state.borrow().completed.contains_key(&idx)
     }
 
@@ -447,7 +370,7 @@ impl Orchestrator {
 
     /// `spawn_task`, awaitable many times. Awaiters panic too, after the task,
     /// so `run()` sees the task's own message first.
-    fn shared<T: Clone + 'static>(
+    pub(super) fn shared<T: Clone + 'static>(
         self: &Rc<Self>,
         f: impl std::future::Future<Output = T> + 'static,
     ) -> Shared<LocalBoxFuture<'static, T>> {
@@ -482,7 +405,7 @@ impl Orchestrator {
     }
 
     /// Reaps the tasks that already ended
-    fn reap_tasks(&self) {
+    pub(super) fn reap_tasks(&self) {
         while let Some(ended) = self.tasks.borrow_mut().try_join_next() {
             self.reaped(ended);
         }
@@ -632,7 +555,7 @@ impl Orchestrator {
     }
 
     /// `tasksSchedule.scheduleNextTasks()`, then logging any readiness holds
-    async fn schedule_next_tasks(&self) -> anyhow::Result<()> {
+    pub(super) async fn schedule_next_tasks(&self) -> anyhow::Result<()> {
         let holds = {
             let mut holds = std::mem::take(&mut self.state.borrow_mut().readiness_holds);
             let rows = self.rows.as_deref();
@@ -863,16 +786,16 @@ impl Orchestrator {
         self.schedule.borrow_mut().next_batch()
     }
 
-    async fn wait_for_tasks(&self) {
+    pub(super) async fn wait_for_tasks(&self) {
         self.wake.notified().await;
     }
 
-    fn release_threads(&self) {
+    pub(super) fn release_threads(&self) {
         self.wake.notify_waiters();
     }
 
     /// A verdict releases tasks the schedule has not admitted yet
-    async fn schedule_after_readiness(&self) -> anyhow::Result<()> {
+    pub(super) async fn schedule_after_readiness(&self) -> anyhow::Result<()> {
         let settled = std::mem::take(&mut self.state.borrow_mut().readiness_settled);
         if settled {
             self.schedule_next_tasks_and_release_threads().await?;
@@ -885,7 +808,11 @@ impl Orchestrator {
     // region processing
 
     /// `setTaskReadiness`, for the Rust life cycles and the TUI
-    async fn set_task_readiness(&self, id: &str, status: TaskReadiness) -> anyhow::Result<()> {
+    pub(super) async fn set_task_readiness(
+        &self,
+        id: &str,
+        status: TaskReadiness,
+    ) -> anyhow::Result<()> {
         if let (Some(life_cycles), TaskReadiness::Ready) = (&self.config.life_cycles, status) {
             life_cycles.set_task_ready(id);
         }
@@ -903,13 +830,13 @@ impl Orchestrator {
     }
 
     /// A task's env, once `load_task_envs` read it
-    fn task_env(&self, task: TaskIdx) -> Result<Arc<task_env::TaskEnv>, String> {
+    pub(super) fn task_env(&self, task: TaskIdx) -> Result<Arc<task_env::TaskEnv>, String> {
         let missing = || Err(format!("No env was read for {}", self.id(task)));
         self.task_envs.get(task).unwrap_or_else(missing)
     }
 
     /// Reads the env of each task that has none yet, off this thread
-    async fn load_task_envs(&self, tasks: &[TaskIdx]) {
+    pub(super) async fn load_task_envs(&self, tasks: &[TaskIdx]) {
         let missing: Vec<(TaskIdx, DotEnvTarget)> = (self.task_envs.missing(tasks).into_iter())
             .map(|t| {
                 let owner = self.statics[t].env_owner_target.as_ref();
@@ -1018,7 +945,7 @@ impl Orchestrator {
     }
 
     /// Awaits a task's `processTask`, if it was processed
-    async fn processed(&self, idx: TaskIdx) -> anyhow::Result<()> {
+    pub(super) async fn processed(&self, idx: TaskIdx) -> anyhow::Result<()> {
         let processed = self.state.borrow().processed.get(&idx).cloned();
         if let Some(processed) = processed {
             processed.await.map_err(|e| anyhow!(e))?;
@@ -1048,7 +975,7 @@ impl Orchestrator {
         }
     }
 
-    async fn check_task_invocation_loop(&self, idx: TaskIdx) -> anyhow::Result<()> {
+    pub(super) async fn check_task_invocation_loop(&self, idx: TaskIdx) -> anyhow::Result<()> {
         if let Some(chain) = self.detect_task_invocation_loop(idx) {
             self.calls()
                 .report_invocation_loop(&chain, &self.graph[idx])
@@ -1057,7 +984,7 @@ impl Orchestrator {
         Ok(())
     }
 
-    fn release_task_invocation(&self, idx: TaskIdx) {
+    pub(super) fn release_task_invocation(&self, idx: TaskIdx) {
         if !self.state.borrow_mut().registered_invocations.remove(&idx) {
             return;
         }
@@ -1071,7 +998,7 @@ impl Orchestrator {
 
     // region cache
 
-    async fn schedule_tasks(&self, idxs: &[TaskIdx]) -> anyhow::Result<()> {
+    pub(super) async fn schedule_tasks(&self, idxs: &[TaskIdx]) -> anyhow::Result<()> {
         if idxs.is_empty() {
             return Ok(());
         }
@@ -1131,7 +1058,7 @@ impl Orchestrator {
     }
 
     /// Routes a worker failure through the normal failure path, once
-    async fn handle_discrete_worker_failure(
+    pub(super) async fn handle_discrete_worker_failure(
         self: &Rc<Self>,
         do_not_skip_cache: bool,
         task: TaskIdx,
@@ -1224,7 +1151,7 @@ impl Orchestrator {
     }
 
     /// Whether `runTask` gives run-commands the pty when the TUI is off
-    fn is_last_task(&self) -> bool {
+    pub(super) fn is_last_task(&self) -> bool {
         !self.schedule.borrow().has_tasks() && self.state.borrow().running_continuous.is_empty()
     }
 
@@ -1305,7 +1232,7 @@ impl Orchestrator {
     // region life cycle
 
     /// Stamps the end of a task Rust stopped, which JS hears with `endTasks`
-    fn stamp_stopped_at(&self, task: TaskIdx) {
+    pub(super) fn stamp_stopped_at(&self, task: TaskIdx) {
         let mut st = self.state.borrow_mut();
         st.times.entry(task).or_default().1 = Some(now_ms());
         st.stopped_at.insert(task);
@@ -1313,7 +1240,7 @@ impl Orchestrator {
 
     /// `getPrintableCommandArgsForTask(task).join(' ')`, without the overrides
     /// where JS could not read them
-    fn printed_command(&self, task: TaskIdx) -> String {
+    pub(super) fn printed_command(&self, task: TaskIdx) -> String {
         let t = &self.graph[task];
         let json = self.statics[task].fork_message.as_deref();
         json.and_then(|json| printable_command(t, json))
@@ -1321,7 +1248,7 @@ impl Orchestrator {
     }
 
     /// A batch worker's times for a task, which JS's `Task` gets at `endTasks`
-    fn set_times(&self, task: TaskIdx, start: Option<f64>, end: Option<f64>) {
+    pub(super) fn set_times(&self, task: TaskIdx, start: Option<f64>, end: Option<f64>) {
         let mut st = self.state.borrow_mut();
         st.times.insert(task, (start, end));
         st.reported_times.insert(task);
@@ -1335,7 +1262,7 @@ impl Orchestrator {
 
     // region stop
 
-    async fn kill(self: &Rc<Self>, idx: TaskIdx) {
+    pub(super) async fn kill(self: &Rc<Self>, idx: TaskIdx) {
         if !self.launcher.kill_spawned(idx, None).await {
             self.detach_shared_task(idx);
         }
@@ -1344,7 +1271,7 @@ impl Orchestrator {
     // endregion
 }
 
-fn set_group(groups: &mut Vec<bool>, i: usize, value: bool) {
+pub(super) fn set_group(groups: &mut Vec<bool>, i: usize, value: bool) {
     if groups.len() <= i {
         groups.resize(i + 1, false);
     }
