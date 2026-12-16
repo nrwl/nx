@@ -11,7 +11,7 @@ use tokio::sync::oneshot;
 use super::super::caching::LocalCache;
 use super::super::command_planning::{
     CommandsPlan, ForkPlan, JsError, PlanContext, PlanError, TaskPlan, plan_plain_commands,
-    run_commands_options,
+    ready_when_env, run_commands_options,
 };
 use super::super::host::ForkJson;
 use super::super::output::paint;
@@ -35,7 +35,7 @@ pub(in crate::native::tasks::orchestrator) struct PlanSources {
 
 impl TaskLauncher {
     /// The task's plan, with `extra_env` added, and the command it logs first
-    pub(in crate::native::tasks::orchestrator) async fn plan_in_rust(
+    pub(super) async fn plan_in_rust(
         self: &Rc<Self>,
         task: TaskIdx,
         hash: Option<&str>,
@@ -124,11 +124,7 @@ impl TaskLauncher {
 
     /// `temporaryOutputPath`, where a fork `forkProcessLegacy` gives no pipes
     /// writes its output; `Some(None)` when it has no hash to name it by
-    pub(in crate::native::tasks::orchestrator) fn direct_output_path(
-        &self,
-        task: TaskIdx,
-        hash: Option<&str>,
-    ) -> Option<Option<String>> {
+    fn direct_output_path(&self, task: TaskIdx, hash: Option<&str>) -> Option<Option<String>> {
         let direct = self.statics[task].direct_output
             && self
                 .config
@@ -137,11 +133,7 @@ impl TaskLauncher {
         direct.then(|| Some(self.cache.task_outputs_path(hash?)))
     }
 
-    pub(in crate::native::tasks::orchestrator) fn output_path<'a>(
-        &self,
-        task: TaskIdx,
-        path: &'a str,
-    ) -> OutputPath<'a> {
+    fn output_path<'a>(&self, task: TaskIdx, path: &'a str) -> OutputPath<'a> {
         OutputPath {
             path,
             stream_output: self.statics[task].stream_output,
@@ -164,10 +156,7 @@ impl TaskLauncher {
     }
 
     /// `forkJson`, asked once per key
-    pub(in crate::native::tasks::orchestrator) fn fork_json(
-        self: &Rc<Self>,
-        key: ForkJson,
-    ) -> SharedJson {
+    pub(super) fn fork_json(self: &Rc<Self>, key: ForkJson) -> SharedJson {
         if let Some(json) = self.fork_json.borrow().get(&key) {
             return json.clone();
         }
@@ -186,7 +175,7 @@ impl TaskLauncher {
 
     /// The env `runTask` starts a task with, which pipes its output while
     /// the native command runner is on
-    pub(in crate::native::tasks::orchestrator) fn planned_env(
+    fn planned_env(
         &self,
         task: TaskIdx,
         hash: Option<&str>,
@@ -285,11 +274,49 @@ impl TaskLauncher {
         Some((TaskPlan::Commands(plan), logged))
     }
 
-    /// Run-commands' warnings, which `runTask` logs without the TUI
-    pub(in crate::native::tasks::orchestrator) fn logged_warnings(
+    /// The env `getReadyWhen` reads: the task's, or for run-commands what
+    /// `processEnv` builds from `run_commands_options`, the options its check
+    /// reads. The outer `Err` is the task's env failing. The inner one fails
+    /// the task once a check reads the env: what building it throws, or why
+    /// Rust cannot build it.
+    pub(in crate::native::tasks::orchestrator) fn ready_when_env(
         &self,
-        plan: &TaskPlan,
-    ) -> Vec<String> {
+        task: TaskIdx,
+        hash: Option<&str>,
+        run_commands_options: Option<&str>,
+        extra_env: &HashMap<String, String>,
+    ) -> Result<Result<HashMap<String, String>, String>, String> {
+        // As `startContinuousTask` reads the env it launches with
+        let output_path = self.direct_output_path(task, hash).flatten();
+        let output = output_path
+            .as_deref()
+            .map(|path| self.output_path(task, path));
+        let base_env = self.planned_env(task, hash, extra_env, output.as_ref())?;
+        let Some(options_json) = run_commands_options else {
+            return Ok(Ok(base_env));
+        };
+        let id = self.id(task);
+        let mut dotenv = self.env_files.borrow_mut();
+        let built = ready_when_env(
+            options_json,
+            &mut PlanContext {
+                task_id: &id,
+                root: &self.config.workspace_root.to_string_lossy(),
+                base_env,
+                exec_path: &self.config.exec_path,
+                color_supported: self.config.color_supported,
+                dotenv: &mut dotenv,
+                windows: cfg!(windows),
+            },
+        );
+        Ok(built.map_err(|e| match e {
+            PlanError::Thrown { error, .. } => error.message,
+            PlanError::Unread(reason) => cannot_run_message(&id, &reason),
+        }))
+    }
+
+    /// Run-commands' warnings, which `runTask` logs without the TUI
+    pub(super) fn logged_warnings(&self, plan: &TaskPlan) -> Vec<String> {
         match plan {
             TaskPlan::Commands(CommandsPlan { warnings, .. })
             | TaskPlan::Thrown { warnings, .. }

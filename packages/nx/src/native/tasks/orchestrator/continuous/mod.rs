@@ -20,7 +20,7 @@ use crate::native::tasks::running_tasks_service::TaskReadiness;
 use nx_js_value::JsValue;
 
 use super::host::{JsHandle, TaskResult, TaskStatus, TuiTaskStatus};
-use super::launcher::{Forwarded, SpawnedTask};
+use super::launcher::{Forwarded, PlannedLaunch, PreparedLaunch, SpawnedTask};
 use crate::native::tasks::graph::{EdgeKind, TaskIdx};
 use crate::native::tasks::readiness::ready_when::{
     self, DEFAULT_READY_TIMEOUT, NormalizeError, NormalizedReadyWhen, ReadyCheck, ReadyWhenConfig,
@@ -29,7 +29,7 @@ use crate::native::tasks::readiness::ready_when::{
 use napi::Either;
 use ready_signal::{ReadySignal, ReadySignalServer};
 
-use super::command_planning::{self, PlanContext, PlanError, TaskPlan};
+use super::command_planning;
 use super::launcher::{cannot_run_message, logged_command};
 use super::{Orchestrator, ProcessEnv, SharedUnit, logger_warn};
 
@@ -258,7 +258,7 @@ pub struct SharedCheck {
 }
 
 /// A server's check, its probe here, and its plan here with the command it logs
-type Prepared = (LaunchCheck, Option<RustProbe>, (TaskPlan, Option<String>));
+type Prepared = (LaunchCheck, Option<RustProbe>, PlannedLaunch);
 
 /// JS reads a number past `f64`'s range in a token, where JSON writes null
 fn is_finite(value: &JsValue) -> bool {
@@ -384,7 +384,7 @@ impl Orchestrator {
             self.resolve_launch(task, launch, url_env).await
         }
         .await;
-        let (check, probe, (plan, logged)) = match prepared {
+        let (check, probe, planned) = match prepared {
             Ok(prepared) => prepared,
             Err(e) => {
                 self.release_row(&id)?;
@@ -418,14 +418,15 @@ impl Orchestrator {
             if check.probe {
                 self.arm_readiness(task);
             }
-            if let Some(command) = logged {
-                let line = logged_command(&command, self.config.color_supported);
+            if let Some(command) = planned.logged_command() {
+                let line = logged_command(command, self.config.color_supported);
                 self.calls().write_task_output(&line, false).await?;
             }
-            for warning in self.launcher.logged_warnings(&plan) {
+            for warning in self.launcher.planned_warnings(&planned) {
                 logger_warn(&warning, self.config.color_supported);
             }
-            let handle = self.launcher.spawned_handle(task);
+            let launch = self.launcher.prepare_run(task, planned, is_last_task);
+            let handle = Rc::clone(launch.handle());
             // From its first header: JS keeps what comes before a caller subscribes
             if let Some(js_handle) = js_handle {
                 self.watch_continuous_output(task, js_handle);
@@ -439,10 +440,9 @@ impl Orchestrator {
             }
             let this = Rc::clone(self);
             let warning = check.unchecked_reason.clone();
-            let started = Rc::clone(&handle);
+            let started = handle;
             let run = self.shared(async move {
-                this.run_continuous(task, plan, is_last_task, handle, warning)
-                    .await;
+                this.run_continuous(task, launch, warning).await;
             });
             self.state
                 .borrow_mut()
@@ -644,15 +644,13 @@ impl Orchestrator {
     async fn run_continuous(
         self: &Rc<Self>,
         task: TaskIdx,
-        plan: TaskPlan,
-        is_last_task: bool,
-        handle: Rc<SpawnedTask>,
+        launch: PreparedLaunch,
         unchecked: Option<String>,
     ) {
         let id = self.id(task);
-        let plan = self.launcher.throw_env_error(task, plan, is_last_task);
-        let printed = plan.printed_by_host();
-        let written = matches!(&plan, TaskPlan::Fork(fork) if fork.output_path.is_some());
+        let printed = launch.printed_by_host();
+        let written = launch.writes_own_output();
+        let handle = Rc::clone(launch.handle());
         let warn = async {
             if let Some(reason) = &unchecked {
                 handle.wait_started().await;
@@ -662,11 +660,7 @@ impl Orchestrator {
             }
             anyhow::Ok(())
         };
-        let (ran, warned) = futures::join!(
-            self.launcher
-                .run_spawned(task, plan, is_last_task, Rc::clone(&handle)),
-            warn
-        );
+        let (ran, warned) = futures::join!(self.launcher.run_prepared(launch), warn);
         let (code, output) = match ran {
             Ok(outcome) => (outcome.code, outcome.terminal_output),
             Err(e) => (1, format!("{e:#}")),
