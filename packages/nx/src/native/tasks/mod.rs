@@ -15,7 +15,6 @@ mod utils;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod details;
 #[cfg(not(target_arch = "wasm32"))]
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod executor_options;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod graph;
