@@ -10,6 +10,7 @@ import { handleWatchEvents } from '../handle-watch-events';
 import { removeRegisteredProjectGraphListenerSocket } from '../project-graph-listener-sockets';
 import {
   graphFromDaemon,
+  onInvalidateDaemonGraph,
   receiveDaemonGraph,
   scheduleInitialProjectGraphComputation,
 } from '../project-graph-incremental-recomputation';
@@ -65,6 +66,7 @@ vi.mock('../handle-configure-ai-agents', () => ({
 }));
 vi.mock('../project-graph-incremental-recomputation', () => ({
   graphFromDaemon: vi.fn(() => false),
+  onInvalidateDaemonGraph: vi.fn(),
   receiveDaemonGraph: vi.fn(),
   registerProjectGraphRecomputationListener: vi.fn(),
   scheduleInitialProjectGraphComputation: vi.fn(),
@@ -341,8 +343,14 @@ describe('JsHost', () => {
     expect(scheduleInitialProjectGraphComputation).toHaveBeenCalledTimes(1);
 
     vi.mocked(graphFromDaemon).mockReturnValueOnce(true);
-    startHost();
+    const channel = startHost();
     expect(scheduleInitialProjectGraphComputation).toHaveBeenCalledTimes(1);
+
+    // An invalidation the host sees, such as an env change, goes to the daemon.
+    vi.mocked(onInvalidateDaemonGraph).mock.calls[0][0]();
+    expect(decodeControl(channel.sent.at(-1)!.body)).toEqual({
+      type: 'INVALIDATE_GRAPH',
+    });
   });
 
   it('serves its graph readers from the revisions its daemon sends', () => {

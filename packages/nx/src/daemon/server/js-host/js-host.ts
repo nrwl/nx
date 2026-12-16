@@ -16,6 +16,7 @@ import { handleGetNxConsoleStatus } from '../handle-nx-console';
 import { handleGetConfigureAiAgentsStatus } from '../handle-configure-ai-agents';
 import {
   graphFromDaemon,
+  onInvalidateDaemonGraph,
   receiveDaemonGraph,
   registerProjectGraphRecomputationListener,
   scheduleInitialProjectGraphComputation,
@@ -63,8 +64,13 @@ export class JsHost {
 
     registerProjectGraphRecomputationListener(collectAndScheduleSyncGenerators);
     registerFileChangeListener(clearSyncGeneratorsCache);
-    // A daemon that builds the graph sends each revision instead.
-    if (!graphFromDaemon()) {
+    // A daemon that builds the graph sends each revision instead, and
+    // rebuilds it when a change it cannot see, such as the env, calls for it.
+    if (graphFromDaemon()) {
+      onInvalidateDaemonGraph(() =>
+        this.send(encodeControl(0, { type: 'INVALIDATE_GRAPH' }))
+      );
+    } else {
       scheduleInitialProjectGraphComputation();
     }
 
