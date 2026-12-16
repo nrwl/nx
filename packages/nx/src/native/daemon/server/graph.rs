@@ -206,8 +206,6 @@ fn cache_path(state: &State, file: &str) -> String {
         .to_string()
 }
 
-/// The graph as of a request: the watch settled first, so a write made before
-/// it is in the answer.
 /// What the JS host asks of the engine, applied in the order it asked.
 pub enum EngineOp {
     /// Rebuild for a change only the host saw.
@@ -279,6 +277,8 @@ pub async fn current_for(state: &Arc<State>, id: u32, format: Format) -> Served 
     served
 }
 
+/// The graph as of a request: the watch settled first, so a write made before
+/// it is in the answer.
 pub async fn current(state: &Arc<State>) -> Served {
     let settling = Arc::clone(state);
     let _ = tokio::task::spawn_blocking(move || {
@@ -429,9 +429,11 @@ async fn failure(state: &Arc<State>, message: &str) -> Served {
 async fn error_served(state: &Arc<State>, revision: Option<u32>) -> Served {
     let error = match state.call_host("GRAPH_ERROR", DaemonValue::Null).await {
         Ok(error) => error,
+        // Tied to no revision, so the next request asks again rather than
+        // repeating a failure of the host.
         Err(e) => {
             return Served {
-                revision,
+                revision: None,
                 message_pack: Arc::new(reply::error(
                     "[REQUEST_PROJECT_GRAPH]",
                     &e.to_string(),

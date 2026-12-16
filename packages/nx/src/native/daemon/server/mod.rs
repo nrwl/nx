@@ -1,9 +1,11 @@
 //! The daemon server behind `NX_NATIVE_EXPERIMENT`, run by the `nx` binary.
 //!
-//! It owns the socket, the watch, the workspace context and task history,
-//! and answers every request whose work is already Rust. Requests that need
-//! JS (the project graph and its listeners, sync generators, task execution
-//! hooks, `processInBackground`) go to a JS host it starts on demand.
+//! It owns the socket, the watch, the workspace context and task history. It
+//! builds the project graph and answers its listeners, task hashing, `nx
+//! watch` and the task execution hooks, unless `NX_ISOLATE_PLUGINS=false`
+//! leaves the graph to the host. A JS host serves what runs Node code: sync
+//! generators, `processInBackground`, affected task selection, Nx Console and
+//! AI agent setup, and the calls the graph build makes into JS.
 
 mod envelope;
 mod file_watchers;
