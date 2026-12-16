@@ -341,10 +341,10 @@ mod tests {
                 tracing::subscriber::with_default(
                     tracing_subscriber::registry().with(layer),
                     || {
-                        const CORE: &str = "nx::native::tasks::orchestrator";
-                        tracing::warn!(target: CORE, "careful");
-                        tracing::warn!(target: CORE, "title\n\nbody");
-                        tracing::info!(target: CORE, "hi");
+                        const ORCHESTRATOR: &str = "nx::native::tasks::orchestrator";
+                        tracing::warn!(target: ORCHESTRATOR, "careful");
+                        tracing::warn!(target: ORCHESTRATOR, "title\n\nbody");
+                        tracing::info!(target: ORCHESTRATOR, "hi");
                         tracing::warn!(target: "nx::native::hasher", "elsewhere");
                     },
                 );
