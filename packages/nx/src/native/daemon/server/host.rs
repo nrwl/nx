@@ -202,10 +202,12 @@ async fn serve(
                     match message {
                         HostToDaemon::HostReady => log("The JS host is ready"),
                         HostToDaemon::InvalidateGraph => {
-                            if let Some(engine) = state.context().graph_engine() {
-                                engine.force_invalidate();
-                            }
+                            super::graph::enqueue(state, super::graph::EngineOp::Invalidate)
                         }
+                        HostToDaemon::SetWorkerEnv { env, spawn_env } => super::graph::enqueue(
+                            state,
+                            super::graph::EngineOp::WorkerEnv { env, spawn_env },
+                        ),
                         HostToDaemon::Reply { id, value, error } => state.complete_call(
                             id,
                             match error {

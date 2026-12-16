@@ -253,6 +253,15 @@ async function applyEnvChange(
 // client message. Timing out is safe: each worker socket delivers the already
 // sent env update before any later graph message, and the plugin cache write
 // guard drops a pass the update lands in the middle of.
+let forwardToDaemon: ((env: Record<string, string>) => void) | undefined;
+
+/** How the JS host hands env to the plugin workers its daemon runs. */
+export function onForwardEnvToDaemon(
+  forward: ((env: Record<string, string>) => void) | undefined
+): void {
+  forwardToDaemon = forward;
+}
+
 async function forwardEnvToPluginWorkers(
   env: Record<string, string>
 ): Promise<void> {
@@ -274,6 +283,10 @@ async function forwardEnvToPluginWorkers(
 async function forwardEnvToPluginWorkersUnbounded(
   env: Record<string, string>
 ): Promise<void> {
+  if (forwardToDaemon) {
+    forwardToDaemon(env);
+    return;
+  }
   await Promise.all([forwardEnvToEngine(env), forwardEnvToLoadedPlugins(env)]);
 }
 
