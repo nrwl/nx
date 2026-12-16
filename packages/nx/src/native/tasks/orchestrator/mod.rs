@@ -65,6 +65,7 @@ mod task_env;
 mod task_rows;
 #[cfg(all(test, unix))]
 mod tests;
+pub use crate::native::tasks::batch_graph::BatchGraph;
 use caching::*;
 pub use caching::{
     LocalCache, OutputsDaemon, RemoteCache, RemoteCacheSource, db_cache_enabled, logger_warn,
@@ -74,7 +75,6 @@ pub use continuous::{
     LaunchCheck, ProbeVerdict, ProducerReadyWhen, ProducerWait, ReadyWait, ReadyWhenInputs,
     SharedCheck, StartOutcome,
 };
-pub use launcher::batch::BatchGraph;
 pub use launcher::{LivePids, kill_live_pids};
 use output::paint;
 pub use schedule_oracle::StaticOracle;
@@ -877,10 +877,7 @@ impl Orchestrator {
     }
 
     pub fn next_batch(&self) -> Option<BatchGraph> {
-        self.schedule
-            .borrow_mut()
-            .next_batch()
-            .map(BatchGraph::from_scheduled)
+        self.schedule.borrow_mut().next_batch()
     }
 
     async fn wait_for_tasks(&self) {

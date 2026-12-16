@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 use crate::native::tasks::task_history::NxTaskHistory;
-use crate::native::tasks::types::TaskGraphEdge;
 
+use super::batch_graph::BatchGraph;
 use super::graph::{EdgeKind, IndexedTaskGraph, PerTask, RemainingGraph, TaskIdx};
 use crate::native::tasks::types::Task;
 
@@ -40,29 +40,23 @@ pub struct BatchMode {
     pub env_disabled: bool,
 }
 
-#[derive(Debug, Clone)]
-pub struct ScheduledBatch {
-    pub id: String,
-    pub executor_name: String,
-    pub tasks: Vec<TaskIdx>,
-    /// Aligned with `tasks`
-    pub dependencies: Vec<Vec<TaskGraphEdge>>,
-    /// Aligned with `tasks`
-    pub continuous_dependencies: Vec<Vec<TaskGraphEdge>>,
-    pub roots: Vec<TaskIdx>,
-    /// Index of each task in `tasks`
+struct BatchInProgress {
+    batch: BatchGraph,
+    /// Index of each task in `batch.tasks`
     positions: HashMap<TaskIdx, usize>,
 }
 
-impl ScheduledBatch {
-    fn new(id: String, executor_name: String) -> Self {
+impl BatchInProgress {
+    fn new(executor_name: String) -> Self {
         Self {
-            id,
-            executor_name,
-            tasks: vec![],
-            dependencies: vec![],
-            continuous_dependencies: vec![],
-            roots: vec![],
+            batch: BatchGraph {
+                id: String::new(),
+                executor_name,
+                tasks: vec![],
+                dependencies: vec![],
+                continuous_dependencies: vec![],
+                roots: vec![],
+            },
             positions: HashMap::new(),
         }
     }
@@ -83,7 +77,7 @@ pub struct TasksSchedule {
     not_scheduled: RemainingGraph,
     /// `reverseTaskDeps`: a completed task's own entry is dropped
     reverse_deps: PerTask<Option<Vec<TaskIdx>>>,
-    scheduled_batches: VecDeque<ScheduledBatch>,
+    scheduled_batches: VecDeque<BatchGraph>,
     scheduled_tasks: Vec<TaskIdx>,
     running: HashSet<TaskIdx>,
     /// Continuous tasks with ready edges, queued but not spawned; their
@@ -191,7 +185,7 @@ impl TasksSchedule {
         &self.scheduled_tasks
     }
 
-    pub fn scheduled_batches(&self) -> impl Iterator<Item = &ScheduledBatch> {
+    pub fn scheduled_batches(&self) -> impl Iterator<Item = &BatchGraph> {
         self.scheduled_batches.iter()
     }
 
@@ -206,7 +200,7 @@ impl TasksSchedule {
         Some(self.scheduled_tasks.remove(pos))
     }
 
-    pub fn next_batch(&mut self) -> Option<ScheduledBatch> {
+    pub fn next_batch(&mut self) -> Option<BatchGraph> {
         self.scheduled_batches.pop_front()
     }
 
@@ -301,7 +295,7 @@ impl TasksSchedule {
         batch_mode: BatchMode,
         oracle: &mut dyn ScheduleOracle,
     ) -> anyhow::Result<()> {
-        let mut batches: Vec<ScheduledBatch> = vec![];
+        let mut batches: Vec<BatchInProgress> = vec![];
         for root in self.not_scheduled.roots() {
             let task = &self.graph[root];
             // JS rejects an empty name too (`!executorName`)
@@ -324,12 +318,12 @@ impl TasksSchedule {
             )?;
         }
         for batch in batches {
-            self.schedule_batch(batch);
+            self.schedule_batch(batch.batch);
         }
         Ok(())
     }
 
-    fn schedule_batch(&mut self, mut batch: ScheduledBatch) {
+    fn schedule_batch(&mut self, mut batch: BatchGraph) {
         let counter = self
             .batch_counters
             .entry(batch.executor_name.clone())
@@ -343,7 +337,7 @@ impl TasksSchedule {
     #[allow(clippy::too_many_arguments)]
     fn process_task_for_batches(
         &mut self,
-        batches: &mut Vec<ScheduledBatch>,
+        batches: &mut Vec<BatchInProgress>,
         idx: TaskIdx,
         root_executor_name: &str,
         is_root: bool,
@@ -356,7 +350,7 @@ impl TasksSchedule {
         }
         let batch_pos = batches
             .iter()
-            .position(|b| b.executor_name == root_executor_name);
+            .position(|b| b.batch.executor_name == root_executor_name);
         if !self.can_batch_task_be_scheduled(idx, batch_pos.map(|p| &batches[p]), oracle)? {
             return Ok(());
         }
@@ -394,23 +388,20 @@ impl TasksSchedule {
         let pos = match batch_pos {
             Some(p) => p,
             None => {
-                batches.push(ScheduledBatch::new(
-                    String::new(),
-                    root_executor_name.to_string(),
-                ));
+                batches.push(BatchInProgress::new(root_executor_name.to_string()));
                 batches.len() - 1
             }
         };
         let deps = self.not_scheduled.edges(&graph, idx, false);
         let continuous_deps = self.not_scheduled.edges(&graph, idx, true);
-        let batch = &mut batches[pos];
-        match batch.positions.get(&idx).copied() {
+        let BatchInProgress { batch, positions } = &mut batches[pos];
+        match positions.get(&idx).copied() {
             Some(existing) => {
                 batch.dependencies[existing] = deps;
                 batch.continuous_dependencies[existing] = continuous_deps;
             }
             None => {
-                batch.positions.insert(idx, batch.tasks.len());
+                positions.insert(idx, batch.tasks.len());
                 batch.tasks.push(idx);
                 batch.dependencies.push(deps);
                 batch.continuous_dependencies.push(continuous_deps);
@@ -455,7 +446,7 @@ impl TasksSchedule {
     fn can_batch_task_be_scheduled(
         &self,
         idx: TaskIdx,
-        batch: Option<&ScheduledBatch>,
+        batch: Option<&BatchInProgress>,
         oracle: &mut dyn ScheduleOracle,
     ) -> anyhow::Result<bool> {
         if !self.graph[idx].is_parallelizable() {
