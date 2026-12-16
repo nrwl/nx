@@ -4,7 +4,7 @@ use std::sync::Arc;
 use super::{BatchExecutorInfo, BatchMode, ScheduleOracle, ScheduledBatch, TasksSchedule};
 use crate::native::project_graph::types::ProjectGraph;
 use crate::native::project_graph::utils::count_dependents;
-use crate::native::tasks::orchestrator::graph::{IndexedTaskGraph, TaskIdx};
+use crate::native::tasks::graph::{IndexedTaskGraph, TaskIdx};
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 use crate::native::tasks::task_history::test_history;
 use crate::native::tasks::types::{Task, TaskGraphEdge, TaskTarget};

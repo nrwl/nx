@@ -7,10 +7,10 @@ use std::rc::Rc;
 use crate::native::tasks::types::TaskGraphEdge;
 
 use super::Orchestrator;
-use super::graph::{IndexedTaskGraph, TaskIdx};
 use super::host::{BatchFork, EdgePayload, ForkJson, TaskResult, TaskStatus};
 use super::output::Entry;
-use super::schedule::ScheduledBatch;
+use crate::native::tasks::graph::{IndexedTaskGraph, TaskIdx};
+use crate::native::tasks::schedule::ScheduledBatch;
 
 pub(super) mod output;
 pub(super) mod worker;
