@@ -250,7 +250,9 @@ pub fn spawn_signal_handlers(state: Arc<State>) {
 }
 
 pub async fn stop(state: &State, reason: &str) {
-    state.stop_host(reason);
+    if let Some(host) = state.stop_host(reason) {
+        host.wait_or_kill().await;
+    }
     // Lets replies queued before the stop reach their clients.
     tokio::time::sleep(Duration::from_millis(50)).await;
     state.context().stop_watching();
