@@ -8,22 +8,55 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::oneshot;
 
 use super::PluginFailure;
+use super::hosted::failure;
+use crate::plugins::isolation::client::IsolatedPluginClient;
+use crate::plugins::isolation::lifecycle::{PluginHook, PluginPhase};
+use crate::plugins::public_api::CreateNodesContext;
 use crate::project_graph::configuration::create_nodes::{NodesPlugin, PluginCreateNodesResults};
 
-pub(crate) type Call =
-    oneshot::Receiver<std::result::Result<PluginCreateNodesResults, PluginFailure>>;
+pub type Call = oneshot::Receiver<std::result::Result<PluginCreateNodesResults, PluginFailure>>;
+
+/// Starts `host`'s createNodes on `config_files`. Callers must be inside a
+/// Tokio runtime.
+pub fn start(
+    host: &IsolatedPluginClient,
+    config_files: Vec<String>,
+    context: CreateNodesContext,
+) -> Call {
+    let host = host.clone();
+    let (sender, call) = oneshot::channel();
+    tokio::spawn(async move {
+        let result = host
+            .create_nodes(config_files, context, false)
+            .await
+            .map(Option::unwrap_or_default)
+            .map_err(failure);
+        let _ = sender.send(result);
+    });
+    call
+}
+
+/// Closes the graph session a call opened, once the call settles. Callers
+/// must be inside a Tokio runtime.
+pub fn release(host: &IsolatedPluginClient, call: Call) {
+    let host = host.clone();
+    tokio::spawn(async move {
+        let _ = call.await;
+        host.notify_phase_aborted(PluginPhase::Graph, PluginHook::CreateNodes);
+    });
+}
 
 /// Answers createNodes with the prefetched call, and calls the plugin again
 /// only if that call was already taken.
-pub(crate) struct PrefetchedNodes {
-    call: Arc<Mutex<Option<Call>>>,
+pub struct PrefetchedNodes {
+    call: Mutex<Option<Call>>,
     fallback: Arc<dyn NodesPlugin>,
 }
 
 impl PrefetchedNodes {
-    pub(crate) fn new(call: Call, fallback: Arc<dyn NodesPlugin>) -> Self {
+    pub fn new(call: Call, fallback: Arc<dyn NodesPlugin>) -> Self {
         Self {
-            call: Arc::new(Mutex::new(Some(call))),
+            call: Mutex::new(Some(call)),
             fallback,
         }
     }
