@@ -121,7 +121,7 @@ impl State {
         let mut db = self.db.lock();
         if db.is_none() {
             *db = Some(crate::db::connect_to_nx_db(
-                self.options.workspace_data_directory.clone(),
+                self.options.args.db_directory.clone(),
                 None,
             )?);
         }
