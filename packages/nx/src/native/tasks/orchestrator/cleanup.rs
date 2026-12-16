@@ -57,24 +57,22 @@ impl Orchestrator {
             for stopping in st.workers.running_discrete.values_mut() {
                 *stopping = true;
             }
-            let mut continuous: Vec<(TaskIdx, ContinuousEntry)> =
-                st.continuous.running_continuous.drain().collect();
-            continuous.sort_unstable_by_key(|(_, entry)| entry.seq);
-            continuous
+            drop(st);
+            self.continuous.drain_running()
         };
         let running: Vec<TaskIdx> = {
             let st = self.state.borrow();
             // A planned server is running before its entry exists
-            let planned = st
+            let planned = self
                 .continuous
-                .continuous_runs
-                .keys()
-                .filter(|t| !continuous.iter().any(|(c, _)| c == *t));
+                .run_tasks()
+                .into_iter()
+                .filter(|t| !continuous.iter().any(|(c, _)| c == t));
             st.workers
                 .running_discrete
                 .keys()
-                .chain(planned)
                 .copied()
+                .chain(planned)
                 .collect()
         };
 
@@ -102,14 +100,7 @@ impl Orchestrator {
         );
         // Killed above; their exits leave their output, unless a grandchild
         // holds the pty open
-        let runs: Vec<SharedUnit> = self
-            .state
-            .borrow()
-            .continuous
-            .continuous_runs
-            .values()
-            .cloned()
-            .collect();
+        let runs: Vec<SharedUnit> = self.continuous.runs();
         let _ = tokio::time::timeout(launcher::CLOSE_AFTER_KILL, join_all(runs)).await;
         // Lets endTasks finish before run() returns
         let exits: Vec<SharedUnit> = self

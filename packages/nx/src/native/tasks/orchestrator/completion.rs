@@ -462,7 +462,7 @@ impl Orchestrator {
                             // A running task's own exit sets its status
                             if st.workers.running_discrete.contains_key(&dependent)
                                 || st.ending.contains(&dependent)
-                                || st.continuous.running_continuous.contains_key(&dependent)
+                                || self.continuous.is_running(dependent)
                             {
                                 continue;
                             }

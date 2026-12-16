@@ -172,13 +172,7 @@ impl Orchestrator {
         e: ReadinessError,
     ) -> anyhow::Result<()> {
         let id = self.id(task);
-        let group_id = self
-            .state
-            .borrow()
-            .continuous
-            .running_continuous
-            .get(&task)
-            .map(|entry| entry.group_id);
+        let group_id = self.continuous.running_group(task);
         let fails_producer =
             !matches!(e, ReadinessError::NotReady(_)) && self.config.waited_producers.contains(&id);
         match group_id {
