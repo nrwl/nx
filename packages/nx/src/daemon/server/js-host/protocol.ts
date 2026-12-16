@@ -34,6 +34,11 @@ export type DaemonToHost =
 export type HostToDaemon =
   | { type: 'HOST_READY' }
   | { type: 'INVALIDATE_GRAPH' }
+  | {
+      type: 'SET_WORKER_ENV';
+      env: Record<string, string>;
+      spawnEnv: Record<string, string>;
+    }
   | { type: 'REPLY'; id: number; value?: unknown; error?: string };
 
 export interface HostFrame {

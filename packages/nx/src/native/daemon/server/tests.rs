@@ -119,11 +119,23 @@ async fn start_daemon_with(host: HostLauncher) -> Daemon {
 }
 
 async fn request(stream: &mut Stream, message: Value) -> Value {
+    request_with_progress(stream, message).await.0
+}
+
+/// The reply, after the progress pushes a client waiting on the graph hears.
+async fn request_with_progress(stream: &mut Stream, message: Value) -> (Value, Vec<Value>) {
     write_frame(stream, message.to_string().as_bytes())
         .await
         .unwrap();
-    let reply = read_frame(stream, None).await.unwrap().expect("a reply");
-    serde_json::from_slice(&reply).unwrap()
+    let mut pushes = Vec::new();
+    loop {
+        let frame = read_frame(stream, None).await.unwrap().expect("a reply");
+        let value: Value = serde_json::from_slice(&frame).unwrap();
+        match value["type"].as_str() {
+            Some("UPDATE_PROGRESS_MESSAGE" | "EMIT_LOG") => pushes.push(value),
+            _ => return (value, pushes),
+        }
+    }
 }
 
 /// Fails for a daemon that stopped. Its open connections can still answer, so
@@ -926,6 +938,49 @@ async fn watches_files_for_nx_watch_in_rust() {
     let push = next_push(&mut watcher).await;
     assert_eq!(push["type"], "EMIT_LOG", "{push}");
     assert_eq!(push["level"], "warn");
+
+    stop(daemon, &mut stream).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rebuilds_a_deleted_graph_cache_and_reports_progress() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("nx.json"), "{}").unwrap();
+    std::fs::create_dir_all(root.path().join("libs/a")).unwrap();
+    std::fs::write(root.path().join("libs/a/project.json"), r#"{"name": "a"}"#).unwrap();
+    let revisions = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let daemon = start_graph_daemon(root, Arc::clone(&revisions));
+    let mut stream = daemon.connect().await;
+    ask(&mut stream, json!({"type": "REQUEST_PROJECT_GRAPH"})).await;
+    let cache = daemon.data_dir().join("project-graph.json");
+    assert!(cache.exists());
+    let built = revisions.lock().unwrap().len();
+
+    std::fs::remove_file(&cache).unwrap();
+    let (reply, progress) = tokio::time::timeout(
+        Duration::from_secs(10),
+        request_with_progress(&mut stream, json!({"type": "REQUEST_PROJECT_GRAPH"})),
+    )
+    .await
+    .expect("the graph was rebuilt");
+    assert_eq!(
+        reply["projectGraph"]["nodes"]["a"]["data"]["root"],
+        "libs/a"
+    );
+    assert!(cache.exists(), "the cache was written again");
+    assert!(
+        revisions.lock().unwrap().len() > built,
+        "a new revision was built"
+    );
+    assert!(
+        progress
+            .iter()
+            .any(|push| push["type"] == "UPDATE_PROGRESS_MESSAGE"
+                && push["message"]
+                    .as_str()
+                    .is_some_and(|m| m.starts_with("Creating project graph nodes"))),
+        "{progress:?}"
+    );
 
     stop(daemon, &mut stream).await;
 }

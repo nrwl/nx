@@ -10,10 +10,11 @@ import {
 } from '../../../utils/workspace-context';
 import { isCI } from '../../../utils/is-ci';
 import { serverLogger } from '../../logger';
-import { handleClientEnv } from '../handle-client-env';
+import { handleClientEnv, onForwardEnvToDaemon } from '../handle-client-env';
 import { handleWatchEvents } from '../handle-watch-events';
 import { handleGetNxConsoleStatus } from '../handle-nx-console';
 import { handleGetConfigureAiAgentsStatus } from '../handle-configure-ai-agents';
+import { pluginWorkerEnv } from '../../../project-graph/plugins/isolation/isolated-plugin';
 import {
   graphFromDaemon,
   onInvalidateDaemonGraph,
@@ -69,6 +70,16 @@ export class JsHost {
     if (graphFromDaemon()) {
       onInvalidateDaemonGraph(() =>
         this.send(encodeControl(0, { type: 'INVALIDATE_GRAPH' }))
+      );
+      // Sent before any invalidation it causes, which the daemon keeps.
+      onForwardEnvToDaemon((env) =>
+        this.send(
+          encodeControl(0, {
+            type: 'SET_WORKER_ENV',
+            env,
+            spawnEnv: pluginWorkerEnv(),
+          })
+        )
       );
     } else {
       scheduleInitialProjectGraphComputation();

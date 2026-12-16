@@ -71,6 +71,13 @@ pub struct State {
         Mutex<Option<(u32, Arc<crate::project_graph::assemble::built::BuiltGraph>)>>,
     pub(super) hasher: tokio::sync::Mutex<Option<Arc<super::hashing::Hasher>>>,
     pub(super) file_watchers: Mutex<HashMap<u32, super::file_watchers::FileWatcher>>,
+    /// Clients waiting on the graph, which hear its progress, and how many of
+    /// their requests wait.
+    graph_waiters: Mutex<HashMap<u32, (Format, usize)>>,
+    /// Whether the graph cache was written, so a missing one was deleted.
+    pub(super) cache_persisted: std::sync::atomic::AtomicBool,
+    pub(super) engine_ops:
+        Mutex<Option<tokio::sync::mpsc::UnboundedSender<super::graph::EngineOp>>>,
 }
 
 struct PendingCall {
@@ -107,6 +114,9 @@ impl State {
             latest_build: Mutex::new(None),
             hasher: tokio::sync::Mutex::new(None),
             file_watchers: Mutex::new(HashMap::new()),
+            graph_waiters: Mutex::new(HashMap::new()),
+            engine_ops: Mutex::new(None),
+            cache_persisted: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -180,12 +190,35 @@ impl State {
         id
     }
 
+    pub fn wait_for_graph(&self, id: u32, format: Format) {
+        self.graph_waiters.lock().entry(id).or_insert((format, 0)).1 += 1;
+    }
+
+    pub fn stop_waiting_for_graph(&self, id: u32) {
+        let mut waiters = self.graph_waiters.lock();
+        if let Some((_, count)) = waiters.get_mut(&id) {
+            *count -= 1;
+            if *count == 0 {
+                waiters.remove(&id);
+            }
+        }
+    }
+
+    pub fn graph_waiters(&self) -> Vec<(u32, Format)> {
+        self.graph_waiters
+            .lock()
+            .iter()
+            .map(|(id, (format, _))| (*id, *format))
+            .collect()
+    }
+
     pub fn open_connections(&self) -> usize {
         self.clients.lock().len()
     }
 
     pub fn remove_client(&self, id: u32) {
         self.graph_listeners.lock().remove(&id);
+        self.graph_waiters.lock().remove(&id);
         self.file_watchers.lock().remove(&id);
         let removed = self.clients.lock().remove(&id);
         if let Some(Client {
