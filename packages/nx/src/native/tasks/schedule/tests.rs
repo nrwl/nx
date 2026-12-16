@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use super::{BatchExecutorInfo, BatchMode, ScheduleOracle, ScheduledBatch, TasksSchedule};
+use super::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
 use crate::native::project_graph::types::ProjectGraph;
 use crate::native::project_graph::utils::count_dependents;
 use crate::native::tasks::graph::{IndexedTaskGraph, TaskIdx};
@@ -404,7 +404,7 @@ impl Harness {
         Some(self.to_batch(&batch))
     }
 
-    fn to_batch(&self, batch: &ScheduledBatch) -> Batch {
+    fn to_batch(&self, batch: &crate::native::tasks::batch_graph::BatchGraph) -> Batch {
         let ids = |idxs: &[TaskIdx]| idxs.iter().map(|&i| self.id(i)).collect::<Vec<_>>();
         let edge_ids = |edges: &[TaskGraphEdge]| edges.iter().map(|e| e.id.clone()).collect();
         let tasks = ids(&batch.tasks);

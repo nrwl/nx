@@ -13,6 +13,8 @@ pub(crate) mod ultracache_eligibility;
 mod utils;
 
 #[cfg(not(target_arch = "wasm32"))]
+pub mod batch_graph;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod details;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod executor_options;

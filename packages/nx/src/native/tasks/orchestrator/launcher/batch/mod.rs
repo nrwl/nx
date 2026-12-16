@@ -11,8 +11,8 @@ use crate::native::tasks::types::TaskGraphEdge;
 use super::super::Orchestrator;
 use super::super::host::{BatchEnd, BatchFork, EdgePayload, ForkJson, TaskResult, TaskStatus};
 use super::super::output::Entry;
+use crate::native::tasks::batch_graph::BatchGraph;
 use crate::native::tasks::graph::{IndexedTaskGraph, TaskIdx};
-use crate::native::tasks::schedule::ScheduledBatch;
 
 pub(super) mod output;
 pub(super) mod worker;
@@ -35,167 +35,52 @@ fn batch_capture_key(batch_id: &str) -> String {
     format!("{name}-{}-{seq}-{nonce}", std::process::id())
 }
 
-/// `Batch.taskGraph`: edges are aligned with `tasks`
-#[derive(Debug, Clone)]
-pub struct BatchGraph {
-    pub id: String,
-    pub executor_name: String,
-    pub tasks: Vec<TaskIdx>,
-    pub dependencies: Vec<Vec<TaskGraphEdge>>,
-    pub continuous_dependencies: Vec<Vec<TaskGraphEdge>>,
-    pub roots: Vec<TaskIdx>,
-}
-
-impl BatchGraph {
-    pub fn from_scheduled(batch: ScheduledBatch) -> Self {
-        Self {
-            id: batch.id,
-            executor_name: batch.executor_name,
-            tasks: batch.tasks,
-            dependencies: batch.dependencies,
-            continuous_dependencies: batch.continuous_dependencies,
-            roots: batch.roots,
-        }
+/// The `batchTaskGraph` `forkProcessForBatch` sends, as JSON: each task as
+/// `run_task_graph`, the pruned run task graph's JSON, holds it
+fn task_graph_json(
+    batch: &BatchGraph,
+    graph: &IndexedTaskGraph,
+    run_task_graph: &str,
+) -> Result<String, String> {
+    #[derive(serde::Deserialize)]
+    struct RunTasks<'a> {
+        #[serde(borrow)]
+        tasks: HashMap<String, &'a serde_json::value::RawValue>,
     }
-
-    fn position(&self, graph: &IndexedTaskGraph, id: &str) -> Option<usize> {
-        let idx = graph.idx(id)?;
-        self.tasks.iter().position(|&t| t == idx)
-    }
-
-    /// `removeTasksFromTaskGraph`: roots become every task left without edges
-    pub fn without(&self, graph: &IndexedTaskGraph, removed: &HashSet<TaskIdx>) -> Self {
-        let keeps = |e: &TaskGraphEdge| graph.idx(&e.id).is_none_or(|t| !removed.contains(&t));
-        let mut out = Self {
-            id: self.id.clone(),
-            executor_name: self.executor_name.clone(),
-            tasks: vec![],
-            dependencies: vec![],
-            continuous_dependencies: vec![],
-            roots: vec![],
-        };
-        for (i, &t) in self.tasks.iter().enumerate() {
-            if removed.contains(&t) {
-                continue;
-            }
-            let deps: Vec<TaskGraphEdge> = self.dependencies[i]
-                .iter()
-                .filter(|e| keeps(e))
-                .cloned()
-                .collect();
-            let cont: Vec<TaskGraphEdge> = self.continuous_dependencies[i]
-                .iter()
-                .filter(|e| keeps(e))
-                .cloned()
-                .collect();
-            if deps.is_empty() && cont.is_empty() {
-                out.roots.push(t);
-            }
-            out.tasks.push(t);
-            out.dependencies.push(deps);
-            out.continuous_dependencies.push(cont);
-        }
-        out
-    }
-
-    /// `walkTaskGraph`'s waves of roots. They depend only on the graph, so
-    /// they are worked out up front.
-    pub fn levels(&self, graph: &IndexedTaskGraph) -> Vec<Vec<TaskIdx>> {
-        let n = self.tasks.len();
-        let mut in_degree: Vec<usize> = (0..n)
-            .map(|i| self.dependencies[i].len() + self.continuous_dependencies[i].len())
-            .collect();
-        let mut reversed: Vec<Vec<usize>> = vec![vec![]; n];
-        for edges in [&self.dependencies, &self.continuous_dependencies] {
-            for (i, deps) in edges.iter().enumerate() {
-                for dep in deps {
-                    if let Some(d) = self.position(graph, &dep.id) {
-                        reversed[d].push(i);
-                    }
-                }
-            }
-        }
-        let mut levels = vec![];
-        let mut current: Vec<usize> = self
-            .roots
-            .iter()
-            .filter_map(|&t| self.tasks.iter().position(|&x| x == t))
-            .collect();
-        while !current.is_empty() {
-            let mut next = vec![];
-            for &i in &current {
-                for &d in &reversed[i] {
-                    in_degree[d] -= 1;
-                    if in_degree[d] == 0 {
-                        next.push(d);
-                    }
-                }
-            }
-            levels.push(current.iter().map(|&i| self.tasks[i]).collect());
-            current = next;
-        }
-        levels
-    }
-
-    fn deps_of(&self, graph: &IndexedTaskGraph, t: TaskIdx) -> Vec<TaskIdx> {
-        let i = self
+    let run: RunTasks = serde_json::from_str(run_task_graph).map_err(|e| e.to_string())?;
+    let id = |t: TaskIdx| serde_json::to_string(graph.id(t)).expect("a string");
+    let edges = |all: &[Vec<TaskGraphEdge>]| {
+        let by_task: Vec<String> = batch
             .tasks
             .iter()
-            .position(|&x| x == t)
-            .expect("a batch task");
-        self.dependencies[i]
-            .iter()
-            .filter_map(|e| graph.idx(&e.id))
-            .collect()
+            .zip(all)
+            .map(|(&t, edges)| {
+                let edges: Vec<EdgePayload> = edges.iter().map(Into::into).collect();
+                format!(
+                    "{}:{}",
+                    id(t),
+                    serde_json::to_string(&edges).expect("edges")
+                )
+            })
+            .collect();
+        format!("{{{}}}", by_task.join(","))
+    };
+    let mut tasks = Vec::with_capacity(batch.tasks.len());
+    for &t in &batch.tasks {
+        let json = run
+            .tasks
+            .get(graph.id(t))
+            .ok_or_else(|| format!("{} is not in the task graph", graph.id(t)))?;
+        tasks.push(format!("{}:{}", id(t), json.get()));
     }
-
-    /// The `batchTaskGraph` `forkProcessForBatch` sends, as JSON: each task as
-    /// `run_task_graph`, the pruned run task graph's JSON, holds it
-    fn task_graph_json(
-        &self,
-        graph: &IndexedTaskGraph,
-        run_task_graph: &str,
-    ) -> Result<String, String> {
-        #[derive(serde::Deserialize)]
-        struct RunTasks<'a> {
-            #[serde(borrow)]
-            tasks: HashMap<String, &'a serde_json::value::RawValue>,
-        }
-        let run: RunTasks = serde_json::from_str(run_task_graph).map_err(|e| e.to_string())?;
-        let id = |t: TaskIdx| serde_json::to_string(graph.id(t)).expect("a string");
-        let edges = |all: &[Vec<TaskGraphEdge>]| {
-            let by_task: Vec<String> = self
-                .tasks
-                .iter()
-                .zip(all)
-                .map(|(&t, edges)| {
-                    let edges: Vec<EdgePayload> = edges.iter().map(Into::into).collect();
-                    format!(
-                        "{}:{}",
-                        id(t),
-                        serde_json::to_string(&edges).expect("edges")
-                    )
-                })
-                .collect();
-            format!("{{{}}}", by_task.join(","))
-        };
-        let mut tasks = Vec::with_capacity(self.tasks.len());
-        for &t in &self.tasks {
-            let json = run
-                .tasks
-                .get(graph.id(t))
-                .ok_or_else(|| format!("{} is not in the task graph", graph.id(t)))?;
-            tasks.push(format!("{}:{}", id(t), json.get()));
-        }
-        let roots: Vec<String> = self.roots.iter().map(|&t| id(t)).collect();
-        Ok(format!(
-            r#"{{"tasks":{{{}}},"dependencies":{},"continuousDependencies":{},"roots":[{}]}}"#,
-            tasks.join(","),
-            edges(&self.dependencies),
-            edges(&self.continuous_dependencies),
-            roots.join(",")
-        ))
-    }
+    let roots: Vec<String> = batch.roots.iter().map(|&t| id(t)).collect();
+    Ok(format!(
+        r#"{{"tasks":{{{}}},"dependencies":{},"continuousDependencies":{},"roots":[{}]}}"#,
+        tasks.join(","),
+        edges(&batch.dependencies),
+        edges(&batch.continuous_dependencies),
+        roots.join(",")
+    ))
 }
 
 /// What a wave restores from the cache and what it leaves to run
@@ -497,9 +382,8 @@ impl Orchestrator {
             self.launcher.fork_json(ForkJson::ProjectGraph)
         )
         .map_err(|e| anyhow::anyhow!(e))?;
-        let task_graph = batch
-            .task_graph_json(&self.graph, &run_task_graph)
-            .map_err(|e| anyhow::anyhow!(e))?;
+        let task_graph =
+            task_graph_json(batch, &self.graph, &run_task_graph).map_err(|e| anyhow::anyhow!(e))?;
         let message = format!(
             r#"{{"type":0,"executorName":{},"projectGraph":{project_graph},"batchTaskGraph":{task_graph},"fullTaskGraph":{full_task_graph}}}"#,
             serde_json::to_string(&batch.executor_name)?,
