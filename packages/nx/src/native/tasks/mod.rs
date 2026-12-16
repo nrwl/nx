@@ -18,11 +18,15 @@ pub mod details;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod executor_options;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod graph;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod orchestrator;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod readiness;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod running_tasks_service;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod schedule;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod task_history;
 #[cfg(not(target_arch = "wasm32"))]

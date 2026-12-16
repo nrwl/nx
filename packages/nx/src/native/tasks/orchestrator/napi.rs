@@ -34,7 +34,6 @@ use crate::native::ultracache::UltracacheConfigurations;
 use crate::native::utils::socket_path::forked_process_socket_path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::graph::{IndexedTaskGraph, PerTask};
 use super::hashing::{DaemonHasher, NativeHasher, TaskHashing};
 use super::host::{Display, Host, JsHandle, OrchestratorTaskResult};
 use super::life_cycles::{
@@ -50,6 +49,7 @@ use super::{
     BatchGraph, LivePids, Orchestrator, OrchestratorConfig, OutputsDaemon, ProcessEnv,
     ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskRows, kill_live_pids,
 };
+use crate::native::tasks::graph::{IndexedTaskGraph, PerTask};
 use crate::native::tasks::running_tasks_service::RunningTasksService;
 use crate::native::tasks::task_history::NxTaskHistory;
 use crate::native::terminal;

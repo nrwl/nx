@@ -14,7 +14,7 @@ use crate::native::pseudo_terminal::process_killer::kill_process_tree_graceful;
 use crate::native::tasks::readiness::LogMatcher;
 
 use super::{CommandsPlan, SpawnedTask, Stream, TaskLauncher};
-use crate::native::tasks::orchestrator::graph::TaskIdx;
+use crate::native::tasks::graph::TaskIdx;
 use crate::native::tasks::orchestrator::host::RunOutcome;
 use crate::native::tasks::orchestrator::output::output_style::{self, CommandStyle, Prefixer};
 use nx_child_process::plain_child;

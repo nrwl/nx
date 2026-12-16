@@ -9,8 +9,6 @@ use futures::future::LocalBoxFuture;
 use futures::{FutureExt, TryFutureExt};
 use serde_json::{Value, json};
 
-use super::graph::IndexedTaskGraph;
-use super::graph::{PerTask, TaskIdx};
 use super::hashing::{DetailsRow, PartialHash, TaskHashing};
 use super::host::{BatchEnd, BatchFork, Display, Host, JsHandle, TaskResult, TaskStatus};
 use super::output::{Entry, test_colors};
@@ -23,6 +21,8 @@ use super::{
 use crate::native::cache::cache::{CacheRestore, CachedOutputs, CachedResult};
 use crate::native::db::initialize::initialize_db;
 use crate::native::project_graph::types::{ProjectGraph, Target};
+use crate::native::tasks::graph::IndexedTaskGraph;
+use crate::native::tasks::graph::{PerTask, TaskIdx};
 use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
 use crate::native::tasks::task_history::test_history;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;

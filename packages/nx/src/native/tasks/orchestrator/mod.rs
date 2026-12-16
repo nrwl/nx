@@ -10,7 +10,6 @@ pub const LOG_TARGET: &str = module_path!();
 mod batch;
 mod command_planning;
 mod continuous;
-pub mod graph;
 pub mod hashing;
 pub mod host;
 mod launcher;
@@ -18,7 +17,6 @@ pub mod life_cycles;
 mod napi;
 pub mod output;
 pub mod ready_when;
-pub mod schedule;
 mod task_reads;
 
 use crate::native::metrics::collector::TaskProcessRegistrar;
@@ -47,17 +45,17 @@ use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate};
 use crate::native::workspace::outputs_tracking::{OutputFile, TaskOutputs};
 
+use super::graph::{EdgeKind, IndexedTaskGraph, PerTask, TaskIdx};
+use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
 use crate::native::project_graph::types::ProjectGraph;
 use crate::native::project_graph::utils::count_dependents;
 use crate::native::tasks::types::Task;
-use graph::{EdgeKind, IndexedTaskGraph, PerTask, TaskIdx};
 use hashing::TaskHashing;
 use host::{
     CachedTask, ForkJson, HashedTask, Host, HostCalls, JsHandle, PostRun, PrintedTask,
     RemoteCacheKind, StatusUpdate, TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,
 };
 use life_cycles::{CommandEnd, EndedTask, now_ms};
-use schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
 
 use continuous::ready_signal;
 use launcher::{LaunchConfig, TaskLauncher};

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use super::command_planning::read_env;
-use crate::native::tasks::orchestrator::graph::TaskIdx;
+use crate::native::tasks::graph::TaskIdx;
 use crate::native::tasks::types::Task;
 use nx_dotenv::{DotEnvFiles, EnvVars, ROOT_DOT_ENV_FILES, Signature};
 

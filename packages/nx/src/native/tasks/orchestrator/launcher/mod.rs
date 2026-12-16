@@ -34,10 +34,10 @@ use crate::native::terminal;
 use crate::native::tui::lifecycle::AppLifeCycle;
 
 use super::JsError;
-use super::graph::{IndexedTaskGraph, TaskIdx};
 use super::host::{Host, HostCalls, RunOutcome, TaskStatus};
 use super::output::output_style::{self, CommandStyle, Prefixer};
 use super::task_env::ProcessEnv;
+use crate::native::tasks::graph::{IndexedTaskGraph, TaskIdx};
 use crate::native::tasks::orchestrator::output::paint;
 
 mod parallel;

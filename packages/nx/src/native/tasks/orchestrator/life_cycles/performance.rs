@@ -7,7 +7,7 @@ use std::sync::Arc;
 use napi_derive::napi;
 
 use super::{EndedTask, LifeCycle};
-use crate::native::tasks::orchestrator::graph::{EdgeKind, IndexedTaskGraph};
+use crate::native::tasks::graph::{EdgeKind, IndexedTaskGraph};
 use crate::native::tasks::orchestrator::host::TaskStatus;
 use crate::native::tasks::types::TaskGraphEdge;
 
@@ -629,7 +629,7 @@ mod tests {
     use serde::Deserialize;
 
     use super::*;
-    use crate::native::tasks::orchestrator::graph::TaskIdx;
+    use crate::native::tasks::graph::TaskIdx;
     use crate::native::tasks::types::TaskGraphEdge;
     use crate::native::tasks::types::{Task, TaskTarget};
 
