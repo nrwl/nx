@@ -33,7 +33,7 @@ use crate::native::tasks::readiness::LogMatcher;
 use crate::native::terminal;
 use crate::native::tui::lifecycle::AppLifeCycle;
 
-use super::JsError;
+use super::command_planning::JsError;
 use super::command_planning::{CommandsPlan, ForkPlan, TaskPlan};
 use super::host::{Host, HostCalls, RunOutcome, TaskStatus};
 use super::output::output_style::{self, Prefixer};
@@ -883,7 +883,7 @@ impl TaskLauncher {
         let id = self.id(task);
         let read = {
             let path = path.to_string();
-            super::caching::blocking(move || Ok(std::fs::read(path))).await?
+            tokio::task::spawn_blocking(move || std::fs::read(path)).await?
         };
         match read {
             Ok(bytes) => {

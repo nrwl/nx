@@ -6,7 +6,7 @@ use napi_derive::napi;
 
 use crate::native::terminal::{EOL, OpenFile, Piece};
 
-use super::host::TaskStatus;
+use crate::native::tasks::task_status::TaskStatus;
 
 #[cfg(all(test, not(windows)))]
 mod corpus;

@@ -57,13 +57,6 @@ impl TaskEnv {
     }
 }
 
-/// What `getEnvVariablesForTask` holds undefined when unset
-pub const UNDEFINED_WHEN_UNSET: [&str; 3] = [
-    "NX_SKIP_NX_CACHE",
-    "NX_TASK_TARGET_CONFIGURATION",
-    "NX_TASK_HASH",
-];
-
 /// Where a fork under `NX_NATIVE_COMMAND_RUNNER=false` writes its own output
 pub struct OutputPath<'a> {
     pub path: &'a str,

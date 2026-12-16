@@ -7,8 +7,8 @@ use std::path::Path;
 
 use napi_derive::napi;
 
-use super::super::host::TaskStatus;
 use super::{CROSS, Out, OutputResult, OutputTask, parse_status};
+use crate::native::tasks::task_status::TaskStatus;
 use crate::native::terminal;
 
 #[napi(object)]
