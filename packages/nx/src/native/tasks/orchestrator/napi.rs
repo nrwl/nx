@@ -40,7 +40,6 @@ use super::output::dynamic::{DynamicOutput, DynamicOutputOptions, DynamicTask};
 use super::output::static_output::{TerminalOutput, TerminalOutputOptions, TerminalTask};
 use super::output::tui_summary::{SummaryStatuses, TuiSummary, TuiSummaryOptions};
 use super::output::{self, Entry};
-use super::ready_when::{self, ReadyWhen, ReadyWhenConfig};
 use super::task_reads::{self, TaskReads};
 use super::{
     BatchGraph, LivePids, Orchestrator, OrchestratorConfig, OutputsDaemon, ProcessEnv,
@@ -50,6 +49,7 @@ use crate::native::tasks::graph::{IndexedTaskGraph, PerTask};
 use crate::native::tasks::life_cycles::{
     CommandEnd, LifeCycleSet, LifeCyclesOptions, PerformanceEnv, PerformanceSummary,
 };
+use crate::native::tasks::readiness::ready_when::{self, ReadyWhen, ReadyWhenConfig};
 use crate::native::tasks::running_tasks_service::RunningTasksService;
 use crate::native::tasks::task_history::NxTaskHistory;
 use crate::native::terminal;

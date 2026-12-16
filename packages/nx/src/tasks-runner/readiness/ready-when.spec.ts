@@ -440,7 +440,7 @@ describe('checkReadyWhen', () => {
   });
 });
 
-// `timeout_message` in `ready_when/mod.rs` replays these
+// `timeout_message` in `readiness/ready_when/mod.rs` replays these
 describe('readinessTimeoutError', () => {
   it('writes the messages Rust repeats', async () => {
     const cases = [
@@ -460,7 +460,7 @@ describe('readinessTimeoutError', () => {
     await expect(JSON.stringify(messages, null, 2) + '\n').toMatchFileSnapshot(
       join(
         __dirname,
-        '../../native/tasks/orchestrator/fixtures/readiness-timeouts.json'
+        '../../native/tasks/readiness/fixtures/readiness-timeouts.json'
       )
     );
   });

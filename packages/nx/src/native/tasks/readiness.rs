@@ -610,6 +610,8 @@ impl LogMatcher {
     }
 }
 
+pub mod ready_when;
+
 #[cfg(test)]
 mod tests {
     use super::*;

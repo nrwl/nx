@@ -21,11 +21,11 @@ use nx_js_value::JsValue;
 
 use super::host::{JsHandle, TaskResult, TaskStatus, TuiTaskStatus};
 use super::launcher::{Forwarded, SpawnedTask};
-use super::ready_when::{
+use crate::native::tasks::graph::{EdgeKind, TaskIdx};
+use crate::native::tasks::readiness::ready_when::{
     self, DEFAULT_READY_TIMEOUT, NormalizeError, NormalizedReadyWhen, ReadyCheck, ReadyWhenConfig,
     ReadyWhenData,
 };
-use crate::native::tasks::graph::{EdgeKind, TaskIdx};
 use napi::Either;
 use ready_signal::{ReadySignal, ReadySignalServer};
 

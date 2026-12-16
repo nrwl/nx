@@ -10,7 +10,7 @@ use super::task_env::UNDEFINED_WHEN_UNSET;
 use crate::native::tasks::executor_options::{
     CombineError, ExecutorOptions, RUN_COMMANDS_SCHEMA, combine_options_for_executor,
 };
-use crate::native::tasks::orchestrator::ready_when::tokens::{
+use crate::native::tasks::readiness::ready_when::tokens::{
     Scope, TokenError, parse_tokens, render_tokens,
 };
 use nx_dotenv::{DotEnvError, DotEnvFiles, WithUndefined};
