@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use nx_core::daemon::server::{DaemonArgs, run};
 
 const USAGE: &str = "Usage: nx daemon --workspace-root <dir> --workspace-data-directory <dir> \
---nx-version <version> --node <path> --js-host <script> [--cache-directory <dir>] \
+--db-directory <dir> --nx-version <version> --node <path> --js-host <script> [--cache-directory <dir>] \
 [--installed-nx-package-json <path>] [-- <node args>...]";
 
 fn main() {
@@ -27,6 +27,7 @@ fn main() {
 fn parse_daemon_args(argv: &[String]) -> Result<DaemonArgs, String> {
     let mut workspace_root = None;
     let mut workspace_data_directory = None;
+    let mut db_directory = None;
     let mut cache_directory = None;
     let mut nx_version = None;
     let mut installed_nx_package_json = None;
@@ -47,6 +48,7 @@ fn parse_daemon_args(argv: &[String]) -> Result<DaemonArgs, String> {
         match flag.as_str() {
             "--workspace-root" => workspace_root = Some(value),
             "--workspace-data-directory" => workspace_data_directory = Some(PathBuf::from(value)),
+            "--db-directory" => db_directory = Some(PathBuf::from(value)),
             "--cache-directory" => cache_directory = Some(value),
             "--nx-version" => nx_version = Some(value),
             "--installed-nx-package-json" => installed_nx_package_json = Some(PathBuf::from(value)),
@@ -62,6 +64,7 @@ fn parse_daemon_args(argv: &[String]) -> Result<DaemonArgs, String> {
     Ok(DaemonArgs {
         workspace_root: required(workspace_root, "--workspace-root")?,
         workspace_data_directory: required(workspace_data_directory, "--workspace-data-directory")?,
+        db_directory: required(db_directory, "--db-directory")?,
         cache_directory,
         nx_version: required(nx_version, "--nx-version")?,
         installed_nx_package_json,
@@ -92,6 +95,8 @@ mod tests {
             "/ws",
             "--workspace-data-directory",
             "/ws/.nx/workspace-data",
+            "--db-directory",
+            "/home/.nx/ws/workspace-data",
             "--nx-version",
             "24.2.0",
             "--node",
@@ -104,6 +109,10 @@ mod tests {
         ]))
         .unwrap();
         assert_eq!(args.workspace_root, "/ws");
+        assert_eq!(
+            args.db_directory,
+            PathBuf::from("/home/.nx/ws/workspace-data")
+        );
         assert_eq!(args.node_args, ["--conditions", "development"]);
         assert_eq!(args.cache_directory, None);
         assert_eq!(args.relaunch[1], "daemon");

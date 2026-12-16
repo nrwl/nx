@@ -104,6 +104,7 @@ async fn start_daemon_with(host: HostLauncher) -> Daemon {
     let args = DaemonArgs {
         workspace_root: root.path().display().to_string(),
         workspace_data_directory: root.path().join(".nx/workspace-data"),
+        db_directory: root.path().join(".nx/workspace-data"),
         cache_directory: None,
         nx_version: "0.0.0-test".into(),
         installed_nx_package_json: None,
@@ -614,16 +615,16 @@ fn graph_host(root: String, revisions: Arc<std::sync::Mutex<Vec<Vec<String>>>>) 
     }))
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn builds_and_serves_the_graph_in_rust() {
-    let root = tempfile::tempdir().unwrap();
-    std::fs::write(root.path().join("nx.json"), "{}").unwrap();
-    std::fs::create_dir_all(root.path().join("libs/a")).unwrap();
-    std::fs::write(root.path().join("libs/a/project.json"), r#"{"name": "a"}"#).unwrap();
-    let revisions = Arc::new(std::sync::Mutex::new(Vec::new()));
+/// A daemon that builds the graph, with `graph_host` answering its calls.
+fn start_graph_daemon(
+    root: tempfile::TempDir,
+    revisions: Arc<std::sync::Mutex<Vec<Vec<String>>>>,
+) -> Daemon {
+    let workspace_root = root.path().display().to_string();
     let args = DaemonArgs {
-        workspace_root: root.path().display().to_string(),
+        workspace_root: workspace_root.clone(),
         workspace_data_directory: root.path().join(".nx/workspace-data"),
+        db_directory: root.path().join("shared-workspace-data"),
         cache_directory: None,
         nx_version: "0.0.0-test".into(),
         installed_nx_package_json: None,
@@ -633,9 +634,19 @@ async fn builds_and_serves_the_graph_in_rust() {
         relaunch: vec![],
         graph_in_rust: true,
     };
-    let host = graph_host(root.path().display().to_string(), Arc::clone(&revisions));
+    let host = graph_host(workspace_root, revisions);
     let server = tokio::spawn(serve(args, host));
-    let daemon = Daemon { root, server };
+    Daemon { root, server }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn builds_and_serves_the_graph_in_rust() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("nx.json"), "{}").unwrap();
+    std::fs::create_dir_all(root.path().join("libs/a")).unwrap();
+    std::fs::write(root.path().join("libs/a/project.json"), r#"{"name": "a"}"#).unwrap();
+    let revisions = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let daemon = start_graph_daemon(root, Arc::clone(&revisions));
     let mut stream = daemon.connect().await;
     let mut listener = daemon.connect().await;
 
@@ -718,21 +729,7 @@ async fn hashes_tasks_in_rust() {
     .unwrap();
     std::fs::write(root.path().join("libs/a/index.ts"), "export {}").unwrap();
     let workspace_root = root.path().display().to_string();
-    let args = DaemonArgs {
-        workspace_root: workspace_root.clone(),
-        workspace_data_directory: root.path().join(".nx/workspace-data"),
-        cache_directory: None,
-        nx_version: "0.0.0-test".into(),
-        installed_nx_package_json: None,
-        node: PathBuf::from("node"),
-        node_args: vec![],
-        js_host_script: PathBuf::from("unused"),
-        relaunch: vec![],
-        graph_in_rust: true,
-    };
-    let host = graph_host(workspace_root.clone(), Default::default());
-    let server = tokio::spawn(serve(args, host));
-    let daemon = Daemon { root, server };
+    let daemon = start_graph_daemon(root, Default::default());
     let mut stream = daemon.connect().await;
 
     let overrides = json!({"z": 1, "a": "x", "__overrides_unparsed__": ["--z=1"]});
@@ -775,6 +772,77 @@ async fn hashes_tasks_in_rust() {
     )
     .await;
     assert_ne!(changed[0]["value"], hash["value"]);
+
+    stop(daemon, &mut stream).await;
+}
+
+/// The fake host never answers a forwarded request, so this fails when one is.
+async fn ask(stream: &mut Stream, message: Value) -> Value {
+    tokio::time::timeout(Duration::from_secs(10), request(stream, message))
+        .await
+        .expect("the daemon answered without its JS host")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn answers_plugin_requests_from_the_plugins_the_graph_loaded() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("nx.json"), "{}").unwrap();
+    let daemon = start_graph_daemon(root, Default::default());
+    let mut stream = daemon.connect().await;
+
+    let capabilities = ask(&mut stream, json!({"type": "GET_PLUGIN_CAPABILITIES"})).await;
+    let patterns: Vec<&str> = capabilities
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["createNodesPattern"].as_str())
+        .collect();
+    assert!(
+        patterns.contains(&"{project.json,**/project.json}"),
+        "{capabilities}"
+    );
+    assert_eq!(
+        ask(
+            &mut stream,
+            json!({"type": "SHOULD_RUN_POST_TASKS_EXECUTION"})
+        )
+        .await,
+        json!(false)
+    );
+    let context = json!({
+        "id": "run",
+        "workspaceRoot": "/ws",
+        "nxJsonConfiguration": {},
+        "argv": [],
+    });
+    assert_eq!(
+        ask(
+            &mut stream,
+            json!({"type": "PRE_TASKS_EXECUTION", "context": context})
+        )
+        .await,
+        json!([])
+    );
+
+    // Task history goes to the database the client also writes.
+    ask(
+        &mut stream,
+        json!({"type": "GET_FLAKY_TASKS", "hashes": []}),
+    )
+    .await;
+    let databases = |dir: PathBuf| {
+        std::fs::read_dir(dir).map_or(0, |entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter(|e| e.path().extension().is_some_and(|x| x == "db"))
+                .count()
+        })
+    };
+    assert_eq!(
+        databases(daemon.root.path().join("shared-workspace-data")),
+        1
+    );
+    assert_eq!(databases(daemon.data_dir()), 0);
 
     stop(daemon, &mut stream).await;
 }
