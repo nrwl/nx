@@ -56,26 +56,6 @@ impl Orchestrator {
         Ok(())
     }
 
-    /// A waiter learns the url of the one ready producer that reported it
-    pub(in crate::native::tasks::orchestrator) fn ready_url_env(
-        &self,
-        task: TaskIdx,
-    ) -> HashMap<String, String> {
-        let st = self.state.borrow();
-        let urls: Vec<&String> = self
-            .config
-            .ready_producers
-            .get(self.graph.id(task))
-            .into_iter()
-            .flatten()
-            .filter_map(|p| st.ready_urls.get(p))
-            .collect();
-        match urls.as_slice() {
-            [url] => HashMap::from([("NX_READY_URL".to_string(), (*url).clone())]),
-            _ => HashMap::new(),
-        }
-    }
-
     /// A row absent from the start means no process this one can see owns
     /// the producer (`Ok(false)`), unless its owner was already seen. A row
     /// that disappears mid-wait means the producer exited.
@@ -114,9 +94,9 @@ impl Orchestrator {
             match status {
                 TaskReadiness::Ready => {
                     if let Some(url) = self.row_ready_url(producer).await {
-                        self.state
-                            .borrow_mut()
+                        self.continuous
                             .ready_urls
+                            .borrow_mut()
                             .insert(producer.to_string(), url);
                     }
                     return Ok(true);
@@ -132,7 +112,8 @@ impl Orchestrator {
                 return Err(ReadinessError::Other(wait.timeout_message.clone()));
             }
             if report_holds {
-                self.log_readiness_holds(&[producer.to_string()])
+                self.continuous
+                    .log_readiness_holds(&[producer.to_string()])
                     .await
                     .map_err(other)?;
             }
@@ -149,7 +130,7 @@ impl Orchestrator {
         task: TaskIdx,
         verdict: ProbeVerdict,
     ) -> anyhow::Result<()> {
-        let aborted = match self.state.borrow().readiness.get(&task) {
+        let aborted = match self.continuous.readiness.borrow().get(&task) {
             Some(r) => r.aborted.get() || r.settled,
             None => true,
         };
@@ -160,9 +141,9 @@ impl Orchestrator {
         match verdict {
             ProbeVerdict::Ready { url } => {
                 if let Some(url) = &url {
-                    self.state
-                        .borrow_mut()
+                    self.continuous
                         .ready_urls
+                        .borrow_mut()
                         .insert(id.clone(), url.clone());
                 }
                 self.record_readiness(task, TaskReadiness::Ready, url.as_deref())
@@ -201,10 +182,12 @@ impl Orchestrator {
             !matches!(e, ReadinessError::NotReady(_)) && self.config.waited_producers.contains(&id);
         match group_id {
             Some(group_id) if fails_producer => {
-                self.print_readiness_message(&id, e.message()).await?;
-                self.state
-                    .borrow_mut()
+                self.continuous
+                    .print_readiness_message(&id, e.message())
+                    .await?;
+                self.continuous
                     .readiness_failure_reasons
+                    .borrow_mut()
                     .insert(task, e.message().to_string());
                 let this = Rc::clone(self);
                 let message = e.message().to_string();
@@ -222,12 +205,15 @@ impl Orchestrator {
                         )
                         .await;
                 });
-                self.state
-                    .borrow_mut()
+                self.continuous
                     .readiness_failures
+                    .borrow_mut()
                     .insert(task, completion.clone());
                 completion.await;
-                self.state.borrow_mut().readiness_failures.remove(&task);
+                self.continuous
+                    .readiness_failures
+                    .borrow_mut()
+                    .remove(&task);
             }
             _ => {
                 if verbose() {
@@ -237,66 +223,6 @@ impl Orchestrator {
         }
         self.settle_readiness(task, Err(e));
         Ok(())
-    }
-
-    /// Why `task` failed its check, if it did
-    pub fn readiness_failure_reason(&self, task: TaskIdx) -> Option<String> {
-        self.state
-            .borrow()
-            .readiness_failure_reasons
-            .get(&task)
-            .cloned()
-    }
-
-    /// `Waiting for "{producer}" to be ready...`, once per producer
-    pub(in crate::native::tasks::orchestrator) async fn log_readiness_holds(
-        &self,
-        producer_ids: &[String],
-    ) -> anyhow::Result<()> {
-        if self.config.tui_enabled || !self.config.prints_task_output {
-            return Ok(());
-        }
-        for id in producer_ids {
-            if self.state.borrow_mut().waiting_logged.insert(id.clone()) {
-                tracing::info!("Waiting for \"{id}\" to be ready...");
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) async fn warn_unchecked_readiness(
-        &self,
-        id: &str,
-        reason: &str,
-    ) -> anyhow::Result<()> {
-        let message = format!(
-            "{reason} Nothing in this run waits for it to be ready, so it runs without a readiness check."
-        );
-        self.print_readiness_message(id, &message).await
-    }
-
-    /// In the task's pane under the TUI, otherwise on stderr
-    pub(in crate::native::tasks::orchestrator) async fn print_readiness_message(
-        &self,
-        id: &str,
-        message: &str,
-    ) -> anyhow::Result<()> {
-        if !self.config.tui_enabled {
-            tracing::error!("{message}");
-            return Ok(());
-        }
-        // A run with no `AppLifeCycle` has no pane, here or in JS
-        if let Some(tui) = &self.config.tui {
-            tui.append_plain_task_output(id.to_string(), format!("\r\n{message}\r\n"));
-        }
-        Ok(())
-    }
-
-    pub(super) async fn readiness_failure_settled(&self, task: TaskIdx) {
-        let failure = self.state.borrow().readiness_failures.get(&task).cloned();
-        if let Some(failure) = failure {
-            failure.await;
-        }
     }
 
     /// The producer is outside this graph, so no skip reaches the waiter
@@ -334,10 +260,12 @@ impl Orchestrator {
 
     /// Resolves once the producer is ready
     pub(super) async fn readiness_of(&self, task: TaskIdx) -> Result<(), ReadinessError> {
-        if !self.state.borrow().readiness.contains_key(&task) {
+        if !self.continuous.readiness.borrow().contains_key(&task) {
             self.arm_readiness(task);
         }
-        let mut rx = self.state.borrow().readiness[&task].verdict.subscribe();
+        let mut rx = self.continuous.readiness.borrow()[&task]
+            .verdict
+            .subscribe();
         let verdict = rx
             .wait_for(Option::is_some)
             .await
@@ -355,8 +283,8 @@ impl Orchestrator {
     /// Replaces a state an earlier start settled, so a restart re-arms it.
     /// Returns its abort flag.
     pub(super) fn arm_readiness(&self, task: TaskIdx) -> Rc<Cell<bool>> {
-        let mut st = self.state.borrow_mut();
-        if let Some(r) = st.readiness.get(&task)
+        let mut readiness = self.continuous.readiness.borrow_mut();
+        if let Some(r) = readiness.get(&task)
             && !r.settled
         {
             return Rc::clone(&r.aborted);
@@ -366,7 +294,7 @@ impl Orchestrator {
             .mark_readiness_pending(self.graph.id(task));
         let (verdict, _) = watch::channel(None);
         let aborted = Rc::new(Cell::new(false));
-        st.readiness.insert(
+        readiness.insert(
             task,
             Readiness {
                 settled: false,
@@ -376,22 +304,6 @@ impl Orchestrator {
             },
         );
         aborted
-    }
-
-    /// The probe of a server, and the env its server needs
-    pub(super) fn rust_probe(
-        &self,
-        id: &str,
-        ready_when: NormalizedReadyWhen,
-    ) -> Result<RustProbe, String> {
-        let env = match &ready_when.check {
-            ReadyCheck::Signal => self.ready_signal_env(id)?,
-            ReadyCheck::LogMatches(_)
-            | ReadyCheck::Url(_)
-            | ReadyCheck::Port { .. }
-            | ReadyCheck::Command { .. } => HashMap::new(),
-        };
-        Ok(RustProbe { ready_when, env })
     }
 
     /// Runs the probe until it settles or is cancelled. None starts once the
@@ -406,7 +318,7 @@ impl Orchestrator {
             return;
         }
         let token = CancellationToken::new();
-        match self.state.borrow_mut().readiness.get_mut(&task) {
+        match self.continuous.readiness.borrow_mut().get_mut(&task) {
             Some(r) if !r.settled && !r.aborted.get() => r.probe = Some(token.clone()),
             _ => return,
         }
@@ -428,7 +340,11 @@ impl Orchestrator {
             // As `startReadinessProbe`: a restart drops the last verdict's label
             let pending = this.set_task_readiness(&id, TaskReadiness::Pending).await;
             let verdict = match pending {
-                Ok(()) => this.probe(task, &ready_when, matched, &token).await,
+                Ok(()) => {
+                    this.continuous
+                        .probe(&id, &ready_when, matched, &token)
+                        .await
+                }
                 Err(e) => ProbeVerdict::Failed {
                     message: format!("{e:#}"),
                     not_ready: false,
@@ -441,98 +357,23 @@ impl Orchestrator {
                 tracing::debug!("Failed to report the readiness of {id}: {e:#}");
             }
         });
-        self.state.borrow_mut().probe_runs.push(run);
-    }
-
-    /// `waitForReadiness`; `matched` settles once a log check's output matches
-    pub(super) async fn probe(
-        &self,
-        task: TaskIdx,
-        ready_when: &NormalizedReadyWhen,
-        matched: Option<oneshot::Receiver<()>>,
-        token: &CancellationToken,
-    ) -> ProbeVerdict {
-        let id = self.id(task);
-        let failed = |message: String| ProbeVerdict::Failed {
-            message,
-            not_ready: false,
-        };
-        let timeout = Duration::from_millis(ready_when.timeout_ms.into());
-        if let ReadyCheck::LogMatches(_) = ready_when.check {
-            // Dropped unmatched with its run, whose exit settles the check
-            let matched = async {
-                let matched = match matched {
-                    Some(matched) => matched.await.is_ok(),
-                    None => false,
-                };
-                if !matched {
-                    std::future::pending::<()>().await;
-                }
-            };
-            return tokio::select! {
-                biased;
-                matched = tokio::time::timeout(timeout, matched) => match matched {
-                    Ok(()) => ProbeVerdict::Ready { url: None },
-                    Err(_) => failed(ready_when.timeout_message(&id)),
-                },
-                _ = token.cancelled() => failed(String::new()),
-            };
-        }
-        if let ReadyCheck::Signal = ready_when.check {
-            let Some(signal) = self.subscribe_ready_signal(&id) else {
-                return failed(ready_when.timeout_message(&id));
-            };
-            return tokio::select! {
-                signal = tokio::time::timeout(timeout, signal) => match signal {
-                    Ok(Ok(signal)) => ProbeVerdict::Ready { url: signal.url },
-                    _ => failed(ready_when.timeout_message(&id)),
-                },
-                _ = token.cancelled() => failed(String::new()),
-            };
-        }
-        let Some(config) = ready_when.to_probe_config() else {
-            return failed(ready_when.timeout_message(&id));
-        };
-        let env = &self.config.process_env.0;
-        let probe = match ReadinessProbe::with_env(
-            config,
-            self.config.workspace_root.to_string_lossy().into(),
-            |name| env.get(name).map(OsString::from),
-        ) {
-            Ok(probe) => probe,
-            // As napi formats the error it throws to JS
-            Err(e) => return failed(format!("{e:?}")),
-        };
-        let waited = probe.wait();
-        tokio::pin!(waited);
-        // A command probe kills its process tree only when cancelled
-        let ready = tokio::select! {
-            ready = &mut waited => ready,
-            _ = token.cancelled() => {
-                probe.cancel();
-                waited.await
-            }
-        };
-        match ready {
-            Ok(true) => ProbeVerdict::Ready { url: None },
-            Ok(false) => failed(ready_when.timeout_message(&id)),
-            Err(e) => failed(format!("{e:?}")),
-        }
+        self.continuous.probe_runs.borrow_mut().push(run);
     }
 
     pub(super) fn settle_readiness(&self, task: TaskIdx, verdict: Result<(), ReadinessError>) {
-        let mut st = self.state.borrow_mut();
-        let Some(r) = st.readiness.get_mut(&task) else {
-            return;
-        };
-        if r.settled {
-            return;
-        }
-        r.settled = true;
         let ready = verdict.is_ok();
-        r.verdict.send_replace(Some(verdict));
-        st.readiness_settled = true;
-        drop(st);
+        {
+            let mut readiness = self.continuous.readiness.borrow_mut();
+            let Some(r) = readiness.get_mut(&task) else {
+                return;
+            };
+            if r.settled {
+                return;
+            }
+            r.settled = true;
+            r.verdict.send_replace(Some(verdict));
+        }
+        self.state.borrow_mut().readiness_settled = true;
         let id = self.graph.id(task);
         if ready {
             self.schedule.borrow_mut().mark_ready(id);
@@ -542,40 +383,15 @@ impl Orchestrator {
         self.release_threads();
     }
 
-    pub(super) fn abort_readiness_probe(&self, task: TaskIdx) {
-        let flag = self
-            .state
-            .borrow()
-            .readiness
-            .get(&task)
-            .map(|r| Rc::clone(&r.aborted));
-        if let Some(flag) = flag {
-            flag.set(true);
-            self.cancel_probe(task);
-        }
-    }
-
-    pub(super) fn cancel_probe(&self, task: TaskIdx) {
-        let probe = self
-            .state
-            .borrow_mut()
-            .readiness
-            .get(&task)
-            .and_then(|r| r.probe.clone());
-        if let Some(probe) = probe {
-            probe.cancel();
-        }
-    }
-
     pub(in crate::native::tasks::orchestrator) fn abort_readiness(
         &self,
         task: TaskIdx,
         reason: &str,
     ) {
         let Some(flag) = self
-            .state
-            .borrow()
+            .continuous
             .readiness
+            .borrow()
             .get(&task)
             .map(|r| Rc::clone(&r.aborted))
         else {
@@ -586,11 +402,11 @@ impl Orchestrator {
             task,
             Err(ReadinessError::not_ready(self.graph.id(task), reason)),
         );
-        self.cancel_probe(task);
+        self.continuous.cancel_probe(task);
     }
 
     pub(in crate::native::tasks::orchestrator) fn abort_all_readiness(&self) {
-        let tasks: Vec<TaskIdx> = self.state.borrow().readiness.keys().copied().collect();
+        let tasks: Vec<TaskIdx> = self.continuous.readiness.borrow().keys().copied().collect();
         for task in tasks {
             self.abort_readiness(task, "was stopped");
         }
@@ -614,6 +430,195 @@ impl Orchestrator {
         }
         Ok(StartOutcome::Noop(message.to_string()))
     }
+}
+
+impl ContinuousTasks {
+    /// A waiter learns the url of the one ready producer that reported it
+    pub(in crate::native::tasks::orchestrator) fn ready_url_env(
+        &self,
+        producers: Option<&Vec<String>>,
+    ) -> HashMap<String, String> {
+        let ready_urls = self.ready_urls.borrow();
+        let urls: Vec<&String> = producers
+            .into_iter()
+            .flatten()
+            .filter_map(|p| ready_urls.get(p))
+            .collect();
+        match urls.as_slice() {
+            [url] => HashMap::from([("NX_READY_URL".to_string(), (*url).clone())]),
+            _ => HashMap::new(),
+        }
+    }
+
+    /// Why `task` failed its check, if it did
+    pub(super) fn readiness_failure_reason(&self, task: TaskIdx) -> Option<String> {
+        self.readiness_failure_reasons.borrow().get(&task).cloned()
+    }
+
+    /// `Waiting for "{producer}" to be ready...`, once per producer
+    pub(in crate::native::tasks::orchestrator) async fn log_readiness_holds(
+        &self,
+        producer_ids: &[String],
+    ) -> anyhow::Result<()> {
+        if self.config.tui_enabled || !self.config.prints_task_output {
+            return Ok(());
+        }
+        for id in producer_ids {
+            if self.waiting_logged.borrow_mut().insert(id.clone()) {
+                tracing::info!("Waiting for \"{id}\" to be ready...");
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn warn_unchecked_readiness(
+        &self,
+        id: &str,
+        reason: &str,
+    ) -> anyhow::Result<()> {
+        let message = format!(
+            "{reason} Nothing in this run waits for it to be ready, so it runs without a readiness check."
+        );
+        self.print_readiness_message(id, &message).await
+    }
+
+    /// In the task's pane under the TUI, otherwise on stderr
+    pub(in crate::native::tasks::orchestrator) async fn print_readiness_message(
+        &self,
+        id: &str,
+        message: &str,
+    ) -> anyhow::Result<()> {
+        if !self.config.tui_enabled {
+            tracing::error!("{message}");
+            return Ok(());
+        }
+        // A run with no `AppLifeCycle` has no pane, here or in JS
+        if let Some(tui) = &self.config.tui {
+            tui.append_plain_task_output(id.to_string(), format!("\r\n{message}\r\n"));
+        }
+        Ok(())
+    }
+
+    pub(super) async fn readiness_failure_settled(&self, task: TaskIdx) {
+        let failure = self.readiness_failures.borrow().get(&task).cloned();
+        if let Some(failure) = failure {
+            failure.await;
+        }
+    }
+
+    /// The probe of a server, and the env its server needs
+    pub(super) fn rust_probe(
+        &self,
+        id: &str,
+        ready_when: NormalizedReadyWhen,
+    ) -> Result<RustProbe, String> {
+        let env = match &ready_when.check {
+            ReadyCheck::Signal => self.ready_signal_env(id)?,
+            ReadyCheck::LogMatches(_)
+            | ReadyCheck::Url(_)
+            | ReadyCheck::Port { .. }
+            | ReadyCheck::Command { .. } => HashMap::new(),
+        };
+        Ok(RustProbe { ready_when, env })
+    }
+
+    /// `waitForReadiness`; `matched` settles once a log check's output matches
+    pub(super) async fn probe(
+        &self,
+        id: &str,
+        ready_when: &NormalizedReadyWhen,
+        matched: Option<oneshot::Receiver<()>>,
+        token: &CancellationToken,
+    ) -> ProbeVerdict {
+        let failed = |message: String| ProbeVerdict::Failed {
+            message,
+            not_ready: false,
+        };
+        let timeout = Duration::from_millis(ready_when.timeout_ms.into());
+        if let ReadyCheck::LogMatches(_) = ready_when.check {
+            // Dropped unmatched with its run, whose exit settles the check
+            let matched = async {
+                let matched = match matched {
+                    Some(matched) => matched.await.is_ok(),
+                    None => false,
+                };
+                if !matched {
+                    std::future::pending::<()>().await;
+                }
+            };
+            return tokio::select! {
+                biased;
+                matched = tokio::time::timeout(timeout, matched) => match matched {
+                    Ok(()) => ProbeVerdict::Ready { url: None },
+                    Err(_) => failed(ready_when.timeout_message(id)),
+                },
+                _ = token.cancelled() => failed(String::new()),
+            };
+        }
+        if let ReadyCheck::Signal = ready_when.check {
+            let Some(signal) = self.subscribe_ready_signal(id) else {
+                return failed(ready_when.timeout_message(id));
+            };
+            return tokio::select! {
+                signal = tokio::time::timeout(timeout, signal) => match signal {
+                    Ok(Ok(signal)) => ProbeVerdict::Ready { url: signal.url },
+                    _ => failed(ready_when.timeout_message(id)),
+                },
+                _ = token.cancelled() => failed(String::new()),
+            };
+        }
+        let Some(config) = ready_when.to_probe_config() else {
+            return failed(ready_when.timeout_message(id));
+        };
+        let env = &self.config.process_env.0;
+        let probe = match ReadinessProbe::with_env(
+            config,
+            self.config.workspace_root.to_string_lossy().into(),
+            |name| env.get(name).map(OsString::from),
+        ) {
+            Ok(probe) => probe,
+            // As napi formats the error it throws to JS
+            Err(e) => return failed(format!("{e:?}")),
+        };
+        let waited = probe.wait();
+        tokio::pin!(waited);
+        // A command probe kills its process tree only when cancelled
+        let ready = tokio::select! {
+            ready = &mut waited => ready,
+            _ = token.cancelled() => {
+                probe.cancel();
+                waited.await
+            }
+        };
+        match ready {
+            Ok(true) => ProbeVerdict::Ready { url: None },
+            Ok(false) => failed(ready_when.timeout_message(id)),
+            Err(e) => failed(format!("{e:?}")),
+        }
+    }
+
+    pub(super) fn abort_readiness_probe(&self, task: TaskIdx) {
+        let flag = self
+            .readiness
+            .borrow()
+            .get(&task)
+            .map(|r| Rc::clone(&r.aborted));
+        if let Some(flag) = flag {
+            flag.set(true);
+            self.cancel_probe(task);
+        }
+    }
+
+    pub(super) fn cancel_probe(&self, task: TaskIdx) {
+        let probe = self
+            .readiness
+            .borrow()
+            .get(&task)
+            .and_then(|r| r.probe.clone());
+        if let Some(probe) = probe {
+            probe.cancel();
+        }
+    }
 
     pub(super) fn ready_signal_env(&self, id: &str) -> Result<HashMap<String, String>, String> {
         let path = match &self.config.ready_signal_socket {
@@ -626,7 +631,7 @@ impl Orchestrator {
                 ));
             }
         };
-        let server = Rc::clone(self.state.borrow_mut().ready_signal.get_or_insert_with(|| {
+        let server = Rc::clone(self.ready_signal.borrow_mut().get_or_insert_with(|| {
             let max_message_size = command_planning::read_env(
                 &self.config.process_env.0,
                 "NX_MAX_MESSAGE_SIZE",
@@ -649,15 +654,15 @@ impl Orchestrator {
         &self,
         id: &str,
     ) -> Option<tokio::sync::oneshot::Receiver<ReadySignal>> {
-        Some(self.state.borrow_mut().ready_signal.as_ref()?.subscribe(id))
+        Some(self.ready_signal.borrow().as_ref()?.subscribe(id))
     }
 
     /// Waits for the probes, which `abort_all_readiness` cancelled, then
     /// closes the ready-signal server
     pub(in crate::native::tasks::orchestrator) async fn stop_readiness_probes(&self) {
-        let runs = std::mem::take(&mut self.state.borrow_mut().probe_runs);
+        let runs = std::mem::take(&mut *self.probe_runs.borrow_mut());
         futures::future::join_all(runs).await;
-        let server = self.state.borrow_mut().ready_signal.take();
+        let server = self.ready_signal.borrow_mut().take();
         if let Some(server) = server {
             server.close();
         }

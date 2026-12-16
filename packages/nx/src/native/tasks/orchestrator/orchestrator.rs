@@ -141,17 +141,6 @@ pub(super) struct State {
     registered_invocations: HashSet<TaskIdx>,
     readiness_holds: Vec<String>,
     pub(super) cleanup: Option<Shared<LocalBoxFuture<'static, Result<(), String>>>>,
-    pub(super) readiness: HashMap<TaskIdx, Readiness>,
-    /// The probes this thread runs, which a stop waits for
-    pub(super) probe_runs: Vec<SharedUnit>,
-    pub(super) ready_signal: Option<Rc<ready_signal::ReadySignalServer>>,
-    /// A readiness failure's completion, awaited by the producer's exit
-    pub(super) readiness_failures: HashMap<TaskIdx, SharedUnit>,
-    /// Why a producer failed its check, appended to its kept output
-    pub(super) readiness_failure_reasons: HashMap<TaskIdx, String>,
-    /// Producers whose hold was logged; each is logged once
-    pub(super) waiting_logged: HashSet<String>,
-    pub(super) ready_urls: HashMap<String, String>,
     pub(super) running_continuous: HashMap<TaskIdx, ContinuousEntry>,
     /// Group and claim of each continuous task started, kept past its entry
     pub(super) continuous_groups: HashMap<TaskIdx, (usize, bool)>,
@@ -200,6 +189,7 @@ pub struct Orchestrator {
     pid: u32,
     pub(super) schedule: RefCell<TasksSchedule>,
     pub(super) launcher: Rc<TaskLauncher>,
+    pub(super) continuous: ContinuousTasks,
     pub(super) state: RefCell<State>,
     wake: Notify,
     pub(super) stop: Notify,
@@ -265,6 +255,14 @@ impl Orchestrator {
             fork_cwd: config.fork_cwd.clone(),
             batch_worker: config.batch_worker.clone(),
         };
+        let continuous = ContinuousTasks::new(ContinuousConfig {
+            tui_enabled: config.tui_enabled,
+            prints_task_output: config.prints_task_output,
+            tui: config.tui.clone(),
+            workspace_root: config.workspace_root.clone(),
+            process_env: config.process_env.clone(),
+            ready_signal_socket: config.ready_signal_socket.clone(),
+        });
         let sources = PlanSources {
             project_graph: Arc::clone(&project_graph),
             statics: Rc::clone(&statics),
@@ -285,6 +283,7 @@ impl Orchestrator {
                 ..Default::default()
             }),
             schedule: RefCell::new(schedule),
+            continuous,
             graph,
             config,
             project_graph,
@@ -574,7 +573,7 @@ impl Orchestrator {
             holds
         };
         if !holds.is_empty() {
-            self.log_readiness_holds(&holds).await?;
+            self.continuous.log_readiness_holds(&holds).await?;
         }
         Ok(())
     }
@@ -1164,7 +1163,9 @@ impl Orchestrator {
     ) -> anyhow::Result<TaskResult> {
         let id = self.id(task);
         let invocation_loop = self.detect_task_invocation_loop(task);
-        let url_env = self.ready_url_env(task);
+        let url_env = self
+            .continuous
+            .ready_url_env(self.config.ready_producers.get(self.graph.id(task)));
         let hash = self.hash(task);
         let start = async {
             // Here, so a stop counts it as running only once it is planned
