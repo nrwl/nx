@@ -7,7 +7,6 @@
 /// The target of the orchestrator's own logs
 pub const LOG_TARGET: &str = module_path!();
 
-mod batch;
 mod command_planning;
 mod continuous;
 pub mod hashing;
@@ -68,7 +67,6 @@ mod task_env;
 mod task_rows;
 #[cfg(all(test, unix))]
 mod tests;
-pub use batch::BatchGraph;
 use caching::*;
 pub use caching::{
     LocalCache, OutputsDaemon, RemoteCache, RemoteCacheSource, db_cache_enabled, logger_warn,
@@ -80,6 +78,7 @@ pub use continuous::{
     LaunchCheck, ProbeVerdict, ProducerReadyWhen, ProducerWait, ReadyWait, ReadyWhenInputs,
     SharedCheck, StartOutcome,
 };
+pub use launcher::batch::BatchGraph;
 pub use launcher::{CommandsPlan, ForkPlan, LivePids, TaskPlan, kill_live_pids};
 use nx_dotenv::DotEnvFiles;
 use output::paint;

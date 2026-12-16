@@ -1528,9 +1528,9 @@ fn ix(i: usize) -> TaskIdx {
     TaskIdx::new(i)
 }
 
-fn batch_of(tasks: &[usize]) -> super::batch::BatchGraph {
+fn batch_of(tasks: &[usize]) -> super::BatchGraph {
     let tasks: Vec<TaskIdx> = tasks.iter().map(|&i| ix(i)).collect();
-    super::batch::BatchGraph {
+    super::BatchGraph {
         id: "exec 1".into(),
         executor_name: "exec".into(),
         tasks: tasks.clone(),

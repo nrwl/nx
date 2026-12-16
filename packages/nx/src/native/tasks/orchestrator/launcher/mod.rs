@@ -40,6 +40,7 @@ use super::task_env::ProcessEnv;
 use crate::native::tasks::graph::{IndexedTaskGraph, TaskIdx};
 use crate::native::tasks::orchestrator::output::paint;
 
+pub(in crate::native::tasks::orchestrator) mod batch;
 mod parallel;
 use nx_child_process::{node_fork, plain_child};
 use parallel::ParallelChild;
