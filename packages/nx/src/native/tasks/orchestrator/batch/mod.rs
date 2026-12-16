@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use crate::native::tasks::types::TaskGraphEdge;
 
-use super::core::Orchestrator;
+use super::Orchestrator;
 use super::graph::{IndexedTaskGraph, TaskIdx};
 use super::host::{BatchFork, EdgePayload, ForkJson, TaskResult, TaskStatus};
 use super::output::Entry;

@@ -118,7 +118,7 @@ fn application(program: &str) -> Option<&str> {
 }
 
 fn start(spawn: Spawn) -> io::Result<PlainChild> {
-    let env = super::super::core::task_env::windows_env(spawn.env);
+    let env = super::super::task_env::windows_env(spawn.env);
     let Spawned {
         pid,
         process,
