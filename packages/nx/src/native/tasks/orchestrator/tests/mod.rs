@@ -2183,7 +2183,7 @@ fn a_batch_worker_reports_over_its_channel_and_its_output_is_captured() {
         );
         assert_eq!(end.captured_output_path.as_deref(), capture.to_str());
         // Disconnected, the worker ends, and is reaped
-        until(|| o.batch_pids.lock().unwrap().is_empty()).await;
+        until(|| o.launcher.batch_pids().is_empty()).await;
         // The watcher read its pipes to the end
         until(|| Rc::strong_count(&o) == 1).await;
     });
@@ -2203,7 +2203,7 @@ fn a_batch_worker_reports_over_its_channel_and_its_output_is_captured() {
         [json!({ "message": r#"{"custom":1}"# })]
     );
     assert!(calls_of(&host, "writeTaskOutput").is_empty());
-    assert!(o.live_pids().lock().unwrap().is_empty());
+    assert!(o.config.live_pids.lock().unwrap().is_empty());
 }
 
 /// A project graph where each task's target runs `executor`

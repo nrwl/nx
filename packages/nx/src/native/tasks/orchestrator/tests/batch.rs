@@ -13,7 +13,7 @@ fn a_batch_stopped_before_its_fork_stops_each_task_at_rust_s_stamp() {
     o.request_stop();
     let results = block_on(o.run_batch_worker(&batch_of(&[0]))).unwrap();
     assert_eq!(results[0].status, TaskStatus::Stopped);
-    assert!(o.live_pids().lock().unwrap().is_empty());
+    assert!(o.config.live_pids.lock().unwrap().is_empty());
     assert!(calls_of(&host, "batchStart").is_empty());
     let st = o.state.borrow();
     assert!(st.times[&ix(0)].1.is_some());
@@ -37,7 +37,7 @@ fn a_batch_stopped_while_its_graphs_load_forks_no_worker() {
     });
     assert_eq!(results.unwrap()[0].status, TaskStatus::Stopped);
     assert!(calls_of(&host, "batchStart").is_empty());
-    assert!(o.batch_pids.lock().unwrap().is_empty());
+    assert!(o.launcher.batch_pids().is_empty());
 }
 
 #[test]
@@ -71,7 +71,7 @@ fn a_batch_worker_gets_its_graphs_the_project_graph_and_its_env() {
     batch.roots = vec![ix(0)];
     block_on(async {
         o.run_batch_worker(&batch).await.unwrap();
-        until(|| o.batch_pids.lock().unwrap().is_empty()).await;
+        until(|| o.launcher.batch_pids().is_empty()).await;
     });
     let sent = std::fs::read_to_string(&sent).unwrap();
     let (message, env) = sent.split_once('\n').unwrap();
@@ -106,7 +106,7 @@ fn a_batch_of_one_logs_its_task_s_command() {
     let (host, o) = orchestrator(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
     block_on(async {
         o.run_batch_worker(&batch_of(&[0])).await.unwrap();
-        until(|| o.batch_pids.lock().unwrap().is_empty()).await;
+        until(|| o.launcher.batch_pids().is_empty()).await;
     });
     assert_eq!(
         calls_of(&host, "batchStart"),
@@ -459,7 +459,7 @@ fn a_batch_streams_its_workers_output_where_it_is_printed_as_it_comes() {
     let (host, o) = orchestrator(host, cache, false, false, &[("a", NONE)], 1, false);
     block_on(async {
         o.run_batch_worker(&batch_of(&[0])).await.unwrap();
-        until(|| o.batch_pids.lock().unwrap().is_empty()).await;
+        until(|| o.launcher.batch_pids().is_empty()).await;
     });
     let written: String = calls_of(&host, "writeTaskOutput")
         .iter()
@@ -486,7 +486,7 @@ fn a_batch_captures_its_workers_output_in_the_cache_s_batch_outputs() {
     let (host, o) = orchestrator(host, cache, false, false, &[("a", NONE)], 1, false);
     block_on(async {
         o.run_batch_worker(&batch_of(&[0])).await.unwrap();
-        until(|| o.batch_pids.lock().unwrap().is_empty()).await;
+        until(|| o.launcher.batch_pids().is_empty()).await;
         o.end_command().await.unwrap();
     });
     // `endCommand` brings the logs for `batchOutputAvailable`
@@ -524,7 +524,7 @@ fn a_forked_batch_resolves_to_what_its_worker_reported() {
     let (host, o) = orchestrator(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
     let results = block_on(async {
         let results = o.run_batch_worker(&batch_of(&[0])).await;
-        until(|| o.batch_pids.lock().unwrap().is_empty()).await;
+        until(|| o.launcher.batch_pids().is_empty()).await;
         results
     })
     .unwrap();
@@ -626,7 +626,7 @@ fn a_batch_worker_that_sends_what_is_not_json_fails_the_batch() {
         let end = o
             .fork_batch_worker(&batch_of(&[0]), worker(script, None))
             .await;
-        until(|| o.batch_pids.lock().unwrap().is_empty()).await;
+        until(|| o.launcher.batch_pids().is_empty()).await;
         end
     });
     assert_eq!(end.message, None);
@@ -653,7 +653,7 @@ fn a_batch_workers_output_is_written_as_it_comes_when_not_captured() {
             .fork_batch_worker(&batch_of(&[0]), worker(REPORTS, None))
             .await;
         assert_eq!(end.captured_output_path, None);
-        until(|| o.batch_pids.lock().unwrap().is_empty()).await;
+        until(|| o.launcher.batch_pids().is_empty()).await;
     });
     let mut written = calls_of(&host, "writeTaskOutput");
     written.sort_by_key(|w| w["chunk"].as_str().unwrap().to_string());
@@ -691,7 +691,7 @@ fn a_batch_worker_that_exits_without_results_fails_the_batch() {
         std::fs::read_to_string(&capture).unwrap(),
         "worker blew up\n"
     );
-    assert!(o.batch_pids.lock().unwrap().is_empty());
+    assert!(o.launcher.batch_pids().is_empty());
 }
 
 #[test]
@@ -728,8 +728,8 @@ fn cleanup_kills_a_batch_worker_that_outlives_its_results() {
             .fork_batch_worker(&batch_of(&[0]), worker(script, None))
             .await;
         assert_eq!(end.message.as_deref(), Some(r#"{"type":2,"results":{}}"#));
-        assert_eq!(o.batch_pids.lock().unwrap().len(), 1);
+        assert_eq!(o.launcher.batch_pids().len(), 1);
         o.cleanup().await.unwrap();
-        until(|| o.batch_pids.lock().unwrap().is_empty()).await;
+        until(|| o.launcher.batch_pids().is_empty()).await;
     });
 }

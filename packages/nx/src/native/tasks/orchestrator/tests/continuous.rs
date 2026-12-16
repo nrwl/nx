@@ -1285,7 +1285,7 @@ fn a_command_whose_watcher_fails_is_not_killed_by_its_pid_later() {
         let pid = nix::unistd::Pid::from_raw(pid.trim().parse().unwrap());
         let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL);
         // Its exit, which nothing watches, forgets the pid
-        until(|| o.live_pids().lock().unwrap().is_empty()).await;
+        until(|| o.config.live_pids.lock().unwrap().is_empty()).await;
     });
 }
 
