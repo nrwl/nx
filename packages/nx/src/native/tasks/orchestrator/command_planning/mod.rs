@@ -5,7 +5,6 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::launcher::CommandsPlan;
 use super::output::output_style::CommandStyle;
 use super::task_env::UNDEFINED_WHEN_UNSET;
 use crate::native::tasks::executor_options::{
@@ -19,8 +18,11 @@ use nx_js_value::strict_equals;
 use nx_js_value::{JsObject, JsValue, is_js_whitespace};
 use yargs::{parse_args_string, parse_unparsed};
 
+mod plan;
 mod win32;
 mod yargs;
+
+pub use plan::{CommandsPlan, ForkPlan, TaskPlan};
 
 type Object = JsObject<JsValue>;
 

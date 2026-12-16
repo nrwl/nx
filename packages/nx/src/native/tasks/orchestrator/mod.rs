@@ -71,6 +71,7 @@ use caching::*;
 pub use caching::{
     LocalCache, OutputsDaemon, RemoteCache, RemoteCacheSource, db_cache_enabled, logger_warn,
 };
+pub use command_planning::{CommandsPlan, ForkPlan, TaskPlan};
 pub(crate) use command_planning::{JsError, PlanError};
 use command_planning::{PlanContext, plan_plain_commands, run_commands_options};
 use continuous::{ContinuousEntry, Readiness, ReadinessError, StopReason, gate};
@@ -79,7 +80,7 @@ pub use continuous::{
     SharedCheck, StartOutcome,
 };
 pub use launcher::batch::BatchGraph;
-pub use launcher::{CommandsPlan, ForkPlan, LivePids, TaskPlan, kill_live_pids};
+pub use launcher::{LivePids, kill_live_pids};
 use nx_dotenv::DotEnvFiles;
 use output::paint;
 pub use schedule_oracle::StaticOracle;
