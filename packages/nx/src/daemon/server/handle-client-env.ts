@@ -245,14 +245,6 @@ async function applyEnvChange(
   invalidateGraphCache();
 }
 
-// Covers committed workers and an in-flight load, whose workers forked under
-// the previous env before this apply and would otherwise keep it for good. A
-// load started after this needs no forwarding: its workers fork with the
-// daemon's already-updated process.env. Each forward settles rather than
-// rejects so one dead worker (or a failed load) cannot fail every env-carrying
-// client message. Timing out is safe: each worker socket delivers the already
-// sent env update before any later graph message, and the plugin cache write
-// guard drops a pass the update lands in the middle of.
 let forwardToDaemon: ((env: Record<string, string>) => void) | undefined;
 
 /** How the JS host hands env to the plugin workers its daemon runs. */
@@ -262,6 +254,14 @@ export function onForwardEnvToDaemon(
   forwardToDaemon = forward;
 }
 
+// Covers committed workers and an in-flight load, whose workers forked under
+// the previous env before this apply and would otherwise keep it for good. A
+// load started after this needs no forwarding: its workers fork with the
+// daemon's already-updated process.env. Each forward settles rather than
+// rejects so one dead worker (or a failed load) cannot fail every env-carrying
+// client message. Timing out is safe: each worker socket delivers the already
+// sent env update before any later graph message, and the plugin cache write
+// guard drops a pass the update lands in the middle of.
 async function forwardEnvToPluginWorkers(
   env: Record<string, string>
 ): Promise<void> {

@@ -373,11 +373,7 @@ impl State {
         args: DaemonValue,
     ) -> anyhow::Result<DaemonValue> {
         let generation = self.ensure_host();
-        let id = self.next_call.fetch_add(1, Ordering::Relaxed);
-        let (reply, answer) = tokio::sync::oneshot::channel();
-        self.calls
-            .lock()
-            .insert(id, PendingCall { generation, reply });
+        let (id, answer) = self.register_call(generation)?;
         let frame = Frame::control(
             0,
             &DaemonToHost::Call {
@@ -395,6 +391,34 @@ impl State {
                 "The JS host stopped before answering {method}"
             )),
         }
+    }
+
+    /// Records a call to host `generation`. A host that exited before the
+    /// call was recorded has already dropped its calls, so nothing would ever
+    /// answer this one.
+    pub(super) fn register_call(
+        &self,
+        generation: u64,
+    ) -> anyhow::Result<(
+        u64,
+        tokio::sync::oneshot::Receiver<Result<DaemonValue, String>>,
+    )> {
+        let id = self.next_call.fetch_add(1, Ordering::Relaxed);
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        self.calls
+            .lock()
+            .insert(id, PendingCall { generation, reply });
+        let live = self.host.lock().as_ref().map(|link| link.generation) == Some(generation);
+        if !live {
+            self.calls.lock().remove(&id);
+            anyhow::bail!("The JS host stopped before it was called");
+        }
+        Ok((id, answer))
+    }
+
+    #[cfg(test)]
+    pub(super) fn pending_calls(&self) -> usize {
+        self.calls.lock().len()
     }
 
     /// Settles a call the host answered.
