@@ -317,10 +317,18 @@ async fn forwards_js_requests_and_the_clients_env_to_the_host() {
 
 /// A fake JS host that answers one message, then on SHUTDOWN takes a while to
 /// clean up and records that it finished before it leaves.
-fn slow_to_stop_host(cleaned: Arc<std::sync::atomic::AtomicBool>) -> HostLauncher {
+fn slow_to_stop_host(
+    cleaned: Arc<std::sync::atomic::AtomicBool>,
+    left: Arc<std::sync::Mutex<Vec<&'static str>>>,
+    process_file: Arc<std::sync::Mutex<Option<PathBuf>>>,
+) -> HostLauncher {
     HostLauncher::InProcess(Arc::new(move |path: PathBuf| {
         let cleaned = Arc::clone(&cleaned);
+        let left = Arc::clone(&left);
+        let process_file = process_file.lock().unwrap().clone();
         tokio::spawn(async move {
+            // The daemon socket sits beside the host channel.
+            let daemon_socket = path.with_file_name("d.sock");
             let stream = Stream::connect(path.to_fs_name::<GenericFilePath>().unwrap())
                 .await
                 .unwrap();
@@ -339,7 +347,17 @@ fn slow_to_stop_host(cleaned: Arc<std::sync::atomic::AtomicBool>) -> HostLaunche
                         let control: crate::ipc::value::DaemonValue =
                             crate::ipc::framing::deserialize(&frame.body, None).unwrap();
                         if serde_json::to_value(&control).unwrap()["type"] == "SHUTDOWN" {
-                            tokio::time::sleep(Duration::from_millis(300)).await;
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                            {
+                                let mut still_there = left.lock().unwrap();
+                                if daemon_socket.exists() {
+                                    still_there.push("socket");
+                                }
+                                if process_file.as_ref().is_some_and(|file| file.exists()) {
+                                    still_there.push("process file");
+                                }
+                            }
+                            tokio::time::sleep(Duration::from_millis(200)).await;
                             cleaned.store(true, std::sync::atomic::Ordering::SeqCst);
                             return;
                         }
@@ -354,7 +372,17 @@ fn slow_to_stop_host(cleaned: Arc<std::sync::atomic::AtomicBool>) -> HostLaunche
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stopping_daemon_waits_for_its_host_to_clean_up() {
     let cleaned = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let daemon = start_daemon_with(slow_to_stop_host(Arc::clone(&cleaned))).await;
+    let left = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let process_file = Arc::new(std::sync::Mutex::new(None));
+    let daemon = start_daemon_with(slow_to_stop_host(
+        Arc::clone(&cleaned),
+        Arc::clone(&left),
+        Arc::clone(&process_file),
+    ))
+    .await;
+    let daemon_dir = daemon.daemon_dir();
+    // The host starts on the first JS request, after this is set.
+    *process_file.lock().unwrap() = Some(server_process_json(&daemon_dir));
     let mut stream = daemon.connect().await;
     assert_eq!(
         request(&mut stream, json!({"type": "REQUEST_PROJECT_GRAPH"})).await,
@@ -364,6 +392,8 @@ async fn a_stopping_daemon_waits_for_its_host_to_clean_up() {
     stop(daemon, &mut stream).await;
 
     assert!(cleaned.load(std::sync::atomic::Ordering::SeqCst));
+    // Closed to new clients before the host is waited on.
+    assert_eq!(*left.lock().unwrap(), Vec::<&str>::new());
 }
 
 #[tokio::test(flavor = "multi_thread")]
