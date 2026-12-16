@@ -271,7 +271,7 @@ impl Orchestrator {
 
     /// Resolves once an in-flight batch has reported its results
     pub async fn running_batch_done(&self) {
-        let batch = self.state.borrow().running_batch.clone();
+        let batch = self.state.borrow().batches.running_batch.clone();
         if let Some(batch) = batch {
             batch.await;
         }
@@ -292,7 +292,7 @@ impl Orchestrator {
 
     /// Each batch log `batchOutputAvailable` hears of: its batch and path
     pub fn take_batch_logs(&self) -> Vec<(String, String)> {
-        std::mem::take(&mut self.state.borrow_mut().batch_logs)
+        std::mem::take(&mut self.state.borrow_mut().batches.batch_logs)
     }
 
     /// JS's `startCommand`, init, the loops until done or stopped, cleanup,
@@ -506,6 +506,7 @@ impl Orchestrator {
                 let pending: Vec<SharedUnit> = self
                     .state
                     .borrow()
+                    .workers
                     .pending_workers
                     .values()
                     .cloned()
@@ -561,11 +562,11 @@ impl Orchestrator {
             if let Some(batch) = batch {
                 let group_id = self.close_group();
                 let (batch_done, running_batch) = gate();
-                self.state.borrow_mut().running_batch = Some(running_batch);
+                self.state.borrow_mut().batches.running_batch = Some(running_batch);
                 let result = self
                     .apply_from_cache_or_run_batch(do_not_skip_cache, batch, group_id)
                     .await;
-                self.state.borrow_mut().running_batch = None;
+                self.state.borrow_mut().batches.running_batch = None;
                 drop(batch_done);
                 self.open_group(group_id);
                 result?;
@@ -579,7 +580,7 @@ impl Orchestrator {
             // 5. Dispatch cache misses as individual workers
             while {
                 let st = self.state.borrow();
-                st.pending_workers.len() - st.finishing_workers < parallelism
+                st.workers.pending_workers.len() - st.workers.finishing_workers < parallelism
             } {
                 let next = {
                     let graph = &self.graph;
@@ -604,7 +605,8 @@ impl Orchestrator {
             }
 
             // 6. Nothing left to dispatch and nothing in flight
-            if !self.schedule.borrow().has_tasks() && self.state.borrow().pending_workers.is_empty()
+            if !self.schedule.borrow().has_tasks()
+                && self.state.borrow().workers.pending_workers.is_empty()
             {
                 break;
             }
@@ -855,11 +857,11 @@ impl Orchestrator {
     ) {
         let worker_id = {
             let mut st = self.state.borrow_mut();
-            st.next_worker_id += 1;
+            st.workers.next_worker_id += 1;
             if may_free_early {
-                st.worker_slots.insert(task, group_id);
+                st.workers.worker_slots.insert(task, group_id);
             }
-            st.next_worker_id
+            st.workers.next_worker_id
         };
         let this = Rc::clone(self);
         let worker = self.shared(async move {
@@ -876,19 +878,30 @@ impl Orchestrator {
                     )
                     .await;
             }
-            let held_slot =
-                !may_free_early || this.state.borrow_mut().worker_slots.remove(&task).is_some();
+            let held_slot = !may_free_early
+                || this
+                    .state
+                    .borrow_mut()
+                    .workers
+                    .worker_slots
+                    .remove(&task)
+                    .is_some();
             if held_slot {
                 this.open_group(group_id);
             } else {
-                this.state.borrow_mut().finishing_workers -= 1;
+                this.state.borrow_mut().workers.finishing_workers -= 1;
             }
-            this.state.borrow_mut().pending_workers.remove(&worker_id);
+            this.state
+                .borrow_mut()
+                .workers
+                .pending_workers
+                .remove(&worker_id);
             // The removal may satisfy the coordinator's exit condition
             this.release_threads();
         });
         self.state
             .borrow_mut()
+            .workers
             .pending_workers
             .insert(worker_id, worker);
     }
@@ -975,20 +988,26 @@ impl Orchestrator {
         .shared();
         self.state
             .borrow_mut()
+            .workers
             .discrete_exit_handled
             .insert(task, exit_handled);
 
         let result = self
             .run_discrete(do_not_skip_cache, task, group_id, is_last_task)
             .await;
-        self.state.borrow_mut().discrete_exit_handled.remove(&task);
+        self.state
+            .borrow_mut()
+            .workers
+            .discrete_exit_handled
+            .remove(&task);
         let _ = exit_tx.send(());
         result
     }
 
     /// Whether `runTask` gives run-commands the pty when the TUI is off
     pub(super) fn is_last_task(&self) -> bool {
-        !self.schedule.borrow().has_tasks() && self.state.borrow().running_continuous.is_empty()
+        !self.schedule.borrow().has_tasks()
+            && self.state.borrow().continuous.running_continuous.is_empty()
     }
 
     async fn run_discrete(
@@ -1006,7 +1025,11 @@ impl Orchestrator {
         let hash = self.hash(task);
         let start = async {
             // Here, so a stop counts it as running only once it is planned
-            self.state.borrow_mut().running_discrete.insert(task, false);
+            self.state
+                .borrow_mut()
+                .workers
+                .running_discrete
+                .insert(task, false);
             self.pre_run_steps(&[task], group_id).await
         };
         let (outcome, planned) = self
@@ -1023,6 +1046,7 @@ impl Orchestrator {
         let stopping = self
             .state
             .borrow_mut()
+            .workers
             .running_discrete
             .remove(&task)
             .unwrap_or(false);
@@ -1055,10 +1079,10 @@ impl Orchestrator {
     fn release_worker_slot(&self, task: TaskIdx) {
         let group_id = {
             let mut st = self.state.borrow_mut();
-            let Some(group_id) = st.worker_slots.remove(&task) else {
+            let Some(group_id) = st.workers.worker_slots.remove(&task) else {
                 return;
             };
-            st.finishing_workers += 1;
+            st.workers.finishing_workers += 1;
             group_id
         };
         self.open_group(group_id);

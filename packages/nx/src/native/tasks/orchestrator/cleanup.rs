@@ -54,11 +54,11 @@ impl Orchestrator {
         // would kill these again
         let continuous: Vec<(TaskIdx, ContinuousEntry)> = {
             let mut st = self.state.borrow_mut();
-            for stopping in st.running_discrete.values_mut() {
+            for stopping in st.workers.running_discrete.values_mut() {
                 *stopping = true;
             }
             let mut continuous: Vec<(TaskIdx, ContinuousEntry)> =
-                st.running_continuous.drain().collect();
+                st.continuous.running_continuous.drain().collect();
             continuous.sort_unstable_by_key(|(_, entry)| entry.seq);
             continuous
         };
@@ -66,10 +66,16 @@ impl Orchestrator {
             let st = self.state.borrow();
             // A planned server is running before its entry exists
             let planned = st
+                .continuous
                 .continuous_runs
                 .keys()
                 .filter(|t| !continuous.iter().any(|(c, _)| c == *t));
-            st.running_discrete.keys().chain(planned).copied().collect()
+            st.workers
+                .running_discrete
+                .keys()
+                .chain(planned)
+                .copied()
+                .collect()
         };
 
         // Completed here: an exit may never come while a grandchild holds the pty
@@ -99,6 +105,7 @@ impl Orchestrator {
         let runs: Vec<SharedUnit> = self
             .state
             .borrow()
+            .continuous
             .continuous_runs
             .values()
             .cloned()
@@ -108,6 +115,7 @@ impl Orchestrator {
         let exits: Vec<SharedUnit> = self
             .state
             .borrow()
+            .workers
             .discrete_exit_handled
             .values()
             .cloned()
