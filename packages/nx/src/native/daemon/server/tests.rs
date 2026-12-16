@@ -591,6 +591,13 @@ fn graph_host(root: String, revisions: Arc<std::sync::Mutex<Vec<Vec<String>>>>) 
                                 },
                             }),
                             Some("RESOLVE_PLUGINS") => json!([]),
+                            Some("HASHER_INPUTS") => json!({
+                                "nxJson": {},
+                                "tsConfig": "{}",
+                                "paths": {},
+                                "rootTsConfigPath": null,
+                                "executorProjects": {},
+                            }),
                             _ => json!({}),
                         };
                         let reply = crate::ipc::message_pack::encode(
@@ -671,6 +678,103 @@ async fn builds_and_serves_the_graph_in_rust() {
         revisions.lock().unwrap().last().unwrap(),
         &vec!["a".to_string(), "b".to_string()]
     );
+
+    stop(daemon, &mut stream).await;
+}
+
+fn hash_request(kind: &str, root: &str, overrides: Value) -> Value {
+    let task = json!({
+        "id": "a:build",
+        "target": {"project": "a", "target": "build"},
+        "overrides": overrides,
+        "outputs": [],
+        "cache": true,
+    });
+    json!({
+        "type": kind,
+        "runnerOptions": {},
+        "taskEnvs": {"envs": [{}], "envIndexByTask": {"a:build": 0}},
+        "tasks": [task],
+        "taskGraph": {
+            "roots": ["a:build"],
+            "tasks": {"a:build": task},
+            "dependencies": {"a:build": []},
+            "continuousDependencies": {"a:build": []},
+        },
+        "cwd": root,
+        "collectInputs": true,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hashes_tasks_in_rust() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("nx.json"), "{}").unwrap();
+    std::fs::create_dir_all(root.path().join("libs/a")).unwrap();
+    std::fs::write(
+        root.path().join("libs/a/project.json"),
+        r#"{"name": "a", "targets": {"build": {"command": "echo"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(root.path().join("libs/a/index.ts"), "export {}").unwrap();
+    let workspace_root = root.path().display().to_string();
+    let args = DaemonArgs {
+        workspace_root: workspace_root.clone(),
+        workspace_data_directory: root.path().join(".nx/workspace-data"),
+        cache_directory: None,
+        nx_version: "0.0.0-test".into(),
+        installed_nx_package_json: None,
+        node: PathBuf::from("node"),
+        node_args: vec![],
+        js_host_script: PathBuf::from("unused"),
+        relaunch: vec![],
+        graph_in_rust: true,
+    };
+    let host = graph_host(workspace_root.clone(), Default::default());
+    let server = tokio::spawn(serve(args, host));
+    let daemon = Daemon { root, server };
+    let mut stream = daemon.connect().await;
+
+    let overrides = json!({"z": 1, "a": "x", "__overrides_unparsed__": ["--z=1"]});
+    let hashes = request(
+        &mut stream,
+        hash_request("HASH_TASKS", &workspace_root, overrides.clone()),
+    )
+    .await;
+    let hash = &hashes[0];
+    // Overrides hash sorted by key, without the unparsed copy.
+    let command = crate::hasher::hash_array(vec![
+        Some("a".into()),
+        Some("build".into()),
+        Some(String::new()),
+        Some(r#"{"a":"x","z":1}"#.into()),
+    ]);
+    assert_eq!(hash["details"]["command"], command, "{hashes}");
+    assert!(
+        hash["details"]["nodes"]["a:ProjectConfiguration"].is_string(),
+        "{hashes}"
+    );
+    assert!(
+        hash["inputs"]["files"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("libs/a/index.ts")),
+        "{hashes}"
+    );
+
+    let upfront = request(
+        &mut stream,
+        hash_request("HASH_TASKS_UPFRONT", &workspace_root, overrides),
+    )
+    .await;
+    assert_eq!(upfront["a:build"]["value"], hash["value"], "{upfront}");
+
+    let changed = request(
+        &mut stream,
+        hash_request("HASH_TASKS", &workspace_root, json!({"z": 2, "a": "x"})),
+    )
+    .await;
+    assert_ne!(changed[0]["value"], hash["value"]);
 
     stop(daemon, &mut stream).await;
 }

@@ -84,21 +84,26 @@ fn project(data: &DaemonValue, executor_projects: &HashMap<String, String>) -> R
     {
         targets.insert(name.clone(), target(config, executor_projects)?);
     }
-    let named_inputs = match data.get("namedInputs").and_then(DaemonValue::as_object) {
-        Some(named) => Some(
-            named
-                .iter()
-                .map(|(name, inputs)| Ok((name.clone(), input_list(inputs)?)))
-                .collect::<Result<_>>()?,
-        ),
-        None => None,
-    };
+    let named_inputs = named_inputs(data)?;
     Ok(Project {
         root: string(data.get("root")).unwrap_or_default(),
         named_inputs,
         tags: strings(data.get("tags")),
         targets,
     })
+}
+
+/// The `namedInputs` of a project, or of nx.json.
+pub fn named_inputs(data: &DaemonValue) -> Result<Option<HashMap<String, Vec<JsInputs>>>> {
+    match data.get("namedInputs").and_then(DaemonValue::as_object) {
+        Some(named) => Ok(Some(
+            named
+                .iter()
+                .map(|(name, inputs)| Ok((name.clone(), input_list(inputs)?)))
+                .collect::<Result<_>>()?,
+        )),
+        None => Ok(None),
+    }
 }
 
 fn target(config: &DaemonValue, executor_projects: &HashMap<String, String>) -> Result<Target> {

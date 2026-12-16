@@ -8,6 +8,7 @@
 mod envelope;
 mod graph;
 mod handlers;
+mod hashing;
 mod host;
 pub mod host_protocol;
 mod lifecycle;
@@ -372,6 +373,17 @@ async fn handle_message(
             "REQUEST_PROJECT_GRAPH" => return send(graph::current(state).await.reply(format)),
             // Pushed each new graph; never answered.
             "REGISTER_PROJECT_GRAPH_LISTENER" => return state.add_graph_listener(id, format),
+            "HASH_TASKS" | "HASH_TASKS_UPFRONT" => {
+                let request = match deserialize(&payload, max_message_size()) {
+                    Ok(request) => request,
+                    Err(e) => return fail(&format!("[{kind}]"), &e.to_string()),
+                };
+                let upfront = kind == "HASH_TASKS_UPFRONT";
+                return match hashing::hash_tasks(state, request, upfront, format).await {
+                    Ok(reply) => send(reply),
+                    Err(e) => fail(&format!("[{kind}]"), &format!("{e:#}")),
+                };
+            }
             _ => {}
         }
     }

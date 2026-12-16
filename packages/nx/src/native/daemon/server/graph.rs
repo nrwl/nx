@@ -250,6 +250,7 @@ async fn commit(state: &Arc<State>, revision: u32, build: &Arc<BuiltGraph>) -> S
     if !ok {
         return error_served(state, Some(revision)).await;
     }
+    *state.latest_build.lock() = Some((revision, Arc::clone(build)));
 
     let message_pack = reply::encode(
         &GraphReply {

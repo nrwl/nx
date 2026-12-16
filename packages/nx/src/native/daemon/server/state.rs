@@ -66,6 +66,10 @@ pub struct State {
     /// new host is sent before anything else.
     latest_revision: Mutex<Option<Frame>>,
     graph_listeners: Mutex<HashMap<u32, Format>>,
+    /// The last build without errors, which task hashing reads.
+    pub(super) latest_build:
+        Mutex<Option<(u32, Arc<crate::project_graph::assemble::built::BuiltGraph>)>>,
+    pub(super) hasher: tokio::sync::Mutex<Option<Arc<super::hashing::Hasher>>>,
 }
 
 struct PendingCall {
@@ -99,6 +103,8 @@ impl State {
             served: tokio::sync::Mutex::new(None),
             latest_revision: Mutex::new(None),
             graph_listeners: Mutex::new(HashMap::new()),
+            latest_build: Mutex::new(None),
+            hasher: tokio::sync::Mutex::new(None),
         })
     }
 
@@ -107,6 +113,11 @@ impl State {
     }
 
     pub fn task_history(&self) -> anyhow::Result<NxTaskHistory> {
+        NxTaskHistory::new(&self.db()?)
+    }
+
+    /// The workspace database, connected on first use.
+    pub fn db(&self) -> anyhow::Result<Arc<std::sync::Mutex<NxDbConnection>>> {
         let mut db = self.db.lock();
         if db.is_none() {
             *db = Some(crate::db::connect_to_nx_db(
@@ -114,7 +125,7 @@ impl State {
                 None,
             )?);
         }
-        NxTaskHistory::new(db.as_ref().expect("connected above"))
+        Ok(Arc::clone(db.as_ref().expect("connected above")))
     }
 
     // ----- lifecycle -----

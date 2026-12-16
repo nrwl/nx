@@ -56,7 +56,7 @@ export function transformProjectGraphForRust(
 }
 
 /** The project each local executor package loads from, by package name. */
-function executorProjects(
+export function executorProjects(
   graph: ProjectGraph,
   root = workspaceRoot
 ): Record<string, string> {
