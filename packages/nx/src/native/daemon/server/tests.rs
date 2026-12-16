@@ -556,9 +556,12 @@ fn only_requests_that_read_the_graph_wait_for_the_watch_to_settle() {
 /// calls for a workspace with no hosted plugins, and records the project
 /// names in each graph revision it is sent.
 fn graph_host(root: String, revisions: Arc<std::sync::Mutex<Vec<Vec<String>>>>) -> HostLauncher {
+    // GRAPH_ERROR fails once, as when the host falls over mid-call.
+    let graph_errors = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     HostLauncher::InProcess(Arc::new(move |path: PathBuf| {
         let root = root.clone();
         let revisions = Arc::clone(&revisions);
+        let graph_errors = Arc::clone(&graph_errors);
         tokio::spawn(async move {
             let stream = Stream::connect(path.to_fs_name::<GenericFilePath>().unwrap())
                 .await
@@ -613,10 +616,22 @@ fn graph_host(root: String, revisions: Arc<std::sync::Mutex<Vec<Vec<String>>>>) 
                             }),
                             _ => json!({}),
                         };
-                        let reply = crate::ipc::message_pack::encode(
-                            &json!({"type": "REPLY", "id": control["id"], "value": value}),
-                        )
-                        .unwrap();
+                        let answer = match control["method"].as_str() {
+                            Some("GRAPH_ERROR")
+                                if graph_errors
+                                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                                    == 0 =>
+                            {
+                                json!({"type": "REPLY", "id": control["id"], "error": "the host fell over"})
+                            }
+                            Some("GRAPH_ERROR") => json!({
+                                "type": "REPLY",
+                                "id": control["id"],
+                                "value": {"message": "two projects are named a"},
+                            }),
+                            _ => json!({"type": "REPLY", "id": control["id"], "value": value}),
+                        };
+                        let reply = crate::ipc::message_pack::encode(&answer).unwrap();
                         let frame = Frame::new(FrameKind::Control, 0, reply);
                         write_frame(&mut writer, &frame.encode()).await.unwrap();
                     }
@@ -980,6 +995,74 @@ async fn rebuilds_a_deleted_graph_cache_and_reports_progress() {
                     .as_str()
                     .is_some_and(|m| m.starts_with("Creating project graph nodes"))),
         "{progress:?}"
+    );
+
+    stop(daemon, &mut stream).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_to_a_host_that_already_exited_fails_at_once() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join(".nx/workspace-data");
+    let args = DaemonArgs {
+        workspace_root: root.path().display().to_string(),
+        workspace_data_directory: data.clone(),
+        db_directory: data.clone(),
+        cache_directory: None,
+        nx_version: "0.0.0-test".into(),
+        installed_nx_package_json: None,
+        node: PathBuf::from("node"),
+        node_args: vec![],
+        js_host_script: PathBuf::from("unused"),
+        relaunch: vec![],
+        graph_in_rust: false,
+    };
+    let context = crate::workspace::context::WorkspaceContext::new(
+        args.workspace_root.clone(),
+        data.display().to_string(),
+        None,
+        None,
+    )
+    .unwrap();
+    let state = super::state::State::new(
+        super::ServerOptions {
+            workspace_data_directory: data.clone(),
+            daemon_dir: data.join("d"),
+            socket_path: data.join("d.sock"),
+            args,
+        },
+        context,
+        graph_host(String::new(), Default::default()),
+    );
+
+    // Host generation 1 is not running, as after it exited between
+    // `ensure_host` and the call being recorded.
+    assert!(state.register_call(1).is_err());
+    assert_eq!(state.pending_calls(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_failure_while_reporting_graph_errors_is_not_repeated() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("nx.json"), "{}").unwrap();
+    for dir in ["libs/a", "libs/b"] {
+        std::fs::create_dir_all(root.path().join(dir)).unwrap();
+        std::fs::write(
+            root.path().join(dir).join("project.json"),
+            r#"{"name": "a"}"#,
+        )
+        .unwrap();
+    }
+    let daemon = start_graph_daemon(root, Default::default());
+    let mut stream = daemon.connect().await;
+
+    // The failure lands on whichever serve asks first: the eager one after
+    // the build, or this request. Either way the next request asks again.
+    ask(&mut stream, json!({"type": "REQUEST_PROJECT_GRAPH"})).await;
+    let second = ask(&mut stream, json!({"type": "REQUEST_PROJECT_GRAPH"})).await;
+    assert_eq!(
+        second["error"]["message"], "two projects are named a",
+        "{second}"
     );
 
     stop(daemon, &mut stream).await;
