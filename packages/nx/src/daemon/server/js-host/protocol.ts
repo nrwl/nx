@@ -26,9 +26,12 @@ export type DaemonToHost =
   | { type: 'WORKSPACE_CHANGES'; batch: ChangeBatch }
   | { type: 'WATCH_EVENTS'; events: WatchEvent[] }
   | { type: 'WATCHER_ERROR'; message: string }
-  | { type: 'SHUTDOWN'; reason: string };
+  | { type: 'SHUTDOWN'; reason: string }
+  | { type: 'CALL'; id: number; method: string; args: unknown };
 
-export type HostToDaemon = { type: 'HOST_READY' };
+export type HostToDaemon =
+  | { type: 'HOST_READY' }
+  | { type: 'REPLY'; id: number; value?: unknown; error?: string };
 
 export interface HostFrame {
   kind: HostFrameKind;

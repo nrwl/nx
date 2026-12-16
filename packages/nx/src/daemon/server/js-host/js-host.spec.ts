@@ -36,6 +36,14 @@ vi.mock('../../../project-graph/native-project-graph-engine', () => ({
   disposeNativeProjectGraphEngine: vi.fn(),
 }));
 vi.mock('../../../analytics', () => ({ flushAnalytics: vi.fn() }));
+vi.mock('./host-methods', () => ({
+  hostMethods: {
+    ECHO: vi.fn(async (args) => ({ echoed: args })),
+    FAILS: vi.fn(async () => {
+      throw new Error('could not read nx.json');
+    }),
+  },
+}));
 vi.mock('../../../utils/workspace-context', () => ({
   setupWorkspaceContext: vi.fn(),
   applyWorkspaceChanges: vi.fn(),
@@ -282,6 +290,43 @@ describe('JsHost', () => {
     expect(flushAnalytics).toHaveBeenCalled();
     expect(order).toEqual(['latest-nx', 'exit']);
     exit.mockRestore();
+  });
+
+  it("answers the daemon's calls with what the method returned", async () => {
+    const channel = startHost();
+
+    channel.deliver(
+      encodeControl(0, { type: 'CALL', id: 4, method: 'ECHO', args: [1] })
+    );
+    await settle();
+
+    expect(decodeControl(channel.sent[1].body)).toEqual({
+      type: 'REPLY',
+      id: 4,
+      value: { echoed: [1] },
+    });
+  });
+
+  it('answers a call that throws, or has no method, with its error', async () => {
+    const channel = startHost();
+
+    channel.deliver(
+      encodeControl(0, { type: 'CALL', id: 5, method: 'FAILS', args: null })
+    );
+    channel.deliver(
+      encodeControl(0, { type: 'CALL', id: 6, method: 'MISSING', args: null })
+    );
+    await settle();
+
+    // Replies carry their call's id, so their order does not matter.
+    const replies = channel.sent.slice(1).map((f) => decodeControl(f.body));
+    expect(replies).toHaveLength(2);
+    expect(replies).toEqual(
+      expect.arrayContaining([
+        { type: 'REPLY', id: 5, error: 'could not read nx.json' },
+        { type: 'REPLY', id: 6, error: 'The JS host has no method MISSING' },
+      ])
+    );
   });
 
   it('passes watch events and watcher errors to the server', () => {
