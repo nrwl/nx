@@ -440,7 +440,7 @@ async fn handle_message(
             Ok(message) => message,
             Err(e) => return fail(&format!("[{kind}]"), &e.to_string()),
         };
-        return match prompts::handle(state, &kind, message, format).await {
+        return match prompts::handle(state, id, &kind, message, format).await {
             Ok(reply) => send(reply),
             Err(e) => fail(&format!("[{kind}]"), &format!("{e:#}")),
         };
