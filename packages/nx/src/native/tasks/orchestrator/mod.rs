@@ -1,0 +1,77 @@
+/// The target of the orchestrator's own logs
+pub const LOG_TARGET: &str = module_path!();
+
+mod batch;
+mod caching;
+mod cleanup;
+mod command_planning;
+mod completion;
+mod continuous;
+mod hash_tasks;
+pub mod hashing;
+pub mod host;
+mod launcher;
+mod napi;
+#[allow(clippy::module_inception)]
+mod orchestrator;
+pub mod output;
+mod schedule_oracle;
+mod task_env;
+mod task_reads;
+mod task_rows;
+#[cfg(all(test, unix))]
+mod tests;
+
+use super::graph::{EdgeKind, IndexedTaskGraph, PerTask, TaskIdx};
+use super::life_cycles::{CommandEnd, EndedTask, now_ms};
+use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
+use crate::native::cache::cache::{
+    CacheRestore, CachedOutputs, CachedResult, NxCache, TerminalOutputRecord,
+};
+use crate::native::cache::http_remote_cache::HttpRemoteCache;
+use crate::native::daemon::client::DaemonClient;
+use crate::native::daemon::error::DaemonClientError;
+use crate::native::daemon::messages::DaemonRequest;
+use crate::native::hasher::hash_array;
+use crate::native::metrics::collector::TaskProcessRegistrar;
+use crate::native::project_graph::types::ProjectGraph;
+use crate::native::project_graph::utils::count_dependents;
+pub use crate::native::tasks::batch_graph::BatchGraph;
+use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
+use crate::native::tasks::task_history::NxTaskHistory;
+use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
+use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate};
+use crate::native::tasks::types::Task;
+use crate::native::workspace::outputs_tracking::{OutputFile, TaskOutputs};
+use anyhow::anyhow;
+use caching::*;
+pub use caching::{
+    LocalCache, OutputsDaemon, RemoteCache, RemoteCacheSource, db_cache_enabled, logger_warn,
+};
+use continuous::ready_signal;
+use continuous::{ContinuousEntry, Readiness, ReadinessError, StopReason, gate};
+pub use continuous::{
+    LaunchCheck, ProbeVerdict, ProducerReadyWhen, ProducerWait, ReadyWait, ReadyWhenInputs,
+    SharedCheck, StartOutcome,
+};
+use futures::future::{LocalBoxFuture, Shared, join_all};
+use futures::{FutureExt, StreamExt, TryStreamExt};
+use hashing::TaskHashing;
+use host::{
+    CachedTask, HashedTask, Host, HostCalls, JsHandle, PostRun, PrintedTask, RemoteCacheKind,
+    StatusUpdate, TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,
+};
+pub use launcher::{BatchWorker, LivePids, kill_live_pids};
+use launcher::{LaunchConfig, PlanSources, TaskLauncher, printable_command};
+pub use orchestrator::*;
+use output::paint;
+pub use schedule_oracle::StaticOracle;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Instant;
+use task_env::{DotEnvTarget, TaskEnvs};
+pub use task_env::{ProcessEnv, batch_env};
+pub use task_rows::TaskRows;
+use tokio::sync::Notify;
