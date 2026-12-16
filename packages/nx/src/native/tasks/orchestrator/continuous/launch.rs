@@ -59,7 +59,11 @@ impl Orchestrator {
         if let Some(probe) = &probe {
             env.extend(probe.env.clone());
         }
-        let planned = self.plan_in_rust(task, &env).await;
+        let hash = self.hash(task);
+        let planned = self
+            .launcher
+            .plan_in_rust(task, hash.as_deref(), &env)
+            .await;
         Ok((check, probe, planned))
     }
 
@@ -75,16 +79,18 @@ impl Orchestrator {
         extra_env: &HashMap<String, String>,
     ) -> Result<Result<HashMap<String, String>, String>, String> {
         // As `startContinuousTask` reads the env it launches with
-        let output_path = self.direct_output_path(task).flatten();
+        let hash = self.hash(task);
+        let launcher = &self.launcher;
+        let output_path = launcher.direct_output_path(task, hash.as_deref()).flatten();
         let output = output_path
             .as_deref()
-            .map(|path| self.output_path(task, path));
-        let base_env = self.planned_env(task, extra_env, output.as_ref())?;
+            .map(|path| launcher.output_path(task, path));
+        let base_env = launcher.planned_env(task, hash.as_deref(), extra_env, output.as_ref())?;
         if !inputs.run_commands {
             return Ok(Ok(base_env));
         }
         let id = self.id(task);
-        let mut dotenv = self.env_files.borrow_mut();
+        let mut dotenv = launcher.env_files.borrow_mut();
         let built = command_planning::ready_when_env(
             &data.options_json,
             &mut PlanContext {

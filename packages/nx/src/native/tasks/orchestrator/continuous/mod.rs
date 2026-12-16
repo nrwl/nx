@@ -29,8 +29,9 @@ use crate::native::tasks::readiness::ready_when::{
 use napi::Either;
 use ready_signal::{ReadySignal, ReadySignalServer};
 
-use super::command_planning::{self, PlanContext, PlanError};
-use super::{Orchestrator, SharedUnit, TaskPlan, cannot_run_message, logged_command, logger_warn};
+use super::command_planning::{self, PlanContext, PlanError, TaskPlan};
+use super::launcher::{cannot_run_message, logged_command};
+use super::{Orchestrator, SharedUnit, logger_warn};
 
 /// Exit codes of a task ended by SIGHUP, SIGINT, SIGQUIT or SIGTERM
 mod launch;
@@ -375,7 +376,7 @@ impl Orchestrator {
                 let line = logged_command(&command, self.config.color_supported);
                 self.calls().write_task_output(&line, false).await?;
             }
-            for warning in self.logged_warnings(&plan) {
+            for warning in self.launcher.logged_warnings(&plan) {
                 logger_warn(&warning, self.config.color_supported);
             }
             let handle = self.launcher.spawned_handle(task);

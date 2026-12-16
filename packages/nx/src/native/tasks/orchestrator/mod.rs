@@ -50,17 +50,16 @@ use crate::native::project_graph::utils::count_dependents;
 use crate::native::tasks::types::Task;
 use hashing::TaskHashing;
 use host::{
-    CachedTask, ForkJson, HashedTask, Host, HostCalls, JsHandle, PostRun, PrintedTask,
-    RemoteCacheKind, StatusUpdate, TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,
+    CachedTask, HashedTask, Host, HostCalls, JsHandle, PostRun, PrintedTask, RemoteCacheKind,
+    StatusUpdate, TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,
 };
 
 use continuous::ready_signal;
-use launcher::{LaunchConfig, TaskLauncher};
+use launcher::{LaunchConfig, PlanSources, TaskLauncher, printable_command};
 mod caching;
 mod cleanup;
 mod completion;
 mod hash_tasks;
-mod planning;
 mod schedule_oracle;
 mod task_env;
 mod task_rows;
@@ -70,9 +69,6 @@ use caching::*;
 pub use caching::{
     LocalCache, OutputsDaemon, RemoteCache, RemoteCacheSource, db_cache_enabled, logger_warn,
 };
-pub use command_planning::{CommandsPlan, ForkPlan, TaskPlan};
-pub(crate) use command_planning::{JsError, PlanError};
-use command_planning::{PlanContext, plan_plain_commands, run_commands_options};
 use continuous::{ContinuousEntry, Readiness, ReadinessError, StopReason, gate};
 pub use continuous::{
     LaunchCheck, ProbeVerdict, ProducerReadyWhen, ProducerWait, ReadyWait, ReadyWhenInputs,
@@ -80,10 +76,9 @@ pub use continuous::{
 };
 pub use launcher::batch::BatchGraph;
 pub use launcher::{LivePids, kill_live_pids};
-use nx_dotenv::DotEnvFiles;
 use output::paint;
 pub use schedule_oracle::StaticOracle;
-use task_env::{DotEnvTarget, OutputPath, TaskEnvs, child_env};
+use task_env::{DotEnvTarget, TaskEnvs};
 pub use task_env::{ProcessEnv, batch_env};
 pub use task_rows::TaskRows;
 
@@ -199,7 +194,6 @@ pub struct OrchestratorConfig {
 
 type SharedHash = Shared<LocalBoxFuture<'static, Result<Option<String>, String>>>;
 type SharedUnit = Shared<LocalBoxFuture<'static, ()>>;
-type SharedJson = Shared<LocalBoxFuture<'static, Result<Rc<String>, String>>>;
 
 #[derive(Default)]
 struct State {
@@ -286,7 +280,7 @@ pub struct Orchestrator {
     graph: Arc<IndexedTaskGraph>,
     config: OrchestratorConfig,
     project_graph: Arc<ProjectGraph>,
-    statics: PerTask<TaskStatic>,
+    statics: Rc<PerTask<TaskStatic>>,
     tracker: Option<TaskInvocationTracker>,
     /// None where JS has no `RunningTasksService`
     rows: Option<Box<dyn TaskRows>>,
@@ -298,10 +292,6 @@ pub struct Orchestrator {
     /// Checks and records outputs, where the daemon is on
     daemon: Option<Rc<dyn OutputsDaemon>>,
     task_envs: Arc<TaskEnvs>,
-    /// run-commands' `envFile`s, for plans made here
-    env_files: RefCell<DotEnvFiles>,
-    /// What `forkJson` returned for each key, asked once per run
-    fork_json: RefCell<HashMap<ForkJson, SharedJson>>,
     pid: u32,
     schedule: RefCell<TasksSchedule>,
     launcher: Rc<TaskLauncher>,
@@ -349,7 +339,8 @@ impl Orchestrator {
             task_history,
         );
         let task_envs = TaskEnvs::new(config.workspace_root.clone(), config.process_env.clone());
-        let env_files = RefCell::new(DotEnvFiles::new(&config.process_env.0));
+        let task_envs = Arc::new(task_envs);
+        let statics = Rc::new(statics);
         let launch_config = LaunchConfig {
             pty_supported: config.pty_supported,
             tui_enabled: config.tui_enabled,
@@ -359,12 +350,27 @@ impl Orchestrator {
             tui: config.tui.clone(),
             task_processes: config.task_processes.clone(),
             live_pids: Arc::clone(&config.live_pids),
+            do_not_skip_cache: config.do_not_skip_cache,
+            capture_stderr: config.capture_stderr,
+            workspace_root: config.workspace_root.clone(),
+            initiating_tasks: config.initiating_tasks.clone(),
+            initiating_project: config.initiating_project.clone(),
+            exec_path: config.exec_path.clone(),
+            fork_argv: config.fork_argv.clone(),
+            fork_cwd: config.fork_cwd.clone(),
+        };
+        let sources = PlanSources {
+            project_graph: Arc::clone(&project_graph),
+            statics: Rc::clone(&statics),
+            cache: Arc::clone(&cache),
+            task_envs: Arc::clone(&task_envs),
         };
         Rc::new_cyclic(|this| Self {
             launcher: Rc::new(TaskLauncher::new(
                 Rc::clone(&host),
                 Arc::clone(&graph),
                 launch_config,
+                sources,
                 Self::spawner(this.clone()),
             )),
             host,
@@ -383,9 +389,7 @@ impl Orchestrator {
             http_cache_source,
             hashing,
             daemon,
-            task_envs: Arc::new(task_envs),
-            env_files,
-            fork_json: RefCell::default(),
+            task_envs,
             pid: std::process::id(),
             wake: Notify::new(),
             stop: Notify::new(),
@@ -918,6 +922,12 @@ impl Orchestrator {
         self.process_tasks(&scheduled);
     }
 
+    /// A task's env, once `load_task_envs` read it
+    fn task_env(&self, task: TaskIdx) -> Result<Arc<task_env::TaskEnv>, String> {
+        let missing = || Err(format!("No env was read for {}", self.id(task)));
+        self.task_envs.get(task).unwrap_or_else(missing)
+    }
+
     /// Reads the env of each task that has none yet, off this thread
     async fn load_task_envs(&self, tasks: &[TaskIdx]) {
         let missing: Vec<(TaskIdx, DotEnvTarget)> = (self.task_envs.missing(tasks).into_iter())
@@ -1248,41 +1258,23 @@ impl Orchestrator {
         let id = self.id(task);
         let invocation_loop = self.detect_task_invocation_loop(task);
         let url_env = self.ready_url_env(task);
-        let (plan, logged) = self.plan_in_rust(task, &url_env).await;
-        let (outcome, planned) = {
-            let plan = self.launcher.throw_env_error(task, plan, is_last_task);
-            let printed = plan.printed_by_host();
-            let warnings = self.logged_warnings(&plan);
+        let hash = self.hash(task);
+        let start = async {
+            // Here, so a stop counts it as running only once it is planned
             self.state.borrow_mut().running_discrete.insert(task, false);
-            let starting = [task];
-            if invocation_loop.is_some() || logged.is_some() || !warnings.is_empty() {
-                // After `startTasks`, as `TaskOrchestrator` does these; a loop exits the host
-                self.pre_run_steps(&starting, group_id).await?;
-                if let Some(chain) = &invocation_loop {
-                    self.calls()
-                        .report_invocation_loop(chain, &self.graph[task])
-                        .await?;
-                }
-                if let Some(command) = logged {
-                    let line = logged_command(&command, self.config.color_supported);
-                    self.calls().write_task_output(&line, false).await?;
-                }
-                for warning in &warnings {
-                    logger_warn(warning, self.config.color_supported);
-                }
-                (
-                    self.launcher.run_planned(task, plan, is_last_task).await?,
-                    printed,
-                )
-            } else {
-                // Spawns without awaiting `startTasks`; the host queue still runs it first
-                let (started, outcome) = futures::join!(
-                    self.pre_run_steps(&starting, group_id),
-                    self.launcher.run_planned(task, plan, is_last_task)
-                );
-                (started.and(outcome)?, printed)
-            }
+            self.pre_run_steps(&[task], group_id).await
         };
+        let (outcome, planned) = self
+            .launcher
+            .run_task(
+                task,
+                hash.as_deref(),
+                &url_env,
+                is_last_task,
+                invocation_loop,
+                start,
+            )
+            .await?;
         let stopping = self
             .state
             .borrow_mut()
@@ -1377,80 +1369,4 @@ fn set_group(groups: &mut Vec<bool>, i: usize, value: bool) {
         groups.resize(i + 1, false);
     }
     groups[i] = value;
-}
-
-/// Why a task fails where Rust cannot run it as JS would: under the
-/// experiment there is no JS fallback
-fn cannot_run_message(task_id: &str, reason: &str) -> String {
-    format!(
-        "Nx's native task orchestrator cannot run \"{task_id}\" as the JS one would: {reason}. \
-         Unset NX_NATIVE_EXPERIMENT to run it."
-    )
-}
-
-fn cannot_run(task_id: &str, reason: &str) -> (TaskPlan, Option<String>) {
-    thrown(cannot_run_message(task_id, reason))
-}
-
-/// A plan that fails the task with `message`, as a throw in `runTask` does
-fn thrown(message: String) -> (TaskPlan, Option<String>) {
-    let plan = TaskPlan::Thrown {
-        error: JsError::error(message),
-        warnings: vec![],
-        cause: None,
-    };
-    (plan, None)
-}
-
-/// Why [`printable_command`] gives nothing
-const UNPARSED_NOT_SPREAD: &str =
-    "JS spreads an __overrides_unparsed__ that is neither a string nor an array";
-
-/// `getPrintableCommandArgsForTask(task).join(' ')`, from the `overrides` in
-/// `json`; None where JS would throw
-fn printable_command(task: &Task, json: &str) -> Option<String> {
-    use nx_js_value::JsValue;
-    #[derive(serde::Deserialize)]
-    struct WithOverrides {
-        overrides: Overrides,
-    }
-    #[derive(serde::Deserialize)]
-    struct Overrides {
-        #[serde(rename = "__overrides_unparsed__")]
-        unparsed: JsValue,
-    }
-    let WithOverrides { overrides } = serde_json::from_str(json).ok()?;
-    // As JS spreads it, and `join` writes each item
-    let unparsed: Vec<String> = match overrides.unparsed {
-        JsValue::String(s) => s.chars().map(String::from).collect(),
-        JsValue::Array(items) => items
-            .iter()
-            .map(|item| match item {
-                JsValue::Null => String::new(),
-                item => item.template(),
-            })
-            .collect(),
-        _ => return None,
-    };
-    let target = match task.target.target.contains(':') {
-        true => format!("\"{}\"", task.target.target),
-        false => task.target.target.clone(),
-    };
-    let configuration = match task.target.configuration.as_deref() {
-        Some(c) if !c.is_empty() => format!(":{c}"),
-        _ => String::new(),
-    };
-    let mut args = vec![
-        "run".to_string(),
-        format!("{}:{target}{configuration}", task.target.project),
-    ];
-    args.extend(unparsed);
-    Some(args.join(" "))
-}
-
-/// What `output.logCommand(command)` writes
-fn logged_command(command: &str, colors: bool) -> String {
-    let command = command.strip_prefix("run ").unwrap_or(command);
-    let (arrow, nx_run) = (paint("dim", "> ", colors), paint("dim", "nx run", colors));
-    format!("\n{arrow}{nx_run} {command}\n\n")
 }

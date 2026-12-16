@@ -311,11 +311,11 @@ fn prints_the_command_as_get_printable_command_args_for_task_does() {
         );
     }
     test_colors::on();
-    let logged = super::super::logged_command("run p:t --a", true);
+    let logged = super::super::launcher::logged_command("run p:t --a", true);
     assert_eq!(test_colors::strip(&logged), "\n> nx run p:t --a\n\n");
     assert!(logged.contains("\x1b[2m"), "{logged:?}");
     assert_eq!(
-        super::super::logged_command("run p:t --a", false),
+        super::super::launcher::logged_command("run p:t --a", false),
         "\n> nx run p:t --a\n\n"
     );
 }
@@ -561,7 +561,7 @@ fn run_commands_throws_an_env_error_only_where_its_try_builds_the_env() {
     let (_, o) = configured(|c| c.pty_supported = true);
     let serve = o.task_idx("serve").unwrap();
     let thrown = |commands: usize, parallel: bool, is_last_task: bool| {
-        let plan = TaskPlan::Commands(super::super::CommandsPlan {
+        let plan = TaskPlan::Commands(super::super::command_planning::CommandsPlan {
             commands: vec!["true".into(); commands],
             headers: vec![String::new(); commands],
             cwd: String::new(),
@@ -1103,7 +1103,7 @@ fn a_task_whose_input_rust_cannot_read_fails_with_why() {
         (
             "fork-streamed",
             |s, m| s.fork_message = Some(m.into()),
-            super::super::UNPARSED_NOT_SPREAD,
+            super::super::launcher::UNPARSED_NOT_SPREAD,
         ),
     ];
     for (id, set, reason) in cases {

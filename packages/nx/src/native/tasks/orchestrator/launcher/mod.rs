@@ -1,4 +1,4 @@
-//! Starts a planned task's processes, reads their output and stops them:
+//! Plans a task, starts its processes, reads their output and stops them:
 //! `nx:run-commands` on a pseudo terminal or as plain child processes, as
 //! `runCommands` does, and JS executors forked over pipes, on a pseudo
 //! terminal or writing their own output, as `forkProcessWithPrefixAndNotTTY`,
@@ -33,18 +33,29 @@ use crate::native::tasks::readiness::LogMatcher;
 use crate::native::terminal;
 use crate::native::tui::lifecycle::AppLifeCycle;
 
+use super::TaskStatic;
+use super::caching::{LocalCache, logger_warn};
 use super::command_planning::JsError;
 use super::command_planning::{CommandsPlan, ForkPlan, TaskPlan};
-use super::host::{Host, HostCalls, RunOutcome, TaskStatus};
+use super::host::{ForkJson, Host, HostCalls, RunOutcome, TaskStatus};
 use super::output::output_style::{self, Prefixer};
-use super::task_env::ProcessEnv;
-use crate::native::tasks::graph::{IndexedTaskGraph, TaskIdx};
+use super::task_env::{ProcessEnv, TaskEnvs};
+use crate::native::project_graph::types::ProjectGraph;
+use crate::native::tasks::graph::{IndexedTaskGraph, PerTask, TaskIdx};
 use crate::native::tasks::orchestrator::output::paint;
+use nx_dotenv::DotEnvFiles;
 
 pub(in crate::native::tasks::orchestrator) mod batch;
 mod parallel;
+mod planning;
 use nx_child_process::{node_fork, plain_child};
 use parallel::ParallelChild;
+use planning::SharedJson;
+#[cfg(test)]
+pub(in crate::native::tasks::orchestrator) use planning::UNPARSED_NOT_SPREAD;
+pub(in crate::native::tasks::orchestrator) use planning::{
+    PlanSources, cannot_run_message, logged_command, printable_command,
+};
 
 /// As `whenStdioClosed`: a descendant can hold the pipes open. JS waits on a
 /// fork's 'close' with no limit
@@ -442,16 +453,32 @@ pub(in crate::native::tasks::orchestrator) struct LaunchConfig {
     pub tui: Option<AppLifeCycle>,
     pub task_processes: Option<TaskProcessRegistrar>,
     pub live_pids: LivePids,
+    pub do_not_skip_cache: bool,
+    pub capture_stderr: bool,
+    pub workspace_root: std::path::PathBuf,
+    pub initiating_tasks: HashSet<String>,
+    pub initiating_project: Option<String>,
+    pub exec_path: String,
+    pub fork_argv: Vec<String>,
+    pub fork_cwd: String,
 }
 
 /// Runs a future on the orchestrator's thread, awaited or not
 pub(in crate::native::tasks::orchestrator) type Spawn = Box<dyn Fn(LocalBoxFuture<'static, ()>)>;
 
-/// Starts each task's processes, reads their output and stops them
+/// Plans each task, starts its processes, reads their output and stops them
 pub(in crate::native::tasks::orchestrator) struct TaskLauncher {
     host: Rc<dyn Host>,
     graph: Arc<IndexedTaskGraph>,
     config: LaunchConfig,
+    project_graph: Arc<ProjectGraph>,
+    statics: Rc<PerTask<TaskStatic>>,
+    cache: Arc<dyn LocalCache>,
+    task_envs: Arc<TaskEnvs>,
+    /// run-commands' `envFile`s, for plans made here
+    pub(in crate::native::tasks::orchestrator) env_files: RefCell<DotEnvFiles>,
+    /// What `forkJson` returned for each key, asked once per run
+    fork_json: RefCell<HashMap<ForkJson, SharedJson>>,
     spawn: Spawn,
     /// Tasks whose processes this thread spawns, from their plan until they end
     spawned: RefCell<HashMap<TaskIdx, Rc<SpawnedTask>>>,
@@ -464,12 +491,19 @@ impl TaskLauncher {
         host: Rc<dyn Host>,
         graph: Arc<IndexedTaskGraph>,
         config: LaunchConfig,
+        sources: PlanSources,
         spawn: Spawn,
     ) -> Self {
         Self {
             host,
             graph,
+            env_files: RefCell::new(DotEnvFiles::new(&config.process_env.0)),
             config,
+            project_graph: sources.project_graph,
+            statics: sources.statics,
+            cache: sources.cache,
+            task_envs: sources.task_envs,
+            fork_json: RefCell::default(),
             spawn,
             spawned: RefCell::default(),
             batch_pids: LivePids::default(),
@@ -560,6 +594,45 @@ impl TaskLauncher {
             )),
             warnings: commands.warnings.clone(),
             cause: Some(JsError::error(message.clone())),
+        }
+    }
+
+    /// Plans `task` and runs it. `start` is `startTasks`, which the command
+    /// line, the warnings and a reported `invocation_loop` follow
+    pub(in crate::native::tasks::orchestrator) async fn run_task(
+        self: &Rc<Self>,
+        task: TaskIdx,
+        hash: Option<&str>,
+        extra_env: &HashMap<String, String>,
+        is_last_task: bool,
+        invocation_loop: Option<Vec<String>>,
+        start: impl Future<Output = anyhow::Result<()>>,
+    ) -> anyhow::Result<(RunOutcome, bool)> {
+        let (plan, logged) = self.plan_in_rust(task, hash, extra_env).await;
+        let plan = self.throw_env_error(task, plan, is_last_task);
+        let printed = plan.printed_by_host();
+        let warnings = self.logged_warnings(&plan);
+        if invocation_loop.is_some() || logged.is_some() || !warnings.is_empty() {
+            // After `startTasks`, as `TaskOrchestrator` does these; a loop exits the host
+            start.await?;
+            if let Some(chain) = &invocation_loop {
+                self.calls()
+                    .report_invocation_loop(chain, &self.graph[task])
+                    .await?;
+            }
+            if let Some(command) = logged {
+                let line = logged_command(&command, self.config.color_supported);
+                self.calls().write_task_output(&line, false).await?;
+            }
+            for warning in &warnings {
+                logger_warn(warning, self.config.color_supported);
+            }
+            Ok((self.run_planned(task, plan, is_last_task).await?, printed))
+        } else {
+            // Spawns without awaiting `startTasks`; the host queue still runs it first
+            let (started, outcome) =
+                futures::join!(start, self.run_planned(task, plan, is_last_task));
+            Ok((started.and(outcome)?, printed))
         }
     }
 

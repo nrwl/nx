@@ -1,28 +1,61 @@
 //! Each task's plan: run-commands, forks, output paths
 
-use super::*;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
 
-impl Orchestrator {
+use futures::FutureExt;
+use futures::future::{LocalBoxFuture, Shared};
+use tokio::sync::oneshot;
+
+use super::super::caching::LocalCache;
+use super::super::command_planning::{
+    CommandsPlan, ForkPlan, JsError, PlanContext, PlanError, TaskPlan, plan_plain_commands,
+    run_commands_options,
+};
+use super::super::host::ForkJson;
+use super::super::output::paint;
+use super::super::task_env::{OutputPath, TaskEnv, TaskEnvs, child_env};
+use super::super::{AWAITED_PANIC, TaskStatic};
+use super::TaskLauncher;
+use crate::native::project_graph::types::ProjectGraph;
+use crate::native::tasks::graph::{PerTask, TaskIdx};
+use crate::native::tasks::types::Task;
+
+pub(in crate::native::tasks::orchestrator) type SharedJson =
+    Shared<LocalBoxFuture<'static, Result<Rc<String>, String>>>;
+
+/// What planning reads of the run, beyond its options
+pub(in crate::native::tasks::orchestrator) struct PlanSources {
+    pub project_graph: Arc<ProjectGraph>,
+    pub statics: Rc<PerTask<TaskStatic>>,
+    pub cache: Arc<dyn LocalCache>,
+    pub task_envs: Arc<TaskEnvs>,
+}
+
+impl TaskLauncher {
     /// The task's plan, with `extra_env` added, and the command it logs first
     pub(in crate::native::tasks::orchestrator) async fn plan_in_rust(
         self: &Rc<Self>,
         task: TaskIdx,
+        hash: Option<&str>,
         extra_env: &HashMap<String, String>,
     ) -> (TaskPlan, Option<String>) {
         if self.executor_name(task) == Ok(Some("nx:noop")) {
             return (TaskPlan::Noop, None);
         }
-        match self.plan_run_commands(task, extra_env) {
+        match self.plan_run_commands(task, hash, extra_env) {
             Some(planned) => planned,
-            None => self.plan_fork(task, extra_env).await,
+            None => self.plan_fork(task, hash, extra_env).await,
         }
     }
 
     /// The fork `runTask` makes, or `forkProcessLegacy`'s under
     /// `NX_NATIVE_COMMAND_RUNNER=false`, and the command it logs first
-    pub(super) async fn plan_fork(
+    pub(in crate::native::tasks::orchestrator) async fn plan_fork(
         self: &Rc<Self>,
         task: TaskIdx,
+        hash: Option<&str>,
         extra_env: &HashMap<String, String>,
     ) -> (TaskPlan, Option<String>) {
         let id = self.id(task);
@@ -35,14 +68,14 @@ impl Orchestrator {
         let Some(message) = json.strip_suffix('}') else {
             return cannot_run(&id, "its fork message is not a JSON object");
         };
-        let output_path = match self.direct_output_path(task) {
+        let output_path = match self.direct_output_path(task, hash) {
             Some(None) => return cannot_run(&id, "it has no hash to name its output file"),
             path => path.flatten(),
         };
         let output = output_path
             .as_deref()
             .map(|path| self.output_path(task, path));
-        let mut env = match self.planned_env(task, extra_env, output.as_ref()) {
+        let mut env = match self.planned_env(task, hash, extra_env, output.as_ref()) {
             Ok(env) => env,
             Err(e) => return thrown(e),
         };
@@ -85,7 +118,7 @@ impl Orchestrator {
         (plan, logged)
     }
 
-    pub(super) fn executor_name(&self, task: TaskIdx) -> Result<Option<&str>, String> {
+    fn executor_name(&self, task: TaskIdx) -> Result<Option<&str>, String> {
         self.project_graph.executor_name(&self.graph[task])
     }
 
@@ -94,16 +127,14 @@ impl Orchestrator {
     pub(in crate::native::tasks::orchestrator) fn direct_output_path(
         &self,
         task: TaskIdx,
+        hash: Option<&str>,
     ) -> Option<Option<String>> {
         let direct = self.statics[task].direct_output
             && self
                 .config
                 .process_env
                 .is("NX_NATIVE_COMMAND_RUNNER", "false");
-        direct.then(|| {
-            let hash = self.state.borrow().hashes[task].clone()?;
-            Some(self.cache.task_outputs_path(&hash))
-        })
+        direct.then(|| Some(self.cache.task_outputs_path(hash?)))
     }
 
     pub(in crate::native::tasks::orchestrator) fn output_path<'a>(
@@ -119,7 +150,7 @@ impl Orchestrator {
     }
 
     /// `prefixedProject`: the project `NX_PREFIX_OUTPUT` starts streamed lines with
-    pub(super) fn prefixed_project(&self, task: TaskIdx) -> Option<String> {
+    fn prefixed_project(&self, task: TaskIdx) -> Option<String> {
         (self.statics[task].stream_output
             && self.config.process_env.is("NX_PREFIX_OUTPUT", "true")
             && !self.config.tui_enabled)
@@ -127,7 +158,7 @@ impl Orchestrator {
     }
 
     /// A task's env, once `load_task_envs` read it
-    pub(super) fn task_env(&self, task: TaskIdx) -> Result<Arc<task_env::TaskEnv>, String> {
+    fn task_env(&self, task: TaskIdx) -> Result<Arc<TaskEnv>, String> {
         let missing = || Err(format!("No env was read for {}", self.id(task)));
         self.task_envs.get(task).unwrap_or_else(missing)
     }
@@ -141,13 +172,14 @@ impl Orchestrator {
             return json.clone();
         }
         let this = Rc::clone(self);
-        let json = self.shared(async move {
-            this.calls()
-                .fork_json(key)
-                .await
-                .map(Rc::new)
-                .map_err(|e| e.to_string())
+        let (tx, rx) = oneshot::channel();
+        self.spawn_task(async move {
+            let json = this.calls().fork_json(key).await;
+            let _ = tx.send(json.map(Rc::new).map_err(|e| e.to_string()));
         });
+        let json = async move { rx.await.unwrap_or_else(|_| panic!("{AWAITED_PANIC}")) }
+            .boxed_local()
+            .shared();
         self.fork_json.borrow_mut().insert(key, json.clone());
         json
     }
@@ -157,16 +189,16 @@ impl Orchestrator {
     pub(in crate::native::tasks::orchestrator) fn planned_env(
         &self,
         task: TaskIdx,
+        hash: Option<&str>,
         extra_env: &HashMap<String, String>,
         output: Option<&OutputPath>,
     ) -> Result<HashMap<String, String>, String> {
-        let hash = self.state.borrow().hashes[task].clone();
         let task_env = self.task_env(task)?;
         let root = self.config.workspace_root.to_string_lossy();
         let mut env = child_env(
             &task_env,
             &self.graph[task],
-            hash.as_deref(),
+            hash,
             &root,
             !self.config.do_not_skip_cache,
             &self.config.process_env,
@@ -180,9 +212,10 @@ impl Orchestrator {
     /// command it logs first. None for any other task, or one forked through
     /// run-executor under `NX_RUN_COMMANDS_DIRECTLY=false`, as `runTask`
     /// forks it.
-    pub(super) fn plan_run_commands(
+    fn plan_run_commands(
         &self,
         task: TaskIdx,
+        hash: Option<&str>,
         extra_env: &HashMap<String, String>,
     ) -> Option<(TaskPlan, Option<String>)> {
         if self
@@ -197,7 +230,7 @@ impl Orchestrator {
             return (self.executor_name(task) == Ok(Some("nx:run-commands")))
                 .then(|| cannot_run(&id, "JSON cannot carry its overrides"));
         };
-        let base_env = match self.planned_env(task, extra_env, None) {
+        let base_env = match self.planned_env(task, hash, extra_env, None) {
             Ok(env) => env,
             Err(e) => return Some(thrown(e)),
         };
@@ -267,4 +300,89 @@ impl Orchestrator {
             _ => vec![],
         }
     }
+}
+
+/// Why a task fails where Rust cannot run it as JS would: under the
+/// experiment there is no JS fallback
+pub(in crate::native::tasks::orchestrator) fn cannot_run_message(
+    task_id: &str,
+    reason: &str,
+) -> String {
+    format!(
+        "Nx's native task orchestrator cannot run \"{task_id}\" as the JS one would: {reason}. \
+         Unset NX_NATIVE_EXPERIMENT to run it."
+    )
+}
+
+fn cannot_run(task_id: &str, reason: &str) -> (TaskPlan, Option<String>) {
+    thrown(cannot_run_message(task_id, reason))
+}
+
+/// A plan that fails the task with `message`, as a throw in `runTask` does
+fn thrown(message: String) -> (TaskPlan, Option<String>) {
+    let plan = TaskPlan::Thrown {
+        error: JsError::error(message),
+        warnings: vec![],
+        cause: None,
+    };
+    (plan, None)
+}
+
+/// Why [`printable_command`] gives nothing
+pub(in crate::native::tasks::orchestrator) const UNPARSED_NOT_SPREAD: &str =
+    "JS spreads an __overrides_unparsed__ that is neither a string nor an array";
+
+/// `getPrintableCommandArgsForTask(task).join(' ')`, from the `overrides` in
+/// `json`; None where JS would throw
+pub(in crate::native::tasks::orchestrator) fn printable_command(
+    task: &Task,
+    json: &str,
+) -> Option<String> {
+    use nx_js_value::JsValue;
+    #[derive(serde::Deserialize)]
+    struct WithOverrides {
+        overrides: Overrides,
+    }
+    #[derive(serde::Deserialize)]
+    struct Overrides {
+        #[serde(rename = "__overrides_unparsed__")]
+        unparsed: JsValue,
+    }
+    let WithOverrides { overrides } = serde_json::from_str(json).ok()?;
+    // As JS spreads it, and `join` writes each item
+    let unparsed: Vec<String> = match overrides.unparsed {
+        JsValue::String(s) => s.chars().map(String::from).collect(),
+        JsValue::Array(items) => items
+            .iter()
+            .map(|item| match item {
+                JsValue::Null => String::new(),
+                item => item.template(),
+            })
+            .collect(),
+        _ => return None,
+    };
+    let target = match task.target.target.contains(':') {
+        true => format!("\"{}\"", task.target.target),
+        false => task.target.target.clone(),
+    };
+    let configuration = match task.target.configuration.as_deref() {
+        Some(c) if !c.is_empty() => format!(":{c}"),
+        _ => String::new(),
+    };
+    let mut args = vec![
+        "run".to_string(),
+        format!("{}:{target}{configuration}", task.target.project),
+    ];
+    args.extend(unparsed);
+    Some(args.join(" "))
+}
+
+/// What `output.logCommand(command)` writes
+pub(in crate::native::tasks::orchestrator) fn logged_command(
+    command: &str,
+    colors: bool,
+) -> String {
+    let command = command.strip_prefix("run ").unwrap_or(command);
+    let (arrow, nx_run) = (paint("dim", "> ", colors), paint("dim", "nx run", colors));
+    format!("\n{arrow}{nx_run} {command}\n\n")
 }

@@ -492,9 +492,9 @@ impl Orchestrator {
             anyhow::bail!("Nx did not ready {} to run as a batch", batch.id);
         };
         let (full_task_graph, run_task_graph, project_graph) = futures::try_join!(
-            self.fork_json(ForkJson::FullTaskGraph),
-            self.fork_json(ForkJson::TaskGraph),
-            self.fork_json(ForkJson::ProjectGraph)
+            self.launcher.fork_json(ForkJson::FullTaskGraph),
+            self.launcher.fork_json(ForkJson::TaskGraph),
+            self.launcher.fork_json(ForkJson::ProjectGraph)
         )
         .map_err(|e| anyhow::anyhow!(e))?;
         let task_graph = batch
