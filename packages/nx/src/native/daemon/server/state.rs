@@ -70,6 +70,7 @@ pub struct State {
     pub(super) latest_build:
         Mutex<Option<(u32, Arc<crate::project_graph::assemble::built::BuiltGraph>)>>,
     pub(super) hasher: tokio::sync::Mutex<Option<Arc<super::hashing::Hasher>>>,
+    pub(super) file_watchers: Mutex<HashMap<u32, super::file_watchers::FileWatcher>>,
 }
 
 struct PendingCall {
@@ -105,6 +106,7 @@ impl State {
             graph_listeners: Mutex::new(HashMap::new()),
             latest_build: Mutex::new(None),
             hasher: tokio::sync::Mutex::new(None),
+            file_watchers: Mutex::new(HashMap::new()),
         })
     }
 
@@ -184,6 +186,7 @@ impl State {
 
     pub fn remove_client(&self, id: u32) {
         self.graph_listeners.lock().remove(&id);
+        self.file_watchers.lock().remove(&id);
         let removed = self.clients.lock().remove(&id);
         if let Some(Client {
             host_generation: Some(generation),
@@ -398,6 +401,9 @@ impl State {
             self.shutdown("Stopping the daemon the set of ignored files changed (native)");
             return;
         }
+        if self.graph_in_rust {
+            super::file_watchers::notify(self, &batch);
+        }
         self.send_control_to_running_host(&DaemonToHost::WorkspaceChanges {
             batch: batch.into(),
         });
@@ -416,6 +422,7 @@ impl State {
     pub fn record_watcher_error(&self, message: String) {
         log(format!("Unexpected workspace watcher error: {message}"));
         *self.watcher_error.lock() = Some(message.clone());
+        super::file_watchers::notify_error(self, &message);
         self.send_control_to_running_host(&DaemonToHost::WatcherError { message });
     }
 }
