@@ -1,6 +1,7 @@
 //! The JS side of the orchestrator. The run loop decides; the host does the
 //! work only JS can: hashing, the JS remote caches, life cycles, executors and output.
 
+pub use crate::native::tasks::task_status::TaskStatus;
 use std::collections::HashMap;
 
 use futures::future::LocalBoxFuture;
@@ -59,53 +60,6 @@ impl StatusUpdate {
     /// The TUI's status, as JS's `parseTaskStatus` reads the run status
     pub fn shown(&self) -> Option<TuiTaskStatus> {
         self.display.or_else(|| self.status.as_str().parse().ok())
-    }
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[serde(rename_all = "kebab-case")]
-pub enum TaskStatus {
-    Success,
-    Failure,
-    Skipped,
-    Stopped,
-    LocalCache,
-    LocalCacheKeptExisting,
-    RemoteCache,
-}
-
-impl TaskStatus {
-    /// As JS names it
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Success => "success",
-            Self::Failure => "failure",
-            Self::Skipped => "skipped",
-            Self::Stopped => "stopped",
-            Self::LocalCache => "local-cache",
-            Self::LocalCacheKeptExisting => "local-cache-kept-existing",
-            Self::RemoteCache => "remote-cache",
-        }
-    }
-
-    pub fn is_cache_hit(self) -> bool {
-        matches!(
-            self,
-            Self::LocalCache | Self::LocalCacheKeptExisting | Self::RemoteCache
-        )
-    }
-
-    /// The exit code `completeTasks` reports for a status
-    pub fn code(self) -> i32 {
-        if self == Self::Success || self.is_cache_hit() {
-            0
-        } else {
-            1
-        }
-    }
-
-    pub fn is_failure_like(self) -> bool {
-        matches!(self, Self::Failure | Self::Skipped | Self::Stopped)
     }
 }
 

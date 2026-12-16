@@ -9,7 +9,7 @@ import { PerformanceLifeCycle } from './performance-life-cycle';
 // change fails it here, run with -u and bring Rust in step.
 const CORPUS = join(
   __dirname,
-  '../../native/tasks/orchestrator/fixtures/performance-corpus.json'
+  '../../native/tasks/life_cycles/fixtures/performance-corpus.json'
 );
 
 const env = vi.hoisted(() => ({

@@ -5,8 +5,8 @@
 use std::collections::HashMap;
 
 use super::{CommandEnd, EndedTask, LifeCycle};
-use crate::native::tasks::orchestrator::host::TaskStatus;
 use crate::native::tasks::task_history::{NxTaskHistory, TaskRun};
+use crate::native::tasks::task_status::TaskStatus;
 use crate::native::tasks::types::Task;
 
 struct Ended {

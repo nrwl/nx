@@ -62,7 +62,7 @@ impl LifeCycle for Timings {
 mod tests {
     use super::super::run_information::tests::task;
     use super::*;
-    use crate::native::tasks::orchestrator::host::TaskStatus;
+    use crate::native::tasks::task_status::TaskStatus;
 
     #[test]
     fn prints_each_task_s_time_as_task_timings_does() {

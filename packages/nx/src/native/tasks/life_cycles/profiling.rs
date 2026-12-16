@@ -128,7 +128,7 @@ impl LifeCycle for Profiling {
 mod tests {
     use super::super::run_information::tests::task;
     use super::*;
-    use crate::native::tasks::orchestrator::host::TaskStatus;
+    use crate::native::tasks::task_status::TaskStatus;
 
     #[test]
     fn writes_the_trace_as_task_profiling_does() {

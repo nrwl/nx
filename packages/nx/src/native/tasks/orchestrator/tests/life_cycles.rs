@@ -12,9 +12,7 @@ fn a_finished_task_frees_its_slot_before_its_post_run_steps_settle() {
 
 #[test]
 fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
-    use crate::native::tasks::orchestrator::life_cycles::{
-        LifeCycleSet, LifeCyclesOptions, tests::iso,
-    };
+    use crate::native::tasks::life_cycles::{LifeCycleSet, LifeCyclesOptions, tests::iso};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("run.json");
     let profile = dir.path().join("profile.json");
@@ -147,17 +145,15 @@ fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
     assert!(thread_names > 0, "{profile:#}");
 
     let summary = life_cycles
-        .performance_summary(
-            &crate::native::tasks::orchestrator::life_cycles::PerformanceEnv {
-                hash_windows: vec![],
-                skip_nx_cache: false,
-                remote_cache_enabled: false,
-                cloud_opted_out: false,
-                is_ci: false,
-                distributing: false,
-                cores: 4.0,
-            },
-        )
+        .performance_summary(&crate::native::tasks::life_cycles::PerformanceEnv {
+            hash_windows: vec![],
+            skip_nx_cache: false,
+            remote_cache_enabled: false,
+            cloud_opted_out: false,
+            is_ci: false,
+            distributing: false,
+            cores: 4.0,
+        })
         .expect("a summary, from each task's start and end");
     assert_eq!(summary.parallel, 3.0);
     assert_eq!(summary.cache_hits, 1);
@@ -169,7 +165,7 @@ fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
 
 #[test]
 fn the_rust_life_cycles_hear_the_run_start() {
-    let (life_cycles, heard) = crate::native::tasks::orchestrator::life_cycles::tests::hearing();
+    let (life_cycles, heard) = crate::native::tasks::life_cycles::tests::hearing();
     run_on(
         FakeHost {
             life_cycles: Some(life_cycles),
@@ -189,9 +185,9 @@ fn the_rust_life_cycles_hear_the_run_start() {
 /// Runs `a` through `run()`, the life cycles heard in the host's event log
 fn run_command(
     failing_calls: Vec<&'static str>,
-    life_cycles: Option<crate::native::tasks::orchestrator::life_cycles::LifeCycleSet>,
+    life_cycles: Option<crate::native::tasks::life_cycles::LifeCycleSet>,
 ) -> (anyhow::Result<()>, Vec<String>) {
-    let (heard_set, heard) = crate::native::tasks::orchestrator::life_cycles::tests::hearing();
+    let (heard_set, heard) = crate::native::tasks::life_cycles::tests::hearing();
     let (_host, o) = orchestrator(
         FakeHost {
             life_cycles: Some(life_cycles.unwrap_or(heard_set)),
@@ -276,11 +272,8 @@ fn a_throwing_start_command_runs_nothing() {
 /// Life cycles whose profiling throws: `NX_PROFILE` lies under a regular file
 fn throwing_life_cycles(
     dir: &std::path::Path,
-) -> (
-    crate::native::tasks::orchestrator::life_cycles::LifeCycleSet,
-    String,
-) {
-    use crate::native::tasks::orchestrator::life_cycles::{LifeCycleSet, LifeCyclesOptions};
+) -> (crate::native::tasks::life_cycles::LifeCycleSet, String) {
+    use crate::native::tasks::life_cycles::{LifeCycleSet, LifeCyclesOptions};
     let blocker = dir.join("file");
     std::fs::write(&blocker, "").unwrap();
     let life_cycles = LifeCycleSet::new(
@@ -326,7 +319,7 @@ fn a_rust_end_that_throws_wins_over_the_run_s_error() {
 
 #[test]
 fn the_rust_life_cycles_hear_a_batch_s_tasks_and_their_hashing() {
-    let (life_cycles, heard) = crate::native::tasks::orchestrator::life_cycles::tests::hearing();
+    let (life_cycles, heard) = crate::native::tasks::life_cycles::tests::hearing();
     let host = FakeHost {
         life_cycles: Some(life_cycles),
         batch_worker: Some(batch_worker(

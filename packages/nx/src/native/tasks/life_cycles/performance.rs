@@ -8,7 +8,7 @@ use napi_derive::napi;
 
 use super::{EndedTask, LifeCycle};
 use crate::native::tasks::graph::{EdgeKind, IndexedTaskGraph};
-use crate::native::tasks::orchestrator::host::TaskStatus;
+use crate::native::tasks::task_status::TaskStatus;
 use crate::native::tasks::types::TaskGraphEdge;
 
 /// Gap (ms) still counted as the same pre-dispatch hashing phase
@@ -761,7 +761,7 @@ mod tests {
     #[test]
     fn summarizes_as_the_js_analysis_does() {
         let cases: Vec<Case> =
-            serde_json::from_str(include_str!("../fixtures/performance-corpus.json")).unwrap();
+            serde_json::from_str(include_str!("fixtures/performance-corpus.json")).unwrap();
         let mut mismatched = 0;
         for (i, case) in cases.iter().enumerate() {
             let got = replay(case);

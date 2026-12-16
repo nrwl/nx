@@ -1,7 +1,7 @@
 //! Batch workers and their output
 
 use super::*;
-use crate::native::tasks::orchestrator::life_cycles::now_ms;
+use crate::native::tasks::life_cycles::now_ms;
 
 #[test]
 fn a_batch_stopped_before_its_fork_stops_each_task_at_rust_s_stamp() {
