@@ -78,6 +78,7 @@ pub struct State {
     pub(super) cache_persisted: std::sync::atomic::AtomicBool,
     pub(super) engine_ops:
         Mutex<Option<tokio::sync::mpsc::UnboundedSender<super::graph::EngineOp>>>,
+    pub(super) prompts: super::prompts::Prompts,
 }
 
 struct PendingCall {
@@ -117,6 +118,7 @@ impl State {
             graph_waiters: Mutex::new(HashMap::new()),
             engine_ops: Mutex::new(None),
             cache_persisted: std::sync::atomic::AtomicBool::new(false),
+            prompts: Default::default(),
         })
     }
 
