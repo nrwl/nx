@@ -8,14 +8,13 @@ use futures::FutureExt;
 
 use crate::native::tasks::types::TaskGraphEdge;
 
-use super::super::Orchestrator;
-use super::super::host::{BatchEnd, BatchFork, EdgePayload, ForkJson, TaskResult, TaskStatus};
-use super::super::output::Entry;
+use super::Orchestrator;
+use super::host::{BatchEnd, BatchFork, EdgePayload, ForkJson, TaskResult, TaskStatus};
+use super::output::Entry;
 use crate::native::tasks::batch_graph::BatchGraph;
 use crate::native::tasks::graph::{IndexedTaskGraph, TaskIdx};
 
 pub(super) mod output;
-pub(super) mod worker;
 use crate::native::tui::lifecycle::{BatchInfo, BatchStatus};
 
 /// `mintBatchCapturePath`'s key: unique within the process and across runs

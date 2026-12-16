@@ -56,6 +56,7 @@ use host::{
 
 use continuous::ready_signal;
 use launcher::{LaunchConfig, PlanSources, TaskLauncher, printable_command};
+mod batch;
 mod caching;
 mod cleanup;
 mod completion;
