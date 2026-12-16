@@ -9,13 +9,14 @@ use futures::future::LocalBoxFuture;
 use futures::{FutureExt, TryFutureExt};
 use serde_json::{Value, json};
 
+use super::command_planning::{ForkPlan, TaskPlan};
 use super::hashing::{DetailsRow, PartialHash, TaskHashing};
 use super::host::{BatchEnd, BatchFork, Display, Host, JsHandle, TaskResult, TaskStatus};
+use super::launcher::cannot_run_message;
 use super::output::{Entry, test_colors};
 use super::{
-    ForkPlan, LocalCache, Orchestrator, OrchestratorConfig, OutputsDaemon, ProcessEnv,
-    ProducerReadyWhen, ProducerWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskPlan,
-    TaskRows, TaskStatic, cannot_run_message,
+    LocalCache, Orchestrator, OrchestratorConfig, OutputsDaemon, ProcessEnv, ProducerReadyWhen,
+    ProducerWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskRows, TaskStatic,
 };
 use crate::native::cache::cache::{CacheRestore, CachedOutputs, CachedResult};
 use crate::native::db::initialize::initialize_db;
@@ -1500,7 +1501,8 @@ fn planned_fork(
         o.init().await.unwrap();
         o.load_task_envs(&[ix(0)]).await;
         // `plan_fork`: its TUI rows have no TUI handle
-        match o.plan_fork(ix(0), &HashMap::new()).await {
+        let (hash, env) = (o.hash(ix(0)), HashMap::new());
+        match o.launcher.plan_fork(ix(0), hash.as_deref(), &env).await {
             (TaskPlan::Fork(plan), logged) => (plan, logged),
             _ => panic!("Rust planned no fork for {id}"),
         }
