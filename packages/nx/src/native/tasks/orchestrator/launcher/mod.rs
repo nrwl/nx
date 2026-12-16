@@ -46,6 +46,7 @@ use crate::native::tasks::orchestrator::output::paint;
 use nx_dotenv::DotEnvFiles;
 
 mod batch_worker;
+pub use batch_worker::BatchWorker;
 mod parallel;
 mod planning;
 use nx_child_process::{node_fork, plain_child};
@@ -461,6 +462,7 @@ pub(in crate::native::tasks::orchestrator) struct LaunchConfig {
     pub exec_path: String,
     pub fork_argv: Vec<String>,
     pub fork_cwd: String,
+    pub batch_worker: Option<BatchWorker>,
 }
 
 /// Runs a future on the orchestrator's thread, awaited or not

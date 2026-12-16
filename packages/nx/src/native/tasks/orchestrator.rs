@@ -76,7 +76,7 @@ pub use continuous::{
     LaunchCheck, ProbeVerdict, ProducerReadyWhen, ProducerWait, ReadyWait, ReadyWhenInputs,
     SharedCheck, StartOutcome,
 };
-pub use launcher::{LivePids, kill_live_pids};
+pub use launcher::{BatchWorker, LivePids, kill_live_pids};
 use output::paint;
 pub use schedule_oracle::StaticOracle;
 use task_env::{DotEnvTarget, TaskEnvs};
@@ -106,25 +106,6 @@ pub struct TaskStatic {
     pub direct_output: bool,
     /// What `getReadyWhenInputs` reads, unless its overrides failed to stringify
     pub ready_when: Option<Arc<ReadyWhenInputs>>,
-}
-
-/// What a batch's worker is forked with, given where anything may batch
-#[derive(Clone)]
-pub struct BatchWorker {
-    /// `forkedNodeArgv(workerPath)`
-    pub argv: Vec<String>,
-    /// `getEnvVariablesForBatchProcess`
-    pub env: HashMap<String, String>,
-}
-
-// The env's values may be secrets
-impl std::fmt::Debug for BatchWorker {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BatchWorker")
-            .field("argv", &self.argv)
-            .field("env", &format_args!("{} vars", self.env.len()))
-            .finish()
-    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -359,6 +340,7 @@ impl Orchestrator {
             exec_path: config.exec_path.clone(),
             fork_argv: config.fork_argv.clone(),
             fork_cwd: config.fork_cwd.clone(),
+            batch_worker: config.batch_worker.clone(),
         };
         let sources = PlanSources {
             project_graph: Arc::clone(&project_graph),
