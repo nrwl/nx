@@ -110,14 +110,8 @@ pub(super) struct State {
     pub(super) reported_times: HashSet<TaskIdx>,
     /// Tasks Rust stopped, until `endTasks` hands JS their `times`' end
     pub(super) stopped_at: HashSet<TaskIdx>,
-    /// `batchOutputAvailable`'s calls, made once the run ends
-    pub(super) batch_logs: Vec<(String, String)>,
-    pub(super) pending_workers: HashMap<u64, SharedUnit>,
-    /// Group of each worker that may give its slot back early, until it does
-    pub(super) worker_slots: HashMap<TaskIdx, usize>,
-    /// Pending workers that gave their slot back and only finish post-run steps
-    pub(super) finishing_workers: usize,
-    pub(super) next_worker_id: u64,
+    pub(super) batches: BatchState,
+    pub(super) workers: WorkerState,
     pub(super) groups: Vec<bool>,
     pub(super) overflow_group_start: usize,
     /// Tasks whose terminal output file this run wrote
@@ -127,14 +121,20 @@ pub(super) struct State {
     pub(super) bailed: bool,
     pub(super) stop_requested: bool,
     pub(super) readiness_settled: bool,
-    /// Running discrete tasks and whether they are being stopped
-    pub(super) running_discrete: HashMap<TaskIdx, bool>,
     /// Finished tasks whose `endTasks` is in flight with `postRunSteps`
     pub(super) ending: HashSet<TaskIdx>,
-    pub(super) discrete_exit_handled: HashMap<TaskIdx, SharedUnit>,
     pub(super) registered_invocations: HashSet<TaskIdx>,
     pub(super) readiness_holds: Vec<String>,
     pub(super) cleanup: Option<Shared<LocalBoxFuture<'static, Result<(), String>>>>,
+    pub(super) continuous: ContinuousState,
+    /// From `init`: the remote cache, if any
+    pub(super) remote: Option<Remote>,
+    /// Files the cache wrote for each task, until the daemon records them
+    pub(super) output_files: HashMap<TaskIdx, Vec<OutputFile>>,
+}
+
+#[derive(Default)]
+pub(super) struct ContinuousState {
     pub(super) running_continuous: HashMap<TaskIdx, ContinuousEntry>,
     /// Group and claim of each continuous task started, kept past its entry
     pub(super) continuous_groups: HashMap<TaskIdx, (usize, bool)>,
@@ -153,12 +153,27 @@ pub(super) struct State {
     pub(super) shared_tasks: HashMap<TaskIdx, Rc<Cell<bool>>>,
     pub(super) continuous_tasks_started: usize,
     pub(super) continuous_seq: usize,
+}
+
+#[derive(Default)]
+pub(super) struct WorkerState {
+    pub(super) pending_workers: HashMap<u64, SharedUnit>,
+    /// Group of each worker that may give its slot back early, until it does
+    pub(super) worker_slots: HashMap<TaskIdx, usize>,
+    /// Pending workers that gave their slot back and only finish post-run steps
+    pub(super) finishing_workers: usize,
+    pub(super) next_worker_id: u64,
+    /// Running discrete tasks and whether they are being stopped
+    pub(super) running_discrete: HashMap<TaskIdx, bool>,
+    pub(super) discrete_exit_handled: HashMap<TaskIdx, SharedUnit>,
+}
+
+#[derive(Default)]
+pub(super) struct BatchState {
+    /// `batchOutputAvailable`'s calls, made once the run ends
+    pub(super) batch_logs: Vec<(String, String)>,
     /// Resolves once the batch the coordinator is running has reported
     pub(super) running_batch: Option<SharedUnit>,
-    /// From `init`: the remote cache, if any
-    pub(super) remote: Option<Remote>,
-    /// Files the cache wrote for each task, until the daemon records them
-    pub(super) output_files: HashMap<TaskIdx, Vec<OutputFile>>,
     /// Folds rendered for each batch id, which labels a re-run's fold
     pub(super) batch_fold_renders: HashMap<String, usize>,
 }

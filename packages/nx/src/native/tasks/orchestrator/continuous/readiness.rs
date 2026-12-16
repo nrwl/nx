@@ -175,6 +175,7 @@ impl Orchestrator {
         let group_id = self
             .state
             .borrow()
+            .continuous
             .running_continuous
             .get(&task)
             .map(|entry| entry.group_id);

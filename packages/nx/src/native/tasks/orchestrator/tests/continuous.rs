@@ -1812,7 +1812,14 @@ fn a_server_holds_its_row_until_it_stops() {
         );
         o.request_stop();
         o.cleanup().await.unwrap();
-        let runs: Vec<_> = o.state.borrow().continuous_runs.values().cloned().collect();
+        let runs: Vec<_> = o
+            .state
+            .borrow()
+            .continuous
+            .continuous_runs
+            .values()
+            .cloned()
+            .collect();
         futures::future::join_all(runs).await;
     });
     assert_eq!(
@@ -1860,7 +1867,14 @@ fn a_stop_kills_a_planned_server_still_starting() {
             stop
         );
         ran.expect("the run finishes").unwrap();
-        let runs: Vec<_> = o.state.borrow().continuous_runs.values().cloned().collect();
+        let runs: Vec<_> = o
+            .state
+            .borrow()
+            .continuous
+            .continuous_runs
+            .values()
+            .cloned()
+            .collect();
         tokio::time::timeout(Duration::from_secs(3), futures::future::join_all(runs))
             .await
             .expect("its run ends");

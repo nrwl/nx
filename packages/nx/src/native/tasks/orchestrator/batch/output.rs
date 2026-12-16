@@ -368,7 +368,11 @@ impl Orchestrator {
     ) -> BatchFold<'a> {
         let renders = {
             let mut st = self.state.borrow_mut();
-            let renders = st.batch_fold_renders.entry(batch.id.clone()).or_default();
+            let renders = st
+                .batches
+                .batch_fold_renders
+                .entry(batch.id.clone())
+                .or_default();
             *renders += 1;
             *renders
         };
@@ -421,6 +425,7 @@ impl Orchestrator {
         }
         self.state
             .borrow_mut()
+            .batches
             .batch_logs
             .push((batch.id.clone(), path.to_string()));
         Ok(true)

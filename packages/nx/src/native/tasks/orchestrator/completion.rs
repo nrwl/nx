@@ -460,9 +460,9 @@ impl Orchestrator {
                         for dependent in self.graph.dependents(t) {
                             let st = self.state.borrow();
                             // A running task's own exit sets its status
-                            if st.running_discrete.contains_key(&dependent)
+                            if st.workers.running_discrete.contains_key(&dependent)
                                 || st.ending.contains(&dependent)
-                                || st.running_continuous.contains_key(&dependent)
+                                || st.continuous.running_continuous.contains_key(&dependent)
                             {
                                 continue;
                             }

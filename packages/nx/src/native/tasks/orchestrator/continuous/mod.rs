@@ -314,8 +314,8 @@ impl Orchestrator {
                 // Past the discrete groups, so they never share one
                 let group_id = {
                     let mut st = self.state.borrow_mut();
-                    let id = self.config.parallel + st.continuous_tasks_started;
-                    st.continuous_tasks_started += 1;
+                    let id = self.config.parallel + st.continuous.continuous_tasks_started;
+                    st.continuous.continuous_tasks_started += 1;
                     id
                 };
                 self.start_continuous_task(task, group_id, None).await?;
@@ -328,6 +328,7 @@ impl Orchestrator {
                     let exit = self
                         .state
                         .borrow()
+                        .continuous
                         .continuous_exit_handled
                         .get(&task)
                         .cloned();
@@ -335,13 +336,14 @@ impl Orchestrator {
                         exit.await;
                     }
                 }
-                if self.state.borrow().continuous_tasks_started >= continuous_task_count {
+                if self.state.borrow().continuous.continuous_tasks_started >= continuous_task_count
+                {
                     return Ok(());
                 }
                 continue;
             }
 
-            if self.state.borrow().continuous_tasks_started >= continuous_task_count {
+            if self.state.borrow().continuous.continuous_tasks_started >= continuous_task_count {
                 return Ok(());
             }
             if self.state.borrow().readiness_settled {
@@ -405,13 +407,14 @@ impl Orchestrator {
         let (gate_tx, gate) = gate();
         self.state
             .borrow_mut()
+            .continuous
             .continuous_start_gates
             .insert(task, gate);
         let started: anyhow::Result<()> = async {
             self.pre_run_steps(&[task], group_id).await?;
             self.check_task_invocation_loop(task).await?;
             let is_last_task = !self.schedule.borrow().has_tasks()
-                && self.state.borrow().running_continuous.is_empty();
+                && self.state.borrow().continuous.running_continuous.is_empty();
             if check.probe {
                 self.arm_readiness(task);
             }
@@ -441,7 +444,11 @@ impl Orchestrator {
                 this.run_continuous(task, plan, is_last_task, handle, warning)
                     .await;
             });
-            self.state.borrow_mut().continuous_runs.insert(task, run);
+            self.state
+                .borrow_mut()
+                .continuous
+                .continuous_runs
+                .insert(task, run);
             // As `runTask` is awaited: its command prints before a hold on it
             started.wait_started().await;
             self.schedule
@@ -463,9 +470,19 @@ impl Orchestrator {
         }
         .await;
         if let Err(e) = started {
-            self.state.borrow_mut().continuous_start_gates.remove(&task);
+            self.state
+                .borrow_mut()
+                .continuous
+                .continuous_start_gates
+                .remove(&task);
             let _ = gate_tx.send(());
-            if self.state.borrow().continuous_runs.contains_key(&task) {
+            if self
+                .state
+                .borrow()
+                .continuous
+                .continuous_runs
+                .contains_key(&task)
+            {
                 // Its run releases the claim as it ends
                 self.launcher.kill_spawned(task, None).await;
             } else {
@@ -475,7 +492,11 @@ impl Orchestrator {
             return Err(e);
         }
         self.insert_running_continuous(task, group_id, true);
-        self.state.borrow_mut().continuous_start_gates.remove(&task);
+        self.state
+            .borrow_mut()
+            .continuous
+            .continuous_start_gates
+            .remove(&task);
         let _ = gate_tx.send(());
 
         self.schedule_next_tasks_and_release_threads().await?;
@@ -512,6 +533,7 @@ impl Orchestrator {
         let (gate_tx, gate) = gate();
         self.state
             .borrow_mut()
+            .continuous
             .continuous_start_gates
             .insert(task, gate);
         self.watch_shared_task(task).await?;
@@ -580,7 +602,11 @@ impl Orchestrator {
             }
         }
         self.insert_running_continuous(task, group_id, false);
-        self.state.borrow_mut().continuous_start_gates.remove(&task);
+        self.state
+            .borrow_mut()
+            .continuous
+            .continuous_start_gates
+            .remove(&task);
         let _ = gate_tx.send(());
 
         // Already running in another process, so the next tasks can go
@@ -594,9 +620,9 @@ impl Orchestrator {
     fn insert_running_continuous(&self, task: TaskIdx, group_id: usize, owns: bool) {
         let (exit_tx, exit) = gate();
         let mut st = self.state.borrow_mut();
-        let seq = st.continuous_seq;
-        st.continuous_seq += 1;
-        st.running_continuous.insert(
+        let seq = st.continuous.continuous_seq;
+        st.continuous.continuous_seq += 1;
+        st.continuous.running_continuous.insert(
             task,
             ContinuousEntry {
                 seq,
@@ -605,9 +631,11 @@ impl Orchestrator {
                 stopping_reason: None,
             },
         );
-        st.continuous_groups.insert(task, (group_id, owns));
-        st.continuous_exit_handled.insert(task, exit);
-        st.continuous_exit_senders.insert(task, exit_tx);
+        st.continuous
+            .continuous_groups
+            .insert(task, (group_id, owns));
+        st.continuous.continuous_exit_handled.insert(task, exit);
+        st.continuous.continuous_exit_senders.insert(task, exit_tx);
     }
 
     /// Runs a planned continuous task, then hands its exit on as the host's
@@ -677,6 +705,7 @@ impl Orchestrator {
             let js_handle = self
                 .state
                 .borrow_mut()
+                .continuous
                 .js_handles
                 .remove(&task)
                 .filter(|_| js_handle);
@@ -686,7 +715,11 @@ impl Orchestrator {
             self.handle_continuous_task_exit(task, code).await
         }
         .await;
-        self.state.borrow_mut().continuous_runs.remove(&task);
+        self.state
+            .borrow_mut()
+            .continuous
+            .continuous_runs
+            .remove(&task);
         if let Err(e) = handled {
             tracing::debug!("Failed to handle the exit of {id}: {e:#}");
         }
@@ -746,6 +779,7 @@ impl Orchestrator {
         let (gone_tx, gone) = gate();
         self.state
             .borrow_mut()
+            .continuous
             .continuous_commands_left
             .insert(task, gone);
         let (this, handle) = (Rc::clone(self), Rc::clone(handle));
@@ -755,6 +789,7 @@ impl Orchestrator {
             this.launcher.forget(task, &handle);
             this.state
                 .borrow_mut()
+                .continuous
                 .continuous_commands_left
                 .remove(&task);
             let _ = gone_tx.send(());
@@ -775,6 +810,7 @@ impl Orchestrator {
         let gate = self
             .state
             .borrow()
+            .continuous
             .continuous_start_gates
             .get(&task)
             .cloned();
@@ -785,6 +821,7 @@ impl Orchestrator {
         if let Some(tx) = self
             .state
             .borrow_mut()
+            .continuous
             .continuous_exit_senders
             .remove(&task)
         {
@@ -794,7 +831,13 @@ impl Orchestrator {
     }
 
     async fn handle_exit(self: &Rc<Self>, task: TaskIdx, code: i32) -> anyhow::Result<()> {
-        let Some((group_id, owns)) = self.state.borrow().continuous_groups.get(&task).copied()
+        let Some((group_id, owns)) = self
+            .state
+            .borrow()
+            .continuous
+            .continuous_groups
+            .get(&task)
+            .copied()
         else {
             return Ok(());
         };
@@ -805,6 +848,7 @@ impl Orchestrator {
             if self
                 .state
                 .borrow_mut()
+                .continuous
                 .running_continuous
                 .remove(&task)
                 .is_some()
@@ -818,6 +862,7 @@ impl Orchestrator {
         let stopping_reason = self
             .state
             .borrow()
+            .continuous
             .running_continuous
             .get(&task)
             .and_then(|e| e.stopping_reason);
@@ -868,7 +913,11 @@ impl Orchestrator {
     ) -> anyhow::Result<()> {
         self.continuous.readiness_failure_settled(task).await;
         let id = self.id(task);
-        self.state.borrow_mut().running_continuous.remove(&task);
+        self.state
+            .borrow_mut()
+            .continuous
+            .running_continuous
+            .remove(&task);
         if owns {
             self.release_row(&id)?;
         }
@@ -907,7 +956,7 @@ impl Orchestrator {
 
     /// `cleanUpUnneededContinuousTasks`
     pub(super) fn clean_up_unneeded_continuous_tasks(self: &Rc<Self>) {
-        if self.state.borrow().running_continuous.is_empty() {
+        if self.state.borrow().continuous.running_continuous.is_empty() {
             return;
         }
         let mut needed: HashSet<TaskIdx> = HashSet::new();
@@ -922,6 +971,7 @@ impl Orchestrator {
         let unneeded: Vec<TaskIdx> = {
             let mut st = self.state.borrow_mut();
             let mut unneeded: Vec<(usize, TaskIdx)> = st
+                .continuous
                 .running_continuous
                 .iter_mut()
                 .filter(|(t, _)| !needed.contains(t))
@@ -959,6 +1009,7 @@ impl Orchestrator {
         };
         self.state
             .borrow_mut()
+            .continuous
             .js_handles
             .insert(task, Rc::clone(&js_handle));
         self.spawn_task(async move {
@@ -1001,6 +1052,7 @@ impl Orchestrator {
         let exit = self
             .state
             .borrow()
+            .continuous
             .continuous_exit_handled
             .get(&task)
             .cloned();
@@ -1010,6 +1062,7 @@ impl Orchestrator {
         let left = self
             .state
             .borrow()
+            .continuous
             .continuous_commands_left
             .get(&task)
             .cloned();
@@ -1025,6 +1078,7 @@ impl Orchestrator {
         let detached = Rc::new(Cell::new(false));
         self.state
             .borrow_mut()
+            .continuous
             .shared_tasks
             .insert(task, Rc::clone(&detached));
         let this = Rc::clone(self);
@@ -1046,7 +1100,11 @@ impl Orchestrator {
                     Err(_) => {}
                 }
             }
-            this.state.borrow_mut().shared_tasks.remove(&task);
+            this.state
+                .borrow_mut()
+                .continuous
+                .shared_tasks
+                .remove(&task);
             this.shared_task_exited(task).await;
         });
         Ok(())
@@ -1055,7 +1113,13 @@ impl Orchestrator {
     /// `SharedRunningTask.kill`: the owner keeps running it. Its exit is
     /// handled after this returns, as JS's exit callbacks are.
     pub(super) fn detach_shared_task(self: &Rc<Self>, task: TaskIdx) -> bool {
-        let Some(detached) = self.state.borrow_mut().shared_tasks.remove(&task) else {
+        let Some(detached) = self
+            .state
+            .borrow_mut()
+            .continuous
+            .shared_tasks
+            .remove(&task)
+        else {
             return false;
         };
         detached.set(true);
