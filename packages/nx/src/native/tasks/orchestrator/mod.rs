@@ -48,8 +48,9 @@ use caching::*;
 pub use caching::{
     LocalCache, OutputsDaemon, RemoteCache, RemoteCacheSource, db_cache_enabled, logger_warn,
 };
-use continuous::ready_signal;
-use continuous::{ContinuousEntry, Readiness, ReadinessError, StopReason, gate};
+use continuous::{
+    ContinuousConfig, ContinuousEntry, ContinuousTasks, ReadinessError, StopReason, gate,
+};
 pub use continuous::{
     LaunchCheck, ProbeVerdict, ProducerReadyWhen, ProducerWait, ReadyWait, ReadyWhenInputs,
     SharedCheck, StartOutcome,

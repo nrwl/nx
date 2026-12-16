@@ -31,7 +31,7 @@ use ready_signal::{ReadySignal, ReadySignalServer};
 
 use super::command_planning::{self, PlanContext, PlanError, TaskPlan};
 use super::launcher::{cannot_run_message, logged_command};
-use super::{Orchestrator, SharedUnit, logger_warn};
+use super::{Orchestrator, ProcessEnv, SharedUnit, logger_warn};
 
 /// Exit codes of a task ended by SIGHUP, SIGINT, SIGQUIT or SIGTERM
 mod launch;
@@ -114,13 +114,54 @@ impl ReadinessError {
 type Verdict = Option<Result<(), ReadinessError>>;
 
 /// `ReadinessState`: settles once, then a restart arms a new one
-pub(super) struct Readiness {
+struct Readiness {
     settled: bool,
     verdict: watch::Sender<Verdict>,
     /// Aborts this process's row polls; JS aborts its own probe
     aborted: Rc<Cell<bool>>,
     /// Cancels the probe this thread runs
     probe: Option<CancellationToken>,
+}
+
+/// What `ContinuousTasks` reads of the run's options
+pub(super) struct ContinuousConfig {
+    pub tui_enabled: bool,
+    pub prints_task_output: bool,
+    pub tui: Option<crate::native::tui::lifecycle::AppLifeCycle>,
+    pub workspace_root: std::path::PathBuf,
+    pub process_env: ProcessEnv,
+    pub ready_signal_socket: Option<Result<String, String>>,
+}
+
+/// Owns the readiness of the continuous tasks this thread runs or waits on
+pub(super) struct ContinuousTasks {
+    config: ContinuousConfig,
+    readiness: RefCell<HashMap<TaskIdx, Readiness>>,
+    /// The probes this thread runs, which a stop waits for
+    probe_runs: RefCell<Vec<SharedUnit>>,
+    ready_signal: RefCell<Option<Rc<ReadySignalServer>>>,
+    /// A readiness failure's completion, awaited by the producer's exit
+    readiness_failures: RefCell<HashMap<TaskIdx, SharedUnit>>,
+    /// Why a producer failed its check, appended to its kept output
+    readiness_failure_reasons: RefCell<HashMap<TaskIdx, String>>,
+    /// Producers whose hold was logged; each is logged once
+    waiting_logged: RefCell<HashSet<String>>,
+    pub(super) ready_urls: RefCell<HashMap<String, String>>,
+}
+
+impl ContinuousTasks {
+    pub(super) fn new(config: ContinuousConfig) -> Self {
+        Self {
+            config,
+            readiness: RefCell::default(),
+            probe_runs: RefCell::default(),
+            ready_signal: RefCell::default(),
+            readiness_failures: RefCell::default(),
+            readiness_failure_reasons: RefCell::default(),
+            waiting_logged: RefCell::default(),
+            ready_urls: RefCell::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -335,7 +376,9 @@ impl Orchestrator {
             self.processed(task).await.map_err(other)?;
             let launch = self.prepare_launch(task).await?;
             self.wait_for_ready_dependencies(task).await?;
-            let url_env = self.ready_url_env(task);
+            let url_env = self
+                .continuous
+                .ready_url_env(self.config.ready_producers.get(self.graph.id(task)));
             self.resolve_launch(task, launch, url_env).await
         }
         .await;
@@ -473,7 +516,9 @@ impl Orchestrator {
             .insert(task, gate);
         self.watch_shared_task(task).await?;
         if let Some(reason) = &check.unchecked_reason {
-            self.warn_unchecked_readiness(&id, reason).await?;
+            self.continuous
+                .warn_unchecked_readiness(&id, reason)
+                .await?;
         }
         if let (Some(timeout_ms), Some(timeout_message)) =
             (check.wait_timeout_ms, check.wait_timeout_message)
@@ -482,7 +527,10 @@ impl Orchestrator {
             // JS settles an already-ready row before any other task runs
             if let Ok(Some(TaskReadiness::Ready)) = self.row_readiness(&id) {
                 if let Some(url) = self.row_ready_url(&id).await {
-                    self.state.borrow_mut().ready_urls.insert(id.clone(), url);
+                    self.continuous
+                        .ready_urls
+                        .borrow_mut()
+                        .insert(id.clone(), url);
                 }
                 self.settle_readiness(task, Ok(()));
                 self.set_task_readiness(&id, TaskReadiness::Ready).await?;
@@ -580,7 +628,9 @@ impl Orchestrator {
         let warn = async {
             if let Some(reason) = &unchecked {
                 handle.wait_started().await;
-                self.warn_unchecked_readiness(&id, reason).await?;
+                self.continuous
+                    .warn_unchecked_readiness(&id, reason)
+                    .await?;
             }
             anyhow::Ok(())
         };
@@ -607,7 +657,7 @@ impl Orchestrator {
                 tracing::debug!("Failed to release {id}: {e:#}");
             }
             // The reason it failed is appended to the output
-            self.readiness_failure_settled(task).await;
+            self.continuous.readiness_failure_settled(task).await;
             // A JS handle hears all of its output before the exit
             if commands_left {
                 handle.output_flushed().await;
@@ -617,7 +667,7 @@ impl Orchestrator {
                 // Its commands may have ended since its run did
                 self.launcher.forget(task, &handle);
             }
-            let failure = self.readiness_failure_reason(task);
+            let failure = self.continuous.readiness_failure_reason(task);
             if let Err(e) = self
                 .keep_continuous_output(task, code, &output, failure, printed, written)
                 .await
@@ -748,7 +798,7 @@ impl Orchestrator {
         else {
             return Ok(());
         };
-        self.readiness_failure_settled(task).await;
+        self.continuous.readiness_failure_settled(task).await;
         let id = self.id(task);
         // Completed by cleanup, or failed its readiness check while running
         if self.is_completed(task) {
@@ -816,7 +866,7 @@ impl Orchestrator {
         owns: bool,
         reason: StopReason,
     ) -> anyhow::Result<()> {
-        self.readiness_failure_settled(task).await;
+        self.continuous.readiness_failure_settled(task).await;
         let id = self.id(task);
         self.state.borrow_mut().running_continuous.remove(&task);
         if owns {
@@ -824,7 +874,7 @@ impl Orchestrator {
         }
         // A probe that does not need the child could still pass and release
         // dependents of an exited producer
-        self.abort_readiness_probe(task);
+        self.continuous.abort_readiness_probe(task);
         if self.is_completed(task) {
             return Ok(());
         }

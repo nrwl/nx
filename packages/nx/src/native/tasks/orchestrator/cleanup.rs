@@ -43,7 +43,7 @@ impl Orchestrator {
     pub(super) async fn perform_cleanup(self: &Rc<Self>) -> anyhow::Result<()> {
         // Waiters must not sit out a probe once the run is stopping
         self.abort_all_readiness();
-        let probes_stopped = self.stop_readiness_probes();
+        let probes_stopped = self.continuous.stop_readiness_probes();
 
         let reason = if self.stop_requested() {
             StopReason::Interrupted

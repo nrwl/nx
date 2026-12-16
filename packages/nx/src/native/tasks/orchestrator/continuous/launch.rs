@@ -43,6 +43,7 @@ impl Orchestrator {
                 Ok(Some(ready_when)) => {
                     check.probe = true;
                     let rust_probe = self
+                        .continuous
                         .rust_probe(&id, ready_when)
                         .map_err(ReadinessError::Other)?;
                     probe = Some(rust_probe);
