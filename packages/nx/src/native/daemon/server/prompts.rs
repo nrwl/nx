@@ -2,7 +2,7 @@
 //! is computed in the background and cached, so no request waits on it.
 //! Mirrors `handle-nx-console` and `handle-configure-ai-agents`.
 
-use std::path::PathBuf;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use parking_lot::Mutex;
@@ -111,6 +111,12 @@ impl<T: Clone> Background<T> {
         true
     }
 
+    /// Sets the value, discarding a computation already running.
+    fn set(&mut self, value: T) {
+        self.reset();
+        self.value = Some(value);
+    }
+
     fn reset(&mut self) {
         self.value = None;
         self.computing = false;
@@ -121,6 +127,7 @@ impl<T: Clone> Background<T> {
 /// Answers `kind`, one of `TYPES`.
 pub async fn handle(
     state: &Arc<State>,
+    id: u32,
     kind: &str,
     message: DaemonValue,
     format: Format,
@@ -133,8 +140,16 @@ pub async fn handle(
                 Lookup::Ready(should_prompt) => should_prompt,
                 Lookup::Start(epoch) => {
                     let state = Arc::clone(state);
+                    let env = state.request_env(id);
                     tokio::spawn(async move {
-                        let should_prompt = tokio::task::spawn_blocking(console_status).await.ok();
+                        let should_prompt =
+                            match tokio::task::spawn_blocking(move || console_status(&env)).await {
+                                Ok(should_prompt) => Some(should_prompt),
+                                Err(e) => {
+                                    log(format!("[NX-CONSOLE]: The status check failed: {e}"));
+                                    None
+                                }
+                            };
                         state.prompts.console.lock().finish(epoch, should_prompt);
                     });
                     false
@@ -149,10 +164,13 @@ pub async fn handle(
                 preference: bool,
             }
             let Set { preference } = from_value(&message)?;
-            // The user answered, so they are not asked again.
-            prompts.console.lock().value = Some(false);
+            // The user answered, so they are not asked again, whatever a
+            // check already running finds.
+            prompts.console.lock().set(false);
+            let env = state.request_env(id);
             let installed =
-                tokio::task::spawn_blocking(move || set_console_preference(preference)).await??;
+                tokio::task::spawn_blocking(move || set_console_preference(preference, &env))
+                    .await??;
             reply::encode(&Installed { installed }, format)
         }
         "GET_CONFIGURE_AI_AGENTS_STATUS" => {
@@ -163,7 +181,7 @@ pub async fn handle(
                     let state = Arc::clone(state);
                     tokio::spawn(async move {
                         let status = agents_status(&state).await;
-                        if !state.prompts.agents.lock().finish(epoch, Some(status)) {
+                        if !state.prompts.agents.lock().finish(epoch, status) {
                             log("[AI-AGENTS]: Discarding a status computed before a reset");
                         }
                     });
@@ -182,35 +200,49 @@ pub async fn handle(
     }
 }
 
-fn console_status() -> bool {
+fn console_status(env: &HashMap<String, String>) -> bool {
     let Some(home) = std::env::home_dir() else {
         return false;
     };
-    let can_install = futures::executor::block_on(can_install_nx_console());
-    should_prompt(&mut NxConsolePreferences::new(home), can_install)
-}
-
-/// Whether to offer to install Nx Console. A user who opted in but no longer
-/// has it uninstalled it, so they are not asked again.
-fn should_prompt(preferences: &mut NxConsolePreferences, can_install: bool) -> bool {
-    let preference = preferences.get_auto_install_preference();
-    if preference == Some(true) && can_install {
-        preferences.set_auto_install_preference(false);
-        return false;
+    let mut preferences = NxConsolePreferences::new(home);
+    let can_install = futures::executor::block_on(can_install_nx_console(env));
+    match console_action(preferences.get_auto_install_preference(), can_install) {
+        ConsoleAction::Prompt => true,
+        ConsoleAction::Skip => false,
+        ConsoleAction::OptOut => {
+            preferences.set_auto_install_preference(false);
+            false
+        }
     }
-    can_install && preference.is_none()
 }
 
-fn set_console_preference(preference: bool) -> anyhow::Result<bool> {
-    let home: PathBuf = std::env::home_dir()
+#[derive(Debug, PartialEq)]
+enum ConsoleAction {
+    Prompt,
+    Skip,
+    /// The user opted in but no longer has Nx Console, so they uninstalled it.
+    OptOut,
+}
+
+fn console_action(preference: Option<bool>, can_install: bool) -> ConsoleAction {
+    match (preference, can_install) {
+        (Some(true), true) => ConsoleAction::OptOut,
+        (None, true) => ConsoleAction::Prompt,
+        _ => ConsoleAction::Skip,
+    }
+}
+
+fn set_console_preference(preference: bool, env: &HashMap<String, String>) -> anyhow::Result<bool> {
+    let home = std::env::home_dir()
         .ok_or_else(|| anyhow::anyhow!("No home directory to save the preference in"))?;
     NxConsolePreferences::new(home).set_auto_install_preference(preference);
-    Ok(preference && futures::executor::block_on(install_nx_console()))
+    Ok(preference && futures::executor::block_on(install_nx_console(env)))
 }
 
 /// The workspace's own `getAgentConfigurations`, run by the host because it
-/// dry-runs the `set-up-ai-agents` generator.
-async fn agents_status(state: &Arc<State>) -> AgentsStatus {
+/// dry-runs the `set-up-ai-agents` generator. `None` when the host failed, so
+/// the next request asks again.
+async fn agents_status(state: &Arc<State>) -> Option<AgentsStatus> {
     let status = state
         .call_host("AI_AGENTS_STATUS", DaemonValue::Null)
         .await
@@ -223,13 +255,13 @@ async fn agents_status(state: &Arc<State>) -> AgentsStatus {
                 status.outdated_agents.len(),
                 status.non_configured_agents.len()
             ));
-            status
+            Some(status)
         }
         Err(e) => {
             log(format!(
                 "[AI-AGENTS]: Error computing agent configuration status: {e:#}"
             ));
-            AgentsStatus::default()
+            None
         }
     }
 }
@@ -258,6 +290,17 @@ mod tests {
     }
 
     #[test]
+    fn a_set_value_outlives_the_computation_already_running() {
+        let mut background = Background::<bool>::default();
+        let Lookup::Start(epoch) = background.lookup() else {
+            panic!("the first lookup starts a computation");
+        };
+        background.set(false);
+        assert!(!background.finish(epoch, Some(true)));
+        assert!(matches!(background.lookup(), Lookup::Ready(false)));
+    }
+
+    #[test]
     fn a_failed_computation_runs_again() {
         let mut background = Background::<u32>::default();
         let Lookup::Start(epoch) = background.lookup() else {
@@ -267,27 +310,16 @@ mod tests {
         assert!(matches!(background.lookup(), Lookup::Start(_)));
     }
 
-    fn preferences(value: Option<bool>) -> (tempfile::TempDir, NxConsolePreferences) {
-        let home = tempfile::tempdir().unwrap();
-        let mut preferences = NxConsolePreferences::new(home.path().to_path_buf());
-        if let Some(value) = value {
-            preferences.set_auto_install_preference(value);
-        }
-        (home, preferences)
-    }
-
     #[test]
     fn prompts_only_a_user_who_never_answered_and_can_install() {
-        assert!(should_prompt(&mut preferences(None).1, true));
-        assert!(!should_prompt(&mut preferences(None).1, false));
-        assert!(!should_prompt(&mut preferences(Some(false)).1, true));
-        assert!(!should_prompt(&mut preferences(Some(true)).1, false));
+        assert_eq!(console_action(None, true), ConsoleAction::Prompt);
+        assert_eq!(console_action(None, false), ConsoleAction::Skip);
+        assert_eq!(console_action(Some(false), true), ConsoleAction::Skip);
+        assert_eq!(console_action(Some(true), false), ConsoleAction::Skip);
     }
 
     #[test]
     fn a_user_who_uninstalled_nx_console_is_opted_out() {
-        let (_home, mut preferences) = preferences(Some(true));
-        assert!(!should_prompt(&mut preferences, true));
-        assert_eq!(preferences.get_auto_install_preference(), Some(false));
+        assert_eq!(console_action(Some(true), true), ConsoleAction::OptOut);
     }
 }

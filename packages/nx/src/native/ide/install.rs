@@ -1,4 +1,6 @@
-use crate::ide::detection::{SupportedEditor, get_current_editor};
+use std::collections::HashMap;
+
+use crate::ide::detection::{SupportedEditor, detect_editor};
 use crate::utils::command::create_command;
 use anyhow::{Result, anyhow};
 use tracing::{debug, trace};
@@ -118,15 +120,19 @@ fn install_extension(command: &str) -> Result<bool> {
     Ok(false)
 }
 
-pub async fn can_install_nx_console() -> bool {
-    let current_editor = get_current_editor();
+/// Whether Nx Console can be installed in the editor `env` runs in.
+pub async fn can_install_nx_console(env: &HashMap<String, String>) -> bool {
+    let current_editor = detect_editor(env);
     debug!("Detected editor: {:?}", current_editor);
 
-    can_install_nx_console_for_editor(*current_editor).await
+    can_install_nx_console_for_editor(current_editor, env).await
 }
 
-pub async fn can_install_nx_console_for_editor(editor: SupportedEditor) -> bool {
-    if let Some(command) = get_command_for_editor(&editor) {
+pub async fn can_install_nx_console_for_editor(
+    editor: SupportedEditor,
+    env: &HashMap<String, String>,
+) -> bool {
+    if let Some(command) = get_command_for_editor(&editor, env) {
         if let Ok(installed) = is_nx_console_installed(&command) {
             !installed // Can install if NOT installed
         } else {
@@ -137,15 +143,19 @@ pub async fn can_install_nx_console_for_editor(editor: SupportedEditor) -> bool 
     }
 }
 
-pub async fn install_nx_console() -> bool {
-    let current_editor = get_current_editor();
+/// Installs Nx Console in the editor `env` runs in.
+pub async fn install_nx_console(env: &HashMap<String, String>) -> bool {
+    let current_editor = detect_editor(env);
     debug!("Detected editor: {:?}", current_editor);
 
-    return install_nx_console_for_editor(*current_editor).await;
+    install_nx_console_for_editor(current_editor, env).await
 }
 
-pub async fn install_nx_console_for_editor(editor: SupportedEditor) -> bool {
-    if let Some(command) = get_command_for_editor(&editor) {
+pub async fn install_nx_console_for_editor(
+    editor: SupportedEditor,
+    env: &HashMap<String, String>,
+) -> bool {
+    if let Some(command) = get_command_for_editor(&editor, env) {
         debug!("Attempting to install Nx Console for {:?}", editor);
         match install_extension(command) {
             Ok(installed) => {
@@ -168,11 +178,14 @@ pub async fn install_nx_console_for_editor(editor: SupportedEditor) -> bool {
     }
 }
 
-fn get_command_for_editor(editor: &SupportedEditor) -> Option<&'static str> {
+fn get_command_for_editor(
+    editor: &SupportedEditor,
+    env: &HashMap<String, String>,
+) -> Option<&'static str> {
     // Check if installation should be skipped
-    let skip_install = std::env::var("NX_SKIP_VSCODE_EXTENSION_INSTALL")
-        .map(|v| v == "true")
-        .unwrap_or(false);
+    let skip_install = env
+        .get("NX_SKIP_VSCODE_EXTENSION_INSTALL")
+        .is_some_and(|v| v == "true");
 
     if skip_install {
         debug!("Nx Console extension installation disabled via NX_SKIP_VSCODE_EXTENSION_INSTALL");
@@ -182,7 +195,7 @@ fn get_command_for_editor(editor: &SupportedEditor) -> Option<&'static str> {
     // Check for dev container environment variables
     let dev_container_vars = ["CODESPACES", "DEVCONTAINER", "REMOTE_CONTAINERS"];
     for var in &dev_container_vars {
-        if std::env::var(var).is_ok() {
+        if env.contains_key(*var) {
             debug!(
                 "Nx Console extension installation skipped - detected dev container environment variable: {}",
                 var
@@ -236,8 +249,8 @@ fn get_command_for_editor(editor: &SupportedEditor) -> Option<&'static str> {
     }
 }
 
-pub async fn is_editor_installed(editor: SupportedEditor) -> bool {
-    if let Some(command) = get_command_for_editor(&editor) {
+pub async fn is_editor_installed(editor: SupportedEditor, env: &HashMap<String, String>) -> bool {
+    if let Some(command) = get_command_for_editor(&editor, env) {
         // Just check if the command exists and is executable
         match create_command(command).arg("--version").output() {
             Ok(_) => {

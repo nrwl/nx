@@ -15,10 +15,7 @@ import {
 import { workspaceRoot } from '../../../utils/workspace-root';
 import { agentStatuses } from '../handle-configure-ai-agents';
 
-/**
- * What the Rust daemon asks the host for: the parts of a graph build that
- * need Node, such as module resolution and reading executor schemas.
- */
+/** What the Rust daemon asks the host for: the work that needs Node. */
 export const hostMethods: Record<string, (args: any) => Promise<unknown>> = {
   READ_GRAPH_INPUTS: () => readNativeGraphInput(readNxJson(workspaceRoot)),
   RESOLVE_PLUGINS: (resolution) => resolvePlugins(resolution),
