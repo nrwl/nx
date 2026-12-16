@@ -41,7 +41,7 @@ use super::task_env::ProcessEnv;
 use crate::native::tasks::orchestrator::output::paint;
 
 mod parallel;
-use super::process::{node_fork, plain_child};
+use nx_child_process::{node_fork, plain_child};
 use parallel::ParallelChild;
 
 /// As `whenStdioClosed`: a descendant can hold the pipes open. JS waits on a
@@ -1312,7 +1312,7 @@ impl TaskLauncher {
         #[cfg(windows)]
         let (messages, sender, start) = {
             let (messages, sender, env) = node_fork::channel(&plan.env)?;
-            let env = super::task_env::windows_env(&env);
+            let env = nx_child_process::windows_env(&env);
             let start = move |terminal: &mut PseudoTerminal| {
                 terminal.run_argv(&argv, cwd, env, quiet, label)
             };

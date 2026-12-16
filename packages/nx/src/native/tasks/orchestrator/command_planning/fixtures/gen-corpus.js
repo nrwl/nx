@@ -4,7 +4,7 @@
 // parity-corpora.spec.ts checks JS still gives it. After `nx build nx`:
 // node gen-corpus.js > corpus.json. For a larger one: node gen-corpus.js
 // COUNT SEED > big.json, then PLAN_COMMANDS_CORPUS=big.json cargo test -p nx
-// --lib plan_commands
+// --lib command_planning
 //
 // win32-corpus.json is node gen-corpus.js win32: the same with node's
 // path.win32 and a Windows process.platform, which only a script can swap in

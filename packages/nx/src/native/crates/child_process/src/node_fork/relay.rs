@@ -16,7 +16,7 @@ use super::pseudo_ipc::{Incoming, Outgoing};
 use super::{IpcReceiver, IpcSender, NodeChild};
 
 /// `fork(argv[last], ...)` through the `fork.js` `argv` starts
-pub(crate) fn fork(
+pub fn fork(
     argv: &[String],
     cwd: &str,
     env: &HashMap<String, String>,
@@ -44,7 +44,7 @@ pub(crate) fn fork(
 }
 
 /// A `fork.js` pipe, and `env` with what tells `fork.js` its name
-pub(crate) fn channel(
+pub fn channel(
     env: &HashMap<String, String>,
 ) -> io::Result<(IpcReceiver, IpcSender, HashMap<String, String>)> {
     static NEXT: AtomicU64 = AtomicU64::new(0);

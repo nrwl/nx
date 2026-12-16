@@ -12,7 +12,7 @@ use tokio::sync::oneshot;
 use super::create_process::{self, Process, Spawn, Spawned};
 use super::windows_args::append_arg;
 
-pub(in crate::native::tasks::orchestrator) struct PlainChild {
+pub struct PlainChild {
     pub pid: u32,
     process: Process,
     stdout: Option<Output>,
@@ -29,11 +29,11 @@ pub(super) struct Launch<'a> {
 }
 
 /// A child's output pipe
-pub(in crate::native::tasks::orchestrator) type Output = Box<dyn AsyncRead + Unpin + Send>;
+pub type Output = Box<dyn AsyncRead + Unpin + Send>;
 
 /// A child's exit. Its process handle, held until [`Exit::reap`], keeps its
 /// pid from reuse.
-pub(in crate::native::tasks::orchestrator) struct Exit(Waited);
+pub struct Exit(Waited);
 
 enum Waited {
     Running(oneshot::Receiver<(io::Result<ExitStatus>, Option<Process>)>),
@@ -42,14 +42,14 @@ enum Waited {
 }
 
 /// Nx's stdin, which every child inherits
-pub(in crate::native::tasks::orchestrator) struct InheritedStdin;
+pub struct InheritedStdin;
 
-pub(in crate::native::tasks::orchestrator) fn inherited_stdin() -> InheritedStdin {
+pub fn inherited_stdin() -> InheritedStdin {
     InheritedStdin
 }
 
 /// The shell Node's `shell: true` runs
-pub(in crate::native::tasks::orchestrator) fn shell() -> String {
+pub fn shell() -> String {
     std::env::var("ComSpec")
         .ok()
         .filter(|shell| !shell.is_empty())
@@ -57,7 +57,7 @@ pub(in crate::native::tasks::orchestrator) fn shell() -> String {
 }
 
 /// With `windowsHide`, as run-commands spawns
-pub(in crate::native::tasks::orchestrator) fn spawn(
+pub fn spawn(
     command: &str,
     cwd: &str,
     env: &HashMap<String, String>,
@@ -118,7 +118,7 @@ fn application(program: &str) -> Option<&str> {
 }
 
 fn start(spawn: Spawn) -> io::Result<PlainChild> {
-    let env = super::super::task_env::windows_env(spawn.env);
+    let env = crate::windows_env(spawn.env);
     let Spawned {
         pid,
         process,

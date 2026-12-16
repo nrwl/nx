@@ -1,6 +1,7 @@
 //! `ReadySignalServer`: the `ready` messages of producers whose `readyWhen`
 //! is `signal`, sent by `emitReadySignal` over a `PseudoIPCServer` socket
 
+use nx_child_process::frame::{Frame, next_frame};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -16,9 +17,6 @@ use tokio::task::AbortHandle;
 pub const READY_SIGNAL_SOCKET_ENV: &str = "NX_READY_SIGNAL_SOCKET";
 pub const READY_SIGNAL_TASK_ENV: &str = "NX_READY_SIGNAL_TASK";
 
-const HEADER_PREFIX: &[u8] = b"NX_MSG_";
-// `NX_MSG_`, 16 digits and `:`
-const MAX_HEADER_LENGTH: usize = HEADER_PREFIX.len() + 16 + 1;
 const DEFAULT_MAX_MESSAGE_SIZE: f64 = 2.0 * 1024.0 * 1024.0 * 1024.0;
 const ACCEPT_RETRY: Duration = Duration::from_millis(50);
 
@@ -107,7 +105,7 @@ impl ReadySignalServer {
     fn listen(&self) -> std::io::Result<()> {
         use tokio::net::windows::named_pipe::ServerOptions;
         let path = self.path.clone();
-        let mut server = super::super::process::pipe_security::create(
+        let mut server = nx_child_process::pipe_security::create(
             ServerOptions::new().first_pipe_instance(true),
             &path,
         )?;
@@ -119,8 +117,7 @@ impl ReadySignalServer {
             loop {
                 let connected = server.connect().await;
                 let next = loop {
-                    match super::super::process::pipe_security::create(&ServerOptions::new(), &path)
-                    {
+                    match nx_child_process::pipe_security::create(&ServerOptions::new(), &path) {
                         Ok(next) => break next,
                         Err(_) => tokio::time::sleep(ACCEPT_RETRY).await,
                     }
@@ -222,64 +219,6 @@ fn dispatch(subscriptions: &RefCell<Subscriptions>, task_id: String, signal: Rea
         let _ = listener.send(signal);
     } else if subscriptions.issued.contains(&task_id) {
         subscriptions.early.entry(task_id).or_insert(signal);
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(in crate::native::tasks::orchestrator) enum Frame {
-    Incomplete,
-    Broken,
-    /// The payload's range in the buffer, and where the frame ends
-    Message {
-        start: usize,
-        end: usize,
-    },
-}
-
-/// `consumeMessagesFromSocket`'s framing: `NX_MSG_<length>:<payload>`
-pub(in crate::native::tasks::orchestrator) fn next_frame(
-    buffered: &[u8],
-    max_message_size: f64,
-) -> Frame {
-    for (i, expected) in HEADER_PREFIX.iter().enumerate() {
-        match buffered.get(i) {
-            None => return Frame::Incomplete,
-            Some(byte) if byte != expected => return Frame::Broken,
-            Some(_) => {}
-        }
-    }
-    let mut length: u64 = 0;
-    let head = &buffered[..buffered.len().min(MAX_HEADER_LENGTH)];
-    for (i, &byte) in head.iter().enumerate().skip(HEADER_PREFIX.len()) {
-        if byte == b':' {
-            if i == HEADER_PREFIX.len()
-                || length == 0
-                || (max_message_size > 0.0 && length as f64 > max_message_size)
-            {
-                return Frame::Broken;
-            }
-            let start = i + 1;
-            let Some(end) = usize::try_from(length)
-                .ok()
-                .and_then(|l| start.checked_add(l))
-            else {
-                return Frame::Broken;
-            };
-            return if buffered.len() < end {
-                Frame::Incomplete
-            } else {
-                Frame::Message { start, end }
-            };
-        }
-        if !byte.is_ascii_digit() {
-            return Frame::Broken;
-        }
-        length = length * 10 + u64::from(byte - b'0');
-    }
-    if head.len() >= MAX_HEADER_LENGTH {
-        Frame::Broken
-    } else {
-        Frame::Incomplete
     }
 }
 

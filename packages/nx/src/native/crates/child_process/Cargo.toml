@@ -1,0 +1,41 @@
+[package]
+name = "nx_child_process"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+serde = { version = "1.0.219", features = ["derive"] }
+serde_json = "1.0.140"
+tokio = { version = "1.44.0", features = [
+  "fs",
+  "io-util",
+  "macros",
+  "net",
+  "process",
+  "rt",
+  "sync",
+  "time",
+] }
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.30.0", features = ["fs", "process", "signal"] }
+
+[target.'cfg(windows)'.dependencies]
+uuid = { version = "1", features = ["v4"] }
+winapi = { version = "0.3", features = [
+  "handleapi",
+  "jobapi2",
+  "minwinbase",
+  "namedpipeapi",
+  "processenv",
+  "processthreadsapi",
+  "sddl",
+  "securitybaseapi",
+  "synchapi",
+  "winbase",
+  "winnt",
+] }
+
+[dev-dependencies]
+dunce = "1"

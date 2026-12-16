@@ -627,7 +627,7 @@ impl Orchestrator {
             }
         };
         let server = Rc::clone(self.state.borrow_mut().ready_signal.get_or_insert_with(|| {
-            let max_message_size = plan_commands::read_env(
+            let max_message_size = command_planning::read_env(
                 &self.config.process_env.0,
                 "NX_MAX_MESSAGE_SIZE",
                 cfg!(windows),

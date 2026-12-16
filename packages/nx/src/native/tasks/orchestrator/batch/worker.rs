@@ -13,9 +13,9 @@ use crate::native::profiler;
 use super::super::Orchestrator;
 use super::super::host::{BatchEnd, BatchFork};
 use super::super::launcher::{DRAIN_AFTER_EXIT, Pipe, signal_to_code};
-use super::super::process::node_fork::{self, NodeChild};
-use super::super::process::plain_child;
 use super::BatchGraph;
+use nx_child_process::node_fork::{self, NodeChild};
+use nx_child_process::plain_child;
 
 /// `BatchMessageType`
 const COMPLETE_TASK: u64 = 1;

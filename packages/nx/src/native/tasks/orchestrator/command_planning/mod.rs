@@ -5,9 +5,9 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::super::launcher::CommandsPlan;
-use super::super::output::output_style::CommandStyle;
-use super::super::task_env::UNDEFINED_WHEN_UNSET;
+use super::launcher::CommandsPlan;
+use super::output::output_style::CommandStyle;
+use super::task_env::UNDEFINED_WHEN_UNSET;
 use crate::native::tasks::executor_options::{
     CombineError, ExecutorOptions, RUN_COMMANDS_SCHEMA, combine_options_for_executor,
 };

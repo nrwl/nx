@@ -56,7 +56,7 @@ describe('the corpora Rust replays', () => {
     () => {
       const {
         generate,
-      } = require('./orchestrator/process/plan_commands/fixtures/gen-corpus.js');
+      } = require('./orchestrator/command_planning/fixtures/gen-corpus.js');
       expect(
         generate({
           combineOptionsForExecutor,
@@ -68,17 +68,17 @@ describe('the corpora Rust replays', () => {
             processEnv,
           },
         })
-      ).toEqual(corpus('orchestrator/process/plan_commands'));
+      ).toEqual(corpus('orchestrator/command_planning'));
     }
   );
 
   it('hold what normalizeArgs parses from unparsed args and args strings', () => {
     const {
       generate,
-    } = require('./orchestrator/process/plan_commands/fixtures/gen-yargs-corpus.js');
+    } = require('./orchestrator/command_planning/fixtures/gen-yargs-corpus.js');
     // As the file holds it, where -0 is 0
     expect(JSON.parse(JSON.stringify(generate({ normalizeArgs })))).toEqual(
-      corpus('orchestrator/process/plan_commands', 'yargs-corpus.json')
+      corpus('orchestrator/command_planning', 'yargs-corpus.json')
     );
   });
 

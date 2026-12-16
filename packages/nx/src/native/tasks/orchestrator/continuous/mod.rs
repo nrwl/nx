@@ -29,7 +29,7 @@ use super::ready_when::{
 use napi::Either;
 use ready_signal::{ReadySignal, ReadySignalServer};
 
-use super::process::plan_commands::{self, PlanContext, PlanError};
+use super::command_planning::{self, PlanContext, PlanError};
 use super::{Orchestrator, SharedUnit, TaskPlan, cannot_run_message, logged_command, logger_warn};
 
 /// Exit codes of a task ended by SIGHUP, SIGINT, SIGQUIT or SIGTERM

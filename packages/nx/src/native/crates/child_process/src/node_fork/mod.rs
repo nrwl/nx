@@ -29,7 +29,7 @@ mod pseudo_ipc;
 #[cfg(windows)]
 mod relay;
 #[cfg(windows)]
-pub(in crate::native::tasks::orchestrator) use relay::{channel, fork};
+pub use relay::{channel, fork};
 
 #[cfg(unix)]
 type Incoming = Lines<BufReader<tokio::net::unix::OwnedReadHalf>>;
@@ -40,20 +40,20 @@ type Incoming = pseudo_ipc::Incoming<tokio::io::ReadHalf<relay::PipeEnd>>;
 #[cfg(windows)]
 type Outgoing = pseudo_ipc::Outgoing<tokio::io::WriteHalf<relay::PipeEnd>>;
 
-pub(in crate::native::tasks::orchestrator) struct NodeChild {
+pub struct NodeChild {
     pub child: PlainChild,
     pub messages: IpcReceiver,
     pub sender: IpcSender,
 }
 
-pub(in crate::native::tasks::orchestrator) struct IpcReceiver(Option<Incoming>);
+pub struct IpcReceiver(Option<Incoming>);
 
-pub(in crate::native::tasks::orchestrator) struct IpcSender(Option<Outgoing>);
+pub struct IpcSender(Option<Outgoing>);
 
 /// A message from the child, kept as the JSON it sent: serde_json rejects a
 /// lone surrogate `JSON.parse` takes, and would sort its keys
 #[derive(Debug)]
-pub(in crate::native::tasks::orchestrator) struct Message {
+pub struct Message {
     pub json: String,
     /// Its `type`, when that is a number
     pub kind: Option<u64>,
@@ -70,10 +70,7 @@ struct Head {
 /// `argv` with `fork.js` after its `execPath` on Windows, where Rust cannot
 /// hand Node its IPC channel, so `fork.js` forks the script as the
 /// pseudo-terminal's forks do
-pub(in crate::native::tasks::orchestrator) fn through_relay(
-    mut argv: Vec<String>,
-    relay: &str,
-) -> Vec<String> {
+pub fn through_relay(mut argv: Vec<String>, relay: &str) -> Vec<String> {
     if cfg!(windows) {
         argv.insert(1, relay.to_string());
     }
@@ -84,7 +81,7 @@ pub(in crate::native::tasks::orchestrator) fn through_relay(
 /// or with all of its output `inherit`ed. Not in a session of its own, as
 /// Node's fork isn't detached.
 #[cfg(unix)]
-pub(in crate::native::tasks::orchestrator) fn fork(
+pub fn fork(
     argv: &[String],
     cwd: &str,
     env: &HashMap<String, String>,
@@ -115,9 +112,7 @@ pub(in crate::native::tasks::orchestrator) fn fork(
 
 /// `env` with what tells Node its channel is on fd 3
 #[cfg(unix)]
-pub(in crate::native::tasks::orchestrator) fn channel_env(
-    env: &HashMap<String, String>,
-) -> HashMap<String, String> {
+pub fn channel_env(env: &HashMap<String, String>) -> HashMap<String, String> {
     let mut env = env.clone();
     env.insert("NODE_CHANNEL_FD".into(), "3".into());
     env.insert("NODE_CHANNEL_SERIALIZATION_MODE".into(), "json".into());
@@ -126,9 +121,7 @@ pub(in crate::native::tasks::orchestrator) fn channel_env(
 
 /// The parent's side of a channel whose other end the child has on fd 3
 #[cfg(unix)]
-pub(in crate::native::tasks::orchestrator) fn connect(
-    parent: UnixStream,
-) -> io::Result<(IpcReceiver, IpcSender)> {
+pub fn connect(parent: UnixStream) -> io::Result<(IpcReceiver, IpcSender)> {
     parent.set_nonblocking(true)?;
     let (read, write) = tokio::net::UnixStream::from_std(parent)?.into_split();
     Ok((
