@@ -46,15 +46,14 @@ struct Capabilities<'a> {
     has_post_tasks_execution: bool,
 }
 
-/// Answers `kind`, one of `TYPES`, from the plugins the graph as of this
-/// request loaded.
+/// Answers `kind`, one of `TYPES`, from the plugins the last build loaded.
+/// None of them reads the graph, so none waits for the watch to settle.
 pub async fn handle(
     state: &Arc<State>,
     kind: &str,
     message: DaemonValue,
     format: Format,
 ) -> anyhow::Result<Handled> {
-    super::graph::current(state).await;
     let Some(engine) = state.context().graph_engine() else {
         return Ok(Handled::NotLoaded);
     };

@@ -789,6 +789,8 @@ async fn answers_plugin_requests_from_the_plugins_the_graph_loaded() {
     std::fs::write(root.path().join("nx.json"), "{}").unwrap();
     let daemon = start_graph_daemon(root, Default::default());
     let mut stream = daemon.connect().await;
+    // The plugins a run's hooks use are the ones its graph request loaded.
+    ask(&mut stream, json!({"type": "REQUEST_PROJECT_GRAPH"})).await;
 
     let capabilities = ask(&mut stream, json!({"type": "GET_PLUGIN_CAPABILITIES"})).await;
     let patterns: Vec<&str> = capabilities
