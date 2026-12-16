@@ -8,6 +8,11 @@ import { applyWorkspaceChanges } from '../../../utils/workspace-context';
 import { handleClientEnv } from '../handle-client-env';
 import { handleWatchEvents } from '../handle-watch-events';
 import { removeRegisteredProjectGraphListenerSocket } from '../project-graph-listener-sockets';
+import {
+  graphFromDaemon,
+  receiveDaemonGraph,
+  scheduleInitialProjectGraphComputation,
+} from '../project-graph-incremental-recomputation';
 import { handleMessage, handleWorkspaceChanges } from '../server';
 import { respondWithError } from '../shutdown-utils';
 import { cleanupLatestNx } from '../latest-nx';
@@ -59,6 +64,8 @@ vi.mock('../handle-configure-ai-agents', () => ({
   handleGetConfigureAiAgentsStatus: vi.fn(async () => {}),
 }));
 vi.mock('../project-graph-incremental-recomputation', () => ({
+  graphFromDaemon: vi.fn(() => false),
+  receiveDaemonGraph: vi.fn(),
   registerProjectGraphRecomputationListener: vi.fn(),
   scheduleInitialProjectGraphComputation: vi.fn(),
 }));
@@ -327,6 +334,36 @@ describe('JsHost', () => {
         { type: 'REPLY', id: 6, error: 'The JS host has no method MISSING' },
       ])
     );
+  });
+
+  it('builds the graph itself only when its daemon does not', () => {
+    startHost();
+    expect(scheduleInitialProjectGraphComputation).toHaveBeenCalledTimes(1);
+
+    vi.mocked(graphFromDaemon).mockReturnValueOnce(true);
+    startHost();
+    expect(scheduleInitialProjectGraphComputation).toHaveBeenCalledTimes(1);
+  });
+
+  it('serves its graph readers from the revisions its daemon sends', () => {
+    const channel = startHost();
+    const revision = {
+      revision: 3,
+      projectGraph: { nodes: {}, dependencies: {} },
+      sourceMaps: {},
+      configurationErrors: [],
+      errors: [],
+      failure: null,
+    };
+
+    channel.deliver(
+      encodeControl(0, { type: 'GRAPH_REVISION', ...revision } as any)
+    );
+
+    expect(receiveDaemonGraph).toHaveBeenCalledWith({
+      type: 'GRAPH_REVISION',
+      ...revision,
+    });
   });
 
   it('passes watch events and watcher errors to the server', () => {

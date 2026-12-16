@@ -325,6 +325,18 @@ export function trackGraphHooks(plugins: GraphHookPlugin[]) {
   };
 }
 
+/** The JS errors a native build's error outputs stand for. */
+export function toProjectGraphErrors(
+  configurationErrors: NativeConfigurationError[],
+  errors: NativeProjectGraphError[],
+  graph: ProjectGraph
+) {
+  return [
+    ...configurationErrors.map((error) => toConfigurationError(error, graph)),
+    ...errors.map(toGraphError),
+  ];
+}
+
 function toConfigurationError(
   error: NativeConfigurationError,
   graph: ProjectGraph

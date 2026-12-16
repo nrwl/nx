@@ -15,13 +15,16 @@ use crate::ipc::framing::max_message_size;
 // local plugin and then building the graph.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(1);
 
-/// A plugin and how to start its worker.
+/// A plugin and how to start its worker, as JS resolves it.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PluginSpec {
     pub plugin: PluginConfiguration,
     /// The resolved plugin name, until the worker reports its own.
     pub name: String,
     pub root: String,
     pub plugin_path: String,
+    #[serde(rename = "shouldRegisterTSTranspiler")]
     pub should_register_ts_transpiler: bool,
     pub workspace_root: String,
     pub worker: WorkerSpec,
@@ -29,6 +32,8 @@ pub struct PluginSpec {
 
 /// How to start a worker. The client puts each worker's socket path into
 /// `args` at `socket_arg`.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WorkerSpec {
     pub program: String,
     pub args: Vec<String>,

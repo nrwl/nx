@@ -1,4 +1,5 @@
 import type { ChangeBatch, WatchEvent } from '../../../native';
+import type { DaemonGraphRevision } from '../project-graph-incremental-recomputation';
 import {
   decodeMessagePack,
   encodeMessagePack,
@@ -27,7 +28,8 @@ export type DaemonToHost =
   | { type: 'WATCH_EVENTS'; events: WatchEvent[] }
   | { type: 'WATCHER_ERROR'; message: string }
   | { type: 'SHUTDOWN'; reason: string }
-  | { type: 'CALL'; id: number; method: string; args: unknown };
+  | { type: 'CALL'; id: number; method: string; args: unknown }
+  | ({ type: 'GRAPH_REVISION' } & DaemonGraphRevision);
 
 export type HostToDaemon =
   | { type: 'HOST_READY' }

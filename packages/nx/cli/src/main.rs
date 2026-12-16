@@ -69,6 +69,7 @@ fn parse_daemon_args(argv: &[String]) -> Result<DaemonArgs, String> {
         node_args,
         js_host_script: required(js_host_script, "--js-host")?,
         relaunch: argv.to_vec(),
+        graph_in_rust: std::env::var("NX_ISOLATE_PLUGINS").as_deref() != Ok("false"),
     })
 }
 

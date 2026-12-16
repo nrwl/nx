@@ -6,6 +6,7 @@
 //! hooks, `processInBackground`) go to a JS host it starts on demand.
 
 mod envelope;
+mod graph;
 mod handlers;
 mod host;
 pub mod host_protocol;
@@ -53,6 +54,10 @@ pub struct DaemonArgs {
     pub js_host_script: PathBuf,
     /// This process's own command line, to start a replacement with.
     pub relaunch: Vec<String>,
+    /// Whether the daemon builds the project graph itself, as the TS daemon
+    /// does on the native engine: only with plugins isolated, the default.
+    /// Otherwise the JS host builds it.
+    pub graph_in_rust: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -138,6 +143,9 @@ async fn serve(args: DaemonArgs, launcher: HostLauncher) -> i32 {
 
     let state = State::new(options, context, launcher);
     lifecycle::subscribe_to_workspace(&state);
+    if state.graph_in_rust {
+        graph::start_engine(&state);
+    }
     start(state).await
 }
 
@@ -233,7 +241,7 @@ pub(super) fn owner_only(options: ListenerOptions<'_>) -> std::io::Result<Listen
     Ok(options)
 }
 
-fn frame(payload: &[u8]) -> Vec<u8> {
+pub(super) fn frame(payload: &[u8]) -> Vec<u8> {
     let mut out = format!("NX_MSG_{}:", payload.len()).into_bytes();
     out.extend_from_slice(payload);
     out
@@ -359,6 +367,15 @@ async fn handle_message(
     };
     log(format!("Received {format:?} message of type {kind}"));
 
+    if state.graph_in_rust {
+        match kind.as_str() {
+            "REQUEST_PROJECT_GRAPH" => return send(graph::current(state).await.reply(format)),
+            // Pushed each new graph; never answered.
+            "REGISTER_PROJECT_GRAPH_LISTENER" => return state.add_graph_listener(id, format),
+            _ => {}
+        }
+    }
+
     if RustRequest::TYPES.contains(&kind.as_str()) {
         let request: RustRequest = match deserialize(&payload, max_message_size()) {
             Ok(request) => request,
@@ -383,6 +400,10 @@ async fn handle_message(
     } else if <crate::daemon::messages::DaemonRequest as strum::VariantNames>::VARIANTS
         .contains(&kind.as_str())
     {
+        // The host's graph readers serve the graph as of this request.
+        if state.graph_in_rust && state::settles_before(&kind) {
+            graph::current(state).await;
+        }
         let state = Arc::clone(state);
         let _ =
             tokio::task::spawn_blocking(move || state.forward_to_host(id, payload, &kind)).await;
