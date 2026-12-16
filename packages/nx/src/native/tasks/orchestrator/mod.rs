@@ -14,7 +14,6 @@ pub mod host;
 mod launcher;
 mod napi;
 pub mod output;
-pub mod ready_when;
 mod task_reads;
 
 use crate::native::metrics::collector::TaskProcessRegistrar;

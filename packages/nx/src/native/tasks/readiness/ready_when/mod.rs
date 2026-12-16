@@ -13,7 +13,7 @@
 
 mod read;
 mod startup_host;
-pub(super) mod tokens;
+pub(in crate::native::tasks) mod tokens;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
