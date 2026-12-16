@@ -12,6 +12,7 @@ mod hashing;
 mod host;
 pub mod host_protocol;
 mod lifecycle;
+mod plugins;
 mod reply;
 mod state;
 #[cfg(all(test, unix))]
@@ -45,6 +46,9 @@ pub const SOCKET_REFUSED_EXIT_CODE: i32 = 78;
 pub struct DaemonArgs {
     pub workspace_root: String,
     pub workspace_data_directory: PathBuf,
+    /// Where the workspace database is, which checkouts of one repository
+    /// share. Only JS resolves it.
+    pub db_directory: PathBuf,
     pub cache_directory: Option<String>,
     pub nx_version: String,
     /// The `package.json` of the nx the workspace has installed. The daemon
@@ -383,6 +387,20 @@ async fn handle_message(
                     Ok(reply) => send(reply),
                     Err(e) => fail(&format!("[{kind}]"), &format!("{e:#}")),
                 };
+            }
+            kind if plugins::TYPES.contains(&kind) => {
+                let message = match deserialize(&payload, max_message_size()) {
+                    Ok(message) => message,
+                    Err(e) => return fail(&format!("[{kind}]"), &e.to_string()),
+                };
+                match plugins::handle(state, kind, message, format).await {
+                    Ok(plugins::Handled::Reply(reply)) => return send(reply),
+                    Ok(plugins::Handled::Failed(description, message)) => {
+                        return fail(description, &message);
+                    }
+                    Ok(plugins::Handled::NotLoaded) => {}
+                    Err(e) => return fail(&format!("[{kind}]"), &format!("{e:#}")),
+                }
             }
             _ => {}
         }

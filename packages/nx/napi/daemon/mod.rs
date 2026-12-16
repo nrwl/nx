@@ -62,6 +62,8 @@ pub struct NativeDaemonLaunch {
     /// The script Node runs to host what only JS can answer.
     pub js_host_script: String,
     pub workspace_data_directory: String,
+    /// Where the workspace database is, shared by the repository's checkouts.
+    pub db_directory: String,
     pub cache_directory: Option<String>,
     /// The `package.json` of the nx the workspace has installed. The daemon
     /// stops once its version changes.
@@ -858,6 +860,8 @@ fn client_options(options: NativeDaemonClientOptions) -> Result<DaemonClientOpti
                 options.workspace_root.clone(),
                 "--workspace-data-directory".into(),
                 native.workspace_data_directory,
+                "--db-directory".into(),
+                native.db_directory,
                 "--nx-version".into(),
                 options.nx_version.clone(),
                 "--node".into(),
@@ -983,6 +987,7 @@ mod tests {
                 binary: "/nx/native/nx".into(),
                 js_host_script: "/nx/daemon/server/js-host/start.js".into(),
                 workspace_data_directory: "/repo/.nx/workspace-data".into(),
+                db_directory: "/home/.nx/repo/workspace-data".into(),
                 cache_directory: Some("/repo/.nx/cache".into()),
                 installed_nx_package_json: None,
             }),
@@ -1001,6 +1006,8 @@ mod tests {
                 "/repo",
                 "--workspace-data-directory",
                 "/repo/.nx/workspace-data",
+                "--db-directory",
+                "/home/.nx/repo/workspace-data",
                 "--nx-version",
                 "1.0.0",
                 "--node",

@@ -23,6 +23,7 @@ import { getPluginResolveConditionNodeArgs } from '../../plugins/js/utils/typesc
 import { adoptDaemonProjectGraph } from '../../native/transform-objects';
 import { preventRecursionInGraphConstruction } from '../../project-graph/prevent-recursion';
 import type { ConfigurationSourceMaps } from '../../project-graph/utils/project-configuration/source-maps';
+import { sharedWorkspaceDataDirectory } from '../../utils/db-connection';
 import { isSandbox } from '../../utils/is-sandbox';
 import { output } from '../../utils/output';
 import type {
@@ -97,6 +98,7 @@ function nativeDaemonLaunch(): NativeDaemonLaunch | undefined {
     binary,
     jsHostScript: join(__dirname, '../server/js-host/start.js'),
     workspaceDataDirectory: workspaceDataDirectoryForWorkspace(workspaceRoot),
+    dbDirectory: sharedWorkspaceDataDirectory(workspaceRoot),
     cacheDirectory: cacheDirectoryForWorkspace(workspaceRoot),
     installedNxPackageJson,
   };

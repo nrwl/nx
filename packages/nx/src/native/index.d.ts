@@ -1612,6 +1612,8 @@ export interface NativeDaemonLaunch {
   /** The script Node runs to host what only JS can answer. */
   jsHostScript: string
   workspaceDataDirectory: string
+  /** Where the workspace database is, shared by the repository's checkouts. */
+  dbDirectory: string
   cacheDirectory?: string
   /**
    * The `package.json` of the nx the workspace has installed. The daemon

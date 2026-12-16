@@ -377,6 +377,11 @@ impl PluginRegistry {
         Ok(plugins)
     }
 
+    /// The plugins the last build loaded, if any did.
+    pub async fn loaded(&self) -> Option<Arc<LoadedPlugins>> {
+        self.loaded.lock().await.clone()
+    }
+
     /// Stops every worker; the next build loads the plugins again.
     pub async fn dispose(&self) {
         if let Some(previous) = self.loaded.lock().await.take() {

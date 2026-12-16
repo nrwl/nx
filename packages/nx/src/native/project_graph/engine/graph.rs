@@ -371,6 +371,11 @@ impl GraphEngine {
     }
 
     /// Stops the plugin workers.
+    /// The plugins the last build loaded, for the task execution hooks.
+    pub async fn plugins(&self) -> Option<Arc<super::registry::LoadedPlugins>> {
+        self.registry.loaded().await
+    }
+
     pub async fn dispose_plugins(&self) {
         self.registry.dispose().await;
     }
