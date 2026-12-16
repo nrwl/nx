@@ -249,17 +249,19 @@ pub fn spawn_signal_handlers(state: Arc<State>) {
     });
 }
 
+/// Closes the daemon to new clients first, as the TS daemon does, then lets
+/// the host clean up and replies already queued reach their clients.
 pub async fn stop(state: &State, reason: &str) {
+    delete_process_json(&state.options);
+    if !cfg!(windows) {
+        let _ = std::fs::remove_file(&state.options.socket_path);
+    }
     if let Some(host) = state.stop_host(reason) {
         host.wait_or_kill().await;
     }
     // Lets replies queued before the stop reach their clients.
     tokio::time::sleep(Duration::from_millis(50)).await;
     state.context().stop_watching();
-    delete_process_json(&state.options);
-    if !cfg!(windows) {
-        let _ = std::fs::remove_file(&state.options.socket_path);
-    }
     log(format!("Server stopped because: \"{reason}\""));
 }
 

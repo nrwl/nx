@@ -210,6 +210,8 @@ async fn start(state: Arc<State>) -> i32 {
         }
     };
 
+    // No new client gets in while the daemon stops.
+    drop(listener);
     lifecycle::stop(&state, &reason).await;
     0
 }
