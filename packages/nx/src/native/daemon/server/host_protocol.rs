@@ -37,7 +37,7 @@ impl TryFrom<u8> for FrameKind {
 
 const HEADER_LENGTH: usize = 5;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Frame {
     pub kind: FrameKind,
     pub connection: u32,
