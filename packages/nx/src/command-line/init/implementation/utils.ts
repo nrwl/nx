@@ -29,6 +29,10 @@ import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { recordInitWrite } from './format';
 import { printSuccessMessage } from '../../../nx-cloud/generators/connect-to-nx-cloud/connect-to-nx-cloud';
 import { connectWorkspaceToCloud } from '../../nx-cloud/connect/connect-to-nx-cloud';
+import {
+  isNxCloudLoginError,
+  printNxCloudLoginError,
+} from '../../../nx-cloud/utilities/nx-cloud-login-error';
 import { deduceDefaultBase } from './deduce-default-base';
 
 export function createNxJsonFile(
@@ -407,11 +411,21 @@ export async function initCloud(
     | 'nx-init-nest'
     | 'nx-init-npm-repo'
     | 'nx-init-turborepo'
-) {
-  const token = await connectWorkspaceToCloud({
-    installationSource,
-  });
+): Promise<boolean> {
+  let token: string | null;
+  try {
+    token = await connectWorkspaceToCloud({
+      installationSource,
+    });
+  } catch (e) {
+    if (!isNxCloudLoginError(e)) {
+      throw e;
+    }
+    printNxCloudLoginError(e, 'warn');
+    return false;
+  }
   await printSuccessMessage(token, installationSource);
+  return true;
 }
 
 export function addVsCodeRecommendedExtensions(

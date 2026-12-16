@@ -4,6 +4,12 @@ import {
   resolveTemplateShorthand,
 } from './create-workspace';
 import { downloadTemplate } from './utils/template/download-template';
+import {
+  connectToNxCloudForTemplate,
+  createNxCloudOnboardingUrl,
+  openCloudSetupUrl,
+  readNxCloudToken,
+} from './utils/nx/nx-cloud';
 import type { Mock } from 'vitest';
 import {
   existsSync,
@@ -28,6 +34,14 @@ vi.mock('./utils/child-process-utils', () => ({
 vi.mock('./utils/ai/ai-output', () => ({
   isAiAgent: () => true,
   logProgress: () => undefined,
+}));
+
+vi.mock('./utils/nx/nx-cloud', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./utils/nx/nx-cloud')>()),
+  connectToNxCloudForTemplate: vi.fn(),
+  readNxCloudToken: vi.fn(),
+  createNxCloudOnboardingUrl: vi.fn(),
+  openCloudSetupUrl: vi.fn(),
 }));
 
 describe('createWorkspace - template flow', () => {
@@ -112,6 +126,67 @@ describe('createWorkspace - template flow', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe('createWorkspace - template flow when Nx Cloud requires a login', () => {
+  const originalNxCloudApi = process.env.NX_CLOUD_API;
+  const originalNrwlApi = process.env.NRWL_API;
+  let root: string;
+
+  beforeEach(() => {
+    delete process.env.NX_CLOUD_API;
+    delete process.env.NRWL_API;
+    vi.clearAllMocks();
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'cnw-login-')));
+    (downloadTemplate as Mock).mockImplementation(
+      async (_template: string, directory: string) => {
+        writeTemplateFile(
+          join(directory, 'package.json'),
+          '{"name":"example"}\n'
+        );
+        writeTemplateFile(
+          join(directory, 'nx.json'),
+          '{"nxCloudUrl":"https://eu.nx.app"}\n'
+        );
+        writeTemplateFile(
+          join(directory, 'README.md'),
+          '# workspace\n<!-- BEGIN: nx-cloud -->\nCloud section\n<!-- END: nx-cloud -->\n'
+        );
+      }
+    );
+  });
+
+  afterEach(() => {
+    restoreEnv('NX_CLOUD_API', originalNxCloudApi);
+    restoreEnv('NRWL_API', originalNrwlApi);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('should finish with login steps when the connect fails with NX_CLOUD_LOGIN_REQUIRED', async () => {
+    (connectToNxCloudForTemplate as Mock).mockRejectedValue(
+      Object.assign(new Error('x'), {
+        code: 'NX_CLOUD_LOGIN_REQUIRED',
+        nxCloudUrl: 'https://eu.nx.app',
+      })
+    );
+
+    expectLoginRequired(await createTemplateWorkspace(root));
+  });
+
+  it('should finish with login steps when the connect fails with a 401', async () => {
+    (connectToNxCloudForTemplate as Mock).mockRejectedValue(
+      Object.assign(new Error('Unauthorized'), { status: 401 })
+    );
+
+    expectLoginRequired(await createTemplateWorkspace(root));
+  });
+
+  it('should rethrow other connect errors', async () => {
+    const error = new Error('boom');
+    (connectToNxCloudForTemplate as Mock).mockRejectedValue(error);
+
+    await expect(createTemplateWorkspace(root)).rejects.toBe(error);
   });
 });
 
@@ -260,6 +335,41 @@ async function scaffoldTemplate(
   }
 
   return { root, workspace: join(root, 'example') };
+}
+
+function createTemplateWorkspace(root: string) {
+  return createWorkspace(undefined, {
+    template: 'nrwl/empty-template',
+    name: 'example',
+    workingDir: root,
+    packageManager: 'npm',
+    nxCloud: 'yes',
+    skipGit: true,
+  } as any);
+}
+
+function expectLoginRequired(
+  result: Awaited<ReturnType<typeof createWorkspace>>
+): void {
+  expect(result.nxCloudLoginRequired).toBe(true);
+  const readme = readFileSync(join(result.directory, 'README.md'), 'utf-8');
+  expect(readme).toContain('Cloud section');
+  expect(readme).not.toContain('nx-cloud -->');
+  expect(result.nxCloudInfo).toContain('npx nx@latest login https://eu.nx.app');
+  expect(result.nxCloudError).toContain(
+    'npx nx@latest login https://eu.nx.app'
+  );
+  expect(readNxCloudToken).not.toHaveBeenCalled();
+  expect(createNxCloudOnboardingUrl).not.toHaveBeenCalled();
+  expect(openCloudSetupUrl).not.toHaveBeenCalled();
+}
+
+function restoreEnv(key: string, value: string | undefined): void {
+  if (value === undefined) {
+    delete process.env[key];
+  } else {
+    process.env[key] = value;
+  }
 }
 
 function writeTemplateFile(path: string, contents: string): void {

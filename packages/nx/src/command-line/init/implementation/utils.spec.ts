@@ -2,6 +2,19 @@ vi.mock('./deduce-default-base', () => ({
   deduceDefaultBase: vi.fn(() => 'main'),
 }));
 vi.mock('child_process');
+vi.mock('../../nx-cloud/connect/connect-to-nx-cloud', async () => ({
+  ...(await vi.importActual('../../nx-cloud/connect/connect-to-nx-cloud')),
+  connectWorkspaceToCloud: vi.fn(),
+}));
+vi.mock(
+  '../../../nx-cloud/generators/connect-to-nx-cloud/connect-to-nx-cloud',
+  async () => ({
+    ...(await vi.importActual(
+      '../../../nx-cloud/generators/connect-to-nx-cloud/connect-to-nx-cloud'
+    )),
+    printSuccessMessage: vi.fn(),
+  })
+);
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
@@ -11,11 +24,16 @@ import * as packageManager from '../../../utils/package-manager';
 import { NxJsonConfiguration, TargetDefaults } from '../../../config/nx-json';
 import { readJsonFile, writeJsonFile } from '../../../utils/fileutils';
 import { nxVersion } from '../../../utils/versions';
+import { output } from '../../../utils/output';
+import { createNxCloudLoginRequiredError } from '../../../nx-cloud/utilities/nx-cloud-login-error';
+import { printSuccessMessage } from '../../../nx-cloud/generators/connect-to-nx-cloud/connect-to-nx-cloud';
+import { connectWorkspaceToCloud } from '../../nx-cloud/connect/connect-to-nx-cloud';
 import {
   addDepsToPackageJson,
   createNxJsonFile,
   createNxJsonFromTurboJson,
   extractErrorName,
+  initCloud,
   markPackageJsonAsNxProject,
   markRootPackageJsonAsNxProjectLegacy,
   readErrorStderr,
@@ -25,6 +43,52 @@ import {
 } from './utils';
 
 describe('utils', () => {
+  describe('initCloud', () => {
+    const mockConnectWorkspaceToCloud = vi.mocked(connectWorkspaceToCloud);
+    const mockPrintSuccessMessage = vi.mocked(printSuccessMessage);
+
+    beforeEach(() => {
+      mockConnectWorkspaceToCloud.mockReset();
+      mockPrintSuccessMessage.mockReset();
+    });
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it('prints the success message with the new token', async () => {
+      mockConnectWorkspaceToCloud.mockResolvedValueOnce('token-123');
+
+      await expect(initCloud('nx-init')).resolves.toBe(true);
+
+      expect(mockPrintSuccessMessage).toHaveBeenCalledWith(
+        'token-123',
+        'nx-init'
+      );
+    });
+
+    it('warns and skips the success message when login is required', async () => {
+      const error = createNxCloudLoginRequiredError(
+        'https://cloud.example.com',
+        'npx nx@latest connect'
+      );
+      mockConnectWorkspaceToCloud.mockRejectedValueOnce(error);
+      const warn = vi.spyOn(output, 'warn').mockImplementation(() => {});
+
+      await expect(initCloud('nx-init')).resolves.toBe(false);
+
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({ title: error.title })
+      );
+      expect(mockPrintSuccessMessage).not.toHaveBeenCalled();
+    });
+
+    it('rethrows errors that are not login errors', async () => {
+      mockConnectWorkspaceToCloud.mockRejectedValueOnce(new Error('boom'));
+
+      await expect(initCloud('nx-init')).rejects.toThrow('boom');
+      expect(mockPrintSuccessMessage).not.toHaveBeenCalled();
+    });
+  });
+
   describe('runInstall', () => {
     afterEach(() => vi.restoreAllMocks());
 

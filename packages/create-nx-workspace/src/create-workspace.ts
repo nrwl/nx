@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'path';
+import { join, relative } from 'path';
 import { createEmptyWorkspace } from './create-empty-workspace';
 import { createPreset } from './create-preset';
 import { createSandbox } from './create-sandbox';
@@ -16,7 +16,11 @@ import {
   connectToNxCloudForTemplate,
   createNxCloudOnboardingUrl,
   getNxCloudInfo,
+  getNxCloudLoginRequired,
+  getNxCloudLoginRequiredInfo,
+  getNxCloudLoginRequiredMessage,
   getSkippedNxCloudInfo,
+  NxCloudLoginRequired,
   openCloudSetupUrl,
   readNxCloudToken,
 } from './utils/nx/nx-cloud';
@@ -82,6 +86,7 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
   process.env.NX_SKIP_FORMAT = 'true';
 
   let directory: string;
+  let nxCloudLoginRequired: NxCloudLoginRequired | null = null;
 
   if (options.template) {
     // Resolve shorthand template names to full GitHub org/repo format
@@ -181,11 +186,18 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
 
     // Connect to Nx Cloud for template flow
     if (nxCloud !== 'skip' && !options.skipCloudConnect) {
-      await connectToNxCloudForTemplate(
-        directory,
-        'create-nx-workspace',
-        useGitHub
-      );
+      try {
+        await connectToNxCloudForTemplate(
+          directory,
+          'create-nx-workspace',
+          useGitHub
+        );
+      } catch (e) {
+        nxCloudLoginRequired = getNxCloudLoginRequired(e, directory);
+        if (!nxCloudLoginRequired) {
+          throw e;
+        }
+      }
     }
   } else {
     // Preset flow - existing behavior
@@ -362,7 +374,26 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
   let connectUrl: string | undefined;
   let nxCloudInfo: string | undefined;
 
-  if (nxCloud !== 'skip') {
+  let nxCloudError: string | undefined;
+  if (nxCloudLoginRequired) {
+    // Nothing was connected, so the README loses its connect markers as for
+    // a skipped connection, and the login steps print last.
+    const readmeUpdated = addConnectUrlToReadme(directory, undefined);
+    if (readmeUpdated && !skipGit && commit) {
+      const alreadyPushed = pushedToVcs === VcsPushStatus.PushedToVcs;
+      await amendOrCommitReadme(directory, alreadyPushed);
+    }
+    const workspacePath = relative(process.cwd(), directory);
+    nxCloudInfo = getNxCloudLoginRequiredInfo(
+      nxCloudLoginRequired,
+      workspacePath
+    );
+    const { title, bodyLines } = getNxCloudLoginRequiredMessage(
+      nxCloudLoginRequired,
+      workspacePath
+    );
+    nxCloudError = [title, ...bodyLines].join('\n');
+  } else if (nxCloud !== 'skip') {
     // "Yes" or "Maybe later" — generate URL, update README, show banner
     const aiModeForCloud = isAiAgent();
     if (aiModeForCloud) {
@@ -422,6 +453,8 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
     pushedToVcs,
     pushFailReason,
     connectUrl,
+    nxCloudLoginRequired: !!nxCloudLoginRequired,
+    nxCloudError,
   };
 }
 

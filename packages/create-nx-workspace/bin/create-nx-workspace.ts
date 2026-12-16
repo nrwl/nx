@@ -454,6 +454,7 @@ async function main(parsedArgs: yargs.Arguments<Arguments>) {
       template: chosenTemplate ?? '',
       preset: chosenPreset ?? '',
       connectUrl: workspaceInfo.connectUrl ?? '',
+      nxCloudLoginRequired: workspaceInfo.nxCloudLoginRequired,
       nodeVersion: process.versions.node,
       packageManager: packageManager ?? '',
       aiAgent: aiMode,
@@ -468,6 +469,7 @@ async function main(parsedArgs: yargs.Arguments<Arguments>) {
       template: chosenTemplate,
       preset: chosenPreset,
       nxCloudConnectUrl: workspaceInfo.connectUrl,
+      nxCloudError: workspaceInfo.nxCloudError,
     });
     writeAiOutput(successResult);
   } else if (parsedArgs.nxCloud && workspaceInfo.nxCloudInfo) {
