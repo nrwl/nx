@@ -1,7 +1,7 @@
 //! Hashing tasks, in Rust or through the host
 
 use super::*;
-use crate::native::tasks::orchestrator::hashing::DetailsRow;
+use crate::native::tasks::hashing::task_hashing::DetailsRow;
 
 impl Orchestrator {
     /// Scheduled tasks with no hash yet whose dependencies have all completed

@@ -1,13 +1,13 @@
 use crate::native::project_graph::types::ProjectGraph;
-use crate::native::tasks::dep_outputs::collect_continuous_dependencies;
-use crate::native::tasks::hashers::OnceCache;
-use crate::native::tasks::inputs::get_inputs;
-use crate::native::tasks::plan_memo::PlanMemo;
+use crate::native::tasks::hashing::dep_outputs::collect_continuous_dependencies;
+use crate::native::tasks::hashing::hashers::OnceCache;
+use crate::native::tasks::hashing::inputs::get_inputs;
+use crate::native::tasks::hashing::plan_memo::PlanMemo;
+use crate::native::tasks::hashing::ultracache_eligibility::{
+    self, EligibilityInputs, UltracacheEligibilityOptions,
+};
 use crate::native::tasks::types::{
     ALWAYS_ON_WORKSPACE_FILES, HashInstruction, HashPlans, InstructionPool, TaskGraph,
-};
-use crate::native::tasks::ultracache_eligibility::{
-    self, EligibilityInputs, UltracacheEligibilityOptions,
 };
 use crate::native::types::NxJson;
 use crate::native::ultracache::UltracacheConfigurations;

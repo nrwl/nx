@@ -12,7 +12,7 @@ use std::sync::{Arc, OnceLock};
 
 use crate::native::project_graph::types::ProjectGraph;
 use crate::native::project_graph::utils::{create_project_root_mappings, find_project_for_path};
-use crate::native::tasks::hashers::{OnceCache, file_kind};
+use crate::native::tasks::hashing::hashers::{OnceCache, file_kind};
 use crate::native::tasks::types::JsonFileSetInput;
 use crate::native::utils::command::create_command;
 use crate::native::utils::json_diff::{MODIFIED, Ordered, json_changes, parse_ordered};

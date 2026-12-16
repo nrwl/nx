@@ -10,7 +10,6 @@ use futures::{FutureExt, TryFutureExt};
 use serde_json::{Value, json};
 
 use super::command_planning::{ForkPlan, TaskPlan};
-use super::hashing::{DetailsRow, PartialHash, TaskHashing};
 use super::host::{BatchEnd, BatchFork, Display, Host, JsHandle, TaskResult, TaskStatus};
 use super::launcher::cannot_run_message;
 use super::output::{Entry, test_colors};
@@ -23,6 +22,7 @@ use crate::native::db::initialize::initialize_db;
 use crate::native::project_graph::types::{ProjectGraph, Target};
 use crate::native::tasks::graph::IndexedTaskGraph;
 use crate::native::tasks::graph::{PerTask, TaskIdx};
+use crate::native::tasks::hashing::task_hashing::{DetailsRow, PartialHash, TaskHashing};
 use crate::native::tasks::readiness::ready_when::{self, ReadyWhen};
 use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
 use crate::native::tasks::task_history::test_history;

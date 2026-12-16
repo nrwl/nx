@@ -415,7 +415,7 @@ impl InstructionPool {
 /// them. This is what crosses from the HashPlanner to the TaskHasher.
 pub struct HashPlans {
     pub pool: Arc<InstructionPool>,
-    pub plans: HashMap<String, super::plan::Plan>,
+    pub plans: HashMap<String, super::hashing::plan::Plan>,
     /// Tasks the up-front batch leaves out: they read a dependent task's
     /// outputs, the directory a disk-backed fileset of theirs reads from
     /// contains, or sits inside, an output a task they depend on declares, or

@@ -1,7 +1,7 @@
 //! A union of interned instructions. A dependency node owns its local ids and
 //! references its direct children. Filtering a whole class of inputs (for
 //! example, replacing declared files with observed reads) changes only the view.
-use super::types::{InstructionPool, flag};
+use super::super::types::{InstructionPool, flag};
 use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 
 pub(crate) mod kind {
@@ -279,7 +279,7 @@ impl InstructionIdSet {
 
 #[cfg(test)]
 mod tests {
-    use super::super::types::HashInstruction;
+    use super::super::super::types::HashInstruction;
     use super::*;
 
     #[test]

@@ -1,7 +1,7 @@
 //! Recorded glob roots, project ownership and exclusions shared by one planning batch.
+use super::super::types::{HashInstruction, InstructionPool};
 use super::hash_planner::{ALWAYS_ON_FILES, overlaps_any, walk_root};
 use super::hashers::{parse_group, scope_roots};
-use super::types::{HashInstruction, InstructionPool};
 use super::ultracache_eligibility::UltracacheTask;
 use crate::native::glob::{expand_literal_braces, normalize_glob};
 use crate::native::utils::path::parent_dirs;

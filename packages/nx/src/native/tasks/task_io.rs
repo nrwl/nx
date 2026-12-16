@@ -11,7 +11,7 @@ use napi::bindgen_prelude::{Function, FunctionRef, ToNapiValue};
 use napi::threadsafe_function::ThreadsafeFunction;
 use napi::{Env, Result};
 
-use crate::native::tasks::task_hasher::HashInputs;
+use crate::native::tasks::hashing::task_hasher::HashInputs;
 
 /// The pid of a task's main process, not of the processes it spawns
 #[napi(object)]

@@ -409,7 +409,7 @@ mod tests {
     #[test]
     fn a_named_input_of_only_negations_selects_the_task_and_its_dependents() {
         use crate::native::project_graph::types::{Project, ProjectGraph, Target};
-        use crate::native::tasks::hash_planner::HashPlanner;
+        use crate::native::tasks::hashing::hash_planner::HashPlanner;
         use crate::native::types::NxJson;
         use napi::bindgen_prelude::{Either9, External};
         use std::collections::HashMap;

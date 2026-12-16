@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::native::cache::expand_outputs::match_output_path_refs;
 use crate::native::glob::expand_literal_braces;
-use crate::native::tasks::hash_planner::walk_root;
-use crate::native::tasks::hashers::{parse_group, validate_files_glob};
+use crate::native::tasks::hashing::hash_planner::walk_root;
+use crate::native::tasks::hashing::hashers::{parse_group, validate_files_glob};
 use crate::native::tasks::types::{TaskGraph, TaskUltracacheSettings, UltracacheMode};
 use crate::native::ultracache::Entries;
 use crate::native::ultracache::set::SharedInputs;

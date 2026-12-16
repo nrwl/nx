@@ -12,7 +12,7 @@ use super::plan_ids::referenced_ids;
 use crate::native::affected::project_paths::ProjectRoots;
 use crate::native::glob::{build_glob_set, normalize_glob, partition_glob};
 use crate::native::project_graph::types::{ExternalNode, ProjectGraph};
-use crate::native::tasks::hashers::{FileSet, ScopedMatcher, globs_from_workspace_globs};
+use crate::native::tasks::hashing::hashers::{FileSet, ScopedMatcher, globs_from_workspace_globs};
 use crate::native::tasks::types::{HashInstruction, HashPlans, JsonFileSetInput};
 use crate::native::utils::path::normalize_js_path;
 
@@ -1218,7 +1218,7 @@ mod tests {
         let id = pool.intern(HashInstruction::WorkspaceFileSet(strings(&[
             "{workspaceRoot}/x.txt",
         ])));
-        let plan = crate::native::tasks::plan::Plan::from_ids([id], &pool);
+        let plan = crate::native::tasks::hashing::plan::Plan::from_ids([id], &pool);
         let p = HashPlans {
             pool,
             plans: HashMap::from([

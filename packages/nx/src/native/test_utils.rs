@@ -65,7 +65,7 @@ pub(crate) fn hash_plans(entries: &[(&str, Vec<HashInstruction>)]) -> HashPlans 
                 let ids = instructions.iter().map(|i| pool.intern(i.clone()));
                 (
                     task.to_string(),
-                    crate::native::tasks::plan::Plan::from_ids(ids, &pool),
+                    crate::native::tasks::hashing::plan::Plan::from_ids(ids, &pool),
                 )
             })
             .collect(),
