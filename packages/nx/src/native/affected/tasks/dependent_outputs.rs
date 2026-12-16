@@ -14,7 +14,7 @@ use tracing::{debug, trace};
 use super::dependency_closure::walk_dependencies;
 use super::plan_ids::referenced_ids;
 use crate::native::glob::{normalize_glob, parse_glob, partition_glob};
-use crate::native::tasks::hashers::{Positive, ProjectScope};
+use crate::native::tasks::hashing::hashers::{Positive, ProjectScope};
 use crate::native::tasks::types::{HashInstruction, HashPlans, TaskGraph};
 
 /// Consumer task id -> the upstream task ids whose declared outputs it reads.
@@ -65,8 +65,8 @@ fn producers_by_consumer(
                 consumer,
                 &plan
                     .only(
-                        crate::native::tasks::plan::kind::DISK
-                            | crate::native::tasks::plan::kind::OUTPUT,
+                        crate::native::tasks::hashing::plan::kind::DISK
+                            | crate::native::tasks::hashing::plan::kind::OUTPUT,
                     )
                     .ids(),
                 reads,
@@ -554,7 +554,7 @@ mod tests {
     #[test]
     fn a_planned_task_output_still_names_its_producer() {
         use crate::native::project_graph::types::{Project, ProjectGraph, Target};
-        use crate::native::tasks::hash_planner::HashPlanner;
+        use crate::native::tasks::hashing::hash_planner::HashPlanner;
         use crate::native::types::{DepsOutputsInput, NxJson};
         use napi::bindgen_prelude::{Either9, External};
 

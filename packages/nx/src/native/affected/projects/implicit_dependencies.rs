@@ -6,7 +6,7 @@ use tracing::trace;
 use super::locators::all_project_names;
 use crate::native::glob::normalize_glob;
 use crate::native::project_graph::types::{Project, ProjectGraph, Target};
-use crate::native::tasks::hashers::FileSet;
+use crate::native::tasks::hashing::hashers::FileSet;
 use crate::native::types::{JsInputs, NxJson};
 
 /// What a matched implicit pattern marks affected.

@@ -167,7 +167,7 @@ mod tests {
     // so this is what stops them drifting apart.
     #[test]
     fn a_directory_entry_means_the_same_on_both_roads() {
-        use crate::native::tasks::hashers::disk_expansion::tests::expand_files;
+        use crate::native::tasks::hashing::hashers::disk_expansion::tests::expand_files;
         use assert_fs::TempDir;
         use assert_fs::prelude::*;
 

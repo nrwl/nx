@@ -1,9 +1,13 @@
 use crate::native::glob::escape_glob_literal;
 use crate::native::project_graph::types::ProjectGraph;
-use crate::native::tasks::dep_outputs::get_dep_output;
-use crate::native::tasks::hashers::{OnceCache, parse_group, scope_roots, validate_files_globs};
-use crate::native::tasks::inputs::{SplitInputs, expand_single_project_inputs, get_named_inputs};
-use crate::native::tasks::plan::{Plan, PlanBuilder};
+use crate::native::tasks::hashing::dep_outputs::get_dep_output;
+use crate::native::tasks::hashing::hashers::{
+    OnceCache, parse_group, scope_roots, validate_files_globs,
+};
+use crate::native::tasks::hashing::inputs::{
+    SplitInputs, expand_single_project_inputs, get_named_inputs,
+};
+use crate::native::tasks::hashing::plan::{Plan, PlanBuilder};
 use crate::native::tasks::types::{CwdMode, HashInstruction, JsonFileSetInput, Task, TaskGraph};
 use crate::native::tasks::utils;
 use crate::native::types::Input;
@@ -692,7 +696,7 @@ pub(super) fn find_external_dependency_node_names<'a>(
 mod tests {
     use super::*;
     use crate::native::project_graph::types::{ExternalNode, Project, Target};
-    use crate::native::tasks::hashers::FileSet;
+    use crate::native::tasks::hashing::hashers::FileSet;
     use crate::native::types::NxJson;
     use napi::bindgen_prelude::External;
 
@@ -1157,7 +1161,7 @@ mod nested_project_tests {
 
     #[test]
     fn a_recording_hashes_a_nested_project_only_through_its_own_globs() {
-        use crate::native::tasks::hashers::{Source, expand_globs};
+        use crate::native::tasks::hashing::hashers::{Source, expand_globs};
         use crate::native::test_utils::ultracache_configurations;
         use assert_fs::TempDir;
         use assert_fs::prelude::*;

@@ -41,7 +41,7 @@ pub(crate) struct DiskBatch {
 
 /// The distinct disk-backed groups `plans` hash.
 fn disk_groups(plans: &HashPlans) -> Vec<u32> {
-    use crate::native::tasks::plan::{Plan, kind};
+    use crate::native::tasks::hashing::plan::{Plan, kind};
     let disk: Vec<_> = plans
         .plans
         .values()
@@ -144,7 +144,7 @@ impl DiskBatch {
         let preparation = timer.elapsed().as_secs_f64();
         let listing = index.listing(workspace, roots.clone(), tracked_literals)?;
         let counts = &listing.counts;
-        tracing::debug!(target: "nx::native::tasks::task_hasher",
+        tracing::debug!(target: "nx::native::tasks::hashing::task_hasher",
             "disk listing: {} roots, {} directory reads, {} files in {:.3}s (+ {:.3}s setup)",
             counts.requested_roots, counts.read_dir_calls, counts.files,
             counts.scan_seconds, preparation);
@@ -435,7 +435,7 @@ mod tests {
 
     #[test]
     fn large_disk_groups_read_cold_files_in_parallel_and_share_results() -> Result<()> {
-        use crate::native::tasks::hashers::fold_file_hashes;
+        use crate::native::tasks::hashing::hashers::fold_file_hashes;
         use crate::native::test_utils::hash_plans;
         use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
         use std::time::Duration;
@@ -614,7 +614,7 @@ mod tests {
 
     #[test]
     fn shared_ids_match_independent_hash_and_paths_for_learned_and_declared_groups() -> Result<()> {
-        use crate::native::tasks::hashers::hash_files;
+        use crate::native::tasks::hashing::hashers::hash_files;
         use crate::native::workspace::ignored_index::RunStage;
         let temp = TempDir::new()?;
         let root = temp.path();

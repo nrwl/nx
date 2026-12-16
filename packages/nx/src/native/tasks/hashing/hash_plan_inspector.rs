@@ -1,9 +1,9 @@
-use crate::native::tasks::hashers::{
+use crate::native::tasks::hashing::hashers::{
     ProjectFileIndicesCache, WorkspaceFileIndex, collect_json_input_files,
     collect_project_file_paths_cached, collect_workspace_file_paths, expand_globs,
     resolve_task_output_files,
 };
-use crate::native::tasks::task_hasher::{HashInputs, HashInputsBuilder};
+use crate::native::tasks::hashing::task_hasher::{HashInputs, HashInputsBuilder};
 use crate::native::tasks::types::{HashInstruction, HashPlans};
 use crate::native::types::FileData;
 use crate::native::workspace::ignored_index::IgnoredIndexReader;

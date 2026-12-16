@@ -9,8 +9,8 @@ use crate::native::daemon::messages::{
 use crate::native::ipc::value::DaemonValue;
 pub use crate::native::tasks::details::HashedTask as DetailsRow;
 use crate::native::tasks::details::TaskDetails;
-use crate::native::tasks::hash_planner::HashPlanner;
-use crate::native::tasks::task_hasher::{HashDetails, HashInputs, TaskHasher};
+use crate::native::tasks::hashing::hash_planner::HashPlanner;
+use crate::native::tasks::hashing::task_hasher::{HashDetails, HashInputs, TaskHasher};
 use crate::native::tasks::types::TaskGraph;
 use crate::native::ultracache::UltracacheConfigurations;
 

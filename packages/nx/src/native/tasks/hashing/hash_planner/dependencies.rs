@@ -1,6 +1,6 @@
-use crate::native::tasks::hashers::OnceCache;
-use crate::native::tasks::inputs::get_inputs_for_dependency_group;
-use crate::native::tasks::plan::{Plan, PlanBuilder};
+use crate::native::tasks::hashing::hashers::OnceCache;
+use crate::native::tasks::hashing::inputs::get_inputs_for_dependency_group;
+use crate::native::tasks::hashing::plan::{Plan, PlanBuilder};
 use crate::native::tasks::types::{HashInstruction, Task, TaskGraph};
 use crate::native::types::Input;
 use std::collections::HashMap;
@@ -647,7 +647,7 @@ fn propagates_unchanged(before: &Input, after: &Input) -> bool {
 mod tests {
     use super::*;
     use crate::native::project_graph::types::{ExternalNode, Project, ProjectGraph, Target};
-    use crate::native::tasks::plan::InstructionIdSet;
+    use crate::native::tasks::hashing::plan::InstructionIdSet;
     use crate::native::test_utils::edges_to;
     use crate::native::types::NxJson;
     use napi::bindgen_prelude::External;

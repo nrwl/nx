@@ -8,7 +8,6 @@ mod command_planning;
 mod completion;
 mod continuous;
 mod hash_tasks;
-pub mod hashing;
 pub mod host;
 mod launcher;
 mod napi;
@@ -23,6 +22,7 @@ mod task_rows;
 mod tests;
 
 use super::graph::{EdgeKind, IndexedTaskGraph, PerTask, TaskIdx};
+use super::hashing::task_hashing::TaskHashing;
 use super::life_cycles::{CommandEnd, EndedTask, now_ms};
 use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
 use crate::native::cache::cache::{
@@ -56,7 +56,6 @@ pub use continuous::{
 };
 use futures::future::{LocalBoxFuture, Shared, join_all};
 use futures::{FutureExt, StreamExt, TryStreamExt};
-use hashing::TaskHashing;
 use host::{
     CachedTask, HashedTask, Host, HostCalls, JsHandle, PostRun, PrintedTask, RemoteCacheKind,
     StatusUpdate, TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,

@@ -1,6 +1,6 @@
 use crate::native::glob::{normalize_glob, partition_glob};
-use crate::native::tasks::hashers::{Positive, ProjectScope};
-use crate::native::tasks::plan::{Plan, kind};
+use crate::native::tasks::hashing::hashers::{Positive, ProjectScope};
+use crate::native::tasks::hashing::plan::{Plan, kind};
 use crate::native::tasks::types::{HashInstruction, InstructionPool, TaskGraph};
 use crate::native::utils::path::parent_dirs;
 use dashmap::DashMap;

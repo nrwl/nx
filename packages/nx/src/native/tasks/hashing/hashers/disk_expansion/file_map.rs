@@ -206,7 +206,7 @@ mod tests {
     // corpus records, alone and with its neighbour negated beside it.
     #[test]
     fn entries_name_what_one_glob_set_over_the_fileset_named() {
-        let corpus: Vec<&str> = include_str!("../../../glob/fixtures/glob_corpus.txt")
+        let corpus: Vec<&str> = include_str!("../../../../glob/fixtures/glob_corpus.txt")
             .lines()
             .collect();
         let mut filesets: Vec<Vec<String>> = Vec::new();

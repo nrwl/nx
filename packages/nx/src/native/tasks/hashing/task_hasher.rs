@@ -14,10 +14,10 @@ use crate::native::{
 };
 use crate::native::{
     project_graph::utils::ProjectRootMappings,
-    tasks::hashers::{TrackedScopes, hash_cwd, hash_env, hash_runtime},
+    tasks::hashing::hashers::{TrackedScopes, hash_cwd, hash_env, hash_runtime},
 };
 use crate::native::{
-    tasks::hashers::{
+    tasks::hashing::hashers::{
         DiskBatch, FilesExpansion, FilesExpansionCache, FolderStateCache, JsonHashResult,
         ProjectFileIndicesCache, ProjectFileSetCache, Source, TrackedBatch, WorkspaceFileIndex,
         WorkspaceFileIndicesCache, WorkspaceFileSetCache, collect_project_file_paths_cached,
@@ -1915,7 +1915,7 @@ mod tests {
 
     #[test]
     fn batched_hashes_and_inputs_observe_each_runs_file_policy() -> anyhow::Result<()> {
-        use crate::native::tasks::hashers::{hash_project_files, hash_workspace_files};
+        use crate::native::tasks::hashing::hashers::{hash_project_files, hash_workspace_files};
         use crate::native::test_utils::hash_plans;
         use std::collections::BTreeSet;
         let temp = assert_fs::TempDir::new()?;
@@ -2573,7 +2573,7 @@ mod tests {
 
     #[test]
     fn repeated_hash_plans_for_reuses_only_needed_tracked_indices() -> anyhow::Result<()> {
-        use crate::native::tasks::hashers::hash_project_files;
+        use crate::native::tasks::hashing::hashers::hash_project_files;
         use crate::native::test_utils::hash_plans;
 
         let temp = assert_fs::TempDir::new()?;

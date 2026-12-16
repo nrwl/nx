@@ -1929,7 +1929,7 @@ async fn the_trace_log_leaves_out_the_env_plugins_inject_before_tasks() {
 #[tokio::test]
 async fn the_task_orchestrator_hashes_through_the_daemon_as_daemon_based_task_hasher_does() {
     use crate::native::tasks::details::TaskDetails;
-    use crate::native::tasks::orchestrator::hashing::{DaemonHasher, TaskHashing};
+    use crate::native::tasks::hashing::task_hashing::{DaemonHasher, TaskHashing};
     let fake = Fake::new();
     let (requests, record) = received();
     let server = fake.serve(vec![Box::new(move |s| {

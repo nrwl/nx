@@ -1,8 +1,8 @@
 use crate::native::glob::{NxGlobSet, NxGlobSetBuilder};
-use crate::native::tasks::plan::{Plan, PlanBuilder, kind};
-use crate::native::tasks::recorded_globs::RecordedGlobs;
+use crate::native::tasks::hashing::plan::{Plan, PlanBuilder, kind};
+use crate::native::tasks::hashing::recorded_globs::RecordedGlobs;
+use crate::native::tasks::hashing::ultracache_eligibility::{self, UltracacheTask};
 use crate::native::tasks::types::{HashInstruction, InstructionPool, Task, TaskGraph};
-use crate::native::tasks::ultracache_eligibility::{self, UltracacheTask};
 use crate::native::types::Input;
 use std::sync::OnceLock;
 

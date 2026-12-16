@@ -1,5 +1,5 @@
 ---
-source: packages/nx/src/native/tasks/hashers/fileset_characterization.rs
+source: packages/nx/src/native/tasks/hashing/hashers/fileset_characterization.rs
 expression: report
 ---
 x ["libs/x/**/*"]

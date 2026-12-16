@@ -22,8 +22,8 @@ use crate::native::db::connection::NxDbConnection;
 use crate::native::ipc::value::DaemonValue;
 use crate::native::project_graph::types::ProjectGraph;
 use crate::native::tasks::details::TaskDetails;
-use crate::native::tasks::hash_planner::HashPlanner;
-use crate::native::tasks::task_hasher::TaskHasher;
+use crate::native::tasks::hashing::hash_planner::HashPlanner;
+use crate::native::tasks::hashing::task_hasher::TaskHasher;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::task_io::{
     self, TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate, ThreadedSubscribers,
@@ -34,7 +34,6 @@ use crate::native::ultracache::UltracacheConfigurations;
 use crate::native::utils::socket_path::forked_process_socket_path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::hashing::{DaemonHasher, NativeHasher, TaskHashing};
 use super::host::{Display, Host, JsHandle, OrchestratorTaskResult};
 use super::output::dynamic::{DynamicOutput, DynamicOutputOptions, DynamicTask};
 use super::output::static_output::{TerminalOutput, TerminalOutputOptions, TerminalTask};
@@ -46,6 +45,7 @@ use super::{
     ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskRows, kill_live_pids,
 };
 use crate::native::tasks::graph::{IndexedTaskGraph, PerTask};
+use crate::native::tasks::hashing::task_hashing::{DaemonHasher, NativeHasher, TaskHashing};
 use crate::native::tasks::life_cycles::{
     CommandEnd, LifeCycleSet, LifeCyclesOptions, PerformanceEnv, PerformanceSummary,
 };
