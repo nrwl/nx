@@ -846,3 +846,84 @@ async fn answers_plugin_requests_from_the_plugins_the_graph_loaded() {
 
     stop(daemon, &mut stream).await;
 }
+
+async fn next_push(watcher: &mut Stream) -> Value {
+    let frame = tokio::time::timeout(Duration::from_secs(10), read_frame(watcher, None))
+        .await
+        .expect("the watcher was told")
+        .unwrap()
+        .unwrap();
+    serde_json::from_slice(&frame).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn watches_files_for_nx_watch_in_rust() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("nx.json"), "{}").unwrap();
+    for (name, project) in [
+        ("a", r#"{"name": "a", "implicitDependencies": ["b"]}"#),
+        ("b", r#"{"name": "b"}"#),
+        ("c", r#"{"name": "c"}"#),
+    ] {
+        std::fs::create_dir_all(root.path().join("libs").join(name)).unwrap();
+        std::fs::write(
+            root.path().join(format!("libs/{name}/project.json")),
+            project,
+        )
+        .unwrap();
+    }
+    let daemon = start_graph_daemon(root, Default::default());
+    let mut stream = daemon.connect().await;
+    ask(&mut stream, json!({"type": "REQUEST_PROJECT_GRAPH"})).await;
+
+    let mut rejected = daemon.connect().await;
+    let reply = ask(
+        &mut rejected,
+        json!({
+            "type": "REGISTER_FILE_WATCHER",
+            "registrationId": "bad",
+            "config": {"watchProjects": "all", "includeFiles": ["!*.ts"]},
+        }),
+    )
+    .await;
+    assert_eq!(reply["type"], "FILE_WATCHER_REGISTRATION_FAILED", "{reply}");
+
+    let mut watcher = daemon.connect().await;
+    let reply = ask(
+        &mut watcher,
+        json!({
+            "type": "REGISTER_FILE_WATCHER",
+            "registrationId": "w",
+            "config": {
+                "watchProjects": ["a"],
+                "includeDependencies": true,
+                "includeFiles": ["**/*.ts"],
+            },
+        }),
+    )
+    .await;
+    assert_eq!(
+        reply,
+        json!({"type": "FILE_WATCHER_REGISTERED", "registrationId": "w"})
+    );
+
+    // A dependency of a watched project counts; an unwatched project does not.
+    std::fs::create_dir_all(daemon.root.path().join("libs/c/src")).unwrap();
+    std::fs::write(daemon.root.path().join("libs/c/src/x.ts"), "").unwrap();
+    std::fs::create_dir_all(daemon.root.path().join("libs/b/src")).unwrap();
+    std::fs::write(daemon.root.path().join("libs/b/src/x.ts"), "").unwrap();
+    let push = next_push(&mut watcher).await;
+    assert_eq!(push["changedProjects"], json!(["b"]), "{push}");
+    assert_eq!(
+        push["changedFiles"],
+        json!([{"path": "libs/b/src/x.ts", "type": "create"}])
+    );
+
+    // A batch the filter drops entirely is reported once.
+    std::fs::write(daemon.root.path().join("libs/a/README.md"), "").unwrap();
+    let push = next_push(&mut watcher).await;
+    assert_eq!(push["type"], "EMIT_LOG", "{push}");
+    assert_eq!(push["level"], "warn");
+
+    stop(daemon, &mut stream).await;
+}
