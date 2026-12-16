@@ -3,13 +3,13 @@ import { safeExecFileSync } from '@nx/devkit/internal';
 
 import { detectMavenExecutable } from './detect-maven-executable';
 
-jest.mock('fs', () => ({
-  ...jest.requireActual('fs'),
-  existsSync: jest.fn(),
+vi.mock('fs', async () => ({
+  ...(await vi.importActual<typeof import('fs')>('fs')),
+  existsSync: vi.fn(),
 }));
 
-jest.mock('@nx/devkit/internal', () => ({
-  safeExecFileSync: jest.fn(),
+vi.mock('@nx/devkit/internal', () => ({
+  safeExecFileSync: vi.fn(),
 }));
 
 describe('detectMavenExecutable', () => {
@@ -20,10 +20,10 @@ describe('detectMavenExecutable', () => {
   }
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     // Maven Daemon is never available in these tests, so detection
     // falls through to the wrapper / fallback branches.
-    jest.mocked(safeExecFileSync).mockImplementation(() => {
+    vi.mocked(safeExecFileSync).mockImplementation(() => {
       throw new Error('mvnd not found');
     });
   });
@@ -34,7 +34,7 @@ describe('detectMavenExecutable', () => {
 
   it('should return a relative path to mvnw.cmd on Windows', () => {
     setPlatform('win32');
-    jest.mocked(existsSync).mockReturnValue(true);
+    vi.mocked(existsSync).mockReturnValue(true);
 
     // A bare 'mvnw.cmd' is not found by cmd.exe when
     // NoDefaultCurrentDirectoryInExePath is set, because the current
@@ -45,14 +45,14 @@ describe('detectMavenExecutable', () => {
 
   it('should return ./mvnw on non-Windows platforms', () => {
     setPlatform('linux');
-    jest.mocked(existsSync).mockReturnValue(true);
+    vi.mocked(existsSync).mockReturnValue(true);
 
     expect(detectMavenExecutable('/workspace')).toBe('./mvnw');
   });
 
   it('should fall back to mvn when no wrapper exists on Windows', () => {
     setPlatform('win32');
-    jest.mocked(existsSync).mockReturnValue(false);
+    vi.mocked(existsSync).mockReturnValue(false);
 
     expect(detectMavenExecutable('/workspace')).toBe('mvn');
   });
