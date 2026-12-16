@@ -17,6 +17,8 @@ use super::state::{ClientOut, State};
 
 /// How long a started host has to connect.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a stopping host gets to clean up and exit before it is killed.
+const EXIT_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub enum HostLauncher {
@@ -38,6 +40,7 @@ pub struct HostLink {
     pub generation: u64,
     tx: mpsc::UnboundedSender<Frame>,
     stop: Option<oneshot::Sender<()>>,
+    done: tokio::task::JoinHandle<()>,
 }
 
 impl HostLink {
@@ -45,11 +48,17 @@ impl HostLink {
         let _ = self.tx.send(frame);
     }
 
-    /// Ends the host process, which also exits on its own once the channel
-    /// closes.
-    pub fn kill(mut self) {
-        if let Some(stop) = self.stop.take() {
-            let _ = stop.send(());
+    /// Waits for a host that was told to shut down to clean up and exit,
+    /// and kills it if it outlasts the grace period.
+    pub async fn wait_or_kill(mut self) {
+        if tokio::time::timeout(EXIT_GRACE, &mut self.done)
+            .await
+            .is_err()
+        {
+            if let Some(stop) = self.stop.take() {
+                let _ = stop.send(());
+            }
+            let _ = self.done.await;
         }
     }
 }
@@ -70,7 +79,7 @@ impl HostLauncher {
         let (stop_tx, stop_rx) = oneshot::channel();
         let path = channel_path(&state.options.socket_path, generation);
         let launcher = self.clone();
-        tokio::spawn(async move {
+        let done = tokio::spawn(async move {
             let reason = match launcher.run(&state, &path, rx, stop_rx).await {
                 Ok(reason) => reason,
                 Err(e) => format!("{e:#}"),
@@ -84,6 +93,7 @@ impl HostLauncher {
             generation,
             tx,
             stop: Some(stop_tx),
+            done,
         }
     }
 
@@ -97,9 +107,9 @@ impl HostLauncher {
         if !cfg!(windows) {
             let _ = std::fs::remove_file(path);
         }
-        let listener = ListenerOptions::new()
-            .name(path.to_fs_name::<GenericFilePath>()?)
-            .create_tokio()?;
+        let listener =
+            super::owner_only(ListenerOptions::new().name(path.to_fs_name::<GenericFilePath>()?))?
+                .create_tokio()?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -139,7 +149,8 @@ impl HostLauncher {
                     status = child.wait() => Ok(format!("the host process exited with {}", status?)),
                     _ = stop => {
                         let _ = child.start_kill();
-                        Ok("the daemon stopped it".into())
+                        let _ = child.wait().await;
+                        Ok("the daemon killed it".into())
                     }
                 }
             }

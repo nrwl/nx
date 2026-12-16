@@ -159,7 +159,7 @@ async fn start(state: Arc<State>) -> i32 {
         .socket_path
         .as_path()
         .to_fs_name::<GenericFilePath>()
-        .and_then(|name| ListenerOptions::new().name(name).create_tokio())
+        .and_then(|name| owner_only(ListenerOptions::new().name(name))?.create_tokio())
     {
         Ok(listener) => listener,
         Err(e) => {
@@ -212,6 +212,23 @@ async fn start(state: Arc<State>) -> i32 {
 
     lifecycle::stop(&state, &reason).await;
     0
+}
+
+/// Limits a listener to this user. A Windows named pipe's default security
+/// descriptor lets every local user open it for reading; unix sockets get
+/// their mode set once bound.
+#[cfg(windows)]
+pub(super) fn owner_only(options: ListenerOptions<'_>) -> std::io::Result<ListenerOptions<'_>> {
+    use interprocess::os::windows::local_socket::ListenerOptionsExt;
+    use interprocess::os::windows::security_descriptor::SecurityDescriptor;
+    // Protected DACL: full access for the owner and SYSTEM, nobody else.
+    let sddl = widestring::u16cstr!("D:P(A;;GA;;;OW)(A;;GA;;;SY)");
+    Ok(options.security_descriptor(SecurityDescriptor::deserialize(sddl)?))
+}
+
+#[cfg(not(windows))]
+pub(super) fn owner_only(options: ListenerOptions<'_>) -> std::io::Result<ListenerOptions<'_>> {
+    Ok(options)
 }
 
 fn frame(payload: &[u8]) -> Vec<u8> {

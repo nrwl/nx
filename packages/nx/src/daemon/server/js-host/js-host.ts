@@ -26,6 +26,11 @@ import {
 import { removeRegisteredFileWatcherSocket } from '../file-watching/file-watcher-sockets';
 import { removeRegisteredProjectGraphListenerSocket } from '../project-graph-listener-sockets';
 import { handleMessage, handleWorkspaceChanges } from '../server';
+import { respondWithError } from '../shutdown-utils';
+import { cleanupLatestNx } from '../latest-nx';
+import { cleanupPlugins } from '../../../project-graph/plugins/get-plugins';
+import { disposeNativeProjectGraphEngine } from '../../../project-graph/native-project-graph-engine';
+import { flushAnalytics } from '../../../analytics';
 import { ClientConnection } from './client-connection';
 import {
   decodeControl,
@@ -44,6 +49,8 @@ import {
  */
 export class JsHost {
   private readonly connections = new Map<number, ClientConnection>();
+  /** Each client's env apply still running, which its messages wait for. */
+  private readonly envApplies = new Map<number, Promise<void>>();
 
   constructor(private readonly channel: Socket) {}
 
@@ -77,7 +84,13 @@ export class JsHost {
     switch (frame.kind) {
       case HostFrameKind.ClientData: {
         const connection = this.connection(frame.connection);
-        handleMessage(connection as unknown as Socket, frame.body);
+        const dispatch = () => this.dispatch(connection, frame.body);
+        const applying = this.envApplies.get(frame.connection);
+        if (applying) {
+          applying.then(dispatch, dispatch);
+        } else {
+          dispatch();
+        }
         return;
       }
       case HostFrameKind.ClientEnd: {
@@ -96,11 +109,21 @@ export class JsHost {
 
   private handleControl(connectionId: number, message: DaemonToHost) {
     switch (message.type) {
-      case 'CLIENT_ENV':
-        return handleClientEnv(
+      case 'CLIENT_ENV': {
+        // A client's next message must not run before its env is applied.
+        const applying = handleClientEnv(
           message.env,
           this.connection(connectionId) as unknown as Socket
         );
+        this.envApplies.set(connectionId, applying);
+        const settled = () => {
+          if (this.envApplies.get(connectionId) === applying) {
+            this.envApplies.delete(connectionId);
+          }
+        };
+        applying.then(settled, settled);
+        return;
+      }
       case 'WORKSPACE_CHANGES':
         applyWorkspaceChanges(workspaceRoot, message.batch);
         return handleWorkspaceChanges(null, message.batch);
@@ -109,9 +132,17 @@ export class JsHost {
       case 'WATCHER_ERROR':
         return handleWorkspaceChanges(new Error(message.message), null);
       case 'SHUTDOWN':
-        serverLogger.log(`[JS Host] Stopping: ${message.reason}`);
-        process.exit(0);
+        return exitHost(message.reason);
     }
+  }
+
+  private dispatch(connection: ClientConnection, body: Buffer) {
+    const socket = connection as unknown as Socket;
+    // A rejection here would otherwise be unhandled and take the host down,
+    // and with it every client that reached it.
+    handleMessage(socket, body).catch((e) =>
+      respondWithError(socket, 'Error handling message', e)
+    );
   }
 
   private connection(id: number): ClientConnection {
@@ -148,6 +179,28 @@ export class JsHost {
   }
 }
 
+let exiting: Promise<void> | undefined;
+
+/**
+ * Cleans up what the host started, as the TS daemon does on shutdown, then
+ * exits. The daemon owns the process file, so it stays.
+ */
+export function exitHost(reason: string): Promise<void> {
+  exiting ??= (async () => {
+    try {
+      serverLogger.log(`[JS Host] Stopping: ${reason}`);
+      cleanupPlugins();
+      disposeNativeProjectGraphEngine();
+      // `process.exit` drops pending work, so this must be awaited.
+      await cleanupLatestNx();
+      flushAnalytics();
+    } finally {
+      process.exit(0);
+    }
+  })();
+  return exiting;
+}
+
 export function startJsHost(channelPath: string): Promise<JsHost> {
   return new Promise((resolve, reject) => {
     const channel = connect(channelPath);
@@ -155,7 +208,7 @@ export function startJsHost(channelPath: string): Promise<JsHost> {
     channel.once('connect', () => {
       channel.off('error', reject);
       // The host lives only as long as the daemon that started it.
-      channel.on('close', () => process.exit(0));
+      channel.on('close', () => exitHost('the daemon closed the channel'));
       channel.on('error', (error) => {
         serverLogger.log(`[JS Host] Channel error: ${error.message}`);
       });

@@ -257,13 +257,13 @@ impl State {
         }
     }
 
-    pub fn stop_host(&self, reason: &str) {
+    /// Tells the host to shut down and hands back its link, so the caller can
+    /// wait for it to clean up and exit.
+    pub fn stop_host(&self, reason: &str) -> Option<HostLink> {
         self.send_control_to_running_host(&DaemonToHost::Shutdown {
             reason: reason.to_string(),
         });
-        if let Some(link) = self.host.lock().take() {
-            link.kill();
-        }
+        self.host.lock().take()
     }
 
     // ----- workspace changes -----
