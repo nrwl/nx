@@ -111,6 +111,7 @@ async fn start_daemon_with(host: HostLauncher) -> Daemon {
         node_args: vec![],
         js_host_script: PathBuf::from("unused"),
         relaunch: vec![],
+        graph_in_rust: false,
     };
     let server = tokio::spawn(serve(args, host));
     Daemon { root, server }
@@ -536,4 +537,140 @@ fn only_requests_that_read_the_graph_wait_for_the_watch_to_settle() {
     ] {
         assert!(!super::state::settles_before(kind), "{kind}");
     }
+}
+
+/// A fake JS host for a daemon that builds the graph: answers the engine's
+/// calls for a workspace with no hosted plugins, and records the project
+/// names in each graph revision it is sent.
+fn graph_host(root: String, revisions: Arc<std::sync::Mutex<Vec<Vec<String>>>>) -> HostLauncher {
+    HostLauncher::InProcess(Arc::new(move |path: PathBuf| {
+        let root = root.clone();
+        let revisions = Arc::clone(&revisions);
+        tokio::spawn(async move {
+            let stream = Stream::connect(path.to_fs_name::<GenericFilePath>().unwrap())
+                .await
+                .unwrap();
+            let (mut reader, mut writer) = stream.split();
+            while let Ok(Some(payload)) = read_frame(&mut reader, None).await {
+                let frame = Frame::decode(payload).unwrap();
+                if frame.kind != FrameKind::Control {
+                    continue;
+                }
+                let control: crate::ipc::value::DaemonValue =
+                    crate::ipc::framing::deserialize(&frame.body, None).unwrap();
+                let control = serde_json::to_value(&control).unwrap();
+                match control["type"].as_str() {
+                    Some("GRAPH_REVISION") => {
+                        let mut names: Vec<String> = control["projectGraph"]["nodes"]
+                            .as_object()
+                            .map(|nodes| nodes.keys().cloned().collect())
+                            .unwrap_or_default();
+                        names.sort();
+                        revisions.lock().unwrap().push(names);
+                    }
+                    Some("CALL") => {
+                        let value = match control["method"].as_str() {
+                            Some("READ_GRAPH_INPUTS") => json!({
+                                "nxJson": {},
+                                "workspaceRoot": root,
+                                "cacheInputs": {
+                                    "nxVersion": "0.0.0",
+                                    "packageJsonDeps": {},
+                                    "pathMappings": {},
+                                    "typescriptResolvable": false,
+                                    "catalogsHash": "",
+                                },
+                                "lockFiles": [],
+                                "packageJson": {
+                                    "positivePatterns": [],
+                                    "negativePatterns": [],
+                                    "inferAllPackageJsons": false,
+                                    "runCommandPrefix": "npm run ",
+                                    "runCommandSuffix": "",
+                                    "nxJsResolvable": false,
+                                },
+                            }),
+                            Some("RESOLVE_PLUGINS") => json!([]),
+                            _ => json!({}),
+                        };
+                        let reply = crate::ipc::message_pack::encode(
+                            &json!({"type": "REPLY", "id": control["id"], "value": value}),
+                        )
+                        .unwrap();
+                        let frame = Frame::new(FrameKind::Control, 0, reply);
+                        write_frame(&mut writer, &frame.encode()).await.unwrap();
+                    }
+                    _ => {}
+                }
+            }
+        });
+    }))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn builds_and_serves_the_graph_in_rust() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("nx.json"), "{}").unwrap();
+    std::fs::create_dir_all(root.path().join("libs/a")).unwrap();
+    std::fs::write(root.path().join("libs/a/project.json"), r#"{"name": "a"}"#).unwrap();
+    let revisions = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let args = DaemonArgs {
+        workspace_root: root.path().display().to_string(),
+        workspace_data_directory: root.path().join(".nx/workspace-data"),
+        cache_directory: None,
+        nx_version: "0.0.0-test".into(),
+        installed_nx_package_json: None,
+        node: PathBuf::from("node"),
+        node_args: vec![],
+        js_host_script: PathBuf::from("unused"),
+        relaunch: vec![],
+        graph_in_rust: true,
+    };
+    let host = graph_host(root.path().display().to_string(), Arc::clone(&revisions));
+    let server = tokio::spawn(serve(args, host));
+    let daemon = Daemon { root, server };
+    let mut stream = daemon.connect().await;
+    let mut listener = daemon.connect().await;
+
+    let reply = request(&mut stream, json!({"type": "REQUEST_PROJECT_GRAPH"})).await;
+    assert_eq!(reply["error"], Value::Null, "{reply}");
+    assert_eq!(
+        reply["projectGraph"]["nodes"]["a"]["data"]["root"],
+        "libs/a"
+    );
+    assert!(daemon.data_dir().join("project-graph.json").exists());
+    assert_eq!(
+        revisions.lock().unwrap().last().unwrap(),
+        &vec!["a".to_string()]
+    );
+
+    // A listener hears the next revision without asking.
+    write_frame(
+        &mut listener,
+        json!({"type": "REGISTER_PROJECT_GRAPH_LISTENER"})
+            .to_string()
+            .as_bytes(),
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    std::fs::create_dir_all(daemon.root.path().join("libs/b")).unwrap();
+    std::fs::write(
+        daemon.root.path().join("libs/b/project.json"),
+        r#"{"name": "b"}"#,
+    )
+    .unwrap();
+    let pushed = tokio::time::timeout(Duration::from_secs(10), read_frame(&mut listener, None))
+        .await
+        .expect("the listener was told about the new graph")
+        .unwrap()
+        .unwrap();
+    let pushed: Value = serde_json::from_slice(&pushed).unwrap();
+    assert!(pushed["projectGraph"]["nodes"]["b"].is_object(), "{pushed}");
+    assert_eq!(
+        revisions.lock().unwrap().last().unwrap(),
+        &vec!["a".to_string(), "b".to_string()]
+    );
+
+    stop(daemon, &mut stream).await;
 }

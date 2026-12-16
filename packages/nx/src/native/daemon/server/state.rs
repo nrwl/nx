@@ -10,6 +10,7 @@ use parking_lot::Mutex;
 use tokio::sync::{mpsc, watch};
 
 use crate::db::connection::NxDbConnection;
+use crate::ipc::framing::Format;
 use crate::ipc::value::DaemonValue;
 use crate::tasks::task_history::NxTaskHistory;
 use crate::watch::types::WatchEvent;
@@ -57,6 +58,14 @@ pub struct State {
     /// Calls made into the JS host, by id, with the host generation that has them.
     calls: Mutex<HashMap<u64, PendingCall>>,
     next_call: AtomicU64,
+    /// Whether the daemon builds the graph itself; otherwise the host does.
+    pub graph_in_rust: bool,
+    /// The replies for the graph revision last served.
+    pub(super) served: tokio::sync::Mutex<Option<super::graph::Served>>,
+    /// The graph revision the host's own graph readers serve from, which a
+    /// new host is sent before anything else.
+    latest_revision: Mutex<Option<Frame>>,
+    graph_listeners: Mutex<HashMap<u32, Format>>,
 }
 
 struct PendingCall {
@@ -70,6 +79,7 @@ impl State {
         context: WorkspaceContext,
         launcher: HostLauncher,
     ) -> Arc<Self> {
+        let graph_in_rust = options.args.graph_in_rust;
         Arc::new(Self {
             options,
             context,
@@ -85,6 +95,10 @@ impl State {
             shutdown: watch::channel(None).0,
             calls: Mutex::new(HashMap::new()),
             next_call: AtomicU64::new(1),
+            graph_in_rust,
+            served: tokio::sync::Mutex::new(None),
+            latest_revision: Mutex::new(None),
+            graph_listeners: Mutex::new(HashMap::new()),
         })
     }
 
@@ -158,6 +172,7 @@ impl State {
     }
 
     pub fn remove_client(&self, id: u32) {
+        self.graph_listeners.lock().remove(&id);
         let removed = self.clients.lock().remove(&id);
         if let Some(Client {
             host_generation: Some(generation),
@@ -194,7 +209,8 @@ impl State {
     /// changes still in flight, as on the TS daemon.
     pub fn forward_to_host(self: &Arc<Self>, id: u32, payload: Vec<u8>, kind: &str) {
         let generation = self.ensure_host();
-        if settles_before(kind) {
+        // The graph the daemon serves already settled the watch.
+        if settles_before(kind) && !self.graph_in_rust {
             self.take_and_forward(|| self.context.settle());
         }
 
@@ -231,8 +247,38 @@ impl State {
         }
         let generation = self.host_generation.fetch_add(1, Ordering::Relaxed) + 1;
         log(format!("Starting the JS host ({generation})"));
-        *host = Some(self.launcher.start(Arc::clone(self), generation));
+        let link = self.launcher.start(Arc::clone(self), generation);
+        if let Some(revision) = self.latest_revision.lock().clone() {
+            link.send(revision);
+        }
+        *host = Some(link);
         generation
+    }
+
+    /// Sends a graph revision to the host, starting it if none runs, and
+    /// keeps it for any host started later.
+    pub fn push_to_host(self: &Arc<Self>, revision: Option<Frame>) {
+        let Some(revision) = revision else {
+            return;
+        };
+        *self.latest_revision.lock() = Some(revision.clone());
+        let generation = self.ensure_host();
+        self.send_to_host(generation, revision);
+    }
+
+    pub fn add_graph_listener(&self, id: u32, format: Format) {
+        self.graph_listeners.lock().insert(id, format);
+        if let Some(client) = self.clients.lock().get_mut(&id) {
+            client.listener = true;
+        }
+    }
+
+    pub fn graph_listeners(&self) -> Vec<(u32, Format)> {
+        self.graph_listeners
+            .lock()
+            .iter()
+            .map(|(id, format)| (*id, *format))
+            .collect()
     }
 
     fn send_to_host(&self, generation: u64, frame: Frame) {

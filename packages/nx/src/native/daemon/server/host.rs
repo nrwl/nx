@@ -135,6 +135,10 @@ impl HostLauncher {
                     .arg(script)
                     .current_dir(cwd)
                     .env("NX_DAEMON_JS_HOST_SOCKET", path)
+                    .env(
+                        "NX_DAEMON_GRAPH_IN_RUST",
+                        if state.graph_in_rust { "true" } else { "false" },
+                    )
                     .stdin(std::process::Stdio::null())
                     .stdout(open_log()?)
                     .stderr(open_log()?)

@@ -15,6 +15,8 @@ import { handleWatchEvents } from '../handle-watch-events';
 import { handleGetNxConsoleStatus } from '../handle-nx-console';
 import { handleGetConfigureAiAgentsStatus } from '../handle-configure-ai-agents';
 import {
+  graphFromDaemon,
+  receiveDaemonGraph,
   registerProjectGraphRecomputationListener,
   scheduleInitialProjectGraphComputation,
 } from '../project-graph-incremental-recomputation';
@@ -61,7 +63,10 @@ export class JsHost {
 
     registerProjectGraphRecomputationListener(collectAndScheduleSyncGenerators);
     registerFileChangeListener(clearSyncGeneratorsCache);
-    scheduleInitialProjectGraphComputation();
+    // A daemon that builds the graph sends each revision instead.
+    if (!graphFromDaemon()) {
+      scheduleInitialProjectGraphComputation();
+    }
 
     if (!isCI()) {
       handleGetNxConsoleStatus().catch(() => {});
@@ -137,6 +142,8 @@ export class JsHost {
         return exitHost(message.reason);
       case 'CALL':
         return this.answer(message.id, message.method, message.args);
+      case 'GRAPH_REVISION':
+        return receiveDaemonGraph(message);
     }
   }
 
