@@ -1067,3 +1067,96 @@ async fn a_host_failure_while_reporting_graph_errors_is_not_repeated() {
 
     stop(daemon, &mut stream).await;
 }
+
+/// A fake JS host whose `AI_AGENTS_STATUS` names one non-configured agent
+/// per call so far, so each recomputation shows.
+fn agents_host() -> HostLauncher {
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    HostLauncher::InProcess(Arc::new(move |path: PathBuf| {
+        let calls = Arc::clone(&calls);
+        tokio::spawn(async move {
+            let stream = Stream::connect(path.to_fs_name::<GenericFilePath>().unwrap())
+                .await
+                .unwrap();
+            let (mut reader, mut writer) = stream.split();
+            while let Ok(Some(payload)) = read_frame(&mut reader, None).await {
+                let frame = Frame::decode(payload).unwrap();
+                if frame.kind != FrameKind::Control {
+                    continue;
+                }
+                let control: crate::ipc::value::DaemonValue =
+                    crate::ipc::framing::deserialize(&frame.body, None).unwrap();
+                let control = serde_json::to_value(&control).unwrap();
+                if control["type"] != "CALL" || control["method"] != "AI_AGENTS_STATUS" {
+                    continue;
+                }
+                let count = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                let agents: Vec<Value> = (0..count)
+                    .map(|i| json!({"name": format!("agent{i}"), "displayName": "Agent"}))
+                    .collect();
+                let answer = json!({
+                    "type": "REPLY",
+                    "id": control["id"],
+                    "value": {
+                        "fullyConfiguredAgents": [],
+                        "outdatedAgents": [],
+                        "partiallyConfiguredAgents": [],
+                        "nonConfiguredAgents": agents,
+                    },
+                });
+                let reply = crate::ipc::message_pack::encode(&answer).unwrap();
+                let frame = Frame::new(FrameKind::Control, 0, reply);
+                write_frame(&mut writer, &frame.encode()).await.unwrap();
+            }
+        });
+    }))
+}
+
+/// The number of non-configured agents in the status, polling until the
+/// background computation lands.
+async fn computed_agents(stream: &mut Stream) -> usize {
+    for _ in 0..500 {
+        let status = ask(stream, json!({"type": "GET_CONFIGURE_AI_AGENTS_STATUS"})).await;
+        let count = status["nonConfiguredAgents"].as_array().unwrap().len();
+        if count > 0 {
+            return count;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the agent status was never computed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn caches_the_ai_agent_status_until_a_reset() {
+    let daemon = start_daemon_with(agents_host()).await;
+    let mut stream = daemon.connect().await;
+
+    let first = ask(
+        &mut stream,
+        json!({"type": "GET_CONFIGURE_AI_AGENTS_STATUS"}),
+    )
+    .await;
+    assert_eq!(
+        first,
+        json!({
+            "fullyConfiguredAgents": [],
+            "outdatedAgents": [],
+            "partiallyConfiguredAgents": [],
+            "nonConfiguredAgents": [],
+        })
+    );
+    assert_eq!(computed_agents(&mut stream).await, 1);
+    assert_eq!(computed_agents(&mut stream).await, 1);
+
+    assert_eq!(
+        ask(
+            &mut stream,
+            json!({"type": "RESET_CONFIGURE_AI_AGENTS_STATUS"})
+        )
+        .await,
+        json!({"success": true})
+    );
+    assert_eq!(computed_agents(&mut stream).await, 2);
+
+    stop(daemon, &mut stream).await;
+}
