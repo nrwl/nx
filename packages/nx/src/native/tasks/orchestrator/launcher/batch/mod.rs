@@ -4,10 +4,12 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use futures::FutureExt;
+
 use crate::native::tasks::types::TaskGraphEdge;
 
 use super::super::Orchestrator;
-use super::super::host::{BatchFork, EdgePayload, ForkJson, TaskResult, TaskStatus};
+use super::super::host::{BatchEnd, BatchFork, EdgePayload, ForkJson, TaskResult, TaskStatus};
 use super::super::output::Entry;
 use crate::native::tasks::graph::{IndexedTaskGraph, TaskIdx};
 use crate::native::tasks::schedule::ScheduledBatch;
@@ -468,6 +470,19 @@ impl Orchestrator {
         self.log_batch_start(batch);
         let end = self.fork_batch_worker(batch, fork).await;
         self.finish_batch(batch, end).await
+    }
+
+    pub(in crate::native::tasks::orchestrator) async fn fork_batch_worker(
+        self: &Rc<Self>,
+        batch: &BatchGraph,
+        fork: BatchFork,
+    ) -> BatchEnd {
+        let this = Rc::clone(self);
+        let on_task_result = move |message: String| {
+            let this = Rc::clone(&this);
+            async move { this.apply_batch_task_result(&message).await }.boxed_local()
+        };
+        self.launcher.run_batch(batch, fork, on_task_result).await
     }
 
     /// `forkProcessForBatch`'s fork, and the capture `BatchProcess` writes

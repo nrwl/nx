@@ -118,7 +118,7 @@ impl Orchestrator {
 
     /// `BatchProcess.kill` for every worker, as `ForkedProcessTaskRunner.cleanup`
     pub(super) async fn kill_batch_workers(&self) {
-        let pids: Vec<u32> = self.batch_pids.lock().unwrap().iter().copied().collect();
+        let pids = self.launcher.batch_pids();
         join_all(pids.into_iter().map(|pid| {
             crate::native::pseudo_terminal::process_killer::kill_process_tree_graceful(
                 pid as i32, None, None,

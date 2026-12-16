@@ -455,6 +455,8 @@ pub(in crate::native::tasks::orchestrator) struct TaskLauncher {
     spawn: Spawn,
     /// Tasks whose processes this thread spawns, from their plan until they end
     spawned: RefCell<HashMap<TaskIdx, Rc<SpawnedTask>>>,
+    /// Batch workers not yet reaped, which cleanup kills
+    batch_pids: LivePids,
 }
 
 impl TaskLauncher {
@@ -470,6 +472,7 @@ impl TaskLauncher {
             config,
             spawn,
             spawned: RefCell::default(),
+            batch_pids: LivePids::default(),
         }
     }
 
@@ -483,6 +486,10 @@ impl TaskLauncher {
 
     fn live_pids(&self) -> &LivePids {
         &self.config.live_pids
+    }
+
+    pub(in crate::native::tasks::orchestrator) fn batch_pids(&self) -> Vec<u32> {
+        self.batch_pids.lock().unwrap().iter().copied().collect()
     }
 
     fn spawn_task(&self, f: impl Future<Output = ()> + 'static) {

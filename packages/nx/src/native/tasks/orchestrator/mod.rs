@@ -303,8 +303,6 @@ pub struct Orchestrator {
     /// What `forkJson` returned for each key, asked once per run
     fork_json: RefCell<HashMap<ForkJson, SharedJson>>,
     pid: u32,
-    /// Batch workers not yet reaped, which cleanup kills
-    batch_pids: LivePids,
     schedule: RefCell<TasksSchedule>,
     launcher: Rc<TaskLauncher>,
     state: RefCell<State>,
@@ -389,7 +387,6 @@ impl Orchestrator {
             env_files,
             fork_json: RefCell::default(),
             pid: std::process::id(),
-            batch_pids: LivePids::default(),
             wake: Notify::new(),
             stop: Notify::new(),
             tasks: RefCell::default(),
@@ -397,10 +394,6 @@ impl Orchestrator {
             watching: Cell::new(false),
             panic: RefCell::default(),
         })
-    }
-
-    fn live_pids(&self) -> &LivePids {
-        &self.config.live_pids
     }
 
     fn calls(&self) -> HostCalls<'_> {

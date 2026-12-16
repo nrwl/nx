@@ -6,13 +6,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use futures::FutureExt;
+use futures::future::LocalBoxFuture;
 use tokio::sync::oneshot;
 
 use crate::native::profiler;
 
-use super::super::super::Orchestrator;
 use super::super::super::host::{BatchEnd, BatchFork};
-use super::super::{DRAIN_AFTER_EXIT, Pipe, signal_to_code};
+use super::super::{DRAIN_AFTER_EXIT, Pipe, TaskLauncher, signal_to_code};
 use super::BatchGraph;
 use nx_child_process::node_fork::{self, NodeChild};
 use nx_child_process::plain_child;
@@ -65,13 +65,14 @@ struct WorkerBatch {
     executor_name: String,
 }
 
-impl Orchestrator {
+impl TaskLauncher {
     /// Resolves once the worker reports its results or ends without them. A
     /// worker that lingers is read until it exits, and killed at cleanup.
-    pub(in crate::native::tasks::orchestrator) async fn fork_batch_worker(
+    pub(in crate::native::tasks::orchestrator) async fn run_batch(
         self: &Rc<Self>,
         batch: &BatchGraph,
         fork: BatchFork,
+        on_task_result: impl Fn(String) -> LocalBoxFuture<'static, anyhow::Result<()>> + 'static,
     ) -> BatchEnd {
         let spawn_start = profiler::start();
         let forked = node_fork::fork(&fork.argv, &fork.cwd, &fork.env, false);
@@ -92,7 +93,8 @@ impl Orchestrator {
         self.live_pids().lock().unwrap().insert(pid);
         self.batch_pids.lock().unwrap().insert(pid);
         if let Some(task_processes) = &self.config.task_processes {
-            task_processes.register_batch(batch.id.clone(), self.ids(&batch.tasks), pid as i32);
+            let ids = batch.tasks.iter().map(|&t| self.id(t)).collect();
+            task_processes.register_batch(batch.id.clone(), ids, pid as i32);
         }
         let worker = WorkerBatch {
             id: batch.id.clone(),
@@ -104,7 +106,14 @@ impl Orchestrator {
             let mut end_tx = Some(end_tx);
             let mut capture = fork.capture_path.clone().map(Capture::new);
             let watched = this
-                .watch_batch_worker(&worker, node, fork, &mut capture, &mut end_tx)
+                .watch_batch_worker(
+                    &worker,
+                    node,
+                    fork,
+                    &on_task_result,
+                    &mut capture,
+                    &mut end_tx,
+                )
                 .await;
             if let (Err(e), Some(tx)) = (watched, end_tx) {
                 let _ = tx.send(BatchEnd {
@@ -125,6 +134,7 @@ impl Orchestrator {
         batch: &WorkerBatch,
         node: NodeChild,
         fork: BatchFork,
+        on_task_result: &dyn Fn(String) -> LocalBoxFuture<'static, anyhow::Result<()>>,
         capture: &mut Option<Capture>,
         end_tx: &mut Option<oneshot::Sender<BatchEnd>>,
     ) -> anyhow::Result<()> {
@@ -183,7 +193,7 @@ impl Orchestrator {
                     };
                     match message.kind {
                         Some(COMPLETE_TASK) => {
-                            self.apply_batch_task_result(&message.json).await?
+                            on_task_result(message.json).await?
                         }
                         Some(COMPLETE_BATCH_EXECUTION) => {
                             self.end_batch(batch, [&mut stdout, &mut stderr], capture, end_tx, BatchEnd {
