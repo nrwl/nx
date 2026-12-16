@@ -90,17 +90,41 @@ impl Frame {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum DaemonToHost {
-    ClientEnv { env: HashMap<String, String> },
-    WorkspaceChanges { batch: WireChangeBatch },
-    WatchEvents { events: Vec<WatchEvent> },
-    WatcherError { message: String },
-    Shutdown { reason: String },
+    ClientEnv {
+        env: HashMap<String, String>,
+    },
+    WorkspaceChanges {
+        batch: WireChangeBatch,
+    },
+    WatchEvents {
+        events: Vec<WatchEvent>,
+    },
+    WatcherError {
+        message: String,
+    },
+    Shutdown {
+        reason: String,
+    },
+    /// Runs a JS-only function for the daemon, answered by a [`HostToDaemon::Reply`].
+    Call {
+        id: u64,
+        method: String,
+        args: crate::ipc::value::DaemonValue,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum HostToDaemon {
     HostReady,
+    /// What a [`DaemonToHost::Call`] returned, or the message it threw.
+    Reply {
+        id: u64,
+        #[serde(default)]
+        value: Option<crate::ipc::value::DaemonValue>,
+        #[serde(default)]
+        error: Option<String>,
+    },
 }
 
 /// A [`ChangeBatch`] as JS reads one.
