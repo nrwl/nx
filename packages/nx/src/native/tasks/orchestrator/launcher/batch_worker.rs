@@ -1,6 +1,7 @@
 //! A batch's worker, forked and read here as `forkProcessForBatch` and
 //! `BatchProcess` do. `batch_output` renders what it reports.
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -11,9 +12,11 @@ use tokio::sync::oneshot;
 
 use crate::native::profiler;
 
-use super::super::host::{BatchEnd, BatchFork};
+use super::super::host::{BatchEnd, BatchFork, EdgePayload, ForkJson};
 use super::{DRAIN_AFTER_EXIT, Pipe, TaskLauncher, signal_to_code};
 use crate::native::tasks::batch_graph::BatchGraph;
+use crate::native::tasks::graph::{IndexedTaskGraph, TaskIdx};
+use crate::native::tasks::types::TaskGraphEdge;
 use nx_child_process::node_fork::{self, NodeChild};
 use nx_child_process::plain_child;
 
@@ -58,6 +61,90 @@ impl Capture {
     }
 }
 
+/// What a batch's worker is forked with, given where anything may batch
+#[derive(Clone)]
+pub struct BatchWorker {
+    /// `forkedNodeArgv(workerPath)`
+    pub argv: Vec<String>,
+    /// `getEnvVariablesForBatchProcess`
+    pub env: HashMap<String, String>,
+}
+
+// The env's values may be secrets
+impl std::fmt::Debug for BatchWorker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BatchWorker")
+            .field("argv", &self.argv)
+            .field("env", &format_args!("{} vars", self.env.len()))
+            .finish()
+    }
+}
+
+/// `mintBatchCapturePath`'s key: unique within the process and across runs
+fn batch_capture_key(batch_id: &str) -> String {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut name = String::with_capacity(batch_id.len());
+    for c in batch_id.chars() {
+        match c.is_ascii_alphanumeric() {
+            true => name.push(c),
+            false if !name.ends_with('-') => name.push('-'),
+            false => {}
+        }
+    }
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let nonce: [u8; 4] = rand::random();
+    let nonce: String = nonce.iter().map(|b| format!("{b:02x}")).collect();
+    format!("{name}-{}-{seq}-{nonce}", std::process::id())
+}
+
+/// The `batchTaskGraph` `forkProcessForBatch` sends, as JSON: each task as
+/// `run_task_graph`, the pruned run task graph's JSON, holds it
+fn task_graph_json(
+    batch: &BatchGraph,
+    graph: &IndexedTaskGraph,
+    run_task_graph: &str,
+) -> Result<String, String> {
+    #[derive(serde::Deserialize)]
+    struct RunTasks<'a> {
+        #[serde(borrow)]
+        tasks: HashMap<String, &'a serde_json::value::RawValue>,
+    }
+    let run: RunTasks = serde_json::from_str(run_task_graph).map_err(|e| e.to_string())?;
+    let id = |t: TaskIdx| serde_json::to_string(graph.id(t)).expect("a string");
+    let edges = |all: &[Vec<TaskGraphEdge>]| {
+        let by_task: Vec<String> = batch
+            .tasks
+            .iter()
+            .zip(all)
+            .map(|(&t, edges)| {
+                let edges: Vec<EdgePayload> = edges.iter().map(Into::into).collect();
+                format!(
+                    "{}:{}",
+                    id(t),
+                    serde_json::to_string(&edges).expect("edges")
+                )
+            })
+            .collect();
+        format!("{{{}}}", by_task.join(","))
+    };
+    let mut tasks = Vec::with_capacity(batch.tasks.len());
+    for &t in &batch.tasks {
+        let json = run
+            .tasks
+            .get(graph.id(t))
+            .ok_or_else(|| format!("{} is not in the task graph", graph.id(t)))?;
+        tasks.push(format!("{}:{}", id(t), json.get()));
+    }
+    let roots: Vec<String> = batch.roots.iter().map(|&t| id(t)).collect();
+    Ok(format!(
+        r#"{{"tasks":{{{}}},"dependencies":{},"continuousDependencies":{},"roots":[{}]}}"#,
+        tasks.join(","),
+        edges(&batch.dependencies),
+        edges(&batch.continuous_dependencies),
+        roots.join(",")
+    ))
+}
+
 /// What the watcher needs of the batch, owned
 #[derive(Clone)]
 struct WorkerBatch {
@@ -66,9 +153,59 @@ struct WorkerBatch {
 }
 
 impl TaskLauncher {
+    /// `runBatch`'s fork, built here. `ready` runs once it is built and
+    /// says whether to still fork it; `None` when it says not to
+    pub(in crate::native::tasks::orchestrator) async fn run_batch(
+        self: &Rc<Self>,
+        batch: &BatchGraph,
+        capture: bool,
+        ready: impl FnOnce() -> bool,
+        on_task_result: impl Fn(String) -> LocalBoxFuture<'static, anyhow::Result<()>> + 'static,
+    ) -> anyhow::Result<Option<BatchEnd>> {
+        let fork = self.batch_fork(batch, capture).await?;
+        if !ready() {
+            return Ok(None);
+        }
+        Ok(Some(self.fork_batch(batch, fork, on_task_result).await))
+    }
+
+    /// `forkProcessForBatch`'s fork, and the capture `BatchProcess` writes
+    /// where the output is not printed as it comes
+    async fn batch_fork(
+        self: &Rc<Self>,
+        batch: &BatchGraph,
+        capture: bool,
+    ) -> anyhow::Result<BatchFork> {
+        let Some(worker) = &self.config.batch_worker else {
+            anyhow::bail!("Nx did not ready {} to run as a batch", batch.id);
+        };
+        let (full_task_graph, run_task_graph, project_graph) = futures::try_join!(
+            self.fork_json(ForkJson::FullTaskGraph),
+            self.fork_json(ForkJson::TaskGraph),
+            self.fork_json(ForkJson::ProjectGraph)
+        )
+        .map_err(|e| anyhow::anyhow!(e))?;
+        let task_graph =
+            task_graph_json(batch, &self.graph, &run_task_graph).map_err(|e| anyhow::anyhow!(e))?;
+        let message = format!(
+            r#"{{"type":0,"executorName":{},"projectGraph":{project_graph},"batchTaskGraph":{task_graph},"fullTaskGraph":{full_task_graph}}}"#,
+            serde_json::to_string(&batch.executor_name)?,
+        );
+        let mut env = worker.env.clone();
+        env.insert("NX_FORKED_TASK_EXECUTOR".into(), "true".into());
+        Ok(BatchFork {
+            argv: worker.argv.clone(),
+            cwd: self.config.fork_cwd.clone(),
+            env,
+            message,
+            capture_path: capture
+                .then(|| self.cache.batch_output_path(&batch_capture_key(&batch.id))),
+        })
+    }
+
     /// Resolves once the worker reports its results or ends without them. A
     /// worker that lingers is read until it exits, and killed at cleanup.
-    pub(in crate::native::tasks::orchestrator) async fn run_batch(
+    pub(in crate::native::tasks::orchestrator) async fn fork_batch(
         self: &Rc<Self>,
         batch: &BatchGraph,
         fork: BatchFork,
