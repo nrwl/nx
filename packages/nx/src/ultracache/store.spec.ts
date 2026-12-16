@@ -4,6 +4,7 @@ import {
   loadUltracacheConfigurationsForRun,
   openUltracacheConfigurations,
 } from './store';
+import { workspaceRoot } from '../utils/workspace-root';
 
 const store = vi.hoisted(() => ({
   importEntries: vi.fn(),
@@ -11,7 +12,10 @@ const store = vi.hoisted(() => ({
   get: vi.fn(),
   getVersion: vi.fn(),
 }));
-const cloud = vi.hoisted(() => ({ fetchUltracacheConfigurations: vi.fn() }));
+const cloud = vi.hoisted(() => ({
+  loadCloudClient: vi.fn(),
+  fetchUltracacheConfigurations: vi.fn(),
+}));
 
 const UltracacheConfigurationStore = vi.hoisted(() =>
   vi.fn(function () {
@@ -31,6 +35,7 @@ vi.mock('../native', () => ({
   }),
 }));
 vi.mock('./fetch', () => ({
+  loadCloudClient: cloud.loadCloudClient,
   fetchUltracacheConfigurations: cloud.fetchUltracacheConfigurations,
 }));
 vi.mock('../utils/git-utils', () => ({ getLatestCommitSha: () => 'head' }));
@@ -72,6 +77,7 @@ describe('loadUltracacheConfigurationsForRun', () => {
     store.get.mockReset();
     store.importEntries.mockReset();
     store.get.mockReturnValue(null);
+    cloud.loadCloudClient.mockResolvedValue({});
     cloud.fetchUltracacheConfigurations.mockResolvedValue({
       configurations: {},
     });
@@ -85,6 +91,7 @@ describe('loadUltracacheConfigurationsForRun', () => {
         optedIn({ NX_CLOUD_USE_ULTRACACHE: 'false' })
       )
     ).toBeNull();
+    expect(cloud.loadCloudClient).not.toHaveBeenCalled();
     expect(cloud.fetchUltracacheConfigurations).not.toHaveBeenCalled();
   });
 
@@ -97,7 +104,7 @@ describe('loadUltracacheConfigurationsForRun', () => {
     expect(cloud.fetchUltracacheConfigurations).toHaveBeenCalled();
   });
 
-  it('serves the stored set without asking Nx Cloud', async () => {
+  it('serves the stored set with a client that predates task defaults', async () => {
     const set = stored();
     store.get.mockReturnValue(set);
     expect(
@@ -108,6 +115,66 @@ describe('loadUltracacheConfigurationsForRun', () => {
     });
     expect(store.get).toHaveBeenCalledWith('head');
     expect(cloud.fetchUltracacheConfigurations).not.toHaveBeenCalled();
+  });
+
+  it('reads fresh task defaults for every run that uses the same stored set', async () => {
+    const configurations = stored();
+    store.get.mockReturnValue(configurations);
+    const resolve = () => ({ includeUnstableFiles: false });
+    const readUltracacheTaskDefaults = vi
+      .fn()
+      .mockResolvedValueOnce(resolve)
+      .mockResolvedValueOnce(undefined);
+    cloud.loadCloudClient.mockResolvedValue({ readUltracacheTaskDefaults });
+
+    const load = () =>
+      loadUltracacheConfigurationsForRun(nxJson, {}, optedIn());
+    expect(await load()).toEqual({
+      status: 'cached',
+      configurations,
+      taskDefaults: resolve,
+    });
+    expect(await load()).toEqual({ status: 'cached', configurations });
+    expect(readUltracacheTaskDefaults.mock.calls).toEqual([
+      [{ workspaceRoot }],
+      [{ workspaceRoot }],
+    ]);
+    expect(cloud.fetchUltracacheConfigurations).not.toHaveBeenCalled();
+  });
+
+  it('keeps task defaults when a first run has no recordings', async () => {
+    const resolve = () => ({ includeUnstableFiles: true });
+    cloud.loadCloudClient.mockResolvedValue({
+      readUltracacheTaskDefaults: async () => resolve,
+    });
+    cloud.fetchUltracacheConfigurations.mockRejectedValueOnce(
+      coded('NO_CONFIGURATIONS')
+    );
+    expect(
+      await loadUltracacheConfigurationsForRun(nxJson, {}, optedIn())
+    ).toMatchObject({
+      status: 'skipped',
+      reason: 'no-configurations',
+      taskDefaults: resolve,
+    });
+    expect(cloud.loadCloudClient).toHaveBeenCalledTimes(1);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('keeps recordings when reading task defaults fails', async () => {
+    cloud.loadCloudClient.mockResolvedValue({
+      readUltracacheTaskDefaults: vi
+        .fn()
+        .mockRejectedValue(new Error('unavailable')),
+    });
+    const configurations = stored();
+    store.importEntries.mockReturnValue(configurations);
+    expect(
+      await loadUltracacheConfigurationsForRun(nxJson, {}, optedIn())
+    ).toEqual({
+      status: 'fetched',
+      configurations,
+    });
   });
 
   it('imports what Nx Cloud read when no set is stored', async () => {
@@ -124,9 +191,11 @@ describe('loadUltracacheConfigurationsForRun', () => {
       { accessToken: 't' },
       optedIn()
     );
-    expect(cloud.fetchUltracacheConfigurations).toHaveBeenCalledWith({
-      accessToken: 't',
-    });
+    expect(cloud.loadCloudClient).toHaveBeenCalledTimes(1);
+    expect(cloud.fetchUltracacheConfigurations).toHaveBeenCalledWith(
+      { accessToken: 't' },
+      cloud.loadCloudClient.mock.results[0].value
+    );
     expect(store.importEntries).toHaveBeenCalledWith('head', configurations);
     expect(result).toEqual({ status: 'fetched', configurations: set });
   });

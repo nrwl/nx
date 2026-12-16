@@ -17,7 +17,10 @@ import {
   connectToNxDb,
   UltracacheConfigurationStore,
 } from '../native';
-import { buildUltracacheOverrides } from './overrides';
+import {
+  applyUltracacheTaskDefaults,
+  buildUltracacheOverrides,
+} from './overrides';
 
 function node(name: string, root: string, targets: Record<string, any>) {
   return { name, type: 'lib' as const, data: { root, targets } };
@@ -80,6 +83,51 @@ function writeConfigurations(entries: Record<string, unknown>) {
     configurationsJson: JSON.stringify(entries),
   });
 }
+
+describe('applyUltracacheTaskDefaults', () => {
+  it.each([true, false])(
+    'applies %s without changing target settings or explicit overrides',
+    (includeUnstableFiles) => {
+      const tasks = graph('web:lint', 'web:build', 'ui:build', 'root:build');
+      const target = projectGraph.nodes.web.data.targets!.lint.ultracache;
+      tasks.tasks['web:build'].ultracache = {
+        includeUnstableFiles: !includeUnstableFiles,
+      };
+      tasks.tasks['ui:build'].target.configuration = 'production';
+      const resolve = vi.fn(({ project }) =>
+        project === 'root' ? undefined : { includeUnstableFiles }
+      );
+
+      applyUltracacheTaskDefaults(tasks, resolve);
+
+      expect(tasks.tasks['web:lint'].ultracache).toEqual({
+        mode: 'off',
+        includeUnstableFiles,
+      });
+      expect(target).toEqual({ mode: 'off' });
+      expect(tasks.tasks['web:build'].ultracache.includeUnstableFiles).toBe(
+        !includeUnstableFiles
+      );
+      expect(resolve).toHaveBeenCalledWith({
+        project: 'ui',
+        target: 'build',
+        configuration: 'production',
+      });
+      expect(tasks.tasks['ui:build'].ultracache).toEqual({
+        includeUnstableFiles,
+      });
+      expect(tasks.tasks['root:build'].ultracache).toBeUndefined();
+    }
+  );
+
+  it('leaves the task unchanged if resolving its default fails', () => {
+    const tasks = graph('web:lint');
+    applyUltracacheTaskDefaults(tasks, () => {
+      throw new Error('invalid default');
+    });
+    expect(tasks.tasks['web:lint'].ultracache).toEqual({ mode: 'off' });
+  });
+});
 
 describe('buildUltracacheOverrides', () => {
   let tempFs: TempFs;

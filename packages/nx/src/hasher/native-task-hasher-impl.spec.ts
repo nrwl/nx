@@ -2004,6 +2004,45 @@ describe('native task hasher', () => {
     closeDbConnection(configurationDb);
   });
 
+  it('does not reuse upfront plans when a new run changes the unstable file default for the same recording', async () => {
+    const { taskGraph, impl } = await upfrontFixture();
+    const task = taskGraph.tasks['child:compile'];
+    const db = connectToNxDb(
+      join(tempFs.tempDir, 'ultracache-defaults-db'),
+      'ultracache'
+    );
+    try {
+      const commit = 'a'.repeat(40);
+      const configurations = new UltracacheConfigurationStore(db).importEntries(
+        commit,
+        {
+          [task.id]: { commit, inputs: ['libs/child/src/index.ts'] },
+        }
+      );
+      const upfront = await impl.hashTasksUpfront(
+        [task],
+        taskGraph,
+        { [task.id]: {} },
+        tempFs.tempDir,
+        true,
+        configurations
+      );
+      const next = structuredClone(taskGraph);
+      next.tasks[task.id].ultracache = { includeUnstableFiles: true };
+      const hash = await impl.hashTask(
+        next.tasks[task.id],
+        next,
+        {},
+        tempFs.tempDir,
+        true,
+        configurations
+      );
+      expect(hash.value).not.toBe(upfront[task.id].value);
+    } finally {
+      closeDbConnection(db);
+    }
+  });
+
   it('keeps hashing from its own version after the commit is re-imported', async () => {
     const { taskGraph, impl } = await upfrontFixture({
       includeUnstableFiles: true,

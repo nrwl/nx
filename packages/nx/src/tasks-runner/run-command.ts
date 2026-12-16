@@ -31,7 +31,10 @@ import { isCI } from '../utils/is-ci';
 import { isNxCloudDisabled, isNxCloudUsed } from '../utils/nx-cloud-utils';
 import { getBundleInstallDefaultLocation } from '../nx-cloud/update-manager';
 import { logger } from '../utils/logger';
-import { buildUltracacheOverrides } from '../ultracache/overrides';
+import {
+  applyUltracacheTaskDefaults,
+  buildUltracacheOverrides,
+} from '../ultracache/overrides';
 import { formatUltracacheSummary } from '../ultracache/report';
 import {
   loadUltracacheConfigurationsForRun,
@@ -1056,6 +1059,12 @@ export async function invokeTasksRunner({
       : await loadUltracacheConfigurationsForRun(nxJson, runnerOptions);
   const ultracacheConfigurations = configurationsOf(
     ultracacheConfigurationOutcome
+  );
+  // Also covers a task graph rebuilt after sync. The runner receives these
+  // same tasks for distribution and recording, even without a prior recording.
+  applyUltracacheTaskDefaults(
+    taskGraph,
+    ultracacheConfigurationOutcome?.taskDefaults
   );
 
   let hasher = createTaskHasher(

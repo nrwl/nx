@@ -9,6 +9,29 @@ import {
 } from '../native';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
 import { getExecutorForTask } from '../tasks-runner/utils';
+import { logger } from '../utils/logger';
+import type { UltracacheTaskDefaults } from './fetch';
+
+/** The task can share its settings object with the cached project graph. */
+export function applyUltracacheTaskDefaults(
+  graph: TaskGraph,
+  resolve: UltracacheTaskDefaults | undefined
+): void {
+  if (!resolve) return;
+  for (const task of Object.values(graph.tasks)) {
+    if (task.ultracache?.includeUnstableFiles !== undefined) continue;
+    try {
+      const includeUnstableFiles = resolve(task.target)?.includeUnstableFiles;
+      if (typeof includeUnstableFiles === 'boolean') {
+        task.ultracache = { ...task.ultracache, includeUnstableFiles };
+      }
+    } catch (e) {
+      logger.verbose(
+        `Skipping Nx Cloud Ultracache defaults for ${task.id}: ${e}`
+      );
+    }
+  }
+}
 
 const customHasherMemo = new WeakMap<TaskGraph, string[]>();
 

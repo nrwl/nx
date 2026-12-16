@@ -20,6 +20,7 @@ import type {
   ReadUltracacheConfigurationFilesResult,
   ReadUltracacheConfigurationsOptions,
   ReadUltracacheConfigurationsResult,
+  UltracacheTaskDefaults,
 } from '../ultracache/fetch';
 import * as tar from 'tar-stream';
 import { cacheDir, cacheDirectoryForWorkspace } from '../utils/cache-directory';
@@ -90,6 +91,10 @@ export interface NxCloudClient {
   readUltracacheConfigurations?: (
     options: ReadUltracacheConfigurationsOptions
   ) => Promise<ReadUltracacheConfigurationsResult | null>;
+  /** Workspace defaults for this invocation, independent of previous recordings. */
+  readUltracacheTaskDefaults?: (options: {
+    workspaceRoot: string;
+  }) => Promise<UltracacheTaskDefaults | undefined>;
   /** Clients that report the workspace's Ultracache setting; see `isUltracacheOnInCI`. */
   readUltracacheStatus?: (options: {
     nxCloudOptions?: CloudTaskRunnerOptions;
