@@ -6,9 +6,9 @@ use std::rc::Rc;
 
 use crate::native::tasks::types::TaskGraphEdge;
 
-use super::Orchestrator;
-use super::host::{BatchFork, EdgePayload, ForkJson, TaskResult, TaskStatus};
-use super::output::Entry;
+use super::super::Orchestrator;
+use super::super::host::{BatchFork, EdgePayload, ForkJson, TaskResult, TaskStatus};
+use super::super::output::Entry;
 use crate::native::tasks::graph::{IndexedTaskGraph, TaskIdx};
 use crate::native::tasks::schedule::ScheduledBatch;
 
@@ -453,7 +453,7 @@ impl Orchestrator {
     }
 
     /// `runBatch`: forks the batch's worker and renders what it reports
-    pub(super) async fn run_batch_worker(
+    pub(in crate::native::tasks::orchestrator) async fn run_batch_worker(
         self: &Rc<Self>,
         batch: &BatchGraph,
     ) -> anyhow::Result<Vec<TaskResult>> {
