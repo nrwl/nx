@@ -6,6 +6,7 @@
 //! hooks, `processInBackground`) go to a JS host it starts on demand.
 
 mod envelope;
+mod file_watchers;
 mod graph;
 mod handlers;
 mod hashing;
@@ -377,6 +378,28 @@ async fn handle_message(
             "REQUEST_PROJECT_GRAPH" => return send(graph::current(state).await.reply(format)),
             // Pushed each new graph; never answered.
             "REGISTER_PROJECT_GRAPH_LISTENER" => return state.add_graph_listener(id, format),
+            "REGISTER_FILE_WATCHER" => {
+                #[derive(serde::Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Register {
+                    config: crate::daemon::messages::FileWatcherConfig,
+                    registration_id: Option<String>,
+                }
+                let register: Register = match deserialize(&payload, max_message_size()) {
+                    Ok(register) => register,
+                    Err(e) => return fail(&format!("[{kind}]"), &e.to_string()),
+                };
+                if let Some(reply) = file_watchers::register(
+                    state,
+                    id,
+                    format,
+                    register.config,
+                    register.registration_id,
+                ) {
+                    send(reply);
+                }
+                return;
+            }
             "HASH_TASKS" | "HASH_TASKS_UPFRONT" => {
                 let request = match deserialize(&payload, max_message_size()) {
                     Ok(request) => request,
