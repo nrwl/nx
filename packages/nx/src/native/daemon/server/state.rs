@@ -183,7 +183,9 @@ impl State {
     /// a request made after them expects.
     pub fn forward_to_host(self: &Arc<Self>, id: u32, payload: Vec<u8>, kind: &str) {
         let generation = self.ensure_host();
-        self.take_and_forward(|| self.context.settle());
+        if settles_before(kind) {
+            self.take_and_forward(|| self.context.settle());
+        }
 
         let env = {
             let mut clients = self.clients.lock();
@@ -307,4 +309,20 @@ impl State {
         *self.watcher_error.lock() = Some(message.clone());
         self.send_control_to_running_host(&DaemonToHost::WatcherError { message });
     }
+}
+
+/// Whether a forwarded request waits for writes still in flight from the
+/// kernel. Only the requests that read the graph do, as on the TS daemon;
+/// the wait costs every other request its full grace.
+pub(super) fn settles_before(kind: &str) -> bool {
+    matches!(
+        kind,
+        "REQUEST_PROJECT_GRAPH"
+            | "HASH_TASKS"
+            | "HASH_TASKS_UPFRONT"
+            | "SELECT_AFFECTED_TASKS"
+            | "GET_SYNC_GENERATOR_CHANGES"
+            | "CLEAR_CACHED_SYNC_GENERATOR_CHANGES"
+            | "GET_REGISTERED_SYNC_GENERATORS"
+    )
 }

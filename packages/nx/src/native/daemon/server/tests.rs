@@ -480,3 +480,30 @@ async fn answers_message_pack_in_message_pack() {
 
     stop(daemon, &mut stream).await;
 }
+
+#[test]
+fn only_requests_that_read_the_graph_wait_for_the_watch_to_settle() {
+    for kind in [
+        "REQUEST_PROJECT_GRAPH",
+        "HASH_TASKS",
+        "HASH_TASKS_UPFRONT",
+        "SELECT_AFFECTED_TASKS",
+        "GET_SYNC_GENERATOR_CHANGES",
+        "CLEAR_CACHED_SYNC_GENERATOR_CHANGES",
+        "GET_REGISTERED_SYNC_GENERATORS",
+    ] {
+        assert!(super::state::settles_before(kind), "{kind}");
+    }
+    for kind in [
+        "PRE_TASKS_EXECUTION",
+        "POST_TASKS_EXECUTION",
+        "SHOULD_RUN_POST_TASKS_EXECUTION",
+        "PROCESS_IN_BACKGROUND",
+        "GET_CONFIGURE_AI_AGENTS_STATUS",
+        "GET_NX_CONSOLE_STATUS",
+        "REGISTER_FILE_WATCHER",
+        "REGISTER_PROJECT_GRAPH_LISTENER",
+    ] {
+        assert!(!super::state::settles_before(kind), "{kind}");
+    }
+}
