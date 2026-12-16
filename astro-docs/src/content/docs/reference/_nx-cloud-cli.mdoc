@@ -22,11 +22,12 @@ Add `--help` to a command to print its usage in your terminal.
 
 The experimental Nx Cloud CLI adds commands that read your CI pipelines, your organizations, and the [Nx Cloud Public API](/docs/reference/nx-cloud/public-api) from the terminal.
 Commands that need it are marked {% badge text="Experimental CLI" variant="caution" /%}.
-It's on for organizations in its beta.
-To turn it on or off yourself, set `NX_CLOUD_EXPERIMENTAL_CLI` to `true` or `false` in your environment, or in the `.env.local` file next to your `nx.json`.
+It's on by default.
+To switch back to the previous CLI, which doesn't have these commands, set `NX_CLOUD_EXPERIMENTAL_CLI=false` in your environment, or in the `.env.local` file next to your `nx.json`.
+If a marked command fails with `Unknown Command` on an older or self-hosted Nx Cloud, set `NX_CLOUD_EXPERIMENTAL_CLI=true` to turn it on.
 
 {% aside type="tip" title="Output for scripts and AI agents" %}
-In the experimental CLI, commands print JSON when an AI agent runs them, and text otherwise.
+Marked commands print JSON when an AI agent runs them, and text otherwise.
 Pass `--json` or `--no-json` to choose.
 {% /aside %}
 
