@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use napi::bindgen_prelude::External;
 use napi_derive::napi;
 
-use super::host::TaskStatus;
+use super::task_status::TaskStatus;
 use crate::native::db::connection::NxDbConnection;
 use crate::native::tasks::graph::IndexedTaskGraph;
 use crate::native::tasks::task_history::NxTaskHistory;

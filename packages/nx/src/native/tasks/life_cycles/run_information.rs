@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use super::{CommandEnd, EndedTask, LifeCycle, LifeCycleWrite, iso_string, truthy};
-use crate::native::tasks::orchestrator::host::TaskStatus;
+use crate::native::tasks::task_status::TaskStatus;
 use crate::native::tasks::types::Task;
 use nx_js_value::{JsObject, JsValue};
 

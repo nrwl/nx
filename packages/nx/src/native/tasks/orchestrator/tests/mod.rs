@@ -238,7 +238,7 @@ struct FakeHost {
     chunk_delay: Duration,
     /// Given to the orchestrator
     tracker: RefCell<Option<TaskInvocationTracker>>,
-    life_cycles: Option<super::life_cycles::LifeCycleSet>,
+    life_cycles: Option<crate::native::tasks::life_cycles::LifeCycleSet>,
     /// Given to the orchestrator in place of `FakeRows`
     rows: RefCell<Option<Box<dyn TaskRows>>>,
     /// Each server target's `readyWhen`

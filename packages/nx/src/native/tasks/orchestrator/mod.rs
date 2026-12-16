@@ -13,7 +13,6 @@ mod continuous;
 pub mod hashing;
 pub mod host;
 mod launcher;
-pub mod life_cycles;
 mod napi;
 pub mod output;
 pub mod ready_when;
@@ -46,6 +45,7 @@ use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate};
 use crate::native::workspace::outputs_tracking::{OutputFile, TaskOutputs};
 
 use super::graph::{EdgeKind, IndexedTaskGraph, PerTask, TaskIdx};
+use super::life_cycles::{CommandEnd, EndedTask, now_ms};
 use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
 use crate::native::project_graph::types::ProjectGraph;
 use crate::native::project_graph::utils::count_dependents;
@@ -55,7 +55,6 @@ use host::{
     CachedTask, ForkJson, HashedTask, Host, HostCalls, JsHandle, PostRun, PrintedTask,
     RemoteCacheKind, StatusUpdate, TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,
 };
-use life_cycles::{CommandEnd, EndedTask, now_ms};
 
 use continuous::ready_signal;
 use launcher::{LaunchConfig, TaskLauncher};
@@ -188,7 +187,7 @@ pub struct OrchestratorConfig {
     pub tui: Option<crate::native::tui::lifecycle::AppLifeCycle>,
     /// The Rust life cycles; they start after JS's `startCommand` and end after
     /// its `endCommand`
-    pub life_cycles: Option<life_cycles::LifeCycleSet>,
+    pub life_cycles: Option<super::life_cycles::LifeCycleSet>,
     /// `process.execPath`
     pub exec_path: String,
     /// `forkedNodeArgv(cli)`, through `fork.js` on Windows, which forked

@@ -36,9 +36,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::hashing::{DaemonHasher, NativeHasher, TaskHashing};
 use super::host::{Display, Host, JsHandle, OrchestratorTaskResult};
-use super::life_cycles::{
-    CommandEnd, LifeCycleSet, LifeCyclesOptions, PerformanceEnv, PerformanceSummary,
-};
 use super::output::dynamic::{DynamicOutput, DynamicOutputOptions, DynamicTask};
 use super::output::static_output::{TerminalOutput, TerminalOutputOptions, TerminalTask};
 use super::output::tui_summary::{SummaryStatuses, TuiSummary, TuiSummaryOptions};
@@ -50,6 +47,9 @@ use super::{
     ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskRows, kill_live_pids,
 };
 use crate::native::tasks::graph::{IndexedTaskGraph, PerTask};
+use crate::native::tasks::life_cycles::{
+    CommandEnd, LifeCycleSet, LifeCyclesOptions, PerformanceEnv, PerformanceSummary,
+};
 use crate::native::tasks::running_tasks_service::RunningTasksService;
 use crate::native::tasks::task_history::NxTaskHistory;
 use crate::native::terminal;

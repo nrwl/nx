@@ -122,7 +122,7 @@ fn a_planned_server_whose_start_then_fails_is_killed() {
 fn rust_probes_a_server_and_records_its_readiness() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let (life_cycles, heard) = crate::native::tasks::orchestrator::life_cycles::tests::hearing();
+    let (life_cycles, heard) = crate::native::tasks::life_cycles::tests::hearing();
     let host = run_probed_server(
         FakeHost {
             life_cycles: Some(life_cycles),
