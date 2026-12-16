@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use serde::Deserialize;
 
-use super::super::core::Orchestrator;
+use super::super::Orchestrator;
 use super::super::host::{BatchEnd, BatchFold, BatchTaskReport, TaskResult, TaskStatus};
 use super::super::output::Entry;
 use super::BatchGraph;

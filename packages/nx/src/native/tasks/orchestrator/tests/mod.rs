@@ -9,12 +9,12 @@ use futures::future::LocalBoxFuture;
 use futures::{FutureExt, TryFutureExt};
 use serde_json::{Value, json};
 
-use super::super::graph::IndexedTaskGraph;
-use super::super::graph::{PerTask, TaskIdx};
-use super::super::hashing::{DetailsRow, PartialHash, TaskHashing};
-use super::super::host::{BatchEnd, BatchFork, Display, Host, JsHandle, TaskResult, TaskStatus};
-use super::super::output::{Entry, test_colors};
-use super::super::ready_when::{self, ReadyWhen};
+use super::graph::IndexedTaskGraph;
+use super::graph::{PerTask, TaskIdx};
+use super::hashing::{DetailsRow, PartialHash, TaskHashing};
+use super::host::{BatchEnd, BatchFork, Display, Host, JsHandle, TaskResult, TaskStatus};
+use super::output::{Entry, test_colors};
+use super::ready_when::{self, ReadyWhen};
 use super::{
     ForkPlan, LocalCache, Orchestrator, OrchestratorConfig, OutputsDaemon, ProcessEnv,
     ProducerReadyWhen, ProducerWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskPlan,
@@ -238,7 +238,7 @@ struct FakeHost {
     chunk_delay: Duration,
     /// Given to the orchestrator
     tracker: RefCell<Option<TaskInvocationTracker>>,
-    life_cycles: Option<super::super::life_cycles::LifeCycleSet>,
+    life_cycles: Option<super::life_cycles::LifeCycleSet>,
     /// Given to the orchestrator in place of `FakeRows`
     rows: RefCell<Option<Box<dyn TaskRows>>>,
     /// Each server target's `readyWhen`

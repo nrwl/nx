@@ -10,7 +10,7 @@ use tokio::sync::oneshot;
 
 use crate::native::profiler;
 
-use super::super::core::Orchestrator;
+use super::super::Orchestrator;
 use super::super::host::{BatchEnd, BatchFork};
 use super::super::launcher::{DRAIN_AFTER_EXIT, Pipe, signal_to_code};
 use super::super::process::node_fork::{self, NodeChild};

@@ -34,10 +34,6 @@ use crate::native::ultracache::UltracacheConfigurations;
 use crate::native::utils::socket_path::forked_process_socket_path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::core::{
-    self, BatchGraph, LivePids, Orchestrator, OrchestratorConfig, OutputsDaemon, ProcessEnv,
-    ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskRows, kill_live_pids,
-};
 use super::graph::{IndexedTaskGraph, PerTask};
 use super::hashing::{DaemonHasher, NativeHasher, TaskHashing};
 use super::host::{Display, Host, JsHandle, OrchestratorTaskResult};
@@ -51,6 +47,10 @@ use super::output::{self, Entry};
 use super::process::node_fork;
 use super::ready_when::{self, ReadyWhen, ReadyWhenConfig};
 use super::task_reads::{self, TaskReads};
+use super::{
+    BatchGraph, LivePids, Orchestrator, OrchestratorConfig, OutputsDaemon, ProcessEnv,
+    ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskRows, kill_live_pids,
+};
 use crate::native::tasks::running_tasks_service::RunningTasksService;
 use crate::native::tasks::task_history::NxTaskHistory;
 use crate::native::terminal;
@@ -682,7 +682,7 @@ impl TaskOrchestrator {
                     .await
                     .unwrap_or_else(|e| {
                         let message = match e.try_into_panic() {
-                            Ok(payload) => super::core::panic_message(&*payload),
+                            Ok(payload) => super::panic_message(&*payload),
                             Err(e) => e.to_string(),
                         };
                         let message = o.job_panicked(message);
@@ -838,7 +838,7 @@ impl TaskOrchestrator {
                 let task = full_graph.tasks.get(&id)?;
                 let reads = TaskReads::new(&project_graph, task, p.overrides.as_deref());
                 let (has_config, inputs) = inputs_of(task, &reads, p.schema);
-                let ready_when = core::ProducerReadyWhen {
+                let ready_when = super::ProducerReadyWhen {
                     has_config,
                     inputs,
                     error: p.batch_info_error,
@@ -846,7 +846,7 @@ impl TaskOrchestrator {
                 Some((id, ready_when))
             })
             .collect();
-        let statics: PerTask<core::TaskStatic> = statics
+        let statics: PerTask<super::TaskStatic> = statics
             .into_iter()
             .zip(graph.tasks())
             .map(|(s, task)| {
@@ -860,7 +860,7 @@ impl TaskOrchestrator {
                     schema,
                     streams.env.as_deref() == Some("true"),
                 );
-                core::TaskStatic {
+                super::TaskStatic {
                     ready_when,
                     batch_info: match s.batch_info_error {
                         Some(e) => Err(e),
@@ -913,9 +913,9 @@ impl TaskOrchestrator {
                 matches!(s.batch_info, Ok((true, prefer))
                     if may_batch(run.batch, batch_mode.as_deref(), prefer))
             })
-            .then(|| core::BatchWorker {
+            .then(|| super::BatchWorker {
                 argv: node_fork::through_relay(options.batch_worker_argv, &options.fork_relay),
-                env: core::batch_env(
+                env: super::batch_env(
                     &process_env,
                     &options.workspace_root,
                     run.skip_nx_cache == Some(true),
@@ -1015,7 +1015,7 @@ impl TaskOrchestrator {
         let (jobs_tx, mut jobs_rx) = mpsc::unbounded_channel::<Job>();
         let terminal = terminal::Owner::new(config.tui.is_some());
         // As `getCache` calls it
-        core::db_cache_enabled(config.color_supported, config.tui.is_some());
+        super::db_cache_enabled(config.color_supported, config.tui.is_some());
         std::thread::Builder::new()
             .name("nx-task-orchestrator".into())
             .spawn(move || {
@@ -1251,17 +1251,17 @@ impl TaskOrchestrator {
                         .start_continuous_task(idx, group_id as usize, Some(js_handle))
                         .await?
                     {
-                        core::StartOutcome::Started => StartOutcome {
+                        super::StartOutcome::Started => StartOutcome {
                             started: true,
                             shared: false,
                             terminal_output: String::new(),
                         },
-                        core::StartOutcome::Shared => StartOutcome {
+                        super::StartOutcome::Shared => StartOutcome {
                             started: true,
                             shared: true,
                             terminal_output: String::new(),
                         },
-                        core::StartOutcome::Noop(terminal_output) => StartOutcome {
+                        super::StartOutcome::Noop(terminal_output) => StartOutcome {
                             started: false,
                             shared: false,
                             terminal_output,

@@ -29,10 +29,8 @@ use super::ready_when::{
 use napi::Either;
 use ready_signal::{ReadySignal, ReadySignalServer};
 
-use super::core::{
-    Orchestrator, SharedUnit, TaskPlan, cannot_run_message, logged_command, logger_warn,
-};
 use super::process::plan_commands::{self, PlanContext, PlanError};
+use super::{Orchestrator, SharedUnit, TaskPlan, cannot_run_message, logged_command, logger_warn};
 
 /// Exit codes of a task ended by SIGHUP, SIGINT, SIGQUIT or SIGTERM
 mod launch;
@@ -664,7 +662,7 @@ impl Orchestrator {
         };
         let cache = Arc::clone(&self.cache);
         let output = output.to_string();
-        super::core::caching::blocking(move || {
+        super::caching::blocking(move || {
             // A fork that writes its own output leaves its file
             if !written_by_child {
                 cache.write_terminal_output(&hash, &output)?;

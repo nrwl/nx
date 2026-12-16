@@ -33,11 +33,11 @@ use crate::native::tasks::readiness::LogMatcher;
 use crate::native::terminal;
 use crate::native::tui::lifecycle::AppLifeCycle;
 
-use super::core::JsError;
-use super::core::task_env::ProcessEnv;
+use super::JsError;
 use super::graph::{IndexedTaskGraph, TaskIdx};
 use super::host::{Host, HostCalls, RunOutcome, TaskStatus};
 use super::output::output_style::{self, CommandStyle, Prefixer};
+use super::task_env::ProcessEnv;
 use crate::native::tasks::orchestrator::output::paint;
 
 mod parallel;
@@ -969,7 +969,7 @@ impl TaskLauncher {
         let id = self.id(task);
         let read = {
             let path = path.to_string();
-            super::core::caching::blocking(move || Ok(std::fs::read(path))).await?
+            super::caching::blocking(move || Ok(std::fs::read(path))).await?
         };
         match read {
             Ok(bytes) => {
@@ -1312,7 +1312,7 @@ impl TaskLauncher {
         #[cfg(windows)]
         let (messages, sender, start) = {
             let (messages, sender, env) = node_fork::channel(&plan.env)?;
-            let env = super::core::task_env::windows_env(&env);
+            let env = super::task_env::windows_env(&env);
             let start = move |terminal: &mut PseudoTerminal| {
                 terminal.run_argv(&argv, cwd, env, quiet, label)
             };

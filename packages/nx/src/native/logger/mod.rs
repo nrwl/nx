@@ -341,7 +341,7 @@ mod tests {
                 tracing::subscriber::with_default(
                     tracing_subscriber::registry().with(layer),
                     || {
-                        const CORE: &str = "nx::native::tasks::orchestrator::core";
+                        const CORE: &str = "nx::native::tasks::orchestrator";
                         tracing::warn!(target: CORE, "careful");
                         tracing::warn!(target: CORE, "title\n\nbody");
                         tracing::info!(target: CORE, "hi");
