@@ -201,6 +201,11 @@ async fn serve(
                         crate::ipc::framing::deserialize(&frame.body, None)?;
                     match message {
                         HostToDaemon::HostReady => log("The JS host is ready"),
+                        HostToDaemon::InvalidateGraph => {
+                            if let Some(engine) = state.context().graph_engine() {
+                                engine.force_invalidate();
+                            }
+                        }
                         HostToDaemon::Reply { id, value, error } => state.complete_call(
                             id,
                             match error {

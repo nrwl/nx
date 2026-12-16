@@ -284,7 +284,21 @@ export interface DaemonGraphRevision {
  * serves only the graph's JS readers, such as sync generators.
  */
 export function graphFromDaemon(): boolean {
-  return process.env.NX_DAEMON_GRAPH_IN_RUST === 'true';
+  return daemonBuildsGraph;
+}
+
+let daemonBuildsGraph = false;
+
+let invalidateDaemonGraph: (() => void) | undefined;
+
+/** How the JS host asks its daemon to rebuild the graph it builds. */
+export function onInvalidateDaemonGraph(invalidate: () => void): void {
+  invalidateDaemonGraph = invalidate;
+}
+
+/** Set once, when the JS host starts, from what its daemon passed it. */
+export function setGraphFromDaemon(value: boolean): void {
+  daemonBuildsGraph = value;
 }
 
 let daemonGraph: Promise<SerializedProjectGraph> | undefined;
@@ -766,6 +780,7 @@ export function invalidateGraphCache() {
   ++recomputationGeneration;
   servedGraphState = null;
   invalidateNativeProjectGraph();
+  invalidateDaemonGraph?.();
 }
 
 /**

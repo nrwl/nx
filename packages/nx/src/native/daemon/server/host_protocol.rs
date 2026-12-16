@@ -117,6 +117,9 @@ pub enum DaemonToHost {
 #[serde(tag = "type", rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum HostToDaemon {
     HostReady,
+    /// The graph needs rebuilding for a change only the host saw, such as a
+    /// client env that plugins read.
+    InvalidateGraph,
     /// What a [`DaemonToHost::Call`] returned, or the message it threw.
     Reply {
         id: u64,
