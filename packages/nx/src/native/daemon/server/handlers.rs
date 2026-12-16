@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::glob::plugin_globs::PluginGlobs;
-use crate::ipc::framing::Format;
 use crate::tasks::task_history::TaskRun;
 use crate::tasks::types::TaskTarget;
 use crate::types::FileData;
@@ -131,16 +130,15 @@ struct ExternalsReply {
     ignored_index: Empty,
 }
 
-/// Answers one request in the client's format. Runs on a blocking thread:
+/// Answers one request. Runs on a blocking thread:
 /// globbing and hashing read the whole file index.
 pub fn handle(
     state: &State,
     request: RustRequest,
     open_connections: usize,
-    format: Format,
 ) -> anyhow::Result<(Vec<u8>, After)> {
     let context = state.context();
-    let ok = |value: &dyn erased::Encode| value.encode(format);
+    let ok = |value: &dyn erased::Encode| value.encode();
     let reply = match request {
         RustRequest::Ping => ok(&true)?,
         RustRequest::RequestShutdown => {
@@ -216,12 +214,12 @@ mod erased {
     use super::*;
 
     pub trait Encode {
-        fn encode(&self, format: Format) -> anyhow::Result<Vec<u8>>;
+        fn encode(&self) -> anyhow::Result<Vec<u8>>;
     }
 
     impl<T: Serialize> Encode for T {
-        fn encode(&self, format: Format) -> anyhow::Result<Vec<u8>> {
-            reply::encode(self, format)
+        fn encode(&self) -> anyhow::Result<Vec<u8>> {
+            reply::encode(self)
         }
     }
 }

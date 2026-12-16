@@ -169,9 +169,14 @@ pub fn plugin_log(state: &State, level: EmitLogLevel, message: &str) {
 }
 
 fn send_to_waiters(state: &State, payload: &serde_json::Value) {
-    for (id, format) in state.graph_waiters() {
-        if let Ok(push) = reply::encode(payload, format) {
-            state.write_to_client(id, ClientOut::Bytes(frame(&push)));
+    let waiters = state.graph_waiters();
+    if waiters.is_empty() {
+        return;
+    }
+    if let Ok(push) = reply::encode(payload) {
+        let push = frame(&push);
+        for id in waiters {
+            state.write_to_client(id, ClientOut::Bytes(push.clone()));
         }
     }
 }

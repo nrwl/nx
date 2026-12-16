@@ -12,7 +12,6 @@ use futures::FutureExt;
 use indexmap::IndexMap;
 use serde::Serialize;
 
-use crate::ipc::framing::Format;
 use crate::ipc::serde_value::{from_value, to_value};
 use crate::ipc::value::DaemonValue;
 use crate::models::graph::ProjectGraph;
@@ -34,21 +33,16 @@ use super::host_protocol::{Frame, FrameKind};
 use super::state::{ClientOut, State};
 use super::{frame, log, reply};
 
-/// The replies to a graph request for one revision, in both formats a client
-/// may write.
+/// The reply to a graph request for one revision.
 #[derive(Clone)]
 pub struct Served {
     pub revision: Option<u32>,
-    message_pack: Arc<Vec<u8>>,
-    json: Arc<Vec<u8>>,
+    reply: Arc<Vec<u8>>,
 }
 
 impl Served {
-    pub fn reply(&self, format: Format) -> Vec<u8> {
-        match format {
-            Format::MessagePack => self.message_pack.as_ref().clone(),
-            Format::Json | Format::V8 => self.json.as_ref().clone(),
-        }
+    pub fn reply(&self) -> Vec<u8> {
+        self.reply.as_ref().clone()
     }
 }
 
@@ -270,8 +264,8 @@ async fn run_engine_ops(
 }
 
 /// `current`, with `id` hearing the build's progress meanwhile.
-pub async fn current_for(state: &Arc<State>, id: u32, format: Format) -> Served {
-    state.wait_for_graph(id, format);
+pub async fn current_for(state: &Arc<State>, id: u32) -> Served {
+    state.wait_for_graph(id);
     let served = current(state).await;
     state.stop_waiting_for_graph(id);
     served
@@ -351,13 +345,10 @@ async fn commit(state: &Arc<State>, revision: u32, build: &Arc<BuiltGraph>) -> S
     }
     *state.latest_build.lock() = Some((revision, Arc::clone(build)));
 
-    let message_pack = reply::encode(
-        &GraphReply {
-            project_graph: graph,
-            source_maps,
-        },
-        Format::MessagePack,
-    )
+    let message_pack = reply::encode(&GraphReply {
+        project_graph: graph,
+        source_maps,
+    })
     .unwrap_or_default();
     let output = Arc::clone(build.output());
     let file_map_cache = build.state().and_then(|state| state.file_map_cache());
@@ -367,14 +358,7 @@ async fn commit(state: &Arc<State>, revision: u32, build: &Arc<BuiltGraph>) -> S
         file_map: cache_path(state, "file-map.json"),
     };
     let persisted = Arc::clone(state);
-    let json = tokio::task::spawn_blocking(move || {
-        let json = output.serialized().map(|serialized| {
-            format!(
-                "{{ \"error\": null, \"projectGraph\": {}, \"sourceMaps\": {} }}",
-                serialized.project_graph, serialized.source_maps
-            )
-            .into_bytes()
-        });
+    let _ = tokio::task::spawn_blocking(move || {
         let computed_at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as i64);
@@ -382,29 +366,25 @@ async fn commit(state: &Arc<State>, revision: u32, build: &Arc<BuiltGraph>) -> S
             Ok(()) => persisted.cache_persisted.store(true, Ordering::SeqCst),
             Err(e) => log(format!("Could not write the project graph cache: {e:#}")),
         }
-        json
     })
-    .await
-    .map_err(|e| e.to_string())
-    .and_then(|json| json)
-    .unwrap_or_else(|message| reply::error("[REQUEST_PROJECT_GRAPH]", &message, Format::Json));
+    .await;
 
-    for (id, format) in state.graph_listeners() {
-        if let Ok(push) = reply::encode(
-            &ListenerPush {
-                project_graph: graph,
-                source_maps,
-                error: (),
-            },
-            format,
-        ) {
-            state.write_to_client(id, ClientOut::Bytes(frame(&push)));
+    let listeners = state.graph_listeners();
+    if !listeners.is_empty()
+        && let Ok(push) = reply::encode(&ListenerPush {
+            project_graph: graph,
+            source_maps,
+            error: (),
+        })
+    {
+        let push = frame(&push);
+        for id in listeners {
+            state.write_to_client(id, ClientOut::Bytes(push.clone()));
         }
     }
     Served {
         revision: Some(revision),
-        message_pack: Arc::new(message_pack),
-        json: Arc::new(json),
+        reply: Arc::new(message_pack),
     }
 }
 
@@ -434,16 +414,7 @@ async fn error_served(state: &Arc<State>, revision: Option<u32>) -> Served {
         Err(e) => {
             return Served {
                 revision: None,
-                message_pack: Arc::new(reply::error(
-                    "[REQUEST_PROJECT_GRAPH]",
-                    &e.to_string(),
-                    Format::MessagePack,
-                )),
-                json: Arc::new(reply::error(
-                    "[REQUEST_PROJECT_GRAPH]",
-                    &e.to_string(),
-                    Format::Json,
-                )),
+                reply: Arc::new(reply::error("[REQUEST_PROJECT_GRAPH]", &e.to_string())),
             };
         }
     };
@@ -454,8 +425,7 @@ async fn error_served(state: &Arc<State>, revision: Option<u32>) -> Served {
     };
     Served {
         revision,
-        message_pack: Arc::new(reply::encode(&reply, Format::MessagePack).unwrap_or_default()),
-        json: Arc::new(reply::encode(&reply, Format::Json).unwrap_or_default()),
+        reply: Arc::new(reply::encode(&reply).unwrap_or_default()),
     }
 }
 

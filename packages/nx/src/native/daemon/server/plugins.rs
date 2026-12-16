@@ -8,7 +8,6 @@ use futures::future::try_join_all;
 use indexmap::IndexMap;
 use serde::Serialize;
 
-use crate::ipc::framing::Format;
 use crate::ipc::serde_value::from_value;
 use crate::ipc::value::DaemonValue;
 use crate::models::plugins::PreTasksExecutionContext;
@@ -52,7 +51,6 @@ pub async fn handle(
     state: &Arc<State>,
     kind: &str,
     message: DaemonValue,
-    format: Format,
 ) -> anyhow::Result<Handled> {
     let Some(engine) = state.context().graph_engine() else {
         return Ok(Handled::NotLoaded);
@@ -74,13 +72,13 @@ pub async fn handle(
                     has_post_tasks_execution: plugin.has_post_tasks_execution,
                 })
                 .collect();
-            Handled::Reply(reply::encode(&capabilities, format)?)
+            Handled::Reply(reply::encode(&capabilities)?)
         }
         "SHOULD_RUN_POST_TASKS_EXECUTION" => {
             let any = with_hook(&plugins, |p| p.has_post_tasks_execution)
                 .next()
                 .is_some();
-            Handled::Reply(reply::encode(&any, format)?)
+            Handled::Reply(reply::encode(&any)?)
         }
         "PRE_TASKS_EXECUTION" => {
             let context: PreTasksExecutionContext = from_value(&context())?;
@@ -90,7 +88,7 @@ pub async fn handle(
                 Ok(envs) => {
                     let envs: Vec<IndexMap<String, String>> =
                         envs.into_iter().map(Option::unwrap_or_default).collect();
-                    Handled::Reply(reply::encode(&envs, format)?)
+                    Handled::Reply(reply::encode(&envs)?)
                 }
                 Err(failure) => Handled::Failed(
                     "Error when running preTasksExecution.",
@@ -103,7 +101,7 @@ pub async fn handle(
             let runs = with_hook(&plugins, |p| p.has_post_tasks_execution)
                 .map(|host| host.post_tasks_execution(context.clone()));
             match try_join_all(runs).await {
-                Ok(_) => Handled::Reply(reply::encode(&serde_json::json!({}), format)?),
+                Ok(_) => Handled::Reply(reply::encode(&serde_json::json!({}))?),
                 Err(failure) => Handled::Failed(
                     "Error when running postTasksExecution.",
                     message_of(&failure),

@@ -6,6 +6,8 @@
 //! hooks, unless `NX_ISOLATE_PLUGINS=false` leaves the graph to the host. A JS
 //! host serves what runs Node code: sync generators, `processInBackground`,
 //! affected task selection, and the calls the daemon makes into JS.
+//!
+//! Its clients are native clients, so it reads and writes only MessagePack.
 
 mod envelope;
 mod file_watchers;
@@ -288,7 +290,7 @@ async fn serve_client(state: Arc<State>, stream: Stream) {
                 Ok(None) => break,
                 Err(FrameError::Framing(message)) => {
                     log(format!("Framing error: {message}"));
-                    let reply = reply::error("Malformed message", &message, Format::Json);
+                    let reply = reply::error("Malformed message", &message);
                     let _ = tx.send(ClientOut::Bytes(frame(&reply)));
                     let _ = tx.send(ClientOut::Close);
                     // The writer ends the connection once the reply is out.
@@ -330,16 +332,17 @@ async fn handle_message(
     payload: Vec<u8>,
 ) {
     state.touch();
-    let format = format_of(&payload);
     let send = |bytes: Vec<u8>| {
         let _ = tx.send(ClientOut::Bytes(frame(&bytes)));
     };
-    let fail = |description: &str, message: &str| send(reply::error(description, message, format));
+    let fail = |description: &str, message: &str| send(reply::error(description, message));
 
-    if format == Format::V8 {
+    // Only the native client starts this daemon, and it writes only
+    // MessagePack. A client of the other mode restarts the daemon instead.
+    if format_of(&payload) != Format::MessagePack {
         return fail(
             "Invalid payload from the client",
-            "Received a v8-serialized message, which only Node can read",
+            "The native Nx Daemon reads only MessagePack. Run `nx daemon --stop` and run the command again.",
         );
     }
     if let Some(error) = state.watcher_error() {
@@ -375,15 +378,15 @@ async fn handle_message(
     let Some(kind) = envelope.kind else {
         return fail("Invalid payload from the client", "The message has no type");
     };
-    log(format!("Received {format:?} message of type {kind}"));
+    log(format!("Received MessagePack message of type {kind}"));
 
     if state.graph_in_rust {
         match kind.as_str() {
             "REQUEST_PROJECT_GRAPH" => {
-                return send(graph::current_for(state, id, format).await.reply(format));
+                return send(graph::current_for(state, id).await.reply());
             }
             // Pushed each new graph; never answered.
-            "REGISTER_PROJECT_GRAPH_LISTENER" => return state.add_graph_listener(id, format),
+            "REGISTER_PROJECT_GRAPH_LISTENER" => return state.add_graph_listener(id),
             "REGISTER_FILE_WATCHER" => {
                 #[derive(serde::Deserialize)]
                 #[serde(rename_all = "camelCase")]
@@ -395,13 +398,9 @@ async fn handle_message(
                     Ok(register) => register,
                     Err(e) => return fail(&format!("[{kind}]"), &e.to_string()),
                 };
-                if let Some(reply) = file_watchers::register(
-                    state,
-                    id,
-                    format,
-                    register.config,
-                    register.registration_id,
-                ) {
+                if let Some(reply) =
+                    file_watchers::register(state, id, register.config, register.registration_id)
+                {
                     send(reply);
                 }
                 return;
@@ -412,7 +411,7 @@ async fn handle_message(
                     Err(e) => return fail(&format!("[{kind}]"), &e.to_string()),
                 };
                 let upfront = kind == "HASH_TASKS_UPFRONT";
-                return match hashing::hash_tasks(state, request, upfront, format).await {
+                return match hashing::hash_tasks(state, request, upfront).await {
                     Ok(reply) => send(reply),
                     Err(e) => fail(&format!("[{kind}]"), &format!("{e:#}")),
                 };
@@ -422,7 +421,7 @@ async fn handle_message(
                     Ok(message) => message,
                     Err(e) => return fail(&format!("[{kind}]"), &e.to_string()),
                 };
-                match plugins::handle(state, kind, message, format).await {
+                match plugins::handle(state, kind, message).await {
                     Ok(plugins::Handled::Reply(reply)) => return send(reply),
                     Ok(plugins::Handled::Failed(description, message)) => {
                         return fail(description, &message);
@@ -440,7 +439,7 @@ async fn handle_message(
             Ok(message) => message,
             Err(e) => return fail(&format!("[{kind}]"), &e.to_string()),
         };
-        return match prompts::handle(state, id, &kind, message, format).await {
+        return match prompts::handle(state, id, &kind, message).await {
             Ok(reply) => send(reply),
             Err(e) => fail(&format!("[{kind}]"), &format!("{e:#}")),
         };
@@ -454,8 +453,7 @@ async fn handle_message(
         let handled = {
             let state = Arc::clone(state);
             let open = state.open_connections();
-            tokio::task::spawn_blocking(move || handlers::handle(&state, request, open, format))
-                .await
+            tokio::task::spawn_blocking(move || handlers::handle(&state, request, open)).await
         };
         match handled {
             Ok(Ok((reply, after))) => {
@@ -472,7 +470,7 @@ async fn handle_message(
     {
         // The host's graph readers serve the graph as of this request.
         if state.graph_in_rust && kind == "SELECT_AFFECTED_TASKS" {
-            graph::current_for(state, id, format).await;
+            graph::current_for(state, id).await;
         } else if state.graph_in_rust && state::settles_before(&kind) {
             graph::current(state).await;
         }

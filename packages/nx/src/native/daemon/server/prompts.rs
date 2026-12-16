@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::ide::install::{can_install_nx_console, install_nx_console};
 use crate::ide::preferences::NxConsolePreferences;
-use crate::ipc::framing::Format;
 use crate::ipc::serde_value::from_value;
 use crate::ipc::value::DaemonValue;
 
@@ -130,7 +129,6 @@ pub async fn handle(
     id: u32,
     kind: &str,
     message: DaemonValue,
-    format: Format,
 ) -> anyhow::Result<Vec<u8>> {
     let prompts = &state.prompts;
     match kind {
@@ -156,7 +154,7 @@ pub async fn handle(
                 }
                 Lookup::Running => false,
             };
-            reply::encode(&ConsoleStatus { should_prompt }, format)
+            reply::encode(&ConsoleStatus { should_prompt })
         }
         "SET_NX_CONSOLE_PREFERENCE_AND_INSTALL" => {
             #[derive(Deserialize)]
@@ -171,7 +169,7 @@ pub async fn handle(
             let installed =
                 tokio::task::spawn_blocking(move || set_console_preference(preference, &env))
                     .await??;
-            reply::encode(&Installed { installed }, format)
+            reply::encode(&Installed { installed })
         }
         "GET_CONFIGURE_AI_AGENTS_STATUS" => {
             let lookup = prompts.agents.lock().lookup();
@@ -189,12 +187,12 @@ pub async fn handle(
                 }
                 Lookup::Running => AgentsStatus::default(),
             };
-            reply::encode(&status, format)
+            reply::encode(&status)
         }
         "RESET_CONFIGURE_AI_AGENTS_STATUS" => {
             prompts.agents.lock().reset();
             log("[AI-AGENTS]: Reset the agent configuration status");
-            reply::encode(&Success { success: true }, format)
+            reply::encode(&Success { success: true })
         }
         _ => anyhow::bail!("{kind} is not a prompt status request"),
     }
