@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use super::output::output_style::CommandStyle;
-use super::task_env::UNDEFINED_WHEN_UNSET;
 use crate::native::tasks::executor_options::{
     CombineError, ExecutorOptions, RUN_COMMANDS_SCHEMA, combine_options_for_executor,
 };
@@ -23,6 +22,13 @@ mod win32;
 mod yargs;
 
 pub use plan::{CommandsPlan, ForkPlan, TaskPlan};
+
+/// What `getEnvVariablesForTask` holds undefined when unset
+const UNDEFINED_WHEN_UNSET: [&str; 3] = [
+    "NX_SKIP_NX_CACHE",
+    "NX_TASK_TARGET_CONFIGURATION",
+    "NX_TASK_HASH",
+];
 
 type Object = JsObject<JsValue>;
 

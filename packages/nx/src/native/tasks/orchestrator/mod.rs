@@ -886,20 +886,6 @@ impl Orchestrator {
             .map(BatchGraph::from_scheduled)
     }
 
-    pub fn to_native_batch(&self, batch: &BatchGraph) -> napi::ScheduledBatch {
-        let by_task = |edges: &[Vec<_>]| {
-            let ids = batch.tasks.iter().map(|&i| self.id(i));
-            ids.zip(edges.iter().cloned()).collect()
-        };
-        napi::ScheduledBatch {
-            id: batch.id.clone(),
-            executor_name: batch.executor_name.clone(),
-            dependencies: by_task(&batch.dependencies),
-            continuous_dependencies: by_task(&batch.continuous_dependencies),
-            roots: batch.roots.iter().map(|&i| self.id(i)).collect(),
-        }
-    }
-
     async fn wait_for_tasks(&self) {
         self.wake.notified().await;
     }

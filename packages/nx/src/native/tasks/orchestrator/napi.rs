@@ -1200,7 +1200,7 @@ impl TaskOrchestrator {
     pub fn next_batch(&self) -> Result<Option<ScheduledBatch>> {
         let Some((batch, native)) = self.run_job_blocking(|o| {
             o.next_batch().map(|b| {
-                let native = o.to_native_batch(&b);
+                let native = native_batch(&o, &b);
                 (b, native)
             })
         })?
@@ -1705,5 +1705,19 @@ mod tests {
         );
         assert_eq!(discrete_parallel(None, Some(Either::A(0.0))), 3);
         assert_eq!(discrete_parallel(text("6"), None), 6);
+    }
+}
+
+fn native_batch(o: &Orchestrator, batch: &BatchGraph) -> ScheduledBatch {
+    let by_task = |edges: &[Vec<_>]| {
+        let ids = batch.tasks.iter().map(|&i| o.id(i));
+        ids.zip(edges.iter().cloned()).collect()
+    };
+    ScheduledBatch {
+        id: batch.id.clone(),
+        executor_name: batch.executor_name.clone(),
+        dependencies: by_task(&batch.dependencies),
+        continuous_dependencies: by_task(&batch.continuous_dependencies),
+        roots: batch.roots.iter().map(|&i| o.id(i)).collect(),
     }
 }
