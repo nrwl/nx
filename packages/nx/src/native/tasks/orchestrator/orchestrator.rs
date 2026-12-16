@@ -1006,8 +1006,7 @@ impl Orchestrator {
 
     /// Whether `runTask` gives run-commands the pty when the TUI is off
     pub(super) fn is_last_task(&self) -> bool {
-        !self.schedule.borrow().has_tasks()
-            && self.state.borrow().continuous.running_continuous.is_empty()
+        !self.schedule.borrow().has_tasks() && !self.continuous.any_running()
     }
 
     async fn run_discrete(

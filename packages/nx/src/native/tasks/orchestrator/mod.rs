@@ -59,8 +59,8 @@ pub use continuous::{
 use futures::future::{LocalBoxFuture, Shared, join_all};
 use futures::{FutureExt, StreamExt, TryStreamExt};
 use host::{
-    CachedTask, HashedTask, Host, HostCalls, JsHandle, PostRun, PrintedTask, RemoteCacheKind,
-    StatusUpdate, TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,
+    CachedTask, HashedTask, Host, HostCalls, PostRun, PrintedTask, RemoteCacheKind, StatusUpdate,
+    TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,
 };
 pub use launcher::{BatchWorker, LivePids, kill_live_pids};
 use launcher::{LaunchConfig, PlanSources, TaskLauncher, printable_command};

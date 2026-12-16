@@ -126,33 +126,10 @@ pub(super) struct State {
     pub(super) registered_invocations: HashSet<TaskIdx>,
     pub(super) readiness_holds: Vec<String>,
     pub(super) cleanup: Option<Shared<LocalBoxFuture<'static, Result<(), String>>>>,
-    pub(super) continuous: ContinuousState,
     /// From `init`: the remote cache, if any
     pub(super) remote: Option<Remote>,
     /// Files the cache wrote for each task, until the daemon records them
     pub(super) output_files: HashMap<TaskIdx, Vec<OutputFile>>,
-}
-
-#[derive(Default)]
-pub(super) struct ContinuousState {
-    pub(super) running_continuous: HashMap<TaskIdx, ContinuousEntry>,
-    /// Group and claim of each continuous task started, kept past its entry
-    pub(super) continuous_groups: HashMap<TaskIdx, (usize, bool)>,
-    pub(super) continuous_exit_handled: HashMap<TaskIdx, SharedUnit>,
-    pub(super) continuous_exit_senders: HashMap<TaskIdx, tokio::sync::oneshot::Sender<()>>,
-    /// The JS handles to the continuous tasks this thread runs, until they exit
-    pub(super) js_handles: HashMap<TaskIdx, Rc<dyn JsHandle>>,
-    /// Open while commands a continuous task's exit left run
-    pub(super) continuous_commands_left: HashMap<TaskIdx, SharedUnit>,
-    /// Open until a starting task's entry exists
-    pub(super) continuous_start_gates: HashMap<TaskIdx, SharedUnit>,
-    /// Continuous tasks this thread runs, until their exit is handled
-    pub(super) continuous_runs: HashMap<TaskIdx, SharedUnit>,
-    /// Servers another process runs that this thread watches; setting the flag
-    /// stops the watch
-    pub(super) shared_tasks: HashMap<TaskIdx, Rc<Cell<bool>>>,
-    pub(super) continuous_tasks_started: usize,
-    pub(super) continuous_seq: usize,
 }
 
 #[derive(Default)]
