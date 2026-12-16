@@ -1068,6 +1068,18 @@ describe('update-manager client loading', () => {
     expect(apiClient.get).not.toHaveBeenCalled();
   });
 
+  it('asks the server despite a recent verification when forced', async () => {
+    seedBundle({ 'index.js': clientSource('installed') });
+    skipVerification();
+    apiClient = cloudApi(servesFreshBundle);
+
+    const result = await updateManager.verifyOrUpdateNxCloudClient({
+      forceRevalidate: true,
+    });
+
+    expect(marker(result)).toBe('downloaded');
+  });
+
   it('replaces a bundle the server calls valid but which does not load', async () => {
     const damaged = seedBundle({});
     apiClient = cloudApi({

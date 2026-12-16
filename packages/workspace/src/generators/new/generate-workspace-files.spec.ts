@@ -13,15 +13,17 @@ import { generateWorkspaceFiles } from './generate-workspace-files';
 
 const nxSchema = readJsonFile(require.resolve('nx/schemas/nx-schema.json'));
 
+const { connectToNxCloud } = vi.hoisted(() => ({
+  connectToNxCloud: vi.fn(async () => 'TEST_NX_CLOUD_TOKEN'),
+}));
+
 vi.mock(
   'nx/src/nx-cloud/generators/connect-to-nx-cloud/connect-to-nx-cloud',
   async () => ({
     ...(await vi.importActual<any>(
       'nx/src/nx-cloud/generators/connect-to-nx-cloud/connect-to-nx-cloud'
     )),
-    connectToNxCloud: async () => {
-      return 'TEST_NX_CLOUD_TOKEN';
-    },
+    connectToNxCloud,
   })
 );
 vi.mock('nx/src/nx-cloud/utilities/url-shorten', async () => ({
@@ -110,6 +112,47 @@ describe('@nx/workspace:generateWorkspaceFiles', () => {
       });
       expect(tree.read('proj/README.md', 'utf-8')).toMatchSnapshot();
       expect(tree.exists('proj/apps/.gitkeep')).toBeFalsy();
+    });
+  });
+
+  describe('when Nx Cloud requires a login', () => {
+    it('should warn and create the README without an onboarding link', async () => {
+      const message = 'Log in to Nx Cloud to create a workspace';
+      connectToNxCloud.mockRejectedValueOnce(
+        Object.assign(new Error(message), { code: 'NX_CLOUD_LOGIN_REQUIRED' })
+      );
+      const warn = vi.spyOn(devkit.logger, 'warn').mockImplementation(() => {});
+
+      await generateWorkspaceFiles(tree, {
+        name: 'proj',
+        directory: 'proj',
+        preset: Preset.Apps,
+        defaultBase: 'main',
+        isCustomPreset: false,
+        nxCloud: 'yes',
+      });
+
+      expect(warn).toHaveBeenCalledWith(message);
+      const readme = tree.read('proj/README.md', 'utf-8');
+      expect(readme).toContain('is ready');
+      expect(readme).not.toContain('TEST_NX_CLOUD_TOKEN');
+      expect(readme).not.toContain('Finish your');
+      expect(tree.exists('proj/nx.json')).toBe(true);
+    });
+
+    it('should rethrow errors that are not login errors', async () => {
+      connectToNxCloud.mockRejectedValueOnce(new Error('boom'));
+
+      await expect(
+        generateWorkspaceFiles(tree, {
+          name: 'proj',
+          directory: 'proj',
+          preset: Preset.Apps,
+          defaultBase: 'main',
+          isCustomPreset: false,
+          nxCloud: 'yes',
+        })
+      ).rejects.toThrow('boom');
     });
   });
 
