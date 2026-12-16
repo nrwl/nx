@@ -12,12 +12,12 @@ use super::build::{BuildError, build, diff_files};
 use super::registry::{PluginEnvFailure, PluginRegistry, RegisteredPlugin, RegistryError};
 use crate::plugins::isolation::error::{Failure, IsolatedPluginClientError};
 use crate::plugins::isolation::launcher::SocketPathSource;
-use crate::project_graph::assemble::OnHookSettled;
 use crate::project_graph::assemble::built::{BuiltGraph, NativeGraphInput, record_hook};
 use crate::project_graph::assemble::cache::read_file_map_cache;
 use crate::project_graph::assemble::pipeline::{
     GraphState, PreviousBuild, ResolveExecutors, WorkspaceSnapshot,
 };
+use crate::project_graph::assemble::{GraphHook, OnHookSettled};
 use crate::types::FileData;
 use crate::workspace::context::Snapshotter;
 
@@ -27,6 +27,14 @@ pub type ReadInputs =
 
 /// Hears which plugins a build runs, before any hook does.
 pub type OnPluginsReady<'a> = dyn Fn(&[Arc<RegisteredPlugin>]) + Send + Sync + 'a;
+
+/// Hears a watched build's progress, as the TS spinner reports it.
+pub trait BuildProgress: Send + Sync {
+    fn plugins_ready(&self, plugins: &[Arc<RegisteredPlugin>]);
+    fn hook_settled(&self, hook: GraphHook, plugin: &str);
+    /// The build ended, whether or not every hook settled.
+    fn finished(&self);
+}
 
 /// Where a watched graph stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +90,7 @@ struct Watch {
     finished: Mutex<Option<Arc<Finished>>>,
     settled: Notify,
     on_status: Mutex<Option<OnStatus>>,
+    progress: Mutex<Option<Arc<dyn BuildProgress>>>,
 }
 
 struct Finished {
@@ -186,6 +195,11 @@ impl GraphEngine {
         self.watch.started.load(Ordering::SeqCst)
     }
 
+    /// Reports each watched build's progress to `progress`.
+    pub fn set_progress(&self, progress: Arc<dyn BuildProgress>) {
+        *self.watch.progress.lock().unwrap() = Some(progress);
+    }
+
     /// Reports statuses to `on_status`. Returns whether the watch was not
     /// started before, so the caller starts its recompute.
     pub fn start_watch(&self, on_status: OnStatus) -> bool {
@@ -204,7 +218,23 @@ impl GraphEngine {
         snapshot: Snapshotter,
         file_map_cache_path: Option<String>,
     ) {
-        let on_settled = |hook, plugin: &str, duration| record_hook(hook, plugin, duration);
+        let progress = || self.watch.progress.lock().unwrap().clone();
+        let on_settled = |hook, plugin: &str, duration| {
+            record_hook(hook, plugin, duration);
+            if let Some(progress) = progress() {
+                progress.hook_settled(hook, plugin);
+            }
+        };
+        let on_ready = |plugins: &[Arc<RegisteredPlugin>]| {
+            if let Some(progress) = progress() {
+                progress.plugins_ready(plugins);
+            }
+        };
+        let build_ended = || {
+            if let Some(progress) = progress() {
+                progress.finished();
+            }
+        };
         loop {
             if self.watch.stopped.load(Ordering::SeqCst) {
                 return;
@@ -226,9 +256,10 @@ impl GraphEngine {
                         pending,
                         file_map_cache_path.as_deref(),
                         &on_settled,
-                        &|_| {},
+                        &on_ready,
                     )
                     .await;
+                build_ended();
                 self.finish(Finished {
                     generation,
                     revision: self.watch.revisions.fetch_add(1, Ordering::SeqCst) + 1,
@@ -255,16 +286,18 @@ impl GraphEngine {
                     None => Finished {
                         generation,
                         revision: self.watch.revisions.fetch_add(1, Ordering::SeqCst) + 1,
-                        result: self
-                            .run(
-                                std::future::ready(WorkspaceSnapshot { files, reader }),
-                                file_map_cache_path.as_deref(),
-                                &on_settled,
-                                &|_| {},
-                            )
-                            .await
-                            .map(Arc::new)
-                            .map_err(Into::into),
+                        result: {
+                            let result = self
+                                .run(
+                                    std::future::ready(WorkspaceSnapshot { files, reader }),
+                                    file_map_cache_path.as_deref(),
+                                    &on_settled,
+                                    &on_ready,
+                                )
+                                .await;
+                            build_ended();
+                            result.map(Arc::new).map_err(Into::into)
+                        },
                     },
                 };
                 self.finish(finished);
@@ -370,12 +403,12 @@ impl GraphEngine {
         self.watch.settled.notify_waiters();
     }
 
-    /// Stops the plugin workers.
     /// The plugins the last build loaded, for the task execution hooks.
     pub async fn plugins(&self) -> Option<Arc<super::registry::LoadedPlugins>> {
         self.registry.loaded().await
     }
 
+    /// Stops the plugin workers.
     pub async fn dispose_plugins(&self) {
         self.registry.dispose().await;
     }

@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 
 use futures::FutureExt;
@@ -26,7 +27,7 @@ use crate::project_graph::assemble::pipeline::ResolveExecutors;
 use crate::project_graph::configuration::source_maps::ConfigurationSourceMaps;
 use crate::project_graph::engine::graph::{GraphEngine, GraphStatus, ReadInputs};
 use crate::project_graph::engine::registry::{
-    PluginRegistry, PluginResolution, ResolvePlugins, ResolvedPlugin,
+    PluginRegistry, PluginResolution, PluginSource, ResolvePlugins, ResolvedPlugin,
 };
 
 use super::host_protocol::{Frame, FrameKind};
@@ -133,9 +134,13 @@ pub fn start_engine(state: &Arc<State>) {
             },
         )
     };
+    let logging = weak.clone();
     let hooks = PluginHostHooks {
-        on_log: Some(Arc::new(|level, message| {
-            log(format!("[plugin {level:?}] {message}"))
+        on_log: Some(Arc::new(move |level, message| {
+            log(format!("[plugin {level:?}] {message}"));
+            if let Some(state) = logging.upgrade() {
+                super::progress::plugin_log(&state, level, &message);
+            }
         })),
         // The daemon's stdout and stderr are its log file.
         on_output: Some(Arc::new(|stream, chunk| {
@@ -149,6 +154,10 @@ pub fn start_engine(state: &Arc<State>) {
     };
     let registry = PluginRegistry::new(resolve_plugins, hooks, None, HostLimits::from_env());
     let engine = Arc::new(GraphEngine::new(registry, read_inputs, resolve_executors));
+    engine.set_progress(super::progress::GraphProgress::new(weak.clone()));
+    let (ops, queued) = tokio::sync::mpsc::unbounded_channel();
+    *state.engine_ops.lock() = Some(ops);
+    tokio::spawn(run_engine_ops(Arc::downgrade(&engine), queued));
 
     engine.start_watch(Arc::new(
         move |status: GraphStatus, generation, error: Option<String>| {
@@ -199,13 +208,103 @@ fn cache_path(state: &State, file: &str) -> String {
 
 /// The graph as of a request: the watch settled first, so a write made before
 /// it is in the answer.
+/// What the JS host asks of the engine, applied in the order it asked.
+pub enum EngineOp {
+    /// Rebuild for a change only the host saw.
+    Invalidate,
+    WorkerEnv {
+        env: HashMap<String, String>,
+        spawn_env: HashMap<String, String>,
+    },
+}
+
+/// Queues `op`; without an engine there is nothing to apply it to.
+pub fn enqueue(state: &State, op: EngineOp) {
+    if let Some(ops) = state.engine_ops.lock().as_ref() {
+        let _ = ops.send(op);
+    }
+}
+
+/// Bounds the wait on worker acknowledgements, as `envForwardTimeoutMs`
+/// does, so a wedged worker cannot hold back a rebuild.
+const ENV_FORWARD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+async fn run_engine_ops(
+    engine: std::sync::Weak<GraphEngine>,
+    mut queued: tokio::sync::mpsc::UnboundedReceiver<EngineOp>,
+) {
+    while let Some(op) = queued.recv().await {
+        let Some(engine) = engine.upgrade() else {
+            return;
+        };
+        match op {
+            EngineOp::Invalidate => engine.force_invalidate(),
+            EngineOp::WorkerEnv { env, spawn_env } => {
+                let Some(plugins) = engine.plugins().await else {
+                    continue;
+                };
+                let forwards = plugins.plugins.iter().filter_map(|plugin| match &plugin.source {
+                    PluginSource::Hosted(host) => {
+                        let (env, spawn_env) = (env.clone(), spawn_env.clone());
+                        Some(async move {
+                            if let Err(failure) = host.set_worker_env(env, spawn_env).await {
+                                log(format!(
+                                    "Failed to forward env to plugin worker \"{}\": {failure:?}",
+                                    plugin.name
+                                ));
+                            }
+                        })
+                    }
+                    PluginSource::Core(_) => None,
+                });
+                if tokio::time::timeout(ENV_FORWARD_TIMEOUT, futures::future::join_all(forwards))
+                    .await
+                    .is_err()
+                {
+                    log(format!(
+                        "Timed out forwarding the new env to plugin workers after {}ms; continuing without their acknowledgement.",
+                        ENV_FORWARD_TIMEOUT.as_millis()
+                    ));
+                }
+            }
+        }
+    }
+}
+
+/// `current`, with `id` hearing the build's progress meanwhile.
+pub async fn current_for(state: &Arc<State>, id: u32, format: Format) -> Served {
+    state.wait_for_graph(id, format);
+    let served = current(state).await;
+    state.stop_waiting_for_graph(id);
+    served
+}
+
 pub async fn current(state: &Arc<State>) -> Served {
     let settling = Arc::clone(state);
     let _ = tokio::task::spawn_blocking(move || {
         settling.take_and_forward(|| settling.context().settle())
     })
     .await;
+    rebuild_if_cache_deleted(state).await;
     served(state).await
+}
+
+/// `resetInternalStateIfNxDepsMissing`: a graph cache deleted after it was
+/// written is rebuilt from scratch, and written again.
+async fn rebuild_if_cache_deleted(state: &Arc<State>) {
+    if !state.cache_persisted.load(Ordering::SeqCst)
+        || Path::new(&cache_path(state, "project-graph.json")).exists()
+    {
+        return;
+    }
+    state.cache_persisted.store(false, Ordering::SeqCst);
+    log("The project graph cache was deleted; rebuilding the graph");
+    *state.served.lock().await = None;
+    *state.hasher.lock().await = None;
+    *state.latest_build.lock() = None;
+    if let Some(engine) = state.context().graph_engine() {
+        engine.force_invalidate();
+    }
 }
 
 /// The replies for the graph as of now, built once per revision.
@@ -267,6 +366,7 @@ async fn commit(state: &Arc<State>, revision: u32, build: &Arc<BuiltGraph>) -> S
         source_maps: cache_path(state, "source-maps.json"),
         file_map: cache_path(state, "file-map.json"),
     };
+    let persisted = Arc::clone(state);
     let json = tokio::task::spawn_blocking(move || {
         let json = output.serialized().map(|serialized| {
             format!(
@@ -278,8 +378,9 @@ async fn commit(state: &Arc<State>, revision: u32, build: &Arc<BuiltGraph>) -> S
         let computed_at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as i64);
-        if let Err(e) = write_graph_cache(&output, file_map_cache.as_deref(), &paths, computed_at) {
-            log(format!("Could not write the project graph cache: {e:#}"));
+        match write_graph_cache(&output, file_map_cache.as_deref(), &paths, computed_at) {
+            Ok(()) => persisted.cache_persisted.store(true, Ordering::SeqCst),
+            Err(e) => log(format!("Could not write the project graph cache: {e:#}")),
         }
         json
     })

@@ -14,6 +14,7 @@ mod host;
 pub mod host_protocol;
 mod lifecycle;
 mod plugins;
+mod progress;
 mod reply;
 mod state;
 #[cfg(all(test, unix))]
@@ -375,7 +376,9 @@ async fn handle_message(
 
     if state.graph_in_rust {
         match kind.as_str() {
-            "REQUEST_PROJECT_GRAPH" => return send(graph::current(state).await.reply(format)),
+            "REQUEST_PROJECT_GRAPH" => {
+                return send(graph::current_for(state, id, format).await.reply(format));
+            }
             // Pushed each new graph; never answered.
             "REGISTER_PROJECT_GRAPH_LISTENER" => return state.add_graph_listener(id, format),
             "REGISTER_FILE_WATCHER" => {
@@ -454,7 +457,9 @@ async fn handle_message(
         .contains(&kind.as_str())
     {
         // The host's graph readers serve the graph as of this request.
-        if state.graph_in_rust && state::settles_before(&kind) {
+        if state.graph_in_rust && kind == "SELECT_AFFECTED_TASKS" {
+            graph::current_for(state, id, format).await;
+        } else if state.graph_in_rust && state::settles_before(&kind) {
             graph::current(state).await;
         }
         let state = Arc::clone(state);

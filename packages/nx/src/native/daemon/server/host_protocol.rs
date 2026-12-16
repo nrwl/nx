@@ -120,6 +120,13 @@ pub enum HostToDaemon {
     /// The graph needs rebuilding for a change only the host saw, such as a
     /// client env that plugins read.
     InvalidateGraph,
+    /// A client's env, for the plugin workers the daemon runs. `spawn_env`
+    /// is what a worker started later gets.
+    #[serde(rename_all = "camelCase")]
+    SetWorkerEnv {
+        env: std::collections::HashMap<String, String>,
+        spawn_env: std::collections::HashMap<String, String>,
+    },
     /// What a [`DaemonToHost::Call`] returned, or the message it threw.
     Reply {
         id: u64,
@@ -180,6 +187,23 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&value).unwrap(),
             serde_json::json!({"type": "SHUTDOWN", "reason": "done"})
+        );
+    }
+
+    #[test]
+    fn reads_the_worker_env_the_host_sends() {
+        let message: HostToDaemon = serde_json::from_value(serde_json::json!({
+            "type": "SET_WORKER_ENV",
+            "env": {"NX_X": "1"},
+            "spawnEnv": {"PATH": "/bin"},
+        }))
+        .unwrap();
+        assert_eq!(
+            message,
+            HostToDaemon::SetWorkerEnv {
+                env: [("NX_X".into(), "1".into())].into(),
+                spawn_env: [("PATH".into(), "/bin".into())].into(),
+            }
         );
     }
 }

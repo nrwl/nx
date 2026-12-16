@@ -5,7 +5,7 @@ import {
   frameHeader,
 } from '../../../utils/consume-messages-from-socket';
 import { applyWorkspaceChanges } from '../../../utils/workspace-context';
-import { handleClientEnv } from '../handle-client-env';
+import { handleClientEnv, onForwardEnvToDaemon } from '../handle-client-env';
 import { handleWatchEvents } from '../handle-watch-events';
 import { removeRegisteredProjectGraphListenerSocket } from '../project-graph-listener-sockets';
 import {
@@ -56,6 +56,10 @@ vi.mock('../../../utils/workspace-context', () => ({
 }));
 vi.mock('../handle-client-env', () => ({
   handleClientEnv: vi.fn(async () => {}),
+  onForwardEnvToDaemon: vi.fn(),
+}));
+vi.mock('../../../project-graph/plugins/isolation/isolated-plugin', () => ({
+  pluginWorkerEnv: vi.fn(() => ({ SPAWN: '1' })),
 }));
 vi.mock('../handle-watch-events', () => ({ handleWatchEvents: vi.fn() }));
 vi.mock('../handle-nx-console', () => ({
@@ -350,6 +354,14 @@ describe('JsHost', () => {
     vi.mocked(onInvalidateDaemonGraph).mock.calls[0][0]();
     expect(decodeControl(channel.sent.at(-1)!.body)).toEqual({
       type: 'INVALIDATE_GRAPH',
+    });
+
+    // So is a client env, for the plugin workers the daemon runs.
+    vi.mocked(onForwardEnvToDaemon).mock.calls[0][0]({ NX_X: '1' });
+    expect(decodeControl(channel.sent.at(-1)!.body)).toEqual({
+      type: 'SET_WORKER_ENV',
+      env: { NX_X: '1' },
+      spawnEnv: { SPAWN: '1' },
     });
   });
 
