@@ -10,7 +10,6 @@ use serde::Serialize;
 
 use crate::daemon::messages::{FileWatcherConfig, WatchProjects};
 use crate::glob::glob_transform::convert_glob;
-use crate::ipc::framing::Format;
 use crate::models::graph::ProjectGraph;
 use crate::utils::{MatchRules, MatchableProjects, find_matching_projects};
 use crate::workspace::context::ChangeBatch;
@@ -20,7 +19,6 @@ use super::state::{ClientOut, State};
 use super::{frame, log};
 
 pub struct FileWatcher {
-    format: Format,
     config: FileWatcherConfig,
     include: Option<GlobSet>,
     exclude: Option<GlobSet>,
@@ -46,7 +44,6 @@ struct Changed<'a> {
 pub fn register(
     state: &State,
     id: u32,
-    format: Format,
     config: FileWatcherConfig,
     registration_id: Option<String>,
 ) -> Option<Vec<u8>> {
@@ -60,7 +57,6 @@ pub fn register(
             state.file_watchers.lock().insert(
                 id,
                 FileWatcher {
-                    format,
                     config,
                     include,
                     exclude,
@@ -68,28 +64,22 @@ pub fn register(
                 },
             );
             let registration_id = registration_id?;
-            reply::encode(
-                &serde_json::json!({
-                    "type": "FILE_WATCHER_REGISTERED",
-                    "registrationId": registration_id,
-                }),
-                format,
-            )
+            reply::encode(&serde_json::json!({
+                "type": "FILE_WATCHER_REGISTERED",
+                "registrationId": registration_id,
+            }))
             .ok()
         }
         (Err(message), Some(registration_id)) => {
             log(format!("Rejecting file watcher registration. {message}"));
-            reply::encode(
-                &serde_json::json!({
-                    "type": "FILE_WATCHER_REGISTRATION_FAILED",
-                    "registrationId": registration_id,
-                    "message": message,
-                }),
-                format,
-            )
+            reply::encode(&serde_json::json!({
+                "type": "FILE_WATCHER_REGISTRATION_FAILED",
+                "registrationId": registration_id,
+                "message": message,
+            }))
             .ok()
         }
-        (Err(message), None) => Some(reply::error("[REGISTER_FILE_WATCHER]", &message, format)),
+        (Err(message), None) => Some(reply::error("[REGISTER_FILE_WATCHER]", &message)),
     }
 }
 
@@ -147,13 +137,10 @@ pub fn notify(state: &State, batch: &ChangeBatch) {
         }
 
         if !selected.projects.is_empty() || !selected.files.is_empty() {
-            if let Ok(push) = reply::encode(
-                &Changed {
-                    changed_projects: selected.projects,
-                    changed_files: selected.files,
-                },
-                watcher.format,
-            ) {
+            if let Ok(push) = reply::encode(&Changed {
+                changed_projects: selected.projects,
+                changed_files: selected.files,
+            }) {
                 state.write_to_client(*id, ClientOut::Bytes(frame(&push)));
             }
         } else if watcher.has_filters() && selected.considered > 0 {
@@ -164,13 +151,12 @@ pub fn notify(state: &State, batch: &ChangeBatch) {
 
 /// The watch failed, so no further changes will arrive.
 pub fn notify_error(state: &State, message: &str) {
-    for (id, watcher) in state.file_watchers.lock().iter() {
-        if let Ok(push) = reply::encode(
-            &serde_json::json!({ "watcherError": message }),
-            watcher.format,
-        ) {
-            state.write_to_client(*id, ClientOut::Bytes(frame(&push)));
-        }
+    let Ok(push) = reply::encode(&serde_json::json!({ "watcherError": message })) else {
+        return;
+    };
+    let push = frame(&push);
+    for id in state.file_watchers.lock().keys() {
+        state.write_to_client(*id, ClientOut::Bytes(push.clone()));
     }
 }
 
@@ -374,7 +360,6 @@ Patterns are matched against workspace-root-relative paths, so use \"**/*.ts\" r
     );
     if let Ok(push) = reply::encode(
         &serde_json::json!({ "type": "EMIT_LOG", "message": message, "level": "warn" }),
-        watcher.format,
     ) {
         state.write_to_client(id, ClientOut::Bytes(frame(&push)));
     }

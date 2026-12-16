@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::daemon::graph::{hashing_graph, named_inputs};
 use crate::hasher::hash_array;
-use crate::ipc::framing::Format;
 use crate::ipc::serde_value::{from_value, to_value};
 use crate::ipc::value::DaemonValue;
 use crate::project_graph::assemble::built::BuiltGraph;
@@ -107,7 +106,6 @@ pub async fn hash_tasks(
     state: &Arc<State>,
     request: HashTasksRequest,
     upfront: bool,
-    format: Format,
 ) -> anyhow::Result<Vec<u8>> {
     let graph = super::graph::current(state).await;
     let Some((revision, build)) = state.latest_build.lock().clone() else {
@@ -164,7 +162,7 @@ pub async fn hash_tasks(
                 .iter()
                 .filter_map(|task| Some((task.id.clone(), hash(task, hashes.remove(&task.id)?))))
                 .collect();
-            reply::encode(&by_task, format)
+            reply::encode(&by_task)
         } else {
             let in_order = request
                 .tasks
@@ -176,7 +174,7 @@ pub async fn hash_tasks(
                     Ok(hash(task, details))
                 })
                 .collect::<anyhow::Result<Vec<Hash>>>()?;
-            reply::encode(&in_order, format)
+            reply::encode(&in_order)
         }
     })
     .await?

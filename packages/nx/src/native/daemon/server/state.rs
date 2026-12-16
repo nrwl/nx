@@ -1,7 +1,7 @@
 //! What the daemon's tasks share: the workspace context, task history, the
 //! open client connections and the link to the JS host.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -10,7 +10,6 @@ use parking_lot::Mutex;
 use tokio::sync::{mpsc, watch};
 
 use crate::db::connection::NxDbConnection;
-use crate::ipc::framing::Format;
 use crate::ipc::value::DaemonValue;
 use crate::tasks::task_history::NxTaskHistory;
 use crate::watch::types::WatchEvent;
@@ -65,7 +64,7 @@ pub struct State {
     /// The graph revision the host's own graph readers serve from, which a
     /// new host is sent before anything else.
     latest_revision: Mutex<Option<Frame>>,
-    graph_listeners: Mutex<HashMap<u32, Format>>,
+    graph_listeners: Mutex<HashSet<u32>>,
     /// The last build without errors, which task hashing reads.
     pub(super) latest_build:
         Mutex<Option<(u32, Arc<crate::project_graph::assemble::built::BuiltGraph>)>>,
@@ -73,7 +72,7 @@ pub struct State {
     pub(super) file_watchers: Mutex<HashMap<u32, super::file_watchers::FileWatcher>>,
     /// Clients waiting on the graph, which hear its progress, and how many of
     /// their requests wait.
-    graph_waiters: Mutex<HashMap<u32, (Format, usize)>>,
+    graph_waiters: Mutex<HashMap<u32, usize>>,
     /// Whether the graph cache was written, so a missing one was deleted.
     pub(super) cache_persisted: std::sync::atomic::AtomicBool,
     pub(super) engine_ops:
@@ -127,7 +126,7 @@ impl State {
             graph_in_rust,
             served: tokio::sync::Mutex::new(None),
             latest_revision: Mutex::new(None),
-            graph_listeners: Mutex::new(HashMap::new()),
+            graph_listeners: Mutex::new(HashSet::new()),
             latest_build: Mutex::new(None),
             hasher: tokio::sync::Mutex::new(None),
             file_watchers: Mutex::new(HashMap::new()),
@@ -208,13 +207,13 @@ impl State {
         id
     }
 
-    pub fn wait_for_graph(&self, id: u32, format: Format) {
-        self.graph_waiters.lock().entry(id).or_insert((format, 0)).1 += 1;
+    pub fn wait_for_graph(&self, id: u32) {
+        *self.graph_waiters.lock().entry(id).or_insert(0) += 1;
     }
 
     pub fn stop_waiting_for_graph(&self, id: u32) {
         let mut waiters = self.graph_waiters.lock();
-        if let Some((_, count)) = waiters.get_mut(&id) {
+        if let Some(count) = waiters.get_mut(&id) {
             *count -= 1;
             if *count == 0 {
                 waiters.remove(&id);
@@ -222,12 +221,8 @@ impl State {
         }
     }
 
-    pub fn graph_waiters(&self) -> Vec<(u32, Format)> {
-        self.graph_waiters
-            .lock()
-            .iter()
-            .map(|(id, (format, _))| (*id, *format))
-            .collect()
+    pub fn graph_waiters(&self) -> Vec<u32> {
+        self.graph_waiters.lock().keys().copied().collect()
     }
 
     pub fn open_connections(&self) -> usize {
@@ -337,19 +332,15 @@ impl State {
         self.send_to_host(generation, revision);
     }
 
-    pub fn add_graph_listener(&self, id: u32, format: Format) {
-        self.graph_listeners.lock().insert(id, format);
+    pub fn add_graph_listener(&self, id: u32) {
+        self.graph_listeners.lock().insert(id);
         if let Some(client) = self.clients.lock().get_mut(&id) {
             client.listener = true;
         }
     }
 
-    pub fn graph_listeners(&self) -> Vec<(u32, Format)> {
-        self.graph_listeners
-            .lock()
-            .iter()
-            .map(|(id, format)| (*id, *format))
-            .collect()
+    pub fn graph_listeners(&self) -> Vec<u32> {
+        self.graph_listeners.lock().iter().copied().collect()
     }
 
     fn send_to_host(&self, generation: u64, frame: Frame) {

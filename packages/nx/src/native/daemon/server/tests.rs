@@ -60,11 +60,9 @@ fn echo_host() -> HostLauncher {
                 let frame = Frame::decode(payload).unwrap();
                 match frame.kind {
                     FrameKind::ClientData => {
-                        let message: Value = serde_json::from_slice(&frame.body).unwrap();
-                        let reply = json!({ "host": message["type"], "env": env }).to_string();
-                        let out = format!("NX_MSG_{}:{reply}", reply.len());
-                        let data =
-                            Frame::new(FrameKind::ClientData, frame.connection, out.into_bytes());
+                        let message = decode(&frame.body);
+                        let out = host_reply(&json!({ "host": message["type"], "env": env }));
+                        let data = Frame::new(FrameKind::ClientData, frame.connection, out);
                         write_frame(&mut writer, &data.encode()).await.unwrap();
                         if message["type"] == "PROCESS_IN_BACKGROUND" {
                             // Leaves, as a host does when a handler exits it.
@@ -118,19 +116,37 @@ async fn start_daemon_with(host: HostLauncher) -> Daemon {
     Daemon { root, server }
 }
 
+fn encode(message: &Value) -> Vec<u8> {
+    crate::ipc::message_pack::encode(message).unwrap()
+}
+
+/// Every reply is MessagePack; the assertions compare JSON values.
+fn decode(bytes: &[u8]) -> Value {
+    assert_eq!(bytes[0], crate::ipc::message_pack::MESSAGE_PACK_MARKER);
+    let value: crate::ipc::value::DaemonValue =
+        crate::ipc::framing::deserialize(bytes, None).unwrap();
+    serde_json::to_value(&value).unwrap()
+}
+
+/// A host's reply to a client, which the daemon relays byte for byte.
+fn host_reply(value: &Value) -> Vec<u8> {
+    let body = encode(value);
+    let mut out = format!("NX_MSG_{}:", body.len()).into_bytes();
+    out.extend(body);
+    out
+}
+
 async fn request(stream: &mut Stream, message: Value) -> Value {
     request_with_progress(stream, message).await.0
 }
 
 /// The reply, after the progress pushes a client waiting on the graph hears.
 async fn request_with_progress(stream: &mut Stream, message: Value) -> (Value, Vec<Value>) {
-    write_frame(stream, message.to_string().as_bytes())
-        .await
-        .unwrap();
+    write_frame(stream, &encode(&message)).await.unwrap();
     let mut pushes = Vec::new();
     loop {
         let frame = read_frame(stream, None).await.unwrap().expect("a reply");
-        let value: Value = serde_json::from_slice(&frame).unwrap();
+        let value = decode(&frame);
         match value["type"].as_str() {
             Some("UPDATE_PROGRESS_MESSAGE" | "EMIT_LOG") => pushes.push(value),
             _ => return (value, pushes),
@@ -351,10 +367,8 @@ fn slow_to_stop_host(
                 let frame = Frame::decode(payload).unwrap();
                 match frame.kind {
                     FrameKind::ClientData => {
-                        let reply = json!({ "host": true }).to_string();
-                        let out = format!("NX_MSG_{}:{reply}", reply.len());
-                        let data =
-                            Frame::new(FrameKind::ClientData, frame.connection, out.into_bytes());
+                        let out = host_reply(&json!({ "host": true }));
+                        let data = Frame::new(FrameKind::ClientData, frame.connection, out);
                         write_frame(&mut writer, &data.encode()).await.unwrap();
                     }
                     FrameKind::Control => {
@@ -450,7 +464,7 @@ async fn a_malformed_frame_gets_an_error_and_a_closed_connection() {
 
     stream.write_all(b"GARBAGE").await.unwrap();
     let reply = read_frame(&mut stream, None).await.unwrap().unwrap();
-    let reply: Value = serde_json::from_slice(&reply).unwrap();
+    let reply = decode(&reply);
     assert!(reply["error"]["message"].is_string(), "{reply}");
     assert!(matches!(
         read_frame(&mut stream, None).await,
@@ -509,18 +523,26 @@ async fn a_shutdown_request_waits_for_other_connections() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn answers_message_pack_in_message_pack() {
+async fn refuses_a_json_message_in_message_pack() {
     let daemon = start_daemon().await;
     let mut stream = daemon.connect().await;
 
-    let message =
-        crate::ipc::message_pack::encode(&json!({"type": "GLOB", "globs": ["*.md"]})).unwrap();
-    write_frame(&mut stream, &message).await.unwrap();
+    let message = json!({"type": "GLOB", "globs": ["*.md"]}).to_string();
+    write_frame(&mut stream, message.as_bytes()).await.unwrap();
     let reply = read_frame(&mut stream, None).await.unwrap().unwrap();
     assert_eq!(reply[0], crate::ipc::message_pack::MESSAGE_PACK_MARKER);
-    let reply: crate::ipc::value::DaemonValue =
-        crate::ipc::framing::deserialize(&reply, None).unwrap();
-    assert_eq!(serde_json::to_value(&reply).unwrap(), json!(["README.md"]));
+    let reply = decode(&reply);
+    assert!(
+        reply["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("only MessagePack"),
+        "{reply}"
+    );
+    assert_eq!(
+        request(&mut stream, json!({"type": "GLOB", "globs": ["*.md"]})).await,
+        json!(["README.md"])
+    );
 
     stop(daemon, &mut stream).await;
 }
@@ -692,9 +714,7 @@ async fn builds_and_serves_the_graph_in_rust() {
     // A listener hears the next revision without asking.
     write_frame(
         &mut listener,
-        json!({"type": "REGISTER_PROJECT_GRAPH_LISTENER"})
-            .to_string()
-            .as_bytes(),
+        &encode(&json!({"type": "REGISTER_PROJECT_GRAPH_LISTENER"})),
     )
     .await
     .unwrap();
@@ -710,7 +730,7 @@ async fn builds_and_serves_the_graph_in_rust() {
         .expect("the listener was told about the new graph")
         .unwrap()
         .unwrap();
-    let pushed: Value = serde_json::from_slice(&pushed).unwrap();
+    let pushed = decode(&pushed);
     assert!(pushed["projectGraph"]["nodes"]["b"].is_object(), "{pushed}");
     assert_eq!(
         revisions.lock().unwrap().last().unwrap(),
@@ -882,7 +902,7 @@ async fn next_push(watcher: &mut Stream) -> Value {
         .expect("the watcher was told")
         .unwrap()
         .unwrap();
-    serde_json::from_slice(&frame).unwrap()
+    decode(&frame)
 }
 
 #[tokio::test(flavor = "multi_thread")]
