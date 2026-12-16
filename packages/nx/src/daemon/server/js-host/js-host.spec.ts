@@ -9,6 +9,10 @@ import { handleClientEnv } from '../handle-client-env';
 import { handleWatchEvents } from '../handle-watch-events';
 import { removeRegisteredProjectGraphListenerSocket } from '../project-graph-listener-sockets';
 import { handleMessage, handleWorkspaceChanges } from '../server';
+import { respondWithError } from '../shutdown-utils';
+import { cleanupLatestNx } from '../latest-nx';
+import { cleanupPlugins } from '../../../project-graph/plugins/get-plugins';
+import { flushAnalytics } from '../../../analytics';
 import { JsHost } from './js-host';
 import {
   decodeControl,
@@ -20,14 +24,25 @@ import {
 } from './protocol';
 
 vi.mock('../server', () => ({
-  handleMessage: vi.fn(),
+  handleMessage: vi.fn(async () => {}),
   handleWorkspaceChanges: vi.fn(),
 }));
+vi.mock('../shutdown-utils', () => ({ respondWithError: vi.fn() }));
+vi.mock('../latest-nx', () => ({ cleanupLatestNx: vi.fn(async () => {}) }));
+vi.mock('../../../project-graph/plugins/get-plugins', () => ({
+  cleanupPlugins: vi.fn(),
+}));
+vi.mock('../../../project-graph/native-project-graph-engine', () => ({
+  disposeNativeProjectGraphEngine: vi.fn(),
+}));
+vi.mock('../../../analytics', () => ({ flushAnalytics: vi.fn() }));
 vi.mock('../../../utils/workspace-context', () => ({
   setupWorkspaceContext: vi.fn(),
   applyWorkspaceChanges: vi.fn(),
 }));
-vi.mock('../handle-client-env', () => ({ handleClientEnv: vi.fn() }));
+vi.mock('../handle-client-env', () => ({
+  handleClientEnv: vi.fn(async () => {}),
+}));
 vi.mock('../handle-watch-events', () => ({ handleWatchEvents: vi.fn() }));
 vi.mock('../handle-nx-console', () => ({
   handleGetNxConsoleStatus: vi.fn(async () => {}),
@@ -181,6 +196,45 @@ describe('JsHost', () => {
     expect(handleClientEnv).toHaveBeenCalledWith({ A: '1' }, socket);
   });
 
+  it("runs a client's message only once its env is applied", async () => {
+    const channel = startHost();
+    let applied!: () => void;
+    vi.mocked(handleClientEnv).mockImplementationOnce(
+      () => new Promise<void>((resolve) => (applied = resolve))
+    );
+
+    channel.deliver(encodeControl(6, { type: 'CLIENT_ENV', env: { A: '1' } }));
+    channel.deliver(
+      encodeHostFrame(HostFrameKind.ClientData, 6, Buffer.from('graph'))
+    );
+    await settle();
+    expect(handleMessage).not.toHaveBeenCalled();
+
+    applied();
+    await settle();
+    expect(handleMessage).toHaveBeenCalledWith(
+      expect.anything(),
+      Buffer.from('graph')
+    );
+  });
+
+  it('answers with an error when handling a message rejects', async () => {
+    const channel = startHost();
+    const failure = new Error('handler failed');
+    vi.mocked(handleMessage).mockRejectedValueOnce(failure);
+
+    channel.deliver(
+      encodeHostFrame(HostFrameKind.ClientData, 8, Buffer.from('x'))
+    );
+    await settle();
+
+    expect(respondWithError).toHaveBeenCalledWith(
+      expect.anything(),
+      'Error handling message',
+      failure
+    );
+  });
+
   it('applies forwarded workspace changes before the server hears them', () => {
     const channel = startHost();
     const batch = { updated: [{ file: 'a.ts', hash: '1' }], deleted: [] };
@@ -202,6 +256,32 @@ describe('JsHost', () => {
     );
     expect(handleWorkspaceChanges).toHaveBeenCalledWith(null, batch);
     expect(order).toEqual(['apply', 'handle']);
+  });
+
+  it('cleans up what it started before it exits on SHUTDOWN', async () => {
+    const order: string[] = [];
+    const exit = vi
+      .spyOn(process, 'exit')
+      .mockImplementation((() => order.push('exit')) as any);
+    let removed!: () => void;
+    vi.mocked(cleanupLatestNx).mockImplementationOnce(
+      () =>
+        new Promise<void>(
+          (resolve) => (removed = () => (order.push('latest-nx'), resolve()))
+        )
+    );
+    const channel = startHost();
+
+    channel.deliver(encodeControl(0, { type: 'SHUTDOWN', reason: 'stop' }));
+    await settle();
+    expect(order).toEqual([]);
+
+    removed();
+    await settle();
+    expect(cleanupPlugins).toHaveBeenCalled();
+    expect(flushAnalytics).toHaveBeenCalled();
+    expect(order).toEqual(['latest-nx', 'exit']);
+    exit.mockRestore();
   });
 
   it('passes watch events and watcher errors to the server', () => {

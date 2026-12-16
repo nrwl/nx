@@ -79,6 +79,10 @@ fn echo_host() -> HostLauncher {
                         if control["type"] == "CLIENT_ENV" {
                             env = control["env"].clone();
                         }
+                        // Exits on SHUTDOWN, as the real host does.
+                        if control["type"] == "SHUTDOWN" {
+                            return;
+                        }
                     }
                     FrameKind::ClientEnd => {}
                 }
@@ -88,6 +92,10 @@ fn echo_host() -> HostLauncher {
 }
 
 async fn start_daemon() -> Daemon {
+    start_daemon_with(echo_host()).await
+}
+
+async fn start_daemon_with(host: HostLauncher) -> Daemon {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("nx.json"), "{}").unwrap();
     std::fs::create_dir_all(root.path().join("libs/a")).unwrap();
@@ -104,7 +112,7 @@ async fn start_daemon() -> Daemon {
         js_host_script: PathBuf::from("unused"),
         relaunch: vec![],
     };
-    let server = tokio::spawn(serve(args, echo_host()));
+    let server = tokio::spawn(serve(args, host));
     Daemon { root, server }
 }
 
@@ -114,6 +122,18 @@ async fn request(stream: &mut Stream, message: Value) -> Value {
         .unwrap();
     let reply = read_frame(stream, None).await.unwrap().expect("a reply");
     serde_json::from_slice(&reply).unwrap()
+}
+
+/// Fails for a daemon that stopped. Its open connections can still answer, so
+/// this checks the server task and a new connection.
+async fn assert_still_running(daemon: &Daemon) {
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!daemon.server.is_finished(), "the daemon stopped");
+    let mut fresh = daemon.connect().await;
+    assert_eq!(
+        request(&mut fresh, json!({"type": "PING"})).await,
+        json!(true)
+    );
 }
 
 async fn stop(daemon: Daemon, stream: &mut Stream) {
@@ -262,10 +282,7 @@ async fn a_bad_request_gets_an_error_and_the_daemon_keeps_serving() {
         "{foreign}"
     );
 
-    assert_eq!(
-        request(&mut stream, json!({"type": "PING"})).await,
-        json!(true)
-    );
+    assert_still_running(&daemon).await;
     stop(daemon, &mut stream).await;
 }
 
@@ -296,6 +313,57 @@ async fn forwards_js_requests_and_the_clients_env_to_the_host() {
     }
 
     stop(daemon, &mut stream).await;
+}
+
+/// A fake JS host that answers one message, then on SHUTDOWN takes a while to
+/// clean up and records that it finished before it leaves.
+fn slow_to_stop_host(cleaned: Arc<std::sync::atomic::AtomicBool>) -> HostLauncher {
+    HostLauncher::InProcess(Arc::new(move |path: PathBuf| {
+        let cleaned = Arc::clone(&cleaned);
+        tokio::spawn(async move {
+            let stream = Stream::connect(path.to_fs_name::<GenericFilePath>().unwrap())
+                .await
+                .unwrap();
+            let (mut reader, mut writer) = stream.split();
+            while let Ok(Some(payload)) = read_frame(&mut reader, None).await {
+                let frame = Frame::decode(payload).unwrap();
+                match frame.kind {
+                    FrameKind::ClientData => {
+                        let reply = json!({ "host": true }).to_string();
+                        let out = format!("NX_MSG_{}:{reply}", reply.len());
+                        let data =
+                            Frame::new(FrameKind::ClientData, frame.connection, out.into_bytes());
+                        write_frame(&mut writer, &data.encode()).await.unwrap();
+                    }
+                    FrameKind::Control => {
+                        let control: crate::ipc::value::DaemonValue =
+                            crate::ipc::framing::deserialize(&frame.body, None).unwrap();
+                        if serde_json::to_value(&control).unwrap()["type"] == "SHUTDOWN" {
+                            tokio::time::sleep(Duration::from_millis(300)).await;
+                            cleaned.store(true, std::sync::atomic::Ordering::SeqCst);
+                            return;
+                        }
+                    }
+                    FrameKind::ClientEnd => {}
+                }
+            }
+        });
+    }))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopping_daemon_waits_for_its_host_to_clean_up() {
+    let cleaned = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let daemon = start_daemon_with(slow_to_stop_host(Arc::clone(&cleaned))).await;
+    let mut stream = daemon.connect().await;
+    assert_eq!(
+        request(&mut stream, json!({"type": "REQUEST_PROJECT_GRAPH"})).await,
+        json!({"host": true})
+    );
+
+    stop(daemon, &mut stream).await;
+
+    assert!(cleaned.load(std::sync::atomic::Ordering::SeqCst));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -391,10 +459,7 @@ async fn a_shutdown_request_waits_for_other_connections() {
         request(&mut asking, json!({"type": "REQUEST_SHUTDOWN"})).await,
         json!({})
     );
-    assert_eq!(
-        request(&mut asking, json!({"type": "PING"})).await,
-        json!(true)
-    );
+    assert_still_running(&daemon).await;
 
     stop(daemon, &mut other).await;
 }
