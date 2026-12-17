@@ -106,8 +106,6 @@ pub(super) struct State {
     pub(super) reported_times: HashSet<TaskIdx>,
     /// Tasks Rust stopped, until `endTasks` hands JS their `times`' end
     pub(super) stopped_at: HashSet<TaskIdx>,
-    pub(super) groups: Vec<bool>,
-    pub(super) overflow_group_start: usize,
     /// Tasks whose terminal output file this run wrote
     pub(super) persisted_outputs: HashSet<TaskIdx>,
     /// When the loops started and finished, for JS's `task-execution` measure
