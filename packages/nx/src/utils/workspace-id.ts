@@ -1,16 +1,17 @@
 import { createHash } from 'crypto';
-import { existsSync, statSync } from 'fs';
+import { existsSync } from 'fs';
 import { join } from 'path';
 import type { NxJsonConfiguration } from '../config/nx-json';
 import {
   getFirstCommitSha,
   getGitRootRelativePath,
   getVcsRemoteInfo,
+  getGitRepositoryStatus,
   headCommitState,
-  isGitRepository,
   isShallowRepository,
   locateGitDir,
   remoteInfoFromGitConfig,
+  statIdentity,
   type LocatedGitDir,
 } from './git-utils';
 
@@ -90,12 +91,12 @@ function storedOrDerivedKey(
       return stored.repoKey ?? null;
     }
     const key = keyFromGit(directory);
-    // Store only what the fingerprint can see change. A null from a located
-    // repository may be a git failure, and git may find a repository the walk
-    // refused, such as a symlinked `.git`.
+    // Store only what the fingerprint can see change. A null may be a git
+    // failure, and git may find a repository the walk refused, such as a
+    // symlinked `.git`.
     const storable = located
       ? key !== null
-      : key === null && !isGitRepository(directory);
+      : key === null && getGitRepositoryStatus(directory) === 'not-git';
     if (storable) {
       try {
         store.record(directory, fingerprint, key);
@@ -122,12 +123,9 @@ function gitStateFingerprint(located: LocatedGitDir | null): string {
   if (!located) {
     return JSON.stringify({ git: null, env });
   }
-  const config = statSync(join(located.commonDir, 'config'), {
-    throwIfNoEntry: false,
-  });
   return JSON.stringify({
     git: located,
-    config: config ? [config.mtimeMs, config.size, config.ino] : null,
+    config: statIdentity(join(located.commonDir, 'config')),
     shallow: existsSync(join(located.commonDir, 'shallow')),
     head: headCommitState(located),
     env,

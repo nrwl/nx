@@ -265,6 +265,19 @@ describe('deriveRepoKey', () => {
           expect(deriveRepoKey(repo, openStore)).toBeNull();
           expect(stored.has(repo)).toBe(false);
         });
+
+        it('should not store a missing key when git cannot run', () => {
+          commit();
+          const path = process.env.PATH;
+          vi.stubEnv('PATH', join(outside, 'no-git-here'));
+
+          expect(deriveRepoKey(repo, openStore)).toBeNull();
+          expect(stored.has(repo)).toBe(false);
+
+          vi.stubEnv('PATH', path);
+
+          expect(deriveRepoKey(repo, openStore)).not.toBeNull();
+        });
       }
     );
 

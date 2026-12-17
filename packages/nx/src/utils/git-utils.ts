@@ -479,13 +479,19 @@ export function headCommitState(located: LocatedGitDir): unknown[] {
   const ref = head?.match(/^ref:\s*(refs\/\S+)/)?.[1];
   return [
     head,
-    ref ? readOwnedFileSync(join(located.commonDir, ref)) : null,
+    ref && !ref.split('/').includes('..')
+      ? readOwnedFileSync(join(located.commonDir, ref))
+      : null,
     statIdentity(join(located.commonDir, 'packed-refs')),
     statIdentity(join(located.commonDir, 'reftable', 'tables.list')),
+    // A linked worktree keeps its own HEAD in its own reftable stack.
+    located.gitDir === located.commonDir
+      ? null
+      : statIdentity(join(located.gitDir, 'reftable', 'tables.list')),
   ];
 }
 
-function statIdentity(path: string): number[] | null {
+export function statIdentity(path: string): number[] | null {
   const stats = fs.statSync(path, { throwIfNoEntry: false });
   return stats ? [stats.mtimeMs, stats.size, stats.ino] : null;
 }
