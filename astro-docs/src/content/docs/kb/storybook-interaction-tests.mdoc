@@ -163,7 +163,7 @@ Step through the tests from that panel to debug any failures.
 ## Storybook 10 and earlier
 
 On Storybook 10 and earlier, the configuration generator installs `@storybook/test-runner` at a version that matches your Storybook major, and `@nx/storybook/plugin` infers a `test-storybook` target that runs it.
-Workspaces on Angular 20 or earlier stay on Storybook 10, because Storybook 11 needs Angular 21.
+Workspaces with a package older than Storybook 11 supports, such as Next.js 14 or Vite 6.2, stay on Storybook 10.
 
 The test runner drives a Storybook that is already serving.
 Start Storybook in one terminal and leave it running:
