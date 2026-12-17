@@ -64,7 +64,7 @@ fn legacy_imports_share_lists_and_each_version_stays_pinned() {
         "head",
         r#"{
         "a":{"commit":"parent","inputs":["shared","a","a"],"outputs":["dist/a"],"includeUnstableFiles":false},
-        "b":{"commit":"head","inputs":["a","shared"],"extra":true,"includeUnstableFiles":true}
+        "b":{"commit":"head","inputs":["a","shared"],"extra":true,"includeUnstableFiles":false}
     }"#,
     )
     .unwrap();
@@ -90,7 +90,7 @@ fn legacy_imports_share_lists_and_each_version_stays_pinned() {
     let old = reopened.entries_for(&["a", "b", "c"]).unwrap();
     assert_eq!(old.tasks.len(), 2);
     assert_eq!(old.tasks["a"].include_unstable_files, Some(false));
-    assert_eq!(old.tasks["b"].include_unstable_files, Some(true));
+    assert_eq!(old.tasks["b"].include_unstable_files, Some(false));
     assert_eq!(
         latest.entries_for(&["a"]).unwrap().tasks["a"].include_unstable_files,
         None
@@ -211,30 +211,60 @@ fn rejects_invalid_legacy_responses_before_writing() {
 }
 
 #[test]
-fn a_manifest_pins_the_default_per_task_even_when_inputs_are_shared() {
+fn opening_an_existing_compact_store_preserves_its_configurations() {
     let dir = tempfile::tempdir().unwrap();
     let db = store(&dir);
-    let config = br#"{"inputs":["a"],"outputs":[]}"#;
-    let id = object(&dir, config);
+    let old = import(&db, "head", r#"{"p":{"commit":"head","inputs":["a"]}}"#).unwrap();
+    // Simulate a v7 database created before recordings could specify this option.
+    db.db
+        .lock()
+        .unwrap()
+        .execute_batch(
+            "DROP TRIGGER io_snapshot_delete_artifact_settings;
+         DROP TABLE io_snapshot_compact_artifact_settings;",
+        )
+        .unwrap();
+    let reopened = store(&dir);
+    let warm = reopened.get("head".into()).unwrap();
+    assert_eq!(warm.resolution().fetched_at, old.resolution().fetched_at);
+    let entries = warm.entries_for(&["p"]).unwrap();
+    assert_eq!(inputs(&entries, "p"), ["a"]);
+    assert_eq!(entries.tasks["p"].include_unstable_files, None);
+}
+
+#[test]
+fn the_artifact_policy_is_part_of_its_identity_and_stays_pinned() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = store(&dir);
+    let plain = br#"{"inputs":["a"],"outputs":[]}"#;
+    let off = br#"{"inputs":["a"],"outputs":[],"includeUnstableFiles":false}"#;
+    let on = br#"{"inputs":["a"],"outputs":[],"includeUnstableFiles":true}"#;
+    let plain_id = object(&dir, plain);
+    let off_id = object(&dir, off);
+    let on_id = object(&dir, on);
     let mut manifest = json!({
         "enabled": true, "updatedAt": 1,
-        "tasks": {"a": task(&id), "b": task(&id), "c": task(&id)},
-        "artifacts": {&id: {"sizeBytes": config.len()}}
+        "tasks": {"a": task(&off_id), "b": task(&on_id), "c": task(&plain_id), "d": task(&off_id)},
+        "artifacts": {
+            &off_id: {"sizeBytes": off.len()},
+            &on_id: {"sizeBytes": on.len()},
+            &plain_id: {"sizeBytes": plain.len()}
+        }
     });
-    manifest["tasks"]["a"]["includeUnstableFiles"] = json!(false);
-    manifest["tasks"]["b"]["includeUnstableFiles"] = json!(true);
     let first = import_files(&db, &dir, &manifest).unwrap().resolution();
-    manifest["tasks"]["a"]["includeUnstableFiles"] = json!(true);
+    manifest["tasks"]["a"] = task(&on_id);
     let second = import_files(&db, &dir, &manifest).unwrap().resolution();
     assert!(second.fetched_at > first.fetched_at);
 
     let worker = store(&dir);
     let warm = worker.get("head".into()).unwrap();
     let pinned = worker.get_version("head".into(), first.fetched_at).unwrap();
-    let entries = pinned.entries_for(&["a", "b", "c"]).unwrap();
+    let entries = pinned.entries_for(&["a", "b", "c", "d"]).unwrap();
+    // Four tasks share three configurations and one glob.
+    assert_eq!(pinned.cached_counts(), (4, 3, 1));
     assert!(Arc::ptr_eq(
         &entries.tasks["a"].inputs,
-        &entries.tasks["b"].inputs
+        &entries.tasks["d"].inputs
     ));
     assert_eq!(entries.tasks["a"].include_unstable_files, Some(false));
     assert_eq!(entries.tasks["b"].include_unstable_files, Some(true));
@@ -243,6 +273,43 @@ fn a_manifest_pins_the_default_per_task_even_when_inputs_are_shared() {
         warm.entries_for(&["a"]).unwrap().tasks["a"].include_unstable_files,
         Some(true)
     );
+}
+
+#[test]
+fn compact_checksums_cover_the_optional_flag_in_both_encodings() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = store(&dir);
+    let page = br#"{"a":0,"out":1}"#;
+    let page_id = object(&dir, page);
+    let mut previous: Option<String> = None;
+    for (flag, suffix) in [
+        (None, ""),
+        (Some(false), r#","includeUnstableFiles":false"#),
+        (Some(true), r#","includeUnstableFiles":true"#),
+    ] {
+        let plain = format!(r#"{{"inputs":["a"],"outputs":["out"]{suffix}}}"#);
+        let compact = format!(r#"{{"inputs":[0],"outputs":[1]{suffix}}}"#);
+        let logical = format!("{:x}", Sha256::digest(plain.as_bytes()));
+        let checksum = object(&dir, compact.as_bytes());
+        let manifest = |id: &str| {
+            json!({
+                "enabled": true, "updatedAt": 1, "tasks": {"p": task(id)},
+                "artifacts": {id: {"storageVersion": 3, "objectChecksum": checksum,
+                  "sizeBytes": compact.len(), "dictionaryPageIds": [page_id]}},
+                "dictionaryPages": {&page_id: {"sizeBytes": page.len()}}
+            })
+        };
+        if let Some(old_id) = &previous {
+            // Valid object checksum, but the logical id names a different policy.
+            let err = import_files(&db, &dir, &manifest(old_id)).err().unwrap();
+            assert!(err.reason.contains("logical artifact checksum mismatch"));
+        }
+        let handle = import_files(&db, &dir, &manifest(&logical)).unwrap();
+        let entries = handle.entries_for(&["p"]).unwrap();
+        assert_eq!(inputs(&entries, "p"), ["a"]);
+        assert_eq!(entries.tasks["p"].include_unstable_files, flag);
+        previous = Some(logical);
+    }
 }
 
 #[test]
@@ -357,7 +424,7 @@ fn importing_a_commits_newest_bundle_again_reuses_it_without_reading_its_objects
 fn publishing_deletes_the_versions_fetched_more_than_a_day_before() {
     let dir = tempfile::tempdir().unwrap();
     let db = store(&dir);
-    let config = br#"{"inputs":["a"],"outputs":[]}"#;
+    let config = br#"{"inputs":["a"],"outputs":[],"includeUnstableFiles":false}"#;
     let id = object(&dir, config);
     let manifest = json!({"enabled":true,"updatedAt":1,
         "tasks":{"p":task(&id)},"artifacts":{&id:{"sizeBytes":config.len()}}});
@@ -399,6 +466,7 @@ fn publishing_deletes_the_versions_fetched_more_than_a_day_before() {
         "io_snapshot_compact_artifacts",
         "io_snapshot_compact_globs",
         "io_snapshot_compact_manifests",
+        "io_snapshot_compact_artifact_settings",
         "io_snapshot_versions",
         "io_snapshot_entries",
     ]
@@ -414,7 +482,7 @@ fn publishing_deletes_the_versions_fetched_more_than_a_day_before() {
             .unwrap()
     })
     .collect();
-    assert_eq!(rows, [2, 1, 1, 1, 0, 0, 0]);
+    assert_eq!(rows, [2, 1, 1, 1, 0, 0, 0, 0]);
 }
 
 #[test]

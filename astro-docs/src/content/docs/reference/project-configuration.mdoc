@@ -912,13 +912,14 @@ The first path segment cannot contain `*`, so `**/generated/**` is not supported
 A file that `.gitignore` or `.nxignore` excludes can differ between runs on the same commit.
 By default, Nx hashes recorded reads of these unstable files, such as `dist/libs/ui/index.d.ts`.
 
-Set `ultracache.includeUnstableFiles` on a target or in `targetDefaults` to override the value
-in the task's Ultracache recording.
-If you omit the setting, Nx uses the recorded value or `true` if the recording omits it too.
+Nx Cloud can store `includeUnstableFiles` alongside the recorded inputs and outputs in a task's
+Ultracache configuration.
+Set `ultracache.includeUnstableFiles` on a target or in `targetDefaults` to override that value.
+If neither the target nor the configuration specifies a value, Nx uses `true`.
 `nx affected` uses the same value to select tasks.
 
-Nx keeps the recorded value when it reuses a cached recording.
-Changes to the Nx Cloud default take effect when Nx loads a recording with the new value.
+When Nx reuses a cached configuration, it keeps the recorded value.
+Changes to the Nx Cloud default take effect when Nx loads a configuration with the new value.
 Without a recording, Nx hashes the task from its declared inputs.
 
 `includeUnstableFiles` requires Nx 24.1.0 or later.

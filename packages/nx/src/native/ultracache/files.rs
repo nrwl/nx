@@ -13,7 +13,7 @@ use serde::de::{Error, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::set::{CompactSet, TaskEntry};
+use super::set::{CompactSet, RecordedInputs};
 
 // The bundle budget covers the manifest, objects and dictionary pages on disk.
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
@@ -72,7 +72,6 @@ struct Task {
     #[serde(rename = "project")]
     _project: String,
     artifact_id: String,
-    include_unstable_files: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -100,6 +99,11 @@ struct Page {
 struct Config<T> {
     inputs: T,
     outputs: T,
+    #[serde(
+        rename = "includeUnstableFiles",
+        skip_serializing_if = "Option::is_none"
+    )]
+    include_unstable_files: Option<bool>,
 }
 
 fn check_sha(sha: &str) -> Result<()> {
@@ -278,7 +282,7 @@ impl Dictionaries<'_> {
         sha: &str,
         artifact: &Artifact,
         buf: &mut Vec<u8>,
-    ) -> Result<Vec<u32>> {
+    ) -> Result<RecordedInputs<Inputs>> {
         let checksum = artifact
             .object_checksum
             .as_deref()
@@ -302,16 +306,28 @@ impl Dictionaries<'_> {
         self.encode_list(&config.inputs, &mut out)?;
         out.write(br#","outputs":"#)?;
         self.encode_list(&config.outputs, &mut out)?;
+        // Ocean appends the optional flag last. An absent flag must leave
+        // the logical SHA of existing configurations byte-for-byte intact.
+        if let Some(include) = config.include_unstable_files {
+            out.write(if include {
+                br#","includeUnstableFiles":true"#
+            } else {
+                br#","includeUnstableFiles":false"#
+            })?;
+        }
         out.write(b"}")?;
         ensure!(
             out.finish() == sha,
             "Ultracache logical artifact checksum mismatch: {sha}"
         );
-        Ok(config.inputs)
+        Ok(RecordedInputs {
+            inputs: Inputs::Symbols(config.inputs),
+            include_unstable_files: config.include_unstable_files,
+        })
     }
 }
 
-fn v2_inputs(dir: &Path, sha: &str, artifact: &Artifact) -> Result<Vec<String>> {
+fn v2_inputs(dir: &Path, sha: &str, artifact: &Artifact) -> Result<RecordedInputs<Inputs>> {
     ensure!(
         artifact.size_bytes <= MAX_CONFIGURATION_BYTES,
         "expanded Ultracache configuration exceeds size limit"
@@ -326,7 +342,10 @@ fn v2_inputs(dir: &Path, sha: &str, artifact: &Artifact) -> Result<Vec<String>> 
     );
     let bytes = read_object(dir, sha, artifact.size_bytes, &mut { artifact.size_bytes })?;
     let config: Config<Vec<String>> = serde_json::from_slice(&bytes)?;
-    Ok(config.inputs)
+    Ok(RecordedInputs {
+        inputs: Inputs::Strings(config.inputs),
+        include_unstable_files: config.include_unstable_files,
+    })
 }
 
 pub(super) struct ManifestFile {
@@ -455,32 +474,31 @@ fn read_objects(file: &ManifestFile, dir: &Path) -> Result<CompactSet> {
         escaped,
     };
 
-    let verified: Vec<Inputs> = artifacts
+    let verified: Vec<_> = artifacts
         .par_iter()
         .map_init(Vec::new, |buf, &(sha, artifact)| {
-            Ok(match artifact.storage_version {
-                2 => Inputs::Strings(v2_inputs(dir, sha, artifact)?),
-                _ => Inputs::Symbols(dictionaries.compact_inputs(dir, sha, artifact, buf)?),
-            })
+            match artifact.storage_version {
+                2 => v2_inputs(dir, sha, artifact),
+                _ => dictionaries.compact_inputs(dir, sha, artifact, buf),
+            }
         })
         .collect::<Result<_>>()?;
 
     let mut artifact_ids = HashMap::with_capacity(artifacts.len());
-    for ((sha, _), inputs) in artifacts.iter().zip(verified) {
-        let symbols = match inputs {
+    for ((sha, _), artifact) in artifacts.iter().zip(verified) {
+        let symbols = match artifact.inputs {
             Inputs::Symbols(symbols) => symbols,
             Inputs::Strings(globs) => globs.into_iter().map(|g| set.intern_glob(g)).collect(),
         };
-        artifact_ids.insert(*sha, set.intern_inputs(symbols));
+        let id = set.intern_artifact(RecordedInputs {
+            inputs: symbols,
+            include_unstable_files: artifact.include_unstable_files,
+        });
+        artifact_ids.insert(*sha, id);
     }
     for (task_id, task) in &manifest.tasks {
-        set.tasks.insert(
-            task_id.clone(),
-            TaskEntry {
-                inputs: artifact_ids[task.artifact_id.as_str()],
-                include_unstable_files: task.include_unstable_files,
-            },
-        );
+        set.tasks
+            .insert(task_id.clone(), artifact_ids[task.artifact_id.as_str()]);
     }
     Ok(set)
 }
@@ -556,6 +574,7 @@ mod tests {
         let expanded = serde_json::to_vec(&Config {
             inputs: vec![glob.as_str(); count],
             outputs: Vec::<&str>::new(),
+            include_unstable_files: None,
         })
         .unwrap();
         assert!(expanded.len() > 8 * 1024 * 1024);
@@ -612,6 +631,7 @@ mod tests {
         let expanded = serde_json::to_vec(&Config {
             inputs: globs.to_vec(),
             outputs: vec![globs[0]],
+            include_unstable_files: None,
         })
         .unwrap();
         let logical_id = format!("{:x}", Sha256::digest(&expanded));
@@ -637,7 +657,7 @@ mod tests {
         let path = dir.join("manifest.json");
         fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
         let set = read(&path, dir).unwrap();
-        let inputs = set.inputs.keys().next().unwrap();
+        let inputs = &set.artifacts.keys().next().unwrap().inputs;
         let mut read_back: Vec<&str> = inputs
             .iter()
             .map(|&id| set.globs[id as usize].as_ref())

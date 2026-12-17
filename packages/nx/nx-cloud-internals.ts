@@ -18,7 +18,7 @@ export const TASK_GRAPH_FORMAT = 2;
 // The fallback when neither the target nor the recording sets the option.
 export const ULTRACACHE_INCLUDES_UNSTABLE_FILES_BY_DEFAULT = true;
 
-// Both manifest tasks and JSON entries can supply `includeUnstableFiles`.
+// Both configuration artifacts and expanded JSON entries can supply `includeUnstableFiles`.
 // The runner's task graph continues to carry only the Nx target settings.
 export const ULTRACACHE_SUPPORTS_RECORDED_INCLUDE_UNSTABLE_FILES = true;
 

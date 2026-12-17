@@ -12,10 +12,10 @@ pub(crate) type SharedInputs = Arc<[Arc<str>]>;
 /// A task's inputs as indices into its handle's globs, in glob-text order.
 pub(crate) type InputIds = Arc<[u32]>;
 
-/// A recording refers to a shared artifact at import and its input list on read.
-/// Two tasks sharing those inputs can have different defaults.
-#[derive(Clone)]
-pub(crate) struct TaskEntry<T> {
+/// What Nx keeps from an artifact. The same reads under different policies
+/// are distinct configurations, even though the glob dictionary is shared.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct RecordedInputs<T> {
     pub inputs: T,
     pub include_unstable_files: Option<bool>,
 }
@@ -37,8 +37,8 @@ pub(super) struct LegacyEntry {
 pub(super) struct CompactSet {
     pub globs: Vec<Arc<str>>,
     glob_ids: HashMap<Arc<str>, u32>,
-    pub inputs: HashMap<Vec<u32>, u32>,
-    pub tasks: HashMap<String, TaskEntry<u32>>,
+    pub artifacts: HashMap<RecordedInputs<Vec<u32>>, u32>,
+    pub tasks: HashMap<String, u32>,
     /// The manifest's `hashFolderState`.
     pub hash_folder_state: bool,
 }
@@ -56,11 +56,11 @@ impl CompactSet {
         id
     }
 
-    pub fn intern_inputs(&mut self, mut ids: Vec<u32>) -> u32 {
-        ids.sort_unstable();
-        ids.dedup();
-        let next = self.inputs.len() as u32;
-        *self.inputs.entry(ids).or_insert(next)
+    pub fn intern_artifact(&mut self, mut artifact: RecordedInputs<Vec<u32>>) -> u32 {
+        artifact.inputs.sort_unstable();
+        artifact.inputs.dedup();
+        let next = self.artifacts.len() as u32;
+        *self.artifacts.entry(artifact).or_insert(next)
     }
 
     pub fn add_legacy(
@@ -73,13 +73,10 @@ impl CompactSet {
             .into_iter()
             .map(|glob| self.intern_glob(glob))
             .collect();
-        let artifact = self.intern_inputs(ids);
-        self.tasks.insert(
-            task_id,
-            TaskEntry {
-                inputs: artifact,
-                include_unstable_files,
-            },
-        );
+        let artifact = self.intern_artifact(RecordedInputs {
+            inputs: ids,
+            include_unstable_files,
+        });
+        self.tasks.insert(task_id, artifact);
     }
 }

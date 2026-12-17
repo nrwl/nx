@@ -77,7 +77,8 @@ import {
   connectToNxDb,
   UltracacheConfigurationStore,
 } from '../../native';
-import { mkdtempSync, rmSync } from 'fs';
+import { createHash } from 'crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { JsonDiffType } from '../../utils/json-diff';
@@ -934,21 +935,35 @@ describe('selection with Ultracache configurations', () => {
     try {
       const commit = 'a'.repeat(40);
       const store = new UltracacheConfigurationStore(db);
-      const record = (includeUnstableFiles: boolean) =>
-        store.importEntries(commit, {
-          'lib:test': {
-            commit,
-            inputs: ['packages/nx/src/index.ts'],
-            includeUnstableFiles,
-          },
+      const record = (includeUnstableFiles: boolean) => {
+        const config = JSON.stringify({
+          inputs: ['packages/nx/src/index.ts'],
+          outputs: [],
+          includeUnstableFiles,
         });
+        const artifactId = createHash('sha256').update(config).digest('hex');
+        writeFileSync(join(dir, artifactId + '.json'), config);
+        const manifest = join(dir, 'ready.json');
+        writeFileSync(
+          manifest,
+          JSON.stringify({
+            enabled: true,
+            updatedAt: 1,
+            tasks: { 'lib:test': { commit, project: 'lib', artifactId } },
+            artifacts: {
+              [artifactId]: { sizeBytes: Buffer.byteLength(config) },
+            },
+          })
+        );
+        return store.importFiles(commit, manifest, dir);
+      };
       const projectGraph = graph();
       // The declared includeIgnored fileset survives when recorded reads cover tracked files alone.
       const target = projectGraph.nodes.lib.data.targets!.test;
       target.inputs = [
         { fileset: '{workspaceRoot}/dist/lib/**', includeIgnored: true },
       ];
-      const select = () =>
+      const select = (configurations = store.get(commit)!) =>
         computeAffectedTasks({
           projectGraph,
           nxJson: { namedInputs: { production: ['{projectRoot}/src/**/*'] } },
@@ -961,11 +976,11 @@ describe('selection with Ultracache configurations', () => {
           ],
           ultracacheConfigurationOutcome: {
             status: 'cached',
-            configurations: store.get(commit)!,
+            configurations,
           },
         });
 
-      record(false);
+      const first = record(false);
       const selected = await select();
       expect([...selected.affectedTaskIds]).toEqual(['lib:test']);
       expect(
@@ -973,6 +988,9 @@ describe('selection with Ultracache configurations', () => {
       ).toBeUndefined();
       record(true);
       expect([...(await select()).affectedTaskIds]).toEqual([]);
+      // The daemon can still select against the exact version the caller requested.
+      const pinned = store.getVersion(commit, first.resolution.fetchedAt)!;
+      expect([...(await select(pinned)).affectedTaskIds]).toEqual(['lib:test']);
       expect(target.ultracache).toBeUndefined();
     } finally {
       closeDbConnection(db);
