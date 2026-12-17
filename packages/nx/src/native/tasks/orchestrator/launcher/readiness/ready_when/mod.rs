@@ -1255,8 +1255,8 @@ mod tests {
             ),
             ("{ options.port }", "http://h/4200"),
             (
-                "{options.list.1}/{options.list.length}/{options.host.length}",
-                "http://h/b/2/9",
+                "{options.list.1}/{options.list.length}/{options.host.length ?? x}",
+                "http://h/b/2/x",
             ),
         ] {
             let normalized =
