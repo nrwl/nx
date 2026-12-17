@@ -1938,6 +1938,31 @@ fn nx_stays_when_a_pty_fork_a_signal_ended_runs_in_the_tui() {
 }
 
 #[test]
+fn a_kept_output_whose_size_cannot_be_read_warns() {
+    let workspace = tempfile::tempdir().unwrap();
+    let host = planned_server(
+        workspace.path(),
+        json!({ "logMatches": ["serving"] }),
+        r#"{ "command": "echo serving" }"#,
+    );
+    *host.cache.borrow_mut() = Some(Arc::new(FakeCache {
+        failing: vec!["terminal_output_size"],
+        ..Default::default()
+    }));
+    let traced = Traced::default();
+    let _guard = traced.capture();
+    run_handled_server(host, async |_, _, _| {});
+    assert_eq!(
+        traced.messages(),
+        [
+            "Could not keep the output of serve",
+            "",
+            "terminal_output_size failed"
+        ]
+    );
+}
+
+#[test]
 fn a_handle_hears_its_exit_even_when_its_output_cannot_be_kept() {
     let workspace = tempfile::tempdir().unwrap();
     let host = planned_server(

@@ -616,7 +616,7 @@ impl Orchestrator {
         };
         let cache = Arc::clone(&self.cache);
         let output = output.to_string();
-        super::caching::blocking(move || {
+        let kept = super::caching::blocking(move || {
             // A fork that writes its own output leaves its file
             if !written_by_child {
                 cache.write_terminal_output(&hash, &output)?;
@@ -630,11 +630,12 @@ impl Orchestrator {
                     .record_terminal_outputs(vec![(hash, size)])
                     .map_err(std::io::Error::other)
             };
-            // As JS's exit handler, which could not throw here
-            let _ = kept();
-            anyhow::Ok(())
+            anyhow::Ok(kept())
         })
         .await?;
+        if let Err(e) = kept {
+            tracing::warn!("Could not keep the output of {}\n\n{e}", self.id(task));
+        }
         if !written_by_child {
             self.cache_state.persist(task);
         }
