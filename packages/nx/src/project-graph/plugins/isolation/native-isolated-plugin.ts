@@ -2,8 +2,8 @@ import type { PluginConfiguration } from '../../../config/nx-json';
 import { sandboxSocketHint } from '../../../daemon/sandbox-socket-hint';
 import { getPluginOsSocketPath } from '../../../daemon/socket-utils';
 import {
-  NativePluginWorkerHost,
-  PluginHostErrorCode,
+  NativeIsolatedPluginClient,
+  IsolatedPluginClientErrorCode,
   type PluginWorkerLoadResult,
 } from '../../../native';
 import { getNxRequirePaths } from '../../../utils/installation-directory';
@@ -26,7 +26,7 @@ import {
 import type { Hook, Phase } from './plugin-lifecycle-manager';
 
 /**
- * The isolated plugin behind `NX_NATIVE_EXPERIMENT`: the Rust host
+ * The isolated plugin behind `NX_NATIVE_EXPERIMENT`: the Rust client
  * (`native/plugins/isolation`) spawns the worker, talks to it and runs its
  * lifecycle. The worker is the same `plugin-worker.ts`.
  */
@@ -40,7 +40,7 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
   readonly preTasksExecution?: LoadedNxPlugin['preTasksExecution'];
   readonly postTasksExecution?: LoadedNxPlugin['postTasksExecution'];
 
-  private readonly host: NativePluginWorkerHost;
+  private readonly client: NativeIsolatedPluginClient;
 
   static async load(
     plugin: PluginConfiguration,
@@ -50,7 +50,7 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
     const moduleName = typeof plugin === 'string' ? plugin : plugin.plugin;
     const { name, pluginPath, shouldRegisterTSTranspiler } =
       await resolveNxPlugin(moduleName, root, getNxRequirePaths(root));
-    // The host resolves each worker's socket itself. Resolving one here
+    // The client resolves each worker's socket itself. Resolving one here
     // throws for a refused NX_SOCKET_DIR and warns once about a fallback.
     getPluginOsSocketPath(getPluginWorkerSocketId());
 
@@ -64,7 +64,7 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
     );
     const loadSentAt = performance.now();
     try {
-      instance.setupHooks(await instance.host.load());
+      instance.setupHooks(await instance.client.load());
     } catch (e) {
       throw toPluginError(e);
     } finally {
@@ -85,7 +85,7 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
     public readonly index?: number
   ) {
     this.name = name;
-    this.host = new NativePluginWorkerHost(
+    this.client = new NativeIsolatedPluginClient(
       {
         plugin,
         name,
@@ -138,27 +138,27 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
         loaded.createNodesPattern,
         (configFiles, context, options) =>
           this.hook(
-            () => this.host.createNodes(configFiles, context, options),
+            () => this.client.createNodes(configFiles, context, options),
             []
           ),
       ];
     }
     if (loaded.hasCreateDependencies) {
       self.createDependencies = (context) =>
-        this.hook(() => this.host.createDependencies(context), []);
+        this.hook(() => this.client.createDependencies(context), []);
     }
     if (loaded.hasCreateMetadata) {
       self.createMetadata = (graph, context) =>
-        this.hook(() => this.host.createMetadata(graph, context), {});
+        this.hook(() => this.client.createMetadata(graph, context), {});
     }
     if (loaded.hasPreTasksExecution) {
       self.preTasksExecution = (context) =>
-        this.hook(() => this.host.preTasksExecution(context), {});
+        this.hook(() => this.client.preTasksExecution(context), {});
     }
     if (loaded.hasPostTasksExecution) {
       self.postTasksExecution = (context) =>
         this.hook(
-          () => this.host.postTasksExecution(stubTerminalOutputs(context)),
+          () => this.client.postTasksExecution(stubTerminalOutputs(context)),
           undefined
         );
     }
@@ -179,28 +179,28 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
   async setWorkerEnv(env: Record<string, string>): Promise<void> {
     try {
       // A worker started later inherits the daemon's updated environment,
-      // as one the TS host starts does.
-      await this.host.setWorkerEnv(env, pluginWorkerEnv());
+      // as one the TS client starts does.
+      await this.client.setWorkerEnv(env, pluginWorkerEnv());
     } catch (e) {
       throw toPluginError(e);
     }
   }
 
   notifyPhaseAborted(phase: Phase, lastCompletedHook: Hook): void {
-    this.host.notifyPhaseAborted(phase, lastCompletedHook);
+    this.client.notifyPhaseAborted(phase, lastCompletedHook);
   }
 
   dispose(): void {
-    this.host.dispose();
+    this.client.dispose();
   }
 
   shutdown(): void {
-    this.host.shutdown();
+    this.client.shutdown();
   }
 }
 
 /**
- * Rebuilds the error the TS host throws for the same failure. A value the
+ * Rebuilds the error the TS client throws for the same failure. A value the
  * plugin threw passes through as the worker sent it.
  */
 function toPluginError(e: unknown): unknown {
@@ -216,7 +216,7 @@ function toPluginError(e: unknown): unknown {
     return e;
   }
   switch (code) {
-    case PluginHostErrorCode.PluginWorkerExitedBeforeConnect: {
+    case IsolatedPluginClientErrorCode.PluginWorkerExitedBeforeConnect: {
       // The worker sets this code only after an EPERM/EACCES on its own bind.
       const refused = exitCode === SOCKET_REFUSED_EXIT_CODE;
       return markWorkerStartupFailure(
@@ -231,7 +231,7 @@ function toPluginError(e: unknown): unknown {
         refused ? 'bind' : undefined
       );
     }
-    case PluginHostErrorCode.PluginWorkerConnectRefused:
+    case IsolatedPluginClientErrorCode.PluginWorkerConnectRefused:
       return markWorkerStartupFailure(
         new Error(
           [
@@ -241,7 +241,7 @@ function toPluginError(e: unknown): unknown {
         ),
         'connect'
       );
-    case PluginHostErrorCode.PluginWorkerStartFailed:
+    case IsolatedPluginClientErrorCode.PluginWorkerStartFailed:
       return markWorkerStartupFailure(new Error(e.message));
     default:
       return new Error(e.message);
