@@ -5,7 +5,8 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-/// Walks a dotted path through own properties, as JS `Object.hasOwn` sees them
+/// Walks a dotted path through objects and arrays, as JS `Object.hasOwn` sees
+/// them; strings have no properties here
 pub(super) fn read_path<'v>(value: &'v Value, path: Option<&str>) -> Option<Cow<'v, Value>> {
     let Some(path) = path else {
         return Some(Cow::Borrowed(value));
@@ -26,15 +27,7 @@ fn own_property<'v>(value: Cow<'v, Value>, key: &str) -> Option<Cow<'v, Value>> 
         Cow::Borrowed(Value::Array(items)) => {
             array_index(key).and_then(|i| items.get(i).map(Cow::Borrowed))
         }
-        value => {
-            // A JS string's length and indices count UTF-16 code units
-            let units: Vec<u16> = value.as_str()?.encode_utf16().collect();
-            if key == "length" {
-                return Some(Cow::Owned(Value::from(units.len())));
-            }
-            let unit = *units.get(array_index(key)?)?;
-            Some(Cow::Owned(Value::String(String::from_utf16_lossy(&[unit]))))
-        }
+        _ => None,
     }
 }
 
@@ -82,8 +75,8 @@ mod tests {
         let read = |path| read_path(&value, Some(path)).map(Cow::into_owned);
         assert_eq!(read("a.b.0"), Some(json!(10)));
         assert_eq!(read("a.b.length"), Some(json!(2)));
-        assert_eq!(read("a.b.1.length"), Some(json!(2)));
-        assert_eq!(read("a.b.1.1"), Some(json!("y")));
+        assert_eq!(read("a.b.1.length"), None);
+        assert_eq!(read("a.b.1.1"), None);
         assert_eq!(read("a.b.01"), None);
         assert_eq!(read("a.b.2"), None);
         assert_eq!(read("a.b.0.x"), None);
