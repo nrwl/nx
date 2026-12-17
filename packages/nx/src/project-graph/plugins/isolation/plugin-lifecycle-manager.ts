@@ -26,6 +26,14 @@ const PHASE_BY_HOOK: Record<Hook, Phase> = Object.entries(
 
 const PHASE_ORDER = keys(HOOKS_BY_PHASE);
 
+export interface HookCallOptions {
+  /**
+   * Run the hook as a phase session of its own, opened and closed by this
+   * call. Use it when the phase's other hooks will not follow.
+   */
+  standalone?: boolean;
+}
+
 /**
  * Manages the lifecycle of an isolated plugin worker.
  *
@@ -71,14 +79,15 @@ export class PluginLifecycleManager {
   wrapHook<TArgs extends unknown[], TReturn>(
     hook: Hook,
     fn: (...args: TArgs) => Promise<TReturn>,
-    shutdown: () => Promise<void> | void
+    shutdown: () => Promise<void> | void,
+    options: HookCallOptions = {}
   ): (...args: TArgs) => Promise<TReturn> {
     return async (...args: TArgs): Promise<TReturn> => {
-      this.enterHook(hook);
+      this.enterHook(hook, options);
       try {
         return await fn(...args);
       } finally {
-        const shouldShutdown = this.exitHook(hook);
+        const shouldShutdown = this.exitHook(hook, options);
         if (shouldShutdown) {
           await shutdown();
         }
@@ -88,9 +97,9 @@ export class PluginLifecycleManager {
 
   /**
    * Called when entering a hook. Increments phase session count if this
-   * is the first registered hook in the phase.
+   * is the first registered hook in the phase, or the call is standalone.
    */
-  enterHook(hook: Hook): void {
+  enterHook(hook: Hook, { standalone = false }: HookCallOptions = {}): void {
     const phase = PHASE_BY_HOOK[hook];
     const phaseHooks = this.registeredPhases[phase];
 
@@ -100,10 +109,9 @@ export class PluginLifecycleManager {
       );
     }
 
-    // If this is the first hook registered by this plugin in the phase, increment session count
     const firstHook = phaseHooks[0];
 
-    if (hook === firstHook) {
+    if (standalone || hook === firstHook) {
       this.phaseSessionCount[phase] ??= 0;
       this.phaseSessionCount[phase]++;
     }
@@ -111,11 +119,11 @@ export class PluginLifecycleManager {
 
   /**
    * Called when exiting a hook. Decrements phase session count if this
-   * is the last registered hook in the phase.
+   * is the last registered hook in the phase, or the call is standalone.
    *
    * @returns true if the worker should shut down, false otherwise
    */
-  exitHook(hook: Hook): boolean {
+  exitHook(hook: Hook, { standalone = false }: HookCallOptions = {}): boolean {
     const phase = PHASE_BY_HOOK[hook];
     const phaseHooks = this.registeredPhases[phase];
 
@@ -125,8 +133,8 @@ export class PluginLifecycleManager {
       );
     }
 
-    // Only process shutdown logic on last hook (exiting the phase)
-    if (hook !== phaseHooks[phaseHooks.length - 1]) {
+    // Outside a standalone call, only the phase's last hook closes the session
+    if (!standalone && hook !== phaseHooks[phaseHooks.length - 1]) {
       return false;
     }
 

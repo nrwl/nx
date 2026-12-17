@@ -16,8 +16,8 @@ use parking_lot::RwLock;
 use tracing::{debug, trace};
 
 use crate::native::hasher::hash_file_path;
-use crate::native::tasks::hashers::DiskListing;
-use crate::native::walker::{DiskWalkIgnores, PathPredicate, read_directory, seed_walk};
+use crate::native::tasks::hashers::{DiskListing, Source};
+use crate::native::walker::{DiskWalkIgnores, PathPredicate, read_directory};
 use crate::native::workspace::files_hashing::GatheredHashes;
 
 /// Whether the watch delivers events for a workspace-relative directory.
@@ -67,6 +67,9 @@ pub struct IgnoredIndex {
     walk_ignores: OnceLock<Option<DiskWalkIgnores>>,
     /// The hashes the workspace files were gathered with.
     gathered: RwLock<Arc<GatheredHashes>>,
+    /// Directories never tracked, listed or remembered: the Nx
+    /// cache and workspace-data locations, see `skipping`.
+    skipped: BTreeSet<String>,
     /// Test seam: makes every walk fail to settle, which is otherwise only
     /// reachable by racing the disk against the walk.
     #[cfg(test)]
@@ -191,6 +194,7 @@ impl IgnoredIndex {
             generation: AtomicU64::new(0),
             walk_ignores: OnceLock::new(),
             gathered: RwLock::default(),
+            skipped: BTreeSet::new(),
             #[cfg(test)]
             never_settles: std::sync::atomic::AtomicBool::new(false),
         }
@@ -217,9 +221,10 @@ impl IgnoredIndex {
 
     /// Whether a tracked directory holds `path`, so its hash is worth keeping.
     /// A tracked directory is not necessarily walked: nothing walks one until
-    /// a listing is asked for.
+    /// a listing is asked for. Nothing in a skipped directory is tracked, so
+    /// cache writes the watch reports never join a listing.
     pub(crate) fn is_tracked(&self, path: &str) -> bool {
-        holds(&self.tracked.read(), path)
+        holds(&self.tracked.read(), path) && !self.is_skipped(path)
     }
 
     fn canonical_root(&self, workspace_root: &Path) -> Option<&Path> {
@@ -258,11 +263,29 @@ impl IgnoredIndex {
         })
     }
 
+    /// Sets the workspace-relative directories that are never tracked, listed
+    /// or remembered: the Nx cache and workspace-data directories.
+    pub(crate) fn skipping(mut self, dirs: &[String]) -> Self {
+        self.skipped = dirs.iter().cloned().collect();
+        self
+    }
+
+    /// Whether `path` sits in a directory `skipping` named.
+    fn is_skipped(&self, path: &str) -> bool {
+        holds(&self.skipped, path)
+    }
+
+    /// The directories `skipping` named, for a walk not to enter.
+    pub(crate) fn skipped_dirs(&self) -> Vec<String> {
+        self.skipped.iter().cloned().collect()
+    }
+
     /// Starts keeping what is under `dir`: its file hashes always, and its
     /// listing if anyone asks for one. No directory is walked here. False,
     /// leaving the caller to walk instead, where the watch could miss a change
-    /// (a hardcoded ignore) or `dir` resolves outside the workspace. Both cost
-    /// only speed: the directory is read every run rather than remembered.
+    /// (a hardcoded ignore), `dir` is in an Nx cache directory, or it
+    /// resolves outside the workspace. All cost only speed: the directory is
+    /// read every run rather than remembered.
     ///
     /// An empty `dir` is the whole workspace, which a glob with no literal
     /// prefix asks for. It is kept like any other, and says so once at debug
@@ -274,6 +297,7 @@ impl IgnoredIndex {
             Some(watch) if watch.may_miss_under(dir) => {
                 Some("the watch does not report everything under it")
             }
+            _ if self.is_skipped(dir) => Some("it is an Nx cache directory"),
             _ if self.leaves_the_workspace(workspace_root, dir) => {
                 Some("it resolves outside the workspace")
             }
@@ -321,7 +345,7 @@ impl IgnoredIndex {
                 return false;
             }
             let generation = self.generation.load(Ordering::Acquire);
-            let Some(seeded) = seed_walk(workspace_root, dir) else {
+            let Some(seeded) = self.seed(workspace_root, dir) else {
                 trace!("not listing {dir:?}: it could not be read");
                 return false;
             };
@@ -358,7 +382,7 @@ impl IgnoredIndex {
             if self.leaves_the_workspace(workspace_root, dir) {
                 return None;
             }
-            let mut files = seed_walk(workspace_root, dir)?;
+            let mut files = self.seed(workspace_root, dir)?;
             files.sort_unstable();
             files.dedup();
             return Some(files);
@@ -415,7 +439,7 @@ impl IgnoredIndex {
     /// first time and keeping it current from events after. Otherwise, and
     /// for a directory nothing tracks, the disk is read and not remembered.
     /// `None` only when `dir` cannot be read at all. A disk read does not
-    /// enter the directories in `skip`.
+    /// enter the directories in `skip`, nor a directory this index skips.
     pub(crate) fn files_under(
         &self,
         workspace_root: &Path,
@@ -447,7 +471,31 @@ impl IgnoredIndex {
             }
             trace!("no listing for {dir:?}; reading it from disk instead");
         }
-        read_directory(workspace_root, dir, accept, skip)
+        self.read(workspace_root, dir, accept, skip)
+    }
+
+    /// Every file under `dir` that `accept` admits, read from disk without
+    /// entering `skip` or a skipped directory. Every walk this index starts
+    /// goes through here, or through `listing` for a batch.
+    fn read(
+        &self,
+        workspace_root: &Path,
+        dir: &str,
+        accept: PathPredicate,
+        skip: &[String],
+    ) -> Option<Vec<String>> {
+        let skip: Vec<String> = skip.iter().chain(&self.skipped).cloned().collect();
+        read_directory(workspace_root, dir, accept, &skip)
+    }
+
+    /// Every file under `dir`, for adopting it as a listing. A directory that
+    /// does not exist yet is empty rather than missing, so tracking one
+    /// before its task writes it is not an error.
+    fn seed(&self, workspace_root: &Path, dir: &str) -> Option<Vec<String>> {
+        if std::fs::symlink_metadata(workspace_root.join(dir)).is_err() {
+            return Some(Vec::new());
+        }
+        self.read(workspace_root, dir, &|_| true, &[])
     }
 
     /// A reported write or creation. Under a listed prefix a file becomes a
@@ -476,7 +524,7 @@ impl IgnoredIndex {
             // root event would re-walk everything on every report.
             if listed
                 && !path.is_empty()
-                && let Some(seeded) = seed_walk(workspace_root, path)
+                && let Some(seeded) = self.seed(workspace_root, path)
             {
                 self.replace_under(&mut self.members.write(), path, seeded);
             }
@@ -550,7 +598,7 @@ impl IgnoredIndex {
         self.generation.fetch_add(1, Ordering::AcqRel);
         let listed: Vec<String> = self.listed.read().iter().cloned().collect();
         for prefix in listed {
-            if let Some(seeded) = seed_walk(workspace_root, &prefix) {
+            if let Some(seeded) = self.seed(workspace_root, &prefix) {
                 self.replace_under(&mut self.members.write(), &prefix, seeded);
             }
         }
@@ -699,15 +747,33 @@ impl IgnoredIndex {
         Some(hash)
     }
 
-    /// The files under `roots`, found in one walk for one hash call. Each
-    /// path in `tracked` is kept even if the walk does not find it.
+    /// A source that reads the disk through `files_under_in` uncached, so it
+    /// never enters a directory this index skips and tracks nothing.
+    pub(crate) fn disk_source<'a>(
+        &'a self,
+        workspace_root: &'a Path,
+        tracked_file: PathPredicate<'a>,
+    ) -> Source<'a> {
+        Source::fileset(workspace_root, tracked_file, move |dir, accept, skip| {
+            self.files_under_in(workspace_root, dir, false, accept, skip, None)
+        })
+    }
+
+    /// The files under `roots`, found in one walk for one hash call that does
+    /// not enter a skipped directory. Each path in `tracked` is kept even if
+    /// the walk does not find it.
     pub(crate) fn listing(
         &self,
         workspace_root: &Path,
         roots: hashbrown::HashSet<&str>,
         tracked: hashbrown::HashSet<&str>,
     ) -> anyhow::Result<Arc<DiskListing>> {
-        Ok(Arc::new(DiskListing::walk(workspace_root, roots, tracked)?))
+        Ok(Arc::new(DiskListing::walk_skipping(
+            workspace_root,
+            roots,
+            tracked,
+            &self.skipped_dirs(),
+        )?))
     }
 
     #[cfg(test)]
@@ -962,6 +1028,31 @@ mod tests {
         // Outside every prefix, events are not the index's business.
         index.note_written(temp.path(), "src/other.ts");
         assert!(index.list(temp.path(), "src").is_none());
+    }
+
+    #[test]
+    fn events_inside_a_skipped_directory_never_reach_a_listing_around_it() {
+        let temp = TempDir::new().unwrap();
+        temp.child("tmp/keep.txt").write_str("k").unwrap();
+        temp.child("tmp/nx-cache/h0/code").write_str("0").unwrap();
+        let index = watched().skipping(&["tmp/nx-cache".to_string()]);
+        assert!(index.track(temp.path(), "tmp"));
+        assert_eq!(
+            index.list(temp.path(), "tmp").unwrap(),
+            vec!["tmp/keep.txt"]
+        );
+
+        temp.child("tmp/nx-cache/h1/code").write_str("0").unwrap();
+        index.note_written(temp.path(), "tmp/nx-cache/h1/code");
+        index.note_written(temp.path(), "tmp/nx-cache/h1");
+        index.note_written(temp.path(), "tmp/nx-cache");
+        assert_eq!(
+            index.list(temp.path(), "tmp").unwrap(),
+            vec!["tmp/keep.txt"]
+        );
+        assert!(!index.is_tracked("tmp/nx-cache/h1/code"));
+        // A glob into the cache is walked, not answered from `tmp`'s listing.
+        assert!(index.list(temp.path(), "tmp/nx-cache").is_none());
     }
 
     #[cfg(unix)]

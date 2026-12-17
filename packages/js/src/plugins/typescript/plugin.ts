@@ -9,6 +9,7 @@ import {
   readLockFileSnapshot,
   type PackageJson,
   readTsConfigWithoutFiles,
+  emitPluginWorkerLog,
 } from '@nx/devkit/internal';
 import {
   escapeGlob,
@@ -60,6 +61,10 @@ import { buildTypechecksProject } from './build-typechecks';
 import { isUsingTsSolutionSetup as _isUsingTsSolutionSetup } from '../../utils/typescript/ts-solution-setup';
 
 export interface TscPluginOptions {
+  /**
+   * Defaults to `tsc`. `tsgo` runs `@typescript/native-preview` and will be
+   * removed in Nx 25. Use `tsc` from TypeScript 7 instead.
+   */
   compiler?: 'tsc' | 'tsgo' | 'tsrs';
   typecheck?:
     | boolean
@@ -2388,6 +2393,14 @@ function normalizePluginOptions(
 ): NormalizedPluginOptions {
   const defaultCompiler = 'tsc';
   const compiler = pluginOptions.compiler ?? defaultCompiler;
+  // TODO(v25): remove with the deprecated `tsgo` compiler.
+  // `logger.warn` would only reach the daemon log when the daemon runs.
+  if (compiler === 'tsgo') {
+    emitPluginWorkerLog(
+      'warn',
+      'The "tsgo" compiler of @nx/js/typescript is deprecated and will be removed in Nx 25. Use "tsc" from TypeScript 7 instead: https://nx.dev/docs/kb/typescript-7#switch-from-the-tsgo-compiler'
+    );
+  }
 
   const defaultTypecheckTargetName = 'typecheck';
   const defaultTypecheckConfigName = 'tsconfig.json';
@@ -2432,6 +2445,7 @@ function normalizePluginOptions(
   }
 
   // These options go unquoted into the inferred targets' shell commands.
+  // TODO(v25): remove the deprecated `tsgo` compiler.
   if (compiler !== 'tsc' && compiler !== 'tsgo' && compiler !== 'tsrs') {
     throw new Error(
       `The "compiler" option of @nx/js/typescript must be "tsc", "tsgo", or "tsrs", but got ${JSON.stringify(compiler)}.`

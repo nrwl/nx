@@ -12,7 +12,7 @@ import {
 import { ProjectGraph } from '../config/project-graph';
 import { Task, TaskGraph } from '../config/task-graph';
 import { TargetDependencyConfig } from '../config/workspace-json-project-json';
-import { daemonClient } from '../daemon/client/client';
+import { daemonClient } from '../daemon/client';
 import { globalSpinner } from '../utils/spinner';
 import { createTaskHasher } from '../hasher/create-task-hasher';
 import {

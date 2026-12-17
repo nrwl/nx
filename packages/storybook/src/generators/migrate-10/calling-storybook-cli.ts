@@ -8,16 +8,20 @@ import {
 } from '@nx/devkit';
 import { execSync } from 'child_process';
 import { join } from 'path';
+import { getStorybookDlxCommand } from '../../utils/storybook-cli';
 import { Schema } from './schema';
 
-export function callUpgrade(schema: Schema): { success: boolean } {
+export function callUpgrade(
+  schema: Pick<Schema, 'autoAcceptAllPrompts'>,
+  storybookMajor: number
+): { success: boolean } {
   const packageManager = detectPackageManager();
   const pm = getPackageManagerCommand(packageManager);
   try {
     output.log({
       title: `Calling sb upgrade`,
       bodyLines: [
-        `ℹ️ Nx will call the Storybook CLI to upgrade your @storybook/* packages to the latest version.`,
+        `ℹ️ Nx will call the Storybook CLI to upgrade your Storybook packages to version ${storybookMajor}.`,
         `📖 You can read more about the Storybook upgrade command here: https://storybook.js.org/docs/react/configure/upgrading`,
       ],
       color: 'blue',
@@ -26,9 +30,9 @@ export function callUpgrade(schema: Schema): { success: boolean } {
     const nxVersions = readNxDependencyVersions();
     try {
       execSync(
-        `${pm.dlx} ${
-          packageManager === 'yarn' ? 'storybook' : 'storybook@latest'
-        } upgrade ${schema.autoAcceptAllPrompts ? '--yes' : ''}`,
+        `${getStorybookDlxCommand()} storybook@${storybookMajor} upgrade ${
+          schema.autoAcceptAllPrompts ? '--yes' : ''
+        }`,
         {
           stdio: [0, 1, 2],
           windowsHide: true,
@@ -46,21 +50,19 @@ export function callUpgrade(schema: Schema): { success: boolean } {
       title: `Storybook packages upgraded.`,
       bodyLines: [
         `☑️ The upgrade command was successful.`,
-        `Your Storybook packages are now at the latest version.`,
+        `Your Storybook packages are now on version ${storybookMajor}.`,
       ],
       color: 'green',
     });
   } catch (e) {
     output.log({
-      title: 'Migration failed',
+      title: 'Storybook upgrade failed',
       bodyLines: [
-        `🚨 The Storybook CLI failed to upgrade your @storybook/* packages to the latest version.`,
-        `Please try running the sb upgrade command manually:`,
-        `${pm.exec} storybook@latest upgrade`,
+        `🚨 The Storybook CLI failed to upgrade your Storybook packages to version ${storybookMajor}.`,
+        e instanceof Error ? e.message : String(e),
       ],
       color: 'red',
     });
-    console.log(e);
     return { success: false };
   }
   return { success: true };

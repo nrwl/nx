@@ -27,7 +27,12 @@ describe('native bindings type definitions', () => {
       types: ['node'],
     });
 
-    const diagnostics = ts.getPreEmitDiagnostics(program);
+    // Types index.d.ts imports from nx sources are checked with the rest of
+    // the package.
+    const diagnostics = ts.getPreEmitDiagnostics(
+      program,
+      program.getSourceFile(indexDts)
+    );
 
     if (diagnostics.length > 0) {
       const formatted = ts.formatDiagnosticsWithColorAndContext(diagnostics, {

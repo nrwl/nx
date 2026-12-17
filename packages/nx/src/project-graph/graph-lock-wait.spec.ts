@@ -48,7 +48,7 @@ vi.mock('../native', () => ({
 }));
 
 vi.mock('../daemon/is-on-daemon', () => ({ isOnDaemon: () => false }));
-vi.mock('../daemon/client/client', () => ({
+vi.mock('../daemon/client', () => ({
   daemonClient: {
     enabled: () => false,
     reset: vi.fn(),

@@ -29,7 +29,7 @@ npm install -D tsx@^4.21.1
 changes.
 This happens on some Node.js 24 and 26 releases.
 
-Add a shebang and a target name to the top of `server.ts`.
+Add a shebang and a [target name directive](/docs/reference/file-directives#nx-target-name) to the top of `server.ts`.
 Resolve the browser bundle from the project folder, and report readiness once the server listens:
 
 ```ts {% title="apps/my-app/server.ts" %}

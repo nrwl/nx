@@ -16,7 +16,7 @@ import {
 } from '../hasher/hash-task';
 import type { UltracacheConfigurations } from '../native';
 import type { ProjectGraph } from '../config/project-graph';
-import { daemonClient } from '../daemon/client/client';
+import { daemonClient } from '../daemon/client';
 import { RunningTask } from './running-tasks/running-task';
 import { SharedRunningTask } from './running-tasks/shared-running-task';
 import { TaskResultsLifeCycle } from './life-cycles/task-results-life-cycle';

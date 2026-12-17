@@ -1771,6 +1771,8 @@ checksum = "7714e70437a7dc3ac8eb7e6f8df75fd8eb422675fc7678aff7364301092b1017"
 dependencies = [
  "equivalent",
  "hashbrown 0.16.1",
+ "serde",
+ "serde_core",
 ]
 
 [[package]]
@@ -2595,6 +2597,7 @@ dependencies = [
  "hashbrown 0.14.5",
  "hickory-resolver",
  "ignore",
+ "indexmap",
  "insta",
  "interprocess",
  "itertools 0.10.5",
@@ -2626,6 +2629,7 @@ dependencies = [
  "sha2",
  "static_assertions",
  "static_vcruntime",
+ "strum 0.28.0",
  "swc_common",
  "swc_ecma_ast",
  "swc_ecma_lexer",

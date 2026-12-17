@@ -10,7 +10,7 @@ export const reactDomVersion = '^19.0.0';
 export const reactDomV18Version = '18.3.1';
 export const reactIsVersion = '^19.0.0';
 export const reactIsV18Version = '18.3.1';
-export const swcLoaderVersion = '0.1.15';
+export const swcLoaderVersion = '^0.2.7';
 export const typesReactV18Version = '18.3.1';
 export const typesReactVersion = '^19.0.0';
 export const typesReactDomV18Version = '18.3.0';
@@ -51,9 +51,6 @@ export const eslintPluginImportXVersion = '^4.17.1';
 export const eslintPluginReactHooksV7Version = '7.1.1';
 
 export const tsLibVersion = '^2.3.0';
-
-export const postcssVersion = '8.4.38';
-export const autoprefixerVersion = '10.4.13';
 
 // SSR
 export const expressVersion = '^4.21.2';

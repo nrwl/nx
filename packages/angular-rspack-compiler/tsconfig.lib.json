@@ -15,7 +15,7 @@
     "allowSyntheticDefaultImports": true,
     "resolveJsonModule": true
   },
-  "include": ["src/**/*.ts", "src/lib/patch/patch-angular-build.ts"],
+  "include": ["src/**/*.ts"],
   "references": [
     {
       "path": "../devkit/tsconfig.lib.json"

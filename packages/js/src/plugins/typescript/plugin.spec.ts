@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import Module = require('node:module');
 import { join } from 'node:path';
 import {
+  emitPluginWorkerLog,
   getLockFileName,
   matchGlobPaths,
   setupWorkspaceContext,
@@ -22,6 +23,11 @@ type TargetInput = NonNullable<TargetConfiguration['inputs']>[number];
 vi.mock('../../utils/typescript/ts-solution-setup', async () => ({
   ...(await vi.importActual<any>('../../utils/typescript/ts-solution-setup')),
   isUsingTsSolutionSetup: vi.fn(),
+}));
+
+vi.mock('@nx/devkit/internal', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internal')),
+  emitPluginWorkerLog: vi.fn(),
 }));
 
 vi.mock('nx/src/utils/cache-directory', async () => ({
@@ -613,6 +619,25 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
           },
         }
       `);
+    });
+
+    it('should warn that the tsgo compiler is deprecated', async () => {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
+        'libs/my-lib/tsconfig.json': JSON.stringify({ files: [] }),
+        'libs/my-lib/package.json': `{}`,
+      });
+      vi.mocked(emitPluginWorkerLog).mockClear();
+
+      await createNodesV2[1](configFiles, { compiler: 'tsc' }, context);
+      expect(emitPluginWorkerLog).not.toHaveBeenCalled();
+
+      await createNodesV2[1](configFiles, { compiler: 'tsgo' }, context);
+      expect(emitPluginWorkerLog).toHaveBeenCalledWith(
+        'warn',
+        expect.stringContaining(
+          'The "tsgo" compiler of @nx/js/typescript is deprecated and will be removed in Nx 25.'
+        )
+      );
     });
 
     it('should create a typecheck target with custom compiler option (tsgo) and custom targetName', async () => {

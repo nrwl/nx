@@ -5,6 +5,7 @@ use crate::native::glob::expand_literal_braces;
 use crate::native::tasks::hash_planner::walk_root;
 use crate::native::tasks::hashers::{parse_group, validate_files_glob};
 use crate::native::tasks::types::{TaskGraph, TaskUltracacheSettings, UltracacheMode};
+use crate::native::ultracache::Entries;
 use crate::native::ultracache::set::SharedInputs;
 use crate::native::ultracache::{UltracacheConfigurationResolution, UltracacheConfigurations};
 use rayon::prelude::*;
@@ -55,6 +56,9 @@ pub(crate) struct UltracacheTask {
     pub dictionary: SharedInputs,
     pub files: Vec<u32>,
     pub digest: String,
+    /// Also hash the folder state of the task's project: the configurations
+    /// ask for it and the target does not set `excludeFolderStateHash`.
+    pub folder_state: bool,
 }
 
 /// Why a task (or the whole run) hashes natively; `reason` is rendered by the
@@ -129,10 +133,14 @@ pub(crate) fn resolve<'a>(
     inputs: &EligibilityInputs,
 ) -> Resolved {
     let resolution = configurations.resolution_ref();
+    let folder_state = configurations.hashes_folder_state();
 
     let ultracache_settings: Vec<_> = ultracache_settings.into_iter().collect();
     let task_ids: Vec<&str> = ultracache_settings.iter().map(|(id, _)| *id).collect();
-    let entries = match configurations.entries_for(&task_ids) {
+    let Entries {
+        globs,
+        tasks: entries,
+    } = match configurations.entries_for(&task_ids) {
         Ok(entries) => entries,
         Err(err) => {
             return Resolved {
@@ -164,30 +172,23 @@ pub(crate) fn resolve<'a>(
             diagnostics.push(UltracacheDiagnostic::task("missing", id));
         }
     }
-    // Give repeated reads one small ID. IDs are in text order so each task can
-    // retain the diagnostic and grouping order using only its integer list.
-    let unique = eligible
-        .par_iter()
-        .map(|(_, _, entry)| entry)
-        .fold(hashbrown::HashSet::new, |mut row, e| {
-            row.extend(e.iter());
-            row
-        })
-        .reduce(hashbrown::HashSet::new, |mut a, mut b| {
-            if a.len() < b.len() {
-                std::mem::swap(&mut a, &mut b);
-            }
-            a.extend(b);
-            a
-        });
-    let mut sorted: Vec<&Arc<str>> = unique.into_iter().collect();
-    sorted.par_sort_unstable();
-    let dictionary: SharedInputs = sorted.into_iter().cloned().collect();
-    let ids: hashbrown::HashMap<&str, u32> = dictionary
-        .iter()
-        .enumerate()
-        .map(|(i, g)| (g.as_ref(), i as u32))
+    // Dictionary ids are in glob-text order, like each task's list, so a task
+    // keeps its diagnostic and grouping order using only integers.
+    let mut used = vec![false; globs.len()];
+    for (_, _, entry) in &eligible {
+        for &glob in entry.iter() {
+            used[glob as usize] = true;
+        }
+    }
+    let mut sorted: Vec<u32> = (0..globs.len() as u32)
+        .filter(|&glob| used[glob as usize])
         .collect();
+    sorted.par_sort_unstable_by(|&a, &b| globs[a as usize].cmp(&globs[b as usize]));
+    let dictionary: SharedInputs = sorted.iter().map(|&g| globs[g as usize].clone()).collect();
+    let mut ids = vec![0u32; globs.len()];
+    for (id, &glob) in sorted.iter().enumerate() {
+        ids[glob as usize] = id as u32;
+    }
     #[derive(Clone, Copy, PartialEq)]
     enum Issue {
         Escapes,
@@ -217,7 +218,7 @@ pub(crate) fn resolve<'a>(
     let resolved: Vec<_> = eligible
         .into_par_iter()
         .map(|(task_id, ultracache, stored)| {
-            let mut files: Vec<u32> = stored.iter().map(|g| ids[g.as_ref()]).collect();
+            let mut files: Vec<u32> = stored.iter().map(|&g| ids[g as usize]).collect();
             // Stored input lists and dictionary IDs are both in glob-text order.
             files.dedup();
             if let Some((&id, reason)) = [
@@ -241,6 +242,10 @@ pub(crate) fn resolve<'a>(
                     dictionary: Arc::clone(&dictionary),
                     files,
                     digest: configuration_digest(ultracache),
+                    folder_state: folder_state
+                        && !ultracache
+                            .and_then(|ultracache| ultracache.exclude_folder_state_hash)
+                            .unwrap_or(false),
                 },
             ))
         })
@@ -283,32 +288,37 @@ pub fn get_ultracache_report(
 }
 
 /// The marker's digest: the task's `ignoreReads`, `collectStats` and
-/// `includeUnstableFiles`, which shape the reads its recording holds, so editing them re-runs the task and
-/// records it afresh. Sorted, since glob order means nothing.
+/// `includeUnstableFiles`, which shape the reads its recording holds, and
+/// `excludeFolderStateHash`, which changes what its hash covers. Editing any
+/// of them re-runs the task and records it afresh. `ignoreReads` is sorted
+/// first, since glob order means nothing.
 fn configuration_digest(ultracache: Option<&TaskUltracacheSettings>) -> String {
     // Destructured so a new ultracache key must be placed here: one left out
     // would never re-run a task that keeps hitting. Any mode but `on` means no
     // marker, since the task never reaches here. Recorded writes are never
     // used, so `ignoreWrites` can't change what the task caches.
-    let (mut reads, collect_stats, include_unstable_files) = match ultracache {
-        Some(TaskUltracacheSettings {
-            ignore_reads,
-            ignore_writes: _,
-            mode: _,
-            collect_stats,
-            include_unstable_files,
-        }) => (
-            ignore_reads.clone().unwrap_or_default(),
-            collect_stats.unwrap_or(false),
-            include_unstable_files.unwrap_or(true),
-        ),
-        None => (Vec::new(), false, true),
-    };
+    let (mut reads, collect_stats, include_unstable_files, exclude_folder_state_hash) =
+        match ultracache {
+            Some(TaskUltracacheSettings {
+                ignore_reads,
+                ignore_writes: _,
+                mode: _,
+                collect_stats,
+                include_unstable_files,
+                exclude_folder_state_hash,
+            }) => (
+                ignore_reads.clone().unwrap_or_default(),
+                collect_stats.unwrap_or(false),
+                include_unstable_files.unwrap_or(true),
+                exclude_folder_state_hash.unwrap_or(false),
+            ),
+            None => (Vec::new(), false, true, false),
+        };
     reads.sort();
     reads.dedup();
     // Equals the old marker of a task with no exclusions that recorded no writes.
     let base = Xxh3::new().digest().to_string();
-    if reads.is_empty() && !collect_stats && !include_unstable_files {
+    if reads.is_empty() && !collect_stats && !include_unstable_files && !exclude_folder_state_hash {
         return base;
     }
     let mut hasher = Xxh3::new();
@@ -320,6 +330,9 @@ fn configuration_digest(ultracache: Option<&TaskUltracacheSettings>) -> String {
     }
     if include_unstable_files {
         hasher.update(b"\xFFincludeUnstableFiles\0");
+    }
+    if exclude_folder_state_hash {
+        hasher.update(b"\xFFexcludeFolderStateHash\0");
     }
     // NUL after each glob, so adjacent globs cannot run together.
     for glob in reads {
@@ -374,7 +387,12 @@ fn escapes_workspace(glob: &str) -> bool {
 
 /// Whether an observed read falls under a declared output of one of the task's
 /// direct or transitive dependencies.
-fn reads_dependency_outputs(task_id: &str, files: &SharedInputs, task_graph: &TaskGraph) -> bool {
+fn reads_dependency_outputs(
+    task_id: &str,
+    files: &[u32],
+    globs: &[Arc<str>],
+    task_graph: &TaskGraph,
+) -> bool {
     if task_graph
         .dependencies
         .get(task_id)
@@ -384,8 +402,8 @@ fn reads_dependency_outputs(task_id: &str, files: &SharedInputs, task_graph: &Ta
     }
     let candidates: Vec<&str> = files
         .iter()
+        .map(|&glob| globs[glob as usize].as_ref())
         .filter(|f| !f.starts_with('!'))
-        .map(AsRef::as_ref)
         .collect();
     if candidates.is_empty() {
         return false;
@@ -452,13 +470,16 @@ pub fn get_ultracache_deferred_task_ids(
     }
     // An unreadable set makes the whole eligibility check fall back together.
     let all_ids: Vec<_> = task_graph.tasks.keys().map(String::as_str).collect();
-    let entries = configurations.entries_for(&all_ids).unwrap_or_default();
+    let Entries {
+        globs,
+        tasks: entries,
+    } = configurations.entries_for(&all_ids).unwrap_or_default();
     let mut deferred: Vec<String> = ids
         .into_par_iter()
         .filter(|id| {
             entries
                 .get(*id)
-                .is_some_and(|stored| reads_dependency_outputs(id, stored, &task_graph))
+                .is_some_and(|stored| reads_dependency_outputs(id, stored, &globs, &task_graph))
         })
         .map(str::to_owned)
         .collect();
@@ -536,6 +557,22 @@ mod tests {
         ] {
             assert!(!escapes_workspace(glob), "{glob}");
         }
+    }
+
+    #[test]
+    fn only_exclude_folder_state_hash_true_changes_the_configuration_digest() {
+        let digest = |exclude_folder_state_hash, collect_stats| {
+            configuration_digest(Some(&TaskUltracacheSettings {
+                exclude_folder_state_hash,
+                collect_stats,
+                ..Default::default()
+            }))
+        };
+        assert_eq!(digest(None, None), configuration_digest(None));
+        assert_eq!(digest(Some(false), None), digest(None, None));
+        assert_ne!(digest(Some(true), None), digest(None, None));
+        assert_ne!(digest(Some(true), Some(true)), digest(None, Some(true)));
+        assert_ne!(digest(Some(true), None), digest(None, Some(true)));
     }
 
     #[test]

@@ -12,7 +12,7 @@ import {
 import { buildPostTargetTransformer } from './lib/build-post-target-transformer';
 import { servePostTargetTransformer } from './lib/serve-post-target-transformer';
 import { createNodesV2 } from '../../plugins/plugin';
-import { storybookVersion } from '../../utils/versions';
+import { getStorybookVersionToInstall } from '../../utils/utilities';
 import { assertSupportedStorybookVersion } from '../../utils/assert-supported-storybook-version';
 
 interface Schema {
@@ -66,7 +66,7 @@ export async function convertToInferred(tree: Tree, options: Schema) {
   const installTask = addDependenciesToPackageJson(
     tree,
     {},
-    { storybook: storybookVersion },
+    { storybook: getStorybookVersionToInstall(tree) },
     undefined,
     true
   );

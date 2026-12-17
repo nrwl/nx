@@ -86,6 +86,11 @@ pub struct TaskUltracacheSettings {
     /// Hash recorded reads of unstable files too: those `.gitignore` or
     /// `.nxignore` exclude, such as dependency outputs. Defaults to `true`.
     pub include_unstable_files: Option<bool>,
+    /// Never hash the folder state of the task's project beside its
+    /// Ultracache configuration, even when Nx Cloud asks for it. For projects
+    /// where files come and go without changing what the task does. Defaults
+    /// to `false`.
+    pub exclude_folder_state_hash: Option<bool>,
 }
 
 impl Task {
@@ -144,13 +149,14 @@ pub struct TaskHashDetails {
 }
 
 #[napi(object)]
-#[derive(Default, Clone, Debug, PartialEq, Eq)]
+#[derive(Default, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TaskTarget {
     /// The project for which the task belongs to
     pub project: String,
     /// The target name which the task should invoke
     pub target: String,
     /// The configuration of the target which the task invokes
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub configuration: Option<String>,
 }
 
@@ -246,6 +252,14 @@ pub enum HashInstruction {
     /// hash moves when its own observations do. Hashed as the text `Display`
     /// renders, which also keeps it from colliding with a native key.
     UltracacheConfiguration(String),
+    /// The folder state under a normalized workspace-relative folder (`.`
+    /// for the workspace root): for each folder of the file map's files under
+    /// it, minus those of projects nested below it, the kinds of files
+    /// directly in it (see `hashers::hash_folder_state`). Added beside an
+    /// Ultracache configuration with the task's project root, so a new kind of
+    /// file the recorded globs miss still changes the task's hash. Build it
+    /// with `folder_state`.
+    FolderState(String),
 }
 
 pub type InstructionFlags = u16;
@@ -282,11 +296,11 @@ pub(crate) const ALWAYS_ON_WORKSPACE_FILES: [&str; 3] = [
 /// instead of once per task that references it.
 #[derive(Default)]
 pub struct InstructionPool {
-    ids: DashMap<HashInstruction, u32>,
+    ids: DashMap<HashInstruction, u32, hashbrown::hash_map::DefaultHashBuilder>,
     items: DashMap<u32, HashInstruction>,
     /// Split brace alternatives, declared globs and records from different
     /// handles can all produce the same text in otherwise distinct groups.
-    disk_globs: DashMap<Arc<str>, ()>,
+    disk_globs: DashMap<Arc<str>, (), hashbrown::hash_map::DefaultHashBuilder>,
     /// Compact display labels shared by every task that references the instruction.
     labels: DashMap<u32, Arc<str>>,
     flags: DashMap<u32, InstructionFlags>,
@@ -307,12 +321,15 @@ impl InstructionPool {
         }
         if let HashInstruction::IgnoredFileSet { globs, .. } = &mut instruction {
             for glob in Arc::make_mut(globs) {
-                *glob = self
-                    .disk_globs
-                    .entry(glob.clone())
-                    .or_insert(())
-                    .key()
-                    .clone();
+                // Most globs are already pooled; `entry` would write-lock their shard.
+                let pooled = self.disk_globs.get(glob).map(|hit| hit.key().clone());
+                *glob = pooled.unwrap_or_else(|| {
+                    self.disk_globs
+                        .entry(glob.clone())
+                        .or_insert(())
+                        .key()
+                        .clone()
+                });
             }
         }
         match self.ids.entry(instruction) {
@@ -408,6 +425,14 @@ pub struct HashPlans {
 pub const COMPACT_FILES_LABEL_ABOVE: usize = 8;
 
 impl HashInstruction {
+    /// The folder state under `root`, a project root as the project graph
+    /// spells it: no trailing `/`, and `.` for the workspace root.
+    pub fn folder_state(root: &str) -> Self {
+        HashInstruction::FolderState(crate::native::project_graph::utils::normalize_project_root(
+            root,
+        ))
+    }
+
     /// An `IgnoredFileSet` that no project scopes.
     pub fn ignored_files(globs: Vec<String>) -> Self {
         HashInstruction::IgnoredFileSet {
@@ -434,9 +459,10 @@ impl HashInstruction {
             Runtime(_) | Environment(_) => (flag::OTHER, flag::ENV_DEPENDENT),
             UltracacheConfiguration(_) => (flag::OTHER, flag::ULTRACACHE_CONFIGURATION),
             External(_) => (flag::EXTERNAL, 0),
-            Cwd(CwdMode::Relative) | ProjectConfiguration(_) | AllExternalDependencies => {
-                (flag::OTHER, 0)
-            }
+            Cwd(CwdMode::Relative)
+            | ProjectConfiguration(_)
+            | AllExternalDependencies
+            | FolderState(_) => (flag::OTHER, 0),
         };
         class | extra
     }
@@ -533,6 +559,7 @@ impl fmt::Display for HashInstruction {
                 HashInstruction::ProjectConfiguration(project_name) => {
                     format!("{project_name}:ProjectConfiguration")
                 }
+                HashInstruction::FolderState(root) => format!("folder-state:{root}"),
                 HashInstruction::TsConfiguration(project_name) => {
                     format!("{project_name}:TsConfig")
                 }
@@ -640,6 +667,18 @@ mod tests {
             !pool.replaced_by_configuration(workspace, true, |path| path
                 == "tools/[s]/package.json")
         );
+    }
+
+    #[test]
+    fn the_folder_state_renders_its_folder_and_is_never_replaced() {
+        let pool = InstructionPool::new();
+        let id = pool.intern(HashInstruction::folder_state("libs/app/"));
+        assert_eq!(&*pool.label(id), "folder-state:libs/app");
+        assert_eq!(
+            HashInstruction::folder_state(""),
+            HashInstruction::FolderState(".".into())
+        );
+        assert!(!pool.replaced_by_configuration(id, false, |_| false));
     }
 
     #[test]

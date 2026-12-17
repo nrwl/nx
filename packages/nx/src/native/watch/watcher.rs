@@ -336,7 +336,7 @@ impl WatchPipeline {
                 let full_path = dir.join(&rel_path);
                 if full_path.is_dir() {
                     nested_dirs.insert(full_path);
-                } else if full_path.is_file() {
+                } else if full_path.is_file() && self.filterer.admits(&full_path, false) {
                     let path = full_path
                         .strip_prefix(&self.origin_path)
                         .map(Path::to_path_buf)
@@ -428,7 +428,7 @@ impl WatchPipeline {
             }
         }
 
-        match transform_event_to_watch_events(&raw, &self.origin_path) {
+        match transform_event_to_watch_events(&raw, &self.origin_path, &self.filterer) {
             Ok(events) => {
                 for e in events {
                     self.merge_event(e);

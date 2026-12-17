@@ -1,7 +1,7 @@
 import { lstatSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { daemonClient } from '../../daemon/client/client';
+import { daemonClient } from '../../daemon/client';
 import { DAEMON_DIR_FOR_CURRENT_WORKSPACE } from '../../daemon/tmp-dir';
 import {
   cacheDir,
@@ -190,8 +190,20 @@ async function resetCloudClient() {
     return;
   }
 
-  // `exit` would end the process here, before reset reports its result.
-  await client.invoke('cleanup', false);
+  // Cleanup is part of reset, not a use of the nx-cloud CLI, so the client
+  // must not report it in its CLI usage analytics.
+  const analyticsSetting = process.env.NX_CLOUD_DISABLE_ANALYTICS;
+  process.env.NX_CLOUD_DISABLE_ANALYTICS = 'true';
+  try {
+    // `exit` would end the process here, before reset reports its result.
+    await client.invoke('cleanup', false);
+  } finally {
+    if (analyticsSetting === undefined) {
+      delete process.env.NX_CLOUD_DISABLE_ANALYTICS;
+    } else {
+      process.env.NX_CLOUD_DISABLE_ANALYTICS = analyticsSetting;
+    }
+  }
 }
 
 function removeInstalledNxCloudClient() {

@@ -122,7 +122,7 @@ async function internalCreateNodes(
   };
 }
 
-export const createDependencies: CreateDependencies = (
+export const createDependencies: CreateDependencies = async (
   _,
   ctx: CreateDependenciesContext
 ) => {
@@ -166,7 +166,7 @@ export const createDependencies: CreateDependencies = (
   }
 
   performance.mark('build typescript dependencies - start');
-  const explicitProjectDependencies = buildExplicitDependencies(
+  const explicitProjectDependencies = await buildExplicitDependencies(
     pluginConfig,
     ctx,
     cachedInstalledLocalPathNodes

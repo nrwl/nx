@@ -1,7 +1,7 @@
 import type { MockedFunction, MockInstance } from 'vitest';
 
 vi.unmock('./project-graph');
-vi.mock('../daemon/client/client', () => ({
+vi.mock('../daemon/client', () => ({
   daemonClient: {
     enabled: vi.fn(() => true),
     getProjectGraphAndSourceMaps: vi.fn(),
@@ -19,7 +19,7 @@ vi.mock('../daemon/sandbox-socket-hint', () => ({
 }));
 vi.mock('../utils/is-sandbox', () => ({ isSandbox: vi.fn() }));
 
-import { daemonClient } from '../daemon/client/client';
+import { daemonClient } from '../daemon/client';
 import {
   disableDaemonForThisProcess,
   markDaemonAsDisabled,

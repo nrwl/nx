@@ -130,7 +130,8 @@ export function createStorybookTsconfigFile(
   isRootProject: boolean,
   mainDir: 'components' | 'src'
 ) {
-  const storybookMajorVersion = getStorybookMajorVersion(tree);
+  // Storybook 10 made main configs ESM-only.
+  const usesEsmConfig = (getStorybookMajorVersion(tree) ?? 0) >= 10;
   const offset = offsetFromRoot(projectRoot);
   const useTsSolution = isUsingTsSolutionSetup(tree);
 
@@ -176,10 +177,8 @@ export function createStorybookTsconfigFile(
             uiFramework === '@storybook/react-vite'
           ? ''
           : undefined,
-      module:
-        storybookMajorVersion === 10 || useTsSolution ? 'esnext' : undefined,
-      moduleResolution:
-        storybookMajorVersion === 10 || useTsSolution ? 'bundler' : undefined,
+      module: usesEsmConfig || useTsSolution ? 'esnext' : undefined,
+      moduleResolution: usesEsmConfig || useTsSolution ? 'bundler' : undefined,
       jsx:
         useTsSolution && uiFramework !== '@storybook/angular'
           ? 'preserve'

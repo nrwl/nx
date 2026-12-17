@@ -31,6 +31,7 @@
       },
       "dependsOn": [
         "prebuild-banner",
+        "prebuild-nx-cloud-cli",
         {
           "projects": [
             "nx",
@@ -84,7 +85,6 @@
         "{projectRoot}/netlify.toml",
         { "env": "NX_DEV_URL" },
         { "env": "NX_CLOUD_OPENAPI_URL" },
-        { "env": "NX_CLOUD_CLI_REFERENCE_FROM_CLI" },
         {
           "runtime": "node astro-docs/scripts/hash-openapi-spec.mjs"
         },
@@ -97,6 +97,7 @@
           "json": "{workspaceRoot}/tsconfig.json",
           "fields": ["compilerOptions"]
         },
+        { "dependentTasksOutputFiles": "**/nx-cloud-cli.mdoc" },
         {
           "dependentTasksOutputFiles": "**/*.{d.ts,json,md,js,cjs,mjs}",
           "transitive": true
@@ -241,14 +242,14 @@
       }
     },
     "prebuild-nx-cloud-cli": {
-      "//": "On Netlify, runs `nx-cloud cli-reference` and renders its output into reference/nx-cloud-cli.mdoc; elsewhere, or when the command fails, it keeps the committed copy",
+      "//": "Writes reference/nx-cloud-cli.mdoc from reference/_nx-cloud-cli.mdoc and `nx-cloud cli-reference` on cloud.nx.app; fails when the CLI can't be reached",
       "cache": false,
       "inputs": [
-        "{projectRoot}/scripts/sync-nx-cloud-cli.mjs",
-        { "env": "NETLIFY" },
-        { "env": "NX_CLOUD_CLI_REFERENCE_FROM_CLI" }
+        "{projectRoot}/scripts/generate-nx-cloud-cli.mjs",
+        "{projectRoot}/src/content/docs/reference/_nx-cloud-cli.mdoc"
       ],
-      "command": "node scripts/sync-nx-cloud-cli.mjs --from-cli",
+      "outputs": ["{projectRoot}/src/content/docs/reference/nx-cloud-cli.mdoc"],
+      "command": "node scripts/generate-nx-cloud-cli.mjs",
       "options": {
         "cwd": "{projectRoot}"
       }
@@ -265,33 +266,10 @@
         "{projectRoot}/scripts/format-mdoc.mjs",
         "{workspaceRoot}/.oxfmtrc.json",
         "{workspaceRoot}/.editorconfig"
-      ],
-      "dependsOn": ["check-nx-cloud-cli"]
+      ]
     },
     "format:write": {
       "command": "node scripts/format-mdoc.mjs",
-      "options": {
-        "cwd": "astro-docs"
-      }
-    },
-    "sync-nx-cloud-cli": {
-      "//": "Renders the generated sections of reference/nx-cloud-cli.mdoc from src/content/nx-cloud-cli.json, the reference the nx-cloud CLI writes",
-      "cache": false,
-      "command": "node scripts/sync-nx-cloud-cli.mjs",
-      "options": {
-        "cwd": "astro-docs"
-      }
-    },
-    "check-nx-cloud-cli": {
-      "//": "Fails when the generated sections of reference/nx-cloud-cli.mdoc are stale; run sync-nx-cloud-cli to update them",
-      "cache": true,
-      "inputs": [
-        "{projectRoot}/scripts/sync-nx-cloud-cli.mjs",
-        "{projectRoot}/src/content/nx-cloud-cli.json",
-        "{projectRoot}/src/content/docs/reference/nx-cloud-cli.mdoc",
-        "{workspaceRoot}/.oxfmtrc.json"
-      ],
-      "command": "node scripts/sync-nx-cloud-cli.mjs --check",
       "options": {
         "cwd": "astro-docs"
       }

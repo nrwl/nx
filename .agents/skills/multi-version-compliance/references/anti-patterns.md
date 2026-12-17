@@ -121,11 +121,11 @@ with no `requires` gate, when this is a v29 → v30 bump.
 
 ## 7. Gating ecosystem-locked siblings on the primary's major alone
 
-**Looks like:** A migration that bumps `@ngrx/store` from v18 to v19 with `requires: { "@angular/core": ">=19.0.0" }` only — no `@ngrx/store` entry.
+**Looks like:** A migration that bumps `@ngrx/store` from v21 to v22 with `requires: { "@angular/core": ">=22.0.0" }` only — no `@ngrx/store` entry.
 
-**Why wrong:** `@ngrx/store` is independent of `@angular/core` versioning. A workspace can be on `@angular/core: 19` without having `@ngrx/store: 18` (might not use ngrx at all, or might be on v17). Gating on `@angular/core` fires the migration in workspaces where it has nothing to do.
+**Why wrong:** `@ngrx/store` is independent of `@angular/core` versioning. A workspace can be on `@angular/core: 22` without having `@ngrx/store: 21` (might not use ngrx at all, or might be on an older major). Gating on `@angular/core` fires the migration in workspaces where it has nothing to do.
 
-**Do instead:** Add the sibling to `requires`: `{ "@angular/core": ">=19.0.0", "@ngrx/store": ">=18.0.0 <19.0.0" }`. For Angular ecosystem siblings: `@angular/cli`, `@angular/ssr`, `@angular-devkit/build-angular` (v20+) are peer-locked via `@angular/core` and don't need their own gate. `@ngrx/*`, `@angular-eslint/*`, `zone.js`, `jest-preset-angular` are independent and do.
+**Do instead:** Add the sibling to `requires`: `{ "@angular/core": ">=22.0.0", "@ngrx/store": ">=21.0.0 <22.0.0" }`. For Angular ecosystem siblings: `@angular/cli`, `@angular/ssr`, `@angular-devkit/build-angular` are peer-locked via `@angular/core` and don't need their own gate. `@ngrx/*`, `@angular-eslint/*`, `zone.js`, `jest-preset-angular` are independent and do.
 
 **How to verify pairing:** read the sibling package's `peerDependencies` at the version range being bumped from. If it pins the primary's major, the primary's `requires` covers it. If it doesn't, the sibling is independent and needs its own gate.
 

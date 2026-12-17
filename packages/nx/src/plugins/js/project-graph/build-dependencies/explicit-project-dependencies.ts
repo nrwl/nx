@@ -17,22 +17,35 @@ function isRoot(
   return projects[projectName]?.root === '.';
 }
 
-function convertImportToDependencies(
-  importExpr: string,
-  sourceFile: string,
-  source: string,
-  type: RawProjectGraphDependency['type'],
-  targetProjectLocator: TargetProjectLocator
-): RawProjectGraphDependency[] {
-  return targetProjectLocator
-    .findDependencyTargetsFromImport(importExpr, sourceFile)
-    .map((target) => ({ source, target, sourceFile, type }));
+type ImportToResolve = {
+  importExpr: string;
+  sourceFile: string;
+  source: string;
+  type: RawProjectGraphDependency['type'];
+};
+
+function addDependencies(
+  res: RawProjectGraphDependency[],
+  ctx: CreateDependenciesContext,
+  targets: string[],
+  { sourceFile, source, type }: ImportToResolve
+): void {
+  for (const target of targets) {
+    const dependency = { source, target, sourceFile, type };
+    // TODO: These edges technically should be allowed but we need to figure out how to separate config files out from root
+    if (isRoot(ctx.projects, source) || !isRoot(ctx.projects, target)) {
+      if (type === DependencyType.dynamic) {
+        validateDependency(dependency, ctx);
+      }
+      res.push(dependency);
+    }
+  }
 }
 
-export function buildExplicitTypeScriptDependencies(
+export async function buildExplicitTypeScriptDependencies(
   ctx: CreateDependenciesContext,
   targetProjectLocator: TargetProjectLocator
-): RawProjectGraphDependency[] {
+): Promise<RawProjectGraphDependency[]> {
   const res: RawProjectGraphDependency[] = [];
 
   const filesToProcess: Record<string, string[]> = {};
@@ -63,50 +76,76 @@ export function buildExplicitTypeScriptDependencies(
   const { findImports } = require('../../../../native');
   const imports = findImports(filesToProcess);
 
+  // Imports whose TypeScript lookups resolve together after this walk, with
+  // the index their dependencies take in `res`
+  const deferredImports: (ImportToResolve & { index: number })[] = [];
+  // A TypeScript server that stops answering keeps the process that started
+  // it from exiting on its own, which a plugin worker never waits to do
+  const deferTypescriptLookups = global.NX_PLUGIN_WORKER === true;
+  const addImport = (importToResolve: ImportToResolve) => {
+    const targets = deferTypescriptLookups
+      ? targetProjectLocator.findDependencyTargetsOrDeferTypescriptLookup(
+          importToResolve.importExpr,
+          importToResolve.sourceFile
+        )
+      : targetProjectLocator.findDependencyTargetsFromImport(
+          importToResolve.importExpr,
+          importToResolve.sourceFile
+        );
+    if (targets) {
+      addDependencies(res, ctx, targets, importToResolve);
+    } else {
+      deferredImports.push({ ...importToResolve, index: res.length });
+    }
+  };
+
   for (const {
     sourceProject,
     file,
     staticImportExpressions,
     dynamicImportExpressions,
   } of imports) {
-    const normalizedFilePath = normalizePath(relative(workspaceRoot, file));
-
+    const sourceFile = normalizePath(relative(workspaceRoot, file));
     for (const importExpr of staticImportExpressions) {
-      for (const dependency of convertImportToDependencies(
+      addImport({
         importExpr,
-        normalizedFilePath,
-        sourceProject,
-        DependencyType.static,
-        targetProjectLocator
-      )) {
-        // TODO: These edges technically should be allowed but we need to figure out how to separate config files out from root
-        if (
-          isRoot(ctx.projects, dependency.source) ||
-          !isRoot(ctx.projects, dependency.target)
-        ) {
-          res.push(dependency);
-        }
-      }
+        sourceFile,
+        source: sourceProject,
+        type: DependencyType.static,
+      });
     }
     for (const importExpr of dynamicImportExpressions) {
-      for (const dependency of convertImportToDependencies(
+      addImport({
         importExpr,
-        normalizedFilePath,
-        sourceProject,
-        DependencyType.dynamic,
-        targetProjectLocator
-      )) {
-        // TODO: These edges technically should be allowed but we need to figure out how to separate config files out from root
-        if (
-          isRoot(ctx.projects, dependency.source) ||
-          !isRoot(ctx.projects, dependency.target)
-        ) {
-          validateDependency(dependency, ctx);
-          res.push(dependency);
-        }
-      }
+        sourceFile,
+        source: sourceProject,
+        type: DependencyType.dynamic,
+      });
     }
   }
 
-  return res;
+  if (!deferredImports.length) {
+    return res;
+  }
+  await targetProjectLocator.resolveDeferredTypescriptLookups();
+  const ordered: RawProjectGraphDependency[] = [];
+  let next = 0;
+  for (const deferredImport of deferredImports) {
+    while (next < deferredImport.index) {
+      ordered.push(res[next++]);
+    }
+    addDependencies(
+      ordered,
+      ctx,
+      targetProjectLocator.findDependencyTargetsFromImport(
+        deferredImport.importExpr,
+        deferredImport.sourceFile
+      ),
+      deferredImport
+    );
+  }
+  while (next < res.length) {
+    ordered.push(res[next++]);
+  }
+  return ordered;
 }

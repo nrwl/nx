@@ -25,7 +25,7 @@ vi.mock('../../nx-cloud/update-manager', () => ({
 }));
 vi.mock('../../utils/nx-cloud-utils', () => ({ isNxCloudUsed: () => true }));
 vi.mock('../../config/configuration', () => ({ readNxJson: () => ({}) }));
-vi.mock('../../daemon/client/client', () => ({
+vi.mock('../../daemon/client', () => ({
   daemonClient: { enabled: () => false },
 }));
 vi.mock('../../daemon/tmp-dir', () => ({
@@ -97,6 +97,19 @@ describe('nx reset', () => {
       expect.objectContaining({ title: 'Successfully reset the Nx workspace.' })
     );
     expect(exit).not.toHaveBeenCalled();
+  });
+
+  it('keeps the Nx Cloud cleanup out of the CLI usage analytics', async () => {
+    delete process.env.NX_CLOUD_DISABLE_ANALYTICS;
+    let duringCleanup: string | undefined;
+    invoke.mockImplementation(async () => {
+      duringCleanup = process.env.NX_CLOUD_DISABLE_ANALYTICS;
+    });
+
+    await resetHandler({});
+
+    expect(duringCleanup).toBe('true');
+    expect(process.env.NX_CLOUD_DISABLE_ANALYTICS).toBeUndefined();
   });
 
   it('marks each finished step as a success', async () => {

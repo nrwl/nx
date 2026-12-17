@@ -6,8 +6,11 @@ use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use serde::Deserialize;
 
-/// Shared by the handle, eligibility walk and hash planner. Sorted by glob text.
+/// Shared by the eligibility walk and hash planner. Sorted by glob text.
 pub(crate) type SharedInputs = Arc<[Arc<str>]>;
+
+/// A task's inputs as indices into its handle's globs, in glob-text order.
+pub(crate) type InputIds = Arc<[u32]>;
 
 /// The original Nx Cloud object and the JSON row written by older Nx versions.
 /// Only observed reads participate in hashing.
@@ -26,6 +29,8 @@ pub(super) struct CompactSet {
     glob_ids: HashMap<Arc<str>, u32>,
     pub inputs: HashMap<Vec<u32>, u32>,
     pub tasks: HashMap<String, u32>,
+    /// The manifest's `hashFolderState`.
+    pub hash_folder_state: bool,
 }
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -8,7 +8,7 @@ import {
 } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { daemonClient } from '../../daemon/client/client';
+import { daemonClient } from '../../daemon/client';
 import {
   DaemonModeMismatchError,
   VersionMismatchError,
@@ -18,11 +18,13 @@ import { quoteShellArg } from '../../utils/shell-quoting';
 import { watch } from './watch';
 
 vi.mock('child_process', { spy: true });
-vi.mock('../../daemon/client/client', () => ({
+vi.mock('../../daemon/client', () => ({
   daemonClient: {
     enabled: () => true,
     registerFileWatcher: vi.fn(),
   },
+}));
+vi.mock('../../daemon/client/ts-client', () => ({
   WatcherFailedError: class extends Error {},
 }));
 

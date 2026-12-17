@@ -42,6 +42,7 @@ import {
   takeAppliedWorkspaceChanges,
   updateFilesInContext,
 } from '../../utils/workspace-context';
+import { cacheDirectoryForWorkspace } from '../../utils/cache-directory';
 import { workspaceRoot } from '../../utils/workspace-root';
 import { ProgressTopics } from '../../utils/progress-topics';
 import {
@@ -400,8 +401,12 @@ function summarize(files: string[]): string {
  */
 export function routeAppliedChanges(batch: ChangeBatch): void {
   if (!isEmptyBatch(batch)) {
-    if (restartDaemonIfIgnoreFilesChanged(changedPaths(batch))) {
+    const paths = changedPaths(batch);
+    if (restartDaemonIfIgnoreFilesChanged(paths)) {
       return;
+    }
+    if (paths.includes('nx.json')) {
+      noteCacheDirectoryMayHaveMoved();
     }
     serverLogger.watcherLog(
       `File changes detected (seq ${batch.seq}):\n` +
@@ -929,6 +934,32 @@ async function createAndSerializeProjectGraph({
   }
 }
 
+let cacheDirectoryMayHaveMoved = false;
+// The cache folder the daemon's workspace context was built to skip.
+let contextCacheDirectory = cacheDirectoryForWorkspace(workspaceRoot);
+
+/** An input to the cache folder changed: nx.json or `NX_CACHE_DIRECTORY`. */
+export function noteCacheDirectoryMayHaveMoved(): void {
+  cacheDirectoryMayHaveMoved = true;
+}
+
+/**
+ * Starts over when the cache folder moved, so the rebuilt workspace context
+ * skips the new one. Run before a request, never inside the context's own
+ * change callback, which a reset would tear down under it.
+ */
+export function resetIfCacheDirectoryMoved(): void {
+  if (!cacheDirectoryMayHaveMoved) return;
+  cacheDirectoryMayHaveMoved = false;
+  if (cacheDirectoryForWorkspace(workspaceRoot) === contextCacheDirectory) {
+    return;
+  }
+  serverLogger.log(
+    'The cache directory moved; rebuilding the workspace context.'
+  );
+  resetInternalState();
+}
+
 async function resetInternalState() {
   cachedSerializedProjectGraphPromise = undefined;
   servedGraphState = null;
@@ -940,6 +971,7 @@ async function resetInternalState() {
   collectedUpdatedFiles.clear();
   collectedDeletedFiles.clear();
   cacheHasBeenPersisted = false;
+  contextCacheDirectory = cacheDirectoryForWorkspace(workspaceRoot);
   resetWorkspaceContext();
 }
 

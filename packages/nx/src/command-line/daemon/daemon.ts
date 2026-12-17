@@ -6,7 +6,7 @@ import { output } from '../../utils/output';
 
 export async function daemonHandler(args: Arguments) {
   const { daemonClient } = await handleImport(
-    '../../daemon/client/client.js',
+    '../../daemon/client.js',
     __dirname
   );
 
