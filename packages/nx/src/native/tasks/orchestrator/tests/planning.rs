@@ -1185,7 +1185,7 @@ fn a_server_whose_ready_when_rust_cannot_read_fails_with_why() {
         assert!(
             matches!(o.runs.status(slowest), Some(TaskStatus::Skipped)),
             "{:?}",
-            o.runs.get(slowest)
+            o.runs.status(slowest)
         );
     }
 }

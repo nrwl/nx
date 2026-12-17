@@ -1,10 +1,35 @@
 //! Where each task is in its run, one record per task
 
 use super::*;
+use host::JsHandle;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StopReason {
+    Fulfilled,
+    Interrupted,
+    Crashed,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct ContinuousEntry {
+    /// Start order: JS walks these in insertion order
+    pub seq: usize,
+    pub group_id: usize,
+    pub owns_running_tasks_service: bool,
+    pub stopping_reason: Option<StopReason>,
+}
+
+/// The exit of a continuous task's latest start
+#[derive(Clone, Copy, Default)]
+pub(super) struct ExitState {
+    /// How many times it started; 0 if never
+    pub(super) started: u64,
+    pub(super) handled: bool,
+}
 
 /// One task's run. Its facts overlap: a task skipped while its process is
 /// planned is both running and done
-#[derive(Clone, Default, Debug)]
+#[derive(Clone, Default)]
 pub(super) struct TaskRun {
     /// Its process runs on a worker here; whether a stop asked it to end
     pub(super) running: Option<bool>,
@@ -17,11 +42,43 @@ pub(super) struct TaskRun {
     pub(super) reported_times: bool,
     /// Rust stopped it, until `endTasks` hands JS its `times`' end
     pub(super) stopped_at: bool,
+    /// A continuous task's entry while it runs
+    pub(super) continuous: Option<ContinuousEntry>,
+    /// A continuous task's group and claim, kept past its entry
+    pub(super) continuous_group: Option<(usize, bool)>,
+    pub(super) exit: ExitState,
+    /// Starts of a continuous task whose entry does not exist yet
+    pub(super) starting: u32,
+    /// Exits of a continuous task whose left commands still run
+    pub(super) commands_left: u32,
+    /// A continuous task's run here, until its exit is handled
+    pub(super) run: Option<SharedUnit>,
+    /// The JS handle to a continuous task this thread runs, until it exits
+    pub(super) js_handle: Option<Rc<dyn JsHandle>>,
+    /// A server another process runs that this thread watches; setting the
+    /// flag stops the watch
+    pub(super) shared: Option<Rc<Cell<bool>>>,
+}
+
+/// Counts on a task's run until dropped
+pub(super) struct Flag {
+    runs: Rc<TaskRuns>,
+    task: TaskIdx,
+    field: fn(&mut TaskRun) -> &mut u32,
+}
+
+impl Drop for Flag {
+    fn drop(&mut self) {
+        let field = self.field;
+        self.runs.write(self.task, |r| *field(r) -= 1);
+    }
 }
 
 pub(super) struct TaskRuns {
     runs: RefCell<PerTask<TaskRun>>,
     completed_order: RefCell<Vec<TaskIdx>>,
+    /// Wakes `wait_until` after a `write`
+    changed: Notify,
 }
 
 impl TaskRuns {
@@ -29,6 +86,68 @@ impl TaskRuns {
         Self {
             runs: RefCell::new((0..tasks).map(|_| TaskRun::default()).collect()),
             completed_order: RefCell::default(),
+            changed: Notify::new(),
+        }
+    }
+
+    pub(super) fn read<R>(&self, task: TaskIdx, read: impl FnOnce(&TaskRun) -> R) -> R {
+        read(&self.runs.borrow()[task])
+    }
+
+    /// Changes a task's run and wakes whatever waits on it
+    pub(super) fn write<R>(&self, task: TaskIdx, write: impl FnOnce(&mut TaskRun) -> R) -> R {
+        let written = write(&mut self.runs.borrow_mut()[task]);
+        self.changed.notify_waiters();
+        written
+    }
+
+    pub(super) fn any(&self, test: impl Fn(&TaskRun) -> bool) -> bool {
+        self.runs.borrow().iter().any(test)
+    }
+
+    /// What `visit` returns for each task, in task order
+    pub(super) fn each<R>(
+        &self,
+        mut visit: impl FnMut(TaskIdx, &mut TaskRun) -> Option<R>,
+    ) -> Vec<(TaskIdx, R)> {
+        let mut runs = self.runs.borrow_mut();
+        let found = runs
+            .0
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(i, r)| {
+                let t = TaskIdx::new(i);
+                visit(t, r).map(|found| (t, found))
+            })
+            .collect();
+        drop(runs);
+        self.changed.notify_waiters();
+        found
+    }
+
+    /// Counts one on `task`'s run until the returned guard drops
+    pub(super) fn raise(
+        self: &Rc<Self>,
+        task: TaskIdx,
+        field: fn(&mut TaskRun) -> &mut u32,
+    ) -> Flag {
+        self.write(task, |r| *field(r) += 1);
+        Flag {
+            runs: Rc::clone(self),
+            task,
+            field,
+        }
+    }
+
+    pub(super) async fn wait_until(&self, task: TaskIdx, done: impl Fn(&TaskRun) -> bool) {
+        loop {
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if self.read(task, &done) {
+                return;
+            }
+            changed.await;
         }
     }
 

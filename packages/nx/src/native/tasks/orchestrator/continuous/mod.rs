@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::FutureExt;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::native::tasks::running_tasks_service::TaskReadiness;
@@ -18,6 +18,7 @@ use super::launcher::TaskLauncher;
 use super::launcher::readiness::ready_when::{NormalizedReadyWhen, ReadyCheck};
 use super::launcher::readiness::{Prepared, ProbeVerdict, ProducerWait, ReadyWait};
 use super::launcher::{Forwarded, PreparedLaunch, SpawnedTask};
+use super::runs::{ContinuousEntry, ExitState, Flag, StopReason, TaskRuns};
 use crate::native::tasks::graph::{EdgeKind, TaskIdx};
 use napi::Either;
 
@@ -72,28 +73,6 @@ pub(super) struct ContinuousConfig {
     pub tui: Option<crate::native::tui::lifecycle::AppLifeCycle>,
 }
 
-#[derive(Default)]
-struct ContinuousState {
-    running_continuous: HashMap<TaskIdx, ContinuousEntry>,
-    /// Group and claim of each continuous task started, kept past its entry
-    continuous_groups: HashMap<TaskIdx, (usize, bool)>,
-    continuous_exit_handled: HashMap<TaskIdx, SharedUnit>,
-    continuous_exit_senders: HashMap<TaskIdx, tokio::sync::oneshot::Sender<()>>,
-    /// The JS handles to the continuous tasks this thread runs, until they exit
-    js_handles: HashMap<TaskIdx, Rc<dyn JsHandle>>,
-    /// Open while commands a continuous task's exit left run
-    continuous_commands_left: HashMap<TaskIdx, SharedUnit>,
-    /// Open until a starting task's entry exists
-    continuous_start_gates: HashMap<TaskIdx, SharedUnit>,
-    /// Continuous tasks this thread runs, until their exit is handled
-    continuous_runs: HashMap<TaskIdx, SharedUnit>,
-    /// Servers another process runs that this thread watches; setting the flag
-    /// stops the watch
-    shared_tasks: HashMap<TaskIdx, Rc<Cell<bool>>>,
-    continuous_tasks_started: usize,
-    continuous_seq: usize,
-}
-
 /// Owns the readiness of the continuous tasks this thread runs or waits on
 pub(super) struct ContinuousTasks {
     config: ContinuousConfig,
@@ -109,11 +88,13 @@ pub(super) struct ContinuousTasks {
     pub(super) ready_urls: RefCell<HashMap<String, String>>,
     /// A verdict settled since the coordinator last rescheduled
     readiness_settled: Cell<bool>,
-    state: RefCell<ContinuousState>,
+    runs: Rc<TaskRuns>,
+    tasks_started: Cell<usize>,
+    seq: Cell<usize>,
 }
 
 impl ContinuousTasks {
-    pub(super) fn new(config: ContinuousConfig) -> Self {
+    pub(super) fn new(config: ContinuousConfig, runs: Rc<TaskRuns>) -> Self {
         Self {
             config,
             readiness: RefCell::default(),
@@ -123,16 +104,17 @@ impl ContinuousTasks {
             waiting_logged: RefCell::default(),
             ready_urls: RefCell::default(),
             readiness_settled: Cell::new(false),
-            state: RefCell::default(),
+            runs,
+            tasks_started: Cell::new(0),
+            seq: Cell::new(0),
         }
     }
 
     /// The next continuous group: past the discrete ones, so they never share one
     pub(super) fn next_group_id(&self, parallel: usize) -> usize {
-        let mut st = self.state.borrow_mut();
-        let id = parallel + st.continuous_tasks_started;
-        st.continuous_tasks_started += 1;
-        id
+        let started = self.tasks_started.get();
+        self.tasks_started.set(started + 1);
+        parallel + started
     }
 
     pub(super) fn readiness_settled(&self) -> bool {
@@ -144,215 +126,159 @@ impl ContinuousTasks {
     }
 
     pub(super) fn tasks_started(&self) -> usize {
-        self.state.borrow().continuous_tasks_started
+        self.tasks_started.get()
     }
 
     pub(super) fn any_running(&self) -> bool {
-        !self.state.borrow().running_continuous.is_empty()
+        self.runs.any(|r| r.continuous.is_some())
     }
 
     pub(super) fn is_running(&self, task: TaskIdx) -> bool {
-        self.state.borrow().running_continuous.contains_key(&task)
+        self.runs.read(task, |r| r.continuous.is_some())
     }
 
     fn running_group(&self, task: TaskIdx) -> Option<usize> {
-        let st = self.state.borrow();
-        st.running_continuous.get(&task).map(|entry| entry.group_id)
+        self.runs
+            .read(task, |r| r.continuous.as_ref().map(|e| e.group_id))
     }
 
     fn stopping_reason(&self, task: TaskIdx) -> Option<StopReason> {
-        let st = self.state.borrow();
-        st.running_continuous
-            .get(&task)
-            .and_then(|e| e.stopping_reason)
+        self.runs.read(task, |r| {
+            r.continuous.as_ref().and_then(|e| e.stopping_reason)
+        })
     }
 
     /// Whether it was still running
     fn remove_running(&self, task: TaskIdx) -> bool {
-        self.state
-            .borrow_mut()
-            .running_continuous
-            .remove(&task)
-            .is_some()
+        self.runs.write(task, |r| r.continuous.take().is_some())
     }
 
     fn insert_running(&self, task: TaskIdx, group_id: usize, owns: bool) {
-        let (exit_tx, exit) = gate();
-        let mut st = self.state.borrow_mut();
-        let seq = st.continuous_seq;
-        st.continuous_seq += 1;
-        st.running_continuous.insert(
-            task,
-            ContinuousEntry {
+        let seq = self.seq.get();
+        self.seq.set(seq + 1);
+        self.runs.write(task, |r| {
+            r.continuous = Some(ContinuousEntry {
                 seq,
                 group_id,
                 owns_running_tasks_service: owns,
                 stopping_reason: None,
-            },
-        );
-        st.continuous_groups.insert(task, (group_id, owns));
-        st.continuous_exit_handled.insert(task, exit);
-        st.continuous_exit_senders.insert(task, exit_tx);
+            });
+            r.continuous_group = Some((group_id, owns));
+            // A new exit to wait for; a waiter on the last one is released
+            r.exit = ExitState {
+                started: r.exit.started + 1,
+                handled: false,
+            };
+        });
     }
 
     pub(super) fn drain_running(&self) -> Vec<(TaskIdx, ContinuousEntry)> {
-        let mut continuous: Vec<(TaskIdx, ContinuousEntry)> =
-            self.state.borrow_mut().running_continuous.drain().collect();
+        let mut continuous = self.runs.each(|_, r| r.continuous.take());
         continuous.sort_unstable_by_key(|(_, entry)| entry.seq);
         continuous
     }
 
     fn mark_unneeded(&self, needed: &HashSet<TaskIdx>) -> Vec<TaskIdx> {
-        let mut st = self.state.borrow_mut();
-        let mut unneeded: Vec<(usize, TaskIdx)> = st
-            .running_continuous
-            .iter_mut()
-            .filter(|(t, _)| !needed.contains(t))
-            .map(|(t, entry)| {
+        let mut unneeded: Vec<(usize, TaskIdx)> = self
+            .runs
+            .each(|t, r| {
+                let entry = r.continuous.as_mut().filter(|_| !needed.contains(&t))?;
                 // Its exit reads this and completes it as stopped, not failed
                 entry.stopping_reason = Some(StopReason::Fulfilled);
-                (entry.seq, *t)
+                Some(entry.seq)
             })
+            .into_iter()
+            .map(|(t, seq)| (seq, t))
             .collect();
         unneeded.sort_unstable();
         unneeded.into_iter().map(|(_, t)| t).collect()
     }
 
     fn group_of(&self, task: TaskIdx) -> Option<(usize, bool)> {
-        self.state.borrow().continuous_groups.get(&task).copied()
+        self.runs.read(task, |r| r.continuous_group)
     }
 
-    fn exit_handled(&self, task: TaskIdx) -> Option<SharedUnit> {
-        self.state
-            .borrow()
-            .continuous_exit_handled
-            .get(&task)
-            .cloned()
+    /// Resolves once the exit of its latest start is handled, or it restarts
+    async fn wait_exit_handled(&self, task: TaskIdx) {
+        let started = self.runs.read(task, |r| r.exit.started);
+        if started == 0 {
+            return;
+        }
+        self.runs
+            .wait_until(task, |r| r.exit.started != started || r.exit.handled)
+            .await;
     }
 
-    fn exit_sender(&self, task: TaskIdx) -> Option<oneshot::Sender<()>> {
-        self.state
-            .borrow_mut()
-            .continuous_exit_senders
-            .remove(&task)
+    fn exit_was_handled(&self, task: TaskIdx) {
+        self.runs.write(task, |r| {
+            if r.exit.started > 0 {
+                r.exit.handled = true;
+            }
+        });
     }
 
     async fn exit_and_commands_handled(&self, task: TaskIdx) {
-        let exit = self.exit_handled(task);
-        if let Some(exit) = exit {
-            exit.await;
-        }
-        let left = self
-            .state
-            .borrow()
-            .continuous_commands_left
-            .get(&task)
-            .cloned();
-        if let Some(left) = left {
-            left.await;
-        }
+        self.wait_exit_handled(task).await;
+        self.runs.wait_until(task, |r| r.commands_left == 0).await;
     }
 
-    fn open_start_gate(&self, task: TaskIdx) -> oneshot::Sender<()> {
-        let (gate_tx, gate) = gate();
-        self.state
-            .borrow_mut()
-            .continuous_start_gates
-            .insert(task, gate);
-        gate_tx
+    /// Held until a starting task's entry exists
+    fn open_start_gate(&self, task: TaskIdx) -> Flag {
+        self.runs.raise(task, |r| &mut r.starting)
     }
 
-    fn close_start_gate(&self, task: TaskIdx, gate_tx: oneshot::Sender<()>) {
-        self.state.borrow_mut().continuous_start_gates.remove(&task);
-        let _ = gate_tx.send(());
-    }
-
-    fn start_gate(&self, task: TaskIdx) -> Option<SharedUnit> {
-        self.state
-            .borrow()
-            .continuous_start_gates
-            .get(&task)
-            .cloned()
+    async fn wait_started(&self, task: TaskIdx) {
+        self.runs.wait_until(task, |r| r.starting == 0).await;
     }
 
     fn add_run(&self, task: TaskIdx, run: SharedUnit) {
-        self.state.borrow_mut().continuous_runs.insert(task, run);
+        self.runs.write(task, |r| r.run = Some(run));
     }
 
     fn has_run(&self, task: TaskIdx) -> bool {
-        self.state.borrow().continuous_runs.contains_key(&task)
+        self.runs.read(task, |r| r.run.is_some())
     }
 
     fn remove_run(&self, task: TaskIdx) {
-        self.state.borrow_mut().continuous_runs.remove(&task);
+        self.runs.write(task, |r| r.run = None);
     }
 
     pub(super) fn run_tasks(&self) -> Vec<TaskIdx> {
-        self.state
-            .borrow()
-            .continuous_runs
-            .keys()
-            .copied()
+        self.runs
+            .each(|_, r| r.run.as_ref().map(|_| ()))
+            .into_iter()
+            .map(|(t, ())| t)
             .collect()
     }
 
     pub(super) fn runs(&self) -> Vec<SharedUnit> {
-        self.state
-            .borrow()
-            .continuous_runs
-            .values()
-            .cloned()
+        self.runs
+            .each(|_, r| r.run.clone())
+            .into_iter()
+            .map(|(_, run)| run)
             .collect()
     }
 
     fn add_js_handle(&self, task: TaskIdx, js_handle: Rc<dyn JsHandle>) {
-        self.state.borrow_mut().js_handles.insert(task, js_handle);
+        self.runs.write(task, |r| r.js_handle = Some(js_handle));
     }
 
     fn take_js_handle(&self, task: TaskIdx) -> Option<Rc<dyn JsHandle>> {
-        self.state.borrow_mut().js_handles.remove(&task)
+        self.runs.write(task, |r| r.js_handle.take())
     }
 
-    fn open_commands_left(&self, task: TaskIdx) -> oneshot::Sender<()> {
-        let (gone_tx, gone) = gate();
-        self.state
-            .borrow_mut()
-            .continuous_commands_left
-            .insert(task, gone);
-        gone_tx
-    }
-
-    fn close_commands_left(&self, task: TaskIdx, gone_tx: oneshot::Sender<()>) {
-        self.state
-            .borrow_mut()
-            .continuous_commands_left
-            .remove(&task);
-        let _ = gone_tx.send(());
+    /// Held while commands a continuous task's exit left run
+    fn open_commands_left(&self, task: TaskIdx) -> Flag {
+        self.runs.raise(task, |r| &mut r.commands_left)
     }
 
     fn add_shared(&self, task: TaskIdx, detached: Rc<Cell<bool>>) {
-        self.state.borrow_mut().shared_tasks.insert(task, detached);
+        self.runs.write(task, |r| r.shared = Some(detached));
     }
 
     fn remove_shared(&self, task: TaskIdx) -> Option<Rc<Cell<bool>>> {
-        self.state.borrow_mut().shared_tasks.remove(&task)
+        self.runs.write(task, |r| r.shared.take())
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum StopReason {
-    Fulfilled,
-    Interrupted,
-    Crashed,
-}
-
-#[derive(Debug, Clone)]
-pub(super) struct ContinuousEntry {
-    /// Start order: JS walks these in insertion order
-    pub seq: usize,
-    pub group_id: usize,
-    pub owns_running_tasks_service: bool,
-    pub stopping_reason: Option<StopReason>,
 }
 
 /// What `startContinuousTask` hands back
@@ -399,10 +325,7 @@ impl Orchestrator {
                     .initiating_task_ids
                     .contains(self.graph.id(task))
                 {
-                    let exit = self.continuous.exit_handled(task);
-                    if let Some(exit) = exit {
-                        exit.await;
-                    }
+                    self.continuous.wait_exit_handled(task).await;
                 }
                 if self.continuous.tasks_started() >= continuous_task_count {
                     return Ok(());
@@ -478,7 +401,7 @@ impl Orchestrator {
         }
 
         // An exit reported before the entry below exists waits for it
-        let gate_tx = self.continuous.open_start_gate(task);
+        let gate = self.continuous.open_start_gate(task);
         let started: anyhow::Result<()> = async {
             self.pre_run_steps(&[task], group_id).await?;
             self.check_task_invocation_loop(task).await?;
@@ -535,7 +458,7 @@ impl Orchestrator {
         }
         .await;
         if let Err(e) = started {
-            self.continuous.close_start_gate(task, gate_tx);
+            drop(gate);
             if self.continuous.has_run(task) {
                 // Its run releases the claim as it ends
                 self.launcher.kill_spawned(task, None).await;
@@ -546,7 +469,7 @@ impl Orchestrator {
             return Err(e);
         }
         self.continuous.insert_running(task, group_id, true);
-        self.continuous.close_start_gate(task, gate_tx);
+        drop(gate);
 
         self.schedule_next_tasks_and_release_threads().await?;
         Ok(StartOutcome::Started)
@@ -579,7 +502,7 @@ impl Orchestrator {
                 .await?;
         }
 
-        let gate_tx = self.continuous.open_start_gate(task);
+        let gate = self.continuous.open_start_gate(task);
         self.watch_shared_task(task).await?;
         if let Some(reason) = &check.unchecked_reason {
             self.continuous
@@ -646,7 +569,7 @@ impl Orchestrator {
             }
         }
         self.continuous.insert_running(task, group_id, false);
-        self.continuous.close_start_gate(task, gate_tx);
+        drop(gate);
 
         // Already running in another process, so the next tasks can go
         self.schedule
@@ -778,13 +701,13 @@ impl Orchestrator {
     /// `waitForContinuousTaskExit` waits for them, so `runContinuousTasks`'
     /// dispose waits for them too.
     fn outlive_exit(self: &Rc<Self>, task: TaskIdx, handle: &Rc<SpawnedTask>) {
-        let gone_tx = self.continuous.open_commands_left(task);
+        let gone = self.continuous.open_commands_left(task);
         let (this, handle) = (Rc::clone(self), Rc::clone(handle));
         self.spawn_task(async move {
             handle.commands_gone().await;
             handle.output_drained().await;
             this.launcher.forget(task, &handle);
-            this.continuous.close_commands_left(task, gone_tx);
+            drop(gone);
         });
     }
 
@@ -799,14 +722,9 @@ impl Orchestrator {
         task: TaskIdx,
         code: i32,
     ) -> anyhow::Result<()> {
-        let gate = self.continuous.start_gate(task);
-        if let Some(gate) = gate {
-            gate.await;
-        }
+        self.continuous.wait_started(task).await;
         let result = self.handle_exit(task, code).await;
-        if let Some(tx) = self.continuous.exit_sender(task) {
-            let _ = tx.send(());
-        }
+        self.continuous.exit_was_handled(task);
         result
     }
 
