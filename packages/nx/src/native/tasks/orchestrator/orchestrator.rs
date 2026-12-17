@@ -32,7 +32,7 @@ pub struct Orchestrator {
     pub(super) batches: Batches,
     pub(super) groups: Groups,
     pub(super) cache_state: CacheState,
-    pub(super) runs: TaskRuns,
+    pub(super) runs: Rc<TaskRuns>,
     /// When the loops started and finished, for JS's `task-execution` measure
     execution: Cell<(Option<Instant>, Option<Instant>)>,
     pub(super) bailed: Cell<bool>,
@@ -108,11 +108,15 @@ impl Orchestrator {
             waited_producers: config.waited_producers.clone(),
             ready_url_producers: config.ready_url_producers.clone(),
         };
-        let continuous = ContinuousTasks::new(ContinuousConfig {
-            tui_enabled: config.tui_enabled,
-            prints_task_output: config.prints_task_output,
-            tui: config.tui.clone(),
-        });
+        let runs = Rc::new(TaskRuns::new(graph.len()));
+        let continuous = ContinuousTasks::new(
+            ContinuousConfig {
+                tui_enabled: config.tui_enabled,
+                prints_task_output: config.prints_task_output,
+                tui: config.tui.clone(),
+            },
+            Rc::clone(&runs),
+        );
         let sources = PlanSources {
             project_graph: Arc::clone(&project_graph),
             statics: Rc::clone(&statics),
@@ -132,7 +136,7 @@ impl Orchestrator {
             batches: Batches::default(),
             groups: Groups::new(config.parallel),
             cache_state: CacheState::default(),
-            runs: TaskRuns::new(graph.len()),
+            runs: Rc::clone(&runs),
             hashes: TaskHashes::new(graph.tasks().map(|t| t.hash.clone()).collect()),
             execution: Cell::default(),
             bailed: Cell::new(false),
