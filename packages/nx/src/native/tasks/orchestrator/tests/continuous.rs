@@ -716,7 +716,7 @@ fn parses_the_ready_when_inputs_js_sends() {
     );
     // Its options, configuration and overrides merged
     let serve = o.task_idx("serve").unwrap();
-    let data = block_on(o.ready_when_data(&o.id(serve), &inputs))
+    let data = block_on(o.launcher.ready_when_data(&o.id(serve), &inputs))
         .unwrap()
         .unwrap();
     let check = ready_when::normalize(&inputs.config, "serve", &data, Ok(&HashMap::new()))
@@ -756,8 +756,8 @@ fn warns_of_a_producer_s_deprecated_options_for_each_waiter() {
     // `getReadyWhenWait` combines the options again for each waiter
     let (_, warned) = warned(|| {
         block_on(async {
-            o.producer_wait("app:serve").await;
-            o.producer_wait("app:serve").await;
+            o.launcher.producer_wait("app:serve").await;
+            o.launcher.producer_wait("app:serve").await;
         })
     });
     let warning = "Option \"color\" is deprecated: Use FORCE_COLOR.";
@@ -792,7 +792,7 @@ fn reads_the_wait_of_a_producer_outside_the_graph() {
         ..Default::default()
     };
     let (_, o) = orchestrator(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
-    let ProducerWait::Wait(wait) = block_on(o.producer_wait("app:serve")) else {
+    let ProducerWait::Wait(wait) = block_on(o.launcher.producer_wait("app:serve")) else {
         panic!("no wait");
     };
     assert_eq!(wait.timeout, Duration::from_millis(5000));
@@ -804,7 +804,7 @@ fn reads_the_wait_of_a_producer_outside_the_graph() {
         message,
         invalid_ready_when,
         row_wait,
-    } = block_on(o.producer_wait("app:bad"))
+    } = block_on(o.launcher.producer_wait("app:bad"))
     else {
         panic!("not invalid");
     };
@@ -819,11 +819,11 @@ fn reads_the_wait_of_a_producer_outside_the_graph() {
         ready_when::timeout_message("app:bad", 600_000, "invalid")
     );
     assert!(matches!(
-        block_on(o.producer_wait("app:none")),
+        block_on(o.launcher.producer_wait("app:none")),
         ProducerWait::None
     ));
     assert!(matches!(
-        block_on(o.producer_wait("app:unknown")),
+        block_on(o.launcher.producer_wait("app:unknown")),
         ProducerWait::None
     ));
 }

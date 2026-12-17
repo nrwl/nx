@@ -91,14 +91,16 @@ impl Orchestrator {
             fork_argv: config.fork_argv.clone(),
             fork_cwd: config.fork_cwd.clone(),
             batch_worker: config.batch_worker.clone(),
+            ready_signal_socket: config.ready_signal_socket.clone(),
+            ready_producers: config.ready_producers.clone(),
+            producer_ready_whens: config.producer_ready_whens.clone(),
+            waited_producers: config.waited_producers.clone(),
+            ready_url_producers: config.ready_url_producers.clone(),
         };
         let continuous = ContinuousTasks::new(ContinuousConfig {
             tui_enabled: config.tui_enabled,
             prints_task_output: config.prints_task_output,
             tui: config.tui.clone(),
-            workspace_root: config.workspace_root.clone(),
-            process_env: config.process_env.clone(),
-            ready_signal_socket: config.ready_signal_socket.clone(),
         });
         let sources = PlanSources {
             project_graph: Arc::clone(&project_graph),

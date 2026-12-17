@@ -968,7 +968,7 @@ mod tests {
                 .args([
                     "--ignored",
                     "--exact",
-                    "native::tasks::orchestrator::continuous::readiness::probes::tests::url_wait_with_env_proxy",
+                    "native::tasks::orchestrator::launcher::readiness::probes::tests::url_wait_with_env_proxy",
                 ])
                 .env("READINESS_TEST_URL", "http://app.example.invalid:8080/")
                 .env("HTTP_PROXY", &proxy)
@@ -1076,7 +1076,7 @@ mod tests {
         let proxy = connect_proxy(tls_server(served.clone()));
         let ca = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/src/native/tasks/orchestrator/continuous/readiness/fixtures/ca.pem"
+            "/src/native/tasks/orchestrator/launcher/readiness/fixtures/ca.pem"
         );
         for trusted in [false, true] {
             let before = served.load(Ordering::SeqCst);
@@ -1085,7 +1085,7 @@ mod tests {
                 .args([
                     "--ignored",
                     "--exact",
-                    "native::tasks::orchestrator::continuous::readiness::probes::tests::url_wait_with_env_proxy",
+                    "native::tasks::orchestrator::launcher::readiness::probes::tests::url_wait_with_env_proxy",
                 ])
                 .env("READINESS_TEST_URL", "https://app.example.invalid/")
                 .env("HTTPS_PROXY", &proxy)
@@ -1146,7 +1146,7 @@ mod tests {
             .args([
                 "--ignored",
                 "--exact",
-                "native::tasks::orchestrator::continuous::readiness::probes::tests::cold_url_wait",
+                "native::tasks::orchestrator::launcher::readiness::probes::tests::cold_url_wait",
             ])
             .status()
             .unwrap();

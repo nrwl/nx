@@ -460,7 +460,7 @@ describe('readinessTimeoutError', () => {
     await expect(JSON.stringify(messages, null, 2) + '\n').toMatchFileSnapshot(
       join(
         __dirname,
-        '../../native/tasks/orchestrator/continuous/readiness/fixtures/readiness-timeouts.json'
+        '../../native/tasks/orchestrator/launcher/readiness/fixtures/readiness-timeouts.json'
       )
     );
   });
