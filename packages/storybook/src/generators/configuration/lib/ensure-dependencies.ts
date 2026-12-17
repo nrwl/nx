@@ -4,10 +4,7 @@ import {
   readJson,
   type Tree,
 } from '@nx/devkit';
-import {
-  getInstalledStorybookVersion,
-  storybookMajorVersion,
-} from '../../../utils/utilities';
+import { getInstalledStorybookVersion } from '../../../utils/utilities';
 import { litVersion, viteVersion } from '../../../utils/versions';
 import type { StorybookConfigureSchema } from '../schema';
 
@@ -23,17 +20,8 @@ export function ensureDependencies(
   if (!storybookVersionToInstall) {
     throw new Error('Could not determine the installed Storybook version.');
   }
-  const installedStorybookMajorVersion = storybookMajorVersion(tree);
   const dependencies: Record<string, string> = {};
-  // Storybook v8 ships `@storybook/core-server` and `@storybook/addon-essentials`
-  // as separate packages; v9 folds them into `storybook`.
-  const devDependencies: Record<string, string> =
-    installedStorybookMajorVersion === 8
-      ? {
-          '@storybook/core-server': storybookVersionToInstall,
-          '@storybook/addon-essentials': storybookVersionToInstall,
-        }
-      : {};
+  const devDependencies: Record<string, string> = {};
 
   const packageJson = readJson(tree, 'package.json');
   packageJson.dependencies ??= {};

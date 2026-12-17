@@ -8,7 +8,7 @@ import { NxJsonConfiguration } from '../config/nx-json';
 import { ProjectGraph } from '../config/project-graph';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
 import { Task, TaskGraph } from '../config/task-graph';
-import { DaemonClient } from '../daemon/client/client';
+import type { DaemonClient } from '../daemon/client/daemon-client';
 import { runCommands } from '../executors/run-commands/run-commands.impl';
 import { getTaskDetails, hashTask, hashTasks } from '../hasher/hash-task';
 import { walkTaskGraph } from './task-graph-utils';
@@ -1958,9 +1958,14 @@ export class TaskOrchestrator {
     try {
       const usePtyFork = process.env.NX_NATIVE_COMMAND_RUNNER !== 'false';
 
-      // Disable the pseudo terminal if this is a run-many or when running a continuous task as part of a run-one
+      // Disable the pseudo terminal if this is a run-many or for a continuous
+      // dependency of a run-one, which would contend with the initiating task
+      // for the terminal
       const disablePseudoTerminal =
-        !this.tuiEnabled && (!this.initiatingProject || !!task.continuous);
+        !this.tuiEnabled &&
+        (!this.initiatingProject ||
+          (!!task.continuous &&
+            !this.initiatingTasks.some((t) => t.id === task.id)));
       // The full graph lets an executor see dependencies other agents ran
       const childProcess = usePtyFork
         ? await this.forkedProcessTaskRunner.forkProcess(task, {

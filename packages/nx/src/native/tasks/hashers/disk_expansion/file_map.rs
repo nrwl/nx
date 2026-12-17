@@ -258,11 +258,11 @@ mod tests {
                 ]
                 .map(String::from),
             );
-            // Only paths a file map can hold: no empty segment, no trailing `/`.
-            for path in paths
-                .iter()
-                .filter(|p| p.split('/').all(|seg| !seg.is_empty()))
-            {
+            // Only paths a file map can hold: no empty segment, no trailing `/`,
+            // and on Windows no `\`, which is a separator there.
+            for path in paths.iter().filter(|p| {
+                p.split('/').all(|seg| !seg.is_empty()) && (cfg!(unix) || !p.contains('\\'))
+            }) {
                 assert_eq!(
                     entries.matches(path),
                     legacy.is_match(path),

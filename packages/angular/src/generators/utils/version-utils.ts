@@ -12,9 +12,7 @@ import { coerce, lt, major, satisfies, subset, validRange } from 'semver';
 import {
   backwardCompatibleVersions,
   type PackageCompatVersions,
-  type SupportedVersion,
   supportedVersions,
-  type VersionMap,
 } from '../../utils/backward-compatible-versions';
 import * as latestVersions from '../../utils/versions';
 import { angularVersion } from '../../utils/versions';
@@ -149,12 +147,12 @@ function getRootInstalledVersion(
   }
 }
 
-// Released in 20.3.17, 21.1.5 and 21.2.0, and never backported to 21.0.
+// Released in 21.1.5 and 21.2.0, and never backported to 21.0.
 // Prereleases are deliberately not matched: the option landed part-way through
 // the 21.2 prerelease train, so a prerelease says nothing about whether it is
 // there.
-const SSR_ALLOWED_HOSTS_RANGE = '>=20.3.17 <21.0.0 || >=21.1.5';
-const SSR_ALLOWED_HOSTS_FLOORS = ['20.3.17', '21.1.5', '21.2.0'];
+const SSR_ALLOWED_HOSTS_RANGE = '>=21.1.5';
+const SSR_ALLOWED_HOSTS_FLOORS = ['21.1.5', '21.2.0'];
 // A single caret, tilde or exact version. Raising anything else, a union of
 // ranges above all, would drop the release lines it covers.
 const RAISABLE_RANGE = /^[~^]?\d+\.\d+\.\d+(?:-[\w.]+)?$/;
@@ -209,27 +207,8 @@ export function withSsrAllowedHostsSupport(range: string): string {
   return rangeAcceptsSsrAllowedHosts(raised) ? raised : range;
 }
 
-export function versions(treeOrRoot: Tree | string): PackageCompatVersions;
-export function versions<V extends SupportedVersion>(
-  tree: Tree,
-  options: { minAngularMajorVersion: V }
-): MinVersionReturnType<V>;
-export function versions(
-  treeOrRoot: Tree | string,
-  options?: { minAngularMajorVersion: SupportedVersion }
-): PackageCompatVersions {
+export function versions(treeOrRoot: Tree | string): PackageCompatVersions {
   const majorAngularVersion = getInstalledAngularMajorVersion(treeOrRoot);
-
-  if (
-    options?.minAngularMajorVersion &&
-    majorAngularVersion < options.minAngularMajorVersion
-  ) {
-    throw new Error(
-      `This operation requires Angular ${options.minAngularMajorVersion}+, but found version ${majorAngularVersion}. ` +
-        `This shouldn't happen. Please report it as a bug and include the stack trace.`
-    );
-  }
-
   const supportedVersion = supportedVersions.find(
     (v) => v === majorAngularVersion
   );
@@ -237,20 +216,3 @@ export function versions(
     ? latestVersions
     : backwardCompatibleVersions[supportedVersion];
 }
-
-// Helper types
-
-type TakeUntil<Arr extends readonly any[], Target> = Arr extends readonly [
-  infer Head,
-  ...infer Rest,
-]
-  ? Head extends Target
-    ? [Head]
-    : [Head, ...TakeUntil<Rest, Target>]
-  : [];
-type VersionsAtLeast<MinV extends SupportedVersion> = Extract<
-  SupportedVersion,
-  TakeUntil<typeof supportedVersions, MinV>[number]
->;
-type MinVersionReturnType<MinV extends SupportedVersion> =
-  VersionMap[VersionsAtLeast<MinV>];

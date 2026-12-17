@@ -61,10 +61,10 @@ You can see more details about a specific project in Nx Console or by running `n
           }
         },
         "serve": {
+          "continuous": true,
           "options": {
             "cwd": "apps/myreactapp",
-            "command": "vite serve",
-            "continuous": true
+            "command": "vite serve"
           },
           "executor": "nx:run-commands",
           "configurations": {},

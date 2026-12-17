@@ -60,7 +60,9 @@ export async function resolveNxPlugin(
       const { retrieveProjectConfigurationsWithoutPluginInference } =
         require('../utils/retrieve-workspace-files') as typeof import('../utils/retrieve-workspace-files');
       projectsWithoutInferencePromise ??=
-        retrieveProjectConfigurationsWithoutPluginInference(root);
+        retrieveProjectConfigurationsWithoutPluginInference(root, {
+          holdForGraphBuild: true,
+        });
       projectsWithoutInference ??= await projectsWithoutInferencePromise;
     }
   }

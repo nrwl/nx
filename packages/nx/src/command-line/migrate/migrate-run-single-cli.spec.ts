@@ -16,7 +16,7 @@ mockCjsModule(import.meta.url, './run', {
   runOrchestratorReconcile: vi.fn(),
 });
 
-vi.mock('../../daemon/client/client', () => ({
+vi.mock('../../daemon/client', () => ({
   daemonClient: {
     stop: vi.fn().mockResolvedValue(undefined),
     enabled: () => false,

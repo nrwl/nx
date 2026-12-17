@@ -9,11 +9,11 @@ topics:
   - 'Storybook'
 ---
 
-Nx provides migration support for major Storybook versions (8, 9, and 10). You can upgrade using Nx built-in migration system or the Storybook CLI directly.
+You can upgrade to Storybook 9, 10, or 11 with Nx migrations or with the Storybook CLI directly.
 
 ## Upgrading with Nx
 
-You can run a migration generator for the specific Storybook version you want to upgrade to, or starting with Nx 22, run `nx migrate` to automatically upgrade to Storybook 10.
+You can run a migration generator for the specific Storybook version you want to upgrade to, or run `nx migrate` to upgrade Storybook 10 to Storybook 11.
 
 ### Using migration generators
 
@@ -21,24 +21,45 @@ Run the Storybook migration generator for your target version:
 
 | Generator                                                                   | Command                         | Description             |
 | --------------------------------------------------------------------------- | ------------------------------- | ----------------------- |
-| [migrate-8](/docs/technologies/test-tools/storybook/generators#migrate-8)   | `nx g @nx/storybook:migrate-8`  | Migrate to Storybook 8  |
 | [migrate-9](/docs/technologies/test-tools/storybook/generators#migrate-9)   | `nx g @nx/storybook:migrate-9`  | Migrate to Storybook 9  |
 | [migrate-10](/docs/technologies/test-tools/storybook/generators#migrate-10) | `nx g @nx/storybook:migrate-10` | Migrate to Storybook 10 |
+| [migrate-11](/docs/technologies/test-tools/storybook/generators#migrate-11) | `nx g @nx/storybook:migrate-11` | Migrate to Storybook 11 |
 
-### Using `nx migrate` (Nx 22+)
+### Using `nx migrate` (Nx 24.2+)
 
-Starting with Nx 22, when you run `nx migrate`, Nx automatically migrates Storybook 9 to Storybook 10. If you're already on Storybook 10, you stay on Storybook 10 and can receive applicable updates and migrations. If you're on Storybook 8 or earlier, you'll need to use the migration generators above first.
+Starting with Nx 24.2, `nx migrate` upgrades workspaces on Storybook 10 to Storybook 11:
 
 ```shell
-nx migrate latest
+nx migrate
 nx migrate --run-migrations
 ```
 
-#### AI-assisted migrations
+The first command doesn't move the Storybook packages to version 11.
+During `nx migrate --run-migrations`, the Storybook 11 migration runs the Storybook upgrade command, `storybook@11 upgrade --yes`.
+That command updates and installs the Storybook packages and applies the automigrations Storybook selects by default.
 
-For Storybook 10, some changes cannot be fully automated. When this happens, Nx generates an instructions file at `ai-migrations/MIGRATE_STORYBOOK_10.md` that an AI agent (Claude, ChatGPT, GitHub Copilot, etc.) can use to complete the migration.
+The migration then fixes two things that make Nx tasks fail on Storybook 11:
 
-For example, Storybook 10 requires configuration files to use ESM syntax instead of CommonJS. The AI migration instructions guide an agent to find and convert any CJS Storybook configs to ESM format.
+- It removes the `preview-url` option that `convert-to-inferred` wrote and the Angular builders' `previewUrl` option, which Storybook 11 rejects. It lists the commands and scripts that still pass `--preview-url`.
+- It turns off the `storybook/no-uninstalled-addons` ESLint rule, which fails in projects without their own `package.json`.
+
+Outside CI, the Storybook upgrade can also install the Storybook skills for AI agents in `.claude/skills` and `.agents/skills`, and list them in `skills-lock.json`.
+It adds a Storybook section to `AGENTS.md`, and to `CLAUDE.md` when that file doesn't import `AGENTS.md`.
+
+If you're on Storybook 9, use the migration generators above to reach Storybook 10 first.
+
+#### When the migration leaves Storybook on version 10
+
+Storybook 11 removed `@storybook/test-runner`.
+If your workspace uses it, the migration moves your interaction tests to `@storybook/addon-vitest`, then runs the Storybook upgrade.
+When a project can't move to the Vitest addon, for example because its framework uses webpack, the migration leaves Storybook on version 10 and changes no files.
+See [Converting from the test runner](/docs/kb/storybook-interaction-tests#converting-from-the-test-runner).
+
+The Storybook upgrade also stops before it changes anything when one of its checks fails.
+For example, an installed package is older than Storybook 11 supports, such as Angular 20 or React 17, or Node.js is older than 22.12.
+If the migration already moved your interaction tests, that change stays in place on Storybook 10.
+The tests run with the Vitest addon once you finish the steps the migration lists, such as installing the Playwright browser.
+Fix the problems Storybook reports, then run `nx g @nx/storybook:migrate-11`.
 
 ## Upgrading with Storybook CLI
 
@@ -49,6 +70,9 @@ npx storybook@latest upgrade
 ```
 
 This runs Storybook's own upgrade command which updates dependencies and configuration files. See the [Storybook upgrade documentation](https://storybook.js.org/docs/react/configure/upgrading) for more details.
+
+To upgrade to Storybook 11, run `nx g @nx/storybook:migrate-11` instead.
+It runs the same upgrade, then makes the two fixes the `nx migrate` path makes.
 
 ## After upgrading
 
@@ -64,3 +88,9 @@ If you encounter issues:
 1. Check the [Storybook migration guide](https://storybook.js.org/docs/react/migration-guide) for framework-specific changes
 2. Review the [Nx Storybook documentation](/docs/technologies/test-tools/storybook/introduction)
 3. Report issues on the [Nx GitHub](https://github.com/nrwl/nx/issues/new/choose) or [Storybook GitHub](https://github.com/storybookjs/storybook/issues/new/choose)
+
+## Upgrading to Storybook 10
+
+Storybook 10 requires configuration files to use ESM syntax instead of CommonJS.
+The `migrate-10` generator and the Storybook 10 migration that `nx migrate` runs both write instructions under `tools/ai-migrations/`.
+An AI agent (Claude, ChatGPT, GitHub Copilot, etc.) can follow them to find and convert any CommonJS Storybook configs to ESM.

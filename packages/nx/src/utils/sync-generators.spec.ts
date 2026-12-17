@@ -1,5 +1,5 @@
 vi.unmock('../project-graph/project-graph');
-vi.mock('../daemon/client/client', () => ({
+vi.mock('../daemon/client', () => ({
   daemonClient: {
     enabled: vi.fn(),
     getProjectGraphAndSourceMaps: vi.fn(),
@@ -11,7 +11,7 @@ vi.mock('../command-line/generate/generator-utils', () => ({
 
 import { getGeneratorInformation } from '../command-line/generate/generator-utils';
 import type { ProjectGraph } from '../config/project-graph';
-import { daemonClient } from '../daemon/client/client';
+import { daemonClient } from '../daemon/client';
 import { createProjectGraphAsync } from '../project-graph/project-graph';
 import { getSyncGeneratorChanges } from './sync-generators';
 

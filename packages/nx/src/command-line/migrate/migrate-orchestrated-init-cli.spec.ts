@@ -156,7 +156,7 @@ vi.mock('../../utils/package-json', async () => ({
   }),
 }));
 
-vi.mock('../../daemon/client/client', () => ({
+vi.mock('../../daemon/client', () => ({
   daemonClient: {
     stop: vi.fn().mockResolvedValue(undefined),
     enabled: () => false,

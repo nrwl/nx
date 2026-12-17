@@ -8,7 +8,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { VersionMismatchError } from '../../daemon/client/daemon-socket-messenger';
+import { DaemonMismatchError } from '../../daemon/client/daemon-socket-messenger';
 import * as http from 'node:http';
 import { minimatch } from 'minimatch';
 import { URL } from 'node:url';
@@ -36,7 +36,7 @@ import { output } from '../../utils/output';
 import { workspaceRoot } from '../../utils/workspace-root';
 
 import { TaskGraph } from '../../config/task-graph';
-import { daemonClient } from '../../daemon/client/client';
+import { daemonClient } from '../../daemon/client';
 import { getRootTsConfigPath } from '../../plugins/js/utils/typescript';
 import { pruneExternalNodes } from '../../project-graph/operators';
 import {
@@ -53,8 +53,9 @@ import {
 import type { NxArgs } from '../../utils/command-line-utils';
 import { runnableForTarget } from '../../utils/project-graph-utils';
 import { allFileData } from '../../utils/all-file-data';
+import { expandFilesInputUsingContext } from '../../utils/workspace-context';
 import { splitArgsIntoNxArgsAndOverrides } from '../../utils/command-line-utils';
-import { expandFilesInput, HashPlanner, openUrl } from '../../native';
+import { HashPlanner, openUrl } from '../../native';
 import { transformProjectGraphForRust } from '../../native/transform-objects';
 import { getAffectedGraphNodes } from '../affected/affected';
 import { readFileMapCache } from '../../project-graph/nx-deps-cache';
@@ -986,9 +987,9 @@ function createProjectGraphListener() {
           title: `Failed to reconnect to daemon after multiple attempts`,
         });
         process.exit(1);
-      } else if (error instanceof VersionMismatchError) {
+      } else if (error instanceof DaemonMismatchError) {
         output.error({
-          title: 'Nx version changed. Please restart your command.',
+          title: error.message,
         });
         process.exit(1);
       } else if (error) {
@@ -1342,10 +1343,10 @@ async function createExpandedTaskInputResponse(
     project: new Map(),
   };
 
-  Object.entries(taskGraphClientResponse.plans).forEach(([key, inputs]) => {
+  for (const [key, inputs] of Object.entries(taskGraphClientResponse.plans)) {
     const [project] = key.split(':');
 
-    const expandedInputs = expandInputs(
+    const expandedInputs = await expandInputs(
       inputs,
       depGraphClientResponse.projects.find((p) => p.name === project),
       allWorkspaceFiles,
@@ -1354,7 +1355,7 @@ async function createExpandedTaskInputResponse(
     );
 
     response[key] = expandedInputs;
-  });
+  }
   performance.mark('task input static generation:end');
   performance.measure(
     'task input static generation',
@@ -1561,7 +1562,7 @@ export async function getExpandedTaskInputs(
   let result: Record<string, string[]> = {};
 
   if (inputs) {
-    result = expandInputs(
+    result = await expandInputs(
       inputs,
       depGraphClientResponse.projects.find((p) => p.name === projectName),
       allWorkspaceFiles,
@@ -1622,13 +1623,13 @@ function matchFiles(
   return files;
 }
 
-function expandInputs(
+async function expandInputs(
   inputs: string[],
   project: ProjectGraphProjectNode | undefined,
   allWorkspaceFiles: FileData[],
   depGraphClientResponse: ProjectGraphClientResponse,
   fileMatches?: FileMatchCache
-): Record<string, string[]> {
+): Promise<Record<string, string[]>> {
   const projectNames = depGraphClientResponse.projects.map((p) => p.name);
 
   const workspaceRootInputs: string[] = [];
@@ -1682,9 +1683,13 @@ function expandInputs(
       )
     : expandWorkspaceRoots();
   const projectRoots = depGraphClientResponse.projects.map((p) => p.data.root);
-  const filesExpanded = filesInputs.flatMap((globs) =>
-    expandFilesInput(workspaceRoot, globs, projectRoots)
-  );
+  const filesExpanded = (
+    await Promise.all(
+      filesInputs.map((globs) =>
+        expandFilesInputUsingContext(workspaceRoot, globs, projectRoots)
+      )
+    )
+  ).flat();
 
   const otherInputsExpanded = otherInputs.map((input) => {
     if (input === 'TsConfig') {

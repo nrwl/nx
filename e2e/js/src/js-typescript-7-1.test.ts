@@ -13,7 +13,7 @@ import {
 } from '@nx/e2e-utils';
 
 // Update with each 7.1 prerelease until 7.1.0 is published.
-const typescriptVersion = '7.1.0-beta';
+const typescriptVersion = '7.1.1-rc';
 
 describe('TypeScript 7.1', () => {
   const parent = uniq('parent');

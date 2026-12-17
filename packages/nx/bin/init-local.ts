@@ -1,10 +1,11 @@
 import { performance } from 'perf_hooks';
 
 import { commandsObject } from '../src/command-line/nx-commands';
+import { isHelpRequested } from '../src/command-line/yargs-utils/documentation';
 import { WorkspaceTypeAndRoot } from '../src/utils/find-workspace-root';
 import { resolveInstalledPackage } from '../src/utils/installation-directory';
 import { stripIndents } from '../src/utils/strip-indents';
-import { daemonClient } from '../src/daemon/client/client';
+import { daemonClient } from '../src/daemon/client';
 import { confirmationPrompt } from '../src/utils/prompt-helpers';
 import { output } from '../src/utils/output';
 import { flushAnalytics } from '../src/analytics';
@@ -57,9 +58,7 @@ export async function initLocal(workspace: WorkspaceTypeAndRoot) {
       commandsObject.parse(process.argv.slice(2));
     } else if (isKnownCommand(command)) {
       const newArgs = rewriteTargetsAndProjects(process.argv);
-      const help = newArgs.indexOf('--help');
-      const split = newArgs.indexOf('--');
-      if (help > -1 && (split === -1 || split > help)) {
+      if (isHelpRequested(newArgs)) {
         commandsObject.showHelp();
         process.exit(0);
       } else {

@@ -454,6 +454,7 @@ async function main(parsedArgs: yargs.Arguments<Arguments>) {
       template: chosenTemplate ?? '',
       preset: chosenPreset ?? '',
       connectUrl: workspaceInfo.connectUrl ?? '',
+      nxCloudLoginRequired: workspaceInfo.nxCloudLoginRequired,
       nodeVersion: process.versions.node,
       packageManager: packageManager ?? '',
       aiAgent: aiMode,
@@ -468,6 +469,7 @@ async function main(parsedArgs: yargs.Arguments<Arguments>) {
       template: chosenTemplate,
       preset: chosenPreset,
       nxCloudConnectUrl: workspaceInfo.connectUrl,
+      nxCloudError: workspaceInfo.nxCloudError,
     });
     writeAiOutput(successResult);
   } else if (parsedArgs.nxCloud && workspaceInfo.nxCloudInfo) {
@@ -1260,23 +1262,8 @@ async function determineReactOptions(
             label: 'SASS(.scss)       [ https://sass-lang.com   ]',
           },
           {
-            value: 'less',
-            label: 'LESS              [ https://lesscss.org     ]',
-          },
-          {
-            value: 'styled-components',
-            label:
-              'styled-components [ https://styled-components.com            ]',
-          },
-          {
-            value: '@emotion/styled',
-            label:
-              'emotion           [ https://emotion.sh                       ]',
-          },
-          {
-            value: 'styled-jsx',
-            label:
-              'styled-jsx        [ https://www.npmjs.com/package/styled-jsx ]',
+            value: 'none',
+            label: 'None',
           },
         ],
         initial: 'css',
@@ -1380,10 +1367,6 @@ async function determineVueOptions(
           {
             value: 'scss',
             label: 'SASS(.scss)       [ https://sass-lang.com   ]',
-          },
-          {
-            value: 'less',
-            label: 'LESS              [ https://lesscss.org     ]',
           },
           { value: 'none', label: 'None' },
         ],
@@ -1507,6 +1490,10 @@ async function determineAngularOptions(
           {
             value: 'scss',
             label: 'SASS(.scss)       [ https://sass-lang.com   ]',
+          },
+          {
+            value: 'sass',
+            label: 'SASS(.sass)       [ https://sass-lang.com   ]',
           },
           {
             value: 'less',

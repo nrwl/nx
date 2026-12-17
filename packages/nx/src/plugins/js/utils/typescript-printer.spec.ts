@@ -626,6 +626,51 @@ const updateRows: UpdateRow[] = [
       'const a = [\n  x,\n  {\n      // Override or add rules here\n      rules: {},\n      // first\n      // second\n      project: null\n  },\n];\n',
   },
   {
+    name: 'built: a block comment on a node outside a multi-line literal',
+    source: 'const a = [x];\n',
+    edit: arrayEdit((elements, t) => [
+      ...elements,
+      t.adapter.addSyntheticLeadingComment(
+        t.f.createObjectLiteralExpression([], false),
+        t.ast.SyntaxKind.MultiLineCommentTrivia,
+        ' c ',
+        false
+      ),
+    ]),
+    expected: 'const a = [x, /* c */ {}];\n',
+  },
+  {
+    name: 'built: a leading comment on a built node that holds parsed elements',
+    source: 'foo(x);\n',
+    edit: callEdit((args, t) => [
+      comment(t, t.f.createArrayLiteralExpression(args, true), ' c'),
+    ]),
+    expected: 'foo(// c\n[\n    x\n]);\n',
+  },
+  {
+    name: 'built: a leading comment on an update of a parsed node in a built node',
+    source: 'foo(bar(x));\n',
+    edit: callEdit(([bar], t) => {
+      const call = bar as ts.CallExpression;
+      return [
+        t.f.createArrayLiteralExpression(
+          [
+            comment(
+              t,
+              t.f.updateCallExpression(call, call.expression, undefined, [
+                ...call.arguments,
+                id(t, 'y'),
+              ]),
+              ' c'
+            ),
+          ],
+          true
+        ),
+      ];
+    }),
+    expected: 'foo([\n    // c\n    bar(x, y)\n]);\n',
+  },
+  {
     name: 'throws: a slot that cannot change',
     source: 'foo(x);\n',
     edit: (t, sourceFile) => {
@@ -741,14 +786,49 @@ const updateRows: UpdateRow[] = [
     throws: /the built node holds the same Identifier twice$/,
   },
   {
-    name: 'throws: leading comment on a node that is not an element of a built multi-line literal',
+    name: 'throws: leading comment on the updated node',
+    source: 'foo(x);\n',
+    edit: (t, sourceFile) => {
+      const [call, updated] = callEdit((args, t) => [...args, id(t, 'y')])(
+        t,
+        sourceFile
+      );
+      return [call, comment(t, updated, ' c')];
+    },
+    throws: /a leading comment on a node edited in place$/,
+  },
+  {
+    name: 'throws: block comment on an update edited in place in a list',
+    source: 'foo(bar(x));\n',
+    edit: callEdit(([bar], t) => {
+      const call = bar as ts.CallExpression;
+      return [
+        t.adapter.addSyntheticLeadingComment(
+          t.f.updateCallExpression(call, call.expression, undefined, [
+            ...call.arguments,
+            id(t, 'y'),
+          ]),
+          t.ast.SyntaxKind.MultiLineCommentTrivia,
+          ' c ',
+          false
+        ),
+      ];
+    }),
+    throws: /a leading comment on a node edited in place$/,
+  },
+  {
+    name: 'throws: block comment that holds its closer',
     source: 'const a = [x];\n',
     edit: arrayEdit((elements, t) => [
       ...elements,
-      comment(t, t.f.createObjectLiteralExpression([], true), ' c'),
+      t.adapter.addSyntheticLeadingComment(
+        id(t, 'y'),
+        t.ast.SyntaxKind.MultiLineCommentTrivia,
+        ' a */ b ',
+        false
+      ),
     ]),
-    throws:
-      /a leading comment on a built node that is not an element of a built object or array literal printed one element per line$/,
+    throws: /a block comment that holds \*\/$/,
   },
   {
     name: 'throws: the output does not parse',

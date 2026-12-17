@@ -23,7 +23,7 @@ import {
 } from '../../executors/utilities/esbuild-extensions';
 import { patchBuilderContext } from '../../executors/utilities/patch-builder-context';
 import { createTmpTsConfigForBuildableLibs } from '../utilities/buildable-libs';
-import { normalizeOptions, validateOptions } from './lib';
+import { normalizeOptions } from './lib';
 import type { NormalizedSchema, Schema } from './schema';
 import {
   readNxJsonFromDisk as readNxJson,
@@ -45,8 +45,6 @@ export function executeDevServerBuilder(
   rawOptions: Schema,
   context: import('@angular-devkit/architect').BuilderContext
 ) {
-  validateOptions(rawOptions);
-
   const { target } = context;
   if (!target) {
     throw new Error('The "@nx/angular:dev-server" builder requires a target.');
@@ -230,7 +228,7 @@ export function executeDevServerBuilder(
                             parsedBuildTarget.target
                           } --projects=${workspaceDependencies.join(',')}`,
                           { skipWatchingDeps: !options.watchDependencies }
-                        ) as any // TODO(Colum): this can be removed when angular 20.2 is merged
+                        )
                       );
                     }
                   }

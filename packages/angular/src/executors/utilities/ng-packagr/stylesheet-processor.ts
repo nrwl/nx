@@ -64,10 +64,6 @@ export function getStylesheetProcessor(): new (
         browserslist.defaults = ['baseline widely available on 2026-05-07'];
       } else if (ngPackagrMajorVersion === 21) {
         browserslist.defaults = ['baseline widely available on 2025-10-20'];
-      } else if (ngPackagrMajorVersion === 20) {
-        (browserslist.defaults as string[]) = browserslist(undefined, {
-          path: require.resolve('ng-packagr/.browserslistrc'),
-        });
       }
 
       const { postcssConfiguration, tailwindConfiguration, target } =

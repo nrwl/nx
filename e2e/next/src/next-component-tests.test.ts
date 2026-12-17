@@ -7,6 +7,7 @@ import {
   runCLI,
   uniq,
   updateFile,
+  cypressTaskEnv,
   shouldRunCypressTests,
 } from '@nx/e2e-utils';
 
@@ -25,9 +26,9 @@ describe('NextJs Component Testing', () => {
     const appName = uniq('next-app');
     createAppWithCt(appName);
     if (await shouldRunCypressTests()) {
-      expect(runCLI(`component-test ${appName}`)).toContain(
-        'All specs passed!'
-      );
+      expect(
+        runCLI(`component-test ${appName}`, { env: cypressTaskEnv() })
+      ).toContain('All specs passed!');
     }
   });
 
@@ -40,7 +41,9 @@ describe('NextJs Component Testing', () => {
         `apps/${appName}/cypress.config.ts`
       );
       expect(
-        runCLI(`component-test ${appName} ${componentTestArgs}`)
+        runCLI(`component-test ${appName} ${componentTestArgs}`, {
+          env: cypressTaskEnv(),
+        })
       ).toContain('All specs passed!');
     }
   });
@@ -54,7 +57,9 @@ describe('NextJs Component Testing', () => {
         `libs/${libName}/cypress.config.ts`
       );
       expect(
-        runCLI(`component-test ${libName} ${componentTestArgs}`)
+        runCLI(`component-test ${libName} ${componentTestArgs}`, {
+          env: cypressTaskEnv(),
+        })
       ).toContain('All specs passed!');
     }
   });
@@ -67,7 +72,9 @@ describe('NextJs Component Testing', () => {
         `libs/${libName}/cypress.config.ts`
       );
       expect(
-        runCLI(`component-test ${libName} ${componentTestArgs}`)
+        runCLI(`component-test ${libName} ${componentTestArgs}`, {
+          env: cypressTaskEnv(),
+        })
       ).toContain('All specs passed!');
     }
   });
@@ -80,7 +87,9 @@ describe('NextJs Component Testing', () => {
         `libs/${buildableLibName}/cypress.config.ts`
       );
       expect(
-        runCLI(`component-test ${buildableLibName} ${componentTestArgs}`)
+        runCLI(`component-test ${buildableLibName} ${componentTestArgs}`, {
+          env: cypressTaskEnv(),
+        })
       ).toContain('All specs passed!');
     }
   });
@@ -92,9 +101,11 @@ describe('NextJs Component Testing', () => {
       const componentTestArgs = await configureCypressComponentTesting(
         `${lib}/cypress.config.ts`
       );
-      expect(runCLI(`component-test ${lib} ${componentTestArgs}`)).toContain(
-        'All specs passed!'
-      );
+      expect(
+        runCLI(`component-test ${lib} ${componentTestArgs}`, {
+          env: cypressTaskEnv(),
+        })
+      ).toContain('All specs passed!');
     }
   }, 600_000);
 });

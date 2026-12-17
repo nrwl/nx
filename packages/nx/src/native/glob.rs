@@ -287,6 +287,14 @@ mod test {
                 partition_glob(glob),
             ));
         }
+        // Windows reads the escaped `\` as a separator, which moves the one
+        // literal-backslash prefix in the corpus.
+        #[cfg(windows)]
+        let report = {
+            let windows = r#"prefix: Some("path/to/file.css")"#;
+            assert!(report.contains(windows), "{report}");
+            report.replace(windows, r#"prefix: Some("path/to\\file.css")"#)
+        };
         insta::assert_snapshot!(report);
     }
 
@@ -624,13 +632,20 @@ mod test {
     }
 
     #[test]
+    fn a_double_backslash_reads_as_a_literal_backslash() {
+        assert_eq!(literal_segment(r"a\\b").as_deref(), Some(r"a\b"));
+    }
+
+    /// Windows reads `\` in a path as a separator, so no file name there
+    /// holds one.
+    #[cfg(unix)]
+    #[test]
     fn a_double_backslash_matches_a_literal_backslash() {
         let glob_set = build_glob_set(&[r"libs/a\\b/**", r"x\\(y)"]).unwrap();
         assert!(glob_set.is_match(r"libs/a\b/c.ts"));
         assert!(!glob_set.is_match("libs/a/b/c.ts"));
         // `\\(` is a literal `\` followed by a real group.
         assert!(glob_set.is_match(r"x\y"));
-        assert_eq!(literal_segment(r"a\\b").as_deref(), Some(r"a\b"));
     }
 
     #[test]
@@ -645,7 +660,10 @@ mod test {
             let glob = escape_glob_literal(&path);
             let glob_set = build_glob_set(&[glob.as_str()])
                 .unwrap_or_else(|e| panic!("{glob:?} failed to build: {e}"));
-            assert!(glob_set.is_match(&path), "{glob:?} should match {path:?}");
+            // Windows reads `\` in a path as a separator.
+            if cfg!(unix) || !name.contains('\\') {
+                assert!(glob_set.is_match(&path), "{glob:?} should match {path:?}");
+            }
             assert!(
                 !glob_set.is_match("libs/x/x.ts"),
                 "{glob:?} matched a sibling"

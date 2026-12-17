@@ -64,14 +64,7 @@ export default async function* unitTestExecutor(
 }
 
 function validateOptions(options: UnitTestExecutorOptions): void {
-  const { version: angularVersion, major: angularMajorVersion } =
-    getInstalledAngularVersionInfo();
-
-  if (angularMajorVersion < 21) {
-    throw new Error(
-      `The "unit-test" executor is only available for Angular versions >= 21.0.0. You are currently using version ${angularVersion}.`
-    );
-  }
+  const { version: angularVersion } = getInstalledAngularVersionInfo();
 
   if (lt(angularVersion, '21.2.0')) {
     if (options.headless !== undefined) {

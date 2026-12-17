@@ -66,7 +66,7 @@ nx g @nx/react:consumer apps/shell
 nx g @nx/react:provider apps/shop --consumer=shell
 ```
 
-The `--consumer` option makes the new remote's `dev` task depend on the host.
+The `--consumer` option makes the new remote's `serve` task depend on the host.
 
 Nx v24 removed the `withModuleFederation` helper and the Module Federation dev-server executors. To migrate a workspace that uses them and keep its bundler, follow [migrating off `@nx/module-federation`](/docs/kb/migrate-from-nx-module-federation) or, for Angular, [migrate Angular Module Federation](/docs/kb/migrate-angular-module-federation).
 

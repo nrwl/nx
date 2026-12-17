@@ -1827,6 +1827,157 @@ Violation detected in:
     }
   );
 
+  it.each`
+    lastEdge                  | shouldError
+    ${DependencyType.dynamic} | ${true}
+    ${DependencyType.static}  | ${false}
+  `(
+    'should check a library lazy-loaded through many shared lazy-loaded libraries (last edge: $lastEdge)',
+    ({ lastEdge, shouldError }) => {
+      // 20 layers of two libraries that each lazy-load both libraries of the
+      // next layer, so there are 2^20 dynamic paths from mylibName onwards.
+      const layers = 20;
+      const lib = (name: string, root: string) => ({
+        name,
+        type: 'lib' as const,
+        data: { root, tags: [], implicitDependencies: [], targets: {} },
+      });
+      const layer = (i: number) => [`lazy${i}a`, `lazy${i}b`];
+      const nodes: ProjectGraph['nodes'] = {
+        mylibName: lib('mylibName', 'libs/mylib'),
+        otherName: lib('otherName', 'libs/other'),
+      };
+      const dependencies: ProjectGraph['dependencies'] = {
+        mylibName: [
+          {
+            source: 'mylibName',
+            target: 'otherName',
+            type: DependencyType.static,
+          },
+          ...layer(0).map((target) => ({
+            source: 'mylibName',
+            target,
+            type: DependencyType.dynamic,
+          })),
+        ],
+      };
+      for (let i = 0; i < layers; i++) {
+        for (const name of layer(i)) {
+          nodes[name] = lib(name, `libs/${name}`);
+          dependencies[name] =
+            i === layers - 1
+              ? [{ source: name, target: 'otherName', type: lastEdge }]
+              : layer(i + 1).map((target) => ({
+                  source: name,
+                  target,
+                  type: DependencyType.dynamic,
+                }));
+        }
+      }
+
+      let dependencyReads = 0;
+      const countedDependencies = new Proxy(dependencies, {
+        get(target, key, receiver) {
+          dependencyReads++;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+
+      const failures = runRule(
+        {},
+        `${process.cwd()}/proj/libs/mylib/src/main.ts`,
+        'import { someValue } from "@mycompany/other";',
+        { nodes, dependencies: countedDependencies },
+        {
+          mylibName: [
+            createFile(`libs/mylib/src/main.ts`, [
+              ['otherName', DependencyType.static],
+            ]),
+          ],
+          otherName: [createFile(`libs/other/src/index.ts`)],
+        }
+      );
+
+      expect(failures.map((f) => f.message.split('\n')[0])).toEqual(
+        shouldError
+          ? ['Static imports of lazy-loaded libraries are forbidden.']
+          : []
+      );
+      // Walking each lazy-load path separately reads dependencies millions of times here.
+      expect(dependencyReads).toBeLessThan(10 * Object.keys(nodes).length);
+    }
+  );
+
+  it('should scan the projects once per target and forbidden tags, however many imports use them', () => {
+    // Lints a file with `imports` imports of the same library and returns how
+    // often the project list was scanned.
+    const scans = (imports: number) => {
+      const lib = (name: string, root: string, tags: string[]) => ({
+        name,
+        type: 'lib' as const,
+        data: { root, tags, implicitDependencies: [], targets: {} },
+      });
+      let scanCount = 0;
+      const nodes = new Proxy(
+        {
+          mylibName: lib('mylibName', 'libs/mylib', ['public']),
+          otherName: lib('otherName', 'libs/other', ['private']),
+        },
+        {
+          ownKeys(target) {
+            scanCount++;
+            return Reflect.ownKeys(target);
+          },
+        }
+      );
+
+      const failures = runRule(
+        {
+          depConstraints: [
+            { sourceTag: 'public', notDependOnLibsWithTags: ['internal'] },
+            { sourceTag: 'public', notDependOnLibsWithTags: ['private'] },
+          ],
+        },
+        `${process.cwd()}/proj/libs/mylib/src/main.ts`,
+        Array.from(
+          { length: imports },
+          (_, i) => `import { a${i} } from '@mycompany/other';`
+        ).join('\n'),
+        {
+          nodes,
+          dependencies: {
+            mylibName: [
+              {
+                source: 'mylibName',
+                target: 'otherName',
+                type: DependencyType.static,
+              },
+            ],
+          },
+        },
+        {
+          mylibName: [
+            createFile(`libs/mylib/src/main.ts`, [
+              ['otherName', DependencyType.static],
+            ]),
+          ],
+          otherName: [createFile(`libs/other/src/index.ts`)],
+        }
+      );
+
+      expect(failures.map((f) => f.message.split('\n')[0])).toEqual(
+        Array.from(
+          { length: imports },
+          () =>
+            'A project tagged with "public" can not depend on libs tagged with "private"'
+        )
+      );
+      return scanCount;
+    };
+
+    expect(scans(20)).toEqual(scans(1));
+  });
+
   it('should not error when statically importing dynamic dependencies if it belongs to different entry point', () => {
     const failures = runRule(
       {},

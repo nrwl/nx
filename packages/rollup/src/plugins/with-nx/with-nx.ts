@@ -199,7 +199,11 @@ export function withNx(
   if (!rollupConfig.external && projectGraph && packageJson) {
     const npmDeps = (projectGraph.dependencies[projectNode.name] ?? [])
       .filter((d) => d.target.startsWith('npm:'))
-      .map((d) => d.target.slice(4));
+      .map(
+        (d) =>
+          projectGraph.externalNodes?.[d.target]?.data.packageName ??
+          d.target.slice(4)
+      );
     let externalPackages = [
       ...Object.keys(packageJson.dependencies || {}),
       ...Object.keys(packageJson.peerDependencies || {}),

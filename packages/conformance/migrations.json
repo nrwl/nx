@@ -13,5 +13,19 @@
       "implementation": "./dist/src/migrations/update-24-1-0/add-esbuild-for-bundle-rules",
       "documentation": "./dist/src/migrations/update-24-1-0/add-esbuild-for-bundle-rules.md"
     }
+  },
+  "packageJsonUpdates": {
+    "24.2.0-esbuild": {
+      "version": "24.2.0-beta.5",
+      "requires": {
+        "esbuild": ">=0.25.0 <0.27.0"
+      },
+      "packages": {
+        "esbuild": {
+          "version": "^0.27.0",
+          "alwaysAddToPackageJson": false
+        }
+      }
+    }
   }
 }

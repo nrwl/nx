@@ -21,7 +21,9 @@ export default async function migrateMfImportsToNewPackage(tree: Tree) {
       continue;
     }
     const usesNxWebpack = dependencies.some(
-      (dep) => dep.target === 'npm:@nx/webpack'
+      (dep) =>
+        dep.target === 'npm:@nx/webpack' ||
+        graph.externalNodes?.[dep.target]?.data.packageName === '@nx/webpack'
     );
     if (usesNxWebpack) {
       const root = graph.nodes[project].data.root;

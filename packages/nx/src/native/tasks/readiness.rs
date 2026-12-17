@@ -1160,7 +1160,6 @@ mod tests {
         let ca = include_str!("readiness/fixtures/ca.pem");
         let server = include_str!("readiness/fixtures/server.pem");
         let key = include_str!("readiness/fixtures/server.key");
-        // rustls rejects its critical certificatePolicies extension
         let critical_policy_ca = include_str!("readiness/fixtures/critical-policy-ca.pem");
         let bad_base64 = "-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n";
         let not_a_certificate = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
@@ -1179,7 +1178,7 @@ mod tests {
             (
                 "critical-policy.pem",
                 Some(format!("{critical_policy_ca}{ca}")),
-                1,
+                2,
             ),
             ("missing.pem", None, 0),
         ] {

@@ -3,7 +3,14 @@ import {
   retrieveProjectConfigurationPaths,
   retrieveProjectConfigurations,
   retrieveProjectConfigurationsWithAngularProjects,
+  retrieveProjectConfigurationsWithoutPluginInference,
+  clearProjectsWithoutPluginInferenceCache,
 } from './retrieve-workspace-files';
+import * as getPlugins from '../plugins/get-plugins';
+import type { HookCallOptions } from '../plugins/isolation/plugin-lifecycle-manager';
+import type { CreateNodesHandoff } from '../plugins/create-nodes-handoff';
+import { readNxJson } from '../../config/nx-json';
+import { refreshWorkspaceContext } from '../../utils/workspace-context';
 import { LoadedNxPlugin } from '../plugins/loaded-nx-plugin';
 import { ProjectJsonProjectsPlugin } from '../../plugins/project-json/build-nodes/project-json';
 import { dirname, join } from 'path';
@@ -267,9 +274,214 @@ describe('retrieve-workspace-files', () => {
       expect(result.projects['projects/my-app']?.name).toEqual('my-app');
     });
   });
+
+  describe('default plugin createNodes ahead of a graph build', () => {
+    let fs: TempFs;
+    beforeEach(async () => {
+      fs = new TempFs('retrieve-workspace-files-ahead-of-graph-build');
+      await fs.createFile('libs/a/project.json', JSON.stringify({ name: 'a' }));
+    });
+    afterEach(() => {
+      fs.cleanup();
+      vi.restoreAllMocks();
+      clearProjectsWithoutPluginInferenceCache();
+    });
+
+    function createDefaultPlugin(runs: string[][] = []) {
+      const plugin = createTestPlugin(
+        'default-plugin',
+        '**/project.json',
+        runs
+      );
+      plugin.notifyPhaseAborted = vi.fn();
+      vi.spyOn(getPlugins, 'getOnlyDefaultPlugins').mockResolvedValue([plugin]);
+      return plugin;
+    }
+
+    function captureOffer() {
+      let offered: CreateNodesHandoff | undefined;
+      vi.spyOn(getPlugins, 'offerDefaultPluginsCreateNodes').mockImplementation(
+        (handoff) => {
+          offered = handoff;
+        }
+      );
+      return () => offered;
+    }
+
+    function buildGraphNodes(
+      plugin: LoadedNxPlugin,
+      handoff: CreateNodesHandoff | undefined,
+      nxJson = readNxJson(fs.tempDir)
+    ) {
+      return retrieveProjectConfigurations(
+        {
+          specifiedPlugins: [],
+          defaultPlugins: [plugin],
+          defaultPluginsCreateNodes: handoff,
+        },
+        fs.tempDir,
+        nxJson
+      );
+    }
+
+    it('runs createNodes as part of the graph build and keeps its session', async () => {
+      const plugin = createDefaultPlugin();
+      const calls = recordCreateNodesOptions(plugin);
+      const offered = captureOffer();
+
+      await retrieveProjectConfigurationsWithoutPluginInference(fs.tempDir, {
+        holdForGraphBuild: true,
+      });
+
+      expect(calls.map((c) => c?.standalone)).toEqual([undefined]);
+      expect(offered()).toBeDefined();
+      expect(plugin.notifyPhaseAborted).not.toHaveBeenCalled();
+    });
+
+    it('runs createNodes standalone when no graph build is coming', async () => {
+      const plugin = createDefaultPlugin();
+      const calls = recordCreateNodesOptions(plugin);
+      const offered = captureOffer();
+
+      const projects =
+        await retrieveProjectConfigurationsWithoutPluginInference(fs.tempDir);
+
+      expect(projects['libs/a']?.name).toEqual('a');
+      expect(calls.map((c) => c?.standalone)).toEqual([true]);
+      expect(offered()).toBeUndefined();
+    });
+
+    it('lets the graph build take the results and the session', async () => {
+      const runs: string[][] = [];
+      const plugin = createDefaultPlugin(runs);
+      const offered = captureOffer();
+      await retrieveProjectConfigurationsWithoutPluginInference(fs.tempDir, {
+        holdForGraphBuild: true,
+      });
+
+      const { projects } = await buildGraphNodes(plugin, offered());
+
+      expect(runs).toEqual([['libs/a/project.json']]);
+      expect(projects['libs/a']?.name).toEqual('a');
+      expect(plugin.notifyPhaseAborted).not.toHaveBeenCalled();
+    });
+
+    it('runs the plugin again and releases the held session when files changed', async () => {
+      const runs: string[][] = [];
+      const plugin = createDefaultPlugin(runs);
+      const offered = captureOffer();
+      await retrieveProjectConfigurationsWithoutPluginInference(fs.tempDir, {
+        holdForGraphBuild: true,
+      });
+      await fs.createFile('libs/b/project.json', JSON.stringify({ name: 'b' }));
+      refreshWorkspaceContext(fs.tempDir);
+
+      const { projects } = await buildGraphNodes(plugin, offered());
+
+      expect(runs).toHaveLength(2);
+      expect(projects['libs/b']?.name).toEqual('b');
+      expect(plugin.notifyPhaseAborted).toHaveBeenCalledTimes(1);
+    });
+
+    it('runs the plugin again and releases the held session when nx.json differs', async () => {
+      const runs: string[][] = [];
+      const plugin = createDefaultPlugin(runs);
+      const offered = captureOffer();
+      await retrieveProjectConfigurationsWithoutPluginInference(fs.tempDir, {
+        holdForGraphBuild: true,
+      });
+
+      await buildGraphNodes(plugin, offered(), {
+        ...readNxJson(fs.tempDir),
+        namedInputs: { default: ['{projectRoot}/**/*'] },
+      });
+
+      expect(runs).toHaveLength(2);
+      expect(plugin.notifyPhaseAborted).toHaveBeenCalledTimes(1);
+    });
+
+    it('releases the session of a createNodes call that failed', async () => {
+      const plugin = createDefaultPlugin();
+      plugin.createNodes![1] = () => Promise.reject(new Error('broken'));
+      const offered = captureOffer();
+
+      await expect(
+        retrieveProjectConfigurationsWithoutPluginInference(fs.tempDir, {
+          holdForGraphBuild: true,
+        })
+      ).rejects.toThrow();
+
+      expect(plugin.notifyPhaseAborted).toHaveBeenCalledTimes(1);
+      expect(offered()).toBeUndefined();
+    });
+
+    it('releases the sessions other plugins held when one plugin fails', async () => {
+      const held = createTestPlugin('held', '**/project.json');
+      held.notifyPhaseAborted = vi.fn();
+      const broken = createTestPlugin('broken', '**/project.json');
+      broken.createNodes![1] = () => Promise.reject(new Error('broken'));
+      vi.spyOn(getPlugins, 'getOnlyDefaultPlugins').mockResolvedValue([
+        held,
+        broken,
+      ]);
+      captureOffer();
+
+      await expect(
+        retrieveProjectConfigurationsWithoutPluginInference(fs.tempDir, {
+          holdForGraphBuild: true,
+        })
+      ).rejects.toThrow();
+
+      expect(held.notifyPhaseAborted).toHaveBeenCalledTimes(1);
+    });
+
+    it('releases the sessions a standalone read is handed', async () => {
+      const plugin = createDefaultPlugin();
+      const offered = captureOffer();
+      await retrieveProjectConfigurationsWithoutPluginInference(fs.tempDir, {
+        holdForGraphBuild: true,
+      });
+      vi.spyOn(getPlugins, 'getPluginsSeparated').mockResolvedValue({
+        specifiedPlugins: [],
+        defaultPlugins: [plugin],
+        defaultPluginsCreateNodes: offered(),
+      });
+      const calls = recordCreateNodesOptions(plugin);
+
+      await retrieveProjectConfigurationsWithAngularProjects(fs.tempDir, {});
+
+      expect(calls.map((c) => c?.standalone)).toEqual([true]);
+      expect(plugin.notifyPhaseAborted).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves the session open for the rest of a graph build', async () => {
+      const plugin = createTestPlugin('plugin', '**/project.json');
+      const calls = recordCreateNodesOptions(plugin);
+
+      await buildGraphNodes(plugin, undefined);
+
+      expect(calls.map((c) => c?.standalone)).toEqual([undefined]);
+    });
+  });
 });
 
-function createTestPlugin(name: string, pattern: string): LoadedNxPlugin {
+function recordCreateNodesOptions(
+  plugin: LoadedNxPlugin
+): Array<HookCallOptions | undefined> {
+  const calls: Array<HookCallOptions | undefined> = [];
+  const createNodes = plugin.createNodes![1];
+  plugin.createNodes![1] = (files, context, options) => {
+    calls.push(options);
+    return createNodes(files, context, options);
+  };
+  return calls;
+}
+
+function createTestPlugin(
+  name: string,
+  pattern: string,
+  runs?: string[][]
+): LoadedNxPlugin {
   return new LoadedNxPlugin(
     {
       name,
@@ -280,6 +492,7 @@ function createTestPlugin(name: string, pattern: string): LoadedNxPlugin {
           _,
           context: CreateNodesContext
         ): Promise<CreateNodesResultArray> => {
+          runs?.push([...projectFiles]);
           return await createNodesFromFiles(
             async (configFile, options, context) => {
               const fullPath = join(context.workspaceRoot, configFile);

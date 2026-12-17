@@ -3,6 +3,7 @@ import {
   getDependencyVersionFromPackageJson,
   type Tree,
 } from '@nx/devkit';
+import { getInstalledPackageVersionFromGraph } from '@nx/devkit/internal';
 import { clean, coerce, major } from 'semver';
 import {
   // v56 versions
@@ -266,11 +267,11 @@ export async function getInstalledExpoVersionFromGraph(): Promise<
 > {
   try {
     const graph = await createProjectGraphAsync();
-    const expoDep = graph.externalNodes?.['npm:expo'];
-    if (!expoDep) {
+    const expoVersion = getInstalledPackageVersionFromGraph(graph, 'expo');
+    if (!expoVersion) {
       return undefined;
     }
-    return clean(expoDep.data.version) ?? coerce(expoDep.data.version)?.version;
+    return clean(expoVersion) ?? coerce(expoVersion)?.version;
   } catch {
     return undefined;
   }
