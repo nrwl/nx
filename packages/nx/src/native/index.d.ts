@@ -256,10 +256,10 @@ export declare class NativeDaemonSubscription {
   unsubscribe(): void
 }
 
-export declare class NativePluginWorkerHost {
+export declare class NativeIsolatedPluginClient {
   /** The environment is read here, on the JS thread. */
-  constructor(options: NativePluginWorkerHostOptions, onLog?: (log: PluginWorkerLog) => void, onOutput?: (output: PluginWorkerOutput) => void, onSpawned?: (pid: number) => void)
-  /** Whether a worker is up. A hook call on a host that is not up starts one. */
+  constructor(options: NativeIsolatedPluginClientOptions, onLog?: (log: PluginWorkerLog) => void, onOutput?: (output: PluginWorkerOutput) => void, onSpawned?: (pid: number) => void)
+  /** Whether a worker is up. A hook call on a client that is not up starts one. */
   get alive(): boolean
   get pid(): number | null
   load(): Promise<PluginWorkerLoadResult>
@@ -1540,6 +1540,23 @@ export declare function isAiAgent(): boolean
 export declare function isEditorInstalled(editor: SupportedEditor): Promise<boolean>
 
 /**
+ * Lets `isolation/native-isolated-plugin.ts` tell failures apart, and mark
+ * the ones that kept a worker from starting.
+ */
+export declare const enum IsolatedPluginClientErrorCode {
+  PluginWorkerExitedBeforeConnect = 'PLUGIN_WORKER_EXITED_BEFORE_CONNECT',
+  PluginWorkerConnectRefused = 'PLUGIN_WORKER_CONNECT_REFUSED',
+  PluginWorkerStartFailed = 'PLUGIN_WORKER_START_FAILED',
+  PluginWorkerExited = 'PLUGIN_WORKER_EXITED',
+  PluginWorkerFraming = 'PLUGIN_WORKER_FRAMING',
+  PluginWorkerTimeout = 'PLUGIN_WORKER_TIMEOUT',
+  PluginWorkerUnexpectedResult = 'PLUGIN_WORKER_UNEXPECTED_RESULT',
+  PluginWorkerNotConnected = 'PLUGIN_WORKER_NOT_CONNECTED',
+  PluginWorkerLifecycle = 'PLUGIN_WORKER_LIFECYCLE',
+  PluginWorkerIo = 'PLUGIN_WORKER_IO',
+}
+
+/**
  * Whether a client's value for `key` is reflected into the daemon. Required
  * settings are not: the daemon pins them itself.
  */
@@ -1725,6 +1742,7 @@ export declare function notifyTaskInputs(taskId: string, inputs: HashInputs): vo
 
 export declare function notifyTaskOutputs(taskId: string, outputs: Array<string>): void
 export interface NativePluginWorkerHostOptions {
+export interface NativeIsolatedPluginClientOptions {
   plugin: import('../config/nx-json').PluginConfiguration
   /** The resolved plugin name, until the worker reports its own. */
   name: string
@@ -2011,23 +2029,6 @@ export interface PluginHookCallOptions {
   standalone?: boolean
 }
 
-/**
- * Lets `isolation/native-isolated-plugin.ts` tell failures apart, and mark
- * the ones that kept a worker from starting.
- */
-export declare const enum PluginHostErrorCode {
-  PluginWorkerExitedBeforeConnect = 'PLUGIN_WORKER_EXITED_BEFORE_CONNECT',
-  PluginWorkerConnectRefused = 'PLUGIN_WORKER_CONNECT_REFUSED',
-  PluginWorkerStartFailed = 'PLUGIN_WORKER_START_FAILED',
-  PluginWorkerExited = 'PLUGIN_WORKER_EXITED',
-  PluginWorkerFraming = 'PLUGIN_WORKER_FRAMING',
-  PluginWorkerTimeout = 'PLUGIN_WORKER_TIMEOUT',
-  PluginWorkerUnexpectedResult = 'PLUGIN_WORKER_UNEXPECTED_RESULT',
-  PluginWorkerNotConnected = 'PLUGIN_WORKER_NOT_CONNECTED',
-  PluginWorkerLifecycle = 'PLUGIN_WORKER_LIFECYCLE',
-  PluginWorkerIo = 'PLUGIN_WORKER_IO',
-}
-
 export interface PluginWorkerLoadPayload {
   plugin: import('../config/nx-json').PluginConfiguration
   root: string
@@ -2071,7 +2072,7 @@ export type PluginWorkerRequest =
   | { type: 'setWorkerEnv'; payload: Record<string, string> }
 
 /**
- * How to start a worker. The host puts each worker's socket path into
+ * How to start a worker. The client puts each worker's socket path into
  * `args` at `socketArg`.
  */
 export interface PluginWorkerTemplate {

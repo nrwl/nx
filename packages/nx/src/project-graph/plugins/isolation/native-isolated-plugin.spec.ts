@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
-  NativePluginWorkerHost,
-  PluginHostErrorCode,
+  NativeIsolatedPluginClient,
+  IsolatedPluginClientErrorCode,
   type PluginWorkerLog,
   type PluginWorkerOutput,
 } from '../../../native';
@@ -16,26 +16,26 @@ const swcRegister = require.resolve('@swc-node/register');
 
 // The real binding against a fake worker: values cross napi in both
 // directions and only the socket carries JSON.
-describe('native plugin worker host binding', () => {
+describe('native isolated plugin client binding', () => {
   let dir: string;
-  let hosts: NativePluginWorkerHost[];
+  let clients: NativeIsolatedPluginClient[];
 
   beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'nx-native-plugin-host-'));
-    hosts = [];
+    dir = mkdtempSync(join(tmpdir(), 'nx-native-plugin-client-'));
+    clients = [];
   });
 
   afterEach(() => {
-    hosts.forEach((host) => host.shutdown());
+    clients.forEach((client) => client.shutdown());
     rmSync(dir, { recursive: true, force: true });
   });
 
-  function host(
+  function client(
     onLog?: (log: PluginWorkerLog) => void,
     onOutput?: (output: PluginWorkerOutput) => void,
     args = ['--require', swcRegister, fakeWorker]
   ) {
-    const created = new NativePluginWorkerHost(
+    const created = new NativeIsolatedPluginClient(
       {
         plugin: { plugin: 'fake-plugin', options: { a: 1 } },
         name: 'fake-plugin',
@@ -57,7 +57,7 @@ describe('native plugin worker host binding', () => {
       onLog,
       onOutput
     );
-    hosts.push(created);
+    clients.push(created);
     return created;
   }
 
@@ -72,7 +72,7 @@ describe('native plugin worker host binding', () => {
   }
 
   it('passes typed contexts and results through as values', async () => {
-    const native = host();
+    const native = client();
     const loaded = await native.load();
     expect(loaded).toMatchObject({
       name: 'fake-plugin',
@@ -101,7 +101,7 @@ describe('native plugin worker host binding', () => {
   });
 
   it("rejects with the error value a plugin's hook threw", async () => {
-    const native = host();
+    const native = client();
     await native.load();
 
     await expect(
@@ -112,7 +112,7 @@ describe('native plugin worker host binding', () => {
   it("forwards the worker's logs and output", async () => {
     const logs: PluginWorkerLog[] = [];
     const output: string[] = [];
-    const native = host(
+    const native = client(
       (log) => logs.push(log),
       (o) => output.push(`${o.stream}:${o.chunk.toString()}`)
     );
@@ -125,12 +125,12 @@ describe('native plugin worker host binding', () => {
   });
 
   it('reports a worker that exits before connecting', async () => {
-    const native = host(undefined, undefined, ['-e', 'process.exit(78)']);
+    const native = client(undefined, undefined, ['-e', 'process.exit(78)']);
     const error = await native.load().catch((e) => e);
 
     expect(error).toBeInstanceOf(Error);
     expect(error.code).toBe(
-      PluginHostErrorCode.PluginWorkerExitedBeforeConnect
+      IsolatedPluginClientErrorCode.PluginWorkerExitedBeforeConnect
     );
     expect(error.exitCode).toBe(78);
     expect(error.message).toBe(
@@ -139,7 +139,7 @@ describe('native plugin worker host binding', () => {
   });
 
   it('restarts a stopped worker on the next call', async () => {
-    const native = host();
+    const native = client();
     await native.load();
     const first = native.pid;
     native.shutdown();
@@ -151,7 +151,7 @@ describe('native plugin worker host binding', () => {
   });
 });
 
-// One plugin through both hosts and the real plugin-worker.ts: callers see
+// One plugin through both clients and the real plugin-worker.ts: callers see
 // the same values and the same errors.
 describe('NativeIsolatedPlugin', () => {
   let root: string;
@@ -186,9 +186,9 @@ describe('NativeIsolatedPlugin', () => {
   afterEach(() => plugins.forEach((plugin) => plugin.dispose()));
 
   async function load(
-    host: typeof IsolatedPlugin | typeof NativeIsolatedPlugin
+    implementation: typeof IsolatedPlugin | typeof NativeIsolatedPlugin
   ) {
-    const plugin = await host.load(
+    const plugin = await implementation.load(
       { plugin: './plugin.js', options: { tag: 't' } },
       root,
       0
@@ -239,7 +239,7 @@ describe('NativeIsolatedPlugin', () => {
     };
   }
 
-  it('answers as the TS host does', async () => {
+  it('answers as the TS client does', async () => {
     const ts = await exercise(await load(IsolatedPlugin));
     const native = await exercise(await load(NativeIsolatedPlugin));
 

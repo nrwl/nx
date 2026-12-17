@@ -6,7 +6,7 @@ use crate::native::ipc::value::DaemonValue;
 /// the ones that kept a worker from starting.
 #[napi(string_enum = "UPPER_SNAKE")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PluginHostErrorCode {
+pub enum IsolatedPluginClientErrorCode {
     PluginWorkerExitedBeforeConnect,
     PluginWorkerConnectRefused,
     PluginWorkerStartFailed,
@@ -72,7 +72,7 @@ impl fmt::Display for WorkerExit {
 }
 
 #[derive(Debug, Clone, thiserror::Error)]
-pub enum PluginHostError {
+pub enum IsolatedPluginClientError {
     #[error("Plugin worker for \"{name}\" exited {exit} before the connection was established.")]
     ExitedBeforeConnect { name: String, exit: WorkerExit },
     #[error(
@@ -99,9 +99,9 @@ pub enum PluginHostError {
     Io(String),
 }
 
-impl PluginHostError {
-    pub fn code(&self) -> PluginHostErrorCode {
-        use PluginHostErrorCode as Code;
+impl IsolatedPluginClientError {
+    pub fn code(&self) -> IsolatedPluginClientErrorCode {
+        use IsolatedPluginClientErrorCode as Code;
         match self {
             Self::ExitedBeforeConnect { .. } => Code::PluginWorkerExitedBeforeConnect,
             Self::ConnectRefused { .. } => Code::PluginWorkerConnectRefused,
@@ -124,25 +124,25 @@ impl PluginHostError {
     }
 }
 
-/// Why a call failed: the host could not get an answer, or the worker
+/// Why a call failed: the client could not get an answer, or the worker
 /// answered with the error its plugin threw.
 #[derive(Debug, Clone)]
 pub enum Failure {
-    Host(PluginHostError),
+    Client(IsolatedPluginClientError),
     Worker(DaemonValue),
 }
 
-impl From<PluginHostError> for Failure {
-    fn from(error: PluginHostError) -> Self {
-        Self::Host(error)
+impl From<IsolatedPluginClientError> for Failure {
+    fn from(error: IsolatedPluginClientError) -> Self {
+        Self::Client(error)
     }
 }
 
 impl Failure {
     #[cfg(test)]
-    pub fn host(&self) -> Option<&PluginHostError> {
+    pub fn client(&self) -> Option<&IsolatedPluginClientError> {
         match self {
-            Self::Host(error) => Some(error),
+            Self::Client(error) => Some(error),
             Self::Worker(_) => None,
         }
     }

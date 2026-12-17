@@ -1,8 +1,8 @@
-//! `NativePluginWorkerHost`, the JS face of the Rust plugin host: one method
+//! `NativeIsolatedPluginClient`, the JS face of the Rust plugin client: one method
 //! per worker request. Contexts and results cross as their `native/models`
 //! types. A hook or `load` whose plugin threw rejects with the error value
-//! the worker sent; anything else the host cannot do rejects with an `Error`
-//! carrying a `PluginHostErrorCode`.
+//! the worker sent; anything else the client cannot do rejects with an `Error`
+//! carrying a `IsolatedPluginClientErrorCode`.
 
 use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
@@ -11,11 +11,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use super::error::{Failure, PluginHostError, PluginHostErrorCode};
-use super::host::{
-    LogHandler, MESSAGE_TIMEOUT, NO_TIMEOUT, OutputHandler, OutputStream, PluginHost,
-    PluginHostHooks, PluginHostOptions, SpawnedHandler, WorkerTemplate,
+use super::client::{
+    IsolatedPluginClient, IsolatedPluginClientHooks, IsolatedPluginClientOptions, LogHandler,
+    MESSAGE_TIMEOUT, NO_TIMEOUT, OutputHandler, OutputStream, SpawnedHandler, WorkerTemplate,
 };
+use super::error::{Failure, IsolatedPluginClientError, IsolatedPluginClientErrorCode};
 use super::lifecycle::{PluginHook, PluginPhase};
 use super::messages::{
     CreateNodesResults, MaybeStubbedPostTasksExecutionContext, PluginWorkerLoadResult,
@@ -44,7 +44,7 @@ pub struct PluginHookCallOptions {
 }
 
 #[napi(object, object_to_js = false)]
-pub struct NativePluginWorkerHostOptions {
+pub struct NativeIsolatedPluginClientOptions {
     #[napi(ts_type = "import('../config/nx-json').PluginConfiguration")]
     pub plugin: Js<PluginConfiguration>,
     /// The resolved plugin name, until the worker reports its own.
@@ -57,7 +57,7 @@ pub struct NativePluginWorkerHostOptions {
     pub worker: PluginWorkerTemplate,
 }
 
-/// How to start a worker. The host puts each worker's socket path into
+/// How to start a worker. The client puts each worker's socket path into
 /// `args` at `socketArg`.
 #[napi(object, object_to_js = false)]
 pub struct PluginWorkerTemplate {
@@ -83,20 +83,20 @@ pub struct PluginWorkerOutput {
     pub chunk: Buffer,
 }
 
-/// Held weakly: a worker's callbacks must not keep the host process alive.
+/// Held weakly: a worker's callbacks must not keep the client process alive.
 type Weak<T> = ThreadsafeFunction<T, Unknown<'static>, T, Status, false, true>;
 
 #[napi]
-pub struct NativePluginWorkerHost {
-    host: PluginHost,
+pub struct NativeIsolatedPluginClient {
+    client: IsolatedPluginClient,
 }
 
 #[napi]
-impl NativePluginWorkerHost {
+impl NativeIsolatedPluginClient {
     /// The environment is read here, on the JS thread.
     #[napi(constructor)]
     pub fn new(
-        mut options: NativePluginWorkerHostOptions,
+        mut options: NativeIsolatedPluginClientOptions,
         #[napi(ts_arg_type = "(log: PluginWorkerLog) => void")] on_log: Option<
             Weak<PluginWorkerLog>,
         >,
@@ -107,7 +107,7 @@ impl NativePluginWorkerHost {
     ) -> Self {
         let spawn_env = std::mem::take(&mut options.worker.env);
         let no_timeouts = env_is_true("NX_PLUGIN_NO_TIMEOUTS");
-        let hooks = PluginHostHooks {
+        let hooks = IsolatedPluginClientHooks {
             on_log: on_log.map(|callback| {
                 Arc::new(move |level, message| {
                     let level: &str = match level {
@@ -152,7 +152,7 @@ impl NativePluginWorkerHost {
             cwd: options.worker.cwd.into(),
         };
         let workspace_root = options.workspace_root.clone();
-        let options = PluginHostOptions {
+        let options = IsolatedPluginClientOptions {
             name: options.name,
             plugin: options.plugin.0,
             root: options.root,
@@ -170,24 +170,24 @@ impl NativePluginWorkerHost {
             socket_path: Arc::new(move || plugin_socket_path(&workspace_root, socket_id())),
         };
         Self {
-            host: PluginHost::new(options, hooks, spawn_env),
+            client: IsolatedPluginClient::new(options, hooks, spawn_env),
         }
     }
 
-    /// Whether a worker is up. A hook call on a host that is not up starts one.
+    /// Whether a worker is up. A hook call on a client that is not up starts one.
     #[napi(getter)]
     pub fn alive(&self) -> bool {
-        self.host.alive()
+        self.client.alive()
     }
 
     #[napi(getter)]
     pub fn pid(&self) -> Option<u32> {
-        self.host.pid()
+        self.client.pid()
     }
 
     #[napi(ts_return_type = "Promise<PluginWorkerLoadResult>")]
     pub async fn load(&self) -> Result<Reply<PluginWorkerLoadResult>> {
-        Ok(Reply(self.host.load().await))
+        Ok(Reply(self.client.load().await))
     }
 
     #[napi(
@@ -202,7 +202,7 @@ impl NativePluginWorkerHost {
     ) -> Result<Reply<Option<Js<CreateNodesResults>>>> {
         let standalone = options.and_then(|o| o.standalone).unwrap_or(false);
         let result = self
-            .host
+            .client
             .create_nodes(config_files, context.0, standalone)
             .await;
         Ok(Reply(result.map(|r| r.map(Js))))
@@ -218,7 +218,7 @@ impl NativePluginWorkerHost {
         )]
         context: Js<CreateDependenciesContext>,
     ) -> Result<Reply<Option<Js<Vec<RawProjectGraphDependency>>>>> {
-        let result = self.host.create_dependencies(Arc::new(context.0)).await;
+        let result = self.client.create_dependencies(Arc::new(context.0)).await;
         Ok(Reply(result.map(|r| r.map(Js))))
     }
 
@@ -236,7 +236,7 @@ impl NativePluginWorkerHost {
         context: Js<CreateMetadataContext>,
     ) -> Result<Reply<Option<Js<ProjectsMetadata>>>> {
         let result = self
-            .host
+            .client
             .create_metadata(Arc::new(graph.0), context.0)
             .await;
         Ok(Reply(result.map(|r| r.map(Js))))
@@ -250,7 +250,7 @@ impl NativePluginWorkerHost {
         )]
         context: Js<PreTasksExecutionContext>,
     ) -> Result<Reply<Option<Js<IndexMap<String, String>>>>> {
-        let result = self.host.pre_tasks_execution(context.0).await;
+        let result = self.client.pre_tasks_execution(context.0).await;
         Ok(Reply(result.map(|r| r.map(Js))))
     }
 
@@ -262,7 +262,7 @@ impl NativePluginWorkerHost {
         )]
         context: Js<MaybeStubbedPostTasksExecutionContext>,
     ) -> Result<Reply<()>> {
-        let result = self.host.post_tasks_execution(context.0).await;
+        let result = self.client.post_tasks_execution(context.0).await;
         Ok(Reply(result))
     }
 
@@ -274,7 +274,7 @@ impl NativePluginWorkerHost {
         env: HashMap<String, String>,
         spawn_env: HashMap<String, String>,
     ) -> Result<Reply<()>> {
-        Ok(Reply(self.host.set_worker_env(env, spawn_env).await))
+        Ok(Reply(self.client.set_worker_env(env, spawn_env).await))
     }
 
     #[napi]
@@ -283,18 +283,18 @@ impl NativePluginWorkerHost {
             phase.parse::<PluginPhase>(),
             last_completed_hook.parse::<PluginHook>(),
         ) {
-            self.host.notify_phase_aborted(phase, hook);
+            self.client.notify_phase_aborted(phase, hook);
         }
     }
 
     #[napi]
     pub fn dispose(&self) {
-        self.host.dispose();
+        self.client.dispose();
     }
 
     #[napi]
     pub fn shutdown(&self) {
-        self.host.shutdown();
+        self.client.shutdown();
     }
 }
 
@@ -342,7 +342,7 @@ impl<T: ToNapiValue> ToNapiValue for Reply<T> {
     unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
         match val.0 {
             Ok(value) => unsafe { T::to_napi_value(env, value) },
-            Err(Failure::Host(error)) => Err(unsafe { host_error(env, &error)? }),
+            Err(Failure::Client(error)) => Err(unsafe { client_error(env, &error)? }),
             Err(Failure::Worker(error)) => {
                 let value = unsafe { DaemonValue::to_napi_value(env, error)? };
                 Err(napi::Error::from(unsafe {
@@ -354,10 +354,13 @@ impl<T: ToNapiValue> ToNapiValue for Reply<T> {
 }
 
 /// An `Error` with the failure's code, and its exit when it has one.
-unsafe fn host_error(env: napi::sys::napi_env, error: &PluginHostError) -> Result<napi::Error> {
+unsafe fn client_error(
+    env: napi::sys::napi_env,
+    error: &IsolatedPluginClientError,
+) -> Result<napi::Error> {
     use napi::sys;
-    let code: PluginHostErrorCode = error.code();
-    let code = unsafe { PluginHostErrorCode::to_napi_value(env, code)? };
+    let code: IsolatedPluginClientErrorCode = error.code();
+    let code = unsafe { IsolatedPluginClientErrorCode::to_napi_value(env, code)? };
     let message = unsafe { String::to_napi_value(env, error.to_string())? };
     let mut js_error = std::ptr::null_mut();
     check_status!(unsafe { sys::napi_create_error(env, code, message, &mut js_error) })?;
