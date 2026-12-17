@@ -827,7 +827,7 @@ describe('CreateNodesCache', () => {
   describe('with inputs the worker read while loading', () => {
     // `a` changes after the worker loaded it and before the call started.
     const editedBetweenLoadAndCall = async () => {
-      const loadStartedNs = startStamp()!;
+      const loadStartedNs = await stampAfter(b);
       writeFileSync(a, 'edited after the worker read it');
       return { loadStartedNs, callStartedNs: await stampAfter(a) };
     };
