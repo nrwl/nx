@@ -15,7 +15,7 @@ mod napi;
 #[allow(clippy::module_inception)]
 mod orchestrator;
 pub mod output;
-mod results;
+mod runs;
 mod schedule_oracle;
 mod state;
 mod task_env;
@@ -73,7 +73,7 @@ pub use launcher::{BatchWorker, LivePids, kill_live_pids};
 use launcher::{LaunchConfig, PlanSources, TaskLauncher, printable_command};
 pub use orchestrator::*;
 use output::paint;
-use results::TaskResults;
+use runs::TaskRuns;
 pub use schedule_oracle::StaticOracle;
 pub use state::*;
 use std::cell::{Cell, RefCell};

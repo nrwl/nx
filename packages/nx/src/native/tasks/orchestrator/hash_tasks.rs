@@ -72,7 +72,7 @@ impl Orchestrator {
                     && self
                         .graph
                         .deps(t, EdgeKind::Dependency)
-                        .all(|d| self.results.is_completed(d))
+                        .all(|d| self.runs.is_completed(d))
             })
             .collect()
     }
