@@ -282,7 +282,13 @@ pub struct BatchEnd {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PostRunReply {
-    end_tasks_error: Option<String>,
+    hook_errors: Vec<HookError>,
+}
+
+#[derive(Deserialize)]
+struct HookError {
+    kind: String,
+    error: String,
 }
 
 fn warn_on_failure(kind: &str, result: anyhow::Result<()>) {
@@ -356,14 +362,14 @@ impl HostCalls<'_> {
     }
 
     /// `postRunSteps`: prints `print`'s outputs, stamps end times, then fires
-    /// `endTasks` for `end`. A throw fails the run; its `endTasks`' only warns
+    /// `endTasks` for `end`. A throw fails the run; its hooks' only warn
     pub async fn post_run_steps(&self, steps: &PostRun<'_>) -> anyhow::Result<()> {
         let reply: anyhow::Result<Option<PostRunReply>> = self
             .call("postRunSteps", serde_json::to_value(steps)?)
             .await;
         self.set_task_statuses(steps.statuses).await?;
-        if let Some(e) = reply?.and_then(|reply| reply.end_tasks_error) {
-            warn_on_failure("endTasks", Err(anyhow::anyhow!(e)));
+        for HookError { kind, error } in reply?.map(|r| r.hook_errors).unwrap_or_default() {
+            tracing::warn!("{kind} failed\n\n{error}");
         }
         Ok(())
     }

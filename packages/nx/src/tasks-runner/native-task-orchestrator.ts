@@ -873,12 +873,19 @@ export class NativeTaskOrchestrator {
     }) => {
       // Rust sends each output once, in `results`
       const outputs = new Map(results.map((r) => [r.taskId, r.terminalOutput]));
-      for (const { taskId, status } of print) {
-        this.options.lifeCycle.printTaskTerminalOutput?.(
-          this.task(taskId),
-          status,
-          outputs.get(taskId) ?? ''
-        );
+      // Rust warns of a throwing hook, as when it calls the hook alone; the
+      // rest fails the run
+      const hookErrors: { kind: string; error: string }[] = [];
+      try {
+        for (const { taskId, status } of print) {
+          this.options.lifeCycle.printTaskTerminalOutput?.(
+            this.task(taskId),
+            status,
+            outputs.get(taskId) ?? ''
+          );
+        }
+      } catch (e) {
+        hookErrors.push({ kind: 'printTaskTerminalOutput', error: String(e) });
       }
       for (const { taskId } of results) {
         // A batch's times, and a stop's, come with `endTasks`
@@ -895,10 +902,10 @@ export class NativeTaskOrchestrator {
             groupId,
           });
         } catch (e) {
-          // Rust warns of it, as of a throwing `endTasks` call; the rest fails the run
-          return { endTasksError: String(e) };
+          hookErrors.push({ kind: 'endTasks', error: String(e) });
         }
       }
+      return { hookErrors };
     },
 
     forkJson: async ({ key }: { key: ForkJsonKey }) => this.forkJson(key),

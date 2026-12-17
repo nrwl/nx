@@ -62,28 +62,32 @@ fn a_post_run_steps_that_throws_fails_the_run_once_its_tasks_completed() {
 }
 
 #[test]
-fn an_end_tasks_that_throws_inside_post_run_steps_warns_and_the_run_goes_on() {
+fn a_hook_that_throws_inside_post_run_steps_warns_and_the_run_goes_on() {
     let traced = Traced::default();
     let _guard = traced.capture();
-    let (host, o) = orchestrator(
+    let id = "print-bad-end-bad";
+    let (_host, o) = orchestrator(
         FakeHost::default(),
         Arc::default(),
         true,
         false,
-        &[("end-bad", NONE), ("after", &["end-bad"])],
+        &[(id, NONE), ("after", &[id])],
         1,
         false,
     );
     block_on(o.run()).unwrap();
     let messages = traced.messages();
-    let warned = messages
-        .windows(3)
-        .any(|w| w == ["endTasks failed", "", "Error: Ending end-bad failed"]);
-    assert!(warned, "{messages:?}");
+    for kind in ["printTaskTerminalOutput", "endTasks"] {
+        let warning = [
+            format!("{kind} failed"),
+            String::new(),
+            format!("Error: {kind} of {id} failed"),
+        ];
+        assert!(messages.windows(3).any(|w| w == warning), "{messages:?}");
+    }
     let status = |id: &str| o.runs.status(o.task_idx(id).unwrap());
-    assert_eq!(status("end-bad"), Some(TaskStatus::Success));
+    assert_eq!(status(id), Some(TaskStatus::Success));
     assert_eq!(status("after"), Some(TaskStatus::Success));
-    drop(host);
 }
 
 #[test]
