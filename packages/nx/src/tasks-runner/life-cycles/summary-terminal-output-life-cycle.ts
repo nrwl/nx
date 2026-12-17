@@ -1,14 +1,12 @@
+import { stripVTControlCharacters } from 'node:util';
 import { Task } from '../../config/task-graph';
 import { output } from '../../utils/output';
 import { terminalOutputPathForHash } from '../terminal-output-path';
 import type { LifeCycle, TaskResult } from '../life-cycle';
 
 /**
- * Prints a run as a handful of lines rather than a transcript: counts, then one
- * line per failure naming the file that holds its output. Task output stops
- * being a stream to read and becomes an artifact to address, so the size of this
- * renderer's output depends on how many tasks failed, never on how loud they
- * were.
+ * Keep the summary bounded per failure: at most one short compiler diagnostic
+ * and a path to the full log, never a transcript.
  *
  * Selected by `--output-style=summary`, and by default when Nx is driven by an
  * AI agent, which otherwise reads thousands of lines of passing output to find
@@ -18,6 +16,7 @@ export class SummaryTerminalOutputLifeCycle implements LifeCycle {
   private readonly failed: {
     task: Task;
     hasOutput: boolean;
+    diagnostic?: string;
   }[] = [];
   private readonly stopped: {
     task: Task;
@@ -57,6 +56,7 @@ export class SummaryTerminalOutputLifeCycle implements LifeCycle {
           this.failed.push({
             task,
             hasOutput: !!terminalOutput,
+            diagnostic: firstCompilerError(terminalOutput),
           });
           break;
         case 'stopped':
@@ -85,8 +85,8 @@ export class SummaryTerminalOutputLifeCycle implements LifeCycle {
     const skipped = this.tasks.filter((t) => !this.completed.has(t.id)).length;
     const bodyLines: string[] = [];
 
-    for (const { task, hasOutput } of this.failed) {
-      bodyLines.push('', ...this.failureBlock(task, hasOutput));
+    for (const { task, hasOutput, diagnostic } of this.failed) {
+      bodyLines.push('', ...this.failureBlock(task, hasOutput, diagnostic));
     }
     if (this.stopped.length > 0) {
       bodyLines.push(
@@ -156,7 +156,11 @@ export class SummaryTerminalOutputLifeCycle implements LifeCycle {
     }: ${parts.join(', ')}`;
   }
 
-  private failureBlock(task: Task, hasOutput: boolean): string[] {
+  private failureBlock(
+    task: Task,
+    hasOutput: boolean,
+    diagnostic?: string
+  ): string[] {
     // No exit code: `completeTasks` rebuilds `TaskResult.code` from the status,
     // so every failure arrives as 1 and a task killed with 137 or a missing
     // binary's 127 would all render `(exit 1)`. Printing a number that is
@@ -167,15 +171,41 @@ export class SummaryTerminalOutputLifeCycle implements LifeCycle {
       `${output.colors.red('✖')} ${output.formatCommand(task.id)}`,
     ];
 
-    // The log is addressed, not reproduced. `hash` is optional on the type but
-    // always set by the time a task has run — processTask hashes before it
-    // schedules — so that half only guards against printing a bogus path.
-    // `hasOutput` is the load-bearing half: no output, no file, no address.
+    if (diagnostic) {
+      lines.push(`  ${diagnostic}`);
+    }
+
     if (task.hash && hasOutput) {
       lines.push(
         output.dim(`  full log: ${terminalOutputPathForHash(task.hash)}`)
       );
     }
+
     return lines;
+  }
+}
+
+function firstCompilerError(terminalOutput = ''): string | undefined {
+  const limit = 240;
+  for (const [raw] of terminalOutput.matchAll(/^.*error.*$/gm)) {
+    let line = stripVTControlCharacters(raw).trim();
+    const error =
+      /(?:^|\(\d+,\d+\): |:\d+:\d+ - )error [A-Z]+\d+: \S/.exec(line) ??
+      /:\d+(?::\d+)?: error: \S/.exec(line);
+    if (!error) {
+      continue;
+    }
+
+    if (line.length > limit && error.index > limit / 2) {
+      line = `...${line.slice(error.index - limit / 2)}`;
+    }
+    if (line.length > limit) {
+      line = `${line.slice(0, limit - 3)}...`;
+    }
+
+    // A substring can keep the entire task log alive until endCommand.
+    return Buffer.from(line)
+      .toString()
+      .replace(/\p{Cc}/gu, ' ');
   }
 }

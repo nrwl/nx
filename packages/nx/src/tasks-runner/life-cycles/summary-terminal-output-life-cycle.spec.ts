@@ -1,3 +1,4 @@
+import { EOL } from 'node:os';
 import { stripVTControlCharacters } from 'util';
 import { Task } from '../../config/task-graph';
 import type { TaskResult } from '../life-cycle';
@@ -110,6 +111,70 @@ describe('SummaryTerminalOutputLifeCycle', () => {
     expect(out).not.toContain('a body');
   });
 
+  it('shows only the first compiler error above each failed task log', () => {
+    const a = makeTask('a', 'typecheck');
+    const b = makeTask('b', 'build');
+    const lifeCycle = new SummaryTerminalOutputLifeCycle([a, b]);
+    const first =
+      'src/a.ts(3,5): error TS7030: Not all code paths return a value.';
+    const pretty =
+      '\x1b[96msrc/b.ts\x1b[0m:\x1b[93m7\x1b[0m:9 - \x1b[91merror\x1b[0m \x1b[90mTS2304:\x1b[0m Cannot find name x.';
+
+    const out = captureOutput(() => {
+      lifeCycle.endTasks([
+        result(a, 'failure', `building\r\n${first}\r\nerror TS5000: later`),
+        result(b, 'failure', `${pretty}\n7   return x;\n           ~`),
+      ]);
+      lifeCycle.endCommand();
+    });
+
+    expect(out).toContain(
+      `${first}${EOL}  full log: /cache/terminalOutputs/hash-a`
+    );
+    expect(out).toContain(
+      `src/b.ts:7:9 - error TS2304: Cannot find name x.${EOL}  full log: /cache/terminalOutputs/hash-b`
+    );
+    expect(out).not.toMatch(/building|TS5000|return x/);
+  });
+
+  it('keeps the source location when shortening a long path', () => {
+    const task = makeTask('a');
+    const lifeCycle = new SummaryTerminalOutputLifeCycle([task]);
+    const error = 'src/main.c:8:2: error: expected expression';
+    const path = 'very/long/path/'.repeat(40);
+
+    const out = captureOutput(() => {
+      lifeCycle.endTasks([
+        result(task, 'failure', `error: command failed\n${path}${error}`),
+      ]);
+      lifeCycle.endCommand();
+    });
+
+    expect(out).toContain(error);
+    expect(out).not.toContain(path);
+    expect(out).not.toContain('command failed');
+  });
+
+  it('bounds a long compiler error without a source location', () => {
+    const task = makeTask('a');
+    const lifeCycle = new SummaryTerminalOutputLifeCycle([task]);
+    const message = `error TS5023: Unknown compiler option ${'x'.repeat(5000)}`;
+
+    const out = captureOutput(() => {
+      lifeCycle.endTasks([result(task, 'failure', message)]);
+      lifeCycle.endCommand();
+    });
+
+    const diagnostic = out
+      .split(/\r?\n/)
+      .find((line) => line.includes('TS5023'));
+    expect(diagnostic?.trim()).toHaveLength(240);
+    expect(diagnostic).toMatch(
+      /error TS5023: Unknown compiler option x+\.\.\.$/
+    );
+    expect(out).toContain('full log: /cache/terminalOutputs/hash-a');
+  });
+
   it('stays a fixed size however loud the failure was', () => {
     const a = makeTask('a');
     const lifeCycle = new SummaryTerminalOutputLifeCycle([a]);
@@ -196,7 +261,6 @@ describe('SummaryTerminalOutputLifeCycle', () => {
 
     expect(out).toContain('Stopped before finishing:');
     expect(out).toContain('full log: /cache/terminalOutputs/hash-a');
-    // Addressed, not reproduced, exactly as a failure is.
     expect(out).not.toContain('how far gradle got');
   });
 
