@@ -41,7 +41,7 @@ impl LifeCycle for Timings {
         }
     }
 
-    fn end_command(&mut self, _now: f64, out: &mut CommandEnd) -> Result<(), String> {
+    fn end_command(&mut self, _now: f64, out: &mut CommandEnd) {
         let mut timings = JsObject::default();
         for (id, start, end) in &self.timings {
             let took = truthy(*end).map_or(JsValue::Null, |end| JsValue::Number(end - start));
@@ -54,7 +54,6 @@ impl LifeCycle for Timings {
             ),
             stderr: false,
         });
-        Ok(())
     }
 }
 
@@ -81,7 +80,7 @@ mod tests {
         timings.end_tasks(&[ended(&b, Some(1_500.0), None)], 0, 2_000.0);
         timings.end_tasks(&[ended(&a, None, Some(4_000.0))], 0, 5_000.0);
         let mut out = CommandEnd::default();
-        timings.end_command(0.0, &mut out).unwrap();
+        timings.end_command(0.0, &mut out);
         assert_eq!(
             out.writes[0].text,
             "Task Execution Timings:\n{\n  \"a:build\": 3000,\n  \"b:build\": 500\n}\n"
@@ -93,7 +92,7 @@ mod tests {
         let mut timings = Timings::default();
         timings.start_tasks(&[&task("a:serve")], 0, 1_000.0);
         let mut out = CommandEnd::default();
-        timings.end_command(0.0, &mut out).unwrap();
+        timings.end_command(0.0, &mut out);
         assert_eq!(
             out.writes[0].text,
             "Task Execution Timings:\n{\n  \"a:serve\": null\n}\n"

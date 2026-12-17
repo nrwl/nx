@@ -126,7 +126,7 @@ impl LifeCycle for RunInformation {
         }
     }
 
-    fn end_command(&mut self, now: f64, out: &mut CommandEnd) -> Result<(), String> {
+    fn end_command(&mut self, now: f64, out: &mut CommandEnd) {
         let json = self.json(iso_string(now)).stringify_pretty();
         if let Err(e) = std::fs::write(&self.path, json)
             && self.verbose
@@ -136,7 +136,6 @@ impl LifeCycle for RunInformation {
                 stderr: true,
             });
         }
-        Ok(())
     }
 }
 
@@ -216,7 +215,7 @@ pub(super) mod tests {
             5_500.0,
         );
         let mut out = CommandEnd::default();
-        info.end_command(6_000.0, &mut out).unwrap();
+        info.end_command(6_000.0, &mut out);
 
         assert!(out.writes.is_empty());
         // `JSON.stringify(runDetails, null, 2)`, from the JS life cycle
@@ -280,13 +279,9 @@ pub(super) mod tests {
     fn prints_a_failed_write_only_when_verbose() {
         let missing = PathBuf::from("/nx-no-such-dir/run.json");
         let mut out = CommandEnd::default();
-        RunInformation::new("nx".into(), missing.clone(), false)
-            .end_command(0.0, &mut out)
-            .unwrap();
+        RunInformation::new("nx".into(), missing.clone(), false).end_command(0.0, &mut out);
         assert!(out.writes.is_empty());
-        RunInformation::new("nx".into(), missing, true)
-            .end_command(0.0, &mut out)
-            .unwrap();
+        RunInformation::new("nx".into(), missing, true).end_command(0.0, &mut out);
         assert!(out.writes[0].stderr && out.writes[0].text.contains("/nx-no-such-dir/run.json"));
     }
 }

@@ -891,14 +891,13 @@ export declare function closeDbConnection(connection: ExternalObject<NxDbConnect
  */
 export declare function closeDbConnections(): void
 
-/** What `endCommand` wrote before a life cycle threw, and what it threw */
+/** What the life cycles' `endCommand` wrote and found */
 export interface CommandEnd {
   writes: Array<LifeCycleWrite>
   /** Set once the telemetry life cycle's turn comes */
   telemetry?: TaskCounts
   /** The flaky tasks' targets, once the history's turn comes */
   flakyTasks?: Array<string>
-  error?: string
 }
 
 export interface ConfigureAiAgentsStatusResponse {

@@ -82,7 +82,15 @@ impl LifeCycle for History {
         }
     }
 
-    fn end_command(&mut self, now: f64, out: &mut CommandEnd) -> Result<(), String> {
+    fn end_command(&mut self, now: f64, out: &mut CommandEnd) {
+        if let Err(e) = self.record(now, out) {
+            out.warn(format!("Could not record the task history: {e}"));
+        }
+    }
+}
+
+impl History {
+    fn record(&mut self, now: f64, out: &mut CommandEnd) -> Result<(), String> {
         // By hash, first seen first, as JS's `taskRuns` map
         let mut runs: Vec<(TaskRun, bool, &str)> = vec![];
         let mut by_hash: HashMap<&str, usize> = HashMap::new();
@@ -198,7 +206,7 @@ mod tests {
         // A task's last result is the one recorded
         history.end_tasks(&[ended(&b, "h-b", 0), ended(&a, "h-a", 0)], 0, 0.0);
         let mut out = CommandEnd::default();
-        history.end_command(9_000.0, &mut out).unwrap();
+        history.end_command(9_000.0, &mut out);
 
         assert_eq!(
             rows(&db),
@@ -220,7 +228,7 @@ mod tests {
         for code in [0, 1] {
             history.end_tasks(&[ended(&a, "h-a", code), ended(&b, "h-b", code)], 0, 0.0);
             let mut out = CommandEnd::default();
-            history.end_command(9_000.0, &mut out).unwrap();
+            history.end_command(9_000.0, &mut out);
             let expected: Vec<String> = match code {
                 0 => vec![],
                 _ => vec!["a:build:prod".into()],
@@ -230,7 +238,7 @@ mod tests {
     }
 
     #[test]
-    fn fails_on_a_task_that_was_never_hashed() {
+    fn warns_of_a_task_that_was_never_hashed() {
         let (mut history, db) = history();
         let a = task("a:build");
         history.end_tasks(
@@ -242,10 +250,12 @@ mod tests {
             0.0,
         );
         let mut out = CommandEnd::default();
+        history.end_command(0.0, &mut out);
         assert_eq!(
-            history.end_command(0.0, &mut out),
-            Err("Task a:build has not been hashed".into())
+            out.writes[0].text,
+            "Could not record the task history: Task a:build has not been hashed\n"
         );
+        assert!(out.writes[0].stderr);
         assert!(rows(&db).is_empty());
     }
 }

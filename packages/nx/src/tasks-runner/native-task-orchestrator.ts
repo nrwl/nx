@@ -518,12 +518,7 @@ export class NativeTaskOrchestrator {
   }
 
   /** What only JS can do of the Rust life cycles' `endCommand` */
-  private finishCommandEnd({
-    writes,
-    telemetry,
-    flakyTasks,
-    error,
-  }: CommandEnd) {
+  private finishCommandEnd({ writes, telemetry, flakyTasks }: CommandEnd) {
     for (const { text, stderr } of writes) {
       (stderr ? process.stderr : process.stdout).write(text);
     }
@@ -551,9 +546,6 @@ export class NativeTaskOrchestrator {
       } else {
         printFlakyTasksMessage(flakyTasks, (target) => target);
       }
-    }
-    if (error) {
-      throw new Error(error);
     }
   }
 

@@ -56,7 +56,6 @@ fn the_rust_life_cycles_hear_each_task_with_the_times_js_gives_it() {
     );
     let end = life_cycles.end_command();
 
-    assert_eq!(end.error, None);
     assert!(
         end.writes[0]
             .text
@@ -252,12 +251,12 @@ fn a_failed_run_still_ends_the_command() {
 }
 
 #[test]
-fn a_throwing_end_command_wins_and_skips_the_rust_end() {
+fn a_throwing_end_command_wins_and_the_rust_end_still_runs() {
     let (ran, heard) = run_command(vec!["init", "endCommand"], None);
     assert_eq!(ran.unwrap_err().to_string(), "endCommand failed");
     assert_eq!(
-        heard.last().map(String::as_str),
-        Some("endCommand "),
+        heard[heard.len() - 2..],
+        ["endCommand ", "end_command"],
         "{heard:?}"
     );
 }
@@ -269,7 +268,7 @@ fn a_throwing_start_command_runs_nothing() {
     assert_eq!(heard, ["startCommand "]);
 }
 
-/// Life cycles whose profiling throws: `NX_PROFILE` lies under a regular file
+/// Life cycles whose profiling fails: `NX_PROFILE` lies under a regular file
 fn throwing_life_cycles(
     dir: &std::path::Path,
 ) -> (crate::native::tasks::life_cycles::LifeCycleSet, String) {
@@ -290,31 +289,29 @@ fn throwing_life_cycles(
 }
 
 #[test]
-fn a_rust_life_cycle_that_throws_stops_the_ones_after_it() {
+fn a_rust_life_cycle_that_fails_warns_and_the_rest_end() {
     let dir = tempfile::tempdir().unwrap();
     let (life_cycles, blocker) = throwing_life_cycles(dir.path());
     life_cycles.start_command();
     let end = life_cycles.end_command();
     assert!(
-        end.error
-            .as_deref()
-            .is_some_and(|e| e.contains(&format!("mkdir '{blocker}'"))),
+        end.writes.iter().any(|w| w.stderr
+            && w.text
+                .starts_with("Could not write the performance profile")
+            && w.text.contains(&format!("mkdir '{blocker}'"))),
         "{:?}",
-        end.error
+        end.writes.iter().map(|w| &w.text).collect::<Vec<_>>()
     );
-    // Telemetry comes after profiling; timings before it
-    assert_eq!(end.telemetry, None);
-    let written: Vec<&str> = end.writes.iter().map(|w| w.text.as_str()).collect();
-    assert_eq!(written, ["Task Execution Timings:\n{}\n"]);
+    // Telemetry comes after profiling
+    assert!(end.telemetry.is_some());
 }
 
 #[test]
-fn a_rust_end_that_throws_wins_over_the_run_s_error() {
+fn a_rust_end_that_fails_leaves_the_run_s_result() {
     let dir = tempfile::tempdir().unwrap();
-    let (life_cycles, blocker) = throwing_life_cycles(dir.path());
-    let (ran, _) = run_command(vec!["init"], Some(life_cycles));
-    let error = ran.unwrap_err().to_string();
-    assert!(error.contains(&format!("mkdir '{blocker}'")), "{error}");
+    let (life_cycles, _) = throwing_life_cycles(dir.path());
+    let (ran, _) = run_command(vec![], Some(life_cycles));
+    ran.unwrap();
 }
 
 #[test]

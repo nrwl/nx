@@ -52,7 +52,7 @@ pub struct TaskCounts {
     pub since_turn: f64,
 }
 
-/// What `endCommand` wrote before a life cycle threw, and what it threw
+/// What the life cycles' `endCommand` wrote and found
 #[napi(object)]
 #[derive(Default)]
 pub struct CommandEnd {
@@ -61,14 +61,21 @@ pub struct CommandEnd {
     pub telemetry: Option<TaskCounts>,
     /// The flaky tasks' targets, once the history's turn comes
     pub flaky_tasks: Option<Vec<String>>,
-    pub error: Option<String>,
+}
+
+impl CommandEnd {
+    /// A life cycle's failure, printed with the rest of its end
+    fn warn(&mut self, message: String) {
+        self.writes.push(LifeCycleWrite {
+            text: format!("{message}\n"),
+            stderr: true,
+        });
+    }
 }
 
 trait LifeCycle: Send {
     fn start_command(&mut self, _now: f64) {}
-    fn end_command(&mut self, _now: f64, _out: &mut CommandEnd) -> Result<(), String> {
-        Ok(())
-    }
+    fn end_command(&mut self, _now: f64, _out: &mut CommandEnd) {}
     fn start_run(&mut self, _graph: &Arc<IndexedTaskGraph>, _parallel: usize) {}
     fn start_tasks(&mut self, _tasks: &[&Task], _group_id: usize, _now: f64) {}
     fn end_tasks(&mut self, _results: &[EndedTask], _group_id: usize, _now: f64) {}
@@ -186,7 +193,6 @@ impl LifeCycleSet {
             .and_then(|p| p.summary(env))
     }
 
-    /// Stops at the first life cycle that throws, as JS's composite does
     pub fn end_command(&self) -> CommandEnd {
         let now = now_ms();
         let mut end = CommandEnd::default();
@@ -194,13 +200,9 @@ impl LifeCycleSet {
         for l in self.lock().iter_mut() {
             let turn = std::time::Instant::now();
             let counted = end.telemetry.is_some();
-            let result = l.end_command(now, &mut end);
+            l.end_command(now, &mut end);
             if !counted && end.telemetry.is_some() {
                 telemetry_turn = Some(turn);
-            }
-            if let Err(e) = result {
-                end.error = Some(e);
-                break;
             }
         }
         if let (Some(counts), Some(turn)) = (end.telemetry.as_mut(), telemetry_turn) {
@@ -254,9 +256,8 @@ pub(super) mod tests {
         fn start_command(&mut self, _now: f64) {
             self.0.lock().unwrap().push("start_command".into());
         }
-        fn end_command(&mut self, _now: f64, _out: &mut CommandEnd) -> Result<(), String> {
+        fn end_command(&mut self, _now: f64, _out: &mut CommandEnd) {
             self.0.lock().unwrap().push("end_command".into());
-            Ok(())
         }
         fn start_run(&mut self, _graph: &Arc<IndexedTaskGraph>, parallel: usize) {
             self.0.lock().unwrap().push(format!("start_run {parallel}"));
@@ -285,36 +286,11 @@ pub(super) mod tests {
         iso_string(ms)
     }
 
-    struct Throws(&'static str);
-
-    impl LifeCycle for Throws {
-        fn end_command(&mut self, _now: f64, out: &mut CommandEnd) -> Result<(), String> {
-            out.writes.push(LifeCycleWrite {
-                text: self.0.into(),
-                stderr: false,
-            });
-            Err(format!("{} threw", self.0))
-        }
-    }
-
-    #[test]
-    fn end_command_stops_at_the_first_life_cycle_that_throws() {
-        let life_cycles = LifeCycleSet(Arc::new(Mutex::new(vec![
-            Box::new(Throws("first")),
-            Box::new(Throws("second")),
-        ])));
-        let end = life_cycles.end_command();
-        assert_eq!(end.error.as_deref(), Some("first threw"));
-        let written: Vec<&str> = end.writes.iter().map(|w| w.text.as_str()).collect();
-        assert_eq!(written, ["first"]);
-    }
-
     struct Sleeps;
 
     impl LifeCycle for Sleeps {
-        fn end_command(&mut self, _now: f64, _out: &mut CommandEnd) -> Result<(), String> {
+        fn end_command(&mut self, _now: f64, _out: &mut CommandEnd) {
             std::thread::sleep(std::time::Duration::from_millis(50));
-            Ok(())
         }
     }
 

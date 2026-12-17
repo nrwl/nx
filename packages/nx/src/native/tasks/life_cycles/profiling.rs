@@ -107,7 +107,15 @@ impl LifeCycle for Profiling {
         }
     }
 
-    fn end_command(&mut self, _now: f64, out: &mut CommandEnd) -> Result<(), String> {
+    fn end_command(&mut self, _now: f64, out: &mut CommandEnd) {
+        if let Err(e) = self.write(out) {
+            out.warn(format!("Could not write the performance profile: {e}"));
+        }
+    }
+}
+
+impl Profiling {
+    fn write(&self, out: &mut CommandEnd) -> Result<(), String> {
         if let Some(dir) = self.file.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{e}, mkdir '{}'", dir.display()))?;
         }
@@ -166,7 +174,7 @@ mod tests {
             4_000.0,
         );
         let mut out = CommandEnd::default();
-        profiling.end_command(0.0, &mut out).unwrap();
+        profiling.end_command(0.0, &mut out);
 
         assert_eq!(
             out.writes[0].text,
@@ -227,13 +235,23 @@ mod tests {
     }
 
     #[test]
-    fn fails_when_it_cannot_write_the_trace() {
+    fn warns_when_it_cannot_write_the_trace() {
         let dir = tempfile::tempdir().unwrap();
         let blocker = dir.path().join("file");
         std::fs::write(&blocker, "").unwrap();
         let mut profiling = Profiling::new(blocker.join("profile.json"));
         let mut out = CommandEnd::default();
-        assert!(profiling.end_command(0.0, &mut out).is_err());
-        assert!(out.writes.is_empty());
+        profiling.end_command(0.0, &mut out);
+        let [write] = &out.writes[..] else {
+            panic!("{} writes", out.writes.len());
+        };
+        assert!(write.stderr);
+        assert!(
+            write
+                .text
+                .starts_with("Could not write the performance profile: "),
+            "{}",
+            write.text
+        );
     }
 }
