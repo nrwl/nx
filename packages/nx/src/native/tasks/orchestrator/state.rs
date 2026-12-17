@@ -96,20 +96,10 @@ pub(super) type SharedUnit = Shared<LocalBoxFuture<'static, ()>>;
 
 #[derive(Default)]
 pub(super) struct State {
-    pub(super) completed: HashMap<TaskIdx, TaskStatus>,
-    pub(super) completed_order: Vec<TaskIdx>,
-    /// Each task's start and end, as its JS `Task` carries them
-    pub(super) times: HashMap<TaskIdx, (Option<f64>, Option<f64>)>,
-    /// Tasks a batch worker reported times for, until `endTasks` hands JS `times`
-    pub(super) reported_times: HashSet<TaskIdx>,
-    /// Tasks Rust stopped, until `endTasks` hands JS their `times`' end
-    pub(super) stopped_at: HashSet<TaskIdx>,
     /// When the loops started and finished, for JS's `task-execution` measure
     pub(super) execution: (Option<Instant>, Option<Instant>),
     pub(super) bailed: bool,
     pub(super) stop_requested: bool,
-    /// Finished tasks whose `endTasks` is in flight with `postRunSteps`
-    pub(super) ending: HashSet<TaskIdx>,
     pub(super) registered_invocations: HashSet<TaskIdx>,
     pub(super) cleanup: Option<Shared<LocalBoxFuture<'static, Result<(), String>>>>,
 }

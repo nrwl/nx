@@ -62,7 +62,6 @@ impl Orchestrator {
     /// Scheduled tasks with no hash yet whose dependencies have all completed
     pub(super) fn batch_hashable_tasks(&self) -> Vec<TaskIdx> {
         let schedule = self.schedule.borrow();
-        let st = self.state.borrow();
         schedule
             .scheduled_tasks()
             .iter()
@@ -73,7 +72,7 @@ impl Orchestrator {
                     && self
                         .graph
                         .deps(t, EdgeKind::Dependency)
-                        .all(|d| st.completed.contains_key(&d))
+                        .all(|d| self.results.is_completed(d))
             })
             .collect()
     }

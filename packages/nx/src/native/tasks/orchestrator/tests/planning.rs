@@ -1184,11 +1184,11 @@ fn a_server_whose_ready_when_rust_cannot_read_fails_with_why() {
         let slowest = o.task_idx("slowest").unwrap();
         assert!(
             matches!(
-                o.state.borrow_mut().completed.get(&slowest),
+                o.results.state().completed.get(&slowest),
                 Some(TaskStatus::Skipped)
             ),
             "{:?}",
-            o.state.borrow_mut().completed
+            o.results.state().completed
         );
     }
 }
