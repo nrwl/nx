@@ -1,5 +1,3 @@
-pub mod ready_when;
-
 use once_cell::sync::OnceCell;
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -17,7 +15,6 @@ use rustls::pki_types::pem::PemObject;
 use tokio::net::TcpStream;
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
-use vte::{Parser, Perform};
 
 #[cfg(unix)]
 use crate::native::pseudo_terminal::process_killer::kill_process_group_and_strays;
@@ -559,107 +556,10 @@ fn kill_command(shell_pid: i32) {
     kill_process_tree_internal(shell_pid, Some("SIGKILL"));
 }
 
-/// Done once every pattern has appeared in the fed output, in any order, even
-/// split across chunks or interleaved with terminal control sequences.
-#[napi]
-pub struct LogMatcher {
-    pending: Vec<String>,
-    parser: Parser,
-    visible: Visible,
-}
-
-// What a terminal would show: printable characters and C0 controls. Escape
-// sequences of every family reach the other callbacks and are dropped.
-#[derive(Default)]
-struct Visible(String);
-
-impl Perform for Visible {
-    fn print(&mut self, c: char) {
-        self.0.push(c);
-    }
-
-    fn execute(&mut self, byte: u8) {
-        self.0.push(byte as char);
-    }
-}
-
-#[napi]
-impl LogMatcher {
-    #[napi(constructor)]
-    pub fn new(patterns: Vec<String>) -> Self {
-        Self {
-            pending: patterns,
-            parser: Parser::new(),
-            visible: Visible::default(),
-        }
-    }
-
-    #[napi]
-    pub fn feed(&mut self, chunk: String) -> bool {
-        self.parser.advance(&mut self.visible, chunk.as_bytes());
-        let tail = &mut self.visible.0;
-        self.pending
-            .retain(|pattern| !tail.contains(pattern.as_str()));
-        let keep = self
-            .pending
-            .iter()
-            .map(|pattern| pattern.len().saturating_sub(1))
-            .max()
-            .unwrap_or(0);
-        let start = tail.ceil_char_boundary(tail.len().saturating_sub(keep));
-        tail.drain(..start);
-        self.pending.is_empty()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::net::TcpListener;
-
-    #[test]
-    fn log_matcher_needs_every_pattern_in_any_order() {
-        let mut matcher = LogMatcher::new(vec!["ready".into(), "listening".into()]);
-        assert!(!matcher.feed("starting...".into()));
-        assert!(!matcher.feed("server listening on 3000".into()));
-        assert!(matcher.feed("ready".into()));
-    }
-
-    #[test]
-    fn log_matcher_ignores_control_sequences_and_keeps_char_boundaries() {
-        let mut matcher = LogMatcher::new(vec!["ready".into()]);
-        assert!(matcher.feed("\x1b[32mrea\x1b[0mdy".into()));
-        let mut matcher = LogMatcher::new(vec!["ready".into()]);
-        assert!(!matcher.feed("rea\x1b[".into()));
-        assert!(matcher.feed("32mdy".into()));
-        let mut matcher = LogMatcher::new(vec!["ready".into()]);
-        assert!(!matcher.feed("rea\x1b".into()));
-        assert!(matcher.feed("[0mdy".into()));
-        let mut matcher = LogMatcher::new(vec!["éready".into()]);
-        assert!(!matcher.feed("éééa".into()));
-        assert!(matcher.feed("éready".into()));
-    }
-
-    #[test]
-    fn log_matcher_ignores_control_strings() {
-        // A title or hyperlink payload is not visible text
-        let mut matcher = LogMatcher::new(vec!["ready".into()]);
-        assert!(!matcher.feed("\x1b]0;ready\x07".into()));
-        assert!(!matcher.feed("\x1b]8;;http://ready\x1b\\".into()));
-        assert!(!matcher.feed("\x1bPready\x1b\\\x1b_ready\x1b\\".into()));
-        assert!(matcher.feed("ready".into()));
-        // A marker split by a control string is still one word
-        let mut matcher = LogMatcher::new(vec!["ready".into()]);
-        assert!(matcher.feed("rea\x1b]0;title\x07dy".into()));
-        let mut matcher = LogMatcher::new(vec!["ready".into()]);
-        assert!(matcher.feed("rea\x1b]8;;http://x\x1b\\dy".into()));
-        // Split opener, split payload and a split ST terminator
-        let mut matcher = LogMatcher::new(vec!["ready".into()]);
-        assert!(!matcher.feed("rea\x1b".into()));
-        assert!(!matcher.feed("]0;ti".into()));
-        assert!(!matcher.feed("tle\x1b".into()));
-        assert!(matcher.feed("\\dy".into()));
-    }
 
     fn probe(config: ReadinessProbeConfig) -> ReadinessProbe {
         ReadinessProbe::new(config, std::env::temp_dir().to_string_lossy().to_string()).unwrap()
@@ -932,13 +832,6 @@ mod tests {
         assert!(!marker.exists());
     }
 
-    #[test]
-    fn log_matcher_keeps_only_what_a_split_pattern_needs() {
-        let mut matcher = LogMatcher::new(vec!["ready".into(), "listening".into()]);
-        assert!(!matcher.feed("x".repeat(10_000)));
-        assert!(matcher.visible.0.len() < "listening".len());
-    }
-
     #[tokio::test]
     async fn cancel_interrupts_an_attempt_that_never_answers() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1075,7 +968,7 @@ mod tests {
                 .args([
                     "--ignored",
                     "--exact",
-                    "native::tasks::readiness::tests::url_wait_with_env_proxy",
+                    "native::tasks::orchestrator::continuous::readiness::probes::tests::url_wait_with_env_proxy",
                 ])
                 .env("READINESS_TEST_URL", "http://app.example.invalid:8080/")
                 .env("HTTP_PROXY", &proxy)
@@ -1123,10 +1016,8 @@ mod tests {
     fn tls_server(served: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> SocketAddr {
         use rustls::pki_types::PrivateKeyDer;
         use std::io::Write;
-        let cert = CertificateDer::from_pem_slice(include_bytes!("readiness/fixtures/server.pem"))
-            .unwrap();
-        let key =
-            PrivateKeyDer::from_pem_slice(include_bytes!("readiness/fixtures/server.key")).unwrap();
+        let cert = CertificateDer::from_pem_slice(include_bytes!("fixtures/server.pem")).unwrap();
+        let key = PrivateKeyDer::from_pem_slice(include_bytes!("fixtures/server.key")).unwrap();
         let config = std::sync::Arc::new(
             rustls::ServerConfig::builder_with_provider(std::sync::Arc::new(
                 rustls::crypto::ring::default_provider(),
@@ -1185,7 +1076,7 @@ mod tests {
         let proxy = connect_proxy(tls_server(served.clone()));
         let ca = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/src/native/tasks/readiness/fixtures/ca.pem"
+            "/src/native/tasks/orchestrator/continuous/readiness/fixtures/ca.pem"
         );
         for trusted in [false, true] {
             let before = served.load(Ordering::SeqCst);
@@ -1194,7 +1085,7 @@ mod tests {
                 .args([
                     "--ignored",
                     "--exact",
-                    "native::tasks::readiness::tests::url_wait_with_env_proxy",
+                    "native::tasks::orchestrator::continuous::readiness::probes::tests::url_wait_with_env_proxy",
                 ])
                 .env("READINESS_TEST_URL", "https://app.example.invalid/")
                 .env("HTTPS_PROXY", &proxy)
@@ -1215,10 +1106,10 @@ mod tests {
     #[test]
     fn extra_roots_stop_at_malformed_pem_and_skip_unusable_certificates() {
         let dir = tempfile::tempdir().unwrap();
-        let ca = include_str!("readiness/fixtures/ca.pem");
-        let server = include_str!("readiness/fixtures/server.pem");
-        let key = include_str!("readiness/fixtures/server.key");
-        let critical_policy_ca = include_str!("readiness/fixtures/critical-policy-ca.pem");
+        let ca = include_str!("fixtures/ca.pem");
+        let server = include_str!("fixtures/server.pem");
+        let key = include_str!("fixtures/server.key");
+        let critical_policy_ca = include_str!("fixtures/critical-policy-ca.pem");
         let bad_base64 = "-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n";
         let not_a_certificate = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
         for (name, content, kept) in [
@@ -1255,7 +1146,7 @@ mod tests {
             .args([
                 "--ignored",
                 "--exact",
-                "native::tasks::readiness::tests::cold_url_wait",
+                "native::tasks::orchestrator::continuous::readiness::probes::tests::cold_url_wait",
             ])
             .status()
             .unwrap();

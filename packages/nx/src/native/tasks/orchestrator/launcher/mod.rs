@@ -29,9 +29,9 @@ use crate::native::pseudo_terminal::pseudo_terminal::{
     PseudoTerminal, PseudoTerminalOptions, PtyOutput,
 };
 use crate::native::pseudo_terminal::utf8_carry::Utf8Carry;
-use crate::native::tasks::readiness::LogMatcher;
 use crate::native::terminal;
 use crate::native::tui::lifecycle::AppLifeCycle;
+use log_matcher::LogMatcher;
 
 use super::TaskStatic;
 use super::caching::{LocalCache, logger_warn};
@@ -47,6 +47,7 @@ use nx_dotenv::DotEnvFiles;
 
 mod batch_worker;
 pub use batch_worker::BatchWorker;
+mod log_matcher;
 mod parallel;
 mod planning;
 use nx_child_process::{node_fork, plain_child};

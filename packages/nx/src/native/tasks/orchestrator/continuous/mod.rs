@@ -15,18 +15,18 @@ use tokio_util::sync::CancellationToken;
 use crate::native::tasks::executor_options::{
     CombineError, ExecutorOptions, combine_options_for_executor,
 };
-use crate::native::tasks::readiness::ReadinessProbe;
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 use nx_js_value::JsValue;
+use readiness::probes::ReadinessProbe;
 
 use super::host::{JsHandle, TaskResult, TaskStatus, TuiTaskStatus};
 use super::launcher::{Forwarded, PlannedLaunch, PreparedLaunch, SpawnedTask};
 use crate::native::tasks::graph::{EdgeKind, TaskIdx};
-use crate::native::tasks::readiness::ready_when::{
+use napi::Either;
+use readiness::ready_when::{
     self, DEFAULT_READY_TIMEOUT, NormalizeError, NormalizedReadyWhen, ReadyCheck, ReadyWhenConfig,
     ReadyWhenData,
 };
-use napi::Either;
 use ready_signal::{ReadySignal, ReadySignalServer};
 
 use super::command_planning;
@@ -35,7 +35,7 @@ use super::{Orchestrator, ProcessEnv, SharedUnit, logger_warn};
 
 /// Exit codes of a task ended by SIGHUP, SIGINT, SIGQUIT or SIGTERM
 mod launch;
-mod readiness;
+pub(super) mod readiness;
 pub(super) mod ready_signal;
 
 const EXPECTED_TERMINATION_SIGNALS: [i32; 4] = [129, 130, 131, 143];

@@ -13,7 +13,6 @@
 
 mod read;
 mod startup_host;
-pub(in crate::native::tasks) mod tokens;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -21,12 +20,14 @@ use std::fmt;
 
 use serde_json::Value;
 
-use crate::native::tasks::readiness::ReadinessProbeConfig;
+use super::probes::ReadinessProbeConfig;
+use crate::native::tasks::orchestrator::command_planning::tokens::{
+    Scope, TokenError, parse_tokens, render_tokens,
+};
 use crate::native::tui::utils::format_duration;
 use nx_js_value::number_to_string;
 use read::{read_env, read_path};
 pub use startup_host::resolve_startup_host;
-use tokens::{Scope, TokenError, parse_tokens, render_tokens};
 
 pub const DEFAULT_READY_TIMEOUT: u32 = 600_000;
 // Node timers take at most a signed 32-bit count of milliseconds
@@ -298,11 +299,11 @@ pub struct ReadyWhenWait {
     pub description: String,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotReadyReason {
     Exited,
     WasStopped,
-    Failed,
 }
 
 pub fn resolve(
@@ -517,16 +518,17 @@ pub fn timeout_message(task_id: &str, timeout_ms: u32, description: &str) -> Str
     )
 }
 
+#[cfg(test)]
 /// `notReadyError`'s message
 pub fn not_ready_message(task_id: &str, reason: NotReadyReason) -> String {
     let reason = match reason {
         NotReadyReason::Exited => "exited",
         NotReadyReason::WasStopped => "was stopped",
-        NotReadyReason::Failed => "failed",
     };
     format!("Task \"{task_id}\" {reason} before it became ready.")
 }
 
+#[cfg(test)]
 /// `ProducerFailedError`'s message: the row carries only the status
 pub fn producer_failed_message(task_id: &str) -> String {
     format!("Task \"{task_id}\" failed its readiness check in the process that started it.")

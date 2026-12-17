@@ -34,6 +34,7 @@ use crate::native::ultracache::UltracacheConfigurations;
 use crate::native::utils::socket_path::forked_process_socket_path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use super::continuous::readiness::ready_when::{self, ReadyWhen, ReadyWhenConfig};
 use super::host::{Display, Host, JsHandle, OrchestratorTaskResult};
 use super::output::dynamic::{DynamicOutput, DynamicOutputOptions, DynamicTask};
 use super::output::static_output::{TerminalOutput, TerminalOutputOptions, TerminalTask};
@@ -49,7 +50,6 @@ use crate::native::tasks::hashing::task_hashing::{DaemonHasher, NativeHasher, Ta
 use crate::native::tasks::life_cycles::{
     CommandEnd, LifeCycleSet, LifeCyclesOptions, PerformanceEnv, PerformanceSummary,
 };
-use crate::native::tasks::readiness::ready_when::{self, ReadyWhen, ReadyWhenConfig};
 use crate::native::tasks::running_tasks_service::RunningTasksService;
 use crate::native::tasks::task_history::NxTaskHistory;
 use crate::native::terminal;

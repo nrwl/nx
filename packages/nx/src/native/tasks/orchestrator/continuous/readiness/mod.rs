@@ -2,6 +2,9 @@
 
 use super::*;
 
+pub mod probes;
+pub mod ready_when;
+
 impl Orchestrator {
     /// `waitForReadyDependencies`
     pub(in crate::native::tasks::orchestrator) async fn wait_for_ready_dependencies(
