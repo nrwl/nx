@@ -1,20 +1,60 @@
 //! Port of `applyFromCacheOrRunBatch` and its waves. `batch_worker` runs the
 //! worker, and `batch_output` renders what it reports.
 
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use futures::FutureExt;
 use futures::future::LocalBoxFuture;
 
-use super::Orchestrator;
 use super::host::{TaskResult, TaskStatus};
 use super::output::Entry;
+use super::{Orchestrator, SharedUnit};
 use crate::native::tasks::batch_graph::BatchGraph;
 use crate::native::tasks::graph::TaskIdx;
 
 pub(super) mod output;
 use crate::native::tui::lifecycle::{BatchInfo, BatchStatus};
+
+#[derive(Default)]
+struct BatchState {
+    /// `batchOutputAvailable`'s calls, made once the run ends
+    logs: Vec<(String, String)>,
+    /// Resolves once the batch the coordinator is running has reported
+    running: Option<SharedUnit>,
+    /// Folds rendered for each batch id, which labels a re-run's fold
+    fold_renders: HashMap<String, usize>,
+}
+
+#[derive(Default)]
+pub(super) struct Batches(RefCell<BatchState>);
+
+impl Batches {
+    pub(super) fn set_running(&self, running: Option<SharedUnit>) {
+        self.0.borrow_mut().running = running;
+    }
+
+    pub(super) fn running(&self) -> Option<SharedUnit> {
+        self.0.borrow().running.clone()
+    }
+
+    pub(super) fn add_log(&self, batch_id: String, path: String) {
+        self.0.borrow_mut().logs.push((batch_id, path));
+    }
+
+    pub(super) fn take_logs(&self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.0.borrow_mut().logs)
+    }
+
+    /// How many folds `batch_id` has rendered, counting this one
+    pub(super) fn next_fold_render(&self, batch_id: &str) -> usize {
+        let mut st = self.0.borrow_mut();
+        let renders = st.fold_renders.entry(batch_id.to_string()).or_default();
+        *renders += 1;
+        *renders
+    }
+}
 
 /// What a wave restores from the cache and what it leaves to run
 struct CachedWave {

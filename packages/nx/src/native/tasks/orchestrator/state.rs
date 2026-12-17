@@ -106,7 +106,6 @@ pub(super) struct State {
     pub(super) reported_times: HashSet<TaskIdx>,
     /// Tasks Rust stopped, until `endTasks` hands JS their `times`' end
     pub(super) stopped_at: HashSet<TaskIdx>,
-    pub(super) batches: BatchState,
     pub(super) groups: Vec<bool>,
     pub(super) overflow_group_start: usize,
     /// Tasks whose terminal output file this run wrote
@@ -125,14 +124,4 @@ pub(super) struct State {
     pub(super) remote: Option<Remote>,
     /// Files the cache wrote for each task, until the daemon records them
     pub(super) output_files: HashMap<TaskIdx, Vec<OutputFile>>,
-}
-
-#[derive(Default)]
-pub(super) struct BatchState {
-    /// `batchOutputAvailable`'s calls, made once the run ends
-    pub(super) batch_logs: Vec<(String, String)>,
-    /// Resolves once the batch the coordinator is running has reported
-    pub(super) running_batch: Option<SharedUnit>,
-    /// Folds rendered for each batch id, which labels a re-run's fold
-    pub(super) batch_fold_renders: HashMap<String, usize>,
 }
