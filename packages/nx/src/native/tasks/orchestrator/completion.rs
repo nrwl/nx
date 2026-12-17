@@ -158,7 +158,7 @@ impl Orchestrator {
                 let t = self.graph.idx(&r.task_id).expect("result of a graph task");
                 let files = st.output_files.remove(&t);
                 if recorded(r) {
-                    let Some(hash) = st.hashes[t].clone() else {
+                    let Some(hash) = self.hashes.get(t) else {
                         anyhow::bail!("Task {} has not been hashed", r.task_id);
                     };
                     record.push(TaskOutputs {
@@ -275,7 +275,7 @@ impl Orchestrator {
             for r in results {
                 let t = self.graph.idx(&r.task_id).expect("result of a graph task");
                 // A task that failed before it was hashed has no path to write to
-                let (Some(output), Some(hash)) = (&r.terminal_output, st.hashes[t].clone()) else {
+                let (Some(output), Some(hash)) = (&r.terminal_output, self.hashes.get(t)) else {
                     continue;
                 };
                 if r.status == TaskStatus::Skipped

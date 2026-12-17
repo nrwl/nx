@@ -27,6 +27,7 @@ pub struct Orchestrator {
     pub(super) schedule: RefCell<TasksSchedule>,
     pub(super) launcher: Rc<TaskLauncher>,
     pub(super) continuous: ContinuousTasks,
+    pub(super) hashes: TaskHashes,
     pub(super) state: RefCell<State>,
     wake: Notify,
     pub(super) stop: Notify,
@@ -117,10 +118,8 @@ impl Orchestrator {
                 Self::spawner(this.clone()),
             )),
             host,
-            state: RefCell::new(State {
-                hashes: graph.tasks().map(|t| t.hash.clone()).collect(),
-                ..Default::default()
-            }),
+            hashes: TaskHashes::new(graph.tasks().map(|t| t.hash.clone()).collect()),
+            state: RefCell::default(),
             schedule: RefCell::new(schedule),
             continuous,
             graph,
@@ -163,11 +162,11 @@ impl Orchestrator {
     }
 
     pub fn set_hash(&self, idx: TaskIdx, hash: Option<String>) {
-        self.state.borrow_mut().hashes[idx] = hash;
+        self.hashes.set(idx, hash);
     }
 
     pub(super) fn hash(&self, idx: TaskIdx) -> Option<String> {
-        self.state.borrow().hashes[idx].clone()
+        self.hashes.get(idx)
     }
 
     pub(super) fn is_completed(&self, idx: TaskIdx) -> bool {
@@ -535,10 +534,7 @@ impl Orchestrator {
             // 1. Hash before processing, so the cache lookup below sees hashes
             let unhashed = self.batch_hashable_tasks();
             if !unhashed.is_empty() {
-                self.state
-                    .borrow_mut()
-                    .hash_requested
-                    .extend(unhashed.iter().copied());
+                self.hashes.request(&unhashed);
                 self.hash_tasks(&unhashed, false).await?;
             }
 
@@ -697,12 +693,11 @@ impl Orchestrator {
 
     pub fn process_tasks(self: &Rc<Self>, tasks: &[TaskIdx]) {
         let pending: Vec<TaskIdx> = {
-            let st = self.state.borrow();
             let mut seen = HashSet::new();
             tasks
                 .iter()
                 .copied()
-                .filter(|t| !st.processed.contains_key(t) && seen.insert(*t))
+                .filter(|&t| !self.hashes.is_processed(t) && seen.insert(t))
                 .collect()
         };
         if pending.is_empty() {
@@ -720,27 +715,21 @@ impl Orchestrator {
                 .copied()
                 .filter(|&t| this.task_env(t).is_ok())
                 .collect();
-            let unhashed: Vec<TaskIdx> = {
-                let st = this.state.borrow();
-                ready
-                    .iter()
-                    .copied()
-                    .filter(|&t| st.hashes[t].is_none())
-                    .collect()
-            };
+            let unhashed: Vec<TaskIdx> = ready
+                .iter()
+                .copied()
+                .filter(|&t| !this.hashes.is_hashed(t))
+                .collect();
             let mut failed: HashMap<TaskIdx, String> = HashMap::new();
             if !unhashed.is_empty()
                 && let Err(e) = this.hash_tasks(&unhashed, false).await
             {
                 // As JS's `processTask`, each task hashes alone once the group fails
-                let retry: Vec<TaskIdx> = {
-                    let st = this.state.borrow();
-                    unhashed
-                        .iter()
-                        .copied()
-                        .filter(|&t| st.hashes[t].is_none())
-                        .collect()
-                };
+                let retry: Vec<TaskIdx> = unhashed
+                    .iter()
+                    .copied()
+                    .filter(|&t| !this.hashes.is_hashed(t))
+                    .collect();
                 if let [t] = retry[..] {
                     failed.insert(t, e.to_string());
                 } else {
@@ -780,13 +769,13 @@ impl Orchestrator {
                 }
                 Ok(this.hash(idx))
             });
-            self.state.borrow_mut().processed.insert(idx, processed);
+            self.hashes.set_processed(idx, processed);
         }
     }
 
     /// Awaits a task's `processTask`, if it was processed
     pub(super) async fn processed(&self, idx: TaskIdx) -> anyhow::Result<()> {
-        let processed = self.state.borrow().processed.get(&idx).cloned();
+        let processed = self.hashes.processed(idx);
         if let Some(processed) = processed {
             processed.await.map_err(|e| anyhow!(e))?;
         }
