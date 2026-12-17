@@ -885,14 +885,19 @@ export class NativeTaskOrchestrator {
         this.task(taskId).endTime ??= endedAt;
       }
       if (end.length > 0) {
-        await this.handlers.endTasks({
-          results: end.map((r) => ({
-            ...r,
-            terminalOutput: outputs.get(r.taskId),
-          })),
-          times,
-          groupId,
-        });
+        try {
+          await this.handlers.endTasks({
+            results: end.map((r) => ({
+              ...r,
+              terminalOutput: outputs.get(r.taskId),
+            })),
+            times,
+            groupId,
+          });
+        } catch (e) {
+          // Rust warns of it, as of a throwing `endTasks` call; the rest fails the run
+          return { endTasksError: String(e) };
+        }
       }
     },
 

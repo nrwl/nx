@@ -1013,7 +1013,12 @@ impl Host for FakeHost {
                     self.log
                         .borrow_mut()
                         .push(format!("postRunSteps-done {}", ids.join(",")));
-                    Value::Null
+                    match bad("end-bad") {
+                        Some(id) => {
+                            json!({ "endTasksError": format!("Error: Ending {id} failed") })
+                        }
+                        None => Value::Null,
+                    }
                 }
                 _ => Value::Null,
             })

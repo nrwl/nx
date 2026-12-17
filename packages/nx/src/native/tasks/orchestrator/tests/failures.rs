@@ -37,14 +37,53 @@ fn a_run_ends_whichever_host_call_fails() {
         .filter(|kind| !ends(vec![Box::leak(kind.clone().into_boxed_str())]).1)
         .collect();
     assert!(hung.is_empty(), "{hung:?}");
-    eprintln!(
-        "KINDS {:?}",
-        host.calls
-            .borrow()
-            .iter()
-            .map(|(k, _)| k.clone())
-            .collect::<BTreeSet<_>>()
+}
+
+#[test]
+fn a_post_run_steps_that_throws_fails_the_run_once_its_tasks_completed() {
+    let host = FakeHost {
+        failing_calls: vec!["postRunSteps"],
+        ..Default::default()
+    };
+    let (_host, o) = orchestrator(host, Arc::default(), true, false, &[("a", NONE)], 1, false);
+    let ran = block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), o.run())
+            .await
+            .expect("the run ends")
+    });
+    assert_eq!(
+        ran.err().expect("the run fails").to_string(),
+        "postRunSteps failed"
     );
+    assert_eq!(
+        o.runs.status(o.task_idx("a").unwrap()),
+        Some(TaskStatus::Success)
+    );
+}
+
+#[test]
+fn an_end_tasks_that_throws_inside_post_run_steps_warns_and_the_run_goes_on() {
+    let traced = Traced::default();
+    let _guard = traced.capture();
+    let (host, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        true,
+        false,
+        &[("end-bad", NONE), ("after", &["end-bad"])],
+        1,
+        false,
+    );
+    block_on(o.run()).unwrap();
+    let messages = traced.messages();
+    let warned = messages
+        .windows(3)
+        .any(|w| w == ["endTasks failed", "", "Error: Ending end-bad failed"]);
+    assert!(warned, "{messages:?}");
+    let status = |id: &str| o.runs.status(o.task_idx(id).unwrap());
+    assert_eq!(status("end-bad"), Some(TaskStatus::Success));
+    assert_eq!(status("after"), Some(TaskStatus::Success));
+    drop(host);
 }
 
 #[test]

@@ -279,6 +279,12 @@ pub struct BatchEnd {
     pub captured_output_path: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PostRunReply {
+    end_tasks_error: Option<String>,
+}
+
 fn warn_on_failure(kind: &str, result: anyhow::Result<()>) {
     if let Err(e) = result {
         tracing::warn!("{kind} failed\n\n{e:#}");
@@ -350,11 +356,16 @@ impl HostCalls<'_> {
     }
 
     /// `postRunSteps`: prints `print`'s outputs, stamps end times, then fires
-    /// `endTasks` for `end`
+    /// `endTasks` for `end`. A throw fails the run; its `endTasks`' only warns
     pub async fn post_run_steps(&self, steps: &PostRun<'_>) -> anyhow::Result<()> {
-        self.notify("postRunSteps", serde_json::to_value(steps)?)
-            .await?;
-        self.set_task_statuses(steps.statuses).await
+        let reply: anyhow::Result<Option<PostRunReply>> = self
+            .call("postRunSteps", serde_json::to_value(steps)?)
+            .await;
+        self.set_task_statuses(steps.statuses).await?;
+        if let Some(e) = reply?.and_then(|reply| reply.end_tasks_error) {
+            warn_on_failure("endTasks", Err(anyhow::anyhow!(e)));
+        }
+        Ok(())
     }
 
     /// `preRunSteps`: stamps `task.startTime` and fires `startTasks`
