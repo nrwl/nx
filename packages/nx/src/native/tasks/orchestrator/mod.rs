@@ -46,6 +46,7 @@ use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate};
 use crate::native::tasks::types::Task;
 use crate::native::workspace::outputs_tracking::{OutputFile, TaskOutputs};
 use anyhow::anyhow;
+use batch::Batches;
 use caching::*;
 pub use caching::{
     LocalCache, OutputsDaemon, RemoteCache, RemoteCacheSource, db_cache_enabled, logger_warn,

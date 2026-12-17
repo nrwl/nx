@@ -29,6 +29,7 @@ pub struct Orchestrator {
     pub(super) continuous: ContinuousTasks,
     pub(super) hashes: TaskHashes,
     pub(super) workers: Workers,
+    pub(super) batches: Batches,
     pub(super) state: RefCell<State>,
     wake: Notify,
     pub(super) stop: Notify,
@@ -120,6 +121,7 @@ impl Orchestrator {
             )),
             host,
             workers: Workers::default(),
+            batches: Batches::default(),
             hashes: TaskHashes::new(graph.tasks().map(|t| t.hash.clone()).collect()),
             state: RefCell::default(),
             schedule: RefCell::new(schedule),
@@ -274,7 +276,7 @@ impl Orchestrator {
 
     /// Resolves once an in-flight batch has reported its results
     pub async fn running_batch_done(&self) {
-        let batch = self.state.borrow().batches.running_batch.clone();
+        let batch = self.batches.running();
         if let Some(batch) = batch {
             batch.await;
         }
@@ -295,7 +297,7 @@ impl Orchestrator {
 
     /// Each batch log `batchOutputAvailable` hears of: its batch and path
     pub fn take_batch_logs(&self) -> Vec<(String, String)> {
-        std::mem::take(&mut self.state.borrow_mut().batches.batch_logs)
+        self.batches.take_logs()
     }
 
     /// JS's `startCommand`, init, the loops until done or stopped, cleanup,
@@ -554,11 +556,11 @@ impl Orchestrator {
             if let Some(batch) = batch {
                 let group_id = self.close_group();
                 let (batch_done, running_batch) = gate();
-                self.state.borrow_mut().batches.running_batch = Some(running_batch);
+                self.batches.set_running(Some(running_batch));
                 let result = self
                     .apply_from_cache_or_run_batch(do_not_skip_cache, batch, group_id)
                     .await;
-                self.state.borrow_mut().batches.running_batch = None;
+                self.batches.set_running(None);
                 drop(batch_done);
                 self.open_group(group_id);
                 result?;

@@ -366,16 +366,7 @@ impl Orchestrator {
         trailer: Option<&'a str>,
         redirect_lines: bool,
     ) -> BatchFold<'a> {
-        let renders = {
-            let mut st = self.state.borrow_mut();
-            let renders = st
-                .batches
-                .batch_fold_renders
-                .entry(batch.id.clone())
-                .or_default();
-            *renders += 1;
-            *renders
-        };
+        let renders = self.batches.next_fold_render(&batch.id);
         let any = |status| results.iter().any(|r| r.status == status);
         let worst = [
             TaskStatus::Failure,
@@ -423,11 +414,7 @@ impl Orchestrator {
         if std::fs::metadata(path).map_or(true, |m| m.len() == 0) {
             return Ok(false);
         }
-        self.state
-            .borrow_mut()
-            .batches
-            .batch_logs
-            .push((batch.id.clone(), path.to_string()));
+        self.batches.add_log(batch.id.clone(), path.to_string());
         Ok(true)
     }
 }
