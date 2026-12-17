@@ -8,22 +8,56 @@ impl Orchestrator {
         tasks: &[TaskIdx],
         group_id: usize,
     ) -> anyhow::Result<()> {
-        let now = self.start_life_cycle_tasks(tasks, group_id);
+        let now = self.start_life_cycle_tasks(tasks, group_id).await;
         self.calls()
             .start_tasks(&self.ids(tasks), group_id, now)
             .await
     }
 
     /// Stamps each task's start, as the host's `startTasks` does, and tells
-    /// the Rust life cycles; returns the stamp
-    pub(super) fn start_life_cycle_tasks(&self, tasks: &[TaskIdx], group_id: usize) -> f64 {
+    /// the TUI and the Rust life cycles; returns the stamp
+    pub(super) async fn start_life_cycle_tasks(&self, tasks: &[TaskIdx], group_id: usize) -> f64 {
         let now = now_ms();
         self.runs.stamp_start(tasks, now);
+        let calls = self.calls();
+        if calls.has_tui() {
+            let started = tasks.iter().map(|&t| Task {
+                start_time: Some(now as i64),
+                ..self.graph[t].clone()
+            });
+            calls
+                .tell_tui(Display::TasksStarted(started.collect()))
+                .await;
+        }
         if let Some(life_cycles) = &self.config.life_cycles {
             let started: Vec<&Task> = tasks.iter().map(|&t| &self.graph[t]).collect();
             life_cycles.start_tasks(&started, group_id, now);
         }
         now
+    }
+
+    /// The TUI's `endTasks`, before JS's: `outputs` holds each result's output
+    async fn end_tui_tasks(&self, results: &[TaskResult], outputs: &[TaskResult]) {
+        let calls = self.calls();
+        if !calls.has_tui() || results.is_empty() {
+            return;
+        }
+        let ended = results.iter().map(|r| {
+            let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+            let (start_time, end_time) = self.runs.times(t);
+            let output = outputs.iter().find(|o| o.task_id == r.task_id);
+            LifeCycleTaskResult {
+                task: Task {
+                    start_time: start_time.map(|ms| ms as i64),
+                    end_time: end_time.map(|ms| ms as i64),
+                    ..self.graph[t].clone()
+                },
+                status: r.status.as_str().to_string(),
+                code: r.code,
+                terminal_output: output.and_then(|o| o.terminal_output.clone()),
+            }
+        });
+        calls.tell_tui(Display::TasksEnded(ended.collect())).await;
     }
 
     /// `outputs`: where each result's terminal output is, as JS's `endTasks` gets it
@@ -189,6 +223,18 @@ impl Orchestrator {
         {
             warn_not_stored(results, e);
         }
+        // In the order `postRunSteps` calls JS's hooks
+        let shown = print.iter().map(|p| {
+            let result = results.iter().find(|r| r.task_id == p.task_id);
+            let output = result.and_then(|r| r.terminal_output.as_deref());
+            (p.task_id, output.unwrap_or_default())
+        });
+        if !print.is_empty() {
+            self.calls()
+                .tell_tui(Display::Outputs(shown.collect()))
+                .await;
+        }
+        self.end_tui_tasks(&end, results).await;
         let posted = self
             .calls()
             .post_run_steps(&PostRun {
@@ -401,6 +447,7 @@ impl Orchestrator {
                 let to_report = self.results_to_report(results.iter().map(|(r, _)| r));
                 if !to_report.is_empty() {
                     let times = self.take_reported_times(&to_report);
+                    self.end_tui_tasks(&to_report, &to_report).await;
                     self.calls()
                         .end_tasks(&to_report, &statuses, &times, group_id)
                         .await?;

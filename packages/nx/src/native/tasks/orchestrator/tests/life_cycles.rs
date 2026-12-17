@@ -465,3 +465,79 @@ fn a_run_times_its_loops_for_the_task_execution_measure() {
     let (since_start, since_end) = o.execution_times().unwrap();
     assert!(since_start >= since_end && since_end >= 0.0);
 }
+
+#[test]
+fn rust_calls_the_tuis_hooks_before_js_hears_them() {
+    let cache = Arc::new(FakeCache {
+        hits: HashMap::from([("h-hit".to_string(), (0, "cached".to_string()))]),
+        ..Default::default()
+    });
+    let host = FakeHost {
+        tui: true,
+        ..Default::default()
+    };
+    let (host, o) = orchestrator(
+        host,
+        cache,
+        true,
+        false,
+        &[("a", NONE), ("hit", NONE), ("fail-b", &["a"])],
+        1,
+        false,
+    );
+    block_on(o.run()).unwrap();
+    let log = host.log.borrow().clone();
+    let tui = host.tui_log.borrow().clone();
+    assert_eq!(
+        tui.first().map(String::as_str),
+        Some("startCommand 1"),
+        "{tui:#?}"
+    );
+    assert_eq!(
+        tui.last().map(String::as_str),
+        Some("endCommand false"),
+        "{tui:#?}"
+    );
+    let before = |tui_entry: &str, js_entry: &str| {
+        position(&log, &format!("tui:{tui_entry}")) < position(&log, js_entry)
+    };
+    assert!(before("startCommand 1", "startCommand "), "{log:#?}");
+    assert!(before("startTasks a", "startTasks a"), "{log:#?}");
+    assert!(before("endTasks a=success", "postRunSteps a"), "{log:#?}");
+    assert!(
+        before("endTasks fail-b=failure", "postRunSteps fail-b"),
+        "{log:#?}"
+    );
+    assert!(before("endCommand false", "endCommand "), "{log:#?}");
+    assert!(!tui.iter().any(|e| e == "print "), "{tui:#?}");
+    assert!(tui.iter().any(|e| e == "print hit=cached"), "{tui:#?}");
+}
+
+#[test]
+fn without_a_tui_rust_tells_it_nothing() {
+    let host = run_on(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE)],
+        1,
+        false,
+    );
+    assert!(host.tui_log.borrow().is_empty());
+}
+
+#[test]
+fn the_tui_ends_when_js_fails_to_start_the_command() {
+    let host = FakeHost {
+        tui: true,
+        failing_calls: vec!["startCommand"],
+        ..Default::default()
+    };
+    let (host, o) = orchestrator(host, Arc::default(), false, false, &[("a", NONE)], 1, false);
+    assert!(block_on(o.run()).is_err());
+    assert_eq!(
+        *host.tui_log.borrow(),
+        ["startCommand 1", "endCommand false"]
+    );
+}

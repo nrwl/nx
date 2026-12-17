@@ -19,18 +19,19 @@ import {
 import {
   type CommandEnd,
   type HostCall,
-  AppLifeCycle,
   HttpRemoteCache,
   IS_WASM,
   nativeExperimentEnabled,
   TaskOrchestrator as RustTaskOrchestrator,
   type TaskStatic,
   type OrchestratorTaskResult,
+  type PerformanceSummaryPayload,
   type ScheduledBatch,
   flushTerminal,
   silenceTerminal,
   taskGraphReference,
   TuiSummary,
+  type TuiOptions,
 } from '../native';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
 import { ultracacheEligibilityOptions } from '../ultracache/overrides';
@@ -91,6 +92,35 @@ function clientErrors<T>(call: Promise<T>): Promise<T> {
   return call.catch((e) => {
     throw toClientError(e);
   });
+}
+
+let nativeTui: {
+  options: TuiOptions;
+  resolve: () => void;
+  made: boolean;
+  cloudMessage?: string;
+  orchestrator?: RustTaskOrchestrator;
+} | null = null;
+
+/**
+ * Has the native orchestrator make the run's TUI; resolves once it closes,
+ * or once `releaseNativeTui` finds none was made
+ */
+export function prepareNativeTui(options: TuiOptions): Promise<void> {
+  return new Promise((resolve) => {
+    nativeTui = { options, resolve, made: false };
+  });
+}
+
+export function releaseNativeTui(): void {
+  if (nativeTui && !nativeTui.made) nativeTui.resolve();
+}
+
+/** Nx Cloud's latest message, for the TUI */
+export function setNativeTuiCloudMessage(message: string): void {
+  if (!nativeTui) return;
+  nativeTui.cloudMessage = message;
+  nativeTui.orchestrator?.setCloudMessage(message);
 }
 
 function findLifeCycle<T>(
@@ -165,7 +195,7 @@ export function forkedNodeArgv(script: string): string[] {
  */
 export class NativeTaskOrchestrator {
   private readonly tuiEnabled = isTuiEnabled();
-  private readonly tui: AppLifeCycle | null;
+  private readonly hasTui: boolean;
   private readonly projects = readProjectsConfigurationFromProjectGraph(
     this.projectGraph
   ).projects;
@@ -231,9 +261,10 @@ export class NativeTaskOrchestrator {
         );
       }
     }
-    this.tui = this.tuiEnabled
-      ? findLifeCycle(this.options.lifeCycle, AppLifeCycle)
-      : null;
+    // The first orchestrator of the run makes the TUI
+    const tui =
+      this.tuiEnabled && nativeTui && !nativeTui.made ? nativeTui : null;
+    this.hasTui = !!tui;
     const graph = runsOnFullGraph ? fullTaskGraph : taskGraph;
     this.native = new RustTaskOrchestrator(
       // The hasher's, when it hashes here
@@ -268,6 +299,7 @@ export class NativeTaskOrchestrator {
         colorSupported: pc.isColorSupported,
         initiatingTaskIds: initiatingTasks.map((t) => t.id),
         initiatingProject: this.initiatingProject ?? undefined,
+        tui: tui?.options,
         hashingDeferredTaskIds: [...(hashingDeferredTaskIds ?? [])],
         customHasherTaskIds:
           nativeHashing?.ultracacheConfigurations &&
@@ -290,9 +322,14 @@ export class NativeTaskOrchestrator {
           daemonHashing.ultracacheConfigurationsVersion,
       },
       (call) => this.host(call),
-      this.tui,
-      findLifeCycle(this.options.lifeCycle, TuiSummary)
+      findLifeCycle(this.options.lifeCycle, TuiSummary),
+      tui ? () => tui.resolve() : undefined
     );
+    if (tui) {
+      tui.made = true;
+      tui.orchestrator = this.native;
+      if (tui.cloudMessage) this.native.setCloudMessage(tui.cloudMessage);
+    }
     // Not `this`: the source outlives the run until the next one replaces it
     const native = this.native;
     setActivePerformanceSource({
@@ -356,7 +393,7 @@ export class NativeTaskOrchestrator {
   // Rust writes the terminal itself, so JS's writes join its queue while it
   // runs. The TUI swallows them instead.
   private async ownTerminal() {
-    if (this.tui || this.ownsTerminal || this.disposed) return;
+    if (this.hasTui || this.ownsTerminal || this.disposed) return;
     this.ownsTerminal = true;
     await shareTerminal();
   }
@@ -370,14 +407,6 @@ export class NativeTaskOrchestrator {
   async run(): Promise<Record<string, TaskStatus>> {
     this.setupSignalHandlers();
     await this.ownTerminal();
-    if (this.tuiEnabled) {
-      this.options.lifeCycle.registerForcedShutdownCallback?.(() => {
-        if (this.disposed) return;
-        this.stopRequested = true;
-        void this.native.stop().catch(() => {});
-      });
-    }
-
     this.running = true;
     try {
       const { statuses, execution, commandEnd } = await clientErrors(
@@ -620,6 +649,25 @@ export class NativeTaskOrchestrator {
     return json;
   }
 
+  private exitSummaryRead = false;
+  private exitSummaryPayload: PerformanceSummaryPayload | undefined;
+
+  /** `getPerformanceReport`, read once: reading it consumes the report */
+  private exitSummary(): PerformanceSummaryPayload | undefined {
+    if (!this.exitSummaryRead) {
+      this.exitSummaryRead = true;
+      this.exitSummaryPayload = getPerformanceReport(
+        Object.keys(this.taskGraph.tasks).length
+      );
+    }
+    return this.exitSummaryPayload;
+  }
+
+  /** For a run that failed before it started the TUI's command */
+  endTui(threadCount: number, summary: PerformanceSummaryPayload | undefined) {
+    this.native.endTui(threadCount, summary);
+  }
+
   private task(taskId: string): Task {
     return this.taskGraph.tasks[taskId];
   }
@@ -669,10 +717,12 @@ export class NativeTaskOrchestrator {
       for (const { batchId, path } of batchLogs) {
         this.options.lifeCycle.batchOutputAvailable?.(batchId, path);
       }
-      await this.options.lifeCycle.endCommand?.(
-        getPerformanceReport(Object.keys(this.taskGraph.tasks).length)
-      );
+      await this.options.lifeCycle.endCommand?.(this.exitSummary());
     },
+
+    // Rust hands the TUI its exit summary before `endCommand`, which hands its
+    // hooks the same one
+    exitSummary: async () => this.exitSummary() ?? null,
 
     init: async () => {
       this.remoteCache = await loadRemoteCache({

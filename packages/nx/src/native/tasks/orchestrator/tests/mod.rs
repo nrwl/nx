@@ -286,6 +286,9 @@ struct FakeHost {
     waited_producers: HashSet<String>,
     producer_ready_whens: HashMap<String, ProducerReadyWhen>,
     fork_argv: Vec<String>,
+    /// Whether there is a TUI, whose hooks Rust calls into `tui_log`
+    tui: bool,
+    tui_log: RefCell<Vec<String>>,
 }
 
 /// Hashes `id` as `p-{id}`, fails an `unhashed-bad` one and an
@@ -813,7 +816,34 @@ impl Host for FakeHost {
     }
 
     fn display(&self, update: Display<'_>) -> LocalBoxFuture<'_, anyhow::Result<()>> {
+        let tui = |entry: String| {
+            self.log.borrow_mut().push(format!("tui:{entry}"));
+            self.tui_log.borrow_mut().push(entry);
+            futures::future::ready(Ok(())).boxed_local()
+        };
         let (kind, payload) = match update {
+            Display::CommandStarted(threads) => return tui(format!("startCommand {threads}")),
+            Display::TasksStarted(tasks) => {
+                let ids: Vec<&str> = tasks.iter().map(|t| t.id.as_str()).collect();
+                return tui(format!("startTasks {}", ids.join(",")));
+            }
+            Display::Outputs(outputs) => {
+                let shown: Vec<String> = outputs
+                    .iter()
+                    .map(|(id, out)| format!("{id}={out}"))
+                    .collect();
+                return tui(format!("print {}", shown.join(",")));
+            }
+            Display::TasksEnded(results) => {
+                let ended: Vec<String> = results
+                    .iter()
+                    .map(|r| format!("{}={}", r.task.id, r.status))
+                    .collect();
+                return tui(format!("endTasks {}", ended.join(",")));
+            }
+            Display::CommandEnded(summary) => {
+                return tui(format!("endCommand {}", summary.is_some()));
+            }
             Display::Statuses(statuses) => ("setTaskStatuses", json!({ "statuses": statuses })),
             Display::Readiness { task_id, status } => (
                 "setTaskReadiness",
@@ -1026,6 +1056,10 @@ impl Host for FakeHost {
             })
         }
         .boxed_local()
+    }
+
+    fn has_tui(&self) -> bool {
+        self.tui
     }
 }
 

@@ -249,20 +249,20 @@ describe('NativeTaskOrchestrator', () => {
   describe('the terminal', () => {
     afterEach(() => vi.restoreAllMocks());
 
-    const shared = async (tui: object | null) => {
+    const shared = async (hasTui: boolean) => {
       const share = vi
         .spyOn(nativeTerminal, 'shareTerminal')
         .mockResolvedValue(undefined);
-      await orchestratorWith({ tuiEnabled: true, tui }).ownTerminal();
+      await orchestratorWith({ tuiEnabled: true, hasTui }).ownTerminal();
       return share.mock.calls.length;
     };
 
     it('is shared with Rust when NX_TUI is set but no TUI runs', async () => {
-      expect(await shared(null)).toBe(1);
+      expect(await shared(false)).toBe(1);
     });
 
     it('is left to a TUI that runs', async () => {
-      expect(await shared({})).toBe(0);
+      expect(await shared(true)).toBe(0);
     });
   });
 

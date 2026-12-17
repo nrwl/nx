@@ -1,6 +1,11 @@
 import { isErrnoException } from '../utils/is-errno-exception';
 import { readPerfLoggingMode } from '../utils/perf-logging-mode';
-import { nativeOrchestratorEnabled } from './native-task-orchestrator';
+import {
+  nativeOrchestratorEnabled,
+  prepareNativeTui,
+  releaseNativeTui,
+  setNativeTuiCloudMessage,
+} from './native-task-orchestrator';
 import { selectPrompt } from '../utils/prompt-helpers';
 import { stripVTControlCharacters } from 'node:util';
 
@@ -327,23 +332,33 @@ async function getTerminalOutputLifeCycle(
     const lifeCycles: LifeCycle[] = [tsLifeCycle];
     // Only run the TUI if there are tasks to run
     if (tasks.length > 0) {
-      const tuiLifeCycle = new AppLifeCycle(
-        tasks,
-        initiatingTasks.map((t) => t.id),
-        isRunOne ? RunMode.RunOne : RunMode.RunMany,
-        pinnedTasks,
-        nxArgs ?? {},
-        nxJson.tui ?? {},
-        titleText,
-        workspaceRoot,
-        taskGraph,
-        getReadyDependencies(taskGraph, projectGraph),
-        isNxCloudUsed(nxJson)
-      );
-      appLifeCycle = tuiLifeCycle;
-      // The native endCommand renders the perf report in the exit popup; the runner
-      // sources the payload and CompositeLifeCycle forwards it here.
-      lifeCycles.unshift(appLifeCycle as unknown as LifeCycle);
+      // The native orchestrator makes the TUI and calls its hooks
+      const nativeTuiDone = nativeOrchestratorEnabled()
+        ? prepareNativeTui({
+            projectNames,
+            cliArgs: nxArgs ?? {},
+            config: nxJson.tui ?? {},
+            cloud: isNxCloudUsed(nxJson),
+          })
+        : undefined;
+      if (!nativeTuiDone) {
+        appLifeCycle = new AppLifeCycle(
+          tasks,
+          initiatingTasks.map((t) => t.id),
+          isRunOne ? RunMode.RunOne : RunMode.RunMany,
+          pinnedTasks,
+          nxArgs ?? {},
+          nxJson.tui ?? {},
+          titleText,
+          workspaceRoot,
+          taskGraph,
+          getReadyDependencies(taskGraph, projectGraph),
+          isNxCloudUsed(nxJson)
+        );
+        // The native endCommand renders the perf report in the exit popup; the runner
+        // sources the payload and CompositeLifeCycle forwards it here.
+        lifeCycles.unshift(appLifeCycle as unknown as LifeCycle);
+      }
 
       /**
        * Patch stdout.write and stderr.write methods to pass Nx Cloud client logs to the TUI via the lifecycle
@@ -375,9 +390,12 @@ async function getTerminalOutputLifeCycle(
             if (trimmedChunk.length) {
               // Remove ANSI escape codes, the TUI will control the formatting
               // NOTE: this shows any message from the Nx Cloud client, including errors
-              appLifeCycle?.__setCloudMessage(
-                stripVTControlCharacters(trimmedChunk)
-              );
+              const message = stripVTControlCharacters(trimmedChunk);
+              if (appLifeCycle) {
+                appLifeCycle.__setCloudMessage(message);
+              } else {
+                setNativeTuiCloudMessage(message);
+              }
             }
           }
           // Preserve original behavior around callback and return value, just in case
@@ -429,11 +447,14 @@ async function getTerminalOutputLifeCycle(
         },
       });
 
-      renderIsDone = new Promise<void>((resolve) => {
-        tuiLifeCycle.__init(() => {
-          resolve();
+      const tui = appLifeCycle;
+      renderIsDone =
+        nativeTuiDone ??
+        new Promise<void>((resolve) => {
+          tui!.__init(() => {
+            resolve();
+          });
         });
-      });
     }
 
     return {
@@ -726,6 +747,7 @@ export async function runTasksForCommand(
       ultracacheSkippedTaskIds: taskSelection.ultracacheSkippedTaskIds,
     });
 
+    releaseNativeTui();
     await renderIsDone.finally(() => restoreTerminal?.());
 
     if (printSummary) {

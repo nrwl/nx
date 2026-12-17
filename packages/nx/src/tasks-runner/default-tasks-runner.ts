@@ -159,9 +159,10 @@ export const defaultTasksRunner = (async (
           context.taskGraph
         );
         await options.lifeCycle.startCommand?.(total, discrete);
-        await options.lifeCycle.endCommand?.(
-          getPerformanceReport(tasks.length)
-        );
+        const report = getPerformanceReport(tasks.length);
+        // JS's life cycles leave out the TUI the orchestrator made
+        orchestrator?.endTui(total, report);
+        await options.lifeCycle.endCommand?.(report);
       }
       throw e;
     }

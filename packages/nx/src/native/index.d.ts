@@ -481,7 +481,11 @@ export declare class TaskIOService {
 export type TaskIoService = TaskIOService
 
 export declare class TaskOrchestrator {
-  constructor(graph: ExternalObject<TaskGraph>, projectGraph: ExternalObject<ProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, ultracacheConfigurations: UltracacheConfigurations | undefined | null, daemon: NativeDaemonClient | undefined | null, daemonHashing: DaemonHashing | undefined | null, host: (call: HostCall) => Promise<any>, tui?: AppLifeCycle | undefined | null, tuiSummary?: TuiSummary | undefined | null)
+  constructor(graph: ExternalObject<TaskGraph>, projectGraph: ExternalObject<ProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, ultracacheConfigurations: UltracacheConfigurations | undefined | null, daemon: NativeDaemonClient | undefined | null, daemonHashing: DaemonHashing | undefined | null, host: (call: HostCall) => Promise<any>, tuiSummary?: TuiSummary | undefined | null, tuiDone?: () => void)
+  /** Nx Cloud's latest message, for the TUI to show */
+  setCloudMessage(message: string): void
+  /** Starts and ends the TUI's command, for a run that failed before it started one */
+  endTui(threadCount: number, summary?: PerformanceSummaryPayload | undefined | null): void
   init(): Promise<undefined>
   /**
    * `run()` between JS's `startCommand` and `endCommand`, after which the
@@ -1716,6 +1720,8 @@ export interface OrchestratorOptions {
   producerStatics: Record<string, TaskStatic>
   /** The executor schemas tasks name by index */
   executorSchemas: Array<string>
+  /** Where the run shows a TUI, which the orchestrator makes and drives */
+  tui?: TuiOptions
 }
 
 export interface OrchestratorTaskResult {
@@ -2467,6 +2473,17 @@ export interface TuiCliArgs {
 export interface TuiConfig {
   autoExit?: boolean | number | undefined
   suppressHints?: boolean
+}
+
+/** What the native orchestrator needs to make the run's TUI */
+export interface TuiOptions {
+  projectNames: Array<string>
+  /** `nxArgs` */
+  cliArgs: TuiCliArgs
+  /** nx.json's `tui` */
+  config: TuiConfig
+  /** `isNxCloudUsed(nxJson)` */
+  cloud: boolean
 }
 
 /** The Ultracache configurations the Nx Cloud client read for HEAD, as JS hands them over. */

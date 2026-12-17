@@ -521,7 +521,7 @@ impl Orchestrator {
             .collect();
         if let Some((group_id, schedule)) = start {
             let hit_idxs: Vec<TaskIdx> = hits.iter().map(|(t, _)| *t).collect();
-            let now = self.start_life_cycle_tasks(&hit_idxs, group_id);
+            let now = self.start_life_cycle_tasks(&hit_idxs, group_id).await;
             let calls = self.calls();
             if !schedule.is_empty() {
                 calls.schedule_tasks(&self.ids(schedule)).await?;
