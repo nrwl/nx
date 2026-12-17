@@ -23,14 +23,13 @@ impl LifeCycle for Telemetry {
         }
     }
 
-    fn end_command(&mut self, _now: f64, out: &mut CommandEnd) -> Result<(), String> {
+    fn end_command(&mut self, _now: f64, out: &mut CommandEnd) {
         out.telemetry = Some(TaskCounts {
             task_count: self.task_count,
             cached_task_count: self.cached_task_count,
             project_count: self.projects.len() as u32,
             since_turn: 0.0,
         });
-        Ok(())
     }
 }
 
@@ -63,7 +62,7 @@ mod tests {
         );
         telemetry.end_tasks(&[ended(&b, TaskStatus::RemoteCache)], 0, 0.0);
         let mut out = CommandEnd::default();
-        telemetry.end_command(0.0, &mut out).unwrap();
+        telemetry.end_command(0.0, &mut out);
         let counts = out.telemetry.unwrap();
         assert_eq!(
             (

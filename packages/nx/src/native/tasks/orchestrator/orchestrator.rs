@@ -342,12 +342,7 @@ impl Orchestrator {
             None => ran.expect("run_to_end ended"),
         };
         let ended = self.end_command().await?;
-        match ran {
-            Ok(()) => Ok(ended),
-            Err(e) => Err(ended
-                .and_then(|end| end.error)
-                .map_or(e, anyhow::Error::msg)),
-        }
+        ran.map(|()| ended)
     }
 
     async fn run_to_end(self: &Rc<Self>, discrete: usize, continuous: usize) -> anyhow::Result<()> {
@@ -398,11 +393,11 @@ impl Orchestrator {
         Ok(())
     }
 
-    /// JS's `endCommand`, then the Rust life cycles', which it skips if JS's
-    /// throws, as JS's composite does
+    /// JS's `endCommand`, then the Rust life cycles', even if JS's throws
     pub async fn end_command(&self) -> anyhow::Result<Option<CommandEnd>> {
-        self.calls().end_command(&self.take_batch_logs()).await?;
-        Ok(self.config.life_cycles.as_ref().map(|l| l.end_command()))
+        let ended = self.calls().end_command(&self.take_batch_logs()).await;
+        let rust = self.config.life_cycles.as_ref().map(|l| l.end_command());
+        ended.map(|_| rust)
     }
 
     /// The statuses `run()` resolves to, in completion order

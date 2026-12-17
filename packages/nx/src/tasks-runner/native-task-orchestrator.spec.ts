@@ -269,21 +269,28 @@ describe('NativeTaskOrchestrator', () => {
   describe("the Rust life cycles' end", () => {
     afterEach(() => vi.restoreAllMocks());
 
-    it("writes what the Rust life cycles' end left, then throws what one threw", () => {
+    it("writes what the Rust life cycles' end left, each to its stream", () => {
       const written: string[] = [];
-      vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      const write = (chunk: unknown) => {
         written.push(String(chunk));
         return true;
-      });
+      };
+      vi.spyOn(process.stdout, 'write').mockImplementation(write);
+      vi.spyOn(process.stderr, 'write').mockImplementation((chunk) =>
+        write(`stderr: ${chunk}`)
+      );
       const orchestrator = orchestratorWith({ tuiEnabled: false });
 
-      expect(() =>
-        orchestrator.finishCommandEnd({
-          writes: [{ text: 'Task Execution Timings:\n{}\n', stderr: false }],
-          error: 'profiling threw',
-        })
-      ).toThrow('profiling threw');
-      expect(written).toEqual(['Task Execution Timings:\n{}\n']);
+      orchestrator.finishCommandEnd({
+        writes: [
+          { text: 'Task Execution Timings:\n{}\n', stderr: false },
+          { text: 'Could not write the performance profile\n', stderr: true },
+        ],
+      });
+      expect(written).toEqual([
+        'Task Execution Timings:\n{}\n',
+        'stderr: Could not write the performance profile\n',
+      ]);
     });
 
     it('hands telemetry each count, and ends the measure at its turn', () => {
