@@ -157,3 +157,76 @@ fn an_error_that_ends_the_run_is_returned_once_every_loop_ended() {
         "a server's run outlived the run"
     );
 }
+
+#[test]
+fn a_stopped_run_returns_once_every_loop_ended() {
+    let (host, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("serve", NONE), ("slowest", &["~serve"])],
+        1,
+        false,
+    );
+    block_on(async {
+        let run = tokio::task::spawn_local({
+            let o = Rc::clone(&o);
+            async move { o.run().await.map(|_| ()) }
+        });
+        logged(&host, "startTasks slowest").await;
+        o.request_stop();
+        tokio::time::timeout(Duration::from_secs(10), run)
+            .await
+            .expect("the stopped run ends")
+            .unwrap()
+            .unwrap();
+        let calls = host.log.borrow().len();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let log = host.log.borrow();
+        assert_eq!(log.len(), calls, "{:#?}", &log[calls..]);
+    });
+    let runs = futures::future::join_all(o.continuous.runs());
+    assert!(
+        runs.now_or_never().is_some(),
+        "a server's run outlived the run"
+    );
+}
+
+#[test]
+fn a_run_stopped_during_a_js_call_starts_nothing_more() {
+    let host = FakeHost {
+        slow_calls: vec![("hashTasks", Duration::from_millis(500))],
+        ..Default::default()
+    };
+    let (host, o) = orchestrator(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("custom-a", NONE)],
+        1,
+        false,
+    );
+    block_on(async {
+        let run = tokio::task::spawn_local({
+            let o = Rc::clone(&o);
+            async move { o.run().await.map(|_| ()) }
+        });
+        logged(&host, "hashTasks custom-a").await;
+        o.request_stop();
+        tokio::time::timeout(Duration::from_secs(10), run)
+            .await
+            .expect("the stopped run ends")
+            .unwrap()
+            .unwrap();
+        let calls = host.log.borrow().len();
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        let log = host.log.borrow();
+        assert_eq!(log.len(), calls, "{:#?}", &log[calls..]);
+        assert!(
+            !log.contains(&"startTasks custom-a".to_string()),
+            "{log:#?}"
+        );
+    });
+}
