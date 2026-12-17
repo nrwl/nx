@@ -629,9 +629,13 @@ impl Orchestrator {
         if cacheable.is_empty() {
             return Ok(vec![]);
         }
-        for result in join_all(cacheable.iter().map(|&t| self.processed(t))).await {
-            result?;
-        }
+        // One that failed to process fails in its own worker
+        let processed = join_all(cacheable.iter().map(|&t| self.processed(t))).await;
+        let cacheable: Vec<TaskIdx> = cacheable
+            .into_iter()
+            .zip(processed)
+            .filter_map(|(t, processed)| processed.is_ok().then_some(t))
+            .collect();
 
         let hits = self.fetch_cache_hits(&cacheable).await?;
         if hits.is_empty() {

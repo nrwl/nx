@@ -192,14 +192,40 @@ impl Orchestrator {
                 .filter_map(|r| self.graph.idx(&r.task_id))
                 .filter(|t| rehash_after_run.contains(t))
                 .collect();
-            if !to_rehash.is_empty() {
-                self.hash_tasks(&to_rehash, true).await?;
+            let failed = match to_rehash.is_empty() {
+                true => HashMap::new(),
+                false => self.hash_failures(&to_rehash, true).await,
+            };
+            // Ran, but with no hash to cache it under
+            for result in &mut batch_results {
+                let Some(e) = self.graph.idx(&result.task_id).and_then(|t| failed.get(&t)) else {
+                    continue;
+                };
+                let mut output = result.terminal_output.take().unwrap_or_default();
+                if !output.is_empty() && !output.ends_with('\n') {
+                    output.push('\n');
+                }
+                result.terminal_output = Some(output + e);
+                result.status = TaskStatus::Failure;
+                result.code = 1;
             }
-        }
-
-        if !batch_results.is_empty() {
-            self.post_run_steps(&batch_results, do_not_skip_cache, group_id)
-                .await?;
+            let (unhashed, hashed): (Vec<TaskResult>, Vec<TaskResult>) =
+                std::mem::take(&mut batch_results)
+                    .into_iter()
+                    .partition(|r| {
+                        self.graph
+                            .idx(&r.task_id)
+                            .is_some_and(|t| failed.contains_key(&t))
+                    });
+            if !unhashed.is_empty() {
+                self.post_run_steps(&unhashed, false, group_id).await?;
+            }
+            batch_results = hashed;
+            if !batch_results.is_empty() {
+                self.post_run_steps(&batch_results, do_not_skip_cache, group_id)
+                    .await?;
+            }
+            batch_results.extend(unhashed);
         }
 
         let mut results = cached_results;
@@ -218,9 +244,11 @@ impl Orchestrator {
 
         if !do_not_skip_cache {
             // Only hashed, so startTasks has hashes
-            self.hash_tasks(&batch.tasks, false).await?;
+            let failed = self
+                .hash_or_fail_each(&batch.tasks, do_not_skip_cache, group_id)
+                .await?;
             return Ok(CachedWave {
-                cached_results,
+                cached_results: failed,
                 tasks_to_run: batch.tasks.clone(),
                 rehash_after_run,
             });
@@ -239,6 +267,10 @@ impl Orchestrator {
             let mut run_now = vec![];
             let mut look_up = vec![];
             for t in level {
+                // Failed to hash earlier in this wave, or skipped by one that did
+                if self.is_completed(t) {
+                    continue;
+                }
                 let deps = batch.deps_of(&self.graph, t);
                 if deps.iter().any(|d| held_back.contains(d)) {
                     held_back.insert(t);
@@ -279,7 +311,13 @@ impl Orchestrator {
 
             let to_hash: Vec<TaskIdx> = run_now.iter().chain(&look_up).copied().collect();
             if !to_hash.is_empty() {
-                self.hash_tasks(&to_hash, false).await?;
+                let failed = self
+                    .hash_or_fail_each(&to_hash, do_not_skip_cache, group_id)
+                    .await?;
+                if !failed.is_empty() {
+                    look_up.retain(|&t| !self.is_completed(t));
+                    cached_results.extend(failed);
+                }
             }
 
             if look_up.is_empty() {
