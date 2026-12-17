@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-/// Walks a dotted path through objects and arrays, as JS `Object.hasOwn` sees
-/// them; strings have no properties here
+/// Walks a dotted path through objects and arrays; strings have no properties
+/// here
 pub(super) fn read_path<'v>(value: &'v Value, path: Option<&str>) -> Option<Cow<'v, Value>> {
     let Some(path) = path else {
         return Some(Cow::Borrowed(value));
@@ -24,19 +24,12 @@ fn own_property<'v>(value: Cow<'v, Value>, key: &str) -> Option<Cow<'v, Value>> 
         Cow::Borrowed(Value::Array(items)) if key == "length" => {
             Some(Cow::Owned(Value::from(items.len())))
         }
-        Cow::Borrowed(Value::Array(items)) => {
-            array_index(key).and_then(|i| items.get(i).map(Cow::Borrowed))
-        }
+        Cow::Borrowed(Value::Array(items)) => key
+            .parse()
+            .ok()
+            .and_then(|i: usize| items.get(i).map(Cow::Borrowed)),
         _ => None,
     }
-}
-
-// `Object.hasOwn([a], "01")` is false: only the canonical spelling is an index
-fn array_index(key: &str) -> Option<usize> {
-    let canonical = key == "0"
-        || (key.starts_with(|c: char| matches!(c, '1'..='9'))
-            && key.bytes().all(|b| b.is_ascii_digit()));
-    if canonical { key.parse().ok() } else { None }
 }
 
 // Windows env names are case-insensitive, but a copied env keeps the spelling
@@ -77,7 +70,7 @@ mod tests {
         assert_eq!(read("a.b.length"), Some(json!(2)));
         assert_eq!(read("a.b.1.length"), None);
         assert_eq!(read("a.b.1.1"), None);
-        assert_eq!(read("a.b.01"), None);
+        assert_eq!(read("a.b.01"), Some(json!("xy")));
         assert_eq!(read("a.b.2"), None);
         assert_eq!(read("a.b.0.x"), None);
         assert_eq!(read("e"), Some(json!("")));
