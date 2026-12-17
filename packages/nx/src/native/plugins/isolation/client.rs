@@ -1,40 +1,38 @@
 //! The client side of one isolated plugin, with the behavior of
-//! `isolation/isolated-plugin.ts`: it spawns the worker, connects to its
+//! `isolation/isolated-plugin.ts`: it starts the worker, connects to its
 //! socket, routes results by `tx`, and stops and restarts the worker as the
 //! plugin's lifecycle allows.
 
 use futures::FutureExt;
-use futures::future::{BoxFuture, Shared};
-use interprocess::local_socket::tokio::{RecvHalf, SendHalf};
-use serde::de::IgnoredAny;
+use interprocess::local_socket::tokio::RecvHalf;
 use std::collections::HashMap;
 use std::io;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
 use tokio::sync::{oneshot, watch};
-use tokio::task::AbortHandle;
 use tracing::debug;
 
 use super::error::{Failure, IsolatedPluginClientError, WorkerExit};
-use super::launcher::{IsolatedPluginLauncher, LaunchError, MESSAGE_PACK_ENV};
+use super::frames::{
+    Incoming, expect_result, load_result, offered_hooks, read_incoming, require_message_pack,
+};
+use super::launcher::{IsolatedPluginLauncher, LaunchError, with_message_pack_env};
 use super::lifecycle::{Lifecycle, PluginHook, PluginPhase};
 use super::messages::{
     CreateDependenciesPayload, CreateMetadataPayload, CreateNodesPayload, CreateNodesResults,
-    EMIT_LOG, EmitLog, Envelope, HookFrame, HookOutcome, MaybeStubbedPostTasksExecutionContext,
+    Envelope, HookFrame, HookOutcome, MaybeStubbedPostTasksExecutionContext,
     PluginWorkerLoadPayload, PluginWorkerLoadResult, PluginWorkerRequest,
-    PostTasksExecutionPayload, PreTasksExecutionPayload, ResultFrame, is_result_type,
+    PostTasksExecutionPayload, PreTasksExecutionPayload,
 };
-use crate::native::daemon::messages::EmitLogLevel;
+use super::shutdown::ShutdownTimer;
+use super::worker::{Answer, Worker, WorkerSlot, lock};
+pub use crate::native::daemon::client::LogHandler;
 use crate::native::ipc::connection::Connection;
-use crate::native::ipc::framing::{
-    FrameError, describe_head, deserialize, deserialize_seed, foreign_format, read_frame,
-    write_frame,
-};
+use crate::native::ipc::framing::{FrameError, deserialize, read_frame};
 use crate::native::ipc::message_pack;
-use crate::native::ipc::value::DaemonValue;
 use crate::native::models::nx_json::PluginConfiguration;
 use crate::native::models::plugins::{
     CreateDependenciesContext, CreateMetadataContext, CreateNodesContext, PreTasksExecutionContext,
@@ -76,7 +74,6 @@ pub enum OutputStream {
     Stderr,
 }
 
-pub type LogHandler = Arc<dyn Fn(EmitLogLevel, String) + Send + Sync>;
 pub type OutputHandler = Arc<dyn Fn(OutputStream, Vec<u8>) + Send + Sync>;
 pub type SpawnedHandler = Arc<dyn Fn(u32) + Send + Sync>;
 
@@ -90,80 +87,20 @@ pub struct IsolatedPluginClientHooks {
     pub on_spawned: Option<SpawnedHandler>,
 }
 
-type Reply = Result<(String, Answer), Failure>;
-
-/// A result as the reader passes it on: decoded when its frame read in one
-/// pass, or the frame for the caller to read.
-enum Answer {
-    Frame(Vec<u8>),
-    Hook(Box<HookOutcome>),
-}
-type Connecting = Shared<BoxFuture<'static, Result<PluginWorkerLoadResult, Failure>>>;
-
-struct Worker {
-    pid: Option<u32>,
-    /// Dropped to end the connection. Writes take `write_lock` so frames
-    /// never interleave.
-    writer: Mutex<Option<Arc<SendHalf>>>,
-    write_lock: tokio::sync::Mutex<()>,
-    responses: Mutex<HashMap<String, oneshot::Sender<Reply>>>,
-    forwarding: AtomicBool,
-    /// Shut down on purpose: its exit is expected.
-    closed: AtomicBool,
-    reader: Mutex<Option<AbortHandle>>,
-}
-
-impl Worker {
-    fn new(pid: Option<u32>) -> Self {
-        Self {
-            pid,
-            writer: Mutex::new(None),
-            write_lock: tokio::sync::Mutex::new(()),
-            responses: Mutex::new(HashMap::new()),
-            forwarding: AtomicBool::new(true),
-            closed: AtomicBool::new(false),
-            reader: Mutex::new(None),
-        }
-    }
-
-    fn fail_pending(&self, failure: Failure) -> usize {
-        let pending: Vec<_> = lock(&self.responses).drain().collect();
-        let count = pending.len();
-        for (_, sender) in pending {
-            let _ = sender.send(Err(failure.clone()));
-        }
-        count
-    }
-
-    fn disconnect(&self) {
-        lock(&self.writer).take();
-        if let Some(reader) = lock(&self.reader).take() {
-            reader.abort();
-        }
-    }
-}
-
-#[derive(Default)]
-struct State {
-    name: String,
-    worker: Option<Arc<Worker>>,
-    alive: bool,
-    released: bool,
-    connecting: Option<(u64, Connecting)>,
-    generation: u64,
-    worker_hooks: Vec<PluginHook>,
-    lifecycle: Option<Lifecycle>,
-    pending: usize,
-    next_tx: u64,
-    runtime: Option<tokio::runtime::Handle>,
-    shutdown_timer: Option<(u64, AbortHandle)>,
-    next_timer: u64,
-}
-
 struct Inner {
     options: IsolatedPluginClientOptions,
     hooks: IsolatedPluginClientHooks,
-    state: Mutex<State>,
+    /// The resolved name until the worker reports the plugin's own.
+    name: RwLock<String>,
+    worker: WorkerSlot,
+    /// The hooks the current worker offers.
+    offered: Mutex<Vec<PluginHook>>,
+    lifecycle: Mutex<Option<Lifecycle>>,
+    shutdown_timer: ShutdownTimer,
+    /// Requests that hold the worker up.
+    pending: AtomicUsize,
+    next_tx: AtomicU64,
+    released: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -173,29 +110,36 @@ pub struct IsolatedPluginClient {
 
 impl IsolatedPluginClient {
     pub fn new(options: IsolatedPluginClientOptions, hooks: IsolatedPluginClientHooks) -> Self {
-        let state = State {
-            name: options.name.clone(),
-            ..State::default()
-        };
         Self {
             inner: Arc::new(Inner {
+                name: RwLock::new(options.name.clone()),
                 options,
                 hooks,
-                state: Mutex::new(state),
+                worker: WorkerSlot::default(),
+                offered: Mutex::default(),
+                lifecycle: Mutex::default(),
+                shutdown_timer: ShutdownTimer::default(),
+                pending: AtomicUsize::new(0),
+                next_tx: AtomicU64::new(0),
+                released: AtomicBool::new(false),
             }),
         }
     }
 
-    fn state(&self) -> MutexGuard<'_, State> {
-        lock(&self.inner.state)
-    }
-
     pub fn alive(&self) -> bool {
-        self.state().alive
+        self.inner.worker.alive()
     }
 
     pub fn pid(&self) -> Option<u32> {
-        self.state().worker.as_ref().and_then(|w| w.pid)
+        self.inner.worker.current().and_then(|w| w.pid)
+    }
+
+    fn name(&self) -> String {
+        self.inner
+            .name
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Starts the first worker and reads what the plugin offers. A failure
@@ -211,13 +155,12 @@ impl IsolatedPluginClient {
         let hooks = offered_hooks(&result);
         let lifecycle = Lifecycle::new(&hooks);
         let shutdown_now = lifecycle.should_shutdown_immediately();
-        {
-            let mut state = self.state();
-            state.name = result.name.clone();
-            state.worker_hooks = hooks;
-            state.lifecycle = Some(lifecycle);
-            state.runtime = Some(tokio::runtime::Handle::current());
-        }
+        *self.inner.name.write().unwrap_or_else(|e| e.into_inner()) = result.name.clone();
+        *lock(&self.inner.offered) = hooks;
+        *lock(&self.inner.lifecycle) = Some(lifecycle);
+        self.inner
+            .shutdown_timer
+            .bind(tokio::runtime::Handle::current());
         if shutdown_now {
             self.shutdown();
         }
@@ -305,7 +248,7 @@ impl IsolatedPluginClient {
         request: PluginWorkerRequest,
     ) -> Result<Option<HookOutcome>, Failure> {
         self.with_lifecycle(|lifecycle| lifecycle.enter(hook, standalone))?;
-        self.cancel_scheduled_shutdown();
+        self.inner.shutdown_timer.cancel();
         let result = self.run_hook(hook, request).await;
         if self.with_lifecycle(|lifecycle| lifecycle.exit(hook, standalone))? {
             self.schedule_shutdown(hook);
@@ -317,9 +260,8 @@ impl IsolatedPluginClient {
         &self,
         f: impl FnOnce(&mut Lifecycle) -> Result<T, String>,
     ) -> Result<T, Failure> {
-        let mut state = self.state();
-        let lifecycle = state
-            .lifecycle
+        let mut lifecycle = lock(&self.inner.lifecycle);
+        let lifecycle = lifecycle
             .as_mut()
             .ok_or(IsolatedPluginClientError::NotConnected)?;
         f(lifecycle).map_err(|e| IsolatedPluginClientError::Lifecycle(e).into())
@@ -331,7 +273,7 @@ impl IsolatedPluginClient {
         request: PluginWorkerRequest,
     ) -> Result<Option<HookOutcome>, Failure> {
         self.ensure_alive().await?;
-        let offered = self.state().worker_hooks.contains(&hook);
+        let offered = lock(&self.inner.offered).contains(&hook);
         let result = if offered {
             let sent = request.kind();
             match self.send_request(request, true).await {
@@ -345,7 +287,7 @@ impl IsolatedPluginClient {
         };
         // A released plugin still answers, then shuts its worker straight
         // back down.
-        if self.state().released {
+        if self.inner.released.load(Ordering::SeqCst) {
             self.shutdown_if_inactive(hook);
         }
         result
@@ -354,37 +296,24 @@ impl IsolatedPluginClient {
     /// Restarts a stopped worker. Concurrent callers share one restart, and a
     /// failed one is retried by the next caller.
     async fn ensure_alive(&self) -> Result<(), Failure> {
-        let connecting = {
-            let mut state = self.state();
-            if state.alive {
-                return Ok(());
-            }
-            match &state.connecting {
-                Some((_, connecting)) => connecting.clone(),
-                None => {
-                    debug!("[plugin-client] restarting worker for \"{}\"", state.name);
-                    state.generation += 1;
-                    let generation = state.generation;
-                    let client = self.clone();
-                    let connecting = async move {
-                        let result = client.spawn_and_connect().await;
-                        if result.is_err() {
-                            let mut state = client.state();
-                            if matches!(&state.connecting, Some((g, _)) if *g == generation) {
-                                state.connecting = None;
-                            }
-                        }
-                        result
-                    }
-                    .boxed()
-                    .shared();
-                    state.connecting = Some((generation, connecting.clone()));
-                    connecting
+        let restart = self.inner.worker.restart(|generation| {
+            debug!("[plugin-client] restarting worker for \"{}\"", self.name());
+            let client = self.clone();
+            async move {
+                let result = client.spawn_and_connect().await;
+                if result.is_err() {
+                    client.inner.worker.start_failed(generation);
                 }
+                result
             }
+            .boxed()
+            .shared()
+        });
+        let Some(connecting) = restart else {
+            return Ok(());
         };
         let result = connecting.await?;
-        self.state().worker_hooks = offered_hooks(&result);
+        *lock(&self.inner.offered) = offered_hooks(&result);
         Ok(())
     }
 
@@ -396,13 +325,7 @@ impl IsolatedPluginClient {
         spawn_env: HashMap<String, String>,
     ) -> Result<(), Failure> {
         self.inner.options.launcher.set_env(spawn_env);
-        let connecting = {
-            let state = self.state();
-            (!state.alive)
-                .then(|| state.connecting.as_ref().map(|(_, c)| c.clone()))
-                .flatten()
-        };
-        if let Some(connecting) = connecting {
+        if let Some(connecting) = self.inner.worker.starting() {
             connecting.await?;
         }
         if !self.alive() {
@@ -426,7 +349,7 @@ impl IsolatedPluginClient {
                     .map_err(|e| {
                         IsolatedPluginClientError::UnexpectedResult(format!(
                             "Plugin worker \"{}\" sent a {sent} result Nx could not read: {e}",
-                            self.state().name,
+                            self.name(),
                         ))
                     })?
                     .payload
@@ -439,9 +362,7 @@ impl IsolatedPluginClient {
     }
 
     pub fn notify_phase_aborted(&self, phase: PluginPhase, last_completed: PluginHook) {
-        let shut_down = self
-            .state()
-            .lifecycle
+        let shut_down = lock(&self.inner.lifecycle)
             .as_mut()
             .is_some_and(|lifecycle| lifecycle.notify_phase_aborted(phase, last_completed));
         if shut_down {
@@ -452,74 +373,40 @@ impl IsolatedPluginClient {
     /// Shuts down for good: a later hook still answers, then stops the
     /// worker again.
     pub fn dispose(&self) {
-        self.state().released = true;
+        self.inner.released.store(true, Ordering::SeqCst);
         self.shutdown();
     }
 
     /// Ends the connection, which the worker exits on, and stops forwarding
     /// its output. Requests in flight still take a reply that arrives.
     pub fn shutdown(&self) {
-        self.cancel_scheduled_shutdown();
-        let worker = {
-            let mut state = self.state();
-            state.alive = false;
-            state.connecting = None;
-            state.worker.take()
-        };
-        let Some(worker) = worker else { return };
-        worker.closed.store(true, Ordering::SeqCst);
-        worker.forwarding.store(false, Ordering::SeqCst);
-        lock(&worker.writer).take();
-        // A named pipe stays open until both halves are gone.
-        #[cfg(windows)]
-        worker.disconnect();
+        self.inner.shutdown_timer.cancel();
+        if let Some(worker) = self.inner.worker.take() {
+            worker.close();
+        }
     }
 
     /// Shuts the worker down after the grace period, unless a hook call comes
-    /// first. The timer does not keep Node running: the worker exits on its
-    /// own once this process closes its socket.
+    /// first.
     fn schedule_shutdown(&self, hook: PluginHook) {
-        let mut state = self.state();
-        if let Some((_, timer)) = state.shutdown_timer.take() {
-            timer.abort();
-        }
-        let Some(runtime) = state.runtime.clone() else {
-            drop(state);
-            self.shutdown_if_inactive(hook);
-            return;
-        };
-        state.next_timer += 1;
-        let id = state.next_timer;
         let client = self.clone();
         let grace = self.inner.options.shutdown_grace;
-        let timer = runtime.spawn(async move {
-            tokio::time::sleep(grace).await;
-            let due = {
-                let mut state = client.state();
-                let due = matches!(state.shutdown_timer, Some((current, _)) if current == id);
-                if due {
-                    state.shutdown_timer = None;
+        let scheduled = self
+            .inner
+            .shutdown_timer
+            .schedule(grace, move |id| async move {
+                if client.inner.shutdown_timer.is_due(id) {
+                    client.shutdown_if_inactive(hook);
                 }
-                due
-            };
-            if due {
-                client.shutdown_if_inactive(hook);
-            }
-        });
-        state.shutdown_timer = Some((id, timer.abort_handle()));
-    }
-
-    fn cancel_scheduled_shutdown(&self) {
-        if let Some((_, timer)) = self.state().shutdown_timer.take() {
-            timer.abort();
+            });
+        if !scheduled {
+            self.shutdown_if_inactive(hook);
         }
     }
 
     fn shutdown_if_inactive(&self, hook: PluginHook) {
-        let (pending, name) = {
-            let state = self.state();
-            (state.pending, state.name.clone())
-        };
+        let name = self.name();
+        let pending = self.inner.pending.load(Ordering::SeqCst);
         if pending > 0 {
             debug!(
                 "[isolated-plugin] worker for \"{name}\" has {pending} pending request(s), not shutting down yet"
@@ -534,7 +421,7 @@ impl IsolatedPluginClient {
     }
 
     async fn spawn_and_connect(&self) -> Result<PluginWorkerLoadResult, Failure> {
-        let name = self.state().name.clone();
+        let name = self.name();
         let process = self.inner.options.launcher.spawn().map_err(|e| match e {
             LaunchError::SocketPath(detail) => IsolatedPluginClientError::SocketPath {
                 name: name.clone(),
@@ -568,8 +455,8 @@ impl IsolatedPluginClient {
             .await?;
         debug!("[isolated-plugin] connected to worker for \"{name}\" (pid: {pid:?})");
         let (reader, writer) = connection.into_halves();
-        *lock(&worker.writer) = Some(Arc::new(writer));
-        self.state().worker = Some(worker.clone());
+        worker.attach(writer);
+        self.inner.worker.install(worker.clone());
         self.read_frames(reader, &worker);
         self.on_exit(exited, &worker);
 
@@ -590,14 +477,7 @@ impl IsolatedPluginClient {
             );
         };
         let result = load_result(&frame, self.inner.options.max_message_size)?;
-        let mut state = self.state();
-        if state
-            .worker
-            .as_ref()
-            .is_some_and(|w| Arc::ptr_eq(w, &worker))
-        {
-            state.alive = true;
-        }
+        self.inner.worker.mark_loaded(&worker);
         Ok(result)
     }
 
@@ -660,9 +540,7 @@ impl IsolatedPluginClient {
                     Ok(0) | Err(_) => return,
                     Ok(read) => read,
                 };
-                let forwarding = worker
-                    .upgrade()
-                    .is_some_and(|w| w.forwarding.load(Ordering::SeqCst));
+                let forwarding = worker.upgrade().is_some_and(|w| w.is_forwarding());
                 if let (true, Some(on_output)) = (forwarding, &on_output) {
                     on_output(stream, buffer[..read].to_vec());
                 }
@@ -696,59 +574,32 @@ impl IsolatedPluginClient {
                 }
             }
         });
-        *lock(&worker.reader) = Some(task.abort_handle());
+        worker.set_reader(task.abort_handle());
     }
 
     fn on_frame(&self, worker: &Worker, frame: Vec<u8>) {
-        let max = self.inner.options.max_message_size;
-        if let Ok(Some(read)) = deserialize_seed(&frame, max, OnePass) {
-            match read {
-                OnePassFrame::Hook { kind, tx, outcome } => {
-                    if let Some(sender) = lock(&worker.responses).remove(&tx) {
-                        let _ = sender.send(Ok((kind, Answer::Hook(outcome))));
-                    }
-                    return;
+        match read_incoming(frame, self.inner.options.max_message_size) {
+            Incoming::Result { tx, kind, answer } => worker.answer(&tx, Ok((kind, answer))),
+            Incoming::Log(log) => {
+                if let Some(on_log) = &self.inner.hooks.on_log {
+                    on_log(log.level, log.message);
                 }
-                OnePassFrame::Other => {}
             }
-        }
-        let (kind, tx) = match skim(&frame) {
-            Ok(Some(fields)) => fields,
-            Ok(None) => return,
-            Err(error) => {
-                let name = self.state().name.clone();
-                self.print_error(format!(
-                    "[plugin-client] \"{name}\" sent a message that could not be parsed: {error}\nReceived: {}",
-                    describe_head(&frame, 300)
-                ));
-                return;
-            }
-        };
-        if kind == EMIT_LOG {
-            if let (Ok(log), Some(on_log)) = (
-                deserialize::<EmitLog>(&frame, max),
-                &self.inner.hooks.on_log,
-            ) {
-                on_log(log.level, log.message);
-            }
-            return;
-        }
-        if !is_result_type(&kind) {
-            return;
-        }
-        let Some(tx) = tx else { return };
-        if let Some(sender) = lock(&worker.responses).remove(&tx) {
-            let _ = sender.send(Ok((kind, Answer::Frame(frame))));
+            Incoming::Unreadable(error) => self.print_error(format!(
+                "[plugin-client] \"{}\" sent a message that could not be parsed: {error}",
+                self.name()
+            )),
+            Incoming::Ignored => {}
         }
     }
 
     /// The worker may still be running: it is the stream that failed.
     fn on_framing_failure(&self, worker: &Arc<Worker>, error: FrameError) {
-        let name = self.state().name.clone();
         let message = format!(
-            "Plugin worker \"{name}\" sent a message the host could not read, so its connection was dropped. {error}"
+            "Plugin worker \"{}\" sent a message the host could not read, so its connection was dropped. {error}",
+            self.name()
         );
-        self.mark_unusable(worker);
+        self.inner.worker.mark_unusable(worker);
         worker.disconnect();
         if worker.fail_pending(IsolatedPluginClientError::Framing(message.clone()).into()) == 0 {
             self.print_error(message);
@@ -762,33 +613,18 @@ impl IsolatedPluginClient {
             let Ok(exit) = exited.wait_for(Option::is_some).await.map(|e| e.clone()) else {
                 return;
             };
-            if worker.closed.load(Ordering::SeqCst) {
+            if worker.is_closed() {
                 return;
             }
-            client.mark_unusable(&worker);
-            let name = client.state().name.clone();
+            client.inner.worker.mark_unusable(&worker);
             worker.fail_pending(
                 IsolatedPluginClientError::Exited {
-                    name,
+                    name: client.name(),
                     exit: exit.expect("waited for an exit"),
                 }
                 .into(),
             );
         });
-    }
-
-    /// Takes the worker out of service; the next hook call restarts it.
-    fn mark_unusable(&self, worker: &Arc<Worker>) {
-        worker.forwarding.store(false, Ordering::SeqCst);
-        let mut state = self.state();
-        if state
-            .worker
-            .as_ref()
-            .is_some_and(|w| Arc::ptr_eq(w, worker))
-        {
-            state.alive = false;
-            state.connecting = None;
-        }
     }
 
     fn print_error(&self, message: String) {
@@ -806,26 +642,23 @@ impl IsolatedPluginClient {
         counted: bool,
     ) -> Result<(String, Answer), Failure> {
         let kind = request.kind();
-        let (worker, tx, name) = {
-            let mut state = self.state();
-            let worker = state
-                .worker
-                .clone()
-                .ok_or(IsolatedPluginClientError::NotConnected)?;
-            let pid = worker.pid.map(|p| p.to_string()).unwrap_or_default();
-            let tx = format!("{}:{pid}:{kind}:{}", state.name, state.next_tx);
-            state.next_tx += 1;
-            if counted {
-                state.pending += 1;
-            }
-            (worker, tx, state.name.clone())
-        };
-        let (sender, receiver) = oneshot::channel();
-        lock(&worker.responses).insert(tx.clone(), sender);
+        let worker = self
+            .inner
+            .worker
+            .current()
+            .ok_or(IsolatedPluginClientError::NotConnected)?;
+        let name = self.name();
+        let pid = worker.pid.map(|p| p.to_string()).unwrap_or_default();
+        let n = self.inner.next_tx.fetch_add(1, Ordering::Relaxed);
+        let tx = format!("{name}:{pid}:{kind}:{n}");
+        if counted {
+            self.inner.pending.fetch_add(1, Ordering::SeqCst);
+        }
+        let receiver = worker.expect(tx.clone());
 
         let result = async {
             let frame = self.encode(&request, &tx)?;
-            self.write(&worker, &frame).await?;
+            worker.write(&frame).await?;
             drop(request);
             drop(frame);
             match tokio::time::timeout(self.inner.options.message_timeout, receiver).await {
@@ -839,21 +672,11 @@ impl IsolatedPluginClient {
         }
         .await;
 
-        lock(&worker.responses).remove(&tx);
+        worker.forget(&tx);
         if counted {
-            self.state().pending -= 1;
+            self.inner.pending.fetch_sub(1, Ordering::SeqCst);
         }
         result
-    }
-
-    async fn write(&self, worker: &Worker, payload: &[u8]) -> Result<(), Failure> {
-        let _turn = worker.write_lock.lock().await;
-        let writer = lock(&worker.writer)
-            .clone()
-            .ok_or(IsolatedPluginClientError::NotConnected)?;
-        write_frame(&mut &*writer, payload)
-            .await
-            .map_err(|e| IsolatedPluginClientError::Io(e.to_string()).into())
     }
 
     fn encode(&self, request: &PluginWorkerRequest, tx: &str) -> Result<Vec<u8>, Failure> {
@@ -886,28 +709,6 @@ impl IsolatedPluginClient {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// The worker replaces its environment with this one, so it must keep
-/// asking for MessagePack.
-fn with_message_pack_env(mut env: HashMap<String, String>) -> HashMap<String, String> {
-    env.extend(MESSAGE_PACK_ENV.map(|(k, v)| (k.to_owned(), v.to_owned())));
-    env
-}
-
-/// The client reads only MessagePack, so a frame in another format comes from
-/// a worker it cannot talk to.
-fn require_message_pack(frame: &[u8]) -> Result<(), FrameError> {
-    let Some(format) = foreign_format(frame) else {
-        return Ok(());
-    };
-    Err(FrameError::Framing(format!(
-        "It sent a {format} message; the native plugin client reads only MessagePack."
-    )))
-}
-
 /// Node's `connect EACCES <path>`, which the TS client puts in its message.
 fn describe_connect_error(error: &io::Error, socket_path: &std::path::Path) -> String {
     let code = match error.raw_os_error() {
@@ -915,247 +716,4 @@ fn describe_connect_error(error: &io::Error, socket_path: &std::path::Path) -> S
         _ => "EACCES",
     };
     format!("connect {code} {}", socket_path.display())
-}
-
-/// A frame's top-level `type` and `tx`, or `None` for a frame that is no
-/// message at all.
-fn skim(frame: &[u8]) -> Result<Option<(String, Option<String>)>, String> {
-    let [kind, tx] =
-        message_pack::top_level_fields(frame, ["type", "tx"]).map_err(|e| e.to_string())?;
-    let string = |field| match field {
-        message_pack::Field::String(s) => Some(s),
-        _ => None,
-    };
-    Ok(string(kind).map(|kind| (kind, string(tx))))
-}
-
-/// What one pass over a frame read. A hook result whose `type` precedes its
-/// `payload`, as the worker writes it, is decoded on the way; anything else
-/// is `Other`, and a frame the pass cannot read at all goes to `skim`.
-enum OnePassFrame {
-    Hook {
-        kind: String,
-        tx: String,
-        outcome: Box<HookOutcome>,
-    },
-    Other,
-}
-
-struct OnePass;
-
-impl<'de> serde::de::DeserializeSeed<'de> for OnePass {
-    type Value = Option<OnePassFrame>;
-
-    fn deserialize<D: serde::Deserializer<'de>>(
-        self,
-        deserializer: D,
-    ) -> Result<Self::Value, D::Error> {
-        deserializer.deserialize_map(self)
-    }
-}
-
-impl<'de> serde::de::Visitor<'de> for OnePass {
-    type Value = Option<OnePassFrame>;
-
-    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str("a plugin worker message")
-    }
-
-    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        let mut kind: Option<String> = None;
-        let mut tx = None;
-        let mut outcome = None;
-        while let Some(key) = map.next_key::<String>()? {
-            match key.as_str() {
-                "type" => {
-                    kind = map
-                        .next_value::<serde_json::Value>()?
-                        .as_str()
-                        .map(str::to_owned)
-                }
-                "tx" => {
-                    tx = map
-                        .next_value::<serde_json::Value>()?
-                        .as_str()
-                        .map(str::to_owned)
-                }
-                "payload" if kind.as_deref().is_some_and(is_hook_result_type) => {
-                    outcome = Some(Box::new(map.next_value::<HookOutcome>()?));
-                }
-                _ => {
-                    map.next_value::<IgnoredAny>()?;
-                }
-            }
-        }
-        Ok(Some(match (kind, tx, outcome) {
-            (Some(kind), Some(tx), Some(outcome)) => OnePassFrame::Hook { kind, tx, outcome },
-            _ => OnePassFrame::Other,
-        }))
-    }
-}
-
-fn is_hook_result_type(kind: &str) -> bool {
-    kind != "loadResult" && is_result_type(kind)
-}
-
-fn expect_result(sent: &str, kind: &str) -> Result<(), Failure> {
-    let expected = format!("{sent}Result");
-    if kind == expected {
-        Ok(())
-    } else {
-        Err(
-            IsolatedPluginClientError::UnexpectedResult(format!("Expected {expected}, got {kind}"))
-                .into(),
-        )
-    }
-}
-
-/// A failed load rejects with the error the worker sent.
-fn load_result(
-    frame: &[u8],
-    max_message_size: Option<u64>,
-) -> Result<PluginWorkerLoadResult, Failure> {
-    let ResultFrame { payload } = deserialize(frame, max_message_size)
-        .map_err(|e| Failure::Client(IsolatedPluginClientError::UnexpectedResult(e.to_string())))?;
-    if payload.get("success").and_then(DaemonValue::as_bool) == Some(false) {
-        return Err(Failure::Worker(
-            payload.get("error").cloned().unwrap_or_default(),
-        ));
-    }
-    payload
-        .deserialize_into()
-        .map_err(|e| IsolatedPluginClientError::UnexpectedResult(e.to_string()).into())
-}
-
-fn offered_hooks(result: &PluginWorkerLoadResult) -> Vec<PluginHook> {
-    [
-        (
-            result
-                .create_nodes_pattern
-                .as_deref()
-                .is_some_and(|p| !p.is_empty()),
-            PluginHook::CreateNodes,
-        ),
-        (
-            result.has_create_dependencies,
-            PluginHook::CreateDependencies,
-        ),
-        (result.has_create_metadata, PluginHook::CreateMetadata),
-        (
-            result.has_pre_tasks_execution,
-            PluginHook::PreTasksExecution,
-        ),
-        (
-            result.has_post_tasks_execution,
-            PluginHook::PostTasksExecution,
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(offered, hook)| offered.then_some(hook))
-    .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn one_pass(frame: &[u8]) -> Option<OnePassFrame> {
-        deserialize_seed(frame, None, OnePass).ok().flatten()
-    }
-
-    fn packed(json: &[u8]) -> Vec<u8> {
-        let value: DaemonValue = serde_json::from_slice(json).unwrap();
-        message_pack::encode(&value).unwrap()
-    }
-
-    #[test]
-    fn reads_a_hook_result_in_one_pass_when_its_type_comes_first() {
-        let frame = packed(
-            br#"{"type":"createDependenciesResult","payload":{"success":true,"dependencies":[{"type":"implicit","source":"a","target":"b"}]},"tx":"p:1:createDependencies:3","workspaceRoot":"/"}"#,
-        );
-        match one_pass(&frame) {
-            Some(OnePassFrame::Hook { kind, tx, outcome }) => {
-                assert_eq!(kind, "createDependenciesResult");
-                assert_eq!(tx, "p:1:createDependencies:3");
-                assert_eq!(outcome.dependencies.unwrap().len(), 1);
-            }
-            _ => panic!("not read in one pass"),
-        }
-    }
-
-    #[test]
-    fn leaves_other_frames_to_the_skim() {
-        for frame in [
-            &br#"{"payload":{"success":true},"tx":"t","type":"createNodesResult"}"#[..],
-            br#"{"type":"loadResult","payload":{"success":true,"name":"p"},"tx":"t"}"#,
-            br#"{"type":"emitLog","level":"warn","message":"m"}"#,
-        ] {
-            assert!(matches!(
-                one_pass(&packed(frame)),
-                Some(OnePassFrame::Other)
-            ));
-        }
-        let off_type = packed(
-            br#"{"type":"createNodesResult","payload":{"success":true,"result":{}},"tx":"t"}"#,
-        );
-        assert!(deserialize_seed(&off_type, None, OnePass).is_err());
-        assert!(skim(&off_type).unwrap().is_some());
-    }
-
-    #[test]
-    fn skims_type_and_tx() {
-        assert_eq!(
-            skim(&packed(
-                br#"{"type":"loadResult","payload":{"success":true},"tx":"a:1:load:0"}"#
-            )),
-            Ok(Some(("loadResult".into(), Some("a:1:load:0".into()))))
-        );
-    }
-
-    #[test]
-    fn a_frame_that_is_not_a_message_is_skipped_and_one_that_does_not_parse_is_an_error() {
-        assert_eq!(skim(&packed(b"[1,2]")), Ok(None));
-        assert_eq!(skim(&packed(br#"{"tx":"a"}"#)), Ok(None));
-        assert!(skim(&[message_pack::MESSAGE_PACK_MARKER, 0x82]).is_err());
-    }
-
-    #[test]
-    fn refuses_a_frame_that_is_not_message_pack() {
-        assert!(require_message_pack(&packed(br#"{"a":1}"#)).is_ok());
-        assert_eq!(
-            require_message_pack(br#"{"a":1}"#).unwrap_err().to_string(),
-            "It sent a JSON message; the native plugin client reads only MessagePack."
-        );
-    }
-
-    #[test]
-    fn a_failed_load_carries_the_workers_error() {
-        let frame = packed(
-            br#"{"type":"loadResult","payload":{"success":false,"error":{"message":"boom"}}}"#,
-        );
-        match load_result(&frame, None) {
-            Err(Failure::Worker(error)) => {
-                assert_eq!(
-                    error.get("message").and_then(DaemonValue::as_str),
-                    Some("boom")
-                )
-            }
-            other => panic!("{other:?}"),
-        }
-    }
-
-    #[test]
-    fn offers_create_nodes_only_for_a_pattern() {
-        let mut result = PluginWorkerLoadResult {
-            create_nodes_pattern: Some(String::new()),
-            has_post_tasks_execution: true,
-            ..Default::default()
-        };
-        assert_eq!(offered_hooks(&result), [PluginHook::PostTasksExecution]);
-        result.create_nodes_pattern = Some("**/x".into());
-        assert_eq!(
-            offered_hooks(&result),
-            [PluginHook::CreateNodes, PluginHook::PostTasksExecution]
-        );
-    }
 }

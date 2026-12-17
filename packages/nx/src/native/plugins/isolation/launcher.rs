@@ -160,3 +160,10 @@ fn base36(mut n: u64) -> String {
     digits.reverse();
     String::from_utf8(digits).expect("ASCII digits")
 }
+
+/// The worker replaces its environment with one it is sent, so that one
+/// must keep asking for MessagePack.
+pub(super) fn with_message_pack_env(mut env: HashMap<String, String>) -> HashMap<String, String> {
+    env.extend(MESSAGE_PACK_ENV.map(|(k, v)| (k.to_owned(), v.to_owned())));
+    env
+}
