@@ -376,9 +376,15 @@ impl Orchestrator {
         self.finish().await?;
         self.cleanup().await?;
         if stopped {
-            // A batch reports its stopped tasks; the rest of the loops
-            // are left behind, as JS's Promise.race leaves them
+            // A batch reports its stopped tasks
             self.running_batch_done().await;
+            // Bounded, so a loop that never ends cannot hang a stop
+            if tokio::time::timeout(std::time::Duration::from_secs(2), loops)
+                .await
+                .is_err()
+            {
+                tracing::debug!("A task loop was still running 2s after the stop");
+            }
         }
         Ok(())
     }
@@ -581,6 +587,11 @@ impl Orchestrator {
                 if self.has_unresolved_cacheable_task() {
                     continue;
                 }
+            }
+
+            // The awaits above may have outlasted a stop
+            if self.stop_requested() {
+                break;
             }
 
             // 3. Process the remaining scheduled tasks. Ones scheduled while
