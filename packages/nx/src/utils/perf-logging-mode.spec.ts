@@ -51,7 +51,7 @@ describe('getPerfRunId', () => {
     expect(getPerfRunId(env)).toBe(id);
   });
 
-  it('keeps an id the env already has', () => {
+  it('keeps the id inherited from the process that started it', () => {
     expect(getPerfRunId({ NX_PERF_RUN_ID: 'ci-run-42' })).toBe('ci-run-42');
   });
 });

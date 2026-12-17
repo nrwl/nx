@@ -2,7 +2,6 @@ import {
   PerformanceMeasure,
   PerformanceObserver,
   monitorEventLoopDelay,
-  performance,
   constants as perfConstants,
 } from 'perf_hooks';
 import type { IntervalHistogram } from 'perf_hooks';
@@ -19,12 +18,8 @@ import {
 // ── Profile collection ────────────────────────────────────────────────────────
 // When NX_PERF_LOGGING asks for reports, every performance measure and native
 // span is also kept in memory and flushed to <dir>/<pid>_<role>.json on exit.
-let PERF_MODE = readPerfLoggingMode();
-let REPORTING = false;
-let logsNativeSpansOnExit = false;
-// Measures copied off the timeline when reporting started late, so the
-// observer does not record them a second time.
-const backfilledMeasures = new Set<string>();
+const PERF_MODE = readPerfLoggingMode();
+const REPORTING = PERF_MODE.report;
 let flushReport: (() => void) | undefined;
 const profileEntries: Array<{
   name: string;
@@ -71,53 +66,23 @@ function logNativeSpans() {
   logPerf(spans.map((s) => `Time taken for '${s.name}' ${s.durationMs}ms`));
 }
 
-function measureKey(entry: PerformanceMeasure): string {
-  return `${entry.name}\0${entry.startTime}\0${entry.duration}`;
+// Native spans recorded after the last measure would otherwise never print.
+if (PERF_MODE.enabled) {
+  process.on('exit', logNativeSpans);
 }
 
-/**
- * Starts logging and report collection as NX_PERF_LOGGING asks. The CLI calls
- * it once the workspace `.env` files, which can set the variable, load.
- */
-export function startPerfReporting(): void {
-  beginPerfReporting();
-  // Set once `.env` could have supplied it, and before any child process
-  // starts, so they inherit it.
-  if (REPORTING && !PERF_MODE.reportDir) getPerfRunId();
+if (PERF_MODE.reportDir) {
+  // Child processes run from other directories, so hand them an absolute path.
+  PERF_MODE.reportDir = (require('path') as typeof import('path')).resolve(
+    PERF_MODE.reportDir
+  );
+  process.env.NX_PERF_LOGGING = PERF_MODE.reportDir;
+} else if (REPORTING) {
+  // Set before any child process starts, so they inherit it.
+  getPerfRunId();
 }
 
-function beginPerfReporting(): void {
-  if (REPORTING) return;
-  PERF_MODE = readPerfLoggingMode();
-
-  if (PERF_MODE.enabled && !logsNativeSpansOnExit) {
-    // Native spans recorded after the last measure would otherwise never print.
-    logsNativeSpansOnExit = true;
-    process.on('exit', logNativeSpans);
-  }
-  if (!PERF_MODE.report) return;
-  REPORTING = true;
-
-  if (PERF_MODE.reportDir) {
-    // Child processes run from other directories, so hand them an absolute path.
-    PERF_MODE.reportDir = (require('path') as typeof import('path')).resolve(
-      PERF_MODE.reportDir
-    );
-    process.env.NX_PERF_LOGGING = PERF_MODE.reportDir;
-  }
-
-  // Measures taken before reporting started are still on the timeline.
-  for (const entry of performance.getEntriesByType(
-    'measure'
-  ) as PerformanceMeasure[]) {
-    backfilledMeasures.add(measureKey(entry));
-    profileEntries.push({
-      name: entry.name,
-      duration: entry.duration,
-      startTime: entry.startTime,
-    });
-  }
-
+if (REPORTING) {
   // ── GC tracking ────────────────────────────────────────────────────────────
   gcStats = { totalMs: 0, majorMs: 0, count: 0 };
   const gcObs = new PerformanceObserver((list) => {
@@ -198,9 +163,8 @@ function beginPerfReporting(): void {
   // SIGTERM needs care: registering *any* listener suppresses Node's default
   // termination, so we must not simply return (the process would become
   // unkillable by SIGTERM). Equally we must not `process.exit()` here — this
-  // listener registers early (at module load, or right after the workspace
-  // `.env` loads), so it usually runs before other SIGTERM handlers, and
-  // exiting would starve them: the orchestrator's task cleanup
+  // listener registers at module load, so it usually runs before other SIGTERM
+  // handlers, and exiting would starve them: the orchestrator's task cleanup
   // (task-orchestrator.ts), the daemon's shutdown (server.ts) and the plugin
   // worker's socket unlink would all be skipped, and a signalled death would
   // report exit code 0.
@@ -248,7 +212,6 @@ function onMeasures(entries: PerformanceMeasure[]) {
   // Capture every measure for the profile report before any short-circuit.
   if (REPORTING) {
     for (const entry of entries) {
-      if (backfilledMeasures.delete(measureKey(entry))) continue;
       profileEntries.push({
         name: entry.name,
         duration: entry.duration,
@@ -289,5 +252,3 @@ const measureObserver = new PerformanceObserver((list) =>
   onMeasures(list.getEntries() as PerformanceMeasure[])
 );
 measureObserver.observe({ entryTypes: ['measure'] });
-
-beginPerfReporting();
