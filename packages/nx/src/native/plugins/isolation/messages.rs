@@ -75,6 +75,7 @@ pub struct CreateNodesPayload {
 #[napi(object, object_to_js = false, object_from_js = false)]
 pub struct CreateDependenciesPayload {
     #[napi(ts_type = "import('../project-graph/plugins/public-api').CreateDependenciesContext")]
+    #[serde(serialize_with = "shared")]
     pub context: Arc<CreateDependenciesContext>,
 }
 
@@ -82,6 +83,7 @@ pub struct CreateDependenciesPayload {
 #[napi(object, object_to_js = false, object_from_js = false)]
 pub struct CreateMetadataPayload {
     #[napi(ts_type = "import('../config/project-graph').ProjectGraph")]
+    #[serde(serialize_with = "shared")]
     pub graph: Arc<ProjectGraph>,
     #[napi(ts_type = "import('../project-graph/plugins/public-api').CreateMetadataContext")]
     pub context: CreateMetadataContext,
@@ -101,6 +103,14 @@ pub struct PostTasksExecutionPayload {
         ts_type = "import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext"
     )]
     pub context: MaybeStubbedPostTasksExecutionContext,
+}
+
+/// Every plugin's request shares one context or graph, so none is cloned.
+fn shared<T: Serialize, S: serde::Serializer>(
+    value: &Arc<T>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    T::serialize(value, serializer)
 }
 
 /// `MaybeStubbedPostTasksExecutionContext`: a stubbed context carries each
