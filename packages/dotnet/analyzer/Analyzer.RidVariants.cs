@@ -63,14 +63,6 @@ public static partial class Analyzer
             return frameworks;
         }
 
-        var selection = plan.Selections[projectPath];
-        var allItemFiles = selection.Frameworks
-            .SelectMany(tfm => new[] { "Debug", "Release" }.Select(configuration =>
-                EvaluateVariant(selection.Seed, tfm, configuration, evaluator)))
-            .SelectMany(GetVariantItemFiles)
-            .Concat(evaluated.Values.SelectMany(runtimes => runtimes.Values).SelectMany(configurations => configurations.Values)
-                .SelectMany(GetVariantItemFiles))
-            .ToHashSet(StringComparer.Ordinal);
         return frameworks.Select(framework =>
         {
             if (!evaluated.TryGetValue(framework.TargetFramework, out var runtimes))
@@ -108,7 +100,7 @@ public static partial class Analyzer
                                 pair => pair.Key, pair => CollectProperties(pair.Value)),
                             Cacheable = externalItems.Length == 0 && framework.Cacheable,
                             ReferenceRoots = CollectVariantReferenceRoots(instances, projectPath, workspaceRoot),
-                            Inputs = CollectVariantInputs(instances, allItemFiles, projectPath, workspaceRoot, nxJson,
+                            Inputs = CollectVariantInputs(instances, projectPath, workspaceRoot, nxJson,
                                 directoryFilesByDir, evaluationInputs)
                         }
                     };

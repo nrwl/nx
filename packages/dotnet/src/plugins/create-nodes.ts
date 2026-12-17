@@ -133,9 +133,6 @@ export interface DotNetPluginOptions {
 // name invalidates the graph; the analyzer discovers which ones matter by evaluating and
 // reports them back as evaluationInputs, which covers imports with other extensions.
 // The analyzer partitions matched paths by filename, so nothing is classified here.
-// Source files stay out because their contents never change evaluation. With
-// variants on, the analyzer's cache tracks added and removed paths under each
-// analyzed project's directory.
 const dotnetProjectGlob =
   '**/{*.{csproj,fsproj,vbproj,props,targets},Directory.Build.rsp,global.json,nuget.config,NuGet.config,NuGet.Config,.editorconfig}';
 

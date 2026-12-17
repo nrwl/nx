@@ -27,8 +27,6 @@ public static partial class Analyzer
             configuration => configuration.ToLowerInvariant(),
             configuration => EvaluateVariant(seed, tfm, configuration, evaluator)));
 
-        var allItemFiles = instances.Values.SelectMany(configs => configs.Values)
-            .SelectMany(GetVariantItemFiles).ToHashSet(StringComparer.Ordinal);
         var variants = new List<FrameworkVariant>();
         foreach (var (tfm, configurations) in instances)
         {
@@ -51,7 +49,7 @@ public static partial class Analyzer
                 Cacheable = externalItems.Length == 0,
                 Dependencies = dependencies,
                 ReferenceRoots = CollectVariantReferenceRoots(configurations.Values, projectPath, workspaceRoot),
-                Inputs = CollectVariantInputs(configurations.Values, allItemFiles, projectPath, workspaceRoot, nxJson,
+                Inputs = CollectVariantInputs(configurations.Values, projectPath, workspaceRoot, nxJson,
                     directoryFilesByDir, evaluationInputs)
             });
         }
@@ -267,7 +265,6 @@ public static partial class Analyzer
 
     private static object[] CollectVariantInputs(
         IEnumerable<ProjectInstance> configurations,
-        IEnumerable<string> allItemFiles,
         string projectPath,
         string workspaceRoot,
         NxJsonConfig? nxJson,
@@ -292,27 +289,12 @@ public static partial class Analyzer
         [
             productionInput,
             $"^{productionInput}",
-            .. VariantExclusions(activeFiles, allItemFiles, projectDirectory, workspaceRoot),
             .. sharedInputs.Distinct().Order(StringComparer.Ordinal),
             new { workingDirectory = "absolute" },
             new { dependentTasksOutputFiles = "**/*" },
             new { env = "NUGET_PACKAGES" }
         ];
     }
-
-    /// <summary>
-    /// Negated inputs for the items under the project directory that another variant
-    /// builds and this one does not.
-    /// </summary>
-    private static IEnumerable<string> VariantExclusions(
-        IReadOnlySet<string> activeFiles,
-        IEnumerable<string> allItemFiles,
-        string projectDirectory,
-        string workspaceRoot) =>
-        ProjectUtilities.GetWorkspaceRelativePaths(workspaceRoot,
-                allItemFiles.Except(activeFiles).Where(path => ProjectUtilities.IsUnderDirectory(path, projectDirectory)))
-            .Select(path =>
-                $"!{{projectRoot}}/{ProjectUtilities.EscapeGlob(Path.GetRelativePath(projectDirectory, Path.Combine(workspaceRoot, path)).Replace('\\', '/'))}");
 
     private static IEnumerable<string> GetVariantItemFiles(ProjectInstance instance) =>
         LinkedItemTypes.SelectMany(instance.GetItems)

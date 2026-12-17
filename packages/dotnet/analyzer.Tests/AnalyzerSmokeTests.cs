@@ -178,9 +178,8 @@ public class AnalyzerSmokeTests : IDisposable
         Assert.Equal("dotnet build", targets["build:release"].GetProperty("command").GetString());
         var modern = targets["build:net10.0"];
         var portable = targets["build:netstandard2.1"];
-        Assert.Contains("!{projectRoot}/Portable.cs", StringInputs(targets, "build:net10.0"));
-        Assert.Contains("!{projectRoot}/Modern.cs", StringInputs(targets, "build:netstandard2.1"));
-        Assert.DoesNotContain("!{projectRoot}/Shared.cs", StringInputs(targets, "build:net10.0"));
+        Assert.DoesNotContain(StringInputs(targets, "build:net10.0"), input => input.StartsWith('!'));
+        Assert.DoesNotContain(StringInputs(targets, "build:netstandard2.1"), input => input.StartsWith('!'));
         Assert.False(modern.TryGetProperty("configurations", out _));
         var releaseOutputs = targets["build:net10.0:release"].GetProperty("options").GetProperty("nxOutputs")
             .EnumerateObject().Select(property => property.Value.GetString()).ToArray();
@@ -237,66 +236,6 @@ public class AnalyzerSmokeTests : IDisposable
         }
         Assert.Contains(result.GetProperty("referencesByRoot").GetProperty("apps/App").GetProperty("refs").EnumerateArray(),
             reference => reference.GetString() == "apps/Common");
-    }
-
-    [Fact]
-    public void VariantExclusion_EscapesGlobCharactersInTheExcludedFileName()
-    {
-        var projectFile = WriteProject("Brackets", "");
-        var directory = Path.GetDirectoryName(projectFile)!;
-        File.WriteAllText(Path.Combine(directory, "Foo[1].cs"), "class FooOne {}");
-        File.WriteAllText(Path.Combine(directory, "Foo1.cs"), "class Foo1 {}");
-        File.WriteAllText(projectFile, """
-            <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup>
-                <TargetFrameworks>net8.0;netstandard2.1</TargetFrameworks>
-              </PropertyGroup>
-              <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.1'">
-                <Compile Remove="Foo[1].cs" />
-              </ItemGroup>
-            </Project>
-            """);
-
-        var exclusions = StringInputs(Analyze(projectFile), "build:netstandard2.1")
-            .Where(input => input.StartsWith('!')).ToArray();
-
-        Assert.Equal(new[] { @"!{projectRoot}/Foo\[1\].cs" }, exclusions);
-    }
-
-    [Fact]
-    public void UserGlobalProperty_CanReintroduceAnExcludedConditionalSource()
-    {
-        var projectFile = WriteProject("Conditional", "");
-        File.WriteAllText(Path.Combine(Path.GetDirectoryName(projectFile)!, "Conditional.cs"), "public class Conditional {}");
-        File.WriteAllText(projectFile, """
-            <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup>
-                <TargetFrameworks>net8.0;netstandard2.1</TargetFrameworks>
-                <EnableExtra>false</EnableExtra>
-              </PropertyGroup>
-              <ItemGroup Condition="'$(TargetFramework)' == 'net8.0' And '$(EnableExtra)' != 'true'">
-                <Compile Remove="Conditional.cs" />
-              </ItemGroup>
-            </Project>
-            """);
-        Assert.Contains("!{projectRoot}/Conditional.cs", StringInputs(Analyze(projectFile), "build:net8.0"));
-
-        var info = new ProcessStartInfo("dotnet")
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        };
-        foreach (var argument in new[] { "msbuild", projectFile, "-nologo", "-p:TargetFramework=net8.0", "-p:EnableExtra=true", "-getItem:Compile" })
-        {
-            info.ArgumentList.Add(argument);
-        }
-        using var process = Process.Start(info)!;
-        var stdout = process.StandardOutput.ReadToEnd();
-        var stderr = process.StandardError.ReadToEnd();
-        Assert.True(process.WaitForExit(180_000));
-        Assert.True(process.ExitCode == 0, stderr);
-        var compiled = JsonDocument.Parse(stdout).RootElement.GetProperty("Items").GetProperty("Compile");
-        Assert.Contains(compiled.EnumerateArray(), item => item.GetProperty("Identity").GetString() == "Conditional.cs");
     }
 
     private static string[] StringInputs(Dictionary<string, JsonElement> targets, string targetName) =>

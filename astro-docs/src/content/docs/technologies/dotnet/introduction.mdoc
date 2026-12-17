@@ -217,8 +217,9 @@ That way `test:<tfm>:release` always depends on `build:<tfm>:release`, and a `de
 own can name the exact build it needs.
 The unsuffixed name uses the same configuration as the base target: Debug for build and test,
 and Release for publish.
-Each target caches the output paths MSBuild evaluated for its framework and configuration, and
-its inputs leave out source files that only another framework compiles.
+Each target caches the output paths MSBuild evaluated for its framework and configuration.
+Its inputs cover the whole project, as `build` does, so editing any source file invalidates the
+cache of every framework.
 Targets don't cache when frameworks share a build directory, or when frameworks or
 configurations share a publish directory.
 Publish targets that share a directory also run one at a time.

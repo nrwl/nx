@@ -107,7 +107,6 @@ public static partial class Analyzer
         var referencesByRoot = new Dictionary<string, ReferencesInfo>();
         var evaluationInputs = new SortedSet<string>(StringComparer.Ordinal);
         var restoreMarkers = new SortedDictionary<string, bool>(StringComparer.Ordinal);
-        var variantFingerprints = new Dictionary<string, Dictionary<string, string>>();
 
         // Group nodes by project file path to handle multi-targeting projects.
         // Multi-targeting projects (using TargetFrameworks plural) create multiple nodes:
@@ -260,15 +259,6 @@ public static partial class Analyzer
                                 $"Warning: skipping RID targets for '{relativeProjectFile}' because a runtime failed to evaluate: {ex.Message}");
                         }
                     }
-                    if (frameworkVariants is { Count: > 0 } && variantPlan!.Selections.TryGetValue(projectPath, out var selection))
-                    {
-                        var runtimes = frameworkVariants
-                            .Where(variant => variant.RidVariants.Count > 0)
-                            .ToDictionary(variant => variant.TargetFramework,
-                                variant => variant.RidVariants.Select(runtime => runtime.RuntimeIdentifier).ToList());
-                        variantFingerprints[relativeProjectFile] = EvaluateVariantFacts(selection.Seed, selection.Frameworks,
-                            runtimes, projectPath, workspaceRoot, variantEvaluator).Fingerprints;
-                    }
                     if (frameworkVariants is not null)
                     {
                         // A variant's configuration can add direct references the default evaluation lacks.
@@ -339,8 +329,7 @@ public static partial class Analyzer
             EvaluationInputs = evaluationInputs.ToList(),
             RestoreMarkers = restoreMarkers
                 .Select(marker => new RestoreMarker { Path = marker.Key, Restored = marker.Value })
-                .ToList(),
-            VariantFingerprints = variantFingerprints
+                .ToList()
         };
     }
 

@@ -15,15 +15,11 @@ using MsbuildAnalyzer.Utilities;
 //   Options travel on stdin rather than in argv because argv reaches cmd.exe on Windows,
 //   which cannot carry the JSON's double quotes.
 // Args: MsbuildAnalyzer <workspace-root>
-// Exclusion refresh: MsbuildAnalyzer <workspace-root> --exclusions, with a JSON array of
-//   ExclusionRequest on stdin. Prints each project's variant exclusions.
 
 string workspaceRoot;
 List<string> projectFiles;
 List<string> directoryFiles = new();
 PluginOptions? pluginOptions = null;
-List<ExclusionRequest>? exclusionRequests = null;
-var caseInsensitiveJson = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
 
 var directoryFileNameSet = new HashSet<string>(
     ProjectUtilities.DirectoryBuildFileNames.Concat(ProjectUtilities.CascadingFileNames),
@@ -44,29 +40,18 @@ if (Console.IsInputRedirected)
     }
 
     workspaceRoot = args[0];
-    projectFiles = new List<string>();
-
-    if (args.Length > 1 && args[1] == "--exclusions")
-    {
-        try
-        {
-            exclusionRequests = JsonSerializer.Deserialize<List<ExclusionRequest>>(Console.In.ReadToEnd(), caseInsensitiveJson) ?? new();
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"Failed to parse exclusion requests: {ex.Message}");
-            return 1;
-        }
-    }
 
     // First stdin line is the options JSON. An empty line means "use defaults", so the
     // caller always writes the line and never has to signal its absence some other way.
-    var optionsLine = exclusionRequests is null ? Console.ReadLine() : null;
+    var optionsLine = Console.ReadLine();
     if (!string.IsNullOrWhiteSpace(optionsLine))
     {
         try
         {
-            pluginOptions = JsonSerializer.Deserialize<PluginOptions>(optionsLine, caseInsensitiveJson);
+            pluginOptions = JsonSerializer.Deserialize<PluginOptions>(optionsLine, new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true
+            });
         }
         catch (Exception ex)
         {
@@ -74,6 +59,8 @@ if (Console.IsInputRedirected)
             return 1;
         }
     }
+
+    projectFiles = new List<string>();
 
     string? line;
     while ((line = Console.ReadLine()) != null)
@@ -116,7 +103,7 @@ else
     projectFiles = args.Skip(1).ToList();
 }
 
-if (exclusionRequests is null && projectFiles.Count == 0)
+if (projectFiles.Count == 0)
 {
     Console.Error.WriteLine("No project files provided.");
     return 1;
@@ -188,12 +175,6 @@ var jsonOptions = new JsonSerializerOptions
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     PropertyNamingPolicy = JsonNamingPolicy.CamelCase
 };
-
-if (exclusionRequests is not null)
-{
-    Console.WriteLine(JsonSerializer.Serialize(Analyzer.RefreshExclusions(exclusionRequests, workspaceRoot), jsonOptions));
-    return 0;
-}
 
 // Run the analyzer
 AnalysisResult result;
