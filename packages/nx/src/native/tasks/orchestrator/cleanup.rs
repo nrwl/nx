@@ -90,7 +90,7 @@ impl Orchestrator {
         let runs: Vec<SharedUnit> = self.continuous.runs();
         let _ = tokio::time::timeout(launcher::CLOSE_AFTER_KILL, join_all(runs)).await;
         // Lets endTasks finish before run() returns
-        join_all(self.workers.exits_handled()).await;
+        self.runs.wait_until_none(|r| r.in_run > 0).await;
         Ok(())
     }
 
