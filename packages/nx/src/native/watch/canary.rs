@@ -6,8 +6,22 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) const CANARY_DIR_NAME: &str = "watch-canaries";
+
+static SESSIONS: AtomicU64 = AtomicU64::new(0);
+
+/// Unique to this session, so a file left by an earlier process that had the
+/// same pid, or by another session in this one, never parses as its canary.
+fn session_prefix() -> String {
+    let started = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let session = SESSIONS.fetch_add(1, Ordering::Relaxed);
+    format!("{}-{started}-{session}-", std::process::id())
+}
 
 pub(crate) struct Canaries {
     dir: PathBuf,
@@ -19,8 +33,8 @@ pub(crate) struct Canaries {
 
 impl Canaries {
     /// The canaries live in `<parent>/watch-canaries`. `None` when that
-    /// directory is not under the watched `origin` (canonical), since the
-    /// watch would never report them.
+    /// directory cannot be created, or is not under the watched `origin`
+    /// (canonical), since the watch would never report them.
     pub(crate) fn new(parent: &Path, origin: &Path) -> Option<Self> {
         let dir = parent.join(CANARY_DIR_NAME);
         fs::create_dir_all(&dir).ok()?;
@@ -36,7 +50,7 @@ impl Canaries {
         }
         Some(Self {
             dir,
-            prefix: format!("{}-", std::process::id()),
+            prefix: session_prefix(),
             next: 0,
             seen: None,
             planted: Vec::new(),
@@ -53,7 +67,11 @@ impl Canaries {
         let id = self.next;
         self.next += 1;
         let path = self.dir.join(format!("{}{id}", self.prefix));
-        fs::File::create(&path).ok()?;
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .ok()?;
         self.planted.push(path);
         Some(id)
     }
@@ -134,6 +152,21 @@ mod tests {
                 .unwrap()
                 .join(format!("{}{id}", canaries.prefix)),
         );
+        assert!(!canaries.has_seen(id));
+    }
+
+    #[test]
+    fn ignores_canaries_from_an_earlier_session_with_the_same_pid() {
+        let root = tempfile::tempdir().unwrap();
+        let mut earlier = canaries(root.path());
+        for _ in 0..50 {
+            earlier.plant().unwrap();
+        }
+        let leftover = earlier.planted.last().unwrap().clone();
+
+        let mut canaries = canaries(root.path());
+        let id = canaries.plant().unwrap();
+        canaries.observe(&leftover);
         assert!(!canaries.has_seen(id));
     }
 

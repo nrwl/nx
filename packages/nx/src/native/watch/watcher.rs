@@ -1912,6 +1912,34 @@ mod tests {
     }
 
     #[test]
+    fn a_canary_flush_ignores_canaries_left_by_an_earlier_session() {
+        // A daemon killed mid-flush leaves its canaries behind, and the next
+        // one may get the same pid. Their deletes must not end a flush early.
+        let dir = tempdir().expect("tempdir");
+        let canonical = dunce::canonicalize(dir.path()).expect("canonicalize");
+        let mut earlier =
+            Canaries::new(&canonical.join(".nx/workspace-data"), &canonical).expect("canaries");
+        for _ in 0..50 {
+            earlier.plant().expect("plant");
+        }
+        drop(earlier);
+
+        let (watcher, _captured) = start_watcher_with(dir.path(), true);
+        // Let the deletes from the startup wipe arrive first.
+        std::thread::sleep(Duration::from_millis(300));
+        watcher.flush(FlushMode::Delivered);
+        for i in 0..20 {
+            let file = format!("g{i}.ts");
+            fs::write(dir.path().join(&file), "x").expect("write");
+            let events = watcher.flush(FlushMode::Settled);
+            assert!(
+                events.iter().any(|e| e.path == file),
+                "iteration {i}: missed {file} — got {events:?}"
+            );
+        }
+    }
+
+    #[test]
     fn concurrent_canary_flushes_share_one_answer() {
         let dir = tempdir().expect("tempdir");
         let (watcher, _captured) = start_watcher_with(dir.path(), true);
