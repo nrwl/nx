@@ -2,7 +2,11 @@ import { execSync } from 'child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { computeRepoKey, deriveRepoKey } from './workspace-id';
+import {
+  computeRepoKey,
+  deriveRepoKey,
+  type RepoKeyStore,
+} from './workspace-id';
 
 describe('computeRepoKey', () => {
   it('should hash identity and relative path together', () => {
@@ -147,6 +151,122 @@ describe('deriveRepoKey', () => {
 
   it('should return null when there is no remote and no commits', () => {
     expect(deriveRepoKey(repo)).toBeNull();
+  });
+
+  describe('with a key store', () => {
+    let stored: Map<string, { fingerprint: string; repoKey: string | null }>;
+    let closed: number;
+    const openStore = vi.fn((): RepoKeyStore => ({
+      get: (root, fingerprint) => {
+        const entry = stored.get(root);
+        return entry?.fingerprint === fingerprint
+          ? { repoKey: entry.repoKey }
+          : null;
+      },
+      record: (root, fingerprint, repoKey) =>
+        stored.set(root, { fingerprint, repoKey }),
+      close: () => closed++,
+    }));
+
+    beforeEach(() => {
+      stored = new Map();
+      closed = 0;
+      openStore.mockClear();
+    });
+
+    function commit() {
+      writeFileSync(join(repo, 'a.txt'), 'a');
+      git('add .');
+      git('commit -m first');
+      return git('rev-list --max-parents=0 HEAD');
+    }
+
+    it('should not open it when the git config names a remote', () => {
+      git('remote add origin git@github.com:nrwl/nx.git');
+
+      expect(deriveRepoKey(repo, openStore)).toEqual(
+        computeRepoKey('github.com/nrwl/nx', '')
+      );
+      expect(openStore).not.toHaveBeenCalled();
+    });
+
+    it('should reuse the stored key while the git state is unchanged', () => {
+      const firstSha = commit();
+
+      expect(deriveRepoKey(repo, openStore)).toEqual(
+        computeRepoKey(firstSha, '')
+      );
+      stored.get(repo)!.repoKey = 'stored';
+      expect(deriveRepoKey(repo, openStore)).toEqual('stored');
+      expect(closed).toEqual(2);
+    });
+
+    it('should derive the key again once the git config changes', () => {
+      const firstSha = commit();
+      deriveRepoKey(repo, openStore);
+      stored.get(repo)!.repoKey = 'stored';
+
+      git('config nx.test changed');
+
+      expect(deriveRepoKey(repo, openStore)).toEqual(
+        computeRepoKey(firstSha, '')
+      );
+    });
+
+    it('should store no key outside a git repository until one is made', () => {
+      const notARepo = mkdtempSync(join(tmpdir(), 'nx-not-a-repo-'));
+      try {
+        expect(deriveRepoKey(notARepo, openStore)).toBeNull();
+        expect(stored.get(notARepo)?.repoKey).toBeNull();
+
+        git('init', notARepo);
+        git('config user.email test@test.com', notARepo);
+        git('config user.name Test', notARepo);
+        git('commit --allow-empty -m first', notARepo);
+
+        expect(deriveRepoKey(notARepo, openStore)).toEqual(
+          computeRepoKey(git('rev-list --max-parents=0 HEAD', notARepo), '')
+        );
+      } finally {
+        rmSync(notARepo, { recursive: true, force: true });
+      }
+    });
+
+    it('should find what it stored in the native store', async () => {
+      const { connectToNxDb, closeDbConnection, RepoKeys } =
+        await import('../native');
+      const dbDir = mkdtempSync(join(tmpdir(), 'nx-repo-key-db-'));
+      let recorded = 0;
+      const openNative = (): RepoKeyStore => {
+        const db = connectToNxDb(dbDir, 'repo-keys');
+        const keys = new RepoKeys(db);
+        return {
+          get: (root, fingerprint) => keys.get(root, fingerprint),
+          record: (root, fingerprint, key) => {
+            recorded++;
+            keys.record(root, fingerprint, key);
+          },
+          close: () => closeDbConnection(db),
+        };
+      };
+      const notARepo = mkdtempSync(join(tmpdir(), 'nx-not-a-repo-'));
+      try {
+        const key = computeRepoKey(commit(), '');
+        for (const _ of [1, 2]) {
+          expect(deriveRepoKey(repo, openNative)).toEqual(key);
+          expect(deriveRepoKey(notARepo, openNative)).toBeNull();
+        }
+        expect(recorded).toEqual(2);
+      } finally {
+        rmSync(notARepo, { recursive: true, force: true });
+        rmSync(dbDir, { recursive: true, force: true });
+      }
+    });
+
+    it('should not store a missing key for a repository with no commits', () => {
+      expect(deriveRepoKey(repo, openStore)).toBeNull();
+      expect(stored.has(repo)).toBe(false);
+    });
   });
 
   it('should return null outside a git repository', () => {

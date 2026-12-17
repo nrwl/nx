@@ -348,6 +348,16 @@ export declare class ReadinessProbe {
   cancel(): void
 }
 
+export declare class RepoKeys {
+  constructor(db: ExternalObject<NxDbConnection>)
+  /**
+   * The key stored for `workspace_root`, if it was derived from the same
+   * `fingerprint`.
+   */
+  get(workspaceRoot: string, fingerprint: string): StoredRepoKey | null
+  record(workspaceRoot: string, fingerprint: string, repoKey?: string | undefined | null): void
+}
+
 export declare class RunningTasksService {
   constructor(db: ExternalObject<NxDbConnection>)
   getRunningTasks(ids: Array<string>): Array<string>
@@ -1722,6 +1732,11 @@ export interface SocketDirDetails {
   remedies: Array<string>
   /** Every refusal as one sentence, for `--verbose`. */
   refusalDetails?: string
+}
+
+/** A stored key, which is `null` for a workspace with no identity. */
+export interface StoredRepoKey {
+  repoKey?: string
 }
 
 export declare const enum SupportedEditor {

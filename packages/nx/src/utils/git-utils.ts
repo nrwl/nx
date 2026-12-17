@@ -558,7 +558,9 @@ function selectRemote(
  * `git remote -v` spawns a shell and git to answer a question a file read
  * answers in microseconds.
  */
-function remoteInfoFromGitConfig(directory: string): VcsRemoteInfo | null {
+export function remoteInfoFromGitConfig(
+  directory: string
+): VcsRemoteInfo | null {
   try {
     const located = locateGitDir(directory);
     if (!located) {
