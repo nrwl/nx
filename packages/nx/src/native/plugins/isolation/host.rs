@@ -34,12 +34,12 @@ use crate::native::ipc::framing::{
 };
 use crate::native::ipc::message_pack;
 use crate::native::ipc::value::DaemonValue;
-use crate::native::models::graph::ProjectGraph;
 use crate::native::models::nx_json::PluginConfiguration;
 use crate::native::models::plugins::{
     CreateDependenciesContext, CreateMetadataContext, CreateNodesContext, PreTasksExecutionContext,
     ProjectsMetadata, RawProjectGraphDependency,
 };
+use crate::native::models::project_graph::ProjectGraph;
 use indexmap::IndexMap;
 
 const TIMEOUT_MINUTES: u64 = 10;
