@@ -23,7 +23,7 @@ use crate::native::project_graph::types::{ProjectGraph, Target};
 use crate::native::tasks::graph::IndexedTaskGraph;
 use crate::native::tasks::graph::{PerTask, TaskIdx};
 use crate::native::tasks::hashing::task_hashing::{DetailsRow, PartialHash, TaskHashing};
-use crate::native::tasks::readiness::ready_when::{self, ReadyWhen};
+use crate::native::tasks::orchestrator::continuous::readiness::ready_when::{self, ReadyWhen};
 use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
 use crate::native::tasks::task_history::test_history;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;

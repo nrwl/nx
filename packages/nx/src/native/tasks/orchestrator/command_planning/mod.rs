@@ -9,15 +9,14 @@ use super::output::output_style::CommandStyle;
 use crate::native::tasks::executor_options::{
     CombineError, ExecutorOptions, RUN_COMMANDS_SCHEMA, combine_options_for_executor,
 };
-use crate::native::tasks::readiness::ready_when::tokens::{
-    Scope, TokenError, parse_tokens, render_tokens,
-};
 use nx_dotenv::{DotEnvError, DotEnvFiles, WithUndefined};
 use nx_js_value::strict_equals;
 use nx_js_value::{JsObject, JsValue, is_js_whitespace};
+use tokens::{Scope, TokenError, parse_tokens, render_tokens};
 use yargs::{parse_args_string, parse_unparsed};
 
 mod plan;
+pub(in crate::native::tasks) mod tokens;
 mod win32;
 mod yargs;
 
