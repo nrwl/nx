@@ -152,11 +152,10 @@ impl Orchestrator {
         }
 
         let record: Vec<TaskOutputs> = {
-            let mut st = self.state.borrow_mut();
             let mut record = vec![];
             for r in results {
                 let t = self.graph.idx(&r.task_id).expect("result of a graph task");
-                let files = st.output_files.remove(&t);
+                let files = self.cache_state.take_output_files(t);
                 if recorded(r) {
                     let Some(hash) = self.hashes.get(t) else {
                         anyhow::bail!("Task {} has not been hashed", r.task_id);
@@ -271,7 +270,6 @@ impl Orchestrator {
         let mut records = vec![];
         let cached: HashSet<&str> = cached.iter().map(|c| c.task_id.as_str()).collect();
         {
-            let mut st = self.state.borrow_mut();
             for r in results {
                 let t = self.graph.idx(&r.task_id).expect("result of a graph task");
                 // A task that failed before it was hashed has no path to write to
@@ -284,7 +282,7 @@ impl Orchestrator {
                 {
                     continue;
                 }
-                if st.persisted_outputs.insert(t) {
+                if self.cache_state.persist(t) {
                     writes.push((hash.clone(), output.clone()));
                 }
                 records.push((hash, output.len() as u64));

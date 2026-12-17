@@ -80,15 +80,12 @@ impl Orchestrator {
 
     pub(super) fn has_unresolved_cacheable_task(&self) -> bool {
         let schedule = self.schedule.borrow();
-        let st = self.state.borrow();
         schedule.scheduled_tasks().iter().any(|&t| {
             let task = &self.graph[t];
             !task.is_continuous()
                 && task.cache
                 && (!self.hashes.is_hashed(t)
-                    || self
-                        .hashes
-                        .hash_is(t, |h| !st.cache_missed_hashes.contains(h)))
+                    || self.hashes.hash_is(t, |h| !self.cache_state.missed(h)))
         })
     }
 

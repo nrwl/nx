@@ -771,7 +771,7 @@ impl Orchestrator {
         })
         .await?;
         if !written_by_child {
-            self.state.borrow_mut().persisted_outputs.insert(task);
+            self.cache_state.persist(task);
         }
         Ok(())
     }
