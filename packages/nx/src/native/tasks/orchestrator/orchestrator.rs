@@ -8,6 +8,8 @@ use super::*;
 
 pub struct Orchestrator {
     pub(super) host: Rc<dyn Host>,
+    /// The TUI, JS's composite, then the Rust life cycles
+    pub(super) life_cycles: Rc<CompositeLifeCycle>,
     pub(super) graph: Arc<IndexedTaskGraph>,
     pub(super) config: OrchestratorConfig,
     project_graph: Arc<ProjectGraph>,
@@ -80,7 +82,9 @@ impl Orchestrator {
         http_cache_source: Option<RemoteCacheSource>,
         hashing: Option<Arc<dyn TaskHashing>>,
         daemon: Option<Rc<dyn OutputsDaemon>>,
+        life_cycles: Vec<Box<dyn LifeCycle>>,
     ) -> Rc<Self> {
+        let life_cycles = Rc::new(CompositeLifeCycle::new(life_cycles));
         let schedule = TasksSchedule::new(
             Arc::clone(&graph),
             config.probed_producers.clone(),
@@ -131,12 +135,14 @@ impl Orchestrator {
         Rc::new_cyclic(|this| Self {
             launcher: Rc::new(TaskLauncher::new(
                 Rc::clone(&host),
+                Rc::clone(&life_cycles),
                 Arc::clone(&graph),
                 launch_config,
                 sources,
                 Self::spawner(this.clone()),
             )),
             host,
+            life_cycles,
             workers: Workers::default(),
             batches: Batches::default(),
             groups: Groups::new(config.parallel),
@@ -396,32 +402,12 @@ impl Orchestrator {
         self.request_stop();
     }
 
-    /// The TUI's `startCommand`, JS's, then the Rust life cycles'
     pub async fn start_command(&self, total: usize, discrete: usize) -> anyhow::Result<()> {
-        let calls = self.calls();
-        calls.tell_tui(Display::CommandStarted(total)).await;
-        if let Err(e) = calls.start_command(total, discrete).await {
-            // The run ends here, with no `endCommand` for the TUI to wait on
-            calls.tell_tui(Display::CommandEnded(None)).await;
-            return Err(e);
-        }
-        if let Some(life_cycles) = &self.config.life_cycles {
-            life_cycles.start_command();
-        }
-        Ok(())
+        self.life_cycles.start_command(total, discrete).await
     }
 
-    /// The TUI's `endCommand`, JS's, then the Rust life cycles', even if
-    /// JS's throws
     pub async fn end_command(&self) -> anyhow::Result<Option<CommandEnd>> {
-        let calls = self.calls();
-        if calls.has_tui() {
-            let summary = calls.exit_summary().await;
-            calls.tell_tui(Display::CommandEnded(summary)).await;
-        }
-        let ended = calls.end_command(&self.take_batch_logs()).await;
-        let rust = self.config.life_cycles.as_ref().map(|l| l.end_command());
-        ended.map(|_| rust)
+        self.life_cycles.end_command(&self.take_batch_logs()).await
     }
 
     /// The statuses `run()` resolves to, in completion order
@@ -498,7 +484,7 @@ impl Orchestrator {
         self.schedule_next_tasks().await?;
         if self.config.tui_enabled {
             let timings = self.schedule.borrow().estimated_task_timings().clone();
-            self.calls().show_estimated_timings(&timings).await?;
+            self.life_cycles.set_estimated_task_timings(&timings).await;
         }
         Ok(())
     }
@@ -510,9 +496,7 @@ impl Orchestrator {
         continuous: usize,
     ) -> anyhow::Result<()> {
         self.groups.set_overflow_start(discrete + continuous);
-        if let Some(life_cycles) = &self.config.life_cycles {
-            life_cycles.start_run(&self.graph, discrete);
-        }
+        self.life_cycles.start_run(&self.graph, discrete);
         self.execution
             .set((Some(Instant::now()), self.execution.get().1));
         let this = Rc::clone(self);
@@ -575,9 +559,9 @@ impl Orchestrator {
                     if !self.graph[idx].is_continuous() && !self.is_completed(idx) {
                         self.record_completed(idx, TaskStatus::Skipped);
                         if self.config.tui_enabled {
-                            self.calls()
+                            self.life_cycles
                                 .set_task_status(&self.id(idx), TaskStatus::Skipped, None)
-                                .await?;
+                                .await;
                         }
                     }
                 }
@@ -731,18 +715,6 @@ impl Orchestrator {
     // endregion
 
     // region processing
-
-    /// `setTaskReadiness`, for the Rust life cycles and the TUI
-    pub(super) async fn set_task_readiness(
-        &self,
-        id: &str,
-        status: TaskReadiness,
-    ) -> anyhow::Result<()> {
-        if let (Some(life_cycles), TaskReadiness::Ready) = (&self.config.life_cycles, status) {
-            life_cycles.set_task_ready(id);
-        }
-        self.calls().set_task_readiness(id, status).await
-    }
 
     fn project_dependents(&self) -> HashMap<String, f64> {
         let projects = self.graph.tasks().map(|t| t.target.project.as_str());
@@ -900,7 +872,7 @@ impl Orchestrator {
         if idxs.is_empty() {
             return Ok(());
         }
-        self.calls().schedule_tasks(&self.ids(idxs)).await
+        self.life_cycles.schedule_tasks(&self.ids(idxs)).await
     }
 
     // endregion
@@ -953,8 +925,8 @@ impl Orchestrator {
         }
         let id = self.id(task);
         self.cache_state.forget_persisted(task);
-        self.calls()
-            .print_task_terminal_output(&id, TaskStatus::Failure, message)
+        self.life_cycles
+            .print_output(&id, TaskStatus::Failure, message)
             .await?;
         self.post_run_steps(
             &[TaskResult {

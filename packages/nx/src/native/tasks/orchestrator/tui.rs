@@ -1,8 +1,13 @@
 use std::collections::HashMap;
+use std::rc::Rc;
 
+use futures::FutureExt;
 use napi_derive::napi;
 
-use crate::native::tasks::types::TaskGraph;
+use super::host::{Host, HostCalls, StatusUpdate};
+use super::life_cycle::{Hook, LifeCycle, Printed, TasksEnded, heard};
+use crate::native::tasks::running_tasks_service::TaskReadiness;
+use crate::native::tasks::types::{Task, TaskGraph, TaskResult as LifeCycleTaskResult};
 use crate::native::tui::lifecycle::{AppLifeCycle, RunMode, TuiCliArgs, TuiConfig};
 
 /// What the native orchestrator needs to make the run's TUI
@@ -87,6 +92,100 @@ fn header(
             let title = format!("{main} {} {noun}{}", targets.join(", "), others(main));
             (vec![], title)
         }
+    }
+}
+
+/// The TUI, as one of the orchestrator's life cycles
+pub(super) struct TuiLifeCycle {
+    pub app: AppLifeCycle,
+    /// For the exit summary, which JS formats
+    pub host: Rc<dyn Host>,
+}
+
+impl TuiLifeCycle {
+    fn print(&self, outputs: &[Printed]) {
+        for o in outputs {
+            self.app.print_task_terminal_output_from_rust(
+                o.task_id.to_string(),
+                o.terminal_output.to_string(),
+            );
+        }
+    }
+}
+
+impl LifeCycle for TuiLifeCycle {
+    fn start_command(&self, total: usize, _discrete: usize) -> Hook<'_> {
+        self.app.start_command_from_rust(Some(total as u32));
+        heard()
+    }
+
+    fn command_failed(&self) {
+        self.app.end_command_from_rust(None);
+    }
+
+    fn end_command<'a>(
+        &'a self,
+        _batch_logs: &'a [(String, String)],
+        _ended: &'a mut Option<crate::native::tasks::life_cycles::CommandEnd>,
+    ) -> Hook<'a> {
+        async move {
+            let summary = HostCalls(&*self.host).exit_summary().await;
+            self.app.end_command_from_rust(summary);
+            Ok(())
+        }
+        .boxed_local()
+    }
+
+    fn start_tasks<'a>(&'a self, tasks: &'a [&'a Task], _group_id: usize, now: f64) -> Hook<'a> {
+        let started = tasks.iter().map(|&t| Task {
+            start_time: Some(now as i64),
+            ..t.clone()
+        });
+        self.app.start_tasks_from_rust(started.collect());
+        heard()
+    }
+
+    fn print_outputs<'a>(&'a self, outputs: &'a [Printed<'a>]) -> Hook<'a> {
+        self.print(outputs);
+        heard()
+    }
+
+    fn end_tasks<'a>(&'a self, ended: &'a TasksEnded<'a>) -> Hook<'a> {
+        self.print(ended.shown);
+        if !ended.ended.is_empty() {
+            let results = ended.ended.iter().map(|e| LifeCycleTaskResult {
+                task: Task {
+                    start_time: e.start_time.map(|ms| ms as i64),
+                    end_time: e.end_time.map(|ms| ms as i64),
+                    ..e.task.clone()
+                },
+                status: e.status.as_str().to_string(),
+                code: e.code,
+                terminal_output: e.terminal_output.map(str::to_string),
+            });
+            self.app.end_tasks_from_rust(results.collect());
+        }
+        heard()
+    }
+
+    fn set_task_statuses<'a>(&'a self, statuses: &'a [StatusUpdate]) -> Hook<'a> {
+        for update in statuses {
+            if let Some(status) = update.shown() {
+                self.app.set_task_status(update.task_id.clone(), status);
+            }
+        }
+        heard()
+    }
+
+    fn set_task_readiness<'a>(&'a self, task_id: &'a str, status: TaskReadiness) -> Hook<'a> {
+        self.app.set_task_readiness(task_id.to_string(), status);
+        heard()
+    }
+
+    fn set_estimated_task_timings<'a>(&'a self, timings: &'a HashMap<String, f64>) -> Hook<'a> {
+        let timings = timings.iter().map(|(id, &ms)| (id.clone(), ms as i64));
+        let _ = self.app.set_estimated_task_timings(timings.collect());
+        heard()
     }
 }
 

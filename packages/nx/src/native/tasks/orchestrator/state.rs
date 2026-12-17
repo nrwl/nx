@@ -78,9 +78,6 @@ pub struct OrchestratorConfig {
     pub live_pids: LivePids,
     /// The TUI, for pty tasks spawned here
     pub tui: Option<crate::native::tui::lifecycle::AppLifeCycle>,
-    /// The Rust life cycles; they start after JS's `startCommand` and end after
-    /// its `endCommand`
-    pub life_cycles: Option<super::super::life_cycles::LifeCycleSet>,
     /// `process.execPath`
     pub exec_path: String,
     /// `forkedNodeArgv(cli)`, through `fork.js` on Windows, which forked

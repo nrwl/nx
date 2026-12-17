@@ -38,6 +38,7 @@ use super::caching::{LocalCache, logger_warn};
 use super::command_planning::JsError;
 use super::command_planning::{CommandsPlan, ForkPlan, TaskPlan};
 use super::host::{ForkJson, Host, HostCalls, RunOutcome, TaskStatus};
+use super::life_cycle::CompositeLifeCycle;
 use super::output::output_style::{self, Prefixer};
 use super::task_env::{ProcessEnv, TaskEnvs};
 use crate::native::project_graph::types::ProjectGraph;
@@ -512,6 +513,7 @@ impl PreparedLaunch {
 /// Plans each task, starts its processes, reads their output and stops them
 pub(in crate::native::tasks::orchestrator) struct TaskLauncher {
     host: Rc<dyn Host>,
+    life_cycles: Rc<CompositeLifeCycle>,
     graph: Arc<IndexedTaskGraph>,
     config: LaunchConfig,
     project_graph: Arc<ProjectGraph>,
@@ -533,6 +535,7 @@ pub(in crate::native::tasks::orchestrator) struct TaskLauncher {
 impl TaskLauncher {
     pub(in crate::native::tasks::orchestrator) fn new(
         host: Rc<dyn Host>,
+        life_cycles: Rc<CompositeLifeCycle>,
         graph: Arc<IndexedTaskGraph>,
         config: LaunchConfig,
         sources: PlanSources,
@@ -540,6 +543,7 @@ impl TaskLauncher {
     ) -> Self {
         Self {
             host,
+            life_cycles,
             graph,
             env_files: RefCell::new(DotEnvFiles::new(&config.process_env.0)),
             config,
@@ -1020,9 +1024,7 @@ impl TaskLauncher {
                 // Printed here, as the host prints no direct fork's output
                 if direct && !plan.stream_output {
                     let failure = TaskStatus::Failure;
-                    self.calls()
-                        .print_task_terminal_output(&id, failure, &output)
-                        .await?;
+                    self.life_cycles.print_output(&id, failure, &output).await?;
                 }
                 1
             }
@@ -1057,8 +1059,8 @@ impl TaskLauncher {
                         0 => TaskStatus::Success,
                         _ => TaskStatus::Failure,
                     };
-                    self.calls()
-                        .print_task_terminal_output(&id, status, &terminal_output)
+                    self.life_cycles
+                        .print_output(&id, status, &terminal_output)
                         .await?;
                 }
                 Ok(RunOutcome {

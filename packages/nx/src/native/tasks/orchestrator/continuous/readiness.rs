@@ -86,9 +86,7 @@ impl Orchestrator {
             };
             if Some(status) != last {
                 last = Some(status);
-                self.set_task_readiness(producer, status)
-                    .await
-                    .map_err(other)?;
+                self.life_cycles.set_task_readiness(producer, status).await;
             }
             match status {
                 TaskReadiness::Ready => {
@@ -238,7 +236,7 @@ impl Orchestrator {
         url: Option<&str>,
     ) -> anyhow::Result<()> {
         let id = self.graph.id(task);
-        self.set_task_readiness(id, status).await?;
+        self.life_cycles.set_task_readiness(id, status).await;
         self.publish_readiness(id, status, url).await;
         Ok(())
     }
@@ -335,14 +333,10 @@ impl Orchestrator {
                 () = handle.wait_started() => {}
             }
             // As `startReadinessProbe`: a restart drops the last verdict's label
-            let pending = this.set_task_readiness(&id, TaskReadiness::Pending).await;
-            let verdict = match pending {
-                Ok(()) => this.launcher.probe(&id, &ready_when, matched, &token).await,
-                Err(e) => ProbeVerdict::Failed {
-                    message: format!("{e:#}"),
-                    not_ready: false,
-                },
-            };
+            this.life_cycles
+                .set_task_readiness(&id, TaskReadiness::Pending)
+                .await;
+            let verdict = this.launcher.probe(&id, &ready_when, matched, &token).await;
             if token.is_cancelled() {
                 return;
             }

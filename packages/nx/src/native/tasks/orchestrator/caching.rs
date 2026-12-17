@@ -521,14 +521,8 @@ impl Orchestrator {
             .collect();
         if let Some((group_id, schedule)) = start {
             let hit_idxs: Vec<TaskIdx> = hits.iter().map(|(t, _)| *t).collect();
-            let now = self.start_life_cycle_tasks(&hit_idxs, group_id).await;
-            let calls = self.calls();
-            if !schedule.is_empty() {
-                calls.schedule_tasks(&self.ids(schedule)).await?;
-            }
-            calls
-                .start_tasks(&self.ids(&hit_idxs), group_id, now)
-                .await?;
+            self.schedule_tasks(schedule).await?;
+            self.pre_run_steps(&hit_idxs, group_id).await?;
         }
         let matches = match &self.daemon {
             Some(daemon) if !checks.is_empty() => {

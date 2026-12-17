@@ -431,6 +431,7 @@ fn estimates_come_from_task_history_not_the_host() {
         None,
         None,
         None,
+        vec![],
     );
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()

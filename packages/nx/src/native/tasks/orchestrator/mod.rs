@@ -11,6 +11,7 @@ mod groups;
 mod hash_tasks;
 pub mod host;
 mod launcher;
+mod life_cycle;
 mod napi;
 #[allow(clippy::module_inception)]
 mod orchestrator;
@@ -47,7 +48,6 @@ use crate::native::tasks::task_history::NxTaskHistory;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate};
 use crate::native::tasks::types::Task;
-use crate::native::tasks::types::TaskResult as LifeCycleTaskResult;
 use crate::native::workspace::outputs_tracking::{OutputFile, TaskOutputs};
 use anyhow::anyhow;
 use batch::Batches;
@@ -62,8 +62,8 @@ use futures::{FutureExt, StreamExt, TryStreamExt};
 use groups::Groups;
 use hash_tasks::TaskHashes;
 use host::{
-    CachedTask, Display, HashedTask, Host, HostCalls, PostRun, PrintedTask, RemoteCacheKind,
-    StatusUpdate, TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,
+    CachedTask, HashedTask, Host, HostCalls, PostRun, PrintedTask, RemoteCacheKind, StatusUpdate,
+    TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,
 };
 pub use launcher::readiness::{
     LaunchCheck, ProbeVerdict, ProducerReadyWhen, ProducerWait, ReadyWait, ReadyWhenInputs,
@@ -71,6 +71,7 @@ pub use launcher::readiness::{
 };
 pub use launcher::{BatchWorker, LivePids, kill_live_pids};
 use launcher::{LaunchConfig, PlanSources, TaskLauncher, printable_command};
+use life_cycle::{CompositeLifeCycle, JsEnd, LifeCycle, Printed, TasksEnded};
 pub use orchestrator::*;
 use output::paint;
 use runs::{ContinuousEntry, ReadinessError, StopReason, TaskRuns};
