@@ -10,8 +10,6 @@ struct WorkerState {
     /// Pending workers that gave their slot back and only finish post-run steps
     finishing: usize,
     next_id: u64,
-    /// Running discrete tasks and whether they are being stopped
-    running: HashMap<TaskIdx, bool>,
     exit_handled: HashMap<TaskIdx, SharedUnit>,
 }
 
@@ -63,29 +61,6 @@ impl Workers {
     pub(super) fn has_free_slot(&self, parallelism: usize) -> bool {
         let st = self.0.borrow();
         st.pending.len() - st.finishing < parallelism
-    }
-
-    pub(super) fn start_running(&self, task: TaskIdx) {
-        self.0.borrow_mut().running.insert(task, false);
-    }
-
-    /// Whether it was being stopped
-    pub(super) fn stop_running(&self, task: TaskIdx) -> bool {
-        self.0.borrow_mut().running.remove(&task).unwrap_or(false)
-    }
-
-    pub(super) fn is_running(&self, task: TaskIdx) -> bool {
-        self.0.borrow().running.contains_key(&task)
-    }
-
-    pub(super) fn mark_all_stopping(&self) {
-        for stopping in self.0.borrow_mut().running.values_mut() {
-            *stopping = true;
-        }
-    }
-
-    pub(super) fn running(&self) -> Vec<TaskIdx> {
-        self.0.borrow().running.keys().copied().collect()
     }
 
     pub(super) fn set_exit_handled(&self, task: TaskIdx, exit_handled: SharedUnit) {

@@ -50,7 +50,7 @@ impl Orchestrator {
         // Taken first: completing them stops unneeded continuous tasks, which
         // would kill these again
         let continuous: Vec<(TaskIdx, ContinuousEntry)> = {
-            self.workers.mark_all_stopping();
+            self.runs.mark_all_stopping();
             self.continuous.drain_running()
         };
         let running: Vec<TaskIdx> = {
@@ -60,7 +60,7 @@ impl Orchestrator {
                 .run_tasks()
                 .into_iter()
                 .filter(|t| !continuous.iter().any(|(c, _)| c == t));
-            self.workers.running().into_iter().chain(planned).collect()
+            self.runs.running().into_iter().chain(planned).collect()
         };
 
         // Completed here: an exit may never come while a grandchild holds the pty

@@ -18,7 +18,7 @@ impl Orchestrator {
     /// the Rust life cycles; returns the stamp
     pub(super) fn start_life_cycle_tasks(&self, tasks: &[TaskIdx], group_id: usize) -> f64 {
         let now = now_ms();
-        self.results.stamp_start(tasks, now);
+        self.runs.stamp_start(tasks, now);
         if let Some(life_cycles) = &self.config.life_cycles {
             let started: Vec<&Task> = tasks.iter().map(|&t| &self.graph[t]).collect();
             life_cycles.start_tasks(&started, group_id, now);
@@ -51,7 +51,7 @@ impl Orchestrator {
             .iter()
             .zip(&hashes)
             .map(|(r, (t, hash))| {
-                let (start_time, end_time) = self.results.times(*t);
+                let (start_time, end_time) = self.runs.times(*t);
                 EndedTask {
                     task: &self.graph[*t],
                     status: r.status,
@@ -95,7 +95,7 @@ impl Orchestrator {
         });
         for r in results {
             let t = self.graph.idx(&r.task_id).expect("result of a graph task");
-            self.results.stamp_end(t, ended_at);
+            self.runs.stamp_end(t, ended_at);
         }
         let stop = self.stop_requested();
         let to_cache = if should_cache && !stop {
@@ -169,7 +169,7 @@ impl Orchestrator {
             .iter()
             .map(|r| self.graph.idx(&r.task_id).expect("result of a graph task"))
             .collect();
-        self.results.start_ending(&ending);
+        self.runs.start_ending(&ending);
         let with_display: Vec<_> = results.iter().map(|r| (r.clone(), None)).collect();
         let statuses = self.status_updates(&with_display);
         let times = self.take_reported_times(&end);
@@ -206,7 +206,7 @@ impl Orchestrator {
             Ok(()) => self.complete_tasks(with_display, group_id, true).await,
             Err(e) => Err(e),
         };
-        self.results.finish_ending(&ending);
+        self.runs.finish_ending(&ending);
         completed?;
         self.clean_up_unneeded_continuous_tasks();
         self.schedule_next_tasks_and_release_threads().await
@@ -295,7 +295,7 @@ impl Orchestrator {
     }
 
     pub(super) fn record_completed(&self, idx: TaskIdx, status: TaskStatus) {
-        self.results.record(idx, status);
+        self.runs.record(idx, status);
     }
 
     pub(in crate::native::tasks::orchestrator) async fn complete(
@@ -323,7 +323,7 @@ impl Orchestrator {
             .iter()
             .filter_map(|r| {
                 let (start_time, end_time) =
-                    self.results.take_reported(self.graph.idx(&r.task_id)?)?;
+                    self.runs.take_reported(self.graph.idx(&r.task_id)?)?;
                 Some(TaskTimes {
                     task_id: r.task_id.clone(),
                     start_time,
@@ -429,8 +429,8 @@ impl Orchestrator {
                     } else {
                         for dependent in self.graph.dependents(t) {
                             // A running task's own exit sets its status
-                            if self.workers.is_running(dependent)
-                                || self.results.is_ending(dependent)
+                            if self.runs.is_running(dependent)
+                                || self.runs.is_ending(dependent)
                                 || self.continuous.is_running(dependent)
                             {
                                 continue;

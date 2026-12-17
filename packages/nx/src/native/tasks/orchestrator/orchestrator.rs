@@ -32,7 +32,7 @@ pub struct Orchestrator {
     pub(super) batches: Batches,
     pub(super) groups: Groups,
     pub(super) cache_state: CacheState,
-    pub(super) results: TaskResults,
+    pub(super) runs: TaskRuns,
     /// When the loops started and finished, for JS's `task-execution` measure
     execution: Cell<(Option<Instant>, Option<Instant>)>,
     pub(super) bailed: Cell<bool>,
@@ -132,7 +132,7 @@ impl Orchestrator {
             batches: Batches::default(),
             groups: Groups::new(config.parallel),
             cache_state: CacheState::default(),
-            results: TaskResults::default(),
+            runs: TaskRuns::new(graph.len()),
             hashes: TaskHashes::new(graph.tasks().map(|t| t.hash.clone()).collect()),
             execution: Cell::default(),
             bailed: Cell::new(false),
@@ -189,7 +189,7 @@ impl Orchestrator {
     }
 
     pub(super) fn is_completed(&self, idx: TaskIdx) -> bool {
-        self.results.is_completed(idx)
+        self.runs.is_completed(idx)
     }
 
     /// Runs `f` on the orchestrator thread whether or not anything awaits it,
@@ -394,7 +394,7 @@ impl Orchestrator {
 
     /// The statuses `run()` resolves to, in completion order
     pub fn completed_tasks(&self) -> Vec<(String, TaskStatus)> {
-        self.results
+        self.runs
             .in_order()
             .into_iter()
             .map(|(t, status)| (self.id(t), status))
@@ -920,7 +920,7 @@ impl Orchestrator {
 
         let wait = self.wait_for_ready_dependencies(task).await;
         // Skipped by a failed dependency's propagation while waiting
-        let completed = self.results.status(task);
+        let completed = self.runs.status(task);
         if let Some(status) = completed {
             return Ok(TaskResult {
                 task_id: id,
@@ -988,7 +988,7 @@ impl Orchestrator {
         let hash = self.hash(task);
         let start = async {
             // Here, so a stop counts it as running only once it is planned
-            self.workers.start_running(task);
+            self.runs.start_running(task);
             self.pre_run_steps(&[task], group_id).await
         };
         let (outcome, planned) = self
@@ -1002,7 +1002,7 @@ impl Orchestrator {
                 start,
             )
             .await?;
-        let stopping = self.workers.stop_running(task);
+        let stopping = self.runs.stop_running(task);
         let result = TaskResult {
             task_id: id,
             code: outcome.code,
@@ -1043,7 +1043,7 @@ impl Orchestrator {
 
     /// Stamps the end of a task Rust stopped, which JS hears with `endTasks`
     pub(super) fn stamp_stopped_at(&self, task: TaskIdx) {
-        self.results.stamp_stopped(task, now_ms());
+        self.runs.stamp_stopped(task, now_ms());
     }
 
     /// `getPrintableCommandArgsForTask(task).join(' ')`, without the overrides
@@ -1057,7 +1057,7 @@ impl Orchestrator {
 
     /// A batch worker's times for a task, which JS's `Task` gets at `endTasks`
     pub(super) fn set_times(&self, task: TaskIdx, start: Option<f64>, end: Option<f64>) {
-        self.results.set_reported(task, start, end);
+        self.runs.set_reported(task, start, end);
     }
 
     // endregion

@@ -1183,12 +1183,9 @@ fn a_server_whose_ready_when_rust_cannot_read_fails_with_why() {
         assert!(!log.iter().any(|l| l.ends_with(" slowest")), "{log:#?}");
         let slowest = o.task_idx("slowest").unwrap();
         assert!(
-            matches!(
-                o.results.state().completed.get(&slowest),
-                Some(TaskStatus::Skipped)
-            ),
+            matches!(o.runs.status(slowest), Some(TaskStatus::Skipped)),
             "{:?}",
-            o.results.state().completed
+            o.runs.get(slowest)
         );
     }
 }
