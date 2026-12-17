@@ -88,7 +88,7 @@ export async function retrieveProjectConfigurations(
     globPluginFiles(workspaceRoot, defaultWithCreateNodes),
   ]);
 
-  const handoff = separatedPlugins.createNodesHandoff;
+  const handoff = separatedPlugins.defaultPluginsCreateNodes;
   try {
     return await createProjectConfigurationsWithPlugins(
       workspaceRoot,

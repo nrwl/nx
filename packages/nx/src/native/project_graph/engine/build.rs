@@ -152,7 +152,6 @@ pub async fn build(
                 .map(|(plugin, config_files)| NodesPluginRun {
                     plugin,
                     config_files,
-                    held: None,
                 }),
             graph,
             is_default: plugin.is_default,

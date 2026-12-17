@@ -21,6 +21,7 @@ import { workspaceDataDirectory } from '../utils/cache-directory';
 import { preventRecursionInGraphConstruction } from './prevent-recursion';
 import {
   buildProjectGraphWithEngine,
+  leavesEngineForTs,
   usesNativeProjectGraphEngine,
 } from './native-project-graph-engine';
 import type { NxPluginCapabilities } from './plugins/nx-plugin-capabilities';
@@ -45,12 +46,7 @@ import {
   type ProjectGraphErrorTypes,
   StaleProjectGraphCacheError,
 } from './error-types';
-import {
-  buildProjectGraphNative,
-  canBuildProjectGraphNatively,
-  type NativeGraphOutput,
-  type NativeGraphPlugins,
-} from './build-project-graph-native';
+import { type NativeGraphOutput } from './build-project-graph-native';
 import {
   type AnyFileMapCache,
   type NativeFileMapCache,
@@ -161,6 +157,26 @@ export function readProjectsConfigurationFromProjectGraph(
   return cached;
 }
 
+/** The engine's build, or `undefined` when its plugins must run in process. */
+async function buildWithEngine(cacheEnabled: boolean) {
+  performance.mark('build-project-graph-using-project-file-map:start');
+  try {
+    return await buildProjectGraphWithEngine(cacheEnabled ? nxFileMap : null);
+  } catch (e) {
+    if (leavesEngineForTs(e)) {
+      return undefined;
+    }
+    throw e;
+  } finally {
+    performance.mark('build-project-graph-using-project-file-map:end');
+    performance.measure(
+      'createProjectGraphAsync >> build-project-graph-using-project-file-map',
+      'build-project-graph-using-project-file-map:start',
+      'build-project-graph-using-project-file-map:end'
+    );
+  }
+}
+
 export async function buildProjectGraphAndSourceMapsWithoutDaemon() {
   preventRecursionInGraphConstruction();
   // Answer from the plugins loaded below, not an earlier cached graph's rows.
@@ -180,17 +196,10 @@ export async function buildProjectGraphAndSourceMapsWithoutDaemon() {
     output?: NativeGraphOutput;
   };
   let capabilities: () => NxPluginCapabilities[];
-  if (usesNativeProjectGraphEngine()) {
-    performance.mark('build-project-graph-using-project-file-map:start');
-    const built = await buildProjectGraphWithEngine(
-      cacheEnabled ? nxFileMap : null
-    );
-    performance.mark('build-project-graph-using-project-file-map:end');
-    performance.measure(
-      'createProjectGraphAsync >> build-project-graph-using-project-file-map',
-      'build-project-graph-using-project-file-map:start',
-      'build-project-graph-using-project-file-map:end'
-    );
+  const built = usesNativeProjectGraphEngine()
+    ? await buildWithEngine(cacheEnabled)
+    : undefined;
+  if (built) {
     build = built;
     capabilities = () => built.capabilities;
   } else {

@@ -68,8 +68,6 @@ export function isNativeCorePluginPath(pluginPath: string): boolean {
   return pluginPath in nativeCorePlugins;
 }
 
-const loaded = new WeakSet<LoadedNxPlugin>();
-
 export function loadNativeCorePlugin(
   pluginPath: string
 ): LoadedNxPlugin | undefined {
@@ -82,7 +80,7 @@ export function loadNativeCorePlugin(
   ) {
     return undefined;
   }
-  const native = new LoadedNxPlugin(
+  return new LoadedNxPlugin(
     {
       name: plugin.name,
       createNodes: [
@@ -107,10 +105,4 @@ export function loadNativeCorePlugin(
     },
     pluginPath
   );
-  loaded.add(native);
-  return native;
-}
-
-export function isNativeCorePlugin(plugin: LoadedNxPlugin): boolean {
-  return loaded.has(plugin);
 }

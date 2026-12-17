@@ -18,6 +18,8 @@ describe('daemon recomputation through the workspace context engine', () => {
     vi.doUnmock('../../project-graph/plugins/get-plugins');
     vi.doUnmock('../../project-graph/nx-deps-cache');
     vi.doUnmock('../../native');
+    // Survives vi.resetModules(), and the next load would log as the daemon.
+    global.NX_DAEMON = undefined;
     fs.cleanup();
   });
 
@@ -120,4 +122,54 @@ describe('daemon recomputation through the workspace context engine', () => {
     expect(invalidate).toHaveBeenCalled();
     expect(getPluginsSeparated).not.toHaveBeenCalled();
   });
+
+  it.each([
+    { leaves: true, recomputesInTs: true },
+    { leaves: false, recomputesInTs: false },
+  ])(
+    'hands the graph to the TS recompute only when the engine says so ($leaves)',
+    async ({ leaves, recomputesInTs }) => {
+      fs.createFilesSync({
+        'nx.json': JSON.stringify({}),
+        'package.json': JSON.stringify({ name: 'root' }),
+      });
+
+      vi.resetModules();
+      const { setWorkspaceRoot } = await import('../../utils/workspace-root');
+      setWorkspaceRoot(fs.tempDir);
+
+      const loadFailure = new Error('the TS recompute loaded plugins');
+      const getPluginsSeparated = vi.fn().mockRejectedValue(loadFailure);
+      vi.doMock('../../project-graph/plugins/get-plugins', async () => ({
+        ...(await vi.importActual('../../project-graph/plugins/get-plugins')),
+        getPluginsSeparated,
+      }));
+      const refused = new Error('worker refused');
+      let engine = true;
+      const leavesEngineForTs = vi.fn(() => {
+        engine = !leaves;
+        return leaves;
+      });
+      vi.doMock('../../project-graph/native-project-graph-engine', () => ({
+        usesNativeProjectGraphEngine: () => engine,
+        leavesEngineForTs,
+        disposeNativeProjectGraphEngine: () => {},
+        invalidateNativeProjectGraph: () => {},
+        watchProjectGraphWithEngine: async () => ({
+          projectGraphGeneration: () => 1,
+        }),
+        currentProjectGraphFromEngine: async () => {
+          throw refused;
+        },
+      }));
+
+      const { getCachedSerializedProjectGraphPromise } =
+        await import('./project-graph-incremental-recomputation');
+      const served = await getCachedSerializedProjectGraphPromise();
+
+      expect(leavesEngineForTs).toHaveBeenCalledWith(refused);
+      expect(getPluginsSeparated).toHaveBeenCalledTimes(recomputesInTs ? 1 : 0);
+      expect(served.error).toBe(recomputesInTs ? loadFailure : refused);
+    }
+  );
 });

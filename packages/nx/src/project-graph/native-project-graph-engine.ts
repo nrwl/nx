@@ -20,7 +20,11 @@ import {
   trackGraphHooks,
   type NativeGraphBuild,
 } from './build-project-graph-native';
-import { getDefaultPlugins } from './plugins/get-plugins';
+import {
+  getDefaultPlugins,
+  isolationRefused,
+  refuseIsolation,
+} from './plugins/get-plugins';
 import { isIsolationEnabled } from './plugins/isolation/enabled';
 import {
   getPluginWorkerSocketId,
@@ -28,6 +32,7 @@ import {
   pluginWorkerTemplate,
   registerPluginWorkerMetrics,
 } from './plugins/isolation/isolated-plugin';
+import { toPluginError } from './plugins/isolation/native-isolated-plugin';
 import { isNativeCorePluginPath } from './plugins/native-core-plugins';
 import type { NxPluginCapabilities } from './plugins/nx-plugin-capabilities';
 import {
@@ -37,10 +42,29 @@ import {
 
 /**
  * Whether the workspace context builds the graph: Rust loads the plugins and
- * runs every step, and JS answers only what needs Node.
+ * runs every step, and JS answers only what needs Node. Plugins that run in
+ * process leave the build to TS.
  */
 export function usesNativeProjectGraphEngine(): boolean {
-  return !IS_WASM && nativeExperimentEnabled() && isIsolationEnabled();
+  return (
+    !IS_WASM &&
+    nativeExperimentEnabled() &&
+    isIsolationEnabled() &&
+    !isolationRefused()
+  );
+}
+
+/**
+ * Whether an engine build's `error` means the build moves to TS, because a
+ * plugin worker was refused where `loadingMethod` would run it in process.
+ * The engine is stopped when it does.
+ */
+export function leavesEngineForTs(error: unknown): boolean {
+  if (!refuseIsolation(toPluginError(error))) {
+    return false;
+  }
+  disposeNativeProjectGraphEngine();
+  return true;
 }
 
 let configured: WorkspaceContext | undefined;
