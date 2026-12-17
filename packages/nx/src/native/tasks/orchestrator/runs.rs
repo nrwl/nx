@@ -1,8 +1,45 @@
 //! Where each task is in its run, one record per task
 
 use super::*;
-use continuous::Readiness;
 use host::JsHandle;
+use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
+
+/// Why a readiness wait ended without the producer being ready
+#[derive(Debug, Clone)]
+pub enum ReadinessError {
+    /// `ProducerFailedError`: the row says it failed
+    ProducerFailed(String),
+    /// `NotReadyError`: it exited or was stopped first
+    NotReady(String),
+    Other(String),
+}
+
+impl ReadinessError {
+    pub fn message(&self) -> &str {
+        match self {
+            Self::ProducerFailed(m) | Self::NotReady(m) | Self::Other(m) => m,
+        }
+    }
+
+    pub(super) fn not_ready(task_id: &str, reason: &str) -> Self {
+        Self::NotReady(format!(
+            "Task \"{task_id}\" {reason} before it became ready."
+        ))
+    }
+}
+
+type Verdict = Option<Result<(), ReadinessError>>;
+
+/// `ReadinessState`: settles once, then a restart arms a new one
+pub(super) struct Readiness {
+    pub(super) settled: bool,
+    pub(super) verdict: watch::Sender<Verdict>,
+    /// Aborts this process's row polls; JS aborts its own probe
+    pub(super) aborted: Rc<Cell<bool>>,
+    /// Cancels the probe this thread runs
+    pub(super) probe: Option<CancellationToken>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum StopReason {
