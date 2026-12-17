@@ -10,8 +10,11 @@ use futures::{FutureExt, TryFutureExt};
 use serde_json::{Value, json};
 
 use super::command_planning::{ForkPlan, TaskPlan};
-use super::host::{BatchEnd, BatchFork, Display, Host, JsHandle, TaskResult, TaskStatus};
+use super::host::{
+    BatchEnd, BatchFork, Host, HostCalls, JsHandle, StatusUpdate, TaskResult, TaskStatus,
+};
 use super::launcher::cannot_run_message;
+use super::life_cycle::{Hook, HostLifeCycle, LifeCycle, Printed, TasksEnded, heard};
 use super::output::{Entry, test_colors};
 use super::{
     LocalCache, Orchestrator, OrchestratorConfig, OutputsDaemon, ProcessEnv, ProducerReadyWhen,
@@ -815,45 +818,12 @@ impl Host for FakeHost {
             .boxed_local()
     }
 
-    fn display(&self, update: Display<'_>) -> LocalBoxFuture<'_, anyhow::Result<()>> {
-        let tui = |entry: String| {
-            self.log.borrow_mut().push(format!("tui:{entry}"));
-            self.tui_log.borrow_mut().push(entry);
-            futures::future::ready(Ok(())).boxed_local()
-        };
-        let (kind, payload) = match update {
-            Display::CommandStarted(threads) => return tui(format!("startCommand {threads}")),
-            Display::TasksStarted(tasks) => {
-                let ids: Vec<&str> = tasks.iter().map(|t| t.id.as_str()).collect();
-                return tui(format!("startTasks {}", ids.join(",")));
-            }
-            Display::Outputs(outputs) => {
-                let shown: Vec<String> = outputs
-                    .iter()
-                    .map(|(id, out)| format!("{id}={out}"))
-                    .collect();
-                return tui(format!("print {}", shown.join(",")));
-            }
-            Display::TasksEnded(results) => {
-                let ended: Vec<String> = results
-                    .iter()
-                    .map(|r| format!("{}={}", r.task.id, r.status))
-                    .collect();
-                return tui(format!("endTasks {}", ended.join(",")));
-            }
-            Display::CommandEnded(summary) => {
-                return tui(format!("endCommand {}", summary.is_some()));
-            }
-            Display::Statuses(statuses) => ("setTaskStatuses", json!({ "statuses": statuses })),
-            Display::Readiness { task_id, status } => (
-                "setTaskReadiness",
-                json!({ "taskId": task_id, "status": status as u8 }),
-            ),
-            Display::EstimatedTimings(timings) => {
-                ("setEstimatedTaskTimings", json!({ "timings": timings }))
-            }
-        };
-        self.call(kind, payload).map_ok(|_| ()).boxed_local()
+    // Statuses reach the log through the fake TUI, which sets them too
+    fn summary_statuses<'a>(
+        &'a self,
+        _statuses: &'a [StatusUpdate],
+    ) -> LocalBoxFuture<'a, anyhow::Result<()>> {
+        futures::future::ok(()).boxed_local()
     }
 
     // Recorded as the host calls these were before Rust wrote the terminal
@@ -1056,10 +1026,6 @@ impl Host for FakeHost {
             })
         }
         .boxed_local()
-    }
-
-    fn has_tui(&self) -> bool {
-        self.tui
     }
 }
 
@@ -1346,7 +1312,6 @@ fn orchestrator_with(
         ready_url_producers: host.ready_url_producers.clone(),
         waited_producers: host.waited_producers.clone(),
         producer_ready_whens: host.producer_ready_whens.clone(),
-        life_cycles: host.life_cycles.clone(),
         batch_worker: host.batch_worker.clone(),
         ..Default::default()
     };
@@ -1373,8 +1338,110 @@ fn orchestrator_with(
         hashing,
         host.daemon
             .then(|| Rc::new(FakeDaemon(Rc::clone(&host))) as Rc<dyn OutputsDaemon>),
+        life_cycles(&host),
     );
     (host, o)
+}
+
+/// A TUI, JS's composite, then the Rust life cycles `host` was given
+fn life_cycles(host: &Rc<FakeHost>) -> Vec<Box<dyn LifeCycle>> {
+    let mut members: Vec<Box<dyn LifeCycle>> = vec![
+        Box::new(FakeTui(Rc::clone(host))),
+        Box::new(HostLifeCycle(Rc::clone(host) as Rc<dyn Host>)),
+    ];
+    if let Some(rust) = host.life_cycles.clone() {
+        members.push(Box::new(rust));
+    }
+    members
+}
+
+/// Logs the statuses, readiness and timings it is set as the host calls they
+/// once were, and its life cycle hooks as `tui:` entries when `tui` is set
+struct FakeTui(Rc<FakeHost>);
+
+impl FakeTui {
+    fn hook(&self, entry: String) -> Hook<'_> {
+        if self.0.tui {
+            self.0.log.borrow_mut().push(format!("tui:{entry}"));
+            self.0.tui_log.borrow_mut().push(entry);
+        }
+        heard()
+    }
+
+    fn set(&self, kind: &'static str, payload: Value) -> Hook<'_> {
+        self.0.call(kind, payload).map_ok(|_| ()).boxed_local()
+    }
+
+    fn printed(outputs: &[Printed]) -> String {
+        let shown: Vec<String> = outputs
+            .iter()
+            .map(|o| format!("{}={}", o.task_id, o.terminal_output))
+            .collect();
+        format!("print {}", shown.join(","))
+    }
+}
+
+impl LifeCycle for FakeTui {
+    fn start_command(&self, total: usize, _discrete: usize) -> Hook<'_> {
+        self.hook(format!("startCommand {total}"))
+    }
+
+    fn command_failed(&self) {
+        let _ = self.hook("endCommand false".into());
+    }
+
+    fn end_command<'a>(
+        &'a self,
+        _batch_logs: &'a [(String, String)],
+        _ended: &'a mut Option<crate::native::tasks::life_cycles::CommandEnd>,
+    ) -> Hook<'a> {
+        async move {
+            if self.0.tui {
+                let summary = HostCalls(&*self.0).exit_summary().await;
+                self.hook(format!("endCommand {}", summary.is_some()))
+                    .await?;
+            }
+            Ok(())
+        }
+        .boxed_local()
+    }
+
+    fn start_tasks<'a>(&'a self, tasks: &'a [&'a Task], _group_id: usize, _now: f64) -> Hook<'a> {
+        let ids: Vec<&str> = tasks.iter().map(|t| t.id.as_str()).collect();
+        self.hook(format!("startTasks {}", ids.join(",")))
+    }
+
+    fn print_outputs<'a>(&'a self, outputs: &'a [Printed<'a>]) -> Hook<'a> {
+        self.hook(Self::printed(outputs))
+    }
+
+    fn end_tasks<'a>(&'a self, ended: &'a TasksEnded<'a>) -> Hook<'a> {
+        if !ended.shown.is_empty() {
+            let _ = self.hook(Self::printed(ended.shown));
+        }
+        if ended.ended.is_empty() {
+            return heard();
+        }
+        let ids: Vec<String> = ended
+            .ended
+            .iter()
+            .map(|e| format!("{}={}", e.task.id, e.status.as_str()))
+            .collect();
+        self.hook(format!("endTasks {}", ids.join(",")))
+    }
+
+    fn set_task_statuses<'a>(&'a self, statuses: &'a [StatusUpdate]) -> Hook<'a> {
+        self.set("setTaskStatuses", json!({ "statuses": statuses }))
+    }
+
+    fn set_task_readiness<'a>(&'a self, task_id: &'a str, status: TaskReadiness) -> Hook<'a> {
+        let payload = json!({ "taskId": task_id, "status": status as u8 });
+        self.set("setTaskReadiness", payload)
+    }
+
+    fn set_estimated_task_timings<'a>(&'a self, timings: &'a HashMap<String, f64>) -> Hook<'a> {
+        self.set("setEstimatedTaskTimings", json!({ "timings": timings }))
+    }
 }
 
 struct FakeDaemon(Rc<FakeHost>);

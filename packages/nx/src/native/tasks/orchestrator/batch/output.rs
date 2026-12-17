@@ -180,9 +180,7 @@ impl Orchestrator {
             tui.append_task_output(id.clone(), output.to_string(), false);
         }
         if print {
-            self.calls()
-                .print_task_terminal_output(id, status, output)
-                .await?;
+            self.life_cycles.print_output(id, status, output).await?;
         }
         if let (Some(tui), Some(start), Some(end)) = (
             &self.config.tui,
@@ -191,7 +189,8 @@ impl Orchestrator {
         ) {
             tui.set_task_timing(id.clone(), start as i64, end as i64);
         }
-        self.calls().set_task_status(id, status, None).await
+        self.life_cycles.set_task_status(id, status, None).await;
+        Ok(())
     }
 
     /// `printsBatchOutput`: a batch's output reaches the terminal as it comes
@@ -344,8 +343,8 @@ impl Orchestrator {
         }
         for r in prints {
             let output = r.terminal_output.as_deref().unwrap_or_default();
-            self.calls()
-                .print_task_terminal_output(&r.task_id, r.status, output)
+            self.life_cycles
+                .print_output(&r.task_id, r.status, output)
                 .await?;
         }
         Ok(())

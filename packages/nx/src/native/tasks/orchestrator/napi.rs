@@ -34,8 +34,9 @@ use crate::native::ultracache::UltracacheConfigurations;
 use crate::native::utils::socket_path::forked_process_socket_path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::host::{Display, Host, JsHandle, OrchestratorTaskResult};
+use super::host::{Host, JsHandle, OrchestratorTaskResult, StatusUpdate};
 use super::launcher::readiness::ready_when::{self, ReadyWhen, ReadyWhenConfig};
+use super::life_cycle::{HostLifeCycle, LifeCycle};
 use super::output::dynamic::{DynamicOutput, DynamicOutputOptions, DynamicTask};
 use super::output::static_output::{TerminalOutput, TerminalOutputOptions, TerminalTask};
 use super::output::tui_summary::{SummaryStatuses, TuiSummary, TuiSummaryOptions};
@@ -121,7 +122,6 @@ struct TsfnHost {
     /// The TUI owns the screen, and swallows what JS would have written
     tui: bool,
     task_io: ThreadedSubscribers,
-    app: Option<AppLifeCycle>,
     summary: Option<SummaryStatuses>,
 }
 
@@ -171,68 +171,18 @@ impl Host for TsfnHost {
         self.task_io.outputs(update).boxed_local()
     }
 
-    fn display(&self, update: Display<'_>) -> LocalBoxFuture<'_, anyhow::Result<()>> {
-        match update {
-            Display::Statuses(statuses) => {
-                for update in statuses {
-                    let Some(status) = update.shown() else {
-                        continue;
-                    };
-                    if let Some(app) = &self.app {
-                        app.set_task_status(update.task_id.clone(), status);
-                    }
-                    if let Some(summary) = &self.summary {
-                        summary.set(&update.task_id, status);
-                    }
-                }
-            }
-            Display::Readiness { task_id, status } => {
-                if let Some(app) = &self.app {
-                    app.set_task_readiness(task_id.to_string(), status);
-                }
-            }
-            Display::EstimatedTimings(timings) => {
-                if let Some(app) = &self.app {
-                    let timings = timings.iter().map(|(id, &ms)| (id.clone(), ms as i64));
-                    let _ = app.set_estimated_task_timings(timings.collect());
-                }
-            }
-            Display::CommandStarted(threads) => {
-                if let Some(app) = &self.app {
-                    app.start_command_from_rust(Some(threads as u32));
-                }
-            }
-            Display::TasksStarted(tasks) => {
-                if let Some(app) = &self.app {
-                    app.start_tasks_from_rust(tasks);
-                }
-            }
-            Display::Outputs(outputs) => {
-                if let Some(app) = &self.app {
-                    for (task_id, output) in outputs {
-                        app.print_task_terminal_output_from_rust(
-                            task_id.to_string(),
-                            output.to_string(),
-                        );
-                    }
-                }
-            }
-            Display::TasksEnded(results) => {
-                if let Some(app) = &self.app {
-                    app.end_tasks_from_rust(results);
-                }
-            }
-            Display::CommandEnded(summary) => {
-                if let Some(app) = &self.app {
-                    app.end_command_from_rust(summary);
+    fn summary_statuses<'a>(
+        &'a self,
+        statuses: &'a [StatusUpdate],
+    ) -> LocalBoxFuture<'a, anyhow::Result<()>> {
+        if let Some(summary) = &self.summary {
+            for update in statuses {
+                if let Some(status) = update.shown() {
+                    summary.set(&update.task_id, status);
                 }
             }
         }
         futures::future::ready(Ok(())).boxed_local()
-    }
-
-    fn has_tui(&self) -> bool {
-        self.app.is_some()
     }
 }
 
@@ -1016,7 +966,6 @@ impl TaskOrchestrator {
             ready_url_producers: readiness.ready_url_producers,
             live_pids: LivePids::default(),
             tui: tui.clone(),
-            life_cycles: Some(life_cycles.clone()),
         };
         let live_pids = Arc::clone(&config.live_pids);
         let max_cache_size = crate::native::cache::cache::resolve_max_cache_size(
@@ -1098,6 +1047,7 @@ impl TaskOrchestrator {
         #[cfg(test)]
         let _ = tui_done;
         let terminal = terminal::Owner::new(config.tui.is_some());
+        let rust_life_cycles = life_cycles.clone();
         // As `getCache` calls it
         super::db_cache_enabled(config.color_supported, config.tui.is_some());
         std::thread::Builder::new()
@@ -1119,15 +1069,24 @@ impl TaskOrchestrator {
                     let rows = RunningTasksService::new(&External::new(db))
                         .ok()
                         .map(|rows| Box::new(RefCell::new(rows)) as Box<dyn TaskRows>);
+                    let host: Rc<dyn Host> = Rc::new(TsfnHost {
+                        call: host,
+                        colors: config.color_supported,
+                        tui: config.tui.is_some(),
+                        task_io,
+                        summary,
+                    });
+                    let mut members: Vec<Box<dyn LifeCycle>> = vec![];
+                    if let Some(app) = config.tui.clone() {
+                        members.push(Box::new(super::tui::TuiLifeCycle {
+                            app,
+                            host: Rc::clone(&host),
+                        }));
+                    }
+                    members.push(Box::new(HostLifeCycle(Rc::clone(&host))));
+                    members.push(Box::new(rust_life_cycles));
                     let orchestrator = Orchestrator::new(
-                        Rc::new(TsfnHost {
-                            call: host,
-                            colors: config.color_supported,
-                            tui: config.tui.is_some(),
-                            task_io,
-                            app: config.tui.clone(),
-                            summary,
-                        }),
+                        host,
                         graph,
                         config,
                         project_graph,
@@ -1141,6 +1100,7 @@ impl TaskOrchestrator {
                         }) as RemoteCacheSource),
                         hashing,
                         daemon.map(|daemon| Rc::new(daemon) as Rc<dyn OutputsDaemon>),
+                        members,
                     );
                     while let Some(job) = jobs_rx.recv().await {
                         tokio::task::spawn_local(job(Rc::clone(&orchestrator)));

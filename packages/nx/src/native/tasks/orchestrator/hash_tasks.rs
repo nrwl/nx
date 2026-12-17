@@ -146,9 +146,7 @@ impl Orchestrator {
     ) -> anyhow::Result<HashMap<TaskIdx, String>> {
         let start = now_ms();
         let hashed = self.hash_tasks_in_js_or_rust(tasks, rehash).await;
-        if let Some(life_cycles) = &self.config.life_cycles {
-            life_cycles.hashed(start, now_ms());
-        }
+        self.life_cycles.hashed(start, now_ms());
         hashed
     }
 

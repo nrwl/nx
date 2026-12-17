@@ -1,87 +1,42 @@
-//! Each task's start and end: life cycle hooks, post-run steps, completion and groups
+//! Each task's start and end: life cycle hooks, post-run steps and completion
 
 use super::*;
 
 impl Orchestrator {
+    /// Stamps each task's start and tells the life cycles, as `preRunSteps` does
     pub(in crate::native::tasks::orchestrator) async fn pre_run_steps(
         &self,
         tasks: &[TaskIdx],
         group_id: usize,
     ) -> anyhow::Result<()> {
-        let now = self.start_life_cycle_tasks(tasks, group_id).await;
-        self.calls()
-            .start_tasks(&self.ids(tasks), group_id, now)
-            .await
-    }
-
-    /// Stamps each task's start, as the host's `startTasks` does, and tells
-    /// the TUI and the Rust life cycles; returns the stamp
-    pub(super) async fn start_life_cycle_tasks(&self, tasks: &[TaskIdx], group_id: usize) -> f64 {
         let now = now_ms();
         self.runs.stamp_start(tasks, now);
-        let calls = self.calls();
-        if calls.has_tui() {
-            let started = tasks.iter().map(|&t| Task {
-                start_time: Some(now as i64),
-                ..self.graph[t].clone()
-            });
-            calls
-                .tell_tui(Display::TasksStarted(started.collect()))
-                .await;
-        }
-        if let Some(life_cycles) = &self.config.life_cycles {
-            let started: Vec<&Task> = tasks.iter().map(|&t| &self.graph[t]).collect();
-            life_cycles.start_tasks(&started, group_id, now);
-        }
-        now
+        let started: Vec<&Task> = tasks.iter().map(|&t| &self.graph[t]).collect();
+        self.life_cycles.start_tasks(&started, group_id, now).await
     }
 
-    /// The TUI's `endTasks`, before JS's: `outputs` holds each result's output
-    async fn end_tui_tasks(&self, results: &[TaskResult], outputs: &[TaskResult]) {
-        let calls = self.calls();
-        if !calls.has_tui() || results.is_empty() {
-            return;
-        }
-        let ended = results.iter().map(|r| {
-            let t = self.graph.idx(&r.task_id).expect("result of a graph task");
-            let (start_time, end_time) = self.runs.times(t);
-            let output = outputs.iter().find(|o| o.task_id == r.task_id);
-            LifeCycleTaskResult {
-                task: Task {
-                    start_time: start_time.map(|ms| ms as i64),
-                    end_time: end_time.map(|ms| ms as i64),
-                    ..self.graph[t].clone()
-                },
-                status: r.status.as_str().to_string(),
-                code: r.code,
-                terminal_output: output.and_then(|o| o.terminal_output.clone()),
-            }
-        });
-        calls.tell_tui(Display::TasksEnded(ended.collect())).await;
-    }
-
-    /// `outputs`: where each result's terminal output is, as JS's `endTasks` gets it
-    pub(super) fn end_life_cycle_tasks(
+    /// Tells the life cycles `end` ended. `outputs`: where each one's terminal
+    /// output is, as JS's `endTasks` gets it
+    async fn end_tasks(
         &self,
-        results: &[TaskResult],
+        end: &[TaskResult],
         outputs: &[TaskResult],
+        shown: &[Printed<'_>],
         group_id: usize,
-    ) {
-        let Some(life_cycles) = &self.config.life_cycles else {
-            return;
-        };
+        js: JsEnd<'_>,
+    ) -> anyhow::Result<()> {
         let outputs: HashMap<&str, &str> = outputs
             .iter()
             .filter_map(|r| Some((r.task_id.as_str(), r.terminal_output.as_deref()?)))
             .collect();
-        let hashes: Vec<(TaskIdx, Option<String>)> = results
+        let hashes: Vec<(TaskIdx, Option<String>)> = end
             .iter()
             .map(|r| {
                 let t = self.graph.idx(&r.task_id).expect("result of a graph task");
                 (t, self.hash(t))
             })
             .collect();
-        let ended: Vec<EndedTask> = results
+        let ended: Vec<EndedTask> = end
             .iter()
             .zip(&hashes)
             .map(|(r, (t, hash))| {
@@ -97,7 +52,15 @@ impl Orchestrator {
                 }
             })
             .collect();
-        life_cycles.end_tasks(&ended, group_id, now_ms());
+        self.life_cycles
+            .end_tasks(&TasksEnded {
+                ended: &ended,
+                shown,
+                group_id,
+                now: now_ms(),
+                js,
+            })
+            .await
     }
 
     pub(in crate::native::tasks::orchestrator) async fn post_run_steps(
@@ -224,31 +187,32 @@ impl Orchestrator {
             warn_not_stored(results, e);
         }
         // In the order `postRunSteps` calls JS's hooks
-        let shown = print.iter().map(|p| {
-            let result = results.iter().find(|r| r.task_id == p.task_id);
-            let output = result.and_then(|r| r.terminal_output.as_deref());
-            (p.task_id, output.unwrap_or_default())
-        });
-        if !print.is_empty() {
-            self.calls()
-                .tell_tui(Display::Outputs(shown.collect()))
-                .await;
-        }
-        self.end_tui_tasks(&end, results).await;
-        let posted = self
-            .calls()
-            .post_run_steps(&PostRun {
-                results,
-                print: &print,
-                ended_at,
-                end: &end,
-                statuses: &statuses,
-                times: &times,
-                group_id,
+        let shown: Vec<Printed> = print
+            .iter()
+            .map(|p| {
+                let result = results.iter().find(|r| r.task_id == p.task_id);
+                let output = result.and_then(|r| r.terminal_output.as_deref());
+                Printed {
+                    task_id: p.task_id,
+                    status: p.status,
+                    terminal_output: output.unwrap_or_default(),
+                }
             })
+            .collect();
+        let steps = PostRun {
+            results,
+            print: &print,
+            ended_at,
+            end: &end,
+            times: &times,
+            group_id,
+        };
+        let posted = self
+            .end_tasks(&end, results, &shown, group_id, JsEnd::PostRun(steps))
             .await;
+        // Once JS has ended the tasks, as `endTasks` showed them
+        self.life_cycles.set_task_statuses(&statuses).await;
         // The tasks complete even when JS failed the run, so nothing waits on them
-        self.end_life_cycle_tasks(&end, results, group_id);
         let completed = self.complete_tasks(with_display, group_id, true).await;
         self.runs.finish_ending(&ending);
         if let Err(e) = &posted {
@@ -389,8 +353,8 @@ impl Orchestrator {
         code: i32,
         output: &str,
     ) -> anyhow::Result<()> {
-        self.calls()
-            .print_task_terminal_output(task_id, planned_status(code), output)
+        self.life_cycles
+            .print_output(task_id, planned_status(code), output)
             .await
     }
 
@@ -447,14 +411,14 @@ impl Orchestrator {
                 let to_report = self.results_to_report(results.iter().map(|(r, _)| r));
                 if !to_report.is_empty() {
                     let times = self.take_reported_times(&to_report);
-                    self.end_tui_tasks(&to_report, &to_report).await;
-                    self.calls()
-                        .end_tasks(&to_report, &statuses, &times, group_id)
+                    let js = JsEnd::EndTasks {
+                        results: &to_report,
+                        times: &times,
+                    };
+                    self.end_tasks(&to_report, &to_report, &[], group_id, js)
                         .await?;
-                    self.end_life_cycle_tasks(&to_report, &to_report, group_id);
-                } else if !statuses.is_empty() {
-                    self.calls().set_task_statuses(&statuses).await?;
                 }
+                self.life_cycles.set_task_statuses(&statuses).await;
             }
 
             let idxs: Vec<TaskIdx> = results

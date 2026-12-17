@@ -466,9 +466,9 @@ impl Orchestrator {
         };
         self.pre_run_steps(&[task], group_id).await?;
         if self.config.tui_enabled {
-            self.calls()
+            self.life_cycles
                 .set_task_status(&id, TaskStatus::Success, Some(TuiTaskStatus::Shared))
-                .await?;
+                .await;
         }
 
         let gate = self.continuous.open_start_gate(task);
@@ -491,7 +491,9 @@ impl Orchestrator {
                         .insert(id.clone(), url);
                 }
                 self.settle_readiness(task, Ok(()));
-                self.set_task_readiness(&id, TaskReadiness::Ready).await?;
+                self.life_cycles
+                    .set_task_readiness(&id, TaskReadiness::Ready)
+                    .await;
             } else {
                 let wait = ReadyWait {
                     timeout: Duration::from_millis(timeout_ms),

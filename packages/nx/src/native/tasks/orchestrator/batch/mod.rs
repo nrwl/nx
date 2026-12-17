@@ -1,6 +1,7 @@
 //! Port of `applyFromCacheOrRunBatch` and its waves. `batch_worker` runs the
 //! worker, and `batch_output` renders what it reports.
 
+use super::life_cycle::Printed;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -75,9 +76,7 @@ impl Orchestrator {
             return Ok(vec![]);
         }
         let task_ids = self.ids(&batch.tasks);
-        if let Some(life_cycles) = &self.config.life_cycles {
-            life_cycles.register_running_batch(&task_ids);
-        }
+        self.life_cycles.register_running_batch(&task_ids);
         if let Some(tui) = &self.config.tui {
             let info = BatchInfo {
                 executor_name: batch.executor_name.clone(),
@@ -445,7 +444,15 @@ impl Orchestrator {
         }
         let results = self.finalize_cache_hits(hits, None).await?;
         // Before their lifecycle starts, as TaskOrchestrator prints them
-        self.calls().print_task_terminal_outputs(&results).await?;
+        let printed: Vec<Printed> = results
+            .iter()
+            .map(|r| Printed {
+                task_id: &r.task_id,
+                status: r.status,
+                terminal_output: r.terminal_output.as_deref().unwrap_or_default(),
+            })
+            .collect();
+        self.life_cycles.print_outputs(&printed).await?;
         Ok(results)
     }
 }
