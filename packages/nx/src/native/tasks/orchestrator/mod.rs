@@ -49,18 +49,19 @@ use caching::*;
 pub use caching::{
     LocalCache, OutputsDaemon, RemoteCache, RemoteCacheSource, db_cache_enabled, logger_warn,
 };
+pub use continuous::StartOutcome;
 use continuous::{
     ContinuousConfig, ContinuousEntry, ContinuousTasks, ReadinessError, StopReason, gate,
-};
-pub use continuous::{
-    LaunchCheck, ProbeVerdict, ProducerReadyWhen, ProducerWait, ReadyWait, ReadyWhenInputs,
-    SharedCheck, StartOutcome,
 };
 use futures::future::{LocalBoxFuture, Shared, join_all};
 use futures::{FutureExt, StreamExt, TryStreamExt};
 use host::{
     CachedTask, HashedTask, Host, HostCalls, PostRun, PrintedTask, RemoteCacheKind, StatusUpdate,
     TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,
+};
+pub use launcher::readiness::{
+    LaunchCheck, ProbeVerdict, ProducerReadyWhen, ProducerWait, ReadyWait, ReadyWhenInputs,
+    SharedCheck,
 };
 pub use launcher::{BatchWorker, LivePids, kill_live_pids};
 use launcher::{LaunchConfig, PlanSources, TaskLauncher, printable_command};

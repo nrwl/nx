@@ -50,6 +50,7 @@ pub use batch_worker::BatchWorker;
 mod log_matcher;
 mod parallel;
 mod planning;
+pub(in crate::native::tasks::orchestrator) mod readiness;
 use nx_child_process::{node_fork, plain_child};
 use parallel::ParallelChild;
 use planning::SharedJson;
@@ -464,6 +465,11 @@ pub(in crate::native::tasks::orchestrator) struct LaunchConfig {
     pub fork_argv: Vec<String>,
     pub fork_cwd: String,
     pub batch_worker: Option<BatchWorker>,
+    pub ready_signal_socket: Option<Result<String, String>>,
+    pub ready_producers: HashMap<String, Vec<String>>,
+    pub producer_ready_whens: HashMap<String, readiness::ProducerReadyWhen>,
+    pub waited_producers: HashSet<String>,
+    pub ready_url_producers: HashSet<String>,
 }
 
 /// Runs a future on the orchestrator's thread, awaited or not
@@ -521,6 +527,7 @@ pub(in crate::native::tasks::orchestrator) struct TaskLauncher {
     spawned: RefCell<HashMap<TaskIdx, Rc<SpawnedTask>>>,
     /// Batch workers not yet reaped, which cleanup kills
     batch_pids: LivePids,
+    ready_signal: RefCell<Option<Rc<readiness::ready_signal::ReadySignalServer>>>,
 }
 
 impl TaskLauncher {
@@ -544,6 +551,7 @@ impl TaskLauncher {
             spawn,
             spawned: RefCell::default(),
             batch_pids: LivePids::default(),
+            ready_signal: RefCell::default(),
         }
     }
 

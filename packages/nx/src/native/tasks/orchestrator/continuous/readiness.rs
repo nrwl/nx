@@ -2,9 +2,6 @@
 
 use super::*;
 
-pub mod probes;
-pub mod ready_when;
-
 impl Orchestrator {
     /// `waitForReadyDependencies`
     pub(in crate::native::tasks::orchestrator) async fn wait_for_ready_dependencies(
@@ -19,7 +16,7 @@ impl Orchestrator {
             .cloned()
             .unwrap_or_default();
         for producer in producers {
-            match self.producer_wait(&producer).await {
+            match self.launcher.producer_wait(&producer).await {
                 ProducerWait::Invalid {
                     message,
                     invalid_ready_when,
@@ -338,11 +335,7 @@ impl Orchestrator {
             // As `startReadinessProbe`: a restart drops the last verdict's label
             let pending = this.set_task_readiness(&id, TaskReadiness::Pending).await;
             let verdict = match pending {
-                Ok(()) => {
-                    this.continuous
-                        .probe(&id, &ready_when, matched, &token)
-                        .await
-                }
+                Ok(()) => this.launcher.probe(&id, &ready_when, matched, &token).await,
                 Err(e) => ProbeVerdict::Failed {
                     message: format!("{e:#}"),
                     not_ready: false,
@@ -504,97 +497,6 @@ impl ContinuousTasks {
         }
     }
 
-    /// The probe of a server, and the env its server needs
-    pub(super) fn rust_probe(
-        &self,
-        id: &str,
-        ready_when: NormalizedReadyWhen,
-    ) -> Result<RustProbe, String> {
-        let env = match &ready_when.check {
-            ReadyCheck::Signal => self.ready_signal_env(id)?,
-            ReadyCheck::LogMatches(_)
-            | ReadyCheck::Url(_)
-            | ReadyCheck::Port { .. }
-            | ReadyCheck::Command { .. } => HashMap::new(),
-        };
-        Ok(RustProbe { ready_when, env })
-    }
-
-    /// `waitForReadiness`; `matched` settles once a log check's output matches
-    pub(super) async fn probe(
-        &self,
-        id: &str,
-        ready_when: &NormalizedReadyWhen,
-        matched: Option<oneshot::Receiver<()>>,
-        token: &CancellationToken,
-    ) -> ProbeVerdict {
-        let failed = |message: String| ProbeVerdict::Failed {
-            message,
-            not_ready: false,
-        };
-        let timeout = Duration::from_millis(ready_when.timeout_ms.into());
-        if let ReadyCheck::LogMatches(_) = ready_when.check {
-            // Dropped unmatched with its run, whose exit settles the check
-            let matched = async {
-                let matched = match matched {
-                    Some(matched) => matched.await.is_ok(),
-                    None => false,
-                };
-                if !matched {
-                    std::future::pending::<()>().await;
-                }
-            };
-            return tokio::select! {
-                biased;
-                matched = tokio::time::timeout(timeout, matched) => match matched {
-                    Ok(()) => ProbeVerdict::Ready { url: None },
-                    Err(_) => failed(ready_when.timeout_message(id)),
-                },
-                _ = token.cancelled() => failed(String::new()),
-            };
-        }
-        if let ReadyCheck::Signal = ready_when.check {
-            let Some(signal) = self.subscribe_ready_signal(id) else {
-                return failed(ready_when.timeout_message(id));
-            };
-            return tokio::select! {
-                signal = tokio::time::timeout(timeout, signal) => match signal {
-                    Ok(Ok(signal)) => ProbeVerdict::Ready { url: signal.url },
-                    _ => failed(ready_when.timeout_message(id)),
-                },
-                _ = token.cancelled() => failed(String::new()),
-            };
-        }
-        let Some(config) = ready_when.to_probe_config() else {
-            return failed(ready_when.timeout_message(id));
-        };
-        let env = &self.config.process_env.0;
-        let probe = match ReadinessProbe::with_env(
-            config,
-            self.config.workspace_root.to_string_lossy().into(),
-            |name| env.get(name).map(OsString::from),
-        ) {
-            Ok(probe) => probe,
-            // As napi formats the error it throws to JS
-            Err(e) => return failed(format!("{e:?}")),
-        };
-        let waited = probe.wait();
-        tokio::pin!(waited);
-        // A command probe kills its process tree only when cancelled
-        let ready = tokio::select! {
-            ready = &mut waited => ready,
-            _ = token.cancelled() => {
-                probe.cancel();
-                waited.await
-            }
-        };
-        match ready {
-            Ok(true) => ProbeVerdict::Ready { url: None },
-            Ok(false) => failed(ready_when.timeout_message(id)),
-            Err(e) => failed(format!("{e:?}")),
-        }
-    }
-
     pub(super) fn abort_readiness_probe(&self, task: TaskIdx) {
         let flag = self
             .readiness
@@ -618,51 +520,14 @@ impl ContinuousTasks {
         }
     }
 
-    pub(super) fn ready_signal_env(&self, id: &str) -> Result<HashMap<String, String>, String> {
-        let path = match &self.config.ready_signal_socket {
-            Some(Ok(path)) => path.clone(),
-            Some(Err(e)) => return Err(e.clone()),
-            None => {
-                return Err(cannot_run_message(
-                    id,
-                    "Nx gave this run no socket for ready signals",
-                ));
-            }
-        };
-        let server = Rc::clone(self.ready_signal.borrow_mut().get_or_insert_with(|| {
-            let max_message_size = command_planning::read_env(
-                &self.config.process_env.0,
-                "NX_MAX_MESSAGE_SIZE",
-                cfg!(windows),
-            )
-            .ok()
-            .flatten();
-            Rc::new(ReadySignalServer::new(
-                path.clone(),
-                max_message_size.map(String::as_str),
-            ))
-        }));
-        server
-            .env(id)
-            .map(HashMap::from_iter)
-            .map_err(|e| format!("listen {path}: {e}"))
-    }
-
-    pub(super) fn subscribe_ready_signal(
-        &self,
-        id: &str,
-    ) -> Option<tokio::sync::oneshot::Receiver<ReadySignal>> {
-        Some(self.ready_signal.borrow().as_ref()?.subscribe(id))
-    }
-
     /// Waits for the probes, which `abort_all_readiness` cancelled, then
     /// closes the ready-signal server
-    pub(in crate::native::tasks::orchestrator) async fn stop_readiness_probes(&self) {
+    pub(in crate::native::tasks::orchestrator) async fn stop_readiness_probes(
+        &self,
+        launcher: &TaskLauncher,
+    ) {
         let runs = std::mem::take(&mut *self.probe_runs.borrow_mut());
         futures::future::join_all(runs).await;
-        let server = self.ready_signal.borrow_mut().take();
-        if let Some(server) = server {
-            server.close();
-        }
+        launcher.close_ready_signal();
     }
 }

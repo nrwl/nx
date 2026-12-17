@@ -3,7 +3,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsString;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -12,80 +11,23 @@ use futures::FutureExt;
 use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
-use crate::native::tasks::executor_options::{
-    CombineError, ExecutorOptions, combine_options_for_executor,
-};
 use crate::native::tasks::running_tasks_service::TaskReadiness;
-use nx_js_value::JsValue;
-use readiness::probes::ReadinessProbe;
 
 use super::host::{JsHandle, TaskResult, TaskStatus, TuiTaskStatus};
-use super::launcher::{Forwarded, PlannedLaunch, PreparedLaunch, SpawnedTask};
+use super::launcher::TaskLauncher;
+use super::launcher::readiness::ready_when::{NormalizedReadyWhen, ReadyCheck};
+use super::launcher::readiness::{Prepared, ProbeVerdict, ProducerWait, ReadyWait};
+use super::launcher::{Forwarded, PreparedLaunch, SpawnedTask};
 use crate::native::tasks::graph::{EdgeKind, TaskIdx};
 use napi::Either;
-use readiness::ready_when::{
-    self, DEFAULT_READY_TIMEOUT, NormalizeError, NormalizedReadyWhen, ReadyCheck, ReadyWhenConfig,
-    ReadyWhenData,
-};
-use ready_signal::{ReadySignal, ReadySignalServer};
 
-use super::command_planning;
-use super::launcher::{cannot_run_message, logged_command};
-use super::{Orchestrator, ProcessEnv, SharedUnit, logger_warn};
+use super::launcher::logged_command;
+use super::{Orchestrator, SharedUnit, logger_warn};
 
 /// Exit codes of a task ended by SIGHUP, SIGINT, SIGQUIT or SIGTERM
-mod launch;
-pub(super) mod readiness;
-pub(super) mod ready_signal;
+mod readiness;
 
 const EXPECTED_TERMINATION_SIGNALS: [i32; 4] = [129, 130, 131, 143];
-
-/// `ReadyWhenWait`, as the host reads it from config
-#[derive(Debug, Clone)]
-pub struct ReadyWait {
-    pub timeout: Duration,
-    /// `readinessTimeoutError`'s message
-    pub timeout_message: String,
-}
-
-/// What `getReadyWhenWait` says about a producer
-#[derive(Debug, Clone)]
-pub enum ProducerWait {
-    Wait(ReadyWait),
-    /// No `readyWhen`: waiters run once it has started
-    None,
-    /// It threw. `invalid_ready_when`: an `InvalidReadyWhenError`, which a
-    /// producer owned elsewhere survives
-    Invalid {
-        message: String,
-        invalid_ready_when: bool,
-        /// The wait for a row an owner elsewhere settles
-        row_wait: ReadyWait,
-    },
-}
-
-/// What a waiter reads of a producer's readyWhen: `TaskStatic`'s fields, or
-/// for a producer outside this graph what JS sends
-#[derive(Debug, Clone, Default)]
-pub struct ProducerReadyWhen {
-    pub has_config: bool,
-    pub inputs: Option<Arc<ReadyWhenInputs>>,
-    /// What reading its executor threw
-    pub error: Option<String>,
-}
-
-impl ProducerReadyWhen {
-    /// Why a producer with a readyWhen but no inputs Rust reads fails: the
-    /// error `getReadyWhenInputs` throws first, as it reads the executor's schema
-    fn unread(&self, id: &str) -> Option<String> {
-        if !self.has_config || self.inputs.is_some() {
-            return None;
-        }
-        Some(self.error.clone().unwrap_or_else(|| {
-            cannot_run_message(id, "Rust cannot read what its readyWhen reads exactly")
-        }))
-    }
-}
 
 /// Why a readiness wait ended without the producer being ready
 #[derive(Debug, Clone)]
@@ -128,9 +70,6 @@ pub(super) struct ContinuousConfig {
     pub tui_enabled: bool,
     pub prints_task_output: bool,
     pub tui: Option<crate::native::tui::lifecycle::AppLifeCycle>,
-    pub workspace_root: std::path::PathBuf,
-    pub process_env: ProcessEnv,
-    pub ready_signal_socket: Option<Result<String, String>>,
 }
 
 #[derive(Default)]
@@ -161,7 +100,6 @@ pub(super) struct ContinuousTasks {
     readiness: RefCell<HashMap<TaskIdx, Readiness>>,
     /// The probes this thread runs, which a stop waits for
     probe_runs: RefCell<Vec<SharedUnit>>,
-    ready_signal: RefCell<Option<Rc<ReadySignalServer>>>,
     /// A readiness failure's completion, awaited by the producer's exit
     readiness_failures: RefCell<HashMap<TaskIdx, SharedUnit>>,
     /// Why a producer failed its check, appended to its kept output
@@ -178,7 +116,6 @@ impl ContinuousTasks {
             config,
             readiness: RefCell::default(),
             probe_runs: RefCell::default(),
-            ready_signal: RefCell::default(),
             readiness_failures: RefCell::default(),
             readiness_failure_reasons: RefCell::default(),
             waiting_logged: RefCell::default(),
@@ -418,98 +355,6 @@ pub enum StartOutcome {
     Noop(String),
 }
 
-/// What `getReadinessCheck` resolved about a server's own check
-#[derive(Debug, Clone, Default)]
-pub struct LaunchCheck {
-    /// A probe was resolved
-    pub probe: bool,
-    pub unchecked_reason: Option<String>,
-    pub ready_on_start: bool,
-}
-
-/// What `getReadyWhenInputs` reads, as JS sends it
-#[derive(Debug)]
-pub struct ReadyWhenInputs {
-    pub(super) config: ReadyWhenConfig,
-    run_commands: bool,
-    /// Holds `overrides`, `configuration`, `options` and `configurations`
-    task: JsValue,
-    schema: Arc<JsValue>,
-    project_root: String,
-    project_name: String,
-    relative_cwd: String,
-}
-
-impl ReadyWhenInputs {
-    pub fn parse(
-        json: &str,
-        schemas: &[Option<Arc<JsValue>>],
-        config: ReadyWhenConfig,
-    ) -> Option<Self> {
-        #[derive(serde::Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Fields {
-            run_commands: bool,
-            schema: usize,
-            project_root: String,
-            project_name: String,
-            relative_cwd: String,
-        }
-        let fields: Fields = serde_json::from_str(json).ok()?;
-        if ready_when::nests_too_deep(&config) {
-            return None;
-        }
-        Some(Self {
-            config,
-            run_commands: fields.run_commands,
-            task: serde_json::from_str(json).ok()?,
-            schema: Arc::clone(schemas.get(fields.schema)?.as_ref()?),
-            project_root: fields.project_root,
-            project_name: fields.project_name,
-            relative_cwd: fields.relative_cwd,
-        })
-    }
-}
-
-/// A server this thread plans, with what its `readyWhen` reads
-struct RustLaunch {
-    ready_when: Option<(Arc<ReadyWhenInputs>, ReadyWhenData)>,
-}
-
-/// `getReadinessCheck` for a task another process runs
-#[derive(Debug, Clone, Default)]
-pub struct SharedCheck {
-    pub wait_timeout_ms: Option<u64>,
-    pub wait_timeout_message: Option<String>,
-    pub unchecked_reason: Option<String>,
-}
-
-/// A server's check, its probe here, and its plan here with the command it logs
-type Prepared = (LaunchCheck, Option<RustProbe>, PlannedLaunch);
-
-/// JS reads a number past `f64`'s range in a token, where JSON writes null
-fn is_finite(value: &JsValue) -> bool {
-    match value {
-        JsValue::Number(n) => n.is_finite(),
-        JsValue::Array(items) => items.iter().all(is_finite),
-        JsValue::Object(object) => object.entries().all(|(_, value)| is_finite(value)),
-        JsValue::Null | JsValue::Bool(_) | JsValue::String(_) => true,
-    }
-}
-
-/// A probe this thread runs, and the env its server starts with
-struct RustProbe {
-    ready_when: NormalizedReadyWhen,
-    env: HashMap<String, String>,
-}
-
-/// A probe's outcome, as JS reports it
-#[derive(Debug, Clone)]
-pub enum ProbeVerdict {
-    Ready { url: Option<String> },
-    Failed { message: String, not_ready: bool },
-}
-
 fn verbose() -> bool {
     std::env::var("NX_VERBOSE_LOGGING").as_deref() == Ok("true")
 }
@@ -590,12 +435,19 @@ impl Orchestrator {
         let prepared: Result<Prepared, ReadinessError> = async {
             let other = |e: anyhow::Error| ReadinessError::Other(format!("{e:#}"));
             self.processed(task).await.map_err(other)?;
-            let launch = self.prepare_launch(task).await?;
+            let launch = self
+                .launcher
+                .prepare_launch(task, self.hash(task).as_deref())
+                .await
+                .map_err(ReadinessError::Other)?;
             self.wait_for_ready_dependencies(task).await?;
             let url_env = self
                 .continuous
                 .ready_url_env(self.config.ready_producers.get(self.graph.id(task)));
-            self.resolve_launch(task, launch, url_env).await
+            self.launcher
+                .resolve_launch(task, self.hash(task).as_deref(), launch, url_env)
+                .await
+                .map_err(ReadinessError::Other)
         }
         .await;
         let (check, probe, planned) = match prepared {
@@ -704,7 +556,7 @@ impl Orchestrator {
                 let _ = processed.await;
             });
         }
-        let check = match self.shared_readiness_check(task).await {
+        let check = match self.launcher.shared_readiness_check(task).await {
             Ok(check) => check,
             Err(e) => {
                 return self
