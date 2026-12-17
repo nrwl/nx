@@ -16,7 +16,7 @@ use crate::native::tasks::executor_options::{
 };
 use crate::native::tasks::graph::TaskIdx;
 use crate::native::tasks::orchestrator::caching::logger_warn;
-use crate::native::tasks::orchestrator::command_planning;
+use crate::native::tasks::orchestrator::task_env::read_env;
 use nx_js_value::JsValue;
 use probes::ReadinessProbe;
 use ready_signal::{ReadySignal, ReadySignalServer};
@@ -511,7 +511,7 @@ impl TaskLauncher {
             }
         };
         let server = Rc::clone(self.ready_signal.borrow_mut().get_or_insert_with(|| {
-            let max_message_size = command_planning::read_env(
+            let max_message_size = read_env(
                 &self.config.process_env.0,
                 "NX_MAX_MESSAGE_SIZE",
                 cfg!(windows),

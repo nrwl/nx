@@ -1,7 +1,6 @@
 //! Reads of `readyWhen` tokens' values, as JS sees them.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 
 use serde_json::Value;
 
@@ -32,31 +31,6 @@ fn own_property<'v>(value: Cow<'v, Value>, key: &str) -> Option<Cow<'v, Value>> 
     }
 }
 
-// Windows env names are case-insensitive, but a copied env keeps the spelling
-// Windows reported (`Path`, not `PATH`)
-pub(super) fn read_env<'e>(
-    env: &'e HashMap<String, String>,
-    name: &str,
-    case_insensitive: bool,
-) -> Result<Option<&'e str>, String> {
-    if let Some(value) = env.get(name) {
-        return Ok(Some(value));
-    }
-    if !case_insensitive {
-        return Ok(None);
-    }
-    let upper_name = name.to_uppercase();
-    let mut found = env
-        .iter()
-        .filter(|(key, _)| key.to_uppercase() == upper_name);
-    match (found.next(), found.next()) {
-        (None, _) => Ok(None),
-        (Some((_, value)), None) => Ok(Some(value)),
-        // JS reads the first set, which a map doesn't keep
-        _ => Err(format!("The env spells {name} in more than one case")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,23 +53,6 @@ mod tests {
         assert_eq!(
             read_path(&value, None).map(Cow::into_owned),
             Some(value.clone())
-        );
-    }
-
-    #[test]
-    fn reads_env_names_case_insensitively_on_request() {
-        let env = HashMap::from([("Path".to_string(), "/bin".to_string())]);
-        assert_eq!(read_env(&env, "Path", false), Ok(Some("/bin")));
-        assert_eq!(read_env(&env, "PATH", false), Ok(None));
-        assert_eq!(read_env(&env, "PATH", true), Ok(Some("/bin")));
-        assert_eq!(read_env(&env, "HOME", true), Ok(None));
-        let both = HashMap::from([
-            ("Path".to_string(), "/bin".to_string()),
-            ("path".to_string(), "/usr/bin".to_string()),
-        ]);
-        assert_eq!(
-            read_env(&both, "PATH", true),
-            Err("The env spells PATH in more than one case".into())
         );
     }
 }
