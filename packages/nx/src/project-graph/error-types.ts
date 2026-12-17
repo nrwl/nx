@@ -312,7 +312,7 @@ export function formatProjectGraphError(
     bodyLines: isVerbose
       ? [formatErrorStackAndCause(error)]
       : [
-          ...errors.map((e) => e.message),
+          ...errors.map((e) => e.message ?? describeUnknownError(e)),
           '',
           'Pass --verbose to see the stacktraces.',
         ],
@@ -679,9 +679,17 @@ export function formatErrorStackAndCause(
 ): string {
   const cause = describeCause(error.cause);
   return (
-    (error.stack ?? error.message) +
+    (error.stack ?? error.message ?? describeUnknownError(error)) +
     (cause ? `\nCaused by: \n${indentString(cause, 2)}` : '')
   );
+}
+
+function describeUnknownError(error: unknown): string {
+  const name =
+    typeof error === 'object' && error !== null && 'name' in error
+      ? error.name
+      : undefined;
+  return `${typeof name === 'string' ? name : 'Error'} (no message available)`;
 }
 
 function describeCause(cause: unknown): string | null {

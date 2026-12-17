@@ -42,7 +42,7 @@ export async function libraryGenerator(
 ): Promise<GeneratorCallback> {
   assertSupportedAngularVersion(tree);
   assertNotUsingTsSolutionSetup(tree, 'library');
-  validateOptions(tree, schema);
+  validateOptions(schema);
 
   const options = await normalizeOptions(tree, schema);
   const { libraryOptions } = options;

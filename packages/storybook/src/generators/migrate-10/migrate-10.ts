@@ -1,10 +1,18 @@
-import { formatFiles, logger, readJson, Tree, output } from '@nx/devkit';
+import {
+  formatFiles,
+  getPackageManagerCommand,
+  logger,
+  readJson,
+  Tree,
+  output,
+} from '@nx/devkit';
 
 import { callUpgrade, checkStorybookInstalled } from './calling-storybook-cli';
 import { Schema } from './schema';
 import { join } from 'path';
 import { existsSync, readFileSync } from 'fs';
 import { assertSupportedStorybookVersion } from '../../utils/assert-supported-storybook-version';
+import { isDryRun } from '../../utils/utilities';
 
 export async function migrate10Generator(tree: Tree, schema: Schema) {
   assertSupportedStorybookVersion(tree);
@@ -21,7 +29,15 @@ export async function migrate10Generator(tree: Tree, schema: Schema) {
     return;
   }
 
-  callUpgrade(schema);
+  if (isDryRun()) {
+    logger.info(
+      `This is a dry run, so Nx did not run "${getPackageManagerCommand().dlx} storybook@10 upgrade".`
+    );
+  } else if (!callUpgrade(schema, 10).success) {
+    logger.warn(
+      `Please try running the sb upgrade command manually: ${getPackageManagerCommand().dlx} storybook@10 upgrade`
+    );
+  }
 
   if (schema.skipAiInstructions) {
     return;

@@ -49,3 +49,21 @@ describe('prettier is spawned with argv, not a shell string', () => {
     expect(patternsFrom(args)).toEqual(HOSTILE);
   });
 });
+
+describe('prettier skips files it has no parser for', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('passes --ignore-unknown to writeWithPrettier', () => {
+    writeWithPrettier(['a.svelte']);
+
+    const [, args] = (execFileSync as unknown as Mock).mock.calls[0];
+    expect(args).toContain('--ignore-unknown');
+  });
+
+  it('passes --ignore-unknown to checkWithPrettier', () => {
+    void checkWithPrettier(['a.svelte']);
+
+    const [, args] = (execFile as unknown as Mock).mock.calls[0];
+    expect(args).toContain('--ignore-unknown');
+  });
+});

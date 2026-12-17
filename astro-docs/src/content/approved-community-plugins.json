@@ -603,5 +603,10 @@
     "name": "@geekvetica/nx-astro",
     "description": "Nx plugin for Astro: inferred build, dev, preview, check, sync and test tasks, and generators to create, import and extend Astro apps in an Nx workspace.",
     "url": "https://github.com/Geekvetica/nx-astro/tree/main/nx-astro"
+  },
+  {
+    "name": "@cdwr/nx-payload",
+    "description": "Generate Payload CMS apps on Next.js with Postgres or MongoDB, a Dockerfile and Docker Compose, with inferred targets for the Payload CLI",
+    "url": "https://github.com/codeware-sthlm/cdwr/tree/main/packages/nx-payload"
   }
 ]

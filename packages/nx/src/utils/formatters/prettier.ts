@@ -1,11 +1,10 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { basename, extname, join, resolve, dirname } from 'node:path';
+import { join, resolve, dirname } from 'node:path';
 import { major } from 'semver';
 import type { Tree } from '../../generators/tree';
 import { readJson } from '../../generators/utils/json';
 import { readJsonFile } from '../fileutils';
-import { handleImport } from '../handle-import';
 import { readModulePackageJson } from '../package-json';
 import { FORMATTER_MAX_BUFFER } from './shared';
 
@@ -76,33 +75,6 @@ export function isUsingPrettierInTree(tree: Tree): boolean {
   return false;
 }
 
-/**
- * Keeps only the files prettier can format. oxfmt needs no equivalent - it
- * silently skips file types it does not handle.
- */
-export async function filterToPrettierSupportedFiles(
-  files: string[]
-): Promise<string[]> {
-  const prettier = await handleImport<typeof import('prettier')>('prettier');
-  const supportInfo = await prettier.getSupportInfo();
-  const supportedExtensions = new Set(
-    supportInfo.languages
-      .flatMap((language) => language.extensions)
-      .filter((extension) => !!extension)
-  );
-  // Prettier matches ~30 files by *name* rather than extension (`.swcrc`,
-  // `Jakefile`). It publishes that list next to the extensions, so read it
-  // rather than hardcoding.
-  const supportedFilenames = new Set(
-    supportInfo.languages.flatMap((language) => language.filenames ?? [])
-  );
-  return files.filter(
-    (file) =>
-      supportedExtensions.has(extname(file)) ||
-      supportedFilenames.has(basename(file))
-  );
-}
-
 export function writeWithPrettier(
   patterns: string[],
   // Defaults to the caller's cwd. `nx init` sets it so it can pass paths
@@ -119,13 +91,24 @@ export function writeWithPrettier(
   const prettierPath = getPrettierPath();
   const listDifferentArg = shouldUseListDifferent() ? ['--list-different'] : [];
 
+  // `--ignore-unknown` leaves prettier to decide which files it can parse, using
+  // the plugins and overrides in the workspace config. Without it, one file with
+  // no parser makes prettier exit 2.
+  //
   // No `--parser json` special case for `.swcrc`: prettier's own language table
   // maps it to the json parser, so it formats correctly on its own (measured).
   // Splitting the batch also meant one of the two spawns could receive zero
   // files, which is the error above.
   execFileSync(
     process.execPath,
-    [prettierPath, '--write', ...listDifferentArg, '--', ...patterns],
+    [
+      prettierPath,
+      '--write',
+      '--ignore-unknown',
+      ...listDifferentArg,
+      '--',
+      ...patterns,
+    ],
     {
       cwd,
       stdio: [0, 1, 2],
@@ -139,7 +122,7 @@ export function checkWithPrettier(patterns: string[]): Promise<string[]> {
   return new Promise((resolve, reject) => {
     execFile(
       process.execPath,
-      [prettierPath, '--list-different', '--', ...patterns],
+      [prettierPath, '--list-different', '--ignore-unknown', '--', ...patterns],
       { encoding: 'utf-8', windowsHide: true, maxBuffer: FORMATTER_MAX_BUFFER },
       (error, stdout) => {
         if (error) {

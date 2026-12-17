@@ -45,4 +45,14 @@ Nx tells the second case apart by writing a marker file rather than by recognizi
 
 Temporary package installs, which `nx add`, `nx migrate`, `nx init`, and `create-nx-workspace` make, never fall back to the checkout. They use your per-user temp directory instead, but only when that directory and every directory above it can be written by no one but you and root. macOS gives each user such a directory, and a sandbox can set `TMPDIR` to one. Otherwise, such as with a shared `/tmp` on Linux, Nx stops with an error.
 
-`nx reset` clears both the shared directory for the current workspace and the checkout's own. Nothing reclaims the directory belonging to a workspace you no longer have checked out anywhere, so remove those by hand.
+## Cleaning up shared directories
+
+`nx reset` clears both the shared directory for the current workspace and the checkout's own.
+
+A full `nx reset` also deletes the shared directories of workspaces you no longer have checked out anywhere.
+Each checkout records itself under `~/.nx/<id>/roots` the first time it uses the directory.
+Once every recorded checkout is gone from disk and no Nx run has touched the directory for a week, the next full reset removes it.
+`--onlyCache`, `--onlyDaemon`, `--onlyWorkspaceData`, and `--onlyCloud` skip this step.
+
+`nx reset` never removes a directory with no `roots` folder, such as one that only older Nx releases have used.
+Delete it by hand.

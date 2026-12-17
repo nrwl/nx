@@ -109,11 +109,12 @@ interface ConflictInfo {
 function walkDeps(
   snapshots: Record<string, LockfileSnapshot>,
   name: string,
-  version: string,
+  snapshotVersion: string,
   resolved: Map<string, { version: string; path: string[] }>,
   conflicts: ConflictInfo[],
   currentPath: string[]
 ): void {
+  const version = stripPeerQualifier(snapshotVersion);
   const path = [...currentPath, `${name}@${version}`];
 
   // Check for conflicts
@@ -134,15 +135,15 @@ function walkDeps(
 
   resolved.set(name, { version, path });
 
-  const snapshot = findSnapshotEntry(snapshots, name, version);
+  // pnpm keeps one snapshot per peer set, so only the peer-qualified version picks the right one.
+  const snapshot = findSnapshotEntry(snapshots, name, snapshotVersion);
   if (!snapshot) {
     // Leaf dependency with no sub-deps (e.g. "cli-spinners@2.6.1: {}")
     return;
   }
 
   const deps = snapshot.dependencies || {};
-  for (const [depName, depVersionRaw] of Object.entries(deps)) {
-    const depVersion = stripPeerQualifier(depVersionRaw);
+  for (const [depName, depVersion] of Object.entries(deps)) {
     walkDeps(snapshots, depName, depVersion, resolved, conflicts, path);
   }
 }
@@ -232,11 +233,11 @@ function main() {
   const resolved = new Map<string, { version: string; path: string[] }>();
   const conflicts: ConflictInfo[] = [];
 
-  for (const [depName, { resolvedVersion }] of directDepsResolved) {
+  for (const depName of directDepsResolved.keys()) {
     walkDeps(
       lockfile.snapshots,
       depName,
-      resolvedVersion,
+      importerDeps[depName].version,
       resolved,
       conflicts,
       []

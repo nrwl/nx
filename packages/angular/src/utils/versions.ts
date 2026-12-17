@@ -13,12 +13,11 @@ export const tsLibVersion = '^2.3.0';
 export const expressVersion = '^4.21.2';
 export const typesExpressVersion = '^4.17.21';
 export const browserSyncVersion = '^3.0.0';
-export const webpackMergeVersion = '^5.8.0';
+export const webpackMergeVersion = '^6.0.1';
 
 export const angularEslintVersion = '^22.5.0';
 export const typescriptEslintVersion = '^8.40.0';
 export const postcssVersion = '^8.4.5';
-export const postcssUrlVersion = '~10.1.3';
 export const autoprefixerVersion = '^10.4.0';
 export const tsNodeVersion = '10.9.1';
 export const lessVersion = '^4.3.0';

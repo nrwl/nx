@@ -15,3 +15,4 @@ export {
   ViteConfigFileOptions,
 } from './src/utils/generator-utils';
 export { convertToInferred as convertVitestToInferred } from './src/generators/convert-to-inferred/convert-to-inferred';
+export { versions as vitestVersions } from './src/utils/versions';

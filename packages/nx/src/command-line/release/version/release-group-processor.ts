@@ -44,6 +44,14 @@ export const BUMP_TYPE_REASON_TEXT = {
     ', because this project uses docker and has been configured to skip VersionActions, ',
 } as const;
 
+export function hasDockerTechnology(
+  projectNode: ProjectGraphProjectNode | undefined
+): boolean {
+  return Object.values(projectNode?.data?.targets ?? {}).some(({ metadata }) =>
+    metadata?.technologies?.includes('docker')
+  );
+}
+
 interface ReleaseGroupProcessorOptions {
   dryRun?: boolean;
   verbose?: boolean;
@@ -291,10 +299,7 @@ export class ReleaseGroupProcessor {
       }
     >();
     for (const [project, projectVersionData] of this.versionData) {
-      const hasDockerTechnology = Object.values(
-        this.projectGraph.nodes[project]?.data?.targets ?? []
-      ).some(({ metadata }) => metadata?.technologies?.includes('docker'));
-      if (!hasDockerTechnology) {
+      if (!hasDockerTechnology(this.projectGraph.nodes[project])) {
         continue;
       }
       dockerProjects.set(project, {

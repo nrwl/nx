@@ -1,5 +1,5 @@
 use napi::bindgen_prelude::*;
-use std::path::Path;
+use std::path::{Component, Path};
 use tracing::trace;
 
 use super::locators::{AffectedOptions, all_project_names};
@@ -38,7 +38,7 @@ pub(super) fn projects_from_project_glob_changes(
     // Matched and stat'd raw: normalizing `C:\etc\project.json` would match a
     // glob and stat `/etc/project.json`.
     for file in touched_files {
-        if !globs.iter().any(|glob| glob.is_match(file)) {
+        if is_rooted(file) || !globs.iter().any(|glob| glob.is_match(file)) {
             continue;
         }
         if workspace_root.join(file).exists() {
@@ -50,6 +50,16 @@ pub(super) fn projects_from_project_glob_changes(
     }
 
     Ok(Vec::new())
+}
+
+/// A rooted path is outside the workspace, and joining it would replace the
+/// root. Glob matching cannot rule it out on Windows, which reads `\` as a
+/// separator.
+fn is_rooted(file: &str) -> bool {
+    matches!(
+        Path::new(file).components().next(),
+        Some(Component::Prefix(_) | Component::RootDir)
+    )
 }
 
 #[cfg(test)]
@@ -103,22 +113,19 @@ mod tests {
         );
     }
 
-    /// The path is matched as given, so a Windows-style path never matches a
-    /// plugin glob and the probe never reaches the disk for it. Normalizing it
-    /// first would strip `C:` and match `/etc/project.json`, which `Path::join`
-    /// then stats outside the root.
+    /// A path outside the workspace is never probed on the disk, where
+    /// `Path::join` would stat it in place of the root.
     #[test]
-    fn a_windows_style_path_matches_no_plugin_glob() {
+    fn a_rooted_path_is_never_probed() {
         let g = graph(vec![("proj1", project("libs/proj1"))]);
-        assert!(
-            projects_from_project_glob_changes(
-                &g,
-                &files(&["C:\\etc\\project.json"]),
-                &glob_options(true)
-            )
-            .unwrap()
-            .is_empty()
-        );
+        for file in ["C:\\etc\\project.json", "/etc/project.json"] {
+            assert!(
+                projects_from_project_glob_changes(&g, &files(&[file]), &glob_options(true))
+                    .unwrap()
+                    .is_empty(),
+                "{file}"
+            );
+        }
     }
 
     /// One plugin's glob failing to parse must not switch deletion detection

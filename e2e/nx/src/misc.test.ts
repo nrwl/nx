@@ -8,6 +8,7 @@ import {
   getPackageManagerCommand,
   getPublishedVersion,
   getSelectedPackageManager,
+  getStrippedEnvironmentVariables,
   isNotWindows,
   killProcessAndPorts,
   newProject,
@@ -25,7 +26,7 @@ import {
   updateFile,
   updateJson,
 } from '@nx/e2e-utils';
-import { renameSync, writeFileSync } from 'fs';
+import { existsSync, renameSync, writeFileSync } from 'fs';
 import type { IncomingMessage, ServerResponse } from 'http';
 import { ensureDirSync } from 'fs-extra';
 import * as path from 'path';
@@ -81,13 +82,19 @@ describe('Nx Commands', () => {
       runCLI(`generate @nx/web:app apps/${app1} --tags e2etag`);
       runCLI(`generate @nx/web:app apps/${app2}`);
 
-      const s = runCLI('show projects').split('\n');
+      const rootProject = readJson('package.json').name;
+      const s = runCLI('show projects').trim().split('\n');
 
-      expect(s.length).toEqual(5);
-      expect(s).toContain(app1);
-      expect(s).toContain(app2);
-      expect(s).toContain(`${app1}-e2e`);
-      expect(s).toContain(`${app2}-e2e`);
+      expect(s).toEqual(
+        expect.arrayContaining([
+          app1,
+          app2,
+          `${app1}-e2e`,
+          `${app2}-e2e`,
+          rootProject,
+        ])
+      );
+      expect(s).toHaveLength(5);
 
       const withTag = JSON.parse(runCLI('show projects -p tag:e2etag --json'));
       expect(withTag).toEqual([app1]);
@@ -693,7 +700,7 @@ describe('Nx Commands', () => {
     it('should check libs and apps specific files', async () => {
       if (isNotWindows()) {
         const stdout = runCLI(
-          `format:check --files="libs/${mylib}/index.ts,package.json" --libs-and-apps`,
+          `format:check --files="libs/${mylib}/index.ts" --libs-and-apps`,
           { silenceError: true }
         );
         expect(stdout).toContain(path.normalize(`libs/${mylib}/index.ts`));
@@ -701,6 +708,19 @@ describe('Nx Commands', () => {
           path.normalize(`libs/${mylib}/src/${mylib}.spec.ts`)
         );
         expect(stdout).not.toContain(path.normalize(`README.md`)); // It will be contained only in case of exception, that we fallback to all
+
+        // package.json affects every project, the workspace root project included, so README.md is checked here even without a fallback.
+        // The lib file shows the command didn't fail, and the missing message shows it didn't fall back to all files.
+        const withPackageJson = runCLI(
+          `format:check --files="libs/${mylib}/index.ts,package.json" --libs-and-apps`,
+          { silenceError: true, redirectStderr: true }
+        );
+        expect(withPackageJson).toContain(
+          path.normalize(`libs/${mylib}/index.ts`)
+        );
+        expect(withPackageJson).not.toContain(
+          'Defaulting to all files pattern'
+        );
       }
     }, 90000);
 
@@ -797,6 +817,81 @@ describe('Nx Commands', () => {
       }
     }, 300000);
   });
+
+  it('should report graph errors to a process waiting on another graph build', async () => {
+    const started = 'slow-graph-plugin.started';
+    const originalNxJson = readFile('nx.json');
+    updateFile(
+      'tools/slow-graph-plugin.js',
+      `
+      const { readFileSync, writeFileSync } = require('fs');
+      const { join } = require('path');
+      exports.createNodesV2 = [
+        'slow-graph-plugin.json',
+        async (files, _options, context) => {
+          writeFileSync(join(context.workspaceRoot, '${started}'), '');
+          await new Promise((resolve) => setTimeout(resolve, 10_000));
+          for (const file of files) {
+            try {
+              JSON.parse(readFileSync(join(context.workspaceRoot, file), 'utf-8'));
+            } catch (e) {
+              throw new Error(\`\${file} is not valid JSON: \${e.message}\`);
+            }
+          }
+          return [];
+        },
+      ];
+      `
+    );
+    updateFile('slow-graph-plugin.json', '{ "name": ');
+    updateJson('nx.json', (json) => {
+      json.plugins = [...(json.plugins ?? []), './tools/slow-graph-plugin.js'];
+      return json;
+    });
+    const env = {
+      ...getStrippedEnvironmentVariables(),
+      NX_ISOLATE_PLUGINS: 'false',
+    };
+
+    try {
+      const builder = runCLIAsync('show projects', {
+        daemon: false,
+        silenceError: true,
+        env,
+      });
+      const deadline = Date.now() + 120_000;
+      while (!existsSync(tmpProjPath(started))) {
+        if (Date.now() > deadline) {
+          throw new Error(`The slow plugin never wrote ${started}`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      const waiter = runCLIAsync('show projects', {
+        daemon: false,
+        silenceError: true,
+        verbose: true,
+        env,
+      });
+
+      const [built, waited] = await Promise.all([builder, waiter]);
+
+      expect(built.combinedOutput).toContain(
+        'slow-graph-plugin.json is not valid JSON'
+      );
+      expect(waited.combinedOutput).toContain(
+        'Waiting for graph construction in another process to complete'
+      );
+      expect(waited.combinedOutput).toContain(
+        'slow-graph-plugin.json is not valid JSON'
+      );
+      expect(waited.combinedOutput).not.toMatch(/^\s*undefined\s*$/m);
+    } finally {
+      updateFile('nx.json', originalNxJson);
+      removeFile('tools/slow-graph-plugin.js');
+      removeFile('slow-graph-plugin.json');
+      removeFile(started);
+    }
+  }, 300_000);
 
   it('should show help if no command provided', () => {
     const output = runCLI('', { silenceError: true });

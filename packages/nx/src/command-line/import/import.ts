@@ -13,7 +13,7 @@ import { mkdtemp, stat, rm } from 'node:fs/promises';
 import { tmpdir } from 'tmp';
 import { selectPrompt, textPrompt } from '../../utils/prompt-helpers';
 import { output } from '../../utils/output';
-const createSpinner = require('ora');
+import { Spinner } from '../../utils/spinner';
 import { detectPlugins, getPluginReason } from '../init/init-v2';
 import { readNxJson } from '../../config/nx-json';
 import { readJsonFile } from '../../utils/fileutils';
@@ -193,14 +193,14 @@ export async function importHandler(options: ImportOptions) {
 
   const tempImportDirectory = await mkdtemp(join(tmpdir, 'nx-import-'));
   const sourceTempRepoPath = join(tempImportDirectory, 'repo');
-  let spinner: any;
+  let spinner: Spinner | undefined;
   if (aiMode) {
     logProgress(
       'cloning',
       `Cloning ${displayRepository} into ${sourceTempRepoPath}...`
     );
   } else {
-    spinner = createSpinner(
+    spinner = new Spinner(
       `Cloning ${displayRepository} into a temporary directory: ${sourceTempRepoPath} (Use --depth to limit commit history and speed up clone times)`
     ).start();
   }
@@ -216,7 +216,7 @@ export async function importHandler(options: ImportOptions) {
     );
   } catch (e) {
     if (!aiMode) {
-      spinner.fail(
+      spinner?.fail(
         `Failed to clone ${displayRepository} into ${sourceTempRepoPath}`
       );
     }
@@ -234,7 +234,7 @@ export async function importHandler(options: ImportOptions) {
     );
   }
   if (!aiMode) {
-    spinner.succeed(`Cloned into ${sourceTempRepoPath}`);
+    spinner?.succeed(`Cloned into ${sourceTempRepoPath}`);
   }
 
   // Detecting the package manager before preparing the source repo for import.
@@ -293,8 +293,8 @@ export async function importHandler(options: ImportOptions) {
   await sourceGitClient.addFetchRemote(importRemoteName, ref);
   await sourceGitClient.fetch(importRemoteName, ref);
   if (!aiMode) {
-    spinner.succeed(`Fetched ${ref} from ${displayRepository}`);
-    spinner.start(
+    spinner?.succeed(`Fetched ${ref} from ${displayRepository}`);
+    spinner?.start(
       `Checking out a temporary branch, ${tempImportBranch} based on ${ref}`
     );
   }
@@ -304,7 +304,7 @@ export async function importHandler(options: ImportOptions) {
   });
 
   if (!aiMode) {
-    spinner.succeed(`Created a ${tempImportBranch} branch based on ${ref}`);
+    spinner?.succeed(`Created a ${tempImportBranch} branch based on ${ref}`);
   }
 
   try {
@@ -353,12 +353,12 @@ export async function importHandler(options: ImportOptions) {
   );
 
   if (!aiMode) {
-    spinner.start('Cleaning up temporary files and remotes');
+    spinner?.start('Cleaning up temporary files and remotes');
   }
   await rm(tempImportDirectory, { recursive: true });
   await destinationGitClient.deleteGitRemote(importRemoteName);
   if (!aiMode) {
-    spinner.succeed('Cleaned up temporary files and remotes');
+    spinner?.succeed('Cleaned up temporary files and remotes');
   }
 
   const pmc = getPackageManagerCommand();

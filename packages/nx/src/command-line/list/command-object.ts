@@ -1,12 +1,13 @@
 import { CommandModule } from 'yargs';
 import { handleImport } from '../../utils/handle-import';
+import { linkToNxDevAndExamples } from '../yargs-utils/documentation';
 
 export const yargsListCommand: CommandModule = {
   command: 'list [plugin]',
   describe:
     'Lists installed plugins, capabilities of installed plugins and other available plugins.',
   builder: (yargs) =>
-    yargs
+    linkToNxDevAndExamples(yargs, 'list')
       .positional('plugin', {
         type: 'string',
         description: 'The name of an installed plugin to query.',

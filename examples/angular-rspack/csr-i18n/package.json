@@ -7,11 +7,11 @@
     "validate": "nx run-many -t build"
   },
   "dependencies": {
-    "@angular/common": "~22.0.0",
-    "@angular/core": "~22.0.0",
-    "@angular/platform-browser": "~22.0.0",
-    "@angular/router": "~22.0.0",
-    "@angular/localize": "~22.0.0",
+    "@angular/common": "~22.3.0",
+    "@angular/core": "~22.3.0",
+    "@angular/platform-browser": "~22.3.0",
+    "@angular/router": "~22.3.0",
+    "@angular/localize": "~22.3.0",
     "rxjs": "^7.8.0",
     "zone.js": "~0.16.2"
   },

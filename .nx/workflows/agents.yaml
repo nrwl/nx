@@ -29,6 +29,8 @@ common-env-vars: &common-env-vars
   NX_CLOUD_PACKING_WORK_CURVE_ADMISSION: 'true'
   # Packed V4 agents admit a task by memory over time, read from task profile curves.
   NX_CLOUD_PACKING_MEM_CURVE_ADMISSION: 'true'
+  # V4 agents run every worker in one shared process instead of one each.
+  NX_CLOUD_V4_SHARED_WORKER_PROCESS: 'true'
 
 common-init-steps: &common-init-steps
   - name: Checkout

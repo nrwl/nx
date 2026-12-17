@@ -5,7 +5,35 @@ import { join } from 'path';
 
 const nodeBundlers = ['tsc', 'rolldown', 'esbuild', 'webpack'];
 
+// The preset calls application generators directly, so their schemas never
+// validate `style`. These lists mirror those schemas.
+const angularStyles = ['css', 'scss', 'sass', 'less'];
+const reactVueStyles = ['css', 'scss', 'none'];
+export const supportedStyles: Partial<Record<Preset, string[]>> = {
+  [Preset.AngularMonorepo]: angularStyles,
+  [Preset.AngularStandalone]: angularStyles,
+  [Preset.ReactMonorepo]: reactVueStyles,
+  [Preset.ReactStandalone]: reactVueStyles,
+  [Preset.NextJs]: reactVueStyles,
+  [Preset.NextJsStandalone]: reactVueStyles,
+  [Preset.VueMonorepo]: reactVueStyles,
+  [Preset.VueStandalone]: reactVueStyles,
+  [Preset.Nuxt]: reactVueStyles,
+  [Preset.NuxtStandalone]: reactVueStyles,
+  [Preset.WebComponents]: ['css', 'scss'],
+};
+
+function assertSupportedStyle({ preset, style }: Schema) {
+  const styles = supportedStyles[preset];
+  if (style !== undefined && styles && !styles.includes(style)) {
+    throw new Error(
+      `Invalid style: ${style}. The ${preset} preset supports ${styles.join(', ')}.`
+    );
+  }
+}
+
 export async function presetGenerator(tree: Tree, options: Schema) {
+  assertSupportedStyle(options);
   const presetTask = await createPreset(tree, options);
   return async () => {
     installPackagesTask(tree);

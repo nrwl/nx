@@ -58,6 +58,7 @@ import {
 } from './messaging';
 import {
   Hook,
+  HookCallOptions,
   Phase,
   PluginLifecycleManager,
 } from './plugin-lifecycle-manager';
@@ -66,6 +67,10 @@ const PLUGIN_TIMEOUT_HINT_TEXT =
   'As a last resort, you can set NX_PLUGIN_NO_TIMEOUTS=true to bypass this timeout.';
 
 const MINUTES = 10;
+
+// Long enough to bridge the gap between two hook calls that are part of one
+// command, e.g. resolving a local plugin and then building the graph.
+const SHUTDOWN_GRACE_MS = 1000;
 
 const MAX_MESSAGE_WAIT =
   process.env.NX_PLUGIN_NO_TIMEOUTS === 'true'
@@ -91,7 +96,8 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     filePattern: string,
     fn: (
       matchedFiles: string[],
-      context: CreateNodesContext
+      context: CreateNodesContext,
+      options?: HookCallOptions
     ) => Promise<
       Array<readonly [plugin: string, file: string, result: CreateNodesResult]>
     >,
@@ -118,6 +124,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   private _connectPromise: Promise<LoadResultPayload> | null = null;
   private txId = 0;
   private pendingCount = 0;
+  private shutdownTimer: NodeJS.Timeout | null = null;
 
   // Typed response handlers keyed by transaction ID
   private responseHandlers = new Map<
@@ -405,11 +412,13 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     const wrap = <TArgs extends unknown[], TReturn>(
       hook: Hook,
       hookFn: (...args: TArgs) => Promise<TReturn>,
-      withdrawn: () => TReturn
+      withdrawn: () => TReturn,
+      options?: HookCallOptions
     ) =>
       lifecycle.wrapHook(
         hook,
         async (...args: TArgs) => {
+          this.cancelScheduledShutdown();
           await this.ensureAlive();
           try {
             if (!this.workerHooks.has(hook)) {
@@ -423,26 +432,37 @@ export class IsolatedPlugin implements LoadedNxPlugin {
             }
           }
         },
-        () => shutdown(hook)
+        () => this.scheduleShutdown(hook),
+        options
       );
 
     if (loadResult.createNodesPattern) {
+      const sendCreateNodes = async (
+        configFiles: string[],
+        ctx: CreateNodesContext
+      ) => {
+        const result = await this.sendRequest('createNodes', {
+          configFiles,
+          context: ctx,
+        });
+        if (result.success === false) {
+          throw result.error;
+        }
+        return result.result;
+      };
+      const createNodes = wrap('createNodes', sendCreateNodes, () => []);
+      const createNodesStandalone = wrap(
+        'createNodes',
+        sendCreateNodes,
+        () => [],
+        { standalone: true }
+      );
       (this as { createNodes: IsolatedPlugin['createNodes'] }).createNodes = [
         loadResult.createNodesPattern,
-        wrap(
-          'createNodes',
-          async (configFiles, ctx) => {
-            const result = await this.sendRequest('createNodes', {
-              configFiles,
-              context: ctx,
-            });
-            if (result.success === false) {
-              throw result.error;
-            }
-            return result.result;
-          },
-          () => []
-        ),
+        (configFiles, ctx, options) =>
+          options?.standalone
+            ? createNodesStandalone(configFiles, ctx)
+            : createNodes(configFiles, ctx),
       ];
     }
 
@@ -580,6 +600,23 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     });
   }
 
+  private scheduleShutdown(hookName: Hook): void {
+    this.cancelScheduledShutdown();
+    this.shutdownTimer = setTimeout(() => {
+      this.shutdownTimer = null;
+      this.shutdownIfInactive(hookName);
+    }, SHUTDOWN_GRACE_MS);
+    // The worker exits on its own once this process closes its socket.
+    this.shutdownTimer.unref();
+  }
+
+  private cancelScheduledShutdown(): void {
+    if (this.shutdownTimer) {
+      clearTimeout(this.shutdownTimer);
+      this.shutdownTimer = null;
+    }
+  }
+
   private shutdownIfInactive(hookName: Hook): void {
     if (this.pendingCount > 0) {
       logger.verbose(
@@ -612,7 +649,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
 
   notifyPhaseAborted(phase: Phase, lastCompletedHook: Hook): void {
     if (this.lifecycle?.notifyPhaseAborted(phase, lastCompletedHook)) {
-      this.shutdownIfInactive(lastCompletedHook);
+      this.scheduleShutdown(lastCompletedHook);
     }
   }
 
@@ -626,6 +663,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   }
 
   shutdown(): void {
+    this.cancelScheduledShutdown();
     // Not `_alive`: that is only set once the worker answers a load, so gating
     // on it would leave a worker that never got that far running.
     if (!this.worker && !this.socket) return;

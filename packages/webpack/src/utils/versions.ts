@@ -8,7 +8,7 @@ import { lt, major } from 'semver';
 
 export const nxVersion = require(join('@nx/webpack', 'package.json')).version;
 
-export const swcLoaderVersion = '0.1.15';
+export const swcLoaderVersion = '^0.2.7';
 export const tsLibVersion = '^2.3.0';
 
 // Floor for the generator-level support check. The plugin's runtime code uses

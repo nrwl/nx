@@ -30,7 +30,6 @@ import { readTsConfig } from '../../utils/typescript/ts-config';
 import { isFileSystemCaseSensitive } from './file-system-case';
 import {
   codeFrameColumns,
-  flattenApiDiagnosticMessage,
   getTypescriptAst,
   getTypescriptBackend,
   unhandledTypescriptBackend,
@@ -294,7 +293,7 @@ function runApiTypeCheckWatch(
       try {
         const [program] = snapshot.operation.createdPrograms;
         const { diagnostics, emittedFiles: emitted } =
-          emitAndGetWatchDiagnostics(program, compilerOptions);
+          emitAndGetWatchDiagnostics(backend.sync, program, compilerOptions);
         emittedFiles = new Set(
           emitted.map((fileName) =>
             formatHost.getCanonicalFileName(getRealPath(fileName))
@@ -324,7 +323,7 @@ function runApiTypeCheckWatch(
 
         return status === watchStatusMessages.starting &&
           !options.ignoreDiagnostics
-          ? getApiPreEmitDiagnostics(program, compilerOptions)
+          ? getApiPreEmitDiagnostics(backend.sync, program, compilerOptions)
           : [];
       } finally {
         snapshot.dispose();
@@ -480,6 +479,7 @@ function writeWatchStatus(
 // Mirrors TypeScript 6's `emitFilesAndReportErrors`: semantic diagnostics only
 // when there are no syntactic, option or global ones.
 function emitAndGetWatchDiagnostics(
+  sync: ApiTypescriptBackend['sync'],
   program: ApiProgram,
   compilerOptions: CompilerOptions
 ): { diagnostics: ApiDiagnostic[]; emittedFiles: readonly string[] } {
@@ -505,7 +505,7 @@ function emitAndGetWatchDiagnostics(
   const { diagnostics: emitDiagnostics, emittedFiles } = program.emit();
   diagnostics.push(...emitDiagnostics);
   return {
-    diagnostics: sortAndDeduplicateApiDiagnostics(diagnostics),
+    diagnostics: sync.sortAndDeduplicateDiagnostics(diagnostics),
     emittedFiles,
   };
 }
@@ -585,9 +585,11 @@ function runApiTypeCheck(
       const result = program.emit();
       const allDiagnostics = options.ignoreDiagnostics
         ? []
-        : getApiPreEmitDiagnostics(program, compilerOptions).concat(
-            result.diagnostics
-          );
+        : getApiPreEmitDiagnostics(
+            backend.sync,
+            program,
+            compilerOptions
+          ).concat(result.diagnostics);
 
       return getTypeCheckResult(
         backend.sync.DiagnosticCategory,
@@ -628,6 +630,7 @@ function resolveIfDefined(filePath: string | undefined) {
 // Mirrors TypeScript 6's `getPreEmitDiagnostics`. TypeScript 7.1's global
 // diagnostics repeat its program diagnostics, which the dedupe drops.
 function getApiPreEmitDiagnostics(
+  sync: ApiTypescriptBackend['sync'],
   program: ApiProgram,
   compilerOptions: CompilerOptions
 ): ApiDiagnostic[] {
@@ -641,44 +644,7 @@ function getApiPreEmitDiagnostics(
       ? program.getDeclarationDiagnostics()
       : []),
   ];
-  return sortAndDeduplicateApiDiagnostics(diagnostics);
-}
-
-// Same order and equality as TypeScript 6's `sortAndDeduplicateDiagnostics`:
-// file, start, length, code, then message.
-function sortAndDeduplicateApiDiagnostics(
-  diagnostics: ApiDiagnostic[]
-): ApiDiagnostic[] {
-  const entries = diagnostics.map((diagnostic) => ({
-    diagnostic,
-    message: flattenApiDiagnosticMessage(diagnostic, '\n'),
-  }));
-  const compare = (a: (typeof entries)[number], b: (typeof entries)[number]) =>
-    compareStrings(a.diagnostic.fileName, b.diagnostic.fileName) ||
-    a.diagnostic.pos - b.diagnostic.pos ||
-    a.diagnostic.end -
-      a.diagnostic.pos -
-      (b.diagnostic.end - b.diagnostic.pos) ||
-    a.diagnostic.code - b.diagnostic.code ||
-    compareStrings(a.message, b.message);
-
-  entries.sort(compare);
-  return entries
-    .filter((entry, i) => i === 0 || compare(entries[i - 1], entry) !== 0)
-    .map(({ diagnostic }) => diagnostic);
-}
-
-function compareStrings(a: string | undefined, b: string | undefined) {
-  if (a === b) {
-    return 0;
-  }
-  if (a === undefined) {
-    return -1;
-  }
-  if (b === undefined) {
-    return 1;
-  }
-  return a < b ? -1 : 1;
+  return sync.sortAndDeduplicateDiagnostics(diagnostics);
 }
 
 function readTypeCheckConfig(options: TypeCheckOptions) {
@@ -780,7 +746,7 @@ function getFormattedApiDiagnostic(
   return formatDiagnostic(backend.sync.DiagnosticCategory, workspaceRoot, {
     category: diagnostic.category,
     code: diagnostic.code,
-    reason: flattenApiDiagnosticMessage(diagnostic, '\n'),
+    reason: backend.sync.flattenDiagnosticMessage(diagnostic, '\n'),
     location:
       fileName && startPosition
         ? {

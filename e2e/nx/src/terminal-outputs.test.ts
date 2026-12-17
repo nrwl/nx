@@ -227,11 +227,13 @@ describe('terminal outputs on disk', () => {
       expect(results).not.toContain('(exit');
       // Bounded regardless of how much the task logged.
       expect(nonEmptyLines(results).length).toBeLessThanOrEqual(30);
+      // The end of the failing task's output is printed inline.
+      expect(results).toContain(marker);
 
       // The path it prints has to be real, and hold the output it stands in for.
       const logPath = ensureDefined(
-        results.match(/full log: (\S+)/)?.[1],
-        'full log path'
+        results.match(/full output available in (\S+)/)?.[1],
+        'full output path'
       );
       expect(existsSync(logPath)).toBe(true);
       expect(readFileSync(logPath, 'utf-8')).toContain(marker);

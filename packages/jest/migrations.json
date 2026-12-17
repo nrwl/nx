@@ -96,6 +96,12 @@
       "implementation": "./dist/src/migrations/update-24-0-0/remove-deprecated-executors",
       "prompt": "./dist/src/migrations/update-24-0-0/finish-inferred-conversion.md",
       "documentation": "./dist/src/migrations/update-24-0-0/remove-deprecated-executors.md"
+    },
+    "update-24-2-0-acknowledge-jest-build-scripts": {
+      "version": "24.2.0-beta.5",
+      "description": "Records a decision to skip the `@parcel/watcher` build script in pnpm 11+ workspaces, since Jest 30.5 packages depend on it and pnpm 11 fails installs with undecided build scripts.",
+      "implementation": "./dist/src/migrations/update-24-2-0/acknowledge-jest-build-scripts",
+      "documentation": "./dist/src/migrations/update-24-2-0/acknowledge-jest-build-scripts.md"
     }
   },
   "packageJsonUpdates": {
@@ -272,6 +278,38 @@
       "packages": {
         "jest-preset-angular": {
           "version": "~17.0.0",
+          "alwaysAddToPackageJson": false
+        }
+      }
+    },
+    "24.2.0-unpin-jest-30-3": {
+      "version": "24.2.0-beta.5",
+      "requires": {
+        "jest": ">=30.0.0 <31.0.0"
+      },
+      "packages": {
+        "jest": {
+          "version": "^30.5.0",
+          "alwaysAddToPackageJson": false
+        },
+        "babel-jest": {
+          "version": "^30.5.0",
+          "alwaysAddToPackageJson": false
+        },
+        "jest-util": {
+          "version": "^30.5.0",
+          "alwaysAddToPackageJson": false
+        },
+        "jest-environment-jsdom": {
+          "version": "^30.5.0",
+          "alwaysAddToPackageJson": false
+        },
+        "jest-environment-node": {
+          "version": "^30.5.0",
+          "alwaysAddToPackageJson": false
+        },
+        "jest-circus": {
+          "version": "^30.5.0",
           "alwaysAddToPackageJson": false
         }
       }

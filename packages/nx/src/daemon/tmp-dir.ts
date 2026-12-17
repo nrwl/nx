@@ -11,7 +11,7 @@
  * Daemon logs are not here — they live in the workspace data dir alongside the
  * `disabled` marker, which is why that path survives a socket-root change.
  */
-import { rmSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'path';
 import { workspaceDataDirectory } from '../utils/cache-directory';
 import {
@@ -106,15 +106,22 @@ export function disableDaemonForThisProcess(reason: string) {
   disabledForThisProcess = reason;
 }
 
-export function isDaemonDisabled() {
-  if (disabledForThisProcess !== undefined) {
-    return true;
-  }
+export function isDaemonDisabledForThisProcess() {
+  return disabledForThisProcess !== undefined;
+}
+
+/**
+ * The reason stored in the marker `markDaemonAsDisabled` writes, or undefined
+ * when the workspace has no marker.
+ */
+export function readDaemonDisabledMarker(): string | undefined {
   try {
-    statSync(join(DAEMON_DIR_FOR_CURRENT_WORKSPACE, 'disabled'));
-    return true;
-  } catch (e) {
-    return false;
+    return readFileSync(
+      join(DAEMON_DIR_FOR_CURRENT_WORKSPACE, 'disabled'),
+      'utf-8'
+    );
+  } catch {
+    return undefined;
   }
 }
 

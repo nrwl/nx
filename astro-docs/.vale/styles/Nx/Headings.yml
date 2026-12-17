@@ -125,6 +125,7 @@ exceptions:
   - HTTPS
   - INI
   - VCS
+  - SHAs
   - LTS
   - DTS
   - SVG

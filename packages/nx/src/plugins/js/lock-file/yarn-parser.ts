@@ -1,12 +1,13 @@
 import {
   getHoistedPackageVersion,
   NormalizedPackageJson,
+  yarnRootDependencyFields,
 } from './utils/package-json';
 import {
   RawProjectGraphDependency,
   validateDependency,
 } from '../../../project-graph/project-graph-builder';
-import { gt, Range, satisfies } from 'semver';
+import { gt, Range, satisfies, validRange } from 'semver';
 import {
   DependencyType,
   ProjectGraph,
@@ -18,7 +19,10 @@ import { sortObjectByKeys } from '../../../utils/object-sort';
 import { CreateDependenciesContext } from '../../../project-graph/plugins';
 import { getWorkspacePackagesFromGraph } from '../utils/get-workspace-packages-from-graph';
 import type { parseSyml } from '../../../utils/yarn-syml';
-import { getExternalNodes } from './project-graph-pruning';
+import {
+  getExternalNodes,
+  type LockedVersionResolver,
+} from './project-graph-pruning';
 
 /**
  * Yarn
@@ -62,7 +66,8 @@ function parseLockFile(lockFileContent: string, lockFileHash: string) {
 export function getYarnLockfileNodes(
   lockFileContent: string,
   lockFileHash: string,
-  packageJson: NormalizedPackageJson
+  packageJson: NormalizedPackageJson,
+  isBunLockb = false
 ): {
   nodes: Record<string, ProjectGraphExternalNode>;
   keyMap: Map<string, ProjectGraphExternalNode>;
@@ -77,7 +82,23 @@ export function getYarnLockfileNodes(
   // yarn classic splits keys when parsing so we need to stich them back together
   const groupedDependencies = groupDependencies(dependencies, isBerry);
 
-  return getNodes(groupedDependencies, packageJson, isBerry);
+  return getNodes(groupedDependencies, packageJson, isBerry, isBunLockb);
+}
+
+export function getYarnLockedVersionResolver(
+  lockFileContent: string,
+  resolutions: Record<string, string> | undefined
+): LockedVersionResolver {
+  const { keyMap } = getYarnLockfileNodes(
+    lockFileContent,
+    hashArray([lockFileContent]),
+    { name: '', version: '' }
+  );
+  // Other specifiers, such as an `npm:` alias, keep the version-based lookup.
+  return (packageName, range) =>
+    validRange(range) && !isResolutionTarget(resolutions, packageName)
+      ? getLockedNode(keyMap, packageName, range)?.data.version
+      : undefined;
 }
 
 export function getYarnLockfileDependencies(
@@ -116,19 +137,18 @@ function getPackageNameKeyPairs(keys: string): Map<string, Set<string>> {
 function getNodes(
   dependencies: Record<string, YarnDependency>,
   packageJson: NormalizedPackageJson,
-  isBerry: boolean
+  isBerry: boolean,
+  isBunLockb: boolean
 ): {
   nodes: Record<string, ProjectGraphExternalNode>;
   keyMap: Map<string, ProjectGraphExternalNode>;
 } {
   const keyMap = new Map<string, ProjectGraphExternalNode>();
   const nodes: Map<string, Map<string, ProjectGraphExternalNode>> = new Map();
-  const combinedDeps = {
-    ...packageJson.dependencies,
-    ...packageJson.devDependencies,
-    ...packageJson.peerDependencies,
-    ...packageJson.optionalDependencies,
-  };
+  const combinedDeps: Record<string, string> = Object.assign(
+    {},
+    ...yarnRootDependencyFields.map((field) => packageJson[field])
+  );
 
   // @patch: descriptors are not their own nodes. Their checksum and resolution
   // are folded into the matching package node so a patch changes its hash.
@@ -211,7 +231,20 @@ function getNodes(
     const hoistedNode: ProjectGraphExternalNode | undefined =
       versionMap.size === 1
         ? versionMap.values().next().value
-        : findHoistedNode(packageName, versionMap, combinedDeps);
+        : ((isBunLockb
+            ? undefined
+            : findRootLockedNode(
+                packageName,
+                versionMap,
+                packageJson,
+                keyMap
+              )) ??
+          findHoistedNode(
+            packageName,
+            versionMap,
+            combinedDeps,
+            packageJson.resolutions
+          ));
 
     if (hoistedNode) {
       hoistedNode.name = `npm:${packageName}`;
@@ -266,16 +299,90 @@ function patchSortKey(snapshot: YarnDependency): string {
   return `${snapshot.resolution ?? ''}\0${snapshot.checksum ?? ''}`;
 }
 
+// The root's own lockfile entry, when the root lists one range for the
+// package. Yarn installs that version at the root on every machine. Bun can
+// lock one range to two versions, so bun.lockb keys don't identify it.
+function findRootLockedNode(
+  packageName: string,
+  versionMap: Map<string, ProjectGraphExternalNode>,
+  packageJson: NormalizedPackageJson,
+  keyMap: Map<string, ProjectGraphExternalNode>
+): ProjectGraphExternalNode | undefined {
+  const ranges = new Set(
+    [
+      packageJson.dependencies,
+      packageJson.devDependencies,
+      packageJson.optionalDependencies,
+    ]
+      .map((section) => section?.[packageName])
+      .filter((range) => typeof range === 'string')
+  );
+  if (
+    ranges.size !== 1 ||
+    isResolutionTarget(packageJson.resolutions, packageName)
+  ) {
+    return;
+  }
+  const [range] = ranges;
+  const node = getLockedNode(keyMap, packageName, range);
+  return node && Array.from(versionMap.values()).includes(node)
+    ? node
+    : undefined;
+}
+
+// A selector's target is its last package name, e.g. `@scope/x` in
+// `app@1.0.0/@scope/x@^2`. Yarn classic can also prefix it with `**/`.
+const RESOLUTION_TARGET = /(?:^|\/)((?:@[^/@]+\/)?[^/@]+)(?:@[^/]*)?$/;
+
+// A resolution can give a workspace another version than its range's lockfile
+// entry, for example `"app/x": "1.0.0"`.
+function isResolutionTarget(
+  resolutions: Record<string, string> | undefined,
+  packageName: string
+): boolean {
+  return Object.keys(resolutions ?? {}).some(
+    (pattern) => RESOLUTION_TARGET.exec(pattern)?.[1] === packageName
+  );
+}
+
+// Berry keys a registry range with its `npm:` protocol, Yarn classic without.
+function getLockedNode(
+  keyMap: Map<string, ProjectGraphExternalNode>,
+  packageName: string,
+  range: string
+): ProjectGraphExternalNode | undefined {
+  return (
+    keyMap.get(`${packageName}@${range}`) ??
+    keyMap.get(`${packageName}@npm:${range}`)
+  );
+}
+
 function findHoistedNode(
   packageName: string,
   versionMap: Map<string, ProjectGraphExternalNode>,
-  combinedDeps: Record<string, string>
+  combinedDeps: Record<string, string>,
+  resolutions: Record<string, string> | undefined
 ): ProjectGraphExternalNode | undefined {
+  const rootVersionSpecifier = Object.hasOwn(combinedDeps, packageName)
+    ? combinedDeps[packageName]
+    : undefined;
+  // node_modules differs between machines, so it names no bare node for a
+  // package the root doesn't declare. Packages with path-keyed nodes, such as
+  // tarballs, are an exception: imports find those only by the bare name. So
+  // are resolution targets: pruning them falls back to the installed copy.
+  if (
+    !rootVersionSpecifier &&
+    !isResolutionTarget(resolutions, packageName) &&
+    !Array.from(versionMap).some(
+      ([version, node]) => node.data.version !== version
+    )
+  ) {
+    return;
+  }
   const hoistedVersion = getHoistedVersion(packageName);
   if (hoistedVersion) {
     return versionMap.get(hoistedVersion);
   }
-  const rootVersionSpecifier = combinedDeps[packageName];
   if (!rootVersionSpecifier) {
     return;
   }

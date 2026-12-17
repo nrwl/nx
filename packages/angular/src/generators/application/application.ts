@@ -45,7 +45,7 @@ export async function applicationGenerator(
 ): Promise<GeneratorCallback> {
   assertSupportedAngularVersion(tree);
   assertNotUsingTsSolutionSetup(tree, 'application');
-  validateOptions(tree, schema);
+  validateOptions(schema);
 
   const isRspack = schema.bundler === 'rspack';
   if (isRspack) {

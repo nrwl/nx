@@ -35,7 +35,7 @@ vi.mock('../../nx-cloud/update-manager', () => ({
 }));
 vi.mock('../../utils/nx-cloud-utils', () => ({ isNxCloudUsed: () => false }));
 vi.mock('../../config/configuration', () => ({ readNxJson: () => ({}) }));
-vi.mock('../../daemon/client/client', () => ({
+vi.mock('../../daemon/client', () => ({
   daemonClient: { enabled: () => false },
 }));
 vi.mock('../../daemon/tmp-dir', () => ({
@@ -45,6 +45,9 @@ vi.mock('../../native/native-file-cache-location', () => ({
   getNativeFileCacheLocationToDelete: () => null,
 }));
 vi.mock('../../utils/workspace-root', () => ({ workspaceRoot: dirs.root }));
+vi.mock('../../utils/shared-data-roots', () => ({
+  pruneSharedDataRoots: () => [],
+}));
 vi.mock('../../utils/cache-directory', () => ({
   cacheDir: dirs.cache,
   workspaceDataDirectory: dirs.workspaceData,

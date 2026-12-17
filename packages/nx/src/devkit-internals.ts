@@ -63,7 +63,10 @@ export {
   confirmationPrompt,
   type Choice as PromptChoice,
 } from './utils/prompt-helpers';
-export { combineOptionsForExecutor } from './utils/params';
+export {
+  combineOptionsForExecutor,
+  validateOptsAgainstSchema,
+} from './utils/params';
 export { sortObjectByKeys } from './utils/object-sort';
 export { stripIndent } from './utils/logger';
 export {
@@ -103,7 +106,6 @@ export {
 export type { ApiTypescriptBackend } from './plugins/js/utils/typescript-backend';
 export {
   addSyntheticLeadingComment,
-  flattenApiDiagnosticMessage,
   getSyntaxErrors,
   getTypescriptAst,
   hasParseErrors,
@@ -216,8 +218,9 @@ export {
   isProjectGraphProjectNode,
 } from './config/project-graph';
 export type { InputDefinition } from './config/workspace-json-project-json';
-export type { ChangedFile, UnregisterCallback } from './daemon/client/client';
-export { daemonClient } from './daemon/client/client';
+export type { UnregisterCallback } from './daemon/client/daemon-client';
+export type { ChangedFile } from './daemon/message-types/messages';
+export { daemonClient } from './daemon/client';
 export type { RunCommandsOptions } from './executors/run-commands/run-commands.impl';
 export {
   LARGE_BUFFER,
@@ -230,6 +233,8 @@ export { hashFile } from './hasher/file-hasher';
 export { filterUsingGlobPatterns, getTargetInputs } from './hasher/task-hasher';
 export type { JsonInput } from './native';
 export {
+  FileLock,
+  IS_WASM,
   isAiAgent,
   killProcessTreeGraceful,
   matchGlobPaths,
@@ -366,6 +371,7 @@ export type {
 } from './utils/output';
 export { orange } from './utils/output';
 export { getNxCloudUrl, isNxCloudUsed } from './utils/nx-cloud-utils';
+export { openUserLock } from './utils/user-lock';
 export type {
   PackageJson,
   PackageJsonDependencySection,

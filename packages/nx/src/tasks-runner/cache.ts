@@ -109,6 +109,10 @@ export function batchOutputPathForKey(key: string): string {
 const DEFAULT_REMOTE_CACHE_RETRIEVE_CONCURRENCY = 10;
 const MAX_REMOTE_CACHE_RETRIEVE_CONCURRENCY = 16;
 
+// Names this process's cache pins, so its unpins leave pins held by another
+// process, such as an upload the Nx daemon finishes after the run.
+const PIN_HOLDER = `nx:${process.pid}`;
+
 export function remoteCacheRetrieveConcurrency(
   parallel: number | undefined
 ): number {
@@ -306,43 +310,55 @@ export class DbCache {
     code: number
   ) {
     const hash = getTaskHash(task);
-    const { expandedOutputs, files, outputsBelowALink } = await tryAndRetry(
-      async () => this.cache.put(hash, terminalOutput, outputs, code)
-    );
-
-    // Notify TaskIOService of actual output files
-    getTaskIOService().notifyTaskOutputs(task.id, expandedOutputs);
-
-    if (outputsBelowALink.length > 0) {
-      output.warn({
-        title: `Not caching ${task.id}`,
-        bodyLines: [
-          'These outputs are inside a symlinked directory, so they cannot be cached:',
-          ...outputsBelowALink.map((o) => `- ${o}`),
-        ],
-      });
-      return files;
-    }
-
-    const remoteCache = this.remoteCache;
-    if (!remoteCache) {
-      return files;
-    }
-
-    // The upload gets its own retry loop, separate from the local write above,
-    // so a failing cache server no longer re-runs the local write six times.
-    // The catch sits outside tryAndRetry rather than inside it, so transient
-    // failures are still retried and only the final rejection degrades to a
-    // skipped upload.
+    // Pin before the write, because a put in this or another Nx process can
+    // evict this entry for size while its upload is still reading it.
+    this.cache.pin([hash], PIN_HOLDER);
     try {
-      await tryAndRetry(async () =>
-        remoteCache.store(hash, this.cache.cacheDirectory, terminalOutput, code)
+      const { expandedOutputs, files, outputsBelowALink } = await tryAndRetry(
+        async () => this.cache.put(hash, terminalOutput, outputs, code)
       );
-    } catch (e) {
-      handleRemoteCacheError(e, 'write to', task);
-    }
 
-    return files;
+      // Notify TaskIOService of actual output files
+      getTaskIOService().notifyTaskOutputs(task.id, expandedOutputs);
+
+      if (outputsBelowALink.length > 0) {
+        output.warn({
+          title: `Not caching ${task.id}`,
+          bodyLines: [
+            'These outputs are inside a symlinked directory, so they cannot be cached:',
+            ...outputsBelowALink.map((o) => `- ${o}`),
+          ],
+        });
+        return files;
+      }
+
+      const remoteCache = this.remoteCache;
+      if (!remoteCache) {
+        return files;
+      }
+
+      // The upload gets its own retry loop, separate from the local write above,
+      // so a failing cache server no longer re-runs the local write six times.
+      // The catch sits outside tryAndRetry rather than inside it, so transient
+      // failures are still retried and only the final rejection degrades to a
+      // skipped upload.
+      try {
+        await tryAndRetry(async () =>
+          remoteCache.store(
+            hash,
+            this.cache.cacheDirectory,
+            terminalOutput,
+            code
+          )
+        );
+      } catch (e) {
+        handleRemoteCacheError(e, 'write to', task);
+      }
+
+      return files;
+    } finally {
+      this.cache.unpin([hash], PIN_HOLDER);
+    }
   }
 
   /**

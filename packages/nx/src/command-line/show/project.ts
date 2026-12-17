@@ -9,6 +9,7 @@ import { findMatchingProjects } from '../../utils/find-matching-projects';
 import { workspaceRoot } from '../../utils/workspace-root';
 import { readNxJson } from '../../config/configuration';
 import { calculateDefaultProjectName } from '../../config/calculate-default-project-name';
+import { getProjectNotFoundError } from './show-target/utils';
 
 export async function showProjectHandler(
   args: ShowProjectOptions
@@ -55,15 +56,9 @@ export async function showProjectHandler(
         bodyLines:
           projects.length > 100 ? [...projects.slice(0, 100), '...'] : projects,
       });
-      console.log(
-        `Multiple projects matched:\n  ${(projects.length > 100
-          ? [...projects.slice(0, 100), '...']
-          : projects
-        ).join('  \n')}`
-      );
       process.exit(1);
     } else {
-      console.log(`Could not find project ${projectName}`);
+      output.error(getProjectNotFoundError(projectName, graph));
       process.exit(1);
     }
   }

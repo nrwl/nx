@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import Module = require('node:module');
 import { join } from 'node:path';
 import {
+  emitPluginWorkerLog,
   getLockFileName,
   matchGlobPaths,
   setupWorkspaceContext,
@@ -22,6 +23,11 @@ type TargetInput = NonNullable<TargetConfiguration['inputs']>[number];
 vi.mock('../../utils/typescript/ts-solution-setup', async () => ({
   ...(await vi.importActual<any>('../../utils/typescript/ts-solution-setup')),
   isUsingTsSolutionSetup: vi.fn(),
+}));
+
+vi.mock('@nx/devkit/internal', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internal')),
+  emitPluginWorkerLog: vi.fn(),
 }));
 
 vi.mock('nx/src/utils/cache-directory', async () => ({
@@ -615,6 +621,25 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       `);
     });
 
+    it('should warn that the tsgo compiler is deprecated', async () => {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
+        'libs/my-lib/tsconfig.json': JSON.stringify({ files: [] }),
+        'libs/my-lib/package.json': `{}`,
+      });
+      vi.mocked(emitPluginWorkerLog).mockClear();
+
+      await createNodesV2[1](configFiles, { compiler: 'tsc' }, context);
+      expect(emitPluginWorkerLog).not.toHaveBeenCalled();
+
+      await createNodesV2[1](configFiles, { compiler: 'tsgo' }, context);
+      expect(emitPluginWorkerLog).toHaveBeenCalledWith(
+        'warn',
+        expect.stringContaining(
+          'The "tsgo" compiler of @nx/js/typescript is deprecated and will be removed in Nx 25.'
+        )
+      );
+    });
+
     it('should create a typecheck target with custom compiler option (tsgo) and custom targetName', async () => {
       configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': JSON.stringify({ files: [] }),
@@ -740,6 +765,29 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
           },
         }
       `);
+    });
+
+    it('should infer tsrs commands for a solution build and typecheck', async () => {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
+        'libs/my-lib/tsconfig.json': JSON.stringify({ files: [] }),
+        'libs/my-lib/tsconfig.lib.json': JSON.stringify({
+          compilerOptions: { outDir: 'dist' },
+        }),
+        'libs/my-lib/package.json': JSON.stringify({ main: 'dist/index.js' }),
+      });
+      const { projects } = await invokeCreateNodesOnMatchingFiles(
+        configFiles,
+        context,
+        {
+          compiler: 'tsrs',
+          build: true,
+          verboseOutput: true,
+        }
+      );
+      expect(projects['libs/my-lib'].targets).toMatchObject({
+        build: { command: 'tsrs --build tsconfig.lib.json --verbose' },
+        typecheck: { command: 'tsrs --build --emitDeclarationOnly --verbose' },
+      });
     });
 
     it('should create both typecheck and build targets with custom compiler option (tsgo)', async () => {
@@ -4132,35 +4180,45 @@ snapshots:
       ]);
     });
 
-    it('should fall back to the lib and then the root tsconfig', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, {
-        'libs/my-lib/tsconfig.json': JSON.stringify({
-          files: [],
-          references: [{ path: './tsconfig.lib.json' }],
-        }),
-        'libs/my-lib/tsconfig.lib.json': JSON.stringify({
-          include: ['src/**/*.ts'],
-        }),
-        'libs/my-lib/project.json': `{}`,
-        'libs/other-lib/tsconfig.json': JSON.stringify({
-          include: ['src/**/*.ts'],
-        }),
-        'libs/other-lib/project.json': `{}`,
-      });
+    it.each(['tsgo', 'tsrs'] as const)(
+      'should fall back to the lib and then the root tsconfig with %s',
+      async (compiler) => {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
+          'libs/my-lib/tsconfig.json': JSON.stringify({
+            files: [],
+            references: [{ path: './tsconfig.lib.json' }],
+          }),
+          'libs/my-lib/tsconfig.lib.json': JSON.stringify({
+            include: ['src/**/*.ts'],
+          }),
+          'libs/my-lib/project.json': `{}`,
+          'libs/other-lib/tsconfig.json': JSON.stringify({
+            include: ['src/**/*.ts'],
+          }),
+          'libs/other-lib/project.json': `{}`,
+        });
 
-      const { projects } = await invokeCreateNodesOnMatchingFiles(
-        configFiles,
-        context,
-        { compiler: 'tsgo' }
-      );
+        const { projects } = await invokeCreateNodesOnMatchingFiles(
+          configFiles,
+          context,
+          { compiler }
+        );
 
-      expect(projects['libs/my-lib'].targets.typecheck.command).toBe(
-        'tsgo -p tsconfig.lib.json --noEmit'
-      );
-      expect(projects['libs/other-lib'].targets.typecheck.command).toBe(
-        'tsgo --noEmit'
-      );
-    });
+        expect(projects['libs/my-lib'].targets.typecheck.command).toBe(
+          `${compiler} -p tsconfig.lib.json --noEmit`
+        );
+        expect(projects['libs/my-lib'].targets.typecheck.inputs).toContainEqual(
+          {
+            externalDependencies: [
+              compiler === 'tsrs' ? 'tsrs' : '@typescript/native-preview',
+            ],
+          }
+        );
+        expect(projects['libs/other-lib'].targets.typecheck.command).toBe(
+          `${compiler} --noEmit`
+        );
+      }
+    );
 
     it('should skip projects whose build already type-checks', async () => {
       const tsconfig = JSON.stringify({ include: ['src/**/*.ts'] });

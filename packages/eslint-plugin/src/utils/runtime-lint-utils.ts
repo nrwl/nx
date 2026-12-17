@@ -60,6 +60,12 @@ export function isComboDepConstraint(
   return !!(depConstraint as ComboSourceTagConstraint).allSourceTags;
 }
 
+// Results of findDependenciesWithTags per graph, keyed by target project and tags.
+const dependenciesWithTagsCache = new WeakMap<
+  ProjectGraph,
+  Map<string, ProjectGraphProjectNode[][]>
+>();
+
 /**
  * Check if any of the given tags is included in the project
  * @param proj ProjectGraphProjectNode
@@ -71,20 +77,31 @@ export function findDependenciesWithTags(
   tags: string[],
   graph: ProjectGraph
 ): ProjectGraphProjectNode[][] {
-  // find all reachable projects that have one of the tags and
-  // are reacheable from the targetProject (including self)
-  const allReachableProjects = Object.keys(graph.nodes).filter(
-    (projectName) =>
-      pathExists(graph, targetProject.name, projectName) &&
-      tags.some((tag) => hasTag(graph.nodes[projectName], tag))
-  );
+  let byTarget = dependenciesWithTagsCache.get(graph);
+  if (!byTarget) {
+    byTarget = new Map();
+    dependenciesWithTagsCache.set(graph, byTarget);
+  }
+  const key = JSON.stringify([targetProject.name, tags]);
+  let paths = byTarget.get(key);
+  if (!paths) {
+    // find all reachable projects that have one of the tags and
+    // are reacheable from the targetProject (including self)
+    const allReachableProjects = Object.keys(graph.nodes).filter(
+      (projectName) =>
+        pathExists(graph, targetProject.name, projectName) &&
+        tags.some((tag) => hasTag(graph.nodes[projectName], tag))
+    );
 
-  // return path from targetProject to reachable project
-  return allReachableProjects.map((project) =>
-    targetProject.name === project
-      ? [targetProject]
-      : getPath(graph, targetProject.name, project)
-  );
+    // return path from targetProject to reachable project
+    paths = allReachableProjects.map((project) =>
+      targetProject.name === project
+        ? [targetProject]
+        : getPath(graph, targetProject.name, project)
+    );
+    byTarget.set(key, paths);
+  }
+  return paths;
 }
 
 const regexMap = new Map<string, RegExp>();
@@ -222,7 +239,7 @@ export function hasStaticImportOfDynamicResource(
     return false;
   }
   return (
-    hasDynamicImport(graph, sourceProjectName, targetProjectName, []) &&
+    hasDynamicImport(graph, sourceProjectName, targetProjectName) &&
     !getSecondaryEntryPointPath(
       importExpr,
       filePath,
@@ -231,29 +248,46 @@ export function hasStaticImportOfDynamicResource(
   );
 }
 
+// Projects reachable from each source through dynamic imports only, per graph.
+const dynamicallyReachableCache = new WeakMap<
+  ProjectGraph,
+  Map<string, Set<string>>
+>();
+
 function hasDynamicImport(
   graph: ProjectGraph,
   sourceProjectName: string,
-  targetProjectName: string,
-  visited: string[]
+  targetProjectName: string
 ): boolean {
-  if (visited.indexOf(sourceProjectName) > -1) {
-    return false;
+  let bySource = dynamicallyReachableCache.get(graph);
+  if (!bySource) {
+    bySource = new Map();
+    dynamicallyReachableCache.set(graph, bySource);
   }
-  return (
-    (graph.dependencies[sourceProjectName] || []).filter((d) => {
-      if (d.type !== DependencyType.dynamic) {
-        return false;
+  let reachable = bySource.get(sourceProjectName);
+  if (!reachable) {
+    reachable = new Set();
+    const expanded = new Set([sourceProjectName]);
+    const stack = [sourceProjectName];
+    for (
+      let current = stack.pop();
+      current !== undefined;
+      current = stack.pop()
+    ) {
+      for (const d of graph.dependencies[current] ?? []) {
+        if (d.type !== DependencyType.dynamic) {
+          continue;
+        }
+        reachable.add(d.target);
+        if (!expanded.has(d.target)) {
+          expanded.add(d.target);
+          stack.push(d.target);
+        }
       }
-      if (d.target === targetProjectName) {
-        return true;
-      }
-      return hasDynamicImport(graph, d.target, targetProjectName, [
-        ...visited,
-        sourceProjectName,
-      ]);
-    }).length > 0
-  );
+    }
+    bySource.set(sourceProjectName, reachable);
+  }
+  return reachable.has(targetProjectName);
 }
 
 export function getSourceFilePath(sourceFileName: string, projectPath: string) {

@@ -73,7 +73,7 @@ jobs:
         run: npx nx-cloud@next start-workers
 
       - name: Setup dev tools with mise
-        uses: jdx/mise-action@146a28175021df8ca24f8ee1828cc2a60f980bd5 # v3
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
 
       - name: Enable corepack and install pnpm
         run: |
@@ -190,7 +190,7 @@ jobs:
 
       - name: Setup dev tools with mise
         if: steps.check-changes.outputs.has_changes == 'true'
-        uses: jdx/mise-action@146a28175021df8ca24f8ee1828cc2a60f980bd5 # v3
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
 
       - name: Enable corepack and install pnpm
         if: steps.check-changes.outputs.has_changes == 'true'
