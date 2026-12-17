@@ -16,18 +16,6 @@ pub struct CommandStyle {
     pub bg_color: Option<String>,
 }
 
-/// The byte offset of a UTF-16 offset, as JS string offsets count
-pub fn byte_offset(text: &str, utf16: usize) -> usize {
-    let mut units = 0;
-    for (i, c) in text.char_indices() {
-        if units >= utf16 {
-            return i;
-        }
-        units += c.len_utf16();
-    }
-    text.len()
-}
-
 /// `getColor`: the project's color, by the sum of its UTF-16 code units
 pub fn project_color(project: &str) -> &'static str {
     const COLORS: [&str; 10] = [

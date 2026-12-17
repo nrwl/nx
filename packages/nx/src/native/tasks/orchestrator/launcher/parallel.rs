@@ -148,10 +148,14 @@ impl ParallelChild {
             let printed = format!("{}{chunk}", entry.tail);
             entry.matched =
                 printed.contains(pattern.as_str()) || entry.matcher.feed(chunk.to_string());
-            let keep = pattern.encode_utf16().count().saturating_sub(1);
-            let total = printed.encode_utf16().count();
-            entry.tail = printed[output_style::byte_offset(&printed, total.saturating_sub(keep))..]
-                .to_string();
+            let keep = pattern.chars().count().saturating_sub(1);
+            let start = printed
+                .char_indices()
+                .rev()
+                .take(keep)
+                .last()
+                .map_or(printed.len(), |(i, _)| i);
+            entry.tail = printed[start..].to_string();
             if entry.matched {
                 found[entry.status] = true;
                 matched_now = true;
@@ -506,5 +510,26 @@ impl TaskLauncher {
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ready_when_text_with_escapes_and_emoji_matches_across_chunks() {
+        let pattern = "🚀\x1b[32mready";
+        let (events, _rx) = mpsc::unbounded_channel();
+        let shared = Rc::new(Shared {
+            ready_when: vec![pattern.to_string()],
+            found: RefCell::new(vec![false]),
+            failed: RefCell::new(vec![false]),
+            events,
+            colors: false,
+        });
+        let child = ParallelChild::new(0, None, shared);
+        assert!(!child.completes_ready_when("up 🚀\x1b[3", false));
+        assert!(child.completes_ready_when("2mready", false));
     }
 }
