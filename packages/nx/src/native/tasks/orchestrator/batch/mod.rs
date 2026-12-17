@@ -71,7 +71,7 @@ impl Orchestrator {
         batch: BatchGraph,
         group_id: usize,
     ) -> anyhow::Result<Vec<TaskResult>> {
-        if self.state.borrow().bailed || self.stop_requested() {
+        if self.bailed.get() || self.stop_requested() {
             return Ok(vec![]);
         }
         let task_ids = self.ids(&batch.tasks);
@@ -89,7 +89,7 @@ impl Orchestrator {
         // Each wave restores or runs what it can; what is held back goes again
         let mut results = vec![];
         let mut wave = batch.clone();
-        while !wave.tasks.is_empty() && !self.state.borrow().bailed && !self.stop_requested() {
+        while !wave.tasks.is_empty() && !self.bailed.get() && !self.stop_requested() {
             results.extend(
                 self.run_batch_wave(do_not_skip_cache, &wave, group_id)
                     .await?,

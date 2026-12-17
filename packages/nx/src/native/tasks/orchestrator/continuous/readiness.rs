@@ -75,7 +75,7 @@ impl Orchestrator {
             if aborted.is_some_and(|a| a.get()) {
                 return Err(ReadinessError::not_ready(producer, "exited"));
             }
-            if self.stop_requested() || self.state.borrow().bailed {
+            if self.stop_requested() || self.bailed.get() {
                 return Err(ReadinessError::not_ready(producer, "was stopped"));
             }
             let status = self.row_readiness(producer).map_err(other)?;
@@ -309,7 +309,7 @@ impl Orchestrator {
         ready_when: NormalizedReadyWhen,
         handle: &Rc<SpawnedTask>,
     ) {
-        if self.stop_requested() || self.state.borrow().cleanup.is_some() {
+        if self.stop_requested() || self.cleanup.borrow().is_some() {
             return;
         }
         let token = CancellationToken::new();

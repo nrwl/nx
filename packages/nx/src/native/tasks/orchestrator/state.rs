@@ -93,13 +93,4 @@ pub struct OrchestratorConfig {
 
 pub(super) type SharedHash = Shared<LocalBoxFuture<'static, Result<Option<String>, String>>>;
 pub(super) type SharedUnit = Shared<LocalBoxFuture<'static, ()>>;
-
-#[derive(Default)]
-pub(super) struct State {
-    /// When the loops started and finished, for JS's `task-execution` measure
-    pub(super) execution: (Option<Instant>, Option<Instant>),
-    pub(super) bailed: bool,
-    pub(super) stop_requested: bool,
-    pub(super) registered_invocations: HashSet<TaskIdx>,
-    pub(super) cleanup: Option<Shared<LocalBoxFuture<'static, Result<(), String>>>>,
-}
+pub(super) type SharedCleanup = Shared<LocalBoxFuture<'static, Result<(), String>>>;
