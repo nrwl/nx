@@ -33,6 +33,8 @@ pub(super) struct ExitState {
 pub(super) struct TaskRun {
     /// Its process runs on a worker here; whether a stop asked it to end
     pub(super) running: Option<bool>,
+    /// Discrete runs, through `endTasks`, not yet returned
+    pub(super) in_run: u32,
     /// Finished; its `endTasks` is in flight with `postRunSteps`
     pub(super) ending: bool,
     pub(super) status: Option<TaskStatus>,
@@ -136,6 +138,18 @@ impl TaskRuns {
             runs: Rc::clone(self),
             task,
             field,
+        }
+    }
+
+    pub(super) async fn wait_until_none(&self, busy: impl Fn(&TaskRun) -> bool) {
+        loop {
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if !self.any(&busy) {
+                return;
+            }
+            changed.await;
         }
     }
 

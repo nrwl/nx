@@ -956,20 +956,9 @@ impl Orchestrator {
             }
         }
 
-        let (exit_tx, exit_rx) = tokio::sync::oneshot::channel::<()>();
-        let exit_handled = async move {
-            let _ = exit_rx.await;
-        }
-        .boxed_local()
-        .shared();
-        self.workers.set_exit_handled(task, exit_handled);
-
-        let result = self
-            .run_discrete(do_not_skip_cache, task, group_id, is_last_task)
-            .await;
-        self.workers.remove_exit_handled(task);
-        let _ = exit_tx.send(());
-        result
+        let _in_run = self.runs.raise(task, |r| &mut r.in_run);
+        self.run_discrete(do_not_skip_cache, task, group_id, is_last_task)
+            .await
     }
 
     /// Whether `runTask` gives run-commands the pty when the TUI is off

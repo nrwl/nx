@@ -10,7 +10,6 @@ struct WorkerState {
     /// Pending workers that gave their slot back and only finish post-run steps
     finishing: usize,
     next_id: u64,
-    exit_handled: HashMap<TaskIdx, SharedUnit>,
 }
 
 #[derive(Default)]
@@ -61,17 +60,5 @@ impl Workers {
     pub(super) fn has_free_slot(&self, parallelism: usize) -> bool {
         let st = self.0.borrow();
         st.pending.len() - st.finishing < parallelism
-    }
-
-    pub(super) fn set_exit_handled(&self, task: TaskIdx, exit_handled: SharedUnit) {
-        self.0.borrow_mut().exit_handled.insert(task, exit_handled);
-    }
-
-    pub(super) fn remove_exit_handled(&self, task: TaskIdx) {
-        self.0.borrow_mut().exit_handled.remove(&task);
-    }
-
-    pub(super) fn exits_handled(&self) -> Vec<SharedUnit> {
-        self.0.borrow().exit_handled.values().cloned().collect()
     }
 }
