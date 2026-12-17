@@ -1,13 +1,10 @@
 //! Finding and dialing the daemon: `daemon/cache.ts` and `connectToDaemonSocket`.
 
-use interprocess::local_socket::{
-    GenericFilePath, ToFsName,
-    tokio::{Stream, prelude::*},
-};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
 use super::error::{ConnectFailure, DaemonClientError, Result};
+use crate::native::ipc::connection::Connection;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,13 +64,10 @@ pub fn process_id(daemon_dir: &Path) -> Option<u32> {
 
 /// Dials the socket only if its directory is ours and owner-only and every
 /// level above it is safe, as `connectToDaemonSocket` does.
-pub async fn dial(socket_path: &Path) -> Result<Stream> {
+pub async fn dial(socket_path: &Path) -> Result<Connection> {
     #[cfg(unix)]
     judge_socket_dir(socket_path)?;
-    let name = socket_path
-        .to_fs_name::<GenericFilePath>()
-        .map_err(|e| DaemonClientError::from_io_on(socket_path, e))?;
-    Stream::connect(name)
+    Connection::dial(socket_path)
         .await
         .map_err(|e| DaemonClientError::from_io_on(socket_path, e))
 }

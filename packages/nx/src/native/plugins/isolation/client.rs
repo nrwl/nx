@@ -5,8 +5,7 @@
 
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
-use interprocess::local_socket::tokio::{RecvHalf, SendHalf, prelude::*};
-use interprocess::local_socket::{GenericFilePath, ToFsName};
+use interprocess::local_socket::tokio::{RecvHalf, SendHalf};
 use serde::de::IgnoredAny;
 use std::collections::HashMap;
 use std::io;
@@ -15,7 +14,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
 use tokio::sync::{oneshot, watch};
 use tokio::task::AbortHandle;
 use tracing::debug;
@@ -29,8 +28,10 @@ use super::messages::{
     PostTasksExecutionPayload, PreTasksExecutionPayload, ResultFrame, is_result_type,
 };
 use crate::native::daemon::messages::EmitLogLevel;
+use crate::native::ipc::connection::Connection;
 use crate::native::ipc::framing::{
-    Format, FrameError, describe_head, deserialize, deserialize_seed, format_of, read_frame,
+    FrameError, describe_head, deserialize, deserialize_seed, foreign_format, read_frame,
+    write_frame,
 };
 use crate::native::ipc::message_pack;
 use crate::native::ipc::value::DaemonValue;
@@ -589,12 +590,11 @@ impl IsolatedPluginClient {
         }
         let (exited, kill) = watch_exit(child);
 
-        let stream = self
+        let connection = self
             .connect(&socket_path, &name, exited.clone(), kill)
             .await?;
         debug!("[isolated-plugin] connected to worker for \"{name}\" (pid: {pid:?})");
-        let (reader, writer) = stream.split();
-        widen_socket_buffers(&writer);
+        let (reader, writer) = connection.into_halves();
         *lock(&worker.writer) = Some(Arc::new(writer));
         self.state().worker = Some(worker.clone());
         self.read_frames(reader, &worker);
@@ -636,7 +636,7 @@ impl IsolatedPluginClient {
         name: &str,
         mut exited: watch::Receiver<Option<WorkerExit>>,
         kill: oneshot::Sender<()>,
-    ) -> Result<LocalSocketStream, Failure> {
+    ) -> Result<Connection, Failure> {
         let early_exit = |exit: WorkerExit| IsolatedPluginClientError::ExitedBeforeConnect {
             name: name.to_string(),
             exit,
@@ -651,8 +651,8 @@ impl IsolatedPluginClient {
             if let Some(exit) = exited.borrow().clone() {
                 return Err(early_exit(exit).into());
             }
-            match dial(socket_path).await {
-                Ok(stream) => return Ok(stream),
+            match Connection::dial(socket_path).await {
+                Ok(connection) => return Ok(connection),
                 Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
                     // Left running, it would report its own connect timeout
                     // into whatever this process prints by then.
@@ -697,12 +697,11 @@ impl IsolatedPluginClient {
         });
     }
 
-    fn read_frames(&self, reader: RecvHalf, worker: &Arc<Worker>) {
+    fn read_frames(&self, mut reader: BufReader<RecvHalf>, worker: &Arc<Worker>) {
         let client = self.clone();
         let worker_ref = Arc::downgrade(worker);
         let max = self.inner.options.max_message_size;
         let task = tokio::spawn(async move {
-            let mut reader = BufReader::new(reader);
             loop {
                 let frame = read_frame(&mut reader, max).await;
                 let Some(worker) = worker_ref.upgrade() else {
@@ -874,28 +873,26 @@ impl IsolatedPluginClient {
         result
     }
 
-    async fn write(&self, worker: &Worker, frame: &Frame) -> Result<(), Failure> {
+    async fn write(&self, worker: &Worker, payload: &[u8]) -> Result<(), Failure> {
         let _turn = worker.write_lock.lock().await;
         let writer = lock(&worker.writer)
             .clone()
             .ok_or(IsolatedPluginClientError::NotConnected)?;
-        (&*writer)
-            .write_all(frame.bytes())
+        write_frame(&mut &*writer, payload)
             .await
             .map_err(|e| IsolatedPluginClientError::Io(e.to_string()).into())
     }
 
-    fn encode(&self, request: &PluginWorkerRequest, tx: &str) -> Result<Frame, Failure> {
+    fn encode(&self, request: &PluginWorkerRequest, tx: &str) -> Result<Vec<u8>, Failure> {
         let envelope = Envelope {
             request,
             tx,
             workspace_root: &self.inner.options.workspace_root,
         };
-        let mut bytes = vec![0u8; HEADER_ROOM];
-        bytes.push(message_pack::MESSAGE_PACK_MARKER);
+        let mut bytes = vec![message_pack::MESSAGE_PACK_MARKER];
         message_pack::write_message(&mut bytes, &envelope)
             .map_err(|e| IsolatedPluginClientError::Io(e.to_string()))?;
-        Ok(Frame::new(bytes))
+        Ok(bytes)
     }
 
     fn timeout_message(&self, kind: &str, name: &str) -> String {
@@ -913,29 +910,6 @@ impl IsolatedPluginClient {
                 "{name} timed out after {TIMEOUT_MINUTES} minutes during {kind}. {TIMEOUT_HINT}"
             ),
         }
-    }
-}
-
-/// Room ahead of a payload for its `NX_MSG_<length>:` header, so a frame
-/// goes out in one write without copying the payload.
-const HEADER_ROOM: usize = 32;
-
-struct Frame {
-    bytes: Vec<u8>,
-    start: usize,
-}
-
-impl Frame {
-    /// `bytes` is `HEADER_ROOM` bytes of room, then the payload.
-    fn new(mut bytes: Vec<u8>) -> Self {
-        let header = format!("NX_MSG_{}:", bytes.len() - HEADER_ROOM);
-        let start = HEADER_ROOM - header.len();
-        bytes[start..HEADER_ROOM].copy_from_slice(header.as_bytes());
-        Self { bytes, start }
-    }
-
-    fn bytes(&self) -> &[u8] {
-        &self.bytes[self.start..]
     }
 }
 
@@ -959,10 +933,8 @@ fn with_message_pack_env(mut env: HashMap<String, String>) -> HashMap<String, St
 /// The client reads only MessagePack, so a frame in another format comes from
 /// a worker it cannot talk to.
 fn require_message_pack(frame: &[u8]) -> Result<(), FrameError> {
-    let format = match format_of(frame) {
-        Format::MessagePack => return Ok(()),
-        Format::Json => "JSON",
-        Format::V8 => "v8-serialized",
+    let Some(format) = foreign_format(frame) else {
+        return Ok(());
     };
     Err(FrameError::Framing(format!(
         "It sent a {format} message; the native plugin client reads only MessagePack."
@@ -1020,26 +992,6 @@ fn watch_exit(
         let _ = exit_tx.send(Some(WorkerExit::of(status)));
     });
     (exit_rx, kill_tx)
-}
-
-/// A unix socket's buffers default to 8 KiB on macOS, so a large message
-/// crosses in thousands of writes, each a wakeup for the task. Best effort:
-/// the defaults still work.
-#[cfg(unix)]
-fn widen_socket_buffers(socket: &SendHalf) {
-    use nix::sys::socket::{setsockopt, sockopt};
-    const SOCKET_BUFFER: usize = 4 * 1024 * 1024;
-    let SendHalf::UdSocket(socket) = socket;
-    let _ = setsockopt(socket, sockopt::SndBuf, &SOCKET_BUFFER);
-    let _ = setsockopt(socket, sockopt::RcvBuf, &SOCKET_BUFFER);
-}
-
-#[cfg(not(unix))]
-fn widen_socket_buffers(_: &SendHalf) {}
-
-async fn dial(socket_path: &std::path::Path) -> io::Result<LocalSocketStream> {
-    let name = socket_path.to_fs_name::<GenericFilePath>()?;
-    LocalSocketStream::connect(name).await
 }
 
 /// Node's `connect EACCES <path>`, which the TS client puts in its message.
@@ -1192,13 +1144,6 @@ fn offered_hooks(result: &PluginWorkerLoadResult) -> Vec<PluginHook> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn frames_a_payload_in_place() {
-        let mut bytes = vec![0u8; HEADER_ROOM];
-        bytes.extend_from_slice(br#"{"a":1}"#);
-        assert_eq!(Frame::new(bytes).bytes(), br#"NX_MSG_7:{"a":1}"#);
-    }
 
     fn one_pass(frame: &[u8]) -> Option<OnePassFrame> {
         deserialize_seed(frame, None, OnePass).ok().flatten()
