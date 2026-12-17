@@ -378,10 +378,7 @@ impl Orchestrator {
         continuous_task_count: usize,
     ) -> anyhow::Result<()> {
         loop {
-            if !self.schedule.borrow().has_tasks()
-                || self.state.borrow().bailed
-                || self.stop_requested()
-            {
+            if !self.schedule.borrow().has_tasks() || self.bailed.get() || self.stop_requested() {
                 return Ok(());
             }
 
@@ -507,7 +504,7 @@ impl Orchestrator {
                 self.spawn_probe(task, probe.ready_when, &handle);
             }
             // A stop during the calls above found nothing to kill: it never starts
-            if self.stop_requested() || self.state.borrow().cleanup.is_some() {
+            if self.stop_requested() || self.cleanup.borrow().is_some() {
                 handle.mark_killed(None);
             }
             let this = Rc::clone(self);
@@ -863,7 +860,7 @@ impl Orchestrator {
                 .initiating_task_ids
                 .contains(self.graph.id(task))
             && !self.stop_requested()
-            && self.state.borrow().cleanup.is_none()
+            && self.cleanup.borrow().is_none()
     }
 
     pub(super) async fn complete_continuous_task(

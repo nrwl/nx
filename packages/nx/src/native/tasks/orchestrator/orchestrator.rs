@@ -33,7 +33,12 @@ pub struct Orchestrator {
     pub(super) groups: Groups,
     pub(super) cache_state: CacheState,
     pub(super) results: TaskResults,
-    pub(super) state: RefCell<State>,
+    /// When the loops started and finished, for JS's `task-execution` measure
+    execution: Cell<(Option<Instant>, Option<Instant>)>,
+    pub(super) bailed: Cell<bool>,
+    pub(super) stop_requested: Cell<bool>,
+    registered_invocations: RefCell<HashSet<TaskIdx>>,
+    pub(super) cleanup: RefCell<Option<SharedCleanup>>,
     wake: Notify,
     pub(super) stop: Notify,
     /// Everything `spawn_task` started, which `watch_tasks` drains
@@ -129,7 +134,11 @@ impl Orchestrator {
             cache_state: CacheState::default(),
             results: TaskResults::default(),
             hashes: TaskHashes::new(graph.tasks().map(|t| t.hash.clone()).collect()),
-            state: RefCell::default(),
+            execution: Cell::default(),
+            bailed: Cell::new(false),
+            stop_requested: Cell::new(false),
+            registered_invocations: RefCell::default(),
+            cleanup: RefCell::default(),
             schedule: RefCell::new(schedule),
             continuous,
             graph,
@@ -289,12 +298,12 @@ impl Orchestrator {
     }
 
     pub fn stop_requested(&self) -> bool {
-        self.state.borrow().stop_requested
+        self.stop_requested.get()
     }
 
     /// Milliseconds since the loops started and since they finished
     pub fn execution_times(&self) -> Option<(f64, f64)> {
-        let (Some(start), Some(end)) = self.state.borrow().execution else {
+        let (Some(start), Some(end)) = self.execution.get() else {
             return None;
         };
         let ms = |at: Instant| at.elapsed().as_secs_f64() * 1000.0;
@@ -472,7 +481,8 @@ impl Orchestrator {
         if let Some(life_cycles) = &self.config.life_cycles {
             life_cycles.start_run(&self.graph, discrete);
         }
-        self.state.borrow_mut().execution.0 = Some(Instant::now());
+        self.execution
+            .set((Some(Instant::now()), self.execution.get().1));
         let this = Rc::clone(self);
         let coordinator = self.spawn_task(async move {
             this.execute_coordinator_loop(this.config.do_not_skip_cache, discrete)
@@ -491,7 +501,8 @@ impl Orchestrator {
     }
 
     pub async fn finish(self: &Rc<Self>) -> anyhow::Result<()> {
-        self.state.borrow_mut().execution.1 = Some(Instant::now());
+        self.execution
+            .set((self.execution.get().0, Some(Instant::now())));
         if !self.stop_requested() {
             let cache = Arc::clone(&self.cache);
             blocking(move || cache.finish_run()).await?;
@@ -513,7 +524,7 @@ impl Orchestrator {
                 break;
             }
             // On bail, start nothing new but let running tasks finish
-            if self.state.borrow().bailed {
+            if self.bailed.get() {
                 join_all(self.workers.pending()).await;
                 if self.stop_requested() {
                     break;
@@ -573,7 +584,7 @@ impl Orchestrator {
                 continue;
             }
 
-            if self.state.borrow().bailed {
+            if self.bailed.get() {
                 continue;
             }
 
@@ -780,7 +791,7 @@ impl Orchestrator {
 
     fn detect_task_invocation_loop(&self, idx: TaskIdx) -> Option<Vec<String>> {
         let tracker = self.tracker.as_ref()?;
-        if self.state.borrow().registered_invocations.contains(&idx) {
+        if self.registered_invocations.borrow().contains(&idx) {
             return None;
         }
         // Loop detection is diagnostic only; a DB failure must not fail the run
@@ -793,7 +804,7 @@ impl Orchestrator {
             .ok()?;
         match chain {
             None => {
-                self.state.borrow_mut().registered_invocations.insert(idx);
+                self.registered_invocations.borrow_mut().insert(idx);
                 None
             }
             Some(chain) => Some(chain.into_iter().map(|r| r.task_id).collect()),
@@ -810,7 +821,7 @@ impl Orchestrator {
     }
 
     pub(super) fn release_task_invocation(&self, idx: TaskIdx) {
-        if !self.state.borrow_mut().registered_invocations.remove(&idx) {
+        if !self.registered_invocations.borrow_mut().remove(&idx) {
             return;
         }
         if let Some(tracker) = &self.tracker {

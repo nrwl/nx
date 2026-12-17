@@ -5,12 +5,9 @@ use super::*;
 impl Orchestrator {
     /// Marks the run stopped; running tasks are killed by `cleanup`
     pub fn request_stop(&self) -> bool {
-        let mut st = self.state.borrow_mut();
-        if st.stop_requested {
+        if self.stop_requested.replace(true) {
             return false;
         }
-        st.stop_requested = true;
-        drop(st);
         self.stop.notify_waiters();
         self.release_threads();
         true
@@ -25,7 +22,7 @@ impl Orchestrator {
 
     /// Once per run, whether a signal or the end of `run()` asks first
     pub async fn cleanup(self: &Rc<Self>) -> anyhow::Result<()> {
-        let existing = self.state.borrow().cleanup.clone();
+        let existing = self.cleanup.borrow().clone();
         let cleanup = match existing {
             Some(cleanup) => cleanup,
             None => {
@@ -33,7 +30,7 @@ impl Orchestrator {
                 let cleanup = self.shared(async move {
                     this.perform_cleanup().await.map_err(|e| format!("{:#}", e))
                 });
-                self.state.borrow_mut().cleanup = Some(cleanup.clone());
+                *self.cleanup.borrow_mut() = Some(cleanup.clone());
                 cleanup
             }
         };

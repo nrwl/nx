@@ -424,7 +424,7 @@ impl Orchestrator {
                 if result.status.is_failure_like() {
                     if self.config.bail {
                         // Only the tasks already running finish
-                        self.state.borrow_mut().bailed = true;
+                        self.bailed.set(true);
                         self.abort_all_readiness();
                     } else {
                         for dependent in self.graph.dependents(t) {
