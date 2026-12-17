@@ -28,6 +28,7 @@ pub struct Orchestrator {
     pub(super) launcher: Rc<TaskLauncher>,
     pub(super) continuous: ContinuousTasks,
     pub(super) hashes: TaskHashes,
+    pub(super) workers: Workers,
     pub(super) state: RefCell<State>,
     wake: Notify,
     pub(super) stop: Notify,
@@ -118,6 +119,7 @@ impl Orchestrator {
                 Self::spawner(this.clone()),
             )),
             host,
+            workers: Workers::default(),
             hashes: TaskHashes::new(graph.tasks().map(|t| t.hash.clone()).collect()),
             state: RefCell::default(),
             schedule: RefCell::new(schedule),
@@ -504,15 +506,7 @@ impl Orchestrator {
             }
             // On bail, start nothing new but let running tasks finish
             if self.state.borrow().bailed {
-                let pending: Vec<SharedUnit> = self
-                    .state
-                    .borrow()
-                    .workers
-                    .pending_workers
-                    .values()
-                    .cloned()
-                    .collect();
-                join_all(pending).await;
+                join_all(self.workers.pending()).await;
                 if self.stop_requested() {
                     break;
                 }
@@ -576,10 +570,7 @@ impl Orchestrator {
             }
 
             // 5. Dispatch cache misses as individual workers
-            while {
-                let st = self.state.borrow();
-                st.workers.pending_workers.len() - st.workers.finishing_workers < parallelism
-            } {
+            while self.workers.has_free_slot(parallelism) {
                 let next = {
                     let graph = &self.graph;
                     let discrete = |t: TaskIdx| !graph[t].is_continuous();
@@ -603,9 +594,7 @@ impl Orchestrator {
             }
 
             // 6. Nothing left to dispatch and nothing in flight
-            if !self.schedule.borrow().has_tasks()
-                && self.state.borrow().workers.pending_workers.is_empty()
-            {
+            if !self.schedule.borrow().has_tasks() && self.workers.none_pending() {
                 break;
             }
 
@@ -846,14 +835,7 @@ impl Orchestrator {
         may_free_early: bool,
         is_last_task: bool,
     ) {
-        let worker_id = {
-            let mut st = self.state.borrow_mut();
-            st.workers.next_worker_id += 1;
-            if may_free_early {
-                st.workers.worker_slots.insert(task, group_id);
-            }
-            st.workers.next_worker_id
-        };
+        let worker_id = self.workers.next_id(task, group_id, may_free_early);
         let this = Rc::clone(self);
         let worker = self.shared(async move {
             if let Err(e) = this
@@ -869,32 +851,13 @@ impl Orchestrator {
                     )
                     .await;
             }
-            let held_slot = !may_free_early
-                || this
-                    .state
-                    .borrow_mut()
-                    .workers
-                    .worker_slots
-                    .remove(&task)
-                    .is_some();
-            if held_slot {
+            if this.workers.finish(worker_id, task, may_free_early) {
                 this.open_group(group_id);
-            } else {
-                this.state.borrow_mut().workers.finishing_workers -= 1;
             }
-            this.state
-                .borrow_mut()
-                .workers
-                .pending_workers
-                .remove(&worker_id);
             // The removal may satisfy the coordinator's exit condition
             this.release_threads();
         });
-        self.state
-            .borrow_mut()
-            .workers
-            .pending_workers
-            .insert(worker_id, worker);
+        self.workers.add(worker_id, worker);
     }
 
     /// Routes a worker failure through the normal failure path, once
@@ -977,20 +940,12 @@ impl Orchestrator {
         }
         .boxed_local()
         .shared();
-        self.state
-            .borrow_mut()
-            .workers
-            .discrete_exit_handled
-            .insert(task, exit_handled);
+        self.workers.set_exit_handled(task, exit_handled);
 
         let result = self
             .run_discrete(do_not_skip_cache, task, group_id, is_last_task)
             .await;
-        self.state
-            .borrow_mut()
-            .workers
-            .discrete_exit_handled
-            .remove(&task);
+        self.workers.remove_exit_handled(task);
         let _ = exit_tx.send(());
         result
     }
@@ -1015,11 +970,7 @@ impl Orchestrator {
         let hash = self.hash(task);
         let start = async {
             // Here, so a stop counts it as running only once it is planned
-            self.state
-                .borrow_mut()
-                .workers
-                .running_discrete
-                .insert(task, false);
+            self.workers.start_running(task);
             self.pre_run_steps(&[task], group_id).await
         };
         let (outcome, planned) = self
@@ -1033,13 +984,7 @@ impl Orchestrator {
                 start,
             )
             .await?;
-        let stopping = self
-            .state
-            .borrow_mut()
-            .workers
-            .running_discrete
-            .remove(&task)
-            .unwrap_or(false);
+        let stopping = self.workers.stop_running(task);
         let result = TaskResult {
             task_id: id,
             code: outcome.code,
@@ -1067,13 +1012,8 @@ impl Orchestrator {
     /// Lets the coordinator start another task while this one's post-run steps
     /// finish. JS starts handling them before the next task's calls, but they overlap.
     fn release_worker_slot(&self, task: TaskIdx) {
-        let group_id = {
-            let mut st = self.state.borrow_mut();
-            let Some(group_id) = st.workers.worker_slots.remove(&task) else {
-                return;
-            };
-            st.workers.finishing_workers += 1;
-            group_id
+        let Some(group_id) = self.workers.free_slot(task) else {
+            return;
         };
         self.open_group(group_id);
         self.release_threads();

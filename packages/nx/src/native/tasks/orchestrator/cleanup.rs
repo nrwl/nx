@@ -53,27 +53,17 @@ impl Orchestrator {
         // Taken first: completing them stops unneeded continuous tasks, which
         // would kill these again
         let continuous: Vec<(TaskIdx, ContinuousEntry)> = {
-            let mut st = self.state.borrow_mut();
-            for stopping in st.workers.running_discrete.values_mut() {
-                *stopping = true;
-            }
-            drop(st);
+            self.workers.mark_all_stopping();
             self.continuous.drain_running()
         };
         let running: Vec<TaskIdx> = {
-            let st = self.state.borrow();
             // A planned server is running before its entry exists
             let planned = self
                 .continuous
                 .run_tasks()
                 .into_iter()
                 .filter(|t| !continuous.iter().any(|(c, _)| c == t));
-            st.workers
-                .running_discrete
-                .keys()
-                .copied()
-                .chain(planned)
-                .collect()
+            self.workers.running().into_iter().chain(planned).collect()
         };
 
         // Completed here: an exit may never come while a grandchild holds the pty
@@ -103,15 +93,7 @@ impl Orchestrator {
         let runs: Vec<SharedUnit> = self.continuous.runs();
         let _ = tokio::time::timeout(launcher::CLOSE_AFTER_KILL, join_all(runs)).await;
         // Lets endTasks finish before run() returns
-        let exits: Vec<SharedUnit> = self
-            .state
-            .borrow()
-            .workers
-            .discrete_exit_handled
-            .values()
-            .cloned()
-            .collect();
-        join_all(exits).await;
+        join_all(self.workers.exits_handled()).await;
         Ok(())
     }
 

@@ -21,6 +21,7 @@ mod task_reads;
 mod task_rows;
 #[cfg(all(test, unix))]
 mod tests;
+mod workers;
 
 use super::graph::{EdgeKind, IndexedTaskGraph, PerTask, TaskIdx};
 use super::hashing::task_hashing::TaskHashing;
@@ -79,3 +80,4 @@ use task_env::{DotEnvTarget, TaskEnvs};
 pub use task_env::{ProcessEnv, batch_env};
 pub use task_rows::TaskRows;
 use tokio::sync::Notify;
+use workers::Workers;

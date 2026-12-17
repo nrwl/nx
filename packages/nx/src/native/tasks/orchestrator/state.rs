@@ -107,7 +107,6 @@ pub(super) struct State {
     /// Tasks Rust stopped, until `endTasks` hands JS their `times`' end
     pub(super) stopped_at: HashSet<TaskIdx>,
     pub(super) batches: BatchState,
-    pub(super) workers: WorkerState,
     pub(super) groups: Vec<bool>,
     pub(super) overflow_group_start: usize,
     /// Tasks whose terminal output file this run wrote
@@ -126,19 +125,6 @@ pub(super) struct State {
     pub(super) remote: Option<Remote>,
     /// Files the cache wrote for each task, until the daemon records them
     pub(super) output_files: HashMap<TaskIdx, Vec<OutputFile>>,
-}
-
-#[derive(Default)]
-pub(super) struct WorkerState {
-    pub(super) pending_workers: HashMap<u64, SharedUnit>,
-    /// Group of each worker that may give its slot back early, until it does
-    pub(super) worker_slots: HashMap<TaskIdx, usize>,
-    /// Pending workers that gave their slot back and only finish post-run steps
-    pub(super) finishing_workers: usize,
-    pub(super) next_worker_id: u64,
-    /// Running discrete tasks and whether they are being stopped
-    pub(super) running_discrete: HashMap<TaskIdx, bool>,
-    pub(super) discrete_exit_handled: HashMap<TaskIdx, SharedUnit>,
 }
 
 #[derive(Default)]
