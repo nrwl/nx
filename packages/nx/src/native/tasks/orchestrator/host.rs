@@ -279,6 +279,12 @@ pub struct BatchEnd {
     pub captured_output_path: Option<String>,
 }
 
+fn warn_on_failure(kind: &str, result: anyhow::Result<()>) {
+    if let Err(e) = result {
+        tracing::warn!("{kind} failed\n\n{e:#}");
+    }
+}
+
 impl HostCalls<'_> {
     async fn call<T: DeserializeOwned>(
         &self,
@@ -291,6 +297,12 @@ impl HostCalls<'_> {
 
     async fn call_unit(&self, kind: &'static str, payload: Value) -> anyhow::Result<()> {
         self.0.call(kind, payload).await?;
+        Ok(())
+    }
+
+    /// A report Rust needs no answer from: a failure warns and the run goes on
+    async fn notify(&self, kind: &'static str, payload: Value) -> anyhow::Result<()> {
+        warn_on_failure(kind, self.0.call(kind, payload).await.map(|_| ()));
         Ok(())
     }
 
@@ -333,14 +345,14 @@ impl HostCalls<'_> {
 
     /// Hashes from Rust, for JS to set on its tasks
     pub async fn set_task_hashes(&self, hashes: &[HashedTask]) -> anyhow::Result<()> {
-        self.call_unit("setTaskHashes", json!({ "hashes": hashes }))
+        self.notify("setTaskHashes", json!({ "hashes": hashes }))
             .await
     }
 
     /// `postRunSteps`: prints `print`'s outputs, stamps end times, then fires
     /// `endTasks` for `end`
     pub async fn post_run_steps(&self, steps: &PostRun<'_>) -> anyhow::Result<()> {
-        self.call_unit("postRunSteps", serde_json::to_value(steps)?)
+        self.notify("postRunSteps", serde_json::to_value(steps)?)
             .await?;
         self.set_task_statuses(steps.statuses).await
     }
@@ -352,7 +364,7 @@ impl HostCalls<'_> {
         group_id: usize,
         start_time: f64,
     ) -> anyhow::Result<()> {
-        self.call_unit(
+        self.notify(
             "startTasks",
             json!({ "taskIds": task_ids, "groupId": group_id, "startTime": start_time }),
         )
@@ -369,7 +381,7 @@ impl HostCalls<'_> {
         times: &[TaskTimes],
         group_id: usize,
     ) -> anyhow::Result<()> {
-        self.call_unit(
+        self.notify(
             "endTasks",
             json!({ "results": results, "times": times, "groupId": group_id }),
         )
@@ -385,7 +397,7 @@ impl HostCalls<'_> {
     ) -> anyhow::Result<()> {
         let output =
             json!({ "taskId": task_id, "status": status, "terminalOutput": terminal_output });
-        self.call_unit("printTaskTerminalOutput", json!({ "outputs": [output] }))
+        self.notify("printTaskTerminalOutput", json!({ "outputs": [output] }))
             .await
     }
 
@@ -401,7 +413,7 @@ impl HostCalls<'_> {
                 })
             })
             .collect();
-        self.call_unit("printTaskTerminalOutput", json!({ "outputs": outputs }))
+        self.notify("printTaskTerminalOutput", json!({ "outputs": outputs }))
             .await
     }
 
@@ -423,7 +435,9 @@ impl HostCalls<'_> {
         if statuses.is_empty() {
             return Ok(());
         }
-        self.0.display(Display::Statuses(statuses)).await
+        let shown = self.0.display(Display::Statuses(statuses)).await;
+        warn_on_failure("setTaskStatus", shown);
+        Ok(())
     }
 
     /// `scheduleTask` for each, concurrently, in one round trip
@@ -437,7 +451,9 @@ impl HostCalls<'_> {
         &self,
         timings: &HashMap<String, f64>,
     ) -> anyhow::Result<()> {
-        self.0.display(Display::EstimatedTimings(timings)).await
+        let shown = self.0.display(Display::EstimatedTimings(timings)).await;
+        warn_on_failure("showEstimatedTimings", shown);
+        Ok(())
     }
 
     /// JSON a fork's message carries, which JS builds on first use
@@ -464,12 +480,15 @@ impl HostCalls<'_> {
 
     /// Tells `task_io`'s pid subscribers about a spawned task
     pub async fn task_process_started(&self, task_id: &str, pid: u32) -> anyhow::Result<()> {
-        self.0
+        let heard = self
+            .0
             .task_process_started(TaskPidUpdate {
                 task_id: task_id.to_string(),
                 pid,
             })
-            .await
+            .await;
+        warn_on_failure("taskProcessStarted", heard);
+        Ok(())
     }
 
     /// Prints the invocation loop and exits the process
@@ -489,7 +508,7 @@ impl HostCalls<'_> {
     /// `process.send`, for a child's message that isn't the batch protocol's,
     /// as the JSON it sent
     pub async fn send_to_parent(&self, message: &str) -> anyhow::Result<()> {
-        self.call_unit("sendToParent", json!({ "message": message }))
+        self.notify("sendToParent", json!({ "message": message }))
             .await
     }
 
@@ -501,7 +520,9 @@ impl HostCalls<'_> {
         task_id: &str,
         status: TaskReadiness,
     ) -> anyhow::Result<()> {
-        self.0.display(Display::Readiness { task_id, status }).await
+        let shown = self.0.display(Display::Readiness { task_id, status }).await;
+        warn_on_failure("setTaskReadiness", shown);
+        Ok(())
     }
 
     // endregion

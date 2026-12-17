@@ -465,7 +465,14 @@ impl Orchestrator {
             .map(|&t| self.hash(t).expect("queried tasks have hashes"))
             .collect();
         let cache = Arc::clone(&self.cache);
-        let entries = blocking(move || cache.get_batch(hashes)).await?;
+        let count = hashes.len();
+        // A cache that cannot be read misses
+        let entries = blocking(move || cache.get_batch(hashes))
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!("Could not read the cache\n\n{e:#}");
+                vec![None; count]
+            });
         let mut found: HashMap<TaskIdx, CacheHit> = HashMap::new();
         let mut misses = vec![];
         for (&t, entry) in to_query.iter().zip(entries) {
@@ -535,7 +542,8 @@ impl Orchestrator {
                         })
                         .collect()
                 };
-                Some(daemon.outputs_match(entries).await?)
+                // Copied when the daemon cannot say
+                daemon.outputs_match(entries).await.ok()
             }
             _ => None,
         };
@@ -554,11 +562,21 @@ impl Orchestrator {
                     outputs: self.graph[hits[i].0].outputs.clone(),
                 })
                 .collect();
-            let files = restore_outputs(&self.cache, entries).await?;
-            if self.daemon.is_some() {
-                for (&i, files) in copies.iter().zip(files) {
-                    if let Some(files) = files {
-                        self.cache_state.add_output_files(hits[i].0, files);
+            match restore_outputs(&self.cache, entries).await {
+                Ok(files) if self.daemon.is_some() => {
+                    for (&i, files) in copies.iter().zip(files) {
+                        if let Some(files) = files {
+                            self.cache_state.add_output_files(hits[i].0, files);
+                        }
+                    }
+                }
+                Ok(_) => {}
+                // Started already, so each fails rather than runs
+                Err(e) => {
+                    let message = format!("Could not restore its outputs from the cache\n\n{e:#}");
+                    for &i in &copies {
+                        hits[i].1.code = 1;
+                        hits[i].1.terminal_output = message.clone();
                     }
                 }
             }

@@ -101,21 +101,20 @@ fn a_server_killed_while_it_starts_does_not_keep_running() {
 }
 
 #[test]
-fn a_planned_server_whose_start_then_fails_is_killed() {
-    let started = std::time::Instant::now();
+fn a_readiness_report_that_fails_warns_and_the_run_goes_on() {
     let (host, result) = run_ready_on_start_server(FakeHost {
         failing_calls: vec!["setTaskReadiness"],
         ..Default::default()
     });
-    assert!(result.is_err());
-    assert!(started.elapsed() < Duration::from_secs(3));
-    assert!(kept(&host, "serve-ready-on-start").is_some());
-    // Released by its run, as it ends
-    let log = host.log.borrow().clone();
+    result.unwrap();
+    let warnings = calls_of(&host, "warn");
     assert!(
-        log.contains(&"releaseRow serve-ready-on-start".to_string()),
-        "{log:#?}"
+        warnings
+            .iter()
+            .any(|w| w["title"] == "setTaskReadiness failed"),
+        "{warnings:#?}"
     );
+    assert!(post_run_results(&host).contains_key("app"));
 }
 
 #[test]
@@ -1261,50 +1260,6 @@ fn a_handle_s_kill_waits_for_what_a_ready_when_leaves_to_close() {
         close.await.unwrap();
     });
     assert!(output_chunks(&host).iter().any(|(c, _)| c.contains("bye")));
-}
-
-#[test]
-fn a_command_whose_watcher_fails_is_not_killed_by_its_pid_later() {
-    let workspace = tempfile::tempdir().unwrap();
-    let pid_file = workspace.path().join("pid");
-    let options = format!(
-        r#"{{ "command": "echo $$ > {}; exec sleep 30" }}"#,
-        pid_file.display()
-    );
-    let mut host = planned_server(
-        workspace.path(),
-        json!({ "logMatches": ["never"] }),
-        &options,
-    );
-    // Its watcher returns once it has the pid, and the command runs on
-    let id = "serve-unchecked-here";
-    let options = host.run_commands_options.remove("serve").unwrap();
-    host.run_commands_options.insert(id.to_string(), options);
-    let inputs = host.ready_when_inputs.remove("serve").unwrap();
-    host.ready_when_inputs.insert(id.to_string(), inputs);
-    host.failing_calls = vec!["taskProcessStarted"];
-    let (host, o) = orchestrator(host, Arc::default(), false, false, &[(id, NONE)], 1, false);
-    block_on(async {
-        o.init().await.unwrap();
-        let serve = o.task_idx(id).unwrap();
-        o.process_tasks(&[serve]);
-        o.start_continuous_task(serve, 0, js_handle(&host, "serve"))
-            .await
-            .unwrap();
-        let exit = o.continuous_task_exit_handled(serve);
-        tokio::time::timeout(Duration::from_secs(5), exit)
-            .await
-            .unwrap_or_else(|_| panic!("{:#?}", host.log.borrow()));
-        assert!(o.launcher.spawned(serve).is_none());
-        while !pid_file.exists() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        let pid = std::fs::read_to_string(&pid_file).unwrap();
-        let pid = nix::unistd::Pid::from_raw(pid.trim().parse().unwrap());
-        let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL);
-        // Its exit, which nothing watches, forgets the pid
-        until(|| o.config.live_pids.lock().unwrap().is_empty()).await;
-    });
 }
 
 #[test]
