@@ -9,8 +9,7 @@ use interprocess::local_socket::tokio::{RecvHalf, SendHalf};
 use serde::de::IgnoredAny;
 use std::collections::HashMap;
 use std::io;
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -20,6 +19,7 @@ use tokio::task::AbortHandle;
 use tracing::debug;
 
 use super::error::{Failure, IsolatedPluginClientError, WorkerExit};
+use super::launcher::{IsolatedPluginLauncher, LaunchError, MESSAGE_PACK_ENV};
 use super::lifecycle::{Lifecycle, PluginHook, PluginPhase};
 use super::messages::{
     CreateDependenciesPayload, CreateMetadataPayload, CreateNodesPayload, CreateNodesResults,
@@ -67,23 +67,8 @@ pub struct IsolatedPluginClientOptions {
     /// How long a worker no session needs stays up, so two hook calls of one
     /// command share it.
     pub shutdown_grace: Duration,
-    pub worker: WorkerTemplate,
-    /// A fresh socket path for each worker the client starts.
-    pub socket_path: SocketPathSource,
+    pub launcher: IsolatedPluginLauncher,
 }
-
-/// How to start a worker. Each spawn puts a fresh socket path into `args` at
-/// `socket_arg`.
-#[derive(Debug, Clone)]
-pub struct WorkerTemplate {
-    pub program: String,
-    pub args: Vec<String>,
-    pub socket_arg: usize,
-    pub cwd: PathBuf,
-}
-
-/// Fails with why no socket path could be had.
-pub type SocketPathSource = Arc<dyn Fn() -> Result<PathBuf, String> + Send + Sync>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputStream {
@@ -173,8 +158,6 @@ struct State {
     runtime: Option<tokio::runtime::Handle>,
     shutdown_timer: Option<(u64, AbortHandle)>,
     next_timer: u64,
-    /// What the next worker starts with.
-    spawn_env: HashMap<String, String>,
 }
 
 struct Inner {
@@ -189,14 +172,9 @@ pub struct IsolatedPluginClient {
 }
 
 impl IsolatedPluginClient {
-    pub fn new(
-        options: IsolatedPluginClientOptions,
-        hooks: IsolatedPluginClientHooks,
-        spawn_env: HashMap<String, String>,
-    ) -> Self {
+    pub fn new(options: IsolatedPluginClientOptions, hooks: IsolatedPluginClientHooks) -> Self {
         let state = State {
             name: options.name.clone(),
-            spawn_env,
             ..State::default()
         };
         Self {
@@ -417,9 +395,9 @@ impl IsolatedPluginClient {
         env: HashMap<String, String>,
         spawn_env: HashMap<String, String>,
     ) -> Result<(), Failure> {
+        self.inner.options.launcher.set_env(spawn_env);
         let connecting = {
-            let mut state = self.state();
-            state.spawn_env = spawn_env;
+            let state = self.state();
             (!state.alive)
                 .then(|| state.connecting.as_ref().map(|(_, c)| c.clone()))
                 .flatten()
@@ -556,42 +534,37 @@ impl IsolatedPluginClient {
     }
 
     async fn spawn_and_connect(&self) -> Result<PluginWorkerLoadResult, Failure> {
-        let (name, env) = {
-            let state = self.state();
-            (state.name.clone(), state.spawn_env.clone())
-        };
-        let socket_path = (self.inner.options.socket_path)().map_err(|detail| {
-            IsolatedPluginClientError::SocketPath {
+        let name = self.state().name.clone();
+        let process = self.inner.options.launcher.spawn().map_err(|e| match e {
+            LaunchError::SocketPath(detail) => IsolatedPluginClientError::SocketPath {
                 name: name.clone(),
                 detail,
-            }
-        })?;
-        let mut child = command(&self.inner.options.worker, &socket_path, &env)
-            .spawn()
-            .map_err(|e| {
+            },
+            LaunchError::Spawn(e) => {
                 debug!("[isolated-plugin] could not spawn worker for \"{name}\": {e}");
                 IsolatedPluginClientError::StartFailed { name: name.clone() }
-            })?;
-        let pid = child.id();
+            }
+        })?;
+        let pid = process.pid;
         debug!(
             "[isolated-plugin] spawned worker for \"{name}\" (pid: {pid:?}, socket: {})",
-            socket_path.display()
+            process.socket_path.display()
         );
         if let (Some(pid), Some(on_spawned)) = (pid, &self.inner.hooks.on_spawned) {
             on_spawned(pid);
         }
 
         let worker = Arc::new(Worker::new(pid));
-        if let Some(stdout) = child.stdout.take() {
+        if let Some(stdout) = process.stdout {
             self.forward(stdout, OutputStream::Stdout, &worker);
         }
-        if let Some(stderr) = child.stderr.take() {
+        if let Some(stderr) = process.stderr {
             self.forward(stderr, OutputStream::Stderr, &worker);
         }
-        let (exited, kill) = watch_exit(child);
+        let exited = process.exited;
 
         let connection = self
-            .connect(&socket_path, &name, exited.clone(), kill)
+            .connect(&process.socket_path, &name, exited.clone(), process.kill)
             .await?;
         debug!("[isolated-plugin] connected to worker for \"{name}\" (pid: {pid:?})");
         let (reader, writer) = connection.into_halves();
@@ -917,12 +890,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Makes the worker write MessagePack, the only format the client reads.
-const MESSAGE_PACK_ENV: [(&str, &str); 2] = [
-    ("NX_NATIVE_EXPERIMENT", "true"),
-    ("NX_USE_BINARY_SERIALIZER", "true"),
-];
-
 /// The worker replaces its environment with this one, so it must keep
 /// asking for MessagePack.
 fn with_message_pack_env(mut env: HashMap<String, String>) -> HashMap<String, String> {
@@ -939,59 +906,6 @@ fn require_message_pack(frame: &[u8]) -> Result<(), FrameError> {
     Err(FrameError::Framing(format!(
         "It sent a {format} message; the native plugin client reads only MessagePack."
     )))
-}
-
-fn command(
-    template: &WorkerTemplate,
-    socket_path: &Path,
-    env: &HashMap<String, String>,
-) -> tokio::process::Command {
-    let (before, after) = template
-        .args
-        .split_at(template.socket_arg.min(template.args.len()));
-    let mut command = tokio::process::Command::new(&template.program);
-    command
-        .args(before)
-        .arg(socket_path)
-        .args(after)
-        .env_clear()
-        .envs(env)
-        .envs(MESSAGE_PACK_ENV)
-        .current_dir(&template.cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(false);
-    // Its own process group, so a Ctrl-C meant for the client does not reach it.
-    #[cfg(unix)]
-    command.process_group(0);
-    #[cfg(windows)]
-    {
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
-    }
-    command
-}
-
-/// Reaps the worker whenever it exits and publishes how. Sending on the
-/// returned channel kills it.
-fn watch_exit(
-    mut child: tokio::process::Child,
-) -> (watch::Receiver<Option<WorkerExit>>, oneshot::Sender<()>) {
-    let (exit_tx, exit_rx) = watch::channel(None);
-    let (kill_tx, kill_rx) = oneshot::channel::<()>();
-    tokio::spawn(async move {
-        let status = tokio::select! {
-            status = child.wait() => status,
-            Ok(()) = kill_rx => {
-                let _ = child.start_kill();
-                child.wait().await
-            }
-        };
-        let _ = exit_tx.send(Some(WorkerExit::of(status)));
-    });
-    (exit_rx, kill_tx)
 }
 
 /// Node's `connect EACCES <path>`, which the TS client puts in its message.
