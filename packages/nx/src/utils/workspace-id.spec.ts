@@ -1,5 +1,12 @@
 import { execSync } from 'child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs';
+import {
+  mkdtempSync,
+  mkdirSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
@@ -212,6 +219,54 @@ describe('deriveRepoKey', () => {
         computeRepoKey(firstSha, '')
       );
     });
+
+    it('should derive the key again once the root commit is rewritten', () => {
+      commit();
+      deriveRepoKey(repo, openStore);
+
+      git('commit --amend --allow-empty -m amended');
+
+      expect(deriveRepoKey(repo, openStore)).toEqual(
+        computeRepoKey(git('rev-list --max-parents=0 HEAD'), '')
+      );
+    });
+
+    // Windows needs elevation to create symlinks.
+    describe.skipIf(process.platform === 'win32')(
+      'when git finds a repository the walk refuses',
+      () => {
+        let outside: string;
+
+        beforeEach(() => {
+          outside = mkdtempSync(join(tmpdir(), 'nx-repo-key-gitdir-'));
+          renameSync(join(repo, '.git'), join(outside, '.git'));
+          symlinkSync(join(outside, '.git'), join(repo, '.git'));
+        });
+
+        afterEach(() => {
+          rmSync(outside, { recursive: true, force: true });
+        });
+
+        it('should not store the key git derived', () => {
+          commit();
+          const firstKey = deriveRepoKey(repo, openStore);
+
+          expect(firstKey).not.toBeNull();
+          expect(stored.has(repo)).toBe(false);
+
+          git('remote add origin git@github.com:nrwl/nx.git');
+          const remoteKey = deriveRepoKey(repo, openStore);
+
+          expect(remoteKey).not.toEqual(firstKey);
+          expect(remoteKey).toEqual(deriveRepoKey(repo));
+        });
+
+        it('should not store a missing key before its first commit', () => {
+          expect(deriveRepoKey(repo, openStore)).toBeNull();
+          expect(stored.has(repo)).toBe(false);
+        });
+      }
+    );
 
     it('should store no key outside a git repository until one is made', () => {
       const notARepo = mkdtempSync(join(tmpdir(), 'nx-not-a-repo-'));

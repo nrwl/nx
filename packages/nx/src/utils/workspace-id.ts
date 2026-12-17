@@ -6,9 +6,12 @@ import {
   getFirstCommitSha,
   getGitRootRelativePath,
   getVcsRemoteInfo,
+  headCommitState,
+  isGitRepository,
   isShallowRepository,
   locateGitDir,
   remoteInfoFromGitConfig,
+  type LocatedGitDir,
 } from './git-utils';
 
 /** Keys derived earlier, by the git state they were derived from. */
@@ -87,10 +90,16 @@ function storedOrDerivedKey(
       return stored.repoKey ?? null;
     }
     const key = keyFromGit(directory);
-    // A repository with no commits has no key yet, and its first commit does
-    // not change the fingerprint.
-    if (key !== null || !located) {
-      store.record(directory, fingerprint, key);
+    // Store only what the fingerprint can see change. A null from a located
+    // repository may be a git failure, and git may find a repository the walk
+    // refused, such as a symlinked `.git`.
+    const storable = located
+      ? key !== null
+      : key === null && !isGitRepository(directory);
+    if (storable) {
+      try {
+        store.record(directory, fingerprint, key);
+      } catch {}
     }
     return key;
   } catch {
@@ -101,12 +110,12 @@ function storedOrDerivedKey(
 }
 
 /**
- * What the key depends on: the repository git finds, its config (where a
- * remote is added) and whether it is shallow.
+ * The git state the key is derived from: the repository the walk found, its
+ * config (where a remote is added), whether it is shallow and the commit `HEAD`
+ * is on, whose history holds the root commit. Replace refs and config included
+ * from other files are not covered.
  */
-function gitStateFingerprint(
-  located: { gitRoot: string; commonDir: string } | null
-): string {
+function gitStateFingerprint(located: LocatedGitDir | null): string {
   const env = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR'].map(
     (name) => process.env[name] ?? null
   );
@@ -120,6 +129,7 @@ function gitStateFingerprint(
     git: located,
     config: config ? [config.mtimeMs, config.size, config.ino] : null,
     shallow: existsSync(join(located.commonDir, 'shallow')),
+    head: headCommitState(located),
     env,
   });
 }
