@@ -3,7 +3,11 @@
  * https://github.com/unjs/changelogen
  */
 import { relative } from 'node:path';
-import { coerce as semverCoerce, gte as semverGte } from 'semver';
+import {
+  coerce as semverCoerce,
+  gte as semverGte,
+  prerelease as semverPrerelease,
+} from 'semver';
 import { interpolateReleaseConfig } from './interpolate-release-config';
 import { assertValidGitRevision } from '../../../utils/git-revision';
 import { redactUrlCredentials } from '../../../utils/redact-url-credentials';
@@ -209,7 +213,10 @@ export async function getLatestGitTagForPattern(
         if (!match) return false;
 
         const version = match.find((part) => part.match(SEMVER_REGEX));
-        return version && version.includes(`-${preid}.`);
+        return (
+          version &&
+          semverPrerelease(version)?.join('.').startsWith(`${preid}.`)
+        );
       });
 
       // If both preid and stable tags exist, compare them to determine which is truly "latest"
