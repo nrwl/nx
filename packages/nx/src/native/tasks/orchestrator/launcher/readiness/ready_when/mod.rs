@@ -24,9 +24,10 @@ use super::probes::ReadinessProbeConfig;
 use crate::native::tasks::orchestrator::command_planning::tokens::{
     Scope, TokenError, parse_tokens, render_tokens,
 };
+use crate::native::tasks::orchestrator::task_env::read_env;
 use crate::native::tui::utils::format_duration;
 use nx_js_value::number_to_string;
-use read::{read_env, read_path};
+use read::read_path;
 pub use startup_host::resolve_startup_host;
 
 pub const DEFAULT_READY_TIMEOUT: u32 = 600_000;
@@ -844,7 +845,9 @@ impl ReadyWhenScope<'_> {
         match self.resolver.env {
             Env::Unknown => Err(RenderError::EnvUnknown),
             Env::Failed(error) => Err(RenderError::EnvFailed(error.to_string())),
-            Env::Known(env) => read_env(env, name, cfg!(windows)).map_err(RenderError::EnvFailed),
+            Env::Known(env) => read_env(env, name, cfg!(windows))
+                .map(|value| value.map(String::as_str))
+                .map_err(RenderError::EnvFailed),
         }
     }
 

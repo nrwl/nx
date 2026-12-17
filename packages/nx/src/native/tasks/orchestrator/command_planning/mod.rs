@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use super::output::output_style::CommandStyle;
+use super::task_env::read_env;
 use crate::native::tasks::executor_options::{
     CombineError, ExecutorOptions, RUN_COMMANDS_SCHEMA, combine_options_for_executor,
 };
@@ -430,30 +431,6 @@ fn calculate_cwd(cwd: Option<&JsValue>, root: &str, windows: bool) -> Result<Str
         Some(JsValue::String(cwd)) if cwd.starts_with('/') => Ok(cwd.clone()),
         Some(JsValue::String(cwd)) => Ok(normalize(&format!("{root}/{cwd}"))),
         Some(_) => Err("cwd is not a string".into()),
-    }
-}
-
-/// `readEnv`: on Windows, also a name spelled in another case
-pub(in crate::native::tasks::orchestrator) fn read_env<'e>(
-    env: &'e HashMap<String, String>,
-    name: &str,
-    windows: bool,
-) -> Result<Option<&'e String>, PlanError> {
-    if let Some(value) = env.get(name) {
-        return Ok(Some(value));
-    }
-    if !windows {
-        return Ok(None);
-    }
-    let upper = name.to_uppercase();
-    let mut found = env.iter().filter(|(key, _)| key.to_uppercase() == upper);
-    match (found.next(), found.next()) {
-        (None, _) => Ok(None),
-        (Some((_, value)), None) => Ok(Some(value)),
-        // JS reads the first set, which a map doesn't keep
-        _ => Err(PlanError::Unread(format!(
-            "The env spells {name} in more than one case"
-        ))),
     }
 }
 

@@ -4,7 +4,6 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use super::command_planning::read_env;
 use crate::native::tasks::graph::TaskIdx;
 use crate::native::tasks::types::Task;
 use nx_dotenv::{DotEnvFiles, EnvVars, ROOT_DOT_ENV_FILES, Signature};
@@ -20,6 +19,28 @@ impl ProcessEnv {
             .ok()
             .flatten()
             .is_some_and(|v| v == value)
+    }
+}
+
+/// `readEnv`: on Windows, also a name spelled in another case
+pub(in crate::native::tasks::orchestrator) fn read_env<'e>(
+    env: &'e HashMap<String, String>,
+    name: &str,
+    windows: bool,
+) -> Result<Option<&'e String>, String> {
+    if let Some(value) = env.get(name) {
+        return Ok(Some(value));
+    }
+    if !windows {
+        return Ok(None);
+    }
+    let upper = name.to_uppercase();
+    let mut found = env.iter().filter(|(key, _)| key.to_uppercase() == upper);
+    match (found.next(), found.next()) {
+        (None, _) => Ok(None),
+        (Some((_, value)), None) => Ok(Some(value)),
+        // JS reads the first set, which a map doesn't keep
+        _ => Err(format!("The env spells {name} in more than one case")),
     }
 }
 
@@ -675,5 +696,23 @@ mod tests {
         };
         let env = envs.task_env(&build).unwrap().to_map();
         assert_eq!(env, HashMap::from([("KEEP".into(), "k".into())]));
+    }
+
+    #[test]
+    fn reads_env_names_case_insensitively_on_request() {
+        let read = |env, name, windows| read_env(env, name, windows).map(|v| v.map(String::as_str));
+        let env = HashMap::from([("Path".to_string(), "/bin".to_string())]);
+        assert_eq!(read(&env, "Path", false), Ok(Some("/bin")));
+        assert_eq!(read(&env, "PATH", false), Ok(None));
+        assert_eq!(read(&env, "PATH", true), Ok(Some("/bin")));
+        assert_eq!(read(&env, "HOME", true), Ok(None));
+        let both = HashMap::from([
+            ("Path".to_string(), "/bin".to_string()),
+            ("path".to_string(), "/usr/bin".to_string()),
+        ]);
+        assert_eq!(
+            read(&both, "PATH", true),
+            Err("The env spells PATH in more than one case".into())
+        );
     }
 }
