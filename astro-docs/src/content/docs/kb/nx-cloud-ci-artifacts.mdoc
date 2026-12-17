@@ -31,7 +31,7 @@ jobs:
     steps:
       - run: npx nx run app:build
       - name: Upload build output
-        uses: nrwl/nx-cloud-workflows/v6.2.0/workflow-steps/upload-artifact/main.yaml
+        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/upload-artifact/main.yaml
         with:
           name: dist
           path: dist
@@ -41,7 +41,7 @@ jobs:
     needs: build
     steps:
       - name: Download build output
-        uses: nrwl/nx-cloud-workflows/v6.2.0/workflow-steps/download-artifact/main.yaml
+        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/download-artifact/main.yaml
         with:
           name: dist
           path: dist
@@ -56,7 +56,7 @@ For the rest of a GitHub Actions workflow, see [move a GitHub Actions workflow t
 
 ## `upload-artifact`
 
-`nrwl/nx-cloud-workflows/v6.2.0/workflow-steps/upload-artifact/main.yaml`
+`nrwl/nx-cloud-workflows/v6/workflow-steps/upload-artifact/main.yaml`
 
 | Input                  | Default    | Description                                                                                                                                              |
 | ---------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -82,7 +82,7 @@ Nx Cloud CI doesn't support job `outputs` yet, so another job can't read them.
 `path` uses the same glob syntax as `actions/upload-artifact`:
 
 ```yaml
-- uses: nrwl/nx-cloud-workflows/v6.2.0/workflow-steps/upload-artifact/main.yaml
+- uses: nrwl/nx-cloud-workflows/v6/workflow-steps/upload-artifact/main.yaml
   with:
     name: web
     path: |
@@ -98,7 +98,7 @@ Nx Cloud CI doesn't support job `outputs` yet, so another job can't read them.
 
 ## `download-artifact`
 
-`nrwl/nx-cloud-workflows/v6.2.0/workflow-steps/download-artifact/main.yaml`
+`nrwl/nx-cloud-workflows/v6/workflow-steps/download-artifact/main.yaml`
 
 | Input            | Default       | Description                                                                                                                              |
 | ---------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
@@ -119,7 +119,7 @@ Without `name`, it downloads every artifact of this attempt of the run, or the o
 
 ```yaml
 - name: Download test reports
-  uses: nrwl/nx-cloud-workflows/v6.2.0/workflow-steps/download-artifact/main.yaml
+  uses: nrwl/nx-cloud-workflows/v6/workflow-steps/download-artifact/main.yaml
   with:
     pattern: report-*
     path: reports
@@ -163,7 +163,7 @@ The upload step fails on them, so skip it there:
 ```yaml
 - name: Upload coverage report
   if: ${{ !nxcloud.is_fork }}
-  uses: nrwl/nx-cloud-workflows/v6.2.0/workflow-steps/upload-artifact/main.yaml
+  uses: nrwl/nx-cloud-workflows/v6/workflow-steps/upload-artifact/main.yaml
   with:
     name: coverage
     path: coverage
