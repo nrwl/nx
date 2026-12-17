@@ -112,11 +112,9 @@ pub(super) struct State {
     pub(super) execution: (Option<Instant>, Option<Instant>),
     pub(super) bailed: bool,
     pub(super) stop_requested: bool,
-    pub(super) readiness_settled: bool,
     /// Finished tasks whose `endTasks` is in flight with `postRunSteps`
     pub(super) ending: HashSet<TaskIdx>,
     pub(super) registered_invocations: HashSet<TaskIdx>,
-    pub(super) readiness_holds: Vec<String>,
     pub(super) cleanup: Option<Shared<LocalBoxFuture<'static, Result<(), String>>>>,
     /// From `init`: the remote cache, if any
     pub(super) remote: Option<Remote>,

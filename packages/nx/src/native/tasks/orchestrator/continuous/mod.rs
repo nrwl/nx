@@ -107,6 +107,8 @@ pub(super) struct ContinuousTasks {
     /// Producers whose hold was logged; each is logged once
     waiting_logged: RefCell<HashSet<String>>,
     pub(super) ready_urls: RefCell<HashMap<String, String>>,
+    /// A verdict settled since the coordinator last rescheduled
+    readiness_settled: Cell<bool>,
     state: RefCell<ContinuousState>,
 }
 
@@ -120,6 +122,7 @@ impl ContinuousTasks {
             readiness_failure_reasons: RefCell::default(),
             waiting_logged: RefCell::default(),
             ready_urls: RefCell::default(),
+            readiness_settled: Cell::new(false),
             state: RefCell::default(),
         }
     }
@@ -130,6 +133,14 @@ impl ContinuousTasks {
         let id = parallel + st.continuous_tasks_started;
         st.continuous_tasks_started += 1;
         id
+    }
+
+    pub(super) fn readiness_settled(&self) -> bool {
+        self.readiness_settled.get()
+    }
+
+    pub(super) fn take_readiness_settled(&self) -> bool {
+        self.readiness_settled.replace(false)
     }
 
     pub(super) fn tasks_started(&self) -> usize {
@@ -405,7 +416,7 @@ impl Orchestrator {
             if self.continuous.tasks_started() >= continuous_task_count {
                 return Ok(());
             }
-            if self.state.borrow().readiness_settled {
+            if self.continuous.readiness_settled() {
                 continue;
             }
             self.wait_for_tasks().await;

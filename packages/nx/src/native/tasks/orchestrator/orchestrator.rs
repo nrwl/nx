@@ -400,7 +400,7 @@ impl Orchestrator {
     /// `tasksSchedule.scheduleNextTasks()`, then logging any readiness holds
     pub(super) async fn schedule_next_tasks(&self) -> anyhow::Result<()> {
         let holds = {
-            let mut holds = std::mem::take(&mut self.state.borrow_mut().readiness_holds);
+            let mut holds = vec![];
             let rows = self.rows.as_deref();
             let readiness_elsewhere =
                 |id: &str| rows.and_then(|rows| rows.readiness(id).ok().flatten());
@@ -603,7 +603,7 @@ impl Orchestrator {
             }
 
             // 7. Wait for a worker to finish
-            if self.state.borrow().readiness_settled {
+            if self.continuous.readiness_settled() {
                 continue;
             }
             self.wait_for_tasks().await;
@@ -625,8 +625,7 @@ impl Orchestrator {
 
     /// A verdict releases tasks the schedule has not admitted yet
     pub(super) async fn schedule_after_readiness(&self) -> anyhow::Result<()> {
-        let settled = std::mem::take(&mut self.state.borrow_mut().readiness_settled);
-        if settled {
+        if self.continuous.take_readiness_settled() {
             self.schedule_next_tasks_and_release_threads().await?;
         }
         Ok(())

@@ -364,7 +364,7 @@ impl Orchestrator {
             r.settled = true;
             r.verdict.send_replace(Some(verdict));
         }
-        self.state.borrow_mut().readiness_settled = true;
+        self.continuous.readiness_settled.set(true);
         let id = self.graph.id(task);
         if ready {
             self.schedule.borrow_mut().mark_ready(id);
