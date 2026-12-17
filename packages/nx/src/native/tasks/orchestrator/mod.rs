@@ -7,6 +7,7 @@ mod cleanup;
 mod command_planning;
 mod completion;
 mod continuous;
+mod groups;
 mod hash_tasks;
 pub mod host;
 mod launcher;
@@ -57,6 +58,7 @@ use continuous::{
 };
 use futures::future::{LocalBoxFuture, Shared, join_all};
 use futures::{FutureExt, StreamExt, TryStreamExt};
+use groups::Groups;
 use hash_tasks::TaskHashes;
 use host::{
     CachedTask, HashedTask, Host, HostCalls, PostRun, PrintedTask, RemoteCacheKind, StatusUpdate,

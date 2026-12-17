@@ -565,9 +565,9 @@ impl Orchestrator {
         if candidates.is_empty() {
             return Ok(false);
         }
-        let group_id = self.close_group();
+        let group_id = self.groups.close();
         let results = self.resolve_cached_tasks(true, &candidates, group_id).await;
-        self.open_group(group_id);
+        self.groups.open(group_id);
         Ok(!results?.is_empty())
     }
 

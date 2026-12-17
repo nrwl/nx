@@ -486,30 +486,6 @@ impl Orchestrator {
             results = skip;
         }
     }
-
-    pub(super) fn close_group(&self) -> usize {
-        let mut st = self.state.borrow_mut();
-        for i in 0..self.config.parallel {
-            if !st.groups.get(i).copied().unwrap_or(false) {
-                set_group(&mut st.groups, i, true);
-                return i;
-            }
-        }
-        // Cache hits can resolve while every slot runs a worker; their ids
-        // start past the continuous range
-        let mut i = st.overflow_group_start;
-        loop {
-            if !st.groups.get(i).copied().unwrap_or(false) {
-                set_group(&mut st.groups, i, true);
-                return i;
-            }
-            i += 1;
-        }
-    }
-
-    pub(super) fn open_group(&self, id: usize) {
-        set_group(&mut self.state.borrow_mut().groups, id, false);
-    }
 }
 
 /// How the host prints a planned task's output

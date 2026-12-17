@@ -30,6 +30,7 @@ pub struct Orchestrator {
     pub(super) hashes: TaskHashes,
     pub(super) workers: Workers,
     pub(super) batches: Batches,
+    pub(super) groups: Groups,
     pub(super) state: RefCell<State>,
     wake: Notify,
     pub(super) stop: Notify,
@@ -122,6 +123,7 @@ impl Orchestrator {
             host,
             workers: Workers::default(),
             batches: Batches::default(),
+            groups: Groups::new(config.parallel),
             hashes: TaskHashes::new(graph.tasks().map(|t| t.hash.clone()).collect()),
             state: RefCell::default(),
             schedule: RefCell::new(schedule),
@@ -462,7 +464,7 @@ impl Orchestrator {
         discrete: usize,
         continuous: usize,
     ) -> anyhow::Result<()> {
-        self.state.borrow_mut().overflow_group_start = discrete + continuous;
+        self.groups.set_overflow_start(discrete + continuous);
         if let Some(life_cycles) = &self.config.life_cycles {
             life_cycles.start_run(&self.graph, discrete);
         }
@@ -554,7 +556,7 @@ impl Orchestrator {
             // 4. Batches
             let batch = self.next_batch();
             if let Some(batch) = batch {
-                let group_id = self.close_group();
+                let group_id = self.groups.close();
                 let (batch_done, running_batch) = gate();
                 self.batches.set_running(Some(running_batch));
                 let result = self
@@ -562,7 +564,7 @@ impl Orchestrator {
                     .await;
                 self.batches.set_running(None);
                 drop(batch_done);
-                self.open_group(group_id);
+                self.groups.open(group_id);
                 result?;
                 continue;
             }
@@ -579,7 +581,7 @@ impl Orchestrator {
                     self.schedule.borrow_mut().next_task(Some(&discrete))
                 };
                 let Some(task) = next else { break };
-                let group_id = self.close_group();
+                let group_id = self.groups.close();
                 // Its slot frees at exit only if completing it can't change what
                 // starts next (no dependents, no bail) and tasks overlap anyway
                 let may_free_early =
@@ -854,7 +856,7 @@ impl Orchestrator {
                     .await;
             }
             if this.workers.finish(worker_id, task, may_free_early) {
-                this.open_group(group_id);
+                this.groups.open(group_id);
             }
             // The removal may satisfy the coordinator's exit condition
             this.release_threads();
@@ -1017,7 +1019,7 @@ impl Orchestrator {
         let Some(group_id) = self.workers.free_slot(task) else {
             return;
         };
-        self.open_group(group_id);
+        self.groups.open(group_id);
         self.release_threads();
     }
 
@@ -1050,10 +1052,6 @@ impl Orchestrator {
 
     // endregion
 
-    // region groups
-
-    // endregion
-
     // region stop
 
     pub(super) async fn kill(self: &Rc<Self>, idx: TaskIdx) {
@@ -1063,11 +1061,4 @@ impl Orchestrator {
     }
 
     // endregion
-}
-
-pub(super) fn set_group(groups: &mut Vec<bool>, i: usize, value: bool) {
-    if groups.len() <= i {
-        groups.resize(i + 1, false);
-    }
-    groups[i] = value;
 }
