@@ -130,10 +130,10 @@ impl Orchestrator {
         task: TaskIdx,
         verdict: ProbeVerdict,
     ) -> anyhow::Result<()> {
-        let aborted = match self.continuous.readiness.borrow().get(&task) {
+        let aborted = self.runs.read(task, |r| match &r.readiness {
             Some(r) => r.aborted.get() || r.settled,
             None => true,
-        };
+        });
         if aborted {
             return Ok(());
         }
@@ -180,14 +180,16 @@ impl Orchestrator {
                 self.continuous
                     .print_readiness_message(&id, e.message())
                     .await?;
-                self.continuous
-                    .readiness_failure_reasons
-                    .borrow_mut()
-                    .insert(task, e.message().to_string());
+                let reason = e.message().to_string();
+                self.runs
+                    .write(task, |r| r.readiness_failure = Some(reason));
+                // Held until the failure completes, which the exit waits for
+                let failing = self.runs.raise(task, |r| &mut r.readiness_failing);
                 let this = Rc::clone(self);
                 let message = e.message().to_string();
                 let task_id = id.clone();
                 let completion = self.shared(async move {
+                    let _failing = failing;
                     let _ = this
                         .complete(
                             &[TaskResult {
@@ -200,15 +202,7 @@ impl Orchestrator {
                         )
                         .await;
                 });
-                self.continuous
-                    .readiness_failures
-                    .borrow_mut()
-                    .insert(task, completion.clone());
                 completion.await;
-                self.continuous
-                    .readiness_failures
-                    .borrow_mut()
-                    .remove(&task);
             }
             _ => {
                 if verbose() {
@@ -255,12 +249,16 @@ impl Orchestrator {
 
     /// Resolves once the producer is ready
     pub(super) async fn readiness_of(&self, task: TaskIdx) -> Result<(), ReadinessError> {
-        if !self.continuous.readiness.borrow().contains_key(&task) {
+        if self.runs.read(task, |r| r.readiness.is_none()) {
             self.arm_readiness(task);
         }
-        let mut rx = self.continuous.readiness.borrow()[&task]
-            .verdict
-            .subscribe();
+        let mut rx = self.runs.read(task, |r| {
+            r.readiness
+                .as_ref()
+                .expect("armed above")
+                .verdict
+                .subscribe()
+        });
         let verdict = rx
             .wait_for(Option::is_some)
             .await
@@ -278,26 +276,28 @@ impl Orchestrator {
     /// Replaces a state an earlier start settled, so a restart re-arms it.
     /// Returns its abort flag.
     pub(super) fn arm_readiness(&self, task: TaskIdx) -> Rc<Cell<bool>> {
-        let mut readiness = self.continuous.readiness.borrow_mut();
-        if let Some(r) = readiness.get(&task)
-            && !r.settled
-        {
-            return Rc::clone(&r.aborted);
+        let armed = self.runs.read(task, |r| {
+            r.readiness
+                .as_ref()
+                .filter(|r| !r.settled)
+                .map(|r| Rc::clone(&r.aborted))
+        });
+        if let Some(aborted) = armed {
+            return aborted;
         }
         self.schedule
             .borrow_mut()
             .mark_readiness_pending(self.graph.id(task));
         let (verdict, _) = watch::channel(None);
         let aborted = Rc::new(Cell::new(false));
-        readiness.insert(
-            task,
-            Readiness {
+        self.runs.write(task, |r| {
+            r.readiness = Some(Readiness {
                 settled: false,
                 verdict,
                 aborted: Rc::clone(&aborted),
                 probe: None,
-            },
-        );
+            });
+        });
         aborted
     }
 
@@ -313,9 +313,15 @@ impl Orchestrator {
             return;
         }
         let token = CancellationToken::new();
-        match self.continuous.readiness.borrow_mut().get_mut(&task) {
-            Some(r) if !r.settled && !r.aborted.get() => r.probe = Some(token.clone()),
-            _ => return,
+        let armed = self.runs.write(task, |r| match &mut r.readiness {
+            Some(r) if !r.settled && !r.aborted.get() => {
+                r.probe = Some(token.clone());
+                true
+            }
+            _ => false,
+        });
+        if !armed {
+            return;
         }
         // Before the run's first output
         let matched = match &ready_when.check {
@@ -353,16 +359,16 @@ impl Orchestrator {
 
     pub(super) fn settle_readiness(&self, task: TaskIdx, verdict: Result<(), ReadinessError>) {
         let ready = verdict.is_ok();
-        {
-            let mut readiness = self.continuous.readiness.borrow_mut();
-            let Some(r) = readiness.get_mut(&task) else {
-                return;
-            };
-            if r.settled {
-                return;
+        let settled = self.runs.write(task, |r| match &mut r.readiness {
+            Some(r) if !r.settled => {
+                r.settled = true;
+                r.verdict.send_replace(Some(verdict));
+                true
             }
-            r.settled = true;
-            r.verdict.send_replace(Some(verdict));
+            _ => false,
+        });
+        if !settled {
+            return;
         }
         self.continuous.readiness_settled.set(true);
         let id = self.graph.id(task);
@@ -379,13 +385,9 @@ impl Orchestrator {
         task: TaskIdx,
         reason: &str,
     ) {
-        let Some(flag) = self
-            .continuous
-            .readiness
-            .borrow()
-            .get(&task)
-            .map(|r| Rc::clone(&r.aborted))
-        else {
+        let Some(flag) = self.runs.read(task, |r| {
+            r.readiness.as_ref().map(|r| Rc::clone(&r.aborted))
+        }) else {
             return;
         };
         flag.set(true);
@@ -397,8 +399,8 @@ impl Orchestrator {
     }
 
     pub(in crate::native::tasks::orchestrator) fn abort_all_readiness(&self) {
-        let tasks: Vec<TaskIdx> = self.continuous.readiness.borrow().keys().copied().collect();
-        for task in tasks {
+        let armed = self.runs.each(|_, r| r.readiness.as_ref().map(|_| ()));
+        for (task, ()) in armed {
             self.abort_readiness(task, "was stopped");
         }
     }
@@ -443,7 +445,7 @@ impl ContinuousTasks {
 
     /// Why `task` failed its check, if it did
     pub(super) fn readiness_failure_reason(&self, task: TaskIdx) -> Option<String> {
-        self.readiness_failure_reasons.borrow().get(&task).cloned()
+        self.runs.read(task, |r| r.readiness_failure.clone())
     }
 
     /// `Waiting for "{producer}" to be ready...`, once per producer
@@ -491,18 +493,15 @@ impl ContinuousTasks {
     }
 
     pub(super) async fn readiness_failure_settled(&self, task: TaskIdx) {
-        let failure = self.readiness_failures.borrow().get(&task).cloned();
-        if let Some(failure) = failure {
-            failure.await;
-        }
+        self.runs
+            .wait_until(task, |r| r.readiness_failing == 0)
+            .await;
     }
 
     pub(super) fn abort_readiness_probe(&self, task: TaskIdx) {
-        let flag = self
-            .readiness
-            .borrow()
-            .get(&task)
-            .map(|r| Rc::clone(&r.aborted));
+        let flag = self.runs.read(task, |r| {
+            r.readiness.as_ref().map(|r| Rc::clone(&r.aborted))
+        });
         if let Some(flag) = flag {
             flag.set(true);
             self.cancel_probe(task);
@@ -511,10 +510,8 @@ impl ContinuousTasks {
 
     pub(super) fn cancel_probe(&self, task: TaskIdx) {
         let probe = self
-            .readiness
-            .borrow()
-            .get(&task)
-            .and_then(|r| r.probe.clone());
+            .runs
+            .read(task, |r| r.readiness.as_ref().and_then(|r| r.probe.clone()));
         if let Some(probe) = probe {
             probe.cancel();
         }

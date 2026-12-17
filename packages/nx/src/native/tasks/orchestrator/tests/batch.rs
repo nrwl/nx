@@ -15,9 +15,10 @@ fn a_batch_stopped_before_its_fork_stops_each_task_at_rust_s_stamp() {
     assert_eq!(results[0].status, TaskStatus::Stopped);
     assert!(o.config.live_pids.lock().unwrap().is_empty());
     assert!(calls_of(&host, "batchStart").is_empty());
-    let run = o.runs.get(ix(0));
-    assert!(run.times.1.is_some());
-    assert!(run.stopped_at);
+    assert!(
+        o.runs
+            .read(ix(0), |run| run.times.1.is_some() && run.stopped_at)
+    );
 }
 
 #[test]
@@ -143,12 +144,13 @@ fn a_batch_task_s_report_sets_its_times_as_js_does() {
         1,
         false,
     );
-    o.runs.edit(ix(0), |run| run.times = (Some(1.0), Some(2.0)));
+    o.runs
+        .write(ix(0), |run| run.times = (Some(1.0), Some(2.0)));
     block_on(o.apply_batch_task_result(
         r#"{"type":1,"task":"a","result":{"success":true,"startTime":5}}"#,
     ))
     .unwrap();
-    assert_eq!(o.runs.get(ix(0)).times, (Some(5.0), None));
+    assert_eq!(o.runs.read(ix(0), |r| r.times), (Some(5.0), None));
     assert_eq!(
         calls_of(&host, "printTaskTerminalOutput"),
         [json!({ "taskId": "a", "status": "success", "terminalOutput": "" })]
@@ -169,16 +171,14 @@ fn a_batch_task_s_report_sets_its_times_as_js_does() {
     let [ended] = calls_of(&host, "endTasks").try_into().unwrap();
     let end = o
         .runs
-        .get(ix(0))
-        .times
-        .1
+        .read(ix(0), |r| r.times.1)
         .expect("an end, stamped as it ended");
     assert!((before..=now_ms()).contains(&end));
     assert_eq!(
         ended["times"],
         json!([{ "taskId": "a", "startTime": 5.0, "endTime": end }])
     );
-    assert!(!o.runs.get(ix(0)).reported_times);
+    assert!(!o.runs.read(ix(0), |r| r.reported_times));
 }
 
 #[test]
@@ -285,7 +285,7 @@ fn a_grouped_batch_folds_its_workers_log_above_its_tasks_when_one_failed() {
         renders(&host),
         [render("batch exec 1"), render("batch exec 1:2")].concat()
     );
-    assert_eq!(o.runs.get(ix(1)).times, (Some(3.0), Some(4.0)));
+    assert_eq!(o.runs.read(ix(1), |r| r.times), (Some(3.0), Some(4.0)));
 }
 
 #[test]
@@ -349,7 +349,7 @@ fn a_batch_stopped_mid_run_stops_each_task_without_the_exit_error() {
     assert_eq!(results[0].terminal_output.as_deref(), Some(""));
     assert_eq!(
         (0..o.graph.len())
-            .filter(|&i| o.runs.get(ix(i)).stopped_at)
+            .filter(|&i| o.runs.read(ix(i), |r| r.stopped_at))
             .count(),
         1
     );

@@ -1,6 +1,7 @@
 //! Where each task is in its run, one record per task
 
 use super::*;
+use continuous::Readiness;
 use host::JsHandle;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,7 +30,7 @@ pub(super) struct ExitState {
 
 /// One task's run. Its facts overlap: a task skipped while its process is
 /// planned is both running and done
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(super) struct TaskRun {
     /// Its process runs on a worker here; whether a stop asked it to end
     pub(super) running: Option<bool>,
@@ -60,6 +61,12 @@ pub(super) struct TaskRun {
     /// A server another process runs that this thread watches; setting the
     /// flag stops the watch
     pub(super) shared: Option<Rc<Cell<bool>>>,
+    /// Its readiness check this start; a restart arms a new one
+    pub(super) readiness: Option<Readiness>,
+    /// Readiness failures whose completion is in flight; its exit waits for them
+    pub(super) readiness_failing: u32,
+    /// Why it failed its check, appended to its kept output
+    pub(super) readiness_failure: Option<String>,
 }
 
 /// Counts on a task's run until dropped
@@ -281,15 +288,5 @@ impl TaskRuns {
 
     pub(super) fn is_ending(&self, task: TaskIdx) -> bool {
         self.runs.borrow()[task].ending
-    }
-
-    #[cfg(test)]
-    pub(super) fn get(&self, task: TaskIdx) -> TaskRun {
-        self.runs.borrow()[task].clone()
-    }
-
-    #[cfg(test)]
-    pub(super) fn edit(&self, task: TaskIdx, edit: impl FnOnce(&mut TaskRun)) {
-        edit(&mut self.runs.borrow_mut()[task]);
     }
 }

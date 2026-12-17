@@ -54,16 +54,16 @@ impl ReadinessError {
     }
 }
 
-type Verdict = Option<Result<(), ReadinessError>>;
+pub(super) type Verdict = Option<Result<(), ReadinessError>>;
 
 /// `ReadinessState`: settles once, then a restart arms a new one
-struct Readiness {
-    settled: bool,
-    verdict: watch::Sender<Verdict>,
+pub(super) struct Readiness {
+    pub(super) settled: bool,
+    pub(super) verdict: watch::Sender<Verdict>,
     /// Aborts this process's row polls; JS aborts its own probe
-    aborted: Rc<Cell<bool>>,
+    pub(super) aborted: Rc<Cell<bool>>,
     /// Cancels the probe this thread runs
-    probe: Option<CancellationToken>,
+    pub(super) probe: Option<CancellationToken>,
 }
 
 /// What `ContinuousTasks` reads of the run's options
@@ -76,13 +76,8 @@ pub(super) struct ContinuousConfig {
 /// Owns the readiness of the continuous tasks this thread runs or waits on
 pub(super) struct ContinuousTasks {
     config: ContinuousConfig,
-    readiness: RefCell<HashMap<TaskIdx, Readiness>>,
     /// The probes this thread runs, which a stop waits for
     probe_runs: RefCell<Vec<SharedUnit>>,
-    /// A readiness failure's completion, awaited by the producer's exit
-    readiness_failures: RefCell<HashMap<TaskIdx, SharedUnit>>,
-    /// Why a producer failed its check, appended to its kept output
-    readiness_failure_reasons: RefCell<HashMap<TaskIdx, String>>,
     /// Producers whose hold was logged; each is logged once
     waiting_logged: RefCell<HashSet<String>>,
     pub(super) ready_urls: RefCell<HashMap<String, String>>,
@@ -97,10 +92,7 @@ impl ContinuousTasks {
     pub(super) fn new(config: ContinuousConfig, runs: Rc<TaskRuns>) -> Self {
         Self {
             config,
-            readiness: RefCell::default(),
             probe_runs: RefCell::default(),
-            readiness_failures: RefCell::default(),
-            readiness_failure_reasons: RefCell::default(),
             waiting_logged: RefCell::default(),
             ready_urls: RefCell::default(),
             readiness_settled: Cell::new(false),
