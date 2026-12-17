@@ -3027,6 +3027,96 @@ Circular file chain:
     expect(failures.length).toEqual(0);
   });
 
+  describe('ignoredCircularDependencies matching every pair of projects', () => {
+    const circularGraph: ProjectGraph = {
+      nodes: {
+        mylibName: {
+          name: 'mylibName',
+          type: 'lib',
+          data: {
+            root: 'libs/mylib',
+            tags: [],
+            implicitDependencies: [],
+            targets: {},
+          },
+        },
+        anotherlibName: {
+          name: 'anotherlibName',
+          type: 'lib',
+          data: {
+            root: 'libs/anotherlib',
+            tags: [],
+            implicitDependencies: [],
+            targets: {},
+          },
+        },
+        badcirclelibName: {
+          name: 'badcirclelibName',
+          type: 'lib',
+          data: {
+            root: 'libs/badcirclelib',
+            tags: [],
+            implicitDependencies: [],
+            targets: {},
+          },
+        },
+      },
+      dependencies: {
+        mylibName: [
+          {
+            source: 'mylibName',
+            target: 'badcirclelibName',
+            type: DependencyType.static,
+          },
+        ],
+        badcirclelibName: [
+          {
+            source: 'badcirclelibName',
+            target: 'anotherlibName',
+            type: DependencyType.static,
+          },
+        ],
+        anotherlibName: [
+          {
+            source: 'anotherlibName',
+            target: 'mylibName',
+            type: DependencyType.static,
+          },
+        ],
+      },
+    };
+    const circularFileMap: ProjectFileMap = {
+      mylibName: [createFile(`libs/mylib/src/main.ts`, ['badcirclelibName'])],
+      anotherlibName: [
+        createFile(`libs/anotherlib/src/main.ts`, ['mylibName']),
+      ],
+      badcirclelibName: [
+        createFile(`libs/badcirclelib/src/main.ts`, ['anotherlibName']),
+      ],
+    };
+    const lintMyLib = (ignoredCircularDependencies: Array<[string, string]>) =>
+      runRule(
+        { ignoredCircularDependencies },
+        `${process.cwd()}/proj/libs/mylib/src/main.ts`,
+        `import '@mycompany/badcirclelib';`,
+        circularGraph,
+        circularFileMap
+      );
+
+    it('should not error when circular dependency detected', () => {
+      expect(lintMyLib([['*', '*']])).toEqual([]);
+    });
+
+    it('should still check circular dependencies for other options on the same project graph', () => {
+      expect(lintMyLib([['*', '*']])).toEqual([]);
+      expect(lintMyLib([]).map((failure) => failure.message)).toEqual([
+        expect.stringContaining(
+          'Circular dependency between "mylibName" and "badcirclelibName" detected'
+        ),
+      ]);
+    });
+  });
+
   describe('buildable library imports', () => {
     it('should ignore the buildable library verification if the enforceBuildableLibDependency is set to false', () => {
       const failures = runRule(
