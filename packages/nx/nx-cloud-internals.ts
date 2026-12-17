@@ -15,10 +15,12 @@ export {
 //   2: edges are objects (`{ id, waitFor?, inputs? }`)
 export const TASK_GRAPH_FORMAT = 2;
 
-// What an unset `ultracache.includeUnstableFiles` means. An nx that exports
-// it matches recorded reads against tracked files only for a target that
-// sets the option to `false`.
+// The fallback when neither the target nor the recording sets the option.
 export const ULTRACACHE_INCLUDES_UNSTABLE_FILES_BY_DEFAULT = true;
+
+// Both manifest tasks and JSON entries can supply `includeUnstableFiles`.
+// The runner's task graph continues to carry only the Nx target settings.
+export const ULTRACACHE_SUPPORTS_RECORDED_INCLUDE_UNSTABLE_FILES = true;
 
 // A task hashed from its Ultracache configuration also hashes its project's
 // folder state when the configurations ask for it: `hashFolderState`

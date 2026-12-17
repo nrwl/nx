@@ -11,11 +11,9 @@ import {
   type UltracacheConfigurations,
 } from '../../native';
 import {
-  applyUltracacheTaskDefaults,
   buildUltracacheOverrides,
   ultracacheEligibilityOptions,
 } from '../../ultracache/overrides';
-import type { UltracacheTaskDefaults } from '../../ultracache/fetch';
 import {
   configurationsOf,
   type UltracacheConfigurationOutcome,
@@ -35,8 +33,6 @@ import {
   readProjectsConfigurationFromProjectGraph,
 } from '../project-graph';
 import { getFileMap } from '../build-project-graph';
-import { createProjectRootMappings } from '../utils/find-project-for-path';
-import { getNxWorkspaceFilesFromContext } from '../../utils/workspace-context';
 import {
   calculateFileChanges,
   FileChange,
@@ -163,8 +159,9 @@ export interface AffectedTasksRequest {
  * Selects the tasks a change reaches, rather than the projects that own a
  * changed file.
  *
- * The daemon normally selects when enabled, so its planner can reuse the
- * plans for hashing. A process-local Cloud resolver keeps selection here.
+ * With the daemon on, the daemon selects: it hashes the run's tasks, so its
+ * planner is the one that remembers the plans. It returns the graph it selected
+ * against, which the command must run with.
  */
 export async function computeAffectedTasks(
   opts: ComputeAffectedTasksOptions
@@ -192,11 +189,7 @@ export async function computeAffectedTasks(
     };
   }
 
-  // A Cloud resolver is local to this invocation. If CI has forced the
-  // daemon on, select here and send only the resulting tasks for hashing.
-  const taskDefaults = opts.ultracacheConfigurationOutcome?.taskDefaults;
-  const useDaemon = !isOnDaemon() && daemonClient.enabled();
-  if (useDaemon && !taskDefaults) {
+  if (!isOnDaemon() && daemonClient.enabled()) {
     try {
       const selection = await daemonClient.selectAffectedTasks(request);
       return {
@@ -222,16 +215,6 @@ export async function computeAffectedTasks(
   const projectGraph =
     opts.projectGraph ?? (await createProjectGraphAsync({ exitOnError: true }));
   const planningContext = createTaskPlanningContext(projectGraph, opts.nxJson);
-  let projectFiles = getFileMap().rustReferences?.projectFiles;
-  if (useDaemon && taskDefaults && ultracacheConfigurations && !projectFiles) {
-    // A graph from the daemon has no local file map for the folder-state check.
-    const { externalReferences } = await getNxWorkspaceFilesFromContext(
-      workspaceRoot,
-      Object.fromEntries(createProjectRootMappings(projectGraph.nodes)),
-      false
-    );
-    projectFiles = externalReferences?.projectFiles;
-  }
   const selection = await selectAffectedTasks(
     projectGraph,
     opts.nxJson,
@@ -241,8 +224,7 @@ export async function computeAffectedTasks(
       touchedFiles: opts.touchedFiles,
       packageJson: opts.packageJson,
       ultracacheConfigurations,
-      taskDefaults,
-      projectFiles,
+      projectFiles: getFileMap().rustReferences?.projectFiles,
     }
   );
   return {
@@ -291,13 +273,11 @@ async function matchAffectedTasks(
     ),
     packageJson,
     ultracacheConfigurations,
-    taskDefaults,
     projectFiles,
   }: {
     touchedFiles?: FileChange[];
     packageJson?: any;
     ultracacheConfigurations?: UltracacheConfigurations;
-    taskDefaults?: UltracacheTaskDefaults;
     /** Each project's files in the file map the hash reads, for the folder-state check. */
     projectFiles?: ExternalObject<Record<string, FileData[]>>;
   } = {}
@@ -351,7 +331,6 @@ async function matchAffectedTasks(
       // Dependencies carry a change even when they won't run; `keep` drops them.
       false
     );
-  applyUltracacheTaskDefaults(taskGraph, taskDefaults);
   const taskIds = Object.keys(taskGraph.tasks);
   const plans = ultracacheConfigurations
     ? planningContext.planner.getPlansReference(
@@ -449,35 +428,6 @@ async function matchAffectedTasks(
     ).used.filter((id) => runnable.has(id) && !kept.has(id));
   }
 
-  let runGraph = filterTaskGraphToSelection(
-    projectGraph,
-    taskGraph,
-    dependencyOverrides,
-    initial,
-    new Set(keep)
-  );
-  if (!runGraph) {
-    // When edges disagree on overrides, rebuild from the owning projects
-    // but retain the same Ultracache settings selection planned with.
-    runGraph = pruneToSelectedTasks(
-      createTaskGraph(
-        projectGraph,
-        request.extraTargetDependencies,
-        [...owning],
-        targets,
-        request.configuration,
-        request.overrides,
-        request.excludeTaskDependencies
-      ),
-      keep
-    );
-    if (taskDefaults) {
-      for (const task of Object.values(runGraph.tasks)) {
-        task.ultracache = taskGraph.tasks[task.id].ultracache;
-      }
-    }
-  }
-
   return {
     affectedTaskIds: new Set(selection.affected),
     taskGraph,
@@ -494,7 +444,28 @@ async function matchAffectedTasks(
       requested: requestedTasks(taskIds, taskGraph, targets, options),
     },
     taskSelection: {
-      taskGraph: runGraph,
+      // Edges that disagree on a dependency's overrides leave it to a build
+      // from the owning projects, which settles them the way the run always has.
+      taskGraph:
+        filterTaskGraphToSelection(
+          projectGraph,
+          taskGraph,
+          dependencyOverrides,
+          initial,
+          new Set(keep)
+        ) ??
+        pruneToSelectedTasks(
+          createTaskGraph(
+            projectGraph,
+            request.extraTargetDependencies,
+            [...owning],
+            targets,
+            request.configuration,
+            request.overrides,
+            request.excludeTaskDependencies
+          ),
+          keep
+        ),
       initiatingTaskIds: keep.filter((id) => initial.has(id)),
       taskIds: keep,
       ultracacheSkippedTaskIds,

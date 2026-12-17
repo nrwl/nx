@@ -22,22 +22,16 @@ import {
 } from './config';
 import {
   fetchUltracacheConfigurations,
-  loadCloudClient,
   type ReadUltracacheConfigurationsResult,
-  type UltracacheTaskDefaults,
 } from './fetch';
 
 /**
  * What resolving this run's Ultracache configurations came to. Only an
  * outcome that resolved carries them.
  */
-export type UltracacheConfigurationOutcome = (
+export type UltracacheConfigurationOutcome =
   | { status: 'fetched' | 'cached'; configurations: UltracacheConfigurations }
-  | { status: 'skipped'; reason: string; message: string }
-) & {
-  /** Stays in the command process, even when the daemon hashes the tasks. */
-  taskDefaults?: UltracacheTaskDefaults;
-};
+  | { status: 'skipped'; reason: string; message: string };
 
 export function skippedUltracacheOutcome(
   reason: string,
@@ -132,27 +126,6 @@ export async function loadUltracacheConfigurationsForRun(
   if (!isUltracacheConfigurationFetchEnabled(nxJson, runnerOptions, env)) {
     return null;
   }
-  // The defaults can change while HEAD's recordings stay cached. Read them
-  // even on a first run, sharing the client with a fetch on a cache miss.
-  const client = loadCloudClient(runnerOptions);
-  const [outcome, taskDefaults] = await Promise.all([
-    loadConfigurationsForHead(runnerOptions, client),
-    client
-      .then((c) => c?.readUltracacheTaskDefaults?.({ workspaceRoot }))
-      .catch((e) => {
-        logger.verbose(
-          `Skipping Nx Cloud Ultracache task defaults: ${errorMessage(e)}`
-        );
-        return undefined;
-      }),
-  ]);
-  return taskDefaults ? { ...outcome, taskDefaults } : outcome;
-}
-
-async function loadConfigurationsForHead(
-  runnerOptions: UltracacheCloudOptions,
-  client: ReturnType<typeof loadCloudClient>
-): Promise<UltracacheConfigurationOutcome> {
   const head = getLatestCommitSha();
   if (!head) {
     return reportUltracacheConfigurationResolution(
@@ -180,10 +153,7 @@ async function loadConfigurationsForHead(
         if (stored) {
           return stored;
         }
-        const result = await fetchUltracacheConfigurations(
-          runnerOptions,
-          client
-        );
+        const result = await fetchUltracacheConfigurations(runnerOptions);
         return reportUltracacheConfigurationResolution({
           status: 'fetched',
           configurations:

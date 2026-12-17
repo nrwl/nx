@@ -10,7 +10,7 @@ use rusqlite::{params, types::Value};
 use tracing::debug;
 
 use super::configurations::EntryCache;
-use super::set::{CompactSet, LegacyEntry};
+use super::set::{CompactSet, LegacyEntry, TaskEntry};
 use super::{
     UltracacheConfigurationImportOptions, UltracacheConfigurationResolution,
     UltracacheConfigurations, files,
@@ -58,7 +58,7 @@ impl UltracacheConfigurationStore {
             serde_json::from_str(&options.configurations_json).map_err(invalid_response)?;
         let mut set = CompactSet::default();
         for (id, entry) in entries {
-            set.add_legacy(id, entry.inputs);
+            set.add_legacy(id, entry.inputs, entry.include_unstable_files);
         }
         set.hash_folder_state = options.hash_folder_state.unwrap_or(false);
         self.publish(options.requested_commit, set, None)
@@ -70,7 +70,7 @@ impl UltracacheConfigurationStore {
         &self,
         requested_commit: String,
         #[napi(
-            ts_arg_type = "Readonly<Record<string, { commit: string; inputs: readonly string[] }>>"
+            ts_arg_type = "Readonly<Record<string, { commit: string; inputs: readonly string[]; includeUnstableFiles?: boolean }>>"
         )]
         configurations: Object<'_>,
     ) -> napi::Result<UltracacheConfigurations, String> {
@@ -94,7 +94,10 @@ impl UltracacheConfigurationStore {
                 .get::<Vec<String>>("inputs")
                 .map_err(invalid_response)?
                 .ok_or_else(|| invalid_response("missing inputs"))?;
-            set.add_legacy(id, inputs);
+            let include_unstable_files = entry
+                .get::<bool>("includeUnstableFiles")
+                .map_err(invalid_response)?;
+            set.add_legacy(id, inputs, include_unstable_files);
         }
         self.publish(requested_commit, set, None)
     }
@@ -154,6 +157,7 @@ CREATE TABLE IF NOT EXISTS io_snapshot_compact_versions (
 );
 CREATE TABLE IF NOT EXISTS io_snapshot_compact_tasks (
     version INTEGER NOT NULL, task_id TEXT NOT NULL, artifact INTEGER NOT NULL,
+    include_unstable_files INTEGER,
     PRIMARY KEY (version, task_id)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS io_snapshot_compact_artifacts (
@@ -263,9 +267,9 @@ impl UltracacheConfigurationStore {
                 let bytes: Vec<u8> = inputs.iter().flat_map(|id| id.to_le_bytes()).collect();
                 artifacts.execute(params![version, id, bytes])?;
             }
-            let mut insert_task = conn.prepare("INSERT INTO io_snapshot_compact_tasks VALUES (?1, ?2, ?3)")?;
-            for (task, artifact) in &set.tasks {
-                insert_task.execute(params![version, task, artifact])?;
+            let mut insert_task = conn.prepare("INSERT INTO io_snapshot_compact_tasks VALUES (?1, ?2, ?3, ?4)")?;
+            for (task, entry) in &set.tasks {
+                insert_task.execute(params![version, task, entry.inputs, entry.include_unstable_files])?;
             }
             if set.hash_folder_state {
                 conn.execute(
@@ -363,22 +367,28 @@ impl UltracacheConfigurationStore {
                         index
                     })
                     .collect();
-                lists.push((id, inputs));
+                lists.push(((id, entry.include_unstable_files), inputs));
             }
             let ranks = text_ranks(&cache.globs, &lists);
-            for (id, mut inputs) in lists {
+            for ((id, include_unstable_files), mut inputs) in lists {
                 inputs.sort_unstable_by_key(|&glob| ranks[glob as usize]);
                 inputs.dedup();
-                cache.tasks.insert(id, Some(inputs.into()));
+                cache.tasks.insert(
+                    id,
+                    Some(TaskEntry {
+                        inputs: inputs.into(),
+                        include_unstable_files,
+                    }),
+                );
             }
             return Ok(());
         };
-        let tasks: Vec<(String, u32)> = self.db.lock().unwrap().query_map(
-            "SELECT task_id, artifact FROM io_snapshot_compact_tasks WHERE version = ?1 AND task_id IN rarray(?2)",
-            (version, ids), |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let tasks: Vec<(String, u32, Option<bool>)> = self.db.lock().unwrap().query_map(
+            "SELECT task_id, artifact, include_unstable_files FROM io_snapshot_compact_tasks WHERE version = ?1 AND task_id IN rarray(?2)",
+            (version, ids), |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
         let needed: HashSet<u32> = tasks
             .iter()
-            .map(|(_, id)| *id)
+            .map(|(_, id, _)| *id)
             .filter(|id| !cache.artifacts.contains_key(id))
             .collect();
         if !needed.is_empty() {
@@ -432,10 +442,14 @@ impl UltracacheConfigurationStore {
                 .collect();
             cache.artifacts.extend(lists);
         }
-        for (id, artifact) in tasks {
-            cache
-                .tasks
-                .insert(id, Some(cache.artifacts[&artifact].clone()));
+        for (id, artifact, include_unstable_files) in tasks {
+            cache.tasks.insert(
+                id,
+                Some(TaskEntry {
+                    inputs: cache.artifacts[&artifact].clone(),
+                    include_unstable_files,
+                }),
+            );
         }
         Ok(())
     }

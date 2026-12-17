@@ -12,6 +12,14 @@ pub(crate) type SharedInputs = Arc<[Arc<str>]>;
 /// A task's inputs as indices into its handle's globs, in glob-text order.
 pub(crate) type InputIds = Arc<[u32]>;
 
+/// A recording refers to a shared artifact at import and its input list on read.
+/// Two tasks sharing those inputs can have different defaults.
+#[derive(Clone)]
+pub(crate) struct TaskEntry<T> {
+    pub inputs: T,
+    pub include_unstable_files: Option<bool>,
+}
+
 /// The original Nx Cloud object and the JSON row written by older Nx versions.
 /// Only observed reads participate in hashing.
 #[cfg(not(target_arch = "wasm32"))]
@@ -20,6 +28,8 @@ pub(super) struct LegacyEntry {
     #[serde(rename = "commit")]
     pub _commit: String,
     pub inputs: Vec<String>,
+    #[serde(rename = "includeUnstableFiles")]
+    pub include_unstable_files: Option<bool>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -28,7 +38,7 @@ pub(super) struct CompactSet {
     pub globs: Vec<Arc<str>>,
     glob_ids: HashMap<Arc<str>, u32>,
     pub inputs: HashMap<Vec<u32>, u32>,
-    pub tasks: HashMap<String, u32>,
+    pub tasks: HashMap<String, TaskEntry<u32>>,
     /// The manifest's `hashFolderState`.
     pub hash_folder_state: bool,
 }
@@ -53,12 +63,23 @@ impl CompactSet {
         *self.inputs.entry(ids).or_insert(next)
     }
 
-    pub fn add_legacy(&mut self, task_id: String, inputs: Vec<String>) {
+    pub fn add_legacy(
+        &mut self,
+        task_id: String,
+        inputs: Vec<String>,
+        include_unstable_files: Option<bool>,
+    ) {
         let ids = inputs
             .into_iter()
             .map(|glob| self.intern_glob(glob))
             .collect();
         let artifact = self.intern_inputs(ids);
-        self.tasks.insert(task_id, artifact);
+        self.tasks.insert(
+            task_id,
+            TaskEntry {
+                inputs: artifact,
+                include_unstable_files,
+            },
+        );
     }
 }

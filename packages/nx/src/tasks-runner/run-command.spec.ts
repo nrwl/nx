@@ -272,12 +272,14 @@ describe('selectTasksForProjects', () => {
   });
 
   it.each([
-    { includeUnstableFiles: false, recorded: false, deferred: false },
-    { includeUnstableFiles: false, recorded: true, deferred: false },
-    { includeUnstableFiles: true, recorded: true, deferred: true },
+    { recorded: undefined, override: undefined, deferred: false },
+    { recorded: false, override: undefined, deferred: false },
+    { recorded: true, override: undefined, deferred: true },
+    { recorded: true, override: false, deferred: false },
+    { recorded: false, override: true, deferred: true },
   ])(
-    'applies Cloud defaults before upfront hashing and distribution (%o)',
-    async ({ includeUnstableFiles, recorded, deferred }) => {
+    'uses the recording for deferral and sends only target settings to the runner (%o)',
+    async ({ recorded, override, deferred }) => {
       const fs = new TempFs('run-ultracache');
       const db = connectToNxDb(fs.tempDir, 'ultracache');
       // The runner shell loads through Node require, outside the Vitest module graph.
@@ -290,6 +292,11 @@ describe('selectTasksForProjects', () => {
       shell.exports = { nxCloudTasksRunnerShell: runner };
       try {
         const graph = structuredClone(projectGraph);
+        if (override !== undefined) {
+          graph.nodes.app.data.targets.build.ultracache = {
+            includeUnstableFiles: override,
+          };
+        }
         graph.nodes.lib.data.targets.build.outputs = [
           '{workspaceRoot}/dist/lib',
         ];
@@ -303,25 +310,26 @@ describe('selectTasksForProjects', () => {
           false
         );
         const commit = 'a'.repeat(40);
-        const taskDefaults = () => ({ includeUnstableFiles });
         const load = vi
           .spyOn(store, 'loadUltracacheConfigurationsForRun')
           .mockResolvedValue(
-            recorded
+            recorded !== undefined
               ? {
                   status: 'cached',
                   configurations: new UltracacheConfigurationStore(
                     db
                   ).importEntries(commit, {
-                    'app:build': { commit, inputs: ['dist/lib/index.js'] },
+                    'app:build': {
+                      commit,
+                      inputs: ['dist/lib/index.js'],
+                      includeUnstableFiles: recorded,
+                    },
                   }),
-                  taskDefaults,
                 }
               : {
                   status: 'skipped',
                   reason: 'no-configurations',
                   message: 'first run',
-                  taskDefaults,
                 }
           );
         vi.spyOn(hashing, 'getTaskDetails').mockReturnValue(null);
@@ -355,7 +363,11 @@ describe('selectTasksForProjects', () => {
           new Set(deferred ? ['app:build'] : [])
         );
         for (const task of tasks) {
-          expect(task.ultracache).toEqual({ includeUnstableFiles });
+          expect(task.ultracache).toEqual(
+            task.id === 'app:build' && override !== undefined
+              ? { includeUnstableFiles: override }
+              : undefined
+          );
           expect(context?.taskGraph?.tasks[task.id]).toBe(task);
         }
       } finally {

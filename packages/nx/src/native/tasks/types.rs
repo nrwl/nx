@@ -84,7 +84,8 @@ pub struct TaskUltracacheSettings {
     /// pattern to a directory instead of leading with `**`.
     pub ignore_writes: Option<Vec<String>>,
     /// Hash recorded reads of unstable files too: those `.gitignore` or
-    /// `.nxignore` exclude, such as dependency outputs. Defaults to `true`.
+    /// `.nxignore` exclude, such as dependency outputs. Defaults to the
+    /// recording's setting, or `true` when the recording omits it.
     pub include_unstable_files: Option<bool>,
     /// Never hash the folder state of the task's project beside its
     /// Ultracache configuration, even when Nx Cloud asks for it. For projects

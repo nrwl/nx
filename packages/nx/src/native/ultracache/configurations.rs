@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use super::UltracacheConfigurationResolution;
-use super::set::InputIds;
+use super::set::{InputIds, TaskEntry};
 
 /// One pinned version of a commit's configurations. Reads and caches only the
 /// requested tasks, their distinct input lists, and the globs those lists use.
@@ -22,7 +22,7 @@ pub struct UltracacheConfigurations {
 
 #[derive(Default)]
 pub(super) struct EntryCache {
-    pub tasks: HashMap<String, Option<InputIds>>,
+    pub tasks: HashMap<String, Option<TaskEntry<InputIds>>>,
     #[cfg(not(target_arch = "wasm32"))]
     pub artifacts: HashMap<u32, InputIds>,
     /// Append-only, so the indices input lists hold stay valid.
@@ -38,7 +38,7 @@ pub(super) struct EntryCache {
 #[derive(Default)]
 pub(crate) struct Entries {
     pub globs: Arc<Vec<Arc<str>>>,
-    pub tasks: HashMap<String, InputIds>,
+    pub tasks: HashMap<String, TaskEntry<InputIds>>,
 }
 
 impl UltracacheConfigurations {
@@ -114,7 +114,7 @@ impl UltracacheConfigurations {
                         .tasks
                         .get(*id)?
                         .as_ref()
-                        .map(|inputs| ((*id).to_string(), inputs.clone()))
+                        .map(|entry| ((*id).to_string(), entry.clone()))
                 })
                 .collect(),
             globs: cache.globs.clone(),

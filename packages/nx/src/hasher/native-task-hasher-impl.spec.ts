@@ -2004,21 +2004,26 @@ describe('native task hasher', () => {
     closeDbConnection(configurationDb);
   });
 
-  it('does not reuse upfront plans when a new run changes the unstable file default for the same recording', async () => {
+  it('invalidates upfront plans for a new recording or an explicit override of its unstable file setting', async () => {
     const { taskGraph, impl } = await upfrontFixture();
     const task = taskGraph.tasks['child:compile'];
+    delete task.ultracache;
     const db = connectToNxDb(
       join(tempFs.tempDir, 'ultracache-defaults-db'),
       'ultracache'
     );
     try {
       const commit = 'a'.repeat(40);
-      const configurations = new UltracacheConfigurationStore(db).importEntries(
-        commit,
-        {
-          [task.id]: { commit, inputs: ['libs/child/src/index.ts'] },
-        }
-      );
+      const store = new UltracacheConfigurationStore(db);
+      const record = (includeUnstableFiles: boolean) =>
+        store.importEntries(commit, {
+          [task.id]: {
+            commit,
+            inputs: ['libs/child/src/index.ts'],
+            includeUnstableFiles,
+          },
+        });
+      const configurations = record(false);
       const upfront = await impl.hashTasksUpfront(
         [task],
         taskGraph,
@@ -2027,6 +2032,16 @@ describe('native task hasher', () => {
         true,
         configurations
       );
+      const latest = record(true);
+      const rehashed = await impl.hashTask(
+        task,
+        taskGraph,
+        {},
+        tempFs.tempDir,
+        true,
+        latest
+      );
+      expect(rehashed.value).not.toBe(upfront[task.id].value);
       const next = structuredClone(taskGraph);
       next.tasks[task.id].ultracache = { includeUnstableFiles: true };
       const hash = await impl.hashTask(
@@ -2037,7 +2052,20 @@ describe('native task hasher', () => {
         true,
         configurations
       );
-      expect(hash.value).not.toBe(upfront[task.id].value);
+      expect(hash.value).toBe(rehashed.value);
+      const pinned = store.getVersion(
+        commit,
+        configurations.resolution.fetchedAt
+      );
+      const original = await impl.hashTask(
+        task,
+        taskGraph,
+        {},
+        tempFs.tempDir,
+        true,
+        pinned
+      );
+      expect(original.value).toBe(upfront[task.id].value);
     } finally {
       closeDbConnection(db);
     }

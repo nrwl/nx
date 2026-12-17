@@ -929,23 +929,26 @@ describe('selection with Ultracache configurations', () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  it('uses the Cloud default before planning with cached recordings and keeps it for the run', async () => {
+  it('uses a cached recording for selection without copying its default to the task', async () => {
     const db = connectToNxDb(dir, 'ultracache');
     try {
       const commit = 'a'.repeat(40);
-      const configurations = new UltracacheConfigurationStore(db).importEntries(
-        commit,
-        {
-          'lib:test': { commit, inputs: ['packages/nx/src/index.ts'] },
-        }
-      );
+      const store = new UltracacheConfigurationStore(db);
+      const record = (includeUnstableFiles: boolean) =>
+        store.importEntries(commit, {
+          'lib:test': {
+            commit,
+            inputs: ['packages/nx/src/index.ts'],
+            includeUnstableFiles,
+          },
+        });
       const projectGraph = graph();
       // The declared includeIgnored fileset survives when recorded reads cover tracked files alone.
       const target = projectGraph.nodes.lib.data.targets!.test;
       target.inputs = [
         { fileset: '{workspaceRoot}/dist/lib/**', includeIgnored: true },
       ];
-      const select = (includeUnstableFiles: boolean) =>
+      const select = () =>
         computeAffectedTasks({
           projectGraph,
           nxJson: { namedInputs: { production: ['{projectRoot}/src/**/*'] } },
@@ -958,17 +961,18 @@ describe('selection with Ultracache configurations', () => {
           ],
           ultracacheConfigurationOutcome: {
             status: 'cached',
-            configurations,
-            taskDefaults: () => ({ includeUnstableFiles }),
+            configurations: store.get(commit)!,
           },
         });
 
-      const selected = await select(false);
+      record(false);
+      const selected = await select();
       expect([...selected.affectedTaskIds]).toEqual(['lib:test']);
       expect(
         selected.taskSelection.taskGraph.tasks['lib:test'].ultracache
-      ).toEqual({ includeUnstableFiles: false });
-      expect([...(await select(true)).affectedTaskIds]).toEqual([]);
+      ).toBeUndefined();
+      record(true);
+      expect([...(await select()).affectedTaskIds]).toEqual([]);
       expect(target.ultracache).toBeUndefined();
     } finally {
       closeDbConnection(db);
@@ -1218,36 +1222,6 @@ describe('tasks with a custom hasher', () => {
 
 describe('computeAffectedTasks with the daemon on', () => {
   beforeEach(() => vi.clearAllMocks());
-
-  it('keeps a first run resolver local and puts only the resolved settings on the task graph', async () => {
-    daemon.enabled.mockReturnValueOnce(true);
-    const taskDefaults = vi.fn(() => ({ includeUnstableFiles: false }));
-    const { taskGraph, taskSelection } = await computeAffectedTasks({
-      projectGraph: graph(),
-      nxJson: { namedInputs: { production: ['{projectRoot}/src/**/*'] } },
-      targets: ['test'],
-      touchedFiles: [
-        {
-          file: 'packages/nx/src/index.ts',
-          getChanges: () => [new WholeFileChange()],
-        },
-      ],
-      ultracacheConfigurationOutcome: {
-        status: 'skipped',
-        reason: 'no-configurations',
-        message: 'first run',
-        taskDefaults,
-      },
-    });
-    expect(daemon.selectAffectedTasks).not.toHaveBeenCalled();
-    expect(taskDefaults).toHaveBeenCalledTimes(2);
-    expect(taskGraph.tasks['lib:test'].ultracache).toEqual({
-      includeUnstableFiles: false,
-    });
-    expect(
-      structuredClone(taskSelection.taskGraph).tasks['lib:test'].ultracache
-    ).toEqual({ includeUnstableFiles: false });
-  });
 
   // The daemon resolves the same stored version, so it selects as the run hashes.
   it('sends the configurations version and keeps the loaded configurations for the run', async () => {

@@ -1,4 +1,3 @@
-import type { TaskTarget } from '../config/task-graph';
 import { findAncestorNodeModules } from '../nx-cloud/resolution-helpers';
 import {
   verifyOrUpdateNxCloudClient,
@@ -8,10 +7,6 @@ import { workspaceRoot } from '../utils/workspace-root';
 import type { UltracacheCloudOptions } from './config';
 
 const READ_TIMEOUT_MS = 10_000;
-
-export type UltracacheTaskDefaults = (
-  target: TaskTarget
-) => { includeUnstableFiles: boolean } | undefined;
 
 /** The Nx Cloud client's `readUltracacheConfigurations` contract, as far as nx uses it. */
 export interface ReadUltracacheConfigurationsOptions {
@@ -24,6 +19,7 @@ export interface ReadUltracacheConfiguration {
   commit: string;
   inputs: readonly string[];
   outputs: readonly string[];
+  includeUnstableFiles?: boolean;
 }
 
 export interface ReadUltracacheConfigurationsResult {
@@ -43,13 +39,12 @@ export interface ReadUltracacheConfigurationFilesResult {
  * `NO_CONFIGURATIONS`.
  */
 export async function fetchUltracacheConfigurations(
-  runnerOptions: UltracacheCloudOptions,
-  clientPromise = loadCloudClient(runnerOptions)
+  runnerOptions: UltracacheCloudOptions
 ): Promise<
   | ReadUltracacheConfigurationsResult
   | { files: ReadUltracacheConfigurationFilesResult }
 > {
-  const client = await clientPromise.catch((e) => {
+  const client = await loadCloudClient(runnerOptions).catch((e) => {
     throw codedError(
       'NO_CLOUD_CLIENT',
       e instanceof Error ? e.message : String(e)

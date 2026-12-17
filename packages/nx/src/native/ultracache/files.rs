@@ -13,7 +13,7 @@ use serde::de::{Error, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::set::CompactSet;
+use super::set::{CompactSet, TaskEntry};
 
 // The bundle budget covers the manifest, objects and dictionary pages on disk.
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
@@ -72,6 +72,7 @@ struct Task {
     #[serde(rename = "project")]
     _project: String,
     artifact_id: String,
+    include_unstable_files: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -473,8 +474,13 @@ fn read_objects(file: &ManifestFile, dir: &Path) -> Result<CompactSet> {
         artifact_ids.insert(*sha, set.intern_inputs(symbols));
     }
     for (task_id, task) in &manifest.tasks {
-        set.tasks
-            .insert(task_id.clone(), artifact_ids[task.artifact_id.as_str()]);
+        set.tasks.insert(
+            task_id.clone(),
+            TaskEntry {
+                inputs: artifact_ids[task.artifact_id.as_str()],
+                include_unstable_files: task.include_unstable_files,
+            },
+        );
     }
     Ok(set)
 }

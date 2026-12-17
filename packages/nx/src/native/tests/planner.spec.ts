@@ -2314,6 +2314,7 @@ describe('task planner', () => {
         {
           inputs?: string[];
           outputs?: string[];
+          includeUnstableFiles?: boolean;
         }
       >
     ) {
@@ -2328,6 +2329,7 @@ describe('task planner', () => {
                 commit,
                 inputs: e.inputs ?? [],
                 outputs: e.outputs ?? [],
+                includeUnstableFiles: e.includeUnstableFiles,
               },
             ])
           )
@@ -2339,9 +2341,8 @@ describe('task planner', () => {
     it('keeps task hashes, exclusions, diagnostics and deferral identical across import formats', async () => {
       const { planner, taskGraph, projectGraph } = fixture();
       // The files are written after the file map is built, so read the disk.
-      taskGraph.tasks['parent:build'].ultracache = {
-        includeUnstableFiles: true,
-      };
+      delete taskGraph.tasks['parent:build'].ultracache;
+      delete taskGraph.tasks['child:build'].ultracache;
       const taskIds = ['parent:build', 'child:build'];
       const parent = {
         inputs: [
@@ -2356,7 +2357,10 @@ describe('task planner', () => {
         inputs: ['libs/child/fileb.ts'],
         outputs: ['dist/libs/child/report.json'],
       };
-      const configs = { 'parent:build': parent, 'child:build': child };
+      const configs = {
+        'parent:build': { ...parent, includeUnstableFiles: true },
+        'child:build': { ...child, includeUnstableFiles: false },
+      };
       const sha = (bytes: string) =>
         createHash('sha256').update(bytes).digest('hex');
       const writeObject = (value: unknown) => {
@@ -2386,11 +2390,13 @@ describe('task planner', () => {
               commit: 'ancestor',
               project: 'parent',
               artifactId: parentId,
+              includeUnstableFiles: true,
             },
             'child:build': {
               commit: 'head',
               project: 'child',
               artifactId: v2.id,
+              includeUnstableFiles: false,
             },
           },
           artifacts: {
@@ -2445,6 +2451,9 @@ describe('task planner', () => {
           true
         );
       const expected = hash(legacy);
+      expect(expected['child:build'].inputs.files).not.toContain(
+        'libs/child/fileb.ts'
+      );
       expect(expected['parent:build'].inputs.files).toContain(
         'libs/parent/src/file.ts'
       );
@@ -3043,6 +3052,27 @@ describe('task planner', () => {
       expect(markerWith({ includeUnstableFiles: true })).toBe(none);
       expect(markerWith({ includeUnstableFiles: false })).not.toBe(none);
     });
+
+    it.each([false, true])(
+      'uses the effective includeUnstableFiles value in the hash marker (recorded %s)',
+      (recorded) => {
+        const { planner, taskGraph } = fixture();
+        const id = 'parent:build';
+        const configurations = configurationsFor({
+          [id]: { includeUnstableFiles: recorded },
+        });
+        const marker = (override?: boolean) => {
+          taskGraph.tasks[id].ultracache = { includeUnstableFiles: override };
+          return planner
+            .getPlans([id], taskGraph, configurations)
+            [id].find((entry) => entry.startsWith('io-snapshot:'));
+        };
+        const inherited = marker();
+        expect(inherited).toBeDefined();
+        expect(marker(recorded)).toBe(inherited);
+        expect(marker(!recorded)).not.toBe(inherited);
+      }
+    );
 
     it("leaves a task that read a producer's outputs undeferred when the target excludes unstable files", () => {
       const { taskGraph } = fixture();

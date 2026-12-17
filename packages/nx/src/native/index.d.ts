@@ -473,7 +473,7 @@ export declare class UltracacheConfigurationStore {
   /** Compatibility with consumers of the original native JSON importer. */
   import(options: UltracacheConfigurationImportOptions): UltracacheConfigurations
   /** Imports the older Cloud API one JS property at a time. */
-  importEntries(requestedCommit: string, configurations: Readonly<Record<string, { commit: string; inputs: readonly string[] }>>): UltracacheConfigurations
+  importEntries(requestedCommit: string, configurations: Readonly<Record<string, { commit: string; inputs: readonly string[]; includeUnstableFiles?: boolean }>>): UltracacheConfigurations
   /**
    * Verifies and imports the immutable manifest and its referenced objects,
    * unless `get` already returns the set this manifest stored.
@@ -1942,7 +1942,8 @@ export interface TaskUltracacheSettings {
   ignoreWrites?: Array<string>
   /**
    * Hash recorded reads of unstable files too: those `.gitignore` or
-   * `.nxignore` exclude, such as dependency outputs. Defaults to `true`.
+   * `.nxignore` exclude, such as dependency outputs. Defaults to the
+   * recording's setting, or `true` when the recording omits it.
    */
   includeUnstableFiles?: boolean
   /**
@@ -1990,7 +1991,7 @@ export interface TuiConfig {
 /** The Ultracache configurations the Nx Cloud client read for HEAD, as JS hands them over. */
 export interface UltracacheConfigurationImportOptions {
   requestedCommit: string
-  /** `Record<taskId, { commit, inputs, outputs }>` as JSON. */
+  /** `Record<taskId, { commit, inputs, outputs, includeUnstableFiles? }>` as JSON. */
   configurationsJson: string
   /**
    * Hash the folder state of each task's project beside its configuration, as a

@@ -118,11 +118,7 @@ impl HashPlanner {
         let keep_tsconfig = globs
             .reads_root_tsconfig(context.entry)
             .unwrap_or_else(|| ROOT_TSCONFIG_FILES.iter().any(|p| context.read(p)));
-        let include_unstable = task
-            .ultracache
-            .as_ref()
-            .and_then(|ultracache| ultracache.include_unstable_files)
-            .unwrap_or(true);
+        let include_unstable = context.entry.include_unstable_files;
         // Files under node_modules that no external hashes: upstream outputs,
         // and what a declared `includeIgnored` group walks into there. None
         // of them is tracked.
