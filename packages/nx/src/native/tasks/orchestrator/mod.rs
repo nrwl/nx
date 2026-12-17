@@ -54,7 +54,7 @@ pub use caching::{
     LocalCache, OutputsDaemon, RemoteCache, RemoteCacheSource, db_cache_enabled, logger_warn,
 };
 pub use continuous::StartOutcome;
-use continuous::{ContinuousConfig, ContinuousTasks, ReadinessError, gate};
+use continuous::{ContinuousConfig, ContinuousTasks, gate};
 use futures::future::{LocalBoxFuture, Shared, join_all};
 use futures::{FutureExt, StreamExt, TryStreamExt};
 use groups::Groups;
@@ -71,7 +71,7 @@ pub use launcher::{BatchWorker, LivePids, kill_live_pids};
 use launcher::{LaunchConfig, PlanSources, TaskLauncher, printable_command};
 pub use orchestrator::*;
 use output::paint;
-use runs::{ContinuousEntry, StopReason, TaskRuns};
+use runs::{ContinuousEntry, ReadinessError, StopReason, TaskRuns};
 pub use schedule_oracle::StaticOracle;
 pub use state::*;
 use std::cell::{Cell, RefCell};

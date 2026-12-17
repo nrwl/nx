@@ -18,53 +18,19 @@ use super::launcher::TaskLauncher;
 use super::launcher::readiness::ready_when::{NormalizedReadyWhen, ReadyCheck};
 use super::launcher::readiness::{Prepared, ProbeVerdict, ProducerWait, ReadyWait};
 use super::launcher::{Forwarded, PreparedLaunch, SpawnedTask};
-use super::runs::{ContinuousEntry, ExitState, Flag, StopReason, TaskRuns};
+use super::runs::{
+    ContinuousEntry, ExitState, Flag, Readiness, ReadinessError, StopReason, TaskRuns,
+};
 use crate::native::tasks::graph::{EdgeKind, TaskIdx};
 use napi::Either;
 
 use super::launcher::logged_command;
 use super::{Orchestrator, SharedUnit, logger_warn};
 
-/// Exit codes of a task ended by SIGHUP, SIGINT, SIGQUIT or SIGTERM
 mod readiness;
 
+/// Exit codes of a task ended by SIGHUP, SIGINT, SIGQUIT or SIGTERM
 const EXPECTED_TERMINATION_SIGNALS: [i32; 4] = [129, 130, 131, 143];
-
-/// Why a readiness wait ended without the producer being ready
-#[derive(Debug, Clone)]
-pub enum ReadinessError {
-    /// `ProducerFailedError`: the row says it failed
-    ProducerFailed(String),
-    /// `NotReadyError`: it exited or was stopped first
-    NotReady(String),
-    Other(String),
-}
-
-impl ReadinessError {
-    pub fn message(&self) -> &str {
-        match self {
-            Self::ProducerFailed(m) | Self::NotReady(m) | Self::Other(m) => m,
-        }
-    }
-
-    fn not_ready(task_id: &str, reason: &str) -> Self {
-        Self::NotReady(format!(
-            "Task \"{task_id}\" {reason} before it became ready."
-        ))
-    }
-}
-
-pub(super) type Verdict = Option<Result<(), ReadinessError>>;
-
-/// `ReadinessState`: settles once, then a restart arms a new one
-pub(super) struct Readiness {
-    pub(super) settled: bool,
-    pub(super) verdict: watch::Sender<Verdict>,
-    /// Aborts this process's row polls; JS aborts its own probe
-    pub(super) aborted: Rc<Cell<bool>>,
-    /// Cancels the probe this thread runs
-    pub(super) probe: Option<CancellationToken>,
-}
 
 /// What `ContinuousTasks` reads of the run's options
 pub(super) struct ContinuousConfig {
