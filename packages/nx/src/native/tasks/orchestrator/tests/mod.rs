@@ -1013,12 +1013,14 @@ impl Host for FakeHost {
                     self.log
                         .borrow_mut()
                         .push(format!("postRunSteps-done {}", ids.join(",")));
-                    match bad("end-bad") {
-                        Some(id) => {
-                            json!({ "endTasksError": format!("Error: Ending {id} failed") })
-                        }
-                        None => Value::Null,
-                    }
+                    let errors: Vec<Value> = [("print-bad", "printTaskTerminalOutput"), ("end-bad", "endTasks")]
+                        .into_iter()
+                        .filter_map(|(prefix, kind)| {
+                            let id = ids.iter().find(|id| id.contains(prefix))?;
+                            Some(json!({ "kind": kind, "error": format!("Error: {kind} of {id} failed") }))
+                        })
+                        .collect();
+                    json!({ "hookErrors": errors })
                 }
                 _ => Value::Null,
             })
