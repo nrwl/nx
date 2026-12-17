@@ -70,14 +70,11 @@ describe('readDeclaredManifest', () => {
   });
 
   it('should declare nothing for a plugin outside a package of its name', () => {
-    expect(
-      readDeclaredManifest(
-        './tools/plugin.js',
-        './tools/plugin.js',
-        pluginPath,
-        workspace
-      )
-    ).toBeNull();
+    for (const moduleName of ['@other/pkg/plugin', '@scope/pkg-other/plugin']) {
+      expect(
+        readDeclaredManifest(moduleName, moduleName, pluginPath, workspace)
+      ).toBeNull();
+    }
   });
 
   it('should declare nothing for a relative specifier, whatever package.json is above it', () => {
