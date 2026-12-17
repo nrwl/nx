@@ -8,14 +8,14 @@ use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use super::client::{
     IsolatedPluginClient, IsolatedPluginClientHooks, IsolatedPluginClientOptions, LogHandler,
-    MESSAGE_TIMEOUT, NO_TIMEOUT, OutputHandler, OutputStream, SpawnedHandler, WorkerTemplate,
+    MESSAGE_TIMEOUT, NO_TIMEOUT, OutputHandler, OutputStream, SpawnedHandler,
 };
 use super::error::{Failure, IsolatedPluginClientError, IsolatedPluginClientErrorCode};
+use super::launcher::{IsolatedPluginLauncher, socket_id};
 use super::lifecycle::{PluginHook, PluginPhase};
 use super::messages::{
     CreateNodesResults, MaybeStubbedPostTasksExecutionContext, PluginWorkerLoadResult,
@@ -96,7 +96,7 @@ impl NativeIsolatedPluginClient {
     /// The environment is read here, on the JS thread.
     #[napi(constructor)]
     pub fn new(
-        mut options: NativeIsolatedPluginClientOptions,
+        options: NativeIsolatedPluginClientOptions,
         #[napi(ts_arg_type = "(log: PluginWorkerLog) => void")] on_log: Option<
             Weak<PluginWorkerLog>,
         >,
@@ -105,7 +105,6 @@ impl NativeIsolatedPluginClient {
         >,
         #[napi(ts_arg_type = "(pid: number) => void")] on_spawned: Option<Weak<u32>>,
     ) -> Self {
-        let spawn_env = std::mem::take(&mut options.worker.env);
         let no_timeouts = env_is_true("NX_PLUGIN_NO_TIMEOUTS");
         let hooks = IsolatedPluginClientHooks {
             on_log: on_log.map(|callback| {
@@ -145,13 +144,15 @@ impl NativeIsolatedPluginClient {
                 }) as SpawnedHandler
             }),
         };
-        let worker = WorkerTemplate {
-            program: options.worker.program,
-            args: options.worker.args,
-            socket_arg: options.worker.socket_arg as usize,
-            cwd: options.worker.cwd.into(),
-        };
         let workspace_root = options.workspace_root.clone();
+        let launcher = IsolatedPluginLauncher::new(
+            options.worker.program,
+            options.worker.args,
+            options.worker.socket_arg as usize,
+            options.worker.cwd.into(),
+            Arc::new(move || plugin_socket_path(&workspace_root, socket_id())),
+            options.worker.env,
+        );
         let options = IsolatedPluginClientOptions {
             name: options.name,
             plugin: options.plugin.0,
@@ -166,11 +167,10 @@ impl NativeIsolatedPluginClient {
             },
             max_message_size: max_message_size(),
             shutdown_grace: SHUTDOWN_GRACE,
-            worker,
-            socket_path: Arc::new(move || plugin_socket_path(&workspace_root, socket_id())),
+            launcher,
         };
         Self {
-            client: IsolatedPluginClient::new(options, hooks, spawn_env),
+            client: IsolatedPluginClient::new(options, hooks),
         }
     }
 
@@ -296,29 +296,6 @@ impl NativeIsolatedPluginClient {
     pub fn shutdown(&self) {
         self.client.shutdown();
     }
-}
-
-/// The pid for diagnostics, a counter so ids never repeat in this process,
-/// and random bytes for a pid reused across runs.
-fn socket_id() -> String {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let random = u32::from_be_bytes(rand::random());
-    format!("{}-{}-{random:08x}", std::process::id(), base36(counter))
-}
-
-fn base36(mut n: u64) -> String {
-    const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
-    let mut digits = Vec::new();
-    loop {
-        digits.push(DIGITS[(n % 36) as usize]);
-        n /= 36;
-        if n == 0 {
-            break;
-        }
-    }
-    digits.reverse();
-    String::from_utf8(digits).expect("ASCII digits")
 }
 
 fn env_is_true(name: &str) -> bool {

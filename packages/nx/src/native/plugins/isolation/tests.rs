@@ -20,9 +20,10 @@ async fn past_grace() {
 
 use super::client::{
     IsolatedPluginClient, IsolatedPluginClientHooks, IsolatedPluginClientOptions, MESSAGE_TIMEOUT,
-    OutputStream, WorkerTemplate,
+    OutputStream,
 };
 use super::error::{Failure, IsolatedPluginClientError};
+use super::launcher::IsolatedPluginLauncher;
 use super::lifecycle::{PluginHook, PluginPhase};
 use super::messages::{CreateNodesResults, MaybeStubbedPostTasksExecutionContext};
 use crate::native::daemon::messages::EmitLogLevel;
@@ -112,13 +113,14 @@ impl Fake {
             message_timeout: MESSAGE_TIMEOUT,
             max_message_size: None,
             shutdown_grace: GRACE,
-            worker: WorkerTemplate {
-                program: "/bin/sh".into(),
-                args: vec!["-c".into(), script.into(), "sh".into()],
-                socket_arg: 3,
-                cwd: self.temp.path().to_path_buf(),
-            },
-            socket_path: Arc::new(move || Ok(socket_path.clone())),
+            launcher: IsolatedPluginLauncher::new(
+                "/bin/sh".into(),
+                vec!["-c".into(), script.into(), "sh".into()],
+                3,
+                self.temp.path().to_path_buf(),
+                Arc::new(move || Ok(socket_path.clone())),
+                HashMap::new(),
+            ),
         }
     }
 
@@ -127,11 +129,7 @@ impl Fake {
     }
 
     fn client(&self) -> IsolatedPluginClient {
-        IsolatedPluginClient::new(
-            self.worker(),
-            IsolatedPluginClientHooks::default(),
-            HashMap::new(),
-        )
+        IsolatedPluginClient::new(self.worker(), IsolatedPluginClientHooks::default())
     }
 
     fn requests(&self) -> Vec<Value> {
@@ -293,7 +291,7 @@ async fn a_plugin_without_graph_hooks_stops_until_tasks_run() {
         }),
         ..Default::default()
     };
-    let client = IsolatedPluginClient::new(fake.worker(), hooks, HashMap::new());
+    let client = IsolatedPluginClient::new(fake.worker(), hooks);
     client.load().await.unwrap();
     assert!(!client.alive());
 
@@ -354,7 +352,6 @@ async fn a_worker_that_exits_before_connecting_says_how() {
     let client = IsolatedPluginClient::new(
         fake.options("exit 78"),
         IsolatedPluginClientHooks::default(),
-        HashMap::new(),
     );
 
     let error = client_error(client.load().await);
@@ -371,12 +368,8 @@ async fn a_refused_connection_stops_polling_and_names_the_errno() {
     let dir = fake.temp.path();
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o000)).unwrap();
     let mut options = fake.worker();
-    options.worker.cwd = "/".into();
-    let client = IsolatedPluginClient::new(
-        options,
-        IsolatedPluginClientHooks::default(),
-        HashMap::new(),
-    );
+    options.launcher.cwd = "/".into();
+    let client = IsolatedPluginClient::new(options, IsolatedPluginClientHooks::default());
 
     let error = client_error(client.load().await);
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -464,7 +457,6 @@ async fn a_request_without_an_answer_times_out() {
             ..fake.worker()
         },
         IsolatedPluginClientHooks::default(),
-        HashMap::new(),
     );
     client.load().await.unwrap();
 
@@ -496,8 +488,7 @@ async fn forwards_the_workers_logs_and_output() {
         }),
         ..Default::default()
     };
-    let client =
-        IsolatedPluginClient::new(fake.options("echo hello; sleep 10"), hooks, HashMap::new());
+    let client = IsolatedPluginClient::new(fake.options("echo hello; sleep 10"), hooks);
     client.load().await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
 
@@ -542,11 +533,12 @@ async fn a_worker_starts_asking_for_message_pack() {
         }),
         ..Default::default()
     };
-    let client = IsolatedPluginClient::new(
-        fake.options("echo $NX_NATIVE_EXPERIMENT $NX_USE_BINARY_SERIALIZER; sleep 10"),
-        hooks,
-        HashMap::from([("NX_USE_BINARY_SERIALIZER".into(), "false".into())]),
-    );
+    let options = fake.options("echo $NX_NATIVE_EXPERIMENT $NX_USE_BINARY_SERIALIZER; sleep 10");
+    options.launcher.set_env(HashMap::from([(
+        "NX_USE_BINARY_SERIALIZER".into(),
+        "false".into(),
+    )]));
+    let client = IsolatedPluginClient::new(options, hooks);
     client.load().await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
 
@@ -683,14 +675,14 @@ async fn each_worker_gets_a_new_socket_path_in_its_argv() {
     let fake = Fake::new(loads(json!({ "createNodesPattern": "**/x" })));
     let (hooks, output) = stdout();
     let mut options = fake.options("echo \"$0 $1\"; sleep 10");
-    options.worker.args = vec![
+    options.launcher.args = vec![
         "-c".into(),
         "echo \"$0 $1\"; sleep 10".into(),
         "after".into(),
     ];
-    options.worker.socket_arg = 2;
+    options.launcher.socket_arg = 2;
     let resolved = Arc::new(Mutex::new(0));
-    options.socket_path = {
+    options.launcher.socket_path = {
         let resolved = resolved.clone();
         let path = fake.socket_path.clone();
         Arc::new(move || {
@@ -698,7 +690,7 @@ async fn each_worker_gets_a_new_socket_path_in_its_argv() {
             Ok(path.clone())
         })
     };
-    let client = IsolatedPluginClient::new(options, hooks, HashMap::new());
+    let client = IsolatedPluginClient::new(options, hooks);
     client.load().await.unwrap();
     let line = format!("{} after\n", fake.socket_path.display());
     read_out(&output, &line).await;
@@ -715,11 +707,11 @@ async fn each_worker_gets_a_new_socket_path_in_its_argv() {
 async fn a_respawned_worker_starts_with_the_latest_spawn_env() {
     let fake = Fake::new(loads(json!({ "createNodesPattern": "**/x" })));
     let (hooks, output) = stdout();
-    let client = IsolatedPluginClient::new(
-        fake.options("echo \"A=$A\"; sleep 10"),
-        hooks,
-        HashMap::from([("A".into(), "1".into())]),
-    );
+    let options = fake.options("echo \"A=$A\"; sleep 10");
+    options
+        .launcher
+        .set_env(HashMap::from([("A".into(), "1".into())]));
+    let client = IsolatedPluginClient::new(options, hooks);
     client.load().await.unwrap();
     create_nodes(&client).await.unwrap();
     past_grace().await;
@@ -741,12 +733,8 @@ async fn a_respawned_worker_starts_with_the_latest_spawn_env() {
 async fn a_socket_path_that_cannot_be_had_fails_the_start() {
     let fake = Fake::new(|_| vec![]);
     let mut options = fake.worker();
-    options.socket_path = Arc::new(|| Err("no room".into()));
-    let client = IsolatedPluginClient::new(
-        options,
-        IsolatedPluginClientHooks::default(),
-        HashMap::new(),
-    );
+    options.launcher.socket_path = Arc::new(|| Err("no room".into()));
+    let client = IsolatedPluginClient::new(options, IsolatedPluginClientHooks::default());
 
     let error = client_error(client.load().await);
     assert_eq!(
