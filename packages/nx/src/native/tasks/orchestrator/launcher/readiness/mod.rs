@@ -146,16 +146,6 @@ pub struct SharedCheck {
 pub(in crate::native::tasks::orchestrator) type Prepared =
     (LaunchCheck, Option<RustProbe>, PlannedLaunch);
 
-/// JS reads a number past `f64`'s range in a token, where JSON writes null
-fn is_finite(value: &JsValue) -> bool {
-    match value {
-        JsValue::Number(n) => n.is_finite(),
-        JsValue::Array(items) => items.iter().all(is_finite),
-        JsValue::Object(object) => object.entries().all(|(_, value)| is_finite(value)),
-        JsValue::Null | JsValue::Bool(_) | JsValue::String(_) => true,
-    }
-}
-
 /// A probe this thread runs, and the env its server starts with
 pub(in crate::native::tasks::orchestrator) struct RustProbe {
     pub(in crate::native::tasks::orchestrator) ready_when: NormalizedReadyWhen,
@@ -258,9 +248,6 @@ impl TaskLauncher {
         let (data, warnings) = match combined {
             Ok(ExecutorOptions { options, warnings }) => {
                 let options = JsValue::Object(options);
-                if !is_finite(&options) {
-                    return cannot_run("JSON cannot carry a number its options hold");
-                }
                 let options_json = options.stringify();
                 let Ok(parsed) = serde_json::from_str(&options_json) else {
                     return cannot_run("its options nest deeper than Rust reads");

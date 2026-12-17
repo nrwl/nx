@@ -649,19 +649,27 @@ fn a_shared_server_whose_option_defaults_nest_deeper_than_serde_reads_fails_with
 }
 
 #[test]
-fn a_server_whose_options_hold_a_number_json_cannot_carry_fails_with_why() {
-    let workspace = tempfile::tempdir().unwrap();
-    let mut host = planned_server(workspace.path(), json!({ "port": 0 }), SERVING);
+fn a_number_json_cannot_carry_reads_as_null() {
     // `--port=1e999`, which the schema reads as a number
     let inputs = r#"{ "overrides": { "port": "1e999" }, "configuration": "", "options": {},
          "readyWhen": { "port": 0 }, "runCommands": true, "schema": 0,
          "projectRoot": "apps/serve", "projectName": "serve", "relativeCwd": "" }"#;
     let schema: JsValue = serde_json::from_str(SERVE_SCHEMA).unwrap();
     let inputs = parse_inputs(inputs, &[Some(Arc::new(schema))]).unwrap();
-    host.ready_when_inputs
-        .insert("serve".into(), Arc::new(inputs));
-    let host = run_server(host, async |_, _| {});
-    assert_cannot_run(&host, "JSON cannot carry a number its options hold");
+    let (_, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("serve", NONE)],
+        1,
+        false,
+    );
+    let serve = o.task_idx("serve").unwrap();
+    let data = block_on(o.launcher.ready_when_data(&o.id(serve), &inputs))
+        .unwrap()
+        .unwrap();
+    assert_eq!(data.options["port"], json!(null));
 }
 
 #[test]
