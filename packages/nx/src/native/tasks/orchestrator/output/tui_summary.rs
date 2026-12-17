@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use indexmap::IndexSet;
+
 use napi_derive::napi;
 
 use super::{
@@ -41,46 +43,7 @@ impl SummaryStatuses {
 }
 
 /// A JS `Set`: iterated in insertion order
-#[derive(Default)]
-struct InsertionSet {
-    next: u64,
-    order: HashMap<String, u64>,
-}
-
-impl InsertionSet {
-    fn new() -> Self {
-        Self::default()
-    }
-
-    fn insert(&mut self, id: String) {
-        if !self.order.contains_key(&id) {
-            self.order.insert(id, self.next);
-            self.next += 1;
-        }
-    }
-
-    fn shift_remove(&mut self, id: &str) {
-        self.order.remove(id);
-    }
-
-    fn contains(&self, id: &str) -> bool {
-        self.order.contains_key(id)
-    }
-
-    fn len(&self) -> usize {
-        self.order.len()
-    }
-
-    fn is_empty(&self) -> bool {
-        self.order.is_empty()
-    }
-
-    fn iter(&self) -> impl Iterator<Item = &String> {
-        let mut ids: Vec<(&String, u64)> = self.order.iter().map(|(id, &n)| (id, n)).collect();
-        ids.sort_by_key(|&(_, n)| n);
-        ids.into_iter().map(|(id, _)| id)
-    }
-}
+type InsertionSet = IndexSet<String>;
 
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct TuiSummaryOptions {
@@ -466,7 +429,7 @@ impl TuiSummary {
     fn run_many(&self, out: &mut Out, targets: &str, time: &str, columns: Option<u32>) {
         Self::log(out, "");
         let mut ids: Vec<&String> = self.started.iter().collect();
-        ids.extend(self.skipped.iter().filter(|id| !self.started.contains(id)));
+        ids.extend(self.skipped.iter().filter(|id| !self.started.contains(*id)));
         let is_failure =
             |id: &String| matches!(self.statuses.get(id), None | Some(TaskStatus::Failure));
         ids.sort_by_key(|id| is_failure(id));
@@ -538,7 +501,7 @@ impl TuiSummary {
             in_progress.extend(
                 self.stopped
                     .iter()
-                    .filter(|id| !self.in_progress.contains(id)),
+                    .filter(|id| !self.in_progress.contains(*id)),
             );
             if self.succeeded > 0 {
                 rows.extend([out.paint("dim", &self.succeeded_row(out)), String::new()]);
