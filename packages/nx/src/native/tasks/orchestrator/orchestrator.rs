@@ -396,18 +396,30 @@ impl Orchestrator {
         self.request_stop();
     }
 
-    /// JS's `startCommand`, then the Rust life cycles'
+    /// The TUI's `startCommand`, JS's, then the Rust life cycles'
     pub async fn start_command(&self, total: usize, discrete: usize) -> anyhow::Result<()> {
-        self.calls().start_command(total, discrete).await?;
+        let calls = self.calls();
+        calls.tell_tui(Display::CommandStarted(total)).await;
+        if let Err(e) = calls.start_command(total, discrete).await {
+            // The run ends here, with no `endCommand` for the TUI to wait on
+            calls.tell_tui(Display::CommandEnded(None)).await;
+            return Err(e);
+        }
         if let Some(life_cycles) = &self.config.life_cycles {
             life_cycles.start_command();
         }
         Ok(())
     }
 
-    /// JS's `endCommand`, then the Rust life cycles', even if JS's throws
+    /// The TUI's `endCommand`, JS's, then the Rust life cycles', even if
+    /// JS's throws
     pub async fn end_command(&self) -> anyhow::Result<Option<CommandEnd>> {
-        let ended = self.calls().end_command(&self.take_batch_logs()).await;
+        let calls = self.calls();
+        if calls.has_tui() {
+            let summary = calls.exit_summary().await;
+            calls.tell_tui(Display::CommandEnded(summary)).await;
+        }
+        let ended = calls.end_command(&self.take_batch_logs()).await;
         let rust = self.config.life_cycles.as_ref().map(|l| l.end_command());
         ended.map(|_| rust)
     }

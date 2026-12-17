@@ -23,6 +23,7 @@ mod task_reads;
 mod task_rows;
 #[cfg(all(test, unix))]
 mod tests;
+mod tui;
 mod workers;
 
 use super::graph::{EdgeKind, IndexedTaskGraph, PerTask, TaskIdx};
@@ -46,6 +47,7 @@ use crate::native::tasks::task_history::NxTaskHistory;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate};
 use crate::native::tasks::types::Task;
+use crate::native::tasks::types::TaskResult as LifeCycleTaskResult;
 use crate::native::workspace::outputs_tracking::{OutputFile, TaskOutputs};
 use anyhow::anyhow;
 use batch::Batches;
@@ -60,8 +62,8 @@ use futures::{FutureExt, StreamExt, TryStreamExt};
 use groups::Groups;
 use hash_tasks::TaskHashes;
 use host::{
-    CachedTask, HashedTask, Host, HostCalls, PostRun, PrintedTask, RemoteCacheKind, StatusUpdate,
-    TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,
+    CachedTask, Display, HashedTask, Host, HostCalls, PostRun, PrintedTask, RemoteCacheKind,
+    StatusUpdate, TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,
 };
 pub use launcher::readiness::{
     LaunchCheck, ProbeVerdict, ProducerReadyWhen, ProducerWait, ReadyWait, ReadyWhenInputs,

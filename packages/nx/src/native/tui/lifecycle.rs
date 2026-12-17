@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tracing::{debug, trace};
 
 #[cfg(not(test))]
-use napi::threadsafe_function::ThreadsafeFunction;
+use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 #[cfg(not(test))]
 use napi::{Status, bindgen_prelude::Unknown};
 
@@ -99,7 +99,8 @@ pub enum BatchStatus {
 /// A docs link rendered as an OSC 8 hyperlink. Both fields come from TS so the
 /// popup never hardcodes a URL.
 #[napi(object)]
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Link {
     pub text: String,
     pub href: String,
@@ -108,7 +109,8 @@ pub struct Link {
 /// Cache hits vs total; present only when there was a cache outcome. A bypassed
 /// cache is signalled separately by `cache_skipped`.
 #[napi(object)]
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CacheStat {
     pub hits: u32,
     pub total: u32,
@@ -117,7 +119,8 @@ pub struct CacheStat {
 /// Structured run report shown in the exit-countdown popup. The TUI builds the
 /// visual from these numbers rather than receiving a pre-formatted string.
 #[napi(object)]
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PerformanceSummaryPayload {
     pub run_duration_ms: f64,
     pub critical_path_ms: f64,
@@ -358,6 +361,43 @@ impl AppLifeCycle {
         let mut guard = app_instance.lock();
         f(&mut *guard)
     }
+
+    // The hooks the native orchestrator calls on the TUI it made
+
+    pub(crate) fn start_command_from_rust(&self, thread_count: Option<u32>) {
+        self.with_app(|app| app.start_command(thread_count));
+    }
+
+    pub(crate) fn start_tasks_from_rust(&self, tasks: Vec<Task>) {
+        self.with_app(|app| app.start_tasks(tasks));
+    }
+
+    pub(crate) fn print_task_terminal_output_from_rust(&self, task_id: String, output: String) {
+        self.with_app(|app| app.print_task_terminal_output(task_id, output));
+    }
+
+    pub(crate) fn end_tasks_from_rust(&self, task_results: Vec<TaskResult>) {
+        self.with_app(|app| app.end_tasks(task_results));
+    }
+
+    pub(crate) fn end_command_from_rust(&self, summary: Option<PerformanceSummaryPayload>) {
+        self.end_command_now(summary);
+    }
+
+    /// What a forced shutdown from the TUI calls, in place of JS's callback
+    #[cfg(not(test))]
+    pub(crate) fn on_forced_shutdown(&self, callback: impl Fn() + Send + Sync + 'static) {
+        self.with_app(|app| app.set_forced_shutdown_callback(Box::new(callback)));
+    }
+
+    fn end_command_now(&self, summary: Option<PerformanceSummaryPayload>) {
+        self.with_app(|app| {
+            if let Some(summary) = summary {
+                app.set_exit_summary(summary);
+            }
+            app.end_command();
+        });
+    }
 }
 
 #[napi]
@@ -458,12 +498,7 @@ impl AppLifeCycle {
 
     #[napi(async_runtime)]
     pub fn end_command(&self, summary: Option<PerformanceSummaryPayload>) -> napi::Result<()> {
-        self.with_app(|app| {
-            if let Some(summary) = summary {
-                app.set_exit_summary(summary);
-            }
-            app.end_command();
-        });
+        self.end_command_now(summary);
         Ok(())
     }
 
@@ -476,6 +511,14 @@ impl AppLifeCycle {
         &self,
         done_callback: ThreadsafeFunction<(), Unknown<'static>, (), Status, false>,
     ) -> napi::Result<()> {
+        self.start(Box::new(move || {
+            done_callback.call((), ThreadsafeFunctionCallMode::Blocking);
+        }))
+    }
+
+    /// Draws the TUI until it closes, then calls `done_callback`
+    #[cfg(not(test))]
+    pub(crate) fn start(&self, done_callback: super::tui_state::DoneCallback) -> napi::Result<()> {
         debug!("AppLifeCycle::__init called");
 
         // Always start in FullScreen mode
@@ -751,7 +794,10 @@ impl AppLifeCycle {
         &self,
         forced_shutdown_callback: ThreadsafeFunction<(), Unknown<'static>, (), Status, false>,
     ) -> napi::Result<()> {
-        self.with_app(|app| app.set_forced_shutdown_callback(forced_shutdown_callback));
+        let callback = move || {
+            forced_shutdown_callback.call((), ThreadsafeFunctionCallMode::Blocking);
+        };
+        self.with_app(|app| app.set_forced_shutdown_callback(Box::new(callback)));
         Ok(())
     }
 

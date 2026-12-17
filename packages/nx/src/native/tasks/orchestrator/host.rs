@@ -11,8 +11,9 @@ use serde_json::{Value, json};
 
 use super::output::Entry;
 use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate};
-use crate::native::tasks::types::Task;
+use crate::native::tasks::types::{Task, TaskResult as LifeCycleTaskResult};
 pub use crate::native::tui::components::tasks_list::TaskStatus as TuiTaskStatus;
+use crate::native::tui::lifecycle::PerformanceSummaryPayload;
 
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 
@@ -36,6 +37,9 @@ pub trait Host {
 
     /// Tells the TUI and the TUI summary, which are Rust's, without JS
     fn display(&self, update: Display<'_>) -> LocalBoxFuture<'_, anyhow::Result<()>>;
+
+    /// Whether there is a TUI for the life cycle hooks `Display` carries
+    fn has_tui(&self) -> bool;
 }
 
 /// The `RunningTask` a caller of `startContinuousTask` keeps: each call
@@ -54,6 +58,13 @@ pub enum Display<'a> {
         status: TaskReadiness,
     },
     EstimatedTimings(&'a HashMap<String, f64>),
+    /// The life cycle hooks of the TUI the orchestrator made
+    CommandStarted(usize),
+    TasksStarted(Vec<Task>),
+    /// `(task id, terminal output)`
+    Outputs(Vec<(&'a str, &'a str)>),
+    TasksEnded(Vec<LifeCycleTaskResult>),
+    CommandEnded(Option<PerformanceSummaryPayload>),
 }
 
 impl StatusUpdate {
@@ -318,6 +329,17 @@ impl HostCalls<'_> {
         Ok(())
     }
 
+    pub fn has_tui(&self) -> bool {
+        self.0.has_tui()
+    }
+
+    /// One of the TUI's life cycle hooks, without JS; a failure warns
+    pub async fn tell_tui(&self, update: Display<'_>) {
+        if self.0.has_tui() {
+            warn_on_failure("Updating the TUI", self.0.display(update).await);
+        }
+    }
+
     pub async fn init(&self) -> anyhow::Result<InitData> {
         self.call("init", Value::Null).await
     }
@@ -339,6 +361,16 @@ impl HostCalls<'_> {
             .collect();
         self.call_unit("endCommand", json!({ "batchLogs": batch_logs }))
             .await
+    }
+
+    /// The TUI's exit summary, which JS formats; `endCommand` hands its hooks
+    /// the same one
+    pub async fn exit_summary(&self) -> Option<PerformanceSummaryPayload> {
+        let summary = self.call("exitSummary", Value::Null).await;
+        summary.unwrap_or_else(|e| {
+            warn_on_failure("exitSummary", Err(e));
+            None
+        })
     }
 
     /// Hashes the tasks with their task-specific envs. `rehash` clears any
@@ -412,6 +444,8 @@ impl HostCalls<'_> {
         status: TaskStatus,
         terminal_output: &str,
     ) -> anyhow::Result<()> {
+        self.tell_tui(Display::Outputs(vec![(task_id, terminal_output)]))
+            .await;
         let output =
             json!({ "taskId": task_id, "status": status, "terminalOutput": terminal_output });
         self.notify("printTaskTerminalOutput", json!({ "outputs": [output] }))
@@ -420,6 +454,11 @@ impl HostCalls<'_> {
 
     /// `printTaskTerminalOutput` for each, in order, in one round trip
     pub async fn print_task_terminal_outputs(&self, results: &[TaskResult]) -> anyhow::Result<()> {
+        let shown = results.iter().map(|r| {
+            let output = r.terminal_output.as_deref().unwrap_or_default();
+            (r.task_id.as_str(), output)
+        });
+        self.tell_tui(Display::Outputs(shown.collect())).await;
         let outputs: Vec<Value> = results
             .iter()
             .map(|r| {

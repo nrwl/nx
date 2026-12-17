@@ -1,8 +1,4 @@
 use hashbrown::{HashMap as HashbrownHashMap, HashSet};
-#[cfg(not(test))]
-use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
-#[cfg(not(test))]
-use napi::{Status, bindgen_prelude::Unknown};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -29,10 +25,11 @@ pub type DoneCallback = ();
 #[cfg(test)]
 pub type ForcedShutdownCallback = ();
 
+/// JS's, through a threadsafe function, or the native orchestrator's own
 #[cfg(not(test))]
-pub type DoneCallback = ThreadsafeFunction<(), Unknown<'static>, (), Status, false>;
+pub type DoneCallback = Box<dyn Fn() + Send + Sync>;
 #[cfg(not(test))]
-pub type ForcedShutdownCallback = ThreadsafeFunction<(), Unknown<'static>, (), Status, false>;
+pub type ForcedShutdownCallback = Box<dyn Fn() + Send + Sync>;
 
 /// Batch metadata stored for mode switching persistence
 #[derive(Debug, Clone)]
@@ -464,12 +461,12 @@ impl TuiState {
         // Call forced shutdown callback first if this was a forced shutdown
         if self.is_forced_shutdown {
             if let Some(callback) = &self.forced_shutdown_callback {
-                callback.call((), ThreadsafeFunctionCallMode::Blocking);
+                callback();
             }
         }
         // Then call the regular done callback
         if let Some(callback) = &self.done_callback {
-            callback.call((), ThreadsafeFunctionCallMode::Blocking);
+            callback();
         }
     }
 
@@ -477,7 +474,7 @@ impl TuiState {
     #[cfg(not(test))]
     pub fn call_forced_shutdown_callback(&self) {
         if let Some(callback) = &self.forced_shutdown_callback {
-            callback.call((), ThreadsafeFunctionCallMode::Blocking);
+            callback();
         }
     }
 

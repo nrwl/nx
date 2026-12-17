@@ -53,7 +53,7 @@ use crate::native::tasks::life_cycles::{
 use crate::native::tasks::running_tasks_service::RunningTasksService;
 use crate::native::tasks::task_history::NxTaskHistory;
 use crate::native::terminal;
-use crate::native::tui::lifecycle::AppLifeCycle;
+use crate::native::tui::lifecycle::{AppLifeCycle, PerformanceSummaryPayload};
 use nx_child_process::node_fork;
 use nx_js_value::JsValue;
 
@@ -197,8 +197,42 @@ impl Host for TsfnHost {
                     let _ = app.set_estimated_task_timings(timings.collect());
                 }
             }
+            Display::CommandStarted(threads) => {
+                if let Some(app) = &self.app {
+                    app.start_command_from_rust(Some(threads as u32));
+                }
+            }
+            Display::TasksStarted(tasks) => {
+                if let Some(app) = &self.app {
+                    app.start_tasks_from_rust(tasks);
+                }
+            }
+            Display::Outputs(outputs) => {
+                if let Some(app) = &self.app {
+                    for (task_id, output) in outputs {
+                        app.print_task_terminal_output_from_rust(
+                            task_id.to_string(),
+                            output.to_string(),
+                        );
+                    }
+                }
+            }
+            Display::TasksEnded(results) => {
+                if let Some(app) = &self.app {
+                    app.end_tasks_from_rust(results);
+                }
+            }
+            Display::CommandEnded(summary) => {
+                if let Some(app) = &self.app {
+                    app.end_command_from_rust(summary);
+                }
+            }
         }
         futures::future::ready(Ok(())).boxed_local()
+    }
+
+    fn has_tui(&self) -> bool {
+        self.app.is_some()
     }
 }
 
@@ -293,6 +327,8 @@ pub struct OrchestratorOptions {
     pub producer_statics: HashMap<String, TaskStatic>,
     /// The executor schemas tasks name by index
     pub executor_schemas: Vec<String>,
+    /// Where the run shows a TUI, which the orchestrator makes and drives
+    pub tui: Option<super::tui::TuiOptions>,
 }
 
 /// Who waits on whose readiness, from the full graph's continuous edges
@@ -664,6 +700,7 @@ pub struct TaskOrchestrator {
     terminal: Option<terminal::Owner>,
     /// Batches `nextBatch` handed out, until JS runs them
     batches: RefCell<HashMap<String, BatchGraph>>,
+    tui: Option<AppLifeCycle>,
 }
 
 impl TaskOrchestrator {
@@ -761,8 +798,11 @@ impl TaskOrchestrator {
         daemon: Option<&NativeDaemonClient>,
         daemon_hashing: Option<DaemonHashing>,
         #[napi(ts_arg_type = "(call: HostCall) => Promise<any>")] host: HostFn,
-        tui: Option<&AppLifeCycle>,
         tui_summary: Option<&TuiSummary>,
+        // Called once the TUI has closed
+        #[napi(ts_arg_type = "() => void")] tui_done: Option<
+            ThreadsafeFunction<(), Unknown<'static>, (), Status, false>,
+        >,
     ) -> Result<Self> {
         let summary = tui_summary.map(TuiSummary::marks);
         let cwd = std::env::current_dir()?;
@@ -790,7 +830,9 @@ impl TaskOrchestrator {
         let project_graph = Arc::clone(project_graph);
         let full_graph: &TaskGraph = graph;
         let graph = run_graph(full_graph, options.run_tasks, options.hashes)
-            .and_then(IndexedTaskGraph::new)
+            .map_err(|e| Error::from_reason(e.to_string()))?;
+        let tui_graph = options.tui.is_some().then(|| graph.clone());
+        let graph = IndexedTaskGraph::new(graph)
             .map(Arc::new)
             .map_err(|e| Error::from_reason(e.to_string()))?;
         let continuous_ids = graph
@@ -884,10 +926,21 @@ impl TaskOrchestrator {
             std::env::var_os("NX_FORKED_TASK_EXECUTOR").is_some_and(|v| !v.is_empty());
         let initiating_tasks: HashSet<String> =
             options.initiating_task_ids.iter().cloned().collect();
+        let tui_initiating_task_ids = options.initiating_task_ids.clone();
         let initiating_task_ids = graph.expand_through_noop(options.initiating_task_ids, |t| {
             project_graph.executor_name(t) == Ok(Some("nx:noop"))
         });
         let readiness = Readiness::of(&graph, full_graph, &project_graph);
+        let tui = options.tui.zip(tui_graph).map(|(tui, tui_graph)| {
+            super::tui::create(
+                tui,
+                tui_graph,
+                tui_initiating_task_ids,
+                options.initiating_project.is_some(),
+                readiness.probed_producers.clone(),
+                options.workspace_root.clone(),
+            )
+        });
         let ready_signal_socket = graph
             .tasks()
             .any(|t| ready_when::may_report_ready_url(readiness.ready_when(t).as_ref()))
@@ -962,7 +1015,7 @@ impl TaskOrchestrator {
             waited_producers: readiness.waited_producers,
             ready_url_producers: readiness.ready_url_producers,
             live_pids: LivePids::default(),
-            tui: tui.cloned(),
+            tui: tui.clone(),
             life_cycles: Some(life_cycles.clone()),
         };
         let live_pids = Arc::clone(&config.live_pids);
@@ -1013,6 +1066,37 @@ impl TaskOrchestrator {
 
         let task_io = threaded_subscribers();
         let (jobs_tx, mut jobs_rx) = mpsc::unbounded_channel::<Job>();
+        // Weak, so the TUI does not keep the orchestrator's thread alive
+        #[cfg(not(test))]
+        if let Some(tui) = &config.tui {
+            let jobs = jobs_tx.downgrade();
+            tui.on_forced_shutdown(move || {
+                let Some(jobs) = jobs.upgrade() else {
+                    return;
+                };
+                let stop: Job = Box::new(|o| {
+                    async move {
+                        if o.request_stop()
+                            && let Err(e) = o.cleanup().await
+                        {
+                            tracing::warn!("Stopping the run failed\n\n{e:#}");
+                        }
+                    }
+                    .boxed_local()
+                });
+                let _ = jobs.send(stop);
+            });
+            tui.start(Box::new(move || {
+                if let Some(done) = &tui_done {
+                    done.call(
+                        (),
+                        napi::threadsafe_function::ThreadsafeFunctionCallMode::Blocking,
+                    );
+                }
+            }))?;
+        }
+        #[cfg(test)]
+        let _ = tui_done;
         let terminal = terminal::Owner::new(config.tui.is_some());
         // As `getCache` calls it
         super::db_cache_enabled(config.color_supported, config.tui.is_some());
@@ -1073,7 +1157,25 @@ impl TaskOrchestrator {
             life_cycles,
             terminal: Some(terminal),
             batches: RefCell::default(),
+            tui,
         })
+    }
+
+    /// Nx Cloud's latest message, for the TUI to show
+    #[napi]
+    pub fn set_cloud_message(&self, message: String) {
+        if let Some(tui) = &self.tui {
+            tui.__set_cloud_message(message);
+        }
+    }
+
+    /// Starts and ends the TUI's command, for a run that failed before it started one
+    #[napi]
+    pub fn end_tui(&self, thread_count: u32, summary: Option<PerformanceSummaryPayload>) {
+        if let Some(tui) = &self.tui {
+            tui.start_command_from_rust(Some(thread_count));
+            tui.end_command_from_rust(summary);
+        }
     }
 
     #[napi]
