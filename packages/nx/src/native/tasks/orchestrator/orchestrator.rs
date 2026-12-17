@@ -37,6 +37,8 @@ pub struct Orchestrator {
     execution: Cell<(Option<Instant>, Option<Instant>)>,
     pub(super) bailed: Cell<bool>,
     pub(super) stop_requested: Cell<bool>,
+    /// The stop is a loop's error, which `run_loops` returns
+    loop_failed: Cell<bool>,
     registered_invocations: RefCell<HashSet<TaskIdx>>,
     pub(super) cleanup: RefCell<Option<SharedCleanup>>,
     wake: Notify,
@@ -141,6 +143,7 @@ impl Orchestrator {
             execution: Cell::default(),
             bailed: Cell::new(false),
             stop_requested: Cell::new(false),
+            loop_failed: Cell::new(false),
             registered_invocations: RefCell::default(),
             cleanup: RefCell::default(),
             schedule: RefCell::new(schedule),
@@ -355,11 +358,7 @@ impl Orchestrator {
         let stopped = tokio::select! {
             r = &mut loops => {
                 match r {
-                    // The loops left running must start nothing more
-                    Ok(Err(e)) => {
-                        self.request_stop();
-                        return Err(e);
-                    }
+                    Ok(Err(e)) => return Err(e),
                     // A panic, which `run()` reports
                     Err(_) => {
                         self.request_stop();
@@ -370,6 +369,10 @@ impl Orchestrator {
             }
             _ = self.stopped() => true,
         };
+        if self.loop_failed.get() {
+            // `run_loops` cleans up, waits for every loop, then fails
+            return loops.await.unwrap_or_else(|_| Ok(()));
+        }
         self.finish().await?;
         self.cleanup().await?;
         if stopped {
@@ -496,12 +499,22 @@ impl Orchestrator {
             let this = Rc::clone(self);
             self.spawn_task(async move { this.execute_continuous_task_loop(continuous).await })
         });
-        // As `Promise.all`, the first error ends the wait and the rest run on
-        let loops = std::iter::once(coordinator)
+        let mut loops: futures::stream::FuturesUnordered<_> = std::iter::once(coordinator)
             .chain(continuous_loops)
-            .map(|rx| async move { rx.await.unwrap_or_else(|_| panic!("{AWAITED_PANIC}")) });
-        futures::future::try_join_all(loops).await?;
-        Ok(())
+            .map(|rx| async move { rx.await.unwrap_or_else(|_| panic!("{AWAITED_PANIC}")) })
+            .collect();
+        // The first error stops the run, whose cleanup ends what the other
+        // loops wait on, and is returned once they end
+        let mut failed = None;
+        while let Some(ended) = loops.next().await {
+            if let (Err(e), None) = (ended, &failed) {
+                self.loop_failed.set(true);
+                self.request_stop();
+                failed = Some(e);
+                self.cleanup().await?;
+            }
+        }
+        failed.map_or(Ok(()), Err)
     }
 
     pub async fn finish(self: &Rc<Self>) -> anyhow::Result<()> {
@@ -583,13 +596,21 @@ impl Orchestrator {
                 let group_id = self.groups.close();
                 let (batch_done, running_batch) = gate();
                 self.batches.set_running(Some(running_batch));
+                let tasks = batch.tasks.clone();
                 let result = self
                     .apply_from_cache_or_run_batch(do_not_skip_cache, batch, group_id)
                     .await;
                 self.batches.set_running(None);
                 drop(batch_done);
+                let failed = match result {
+                    Ok(_) => Ok(()),
+                    Err(e) => {
+                        self.fail_unfinished(&tasks, group_id, &format!("{e:#}"))
+                            .await
+                    }
+                };
                 self.groups.open(group_id);
-                result?;
+                failed?;
                 continue;
             }
 
@@ -631,6 +652,28 @@ impl Orchestrator {
                 continue;
             }
             self.wait_for_tasks().await;
+        }
+        Ok(())
+    }
+
+    /// Fails each of `tasks` not yet completed, without caching it
+    async fn fail_unfinished(
+        self: &Rc<Self>,
+        tasks: &[TaskIdx],
+        group_id: usize,
+        message: &str,
+    ) -> anyhow::Result<()> {
+        for &t in tasks {
+            if self.is_completed(t) {
+                continue;
+            }
+            if self.runs.times(t).0.is_some() {
+                self.handle_discrete_worker_failure(false, t, group_id, message)
+                    .await?;
+            } else {
+                self.fail_task_before_start(t, group_id, message, false)
+                    .await?;
+            }
         }
         Ok(())
     }

@@ -584,7 +584,7 @@ fn a_fold_whose_log_cannot_be_read_still_prints_its_tasks_as_copy_file_to_stream
 }
 
 #[test]
-fn a_print_that_fails_warns_and_ends_the_batch_s_render() {
+fn a_print_that_fails_warns_and_the_batch_s_render_goes_on() {
     let dir = assert_fs::TempDir::new().unwrap();
     let capture = dir.path().join("exec-1.log");
     std::fs::write(&capture, "log\n").unwrap();
@@ -604,14 +604,9 @@ fn a_print_that_fails_warns_and_ends_the_batch_s_render() {
     );
     let message = r#"{"type":2,"results":{"a":{"success":false,"terminalOutput":"A"},"b":{"success":false,"terminalOutput":"B"}}}"#;
     block_on(o.finish_batch(&batch_of(&[0, 1]), ended(Some(message), None, &capture))).unwrap();
-    // As `renderBatchOutputSafely`, which stops at the first throw
-    let [warning] = calls_of(&host, "warn").try_into().unwrap();
-    assert_eq!(warning["title"], "Could not render output for batch exec 1");
-    let printed: Vec<Value> = renders(&host)
-        .into_iter()
-        .filter(|r| r.get("print").is_some())
-        .collect();
-    assert_eq!(printed.len(), 1, "{printed:#?}");
+    let warnings = calls_of(&host, "warn");
+    assert_eq!(warnings.len(), 2, "{warnings:#?}");
+    assert_eq!(warnings[0]["title"], "printTaskTerminalOutput failed");
 }
 
 #[test]

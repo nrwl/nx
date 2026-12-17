@@ -313,13 +313,18 @@ impl Orchestrator {
         js_handle: Option<Rc<dyn JsHandle>>,
     ) -> anyhow::Result<StartOutcome> {
         let id = self.id(task);
-        if self.running_elsewhere(&id)? {
+        let elsewhere = self.running_elsewhere(&id);
+        if let Ok(true) = elsewhere {
             return self.start_shared_task(task, group_id).await;
         }
 
         // Claimed before the work below, so a sibling process does not start
         // a duplicate while this one prepares
-        self.claim_row(&id)?;
+        if let Err(e) = elsewhere.and_then(|_| self.claim_row(&id)) {
+            return self
+                .fail_task_before_start(task, group_id, &format!("{e:#}"), false)
+                .await;
+        }
 
         let prepared: Result<Prepared, ReadinessError> = async {
             let other = |e: anyhow::Error| ReadinessError::Other(format!("{e:#}"));
@@ -342,7 +347,7 @@ impl Orchestrator {
         let (check, probe, planned) = match prepared {
             Ok(prepared) => prepared,
             Err(e) => {
-                self.release_row(&id)?;
+                self.release_row(&id);
                 if let ReadinessError::ProducerFailed(_) = e {
                     self.skip_waiter(task, group_id).await?;
                     return Ok(StartOutcome::Noop(String::new()));
@@ -354,7 +359,7 @@ impl Orchestrator {
         };
         // Skipped by a failed dependency's propagation while waiting
         if self.is_completed(task) {
-            self.release_row(&id)?;
+            self.release_row(&id);
             return Ok(StartOutcome::Noop(String::new()));
         }
 
@@ -417,14 +422,20 @@ impl Orchestrator {
         .await;
         if let Err(e) = started {
             drop(gate);
+            let message = format!("{e:#}");
             if self.continuous.has_run(task) {
-                // Its run releases the claim as it ends
+                // Its run releases the claim and reports the exit as it ends
+                tracing::error!("{message}");
                 self.launcher.kill_spawned(task, None).await;
             } else {
                 // Nothing releases the claim until the entry below exists
-                self.release_row(&id)?;
+                self.release_row(&id);
+                if !self.is_completed(task) {
+                    self.handle_discrete_worker_failure(false, task, group_id, &message)
+                        .await?;
+                }
             }
-            return Err(e);
+            return Ok(StartOutcome::Noop(message));
         }
         self.continuous.insert_running(task, group_id, true);
         drop(gate);
@@ -552,9 +563,7 @@ impl Orchestrator {
                 tracing::debug!("Failed to warn about {id}: {e:#}");
             }
             // Released first, so a failed output call cannot strand its row
-            if let Err(e) = self.release_row(&id) {
-                tracing::debug!("Failed to release {id}: {e:#}");
-            }
+            self.release_row(&id);
             // The reason it failed is appended to the output
             self.continuous.readiness_failure_settled(task).await;
             // A JS handle hears all of its output before the exit
@@ -673,7 +682,7 @@ impl Orchestrator {
         // Completed by cleanup, or failed its readiness check while running
         if self.is_completed(task) {
             if self.continuous.remove_running(task) && owns {
-                self.release_row(&id)?;
+                self.release_row(&id);
             }
             return Ok(());
         }
@@ -728,7 +737,7 @@ impl Orchestrator {
         let id = self.id(task);
         self.continuous.remove_running(task);
         if owns {
-            self.release_row(&id)?;
+            self.release_row(&id);
         }
         // A probe that does not need the child could still pass and release
         // dependents of an exited producer
@@ -906,8 +915,10 @@ impl Orchestrator {
         self.rows.as_ref().map_or(Ok(()), |rows| rows.claim(id))
     }
 
-    fn release_row(&self, id: &str) -> anyhow::Result<()> {
-        self.rows.as_ref().map_or(Ok(()), |rows| rows.release(id))
+    fn release_row(&self, id: &str) {
+        if let Some(Err(e)) = self.rows.as_ref().map(|rows| rows.release(id)) {
+            tracing::debug!("Failed to release {id}: {e:#}");
+        }
     }
 
     fn row_readiness(&self, id: &str) -> anyhow::Result<Option<TaskReadiness>> {

@@ -60,11 +60,14 @@ struct FakeCache {
     kept: Mutex<HashMap<String, String>>,
     keep_delay: Duration,
     recorded: Mutex<Vec<(String, u64)>>,
+    /// Methods that fail
+    failing: Vec<&'static str>,
 }
 
 mod batch;
 mod caching;
 mod continuous;
+mod failures;
 mod forks;
 mod life_cycles;
 mod planning;
@@ -99,6 +102,9 @@ impl LocalCache for FakeCache {
     }
 
     fn get_batch(&self, hashes: Vec<String>) -> anyhow::Result<Vec<Option<CachedResult>>> {
+        if self.failing.contains(&"get_batch") {
+            anyhow::bail!("get_batch failed");
+        }
         Ok(hashes
             .iter()
             .map(|h| {
@@ -1066,6 +1072,9 @@ impl FakeRows {
         self.0.log.borrow_mut().push(format!("{kind} {id}"));
         if let Some(events) = &self.0.events {
             events.lock().unwrap().push(format!("{kind} {id}"));
+        }
+        if self.0.failing_calls.iter().any(|k| *k == kind) {
+            anyhow::bail!("{kind} failed");
         }
         Ok(())
     }

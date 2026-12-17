@@ -286,7 +286,7 @@ impl Orchestrator {
             let trailer = Some(error).filter(|e| !stopping && !e.is_empty());
             if capture.is_some() || trailer.is_some() {
                 let fold = self.fold(batch, &results, capture, trailer, true);
-                self.render_batch(&batch.id, Some(&fold), &[]).await?;
+                self.render_batch(Some(&fold), &[]).await?;
             }
         }
         Ok((results, announced))
@@ -312,14 +312,13 @@ impl Orchestrator {
         if fold.is_none() && prints.is_empty() {
             return Ok(());
         }
-        self.render_batch(&batch.id, fold.as_ref(), &prints).await
+        self.render_batch(fold.as_ref(), &prints).await
     }
 
     /// `renderBatchOutputSafely`: the fold, if any, then each task through
-    /// the life cycle. A print that fails is warned of, and ends it.
+    /// the life cycle
     async fn render_batch(
         &self,
-        batch_id: &str,
         fold: Option<&BatchFold<'_>>,
         prints: &[&TaskResult],
     ) -> anyhow::Result<()> {
@@ -345,14 +344,9 @@ impl Orchestrator {
         }
         for r in prints {
             let output = r.terminal_output.as_deref().unwrap_or_default();
-            let printed = self
-                .calls()
+            self.calls()
                 .print_task_terminal_output(&r.task_id, r.status, output)
-                .await;
-            if let Err(e) = printed {
-                tracing::warn!("Could not render output for batch {batch_id}\n\n{e}");
-                break;
-            }
+                .await?;
         }
         Ok(())
     }

@@ -126,7 +126,10 @@ impl Orchestrator {
         };
         let (printed, cached) = futures::join!(print, self.cache_results(&to_cache));
         printed?;
-        let cached = cached?;
+        let cached = cached.unwrap_or_else(|e| {
+            warn_not_stored(results, e);
+            vec![]
+        });
         let exited = exited.filter(|_| print_first.is_none());
         let mut print: Vec<PrintedTask> = vec![];
         if replayed {
@@ -173,39 +176,32 @@ impl Orchestrator {
         let with_display: Vec<_> = results.iter().map(|r| (r.clone(), None)).collect();
         let statuses = self.status_updates(&with_display);
         let times = self.take_reported_times(&end);
-        let posted = self.persist_terminal_outputs(results, &cached).await;
-        let posted = match posted {
-            Ok(()) => self.finish_puts(&cached).await,
-            Err(e) => Err(e),
-        };
-        // Recorded before `endTasks`, as `postRunSteps` does
-        let posted = match (posted, &self.daemon) {
-            (Ok(()), Some(daemon)) if !record.is_empty() => daemon.record_outputs(record).await,
-            (posted, _) => posted,
-        };
-        let posted = match posted {
-            Ok(()) => {
-                self.calls()
-                    .post_run_steps(&PostRun {
-                        results,
-                        print: &print,
-                        ended_at,
-                        end: &end,
-                        statuses: &statuses,
-                        times: &times,
-                        group_id,
-                    })
-                    .await
-            }
-            Err(e) => Err(e),
-        };
-        if posted.is_ok() {
-            self.end_life_cycle_tasks(&end, results, group_id);
+        // Each failure here warns: the tasks still complete
+        if let Err(e) = self.persist_terminal_outputs(results, &cached).await {
+            warn_not_stored(results, e);
         }
-        let completed = match posted {
-            Ok(()) => self.complete_tasks(with_display, group_id, true).await,
-            Err(e) => Err(e),
-        };
+        if let Err(e) = self.finish_puts(&cached).await {
+            warn_not_stored(results, e);
+        }
+        // Recorded before `endTasks`, as `postRunSteps` does
+        if let Some(daemon) = self.daemon.as_ref().filter(|_| !record.is_empty())
+            && let Err(e) = daemon.record_outputs(record).await
+        {
+            warn_not_stored(results, e);
+        }
+        self.calls()
+            .post_run_steps(&PostRun {
+                results,
+                print: &print,
+                ended_at,
+                end: &end,
+                statuses: &statuses,
+                times: &times,
+                group_id,
+            })
+            .await?;
+        self.end_life_cycle_tasks(&end, results, group_id);
+        let completed = self.complete_tasks(with_display, group_id, true).await;
         self.runs.finish_ending(&ending);
         completed?;
         self.clean_up_unneeded_continuous_tasks();
@@ -454,6 +450,11 @@ impl Orchestrator {
             results = skip;
         }
     }
+}
+
+fn warn_not_stored(results: &[TaskResult], e: anyhow::Error) {
+    let ids: Vec<&str> = results.iter().map(|r| r.task_id.as_str()).collect();
+    tracing::warn!("Could not store the results of {}\n\n{e:#}", ids.join(", "));
 }
 
 /// How the host prints a planned task's output
