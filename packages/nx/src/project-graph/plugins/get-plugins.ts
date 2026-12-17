@@ -241,7 +241,10 @@ export async function getPluginsSeparated(
   root = workspaceRoot
 ): Promise<SeparatedPlugins> {
   const pluginsConfiguration = nxJson.plugins ?? [];
-  const pluginsConfigurationHash = hashObject(pluginsConfiguration);
+  const pluginsConfigurationHash = hashObject([
+    pluginsConfiguration,
+    getDefaultPlugins(root),
+  ]);
 
   outstandingHandoff?.release();
   outstandingHandoff = undefined;
@@ -339,16 +342,27 @@ export async function getPluginsSeparated(
 let loadedDefaultPlugins: LoadedNxPlugin[] | undefined;
 let loadedDefaultPluginsHash: string;
 let pendingDefaultPluginPromise: Promise<LoadedNxPlugin[]> | undefined;
+let pendingDefaultPluginsHash: string | undefined;
 
+/**
+ * The default plugins for `root`, reloaded when the set changes: the
+ * angular.json adapter is in it only while angular.json exists.
+ */
 export async function getOnlyDefaultPlugins(root = workspaceRoot) {
-  const hash = root;
-  // If the plugins configuration has not changed, reuse the current plugins
+  const plugins = getDefaultPlugins(root);
+  const hash = hashObject([root, plugins]);
   if (loadedDefaultPlugins && hash === loadedDefaultPluginsHash) {
     return loadedDefaultPlugins;
   }
 
-  const loadPromise = (pendingDefaultPluginPromise ??=
-    loadDefaultNxPlugins(workspaceRoot));
+  if (hash !== pendingDefaultPluginsHash) {
+    pendingDefaultPluginPromise = undefined;
+    pendingDefaultPluginsHash = hash;
+  }
+  const loadPromise = (pendingDefaultPluginPromise ??= loadDefaultNxPlugins(
+    plugins,
+    root
+  ));
   const result = await loadPromise;
 
   // Commit only while this is still the registered load, so a set released while
@@ -450,11 +464,10 @@ export async function capabilitiesOfConfiguredPlugins(
 }
 
 async function loadDefaultNxPlugins(
-  root = workspaceRoot
+  plugins: string[],
+  root: string
 ): Promise<LoadedNxPlugin[]> {
   performance.mark('loadDefaultNxPlugins:start');
-
-  const plugins = getDefaultPlugins(root);
 
   const results = await loadPlugins('default', plugins, root, false);
 

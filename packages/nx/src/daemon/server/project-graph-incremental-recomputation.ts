@@ -58,11 +58,7 @@ import {
 import { notifyFileChangeListeners } from './file-watching/file-change-events';
 import { notifyFileWatcherSockets } from './file-watching/file-watcher-sockets';
 import { notifyProjectGraphListenerSockets } from './project-graph-listener-sockets';
-import {
-  changedPaths,
-  fileNames,
-  restartDaemonIfIgnoreFilesChanged,
-} from './restart-checks';
+import { changedPaths, fileNames } from './restart-checks';
 import { serverLogger } from '../logger';
 
 type SerializedProjectGraph =
@@ -396,16 +392,12 @@ function summarize(files: string[]): string {
 }
 
 /**
- * Takes in changes the workspace context handed out: restarts the daemon if
- * an ignore file changed, otherwise schedules the recomputation.
+ * Takes in changes the workspace context handed out and schedules the
+ * recomputation.
  */
 export function routeAppliedChanges(batch: ChangeBatch): void {
   if (!isEmptyBatch(batch)) {
-    const paths = changedPaths(batch);
-    if (restartDaemonIfIgnoreFilesChanged(paths)) {
-      return;
-    }
-    if (paths.includes('nx.json')) {
+    if (changedPaths(batch).includes('nx.json')) {
       noteCacheDirectoryMayHaveMoved();
     }
     serverLogger.watcherLog(

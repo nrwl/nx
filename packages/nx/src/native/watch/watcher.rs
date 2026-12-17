@@ -247,9 +247,8 @@ impl WatchPipeline {
     fn snapshot_events(&self, include_rescan: bool) -> Vec<WatchEvent> {
         let mut events: Vec<WatchEvent> = self.accumulator.values().map(|e| e.into()).collect();
         // The rescan marker accompanies the accumulated batch rather than
-        // replacing it: the daemon's ignore-file and server-process intercepts
-        // read the raw events before per-path routing, so dropping them would
-        // leave the native filterer's ignore rules stale after an overflow.
+        // replacing it: the daemon's server-process intercept reads the raw
+        // events, so dropping them would hide a replacement daemon.
         if include_rescan && self.pending_rescan {
             events.push(WatchEvent {
                 path: String::new(),
@@ -791,8 +790,8 @@ mod tests {
         pipeline.ingest_event(Ok(overflow)).expect("ingest rescan");
 
         // The rescan marker rides alongside the accumulated per-path event, not
-        // in place of it, so the daemon's ignore-file/server-process intercepts
-        // still see the path they key on.
+        // in place of it, so the daemon's server-process intercept still sees
+        // the path it keys on.
         let events = pipeline.snapshot_events(true);
         assert_eq!(events.len(), 2);
         let rescan = events
