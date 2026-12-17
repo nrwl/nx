@@ -31,6 +31,7 @@ pub struct Orchestrator {
     pub(super) workers: Workers,
     pub(super) batches: Batches,
     pub(super) groups: Groups,
+    pub(super) cache_state: CacheState,
     pub(super) state: RefCell<State>,
     wake: Notify,
     pub(super) stop: Notify,
@@ -124,6 +125,7 @@ impl Orchestrator {
             workers: Workers::default(),
             batches: Batches::default(),
             groups: Groups::new(config.parallel),
+            cache_state: CacheState::default(),
             hashes: TaskHashes::new(graph.tasks().map(|t| t.hash.clone()).collect()),
             state: RefCell::default(),
             schedule: RefCell::new(schedule),
@@ -449,7 +451,7 @@ impl Orchestrator {
                 );
             }
         }
-        self.state.borrow_mut().remote = remote;
+        self.cache_state.set_remote(remote);
         self.schedule_next_tasks().await?;
         if self.config.tui_enabled {
             let timings = self.schedule.borrow().estimated_task_timings().clone();
@@ -875,7 +877,7 @@ impl Orchestrator {
             return Ok(());
         }
         let id = self.id(task);
-        self.state.borrow_mut().persisted_outputs.remove(&task);
+        self.cache_state.forget_persisted(task);
         self.calls()
             .print_task_terminal_output(&id, TaskStatus::Failure, message)
             .await?;

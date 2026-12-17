@@ -236,6 +236,54 @@ pub(super) fn on_napi_runtime<T: Send + 'static>(
 /// Where local misses are fetched from and new entries uploaded to
 pub(super) type Remote = Rc<dyn RemoteCache>;
 
+/// What this run learned of the cache
+#[derive(Default)]
+pub(super) struct CacheState {
+    /// From `init`: the remote cache, if any
+    remote: RefCell<Option<Remote>>,
+    /// Hashes confirmed absent from the cache this run; see `cacheMissedHashes`
+    missed: RefCell<HashSet<String>>,
+    /// Files the cache wrote for each task, until the daemon records them
+    output_files: RefCell<HashMap<TaskIdx, Vec<OutputFile>>>,
+    /// Tasks whose terminal output file this run wrote
+    persisted: RefCell<HashSet<TaskIdx>>,
+}
+
+impl CacheState {
+    pub(super) fn set_remote(&self, remote: Option<Remote>) {
+        *self.remote.borrow_mut() = remote;
+    }
+
+    pub(super) fn remote(&self) -> Option<Remote> {
+        self.remote.borrow().clone()
+    }
+
+    pub(super) fn missed(&self, hash: &str) -> bool {
+        self.missed.borrow().contains(hash)
+    }
+
+    pub(super) fn add_missed(&self, hash: String) {
+        self.missed.borrow_mut().insert(hash);
+    }
+
+    pub(super) fn add_output_files(&self, task: TaskIdx, files: Vec<OutputFile>) {
+        self.output_files.borrow_mut().insert(task, files);
+    }
+
+    pub(super) fn take_output_files(&self, task: TaskIdx) -> Option<Vec<OutputFile>> {
+        self.output_files.borrow_mut().remove(&task)
+    }
+
+    /// Whether this is the first time `task`'s output was written
+    pub(super) fn persist(&self, task: TaskIdx) -> bool {
+        self.persisted.borrow_mut().insert(task)
+    }
+
+    pub(super) fn forget_persisted(&self, task: TaskIdx) {
+        self.persisted.borrow_mut().remove(&task);
+    }
+}
+
 /// Nx Cloud and the npm-package caches, which JS loads. JS answers a failure
 /// it degrades with `error`, and throws one `handleRemoteCacheError` rethrows
 pub(super) struct JsRemoteCache(pub(super) Rc<dyn Host>);
@@ -404,17 +452,11 @@ impl Orchestrator {
         &self,
         tasks: &[TaskIdx],
     ) -> anyhow::Result<Vec<(TaskIdx, CacheHit)>> {
-        let to_query: Vec<TaskIdx> = {
-            let st = self.state.borrow();
-            tasks
-                .iter()
-                .copied()
-                .filter(|&t| {
-                    self.hashes
-                        .hash_is(t, |h| !st.cache_missed_hashes.contains(h))
-                })
-                .collect()
-        };
+        let to_query: Vec<TaskIdx> = tasks
+            .iter()
+            .copied()
+            .filter(|&t| self.hashes.hash_is(t, |h| !self.cache_state.missed(h)))
+            .collect();
         if to_query.is_empty() {
             return Ok(vec![]);
         }
@@ -439,7 +481,7 @@ impl Orchestrator {
                 None => misses.push(t),
             }
         }
-        let remote = self.state.borrow().remote.clone();
+        let remote = self.cache_state.remote();
         match remote {
             _ if misses.is_empty() => {}
             Some(remote) => found.extend(self.remote_cache_hits(&*remote, &misses).await?),
@@ -452,7 +494,7 @@ impl Orchestrator {
                 Some(hit) if self.should_cache_task_result(t, hit.code) => hits.push((t, hit)),
                 _ => {
                     let hash = self.hash(t).expect("queried tasks have hashes");
-                    self.state.borrow_mut().cache_missed_hashes.insert(hash);
+                    self.cache_state.add_missed(hash);
                 }
             }
         }
@@ -514,10 +556,9 @@ impl Orchestrator {
                 .collect();
             let files = restore_outputs(&self.cache, entries).await?;
             if self.daemon.is_some() {
-                let mut st = self.state.borrow_mut();
                 for (&i, files) in copies.iter().zip(files) {
                     if let Some(files) = files {
-                        st.output_files.insert(hits[i].0, files);
+                        self.cache_state.add_output_files(hits[i].0, files);
                     }
                 }
             }
@@ -548,15 +589,13 @@ impl Orchestrator {
     pub(super) async fn resolve_cached_tasks_bulk(self: &Rc<Self>) -> anyhow::Result<bool> {
         let candidates: Vec<TaskIdx> = {
             let schedule = self.schedule.borrow();
-            let st = self.state.borrow();
             schedule
                 .scheduled_tasks()
                 .iter()
                 .copied()
                 .filter(|&t| {
                     let task = &self.graph[t];
-                    self.hashes
-                        .hash_is(t, |h| !st.cache_missed_hashes.contains(h))
+                    self.hashes.hash_is(t, |h| !self.cache_state.missed(h))
                         && !task.is_continuous()
                         && task.cache
                 })
@@ -619,7 +658,7 @@ impl Orchestrator {
         &self,
         results: &[TaskResult],
     ) -> anyhow::Result<Vec<CachedTask>> {
-        let remote = self.state.borrow().remote.clone();
+        let remote = self.cache_state.remote();
         let puts = futures::stream::iter(results).map(|r| async move {
             let t = self.graph.idx(&r.task_id).expect("result of a graph task");
             let terminal_output = r
@@ -639,8 +678,7 @@ impl Orchestrator {
             .await?;
             {
                 if self.daemon.is_some() {
-                    let mut st = self.state.borrow_mut();
-                    st.output_files.insert(t, written.files);
+                    self.cache_state.add_output_files(t, written.files);
                 }
             }
             let links = !written.outputs_below_a_link.is_empty();

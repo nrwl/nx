@@ -96,8 +96,6 @@ pub(super) type SharedUnit = Shared<LocalBoxFuture<'static, ()>>;
 
 #[derive(Default)]
 pub(super) struct State {
-    /// Hashes confirmed absent from the cache this run; see `cacheMissedHashes`
-    pub(super) cache_missed_hashes: HashSet<String>,
     pub(super) completed: HashMap<TaskIdx, TaskStatus>,
     pub(super) completed_order: Vec<TaskIdx>,
     /// Each task's start and end, as its JS `Task` carries them
@@ -106,8 +104,6 @@ pub(super) struct State {
     pub(super) reported_times: HashSet<TaskIdx>,
     /// Tasks Rust stopped, until `endTasks` hands JS their `times`' end
     pub(super) stopped_at: HashSet<TaskIdx>,
-    /// Tasks whose terminal output file this run wrote
-    pub(super) persisted_outputs: HashSet<TaskIdx>,
     /// When the loops started and finished, for JS's `task-execution` measure
     pub(super) execution: (Option<Instant>, Option<Instant>),
     pub(super) bailed: bool,
@@ -116,8 +112,4 @@ pub(super) struct State {
     pub(super) ending: HashSet<TaskIdx>,
     pub(super) registered_invocations: HashSet<TaskIdx>,
     pub(super) cleanup: Option<Shared<LocalBoxFuture<'static, Result<(), String>>>>,
-    /// From `init`: the remote cache, if any
-    pub(super) remote: Option<Remote>,
-    /// Files the cache wrote for each task, until the daemon records them
-    pub(super) output_files: HashMap<TaskIdx, Vec<OutputFile>>,
 }
