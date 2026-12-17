@@ -163,6 +163,16 @@ pub fn format_of(payload: &[u8]) -> Format {
     }
 }
 
+/// The format of a payload that is not MessagePack, for the error a peer
+/// that reads only MessagePack reports.
+pub fn foreign_format(payload: &[u8]) -> Option<&'static str> {
+    match format_of(payload) {
+        Format::MessagePack => None,
+        Format::Json => Some("JSON"),
+        Format::V8 => Some("v8-serialized"),
+    }
+}
+
 /// Whether a payload is a JSON object or a MessagePack map.
 pub fn is_map(payload: &[u8]) -> bool {
     match format_of(payload) {
