@@ -32,6 +32,7 @@ pub struct Orchestrator {
     pub(super) batches: Batches,
     pub(super) groups: Groups,
     pub(super) cache_state: CacheState,
+    pub(super) results: TaskResults,
     pub(super) state: RefCell<State>,
     wake: Notify,
     pub(super) stop: Notify,
@@ -126,6 +127,7 @@ impl Orchestrator {
             batches: Batches::default(),
             groups: Groups::new(config.parallel),
             cache_state: CacheState::default(),
+            results: TaskResults::default(),
             hashes: TaskHashes::new(graph.tasks().map(|t| t.hash.clone()).collect()),
             state: RefCell::default(),
             schedule: RefCell::new(schedule),
@@ -178,7 +180,7 @@ impl Orchestrator {
     }
 
     pub(super) fn is_completed(&self, idx: TaskIdx) -> bool {
-        self.state.borrow().completed.contains_key(&idx)
+        self.results.is_completed(idx)
     }
 
     /// Runs `f` on the orchestrator thread whether or not anything awaits it,
@@ -383,10 +385,10 @@ impl Orchestrator {
 
     /// The statuses `run()` resolves to, in completion order
     pub fn completed_tasks(&self) -> Vec<(String, TaskStatus)> {
-        let st = self.state.borrow();
-        st.completed_order
-            .iter()
-            .map(|&i| (self.id(i), st.completed[&i]))
+        self.results
+            .in_order()
+            .into_iter()
+            .map(|(t, status)| (self.id(t), status))
             .collect()
     }
 
@@ -907,7 +909,7 @@ impl Orchestrator {
 
         let wait = self.wait_for_ready_dependencies(task).await;
         // Skipped by a failed dependency's propagation while waiting
-        let completed = self.state.borrow().completed.get(&task).copied();
+        let completed = self.results.status(task);
         if let Some(status) = completed {
             return Ok(TaskResult {
                 task_id: id,
@@ -1030,9 +1032,7 @@ impl Orchestrator {
 
     /// Stamps the end of a task Rust stopped, which JS hears with `endTasks`
     pub(super) fn stamp_stopped_at(&self, task: TaskIdx) {
-        let mut st = self.state.borrow_mut();
-        st.times.entry(task).or_default().1 = Some(now_ms());
-        st.stopped_at.insert(task);
+        self.results.stamp_stopped(task, now_ms());
     }
 
     /// `getPrintableCommandArgsForTask(task).join(' ')`, without the overrides
@@ -1046,9 +1046,7 @@ impl Orchestrator {
 
     /// A batch worker's times for a task, which JS's `Task` gets at `endTasks`
     pub(super) fn set_times(&self, task: TaskIdx, start: Option<f64>, end: Option<f64>) {
-        let mut st = self.state.borrow_mut();
-        st.times.insert(task, (start, end));
-        st.reported_times.insert(task);
+        self.results.set_reported(task, start, end);
     }
 
     // endregion

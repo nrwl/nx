@@ -18,12 +18,7 @@ impl Orchestrator {
     /// the Rust life cycles; returns the stamp
     pub(super) fn start_life_cycle_tasks(&self, tasks: &[TaskIdx], group_id: usize) -> f64 {
         let now = now_ms();
-        {
-            let mut st = self.state.borrow_mut();
-            for &t in tasks {
-                st.times.entry(t).or_default().0 = Some(now);
-            }
-        }
+        self.results.stamp_start(tasks, now);
         if let Some(life_cycles) = &self.config.life_cycles {
             let started: Vec<&Task> = tasks.iter().map(|&t| &self.graph[t]).collect();
             life_cycles.start_tasks(&started, group_id, now);
@@ -52,12 +47,11 @@ impl Orchestrator {
                 (t, self.hash(t))
             })
             .collect();
-        let st = self.state.borrow();
         let ended: Vec<EndedTask> = results
             .iter()
             .zip(&hashes)
             .map(|(r, (t, hash))| {
-                let (start_time, end_time) = st.times.get(t).copied().unwrap_or_default();
+                let (start_time, end_time) = self.results.times(*t);
                 EndedTask {
                     task: &self.graph[*t],
                     status: r.status,
@@ -99,12 +93,9 @@ impl Orchestrator {
                 .idx(id)
                 .is_some_and(|t| !self.statics[t].stream_output)
         });
-        {
-            let mut st = self.state.borrow_mut();
-            for r in results {
-                let t = self.graph.idx(&r.task_id).expect("result of a graph task");
-                st.times.entry(t).or_default().1.get_or_insert(ended_at);
-            }
+        for r in results {
+            let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+            self.results.stamp_end(t, ended_at);
         }
         let stop = self.stop_requested();
         let to_cache = if should_cache && !stop {
@@ -178,10 +169,7 @@ impl Orchestrator {
             .iter()
             .map(|r| self.graph.idx(&r.task_id).expect("result of a graph task"))
             .collect();
-        self.state
-            .borrow_mut()
-            .ending
-            .extend(ending.iter().copied());
+        self.results.start_ending(&ending);
         let with_display: Vec<_> = results.iter().map(|r| (r.clone(), None)).collect();
         let statuses = self.status_updates(&with_display);
         let times = self.take_reported_times(&end);
@@ -218,12 +206,7 @@ impl Orchestrator {
             Ok(()) => self.complete_tasks(with_display, group_id, true).await,
             Err(e) => Err(e),
         };
-        {
-            let mut st = self.state.borrow_mut();
-            for t in &ending {
-                st.ending.remove(t);
-            }
-        }
+        self.results.finish_ending(&ending);
         completed?;
         self.clean_up_unneeded_continuous_tasks();
         self.schedule_next_tasks_and_release_threads().await
@@ -312,10 +295,7 @@ impl Orchestrator {
     }
 
     pub(super) fn record_completed(&self, idx: TaskIdx, status: TaskStatus) {
-        let mut st = self.state.borrow_mut();
-        if st.completed.insert(idx, status).is_none() {
-            st.completed_order.push(idx);
-        }
+        self.results.record(idx, status);
     }
 
     pub(in crate::native::tasks::orchestrator) async fn complete(
@@ -339,22 +319,14 @@ impl Orchestrator {
     }
 
     fn take_reported_times(&self, results: &[TaskResult]) -> Vec<TaskTimes> {
-        let mut st = self.state.borrow_mut();
         results
             .iter()
             .filter_map(|r| {
-                let t = self.graph.idx(&r.task_id)?;
-                let stopped = st.stopped_at.remove(&t);
-                let reported = st.reported_times.remove(&t);
-                if !stopped && !reported {
-                    return None;
-                }
-                // Rust's own pair: a batch's end defaults to now, as `endTime ??= now` does
-                let times = st.times.entry(t).or_default();
-                let end_time = *times.1.get_or_insert_with(now_ms);
+                let (start_time, end_time) =
+                    self.results.take_reported(self.graph.idx(&r.task_id)?)?;
                 Some(TaskTimes {
                     task_id: r.task_id.clone(),
-                    start_time: reported.then_some(times.0),
+                    start_time,
                     end_time,
                 })
             })
@@ -456,15 +428,13 @@ impl Orchestrator {
                         self.abort_all_readiness();
                     } else {
                         for dependent in self.graph.dependents(t) {
-                            let st = self.state.borrow();
                             // A running task's own exit sets its status
                             if self.workers.is_running(dependent)
-                                || st.ending.contains(&dependent)
+                                || self.results.is_ending(dependent)
                                 || self.continuous.is_running(dependent)
                             {
                                 continue;
                             }
-                            drop(st);
                             skip.push((
                                 TaskResult {
                                     task_id: self.id(dependent),

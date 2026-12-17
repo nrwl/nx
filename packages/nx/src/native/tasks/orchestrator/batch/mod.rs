@@ -107,7 +107,7 @@ impl Orchestrator {
         let returned: HashSet<String> = results.iter().map(|r| r.task_id.clone()).collect();
         for &t in &batch.tasks {
             if !returned.contains(self.graph.id(t))
-                && self.state.borrow().completed.get(&t) == Some(&TaskStatus::Skipped)
+                && self.results.status(t) == Some(TaskStatus::Skipped)
             {
                 results.push(TaskResult {
                     task_id: self.id(t),
@@ -121,7 +121,7 @@ impl Orchestrator {
         // Once, after every wave: an earlier status would end the batch in the TUI
         let has_failures = batch.tasks.iter().any(|t| {
             matches!(
-                self.state.borrow().completed.get(t),
+                self.results.status(*t),
                 Some(TaskStatus::Failure | TaskStatus::Skipped)
             )
         });
