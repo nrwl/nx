@@ -1,4 +1,4 @@
-//! The host side of one isolated plugin, with the behavior of
+//! The client side of one isolated plugin, with the behavior of
 //! `isolation/isolated-plugin.ts`: it spawns the worker, connects to its
 //! socket, routes results by `tx`, and stops and restarts the worker as the
 //! plugin's lifecycle allows.
@@ -20,7 +20,7 @@ use tokio::sync::{oneshot, watch};
 use tokio::task::AbortHandle;
 use tracing::debug;
 
-use super::error::{Failure, PluginHostError, WorkerExit};
+use super::error::{Failure, IsolatedPluginClientError, WorkerExit};
 use super::lifecycle::{Lifecycle, PluginHook, PluginPhase};
 use super::messages::{
     CreateDependenciesPayload, CreateMetadataPayload, CreateNodesPayload, CreateNodesResults,
@@ -44,14 +44,14 @@ use indexmap::IndexMap;
 
 const TIMEOUT_MINUTES: u64 = 10;
 pub const MESSAGE_TIMEOUT: Duration = Duration::from_secs(60 * TIMEOUT_MINUTES);
-/// Node's longest timer, which `NX_PLUGIN_NO_TIMEOUTS` uses in the TS host.
+/// Node's longest timer, which `NX_PLUGIN_NO_TIMEOUTS` uses in the TS client.
 pub const NO_TIMEOUT: Duration = Duration::from_millis(2_147_483_647);
 const TIMEOUT_HINT: &str =
     "As a last resort, you can set NX_PLUGIN_NO_TIMEOUTS=true to bypass this timeout.";
 const CONNECT_DELAY: Duration = Duration::from_millis(10);
 const CONNECT_ATTEMPTS: u32 = 10_000;
 
-pub struct PluginHostOptions {
+pub struct IsolatedPluginClientOptions {
     /// The resolved plugin name, replaced by the one the worker loads.
     pub name: String,
     /// The plugin's `nx.json` entry.
@@ -67,7 +67,7 @@ pub struct PluginHostOptions {
     /// command share it.
     pub shutdown_grace: Duration,
     pub worker: WorkerTemplate,
-    /// A fresh socket path for each worker the host starts.
+    /// A fresh socket path for each worker the client starts.
     pub socket_path: SocketPathSource,
 }
 
@@ -96,9 +96,9 @@ pub type SpawnedHandler = Arc<dyn Fn(u32) + Send + Sync>;
 
 /// Callbacks into the embedding process.
 #[derive(Default, Clone)]
-pub struct PluginHostHooks {
+pub struct IsolatedPluginClientHooks {
     pub on_log: Option<LogHandler>,
-    /// The worker's stdout and stderr, and the host's own diagnostics on
+    /// The worker's stdout and stderr, and the client's own diagnostics on
     /// stderr.
     pub on_output: Option<OutputHandler>,
     pub on_spawned: Option<SpawnedHandler>,
@@ -177,20 +177,20 @@ struct State {
 }
 
 struct Inner {
-    options: PluginHostOptions,
-    hooks: PluginHostHooks,
+    options: IsolatedPluginClientOptions,
+    hooks: IsolatedPluginClientHooks,
     state: Mutex<State>,
 }
 
 #[derive(Clone)]
-pub struct PluginHost {
+pub struct IsolatedPluginClient {
     inner: Arc<Inner>,
 }
 
-impl PluginHost {
+impl IsolatedPluginClient {
     pub fn new(
-        options: PluginHostOptions,
-        hooks: PluginHostHooks,
+        options: IsolatedPluginClientOptions,
+        hooks: IsolatedPluginClientHooks,
         spawn_env: HashMap<String, String>,
     ) -> Self {
         let state = State {
@@ -342,8 +342,8 @@ impl PluginHost {
         let lifecycle = state
             .lifecycle
             .as_mut()
-            .ok_or(PluginHostError::NotConnected)?;
-        f(lifecycle).map_err(|e| PluginHostError::Lifecycle(e).into())
+            .ok_or(IsolatedPluginClientError::NotConnected)?;
+        f(lifecycle).map_err(|e| IsolatedPluginClientError::Lifecycle(e).into())
     }
 
     async fn run_hook(
@@ -386,11 +386,11 @@ impl PluginHost {
                     debug!("[plugin-client] restarting worker for \"{}\"", state.name);
                     state.generation += 1;
                     let generation = state.generation;
-                    let host = self.clone();
+                    let client = self.clone();
                     let connecting = async move {
-                        let result = host.spawn_and_connect().await;
+                        let result = client.spawn_and_connect().await;
                         if result.is_err() {
-                            let mut state = host.state();
+                            let mut state = client.state();
                             if matches!(&state.connecting, Some((g, _)) if *g == generation) {
                                 state.connecting = None;
                             }
@@ -410,7 +410,7 @@ impl PluginHost {
     }
 
     /// Forwards `env` to a running worker. A worker still starting gets it
-    /// once it loads. The next worker the host starts gets `spawn_env`.
+    /// once it loads. The next worker the client starts gets `spawn_env`.
     pub async fn set_worker_env(
         &self,
         env: HashMap<String, String>,
@@ -445,7 +445,7 @@ impl PluginHost {
             Answer::Frame(frame) => {
                 deserialize::<HookFrame>(&frame, self.inner.options.max_message_size)
                     .map_err(|e| {
-                        PluginHostError::UnexpectedResult(format!(
+                        IsolatedPluginClientError::UnexpectedResult(format!(
                             "Plugin worker \"{}\" sent a {sent} result Nx could not read: {e}",
                             self.state().name,
                         ))
@@ -511,12 +511,12 @@ impl PluginHost {
         };
         state.next_timer += 1;
         let id = state.next_timer;
-        let host = self.clone();
+        let client = self.clone();
         let grace = self.inner.options.shutdown_grace;
         let timer = runtime.spawn(async move {
             tokio::time::sleep(grace).await;
             let due = {
-                let mut state = host.state();
+                let mut state = client.state();
                 let due = matches!(state.shutdown_timer, Some((current, _)) if current == id);
                 if due {
                     state.shutdown_timer = None;
@@ -524,7 +524,7 @@ impl PluginHost {
                 due
             };
             if due {
-                host.shutdown_if_inactive(hook);
+                client.shutdown_if_inactive(hook);
             }
         });
         state.shutdown_timer = Some((id, timer.abort_handle()));
@@ -559,16 +559,17 @@ impl PluginHost {
             let state = self.state();
             (state.name.clone(), state.spawn_env.clone())
         };
-        let socket_path =
-            (self.inner.options.socket_path)().map_err(|detail| PluginHostError::SocketPath {
+        let socket_path = (self.inner.options.socket_path)().map_err(|detail| {
+            IsolatedPluginClientError::SocketPath {
                 name: name.clone(),
                 detail,
-            })?;
+            }
+        })?;
         let mut child = command(&self.inner.options.worker, &socket_path, &env)
             .spawn()
             .map_err(|e| {
                 debug!("[isolated-plugin] could not spawn worker for \"{name}\": {e}");
-                PluginHostError::StartFailed { name: name.clone() }
+                IsolatedPluginClientError::StartFailed { name: name.clone() }
             })?;
         let pid = child.id();
         debug!(
@@ -611,7 +612,9 @@ impl PluginHost {
         let (kind, answer) = self.send_request(request, false).await?;
         expect_result("load", &kind)?;
         let Answer::Frame(frame) = answer else {
-            return Err(PluginHostError::UnexpectedResult("Expected loadResult".into()).into());
+            return Err(
+                IsolatedPluginClientError::UnexpectedResult("Expected loadResult".into()).into(),
+            );
         };
         let result = load_result(&frame, self.inner.options.max_message_size)?;
         let mut state = self.state();
@@ -634,7 +637,7 @@ impl PluginHost {
         mut exited: watch::Receiver<Option<WorkerExit>>,
         kill: oneshot::Sender<()>,
     ) -> Result<LocalSocketStream, Failure> {
-        let early_exit = |exit: WorkerExit| PluginHostError::ExitedBeforeConnect {
+        let early_exit = |exit: WorkerExit| IsolatedPluginClientError::ExitedBeforeConnect {
             name: name.to_string(),
             exit,
         };
@@ -654,7 +657,7 @@ impl PluginHost {
                     // Left running, it would report its own connect timeout
                     // into whatever this process prints by then.
                     let _ = kill.send(());
-                    return Err(PluginHostError::ConnectRefused {
+                    return Err(IsolatedPluginClientError::ConnectRefused {
                         name: name.to_string(),
                         detail: describe_connect_error(&e, socket_path),
                     }
@@ -663,7 +666,7 @@ impl PluginHost {
                 Err(_) => {}
             }
         }
-        Err(PluginHostError::StartFailed {
+        Err(IsolatedPluginClientError::StartFailed {
             name: name.to_string(),
         }
         .into())
@@ -695,7 +698,7 @@ impl PluginHost {
     }
 
     fn read_frames(&self, reader: RecvHalf, worker: &Arc<Worker>) {
-        let host = self.clone();
+        let client = self.clone();
         let worker_ref = Arc::downgrade(worker);
         let max = self.inner.options.max_message_size;
         let task = tokio::spawn(async move {
@@ -708,14 +711,14 @@ impl PluginHost {
                 match frame {
                     Ok(Some(frame)) => {
                         if let Err(error) = require_message_pack(&frame) {
-                            host.on_framing_failure(&worker, error);
+                            client.on_framing_failure(&worker, error);
                             return;
                         }
-                        host.on_frame(&worker, frame)
+                        client.on_frame(&worker, frame)
                     }
                     Ok(None) | Err(FrameError::Io(_)) => return,
                     Err(error) => {
-                        host.on_framing_failure(&worker, error);
+                        client.on_framing_failure(&worker, error);
                         return;
                     }
                 }
@@ -775,13 +778,13 @@ impl PluginHost {
         );
         self.mark_unusable(worker);
         worker.disconnect();
-        if worker.fail_pending(PluginHostError::Framing(message.clone()).into()) == 0 {
+        if worker.fail_pending(IsolatedPluginClientError::Framing(message.clone()).into()) == 0 {
             self.print_error(message);
         }
     }
 
     fn on_exit(&self, mut exited: watch::Receiver<Option<WorkerExit>>, worker: &Arc<Worker>) {
-        let host = self.clone();
+        let client = self.clone();
         let worker = worker.clone();
         tokio::spawn(async move {
             let Ok(exit) = exited.wait_for(Option::is_some).await.map(|e| e.clone()) else {
@@ -790,10 +793,10 @@ impl PluginHost {
             if worker.closed.load(Ordering::SeqCst) {
                 return;
             }
-            host.mark_unusable(&worker);
-            let name = host.state().name.clone();
+            client.mark_unusable(&worker);
+            let name = client.state().name.clone();
             worker.fail_pending(
-                PluginHostError::Exited {
+                IsolatedPluginClientError::Exited {
                     name,
                     exit: exit.expect("waited for an exit"),
                 }
@@ -833,7 +836,10 @@ impl PluginHost {
         let kind = request.kind();
         let (worker, tx, name) = {
             let mut state = self.state();
-            let worker = state.worker.clone().ok_or(PluginHostError::NotConnected)?;
+            let worker = state
+                .worker
+                .clone()
+                .ok_or(IsolatedPluginClientError::NotConnected)?;
             let pid = worker.pid.map(|p| p.to_string()).unwrap_or_default();
             let tx = format!("{}:{pid}:{kind}:{}", state.name, state.next_tx);
             state.next_tx += 1;
@@ -852,8 +858,11 @@ impl PluginHost {
             drop(frame);
             match tokio::time::timeout(self.inner.options.message_timeout, receiver).await {
                 Ok(Ok(reply)) => reply,
-                Ok(Err(_)) => Err(PluginHostError::NotConnected.into()),
-                Err(_) => Err(PluginHostError::Timeout(self.timeout_message(kind, &name)).into()),
+                Ok(Err(_)) => Err(IsolatedPluginClientError::NotConnected.into()),
+                Err(_) => Err(IsolatedPluginClientError::Timeout(
+                    self.timeout_message(kind, &name),
+                )
+                .into()),
             }
         }
         .await;
@@ -869,11 +878,11 @@ impl PluginHost {
         let _turn = worker.write_lock.lock().await;
         let writer = lock(&worker.writer)
             .clone()
-            .ok_or(PluginHostError::NotConnected)?;
+            .ok_or(IsolatedPluginClientError::NotConnected)?;
         (&*writer)
             .write_all(frame.bytes())
             .await
-            .map_err(|e| PluginHostError::Io(e.to_string()).into())
+            .map_err(|e| IsolatedPluginClientError::Io(e.to_string()).into())
     }
 
     fn encode(&self, request: &PluginWorkerRequest, tx: &str) -> Result<Frame, Failure> {
@@ -885,7 +894,7 @@ impl PluginHost {
         let mut bytes = vec![0u8; HEADER_ROOM];
         bytes.push(message_pack::MESSAGE_PACK_MARKER);
         message_pack::write_message(&mut bytes, &envelope)
-            .map_err(|e| PluginHostError::Io(e.to_string()))?;
+            .map_err(|e| IsolatedPluginClientError::Io(e.to_string()))?;
         Ok(Frame::new(bytes))
     }
 
@@ -934,7 +943,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Makes the worker write MessagePack, the only format the host reads.
+/// Makes the worker write MessagePack, the only format the client reads.
 const MESSAGE_PACK_ENV: [(&str, &str); 2] = [
     ("NX_NATIVE_EXPERIMENT", "true"),
     ("NX_USE_BINARY_SERIALIZER", "true"),
@@ -947,7 +956,7 @@ fn with_message_pack_env(mut env: HashMap<String, String>) -> HashMap<String, St
     env
 }
 
-/// The host reads only MessagePack, so a frame in another format comes from
+/// The client reads only MessagePack, so a frame in another format comes from
 /// a worker it cannot talk to.
 fn require_message_pack(frame: &[u8]) -> Result<(), FrameError> {
     let format = match format_of(frame) {
@@ -956,7 +965,7 @@ fn require_message_pack(frame: &[u8]) -> Result<(), FrameError> {
         Format::V8 => "v8-serialized",
     };
     Err(FrameError::Framing(format!(
-        "It sent a {format} message; the native plugin host reads only MessagePack."
+        "It sent a {format} message; the native plugin client reads only MessagePack."
     )))
 }
 
@@ -981,7 +990,7 @@ fn command(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(false);
-    // Its own process group, so a Ctrl-C meant for the host does not reach it.
+    // Its own process group, so a Ctrl-C meant for the client does not reach it.
     #[cfg(unix)]
     command.process_group(0);
     #[cfg(windows)]
@@ -1033,7 +1042,7 @@ async fn dial(socket_path: &std::path::Path) -> io::Result<LocalSocketStream> {
     LocalSocketStream::connect(name).await
 }
 
-/// Node's `connect EACCES <path>`, which the TS host puts in its message.
+/// Node's `connect EACCES <path>`, which the TS client puts in its message.
 fn describe_connect_error(error: &io::Error, socket_path: &std::path::Path) -> String {
     let code = match error.raw_os_error() {
         Some(1) => "EPERM",
@@ -1128,7 +1137,10 @@ fn expect_result(sent: &str, kind: &str) -> Result<(), Failure> {
     if kind == expected {
         Ok(())
     } else {
-        Err(PluginHostError::UnexpectedResult(format!("Expected {expected}, got {kind}")).into())
+        Err(
+            IsolatedPluginClientError::UnexpectedResult(format!("Expected {expected}, got {kind}"))
+                .into(),
+        )
     }
 }
 
@@ -1138,7 +1150,7 @@ fn load_result(
     max_message_size: Option<u64>,
 ) -> Result<PluginWorkerLoadResult, Failure> {
     let ResultFrame { payload } = deserialize(frame, max_message_size)
-        .map_err(|e| Failure::Host(PluginHostError::UnexpectedResult(e.to_string())))?;
+        .map_err(|e| Failure::Client(IsolatedPluginClientError::UnexpectedResult(e.to_string())))?;
     if payload.get("success").and_then(DaemonValue::as_bool) == Some(false) {
         return Err(Failure::Worker(
             payload.get("error").cloned().unwrap_or_default(),
@@ -1146,7 +1158,7 @@ fn load_result(
     }
     payload
         .deserialize_into()
-        .map_err(|e| PluginHostError::UnexpectedResult(e.to_string()).into())
+        .map_err(|e| IsolatedPluginClientError::UnexpectedResult(e.to_string()).into())
 }
 
 fn offered_hooks(result: &PluginWorkerLoadResult) -> Vec<PluginHook> {
@@ -1253,7 +1265,7 @@ mod tests {
         assert!(require_message_pack(&packed(br#"{"a":1}"#)).is_ok());
         assert_eq!(
             require_message_pack(br#"{"a":1}"#).unwrap_err().to_string(),
-            "It sent a JSON message; the native plugin host reads only MessagePack."
+            "It sent a JSON message; the native plugin client reads only MessagePack."
         );
     }
 

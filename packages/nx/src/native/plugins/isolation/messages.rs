@@ -1,4 +1,4 @@
-//! The plugin worker protocol as the host speaks it: every request it sends
+//! The plugin worker protocol as the client speaks it: every request it sends
 //! `isolation/plugin-worker.ts`, and what it reads back. A message is
 //! `{ type, payload, tx, workspaceRoot }`; a result's type is the request's
 //! with `Result` appended.
@@ -121,7 +121,7 @@ pub type CreateNodesResults = Vec<(String, String, CreateNodesResult)>;
 /// A hook's result payload. Only the field its hook answers with is set.
 #[derive(Debug, Default, Deserialize)]
 pub struct HookOutcome {
-    /// Absent reads as success, as the TS host's `success === false` does.
+    /// Absent reads as success, as the TS client's `success === false` does.
     #[serde(default)]
     pub success: Option<bool>,
     #[serde(default)]
