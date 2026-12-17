@@ -211,12 +211,7 @@ fn reads_args_with_yargs_as_parse_args_does() {
             Some("argv[notFlagsArgv].push is not a function"),
         ),
     ] {
-        let thrown = thrown.map(|message| {
-            PlanError::thrown(JsError {
-                name: Some("TypeError"),
-                message: message.into(),
-            })
-        });
+        let thrown = thrown.map(|message| PlanError::thrown(JsError::error(message)));
         assert_eq!(parse_args_string(args).err(), thrown, "{args}");
     }
 }
@@ -567,9 +562,14 @@ fn same_throw(want: &Option<String>, got: &str) -> bool {
             code.chars().all(|c| c.is_ascii_uppercase())
                 && (rest.contains(", open '") || rest.contains(", stat '"))
         });
+    // Rust drops JS's `Error: ` or `TypeError: ` in front
+    let message = want
+        .split_once(": ")
+        .filter(|(name, _)| name.ends_with("Error") && name.chars().all(char::is_alphanumeric))
+        .map_or(want.as_str(), |(_, message)| message);
     match node_fs {
-        true => got.starts_with("Error: Cannot "),
-        false => want == got,
+        true => got.starts_with("Cannot "),
+        false => message == got,
     }
 }
 
@@ -595,7 +595,7 @@ fn replay_corpus(path: &str, root: &str, windows: bool) -> (usize, usize) {
         verbose: bool,
         base_env: HashMap<String, String>,
         plan: Value,
-        /// What JS throws, as `JsError::stack` words it
+        /// What JS throws, as `e.stack ?? e.message` words it
         thrown: Option<String>,
     }
     let text = std::fs::read_to_string(path).unwrap();
@@ -631,8 +631,8 @@ fn replay_corpus(path: &str, root: &str, windows: bool) -> (usize, usize) {
             Ok(CommandsPlan {
                 env_error: Some(message),
                 ..
-            }) if same_throw(&want_thrown, &JsError::error(message.clone()).stack()) => thrown += 1,
-            Err(PlanError::Thrown { error, .. }) if same_throw(&want_thrown, &error.stack()) => {
+            }) if same_throw(&want_thrown, &message) => thrown += 1,
+            Err(PlanError::Thrown { error, .. }) if same_throw(&want_thrown, &error.message) => {
                 thrown += 1
             }
             Err(PlanError::Unread(reason)) => *left_to_js.entry(reason).or_default() += 1,
@@ -657,16 +657,14 @@ fn options(input: &str, verbose: bool) -> Result<String, PlanError> {
     run_commands_options(input, verbose).map(|o| JsValue::Object(o).stringify())
 }
 
-/// What JS throws, as `Error` (true) or `SchemaError`
-fn thrown(error: bool, message: &str) -> Result<String, PlanError> {
-    let name = error.then_some("Error");
-    let message = message.into();
-    Err(PlanError::thrown(JsError { name, message }))
+/// What JS throws
+fn thrown(message: &str) -> Result<String, PlanError> {
+    Err(PlanError::thrown(JsError::error(message)))
 }
 
 fn stack(e: PlanError) -> String {
     match e {
-        PlanError::Thrown { error, .. } => error.stack(),
+        PlanError::Thrown { error, .. } => error.message,
         PlanError::Unread(reason) => reason,
     }
 }
@@ -694,7 +692,6 @@ fn coerces_override_strings_as_js_does() {
     assert_eq!(
         options(input, false),
         thrown(
-            true,
             "Options did not match schema: {\n  \"command\": [\n    \"a\",\n    \"b\"\n  ],\n  \"args\": [\n    \"--x\"\n  ],\n  \"readyWhen\": [\n    \"up\"\n  ],\n  \"parallel\": false,\n  \"commands\": [\n    \"c\",\n    \"d\"\n  ],\n  \"__unparsed__\": [],\n  \"color\": false,\n  \"forwardAllArgs\": true\n}.\nShould only match one of \n - {\"required\":[\"commands\"]}\n - {\"required\":[\"command\"]}"
         )
     );
@@ -704,10 +701,7 @@ fn coerces_override_strings_as_js_does() {
 fn reports_the_property_that_breaks_the_schema() {
     let input = r#"{ "overrides": {}, "options": { "commands": [{ "command": "a", "prefixColor": "pink" }] } }"#;
     let Err(PlanError::Thrown {
-        error: JsError {
-            name: None,
-            message: error,
-        },
+        error: JsError { message: error },
         ..
     }) = options(input, false)
     else {
@@ -720,10 +714,7 @@ fn reports_the_property_that_breaks_the_schema() {
     let input = r#"{ "overrides": {}, "options": { "command": "a", "env": { "_": "p" } } }"#;
     assert_eq!(
         options(input, false),
-        thrown(
-            false,
-            "Schema does not support positional arguments. Argument 'p' found"
-        )
+        thrown("Schema does not support positional arguments. Argument 'p' found")
     );
 }
 
@@ -804,7 +795,13 @@ fn matches_combine_options_for_executor_on_a_corpus() {
         let got = run_commands_options(input, case.verbose)
             .map(|o| JsValue::Object(o).stringify())
             .map_err(|e| stack(e).lines().next().unwrap_or_default().to_string());
-        let want = case.ok.ok_or_else(|| case.error.unwrap());
+        // Rust drops JS's `Error: ` in front
+        let want = case.ok.ok_or_else(|| {
+            let error = case.error.unwrap();
+            error
+                .strip_prefix("Error: ")
+                .map_or(error.clone(), str::to_string)
+        });
         if got != want {
             failures += 1;
             if failures < 10 {

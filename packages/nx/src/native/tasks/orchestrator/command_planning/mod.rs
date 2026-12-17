@@ -68,25 +68,13 @@ impl From<&str> for PlanError {
 /// An error JS throws
 #[derive(Debug, Clone, PartialEq)]
 pub struct JsError {
-    /// `e.name`, or `None` for a `SchemaError`, which has no stack
-    pub name: Option<&'static str>,
     pub message: String,
 }
 
 impl JsError {
     pub fn error(message: impl Into<String>) -> Self {
         JsError {
-            name: Some("Error"),
             message: message.into(),
-        }
-    }
-
-    /// `e.stack ?? e.message`, without the stack's frames. Verbose JS logs
-    /// `util.inspect(e)`, which adds the frames and an fs error's fields
-    pub fn stack(&self) -> String {
-        match self.name {
-            Some(name) => format!("{name}: {}", self.message),
-            None => self.message.clone(),
         }
     }
 }
@@ -98,24 +86,11 @@ pub fn run_commands_options(input: &str, verbose: bool) -> Result<Object, PlanEr
     match combine_options_for_executor(&task, &RUN_COMMANDS_SCHEMA, None, None, verbose) {
         Ok(ExecutorOptions { options, warnings }) if warnings.is_empty() => Ok(options),
         Err(CombineError::Thrown { message, warnings }) if warnings.is_empty() => {
-            let name = thrown_as_error(&message).then_some("Error");
-            Err(PlanError::thrown(JsError { name, message }))
+            Err(PlanError::thrown(JsError { message }))
         }
         Ok(_) | Err(CombineError::Thrown { .. }) => Err("JS logs deprecation warnings".into()),
         Err(CombineError::Unmirrored(reason)) => Err(reason.into()),
     }
-}
-
-/// Whether JS throws `message` as an `Error` rather than a `SchemaError`
-fn thrown_as_error(message: &str) -> bool {
-    [
-        "Options did not match schema",
-        "Invalid schema file.",
-        "$ref should",
-        "Cannot resolve ",
-    ]
-    .iter()
-    .any(|start| message.starts_with(start))
 }
 
 /// run-commands' `propKeys`
