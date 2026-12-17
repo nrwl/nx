@@ -1479,45 +1479,8 @@ fn a_task_that_fails_to_hash_in_rust_fails_only_itself() {
     );
 }
 
-#[test]
-fn a_batch_task_whose_env_never_settles_fails_the_run_before_the_batch_starts() {
-    for do_not_skip_cache in [true, false] {
-        let workspace = tempfile::tempdir().unwrap();
-        std::fs::write(workspace.path().join(".env.e2e-ci"), "AMP=$SET").unwrap();
-        let host = FakeHost {
-            workspace: Some(workspace.path().into()),
-            process_env: vars(&[("SET", "$&"), ("NX_LOAD_DOT_ENV_FILES", "true")]),
-            hashing: Some(Arc::default()),
-            env_owner_targets: HashMap::from([(
-                "unhashed-bad".to_string(),
-                ("e2e-ci--a".to_string(), Some("e2e-ci".to_string())),
-            )]),
-            ..Default::default()
-        };
-        let (host, o) = orchestrator(
-            host,
-            Arc::default(),
-            true,
-            false,
-            &[("unhashed", NONE), ("unhashed-bad", NONE)],
-            1,
-            false,
-        );
-        let result = block_on(async {
-            o.init().await.unwrap();
-            o.apply_from_cache_or_run_batch(do_not_skip_cache, batch_of(&[0, 1]), 0)
-                .await
-        });
-        assert_eq!(
-            result.unwrap_err().to_string(),
-            "Expanding AMP from its dotenv files never ends"
-        );
-        assert!(calls_of(&host, "batchStart").is_empty());
-    }
-}
-
-#[test]
-fn a_task_hashed_in_rust_whose_env_never_settles_fails_the_run() {
+/// A workspace whose `unhashed-bad` task's dotenv expansion never ends
+fn host_with_a_task_whose_env_never_settles() -> (tempfile::TempDir, FakeHost) {
     let workspace = tempfile::tempdir().unwrap();
     std::fs::write(workspace.path().join(".env.e2e-ci"), "AMP=$SET").unwrap();
     let host = FakeHost {
@@ -1530,26 +1493,159 @@ fn a_task_hashed_in_rust_whose_env_never_settles_fails_the_run() {
         )]),
         ..Default::default()
     };
+    (workspace, host)
+}
+
+const ENV_NEVER_SETTLES: &str = "Expanding AMP from its dotenv files never ends";
+
+#[test]
+fn a_batch_task_whose_env_never_settles_fails_alone() {
+    for do_not_skip_cache in [true, false] {
+        let (_workspace, mut host) = host_with_a_task_whose_env_never_settles();
+        host.batch_worker = Some(batch_worker(
+            r#"read -r line <&3; echo '{"type":2,"results":{"a":{"success":true}}}' >&3; cat <&3 >/dev/null"#,
+        ));
+        let (host, o) = orchestrator(
+            host,
+            Arc::default(),
+            false,
+            false,
+            &[("a", NONE), ("unhashed-bad", NONE)],
+            1,
+            false,
+        );
+        let results = block_on(async {
+            o.init().await.unwrap();
+            o.apply_from_cache_or_run_batch(do_not_skip_cache, batch_of(&[0, 1]), 0)
+                .await
+                .unwrap()
+        });
+        let status = |id: &str| results.iter().find(|r| r.task_id == id).map(|r| r.status);
+        assert_eq!(status("a"), Some(TaskStatus::Success));
+        assert_eq!(status("unhashed-bad"), Some(TaskStatus::Failure));
+        assert_eq!(
+            calls_of(&host, "batchStart"),
+            [json!({ "executor": "exec", "count": 1, "command": "run a:t" })]
+        );
+        assert!(
+            calls_of(&host, "printTaskTerminalOutput").contains(&json!({
+                "taskId": "unhashed-bad",
+                "status": "failure",
+                "terminalOutput": ENV_NEVER_SETTLES,
+            })),
+            "{:#?}",
+            calls_of(&host, "printTaskTerminalOutput")
+        );
+    }
+}
+
+#[test]
+fn a_batch_task_whose_hash_fails_after_it_ran_fails_and_is_not_cached() {
+    let cache = Arc::new(FakeCache::default());
+    let host = FakeHost {
+        hashing: Some(Arc::default()),
+        batch_worker: Some(batch_worker(
+            r#"read -r line <&3; echo '{"type":2,"results":{"a":{"success":true,"terminalOutput":"a ran"},"unhashed-late":{"success":true,"terminalOutput":"late ran"}}}' >&3; cat <&3 >/dev/null"#,
+        )),
+        configure: Some(|c| {
+            c.cache_failures = true;
+            c.hashing_deferred_task_ids = HashSet::from(["unhashed-late".to_string()]);
+        }),
+        fork_graph_tasks: vec!["unhashed-late"],
+        ..Default::default()
+    };
+    let (_host, o) = orchestrator(
+        host,
+        Arc::clone(&cache),
+        true,
+        false,
+        &[("a", NONE), ("unhashed-late", &["a"])],
+        1,
+        false,
+    );
+    let mut batch = batch_of(&[0, 1]);
+    batch.dependencies[1] = vec![TaskGraphEdge {
+        id: "a".into(),
+        wait_for: None,
+        inputs: None,
+    }];
+    batch.roots = vec![ix(0)];
+    let results = block_on(async {
+        o.init().await.unwrap();
+        o.apply_from_cache_or_run_batch(true, batch, 0)
+            .await
+            .unwrap()
+    });
+    let late = results
+        .iter()
+        .find(|r| r.task_id == "unhashed-late")
+        .unwrap();
+    assert_eq!(late.status, TaskStatus::Failure);
+    assert_eq!(
+        late.terminal_output.as_deref(),
+        Some("late ran\nHashing unhashed-late failed")
+    );
+    assert_eq!(o.runs.status(ix(0)), Some(TaskStatus::Success));
+    assert_eq!(*cache.puts.lock().unwrap(), ["js-a"]);
+}
+
+#[test]
+fn a_run_with_a_task_that_fails_to_hash_runs_the_rest() {
+    let host = FakeHost {
+        hashing: Some(Arc::default()),
+        ..Default::default()
+    };
     let (_host, o) = orchestrator(
         host,
         Arc::default(),
         true,
         false,
-        &[("unhashed", NONE), ("unhashed-bad", NONE)],
+        &[
+            ("unhashed-ok", NONE),
+            ("unhashed-bad", NONE),
+            ("after", &["unhashed-bad"]),
+        ],
         1,
         false,
     );
-    let result = block_on(async {
+    block_on(async {
         o.init().await.unwrap();
         tokio::time::timeout(Duration::from_secs(10), o.run_loops(1, 0))
             .await
             .expect("the run finishes")
+            .unwrap();
     });
-    // As `getTaskSpecificEnv` throws out of JS's coordinator loop
-    assert_eq!(
-        result.unwrap_err().to_string(),
-        "Expanding AMP from its dotenv files never ends"
+    assert_eq!(o.runs.status(ix(0)), Some(TaskStatus::Success));
+    assert_eq!(o.runs.status(ix(1)), Some(TaskStatus::Failure));
+    assert_eq!(o.runs.status(ix(2)), Some(TaskStatus::Skipped));
+}
+
+#[test]
+fn a_task_hashed_in_rust_whose_env_never_settles_fails_alone() {
+    let (_workspace, host) = host_with_a_task_whose_env_never_settles();
+    let (_host, o) = orchestrator(
+        host,
+        Arc::default(),
+        true,
+        false,
+        &[
+            ("unhashed", NONE),
+            ("unhashed-bad", NONE),
+            ("after", &["unhashed-bad"]),
+        ],
+        1,
+        false,
     );
+    block_on(async {
+        o.init().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), o.run_loops(1, 0))
+            .await
+            .expect("the run finishes")
+            .unwrap();
+    });
+    assert_eq!(o.runs.status(ix(0)), Some(TaskStatus::Success));
+    assert_eq!(o.runs.status(ix(1)), Some(TaskStatus::Failure));
+    assert_eq!(o.runs.status(ix(2)), Some(TaskStatus::Skipped));
 }
 
 #[test]

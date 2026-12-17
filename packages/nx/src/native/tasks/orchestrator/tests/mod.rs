@@ -252,6 +252,8 @@ struct FakeHost {
     process_env: HashMap<String, String>,
     /// Changes the config after the rest is set
     configure: Option<fn(&mut OrchestratorConfig)>,
+    /// Tasks the fork graphs hold besides `a` and `b`
+    fork_graph_tasks: Vec<&'static str>,
     /// A `writeTaskOutput` of a chunk with this text panics
     panicking_chunk: Option<&'static str>,
     /// A `writeTaskOutput` of a chunk with this text runs the hook, once set
@@ -277,8 +279,8 @@ struct FakeHost {
     fork_argv: Vec<String>,
 }
 
-/// Hashes `id` as `p-{id}`, fails an `unhashed-bad` one, and keeps the envs it
-/// was given
+/// Hashes `id` as `p-{id}`, fails an `unhashed-bad` one and an
+/// `unhashed-late` one hashed again, and keeps the envs it was given
 #[derive(Default)]
 struct FakeHashing {
     envs: Mutex<HashMap<String, HashMap<String, String>>>,
@@ -300,7 +302,17 @@ impl TaskHashing for FakeHashing {
         Ok(task_ids
             .into_iter()
             .map(|id| {
-                if id.starts_with("unhashed-bad") {
+                let again = || {
+                    self.batches
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .flatten()
+                        .filter(|i| **i == id)
+                        .count()
+                        > 1
+                };
+                if id.starts_with("unhashed-bad") || (id.starts_with("unhashed-late") && again()) {
                     return (id.clone(), Err(format!("Hashing {id} failed")));
                 }
                 let hash = PartialHash {
@@ -971,12 +983,16 @@ impl Host for FakeHost {
                     Value::Null
                 }
                 "forkJson" if payload["key"] == "projectGraph" => json!(r#"{"p":1}"#),
-                "forkJson" if payload["key"] == "taskGraph" => {
-                    json!(r#"{"tasks":{"a":{"id":"a","own":1},"b":{"id":"b","own":1}}}"#)
-                }
-                "forkJson" if self.batch_worker.is_some() => {
-                    json!(r#"{"g":1,"tasks":{"a":{"id":"a"},"b":{"id":"b"}}}"#)
-                }
+                "forkJson" if payload["key"] == "taskGraph" => fork_graph(
+                    r#"{"tasks":{"a":{"id":"a","own":1},"b":{"id":"b","own":1}}}"#,
+                    &self.fork_graph_tasks,
+                    json!({ "own": 1 }),
+                ),
+                "forkJson" if self.batch_worker.is_some() => fork_graph(
+                    r#"{"g":1,"tasks":{"a":{"id":"a"},"b":{"id":"b"}}}"#,
+                    &self.fork_graph_tasks,
+                    json!({}),
+                ),
                 "forkJson" => json!(r#"{"g":1}"#),
                 "continuousOutput" => {
                     tokio::time::sleep(self.chunk_delay).await;
@@ -1555,6 +1571,17 @@ fn batch_of(tasks: &[usize]) -> super::BatchGraph {
         continuous_dependencies: vec![vec![]; tasks.len()],
         roots: tasks,
     }
+}
+
+/// `graph` as JSON text, with `extra` tasks added, each with `fields`
+fn fork_graph(graph: &str, extra: &[&str], fields: Value) -> Value {
+    let mut graph: Value = serde_json::from_str(graph).unwrap();
+    for id in extra {
+        let mut task = fields.clone();
+        task["id"] = json!(id);
+        graph["tasks"][*id] = task;
+    }
+    json!(graph.to_string())
 }
 
 /// A worker that is `script`, reading and writing the channel on fd 3

@@ -88,22 +88,58 @@ impl Orchestrator {
         })
     }
 
-    /// Fails with the first task's error when any task fails to hash
-    pub(in crate::native::tasks::orchestrator) async fn hash_tasks(
+    /// Hashes `tasks` and fails on its own each that fails to hash, which
+    /// skips its dependents. Resolves to the failed tasks' results.
+    pub(in crate::native::tasks::orchestrator) async fn hash_or_fail_each(
+        self: &Rc<Self>,
+        tasks: &[TaskIdx],
+        do_not_skip_cache: bool,
+        group_id: usize,
+    ) -> anyhow::Result<Vec<TaskResult>> {
+        let failed = self.hash_failures(tasks, false).await;
+        let mut results = vec![];
+        for &t in tasks {
+            let Some(message) = failed.get(&t) else {
+                continue;
+            };
+            if self.is_completed(t) {
+                continue;
+            }
+            self.fail_task_before_start(t, group_id, message, do_not_skip_cache)
+                .await?;
+            results.push(TaskResult {
+                task_id: self.id(t),
+                status: TaskStatus::Failure,
+                code: 1,
+                terminal_output: Some(message.clone()),
+            });
+        }
+        Ok(results)
+    }
+
+    /// Each task that failed to hash, with its error; a whole batch's failure
+    /// is the error of each task it left unhashed
+    pub(in crate::native::tasks::orchestrator) async fn hash_failures(
         &self,
         tasks: &[TaskIdx],
         rehash: bool,
-    ) -> anyhow::Result<()> {
-        let failed = self.hash_tasks_settled(tasks, rehash).await?;
-        match tasks.iter().find_map(|t| failed.get(t)) {
-            Some(e) => Err(anyhow!("{e}")),
-            None => Ok(()),
+    ) -> HashMap<TaskIdx, String> {
+        match self.hash_tasks(tasks, rehash).await {
+            Ok(failed) => failed,
+            Err(e) => {
+                let e = format!("{e:#}");
+                tasks
+                    .iter()
+                    .filter(|&&t| rehash || !self.hashes.is_hashed(t))
+                    .map(|&t| (t, e.clone()))
+                    .collect()
+            }
         }
     }
 
     /// Each task that failed to hash, with its error. Fails only when the
     /// whole batch fails.
-    pub(in crate::native::tasks::orchestrator) async fn hash_tasks_settled(
+    pub(in crate::native::tasks::orchestrator) async fn hash_tasks(
         &self,
         tasks: &[TaskIdx],
         rehash: bool,
@@ -161,11 +197,23 @@ impl Orchestrator {
             return Ok(failed);
         };
         self.load_task_envs(&to_hash).await;
-        // As `getTaskSpecificEnv` throws out of JS's coordinator loop
-        let envs = to_hash
-            .iter()
-            .map(|&t| self.task_env(t).map_err(|e| anyhow!(e)))
-            .collect::<anyhow::Result<Vec<_>>>()?;
+        let mut envs = vec![];
+        let to_hash: Vec<TaskIdx> = to_hash
+            .into_iter()
+            .filter(|&t| match self.task_env(t) {
+                Ok(env) => {
+                    envs.push(env);
+                    true
+                }
+                Err(e) => {
+                    failed.insert(t, e);
+                    false
+                }
+            })
+            .collect();
+        if to_hash.is_empty() {
+            return Ok(failed);
+        }
         let ids = self.ids(&to_hash);
         let collect_inputs = self.config.collect_task_inputs;
         let details = Arc::clone(&hashing);

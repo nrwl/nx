@@ -552,7 +552,12 @@ impl Orchestrator {
             let unhashed = self.batch_hashable_tasks();
             if !unhashed.is_empty() {
                 self.hashes.request(&unhashed);
-                self.hash_tasks(&unhashed, false).await?;
+                let group_id = self.groups.close();
+                let failed = self
+                    .hash_or_fail_each(&unhashed, do_not_skip_cache, group_id)
+                    .await;
+                self.groups.open(group_id);
+                failed?;
             }
 
             // 2. Bulk-resolve cache hits before processing
@@ -733,17 +738,7 @@ impl Orchestrator {
                 .collect();
             let mut failed: HashMap<TaskIdx, String> = HashMap::new();
             if !unhashed.is_empty() {
-                match this.hash_tasks_settled(&unhashed, false).await {
-                    Ok(hash_failures) => failed.extend(hash_failures),
-                    Err(e) => {
-                        let e = format!("{e:#}");
-                        for &t in &unhashed {
-                            if !this.hashes.is_hashed(t) {
-                                failed.insert(t, e.clone());
-                            }
-                        }
-                    }
-                }
+                failed.extend(this.hash_failures(&unhashed, false).await);
             }
             let scheduled = ready.into_iter().filter(|t| !failed.contains_key(t));
             let scheduled = join_all(scheduled.map(|t| {
