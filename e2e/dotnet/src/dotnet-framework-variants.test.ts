@@ -49,7 +49,7 @@ describe('.NET framework variant execution and caching', () => {
 
   afterAll(() => cleanupProject());
 
-  it('isolates sources and restores the compatible reference closure per framework', () => {
+  it('invalidates every framework on a source edit and restores the compatible reference closure', () => {
     const proof = (tfm: string, configuration = 'Debug') =>
       readFileSync(
         tmpProjPath(`proof/App-${tfm}-${configuration}.txt`),
@@ -93,15 +93,16 @@ describe('.NET framework variant execution and caching', () => {
     );
     buildLeaves();
     expect(proof('net8.0')).not.toBe(modern);
-    expect(proof('netstandard2.1')).toBe(portable);
+    expect(proof('netstandard2.1')).not.toBe(portable);
     const changedModern = proof('net8.0');
+    const changedPortable = proof('netstandard2.1');
     updateFile(
       'Shared/Linked.cs',
       'public class Linked { public int Changed; }'
     );
     buildLeaves();
     expect(proof('net8.0')).not.toBe(changedModern);
-    expect(proof('netstandard2.1')).not.toBe(portable);
+    expect(proof('netstandard2.1')).not.toBe(changedPortable);
 
     buildLeaves(':release');
     const release = proof('net8.0', 'Release');
