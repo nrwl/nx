@@ -317,14 +317,14 @@ impl IsolatedPluginClient {
         Ok(())
     }
 
+    /// The environment the next worker starts with.
+    pub fn set_spawn_env(&self, env: HashMap<String, String>) {
+        self.inner.options.launcher.set_env(env);
+    }
+
     /// Forwards `env` to a running worker. A worker still starting gets it
-    /// once it loads. The next worker the client starts gets `spawn_env`.
-    pub async fn set_worker_env(
-        &self,
-        env: HashMap<String, String>,
-        spawn_env: HashMap<String, String>,
-    ) -> Result<(), Failure> {
-        self.inner.options.launcher.set_env(spawn_env);
+    /// once it loads.
+    pub async fn set_worker_env(&self, env: HashMap<String, String>) -> Result<(), Failure> {
         if let Some(connecting) = self.inner.worker.starting() {
             connecting.await?;
         }

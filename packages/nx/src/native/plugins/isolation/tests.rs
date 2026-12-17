@@ -509,12 +509,9 @@ async fn env_reaches_only_a_running_worker() {
     client.load().await.unwrap();
 
     let env = HashMap::from([("A".to_string(), "1".to_string())]);
-    client
-        .set_worker_env(env.clone(), HashMap::new())
-        .await
-        .unwrap();
+    client.set_worker_env(env.clone()).await.unwrap();
     client.shutdown();
-    client.set_worker_env(env, HashMap::new()).await.unwrap();
+    client.set_worker_env(env).await.unwrap();
     assert_eq!(fake.types(), ["load", "setWorkerEnv"]);
     assert_eq!(
         fake.requests()[1]["payload"],
@@ -718,12 +715,10 @@ async fn a_respawned_worker_starts_with_the_latest_spawn_env() {
     assert!(!client.alive());
 
     client
-        .set_worker_env(
-            HashMap::from([("A".into(), "live".into())]),
-            HashMap::from([("A".into(), "2".into())]),
-        )
+        .set_worker_env(HashMap::from([("A".into(), "live".into())]))
         .await
         .unwrap();
+    client.set_spawn_env(HashMap::from([("A".into(), "2".into())]));
     create_nodes(&client).await.unwrap();
     read_out(&output, "A=1\nA=2\n").await;
     assert_eq!(fake.types(), ["load", "createNodes", "load", "createNodes"]);

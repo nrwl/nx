@@ -170,6 +170,11 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
     withdrawn: T
   ): Promise<T> {
     try {
+      // A worker the call restarts gets the environment a TS client's
+      // restart would, `preTasksExecution`'s changes included.
+      if (!this.client.alive) {
+        this.client.setSpawnEnv(pluginWorkerEnv());
+      }
       return (await send()) ?? withdrawn;
     } catch (e) {
       throw toPluginError(e);
@@ -178,9 +183,7 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
 
   async setWorkerEnv(env: Record<string, string>): Promise<void> {
     try {
-      // A worker started later inherits the daemon's updated environment,
-      // as one the TS client starts does.
-      await this.client.setWorkerEnv(env, pluginWorkerEnv());
+      await this.client.setWorkerEnv(env);
     } catch (e) {
       throw toPluginError(e);
     }
