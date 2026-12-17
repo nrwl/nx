@@ -25,14 +25,18 @@ pub struct PartialHash {
     pub command: Option<String>,
 }
 
+/// Each task's hash, or the error it failed to hash with
+pub type SettledHashes = HashMap<String, Result<PartialHash, String>>;
+
 /// Hashes tasks that have no custom hasher, off the JS thread
 pub trait TaskHashing: Send + Sync {
+    /// Fails only when the whole batch fails
     fn hash(
         &self,
         task_ids: Vec<String>,
         envs: HashMap<String, HashMap<String, String>>,
         collect_inputs: bool,
-    ) -> anyhow::Result<HashMap<String, PartialHash>>;
+    ) -> anyhow::Result<SettledHashes>;
 
     /// `TaskDetails.recordTaskDetails`, as JS's hasher records them
     fn record_details(&self, tasks: Vec<DetailsRow>) -> anyhow::Result<()>;
@@ -59,27 +63,26 @@ impl TaskHashing for NativeHasher {
         task_ids: Vec<String>,
         envs: HashMap<String, HashMap<String, String>>,
         collect_inputs: bool,
-    ) -> anyhow::Result<HashMap<String, PartialHash>> {
+    ) -> anyhow::Result<SettledHashes> {
         let ids = task_ids.iter().map(String::as_str).collect();
-        let plans = self.planner.get_plans_internal(
+        let plans = self.planner.get_plans_settled(
             ids,
             &self.graph,
             self.ultracache_configurations.as_ref(),
             &self.custom_hasher_task_ids,
-        )?;
-        let hashes =
+        );
+        let settled =
             self.hasher
                 .hash_planned(&plans, envs, self.cwd.clone(), Some(collect_inputs))?;
-        hashes
-            .0
-            .iter()
-            .map(|entry| {
-                Ok((
-                    entry.key().clone(),
-                    partial_hash(entry.value(), collect_inputs)?,
-                ))
-            })
-            .collect()
+        let hashed = settled.hashes.0.iter().map(|entry| {
+            let hash = partial_hash(entry.value(), collect_inputs);
+            (entry.key().clone(), Ok(hash))
+        });
+        let failed = settled
+            .failed
+            .into_iter()
+            .map(|(id, e)| (id, Err(format!("{e:#}"))));
+        Ok(hashed.chain(failed).collect())
     }
 
     fn record_details(&self, tasks: Vec<DetailsRow>) -> anyhow::Result<()> {
@@ -108,6 +111,14 @@ struct DaemonHash {
     inputs: Option<DaemonHashInputs>,
 }
 
+/// One task's answer to `HASH_TASKS_SETTLED`
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum DaemonSettledHash {
+    Failed { error: String },
+    Hashed(DaemonHash),
+}
+
 #[derive(serde::Deserialize)]
 struct DaemonHashDetails {
     command: String,
@@ -130,7 +141,7 @@ impl TaskHashing for DaemonHasher {
         task_ids: Vec<String>,
         envs: HashMap<String, HashMap<String, String>>,
         collect_inputs: bool,
-    ) -> anyhow::Result<HashMap<String, PartialHash>> {
+    ) -> anyhow::Result<SettledHashes> {
         let all = self.task_graph.get("tasks");
         let tasks = task_ids
             .iter()
@@ -140,7 +151,7 @@ impl TaskHashing for DaemonHasher {
                     .ok_or_else(|| anyhow::anyhow!("The task graph has no task {id}"))
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
-        let request = DaemonRequest::HashTasks {
+        let request = DaemonRequest::HashTasksSettled {
             runner_options: self.runner_options.clone(),
             task_envs: share_task_envs(envs),
             tasks: DaemonValue::Array(tasks),
@@ -153,7 +164,11 @@ impl TaskHashing for DaemonHasher {
         let client = self.client.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
         napi::bindgen_prelude::spawn(async move {
-            let _ = tx.send(client.request::<Vec<DaemonHash>>(request, None).await);
+            let _ = tx.send(
+                client
+                    .request::<Vec<DaemonSettledHash>>(request, None)
+                    .await,
+            );
         });
         let hashes = rx
             .blocking_recv()
@@ -168,6 +183,10 @@ impl TaskHashing for DaemonHasher {
             .into_iter()
             .zip(hashes)
             .map(|(id, hash)| {
+                let hash = match hash {
+                    DaemonSettledHash::Failed { error } => return (id, Err(error)),
+                    DaemonSettledHash::Hashed(hash) => hash,
+                };
                 let inputs = hash.inputs.map(|i| HashInputs {
                     files: i.files,
                     runtime: i.runtime,
@@ -181,7 +200,7 @@ impl TaskHashing for DaemonHasher {
                     inputs,
                     command: Some(hash.details.command),
                 };
-                (id, partial)
+                (id, Ok(partial))
             })
             .collect())
     }
@@ -207,19 +226,19 @@ fn share_task_envs(envs: HashMap<String, HashMap<String, String>>) -> SharedTask
 }
 
 /// What `hashTasks` hands back for one task, as JSON
-fn partial_hash(hash: &HashDetails, collect_inputs: bool) -> anyhow::Result<PartialHash> {
+fn partial_hash(hash: &HashDetails, collect_inputs: bool) -> PartialHash {
     let details = hash
         .details
         .iter()
         .map(|(k, v)| (k.to_string(), Value::String(v.to_string())))
         .collect::<serde_json::Map<_, _>>();
     let inputs = collect_inputs.then(|| hash.inputs.clone());
-    Ok(PartialHash {
+    PartialHash {
         value: hash.value.clone(),
         details: details.into(),
         inputs,
         command: None,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -247,7 +266,7 @@ mod tests {
 
     #[test]
     fn a_partial_hash_holds_the_details_and_the_inputs_as_js_reads_them() {
-        let hash = partial_hash(&details(), true).unwrap();
+        let hash = partial_hash(&details(), true);
         assert_eq!(hash.value, "partial");
         assert_eq!(hash.details, json!({ "AllExternalDependencies": "e" }));
         assert_eq!(
@@ -279,6 +298,6 @@ mod tests {
 
     #[test]
     fn inputs_are_left_out_unless_asked_for() {
-        assert!(partial_hash(&details(), false).unwrap().inputs.is_none());
+        assert!(partial_hash(&details(), false).inputs.is_none());
     }
 }

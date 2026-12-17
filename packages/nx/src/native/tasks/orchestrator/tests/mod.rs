@@ -22,7 +22,9 @@ use crate::native::db::initialize::initialize_db;
 use crate::native::project_graph::types::{ProjectGraph, Target};
 use crate::native::tasks::graph::IndexedTaskGraph;
 use crate::native::tasks::graph::{PerTask, TaskIdx};
-use crate::native::tasks::hashing::task_hashing::{DetailsRow, PartialHash, TaskHashing};
+use crate::native::tasks::hashing::task_hashing::{
+    DetailsRow, PartialHash, SettledHashes, TaskHashing,
+};
 use crate::native::tasks::orchestrator::launcher::readiness::ready_when::{self, ReadyWhen};
 use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
 use crate::native::tasks::task_history::test_history;
@@ -275,10 +277,13 @@ struct FakeHost {
     fork_argv: Vec<String>,
 }
 
-/// Hashes `id` as `p-{id}`, and keeps the envs it was given
+/// Hashes `id` as `p-{id}`, fails an `unhashed-bad` one, and keeps the envs it
+/// was given
 #[derive(Default)]
 struct FakeHashing {
     envs: Mutex<HashMap<String, HashMap<String, String>>>,
+    /// The ids of each call
+    batches: Mutex<Vec<Vec<String>>>,
     /// `(hash, project, target)` of each recorded detail
     details: Mutex<Vec<(String, String, String)>>,
 }
@@ -289,18 +294,22 @@ impl TaskHashing for FakeHashing {
         task_ids: Vec<String>,
         envs: HashMap<String, HashMap<String, String>>,
         _collect_inputs: bool,
-    ) -> anyhow::Result<HashMap<String, PartialHash>> {
+    ) -> anyhow::Result<SettledHashes> {
         self.envs.lock().unwrap().extend(envs);
+        self.batches.lock().unwrap().push(task_ids.clone());
         Ok(task_ids
             .into_iter()
             .map(|id| {
+                if id.starts_with("unhashed-bad") {
+                    return (id.clone(), Err(format!("Hashing {id} failed")));
+                }
                 let hash = PartialHash {
                     value: format!("p-{id}"),
                     details: json!({ "node": "v" }),
                     inputs: None,
                     command: None,
                 };
-                (id, hash)
+                (id, Ok(hash))
             })
             .collect())
     }
@@ -900,9 +909,6 @@ impl Host for FakeHost {
             }
             // A `*-bad` task fails any call it is part of, as a throwing hook would
             let bad = |prefix: &str| ids.iter().find(|id| id.starts_with(prefix));
-            if let Some(id) = bad("custom-bad").filter(|_| kind == "hashTasks") {
-                anyhow::bail!("Hashing {id} failed");
-            }
             if let Some(id) = bad("schedule-bad").filter(|_| kind == "scheduleTasks") {
                 anyhow::bail!("Scheduling {id} failed");
             }
@@ -937,12 +943,21 @@ impl Host for FakeHost {
                     json!({})
                 }
                 "hashTasks" => {
-                    let hashes = each(&|id| json!(format!("js-{id}")));
-                    for (id, hash) in hashes.as_object().unwrap() {
-                        let hash = hash.as_str().unwrap().to_string();
-                        self.task_hashes.borrow_mut().insert(id.clone(), hash);
+                    let (bad, ok): (Vec<&String>, Vec<&String>) =
+                        ids.iter().partition(|id| id.starts_with("custom-bad"));
+                    let mut hashes = serde_json::Map::new();
+                    for id in ok {
+                        let hash = format!("js-{id}");
+                        self.task_hashes
+                            .borrow_mut()
+                            .insert(id.clone(), hash.clone());
+                        hashes.insert(id.clone(), json!(hash));
                     }
-                    hashes
+                    let errors: serde_json::Map<_, _> = bad
+                        .into_iter()
+                        .map(|id| (id.clone(), json!(format!("Hashing {id} failed"))))
+                        .collect();
+                    json!({ "hashes": hashes, "errors": errors })
                 }
                 "setTaskHashes" => {
                     let hashes = payload["hashes"].as_array().unwrap();

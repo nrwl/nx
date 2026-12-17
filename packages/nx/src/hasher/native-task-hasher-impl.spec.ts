@@ -1615,6 +1615,25 @@ describe('native task hasher', () => {
     expect(taskGraph.dependencies['e2e:e2e']).toEqual([]);
   });
 
+  it('reports a task that fails to plan without failing the others', async () => {
+    const { taskGraph, impl } = await upfrontFixture();
+    const build = taskGraph.tasks['app:build'];
+    const gone = { ...build, id: 'gone:build' };
+
+    const { hashes, errors } = await impl.hashTasksSettled(
+      [build, gone],
+      taskGraph,
+      { [build.id]: {}, [gone.id]: {} }
+    );
+
+    expect(errors).toEqual({
+      'gone:build': "Task with id 'gone:build' not found",
+    });
+    expect(Object.keys(hashes)).toEqual(['app:build']);
+    const alone = await impl.hashTask(build, taskGraph, {});
+    expect(hashes['app:build'].value).toEqual(alone.value);
+  });
+
   function countPlanning(impl: NativeTaskHasherImpl) {
     const original = impl.planner.getPlansReference.bind(impl.planner);
     const counter = { calls: 0 };

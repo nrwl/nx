@@ -1425,14 +1425,57 @@ fn a_task_that_fails_to_hash_or_schedule_fails_only_itself() {
         );
         o.processed(ix(3)).await.unwrap();
     });
-    // The group's hash fails, then each task still without one hashes alone
+    // One pass hashes both, with no pass for each task alone
     let log = host.log.borrow();
     position(&log, "hashTasks custom-ok,custom-bad");
-    position(&log, "hashTasks custom-ok");
-    position(&log, "hashTasks custom-bad");
+    assert!(
+        !log.iter()
+            .any(|l| l == "hashTasks custom-ok" || l == "hashTasks custom-bad"),
+        "{log:#?}"
+    );
     assert!(
         !log.iter().any(|l| l == "scheduleTasks custom-bad"),
         "{log:#?}"
+    );
+}
+
+#[test]
+fn a_task_that_fails_to_hash_in_rust_fails_only_itself() {
+    let hashing = Arc::new(FakeHashing::default());
+    let host = FakeHost {
+        hashing: Some(Arc::clone(&hashing)),
+        ..Default::default()
+    };
+    let (host, o) = orchestrator(
+        host,
+        Arc::default(),
+        true,
+        false,
+        &[("unhashed-ok", NONE), ("unhashed-bad", NONE)],
+        1,
+        false,
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        o.process_tasks(&[ix(0), ix(1)]);
+        o.processed(ix(0)).await.unwrap();
+        assert_eq!(
+            o.processed(ix(1)).await.unwrap_err().to_string(),
+            "Hashing unhashed-bad failed"
+        );
+    });
+    assert_eq!(
+        *hashing.batches.lock().unwrap(),
+        [["unhashed-ok", "unhashed-bad"]]
+    );
+    assert!(
+        !host
+            .log
+            .borrow()
+            .iter()
+            .any(|l| l == "scheduleTasks unhashed-bad"),
+        "{:#?}",
+        host.log.borrow()
     );
 }
 

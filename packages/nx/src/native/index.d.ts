@@ -169,6 +169,11 @@ export declare class HashPlanner {
    * times crosses N-API once
    */
   getPlansReference(taskIds: Array<string>, taskGraph: ExternalObject<TaskGraph>, configurations?: UltracacheConfigurations | undefined | null, options?: UltracacheEligibilityOptions | undefined | null): ExternalObject<Record<string, Array<HashInstruction>>>
+  /**
+   * `getPlansReference`, with each task that fails to plan kept for
+   * `hashPlansSettled` to report instead of failing the rest
+   */
+  getPlansReferenceSettled(taskIds: Array<string>, taskGraph: ExternalObject<TaskGraph>, configurations?: UltracacheConfigurations | undefined | null, options?: UltracacheEligibilityOptions | undefined | null): ExternalObject<Record<string, Array<HashInstruction>>>
 }
 
 export declare class HttpRemoteCache {
@@ -420,6 +425,11 @@ export declare class TaskHasher {
    * from the result.
    */
   hashPlansFor(hashPlans: ExternalObject<Record<string, Array<HashInstruction>>>, taskIds: Array<string>, perTaskEnvs: Record<string, Record<string, string>>, cwd: string, collectTaskInputs?: boolean | undefined | null): Record<string, HashDetails>
+  /**
+   * `hashPlansFor`, with each task that failed to plan or hash in `errors`
+   * instead of failing the rest
+   */
+  hashPlansSettled(hashPlans: ExternalObject<Record<string, Array<HashInstruction>>>, taskIds: Array<string>, perTaskEnvs: Record<string, Record<string, string>>, cwd: string, collectTaskInputs?: boolean | undefined | null): { hashes: Record<string, HashDetails>, errors: Record<string, string> }
 }
 
 /**
@@ -999,6 +1009,7 @@ export type DaemonRequest =
   | { type: 'FORCE_SHUTDOWN' }
   | { type: 'HASH_TASKS'; runnerOptions: any; taskEnvs: SharedTaskEnvs; tasks: import('../config/task-graph').Task[]; taskGraph: import('../config/task-graph').TaskGraph; cwd: string; collectInputs?: boolean; ultracacheConfigurationsVersion?: UltracacheConfigurationVersion }
   | { type: 'HASH_TASKS_UPFRONT'; runnerOptions: any; taskEnvs: SharedTaskEnvs; tasks: import('../config/task-graph').Task[]; taskGraph: import('../config/task-graph').TaskGraph; cwd: string; collectInputs?: boolean; ultracacheConfigurationsVersion?: UltracacheConfigurationVersion }
+  | { type: 'HASH_TASKS_SETTLED'; runnerOptions: any; taskEnvs: SharedTaskEnvs; tasks: import('../config/task-graph').Task[]; taskGraph: import('../config/task-graph').TaskGraph; cwd: string; collectInputs?: boolean; ultracacheConfigurationsVersion?: UltracacheConfigurationVersion }
   | { type: 'PROCESS_IN_BACKGROUND'; requirePath: string; data?: any }
   | { type: 'RECORD_OUTPUTS_HASH_BATCH'; data: Array<TaskOutputs> }
   | { type: 'OUTPUTS_HASHES_MATCH_BATCH'; data: Array<TaskOutputs> }
@@ -1041,6 +1052,7 @@ export interface DaemonResponses {
   FORCE_SHUTDOWN: void
   HASH_TASKS: import('../hasher/task-hasher').Hash[]
   HASH_TASKS_UPFRONT: Record<string, import('../hasher/task-hasher').Hash>
+  HASH_TASKS_SETTLED: Array<import('../hasher/task-hasher').Hash | { error: string }>
   PROCESS_IN_BACKGROUND: unknown
   RECORD_OUTPUTS_HASH_BATCH: void
   OUTPUTS_HASHES_MATCH_BATCH: Array<boolean>

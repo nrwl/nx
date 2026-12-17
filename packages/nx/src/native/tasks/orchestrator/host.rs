@@ -155,6 +155,13 @@ pub struct RunOutcome {
     pub terminal_output: String,
 }
 
+/// `hashTasks`' answer: each hashed task's hash, and each failed task's error
+#[derive(Deserialize, Debug, Clone, Default)]
+pub struct HostHashes {
+    pub hashes: HashMap<String, String>,
+    pub errors: HashMap<String, String>,
+}
+
 #[derive(Deserialize, Debug, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct InitData {
@@ -311,12 +318,12 @@ impl HostCalls<'_> {
     }
 
     /// Hashes the tasks with their task-specific envs. `rehash` clears any
-    /// hash first. Resolves to each task's hash.
+    /// hash first.
     pub async fn hash_tasks(
         &self,
         task_ids: &[String],
         rehash: bool,
-    ) -> anyhow::Result<HashMap<String, String>> {
+    ) -> anyhow::Result<HostHashes> {
         self.call(
             "hashTasks",
             json!({ "taskIds": task_ids, "rehash": rehash }),

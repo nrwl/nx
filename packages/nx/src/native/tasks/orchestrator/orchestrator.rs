@@ -732,25 +732,15 @@ impl Orchestrator {
                 .filter(|&t| !this.hashes.is_hashed(t))
                 .collect();
             let mut failed: HashMap<TaskIdx, String> = HashMap::new();
-            if !unhashed.is_empty()
-                && let Err(e) = this.hash_tasks(&unhashed, false).await
-            {
-                // As JS's `processTask`, each task hashes alone once the group fails
-                let retry: Vec<TaskIdx> = unhashed
-                    .iter()
-                    .copied()
-                    .filter(|&t| !this.hashes.is_hashed(t))
-                    .collect();
-                if let [t] = retry[..] {
-                    failed.insert(t, e.to_string());
-                } else {
-                    let alone = retry.iter().map(|&t| {
-                        let this = &this;
-                        async move { (t, this.hash_tasks(&[t], false).await) }
-                    });
-                    for (t, hashed) in join_all(alone).await {
-                        if let Err(e) = hashed {
-                            failed.insert(t, e.to_string());
+            if !unhashed.is_empty() {
+                match this.hash_tasks_settled(&unhashed, false).await {
+                    Ok(hash_failures) => failed.extend(hash_failures),
+                    Err(e) => {
+                        let e = format!("{e:#}");
+                        for &t in &unhashed {
+                            if !this.hashes.is_hashed(t) {
+                                failed.insert(t, e.clone());
+                            }
                         }
                     }
                 }

@@ -421,6 +421,8 @@ pub struct HashPlans {
     /// contains, or sits inside, an output a task they depend on declares, or
     /// they hash their absolute cwd.
     pub deferred: std::collections::HashSet<String>,
+    /// Each task that failed to plan, with its error
+    pub failed: HashMap<String, String>,
 }
 
 /// Entries above which a disk-backed group's label lists only its first
