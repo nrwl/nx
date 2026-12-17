@@ -794,19 +794,15 @@ impl TaskLauncher {
                 terminal_output: String::new(),
             }),
             TaskPlan::Thrown { error, cause, .. } => {
-                let logged = match self.config.process_env.is("NX_VERBOSE_LOGGING", "true") {
-                    true => {
-                        if let Some(cause) = cause {
-                            tracing::error!("{}", cause.stack());
-                        }
-                        error.stack()
-                    }
-                    false => error.message.clone(),
-                };
-                tracing::error!("{logged}");
+                if let Some(cause) = cause
+                    && self.config.process_env.is("NX_VERBOSE_LOGGING", "true")
+                {
+                    tracing::error!("{}", cause.message);
+                }
+                tracing::error!("{}", error.message);
                 Ok(RunOutcome {
                     code: 1,
-                    terminal_output: error.stack(),
+                    terminal_output: error.message.clone(),
                 })
             }
         };

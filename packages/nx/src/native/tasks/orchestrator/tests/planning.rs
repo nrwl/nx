@@ -371,7 +371,7 @@ fn a_run_commands_task_fails_with_what_js_throws() {
         (
             r#"{ "commands": ["a"], "readyWhen": "up", "parallel": false, "obj": {} }"#,
             ready_when,
-            format!("Error: {ready_when}"),
+            ready_when.to_string(),
         ),
         // A `SchemaError` has no stack, and comes before the command
         (
@@ -461,7 +461,7 @@ fn a_run_commands_task_reports_a_missing_env_file_as_its_run_does() {
             let (output, printed) = if parallel {
                 let thrown = format!("ERROR: Something went wrong in run-commands - {message}");
                 want.push(json!({ "message": thrown, "error": true }));
-                (format!("Error: {thrown}"), false)
+                (thrown, false)
             } else {
                 if id != "quiet" {
                     want.push(json!({ "chunk": message, "stderr": true }));
@@ -620,9 +620,9 @@ fn a_verbose_run_logs_the_env_error_before_run_commands_wraps_it() {
     assert_eq!(
         calls_of(&host, "log"),
         [
-            json!({ "message": format!("Error: {message}"), "error": true }),
+            json!({ "message": message, "error": true }),
             json!({
-                "message": format!("Error: ERROR: Something went wrong in run-commands - {message}"),
+                "message": format!("ERROR: Something went wrong in run-commands - {message}"),
                 "error": true
             }),
         ]

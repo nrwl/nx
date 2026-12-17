@@ -199,10 +199,9 @@ impl Parser {
     fn positional(&mut self, js: &str) -> Result<&mut Vec<JsValue>, PlanError> {
         match self.argv.get_mut("_") {
             Some(JsValue::Array(positional)) => Ok(positional),
-            _ => Err(PlanError::thrown(JsError {
-                name: Some("TypeError"),
-                message: format!("{js}.push is not a function"),
-            })),
+            _ => Err(PlanError::thrown(JsError::error(format!(
+                "{js}.push is not a function"
+            )))),
         }
     }
 
