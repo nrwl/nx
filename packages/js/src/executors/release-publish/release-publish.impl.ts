@@ -1,6 +1,7 @@
 import {
   detectPackageManager,
   getPackageManagerCommand,
+  getPackageManagerVersion,
   ExecutorContext,
   readJsonFile,
 } from '@nx/devkit';
@@ -8,6 +9,7 @@ import { safeExecFileSync } from '@nx/devkit/internal';
 import { statSync } from 'fs';
 import { env as appendLocalEnv } from 'npm-run-path';
 import { join } from 'path';
+import { parse } from 'semver';
 import { isLocallyLinkedPackageVersion } from '../../utils/is-locally-linked-package-version';
 import { parseRegistryOptions } from '../../utils/npm-config';
 import { extractNpmPublishJsonData } from './extract-npm-publish-json-data';
@@ -91,11 +93,55 @@ function isNpmViewNotFoundError(err: any): boolean {
   );
 }
 
+const PNPM_VIEW_NOT_FOUND_ERROR_CODES = new Set([
+  'ERR_PNPM_FETCH_404',
+  'ERR_PNPM_PACKAGE_NOT_FOUND',
+  'ERR_PNPM_NO_VERSIONS',
+]);
+
+function isPnpmViewNotFoundError(err: any): boolean {
+  if (err.code === 'ENOBUFS' || err.signal) {
+    return false;
+  }
+
+  try {
+    const errorCode = JSON.parse(err.stdout?.toString() || '{}').error?.code;
+    if (errorCode) {
+      return PNPM_VIEW_NOT_FOUND_ERROR_CODES.has(errorCode);
+    }
+  } catch {}
+
+  const combinedOutput = [err.stderr?.toString(), err.stdout?.toString()].join(
+    '\n'
+  );
+  return /\b(?:ERR_PNPM_FETCH_404|ERR_PNPM_PACKAGE_NOT_FOUND|ERR_PNPM_NO_VERSIONS)\b/.test(
+    combinedOutput
+  );
+}
+
+function usesNativePnpmRegistryCommands(
+  pm: ReturnType<typeof detectPackageManager>,
+  cwd: string
+): boolean {
+  if (pm !== 'pnpm') {
+    return false;
+  }
+  try {
+    return (parse(getPackageManagerVersion('pnpm', cwd))?.major ?? 0) >= 11;
+  } catch {
+    return false;
+  }
+}
+
 export default async function runExecutor(
   options: PublishExecutorSchema,
   context: ExecutorContext
 ) {
   const pm = detectPackageManager();
+  const usePnpmRegistryCommands = usesNativePnpmRegistryCommands(
+    pm,
+    context.root
+  );
 
   // Check if npm is installed (needed for dist-tag management and as fallback for view command)
   let isNpmInstalled = false;
@@ -105,8 +151,8 @@ export default async function runExecutor(
         stdio: ['ignore', 'pipe', 'ignore'],
       }).trim() !== '';
   } catch {
-    // Allow missing npm only when using bun
-    if (pm !== 'bun') {
+    // Allow missing npm when using bun or pnpm 11+ (native view/dist-tag/publish)
+    if (pm !== 'bun' && !usePnpmRegistryCommands) {
       console.error(
         `npm was not found in the current environment. This is only supported when using \`bun\` as a package manager, but your detected package manager is "${pm}"`
       );
@@ -227,13 +273,21 @@ Please update the local dependency on "${depName}" to be a valid semantic versio
     warnFn
   );
 
-  const registryArgs = registry ? [`--${registryConfigKey}=${registry}`] : [];
+  const registryArgs = registry
+    ? [
+        `--${
+          usePnpmRegistryCommands
+            ? `config.${registryConfigKey}`
+            : registryConfigKey
+        }=${registry}`,
+      ]
+    : [];
   const registryLabel = describeRegistry(registry, registryConfigKey);
 
-  // Use bun info when bun is the package manager, otherwise use npm view
-  // (npm view works across npm/pnpm/yarn environments and is the established default)
+  // Use bun info for bun, pnpm view for pnpm 11+ (native registry/auth resolution),
+  // and npm view otherwise.
   const npmViewDistTagField = `dist-tags[${tag}]`;
-  const npmViewCommand =
+  const viewCommand =
     pm === 'bun'
       ? {
           command: 'bun',
@@ -244,20 +298,33 @@ Please update the local dependency on "${depName}" to be a valid semantic versio
             ...(registry ? [`--registry=${registry}`] : []),
           ],
         }
-      : {
-          command: 'npm',
-          args: [
-            'view',
-            `${packageName}@${packageJson.version}`,
-            'name',
-            'version',
-            npmViewDistTagField,
-            '--json',
-            ...registryArgs,
-          ],
-        };
-  const npmDistTagAddCommand = {
-    command: 'npm',
+      : usePnpmRegistryCommands
+        ? {
+            command: 'pnpm',
+            args: [
+              'view',
+              `${packageName}@${packageJson.version}`,
+              'name',
+              'version',
+              'dist-tags',
+              '--json',
+              ...registryArgs,
+            ],
+          }
+        : {
+            command: 'npm',
+            args: [
+              'view',
+              `${packageName}@${packageJson.version}`,
+              'name',
+              'version',
+              npmViewDistTagField,
+              '--json',
+              ...registryArgs,
+            ],
+          };
+  const distTagAddCommand = {
+    command: usePnpmRegistryCommands ? 'pnpm' : 'npm',
     args: [
       'dist-tag',
       'add',
@@ -269,26 +336,25 @@ Please update the local dependency on "${depName}" to be a valid semantic versio
 
   /**
    * In a dry-run scenario, it is most likely that all commands are being run with dry-run, therefore
-   * the most up to date/relevant version might not exist on disk for us to read and make the npm view
+   * the most up to date/relevant version might not exist on disk for us to read and make the view
    * request with.
    *
    * Therefore, so as to not produce misleading output in dry around dist-tags being altered, we do not
-   * perform the npm view step, and just show npm/pnpm publish's dry-run output.
+   * perform the view step, and just show npm/pnpm publish's dry-run output.
    */
   if (!isDryRun && !options.firstRelease) {
     const currentVersion = packageJson.version;
     try {
-      const result = safeExecFileSync(
-        npmViewCommand.command,
-        npmViewCommand.args,
-        {
-          env: pm === 'bun' ? processEnv(true) : npmRegistryEnv(),
-          cwd: context.root,
-          stdio: ['ignore', 'pipe', 'pipe'],
-        }
-      );
+      const result = safeExecFileSync(viewCommand.command, viewCommand.args, {
+        env:
+          pm === 'bun' || usePnpmRegistryCommands
+            ? processEnv(true)
+            : npmRegistryEnv(),
+        cwd: context.root,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
 
-      // `npm view`/`bun info` can exit 0 with empty stdout when the package exists in the registry but has
+      // `npm view`/`pnpm view`/`bun info` can exit 0 with empty stdout when the package exists in the registry but has
       // no published versions or dist-tags yet (e.g. GitHub packages). Treat empty output the same as
       // package not existing yet and continue to the publish step.
       const output = result.trim();
@@ -326,7 +392,9 @@ Please update the local dependency on "${depName}" to be a valid semantic versio
             };
           }
 
-          distTagVersion = currentVersionMetadata[npmViewDistTagField];
+          distTagVersion = usePnpmRegistryCommands
+            ? currentVersionMetadata['dist-tags']?.[tag]
+            : currentVersionMetadata[npmViewDistTagField];
           versionExists = true;
         }
       }
@@ -340,15 +408,17 @@ Please update the local dependency on "${depName}" to be a valid semantic versio
         };
       }
 
-      if (isNpmInstalled) {
+      if (usePnpmRegistryCommands || isNpmInstalled) {
         if (versionExists) {
           try {
             if (!isDryRun) {
               safeExecFileSync(
-                npmDistTagAddCommand.command,
-                npmDistTagAddCommand.args,
+                distTagAddCommand.command,
+                distTagAddCommand.args,
                 {
-                  env: npmRegistryEnv(),
+                  env: usePnpmRegistryCommands
+                    ? processEnv(true)
+                    : npmRegistryEnv(),
                   cwd: context.root,
                   stdio: 'ignore',
                 }
@@ -371,7 +441,25 @@ Please update the local dependency on "${depName}" to be a valid semantic versio
               if (!isExecOutputError(err)) {
                 throw err;
               }
-              const stdoutData = JSON.parse(err.stdout?.toString() || '{}');
+              const stdout = err.stdout?.toString() || '';
+              const stderr = err.stderr?.toString() || '';
+              let stdoutData: any;
+              try {
+                stdoutData = JSON.parse(stdout || '{}');
+              } catch {
+                console.error(
+                  `${distTagAddCommand.command} dist-tag add error:`
+                );
+                if (stderr) {
+                  console.error(stderr);
+                }
+                if (stdout) {
+                  console.error(stdout);
+                }
+                return {
+                  success: false,
+                };
+              }
 
               // If the error is that the package doesn't exist, then we can ignore it because we will be publishing it for the first time in the next step
               if (
@@ -382,11 +470,13 @@ Please update the local dependency on "${depName}" to be a valid semantic versio
                   )
                 ) &&
                 !(
-                  err.stderr?.toString().includes('E404') &&
-                  err.stderr?.toString().includes('no such package available')
+                  stderr.includes('E404') &&
+                  stderr.includes('no such package available')
                 )
               ) {
-                console.error('npm dist-tag add error:');
+                console.error(
+                  `${distTagAddCommand.command} dist-tag add error:`
+                );
                 // npm returns error.summary and error.detail
                 if (stdoutData.error?.summary) {
                   console.error(stdoutData.error.summary);
@@ -403,7 +493,9 @@ Please update the local dependency on "${depName}" to be a valid semantic versio
                 }
 
                 if (context.isVerbose) {
-                  console.error('npm dist-tag add stdout:');
+                  console.error(
+                    `${distTagAddCommand.command} dist-tag add stdout:`
+                  );
                   console.error(JSON.stringify(stdoutData, null, 2));
                 }
                 return {
@@ -412,7 +504,7 @@ Please update the local dependency on "${depName}" to be a valid semantic versio
               }
             } catch (err) {
               console.error(
-                'Something unexpected went wrong when processing the npm dist-tag add output\n',
+                `Something unexpected went wrong when processing the ${distTagAddCommand.command} dist-tag add output\n`,
                 err
               );
               return {
@@ -433,7 +525,9 @@ Please update the local dependency on "${depName}" to be a valid semantic versio
                 output?.includes('404') &&
                 output.toLowerCase().includes('not found')
             )
-          : isNpmViewNotFoundError(err);
+          : usePnpmRegistryCommands
+            ? isPnpmViewNotFoundError(err)
+            : isNpmViewNotFoundError(err);
 
       if (!isNotFound) {
         console.error(
@@ -448,7 +542,9 @@ Please update the local dependency on "${depName}" to be a valid semantic versio
   }
 
   if (options.firstRelease && context.isVerbose) {
-    console.log('Skipped npm view because --first-release was set');
+    console.log(
+      `Skipped ${viewCommand.command} ${viewCommand.args[0]} because --first-release was set`
+    );
   }
 
   /**

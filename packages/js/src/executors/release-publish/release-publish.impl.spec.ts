@@ -497,6 +497,235 @@ describe('release-publish executor', () => {
     });
   });
 
+  describe('pnpm >= 11 registry commands', () => {
+    beforeEach(() => {
+      mockDetectPackageManager.mockReturnValue('pnpm');
+      mockExecSync.mockReturnValue('12.26.0' as any);
+      mockParseRegistryOptions.mockResolvedValue({
+        registry: 'https://nexus.example.com/repository/npm-hosted/',
+        tag: 'next',
+        registryConfigKey: '@scope:registry',
+      });
+    });
+
+    afterEach(() => {
+      mockExecSync.mockReset();
+    });
+
+    it('uses pnpm view with --config.<scope>:registry and skips when tag matches', async () => {
+      mockExec.mockReturnValueOnce(
+        JSON.stringify({
+          name: '@scope/test-package',
+          version: '1.0.0',
+          'dist-tags': { next: '1.0.0' },
+        })
+      );
+
+      const result = await runExecutor(options, context);
+
+      expect(result.success).toBe(true);
+      expect(mockExec).toHaveBeenNthCalledWith(
+        2,
+        'pnpm',
+        [
+          'view',
+          '@scope/test-package@1.0.0',
+          'name',
+          'version',
+          'dist-tags',
+          '--json',
+          '--config.@scope:registry=https://nexus.example.com/repository/npm-hosted/',
+        ],
+        expect.anything()
+      );
+      const viewOptions = mockExec.mock.calls[1][2] as any;
+      expect(viewOptions.env?.npm_config_force).toBeUndefined();
+      expect(mockExec).not.toHaveBeenCalledWith(
+        'npm',
+        expect.arrayContaining(['view']),
+        expect.anything()
+      );
+      expect(console.warn).toHaveBeenCalledWith(
+        expect.stringContaining('already exists')
+      );
+    });
+
+    it('uses pnpm dist-tag add with --config.<scope>:registry when version exists under another tag', async () => {
+      mockExec
+        .mockReturnValueOnce(
+          JSON.stringify({
+            name: '@scope/test-package',
+            version: '1.0.0',
+            'dist-tags': { latest: '1.0.0', next: '0.9.0' },
+          })
+        )
+        .mockReturnValueOnce('+next: @scope/test-package@1.0.0\n');
+
+      const result = await runExecutor(options, context);
+
+      expect(result.success).toBe(true);
+      expect(mockExec).toHaveBeenNthCalledWith(
+        3,
+        'pnpm',
+        [
+          'dist-tag',
+          'add',
+          '@scope/test-package@1.0.0',
+          'next',
+          '--config.@scope:registry=https://nexus.example.com/repository/npm-hosted/',
+        ],
+        expect.anything()
+      );
+      const distTagOptions = mockExec.mock.calls[2][2] as any;
+      expect(distTagOptions.env?.npm_config_force).toBeUndefined();
+      expect(mockExec).not.toHaveBeenCalledWith(
+        'npm',
+        expect.arrayContaining(['dist-tag']),
+        expect.anything()
+      );
+    });
+
+    it.each([
+      'ERR_PNPM_FETCH_404',
+      'ERR_PNPM_PACKAGE_NOT_FOUND',
+      'ERR_PNPM_NO_VERSIONS',
+    ])('publishes when pnpm view reports %s', async (errorCode) => {
+      mockExec
+        .mockImplementationOnce(() => {
+          const error: any = new Error('pnpm view failed');
+          error.stdout = JSON.stringify({
+            error: {
+              code: errorCode,
+              message: 'Not found',
+            },
+          });
+          error.stderr = '';
+          throw error;
+        })
+        .mockReturnValueOnce('{}');
+
+      vi.spyOn(extractModule, 'extractNpmPublishJsonData').mockReturnValue({
+        beforeJsonData: '',
+        jsonData: {
+          id: '@scope/test-package@1.0.0',
+          name: '@scope/test-package',
+          version: '1.0.0',
+          size: 100,
+          unpackedSize: 200,
+          shasum: 'abc123',
+          integrity: 'sha512-abc',
+          filename: 'test-package-1.0.0.tgz',
+          files: [],
+          entryCount: 1,
+          bundled: [],
+        },
+        afterJsonData: '',
+      } as any);
+
+      const result = await runExecutor(options, context);
+
+      expect(result.success).toBe(true);
+      expect(mockExec).toHaveBeenCalledWith(
+        'pnpm',
+        expect.arrayContaining(['publish']),
+        expect.anything()
+      );
+    });
+
+    it.each([
+      ['ERR_PNPM_FETCH_401', 'Unauthorized - 401'],
+      [
+        'ERR_PNPM_RESOLVING_NPM_RESOLVER_NETWORK_ERROR',
+        'HTTP status client error (401 Unauthorized)',
+      ],
+      ['ENOBUFS', 'ERR_PNPM_FETCH_404'],
+    ])(
+      'fails without publishing on non-404 pnpm view error %s',
+      async (code, message) => {
+        mockExec.mockImplementationOnce(() => {
+          const error: any = new Error('pnpm view failed');
+          error.code = code;
+          error.stdout = JSON.stringify({
+            error: { code, message },
+          });
+          error.stderr = message;
+          throw error;
+        });
+
+        const result = await runExecutor(options, context);
+
+        expect(result.success).toBe(false);
+        expect(mockExec).not.toHaveBeenCalledWith(
+          expect.anything(),
+          expect.arrayContaining(['publish']),
+          expect.anything()
+        );
+        expect(mockExec).not.toHaveBeenCalledWith(
+          expect.anything(),
+          expect.arrayContaining(['dist-tag', 'add']),
+          expect.anything()
+        );
+      }
+    );
+
+    it('succeeds without npm installed when pnpm >= 11 is used', async () => {
+      mockExec.mockReset();
+      mockExec
+        .mockImplementationOnce(() => {
+          throw new Error('Command not found: npm');
+        })
+        .mockReturnValueOnce(
+          JSON.stringify({
+            name: '@scope/test-package',
+            version: '1.0.0',
+            'dist-tags': { latest: '1.0.0' },
+          })
+        )
+        .mockReturnValueOnce('+next: @scope/test-package@1.0.0\n');
+
+      const result = await runExecutor(options, context);
+
+      expect(result.success).toBe(true);
+      expect(mockExec).toHaveBeenCalledWith(
+        'pnpm',
+        expect.arrayContaining(['view']),
+        expect.anything()
+      );
+      expect(mockExec).toHaveBeenCalledWith(
+        'pnpm',
+        expect.arrayContaining(['dist-tag', 'add']),
+        expect.anything()
+      );
+    });
+
+    it('logs pnpm dist-tag add error when pnpm dist-tag add fails with non-JSON output', async () => {
+      mockExec
+        .mockReturnValueOnce(
+          JSON.stringify({
+            name: '@scope/test-package',
+            version: '1.0.0',
+            'dist-tags': { next: '0.9.0' },
+          })
+        )
+        .mockImplementationOnce(() => {
+          const error: any = new Error('pnpm dist-tag add failed');
+          error.stdout =
+            '[ERR_PNPM_UNAUTHORIZED] You must be logged in to set dist-tag "next" on packages.\n';
+          error.stderr = '';
+          throw error;
+        });
+
+      const result = await runExecutor(options, context);
+
+      expect(result.success).toBe(false);
+      expect(console.error).toHaveBeenCalledWith('pnpm dist-tag add error:');
+      expect(console.error).not.toHaveBeenCalledWith(
+        'Something unexpected went wrong when processing the pnpm dist-tag add output\n',
+        expect.any(Error)
+      );
+    });
+  });
+
   describe('npm dist-tag error handling', () => {
     it('returns failure and logs only the dist-tag add error when add fails with empty stdout', async () => {
       mockExec
