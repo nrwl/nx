@@ -9,13 +9,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::native::ipc::value::DaemonValue;
-use crate::native::models::graph::ProjectGraph;
 use crate::native::models::nx_json::PluginConfiguration;
 use crate::native::models::plugins::{
     CreateDependenciesContext, CreateMetadataContext, CreateNodesContext, CreateNodesResult,
     PostTasksExecutionContext, PreTasksExecutionContext, ProjectsMetadata,
     RawProjectGraphDependency,
 };
+use crate::native::models::project_graph::ProjectGraph;
 
 #[derive(Debug, Clone, Serialize)]
 #[napi(
