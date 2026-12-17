@@ -123,9 +123,13 @@ pub fn find_matching_projects<'a, P: MatchableProjects>(
                 rules,
                 &mut matched,
             ),
-            ProjectPatternType::Tag => {
-                add_matching_projects_by_tag(&project_names, projects, &pattern, &mut matched)
-            }
+            ProjectPatternType::Tag => add_matching_projects_by_tag(
+                &project_names,
+                projects,
+                &pattern,
+                rules,
+                &mut matched,
+            ),
             ProjectPatternType::Directory => {
                 add_matching_projects_by_directory(&project_names, projects, &pattern, &mut matched)
             }
@@ -278,9 +282,10 @@ fn add_matching_projects_by_tag<'a, P: MatchableProjects>(
     project_names: &[&'a str],
     projects: &P,
     pattern: &ProjectPattern,
+    rules: MatchRules,
     matched: &mut IndexSet<&'a str>,
 ) {
-    let glob = is_glob_pattern(pattern.value)
+    let glob = (rules == MatchRules::Hasher || is_glob_pattern(pattern.value))
         .then(|| pattern_glob(pattern.value))
         .flatten();
     for name in project_names {
@@ -446,6 +451,16 @@ mod tests {
             find_unmatched_patterns(&["shop-ui", "shop-api"], &graph).unwrap(),
             ["shop-ui"]
         );
+    }
+
+    #[test]
+    fn only_the_hasher_reads_a_tag_with_a_question_mark_as_a_glob() {
+        let graph = graph(&[("a", "libs/a", &["v1"]), ("b", "libs/b", &["v?"])]);
+        assert_eq!(
+            matching_by(&["tag:v?"], &graph, MatchRules::Hasher),
+            ["a", "b"]
+        );
+        assert_eq!(matching(&["tag:v?"], &graph), ["b"]);
     }
 
     #[test]
