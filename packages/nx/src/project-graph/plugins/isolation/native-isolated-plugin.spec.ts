@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
@@ -175,6 +175,17 @@ describe('NativeIsolatedPlugin', () => {
       };
       `
     );
+    writeFileSync(
+      join(root, 'post-tasks-plugin.js'),
+      `
+      const { writeFileSync } = require('fs');
+      module.exports = {
+        name: 'post-tasks-plugin',
+        postTasksExecution: (options) =>
+          writeFileSync(options.out, process.env.NX_PARITY_LATE ?? 'unset'),
+      };
+      `
+    );
   });
 
   afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -254,4 +265,38 @@ describe('NativeIsolatedPlugin', () => {
     expect(native.mutations).toEqual({ PARITY: '1' });
     expect(native.failure.message).toBe('dependencies failed');
   }, 60_000);
+
+  // Without the daemon, preTasksExecution's env lands in process.env after a
+  // postTasksExecution-only worker has already stopped.
+  it.each([
+    { implementation: IsolatedPlugin },
+    { implementation: NativeIsolatedPlugin },
+  ])(
+    '$implementation.name restarts a worker with the environment as it is now',
+    async ({ implementation }) => {
+      const out = join(root, `${implementation.name}.out`);
+      const plugin = await implementation.load(
+        { plugin: './post-tasks-plugin.js', options: { out } },
+        root,
+        0
+      );
+      plugins.push(plugin);
+      process.env.NX_PARITY_LATE = '1';
+      try {
+        await plugin.postTasksExecution!({
+          id: 'run',
+          workspaceRoot: root,
+          nxJsonConfiguration: {},
+          taskResults: {},
+          argv: [],
+          startTime: 0,
+          endTime: 1,
+        });
+      } finally {
+        delete process.env.NX_PARITY_LATE;
+      }
+      expect(readFileSync(out, 'utf8')).toBe('1');
+    },
+    60_000
+  );
 });

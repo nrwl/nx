@@ -65,7 +65,7 @@ pub struct PluginWorkerTemplate {
     pub args: Vec<String>,
     pub socket_arg: u32,
     pub cwd: String,
-    /// What the first worker inherits, until `setWorkerEnv` replaces it.
+    /// What the first worker inherits, until `setSpawnEnv` replaces it.
     pub env: HashMap<String, String>,
 }
 
@@ -266,15 +266,17 @@ impl NativeIsolatedPluginClient {
         Ok(Reply(result))
     }
 
-    /// Sends `env` to a running worker, and starts the next worker with
-    /// `spawnEnv`. Resolves without sending when no worker is running.
+    /// Sends `env` to a running worker. Resolves without sending when no
+    /// worker is running.
     #[napi(ts_return_type = "Promise<void>")]
-    pub async fn set_worker_env(
-        &self,
-        env: HashMap<String, String>,
-        spawn_env: HashMap<String, String>,
-    ) -> Result<Reply<()>> {
-        Ok(Reply(self.client.set_worker_env(env, spawn_env).await))
+    pub async fn set_worker_env(&self, env: HashMap<String, String>) -> Result<Reply<()>> {
+        Ok(Reply(self.client.set_worker_env(env).await))
+    }
+
+    /// The environment the next worker starts with.
+    #[napi]
+    pub fn set_spawn_env(&self, env: HashMap<String, String>) {
+        self.client.set_spawn_env(env);
     }
 
     #[napi]
