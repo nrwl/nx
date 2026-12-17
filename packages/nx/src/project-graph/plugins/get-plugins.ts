@@ -34,10 +34,8 @@ import { isSandbox } from '../../utils/is-sandbox';
 import { isAiAgent } from '../../native';
 import { output } from '../../utils/output';
 import type { LoadedNxPlugin } from './loaded-nx-plugin';
-import { CreateNodesHandoff } from './create-nodes-handoff';
-import { NativeIsolatedPlugin } from './isolation/native-isolated-plugin';
+import type { CreateNodesHandoff } from './create-nodes-handoff';
 import { loadNativeCorePlugin } from './native-core-plugins';
-import { getReadyWorkspaceContext } from '../../utils/workspace-context';
 import {
   cleanupPluginTSTranspiler,
   pluginTranspilerIsRegistered,
@@ -71,12 +69,11 @@ export interface SeparatedPlugins {
   specifiedPlugins: LoadedNxPlugin[];
   defaultPlugins: LoadedNxPlugin[];
   /**
-   * createNodes calls made during this load, held for the graph build: the
-   * default plugins' calls while resolving local plugins, and with
-   * `prefetchCreateNodes`, each native plugin's own once it loaded. Only the
-   * load's own callers get it; it is released by the next call for plugins.
+   * The default plugins' createNodes calls made while resolving local plugins
+   * during this load, held for the graph build. Only the load's own callers
+   * get it; it is released by the next call for plugins.
    */
-  createNodesHandoff?: CreateNodesHandoff;
+  defaultPluginsCreateNodes?: CreateNodesHandoff;
 }
 
 // Offered by a resolution pass, then attached to the load that ran it.
@@ -117,6 +114,59 @@ let isolationRefusedInThisProcess = false;
 /** Exported for tests: the fallback latch is process-scoped by design. */
 export function resetIsolationFallbackForTesting() {
   isolationRefusedInThisProcess = false;
+}
+
+/** Whether a refused worker made this process run plugins in process. */
+export function isolationRefused(): boolean {
+  return isolationRefusedInThisProcess;
+}
+
+/**
+ * Whether the plugin worker failure `e` means this process runs plugins in
+ * process from now on. The first refusal warns.
+ */
+export function refuseIsolation(e: unknown): boolean {
+  // Proof, kept separate from policy. The errno on the worker's socket is
+  // what makes the message certain; whether that errno is also grounds for
+  // degrading is a different question, and conflating them made the warning
+  // assert a sandbox for agents the hint itself declines to name.
+  const provenRefusal = isPluginWorkerSocketRefusal(e);
+  // An agent is required alongside the errno, so a refusal on an ordinary
+  // workstation still surfaces rather than silently losing isolation.
+  if (
+    !isPluginWorkerStartupFailure(e) ||
+    !((provenRefusal && isAiAgent()) || isSandbox())
+  ) {
+    return false;
+  }
+
+  // Read and set in one synchronous step. Concurrently loaded plugins each
+  // arrive here with their own failure, so testing the latch after setting it
+  // is what keeps the advice to one copy.
+  const alreadyRefused = isolationRefusedInThisProcess;
+  isolationRefusedInThisProcess = true;
+  if (!alreadyRefused) {
+    output.warn({
+      // Names what Nx observed, not what it infers. `isAiAgent()` is broader
+      // than the agents `sandboxSpecificRemedy` will name a setting for, so a
+      // title asserting a sandbox could sit above a body that deliberately
+      // does not.
+      title: provenRefusal
+        ? 'Nx was denied permission to use a plugin worker socket. Running plugins in the main process instead.'
+        : 'Could not start a plugin worker. Running plugins in the main process instead.',
+      bodyLines: [
+        'Plugins that expect isolation may misbehave, and this is slower than a worker.',
+        // `certain` on the errno alone. Reaching here via `isSandbox()` proves
+        // only that a worker died before it connected, which denied permission
+        // explains but so does an OOM kill or a broken install.
+        ...sandboxSocketHint({
+          certain: provenRefusal,
+          operation: getRefusedSocketOperation(e),
+        }),
+      ],
+    });
+  }
+  return true;
 }
 
 let daemonHostsPlugins = false;
@@ -184,47 +234,9 @@ async function loadInsteadOfRefusedWorker(
   root: string,
   index?: number
 ): Promise<LoadedNxPlugin> {
-  // Proof, kept separate from policy. The errno on the worker's socket is
-  // what makes the message certain; whether that errno is also grounds for
-  // degrading is a different question, and conflating them made the warning
-  // assert a sandbox for agents the hint itself declines to name.
-  const provenRefusal = isPluginWorkerSocketRefusal(e);
-  // An agent is required alongside the errno, so a refusal on an ordinary
-  // workstation still surfaces rather than silently losing isolation.
-  if (
-    !isPluginWorkerStartupFailure(e) ||
-    !((provenRefusal && isAiAgent()) || isSandbox())
-  ) {
+  if (!refuseIsolation(e)) {
     throw e;
   }
-
-  // Read and set in one synchronous step. Concurrently loaded plugins each
-  // arrive here with their own failure, so testing the latch after setting it
-  // is what keeps the advice to one copy.
-  const alreadyRefused = isolationRefusedInThisProcess;
-  isolationRefusedInThisProcess = true;
-  if (!alreadyRefused) {
-    output.warn({
-      // Names what Nx observed, not what it infers. `isAiAgent()` is broader
-      // than the agents `sandboxSpecificRemedy` will name a setting for, so a
-      // title asserting a sandbox could sit above a body that deliberately
-      // does not.
-      title: provenRefusal
-        ? 'Nx was denied permission to use a plugin worker socket. Running plugins in the main process instead.'
-        : 'Could not start a plugin worker. Running plugins in the main process instead.',
-      bodyLines: [
-        'Plugins that expect isolation may misbehave, and this is slower than a worker.',
-        // `certain` on the errno alone. Reaching here via `isSandbox()` proves
-        // only that a worker died before it connected, which denied permission
-        // explains but so does an OOM kill or a broken install.
-        ...sandboxSocketHint({
-          certain: provenRefusal,
-          operation: getRefusedSocketOperation(e),
-        }),
-      ],
-    });
-  }
-
   return loadNxPluginInProcess(plugin, root, index);
 }
 
@@ -236,10 +248,10 @@ export async function getPlugins(
   nxJson: NxJsonConfiguration,
   root = workspaceRoot
 ): Promise<LoadedNxPlugin[]> {
-  const { specifiedPlugins, defaultPlugins, createNodesHandoff } =
+  const { specifiedPlugins, defaultPlugins, defaultPluginsCreateNodes } =
     await getPluginsSeparated(nxJson, root);
   // No graph build follows here.
-  createNodesHandoff?.release();
+  defaultPluginsCreateNodes?.release();
   return specifiedPlugins.concat(defaultPlugins);
 }
 
@@ -255,13 +267,7 @@ export async function getPlugins(
  */
 export async function getPluginsSeparated(
   nxJson: NxJsonConfiguration,
-  root = workspaceRoot,
-  {
-    prefetchCreateNodes = false,
-  }: {
-    /** A graph build follows: start native plugins' createNodes as they load. */
-    prefetchCreateNodes?: boolean;
-  } = {}
+  root = workspaceRoot
 ): Promise<SeparatedPlugins> {
   const pluginsConfiguration = nxJson.plugins ?? [];
   const pluginsConfigurationHash = hashObject([
@@ -294,16 +300,11 @@ export async function getPluginsSeparated(
   const load = async (): Promise<SeparatedPlugins> => {
     offeredHandoff?.release();
     offeredHandoff = undefined;
-    const prefetched =
-      prefetchCreateNodes && !pendingPluginsPromise
-        ? new CreateNodesHandoff()
-        : undefined;
     const results = await Promise.allSettled([
       getOnlyDefaultPlugins(root),
       (pendingPluginsPromise ??= loadSpecifiedNxPlugins(
         pluginsConfiguration,
-        root,
-        prefetched && { handoff: prefetched, nxJson }
+        root
       )),
     ]);
 
@@ -321,7 +322,6 @@ export async function getPluginsSeparated(
     }
 
     if (errors.length > 0) {
-      prefetched?.release();
       throw new AggregateError(errors, errors.map((e) => e.message).join('\n'));
     }
 
@@ -337,18 +337,14 @@ export async function getPluginsSeparated(
       currentPluginsConfigurationHash = pluginsConfigurationHash;
     }
 
-    // Offered while the plugins loaded, after this closure cleared it.
-    const offered = offeredHandoff as CreateNodesHandoff | undefined;
-    const handoff = prefetched
-      ? (offered?.adopt(prefetched) ?? prefetched)
-      : offered;
+    const handoff = offeredHandoff;
     offeredHandoff = undefined;
     if (!handoff) {
       return separatedPlugins;
     }
     outstandingHandoff?.release();
     outstandingHandoff = handoff;
-    return { ...separatedPlugins, createNodesHandoff: handoff };
+    return { ...separatedPlugins, defaultPluginsCreateNodes: handoff };
   };
   const loadPromise = load();
 
@@ -449,50 +445,11 @@ function pluginLabel(plugin: PluginConfiguration): string {
   return typeof plugin === 'string' ? plugin : plugin.plugin;
 }
 
-/**
- * Starts a native plugin's createNodes as soon as it loaded, for the graph
- * build to take, rather than after every plugin has. A plugin it cannot start
- * for is left to the build.
- */
-async function prefetchNativeCreateNodes(
-  plugin: LoadedNxPlugin,
-  root: string,
-  handoff: CreateNodesHandoff,
-  nxJson: NxJsonConfiguration,
-  nxJsonKey: string
-): Promise<void> {
-  if (!(plugin instanceof NativeIsolatedPlugin) || !plugin.createNodes) {
-    return;
-  }
-  try {
-    const [configFiles = []] = (
-      await getReadyWorkspaceContext(root)
-    ).globPluginFiles([
-      {
-        pattern: plugin.createNodes[0],
-        include: plugin.include,
-        exclude: plugin.exclude,
-        name: plugin.name,
-        index: plugin.index,
-      },
-    ]);
-    handoff.holdPrefetch(
-      plugin,
-      configFiles,
-      nxJsonKey,
-      plugin.prefetchCreateNodes(configFiles, nxJson)
-    );
-  } catch {
-    // The build runs the plugin's createNodes itself.
-  }
-}
-
 async function loadPlugins(
   loader: string,
   pluginConfigurations: PluginConfiguration[],
   root: string,
-  assignIndexes: boolean,
-  onLoaded?: (plugin: LoadedNxPlugin) => Promise<void>
+  assignIndexes: boolean
 ): Promise<PromiseSettledResult<LoadedNxPlugin>[]> {
   const loads = pluginConfigurations.map((plugin, index) => ({
     plugin,
@@ -517,7 +474,6 @@ async function loadPlugins(
         `Load Nx Plugin: ${label} - start`,
         `Load Nx Plugin: ${label} - end`
       );
-      await onLoaded?.(res);
 
       return res;
     })
@@ -586,8 +542,7 @@ async function loadDefaultNxPlugins(
 
 async function loadSpecifiedNxPlugins(
   pluginsConfigurations: PluginConfiguration[],
-  root = workspaceRoot,
-  prefetch?: { handoff: CreateNodesHandoff; nxJson: NxJsonConfiguration }
+  root = workspaceRoot
 ): Promise<LoadedNxPlugin[]> {
   performance.mark('loadSpecifiedNxPlugins:start');
 
@@ -598,21 +553,11 @@ async function loadSpecifiedNxPlugins(
   // resolve it to the workspace root. Runs only when the plugin set changed.
   resetResolvePluginCache();
 
-  const nxJsonKey = prefetch && JSON.stringify(prefetch.nxJson);
   const results = await loadPlugins(
     'specified',
     pluginsConfigurations,
     root,
-    true,
-    prefetch &&
-      ((plugin) =>
-        prefetchNativeCreateNodes(
-          plugin,
-          root,
-          prefetch.handoff,
-          prefetch.nxJson,
-          nxJsonKey!
-        ))
+    true
   );
   performance.mark('loadSpecifiedNxPlugins:end');
   performance.measure(

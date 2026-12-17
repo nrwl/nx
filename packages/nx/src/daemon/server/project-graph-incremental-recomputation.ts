@@ -19,6 +19,7 @@ import {
   currentProjectGraphFromEngine,
   disposeNativeProjectGraphEngine,
   invalidateNativeProjectGraph,
+  leavesEngineForTs,
   usesNativeProjectGraphEngine,
   watchProjectGraphWithEngine,
 } from '../../project-graph/native-project-graph-engine';
@@ -184,9 +185,7 @@ function kickOffRecompute(): Promise<SerializedProjectGraph> {
       const nxJson = readNxJson(workspaceRoot);
       const myPluginsHash = hashObject(nxJson.plugins ?? []);
 
-      const plugins = await getPluginsSeparated(nxJson, workspaceRoot, {
-        prefetchCreateNodes: true,
-      });
+      const plugins = await getPluginsSeparated(nxJson, workspaceRoot);
 
       // Plugin set we just loaded may already be stale vs disk.
       if (isStale(myPluginsHash)) return chainToSuccessor(myPromise);
@@ -279,7 +278,10 @@ export async function getCachedSerializedProjectGraphPromise(
     if (usesNativeProjectGraphEngine()) {
       await flushPendingWorkspaceChanges();
       await resetInternalStateIfNxDepsMissing();
-      return await serveEngineGraph();
+      const served = await serveEngineGraph();
+      if (!served.error || !leaveEngine(served.error)) {
+        return served;
+      }
     }
 
     // Drain anything the native watcher has buffered before deciding
@@ -906,6 +908,23 @@ async function serveEngineGraph(): Promise<SerializedProjectGraph> {
     engineServing = serving;
   }
   return engineServing.promise;
+}
+
+/**
+ * Hands the graph to the TS recompute when the engine's `error` means its
+ * plugins run in process, dropping what the engine served.
+ */
+function leaveEngine(error: Error): boolean {
+  if (!leavesEngineForTs(error)) {
+    return false;
+  }
+  engineServed = undefined;
+  engineServing = undefined;
+  fileMapWithFiles = undefined;
+  currentProjectFileMapCache = undefined;
+  currentProjectGraph = undefined;
+  currentSourceMaps = undefined;
+  return true;
 }
 
 async function serveEngineRevision(

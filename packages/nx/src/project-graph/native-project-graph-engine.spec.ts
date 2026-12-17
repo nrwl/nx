@@ -1,5 +1,7 @@
+import { readFileSync } from 'fs';
 import { join } from 'path';
 import { TempFs } from '../internal-testing-utils/temp-fs';
+import { SOCKET_REFUSED_EXIT_CODE } from '../utils/socket-refused-exit-code';
 
 const fakeWorker = join(
   __dirname,
@@ -239,5 +241,114 @@ describe('WorkspaceContext graph engine', () => {
     await expect(context.buildProjectGraph(null)).rejects.toThrow(
       /fake-plugin/
     );
+  });
+
+  it('writes the graph cache from the graph it serialized', async () => {
+    const { context } = await engine({
+      fakeNodes: {
+        'apps/app/project.json': {
+          projects: { 'apps/app': { name: 'app' } },
+        },
+      },
+      fakeDependencies: [
+        {
+          type: 'static',
+          source: 'app',
+          target: 'lib',
+          sourceFile: 'apps/app/main.ts',
+        },
+      ],
+    });
+    const build = await context.buildProjectGraph(null);
+    const { serializeNativeGraph, writeNativeGraphCache } =
+      await import('../native');
+    const paths = {
+      projectGraph: join(fs.tempDir, 'out/project-graph.json'),
+      sourceMaps: join(fs.tempDir, 'out/source-maps.json'),
+      fileMap: join(fs.tempDir, 'out/file-map.json'),
+    };
+
+    await writeNativeGraphCache(build.output, build.fileMapCache, paths, 1234);
+
+    const read = (path: string) => JSON.parse(readFileSync(path, 'utf-8'));
+    expect(read(paths.projectGraph)).toEqual({
+      ...build.projectGraph,
+      errors: [],
+      computedAt: 1234,
+    });
+    const { readNativeSourceMaps } = await import('../native');
+    expect(read(paths.sourceMaps)).toEqual(readNativeSourceMaps(build.output));
+    expect(read(paths.fileMap).fileMap.projectFileMap.app).toEqual([
+      { file: 'apps/app/main.ts', hash: expect.any(String), deps: ['lib'] },
+      { file: 'apps/app/project.json', hash: expect.any(String) },
+    ]);
+    expect(JSON.parse(serializeNativeGraph(build.output).projectGraph)).toEqual(
+      build.projectGraph
+    );
+  });
+
+  describe('a worker that cannot start', () => {
+    const env = ['NX_NATIVE_EXPERIMENT', 'SANDBOX_RUNTIME'] as const;
+    let saved: Partial<Record<(typeof env)[number], string>>;
+
+    beforeEach(() => {
+      saved = Object.fromEntries(env.map((key) => [key, process.env[key]]));
+      process.env.NX_NATIVE_EXPERIMENT = 'true';
+    });
+
+    afterEach(async () => {
+      for (const key of env) {
+        if (saved[key] === undefined) delete process.env[key];
+        else process.env[key] = saved[key];
+      }
+      const { resetIsolationFallbackForTesting } =
+        await import('./plugins/get-plugins');
+      resetIsolationFallbackForTesting();
+    });
+
+    async function failedBuild(exitCode: number) {
+      fs.createFileSync('exiting-worker.js', `process.exit(${exitCode});`);
+      const { context } = await engine(
+        { fakeDependencies: [] },
+        join(fs.tempDir, 'exiting-worker.js')
+      );
+      return context.buildProjectGraph(null).then(
+        () => {
+          throw new Error('the build succeeded');
+        },
+        (error: unknown) => error
+      );
+    }
+
+    it("rejects with the plugin host's code and exit", async () => {
+      const { PluginHostErrorCode } = await import('../native');
+
+      expect(await failedBuild(SOCKET_REFUSED_EXIT_CODE)).toMatchObject({
+        code: PluginHostErrorCode.PluginWorkerExitedBeforeConnect,
+        exitCode: SOCKET_REFUSED_EXIT_CODE,
+      });
+    });
+
+    it('moves the build to TS in a sandbox', async () => {
+      process.env.SANDBOX_RUNTIME = '1';
+      const { leavesEngineForTs, usesNativeProjectGraphEngine } =
+        await import('./native-project-graph-engine');
+      const { output } = await import('../utils/output');
+      const warn = vi.spyOn(output, 'warn').mockImplementation(() => {});
+
+      expect(usesNativeProjectGraphEngine()).toBe(true);
+      expect(leavesEngineForTs(await failedBuild(1))).toBe(true);
+      expect(usesNativeProjectGraphEngine()).toBe(false);
+      expect(warn).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a failure outside a sandbox', async () => {
+      delete process.env.SANDBOX_RUNTIME;
+      const { leavesEngineForTs, usesNativeProjectGraphEngine } =
+        await import('./native-project-graph-engine');
+
+      expect(leavesEngineForTs(await failedBuild(1))).toBe(false);
+      expect(usesNativeProjectGraphEngine()).toBe(true);
+    });
   });
 });
