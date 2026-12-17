@@ -139,6 +139,39 @@ impl HashPlanner {
         configurations: Option<&UltracacheConfigurations>,
         custom_hasher_task_ids: &[String],
     ) -> anyhow::Result<HashPlans> {
+        let (plans, failed) =
+            self.plan(task_ids, task_graph, configurations, custom_hasher_task_ids);
+        match failed.into_iter().min_by(|(a, _), (b, _)| a.cmp(b)) {
+            Some((_, e)) => Err(e),
+            None => Ok(plans),
+        }
+    }
+
+    /// `get_plans_internal`, with each task that fails to plan in
+    /// `HashPlans::failed` instead of failing the rest
+    pub fn get_plans_settled(
+        &self,
+        task_ids: Vec<&str>,
+        task_graph: &TaskGraph,
+        configurations: Option<&UltracacheConfigurations>,
+        custom_hasher_task_ids: &[String],
+    ) -> HashPlans {
+        let (mut plans, failed) =
+            self.plan(task_ids, task_graph, configurations, custom_hasher_task_ids);
+        plans.failed = failed
+            .into_iter()
+            .map(|(id, e)| (id, format!("{e:#}")))
+            .collect();
+        plans
+    }
+
+    fn plan(
+        &self,
+        task_ids: Vec<&str>,
+        task_graph: &TaskGraph,
+        configurations: Option<&UltracacheConfigurations>,
+        custom_hasher_task_ids: &[String],
+    ) -> (HashPlans, HashMap<String, anyhow::Error>) {
         let function_start = std::time::Instant::now();
         let memo = self.plan_memo.begin(
             task_graph,
@@ -201,120 +234,138 @@ impl HashPlanner {
         .map(|node| pool.intern(HashInstruction::External(node.clone())))
         .collect();
         let parallel_start = std::time::Instant::now();
-        let result: anyhow::Result<HashMap<String, Plan>> = to_plan
+        let results: Vec<(&str, anyhow::Result<Plan>)> = to_plan
             .par_iter()
             .map(|id| {
-                let task = task_graph
-                    .tasks
-                    .get(*id)
-                    .ok_or_else(|| anyhow::anyhow!("Task with id '{id}' not found"))?;
-                let inputs = get_inputs(task, &self.project_graph, &self.nx_json)?;
+                (
+                    *id,
+                    (|| -> anyhow::Result<Plan> {
+                        let task = task_graph
+                            .tasks
+                            .get(*id)
+                            .ok_or_else(|| anyhow::anyhow!("Task with id '{id}' not found"))?;
+                        let inputs = get_inputs(task, &self.project_graph, &self.nx_json)?;
 
-                let target = self.target_input(
-                    &task.target.project,
-                    &task.target.target,
-                    &inputs.self_inputs,
-                    external_deps_mapped,
-                )?;
-                let mut hashes_all = hashes_all_externals(target.as_deref());
+                        let target = self.target_input(
+                            &task.target.project,
+                            &task.target.target,
+                            &inputs.self_inputs,
+                            external_deps_mapped,
+                        )?;
+                        let mut hashes_all = hashes_all_externals(target.as_deref());
 
-                let always_on_id = pool.intern(HashInstruction::WorkspaceFileSet(
-                    ALWAYS_ON_WORKSPACE_FILES
-                        .iter()
-                        .map(|f| f.to_string())
-                        .collect(),
-                ));
-                let mut builder = PlanBuilder::default();
-                builder.ids(
-                    target
-                        .unwrap_or(vec![])
-                        .into_iter()
-                        .chain(vec![HashInstruction::Environment(
-                            "NX_CLOUD_ENCRYPTION_KEY".into(),
-                        )])
-                        .map(|instruction| pool.intern(instruction))
-                        .chain([always_on_id]),
-                );
+                        let always_on_id = pool.intern(HashInstruction::WorkspaceFileSet(
+                            ALWAYS_ON_WORKSPACE_FILES
+                                .iter()
+                                .map(|f| f.to_string())
+                                .collect(),
+                        ));
+                        let mut builder = PlanBuilder::default();
+                        builder.ids(
+                            target
+                                .unwrap_or(vec![])
+                                .into_iter()
+                                .chain(vec![HashInstruction::Environment(
+                                    "NX_CLOUD_ENCRYPTION_KEY".into(),
+                                )])
+                                .map(|instruction| pool.intern(instruction))
+                                .chain([always_on_id]),
+                        );
 
-                let context = ultracache_tasks
-                    .as_ref()
-                    .and_then(|tasks| tasks.get(*id))
-                    .map(UltracacheContext::new);
-                let mut always = AlwaysIds::collecting(context.is_some());
-                builder.include(self.self_and_deps_inputs(
-                    &task.target.project,
-                    task,
-                    &inputs,
-                    task_graph,
-                    external_deps_mapped,
-                    &mut VisitedTracker::new(task.target.project.as_str()),
-                    context.as_ref(),
-                    &mut always,
-                )?);
+                        let context = ultracache_tasks
+                            .as_ref()
+                            .and_then(|tasks| tasks.get(*id))
+                            .map(UltracacheContext::new);
+                        let mut always = AlwaysIds::collecting(context.is_some());
+                        builder.include(self.self_and_deps_inputs(
+                            &task.target.project,
+                            task,
+                            &inputs,
+                            task_graph,
+                            external_deps_mapped,
+                            &mut VisitedTracker::new(task.target.project.as_str()),
+                            context.as_ref(),
+                            &mut always,
+                        )?);
 
-                if let Some(context) = &context {
-                    builder = self.replace_with_configuration(
-                        task,
-                        task_graph,
-                        context,
-                        globs.as_ref().unwrap(),
-                        builder.finish(pool),
-                        always_on_id,
-                        always,
-                    );
-                }
+                        if let Some(context) = &context {
+                            builder = self.replace_with_configuration(
+                                task,
+                                task_graph,
+                                context,
+                                globs.as_ref().unwrap(),
+                                builder.finish(pool),
+                                always_on_id,
+                                always,
+                            );
+                        }
 
-                // A continuous dependency serves this task from its own process, so
-                // its declared inputs and externals are hashed here, and its own
-                // servers' in turn, unless the edge has `inputs: false`.
-                // Continuous tasks never hash from a configuration:
-                // what they read depends on which clients they served. When it reads
-                // its builds' outputs, those land in this plan too, which holds the
-                // task back from the up-front batch.
-                for dep_task in collect_continuous_dependencies(task_graph, id) {
-                    let dep_inputs = get_inputs(dep_task, &self.project_graph, &self.nx_json)?;
-                    let dep_target = self.target_input(
-                        &dep_task.target.project,
-                        &dep_task.target.target,
-                        &dep_inputs.self_inputs,
-                        external_deps_mapped,
-                    )?;
-                    hashes_all |= hashes_all_externals(dep_target.as_deref());
-                    builder.ids(
-                        dep_target
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(|instruction| pool.intern(instruction)),
-                    );
-                    builder.include(self.self_and_deps_inputs(
-                        &dep_task.target.project,
-                        dep_task,
-                        &dep_inputs,
-                        task_graph,
-                        external_deps_mapped,
-                        &mut VisitedTracker::new(dep_task.target.project.as_str()),
-                        None,
-                        &mut AlwaysIds::collecting(false),
-                    )?);
-                }
+                        // A continuous dependency serves this task from its own process, so
+                        // its declared inputs and externals are hashed here, and its own
+                        // servers' in turn, unless the edge has `inputs: false`.
+                        // Continuous tasks never hash from a configuration:
+                        // what they read depends on which clients they served. When it reads
+                        // its builds' outputs, those land in this plan too, which holds the
+                        // task back from the up-front batch.
+                        for dep_task in collect_continuous_dependencies(task_graph, id) {
+                            let dep_inputs =
+                                get_inputs(dep_task, &self.project_graph, &self.nx_json)?;
+                            let dep_target = self.target_input(
+                                &dep_task.target.project,
+                                &dep_task.target.target,
+                                &dep_inputs.self_inputs,
+                                external_deps_mapped,
+                            )?;
+                            hashes_all |= hashes_all_externals(dep_target.as_deref());
+                            builder.ids(
+                                dep_target
+                                    .unwrap_or_default()
+                                    .into_iter()
+                                    .map(|instruction| pool.intern(instruction)),
+                            );
+                            builder.include(self.self_and_deps_inputs(
+                                &dep_task.target.project,
+                                dep_task,
+                                &dep_inputs,
+                                task_graph,
+                                external_deps_mapped,
+                                &mut VisitedTracker::new(dep_task.target.project.as_str()),
+                                None,
+                                &mut AlwaysIds::collecting(false),
+                            )?);
+                        }
 
-                builder.ids(nx_version_ids.iter().copied());
-                let mut plan = builder.finish(pool);
-                if context.is_some() {
-                    plan = drop_ultracache_duplicates(pool, plan);
-                }
-                // `AllExternalDependencies` already hashes every external node.
-                if hashes_all {
-                    plan = plan.only(!kind::EXTERNAL);
-                }
-                Ok((id.to_string(), plan))
+                        builder.ids(nx_version_ids.iter().copied());
+                        let mut plan = builder.finish(pool);
+                        if context.is_some() {
+                            plan = drop_ultracache_duplicates(pool, plan);
+                        }
+                        // `AllExternalDependencies` already hashes every external node.
+                        if hashes_all {
+                            plan = plan.only(!kind::EXTERNAL);
+                        }
+                        Ok(plan)
+                    })(),
+                )
             })
             .collect();
+        let mut planned = HashMap::new();
+        let mut failed = HashMap::new();
+        for (id, result) in results {
+            match result {
+                Ok(plan) => {
+                    planned.insert(id.to_string(), plan);
+                }
+                Err(e) => {
+                    failed.insert(id.to_string(), e);
+                }
+            }
+        }
 
         let parallel_duration = parallel_start.elapsed();
         let total_duration = function_start.elapsed();
 
-        if result.is_ok() {
+        if failed.is_empty() {
             tracing::debug!(
                 "get_plans_internal COMPLETED in {:?} - processed {} tasks, {} reused (setup: {:?}, parallel_planning: {:?}, pool: {} unique instructions)",
                 total_duration,
@@ -326,8 +377,9 @@ impl HashPlanner {
             );
         } else {
             tracing::debug!(
-                "get_plans_internal FAILED in {:?} for {} tasks",
+                "get_plans_internal FAILED in {:?} for {} of {} tasks",
                 total_duration,
+                failed.len(),
                 task_ids.len()
             );
         }
@@ -345,20 +397,20 @@ impl HashPlanner {
             total_duration.as_secs_f64() * 1000.0,
         );
 
-        let result = result.map(|planned| memo.finish(planned, &task_ids));
-        result.map(|plans| {
-            let deferral_start = std::time::Instant::now();
-            let deferred = deferred_tasks(&plans, pool, task_graph);
-            crate::native::profiler::record_ms(
-                "hash_planner::deferral",
-                deferral_start.elapsed().as_secs_f64() * 1000.0,
-            );
-            HashPlans {
-                pool: Arc::clone(&self.instruction_pool),
-                plans,
-                deferred,
-            }
-        })
+        let plans = memo.finish(planned, &task_ids);
+        let deferral_start = std::time::Instant::now();
+        let deferred = deferred_tasks(&plans, pool, task_graph);
+        crate::native::profiler::record_ms(
+            "hash_planner::deferral",
+            deferral_start.elapsed().as_secs_f64() * 1000.0,
+        );
+        let plans = HashPlans {
+            pool: Arc::clone(&self.instruction_pool),
+            plans,
+            deferred,
+            failed: HashMap::new(),
+        };
+        (plans, failed)
     }
 
     /// Materialized, Ord-sorted plans for the string-returning JS API; the
@@ -433,6 +485,26 @@ impl HashPlanner {
             options.custom_hasher_task_ids.as_deref().unwrap_or(&[]),
         )?;
         Ok(External::new(plans))
+    }
+
+    /// `getPlansReference`, with each task that fails to plan kept for
+    /// `hashPlansSettled` to report instead of failing the rest
+    #[napi(ts_return_type = "ExternalObject<Record<string, Array<HashInstruction>>>")]
+    pub fn get_plans_reference_settled(
+        &self,
+        task_ids: Vec<String>,
+        #[napi(ts_arg_type = "ExternalObject<TaskGraph>")] task_graph: &External<TaskGraph>,
+        configurations: Option<ClassInstance<'_, UltracacheConfigurations>>,
+        options: Option<UltracacheEligibilityOptions>,
+    ) -> External<HashPlans> {
+        let task_ids: Vec<&str> = task_ids.iter().map(|s| s.as_str()).collect();
+        let options = options.unwrap_or_default();
+        External::new(self.get_plans_settled(
+            task_ids,
+            task_graph,
+            configurations.as_deref(),
+            options.custom_hasher_task_ids.as_deref().unwrap_or(&[]),
+        ))
     }
 }
 
@@ -556,6 +628,24 @@ mod plan_memo_tests {
             instruction,
             HashInstruction::TaskOutput(_, outputs) if outputs == &["dist/lib-v2"]
         )));
+    }
+
+    #[test]
+    fn a_task_that_fails_to_plan_leaves_the_others_planned() {
+        let planned = planner().get_plans_settled(
+            vec!["lib:build", "gone:build"],
+            &graph(&["dist/lib"]),
+            None,
+            &[],
+        );
+        assert!(planned.plans.contains_key("lib:build"));
+        assert_eq!(
+            planned.failed,
+            HashMap::from([(
+                "gone:build".to_string(),
+                "Task with id 'gone:build' not found".to_string()
+            )])
+        );
     }
 }
 

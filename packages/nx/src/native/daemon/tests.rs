@@ -1940,7 +1940,7 @@ async fn the_task_orchestrator_hashes_through_the_daemon_as_daemon_based_task_ha
                 "value": "full-a",
                 "details": { "command": "cmd-a", "nodes": { "n": "v" }, "implicitDeps": {}, "runtime": {} },
                 "inputs": { "files": ["a.ts"], "runtime": [], "environment": ["E"], "depOutputs": [], "external": [] },
-            }]),
+            }, { "error": "b has no inputs" }]),
         );
     })]);
     let db = crate::native::db::shared_db_connection(fake.daemon_dir.clone(), None).unwrap();
@@ -1957,15 +1957,16 @@ async fn the_task_orchestrator_hashes_through_the_daemon_as_daemon_based_task_ha
         "a".to_string(),
         HashMap::from([("E".to_string(), "1".to_string())]),
     )]);
-    let mut hashes = tokio::task::spawn_blocking(move || hasher.hash(vec!["a".into()], envs, true))
-        .await
-        .unwrap()
-        .unwrap();
+    let mut hashes =
+        tokio::task::spawn_blocking(move || hasher.hash(vec!["a".into(), "b".into()], envs, true))
+            .await
+            .unwrap()
+            .unwrap();
 
     join(server).await;
     let request = requests.lock().unwrap().remove(0);
-    assert_eq!(request["type"], "HASH_TASKS");
-    assert_eq!(request["tasks"], json!([{ "id": "a" }]));
+    assert_eq!(request["type"], "HASH_TASKS_SETTLED");
+    assert_eq!(request["tasks"], json!([{ "id": "a" }, { "id": "b" }]));
     assert_eq!(request["taskGraph"], graph);
     assert_eq!(request["runnerOptions"], json!({ "cacheDirectory": "c" }));
     assert_eq!(request["collectInputs"], true);
@@ -1973,7 +1974,11 @@ async fn the_task_orchestrator_hashes_through_the_daemon_as_daemon_based_task_ha
         request["taskEnvs"],
         json!({ "envs": [{ "E": "1" }], "envIndexByTask": { "a": 0 } })
     );
-    let hash = hashes.remove("a").unwrap();
+    assert_eq!(
+        hashes.remove("b").unwrap().err().as_deref(),
+        Some("b has no inputs")
+    );
+    let hash = hashes.remove("a").unwrap().unwrap();
     assert_eq!(hash.value, "full-a");
     assert_eq!(hash.command.as_deref(), Some("cmd-a"));
     assert_eq!(hash.details, json!({ "n": "v" }));

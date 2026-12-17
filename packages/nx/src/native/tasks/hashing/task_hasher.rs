@@ -168,6 +168,47 @@ impl ToNapiValue for TaskHashes {
     }
 }
 
+/// A hashing pass's hashes, and the error of each task that failed to hash
+pub struct SettledHashes {
+    pub hashes: TaskHashes,
+    pub failed: HashMap<String, anyhow::Error>,
+}
+
+impl SettledHashes {
+    /// The hashes, or the error of the first task by id that failed
+    pub fn all(self) -> anyhow::Result<TaskHashes> {
+        match self.failed.into_iter().min_by(|(a, _), (b, _)| a.cmp(b)) {
+            Some((_, e)) => Err(e),
+            None => Ok(self.hashes),
+        }
+    }
+
+    fn with_plan_failures(mut self, plans: &HashPlans, task_ids: Option<&[String]>) -> Self {
+        let failed = plans
+            .failed
+            .iter()
+            .filter(|(id, _)| task_ids.is_none_or(|ids| ids.contains(id)));
+        for (id, e) in failed {
+            self.failed.insert(id.clone(), anyhow::anyhow!("{e}"));
+        }
+        self
+    }
+}
+
+impl ToNapiValue for SettledHashes {
+    unsafe fn to_napi_value(env: sys::napi_env, val: Self) -> napi::Result<sys::napi_value> {
+        let mut object = napi::bindgen_prelude::Object::new(&napi::Env::from(env))?;
+        object.set("hashes", val.hashes)?;
+        let errors: HashMap<String, String> = val
+            .failed
+            .into_iter()
+            .map(|(id, e)| (id, format!("{e:#}")))
+            .collect();
+        object.set("errors", errors)?;
+        unsafe { napi::bindgen_prelude::Object::to_napi_value(env, object) }
+    }
+}
+
 /// Each pooled key's position in the existing UTF-8 hash order, so per-task
 /// ordering compares integers instead of strings. Equal display keys share a
 /// rank, even when their instruction ids differ.
@@ -649,7 +690,8 @@ impl TaskHasher {
         cwd: String,
         collect_task_inputs: Option<bool>,
     ) -> anyhow::Result<TaskHashes> {
-        self.hash_planned(hash_plans, per_task_envs, cwd, collect_task_inputs)
+        self.hash_planned(hash_plans, per_task_envs, cwd, collect_task_inputs)?
+            .all()
     }
 
     /// `hash_plans` for plans held in Rust, as the native orchestrator's are
@@ -659,13 +701,13 @@ impl TaskHasher {
         per_task_envs: HashMap<String, HashMap<String, String>>,
         cwd: String,
         collect_task_inputs: Option<bool>,
-    ) -> anyhow::Result<TaskHashes> {
+    ) -> anyhow::Result<SettledHashes> {
         for task_id in hash_plans.plans.keys() {
             if !per_task_envs.contains_key(task_id) {
                 anyhow::bail!("hash_plans: missing env entry for task {}", task_id);
             }
         }
-        self.hash_plans_impl(
+        let settled = self.hash_plans_impl(
             hash_plans,
             cwd,
             collect_task_inputs,
@@ -675,7 +717,8 @@ impl TaskHasher {
                     .get(task_id)
                     .expect("per-task env presence verified above")
             },
-        )
+        )?;
+        Ok(settled.with_plan_failures(hash_plans, None))
     }
 
     /// Like `hash_plans`, but only for the plans the planner did not defer
@@ -719,21 +762,24 @@ impl TaskHasher {
             pool: pool.clone(),
             plans,
             deferred: std::collections::HashSet::new(),
+            failed: HashMap::new(),
         };
         // Once per run, before any hashing: the directories this run reads
         // from disk are the index's to keep from here on.
         self.register_prefixes(hash_plans);
-        let hashes = self.hash_plans_impl(
-            &upfront,
-            cwd,
-            collect_task_inputs,
-            RunStage::NothingRan,
-            |task_id| {
-                per_task_envs
-                    .get(task_id)
-                    .expect("per-task env presence verified above")
-            },
-        )?;
+        let hashes = self
+            .hash_plans_impl(
+                &upfront,
+                cwd,
+                collect_task_inputs,
+                RunStage::NothingRan,
+                |task_id| {
+                    per_task_envs
+                        .get(task_id)
+                        .expect("per-task env presence verified above")
+                },
+            )?
+            .all()?;
         debug!(
             "hash_plans_upfront COMPLETED in {:?} - hashed {} of {} plans up front, {} deferred (partition: {:?}, hashing: {:?})",
             function_start.elapsed(),
@@ -759,11 +805,35 @@ impl TaskHasher {
         cwd: String,
         collect_task_inputs: Option<bool>,
     ) -> anyhow::Result<TaskHashes> {
+        self.hash_plans_settled(
+            hash_plans,
+            task_ids,
+            per_task_envs,
+            cwd,
+            collect_task_inputs,
+        )?
+        .all()
+    }
+
+    /// `hashPlansFor`, with each task that failed to plan or hash in `errors`
+    /// instead of failing the rest
+    #[napi(
+        ts_return_type = "{ hashes: Record<string, HashDetails>, errors: Record<string, string> }"
+    )]
+    pub fn hash_plans_settled(
+        &self,
+        #[napi(ts_arg_type = "ExternalObject<Record<string, Array<HashInstruction>>>")]
+        hash_plans: &External<HashPlans>,
+        task_ids: Vec<String>,
+        per_task_envs: HashMap<String, HashMap<String, String>>,
+        cwd: String,
+        collect_task_inputs: Option<bool>,
+    ) -> anyhow::Result<SettledHashes> {
         let plans: HashMap<String, Plan> = task_ids
-            .into_iter()
+            .iter()
             .filter_map(|task_id| {
-                let ids = hash_plans.plans.get(&task_id)?.clone();
-                Some((task_id, ids))
+                let ids = hash_plans.plans.get(task_id)?.clone();
+                Some((task_id.clone(), ids))
             })
             .collect();
         for task_id in plans.keys() {
@@ -775,8 +845,9 @@ impl TaskHasher {
             pool: hash_plans.pool.clone(),
             plans,
             deferred: std::collections::HashSet::new(),
+            failed: HashMap::new(),
         };
-        self.hash_plans_impl(
+        let settled = self.hash_plans_impl(
             &subset,
             cwd,
             collect_task_inputs,
@@ -786,7 +857,8 @@ impl TaskHasher {
                     .get(task_id)
                     .expect("per-task env presence verified above")
             },
-        )
+        )?;
+        Ok(settled.with_plan_failures(hash_plans, Some(&task_ids)))
     }
 
     /// `run_stage` says whether anything has executed yet, which is what
@@ -798,7 +870,7 @@ impl TaskHasher {
         collect_task_inputs: Option<bool>,
         run_stage: RunStage,
         resolve_env: F,
-    ) -> anyhow::Result<TaskHashes>
+    ) -> anyhow::Result<SettledHashes>
     where
         F: Fn(&str) -> &'a HashMap<String, String> + Sync,
     {
@@ -902,10 +974,9 @@ impl TaskHasher {
             }
         }
         let recorded_caches = RecordedCaches::default();
-        hash_plans
-            .plans
-            .par_iter()
-            .try_for_each(|(task_id, plan)| {
+        let failed: DashMap<String, anyhow::Error> = DashMap::new();
+        hash_plans.plans.par_iter().for_each(|(task_id, plan)| {
+            let hashed = (|| -> anyhow::Result<()> {
                 let ids = plan.ids();
                 if ids.is_empty() {
                     return Ok(());
@@ -1048,8 +1119,12 @@ impl TaskHasher {
                         assemble_ranked_hash(entries, &instruction_keys, &key_ranks, inputs)
                     }),
                 );
-                Ok::<_, anyhow::Error>(())
-            })?;
+                Ok(())
+            })();
+            if let Err(e) = hashed {
+                failed.insert(task_id.clone(), e);
+            }
+        });
 
         let mut known = self.tracked_values.lock();
         if !same_pool(&known.0) {
@@ -1076,7 +1151,10 @@ impl TaskHasher {
             hash_duration
         );
 
-        Ok(TaskHashes(hashes))
+        Ok(SettledHashes {
+            hashes: TaskHashes(hashes),
+            failed: failed.into_iter().collect(),
+        })
     }
 
     fn hash_instruction(
@@ -1600,6 +1678,7 @@ mod tests {
                 RunStage::ATaskMayHaveWritten,
                 |_| &env,
             )
+            .and_then(SettledHashes::all)
             .unwrap();
 
         assert_eq!(hashes.0.len(), 64);
@@ -1658,6 +1737,7 @@ mod tests {
                 RunStage::ATaskMayHaveWritten,
                 |_| &env,
             )
+            .and_then(SettledHashes::all)
             .unwrap();
         hashes
             .0
@@ -1701,13 +1781,15 @@ mod tests {
         hasher.register_prefixes(&plans);
         let env = HashMap::new();
         let run = |plans: &HashPlans, stage| {
-            hasher.hash_plans_impl(
-                plans,
-                root.to_string_lossy().into_owned(),
-                Some(true),
-                stage,
-                |_| &env,
-            )
+            hasher
+                .hash_plans_impl(
+                    plans,
+                    root.to_string_lossy().into_owned(),
+                    Some(true),
+                    stage,
+                    |_| &env,
+                )
+                .and_then(SettledHashes::all)
         };
         let source = Source::fileset_from_disk(root);
         let ordinary = cases
@@ -1767,13 +1849,15 @@ mod tests {
         let env = HashMap::new();
         let mut values = Vec::new();
         for stage in [RunStage::NothingRan, RunStage::ATaskMayHaveWritten] {
-            let hashes = hasher.hash_plans_impl(
-                &plans,
-                root.to_string_lossy().into_owned(),
-                Some(true),
-                stage,
-                |_| &env,
-            )?;
+            let hashes = hasher
+                .hash_plans_impl(
+                    &plans,
+                    root.to_string_lossy().into_owned(),
+                    Some(true),
+                    stage,
+                    |_| &env,
+                )
+                .and_then(SettledHashes::all)?;
             let details = hashes.0.get("task").unwrap();
             assert_eq!(details.inputs.files, [path]);
             values.push(details.value.clone());
@@ -1825,13 +1909,15 @@ mod tests {
         )]);
         let env = HashMap::new();
         let hash = || -> anyhow::Result<(String, Vec<String>)> {
-            let hashes = hasher.hash_plans_impl(
-                &plans,
-                root.to_string_lossy().into_owned(),
-                Some(true),
-                RunStage::NothingRan,
-                |_| &env,
-            )?;
+            let hashes = hasher
+                .hash_plans_impl(
+                    &plans,
+                    root.to_string_lossy().into_owned(),
+                    Some(true),
+                    RunStage::NothingRan,
+                    |_| &env,
+                )
+                .and_then(SettledHashes::all)?;
             let details = hashes.0.get("task").unwrap();
             Ok((details.value.clone(), details.inputs.files.clone()))
         };
@@ -1879,13 +1965,15 @@ mod tests {
         hasher.register_prefixes(&plans);
         let env = HashMap::new();
         let paths = |stage| {
-            let hashes = hasher.hash_plans_impl(
-                &plans,
-                root.to_string_lossy().into_owned(),
-                Some(true),
-                stage,
-                |_| &env,
-            )?;
+            let hashes = hasher
+                .hash_plans_impl(
+                    &plans,
+                    root.to_string_lossy().into_owned(),
+                    Some(true),
+                    stage,
+                    |_| &env,
+                )
+                .and_then(SettledHashes::all)?;
             let files = hashes.0.get(&names[0]).unwrap().inputs.files.clone();
             Ok::<_, anyhow::Error>(files)
         };
@@ -1935,13 +2023,15 @@ mod tests {
         let names: Vec<_> = (0..12).map(|i| format!("task-{i}")).collect();
         let env = HashMap::new();
         let run = |plans: &HashPlans, stage| {
-            hasher.hash_plans_impl(
-                plans,
-                root.to_string_lossy().into_owned(),
-                Some(true),
-                stage,
-                |_| &env,
-            )
+            hasher
+                .hash_plans_impl(
+                    plans,
+                    root.to_string_lossy().into_owned(),
+                    Some(true),
+                    stage,
+                    |_| &env,
+                )
+                .and_then(SettledHashes::all)
         };
         // Each task's group differs but reads the same real inputs. Some tasks
         // also fold reads covered by declared files or task outputs.
@@ -2273,6 +2363,7 @@ mod tests {
                 RunStage::ATaskMayHaveWritten,
                 |_| &env,
             )
+            .and_then(SettledHashes::all)
             .unwrap();
         hashes.0.get("e2e:typecheck").unwrap().value.clone()
     }
@@ -2637,6 +2728,17 @@ mod tests {
             .to_string();
         assert_eq!(run("malformed").unwrap_err().to_string(), diagnostic);
         assert_eq!(run("malformed-batch").unwrap_err().to_string(), diagnostic);
+
+        let both = ["declared", "malformed"].map(String::from);
+        let settled = hasher.hash_plans_settled(
+            &plans,
+            both.to_vec(),
+            both.iter().map(|id| (id.clone(), HashMap::new())).collect(),
+            temp.path().to_string_lossy().into_owned(),
+            Some(true),
+        )?;
+        assert!(settled.hashes.0.contains_key("declared"));
+        assert_eq!(settled.failed["malformed"].to_string(), diagnostic);
         Ok(())
     }
 

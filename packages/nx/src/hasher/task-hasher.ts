@@ -109,6 +109,12 @@ export interface TaskHasher {
   ): Promise<Record<string, Hash>>;
 }
 
+/** Each hashed task's partial hash, and each failed task's error */
+export interface SettledHashes {
+  hashes: Record<string, PartialHash>;
+  errors: Record<string, string>;
+}
+
 export interface TaskHasherImpl {
   /**
    * Hash `tasks` where each task is keyed in `perTaskEnvs` by `task.id`.
@@ -133,6 +139,19 @@ export interface TaskHasherImpl {
     collectInputs?: boolean,
     ultracacheConfigurations?: UltracacheConfigurations
   ): Promise<PartialHash>;
+
+  /**
+   * `hashTasks`, with each task that fails in `errors` instead of failing
+   * the rest
+   */
+  hashTasksSettled(
+    tasks: Task[],
+    taskGraph: TaskGraph,
+    perTaskEnvs: Record<string, NodeJS.ProcessEnv>,
+    cwd?: string,
+    collectInputs?: boolean,
+    ultracacheConfigurations?: UltracacheConfigurations
+  ): Promise<SettledHashes>;
 
   hashTasksUpfront(
     tasks: Task[],
@@ -335,6 +354,35 @@ export class InProcessTaskHasher implements TaskHasher {
     return tasks.map((task, index) =>
       this.createHashDetails(task, hashes[index])
     );
+  }
+
+  /** `hashTasks`, answering each task with its hash or its error */
+  async hashTasksSettled(
+    tasks: Task[],
+    taskGraph: TaskGraph,
+    perTaskEnvs: Record<string, NodeJS.ProcessEnv>,
+    cwd?: string,
+    collectInputs?: boolean,
+    ultracacheConfigurations?: UltracacheConfigurations
+  ): Promise<Array<Hash | { error: string }>> {
+    const { hashes, errors } = await this.taskHasher.hashTasksSettled(
+      tasks,
+      taskGraph,
+      perTaskEnvs,
+      cwd ?? process.cwd(),
+      collectInputs,
+      ultracacheConfigurations ?? this.ultracacheConfigurations
+    );
+    return tasks.map((task) => {
+      if (task.id in errors) {
+        return { error: errors[task.id] };
+      }
+      try {
+        return this.createHashDetails(task, hashes[task.id]);
+      } catch (e) {
+        return { error: e instanceof Error ? e.message : String(e) };
+      }
+    });
   }
 
   async hashTasksUpfront(

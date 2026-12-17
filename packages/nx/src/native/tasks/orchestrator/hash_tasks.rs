@@ -88,11 +88,26 @@ impl Orchestrator {
         })
     }
 
+    /// Fails with the first task's error when any task fails to hash
     pub(in crate::native::tasks::orchestrator) async fn hash_tasks(
         &self,
         tasks: &[TaskIdx],
         rehash: bool,
     ) -> anyhow::Result<()> {
+        let failed = self.hash_tasks_settled(tasks, rehash).await?;
+        match tasks.iter().find_map(|t| failed.get(t)) {
+            Some(e) => Err(anyhow!("{e}")),
+            None => Ok(()),
+        }
+    }
+
+    /// Each task that failed to hash, with its error. Fails only when the
+    /// whole batch fails.
+    pub(in crate::native::tasks::orchestrator) async fn hash_tasks_settled(
+        &self,
+        tasks: &[TaskIdx],
+        rehash: bool,
+    ) -> anyhow::Result<HashMap<TaskIdx, String>> {
         let start = now_ms();
         let hashed = self.hash_tasks_in_js_or_rust(tasks, rehash).await;
         if let Some(life_cycles) = &self.config.life_cycles {
@@ -105,33 +120,45 @@ impl Orchestrator {
         &self,
         tasks: &[TaskIdx],
         rehash: bool,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<HashMap<TaskIdx, String>> {
         let (rust, js): (Vec<TaskIdx>, Vec<TaskIdx>) = tasks
             .iter()
             .partition(|&&t| self.hashing.is_some() && self.statics[t].command_hash.is_some());
         let in_js = async {
+            let mut failed = HashMap::new();
             if js.is_empty() {
-                return Ok(());
+                return anyhow::Ok(failed);
             }
-            let hashes = self.calls().hash_tasks(&self.ids(&js), rehash).await?;
+            let hashed = self.calls().hash_tasks(&self.ids(&js), rehash).await?;
             for &t in &js {
-                self.hashes.set(t, hashes.get(self.graph.id(t)).cloned());
+                let id = self.graph.id(t);
+                if let Some(e) = hashed.errors.get(id) {
+                    failed.insert(t, e.clone());
+                }
+                self.hashes.set(t, hashed.hashes.get(id).cloned());
             }
-            Ok(())
+            anyhow::Ok(failed)
         };
         let (in_js, in_rust) = futures::join!(in_js, self.hash_in_rust(&rust, rehash));
-        in_js.and(in_rust)
+        let mut failed = in_js?;
+        failed.extend(in_rust?);
+        Ok(failed)
     }
 
     /// JS takes the results; planning and hashing run here
-    pub(super) async fn hash_in_rust(&self, tasks: &[TaskIdx], rehash: bool) -> anyhow::Result<()> {
+    pub(super) async fn hash_in_rust(
+        &self,
+        tasks: &[TaskIdx],
+        rehash: bool,
+    ) -> anyhow::Result<HashMap<TaskIdx, String>> {
         let to_hash: Vec<TaskIdx> = tasks
             .iter()
             .copied()
             .filter(|&t| rehash || !self.hashes.is_hashed(t))
             .collect();
+        let mut failed = HashMap::new();
         let Some(hashing) = self.hashing.clone().filter(|_| !to_hash.is_empty()) else {
-            return Ok(());
+            return Ok(failed);
         };
         self.load_task_envs(&to_hash).await;
         // As `getTaskSpecificEnv` throws out of JS's coordinator loop
@@ -152,13 +179,22 @@ impl Orchestrator {
         })
         .await?;
         let mut inputs = vec![];
+        let mut hashed_tasks = vec![];
         let hashed = to_hash
             .iter()
-            .map(|&t| {
+            .filter_map(|&t| {
                 let id = self.graph.id(t);
-                let hash = partial
-                    .remove(id)
-                    .ok_or_else(|| anyhow!("The native hasher returned no hash for {id}"))?;
+                let hash = match partial.remove(id) {
+                    Some(Ok(hash)) => hash,
+                    Some(Err(e)) => {
+                        failed.insert(t, e);
+                        return None;
+                    }
+                    None => {
+                        return Some(Err(anyhow!("The native hasher returned no hash for {id}")));
+                    }
+                };
+                hashed_tasks.push(t);
                 if let Some(task_inputs) = hash.inputs {
                     inputs.push(TaskInputInfo {
                         task_id: id.to_string(),
@@ -174,16 +210,16 @@ impl Orchestrator {
                         (value, command)
                     }
                 };
-                Ok(HashedTask {
+                Some(Ok(HashedTask {
                     task_id: id.to_string(),
                     value,
                     command,
                     details: hash.details,
-                })
+                }))
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
         self.calls().set_task_hashes(&hashed).await?;
-        let rows = to_hash
+        let rows = hashed_tasks
             .iter()
             .zip(&hashed)
             .map(|(&t, h)| {
@@ -199,9 +235,9 @@ impl Orchestrator {
         blocking(move || details.record_details(rows)).await?;
         futures::future::try_join_all(inputs.into_iter().map(|info| self.host.task_inputs(info)))
             .await?;
-        for (&t, hashed) in to_hash.iter().zip(hashed) {
+        for (&t, hashed) in hashed_tasks.iter().zip(hashed) {
             self.hashes.set(t, Some(hashed.value));
         }
-        Ok(())
+        Ok(failed)
     }
 }

@@ -1220,6 +1220,7 @@ mod tests {
         ])));
         let plan = crate::native::tasks::hashing::plan::Plan::from_ids([id], &pool);
         let p = HashPlans {
+            failed: Default::default(),
             pool,
             plans: HashMap::from([
                 ("z:build".to_string(), plan.clone()),

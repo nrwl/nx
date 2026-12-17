@@ -19,6 +19,7 @@ mod tests {
             .map(|i| pool.intern(HashInstruction::Environment(format!("E{i}"))))
             .collect();
         let plans = HashPlans {
+            failed: Default::default(),
             plans: HashMap::from([
                 ("a".to_string(), vec![ids[129], ids[0], ids[64]]),
                 ("b".to_string(), vec![ids[64], ids[63], ids[0]]),

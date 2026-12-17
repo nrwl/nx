@@ -70,6 +70,21 @@ pub enum DaemonRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ultracache_configurations_version: Option<UltracacheConfigurationVersion>,
     },
+    /// `HASH_TASKS`, answering each task with its hash or its error
+    HashTasksSettled {
+        #[napi(ts_type = "any")]
+        runner_options: DaemonValue,
+        task_envs: SharedTaskEnvs,
+        #[napi(ts_type = "import('../config/task-graph').Task[]")]
+        tasks: DaemonValue,
+        #[napi(ts_type = "import('../config/task-graph').TaskGraph")]
+        task_graph: DaemonValue,
+        cwd: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        collect_inputs: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ultracache_configurations_version: Option<UltracacheConfigurationVersion>,
+    },
     ProcessInBackground {
         require_path: String,
         #[napi(ts_type = "any")]
@@ -392,6 +407,11 @@ pub struct DaemonResponses {
         ts_type = "Record<string, import('../hasher/task-hasher').Hash>"
     )]
     pub hash_tasks_upfront: DaemonValue,
+    #[napi(
+        js_name = "HASH_TASKS_SETTLED",
+        ts_type = "Array<import('../hasher/task-hasher').Hash | { error: string }>"
+    )]
+    pub hash_tasks_settled: DaemonValue,
     #[napi(js_name = "PROCESS_IN_BACKGROUND", ts_type = "unknown")]
     pub process_in_background: DaemonValue,
     #[napi(js_name = "RECORD_OUTPUTS_HASH_BATCH", ts_type = "void")]
