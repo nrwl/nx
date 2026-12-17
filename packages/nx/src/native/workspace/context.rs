@@ -1802,10 +1802,6 @@ impl WorkspaceContext {
         std::mem::replace(&mut *self.graph_engine.lock(), engine)
     }
 
-    pub(crate) fn snapshot(&self) -> (Vec<FileData>, IgnoredIndexReader) {
-        (self.current_files(), self.reader())
-    }
-
     fn file_references(
         &self,
         project_files: ProjectFiles,

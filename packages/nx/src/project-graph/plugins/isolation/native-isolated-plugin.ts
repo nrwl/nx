@@ -1,14 +1,9 @@
-import type {
-  NxJsonConfiguration,
-  PluginConfiguration,
-} from '../../../config/nx-json';
+import type { PluginConfiguration } from '../../../config/nx-json';
 import { sandboxSocketHint } from '../../../daemon/sandbox-socket-hint';
 import { getPluginOsSocketPath } from '../../../daemon/socket-utils';
 import {
-  NativeCreateNodesPrefetch,
   NativeIsolatedPluginClient,
   IsolatedPluginClientErrorCode,
-  type NativeGraphPlugin,
   type PluginWorkerLoadResult,
 } from '../../../native';
 import { getNxRequirePaths } from '../../../utils/installation-directory';
@@ -127,35 +122,6 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
       hasCreateMetadata: !!this.createMetadata,
       hasPreTasksExecution: !!this.preTasksExecution,
       hasPostTasksExecution: !!this.postTasksExecution,
-    };
-  }
-
-  /** Starts this plugin's createNodes for a graph build to take. */
-  prefetchCreateNodes(
-    configFiles: string[],
-    nxJson: NxJsonConfiguration
-  ): NativeCreateNodesPrefetch {
-    return NativeCreateNodesPrefetch.start(
-      this.client,
-      configFiles,
-      nxJson,
-      workspaceRoot
-    );
-  }
-
-  /** The host and plugin the Rust graph build calls hooks through. */
-  graphPlugin(): {
-    host: NativeIsolatedPluginClient;
-    plugin: Omit<NativeGraphPlugin, 'isDefault' | 'createNodesFiles'>;
-  } {
-    return {
-      host: this.client,
-      plugin: {
-        name: this.name,
-        index: this.index,
-        hasCreateDependencies: !!this.createDependencies,
-        hasCreateMetadata: !!this.createMetadata,
-      },
     };
   }
 

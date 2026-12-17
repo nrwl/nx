@@ -39,9 +39,6 @@ pub trait NodesPlugin: Send + Sync {
 pub struct NodesPluginRun {
     pub plugin: Arc<dyn NodesPlugin>,
     pub config_files: Vec<String>,
-    /// Results a previous call already produced for these files, which stand
-    /// in for running the plugin again.
-    pub held: Option<PluginCreateNodesResults>,
 }
 
 /// A plugin whose createNodes failed: what it threw, by plugin.
@@ -63,17 +60,10 @@ pub async fn run_create_nodes(
     on_settled: &OnHookSettled<'_>,
 ) -> CreateNodesOutcome {
     let calls = runs.iter().map(|run| {
-        let held = run.held.clone();
-        let call = held
-            .is_none()
-            .then(|| run.plugin.create_nodes(run.config_files.clone()));
+        let call = run.plugin.create_nodes(run.config_files.clone());
         async move {
             let started = Instant::now();
-            let result = match (held, call) {
-                (Some(held), _) => Ok(held),
-                (None, Some(call)) => call.await,
-                (None, None) => Ok(Vec::new()),
-            };
+            let result = call.await;
             on_settled(GraphHook::CreateNodes, run.plugin.name(), started.elapsed());
             result
         }
@@ -188,11 +178,10 @@ mod tests {
         serde_json::from_str(json).unwrap()
     }
 
-    fn run(fake: Fake, held: Option<PluginCreateNodesResults>) -> NodesPluginRun {
+    fn run(fake: Fake) -> NodesPluginRun {
         NodesPluginRun {
             plugin: Arc::new(fake),
             config_files: vec!["a/project.json".into()],
-            held,
         }
     }
 
@@ -222,11 +211,8 @@ mod tests {
             ))),
         };
 
-        let outcome = run_create_nodes(
-            vec![run(ok, None), run(failed, None), run(thrown, None)],
-            &|_, _, _| {},
-        )
-        .await;
+        let outcome =
+            run_create_nodes(vec![run(ok), run(failed), run(thrown)], &|_, _, _| {}).await;
 
         let files: Vec<Vec<(String, Option<u32>)>> = outcome
             .results
@@ -257,18 +243,5 @@ mod tests {
             .map(|f| f.plugin_name.as_str())
             .collect();
         assert_eq!(failed, ["failed", "thrown"]);
-    }
-
-    #[tokio::test]
-    async fn held_results_stand_in_for_running_the_plugin() {
-        let never = Fake {
-            name: "held",
-            index: None,
-            answer: Err(PluginFailure::Message("should not run".into())),
-        };
-        let held = vec![("held".into(), "a/project.json".into(), result("{}"))];
-        let outcome = run_create_nodes(vec![run(never, Some(held))], &|_, _, _| {}).await;
-        assert!(outcome.failures.is_empty());
-        assert_eq!(outcome.results[0].len(), 1);
     }
 }

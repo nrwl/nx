@@ -42,10 +42,6 @@ interface NativeFileMapCache {
   readonly __brand: unique symbol;
 }
 
-interface NativeGraphState {
-  readonly __brand: unique symbol;
-}
-
 interface NativeGraphOutput {
   readonly __brand: unique symbol;
 }
@@ -180,12 +176,6 @@ export declare class ImportResult {
 export declare class LogMatcher {
   constructor(patterns: Array<string>)
   feed(chunk: string): boolean
-}
-
-export declare class NativeCreateNodesPrefetch {
-  static start(host: NativePluginWorkerHost, configFiles: Array<string>, nxJson: import('../config/nx-json').NxJsonConfiguration, workspaceRoot: string): NativeCreateNodesPrefetch
-  /** Closes the graph session the call opened, once the call settles. */
-  release(): void
 }
 
 export declare class NativeDaemonClient {
@@ -828,13 +818,6 @@ export declare const enum BatchStatus {
   Success = 'Success',
   Failure = 'Failure',
 }
-
-/**
- * Builds the project graph from the plugins up: createNodes, merging
- * project configurations, workspace files and assembly, with every plugin
- * hosted by the Rust plugin host. `hosts[i]` serves `plugins[i]`.
- */
-export declare function buildProjectGraphNative(input: import('../project-graph/build-project-graph-native').NativeProjectGraphBuildInput, context: WorkspaceContext, hosts: Array<NativePluginWorkerHost | undefined | null>, plugins: Array<NativeGraphPlugin>, prefetches: Array<NativeCreateNodesPrefetch | undefined | null>, previous: ExternalObject<NativeGraphState> | null, changes: NativeFileChanges | undefined | null, previousCache: ExternalObject<NativeFileMapCache> | null, resolveExecutors: (lookup: { executors: string[]; projects: Record<string, import('../config/workspace-json-project-json').ProjectConfiguration> }) => Promise<Record<string, boolean>>, onHookSettled?: (settled: GraphHookSettled) => void): Promise<NativeProjectGraphBuild>
 
 /** What `put` copied into the cache. */
 export interface CachedOutputs {
@@ -1631,37 +1614,10 @@ export interface NativeDaemonSubscriptionEvent {
  */
 export declare function nativeExperimentEnabled(): boolean
 
-/** Files changed since the build whose state is passed along. */
-export interface NativeFileChanges {
-  updatedFiles: Record<string, string>
-  deletedFiles: Array<string>
-}
-
 export interface NativeGraphCachePaths {
   projectGraph: string
   sourceMaps: string
   fileMap: string
-}
-
-/** A plugin as the graph build calls it, besides its host. */
-export interface NativeGraphPlugin {
-  name: string
-  /** Its position in nx.json `plugins`; unset for default plugins. */
-  index?: number
-  /** Default plugins merge after nx.json's plugins and target defaults. */
-  isDefault: boolean
-  /**
-   * The config files its createNodes pattern matched; unset when it has
-   * no createNodes.
-   */
-  createNodesFiles?: Array<string>
-  /**
-   * Results computed earlier for those files, which stand in for running
-   * createNodes again.
-   */
-  heldCreateNodes?: Array<readonly [plugin: string, file: string, result: import('../project-graph/plugins/public-api').CreateNodesResult]>
-  hasCreateDependencies: boolean
-  hasCreateMetadata: boolean
 }
 
 /** What `hashTasks` and `hashTasksUpfront` send. */
@@ -1694,11 +1650,6 @@ export interface NativeProjectGraphBuild {
    */
   output: ExternalObject<NativeGraphOutput>
   fileReferences: NxWorkspaceFilesExternals
-  /**
-   * What the next build of a daemon starts from; only a build without
-   * errors has one.
-   */
-  state?: ExternalObject<NativeGraphState>
   /** The file map cache to persist; only a build without errors has one. */
   fileMapCache?: ExternalObject<NativeFileMapCache>
   configurationErrors: Array<import('../project-graph/build-project-graph-native').NativeConfigurationError>

@@ -8,13 +8,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use tokio::sync::Notify;
 
-use super::build::{build, diff_files};
+use super::build::{BuildError, build, diff_files};
 use super::registry::{
-    OnSpawned, PluginRegistry, PluginResolution, RegisteredPlugin, ResolvedPlugin,
+    OnSpawned, PluginRegistry, PluginResolution, RegisteredPlugin, RegistryError, ResolvedPlugin,
 };
 use crate::native::ipc::js::Js;
+use crate::native::plugins::isolation::error::{Failure, PluginHostError};
 use crate::native::plugins::isolation::napi::{
-    HostLimits, PluginWorkerLog, PluginWorkerOutput, Weak, host_hooks,
+    HostLimits, PluginWorkerLog, PluginWorkerOutput, Weak, host_error, host_hooks,
 };
 use crate::native::project_graph::assemble::cache::read_file_map_cache;
 use crate::native::project_graph::assemble::napi::{
@@ -131,7 +132,66 @@ struct Watch {
 struct Finished {
     generation: u32,
     revision: u32,
-    result: std::result::Result<Arc<BuiltGraph>, String>,
+    result: std::result::Result<Arc<BuiltGraph>, EngineFailure>,
+}
+
+/// Why a build failed. A plugin whose host failed keeps the host's error, so
+/// JS can tell a worker that never started from a plugin that threw.
+#[derive(Clone, Debug)]
+enum EngineFailure {
+    Host(PluginHostError),
+    Other(String),
+}
+
+impl std::fmt::Display for EngineFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Host(error) => write!(f, "{error}"),
+            Self::Other(message) => f.write_str(message),
+        }
+    }
+}
+
+impl From<Error> for EngineFailure {
+    fn from(error: Error) -> Self {
+        Self::Other(error.to_string())
+    }
+}
+
+impl From<BuildError> for EngineFailure {
+    fn from(error: BuildError) -> Self {
+        match error {
+            BuildError::Plugins(RegistryError::Load {
+                failure: Failure::Host(error),
+                ..
+            }) => Self::Host(error),
+            error => Self::Other(error.to_string()),
+        }
+    }
+}
+
+/// A build's result, rejected on the JS thread as the plugin host's coded
+/// error when the host failed.
+pub struct EngineReply<T>(std::result::Result<T, EngineFailure>);
+
+impl<T> TypeName for EngineReply<T> {
+    fn type_name() -> &'static str {
+        "EngineReply"
+    }
+
+    fn value_type() -> ValueType {
+        ValueType::Unknown
+    }
+}
+
+impl<T: ToNapiValue> ToNapiValue for EngineReply<T> {
+    unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
+        match val.0 {
+            Ok(value) => unsafe { T::to_napi_value(env, value) },
+            Err(EngineFailure::Host(error)) => Err(unsafe { host_error(env, &error)? }),
+            Err(EngineFailure::Other(message)) => Err(Error::from_reason(message)),
+        }
+    }
 }
 
 impl GraphEngine {
@@ -185,7 +245,7 @@ impl GraphEngine {
                 self.finish(Finished {
                     generation,
                     revision: self.watch.revisions.fetch_add(1, Ordering::SeqCst) + 1,
-                    result: result.map(Arc::new).map_err(|e| e.to_string()),
+                    result: result.map(Arc::new),
                 });
             } else if finished
                 .as_ref()
@@ -216,8 +276,7 @@ impl GraphEngine {
                                 None,
                             )
                             .await
-                            .map(Arc::new)
-                            .map_err(|e| e.to_string()),
+                            .map(Arc::new),
                     },
                 };
                 self.finish(finished);
@@ -231,7 +290,7 @@ impl GraphEngine {
     /// Records a build and tells waiters, and JS when it is current.
     fn finish(&self, finished: Finished) {
         let generation = finished.generation;
-        let failure = finished.result.as_ref().err().cloned();
+        let failure = finished.result.as_ref().err().map(ToString::to_string);
         *self.watch.finished.lock().unwrap() = Some(Arc::new(finished));
         self.watch.settled.notify_waiters();
         if self.watch.generation.load(Ordering::SeqCst) == generation {
@@ -251,12 +310,12 @@ impl GraphEngine {
         file_map_cache_path: Option<&str>,
         on_hook_settled: Option<HookSettledCallback>,
         on_plugins_ready: Option<PluginsReadyCallback>,
-    ) -> Result<BuiltGraph> {
+    ) -> std::result::Result<BuiltGraph, EngineFailure> {
         let input = self
             .read_inputs
             .call_async(())
             .await
-            .map_err(|e| Error::from_reason(e.to_string()))?
+            .map_err(|e| EngineFailure::Other(e.to_string()))?
             .await?
             .0;
         let on_settled = hook_settled_handler(on_hook_settled.map(Arc::new));
@@ -291,8 +350,7 @@ impl GraphEngine {
                 }
             },
         )
-        .await
-        .map_err(|e| Error::from_reason(e.to_string()))?;
+        .await?;
         let built = BuiltGraph::from(built.outcome);
         if let Some(state) = built.state() {
             *self.last.lock().unwrap() = Some(LastBuild {
@@ -399,7 +457,7 @@ impl WorkspaceContext {
         #[napi(ts_arg_type = "(settled: GraphHookSettled) => void")] on_hook_settled: Option<
             HookSettledCallback,
         >,
-    ) -> Result<PromiseRaw<'static, NativeProjectGraphBuild>> {
+    ) -> Result<PromiseRaw<'static, EngineReply<NativeProjectGraphBuild>>> {
         let engine = self.configured_engine()?;
         let snapshotter = self.snapshotter();
         let promise = env.spawn_future(async move {
@@ -416,8 +474,8 @@ impl WorkspaceContext {
                     on_hook_settled,
                     on_plugins_ready,
                 )
-                .await?;
-            Ok(built.output())
+                .await;
+            Ok(EngineReply(built.map(|built| built.output())))
         })?;
         Ok(unsafe { static_promise(promise) })
     }
@@ -456,7 +514,7 @@ impl WorkspaceContext {
         &self,
         env: Env,
         known_revision: Option<u32>,
-    ) -> Result<PromiseRaw<'static, ProjectGraphRevision>> {
+    ) -> Result<PromiseRaw<'static, EngineReply<ProjectGraphRevision>>> {
         let engine = self.configured_engine()?;
         if !engine.watch.started.load(Ordering::SeqCst) {
             return Err(Error::from_reason("The project graph is not watched"));
@@ -470,14 +528,14 @@ impl WorkspaceContext {
                 let generation = engine.watch.generation.load(Ordering::SeqCst);
                 let finished = engine.watch.finished.lock().unwrap().clone();
                 if let Some(finished) = finished.filter(|f| f.generation == generation) {
-                    return match &finished.result {
+                    return Ok(EngineReply(match &finished.result {
                         Ok(built) => Ok(ProjectGraphRevision {
                             revision: finished.revision,
                             build: (known_revision != Some(finished.revision))
                                 .then(|| built.output()),
                         }),
-                        Err(error) => Err(Error::from_reason(error.clone())),
-                    };
+                        Err(error) => Err(error.clone()),
+                    }));
                 }
                 settled.await;
             }

@@ -10,15 +10,9 @@ use serde::Serialize;
 use std::path::Path;
 use std::sync::Arc;
 
-use super::cache::{
-    CacheInputs, FileMapCache, hash_lock_files, read_file_map_cache, write_file_map_cache,
-};
+use super::cache::{CacheInputs, FileMapCache, read_file_map_cache, write_file_map_cache};
 use super::output::{GraphOutput, NativeGraphOutput};
-use super::pipeline::{
-    FileChanges, GraphState, PipelineInput, PipelineOutcome, PipelinePlugin, PreviousBuild,
-    WorkspaceFileReferences, WorkspaceSnapshot, build_project_graph_from_plugins,
-};
-use super::prefetch::NativeCreateNodesPrefetch;
+use super::pipeline::{GraphState, PipelineOutcome, WorkspaceFileReferences};
 use super::{GraphError, GraphHook, GraphPlugin, PluginFailure, file_map_from_workspace};
 use crate::native::ipc::js::Js;
 use crate::native::ipc::value::DaemonValue;
@@ -31,45 +25,18 @@ use crate::native::models::plugins::{CreateNodesContext, CreateNodesResult};
 use crate::native::models::project::ProjectConfiguration;
 use crate::native::plugins::isolation::error::Failure;
 use crate::native::plugins::isolation::host::PluginHost;
-use crate::native::plugins::isolation::napi::NativePluginWorkerHost;
 use crate::native::profiler;
-use crate::native::project_graph::configuration::create_nodes::{
-    CreateNodesFailure, NodesPlugin, NodesPluginRun,
-};
+use crate::native::project_graph::configuration::create_nodes::{CreateNodesFailure, NodesPlugin};
 use crate::native::project_graph::configuration::merge::{ConfigurationError, MergeCause};
 use crate::native::project_graph::configuration::target_normalization::ProjectConfigurationError;
-use crate::native::project_graph::core_plugins::{
-    CoreContext, CoreNodesPlugin, CorePlugin, PackageJsonEnvironment,
-};
+use crate::native::project_graph::core_plugins::{CorePlugin, PackageJsonEnvironment};
 use crate::native::types::FileData as WorkspaceFileData;
-use crate::native::workspace::context::WorkspaceContext;
 use crate::native::workspace::types::NxWorkspaceFilesExternals;
 use crate::native::workspace::types::ProjectFiles;
 use indexmap::IndexMap;
 use std::collections::HashMap;
 
 pub type NativeFileMapCache = Arc<FileMapCache>;
-
-/// A plugin as the graph build calls it, besides its host.
-#[napi(object, object_to_js = false)]
-pub struct NativeGraphPlugin {
-    pub name: String,
-    /// Its position in nx.json `plugins`; unset for default plugins.
-    pub index: Option<u32>,
-    /// Default plugins merge after nx.json's plugins and target defaults.
-    pub is_default: bool,
-    /// The config files its createNodes pattern matched; unset when it has
-    /// no createNodes.
-    pub create_nodes_files: Option<Vec<String>>,
-    /// Results computed earlier for those files, which stand in for running
-    /// createNodes again.
-    #[napi(
-        ts_type = "Array<readonly [plugin: string, file: string, result: import('../project-graph/plugins/public-api').CreateNodesResult]>"
-    )]
-    pub held_create_nodes: Option<Js<Vec<(String, String, CreateNodesResult)>>>,
-    pub has_create_dependencies: bool,
-    pub has_create_metadata: bool,
-}
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -81,13 +48,6 @@ pub struct NativeGraphInput {
     pub(crate) lock_files: Vec<String>,
     /// What the package.json core plugin reads from the environment.
     pub(crate) package_json: PackageJsonEnvironment,
-}
-
-/// Files changed since the build whose state is passed along.
-#[napi(object, object_to_js = false)]
-pub struct NativeFileChanges {
-    pub updated_files: HashMap<String, String>,
-    pub deleted_files: Vec<String>,
 }
 
 #[napi(object, object_from_js = false)]
@@ -120,8 +80,6 @@ pub(crate) type ResolveExecutorsCallback = ThreadsafeFunction<
     false,
 >;
 
-pub type NativeGraphState = Arc<GraphState>;
-
 #[napi(object, object_from_js = false)]
 pub struct NativeProjectGraphBuild {
     #[napi(ts_type = "import('../config/project-graph').ProjectGraph")]
@@ -131,10 +89,6 @@ pub struct NativeProjectGraphBuild {
     #[napi(ts_type = "ExternalObject<NativeGraphOutput>")]
     pub output: External<NativeGraphOutput>,
     pub file_references: NxWorkspaceFilesExternals,
-    /// What the next build of a daemon starts from; only a build without
-    /// errors has one.
-    #[napi(ts_type = "ExternalObject<NativeGraphState>")]
-    pub state: Option<External<NativeGraphState>>,
     /// The file map cache to persist; only a build without errors has one.
     #[napi(ts_type = "ExternalObject<NativeFileMapCache>")]
     pub file_map_cache: Option<External<NativeFileMapCache>>,
@@ -146,150 +100,6 @@ pub struct NativeProjectGraphBuild {
         ts_type = "Array<import('../project-graph/build-project-graph-native').NativeProjectGraphError>"
     )]
     pub errors: Js<Arc<Vec<ErrorOutput>>>,
-}
-
-/// Builds the project graph from the plugins up: createNodes, merging
-/// project configurations, workspace files and assembly, with every plugin
-/// hosted by the Rust plugin host. `hosts[i]` serves `plugins[i]`.
-#[napi(ts_return_type = "Promise<NativeProjectGraphBuild>")]
-#[allow(clippy::too_many_arguments)]
-pub fn build_project_graph_native(
-    env: Env,
-    #[napi(
-        ts_arg_type = "import('../project-graph/build-project-graph-native').NativeProjectGraphBuildInput"
-    )]
-    input: Js<NativeGraphInput>,
-    context: &WorkspaceContext,
-    hosts: Vec<Option<ClassInstance<'_, NativePluginWorkerHost>>>,
-    plugins: Vec<NativeGraphPlugin>,
-    // `prefetches[i]`, when set, is `plugins[i]`'s createNodes call already
-    // under way for its `createNodesFiles`.
-    prefetches: Vec<Option<ClassInstance<'_, NativeCreateNodesPrefetch>>>,
-    #[napi(ts_arg_type = "ExternalObject<NativeGraphState> | null")] previous: Option<
-        &External<NativeGraphState>,
-    >,
-    changes: Option<NativeFileChanges>,
-    #[napi(ts_arg_type = "ExternalObject<NativeFileMapCache> | null")] previous_cache: Option<
-        &External<NativeFileMapCache>,
-    >,
-    #[napi(
-        ts_arg_type = "(lookup: { executors: string[]; projects: Record<string, import('../config/workspace-json-project-json').ProjectConfiguration> }) => Promise<Record<string, boolean>>"
-    )]
-    resolve_executors: ResolveExecutorsCallback,
-    #[napi(ts_arg_type = "(settled: GraphHookSettled) => void")] on_hook_settled: Option<
-        HookSettledCallback,
-    >,
-) -> Result<PromiseRaw<'static, NativeProjectGraphBuild>> {
-    if hosts.len() != plugins.len() || prefetches.len() != plugins.len() {
-        return Err(Error::from_reason(
-            "Each plugin needs exactly one plugin host",
-        ));
-    }
-    let input = input.0;
-    let nodes_context = Arc::new(CreateNodesContext {
-        nx_json_configuration: input.nx_json.clone(),
-        workspace_root: input.workspace_root.clone(),
-    });
-    let core_context = Arc::new(CoreContext {
-        workspace_root: std::path::PathBuf::from(&input.workspace_root),
-        nx_json: input.nx_json.clone(),
-        package_json: input.package_json.clone(),
-    });
-    let pipeline_plugins = hosts
-        .iter()
-        .zip(plugins)
-        .zip(prefetches)
-        .map(|((host, plugin), prefetch)| {
-            // A plugin without a host is one of Nx's core plugins, run here.
-            let Some(host) = host else {
-                let core = CorePlugin::from_name(&plugin.name).ok_or_else(|| {
-                    Error::from_reason(format!("\"{}\" has no plugin host", plugin.name))
-                })?;
-                return Ok(PipelinePlugin {
-                    nodes: plugin
-                        .create_nodes_files
-                        .map(|config_files| NodesPluginRun {
-                            plugin: Arc::new(CoreNodesPlugin {
-                                plugin: core,
-                                context: Arc::clone(&core_context),
-                            }),
-                            config_files,
-                            held: plugin.held_create_nodes.map(|held| held.0),
-                        }),
-                    graph: Arc::new(CoreGraphPlugin(core)),
-                    is_default: plugin.is_default,
-                });
-            };
-            let host = host.plugin_host();
-            let nodes = plugin.create_nodes_files.map(|config_files| {
-                let hosted: Arc<dyn NodesPlugin> = Arc::new(HostedNodes {
-                    host: host.clone(),
-                    name: plugin.name.clone(),
-                    index: plugin.index,
-                    context: Arc::clone(&nodes_context),
-                });
-                NodesPluginRun {
-                    plugin: match &prefetch {
-                        Some(prefetch) => prefetch.nodes_plugin(hosted),
-                        None => hosted,
-                    },
-                    config_files,
-                    held: plugin.held_create_nodes.map(|held| held.0),
-                }
-            });
-            Ok(PipelinePlugin {
-                nodes,
-                graph: Arc::new(HostedPlugin {
-                    host,
-                    name: plugin.name,
-                    has_create_dependencies: plugin.has_create_dependencies,
-                    has_create_metadata: plugin.has_create_metadata,
-                }),
-                is_default: plugin.is_default,
-            })
-        })
-        .collect::<Result<Vec<PipelinePlugin>>>()?;
-    let (files, reader) = context.snapshot();
-    let mut input = input;
-    input.cache_inputs.lock_file_hash = hash_lock_files(&files, &input.lock_files)?;
-    let previous = previous.map(|state| Arc::clone(state));
-    let previous_cache = previous_cache.map(|cache| Arc::clone(cache));
-    let changes = changes.map(|changes| FileChanges {
-        updated: changes.updated_files,
-        deleted: changes.deleted_files,
-    });
-    let resolve_executors = Arc::new(resolve_executors);
-
-    let promise = env.spawn_future(async move {
-        let on_settled = hook_settled_handler(on_hook_settled.map(Arc::new));
-        let resolve = executor_resolver(resolve_executors);
-        let outcome = build_project_graph_from_plugins(
-            PipelineInput {
-                nx_json: input.nx_json,
-                workspace_root: input.workspace_root,
-                cache_inputs: input.cache_inputs,
-            },
-            pipeline_plugins,
-            WorkspaceSnapshot { files, reader },
-            PreviousBuild {
-                state: previous,
-                changes,
-                cache: previous_cache,
-            },
-            &resolve,
-            &on_settled,
-        )
-        .await
-        .map_err(|e| Error::from_reason(e.to_string()))?;
-        Ok(build_output(outcome))
-    })?;
-    // SAFETY: the promise is a GC-managed JS value that outlives this frame.
-    Ok(unsafe {
-        std::mem::transmute::<
-            PromiseRaw<'_, NativeProjectGraphBuild>,
-            PromiseRaw<'static, NativeProjectGraphBuild>,
-        >(promise)
-    })
 }
 
 /// The JS file map of a workspace context's files, for callers that still
@@ -378,11 +188,6 @@ pub(crate) fn executor_resolver(
     }
 }
 
-/// A pipeline outcome as JS receives it.
-pub(crate) fn build_output(outcome: PipelineOutcome) -> NativeProjectGraphBuild {
-    BuiltGraph::from(outcome).output()
-}
-
 /// A finished build, which any number of callers can read.
 pub(crate) struct BuiltGraph {
     graph: Arc<ProjectGraph>,
@@ -447,7 +252,6 @@ impl BuiltGraph {
                 .as_ref()
                 .and_then(|state| state.file_map_cache())
                 .map(External::new),
-            state: self.state.clone().map(External::new),
             configuration_errors: Js(Arc::clone(&self.configuration_errors)),
             errors: Js(Arc::clone(&self.errors)),
         }
