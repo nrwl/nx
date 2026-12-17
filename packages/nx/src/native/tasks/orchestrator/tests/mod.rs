@@ -202,6 +202,9 @@ impl LocalCache for FakeCache {
     }
 
     fn terminal_output_size(&self, hash: &str) -> std::io::Result<u64> {
+        if self.failing.contains(&"terminal_output_size") {
+            return Err(std::io::Error::other("terminal_output_size failed"));
+        }
         if self.directory.is_some() {
             return Ok(std::fs::metadata(self.task_outputs_path(hash))?.len());
         }
