@@ -551,7 +551,7 @@ impl Orchestrator {
     ) -> anyhow::Result<StartOutcome> {
         let id = self.id(task);
         // This branch never reads the hash, so a failure to compute it is dropped
-        if let Some(processed) = self.state.borrow().processed.get(&task).cloned() {
+        if let Some(processed) = self.hashes.processed(task) {
             self.spawn_task(async move {
                 let _ = processed.await;
             });

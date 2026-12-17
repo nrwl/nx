@@ -96,10 +96,6 @@ pub(super) type SharedUnit = Shared<LocalBoxFuture<'static, ()>>;
 
 #[derive(Default)]
 pub(super) struct State {
-    pub(super) hashes: PerTask<Option<String>>,
-    pub(super) processed: HashMap<TaskIdx, SharedHash>,
-    /// Sent to step 1's `hashTasks`, so it asks once per task
-    pub(super) hash_requested: HashSet<TaskIdx>,
     /// Hashes confirmed absent from the cache this run; see `cacheMissedHashes`
     pub(super) cache_missed_hashes: HashSet<String>,
     pub(super) completed: HashMap<TaskIdx, TaskStatus>,

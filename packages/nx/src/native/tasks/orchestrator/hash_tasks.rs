@@ -3,6 +3,61 @@
 use super::*;
 use crate::native::tasks::hashing::task_hashing::DetailsRow;
 
+/// Each task's hash, and the `processTask` that hashes and schedules it
+pub(super) struct TaskHashes {
+    hashes: RefCell<PerTask<Option<String>>>,
+    processed: RefCell<HashMap<TaskIdx, SharedHash>>,
+    /// Sent to step 1's `hashTasks`, so it asks once per task
+    requested: RefCell<HashSet<TaskIdx>>,
+}
+
+impl TaskHashes {
+    pub(super) fn new(hashes: PerTask<Option<String>>) -> Self {
+        Self {
+            hashes: RefCell::new(hashes),
+            processed: RefCell::default(),
+            requested: RefCell::default(),
+        }
+    }
+
+    pub(super) fn get(&self, task: TaskIdx) -> Option<String> {
+        self.hashes.borrow()[task].clone()
+    }
+
+    pub(super) fn is_hashed(&self, task: TaskIdx) -> bool {
+        self.hashes.borrow()[task].is_some()
+    }
+
+    /// Whether `task` has a hash that `matches`
+    pub(super) fn hash_is(&self, task: TaskIdx, matches: impl FnOnce(&str) -> bool) -> bool {
+        self.hashes.borrow()[task].as_deref().is_some_and(matches)
+    }
+
+    pub(super) fn set(&self, task: TaskIdx, hash: Option<String>) {
+        self.hashes.borrow_mut()[task] = hash;
+    }
+
+    pub(super) fn request(&self, tasks: &[TaskIdx]) {
+        self.requested.borrow_mut().extend(tasks.iter().copied());
+    }
+
+    fn is_requested(&self, task: TaskIdx) -> bool {
+        self.requested.borrow().contains(&task)
+    }
+
+    pub(super) fn processed(&self, task: TaskIdx) -> Option<SharedHash> {
+        self.processed.borrow().get(&task).cloned()
+    }
+
+    pub(super) fn is_processed(&self, task: TaskIdx) -> bool {
+        self.processed.borrow().contains_key(&task)
+    }
+
+    pub(super) fn set_processed(&self, task: TaskIdx, processed: SharedHash) {
+        self.processed.borrow_mut().insert(task, processed);
+    }
+}
+
 impl Orchestrator {
     /// Scheduled tasks with no hash yet whose dependencies have all completed
     pub(super) fn batch_hashable_tasks(&self) -> Vec<TaskIdx> {
@@ -13,8 +68,8 @@ impl Orchestrator {
             .iter()
             .copied()
             .filter(|&t| {
-                st.hashes[t].is_none()
-                    && !st.hash_requested.contains(&t)
+                !self.hashes.is_hashed(t)
+                    && !self.hashes.is_requested(t)
                     && self
                         .graph
                         .deps(t, EdgeKind::Dependency)
@@ -30,9 +85,10 @@ impl Orchestrator {
             let task = &self.graph[t];
             !task.is_continuous()
                 && task.cache
-                && st.hashes[t]
-                    .as_ref()
-                    .is_none_or(|h| !st.cache_missed_hashes.contains(h))
+                && (!self.hashes.is_hashed(t)
+                    || self
+                        .hashes
+                        .hash_is(t, |h| !st.cache_missed_hashes.contains(h)))
         })
     }
 
@@ -62,9 +118,8 @@ impl Orchestrator {
                 return Ok(());
             }
             let hashes = self.calls().hash_tasks(&self.ids(&js), rehash).await?;
-            let mut st = self.state.borrow_mut();
             for &t in &js {
-                st.hashes[t] = hashes.get(self.graph.id(t)).cloned();
+                self.hashes.set(t, hashes.get(self.graph.id(t)).cloned());
             }
             Ok(())
         };
@@ -74,14 +129,11 @@ impl Orchestrator {
 
     /// JS takes the results; planning and hashing run here
     pub(super) async fn hash_in_rust(&self, tasks: &[TaskIdx], rehash: bool) -> anyhow::Result<()> {
-        let to_hash: Vec<TaskIdx> = {
-            let st = self.state.borrow();
-            tasks
-                .iter()
-                .copied()
-                .filter(|&t| rehash || st.hashes[t].is_none())
-                .collect()
-        };
+        let to_hash: Vec<TaskIdx> = tasks
+            .iter()
+            .copied()
+            .filter(|&t| rehash || !self.hashes.is_hashed(t))
+            .collect();
         let Some(hashing) = self.hashing.clone().filter(|_| !to_hash.is_empty()) else {
             return Ok(());
         };
@@ -151,9 +203,8 @@ impl Orchestrator {
         blocking(move || details.record_details(rows)).await?;
         futures::future::try_join_all(inputs.into_iter().map(|info| self.host.task_inputs(info)))
             .await?;
-        let mut st = self.state.borrow_mut();
         for (&t, hashed) in to_hash.iter().zip(hashed) {
-            st.hashes[t] = Some(hashed.value);
+            self.hashes.set(t, Some(hashed.value));
         }
         Ok(())
     }

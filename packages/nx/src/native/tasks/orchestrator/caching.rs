@@ -410,9 +410,8 @@ impl Orchestrator {
                 .iter()
                 .copied()
                 .filter(|&t| {
-                    st.hashes[t]
-                        .as_ref()
-                        .is_some_and(|h| !st.cache_missed_hashes.contains(h))
+                    self.hashes
+                        .hash_is(t, |h| !st.cache_missed_hashes.contains(h))
                 })
                 .collect()
         };
@@ -485,12 +484,11 @@ impl Orchestrator {
         let matches = match &self.daemon {
             Some(daemon) if !checks.is_empty() => {
                 let entries = {
-                    let st = self.state.borrow();
                     checks
                         .iter()
                         .map(|&i| TaskOutputs {
                             outputs: self.graph[hits[i].0].outputs.clone(),
-                            hash: st.hashes[hits[i].0].clone().expect("a hit has a hash"),
+                            hash: self.hashes.get(hits[i].0).expect("a hit has a hash"),
                             files: None,
                         })
                         .collect()
@@ -557,9 +555,8 @@ impl Orchestrator {
                 .copied()
                 .filter(|&t| {
                     let task = &self.graph[t];
-                    st.hashes[t]
-                        .as_ref()
-                        .is_some_and(|h| !st.cache_missed_hashes.contains(h))
+                    self.hashes
+                        .hash_is(t, |h| !st.cache_missed_hashes.contains(h))
                         && !task.is_continuous()
                         && task.cache
                 })
@@ -603,13 +600,11 @@ impl Orchestrator {
         }
 
         // scheduleTask for hits resolved before processing could fire it
-        let unprocessed: Vec<TaskIdx> = {
-            let st = self.state.borrow();
-            hits.iter()
-                .map(|(t, _)| *t)
-                .filter(|t| !st.processed.contains_key(t))
-                .collect()
-        };
+        let unprocessed: Vec<TaskIdx> = hits
+            .iter()
+            .map(|(t, _)| *t)
+            .filter(|&t| !self.hashes.is_processed(t))
+            .collect();
         let results = self
             .finalize_cache_hits(hits, Some((group_id, &unprocessed)))
             .await?;
