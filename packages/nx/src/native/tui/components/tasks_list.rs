@@ -3449,12 +3449,11 @@ mod tests {
         // Set max parallel to 3
         tasks_list.update(Action::StartCommand(Some(3))).unwrap();
 
-        // Start all tasks
-        for task in &test_tasks {
-            tasks_list
-                .update(Action::StartTasks(vec![task.clone()]))
-                .ok();
-        }
+        // One action stamps every task with the same start time, so the
+        // name tiebreak orders them.
+        tasks_list
+            .update(Action::StartTasks(test_tasks.clone()))
+            .ok();
 
         render_to_test_backend(&mut terminal, &mut tasks_list);
         insta::assert_snapshot!(terminal.backend());

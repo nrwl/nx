@@ -1,14 +1,10 @@
-import {
-  getDependencyVersionFromPackageJson,
-  joinPathFragments,
-  type Tree,
-} from '@nx/devkit';
+import { joinPathFragments, type Tree } from '@nx/devkit';
 import {
   AggregatedLog,
   toProjectRelativePath,
   tsquery,
 } from '@nx/devkit/internal';
-import { coerce, major } from 'semver';
+import { storybookMajorVersion } from '../../../utils/versions';
 
 export function getConfigFilePath(tree: Tree, configDir: string) {
   return [
@@ -78,7 +74,7 @@ export function addConfigValuesToConfigFile(
   );
 }
 
-// CLI flag names across Storybook v8 / v9 / v10 are identical (verified against
+// CLI flag names across Storybook v9 / v10 are identical (verified against
 // storybook v9 and v10 bundled CLI sources); kept as separate entries so a
 // future divergence per major can be expressed in place.
 const MODERN_STORYBOOK_PROP_MAPPING = {
@@ -101,20 +97,24 @@ const MODERN_STORYBOOK_PROP_MAPPING = {
   outputDir: 'output-dir',
 } as const;
 
-export const STORYBOOK_PROP_MAPPINGS = {
-  v8: MODERN_STORYBOOK_PROP_MAPPING,
+// `null` marks an option whose flag the Storybook major removed.
+export const STORYBOOK_PROP_MAPPINGS: Record<
+  'v9' | 'v10' | 'v11',
+  Record<string, string | null>
+> = {
   v9: MODERN_STORYBOOK_PROP_MAPPING,
   v10: MODERN_STORYBOOK_PROP_MAPPING,
-} as const;
+  v11: { ...MODERN_STORYBOOK_PROP_MAPPING, previewUrl: null },
+};
 
 export function getStorybookPropMappings(
   tree: Tree
-): typeof MODERN_STORYBOOK_PROP_MAPPING {
-  const major = getInstalledPackageVersionInfo(tree, 'storybook')?.major;
+): Record<string, string | null> {
+  const major = storybookMajorVersion(tree);
   const key = `v${major}` as keyof typeof STORYBOOK_PROP_MAPPINGS;
   // Above-ceiling falls through to the latest known mapping. Below-floor is
   // unreachable: the generator-level floor assert blocks it before this runs.
-  return STORYBOOK_PROP_MAPPINGS[key] ?? STORYBOOK_PROP_MAPPINGS.v10;
+  return STORYBOOK_PROP_MAPPINGS[key] ?? STORYBOOK_PROP_MAPPINGS.v11;
 }
 
 export function ensureViteConfigPathIsRelative(
@@ -199,19 +199,4 @@ export function ensureViteConfigPathIsRelative(
       viteConfigPathNode.getEnd() - 1
     )}`
   );
-}
-
-export function getInstalledPackageVersion(
-  tree: Tree,
-  pkgName: string
-): string | null {
-  // resolves pnpm catalog: refs (and yarn catalog refs)
-  return getDependencyVersionFromPackageJson(tree, pkgName);
-}
-
-export function getInstalledPackageVersionInfo(tree: Tree, pkgName: string) {
-  const version = getInstalledPackageVersion(tree, pkgName);
-  const coerced = version ? coerce(version) : null;
-
-  return coerced ? { major: major(coerced), version } : null;
 }

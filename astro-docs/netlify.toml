@@ -856,7 +856,7 @@ to = "/docs/kb/deploying-node-projects"
 
 [[redirects]]
 from = "/docs/technologies/node/guides/node-aws-lambda"
-to = "/docs/kb/node-aws-lambda"
+to = "/docs/kb/bundling-node-projects"
 
 [[redirects]]
 from = "/docs/technologies/node/guides/node-server-fly-io"
@@ -864,7 +864,7 @@ to = "/docs/kb/node-server-fly-io"
 
 [[redirects]]
 from = "/docs/technologies/node/guides/node-serverless-functions-netlify"
-to = "/docs/kb/node-serverless-functions-netlify"
+to = "/docs/kb/bundling-node-projects"
 
 [[redirects]]
 from = "/docs/technologies/node/guides/wait-for-tasks"
@@ -981,6 +981,22 @@ to = "/docs/technologies/angular/angular-rspack/introduction"
 [[redirects]]
 from = "/docs/kb/create-server.md"
 to = "/docs/technologies/angular/angular-rspack/introduction.md"
+
+[[redirects]]
+from = "/docs/kb/node-aws-lambda"
+to = "/docs/kb/bundling-node-projects"
+
+[[redirects]]
+from = "/docs/kb/node-aws-lambda.md"
+to = "/docs/kb/bundling-node-projects.md"
+
+[[redirects]]
+from = "/docs/kb/node-serverless-functions-netlify"
+to = "/docs/kb/bundling-node-projects"
+
+[[redirects]]
+from = "/docs/kb/node-serverless-functions-netlify.md"
+to = "/docs/kb/bundling-node-projects.md"
 
 [[redirects]]
 from = "/docs/kb/overview-react"

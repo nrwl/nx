@@ -27,6 +27,7 @@ const nxAngularLegacyVersionMap: Record<number, string> = {
   17: '~21.1.0',
   18: '~22.2.0',
   19: '~23.0.0',
+  20: '~24.1.0',
 };
 // min major angular version supported in latest Nx
 const minMajorAngularVersionSupported =

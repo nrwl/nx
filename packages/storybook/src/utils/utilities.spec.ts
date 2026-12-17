@@ -1,4 +1,5 @@
 import { Tree } from '@nx/devkit';
+import Module from 'node:module';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import {
   findStorybookAndBuildTargetsAndCompiler,
@@ -207,6 +208,10 @@ describe('testing utilities', () => {
 
   describe('Test pure utility functions', () => {
     describe('getStorybookVersionToInstall', () => {
+      afterEach(() => {
+        vi.restoreAllMocks();
+      });
+
       it('should return the v10 install constant when v10 is installed', () => {
         const tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
         tree.write(
@@ -221,19 +226,35 @@ describe('testing utilities', () => {
         expect(version).toBe('^10.6.2');
       });
 
-      it('should return the v8 install constant when v8 is installed', () => {
-        const tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
-        tree.write(
-          'package.json',
-          JSON.stringify({
-            devDependencies: {
-              storybook: '~8.5.3',
-            },
-          })
-        );
-        const version = getStorybookVersionToInstall(tree);
-        expect(version).toBe('^8.6.19');
-      });
+      it.each([
+        ['@angular/core', '~20.3.0', '^10.6.2'],
+        ['next', '^14.2.0', '^10.6.2'],
+        ['vite', '^6.2.0', '^10.6.2'],
+        ['typescript', '~5.8.0', '^10.6.2'],
+        ['vite', '^6.3.0', '^11.0.2'],
+      ])(
+        'should pick the install constant from what Storybook 11 supports when Storybook is not installed and %s is %s',
+        (packageName, version, expected) => {
+          // Without a declaration, Nx reads the storybook package on disk,
+          // which here is the repo's own.
+          const load = (Module as any)._load;
+          vi.spyOn(Module as any, '_load').mockImplementation(function (
+            this: unknown,
+            ...args: unknown[]
+          ) {
+            if (args[0] === 'storybook/package.json') {
+              throw new Error(`Cannot find module '${args[0]}'`);
+            }
+            return load.apply(this, args);
+          });
+          const tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
+          tree.write(
+            'package.json',
+            JSON.stringify({ devDependencies: { [packageName]: version } })
+          );
+          expect(getStorybookVersionToInstall(tree)).toBe(expected);
+        }
+      );
 
       it('should fall through to the latest install constant when an unsupported version is installed', () => {
         const tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
@@ -247,7 +268,7 @@ describe('testing utilities', () => {
         );
         const version = getStorybookVersionToInstall(tree);
         // v7 is below the floor; no version map entry — fall through to latest.
-        expect(version).toBe('^10.6.2');
+        expect(version).toBe('^11.0.2');
       });
 
       it('should return the v9 install constant when v9 is installed via dependencies', () => {

@@ -9,11 +9,13 @@ import {
   ConfigurationResult,
   createProjectConfigurationsWithPlugins,
 } from './project-configuration-utils';
+import { CreateNodesHandoff } from '../plugins/create-nodes-handoff';
 import type {
   LoadedNxPlugin,
   LoadedNxPluginWith,
 } from '../plugins/loaded-nx-plugin';
 import type { PluginGlobs } from '../../native';
+import type { HookCallOptions } from '../plugins/isolation/plugin-lifecycle-manager';
 import {
   getNxWorkspaceFilesFromContext,
   globPluginFilesWithWorkspaceContext,
@@ -22,6 +24,7 @@ import { join } from 'path';
 import {
   getOnlyDefaultPlugins,
   getPluginsSeparated,
+  offerDefaultPluginsCreateNodes,
   SeparatedPlugins,
 } from '../plugins/get-plugins';
 
@@ -72,7 +75,8 @@ export async function retrieveWorkspaceFiles(
 export async function retrieveProjectConfigurations(
   separatedPlugins: SeparatedPlugins,
   workspaceRoot: string,
-  nxJson: NxJsonConfiguration
+  nxJson: NxJsonConfiguration,
+  hookOptions?: HookCallOptions
 ): Promise<ConfigurationResult> {
   const specifiedWithCreateNodes =
     separatedPlugins.specifiedPlugins.filter(hasCreateNodes);
@@ -84,18 +88,28 @@ export async function retrieveProjectConfigurations(
     globPluginFiles(workspaceRoot, defaultWithCreateNodes),
   ]);
 
-  return createProjectConfigurationsWithPlugins(
-    workspaceRoot,
-    nxJson,
-    {
-      specifiedPluginFiles: specifiedPluginFiles ?? [],
-      defaultPluginFiles: defaultPluginFiles ?? [],
-    },
-    {
-      specifiedPlugins: specifiedWithCreateNodes,
-      defaultPlugins: defaultWithCreateNodes,
-    }
-  );
+  const handoff = separatedPlugins.defaultPluginsCreateNodes;
+  try {
+    return await createProjectConfigurationsWithPlugins(
+      workspaceRoot,
+      nxJson,
+      {
+        specifiedPluginFiles: specifiedPluginFiles ?? [],
+        defaultPluginFiles: defaultPluginFiles ?? [],
+      },
+      {
+        specifiedPlugins: specifiedWithCreateNodes,
+        defaultPlugins: defaultWithCreateNodes,
+      },
+      {
+        standalone: hookOptions?.standalone,
+        // A standalone run is not a graph build, so it takes no sessions.
+        takeFrom: hookOptions?.standalone ? undefined : handoff,
+      }
+    );
+  } finally {
+    handoff?.release();
+  }
 }
 
 export async function retrieveProjectConfigurationsWithAngularProjects(
@@ -120,12 +134,13 @@ export async function retrieveProjectConfigurationsWithAngularProjects(
     workspaceRoot
   );
 
-  const res = await retrieveProjectConfigurations(
+  // No graph build follows, so createNodes must not leave a session open.
+  return retrieveProjectConfigurations(
     separatedPlugins,
     workspaceRoot,
-    nxJson
+    nxJson,
+    { standalone: true }
   );
-  return res;
 }
 
 export async function retrieveProjectConfigurationPaths(
@@ -142,8 +157,14 @@ const projectsWithoutPluginCache = new Map<
 >();
 
 // TODO: This function is called way too often, it should be optimized without this cache
+/**
+ * @param holdForGraphBuild The caller is loading plugins, which a graph build
+ *   may follow. The default plugins' createNodes calls are offered to it as
+ *   its own, sessions included, instead of the build running them again.
+ */
 export async function retrieveProjectConfigurationsWithoutPluginInference(
-  root: string
+  root: string,
+  { holdForGraphBuild = false }: { holdForGraphBuild?: boolean } = {}
 ): Promise<Record<string, ProjectConfiguration>> {
   const nxJson = readNxJson(root);
   const defaultPlugins = await getOnlyDefaultPlugins(); // only load default plugins
@@ -157,18 +178,29 @@ export async function retrieveProjectConfigurationsWithoutPluginInference(
   }
 
   const projectFiles = await globPluginFiles(root, pluginsWithCreateNodes);
-  const { projects } = await createProjectConfigurationsWithPlugins(
-    root,
-    nxJson,
-    {
-      specifiedPluginFiles: [],
-      defaultPluginFiles: projectFiles,
-    },
-    {
-      specifiedPlugins: [],
-      defaultPlugins: pluginsWithCreateNodes,
-    }
-  );
+  const handoff = holdForGraphBuild ? new CreateNodesHandoff() : undefined;
+  let projects: Record<string, ProjectConfiguration>;
+  try {
+    ({ projects } = await createProjectConfigurationsWithPlugins(
+      root,
+      nxJson,
+      {
+        specifiedPluginFiles: [],
+        defaultPluginFiles: projectFiles,
+      },
+      {
+        specifiedPlugins: [],
+        defaultPlugins: pluginsWithCreateNodes,
+      },
+      handoff ? { holdFor: handoff } : { standalone: true }
+    ));
+  } catch (e) {
+    handoff?.release();
+    throw e;
+  }
+  if (handoff) {
+    offerDefaultPluginsCreateNodes(handoff);
+  }
 
   projectsWithoutPluginCache.set(cacheKey, projects);
 

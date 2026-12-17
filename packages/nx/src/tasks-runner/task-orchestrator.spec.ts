@@ -2097,6 +2097,40 @@ describe('TaskOrchestrator', () => {
         ).toBe(fullTaskGraph);
       }
     );
+
+    it.each([
+      [
+        'the initiating continuous task of a run-one',
+        'app',
+        'app:serve',
+        false,
+      ],
+      ['a continuous dependency of a run-one', 'e2e', 'e2e:e2e', true],
+      ['a continuous task in a run-many', null, 'app:serve', true],
+    ])(
+      'should set disablePseudoTerminal for %s with the TUI off',
+      async (_, initiatingProject, initiatingTaskId, expected) => {
+        vi.stubEnv('NX_NATIVE_COMMAND_RUNNER', 'true');
+        const serve = {
+          id: 'app:serve',
+          target: { project: 'app', target: 'serve' },
+          continuous: true,
+        } as Task;
+        const orchestrator: any = Object.create(TaskOrchestrator.prototype);
+        orchestrator.tuiEnabled = false;
+        orchestrator.initiatingProject = initiatingProject;
+        orchestrator.initiatingTasks = [{ id: initiatingTaskId }];
+        orchestrator.fullTaskGraph = fullTaskGraph;
+        orchestrator.forkedProcessTaskRunner = { forkProcess: vi.fn() };
+
+        await orchestrator.runTaskInForkedProcess(serve, {}, false, '', true);
+
+        expect(
+          orchestrator.forkedProcessTaskRunner.forkProcess.mock.calls[0][1]
+            .disablePseudoTerminal
+        ).toBe(expected);
+      }
+    );
   });
 
   describe('process listener lifecycle', () => {

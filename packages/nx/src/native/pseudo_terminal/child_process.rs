@@ -21,7 +21,7 @@ pub struct ChildProcess {
     parser: Arc<RwLock<TerminalParser>>,
     pid: i32,
     process_killer: ProcessKiller,
-    message_receiver: Receiver<PtyOutput>,
+    pub(crate) message_receiver: Receiver<PtyOutput>,
     pub(crate) wait_receiver: Receiver<String>,
     thread_handles: Vec<Sender<()>>,
     writer_arc: Arc<Mutex<Box<dyn Write + Send>>>,
@@ -51,7 +51,7 @@ impl ChildProcess {
     }
 
     #[napi]
-    pub fn get_pty_handles(&mut self) -> External<(ParserArc, WriterArc, MasterArc)> {
+    pub fn get_pty_handles(&self) -> External<(ParserArc, WriterArc, MasterArc)> {
         External::new((
             self.parser.clone(),
             self.writer_arc.clone(),
@@ -65,7 +65,7 @@ impl ChildProcess {
     }
 
     #[napi(ts_args_type = "signal?: NodeJS.Signals | number")]
-    pub fn kill(&mut self, signal: Option<Either<String, i32>>) -> anyhow::Result<()> {
+    pub fn kill(&self, signal: Option<Either<String, i32>>) -> anyhow::Result<()> {
         let signal_str = normalize_signal(signal.as_ref());
         self.process_killer.kill(signal_str);
         Ok(())
@@ -73,7 +73,7 @@ impl ChildProcess {
 
     #[napi]
     pub fn on_exit(
-        &mut self,
+        &self,
         #[napi(ts_arg_type = "(message: string) => void")] callback: ThreadsafeFunction<
             String,
             Unknown<'static>,

@@ -26,6 +26,15 @@ export function getExternalNodes(
 }
 
 /**
+ * The version a lockfile locks `packageName@range` to, when the package
+ * manager locks a range to one version for the whole workspace.
+ */
+export type LockedVersionResolver = (
+  packageName: string,
+  range: string
+) => string | undefined;
+
+/**
  * Prune project graph's external nodes and their dependencies
  * based on the pruned package.json
  */
@@ -33,7 +42,8 @@ export function pruneProjectGraph(
   graph: ProjectGraph,
   prunedPackageJson: PackageJson,
   workspaceRootPath: string = workspaceRoot,
-  packageManager?: PackageManager
+  packageManager?: PackageManager,
+  resolveLockedVersion?: LockedVersionResolver
 ): ProjectGraph {
   const builder = new ProjectGraphBuilder();
   const workspacePackages = getWorkspacePackagesFromGraph(graph);
@@ -42,7 +52,8 @@ export function pruneProjectGraph(
     graph,
     workspacePackages,
     workspaceRootPath,
-    packageManager
+    packageManager,
+    resolveLockedVersion
   );
 
   addNodesAndDependencies(
@@ -80,7 +91,8 @@ function normalizeDependencies(
   graph: ProjectGraph,
   workspacePackages: Map<string, ProjectGraphProjectNode>,
   workspaceRootPath: string,
-  packageManager?: PackageManager
+  packageManager?: PackageManager,
+  resolveLockedVersion?: LockedVersionResolver
 ): {
   combinedDependencies: Record<string, string>;
   localPathNodes: ProjectGraphExternalNode[];
@@ -131,11 +143,18 @@ function normalizeDependencies(
         return;
       }
       // otherwise we need to find the correct version
-      const node = findNodeMatchingVersion(
-        graph,
+      const lockedVersion = resolveLockedVersion?.(
         packageName,
         resolvedVersionRange
       );
+      const node =
+        (lockedVersion &&
+          Object.values(externalNodes).find(
+            (n) =>
+              n.data.packageName === packageName &&
+              n.data.version === lockedVersion
+          )) ||
+        findNodeMatchingVersion(graph, packageName, resolvedVersionRange);
       // A file:/link: local-path dependency (e.g. a vendored tarball) records a
       // path where a version would go, so the version-based lookups above never
       // match it; findLocalPathNode matches it on that path instead (pnpm-only,

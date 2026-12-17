@@ -510,7 +510,7 @@ and ask what differs.
 stop each one before moving to the next issue unless it holds something you still need.
 
 ```bash
-.claude/tools/sandbox stop <id>
+tools/review-sandbox/sandbox stop <id>
 ```
 
 ## 8. Priority (proposal)

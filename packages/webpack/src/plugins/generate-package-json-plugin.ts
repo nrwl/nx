@@ -12,6 +12,7 @@ import {
   serializeJson,
 } from '@nx/devkit';
 import { readRuntimeDependencies } from '@nx/js/internal';
+import { resolve } from 'path';
 
 const pluginName = 'GeneratePackageJsonPlugin';
 
@@ -47,7 +48,8 @@ export class GeneratePackageJsonPlugin implements WebpackPluginInstance {
 
           const importHelpers =
             this.options.tsConfig !== null &&
-            !!readTsConfig(this.options.tsConfig).options.importHelpers;
+            !!readTsConfig(resolve(this.options.root, this.options.tsConfig))
+              .options.importHelpers;
           const shouldAddHelperDependency =
             importHelpers &&
             helperDependencies.every(

@@ -32,7 +32,7 @@ const payload = {
     dependencies: {},
     continuousDependencies: {},
   },
-  perTaskEnvs: {},
+  taskEnvs: { envs: [], envIndexByTask: {} },
   cwd: '/',
 };
 

@@ -862,11 +862,8 @@ export async function convertToRspack(
   if (!schema.skipInstall) {
     const { webpackMergeVersion, tsNodeVersion } = versions(tree);
     acknowledgeAngularBuildScripts(tree);
-    // @nx/angular-rspack-compiler's install script patches `@angular/build`
-    // versions below 20.2.0, so it has to run. core-js only prints a funding
-    // message.
+    // core-js only prints a funding message.
     acknowledgeBuildScripts(tree, detectPackageManager(tree.root), {
-      '@nx/angular-rspack-compiler': true,
       'core-js': false,
     });
     const installTask = addDependenciesToPackageJson(

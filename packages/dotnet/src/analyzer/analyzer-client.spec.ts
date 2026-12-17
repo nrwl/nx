@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { existsSync } from 'node:fs';
 import {
   ANALYZER_CANCELLED_MESSAGE,
   analyzeProjects,
@@ -61,6 +62,7 @@ describe('analyzeProjects', () => {
     vi.clearAllMocks();
     mocks.hashWithWorkspaceContext.mockImplementation(async () => 'files-hash');
     mocks.pluginCacheGet.mockReturnValue(undefined);
+    vi.mocked(existsSync).mockImplementation(() => true);
     delete process.env.NX_DOTNET_PROJECT_GRAPH_TIMEOUT;
   });
 
@@ -285,6 +287,57 @@ describe('analyzeProjects', () => {
 
       await expect(analyzeProjects(['a/a.csproj'])).resolves.toEqual(result);
       expect(mocks.safeSpawn).not.toHaveBeenCalled();
+    });
+
+    describe('restore markers', () => {
+      const assets = '/ws/a/obj/project.assets.json';
+      let restoredOnDisk: boolean;
+      const analysis = (restoredWhenEvaluated: boolean) => ({
+        nodesByFile: {},
+        referencesByRoot: {},
+        evaluationInputs: ['a/a.csproj'],
+        restoreMarkers: [{ path: assets, restored: restoredWhenEvaluated }],
+      });
+      const runAnalyzer = async (
+        output: object,
+        beforeExit: () => void = () => {}
+      ) => {
+        const child = fakeChild();
+        mocks.safeSpawn.mockReturnValue(child);
+        const promise = analyzeProjects(['a/a.csproj']);
+        await new Promise(setImmediate);
+        child.stdout.emit('data', JSON.stringify(output));
+        beforeExit();
+        child.emit('close', 0);
+        return promise;
+      };
+
+      beforeEach(() => {
+        restoredOnDisk = false;
+        vi.mocked(existsSync).mockImplementation(
+          (path) => path !== assets || restoredOnDisk
+        );
+      });
+
+      it('should rerun the analyzer once a project it analyzed unrestored is restored', async () => {
+        await runAnalyzer(analysis(false));
+        await analyzeProjects(['a/a.csproj']);
+        expect(mocks.safeSpawn).toHaveBeenCalledTimes(1);
+
+        restoredOnDisk = true;
+        await runAnalyzer(analysis(true));
+        await analyzeProjects(['a/a.csproj']);
+        expect(mocks.safeSpawn).toHaveBeenCalledTimes(2);
+      });
+
+      it('should rerun the analyzer when restore finished after the project was evaluated', async () => {
+        await runAnalyzer(analysis(false), () => {
+          restoredOnDisk = true;
+        });
+
+        await runAnalyzer(analysis(true));
+        expect(mocks.safeSpawn).toHaveBeenCalledTimes(2);
+      });
     });
 
     it('should rerun the analyzer when an evaluation input changed', async () => {

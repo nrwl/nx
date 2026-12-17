@@ -81,8 +81,6 @@ describe('convert-to-rspack', () => {
     expect(pnpmWorkspace).toMatch(/['"]?msgpackr-extract['"]?: false/);
     expect(pnpmWorkspace).toMatch(/['"]@parcel\/watcher['"]: false/);
     expect(pnpmWorkspace).toMatch(/['"]?core-js['"]?: false/);
-    // Patches `@angular/build` below 20.2.0, so it has to run.
-    expect(pnpmWorkspace).toMatch(/['"]@nx\/angular-rspack-compiler['"]: true/);
   });
 
   it('should convert a basic angular webpack application to rspack', async () => {

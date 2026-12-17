@@ -10,6 +10,7 @@ import {
   ExternalNode,
   ExternalObject,
   Project,
+  projectGraphForHashing,
   Target,
   ProjectGraph as RustProjectGraph,
   transferProjectGraph,
@@ -24,16 +25,52 @@ const transferred = new WeakMap<
   ExternalObject<RustProjectGraph>
 >();
 
-/** The graph copied into Rust, once per graph. */
+type DaemonGraphHandle = Parameters<typeof projectGraphForHashing>[0];
+
+/** Graphs the native daemon client received, which Rust already holds. */
+const fromDaemon = new WeakMap<ProjectGraph, DaemonGraphHandle>();
+
+export function adoptDaemonProjectGraph(
+  graph: ProjectGraph,
+  handle: DaemonGraphHandle
+): void {
+  fromDaemon.set(graph, handle);
+}
+
+/**
+ * The graph in Rust, once per graph: built from the native daemon client's
+ * copy when it has one, else copied from JS.
+ */
 export function transformProjectGraphForRust(
   graph: ProjectGraph
 ): ExternalObject<RustProjectGraph> {
   let ref = transferred.get(graph);
   if (!ref) {
-    ref = transferProjectGraph(toRustProjectGraph(graph));
+    const handle = fromDaemon.get(graph);
+    ref = handle
+      ? projectGraphForHashing(handle, executorProjects(graph))
+      : transferProjectGraph(toRustProjectGraph(graph));
     transferred.set(graph, ref);
   }
   return ref;
+}
+
+/** The project each local executor package loads from, by package name. */
+function executorProjects(
+  graph: ProjectGraph,
+  root = workspaceRoot
+): Record<string, string> {
+  const findExecutorProject = createExecutorProjectFinder(graph, root);
+  const projects: Record<string, string> = {};
+  for (const node of Object.values(graph.nodes)) {
+    for (const { executor } of Object.values(node.data.targets ?? {})) {
+      const project = findExecutorProject(executor);
+      if (project) {
+        projects[executor!.split(':')[0]] = project;
+      }
+    }
+  }
+  return projects;
 }
 
 /** Per graph like `transferred`: `nx release` runs the locators once per commit. */

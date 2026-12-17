@@ -9,7 +9,7 @@
   "devDependencies": {
     "@nx/js": "link:../../../packages/js",
     "nx": "link:../../../packages/nx",
-    "oxfmt": "^0.60.0",
+    "oxfmt": "^0.72.0",
     "typescript": "~6.0.3"
   },
   "nx": {

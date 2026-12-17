@@ -36,7 +36,8 @@ export function convertNxExecutor(executor: Executor) {
             await retrieveProjectConfigurations(
               separatedPlugins,
               builderContext.workspaceRoot,
-              nxJsonConfiguration
+              nxJsonConfiguration,
+              { standalone: true }
             )
           ).projects
         ),

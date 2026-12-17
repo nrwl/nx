@@ -32,6 +32,7 @@ export {
   hashDaemonClientEnv,
   readLockFileSnapshot,
   resolveStartupHost,
+  validateOptsAgainstSchema,
 } from 'nx/src/devkit-internals';
 
 // Formatter detection and setup. `@nx/js` needs these to write and detect a
@@ -100,6 +101,7 @@ export { addPlugin } from './src/utils/add-plugin';
 export {
   getDeclaredPackageVersion,
   getInstalledPackageVersion,
+  getInstalledPackageVersionFromGraph,
   getInstalledPackageVersionFromTree,
 } from './src/utils/installed-version';
 export {
@@ -200,10 +202,12 @@ export {
   // side — an editor auto-import can silently pick the wrong one.
   type FileChange,
   type FileDataDependency,
+  FileLock,
   type FileMapCache,
   type FinalConfigForProject,
   FsTree,
   type GeneratorInformation,
+  IS_WASM,
   type InputDefinition,
   type JsonInput,
   LARGE_BUFFER,
@@ -278,7 +282,6 @@ export {
   findMatchingTargetNames,
   findProjectForPath,
   findProjectsNpmDependencies,
-  flattenApiDiagnosticMessage,
   flushChanges,
   forceRegisterEsmLoader,
   generatePrunedDeployOutput,
@@ -345,6 +348,7 @@ export {
   normalizeDependencyConfigProjects,
   normalizeTargetDependencyWithStringProjects,
   nxVersion,
+  openUserLock,
   orange,
   parseExecutor,
   parseTsConfigContent,

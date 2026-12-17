@@ -203,7 +203,14 @@ mod tests {
         // Stamped past every file's mtime so the unmodified entries are eligible
         // for reuse; without a stamp an archive is treated as entirely
         // untrustworthy. See `should_rehash_entries_read_during_the_gather_window`.
-        .with_gathered_at(get_mod_time(&temp.child("test.txt").metadata().unwrap()) + 1);
+        .with_gathered_at(
+            ["test.txt", "foo.txt", "bar.txt"]
+                .map(|f| get_mod_time(&temp.child(f).metadata().unwrap()))
+                .into_iter()
+                .max()
+                .unwrap()
+                + 1,
+        );
 
         let archived_files = FilesArchive::from_hashes(&archived_files).unwrap();
         let hashed_files =

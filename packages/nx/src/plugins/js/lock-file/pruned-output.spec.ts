@@ -209,15 +209,25 @@ describe('getPrunedPnpmInstallSettingsYaml', () => {
     });
   });
 
-  // These only affect resolving or rewriting a fresh lockfile, which a pruned
-  // output's `--frozen-lockfile` install never does.
-  it('does not carry trustPolicyExcludePrune, minimumReleaseAgeExcludePrune, or blockExoticSubdeps', () => {
+  it('carries blockExoticSubdeps, including an explicit false', () => {
+    mockPnpmVersion('12.23.0');
+    writeRootWorkspaceYaml('blockExoticSubdeps: false\n');
+
+    const { load } = require('@zkochan/js-yaml');
+    expect(load(getPrunedPnpmInstallSettingsYaml(tempDir))).toEqual({
+      packages: [],
+      blockExoticSubdeps: false,
+    });
+  });
+
+  // These only affect rewriting a fresh lockfile, which a pruned output's
+  // `--frozen-lockfile` install never does.
+  it('does not carry trustPolicyExcludePrune or minimumReleaseAgeExcludePrune', () => {
     mockPnpmVersion('11.2.2');
     writeRootWorkspaceYaml(
       [
         'trustPolicyExcludePrune: true',
         'minimumReleaseAgeExcludePrune: true',
-        'blockExoticSubdeps: true',
         '',
       ].join('\n')
     );

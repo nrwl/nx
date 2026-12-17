@@ -41,7 +41,6 @@ import {
   versions,
 } from '../../utils/versions';
 import { assertSupportedVitestVersion } from '../../utils/assert-supported-vitest-version';
-import { clean, coerce, major } from 'semver';
 import type {
   ExportAssignment,
   Expression,
@@ -130,8 +129,8 @@ export async function configurationGeneratorInternal(
 
   tasks.push(await jsInitGenerator(tree, { ...schema, skipFormat: true }));
 
-  // Written before init so version selection sees it: analog peers vitest 4,
-  // and init is what picks the vitest version.
+  // Written before init, whose vitest version selection reads the declared
+  // Analog version.
   if (uiFramework === 'angular' && !schema.skipPackageJson) {
     // If only one Analog package is present, install its companion on the
     // same release channel, including workspaces opted into a v3 prerelease.
@@ -177,54 +176,18 @@ export async function configurationGeneratorInternal(
 
       const setupFile = joinPathFragments(root, relativeTestSetupPath);
       if (!tree.exists(setupFile)) {
-        const angularMajorVersion = getAngularMajorVersion(tree);
         const zoneless =
           schema.zoneless ?? isZonelessProject(tree, schema.project);
 
-        if (angularMajorVersion >= 21) {
-          tree.write(
-            setupFile,
-            `import '@angular/compiler';
+        tree.write(
+          setupFile,
+          `import '@angular/compiler';
 import '@analogjs/vitest-angular/setup-snapshots';
 import { setupTestBed } from '@analogjs/vitest-angular/setup-testbed';
 
 setupTestBed(${zoneless ? '' : '{ zoneless: false }'});
 `
-          );
-        } else if (angularMajorVersion === 20) {
-          tree.write(
-            setupFile,
-            `import '@angular/compiler';
-import '@analogjs/vitest-angular/${zoneless ? 'setup-snapshots' : 'setup-zone'}';
-import {
-  BrowserTestingModule,
-  platformBrowserTesting,
-} from '@angular/platform-browser/testing';
-import { getTestBed } from '@angular/core/testing';
-
-getTestBed().initTestEnvironment(
-  BrowserTestingModule,
-  platformBrowserTesting(),
-);
-`
-          );
-        } else {
-          tree.write(
-            setupFile,
-            `import '@analogjs/vitest-angular/${zoneless ? 'setup-snapshots' : 'setup-zone'}';
-import {
-  BrowserDynamicTestingModule,
-  platformBrowserDynamicTesting,
-} from '@angular/platform-browser-dynamic/testing';
-import { getTestBed } from '@angular/core/testing';
-
-getTestBed().initTestEnvironment(
-  BrowserDynamicTestingModule,
-  platformBrowserDynamicTesting(),
-);
-`
-          );
-        }
+        );
       }
 
       createOrEditViteConfig(
@@ -607,28 +570,6 @@ function tryFindSetupFile(tree: Tree, projectRoot: string) {
   if (tree.exists(joinPathFragments(projectRoot, setupFile))) {
     return setupFile;
   }
-}
-
-function getAngularMajorVersion(tree: Tree): number {
-  const angularVersion = getDependencyVersionFromPackageJson(
-    tree,
-    '@angular/core'
-  );
-
-  if (!angularVersion) {
-    // assume the latest version will be installed
-    return 21;
-  }
-
-  const cleanedAngularVersion =
-    clean(angularVersion) ?? coerce(angularVersion)?.version;
-
-  if (typeof cleanedAngularVersion !== 'string') {
-    // assume the latest version will be installed
-    return 21;
-  }
-
-  return major(cleanedAngularVersion);
 }
 
 function isZonelessProject(tree: Tree, projectName: string): boolean {

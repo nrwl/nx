@@ -1,10 +1,8 @@
 import { spawn } from 'child_process';
-import {
-  ChangedFile,
-  daemonClient,
-  WatcherFailedError,
-} from '../../daemon/client/client';
-import { VersionMismatchError } from '../../daemon/client/daemon-socket-messenger';
+import { WatcherFailedError } from '../../daemon/client/ts-client';
+import { daemonClient } from '../../daemon/client';
+import type { ChangedFile } from '../../daemon/message-types/messages';
+import { DaemonMismatchError } from '../../daemon/client/daemon-socket-messenger';
 import { normalizeWatchGlobs } from '../../daemon/server/file-watching/glob-filter';
 import { output } from '../../utils/output';
 import { isErrorLike } from '../../utils/is-error-like';
@@ -285,9 +283,9 @@ export async function watch(args: WatchArguments) {
           bodyLines: ['Please restart your watch command.'],
         });
         process.exit(1);
-      } else if (err instanceof VersionMismatchError) {
+      } else if (err instanceof DaemonMismatchError) {
         output.error({
-          title: 'Nx version changed. Please restart your command.',
+          title: err.message,
         });
         process.exit(1);
       } else if (err instanceof WatcherFailedError) {

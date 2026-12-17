@@ -17,7 +17,7 @@ use rayon::prelude::*;
 use xxhash_rust::xxh3;
 
 use super::disk_expansion::{
-    FilesExpansion, PathIndex, Source, expand_globs, parse_group, scope_roots,
+    FilesExpansion, NOTHING_TRACKED, PathIndex, Source, expand_globs, parse_group, scope_roots,
 };
 use crate::native::types::FileData;
 use crate::native::workspace::ignored_index::{IgnoredIndex, RunStage};
@@ -118,16 +118,15 @@ pub(crate) fn collect_ignored_file_paths(
     Ok(expand_globs(globs, project_roots, source)?.files)
 }
 
-#[napi]
 /// The files an `includeIgnored` fileset group matches on disk, sorted.
 /// Given the workspace's project roots, an entry skips projects nested below
 /// the one it reads from, as hashing does.
 pub fn expand_files_input(
-    workspace_root: String,
-    globs: Vec<String>,
+    workspace_root: &Path,
+    globs: &[String],
     project_roots: Option<Vec<String>>,
+    index: &IgnoredIndex,
 ) -> Result<Vec<String>> {
-    let workspace_root = Path::new(&workspace_root);
     let roots = match project_roots {
         Some(all) => {
             let all: BTreeSet<String> = all
@@ -135,11 +134,15 @@ pub fn expand_files_input(
                 .map(|root| root.trim_end_matches('/').to_string())
                 .filter(|root| !root.is_empty() && root != ".")
                 .collect();
-            scope_roots(&parse_group(&globs)?.0, &all)
+            scope_roots(&parse_group(globs)?.0, &all)
         }
         None => Vec::new(),
     };
-    collect_ignored_file_paths(&globs, &roots, &Source::fileset_from_disk(workspace_root))
+    collect_ignored_file_paths(
+        globs,
+        &roots,
+        &index.disk_source(workspace_root, NOTHING_TRACKED),
+    )
 }
 
 #[cfg(test)]

@@ -38,7 +38,7 @@
     "unit-test": {
       "implementation": "./dist/src/executors/unit-test/unit-test.impl",
       "schema": "./dist/src/executors/unit-test/schema.json",
-      "description": "Run application unit tests. _Note: this is only supported in Angular versions >= 21.0.0_."
+      "description": "Run application unit tests."
     }
   },
   "builders": {

@@ -12,13 +12,23 @@ use std::sync::{Arc, OnceLock};
 
 use crate::native::project_graph::types::ProjectGraph;
 use crate::native::project_graph::utils::{create_project_root_mappings, find_project_for_path};
-use crate::native::tasks::hashers::OnceCache;
+use crate::native::tasks::hashers::{OnceCache, file_kind};
 use crate::native::tasks::types::JsonFileSetInput;
 use crate::native::utils::command::create_command;
 use crate::native::utils::json_diff::{MODIFIED, Ordered, json_changes, parse_ordered};
 use crate::native::utils::path::normalize_js_path;
+use crate::native::workspace::types::ProjectFiles;
 
 const ROOT_TSCONFIG_FILES: [&str; 2] = ["tsconfig.base.json", "tsconfig.json"];
+
+/// How git saw a changed file between the two ends of the diff.
+#[napi(string_enum = "lowercase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangedFileStatus {
+    Added,
+    Modified,
+    Deleted,
+}
 
 /// Where a changed file's two versions are read: `base` from git, `head` from
 /// git or, unset, the working tree.
@@ -37,6 +47,16 @@ pub(crate) struct ChangedContents<'a> {
     selective: bool,
     json: OnceCache<Option<Vec<Vec<String>>>>,
     ts_config: OnceLock<TsConfigTouch>,
+    /// Each project's files in Nx's file map, the lists the folder-state
+    /// hash reads. Unset when the caller has none, and then any change
+    /// counts as moving its folder's state.
+    project_files: Option<&'a ProjectFiles>,
+    /// Per project, per folder, the names of the files directly in it, by kind.
+    folders: OnceCache<HashMap<String, HashMap<String, HashSet<String>>>>,
+    changed: OnceLock<HashSet<String>>,
+    /// Whether each changed file was added, edited or deleted, when the diff
+    /// says. Unset for `--files` and `--stdin`, which name files only.
+    statuses: Option<&'a HashMap<String, ChangedFileStatus>>,
 }
 
 /// Which `TsConfiguration` instructions a root tsconfig change reaches.
@@ -62,6 +82,10 @@ impl Default for ChangedContents<'_> {
             selective: false,
             json: OnceCache::new(),
             ts_config: OnceLock::new(),
+            project_files: None,
+            folders: OnceCache::new(),
+            changed: OnceLock::new(),
+            statuses: None,
         }
     }
 }
@@ -72,6 +96,7 @@ impl<'a> ChangedContents<'a> {
         workspace_root: &'a str,
         revisions: Option<&'a FileRevisions>,
         changed_files: &'a [String],
+        project_files: Option<&'a ProjectFiles>,
         selective: bool,
     ) -> Self {
         Self {
@@ -84,7 +109,97 @@ impl<'a> ChangedContents<'a> {
             selective,
             json: OnceCache::new(),
             ts_config: OnceLock::new(),
+            project_files,
+            folders: OnceCache::new(),
+            changed: OnceLock::new(),
+            statuses: None,
         }
+    }
+
+    /// The diff's status for each changed file, keyed by its path as listed.
+    pub(crate) fn with_statuses(
+        mut self,
+        statuses: Option<&'a HashMap<String, ChangedFileStatus>>,
+    ) -> Self {
+        self.statuses = statuses;
+        self
+    }
+
+    /// Whether the change to `file` can move its folder's state, the kinds of
+    /// files the folder holds. An edit never does. An added file does when
+    /// every file of its kind in the folder was added: the kind is new. A
+    /// deleted one when no file of its kind is left. Without a status, a file
+    /// still there counts when every file of its kind changed, so an edit to
+    /// the only file of its kind counts too. Folders are read from `owner`'s
+    /// files in the file map, as the hash reads them, never from disk.
+    pub(crate) fn moves_folder_state(&self, owner: &str, file: &str) -> bool {
+        let Some(project_files) = self.project_files else {
+            return true;
+        };
+        let Ok(folders) = self.folders.get_or_try_init(owner.to_string(), || {
+            let mut folders: HashMap<String, HashMap<String, HashSet<String>>> = HashMap::new();
+            for data in project_files.get(owner).into_iter().flatten() {
+                let (folder, name) = data.file.rsplit_once('/').unwrap_or(("", &data.file));
+                folders
+                    .entry(folder.to_string())
+                    .or_default()
+                    .entry(file_kind(name).to_string())
+                    .or_default()
+                    .insert(name.to_string());
+            }
+            Ok::<_, Infallible>(folders)
+        });
+        let (folder, name) = file.rsplit_once('/').unwrap_or(("", file));
+        let status = self
+            .statuses
+            .and_then(|statuses| statuses.get(file))
+            .copied();
+        if status == Some(ChangedFileStatus::Modified) {
+            return false;
+        }
+        let Some(names) = folders
+            .get(folder)
+            .and_then(|kinds| kinds.get(file_kind(name)))
+        else {
+            return true;
+        };
+        let path = |other: &String| {
+            if folder.is_empty() {
+                other.clone()
+            } else {
+                format!("{folder}/{other}")
+            }
+        };
+        let status_of = |other: &String| {
+            self.statuses
+                .and_then(|statuses| statuses.get(&path(other)))
+                .copied()
+        };
+        match status {
+            // The file map may still list deleted files: only what is left counts.
+            Some(ChangedFileStatus::Deleted) => {
+                return names
+                    .iter()
+                    .all(|other| status_of(other) == Some(ChangedFileStatus::Deleted));
+            }
+            Some(ChangedFileStatus::Added) => {
+                return names.contains(name)
+                    && names
+                        .iter()
+                        .all(|other| status_of(other) == Some(ChangedFileStatus::Added));
+            }
+            _ => {}
+        }
+        if !names.contains(name) {
+            return false;
+        }
+        let changed = self.changed.get_or_init(|| {
+            self.changed_files
+                .iter()
+                .map(|file| normalize_js_path(file))
+                .collect()
+        });
+        names.iter().all(|other| changed.contains(&path(other)))
     }
 
     /// Whether `file`, read through `json`'s field filters, can hash differently.
@@ -484,7 +599,7 @@ mod tests {
             head: head.map(String::from),
         };
         let graph = graph_of_roots(&[]);
-        ChangedContents::new(&graph, root, Some(&revisions), &[], false)
+        ChangedContents::new(&graph, root, Some(&revisions), &[], None, false)
             .json_file_changed("package.json", &version_only())
     }
 

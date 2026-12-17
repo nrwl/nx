@@ -123,15 +123,29 @@ pub(super) struct ListingCounts {
 }
 
 impl DiskListing {
-    /// One walk of `roots`. Each of `tracked` the walk does not find is kept
-    /// too: an exact read the file map vouches for may be absent on disk.
+    /// A walk that skips nothing, for tests.
+    #[cfg(test)]
     pub(crate) fn walk(
         workspace_root: &Path,
         roots: HashSet<&str>,
         tracked: HashSet<&str>,
     ) -> Result<Self> {
-        let mut listing =
-            Self::walk_with_metadata(workspace_root, roots, |path| std::fs::metadata(path).ok())?;
+        Self::walk_skipping(workspace_root, roots, tracked, &[])
+    }
+
+    /// One walk of `roots`, not entering the ignored index's skipped
+    /// directories, so only `IgnoredIndex::listing` calls it. Each of
+    /// `tracked` the walk does not find is kept too: an exact read the file
+    /// map vouches for may be absent on disk.
+    pub(crate) fn walk_skipping(
+        workspace_root: &Path,
+        roots: HashSet<&str>,
+        tracked: HashSet<&str>,
+        skip: &[String],
+    ) -> Result<Self> {
+        let mut listing = Self::walk_with_metadata(workspace_root, roots, skip, |path| {
+            std::fs::metadata(path).ok()
+        })?;
         let mut extra: Vec<_> = tracked
             .into_iter()
             .filter(|path| exact(&listing, path).is_none())
@@ -163,6 +177,7 @@ impl DiskListing {
     fn walk_with_metadata(
         workspace_root: &Path,
         roots: HashSet<&str>,
+        skip: &[String],
         metadata: impl Fn(&Path) -> Option<Metadata> + Sync,
     ) -> Result<Self> {
         let timer = std::time::Instant::now();
@@ -219,7 +234,7 @@ impl DiskListing {
             let found = walk_disk(
                 &walks,
                 workspace_root,
-                &[],
+                skip,
                 rayon::current_num_threads(),
                 |entry| {
                     if !entry.exact {
@@ -352,9 +367,10 @@ impl DiskListing {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Source, expand_globs};
+    use super::super::{NOTHING_TRACKED, Source, expand_globs};
     use super::*;
     use crate::native::walker::disk_relative_path;
+    use crate::native::workspace::ignored_index::IgnoredIndex;
     use assert_fs::TempDir;
 
     #[cfg(unix)]
@@ -485,7 +501,7 @@ mod tests {
             let calls = AtomicUsize::new(0);
             let workers = AtomicUsize::new(0);
             let listing = pool.install(|| {
-                DiskListing::walk_with_metadata(workspace, roots, |path| {
+                DiskListing::walk_with_metadata(workspace, roots, &[], |path| {
                     calls.fetch_add(1, Relaxed);
                     workers.fetch_or(1 << rayon::current_thread_index().unwrap(), Relaxed);
                     std::thread::sleep(Duration::from_millis(1));
@@ -555,6 +571,33 @@ mod tests {
             );
         }
         assert_eq!(listing.cached_globs(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn one_listing_skips_a_configured_cache_but_reads_a_root_inside_it() -> Result<()> {
+        let temp = TempDir::new()?;
+        let workspace = temp.path();
+        for file in ["tmp/keep.txt", "tmp/nx-cache/h1/code"] {
+            std::fs::create_dir_all(workspace.join(file).parent().unwrap())?;
+            std::fs::write(workspace.join(file), "sample")?;
+        }
+        let skipped = ["tmp/nx-cache".to_string()];
+        let listing = DiskListing::walk_skipping(
+            workspace,
+            ["tmp", "tmp/nx-cache"].into_iter().collect(),
+            HashSet::new(),
+            &skipped,
+        )?;
+        let index = IgnoredIndex::new(None).skipping(&skipped);
+        let source = index.disk_source(workspace, NOTHING_TRACKED);
+        for (globs, expected) in [
+            (["tmp/**"], vec!["tmp/keep.txt"]),
+            (["tmp/nx-cache/**"], vec!["tmp/nx-cache/h1/code"]),
+        ] {
+            assert_eq!(listing.paths(&globs, &[], &|_| false)?.files, expected);
+            assert_eq!(expand_globs(&globs, &[], &source)?.files, expected);
+        }
         Ok(())
     }
 

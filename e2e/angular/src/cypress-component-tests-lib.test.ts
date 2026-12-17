@@ -1,6 +1,7 @@
 import {
   configureCypressComponentTesting,
   runCLI,
+  cypressTaskEnv,
   shouldRunCypressTests,
 } from '@nx/e2e-utils';
 import {
@@ -29,7 +30,9 @@ describe('Angular Cypress Component Tests - Lib', () => {
         `${usedInAppLibName}/cypress.config.ts`
       );
       expect(
-        runCLI(`component-test ${usedInAppLibName} ${componentTestArgs}`)
+        runCLI(`component-test ${usedInAppLibName} ${componentTestArgs}`, {
+          env: cypressTaskEnv(),
+        })
       ).toContain('All specs passed!');
     }
   }, 300_000);

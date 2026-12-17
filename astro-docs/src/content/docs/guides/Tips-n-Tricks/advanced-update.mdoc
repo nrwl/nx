@@ -220,6 +220,42 @@ A non-interactive `--agentic` run warns and continues without the agent, since t
 
 To save these settings across runs, set `agentic`, `validate`, and `finalValidation` in the [`migrate` section of `nx.json`](/docs/reference/nx-json#migrate).
 
+### Agent versions
+
+Nx doesn't start an agent whose release is below its minimum:
+
+| Agent              | `--agentic` value | Minimum release               |
+| ------------------ | ----------------- | ----------------------------- |
+| Claude Code        | `claude-code`     | 1.0.49                        |
+| OpenAI Codex       | `codex`           | 0.53.0                        |
+| OpenCode           | `opencode`        | 0.6.4                         |
+| OpenCode 2         | `opencode`        | 2.0.19 (stable releases only) |
+| GitHub Copilot CLI | `copilot`         | 1.0.76                        |
+| Antigravity CLI    | `antigravity`     | 1.5.0                         |
+| Grok Build         | `grok`            | 2.0.5                         |
+
+Once you enable the agentic flow, Nx runs the agent's binary with `--version` and reads the
+release from its output.
+When the release is below the minimum, Nx names both releases:
+
+```plaintext
+ NX   OpenCode could not be used.
+  - /usr/local/bin/opencode cannot be launched as OpenCode: OpenCode 0.0.55 is installed. nx needs OpenCode 0.6.4 or later; update OpenCode
+```
+
+Nx also skips a binary whose `--version` fails, exits with an error, prints nothing, or runs
+longer than 5 seconds.
+Other products install `copilot`, `codex`, and `grok` binaries.
+Nx skips one whose output doesn't name the agent, and lists it only when you asked for that
+agent or no agent can be used.
+After skipping a binary, Nx tries the next one with that name on your `PATH`, then any default
+install location Nx knows for that agent.
+
+When the output has no release Nx can read, Nx starts the agent anyway and prints a warning
+with the minimum release.
+OpenCode 1 and OpenCode 2 take different arguments, so Nx skips an OpenCode binary whose
+release it can't read.
+
 ### Continue or replace an agent-driven run
 
 The command Nx prints to continue a stopped run looks like this:

@@ -3,12 +3,12 @@ import {
   configureCypressComponentTesting,
   cleanupProject,
   createFile,
-  ensureCypressInstallation,
   newProject,
   runCLI,
   uniq,
   updateFile,
   updateJson,
+  cypressTaskEnv,
   shouldRunCypressTests,
 } from '@nx/e2e-utils';
 
@@ -23,7 +23,6 @@ describe('React Cypress Component Tests', () => {
       name: uniq('cy-react'),
       packages: ['@nx/react', '@nx/webpack', '@nx/jest', '@nx/cypress'],
     });
-    await ensureCypressInstallation();
 
     runCLI(
       `generate @nx/react:app apps/${appName} --bundler=webpack --no-interactive`
@@ -157,7 +156,9 @@ export default Input;
         `apps/${appName}/cypress.config.ts`
       );
       expect(
-        runCLI(`component-test ${appName} ${componentTestArgs}`)
+        runCLI(`component-test ${appName} ${componentTestArgs}`, {
+          env: cypressTaskEnv(),
+        })
       ).toContain('All specs passed!');
     }
   }, 300_000);
@@ -171,7 +172,9 @@ export default Input;
         `libs/${usedInAppLibName}/cypress.config.ts`
       );
       expect(
-        runCLI(`component-test ${usedInAppLibName} ${componentTestArgs}`)
+        runCLI(`component-test ${usedInAppLibName} ${componentTestArgs}`, {
+          env: cypressTaskEnv(),
+        })
       ).toContain('All specs passed!');
     }
   }, 300_000);
@@ -192,7 +195,9 @@ export default Input;
         `libs/${usedInAppLibName}/cypress.config.ts`
       );
       expect(
-        runCLI(`component-test ${usedInAppLibName} ${componentTestArgs}`)
+        runCLI(`component-test ${usedInAppLibName} ${componentTestArgs}`, {
+          env: cypressTaskEnv(),
+        })
       ).toContain('All specs passed!');
     }
   }, 300_000);
@@ -227,7 +232,9 @@ describe(Input.name, () => {
         `libs/${buildableLibName}/cypress.config.ts`
       );
       expect(
-        runCLI(`component-test ${buildableLibName} ${componentTestArgs}`)
+        runCLI(`component-test ${buildableLibName} ${componentTestArgs}`, {
+          env: cypressTaskEnv(),
+        })
       ).toContain('All specs passed!');
     }
   }, 300_000);
@@ -266,7 +273,9 @@ describe(Input.name, () => {
       const componentTestArgs = await configureCypressComponentTesting(
         `apps/${appName}/cypress.config.ts`
       );
-      const results = runCLI(`component-test ${appName} ${componentTestArgs}`);
+      const results = runCLI(`component-test ${appName} ${componentTestArgs}`, {
+        env: cypressTaskEnv(),
+      });
       expect(results).toContain('I am from the custom async Webpack config');
       expect(results).toContain('All specs passed!');
     }
@@ -297,9 +306,9 @@ export default MyComponent;`;
       `generate @nx/react:cypress-component-configuration --project=${viteLibName} --generate-tests --bundler=vite --build-target=${appName}:build`
     );
     if (await shouldRunCypressTests()) {
-      expect(runCLI(`component-test ${viteLibName}`)).toContain(
-        'All specs passed!'
-      );
+      expect(
+        runCLI(`component-test ${viteLibName}`, { env: cypressTaskEnv() })
+      ).toContain('All specs passed!');
     }
   });
 });

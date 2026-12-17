@@ -16,6 +16,11 @@ import {
   type DirRefusal,
   ensureOwnedPrivateDir,
 } from './owned-private-dir';
+import {
+  recordSharedDataRoot,
+  SHARED_SEGMENT,
+  type SharedDataKind,
+} from './shared-data-roots';
 import { generateWorkspaceId } from './workspace-id';
 import { workspaceRoot } from './workspace-root';
 
@@ -203,19 +208,6 @@ export function readCacheDirectoryProperty(root: string): string | undefined {
   }
 }
 
-/** The data a repository's checkouts share, each in its own directory. */
-export type SharedDataKind = 'cache' | 'workspace-data';
-
-/**
- * The directory each kind gets under the shared root. `workspace-data` is the
- * checkout-local name and stays that way in a checkout; what moves to the shared
- * root is only the DB, so it is named for what it holds.
- */
-const SHARED_SEGMENT: Record<SharedDataKind, string> = {
-  cache: 'cache',
-  'workspace-data': 'databases',
-};
-
 const SHARED_DATA_KINDS = Object.keys(SHARED_SEGMENT) as SharedDataKind[];
 
 /** Memoizes the verdict below, per repository. */
@@ -236,12 +228,12 @@ export function resetSharedRootCacheForTesting() {
  * run whose cache relocated while its DB did not takes a cache hit on artifacts
  * it never wrote. One answer serves both.
  */
-function establishUserRoot(workspaceId: string): DirRefusal | undefined {
+function establishUserRoot(dirName: string): DirRefusal | undefined {
   if (!NX_HOME_TMP_DIR || !homeDirIsDistinctFromSharedTmp()) {
     return { kind: 'not-a-directory', dir: NX_HOME_TMP_DIR ?? '~/.nx' };
   }
 
-  const repoRoot = join(NX_HOME_TMP_DIR, sharedDirName(workspaceId));
+  const repoRoot = join(NX_HOME_TMP_DIR, dirName);
   const required = [
     NX_HOME_TMP_DIR,
     repoRoot,
@@ -308,9 +300,10 @@ function shareableLocation(workspaceId: string): SharedDataLocation {
     return cached;
   }
 
-  const location: SharedDataLocation = establishUserRoot(workspaceId)
+  const dirName = sharedDirName(workspaceId);
+  const location: SharedDataLocation = establishUserRoot(dirName)
     ? { share: 'none' }
-    : { share: 'user', dirName: sharedDirName(workspaceId) };
+    : { share: 'user', dirName };
 
   sharedRootUsable.set(workspaceId, location);
   return location;
@@ -409,6 +402,15 @@ export function resolveSharedDataLocation(root: string): SharedDataLocation {
   if (location === undefined) {
     location = computeSharedDataLocation(root);
     resolvedLocations.set(root, location);
+    if (location.share === 'user' && NX_HOME_TMP_DIR) {
+      const { dirName } = location;
+      recordSharedDataRoot(
+        NX_HOME_TMP_DIR,
+        dirName,
+        root,
+        () => !establishUserRoot(dirName)
+      );
+    }
   }
   return location;
 }

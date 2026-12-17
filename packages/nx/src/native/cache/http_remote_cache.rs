@@ -3,7 +3,7 @@ use std::{
     env,
     fs::{self},
     io::{self, Read},
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
 };
 
 use super::{
@@ -122,7 +122,7 @@ impl HttpRemoteCache {
     pub async fn retrieve(
         &self,
         hash: String,
-        cache_directory: String,
+        cache_directory: PathBuf,
     ) -> napi::Result<Option<CachedResult>> {
         let span = tracing::trace_span!("retrieve", hash = %hash);
         self.retrieve_inner(hash, cache_directory)
@@ -133,7 +133,7 @@ impl HttpRemoteCache {
     async fn retrieve_inner(
         &self,
         hash: String,
-        cache_directory: String,
+        cache_directory: PathBuf,
     ) -> napi::Result<Option<CachedResult>> {
         let url: String = format!("{}/v1/cache/{}", self.url, hash);
         let response = self
@@ -168,7 +168,7 @@ impl HttpRemoteCache {
     pub async fn store(
         &self,
         hash: String,
-        cache_directory: String,
+        cache_directory: PathBuf,
         terminal_output: String,
         code: u32,
     ) -> napi::Result<bool> {
@@ -181,7 +181,7 @@ impl HttpRemoteCache {
     async fn store_inner(
         &self,
         hash: String,
-        cache_directory: String,
+        cache_directory: PathBuf,
         terminal_output: String,
         code: u32,
     ) -> napi::Result<bool> {
@@ -198,8 +198,7 @@ impl HttpRemoteCache {
         archive.follow_symlinks(false);
         trace!("Created tar file for writing");
 
-        let cache_path = Path::new(&cache_directory);
-        let outputs_path = cache_path.join(&hash);
+        let outputs_path = cache_directory.join(&hash);
 
         trace!("Adding cache artifacts to tarball");
         archive.append_dir_all("", &outputs_path)?;
@@ -257,7 +256,7 @@ impl HttpRemoteCache {
 
     async fn download_and_extract_from_result(
         response: reqwest::Response,
-        cache_directory: String,
+        cache_directory: PathBuf,
         hash: String,
     ) -> Result<CachedResult, HttpRemoteCacheErrors> {
         let content = response.bytes().await.map_err(|e| {
@@ -283,7 +282,7 @@ impl HttpRemoteCache {
     /// `LocalCacheError`, which also stops the run but blames the machine.
     fn extract_tarball(
         content: &[u8],
-        cache_directory: &str,
+        cache_directory: &Path,
         hash: &str,
     ) -> Result<CachedResult, HttpRemoteCacheErrors> {
         let stream_ended = Cell::new(false);
@@ -303,7 +302,7 @@ impl HttpRemoteCache {
         let mut terminal_output: Option<String> = None;
         let mut size: i64 = 0;
 
-        let output_dir = Path::new(cache_directory).join(hash);
+        let output_dir = cache_directory.join(hash);
         // `unpack_in` canonicalizes `output_dir`, so it must exist beforehand.
         fs::create_dir_all(&output_dir).map_err(|e| {
             HttpRemoteCacheErrors::LocalCacheError(format!(
@@ -569,7 +568,7 @@ mod test {
             b"PWNED",
         )]);
 
-        let result = HttpRemoteCache::extract_tarball(&tar, cache_dir.to_str().unwrap(), "123");
+        let result = HttpRemoteCache::extract_tarball(&tar, &cache_dir, "123");
 
         assert!(
             matches!(result, Err(HttpRemoteCacheErrors::UnsafeArtifact(_))),
@@ -598,7 +597,7 @@ mod test {
             terminal_output_entry("done"),
         ]);
 
-        let result = HttpRemoteCache::extract_tarball(&tar, cache_dir.to_str().unwrap(), "123");
+        let result = HttpRemoteCache::extract_tarball(&tar, &cache_dir, "123");
 
         // Absolute paths are stripped to relative, so extraction is contained, not rejected.
         assert!(
@@ -640,7 +639,7 @@ mod test {
                 terminal_output_entry("done"),
             ]);
 
-            let result = HttpRemoteCache::extract_tarball(&tar, cache_dir.to_str().unwrap(), "123");
+            let result = HttpRemoteCache::extract_tarball(&tar, &cache_dir, "123");
 
             assert_eq!(
                 outside.metadata().unwrap().permissions().mode() & 0o777,
@@ -686,7 +685,7 @@ mod test {
         };
         let tar = build_tar_gz(entries);
 
-        let result = HttpRemoteCache::extract_tarball(&tar, cache_dir.to_str().unwrap(), "123")
+        let result = HttpRemoteCache::extract_tarball(&tar, &cache_dir, "123")
             .expect("legitimate tarball should extract");
 
         assert_eq!(result.code, 0);
@@ -737,7 +736,7 @@ mod test {
             b"",
         )]);
 
-        let result = HttpRemoteCache::extract_tarball(&tar, cache_dir.to_str().unwrap(), "123");
+        let result = HttpRemoteCache::extract_tarball(&tar, &cache_dir, "123");
 
         assert!(
             matches!(result, Err(HttpRemoteCacheErrors::UnsafeArtifact(_))),
@@ -752,7 +751,7 @@ mod test {
         let cache_dir = temp.join("cache");
         let tar = build_tar_gz(vec![raw_entry("code", EntryType::Regular, None, b"\0")]);
 
-        let result = HttpRemoteCache::extract_tarball(&tar, cache_dir.to_str().unwrap(), "123");
+        let result = HttpRemoteCache::extract_tarball(&tar, &cache_dir, "123");
 
         assert!(
             matches!(result, Err(HttpRemoteCacheErrors::CorruptArtifact(_))),
@@ -767,7 +766,7 @@ mod test {
         let cache_dir = temp.join("cache");
         let tar = build_tar_gz(vec![terminal_output_entry("done")]);
 
-        let result = HttpRemoteCache::extract_tarball(&tar, cache_dir.to_str().unwrap(), "123");
+        let result = HttpRemoteCache::extract_tarball(&tar, &cache_dir, "123");
 
         assert!(
             matches!(result, Err(HttpRemoteCacheErrors::CorruptArtifact(_))),
@@ -892,7 +891,7 @@ mod test {
         );
         let temp = TempDir::new().unwrap();
         std::fs::create_dir_all(temp.join("123")).unwrap();
-        let cache_dir = temp.to_str().unwrap().to_string();
+        let cache_dir = temp.to_path_buf();
         let bounded = Duration::from_secs(5);
 
         let err = tokio::time::timeout(bounded, cache.retrieve("123".into(), cache_dir.clone()))
@@ -952,8 +951,7 @@ mod test {
             let temp = TempDir::new().unwrap();
             let cache_dir = temp.join("cache");
 
-            let result =
-                HttpRemoteCache::extract_tarball(&artifact, cache_dir.to_str().unwrap(), "123");
+            let result = HttpRemoteCache::extract_tarball(&artifact, &cache_dir, "123");
 
             assert!(
                 matches!(result, Err(HttpRemoteCacheErrors::CorruptArtifact(_))),
@@ -975,7 +973,7 @@ mod test {
             code_entry(0),
         ]);
 
-        let result = HttpRemoteCache::extract_tarball(&tar, cache_dir.to_str().unwrap(), "123");
+        let result = HttpRemoteCache::extract_tarball(&tar, &cache_dir, "123");
 
         assert!(
             matches!(result, Err(HttpRemoteCacheErrors::LocalCacheError(_))),
@@ -999,7 +997,7 @@ mod test {
         };
         let temp = TempDir::new().unwrap();
         std::fs::create_dir_all(temp.join("123")).unwrap();
-        let cache_dir = temp.to_str().unwrap().to_string();
+        let cache_dir = temp.to_path_buf();
 
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1039,7 +1037,7 @@ mod test {
         // all 4 bytes rather than truncating a nonzero code to 0.
         let tar = build_tar_gz(vec![code_entry(1)]);
 
-        let result = HttpRemoteCache::extract_tarball(&tar, cache_dir.to_str().unwrap(), "123")
+        let result = HttpRemoteCache::extract_tarball(&tar, &cache_dir, "123")
             .expect("a valid code entry should extract");
 
         assert_eq!(

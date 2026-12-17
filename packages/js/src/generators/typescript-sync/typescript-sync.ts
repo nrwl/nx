@@ -177,7 +177,15 @@ export async function syncGenerator(tree: Tree): Promise<SyncGeneratorResult> {
     for (const node of tsconfigProjectNodeValues) {
       const normalizedPath = normalizeReferencePath(node.data.root);
       // Skip the root tsconfig itself
-      if (node.data.root !== '.' && !referencesSet.has(normalizedPath)) {
+      if (
+        node.data.root !== '.' &&
+        !referencesSet.has(normalizedPath) &&
+        hasCompositeEnabled(
+          tsSysFromTree,
+          tsconfigInfoCaches,
+          toFullProjectReferencePath(node.data.root)
+        )
+      ) {
         referencesSet.add(normalizedPath);
         addChangedFile(
           changedFiles,

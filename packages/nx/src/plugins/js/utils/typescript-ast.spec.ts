@@ -240,9 +240,14 @@ describe('getTypescriptAst', () => {
           ts6.createSourceFile(fileName, text, ts6.ScriptTarget.Latest, true)
         );
 
+        // `isParameterPropertyDeclaration` reads its second argument as the
+        // node's parent.
         const answers = (module: object, list: ts.Node[]) =>
           guards.flatMap((guard) =>
-            list.map((node) => `${guard} ${node.pos} ${module[guard](node)}`)
+            list.map(
+              (node) =>
+                `${guard} ${node.pos} ${module[guard](node, node.parent)}`
+            )
           );
         expect(answers(ast, nodes)).toEqual(answers(ts6, ts6Nodes));
       }

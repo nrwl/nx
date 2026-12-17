@@ -6,7 +6,7 @@ vi.mock('fs', () => ({
   rmSync: vi.fn(),
 }));
 vi.mock('../../analytics', () => ({ reportNxAddCommand: vi.fn() }));
-vi.mock('../../daemon/client/client', () => ({
+vi.mock('../../daemon/client', () => ({
   daemonClient: { stop: vi.fn() },
 }));
 vi.mock('../init/configure-plugins', () => ({

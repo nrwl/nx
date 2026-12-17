@@ -118,7 +118,9 @@ export async function* swcExecutor(
       HelperDependency.swc,
       options.swcCliOptions.swcrcPath,
       dependencies,
-      context.projectGraph
+      context.projectGraph,
+      false,
+      join(context.root, root)
     );
 
     if (swcHelperDependency) {

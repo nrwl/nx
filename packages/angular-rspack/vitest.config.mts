@@ -1,6 +1,9 @@
 import { defineConfig } from 'vitest/config';
 import { resolve } from 'path';
 
+// pnpm's global virtual store sets NODE_PATH, which makes "not installed" specs resolve the workspace's packages.
+delete process.env.NODE_PATH;
+
 export default defineConfig({
   cacheDir: '../../node_modules/.vite/angular-rspack/unit',
   root: import.meta.dirname,

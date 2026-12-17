@@ -29,23 +29,19 @@ describe('@nx/storybook:init', () => {
     );
   });
 
-  it('should add storybook-static to .gitignore', async () => {
+  it('should add storybook-static and *storybook.log to .gitignore', async () => {
     tree.write('.gitignore', '');
     await initGenerator(tree, {});
-    expect(tree.read('.gitignore', 'utf-8')).toContain('storybook-static');
+    expect(tree.read('.gitignore', 'utf-8')).toBe(
+      '\n\nstorybook-static\n*storybook.log'
+    );
   });
 
-  it('should not add storybook-static to .gitignore if it already exists', async () => {
-    tree.write(
-      '.gitignore',
-      `
-    storybook-static
-    dist
-    node_modules
-  `
-    );
+  it('should not add storybook-static or *storybook.log to .gitignore if they already exist', async () => {
+    const gitignore = 'storybook-static\n*storybook.log\ndist\nnode_modules\n';
+    tree.write('.gitignore', gitignore);
     await initGenerator(tree, {});
-    expect(tree.read('.gitignore', 'utf-8')).toMatchSnapshot();
+    expect(tree.read('.gitignore', 'utf-8')).toBe(gitignore);
   });
 
   it('should not duplicate cacheable operations in nx.json', async () => {

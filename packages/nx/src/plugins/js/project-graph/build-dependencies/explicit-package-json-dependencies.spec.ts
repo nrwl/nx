@@ -280,13 +280,13 @@ describe('explicit package json dependencies', () => {
         },
       ])
     );
-    expect(npmResolutionCache).toMatchInlineSnapshot(`
-      Map {
-        "proj4__libs/proj" => "npm:proj4",
-        "lodash__libs/proj" => "npm:lodash",
-        "lodash__libs/proj3" => "npm:lodash@3.0.0",
-      }
-    `);
+    expect(npmResolutionCache).toEqual(
+      new Map([
+        ['proj4\0libs/proj', 'npm:proj4'],
+        ['lodash\0libs/proj', 'npm:lodash'],
+        ['lodash\0libs/proj3', 'npm:lodash@3.0.0'],
+      ])
+    );
   });
 
   it(`should preferentially resolve external projects found in the npmResolutionCache`, async () => {
@@ -298,8 +298,8 @@ describe('explicit package json dependencies', () => {
     );
 
     // Add an alternate version of lodash to the cache
-    npmResolutionCache.set('lodash__libs/proj', 'npm:lodash@999.9.9');
-    npmResolutionCache.set('lodash__libs/proj3', 'npm:lodash@999.9.9');
+    npmResolutionCache.set('lodash\0libs/proj', 'npm:lodash@999.9.9');
+    npmResolutionCache.set('lodash\0libs/proj3', 'npm:lodash@999.9.9');
 
     const res = buildExplicitPackageJsonDependencies(ctx, targetProjectLocator);
     expect(res).toContainEqual({
