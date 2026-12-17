@@ -839,13 +839,21 @@ export class NativeTaskOrchestrator {
     }: {
       outputs: { taskId: string; status: TaskStatus; terminalOutput: string }[];
     }) => {
+      // One throw does not cost the other tasks their output
+      let failed: unknown;
       for (const { taskId, status, terminalOutput } of outputs) {
-        this.options.lifeCycle.printTaskTerminalOutput?.(
-          this.task(taskId),
-          status,
-          terminalOutput
-        );
+        const task = this.task(taskId);
+        try {
+          this.options.lifeCycle.printTaskTerminalOutput?.(
+            task,
+            status,
+            terminalOutput
+          );
+        } catch (e) {
+          failed ??= e;
+        }
       }
+      if (failed !== undefined) throw failed;
     },
 
     scheduleTasks: async ({ taskIds }: { taskIds: string[] }) => {
@@ -876,16 +884,20 @@ export class NativeTaskOrchestrator {
       // Rust warns of a throwing hook, as when it calls the hook alone; the
       // rest fails the run
       const hookErrors: { kind: string; error: string }[] = [];
-      try {
-        for (const { taskId, status } of print) {
+      for (const { taskId, status } of print) {
+        const task = this.task(taskId);
+        try {
           this.options.lifeCycle.printTaskTerminalOutput?.(
-            this.task(taskId),
+            task,
             status,
             outputs.get(taskId) ?? ''
           );
+        } catch (e) {
+          hookErrors.push({
+            kind: 'printTaskTerminalOutput',
+            error: String(e),
+          });
         }
-      } catch (e) {
-        hookErrors.push({ kind: 'printTaskTerminalOutput', error: String(e) });
       }
       for (const { taskId } of results) {
         // A batch's times, and a stop's, come with `endTasks`
