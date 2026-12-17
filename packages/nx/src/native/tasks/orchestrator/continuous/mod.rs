@@ -488,42 +488,20 @@ impl Orchestrator {
                 };
                 let this = Rc::clone(self);
                 let producer = id.clone();
-                // A row already settled settles before the next schedule pass, as
-                // the first poll does in JS
-                let (first_tx, first_pass) = tokio::sync::oneshot::channel::<()>();
                 self.spawn_task(async move {
-                    let first_tx = RefCell::new(Some(first_tx));
                     let polled = this
-                        .poll_readiness_row(
-                            &producer,
-                            &wait,
-                            Some(&aborted),
-                            true,
-                            false,
-                            Some(&first_tx),
-                        )
+                        .poll_readiness_row(&producer, &wait, Some(&aborted), true, false)
                         .await;
-                    let first_pass_done = || {
-                        if let Some(tx) = first_tx.borrow_mut().take() {
-                            let _ = tx.send(());
-                        }
-                    };
                     if aborted.get() {
-                        first_pass_done();
                         return;
                     }
                     match polled {
-                        Ok(_) => {
-                            this.settle_readiness(task, Ok(()));
-                            first_pass_done();
-                        }
+                        Ok(_) => this.settle_readiness(task, Ok(())),
                         Err(e) => {
-                            first_pass_done();
                             let _ = this.fail_readiness(task, e).await;
                         }
                     }
                 });
-                let _ = first_pass.await;
             }
         }
         self.continuous.insert_running(task, group_id, false);

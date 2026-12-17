@@ -28,7 +28,7 @@ impl Orchestrator {
                         return Err(ReadinessError::Other(message));
                     }
                     let owned = self
-                        .poll_readiness_row(&producer, &row_wait, None, false, true, None)
+                        .poll_readiness_row(&producer, &row_wait, None, false, true)
                         .await?;
                     if !owned {
                         return Err(ReadinessError::Other(message));
@@ -40,7 +40,7 @@ impl Orchestrator {
                     if let Some(p) = self.graph.idx(&producer) {
                         self.readiness_of(p).await?;
                     } else {
-                        self.poll_readiness_row(&producer, &wait, None, false, true, None)
+                        self.poll_readiness_row(&producer, &wait, None, false, true)
                             .await?;
                     }
                 }
@@ -66,7 +66,6 @@ impl Orchestrator {
         aborted: Option<&Rc<Cell<bool>>>,
         owner_observed: bool,
         report_holds: bool,
-        first_pass: Option<&RefCell<Option<tokio::sync::oneshot::Sender<()>>>>,
     ) -> Result<bool, ReadinessError> {
         let other = |e: anyhow::Error| ReadinessError::Other(format!("{e:#}"));
         let deadline = Instant::now() + wait.timeout;
@@ -116,9 +115,6 @@ impl Orchestrator {
                     .log_readiness_holds(&[producer.to_string()])
                     .await
                     .map_err(other)?;
-            }
-            if let Some(tx) = first_pass.and_then(|f| f.borrow_mut().take()) {
-                let _ = tx.send(());
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
