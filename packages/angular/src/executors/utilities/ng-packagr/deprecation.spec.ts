@@ -19,24 +19,26 @@ describe('warnOnDeprecatedNgPackagrExecutor', () => {
     tempFs.cleanup();
   });
 
-  it('should warn when the Angular versions support the library executor', () => {
-    const warn = run({
-      core: '~22.3.0',
-      build: '~22.3.0',
-      installed: '22.3.0',
-    });
+  it.each`
+    core         | build        | installed
+    ${'~22.3.0'} | ${'~22.3.0'} | ${'22.3.0'}
+    ${'^22.0.0'} | ${'~22.3.0'} | ${'22.3.1'}
+  `(
+    'should warn when @angular/core is $core ($installed installed) and @angular/build is $build',
+    ({ core, build, installed }) => {
+      const warn = run({ core, build, installed });
 
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(
-      'The "@nx/angular:package" executor is deprecated. Use the "@nx/angular:library" executor instead. ' +
-        "Run `nx g @nx/angular:convert-to-library-executor --project=ui` to convert the library, or to see why it can't be converted."
-    );
-  });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        'The "@nx/angular:package" executor is deprecated. Use the "@nx/angular:library" executor instead. ' +
+          "Run `nx g @nx/angular:convert-to-library-executor --project=ui` to convert the library, or to see why it can't be converted."
+      );
+    }
+  );
 
   it.each`
     core         | build        | installed
     ${'~22.3.0'} | ${'~22.2.0'} | ${'22.3.0'}
-    ${'^22.0.0'} | ${'~22.3.0'} | ${'22.3.1'}
     ${'~22.3.0'} | ${'~22.3.0'} | ${'22.2.9'}
   `(
     'should not warn when @angular/core is $core ($installed installed) and @angular/build is $build',

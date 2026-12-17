@@ -184,6 +184,31 @@ describe('addLinting generator', () => {
     expect(devDependencies['@typescript-eslint/utils']).toBe('^8.58.0');
   });
 
+  it('should use the installed Angular major when the declared range spans majors', async () => {
+    updateJson(tree, 'package.json', (json) => ({
+      ...json,
+      dependencies: {
+        ...json.dependencies,
+        '@angular/core': '>=21.0.0 <23.0.0',
+      },
+    }));
+    tree.write(
+      'node_modules/@angular/core/package.json',
+      JSON.stringify({ name: '@angular/core', version: '21.2.0' })
+    );
+
+    await addLintingGenerator(tree, {
+      linter: 'eslint',
+      prefix: 'myOrg',
+      projectName: appProjectName,
+      projectRoot: appProjectRoot,
+      skipFormat: true,
+    });
+
+    const { devDependencies } = readJson(tree, 'package.json');
+    expect(devDependencies['angular-eslint']).toBe('^21.3.0');
+  });
+
   it('should install ESLint v10 when the workspace uses the latest Angular version', async () => {
     await addLintingGenerator(tree, {
       linter: 'eslint',

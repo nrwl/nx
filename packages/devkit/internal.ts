@@ -101,12 +101,14 @@ export { addPlugin } from './src/utils/add-plugin';
 export {
   getDeclaredPackageVersion,
   getInstalledPackageVersion,
+  getInstalledPackageVersionFromDisk,
   getInstalledPackageVersionFromGraph,
   getInstalledPackageVersionFromTree,
 } from './src/utils/installed-version';
 export {
   assertSupportedInstalledPackageVersion,
   assertSupportedPackageVersion,
+  getDeclaredRange,
   getNpmAliasRange,
   getResolvedPackageVersion,
   getSatisfyingInstalledPackageVersion,

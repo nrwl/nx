@@ -2,9 +2,11 @@ import { readModulePackageJson } from 'nx/src/devkit-internals';
 import {
   type ProjectGraph,
   readJson,
+  readJsonFile,
   type Tree,
   workspaceRoot,
 } from 'nx/src/devkit-exports';
+import { join } from 'path';
 import { clean, coerce } from 'semver';
 import { getDependencyVersionFromPackageJson } from './package-json';
 
@@ -107,6 +109,25 @@ export function getInstalledPackageVersionFromTree(
     const { version } = readJson(
       tree,
       `node_modules/${packageName}/package.json`
+    );
+    return typeof version === 'string' ? version : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Reads the installed version of a package from `<root>/node_modules` on
+ * disk. Unlike Node resolution, it does not find a copy in a parent
+ * directory. Returns `null` when the package is not present there.
+ */
+export function getInstalledPackageVersionFromDisk(
+  root: string,
+  packageName: string
+): string | null {
+  try {
+    const { version } = readJsonFile(
+      join(root, 'node_modules', packageName, 'package.json')
     );
     return typeof version === 'string' ? version : null;
   } catch {

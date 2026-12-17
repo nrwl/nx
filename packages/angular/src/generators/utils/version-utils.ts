@@ -1,14 +1,20 @@
-import {
-  getDependencyVersionFromPackageJson,
-  readJsonFile,
-  type Tree,
-} from '@nx/devkit';
+import { getDependencyVersionFromPackageJson, type Tree } from '@nx/devkit';
 import {
   getDeclaredPackageVersion,
+  getDeclaredRange,
+  getInstalledPackageVersionFromDisk,
   getInstalledPackageVersionFromTree,
+  getSatisfyingInstalledPackageVersion,
 } from '@nx/devkit/internal';
-import { join } from 'path';
-import { coerce, lt, major, satisfies, subset, validRange } from 'semver';
+import {
+  clean,
+  coerce,
+  lt,
+  major,
+  satisfies,
+  subset,
+  validRange,
+} from 'semver';
 import {
   backwardCompatibleVersions,
   type PackageCompatVersions,
@@ -26,7 +32,24 @@ export function getInstalledAngularDevkitVersion(tree: Tree): string | null {
   );
 }
 
+// Prefers the installed version a plain or `npm:` alias range admits, as its
+// release version. Exact versions and other declarations are read as declared.
 export function getInstalledAngularVersion(treeOrRoot: Tree | string): string {
+  const declared = getDeclaredVersionRange(treeOrRoot, '@angular/core');
+  const range = declared ? getDeclaredRange(declared) : null;
+  const installed =
+    declared && range && !clean(range)
+      ? getSatisfyingInstalledPackageVersion(
+          treeOrRoot,
+          '@angular/core',
+          declared
+        )
+      : null;
+  const installedRelease = installed && coerce(installed)?.version;
+  if (installedRelease) {
+    return installedRelease;
+  }
+
   return getDeclaredPackageVersion(
     treeOrRoot,
     '@angular/core',
@@ -128,23 +151,13 @@ function getDeclaredVersionRange(
     : getDependencyVersionFromPackageJson(treeOrRoot, packageName);
 }
 
-// Reads only the workspace's own node_modules, like the tree read. Node
-// resolution would also find a copy in a parent directory.
 function getRootInstalledVersion(
   treeOrRoot: Tree | string,
   packageName: string
 ): string | null {
-  if (typeof treeOrRoot !== 'string') {
-    return getInstalledPackageVersionFromTree(treeOrRoot, packageName);
-  }
-  try {
-    const { version } = readJsonFile(
-      join(treeOrRoot, 'node_modules', packageName, 'package.json')
-    );
-    return typeof version === 'string' ? version : null;
-  } catch {
-    return null;
-  }
+  return typeof treeOrRoot === 'string'
+    ? getInstalledPackageVersionFromDisk(treeOrRoot, packageName)
+    : getInstalledPackageVersionFromTree(treeOrRoot, packageName);
 }
 
 // Released in 21.1.5 and 21.2.0, and never backported to 21.0.

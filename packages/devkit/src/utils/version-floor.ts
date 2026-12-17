@@ -11,6 +11,7 @@ import {
 import {
   getDeclaredPackageVersion,
   getInstalledPackageVersion,
+  getInstalledPackageVersionFromDisk,
   getInstalledPackageVersionFromTree,
   isNonSemverDistTag,
 } from './installed-version';
@@ -172,24 +173,28 @@ export function getResolvedPackageVersion(
  * Returns the installed version of a package when it satisfies the declared
  * range, `null` when nothing is installed or the install does not match the
  * declaration. An `npm:<name>@<range>` alias is matched against its range. A
- * declaration without a range, such as a dist tag (`latest`) or a `file:`,
- * `link:` or `workspace:` specifier, admits whatever is installed: it has no
- * version to compare. Use it to gate on what actually runs while keeping the
- * declared-range fallback for the fresh-install path.
+ * declaration that is not a semver range, such as a dist tag (`latest`) or a
+ * `file:`, `link:` or `workspace:` specifier, admits whatever is installed. Use
+ * it to gate on what actually runs while keeping the declared-range fallback
+ * for the fresh-install path. Given a workspace root instead of a tree, it
+ * reads that workspace's `node_modules` on disk.
  */
 export function getSatisfyingInstalledPackageVersion(
-  tree: Tree,
+  treeOrRoot: Tree | string,
   packageName: string,
   declared: string
 ): string | null {
   const installed =
-    getInstalledPackageVersionFromTree(tree, packageName) ??
-    getInstalledPackageVersionFromProcess(tree, packageName);
+    typeof treeOrRoot === 'string'
+      ? (getInstalledPackageVersionFromDisk(treeOrRoot, packageName) ??
+        getInstalledPackageVersionFromProcess(treeOrRoot, packageName))
+      : (getInstalledPackageVersionFromTree(treeOrRoot, packageName) ??
+        getInstalledPackageVersionFromProcess(treeOrRoot.root, packageName));
   if (!installed) {
     return null;
   }
-  const range = getNpmAliasRange(declared) ?? declared;
-  if (!validRange(range)) {
+  const range = getDeclaredRange(declared);
+  if (range === null) {
     return installed;
   }
   // An installed prerelease can match the declared range in either form:
@@ -216,21 +221,31 @@ export function getNpmAliasRange(declared: string): string | null {
 }
 
 /**
+ * Returns the semver range a dependency declaration carries: a plain range or
+ * the range of an `npm:<name>@<range>` alias. Returns `null` for any other
+ * declaration, such as a dist tag, a path or a `workspace:` specifier.
+ */
+export function getDeclaredRange(declared: string): string | null {
+  const range = getNpmAliasRange(declared) ?? declared;
+  return validRange(range) ? range : null;
+}
+
+/**
  * Module-resolution fallback for installs without a `node_modules` layout
- * (e.g. Yarn PnP). Only valid when the tree is the running process's
+ * (e.g. Yarn PnP). Only valid when the root is the running process's
  * workspace; unit trees (e.g. rooted at `/virtual`) must not resolve
  * packages from the process environment. Resolves from the workspace root
  * only, so a copy hoisted into `.nx/installation` cannot shadow the
  * workspace's own install.
  */
 function getInstalledPackageVersionFromProcess(
-  tree: Tree,
+  root: string,
   packageName: string
 ): string | null {
-  if (tree.root !== workspaceRoot) {
+  if (root !== workspaceRoot) {
     return null;
   }
-  return getInstalledPackageVersion(packageName, [tree.root]);
+  return getInstalledPackageVersion(packageName, [root]);
 }
 
 /**
