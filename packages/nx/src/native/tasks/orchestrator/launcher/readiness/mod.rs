@@ -480,8 +480,7 @@ impl TaskLauncher {
             |name| env.get(name).map(OsString::from),
         ) {
             Ok(probe) => probe,
-            // As napi formats the error it throws to JS
-            Err(e) => return failed(format!("{e:?}")),
+            Err(e) => return failed(format!("{e:#}")),
         };
         let waited = probe.wait();
         tokio::pin!(waited);
@@ -496,7 +495,7 @@ impl TaskLauncher {
         match ready {
             Ok(true) => ProbeVerdict::Ready { url: None },
             Ok(false) => failed(ready_when.timeout_message(id)),
-            Err(e) => failed(format!("{e:?}")),
+            Err(e) => failed(format!("{e:#}")),
         }
     }
 
