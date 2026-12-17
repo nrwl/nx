@@ -189,7 +189,8 @@ impl Orchestrator {
         {
             warn_not_stored(results, e);
         }
-        self.calls()
+        let posted = self
+            .calls()
             .post_run_steps(&PostRun {
                 results,
                 print: &print,
@@ -199,10 +200,15 @@ impl Orchestrator {
                 times: &times,
                 group_id,
             })
-            .await?;
+            .await;
+        // The tasks complete even when JS failed the run, so nothing waits on them
         self.end_life_cycle_tasks(&end, results, group_id);
         let completed = self.complete_tasks(with_display, group_id, true).await;
         self.runs.finish_ending(&ending);
+        if let Err(e) = &posted {
+            self.fail_run(e);
+        }
+        posted?;
         completed?;
         self.clean_up_unneeded_continuous_tasks();
         self.schedule_next_tasks_and_release_threads().await

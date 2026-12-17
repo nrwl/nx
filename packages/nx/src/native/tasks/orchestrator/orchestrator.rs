@@ -39,6 +39,9 @@ pub struct Orchestrator {
     pub(super) stop_requested: Cell<bool>,
     /// The stop is a loop's error, which `run_loops` returns
     loop_failed: Cell<bool>,
+    /// The first error that fails the run where it happened, such as a
+    /// throwing `postRunSteps`, returned once the run ends
+    run_error: RefCell<Option<anyhow::Error>>,
     registered_invocations: RefCell<HashSet<TaskIdx>>,
     pub(super) cleanup: RefCell<Option<SharedCleanup>>,
     wake: Notify,
@@ -144,6 +147,7 @@ impl Orchestrator {
             bailed: Cell::new(false),
             stop_requested: Cell::new(false),
             loop_failed: Cell::new(false),
+            run_error: RefCell::default(),
             registered_invocations: RefCell::default(),
             cleanup: RefCell::default(),
             schedule: RefCell::new(schedule),
@@ -381,7 +385,15 @@ impl Orchestrator {
                 tracing::debug!("A task loop was still running 2s after the stop");
             }
         }
-        Ok(())
+        self.run_error.take().map_or(Ok(()), Err)
+    }
+
+    /// Stops the run, which then fails with the first such error
+    pub(super) fn fail_run(&self, e: &anyhow::Error) {
+        self.run_error
+            .borrow_mut()
+            .get_or_insert_with(|| anyhow::anyhow!("{e:#}"));
+        self.request_stop();
     }
 
     /// JS's `startCommand`, then the Rust life cycles'
