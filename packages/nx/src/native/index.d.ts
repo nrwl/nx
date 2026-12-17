@@ -240,10 +240,12 @@ export declare class NativeIsolatedPluginClient {
   preTasksExecution(context: import('../project-graph/plugins/public-api').PreTasksExecutionContext): Promise<Record<string, string> | null>
   postTasksExecution(context: import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext): Promise<void>
   /**
-   * Sends `env` to a running worker, and starts the next worker with
-   * `spawnEnv`. Resolves without sending when no worker is running.
+   * Sends `env` to a running worker. Resolves without sending when no
+   * worker is running.
    */
-  setWorkerEnv(env: Record<string, string>, spawnEnv: Record<string, string>): Promise<void>
+  setWorkerEnv(env: Record<string, string>): Promise<void>
+  /** The environment the next worker starts with. */
+  setSpawnEnv(env: Record<string, string>): void
   notifyPhaseAborted(phase: string, lastCompletedHook: string): void
   dispose(): void
   shutdown(): void
@@ -1692,7 +1694,7 @@ export interface PluginWorkerTemplate {
   args: Array<string>
   socketArg: number
   cwd: string
-  /** What the first worker inherits, until `setWorkerEnv` replaces it. */
+  /** What the first worker inherits, until `setSpawnEnv` replaces it. */
   env: Record<string, string>
 }
 
