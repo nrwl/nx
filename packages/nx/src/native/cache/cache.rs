@@ -828,7 +828,7 @@ impl NxCache {
         let files = if outputs_overlap(&roots) {
             entries.into_iter().map(restore).collect()
         } else {
-            entries.into_par_iter().map(restore).collect()
+            super::file_ops::in_copy_pool(|| entries.into_par_iter().map(restore).collect())
         };
         crate::native::profiler::record("cache::copy_files_from_cache_batch", start);
         files
