@@ -1,5 +1,6 @@
 import type { MockedFunction } from 'vitest';
-import { CreateNodesContext, workspaceRoot } from '@nx/devkit';
+import type { CreateNodesContext } from '@nx/devkit/create-nodes';
+import { workspaceRoot } from '@nx/devkit/path';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { createNodes, getProjectNameFromPath } from './plugin';
 import { getLatestCommitSha } from '@nx/devkit/internal';

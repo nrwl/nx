@@ -1,6 +1,7 @@
-import { CreateDependencies, logger } from '@nx/devkit';
+import type { CreateDependencies } from '@nx/devkit/create-dependencies';
+import { createProjectRootMappingsFromProjectConfigurations } from '@nx/devkit/internals/project-roots';
+import { logger } from '@nx/devkit/logger';
 import { getCurrentMavenData } from './maven-data-cache';
-import { createProjectRootMappingsFromProjectConfigurations } from '@nx/devkit/internal';
 
 /**
  * Create dependencies between Maven projects by analyzing the createNodesResults

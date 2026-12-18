@@ -1,11 +1,11 @@
-import { CreateNodesContext } from '@nx/devkit';
-import { loadConfigFile } from '@nx/devkit/internal';
+import type { CreateNodesContext } from '@nx/devkit/create-nodes';
+import { loadConfigFile } from '@nx/devkit/internals/config-files';
 import { createNodes } from './plugin';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { nxReadySignal } from '../utils/ready-signal';
 
-vi.mock('@nx/devkit/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit/internal')),
+vi.mock('@nx/devkit/internals/config-files', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/config-files')),
   loadConfigFile: vi.fn().mockImplementation(() => {
     return Promise.resolve({
       buildDir: '../dist/my-app/.nuxt',

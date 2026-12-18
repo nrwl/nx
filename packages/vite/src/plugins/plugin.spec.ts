@@ -1,10 +1,10 @@
 import type { Mock } from 'vitest';
-import { CreateNodesContext } from '@nx/devkit';
+import type { CreateNodesContext } from '@nx/devkit/create-nodes';
+import { emitPluginWorkerLog } from '@nx/devkit/internals/create-nodes';
+import { isUsingTsSolutionSetup } from '@nx/js/internals/ts-solution';
 import { createNodesV2 } from './plugin';
 import { loadViteDynamicImport } from '../utils/executor-utils';
-import { isUsingTsSolutionSetup } from '@nx/js/internal';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
-import { emitPluginWorkerLog } from '@nx/devkit/internal';
 
 vi.mock('../utils/executor-utils', () => ({
   loadViteDynamicImport: vi.fn().mockResolvedValue({
@@ -12,13 +12,13 @@ vi.mock('../utils/executor-utils', () => ({
   }),
 }));
 
-vi.mock('@nx/devkit/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit/internal')),
+vi.mock('@nx/devkit/internals/create-nodes', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/create-nodes')),
   emitPluginWorkerLog: vi.fn(),
 }));
 
-vi.mock('@nx/js/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/js/internal')),
+vi.mock('@nx/js/internals/ts-solution', async () => ({
+  ...(await vi.importActual<any>('@nx/js/internals/ts-solution')),
   isUsingTsSolutionSetup: vi.fn(),
 }));
 

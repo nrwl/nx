@@ -1,14 +1,14 @@
 import {
-  CreateDependencies,
-  CreateDependenciesContext,
+  type CreateDependencies,
+  type CreateDependenciesContext,
   DependencyType,
-  ImplicitDependency,
-  logger,
-  normalizePath,
-  StaticDependency,
+  type ImplicitDependency,
+  type StaticDependency,
   validateDependency,
-  workspaceRoot,
-} from '@nx/devkit';
+} from '@nx/devkit/create-dependencies';
+import { globWithWorkspaceContext } from '@nx/devkit/internals/workspace-context';
+import { logger } from '@nx/devkit/logger';
+import { normalizePath, workspaceRoot } from '@nx/devkit/path';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 
 import {
@@ -18,7 +18,6 @@ import {
 import { GradlePluginOptions } from './utils/gradle-plugin-options';
 import { GRADLEW_FILES, splitConfigFiles } from '../utils/split-config-files';
 import { existsSync } from 'node:fs';
-import { globWithWorkspaceContext } from '@nx/devkit/internal';
 
 export const createDependencies: CreateDependencies<
   GradlePluginOptions

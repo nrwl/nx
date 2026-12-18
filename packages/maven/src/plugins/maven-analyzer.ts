@@ -1,15 +1,16 @@
 import { join } from 'path';
 import { existsSync } from 'fs';
-import { logger, readJsonFile } from '@nx/devkit';
-import { MavenAnalysisData, MavenPluginOptions } from './types';
-import { detectMavenExecutable } from '../utils/detect-maven-executable';
 import {
-  isCI,
   killChildOnHostExit,
   killProcessTreeGraceful,
   safeSpawn,
-  workspaceDataDirectory,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/child-process';
+import { isCI } from '@nx/devkit/internals/environment';
+import { workspaceDataDirectory } from '@nx/devkit/internals/plugin-cache';
+import { readJsonFile } from '@nx/devkit/json';
+import { logger } from '@nx/devkit/logger';
+import { MavenAnalysisData, MavenPluginOptions } from './types';
+import { detectMavenExecutable } from '../utils/detect-maven-executable';
 
 const DEFAULT_ANALYSIS_TIMEOUT_SECONDS = isCI() ? 600 : 120;
 // setTimeout silently clamps a delay past the 32-bit signed max to 1ms, which

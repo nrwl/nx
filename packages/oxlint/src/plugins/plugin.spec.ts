@@ -1,4 +1,5 @@
-import { CreateDependenciesContext, CreateNodesContext } from '@nx/devkit';
+import type { CreateDependenciesContext } from '@nx/devkit/create-dependencies';
+import type { CreateNodesContext } from '@nx/devkit/create-nodes';
 import { minimatch } from 'minimatch';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { mkdirSync, rmSync } from 'node:fs';
@@ -10,8 +11,8 @@ import {
 
 // The shared setup's `@nx/devkit` mock spreads the module, freezing
 // `workspaceRoot` before TempFs moves it; `getRootTsConfigFileName` reads it.
-vi.mock('@nx/devkit', async () => {
-  const actual = await vi.importActual<any>('@nx/devkit');
+vi.mock('@nx/devkit/path', async () => {
+  const actual = await vi.importActual<any>('@nx/devkit/path');
   return Object.defineProperty({ ...actual }, 'workspaceRoot', {
     get: () => actual.workspaceRoot,
   });

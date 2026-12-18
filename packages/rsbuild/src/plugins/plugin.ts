@@ -1,26 +1,31 @@
 import {
-  getNamedInputs,
-  getReadyCheckReadyWhen,
-  calculateHashesForCreateNodes,
-  PluginCache,
-  hashObject,
-  workspaceDataDirectory,
-} from '@nx/devkit/internal';
-import {
   AggregateCreateNodesError,
-  CreateNodesResultArray,
-  type ProjectConfiguration,
-  type TargetConfiguration,
-  CreateNodes,
-  CreateNodesContext,
+  type CreateNodesResultArray,
+  type CreateNodes,
+  type CreateNodesContext,
   createNodesFromFiles,
-  joinPathFragments,
+} from '@nx/devkit/create-nodes';
+import {
+  getNamedInputs,
+  calculateHashesForCreateNodes,
+} from '@nx/devkit/internals/create-nodes';
+import { hashObject } from '@nx/devkit/internals/hash';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
+import {
+  PluginCache,
+  workspaceDataDirectory,
+} from '@nx/devkit/internals/plugin-cache';
+import { getReadyCheckReadyWhen } from '@nx/devkit/internals/ready-when';
+import {
   getPackageManagerCommand,
   detectPackageManager,
-  normalizePath,
-} from '@nx/devkit';
-import { addBuildAndWatchDepsTargets } from '@nx/js/internal';
-import { getLockFileName } from '@nx/js';
+} from '@nx/devkit/package-manager';
+import { joinPathFragments, normalizePath } from '@nx/devkit/path';
+import type {
+  ProjectConfiguration,
+  TargetConfiguration,
+} from '@nx/devkit/project-configuration';
+import { addBuildAndWatchDepsTargets } from '@nx/js/internals/build-and-watch-deps';
 import { readdirSync } from 'fs';
 import { basename, dirname, isAbsolute, join, relative } from 'path';
 import type { RsbuildConfig } from '@rsbuild/core';

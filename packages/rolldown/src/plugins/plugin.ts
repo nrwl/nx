@@ -1,22 +1,25 @@
 import {
-  calculateHashesForCreateNodes,
-  getNamedInputs,
-  hashObject,
-  PluginCache,
-  workspaceDataDirectory,
-} from '@nx/devkit/internal';
-import {
   type CreateNodes,
   type CreateNodesContext,
   createNodesFromFiles,
+} from '@nx/devkit/create-nodes';
+import {
+  calculateHashesForCreateNodes,
+  getNamedInputs,
+} from '@nx/devkit/internals/create-nodes';
+import { hashObject } from '@nx/devkit/internals/hash';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
+import {
+  PluginCache,
+  workspaceDataDirectory,
+} from '@nx/devkit/internals/plugin-cache';
+import {
   detectPackageManager,
   getPackageManagerCommand,
-  joinPathFragments,
-  normalizePath,
-  type TargetConfiguration,
-} from '@nx/devkit';
-import { getLockFileName } from '@nx/js';
-import { TS_SOLUTION_SETUP_TSCONFIG_INPUT } from '@nx/js/internal';
+} from '@nx/devkit/package-manager';
+import { joinPathFragments, normalizePath } from '@nx/devkit/path';
+import type { TargetConfiguration } from '@nx/devkit/project-configuration';
+import { TS_SOLUTION_SETUP_TSCONFIG_INPUT } from '@nx/js/internals/ts-solution';
 import { existsSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';

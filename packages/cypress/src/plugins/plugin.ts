@@ -1,28 +1,33 @@
 import {
-  calculateHashesForCreateNodes,
-  loadConfigFile,
-  getDaemonClientEnvGeneration,
-  getNamedInputs,
-  hashObject,
-  workspaceDataDirectory,
-  PluginCache,
-  globWithWorkspaceContext,
-  applyTestFileDirectives,
-} from '@nx/devkit/internal';
-import {
   AggregateCreateNodesError,
   type CreateNodesContext,
   createNodesFromFiles,
-  CreateNodesResultArray,
+  type CreateNodesResultArray,
   type CreateNodes,
+} from '@nx/devkit/create-nodes';
+import { loadConfigFile } from '@nx/devkit/internals/config-files';
+import {
+  calculateHashesForCreateNodes,
+  getNamedInputs,
+} from '@nx/devkit/internals/create-nodes';
+import { hashObject } from '@nx/devkit/internals/hash';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
+import {
+  workspaceDataDirectory,
+  PluginCache,
+} from '@nx/devkit/internals/plugin-cache';
+import { getDaemonClientEnvGeneration } from '@nx/devkit/internals/task-env';
+import { applyTestFileDirectives } from '@nx/devkit/internals/test-file-directives';
+import { globWithWorkspaceContext } from '@nx/devkit/internals/workspace-context';
+import {
   detectPackageManager,
   getPackageManagerCommand,
-  joinPathFragments,
-  normalizePath,
-  type ProjectConfiguration,
-  type TargetConfiguration,
-} from '@nx/devkit';
-import { getLockFileName } from '@nx/js';
+} from '@nx/devkit/package-manager';
+import { joinPathFragments, normalizePath } from '@nx/devkit/path';
+import type {
+  ProjectConfiguration,
+  TargetConfiguration,
+} from '@nx/devkit/project-configuration';
 import { readdirSync } from 'fs';
 import { dirname, join, relative, resolve } from 'path';
 import * as posix from 'node:path/posix';

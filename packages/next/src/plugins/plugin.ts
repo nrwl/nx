@@ -1,28 +1,30 @@
 import {
-  calculateHashesForCreateNodes,
-  loadConfigFile,
-  getNamedInputs,
-  PluginCache,
-  hashObject,
-  workspaceDataDirectory,
-  getReadyCheckReadyWhen,
-} from '@nx/devkit/internal';
-import {
   AggregateCreateNodesError,
-  CreateNodesContext,
+  type CreateNodesContext,
   createNodesFromFiles,
-  CreateNodesResultArray,
-  CreateNodes,
+  type CreateNodesResultArray,
+  type CreateNodes,
+} from '@nx/devkit/create-nodes';
+import { loadConfigFile } from '@nx/devkit/internals/config-files';
+import {
+  calculateHashesForCreateNodes,
+  getNamedInputs,
+} from '@nx/devkit/internals/create-nodes';
+import { hashObject } from '@nx/devkit/internals/hash';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
+import {
+  PluginCache,
+  workspaceDataDirectory,
+} from '@nx/devkit/internals/plugin-cache';
+import { getReadyCheckReadyWhen } from '@nx/devkit/internals/ready-when';
+import type { NxJsonConfiguration } from '@nx/devkit/nx-json';
+import {
   detectPackageManager,
   getPackageManagerCommand,
-  NxJsonConfiguration,
-  TargetConfiguration,
-} from '@nx/devkit';
-import { getLockFileName } from '@nx/js';
-import {
-  addBuildAndWatchDepsTargets,
-  isUsingTsSolutionSetup,
-} from '@nx/js/internal';
+} from '@nx/devkit/package-manager';
+import type { TargetConfiguration } from '@nx/devkit/project-configuration';
+import { addBuildAndWatchDepsTargets } from '@nx/js/internals/build-and-watch-deps';
+import { isUsingTsSolutionSetup } from '@nx/js/internals/ts-solution';
 import type { NextConfig } from 'next';
 import type { NextConfigFn } from '../utils/config';
 import { readdirSync } from 'fs';

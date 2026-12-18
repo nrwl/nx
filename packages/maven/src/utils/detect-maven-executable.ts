@@ -1,7 +1,7 @@
 import { existsSync } from 'fs';
 import { join } from 'path';
-import { logger } from '@nx/devkit';
-import { safeExecFileSync } from '@nx/devkit/internal';
+import { safeExecFileSync } from '@nx/devkit/internals/child-process';
+import { logger } from '@nx/devkit/logger';
 
 let cachedMavenVersion: string | null = null;
 

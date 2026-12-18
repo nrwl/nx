@@ -15,12 +15,14 @@ import { lt, valid } from 'semver';
 import { parseStorybookFramework } from '../../../utils/utilities';
 import { findCommandsContaining } from '../../../utils/command-references';
 import {
-  findStorybookVitestConfig,
-  isViteBuilderFramework,
   minimumAddonVersion,
   setUpVitestAddon,
   vitestAddonName,
 } from '../../../utils/vitest-addon';
+import {
+  findStorybookVitestConfig,
+  isViteBuilderFramework,
+} from '../../../utils/vitest-addon-detection';
 import { getConfigFilePath } from '../../convert-to-inferred/lib/utils';
 import {
   getProjectRootFromConfigPath,
