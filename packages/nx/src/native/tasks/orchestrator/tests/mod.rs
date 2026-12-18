@@ -117,15 +117,21 @@ impl LocalCache for FakeCache {
                 self.hits.get(h).map(|(code, output)| CachedResult {
                     code: *code,
                     terminal_output: Some(output.clone()),
-                    outputs_path: String::new(),
+                    outputs_path: h.clone(),
                     size: None,
                 })
             })
             .collect())
     }
 
+    /// Fails on an `unrestorable*` task's entry, as on a read-only output
     fn restore(&self, entries: Vec<CacheRestore>) -> anyhow::Result<Vec<Option<Vec<OutputFile>>>> {
         std::thread::sleep(self.restore_delay);
+        let unrestorable =
+            |e: &CacheRestore| e.cached_result.outputs_path.starts_with("h-unrestorable");
+        if entries.iter().any(unrestorable) {
+            anyhow::bail!("Permission denied (os error 13)");
+        }
         Ok(entries
             .iter()
             .map(|_| {

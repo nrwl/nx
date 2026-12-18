@@ -267,6 +267,9 @@ pub(super) struct CacheState {
     output_files: RefCell<HashMap<TaskIdx, Vec<OutputFile>>>,
     /// Tasks whose terminal output file this run wrote
     persisted: RefCell<HashSet<TaskIdx>>,
+    /// Hits whose outputs could not be restored: their cached log and the
+    /// daemon's record stay as they were
+    unrestored: RefCell<HashSet<TaskIdx>>,
     /// Tasks a cache round has looked up, hit or not
     looked_up: RefCell<HashSet<TaskIdx>>,
     /// The cache round in flight
@@ -302,6 +305,10 @@ impl CacheState {
     /// Whether this is the first time `task`'s output was written
     pub(super) fn persist(&self, task: TaskIdx) -> bool {
         self.persisted.borrow_mut().insert(task)
+    }
+
+    pub(super) fn unrestored(&self, task: TaskIdx) -> bool {
+        self.unrestored.borrow().contains(&task)
     }
 
     pub(super) fn looked_up(&self, task: TaskIdx) -> bool {
@@ -461,7 +468,7 @@ pub(super) async fn retrying<
 pub(super) async fn restore_outputs(
     cache: &Arc<dyn LocalCache>,
     entries: Vec<CacheRestore>,
-) -> anyhow::Result<Vec<Option<Vec<OutputFile>>>> {
+) -> Vec<anyhow::Result<Option<Vec<OutputFile>>>> {
     let copy = |e: &CacheRestore| CacheRestore {
         cached_result: e.cached_result.clone(),
         outputs: e.outputs.clone(),
@@ -469,15 +476,13 @@ pub(super) async fn restore_outputs(
     let batch: Vec<CacheRestore> = entries.iter().map(copy).collect();
     let all = Arc::clone(cache);
     if let Ok(files) = blocking(move || all.restore(batch)).await {
-        return Ok(files);
+        return files.into_iter().map(Ok).collect();
     }
     join_all(entries.into_iter().map(|entry| {
         let cache = Arc::clone(cache);
         with_retries(move || Ok(cache.restore(vec![copy(&entry)])?.pop().flatten()))
     }))
     .await
-    .into_iter()
-    .collect()
 }
 
 /// A cache hit, before its outputs are restored
@@ -609,21 +614,19 @@ impl Orchestrator {
                     outputs: self.graph[hits[i].0].outputs.clone(),
                 })
                 .collect();
-            match restore_outputs(&self.cache, entries).await {
-                Ok(files) if self.daemon.is_some() => {
-                    for (&i, files) in copies.iter().zip(files) {
-                        if let Some(files) = files {
-                            self.cache_state.add_output_files(hits[i].0, files);
-                        }
+            let restored = restore_outputs(&self.cache, entries).await;
+            for (&i, restored) in copies.iter().zip(restored) {
+                match restored {
+                    Ok(Some(files)) if self.daemon.is_some() => {
+                        self.cache_state.add_output_files(hits[i].0, files);
                     }
-                }
-                Ok(_) => {}
-                // Started already, so each fails rather than runs
-                Err(e) => {
-                    let message = format!("Could not restore its outputs from the cache\n\n{e:#}");
-                    for &i in &copies {
+                    Ok(_) => {}
+                    // Started already, so it fails rather than runs
+                    Err(e) => {
+                        self.cache_state.unrestored.borrow_mut().insert(hits[i].0);
                         hits[i].1.code = 1;
-                        hits[i].1.terminal_output = message.clone();
+                        hits[i].1.terminal_output =
+                            format!("Could not restore its outputs from the cache\n\n{e:#}");
                     }
                 }
             }
@@ -1018,6 +1021,7 @@ impl Orchestrator {
                 if r.status == TaskStatus::Skipped
                     || r.status.is_cache_hit()
                     || cached.contains(r.task_id.as_str())
+                    || self.cache_state.unrestored(t)
                 {
                     continue;
                 }
