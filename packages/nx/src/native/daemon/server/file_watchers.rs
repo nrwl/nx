@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::daemon::messages::{FileWatcherConfig, WatchProjects};
 use crate::glob::glob_transform::convert_glob;
-use crate::models::graph::ProjectGraph;
+use crate::project_graph::ProjectGraph;
 use crate::utils::{MatchRules, MatchableProjects, find_matching_projects};
 use crate::workspace::context::ChangeBatch;
 
