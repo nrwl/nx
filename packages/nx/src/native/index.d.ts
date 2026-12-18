@@ -1251,8 +1251,11 @@ export declare function findImports(projectFileMap: Record<string, Array<string>
  */
 export declare function flushTelemetry(): void
 
-/** Returns once everything queued for the terminal is written */
-export declare function flushTerminal(): void
+/**
+ * Returns once everything queued for the terminal is written, or at exit
+ * once its reader stalls
+ */
+export declare function flushTerminal(atExit?: boolean | undefined | null): void
 
 /**
  * The single duration formatter — used by the task list, terminal report, and TUI

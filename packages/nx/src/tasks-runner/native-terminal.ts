@@ -18,7 +18,7 @@ const sharedTerminal: {
   };
 } = { owners: 0, ready: Promise.resolve() };
 
-const flushTerminalOnExit = () => flushTerminal();
+const flushTerminalOnExit = () => flushTerminal(true);
 
 function routeTo(stderr: boolean) {
   return ((

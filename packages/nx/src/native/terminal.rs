@@ -146,12 +146,23 @@ static WRITTEN: AtomicUsize = AtomicUsize::new(0);
 /// Whether the writer thread waits for a non-blocking fd's reader
 static POLLING: AtomicBool = AtomicBool::new(false);
 
-/// How long `flush` waits on a pipe whose reader takes nothing
+/// How long the flush at exit waits on a pipe whose reader takes nothing
 const STALL: Duration = Duration::from_secs(5);
 
-/// Returns once everything queued before it is written. A POSIX pipe whose reader
-/// stops reading loses the rest, as Node's exit does; a terminal is waited on.
+/// Returns once everything queued before it is written, however long the
+/// reader takes, as JS awaits `output.drain()`
 pub fn flush() {
+    let (done, wait) = mpsc::channel();
+    if let Some(queue) = queue()
+        && queue.send(Queued::Flush(done)).is_ok()
+    {
+        let _ = wait.recv();
+    }
+}
+
+/// `flush` as nx exits mid-run: a POSIX pipe whose reader takes nothing for
+/// `STALL` loses the rest, as Node's exit loses what it has not written
+fn flush_at_exit() {
     // A reader that stalled one flush, and has taken nothing since, stalls the next
     static STALLED_AT: AtomicUsize = AtomicUsize::new(usize::MAX);
     if WRITTEN.load(Ordering::Relaxed) == STALLED_AT.load(Ordering::Relaxed)
@@ -407,10 +418,15 @@ pub fn silence_terminal() {
     send(vec![Piece::Silence]);
 }
 
-/// Returns once everything queued for the terminal is written
+/// Returns once everything queued for the terminal is written, or at exit
+/// once its reader stalls
 #[napi]
-pub fn flush_terminal() {
-    flush();
+pub fn flush_terminal(at_exit: Option<bool>) {
+    if at_exit == Some(true) {
+        flush_at_exit();
+    } else {
+        flush();
+    }
 }
 
 #[cfg(test)]
@@ -435,6 +451,56 @@ mod tests {
         write_fd(write.as_raw_fd(), &vec![b'x'; 1 << 20]);
         drop(write);
         assert_eq!(reader.join().unwrap(), 1 << 20);
+    }
+
+    /// Run by `a_flush_waits_on_a_reader_that_pauses_past_the_exit_limit`,
+    /// with fd 1 its pipe
+    #[cfg(unix)]
+    #[test]
+    #[ignore]
+    fn queues_then_flushes_then_exits() {
+        use nix::fcntl::{FcntlArg, OFlag, fcntl};
+        if std::env::var_os("NX_TERMINAL_FLUSH_CHILD").is_none() {
+            return;
+        }
+        // As Node leaves a pipe
+        fcntl(std::io::stdout(), FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).unwrap();
+        send(vec![Piece::Text {
+            text: vec![b'x'; 1 << 20],
+            stderr: false,
+        }]);
+        std::io::Write::write_all(&mut std::io::stderr(), b"flushing\n").unwrap();
+        flush();
+        // Without waiting on the writer, as Node's exit
+        std::process::exit(0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_flush_waits_on_a_reader_that_pauses_past_the_exit_limit() {
+        use std::io::{BufRead, Read};
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "native::terminal::tests::queues_then_flushes_then_exits",
+            ])
+            .env("NX_TERMINAL_FLUSH_CHILD", "1")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut flushing = String::new();
+        std::io::BufReader::new(child.stderr.take().unwrap())
+            .read_line(&mut flushing)
+            .unwrap();
+        assert_eq!(flushing, "flushing\n");
+        // Past `STALL`, and the stall check's tick
+        std::thread::sleep(STALL + Duration::from_secs(1));
+        let mut got = vec![];
+        child.stdout.take().unwrap().read_to_end(&mut got).unwrap();
+        child.wait().unwrap();
+        assert_eq!(got.iter().filter(|&&b| b == b'x').count(), 1 << 20);
     }
 
     #[test]
