@@ -16,6 +16,7 @@ use crate::native::ipc::js::Js;
 use crate::native::plugins::isolation::error::{Failure, IsolatedPluginClientError};
 use crate::native::plugins::isolation::napi::{
     ClientLimits, PluginWorkerLog, PluginWorkerOutput, Weak, client_error, client_hooks,
+    plugin_sockets,
 };
 use crate::native::project_graph::assemble::cache::read_file_map_cache;
 use crate::native::project_graph::assemble::napi::{
@@ -430,6 +431,7 @@ impl WorkspaceContext {
                     }) as OnSpawned
                 }),
                 ClientLimits::from_env(),
+                plugin_sockets(&self.workspace_root()),
             ),
             read_inputs: Arc::new(read_inputs),
             resolve_executors: Arc::new(resolve_executors),
@@ -573,9 +575,16 @@ impl WorkspaceContext {
 }
 
 impl WorkspaceContext {
+    /// The engine, for a call on the JS thread: the socket directory its
+    /// workers use comes from the environment, which only that thread may read.
     fn configured_engine(&self) -> Result<Arc<GraphEngine>> {
-        self.graph_engine()
-            .ok_or_else(|| Error::from_reason("The project graph engine is not configured"))
+        let engine = self
+            .graph_engine()
+            .ok_or_else(|| Error::from_reason("The project graph engine is not configured"))?;
+        engine
+            .registry
+            .set_sockets(plugin_sockets(&self.workspace_root()));
+        Ok(engine)
     }
 
     fn stop_engine(&self, engine: Arc<GraphEngine>) {
