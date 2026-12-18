@@ -283,6 +283,29 @@ fn a_command_settles_after_its_exit_and_what_it_leaves_still_prints() {
 }
 
 #[test]
+fn what_a_command_leaves_is_still_read_once_the_orchestrator_is_disposed() {
+    let (host, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("orphan", NONE)],
+        1,
+        false,
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        o.run_loops(1, 0).await.unwrap();
+        // As `dispose` closes the jobs
+        let (jobs, closed) = tokio::sync::mpsc::unbounded_channel();
+        drop(jobs);
+        crate::native::tasks::orchestrator::napi::serve_jobs(Rc::clone(&o), closed).await;
+    });
+    let late = calls_of(&host, "writeTaskOutput");
+    assert!(late.iter().any(|c| c["chunk"] == "late\n"), "{late:#?}");
+}
+
+#[test]
 fn ready_when_text_a_command_leaves_after_its_exit_completes_the_task() {
     let (_, result) = run_one("par-ready-orphan");
     assert_eq!(result["code"], 0, "{result}");

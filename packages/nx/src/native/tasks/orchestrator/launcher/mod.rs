@@ -544,6 +544,8 @@ pub(in crate::native::tasks::orchestrator) struct TaskLauncher {
     spawned: RefCell<HashMap<TaskIdx, Rc<SpawnedTask>>>,
     /// Batch workers not yet reaped, which cleanup kills
     batch_pids: LivePids,
+    /// Output readers still running, which the thread outlives `dispose` for
+    readers: RefCell<Vec<oneshot::Receiver<()>>>,
     ready_signal: RefCell<Option<Rc<readiness::ready_signal::ReadySignalServer>>>,
 }
 
@@ -570,6 +572,7 @@ impl TaskLauncher {
             spawn,
             spawned: RefCell::default(),
             batch_pids: LivePids::default(),
+            readers: RefCell::default(),
             ready_signal: RefCell::default(),
         }
     }
@@ -1245,7 +1248,13 @@ impl TaskLauncher {
         let (prefixer, stream) = stream.detach();
         let command = command.cloned();
         let handle = Rc::clone(handle);
+        let (reading, read) = oneshot::channel::<()>();
+        let mut readers = self.readers.borrow_mut();
+        readers.retain_mut(|r| r.try_recv() == Err(oneshot::error::TryRecvError::Empty));
+        readers.push(read);
+        drop(readers);
         self.spawn_task(async move {
+            let _reading = reading;
             let stream = prefixer.as_ref().map_or(stream, Stream::Prefixed);
             let [mut stdout, mut stderr] = pipes;
             let mut shown = String::new();
@@ -1269,6 +1278,19 @@ impl TaskLauncher {
                     .await;
             }
         });
+    }
+
+    /// Resolves once every output reader has ended
+    pub(in crate::native::tasks::orchestrator) async fn readers_ended(&self) {
+        loop {
+            let readers = std::mem::take(&mut *self.readers.borrow_mut());
+            if readers.is_empty() {
+                return;
+            }
+            for reader in readers {
+                let _ = reader.await;
+            }
+        }
     }
 
     /// A parallel command's output takes its style, then counts toward
