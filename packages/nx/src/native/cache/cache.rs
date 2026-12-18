@@ -79,12 +79,13 @@ const PIN_LEASE: &str = "datetime('now', '-1 day')";
 /// One directory, one file per batch — keyed by the batch rather than a
 /// task hash, since one worker produces one log and the hash of any task in
 /// it is still preliminary while it runs. Mirrored by
-/// `batchOutputPathForKey` in tasks-runner/cache.ts, which writes them.
+/// `batchOutputPathForKey` in tasks-runner/cache.ts; JS's `BatchProcess` and
+/// the native orchestrator's batches both write them.
 pub(crate) fn batch_outputs_path(cache_path: &Path) -> PathBuf {
     cache_path.join("batchOutputs")
 }
 
-/// A free function, not a method: `BatchProcess` writes these logs whichever
+/// A free function, not a method: batches write these logs whichever
 /// cache implementation is active, so the sweep must not be reachable only
 /// through the DB-backed one.
 ///
