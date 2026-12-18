@@ -1,4 +1,5 @@
-import { workspaceRoot, type Tree } from 'nx/src/devkit-exports';
+import type { Tree } from 'nx/src/devkit-exports';
+import { workspaceRoot } from '../nx/devkit-exports/path';
 import {
   clean,
   coerce,
@@ -14,7 +15,7 @@ import {
   getInstalledPackageVersionFromTree,
   isNonSemverDistTag,
 } from './installed-version';
-import { getDependencyVersionFromPackageJson } from './package-json';
+import { getDependencyVersionFromPackageJson } from './dependency-version';
 
 /**
  * Throws a standardized error when a package is installed at a version below

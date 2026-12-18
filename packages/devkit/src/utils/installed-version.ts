@@ -1,12 +1,9 @@
-import { readModulePackageJson } from 'nx/src/devkit-internals';
-import {
-  type ProjectGraph,
-  readJson,
-  type Tree,
-  workspaceRoot,
-} from 'nx/src/devkit-exports';
+import { readModulePackageJson } from '../nx/devkit-internals/installed-packages';
+import type { ProjectGraph, Tree } from 'nx/src/devkit-exports';
+import { readJson } from '../nx/devkit-exports/json';
+import { workspaceRoot } from '../nx/devkit-exports/path';
 import { clean, coerce } from 'semver';
-import { getDependencyVersionFromPackageJson } from './package-json';
+import { getDependencyVersionFromPackageJson } from './dependency-version';
 
 /**
  * Returns the concrete version of a package as resolved by Node module
