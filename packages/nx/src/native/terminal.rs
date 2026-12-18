@@ -460,7 +460,7 @@ mod tests {
     #[ignore]
     fn queues_then_flushes_then_exits() {
         use nix::fcntl::{FcntlArg, OFlag, fcntl};
-        if std::env::var_os("NX_TERMINAL_FLUSH_CHILD").is_none() {
+        if std::env::var_os("TERMINAL_FLUSH_CHILD_TEST").is_none() {
             return;
         }
         // As Node leaves a pipe
@@ -485,7 +485,7 @@ mod tests {
                 "--exact",
                 "native::terminal::tests::queues_then_flushes_then_exits",
             ])
-            .env("NX_TERMINAL_FLUSH_CHILD", "1")
+            .env("TERMINAL_FLUSH_CHILD_TEST", "1")
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
