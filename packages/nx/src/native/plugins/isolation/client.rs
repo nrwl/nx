@@ -19,7 +19,9 @@ use super::error::{Failure, IsolatedPluginClientError, WorkerExit};
 use super::frames::{
     Incoming, expect_result, load_result, offered_hooks, read_incoming, require_message_pack,
 };
-use super::launcher::{IsolatedPluginLauncher, LaunchError, with_message_pack_env};
+use super::launcher::{
+    IsolatedPluginLauncher, LaunchError, SocketPathSource, with_message_pack_env,
+};
 use super::lifecycle::{Lifecycle, PluginHook, PluginPhase};
 use super::messages::{
     CreateDependenciesPayload, CreateMetadataPayload, CreateNodesPayload, CreateNodesResults,
@@ -322,6 +324,11 @@ impl IsolatedPluginClient {
         self.inner.options.launcher.set_env(env);
     }
 
+    /// Where the next workers listen.
+    pub fn set_socket_path(&self, socket_path: SocketPathSource) {
+        self.inner.options.launcher.set_socket_path(socket_path);
+    }
+
     /// Forwards `env` to a running worker. A worker still starting gets it
     /// once it loads.
     pub async fn set_worker_env(&self, env: HashMap<String, String>) -> Result<(), Failure> {
@@ -378,7 +385,8 @@ impl IsolatedPluginClient {
     }
 
     /// Ends the connection, which the worker exits on, and stops forwarding
-    /// its output. Requests in flight still take a reply that arrives.
+    /// its output. Requests in flight still take a reply that arrives. A
+    /// worker still starting is left to the hook call waiting for it.
     pub fn shutdown(&self) {
         self.inner.shutdown_timer.cancel();
         if let Some(worker) = self.inner.worker.take() {
@@ -460,6 +468,18 @@ impl IsolatedPluginClient {
         self.read_frames(reader, &worker);
         self.on_exit(exited, &worker);
 
+        let loaded = self.load_plugin(name).await;
+        if loaded.is_ok() {
+            self.inner.worker.mark_loaded(&worker);
+        } else {
+            // A worker that failed to load may still be running.
+            self.inner.worker.mark_unusable(&worker);
+            worker.close();
+        }
+        loaded
+    }
+
+    async fn load_plugin(&self, name: String) -> Result<PluginWorkerLoadResult, Failure> {
         let request = PluginWorkerRequest::Load {
             payload: PluginWorkerLoadPayload {
                 plugin: self.inner.options.plugin.clone(),
@@ -476,9 +496,7 @@ impl IsolatedPluginClient {
                 IsolatedPluginClientError::UnexpectedResult("Expected loadResult".into()).into(),
             );
         };
-        let result = load_result(&frame, self.inner.options.max_message_size)?;
-        self.inner.worker.mark_loaded(&worker);
-        Ok(result)
+        load_result(&frame, self.inner.options.max_message_size)
     }
 
     /// Polls the worker's socket until it answers, the worker exits, or the

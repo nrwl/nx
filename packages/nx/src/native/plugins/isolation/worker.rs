@@ -167,6 +167,8 @@ impl WorkerSlot {
         if slot.holds(worker) {
             slot.alive = false;
             slot.connecting = None;
+            // A later report about it must not touch the start that follows.
+            slot.worker = None;
         }
     }
 
@@ -202,8 +204,14 @@ impl WorkerSlot {
         }
     }
 
+    /// Takes the worker, if no start is in flight. Dropping a start would let
+    /// the next hook call begin another, and one of the two workers would
+    /// never be closed.
     pub fn take(&self) -> Option<Arc<Worker>> {
         let mut slot = lock(&self.0);
+        if !slot.alive && slot.connecting.is_some() {
+            return None;
+        }
         slot.alive = false;
         slot.connecting = None;
         slot.worker.take()
@@ -218,4 +226,28 @@ impl Slot {
 
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures::FutureExt;
+
+    fn start(_: u64) -> Connecting {
+        futures::future::pending().boxed().shared()
+    }
+
+    #[test]
+    fn a_worker_reported_twice_leaves_the_next_start_alone() {
+        let slot = WorkerSlot::default();
+        let worker = Arc::new(Worker::new(None));
+        slot.install(worker.clone());
+        slot.mark_loaded(&worker);
+
+        slot.mark_unusable(&worker);
+        assert!(slot.restart(start).is_some());
+        slot.mark_unusable(&worker);
+
+        assert!(slot.starting().is_some());
+    }
 }

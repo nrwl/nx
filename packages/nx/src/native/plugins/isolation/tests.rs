@@ -305,6 +305,59 @@ async fn a_plugin_without_graph_hooks_stops_until_tasks_run() {
 }
 
 #[tokio::test]
+async fn a_shutdown_during_a_restart_does_not_start_a_second_worker() {
+    let fake = Fake::new(loads(json!({ "createNodesPattern": "**/x" })));
+    let spawned = Arc::new(tokio::sync::Semaphore::new(0));
+    let hooks = IsolatedPluginClientHooks {
+        on_spawned: Some({
+            let spawned = spawned.clone();
+            Arc::new(move |_| spawned.add_permits(1))
+        }),
+        ..Default::default()
+    };
+    let client = IsolatedPluginClient::new(fake.worker(), hooks);
+    client.load().await.unwrap();
+    client.shutdown();
+    spawned.acquire().await.unwrap().forget();
+
+    let shut_down_then_call = async {
+        // The restarted worker is spawned and not yet connected.
+        spawned.acquire().await.unwrap().forget();
+        client.shutdown();
+        create_nodes(&client).await
+    };
+    let (a, b) = tokio::join!(create_nodes(&client), shut_down_then_call);
+    a.unwrap().unwrap();
+    b.unwrap().unwrap();
+
+    assert_eq!(spawned.available_permits(), 0);
+    assert_eq!(*fake.connections.lock().unwrap(), 2);
+    past_grace().await;
+    assert!(!client.alive());
+}
+
+#[tokio::test]
+async fn a_restart_that_fails_to_load_stops_its_worker() {
+    let loaded = Arc::new(Mutex::new(0));
+    let fake = Fake::new(move |request| {
+        *loaded.lock().unwrap() += 1;
+        if *loaded.lock().unwrap() == 1 {
+            return loads(json!({ "createNodesPattern": "**/x" }))(request);
+        }
+        vec![Out::Message(json!({
+            "type": "loadResult",
+            "payload": { "success": false, "error": { "message": "bad plugin" } },
+        }))]
+    });
+    let client = fake.client();
+    client.load().await.unwrap();
+    client.shutdown();
+
+    create_nodes(&client).await.unwrap_err();
+    assert!(client.pid().is_none());
+}
+
+#[tokio::test]
 async fn a_respawned_worker_that_withdrew_a_hook_answers_with_nothing() {
     let loaded = Arc::new(Mutex::new(0));
     let fake = Fake::new({
@@ -679,14 +732,14 @@ async fn each_worker_gets_a_new_socket_path_in_its_argv() {
     ];
     options.launcher.socket_arg = 2;
     let resolved = Arc::new(Mutex::new(0));
-    options.launcher.socket_path = {
+    options.launcher.set_socket_path({
         let resolved = resolved.clone();
         let path = fake.socket_path.clone();
         Arc::new(move || {
             *resolved.lock().unwrap() += 1;
             Ok(path.clone())
         })
-    };
+    });
     let client = IsolatedPluginClient::new(options, hooks);
     client.load().await.unwrap();
     let line = format!("{} after\n", fake.socket_path.display());
@@ -727,8 +780,10 @@ async fn a_respawned_worker_starts_with_the_latest_spawn_env() {
 #[tokio::test]
 async fn a_socket_path_that_cannot_be_had_fails_the_start() {
     let fake = Fake::new(|_| vec![]);
-    let mut options = fake.worker();
-    options.launcher.socket_path = Arc::new(|| Err("no room".into()));
+    let options = fake.worker();
+    options
+        .launcher
+        .set_socket_path(Arc::new(|| Err("no room".into())));
     let client = IsolatedPluginClient::new(options, IsolatedPluginClientHooks::default());
 
     let error = client_error(client.load().await);
