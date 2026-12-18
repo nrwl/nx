@@ -17,29 +17,16 @@
       "parallelism": false,
       "command": "./scripts/check-wasm-target.sh"
     },
-    "build-native-wasm-smoke": {
+    "build-native-wasm-e2e": {
       "cache": true,
       "inputs": ["native"],
-      "outputs": ["{projectRoot}/.wasm-smoke"],
+      "outputs": ["{workspaceRoot}/dist/nx-wasm-e2e"],
       "executor": "@monodon/rust:napi",
       "options": {
         "target": "wasm32-wasip1-threads",
-        "dist": "packages/nx/.wasm-smoke",
+        "dist": "dist/nx-wasm-e2e",
         "jsFile": "native-bindings.js"
       }
-    },
-    "check-native-wasm-runtime": {
-      "cache": true,
-      "dependsOn": ["build", "build-native-wasm-smoke"],
-      "inputs": [
-        "production",
-        "^production",
-        "{workspaceRoot}/scripts/check-wasm-runtime.mjs",
-        { "dependentTasksOutputFiles": "**/*" }
-      ],
-      "outputs": [],
-      "parallelism": false,
-      "command": "node ./scripts/check-wasm-runtime.mjs"
     },
     "build-native-wasm": {
       "cache": true,

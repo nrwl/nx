@@ -41,6 +41,7 @@ const matrixData: MatrixData = {
     // Slower combinations are still making progress at the default 60m limit.
     { name: 'e2e-nx', codeowners: 'S04SYHYKGNP', timeout_minutes: 120 },
     { name: 'e2e-release', codeowners: 'S04SYHYKGNP' },
+    { name: 'e2e-nx-wasm', codeowners: 'S04SYHYKGNP' },
     // Preset coverage repeatedly creates and installs full workspaces.
     // Linux/npm can exceed 60m while continuing to complete passing suites.
     {
