@@ -36,7 +36,8 @@ export type TasksRunner<T = unknown> = (
     /** Tasks task-level `nx affected` dropped before running. Empty if none, unset otherwise. */
     skippedTaskIds?: ReadonlySet<string>;
     /**
-     * The dropped tasks hashed from an Ultracache configuration.
+     * The subset of `skippedTaskIds` hashed from an Ultracache configuration.
+     * Kept apart because Nx Cloud bills for these skips and not for the rest.
      * Empty when nothing was, unset for commands that do not select.
      */
     ultracacheSkippedTaskIds?: ReadonlySet<string>;
