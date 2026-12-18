@@ -1624,32 +1624,33 @@ describe('native task hasher', () => {
     return counter;
   }
 
-  it('hashes a deferred task from the up-front plans without planning again', async () => {
-    const { taskGraph, impl } = await upfrontFixture();
-    const tasks = Object.values(taskGraph.tasks);
-    await impl.hashTasksUpfront(
-      tasks,
-      taskGraph,
-      Object.fromEntries(tasks.map((t) => [t.id, {}]))
-    );
-    const planning = countPlanning(impl);
+  // app:serve reads outputs through its own inputs, e2e:e2e through the
+  // server it depends on.
+  it.each(['app:serve', 'e2e:e2e'])(
+    'hashes the deferred %s from the up-front plans without planning again',
+    async (id) => {
+      const { taskGraph, impl } = await upfrontFixture();
+      const tasks = Object.values(taskGraph.tasks);
+      await impl.hashTasksUpfront(
+        tasks,
+        taskGraph,
+        Object.fromEntries(tasks.map((t) => [t.id, {}]))
+      );
+      const planning = countPlanning(impl);
 
-    const reused = await impl.hashTask(
-      taskGraph.tasks['e2e:e2e'],
-      taskGraph,
-      {}
-    );
+      const reused = await impl.hashTask(taskGraph.tasks[id], taskGraph, {});
 
-    expect(planning.calls).toBe(0);
-    const { taskGraph: freshGraph, impl: fresh } = await upfrontFixture();
-    const planned = await fresh.hashTask(
-      freshGraph.tasks['e2e:e2e'],
-      freshGraph,
-      {}
-    );
-    expect(reused.value).toEqual(planned.value);
-    expect(reused.details).toEqual(planned.details);
-  });
+      expect(planning.calls).toBe(0);
+      const { taskGraph: freshGraph, impl: fresh } = await upfrontFixture();
+      const planned = await fresh.hashTask(
+        freshGraph.tasks[id],
+        freshGraph,
+        {}
+      );
+      expect(reused.value).toEqual(planned.value);
+      expect(reused.details).toEqual(planned.details);
+    }
+  );
 
   it('plans from a graph without task results', async () => {
     const { taskGraph, impl } = await upfrontFixture();

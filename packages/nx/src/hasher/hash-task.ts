@@ -14,7 +14,7 @@ import { getTaskSpecificEnv } from '../tasks-runner/task-env';
 import { getCustomHasher } from '../tasks-runner/utils';
 import type { CustomHasher } from '../config/misc-interfaces';
 import { getDbConnection } from '../utils/db-connection';
-import { getInputs, TaskHasher } from './task-hasher';
+import { TaskHasher } from './task-hasher';
 
 let taskDetails: TaskDetails;
 
@@ -56,16 +56,14 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
     })
   );
 
-  // Custom hashers can read other tasks' outputs, so they hash at run time,
-  // and so does a task whose own inputs read them. The hasher still decides
-  // for the rest: outputs also arrive through a dependency's named input or
-  // a continuous server, which only planning reveals.
+  // Custom hashers can read other tasks' outputs, so they hash at run time.
+  // The hasher decides for the rest, including a task whose own inputs read
+  // outputs: it keeps the plan of each task it defers, so that task hashes
+  // later without being planned again.
   const candidates = tasksWithHashers
     .filter(
       ({ task, customHasher }) =>
-        !customHasher &&
-        !deferredByConfiguration?.has(task.id) &&
-        !readsDependencyOutputs(task, taskGraph, projectGraph, nxJson)
+        !customHasher && !deferredByConfiguration?.has(task.id)
     )
     .map((t) => t.task);
 
@@ -110,18 +108,6 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
   );
 
   return new Set(tasks.filter((t) => !(t.id in hashes)).map((t) => t.id));
-}
-
-function readsDependencyOutputs(
-  task: Task,
-  taskGraph: TaskGraph,
-  projectGraph: ProjectGraph,
-  nxJson: NxJsonConfiguration
-): boolean {
-  return (
-    taskGraph.dependencies[task.id]?.length > 0 &&
-    getInputs(task, projectGraph, nxJson).depsOutputs.length > 0
-  );
 }
 
 export async function hashTask(
