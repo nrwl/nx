@@ -413,9 +413,8 @@ export type CachedFileData = {
 };
 
 /*
-This can only be invoked when the list of projects is either the same
-or new projects have been added, so every project in the cache has a corresponding
-project in fileMap
+This can only be invoked when no cached project has been removed, so every
+project in the cache has a corresponding project in fileMap
 */
 export function extractCachedFileData(
   fileMap: FileMap,
@@ -436,6 +435,13 @@ export function extractCachedFileData(
   const currentProjects = Object.keys(fileMap.projectFileMap).filter(
     (name) => fileMap.projectFileMap[name].length > 0
   );
+
+  // Cached deps of unchanged files may have been computed while a new
+  // project was absent, so their imports of it never resolved.
+  if (currentProjects.some((p) => !c.fileMap.projectFileMap[p]?.length)) {
+    return { filesToProcess: fileMap, cachedFileData };
+  }
+
   currentProjects.forEach((p) => {
     processProjectNode(
       p,
@@ -483,11 +489,6 @@ function processProjectNode(
   filesToProcess: ProjectFileMap,
   { projectFileMap }: FileMap
 ) {
-  if (!cachedFileMap[projectName]) {
-    filesToProcess[projectName] = projectFileMap[projectName];
-    return;
-  }
-
   const fileDataFromCache = {} as any;
   for (let f of cachedFileMap[projectName]) {
     fileDataFromCache[f.file] = f;
