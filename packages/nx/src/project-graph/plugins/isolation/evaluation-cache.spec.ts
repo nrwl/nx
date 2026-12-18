@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 
 const dataDir = vi.hoisted(() => {
   const { mkdtempSync, realpathSync } = require('node:fs');
@@ -508,6 +508,7 @@ describe('LoadResultCache', () => {
   });
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
+    vi.unstubAllEnvs();
     delete process.env.NX_LOAD_TEST;
     delete process.env.LOAD_CACHE_TEST;
   });
@@ -547,8 +548,43 @@ describe('LoadResultCache', () => {
 
   it('should miss when the NX_ environment changes', async () => {
     cache.store(result, reads([pluginFile]), later());
+    expect(await cache.lookup()).toEqual(result);
+
     process.env.NX_LOAD_TEST = '1';
     expect(await cache.lookup()).toBeNull();
+  });
+
+  it.each([
+    'NX_ANALYTICS_SESSION_ID',
+    'NX_INVOCATION_ANCESTOR_PIDS',
+    'NX_BASE',
+    'NX_HEAD',
+    'NX_CI_EXECUTION_ID',
+    'NX_CLOUD_WORKER_ID',
+  ])('should still hit when %s changes', async (name) => {
+    vi.stubEnv(name, 'one');
+    cache.store(result, reads([pluginFile]), later());
+
+    vi.stubEnv(name, 'two');
+    expect(await cache.lookup()).toEqual(result);
+  });
+
+  it('should miss when NX_BASE changes and loading read it', async () => {
+    const env = { names: ['NX_BASE'], all: false };
+    vi.stubEnv('NX_BASE', 'one');
+    cache.store(result, { ...reads([pluginFile]), env }, later());
+    expect(await cache.lookup()).toEqual(result);
+
+    vi.stubEnv('NX_BASE', 'two');
+    expect(await cache.lookup()).toBeNull();
+  });
+
+  it('should hit in a new analytics session after loading started a child', async () => {
+    vi.stubEnv('NX_ANALYTICS_SESSION_ID', 'one');
+    cache.store(result, { ...reads([pluginFile]), spawned: true }, later());
+
+    vi.stubEnv('NX_ANALYTICS_SESSION_ID', 'two');
+    expect(await cache.lookup()).toEqual(result);
   });
 
   it('should not store when a file changed while loading', async () => {
@@ -1197,6 +1233,7 @@ describe('CreateNodesCache', () => {
       later(),
       true
     );
+    expect(await cache.lookup(configFiles, context)).toEqual(results);
     expect(await cache.lookup(['a/config.js'], context)).toBeNull();
   });
 
@@ -2057,6 +2094,9 @@ describe('CreateDependenciesCache', () => {
       ['fileMap']
     );
     expect(
+      await cache.lookup(contextWith([file('a/index.ts'), file('a/README.md')]))
+    ).toEqual(dependencies);
+    expect(
       await cache.lookup(
         contextWith([file('a/index.ts'), file('a/README.md', '2')])
       )
@@ -2071,6 +2111,9 @@ describe('CreateDependenciesCache', () => {
       later(),
       true,
       ['fileMap', 'filesToProcess']
+    );
+    expect(await cache.lookup(contextWith([file('a/index.ts')]))).toEqual(
+      dependencies
     );
     expect(
       await cache.lookup(contextWith([file('a/index.ts'), file('a/new.ts')]))
@@ -2869,11 +2912,37 @@ describe('checkouts of one workspace', () => {
   });
 
   it('should miss when a variable names another directory that starts the same', async () => {
-    vi.stubEnv('NX_CHECKOUT_TEST', join(dir, 'one'));
-    await store('one', 'same');
     vi.stubEnv('NX_CHECKOUT_TEST', join(dir, 'one-more'));
+    await store('one', 'same');
+    expect(await lookup('one')).toEqual(named('same'));
 
-    expect(await lookup('one')).toBeNull();
+    vi.stubEnv('NX_CHECKOUT_TEST', join(dir, 'two-more'));
+    expect(await lookup('two')).toBeNull();
+  });
+
+  describe.each([false, true])('with the daemon %s', (onDaemon) => {
+    beforeEach(() => {
+      if (onDaemon) global.NX_DAEMON = true;
+    });
+    afterEach(() => {
+      delete global.NX_DAEMON;
+    });
+
+    it('should reuse a result keyed on the whole environment', async () => {
+      const env = { names: [], all: true };
+      const setEnv = (checkout: string) => {
+        const bin = join(dir, checkout, 'node_modules', '.bin');
+        vi.stubEnv('PATH', [bin, '/usr/bin'].join(delimiter));
+        vi.stubEnv('PWD', join(dir, checkout));
+      };
+      setEnv('one');
+      await store('one', 'same', { env });
+      setEnv('two');
+      expect(await lookup('two')).toEqual(named('same'));
+
+      vi.stubEnv('PATH', '/usr/bin');
+      expect(await lookup('two')).toBeNull();
+    });
   });
 });
 
