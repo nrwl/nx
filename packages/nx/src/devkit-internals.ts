@@ -397,6 +397,7 @@ export {
   getProjectSourceRoot,
 } from './utils/project-graph-utils';
 export { quoteShellArg } from './utils/shell-quoting';
+export { isContainedRelativePath } from './utils/path';
 export type { SyncGeneratorResult } from './utils/sync-generators';
 export { SyncError } from './utils/sync-generators';
 export { nxVersion } from './utils/versions';

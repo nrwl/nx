@@ -332,6 +332,7 @@ export {
   isBuiltinModuleImport,
   isCI,
   isCacheableTask,
+  isContainedRelativePath,
   isDeletedFileChange,
   isLockFileChange,
   isNpmProject,
