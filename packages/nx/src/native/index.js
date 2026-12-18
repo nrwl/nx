@@ -259,6 +259,34 @@ if (require.cache) {
 // A direct re-export: node's CommonJS export lexer follows this form, so ESM
 // importers see the named exports. Assigning via a variable hides them.
 module.exports = require('./native-bindings.js');
+// WASI cannot list or signal processes, so the WASM binding has no process
+// killer. Node can signal the root, but not find its descendants.
+if (module.exports.IS_WASM) {
+  const signal = (pid, sig) => {
+    try {
+      return process.kill(pid, sig ?? 'SIGTERM');
+    } catch {
+      return false;
+    }
+  };
+  module.exports.killProcessTree = (pid, sig) => {
+    signal(pid, sig);
+  };
+  module.exports.killProcessTreeGraceful = async (pid, sig, gracePeriodMs) => {
+    const deadline =
+      Date.now() +
+      (gracePeriodMs ??
+        (Number(process.env.NX_PROCESS_KILL_GRACE_PERIOD) || 5000));
+    if (!signal(pid, sig)) return;
+    while (signal(pid, 0)) {
+      if (Date.now() >= deadline) {
+        signal(pid, 'SIGKILL');
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  };
+}
 // TODO(v25): remove. The Nx Cloud client calls it on Nx before 24.2.
 module.exports.expandFilesInput = (workspaceRoot, globs, projectRoots) =>
   require('../utils/workspace-context').expandFilesInputUsingContextSync(

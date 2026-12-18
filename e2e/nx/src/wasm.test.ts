@@ -9,11 +9,15 @@ import {
   tmpProjPath,
   updateFile,
 } from '@nx/e2e-utils';
-import { copyFileSync, realpathSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const runOnWasm = (command: string) =>
-  runCLI(command, { daemon: false, env: { NAPI_RS_FORCE_WASI: 'error' } });
+const runOnWasm = (command: string, env: Record<string, string> = {}) =>
+  runCLI(command, {
+    daemon: false,
+    env: { NAPI_RS_FORCE_WASI: 'error', ...env },
+  });
 
 describe('nx on the WASM binding', () => {
   beforeAll(() => {
@@ -66,6 +70,39 @@ writeFileSync('dist/' + project + '/out.txt', project);`
     runOnWasm('run-many -t build --projects=a,b');
     expect(runs()).toEqual(['a', 'b']);
     checkFilesExist('dist/a/out.txt', 'dist/b/out.txt');
+  });
+
+  it('should release a task waiting on a ready signal', () => {
+    updateFile(
+      'tools/serve.js',
+      `const { emitReadySignal } = require('nx/src/devkit-exports');
+setTimeout(() => console.log('SIGNALLED=' + emitReadySignal()), 500);
+setInterval(() => {}, 1000);`
+    );
+    updateFile(
+      'libs/server/project.json',
+      JSON.stringify({
+        name: 'server',
+        targets: {
+          serve: {
+            command: 'node tools/serve.js',
+            continuous: true,
+            readyWhen: { signal: true, timeout: 30000 },
+          },
+          check: {
+            command: 'node -e "console.log(\'CHECK_RAN\')"',
+            dependsOn: [{ target: 'serve', waitFor: 'ready' }],
+          },
+        },
+      })
+    );
+
+    // A configured socket dir is checked against the OS temp dir.
+    const socketDir = mkdtempSync(join(tmpdir(), 'nx-wasm-'));
+    const output = runOnWasm('check server', { NX_SOCKET_DIR: socketDir });
+    rmSync(socketDir, { recursive: true, force: true });
+    expect(output).toContain('SIGNALLED=true');
+    expect(output).toContain('CHECK_RAN');
   });
 });
 
