@@ -146,7 +146,8 @@ fn enable_logger() {
 fn initialize_logger() {
     let colors = color_supported(
         |name| env::var_os(name),
-        &env::args().collect::<Vec<_>>(),
+        // `args` panics on an argument that is not Unicode, which aborts here
+        &env::args_os().collect::<Vec<_>>(),
         std::io::stdout().is_terminal(),
     );
     // `colored` decides on its own otherwise; each layer's ansi flag still gates it
@@ -301,7 +302,7 @@ impl std::io::Write for LogWrite {
 /// `picocolors`' `isColorSupported`, as JS's output decides colors
 fn color_supported(
     var: impl Fn(&str) -> Option<std::ffi::OsString>,
-    args: &[String],
+    args: &[std::ffi::OsString],
     stdout_is_terminal: bool,
 ) -> bool {
     let has_arg = |flag: &str| args.iter().any(|a| a == flag);
@@ -379,6 +380,17 @@ mod tests {
         assert_eq!(output_warn("careful", false, "\n"), "\n NX   careful\n\n");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn reads_flags_past_an_argument_that_is_not_unicode() {
+        use std::os::unix::ffi::OsStringExt;
+        let args = [
+            std::ffi::OsString::from_vec(vec![0xff]),
+            std::ffi::OsString::from("--no-color"),
+        ];
+        assert!(!color_supported(|_| None, &args, true));
+    }
+
     #[test]
     fn colors_logs_as_picocolors_colors_output() {
         let colors = |vars: &[(&str, &str)], args: &[&str], terminal: bool| {
@@ -386,7 +398,7 @@ mod tests {
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect();
-            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            let args: Vec<std::ffi::OsString> = args.iter().map(|a| a.into()).collect();
             color_supported(
                 |name| vars.iter().find(|(k, _)| k == name).map(|(_, v)| v.into()),
                 &args,
