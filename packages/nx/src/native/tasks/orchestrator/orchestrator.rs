@@ -15,7 +15,7 @@ pub struct Orchestrator {
     project_graph: Arc<ProjectGraph>,
     pub(super) statics: Rc<PerTask<TaskStatic>>,
     /// None where JS has no `RunningTasksService`
-    pub(super) rows: Option<Rc<dyn TaskRows>>,
+    pub(super) running_tasks: Option<Rc<dyn RunningTasks>>,
     pub(super) cache: Arc<dyn LocalCache>,
     /// Without one, the HTTP cache is reached through the host
     http_cache_source: Option<RemoteCacheSource>,
@@ -56,7 +56,7 @@ impl Orchestrator {
         project_graph: Arc<ProjectGraph>,
         statics: PerTask<TaskStatic>,
         tracker: Option<TaskInvocationTracker>,
-        rows: Option<Box<dyn TaskRows>>,
+        running_tasks: Option<Box<dyn RunningTasks>>,
         task_history: NxTaskHistory,
         cache: Arc<dyn LocalCache>,
         http_cache_source: Option<RemoteCacheSource>,
@@ -105,7 +105,7 @@ impl Orchestrator {
             tui: config.tui.clone(),
             ready_producers: config.ready_producers.clone(),
         };
-        let rows: Option<Rc<dyn TaskRows>> = rows.map(Rc::from);
+        let running_tasks: Option<Rc<dyn RunningTasks>> = running_tasks.map(Rc::from);
         let sources = PlanSources {
             project_graph: Arc::clone(&project_graph),
             statics: Rc::clone(&statics),
@@ -143,7 +143,7 @@ impl Orchestrator {
                 readiness_config,
                 Arc::clone(&graph),
                 Rc::clone(&runs),
-                rows.clone(),
+                running_tasks.clone(),
                 Rc::clone(&life_cycles),
                 Rc::clone(&launcher),
                 Rc::clone(&background),
@@ -196,7 +196,7 @@ impl Orchestrator {
                 config,
                 project_graph,
                 statics,
-                rows,
+                running_tasks,
                 cache,
                 http_cache_source,
                 daemon,
@@ -372,9 +372,10 @@ impl Orchestrator {
         let (holds, outside_holds) = {
             let mut holds = vec![];
             let mut outside_holds = vec![];
-            let rows = self.rows.as_deref();
-            let readiness_elsewhere =
-                |id: &str| rows.and_then(|rows| rows.readiness(id).ok().flatten());
+            let running_tasks = self.running_tasks.as_deref();
+            let readiness_elsewhere = |id: &str| {
+                running_tasks.and_then(|running_tasks| running_tasks.readiness(id).ok().flatten())
+            };
             let mut oracle = StaticOracle {
                 graph: &self.graph,
                 project_graph: &self.project_graph,

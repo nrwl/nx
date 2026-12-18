@@ -30,7 +30,7 @@ pub(super) struct ReadinessTracker {
     config: ReadinessConfig,
     graph: Arc<IndexedTaskGraph>,
     runs: Rc<TaskRuns>,
-    rows: Option<Rc<dyn TaskRows>>,
+    running_tasks: Option<Rc<dyn RunningTasks>>,
     life_cycles: Rc<CompositeLifeCycle>,
     launcher: Rc<TaskLauncher>,
     background: Rc<BackgroundJobs>,
@@ -58,7 +58,7 @@ impl ReadinessTracker {
         config: ReadinessConfig,
         graph: Arc<IndexedTaskGraph>,
         runs: Rc<TaskRuns>,
-        rows: Option<Rc<dyn TaskRows>>,
+        running_tasks: Option<Rc<dyn RunningTasks>>,
         life_cycles: Rc<CompositeLifeCycle>,
         launcher: Rc<TaskLauncher>,
         background: Rc<BackgroundJobs>,
@@ -70,7 +70,7 @@ impl ReadinessTracker {
             config,
             graph,
             runs,
-            rows,
+            running_tasks,
             life_cycles,
             launcher,
             background,
@@ -113,7 +113,7 @@ impl ReadinessTracker {
                 ProducerWait::Invalid {
                     message,
                     invalid_ready_when,
-                    row_wait,
+                    elsewhere_wait,
                 } => {
                     // An owner elsewhere runs it unchecked and marks its row
                     // failed, or drops the row; without a row nothing settles it
@@ -121,7 +121,7 @@ impl ReadinessTracker {
                         return Err(ReadinessError::Other(message));
                     }
                     let owned = self
-                        .poll_row(&producer, &row_wait, None, false, true)
+                        .poll_elsewhere(&producer, &elsewhere_wait, None, false, true)
                         .await?;
                     if !owned {
                         return Err(ReadinessError::Other(message));
@@ -133,7 +133,8 @@ impl ReadinessTracker {
                     if let Some(p) = self.graph.idx(&producer) {
                         self.readiness_of(p).await?;
                     } else {
-                        self.poll_row(&producer, &wait, None, false, true).await?;
+                        self.poll_elsewhere(&producer, &wait, None, false, true)
+                            .await?;
                     }
                 }
                 ProducerWait::None => {
@@ -185,13 +186,13 @@ impl ReadinessTracker {
             ProducerWait::Invalid {
                 message,
                 invalid_ready_when,
-                row_wait,
+                elsewhere_wait,
             } => {
                 if !invalid_ready_when
                     || !self
-                        .poll_row(
+                        .poll_elsewhere(
                             producer,
-                            &row_wait,
+                            &elsewhere_wait,
                             Some(&self.outside_aborted),
                             false,
                             true,
@@ -203,7 +204,7 @@ impl ReadinessTracker {
                 Ok(())
             }
             ProducerWait::Wait(wait) => self
-                .poll_row(producer, &wait, Some(&self.outside_aborted), false, true)
+                .poll_elsewhere(producer, &wait, Some(&self.outside_aborted), false, true)
                 .await
                 .map(|_| ()),
             ProducerWait::None => Ok(()),
@@ -213,7 +214,7 @@ impl ReadinessTracker {
     /// A row absent from the start means no process this one can see owns
     /// the producer (`Ok(false)`), unless its owner was already seen. A row
     /// that disappears mid-wait means the producer exited.
-    pub(super) async fn poll_row(
+    pub(super) async fn poll_elsewhere(
         &self,
         producer: &str,
         wait: &ReadyWait,
@@ -231,7 +232,7 @@ impl ReadinessTracker {
             if (self.stopping)() {
                 return Err(ReadinessError::not_ready(producer, "was stopped"));
             }
-            let status = self.row_readiness(producer).map_err(other)?;
+            let status = self.readiness_elsewhere(producer).map_err(other)?;
             let Some(status) = status else {
                 if last.is_some() || owner_observed {
                     return Err(ReadinessError::not_ready(producer, "exited"));
@@ -244,7 +245,7 @@ impl ReadinessTracker {
             }
             match status {
                 TaskReadiness::Ready => {
-                    if let Some(url) = self.row_ready_url(producer).await {
+                    if let Some(url) = self.ready_url_elsewhere(producer).await {
                         self.ready_urls
                             .borrow_mut()
                             .insert(producer.to_string(), url);
@@ -523,24 +524,28 @@ impl ReadinessTracker {
         self.launcher.close_ready_signal();
     }
 
-    // region running tasks rows, untouched without a service
+    // region running tasks, untouched without a service
 
-    pub(super) fn row_readiness(&self, id: &str) -> anyhow::Result<Option<TaskReadiness>> {
-        self.rows
+    pub(super) fn readiness_elsewhere(&self, id: &str) -> anyhow::Result<Option<TaskReadiness>> {
+        self.running_tasks
             .as_ref()
-            .map_or(Ok(None), |rows| rows.readiness(id))
+            .map_or(Ok(None), |running_tasks| running_tasks.readiness(id))
     }
 
     /// Only other processes read the row, so a failed write must not fail this one
     pub(super) async fn publish(&self, id: &str, status: TaskReadiness, url: Option<&str>) {
-        let Some(Err(e)) = self.rows.as_ref().map(|rows| rows.publish(id, status, url)) else {
+        let Some(Err(e)) = self
+            .running_tasks
+            .as_ref()
+            .map(|running_tasks| running_tasks.publish(id, status, url))
+        else {
             return;
         };
         tracing::debug!("Failed to record readiness of \"{id}\": {e:#}");
     }
 
-    pub(super) async fn row_ready_url(&self, id: &str) -> Option<String> {
-        match self.rows.as_ref()?.ready_url(id) {
+    pub(super) async fn ready_url_elsewhere(&self, id: &str) -> Option<String> {
+        match self.running_tasks.as_ref()?.ready_url(id) {
             Ok(url) => url,
             Err(e) => {
                 tracing::debug!("Failed to read the url of \"{id}\": {e:#}");

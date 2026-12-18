@@ -18,7 +18,7 @@ use super::life_cycle::{Hook, HostLifeCycle, LifeCycle, Printed, TasksEnded, hea
 use super::output::{Entry, test_colors};
 use super::{
     LocalCache, Orchestrator, OrchestratorConfig, OutputsDaemon, ProcessEnv, ProducerReadyWhen,
-    ProducerWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskRows, TaskStatic,
+    ProducerWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource, RunningTasks, TaskStatic,
 };
 use crate::native::cache::cache::{CacheRestore, CachedOutputs, CachedResult};
 use crate::native::db::initialize::initialize_db;
@@ -254,8 +254,8 @@ struct FakeHost {
     /// Given to the orchestrator
     tracker: RefCell<Option<TaskInvocationTracker>>,
     life_cycles: Option<crate::native::tasks::life_cycles::LifeCycleSet>,
-    /// Given to the orchestrator in place of `FakeRows`
-    rows: RefCell<Option<Box<dyn TaskRows>>>,
+    /// Given to the orchestrator in place of `FakeRunningTasks`
+    running_tasks: RefCell<Option<Box<dyn RunningTasks>>>,
     /// Each server target's `readyWhen`
     ready_whens: HashMap<String, Value>,
     ready_signal_socket: Option<Result<String, String>>,
@@ -1075,9 +1075,9 @@ fn run_on(
 }
 
 /// Logs each write in the host's log. No other process runs anything.
-struct FakeRows(Rc<FakeHost>);
+struct FakeRunningTasks(Rc<FakeHost>);
 
-impl FakeRows {
+impl FakeRunningTasks {
     fn log(&self, kind: &str, id: &str) -> anyhow::Result<()> {
         self.0.log.borrow_mut().push(format!("{kind} {id}"));
         if let Some(events) = &self.0.events {
@@ -1090,7 +1090,7 @@ impl FakeRows {
     }
 }
 
-impl TaskRows for FakeRows {
+impl RunningTasks for FakeRunningTasks {
     fn running(&self, _: &[String]) -> anyhow::Result<Vec<String>> {
         Ok(vec![])
     }
@@ -1320,10 +1320,10 @@ fn orchestrator_with(
     }
     change(&mut config, &mut statics);
     let tracker = host.tracker.take();
-    let rows = host
-        .rows
+    let running_tasks = host
+        .running_tasks
         .take()
-        .unwrap_or_else(|| Box::new(FakeRows(Rc::clone(&host))));
+        .unwrap_or_else(|| Box::new(FakeRunningTasks(Rc::clone(&host))));
     let o = Orchestrator::new(
         Rc::clone(&host) as Rc<dyn Host>,
         Arc::new(graph),
@@ -1331,7 +1331,7 @@ fn orchestrator_with(
         project_graph,
         statics,
         tracker,
-        Some(rows),
+        Some(running_tasks),
         test_history(&[]),
         cache,
         http_cache_source,
@@ -2147,7 +2147,7 @@ fn stop_a_server_around_its_probe(in_flight: bool) {
 /// A row another process holds for `serve`, at this readiness
 struct ServeElsewhere(TaskReadiness);
 
-impl TaskRows for ServeElsewhere {
+impl RunningTasks for ServeElsewhere {
     fn running(&self, ids: &[String]) -> anyhow::Result<Vec<String>> {
         Ok(ids.iter().filter(|id| *id == "serve").cloned().collect())
     }
@@ -2191,7 +2191,7 @@ async fn logged_message(host: &FakeHost, message: &str) {
 /// many times they were read
 struct ServeElsewhereWhile(Rc<Cell<bool>>, Rc<Cell<usize>>);
 
-impl TaskRows for ServeElsewhereWhile {
+impl RunningTasks for ServeElsewhereWhile {
     fn running(&self, ids: &[String]) -> anyhow::Result<Vec<String>> {
         self.1.set(self.1.get() + 1);
         let running = self.0.get();
@@ -2220,7 +2220,7 @@ impl TaskRows for ServeElsewhereWhile {
 
 fn served_elsewhere(workspace: &std::path::Path, running: &Rc<Cell<bool>>) -> FakeHost {
     FakeHost {
-        rows: RefCell::new(Some(Box::new(ServeElsewhereWhile(
+        running_tasks: RefCell::new(Some(Box::new(ServeElsewhereWhile(
             Rc::clone(running),
             Rc::default(),
         )))),
@@ -2232,7 +2232,7 @@ fn served_elsewhere(workspace: &std::path::Path, running: &Rc<Cell<bool>>) -> Fa
 /// a read past the queue fails
 struct ServeElsewhereReads(Rc<RefCell<std::collections::VecDeque<bool>>>);
 
-impl TaskRows for ServeElsewhereReads {
+impl RunningTasks for ServeElsewhereReads {
     fn running(&self, ids: &[String]) -> anyhow::Result<Vec<String>> {
         match self.0.borrow_mut().pop_front() {
             Some(true) => Ok(ids.iter().filter(|id| *id == "serve").cloned().collect()),

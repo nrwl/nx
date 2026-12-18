@@ -1141,18 +1141,18 @@ fn a_server_whose_ready_when_rust_cannot_read_fails_with_why() {
     let reason = "Rust cannot read what its readyWhen reads exactly";
     let cannot_run = cannot_run_message("serve", reason);
     let executor_error = "Unable to resolve @nx/gone:serve.".to_string();
-    for (rows, batch_info, printed) in [
+    for (running_tasks, batch_info, printed) in [
         (false, Ok((false, false)), &cannot_run),
         (true, Ok((false, false)), &cannot_run),
         // `getReadyWhenInputs` throws as it reads the executor's schema
         (false, Err(executor_error.clone()), &executor_error),
         (true, Err(executor_error.clone()), &executor_error),
     ] {
-        let rows =
-            rows.then(|| Box::new(ServeElsewhere(TaskReadiness::Ready)) as Box<dyn TaskRows>);
+        let running_tasks = running_tasks
+            .then(|| Box::new(ServeElsewhere(TaskReadiness::Ready)) as Box<dyn RunningTasks>);
         let workspace = tempfile::tempdir().unwrap();
         let host = FakeHost {
-            rows: RefCell::new(rows),
+            running_tasks: RefCell::new(running_tasks),
             ..planned_server(workspace.path(), json!({ "port": 0 }), SERVING)
         };
         let (host, o) = orchestrator_with(

@@ -1,7 +1,7 @@
 use super::*;
 
-/// The `running_tasks` rows through which nx processes share continuous tasks
-pub trait TaskRows {
+/// The `running_tasks` table, through which nx processes share continuous tasks
+pub trait RunningTasks {
     /// Those of `ids` a live process has claimed
     fn running(&self, ids: &[String]) -> anyhow::Result<Vec<String>>;
     fn claim(&self, id: &str) -> anyhow::Result<()>;
@@ -12,7 +12,7 @@ pub trait TaskRows {
     fn ready_url(&self, id: &str) -> anyhow::Result<Option<String>>;
 }
 
-impl TaskRows for RefCell<RunningTasksService> {
+impl RunningTasks for RefCell<RunningTasksService> {
     fn running(&self, ids: &[String]) -> anyhow::Result<Vec<String>> {
         self.borrow_mut().get_running_tasks(ids.to_vec())
     }

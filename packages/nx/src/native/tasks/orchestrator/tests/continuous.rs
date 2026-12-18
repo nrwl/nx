@@ -1,4 +1,4 @@
-//! Continuous tasks: servers, readiness, handles and shared rows
+//! Continuous tasks: servers, readiness, handles and shared running tasks
 
 use super::*;
 
@@ -640,7 +640,7 @@ fn a_shared_server_whose_option_defaults_nest_deeper_than_serde_reads_fails_with
     );
     // Read here through the shared check, which plans nothing
     let host = FakeHost {
-        rows: RefCell::new(Some(Box::new(ServeElsewhere(TaskReadiness::Ready)))),
+        running_tasks: RefCell::new(Some(Box::new(ServeElsewhere(TaskReadiness::Ready)))),
         ..planned_server_with_schema(workspace.path(), json!({ "port": 4999 }), &options, &schema)
     };
     let host = run_server(host, async |_, _| {});
@@ -810,7 +810,7 @@ fn reads_the_wait_of_a_producer_outside_the_graph() {
     let ProducerWait::Invalid {
         message,
         invalid_ready_when,
-        row_wait,
+        elsewhere_wait,
     } = block_on(o.launcher.producer_wait("app:bad"))
     else {
         panic!("not invalid");
@@ -820,9 +820,9 @@ fn reads_the_wait_of_a_producer_outside_the_graph() {
         "Target \"serve\" in project \"app\" has an invalid \"readyWhen\"."
     );
     assert!(invalid_ready_when);
-    assert_eq!(row_wait.timeout, Duration::from_millis(600_000));
+    assert_eq!(elsewhere_wait.timeout, Duration::from_millis(600_000));
     assert_eq!(
-        row_wait.timeout_message,
+        elsewhere_wait.timeout_message,
         ready_when::timeout_message("app:bad", 600_000, "invalid")
     );
     assert!(matches!(
@@ -1517,7 +1517,7 @@ fn a_log_check_here_times_out_on_a_match_only_in_the_command_header() {
 fn rust_reads_the_ready_when_of_a_server_another_process_runs() {
     let workspace = tempfile::tempdir().unwrap();
     let host = FakeHost {
-        rows: RefCell::new(Some(Box::new(ServeElsewhere(TaskReadiness::Ready)))),
+        running_tasks: RefCell::new(Some(Box::new(ServeElsewhere(TaskReadiness::Ready)))),
         ..planned_server(workspace.path(), json!({ "port": 4999 }), SERVING)
     };
     let host = run_server(host, async |host, _| {
@@ -1533,7 +1533,7 @@ fn rust_reads_the_ready_when_of_a_server_another_process_runs() {
 fn a_waited_server_another_process_runs_times_out_while_its_row_is_not_ready() {
     let workspace = tempfile::tempdir().unwrap();
     let host = FakeHost {
-        rows: RefCell::new(Some(Box::new(ServeElsewhere(TaskReadiness::Pending)))),
+        running_tasks: RefCell::new(Some(Box::new(ServeElsewhere(TaskReadiness::Pending)))),
         waited_producers: HashSet::from(["serve".to_string()]),
         ..planned_server(
             workspace.path(),
@@ -1552,7 +1552,7 @@ fn a_waited_server_another_process_runs_times_out_while_its_row_is_not_ready() {
 fn a_waited_server_another_process_runs_fails_on_an_invalid_ready_when() {
     let workspace = tempfile::tempdir().unwrap();
     let host = FakeHost {
-        rows: RefCell::new(Some(Box::new(ServeElsewhere(TaskReadiness::Ready)))),
+        running_tasks: RefCell::new(Some(Box::new(ServeElsewhere(TaskReadiness::Ready)))),
         waited_producers: HashSet::from(["serve".to_string()]),
         ..planned_server(
             workspace.path(),
@@ -1610,7 +1610,7 @@ fn a_watch_that_cannot_read_the_rows_warns_once_and_keeps_polling() {
     let reads = Rc::new(RefCell::new([true].into_iter().collect()));
     let (_host, o) = orchestrator_with(
         FakeHost {
-            rows: RefCell::new(Some(Box::new(ServeElsewhereReads(Rc::clone(&reads))))),
+            running_tasks: RefCell::new(Some(Box::new(ServeElsewhereReads(Rc::clone(&reads))))),
             ..planned_server(workspace.path(), json!({ "port": 4999 }), SERVING)
         },
         Arc::default(),
@@ -1662,7 +1662,7 @@ fn cleanup_detaches_from_a_server_another_process_runs() {
     let workspace = tempfile::tempdir().unwrap();
     let polls = Rc::new(Cell::new(0));
     let host = FakeHost {
-        rows: RefCell::new(Some(Box::new(ServeElsewhereWhile(
+        running_tasks: RefCell::new(Some(Box::new(ServeElsewhereWhile(
             Rc::new(Cell::new(true)),
             Rc::clone(&polls),
         )))),
@@ -1695,7 +1695,7 @@ fn a_handle_to_a_server_elsewhere_is_watched_here_until_it_detaches() {
     let workspace = tempfile::tempdir().unwrap();
     let polls = Rc::new(Cell::new(0));
     let host = FakeHost {
-        rows: RefCell::new(Some(Box::new(ServeElsewhereWhile(
+        running_tasks: RefCell::new(Some(Box::new(ServeElsewhereWhile(
             Rc::new(Cell::new(true)),
             Rc::clone(&polls),
         )))),
@@ -1744,7 +1744,7 @@ fn a_server_holds_its_row_until_it_stops() {
     let elsewhere = open();
     let id = "serve-ready-on-start".to_string();
     let host = FakeHost {
-        rows: RefCell::new(Some(Box::new(RefCell::new(open())))),
+        running_tasks: RefCell::new(Some(Box::new(RefCell::new(open())))),
         ..Default::default()
     };
     let (_host, o) = orchestrator(
@@ -1986,7 +1986,7 @@ fn a_handle_hears_its_exit_even_when_its_output_cannot_be_kept() {
 /// Pending for as many reads as it holds, then ready
 struct ReadyAfter(Cell<usize>);
 
-impl TaskRows for ReadyAfter {
+impl RunningTasks for ReadyAfter {
     fn running(&self, _: &[String]) -> anyhow::Result<Vec<String>> {
         Ok(vec![])
     }
@@ -2027,7 +2027,7 @@ fn a_task_waiting_on_a_server_elsewhere_leaves_its_slot_to_others() {
         error: None,
     };
     let host = FakeHost {
-        rows: RefCell::new(Some(Box::new(ReadyAfter(Cell::new(3))))),
+        running_tasks: RefCell::new(Some(Box::new(ReadyAfter(Cell::new(3))))),
         ready_producers: HashMap::from([("a".to_string(), vec!["app:serve".to_string()])]),
         probed_producers: HashMap::from([("a".to_string(), vec!["app:serve".to_string()])]),
         producer_ready_whens: HashMap::from([("app:serve".to_string(), producer)]),
