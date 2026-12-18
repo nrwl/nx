@@ -608,5 +608,10 @@
     "name": "@cdwr/nx-payload",
     "description": "Generate Payload CMS apps on Next.js with Postgres or MongoDB, a Dockerfile and Docker Compose, with inferred targets for the Payload CLI",
     "url": "https://github.com/codeware-sthlm/cdwr/tree/main/packages/nx-payload"
+  },
+  {
+    "name": "@code-lovers/nx-astro",
+    "description": "Nx plugin for Astro 7: inferred and cached tasks, project graph edges from .astro imports, and generators for apps and integrations.",
+    "url": "https://github.com/code-lovers/nx-astro/tree/main/packages/nx-astro"
   }
 ]
