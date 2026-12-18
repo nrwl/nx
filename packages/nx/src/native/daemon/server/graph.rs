@@ -12,12 +12,13 @@ use futures::FutureExt;
 use indexmap::IndexMap;
 use serde::Serialize;
 
+use crate::config::project::ProjectConfiguration;
 use crate::ipc::serde_value::{from_value, to_value};
 use crate::ipc::value::DaemonValue;
-use crate::models::graph::ProjectGraph;
-use crate::models::project::ProjectConfiguration;
-use crate::plugins::isolation::host::{OutputStream, PluginHostHooks};
-use crate::plugins::isolation::spawn::HostLimits;
+use crate::plugins::isolation::client::{IsolatedPluginClientHooks, OutputStream};
+use crate::plugins::isolation::launcher::{SocketPathSource, socket_id};
+use crate::plugins::isolation::spawn::ClientLimits;
+use crate::project_graph::ProjectGraph;
 use crate::project_graph::assemble::built::{
     BuiltGraph, ConfigurationErrorOutput, ErrorOutput, ExecutorLookup, NativeGraphInput,
 };
@@ -28,6 +29,7 @@ use crate::project_graph::engine::graph::{GraphEngine, GraphStatus, ReadInputs};
 use crate::project_graph::engine::registry::{
     PluginRegistry, PluginResolution, PluginSource, ResolvePlugins, ResolvedPlugin,
 };
+use crate::utils::socket_path::PluginSocketDir;
 
 use super::host_protocol::{Frame, FrameKind};
 use super::state::{ClientOut, State};
@@ -129,7 +131,7 @@ pub fn start_engine(state: &Arc<State>) {
         )
     };
     let logging = weak.clone();
-    let hooks = PluginHostHooks {
+    let hooks = IsolatedPluginClientHooks {
         on_log: Some(Arc::new(move |level, message| {
             log(format!("[plugin {level:?}] {message}"));
             if let Some(state) = logging.upgrade() {
@@ -146,7 +148,18 @@ pub fn start_engine(state: &Arc<State>) {
         })),
         on_spawned: None,
     };
-    let registry = PluginRegistry::new(resolve_plugins, hooks, None, HostLimits::from_env());
+    // Unlike a Node process, nothing in the daemon writes the environment, so
+    // each worker's start may read it.
+    let workspace_root = state.options.args.workspace_root.clone();
+    let sockets: SocketPathSource =
+        Arc::new(move || PluginSocketDir::resolve(&workspace_root)?.socket(socket_id()));
+    let registry = PluginRegistry::new(
+        resolve_plugins,
+        hooks,
+        None,
+        ClientLimits::from_env(),
+        sockets,
+    );
     let engine = Arc::new(GraphEngine::new(registry, read_inputs, resolve_executors));
     engine.set_progress(super::progress::GraphProgress::new(weak.clone()));
     let (ops, queued) = tokio::sync::mpsc::unbounded_channel();
@@ -239,7 +252,8 @@ async fn run_engine_ops(
                     PluginSource::Hosted(host) => {
                         let (env, spawn_env) = (env.clone(), spawn_env.clone());
                         Some(async move {
-                            if let Err(failure) = host.set_worker_env(env, spawn_env).await {
+                            host.set_spawn_env(spawn_env);
+                            if let Err(failure) = host.set_worker_env(env).await {
                                 log(format!(
                                     "Failed to forward env to plugin worker \"{}\": {failure:?}",
                                     plugin.name
@@ -317,9 +331,9 @@ pub async fn served(state: &Arc<State>) -> Served {
             }
             None => served.clone().expect("a known revision was served before"),
         },
-        Err(message) => {
+        Err(error) => {
             drop(served);
-            failure(state, &message).await
+            failure(state, &error.to_string()).await
         }
     }
 }
