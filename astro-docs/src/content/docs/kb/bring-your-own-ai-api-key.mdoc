@@ -23,22 +23,25 @@ Gemini, GPT, and Nova do not work, even when your provider serves them.
 
 ## Choose a mode
 
-Credentials reach `fix-ci` one of two ways.
-In **stored mode** Nx Cloud holds them for you, and in **CI env mode** they stay in your own CI
-secret store.
+`fix-ci` reads provider credentials only from your CI environment, so you set them there in both
+modes.
+In **CI env mode** that's the whole setup, and Nx Cloud stores nothing.
+In **stored mode** you also save credentials in Nx Cloud, which uses them only on its own servers,
+for checks such as the inspired-by similarity check.
 Pick between them at `/orgs/<org-id>/ai-provider`, where they appear as
-**Use your own AI provider** and **Supply your credentials in CI env**.
+**Supply your credentials in CI env** and **Also store credentials in Nx Cloud**.
 
 | Property                   | Stored in Nx Cloud                        | Set in your CI                                             |
 | -------------------------- | ----------------------------------------- | ---------------------------------------------------------- |
-| Credential storage         | Encrypted in Nx Cloud                     | Your CI secret store, Nx stores nothing                    |
+| Used for                   | Server-side checks in Nx Cloud            | Self-healing fixes from `fix-ci`                           |
+| Needed in                  | Stored mode                               | Both modes                                                 |
+| Credential storage         | Encrypted in Nx Cloud, never sent to CI   | Your CI secret store                                       |
 | Configured by              | An organization admin, in the settings UI | Your CI or platform team, on the `fix-ci` step             |
 | Providers                  | Anthropic, AWS Bedrock, Azure AI Foundry  | Anthropic, AWS Bedrock, Azure AI Foundry, Google Vertex AI |
 | IAM and STS authentication | Not supported                             | Supported                                                  |
 
-![The Self-Healing CI AI provider setting, showing the CI env and Nx Cloud provider options](../../../assets/nx-cloud/self-healing-ci-ai-provider-mode.png)
-
-Google Vertex AI and AWS IAM or STS credentials are only available in CI env mode.
+Nx Cloud can't store Google Vertex AI credentials or AWS IAM or STS credentials.
+Set those in your CI.
 
 ## Set the model tiers
 
@@ -63,22 +66,28 @@ Each tier takes the model identifier your provider publishes:
 - Azure AI Foundry: the deployment name you gave the model.
 - Google Vertex AI: a Vertex model ID.
 
-In stored mode you enter these as form fields, and in CI env mode you set the variables.
+`fix-ci` reads these variables from your CI environment in both modes.
+The model fields in the stored mode form apply only to the server-side checks.
 
 ## Set up stored mode
 
-Select **Use your own AI provider**, then pick your provider and fill in the form.
+Select **Also store credentials in Nx Cloud**, then pick your provider and fill in the form.
 You need organization admin access, and a Claude model provisioned in your provider for each tier,
 which is a console step in AWS or Azure.
-Nx sets the runtime environment for every `fix-ci` run, so your CI configuration doesn't change.
 
-To rotate a credential, use **Replace credentials**.
+Self-healing fixes run only if you also set the provider variables on the `fix-ci` step, on your
+main job and on your agents.
+Follow [Set up CI env mode](#set-up-ci-env-mode) for that part.
+
+To rotate a stored credential, use **Replace credentials**.
 Clearing the provider deletes the stored secret.
+Neither action changes your CI secrets, so update those separately.
 
 ## Set up CI env mode
 
 Set the provider variables wherever `fix-ci` runs.
-Nx stores nothing, and the Claude Agent SDK reads the variables at session start.
+Stored mode needs this setup too.
+The Claude Agent SDK reads the variables at session start.
 
 `fix-ci` runs in two places, so the variables have to be present in both.
 It runs on your main CI job for failures outside agents, meaning non-distributed commands, and on
@@ -94,7 +103,7 @@ AWS and Vertex need more care on the agents, covered in their sections below.
 In stored mode, supply an Anthropic API key.
 A gateway or proxy base URL is optional.
 
-In CI env mode, set the following variables.
+In both modes, set the following variables where `fix-ci` runs.
 
 | Variable                    | Required | Value                                                          |
 | --------------------------- | -------- | -------------------------------------------------------------- |
@@ -105,9 +114,9 @@ In CI env mode, set the following variables.
 ## AWS Bedrock
 
 In stored mode, supply a long-term Bedrock API key as a bearer token, plus the AWS region.
-Short-term keys expire and break self-healing once they do.
+Short-term keys expire and break the server-side checks once they do.
 
-In CI env mode, set the following variables.
+In both modes, set the following variables where `fix-ci` runs.
 
 | Variable                                                          | Required      | Value                                           |
 | ----------------------------------------------------------------- | ------------- | ----------------------------------------------- |
@@ -140,13 +149,13 @@ Model values are deployment names, one per tier.
 
 The endpoint takes a resource name such as `my-resource`, or a bare origin such as
 `https://my-resource.services.ai.azure.com`, with no path.
-Nx and the Claude Agent SDK append `/anthropic/v1/messages` themselves, so a stored `/anthropic`
+Nx and the Claude Agent SDK append `/anthropic/v1/messages` themselves, so an added `/anthropic`
 doubles and returns a 404.
 The Nx Cloud form rejects a path and previews the resolved URL before you save.
 
 In stored mode, supply a Foundry API key and an endpoint in either of those two forms.
 
-In CI env mode, set the following variables.
+In both modes, set the following variables where `fix-ci` runs.
 
 | Variable                     | Required         | Value                                                                 |
 | ---------------------------- | ---------------- | --------------------------------------------------------------------- |
@@ -158,7 +167,7 @@ In CI env mode, set the following variables.
 
 ## Google Vertex AI
 
-Vertex has no Nx Cloud form, so it runs in CI env mode only.
+Vertex has no Nx Cloud form, so use CI env mode.
 
 | Variable                         | Required | Value                                                                                  |
 | -------------------------------- | -------- | -------------------------------------------------------------------------------------- |
@@ -193,3 +202,7 @@ For region and model details, see
 
 Open a CI pipeline execution and check the self-healing tab for fix suggestions.
 Your `nx fix-ci` step should run without logging errors about a missing or rejected provider.
+
+If the step fails with `no AI provider credentials are set in this CI environment`, set the provider
+variables on the `fix-ci` step.
+Credentials stored in Nx Cloud don't satisfy this check.
