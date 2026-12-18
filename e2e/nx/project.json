@@ -7,31 +7,10 @@
   "// targets": "to see all targets run: nx show project e2e-nx --web",
   "targets": {
     "e2e-local": {
-      "cache": true,
-      "inputs": ["e2eInputs", "^production"],
-      "dependsOn": [
-        "@nx/nx-source:populate-local-registry-storage",
-        "@nx/nx-source:populate-e2e-base-workspace",
-        {
-          "projects": ["@nx/nx-source"],
-          "target": "local-registry-e2e",
-          "waitFor": "ready"
-        },
-        "nx:build-native-wasm-e2e"
-      ]
+      "dependsOn": ["...", "nx:build-native-wasm-e2e"]
     },
     "e2e-ci--src/wasm.test.ts": {
-      "inputs": ["e2eInputs", "^production"],
-      "dependsOn": [
-        "@nx/nx-source:populate-local-registry-storage",
-        "@nx/nx-source:populate-e2e-base-workspace",
-        {
-          "projects": ["@nx/nx-source"],
-          "target": "local-registry-e2e",
-          "waitFor": "ready"
-        },
-        "nx:build-native-wasm-e2e"
-      ]
+      "dependsOn": ["...", "nx:build-native-wasm-e2e"]
     }
   }
 }
