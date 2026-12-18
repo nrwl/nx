@@ -268,7 +268,7 @@ impl UltracacheConfigurationStore {
             let mut globs = conn.prepare("INSERT INTO io_snapshot_compact_globs VALUES (?1, ?2, ?3)")?;
             for (id, glob) in set.globs.iter().enumerate() {
                 if used[id] {
-                    globs.execute(params![version, id, glob.as_ref()])?;
+                    globs.execute(params![version, id as i64, glob.as_ref()])?;
                 }
             }
             let mut artifacts = conn.prepare("INSERT INTO io_snapshot_compact_artifacts VALUES (?1, ?2, ?3)")?;

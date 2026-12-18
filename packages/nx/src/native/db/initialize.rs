@@ -158,7 +158,7 @@ pub(crate) fn initialize_db(db_path: &Path) -> anyhow::Result<NxDbConnection> {
                     c
                 } else {
                     // New DB — configure pragmas/journal mode and create tables
-                    match configure_database(&c, db_path, database_recreated) {
+                    match configure_database(&mut c, db_path, database_recreated) {
                         Ok(_) => {
                             create_all_tables(&mut c)?;
                             c
@@ -237,7 +237,7 @@ fn open_database_connection(db_path: &Path) -> anyhow::Result<NxDbConnection> {
 }
 
 fn configure_database(
-    connection: &NxDbConnection,
+    connection: &mut NxDbConnection,
     db_path: &Path,
     allow_wal_fallback: bool,
 ) -> anyhow::Result<()> {
