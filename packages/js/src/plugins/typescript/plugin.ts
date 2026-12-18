@@ -1,32 +1,32 @@
 import {
-  FsTree,
-  getCatalogManager,
-  getNamedInputs,
-  hashFile,
-  hashObject,
-  getLockFileName,
-  workspaceDataDirectory,
-  readLockFileSnapshot,
-  type PackageJson,
-  readTsConfigWithoutFiles,
-  emitPluginWorkerLog,
-} from '@nx/devkit/internal';
-import {
-  escapeGlob,
   createNodesFromFiles,
-  detectPackageManager,
-  getPackageManagerCommand,
-  joinPathFragments,
-  normalizePath,
-  readJsonFile,
-  writeJsonFile,
   type CreateNodesContext,
   type CreateNodes,
-  type NxJsonConfiguration,
-  type ProjectConfiguration,
-  type TargetConfiguration,
-  hashArray,
-} from '@nx/devkit';
+} from '@nx/devkit/create-nodes';
+import { hashArray } from '@nx/devkit/hash';
+import { getCatalogManager } from '@nx/devkit/internals/catalog';
+import {
+  getNamedInputs,
+  emitPluginWorkerLog,
+} from '@nx/devkit/internals/create-nodes';
+import { hashFile, hashObject } from '@nx/devkit/internals/hash';
+import { readLockFileSnapshot } from '@nx/devkit/internals/lock-file';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
+import type { PackageJson } from '@nx/devkit/internals/package-json';
+import { workspaceDataDirectory } from '@nx/devkit/internals/plugin-cache';
+import { FsTree } from '@nx/devkit/internals/tree';
+import { readTsConfigWithoutFiles } from '@nx/devkit/internals/typescript';
+import { readJsonFile, writeJsonFile } from '@nx/devkit/json';
+import type { NxJsonConfiguration } from '@nx/devkit/nx-json';
+import {
+  detectPackageManager,
+  getPackageManagerCommand,
+} from '@nx/devkit/package-manager';
+import { escapeGlob, joinPathFragments, normalizePath } from '@nx/devkit/path';
+import type {
+  ProjectConfiguration,
+  TargetConfiguration,
+} from '@nx/devkit/project-configuration';
 import {
   existsSync,
   readdirSync,
@@ -58,7 +58,7 @@ import {
   selectTypecheckTsConfig,
 } from './typecheck-target';
 import { buildTypechecksProject } from './build-typechecks';
-import { isUsingTsSolutionSetup as _isUsingTsSolutionSetup } from '../../utils/typescript/ts-solution-setup';
+import { isUsingTsSolutionSetup as _isUsingTsSolutionSetup } from '../../utils/typescript/ts-solution-detection';
 
 export interface TscPluginOptions {
   /**
