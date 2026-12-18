@@ -1222,6 +1222,69 @@ describe('native task hasher', () => {
     `);
   });
 
+  it('should include tsconfig paths written with a leading ./ in the selective hash', async () => {
+    const hashParentTsConfig = async (paths: Record<string, string[]>) => {
+      await tempFs.writeFile(
+        'tsconfig.base.json',
+        JSON.stringify({ compilerOptions: { paths } })
+      );
+      const workspaceFiles = await retrieveWorkspaceFiles(tempFs.tempDir, {
+        'libs/parent': 'parent',
+        'libs/child': 'child',
+      });
+      const builder = new ProjectGraphBuilder(
+        undefined,
+        workspaceFiles.fileMap.projectFileMap
+      );
+      builder.addNode({
+        name: 'parent',
+        type: 'lib',
+        data: {
+          root: 'libs/parent',
+          targets: { build: { executor: 'nx:run-commands' } },
+        },
+      });
+      builder.addNode({
+        name: 'child',
+        type: 'lib',
+        data: { root: 'libs/child', targets: {} },
+      });
+      const projectGraph = builder.getUpdatedProjectGraph();
+      const taskGraph = createTaskGraph(
+        projectGraph,
+        {},
+        ['parent'],
+        ['build'],
+        undefined,
+        {}
+      );
+      const hash = await new NativeTaskHasherImpl(
+        tempFs.tempDir,
+        nxJson,
+        projectGraph,
+        workspaceFiles.rustReferences,
+        { selectivelyHashTsConfig: true }
+      ).hashTask(taskGraph.tasks['parent:build'], taskGraph, {});
+      return hash.details['parent:TsConfig'];
+    };
+
+    const original = await hashParentTsConfig({
+      '@nx/parent': ['./libs/parent/src/index.ts'],
+      '@nx/child': ['./libs/child/src/index.ts'],
+    });
+    const ownPathChanged = await hashParentTsConfig({
+      '@nx/parent': ['./libs/parent/filea.ts'],
+      '@nx/child': ['./libs/child/src/index.ts'],
+    });
+    const otherPathChanged = await hashParentTsConfig({
+      '@nx/parent': ['./libs/parent/src/index.ts'],
+      '@nx/child': ['./libs/child/fileb.ts'],
+    });
+
+    expect(ownPathChanged).not.toEqual(original);
+    expect(otherPathChanged).toEqual(original);
+  });
+
   it('should hash tasks where the project graph has circular dependencies', async () => {
     const workspaceFiles = await retrieveWorkspaceFiles(tempFs.tempDir, {
       'libs/parent': 'parent',
