@@ -912,8 +912,9 @@ pub struct NxJsonConfiguration {
     pub workspace_layout: Option<NxWorkspaceLayout>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tasks_runner_options: Option<IndexMap<String, TasksRunnerConfiguration>>,
+    /// Typed per collection in TS but never checked, so any value passes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub generators: Option<IndexMap<String, IndexMap<String, DaemonValue>>>,
+    pub generators: Option<IndexMap<String, DaemonValue>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli: Option<NxCliConfiguration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -972,6 +973,19 @@ mod tests {
         let parsed: NxJsonConfiguration = serde_json::from_value(json.clone()).unwrap();
         assert_eq!(serde_json::to_value(&parsed).unwrap(), json);
         parsed
+    }
+
+    #[test]
+    fn passes_through_generator_defaults_of_any_shape() {
+        round_trip(json!({
+            "generators": {
+                "@nx/react:component": "components",
+                "environments": ["dev", "prod"],
+                "tier": 1,
+                "enabled": true,
+                "@nx/react": { "library": { "style": "scss" } },
+            },
+        }));
     }
 
     #[test]

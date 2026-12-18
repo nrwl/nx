@@ -106,8 +106,9 @@ pub struct ProjectConfiguration<R = String> {
     pub source_root: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_type: Option<ProjectType>,
+    /// Typed per collection in TS but never checked, so any value passes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub generators: Option<IndexMap<String, IndexMap<String, DaemonValue>>>,
+    pub generators: Option<IndexMap<String, DaemonValue>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub implicit_dependencies: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -529,6 +530,21 @@ mod tests {
         round_trip::<TargetConfiguration>(json!({
             "executor": "nx:run-commands",
             "metadata": { "help": { "command": "./gradlew help --task build" } },
+        }));
+    }
+
+    #[test]
+    fn passes_through_generator_defaults_of_any_shape() {
+        // @nx/gradle's DSL can set a generator's default to a plain string.
+        round_trip::<ProjectConfiguration>(json!({
+            "root": "app",
+            "generators": {
+                "@nx/react:component": "components",
+                "environments": ["dev", "prod"],
+                "tier": 1,
+                "enabled": true,
+                "@nx/react": { "library": { "style": "scss" } },
+            },
         }));
     }
 
