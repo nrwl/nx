@@ -295,5 +295,4 @@ Accepting reruns the skill with `--agents`, which takes Step 1.5's top-up path a
 ## What this skill deliberately does not do
 
 - **No close-without-merge check.** Supersession and abandonment are PR concepts; there is no PR.
-- **No Polygraph session check.** That step exists to explain why a _contributor_ did something. You are the author.
 - **No `gh` calls at all.** Nothing here is on GitHub yet, which is the point.

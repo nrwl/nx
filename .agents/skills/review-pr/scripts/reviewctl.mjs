@@ -456,74 +456,6 @@ function renderPublicGrounding(metadata, issues) {
   return `${lines.join('\n').trim()}\n`;
 }
 
-function canonicalPrUrl(value) {
-  return String(value || '')
-    .trim()
-    .replace(/\/+$/, '');
-}
-
-function sessionMatchesPr(session, prUrl) {
-  const expected = canonicalPrUrl(prUrl);
-  return (
-    Boolean(expected) &&
-    Array.isArray(session?.pullRequests) &&
-    session.pullRequests.some((pr) => canonicalPrUrl(pr?.url) === expected)
-  );
-}
-
-async function cmdPolygraphContext(args) {
-  if (!args.run) fail('usage: reviewctl.mjs polygraph-context --run <dir>');
-  const { state } = await loadRun(args.run);
-  const target = path.join(state.runDir, 'polygraph-context.json');
-  await rm(target, { force: true });
-  const unavailable = (reason) => {
-    process.stdout.write(`${JSON.stringify({ available: false, reason })}\n`);
-  };
-  try {
-    const auth = run('polygraph', ['whoami', '--json'], {
-      allowFailure: true,
-      timeout: 30_000,
-    });
-    if (auth.status !== 0) return unavailable('unavailable');
-    const identity = JSON.parse(auth.stdout);
-    if (!identity.loggedIn || !identity.selectedOrgId)
-      return unavailable('unavailable');
-    const search = run(
-      'polygraph',
-      [
-        'session',
-        'search',
-        '--query',
-        String(state.pr.number),
-        '--limit',
-        '10',
-        '--json',
-      ],
-      { allowFailure: true, timeout: 60_000 }
-    );
-    if (search.status !== 0) return unavailable('unavailable');
-    const parsed = JSON.parse(search.stdout);
-    const candidates = Array.isArray(parsed) ? parsed : [];
-    const matches = candidates
-      .filter((session) => sessionMatchesPr(session, state.pr.url))
-      .map((session) => ({
-        sessionId: session.sessionId,
-        title: session.title,
-        author: session.author,
-        status: session.status,
-        pullRequests: session.pullRequests,
-        description: session.description,
-      }));
-    if (!matches.length) return unavailable('no-match');
-    await atomicJson(target, matches);
-    process.stdout.write(
-      `${JSON.stringify({ available: true, matches: matches.length, target })}\n`
-    );
-  } catch {
-    unavailable('unavailable');
-  }
-}
-
 async function cmdBegin(args) {
   if (!args.pr) fail('usage: reviewctl.mjs begin --pr <number-or-url>');
   const reclaimedRuns = await sweepStaleRuns();
@@ -1808,7 +1740,6 @@ async function cmdAbort(args) {
 
 const COMMANDS = {
   begin: cmdBegin,
-  'polygraph-context': cmdPolygraphContext,
   'sandbox-up': cmdSandboxUp,
   'verify-evidence': cmdVerifyEvidence,
   finalize: cmdFinalize,
@@ -1819,7 +1750,7 @@ async function main() {
   const [command, ...rest] = process.argv.slice(2);
   if (!command || !COMMANDS[command]) {
     process.stderr.write(
-      'usage: reviewctl.mjs <begin|polygraph-context|sandbox-up|verify-evidence|finalize|abort> [options]\n'
+      'usage: reviewctl.mjs <begin|sandbox-up|verify-evidence|finalize|abort> [options]\n'
     );
     process.exitCode = 2;
     return;
