@@ -15,7 +15,7 @@ const fakeWorker = join(__dirname, '__fixtures__', 'fake-plugin-worker.js');
 const swcRegister = require.resolve('@swc-node/register');
 
 // The real binding against a fake worker: values cross napi in both
-// directions and only the socket carries JSON.
+// directions, and MessagePack crosses the socket.
 describe('native isolated plugin client binding', () => {
   let dir: string;
   let clients: NativeIsolatedPluginClient[];

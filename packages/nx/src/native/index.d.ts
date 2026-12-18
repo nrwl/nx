@@ -228,7 +228,10 @@ export declare class NativeDaemonSubscription {
 }
 
 export declare class NativeIsolatedPluginClient {
-  /** The environment is read here, on the JS thread. */
+  /**
+   * Only this and `setSpawnEnv` read the environment. Both run on the JS
+   * thread, where no write to `process.env` can race the read.
+   */
   constructor(options: NativeIsolatedPluginClientOptions, onLog?: (log: PluginWorkerLog) => void, onOutput?: (output: PluginWorkerOutput) => void, onSpawned?: (pid: number) => void)
   /** Whether a worker is up. A hook call on a client that is not up starts one. */
   get alive(): boolean
@@ -244,7 +247,10 @@ export declare class NativeIsolatedPluginClient {
    * worker is running.
    */
   setWorkerEnv(env: Record<string, string>): Promise<void>
-  /** The environment the next worker starts with. */
+  /**
+   * The environment the next worker starts with. Its socket directory is
+   * resolved again too, from this process's environment.
+   */
   setSpawnEnv(env: Record<string, string>): void
   notifyPhaseAborted(phase: string, lastCompletedHook: string): void
   dispose(): void

@@ -9,8 +9,10 @@ use tokio::process::{ChildStderr, ChildStdout};
 use tokio::sync::{oneshot, watch};
 
 use super::error::WorkerExit;
+use super::worker::lock;
 
-/// Fails with why no socket path could be had.
+/// A fresh socket path on each call, or why none could be had. It runs on a
+/// tokio thread, so it must not read the environment.
 pub type SocketPathSource = Arc<dyn Fn() -> Result<PathBuf, String> + Send + Sync>;
 
 /// Makes the worker write MessagePack, the only format the client reads.
@@ -26,9 +28,13 @@ pub struct IsolatedPluginLauncher {
     pub args: Vec<String>,
     pub socket_arg: usize,
     pub cwd: PathBuf,
-    pub socket_path: SocketPathSource,
-    /// What the next worker starts with.
-    env: Mutex<HashMap<String, String>>,
+    next: Mutex<NextWorker>,
+}
+
+/// What the next worker starts with.
+struct NextWorker {
+    env: HashMap<String, String>,
+    socket_path: SocketPathSource,
 }
 
 pub enum LaunchError {
@@ -60,17 +66,21 @@ impl IsolatedPluginLauncher {
             args,
             socket_arg,
             cwd,
-            socket_path,
-            env: Mutex::new(env),
+            next: Mutex::new(NextWorker { env, socket_path }),
         }
     }
 
     pub fn set_env(&self, env: HashMap<String, String>) {
-        *self.env.lock().unwrap_or_else(|e| e.into_inner()) = env;
+        lock(&self.next).env = env;
+    }
+
+    pub fn set_socket_path(&self, socket_path: SocketPathSource) {
+        lock(&self.next).socket_path = socket_path;
     }
 
     pub fn spawn(&self) -> Result<WorkerProcess, LaunchError> {
-        let socket_path = (self.socket_path)().map_err(LaunchError::SocketPath)?;
+        let next_socket = lock(&self.next).socket_path.clone();
+        let socket_path = next_socket().map_err(LaunchError::SocketPath)?;
         let mut child = self
             .command(&socket_path)
             .spawn()
@@ -90,14 +100,14 @@ impl IsolatedPluginLauncher {
 
     fn command(&self, socket_path: &Path) -> tokio::process::Command {
         let (before, after) = self.args.split_at(self.socket_arg.min(self.args.len()));
-        let env = self.env.lock().unwrap_or_else(|e| e.into_inner());
+        let next = lock(&self.next);
         let mut command = tokio::process::Command::new(&self.program);
         command
             .args(before)
             .arg(socket_path)
             .args(after)
             .env_clear()
-            .envs(&*env)
+            .envs(&next.env)
             .envs(MESSAGE_PACK_ENV)
             .current_dir(&self.cwd)
             .stdin(Stdio::null())

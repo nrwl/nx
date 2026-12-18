@@ -15,7 +15,7 @@ use super::client::{
     MESSAGE_TIMEOUT, NO_TIMEOUT, OutputHandler, OutputStream, SpawnedHandler,
 };
 use super::error::{Failure, IsolatedPluginClientError, IsolatedPluginClientErrorCode};
-use super::launcher::{IsolatedPluginLauncher, socket_id};
+use super::launcher::{IsolatedPluginLauncher, SocketPathSource, socket_id};
 use super::lifecycle::{PluginHook, PluginPhase};
 use super::messages::{
     CreateNodesResults, MaybeStubbedPostTasksExecutionContext, PluginWorkerLoadResult,
@@ -29,7 +29,7 @@ use crate::native::plugins::public_api::{
     ProjectsMetadata, RawProjectGraphDependency,
 };
 use crate::native::project_graph::ProjectGraph;
-use crate::native::utils::socket_path::plugin_socket_path;
+use crate::native::utils::socket_path::PluginSocketDir;
 use indexmap::IndexMap;
 
 // Long enough to bridge two hook calls of one command, such as resolving a
@@ -89,11 +89,13 @@ type Weak<T> = ThreadsafeFunction<T, Unknown<'static>, T, Status, false, true>;
 #[napi]
 pub struct NativeIsolatedPluginClient {
     client: IsolatedPluginClient,
+    workspace_root: String,
 }
 
 #[napi]
 impl NativeIsolatedPluginClient {
-    /// The environment is read here, on the JS thread.
+    /// Only this and `setSpawnEnv` read the environment. Both run on the JS
+    /// thread, where no write to `process.env` can race the read.
     #[napi(constructor)]
     pub fn new(
         options: NativeIsolatedPluginClientOptions,
@@ -150,7 +152,7 @@ impl NativeIsolatedPluginClient {
             options.worker.args,
             options.worker.socket_arg as usize,
             options.worker.cwd.into(),
-            Arc::new(move || plugin_socket_path(&workspace_root, socket_id())),
+            plugin_sockets(&workspace_root),
             options.worker.env,
         );
         let options = IsolatedPluginClientOptions {
@@ -171,6 +173,7 @@ impl NativeIsolatedPluginClient {
         };
         Self {
             client: IsolatedPluginClient::new(options, hooks),
+            workspace_root,
         }
     }
 
@@ -273,9 +276,12 @@ impl NativeIsolatedPluginClient {
         Ok(Reply(self.client.set_worker_env(env).await))
     }
 
-    /// The environment the next worker starts with.
+    /// The environment the next worker starts with. Its socket directory is
+    /// resolved again too, from this process's environment.
     #[napi]
     pub fn set_spawn_env(&self, env: HashMap<String, String>) {
+        self.client
+            .set_socket_path(plugin_sockets(&self.workspace_root));
         self.client.set_spawn_env(env);
     }
 
@@ -298,6 +304,12 @@ impl NativeIsolatedPluginClient {
     pub fn shutdown(&self) {
         self.client.shutdown();
     }
+}
+
+/// Resolves the directory now and names a socket in it for each worker.
+fn plugin_sockets(workspace_root: &str) -> SocketPathSource {
+    let dir = PluginSocketDir::resolve(workspace_root);
+    Arc::new(move || dir.as_ref().map_err(Clone::clone)?.socket(socket_id()))
 }
 
 fn env_is_true(name: &str) -> bool {
