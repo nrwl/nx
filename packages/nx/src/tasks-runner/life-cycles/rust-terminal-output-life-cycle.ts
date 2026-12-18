@@ -24,15 +24,15 @@ export function createRustTerminalOutputLifeCycle(
         await shared;
         await output.drain();
         native.writeStart(process.stdout.columns);
-        flushTerminal();
+        await flushTerminal();
       },
       async endCommand() {
         await output.drain();
         native.writeEnd(process.stdout.columns);
-        flushTerminal();
+        await flushTerminal();
         if (shared) {
           shared = undefined;
-          unshareTerminal();
+          await unshareTerminal();
         }
       },
     },

@@ -32,7 +32,7 @@ export function getRustTuiTerminalSummaryLifeCycle({
     { endCommand: () => resolveRenderIsDonePromise() },
   ]);
 
-  const printSummary = () => {
+  const printSummary = async () => {
     const text =
       tasks.length === 0
         ? ''
@@ -40,7 +40,7 @@ export function getRustTuiTerminalSummaryLifeCycle({
           ? formatTargetsAndProjects([initiatingProject!], targets!, tasks)
           : formatTargetsAndProjects(projectNames, targets, tasks);
     native.printSummary(text, process.stdout.columns);
-    flushTerminal();
+    await flushTerminal();
     printNativeFlakyTasksMessage();
   };
 

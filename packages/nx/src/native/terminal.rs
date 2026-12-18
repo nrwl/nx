@@ -11,6 +11,8 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 
+use tokio::sync::{oneshot, watch};
+
 use napi::Either;
 use napi::bindgen_prelude::Buffer;
 
@@ -55,7 +57,8 @@ pub const EOL: &str = if cfg!(windows) { "\r\n" } else { "\n" };
 enum Queued {
     /// One call's pieces, which stay together when threads send at once
     Pieces(Vec<Piece>),
-    Flush(Sender<()>),
+    /// Runs once everything queued before it is written
+    Flush(Box<dyn FnOnce() + Send>),
 }
 
 /// The writer thread's queue, or `None` if the thread could not start
@@ -113,9 +116,13 @@ impl Owner {
 
 impl Drop for Owner {
     fn drop(&mut self) {
-        // The last owner's logs are written before any go to stdout directly
-        if owners(self.tui).fetch_sub(1, Ordering::Relaxed) == 1 && !self.tui {
-            flush();
+        let owners = owners(self.tui);
+        let release = || {
+            owners.fetch_sub(1, Ordering::Relaxed);
+        };
+        // Released once its logs are written, so none goes to stdout before them
+        if self.tui || !after_written(release) {
+            release();
         }
     }
 }
@@ -149,15 +156,44 @@ static POLLING: AtomicBool = AtomicBool::new(false);
 /// How long the flush at exit waits on a pipe whose reader takes nothing
 const STALL: Duration = Duration::from_secs(5);
 
+/// Runs `f` once everything queued is written; false if there is no queue
+fn after_written(f: impl FnOnce() + Send + 'static) -> bool {
+    queue().is_some_and(|queue| queue.send(Queued::Flush(Box::new(f))).is_ok())
+}
+
 /// Returns once everything queued before it is written, however long the
-/// reader takes, as JS awaits `output.drain()`
+/// reader takes
 pub fn flush() {
     let (done, wait) = mpsc::channel();
-    if let Some(queue) = queue()
-        && queue.send(Queued::Flush(done)).is_ok()
-    {
+    if after_written(move || drop(done.send(()))) {
         let _ = wait.recv();
     }
+}
+
+/// Set once a run is stopped: JS's flushes no longer wait, as nx exits
+static STOPPED: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::Sender::new(false));
+
+pub fn stop_waiting() {
+    STOPPED.send_replace(true);
+}
+
+/// `flush` for JS, which awaits it as `output.drain()`, until `stopped`
+async fn flushed_until(stopped: impl Future<Output = ()>) {
+    let (done, written) = oneshot::channel();
+    if after_written(move || drop(done.send(()))) {
+        tokio::select! {
+            _ = written => {}
+            _ = stopped => {}
+        }
+    }
+}
+
+async fn flushed() {
+    let mut stopped = STOPPED.subscribe();
+    flushed_until(async move {
+        let _ = stopped.wait_for(|stopped| *stopped).await;
+    })
+    .await
 }
 
 /// `flush` as nx exits mid-run: a POSIX pipe whose reader takes nothing for
@@ -171,8 +207,7 @@ fn flush_at_exit() {
         return;
     }
     let (done, wait) = mpsc::channel();
-    if let Some(queue) = queue()
-        && queue.send(Queued::Flush(done)).is_ok()
+    if after_written(move || drop(done.send(())))
         && let Some(at) = wait_while_writing(&wait, &WRITTEN, &POLLING, STALL)
     {
         STALLED_AT.store(at, Ordering::Relaxed);
@@ -205,9 +240,7 @@ fn write_all(rx: mpsc::Receiver<Queued>) {
     for queued in rx {
         match queued {
             Queued::Pieces(pieces) => writer.write(pieces),
-            Queued::Flush(done) => {
-                let _ = done.send(());
-            }
+            Queued::Flush(then) => then(),
         }
     }
 }
@@ -407,8 +440,8 @@ pub fn note_terminal_line_start(at_line_start: bool) {
 
 /// Whether the cursor is at a line's start once everything queued is written
 #[napi]
-pub fn terminal_at_line_start() -> bool {
-    flush();
+pub async fn terminal_at_line_start() -> bool {
+    flushed().await;
     AT_LINE_START.load(Ordering::Relaxed)
 }
 
@@ -418,20 +451,44 @@ pub fn silence_terminal() {
     send(vec![Piece::Silence]);
 }
 
-/// Returns once everything queued for the terminal is written, or at exit
-/// once its reader stalls
+/// Resolves once everything queued for the terminal is written, or once a
+/// run is stopped
 #[napi]
-pub fn flush_terminal(at_exit: Option<bool>) {
-    if at_exit == Some(true) {
-        flush_at_exit();
-    } else {
-        flush();
-    }
+pub async fn flush_terminal() {
+    flushed().await
+}
+
+/// Returns once everything queued for the terminal is written, or once its
+/// reader stalls
+#[napi]
+pub fn flush_terminal_at_exit() {
+    flush_at_exit();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_flush_js_awaits_ends_once_a_run_is_stopped() {
+        // The writer waits on a file that has nothing to read yet
+        let (read, write) = std::io::pipe().unwrap();
+        let file = std::fs::File::from(std::os::fd::OwnedFd::from(read));
+        send(vec![Piece::File(OpenFile(file))]);
+        let (stop, stopped) = oneshot::channel::<()>();
+        let flushed = flushed_until(async {
+            let _ = stopped.await;
+        });
+        tokio::pin!(flushed);
+        let waited = tokio::time::timeout(Duration::from_millis(100), &mut flushed).await;
+        assert!(waited.is_err(), "the flush did not wait for the writer");
+        stop.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(1), flushed)
+            .await
+            .expect("the flush outlived the stop");
+        drop(write);
+    }
 
     #[cfg(unix)]
     #[test]

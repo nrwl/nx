@@ -27,7 +27,6 @@ import {
   type OrchestratorTaskResult,
   type PerformanceSummaryPayload,
   type ScheduledBatch,
-  flushTerminal,
   killProcessesLeftRunning,
   silenceTerminal,
   taskGraphReference,
@@ -421,10 +420,10 @@ export class NativeTaskOrchestrator {
     await shareTerminal();
   }
 
-  private releaseTerminal() {
+  private async releaseTerminal() {
     if (!this.ownsTerminal) return;
     this.ownsTerminal = false;
-    unshareTerminal();
+    await unshareTerminal();
   }
 
   async run(): Promise<Record<string, TaskStatus>> {
@@ -568,7 +567,7 @@ export class NativeTaskOrchestrator {
       killsLeftRunningOnExit = true;
       process.on('exit', killProcessesLeftRunning);
     }
-    this.releaseTerminal();
+    await this.releaseTerminal();
   }
 
   /** What only JS can do of the Rust life cycles' `endCommand` */
