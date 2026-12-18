@@ -23,6 +23,7 @@
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
+      "expo-router",
       <% if (e2eTestRunner === 'detox') { %>
       [
         "@config-plugins/detox",

@@ -2,12 +2,16 @@
   "name": "<%= projectName %>",
   "version": "0.0.1",
   "private": true,
+  "main": "index.<%= js ? 'js' : 'ts' %>",
   "dependencies": {
     "@expo/vector-icons": "*",<% if (usesExpoMetro) { %>
     "@expo/metro": "*",<% } else { %>
     "@expo/metro-config": "*",<% } %>
     "@testing-library/react-native": "*",
     "expo": "*",
+    "expo-constants": "*",
+    "expo-linking": "*",
+    "expo-router": "*",
     "expo-splash-screen": "*",
     "expo-status-bar": "*",
     "expo-system-ui": "*",
@@ -16,6 +20,8 @@
     "metro-resolver": "*",<% } %>
     "react": "*",
     "react-native": "*",
+    "react-native-safe-area-context": "*",
+    "react-native-screens": "*",
     "react-native-svg": "*",
     "react-native-svg-transformer": "*",
     "react-native-web": "*"

@@ -113,11 +113,12 @@ describe('version-utils', () => {
   });
 
   describe('getExpoDependenciesVersionsToInstall', () => {
-    it('should return v56 versions for fresh workspace', async () => {
+    it('should return v58 versions for fresh workspace', async () => {
       const versions = await getExpoDependenciesVersionsToInstall(tree);
-      expect(versions.expo).toContain('56');
-      expect(versions.reactNative).toContain('0.85');
-      expect(versions.react).toContain('19.2');
+      expect(versions.expo).toContain('58');
+      expect(versions.reactNative).toContain('0.88');
+      expect(versions.react).toContain('19.3');
+      expect(versions.expoMetro).toContain('58');
     });
 
     it('should return v53 versions when v53 is installed', async () => {
@@ -169,6 +170,45 @@ describe('version-utils', () => {
       expect(versions.expo).toContain('56');
       expect(versions.reactNative).toContain('0.85');
       expect(versions.react).toContain('19.2');
+    });
+
+    it('should return v57 versions when v57 is installed', async () => {
+      tree.write(
+        'package.json',
+        JSON.stringify({
+          dependencies: { expo: '~57.0.17' },
+        })
+      );
+      const versions = await getExpoDependenciesVersionsToInstall(tree);
+      expect(versions.expo).toContain('57');
+      expect(versions.reactNative).toContain('0.86');
+      expect(versions.react).toContain('19.2');
+      // SDK 57 still ships @expo/metro 56.x
+      expect(versions.expoMetro).toContain('56');
+    });
+
+    it('should return v58 versions when v58 is installed', async () => {
+      tree.write(
+        'package.json',
+        JSON.stringify({
+          dependencies: { expo: '~58.0.0' },
+        })
+      );
+      const versions = await getExpoDependenciesVersionsToInstall(tree);
+      expect(versions.expo).toContain('58');
+      expect(versions.reactNative).toContain('0.88');
+      expect(versions.react).toContain('19.3');
+    });
+
+    it('should route an unknown newer major to the latest (v58) lane', async () => {
+      tree.write(
+        'package.json',
+        JSON.stringify({
+          dependencies: { expo: '~59.0.0' },
+        })
+      );
+      const versions = await getExpoDependenciesVersionsToInstall(tree);
+      expect(versions.expo).toContain('58');
     });
 
     it('should include shared versions regardless of expo version', async () => {
