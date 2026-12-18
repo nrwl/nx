@@ -225,10 +225,6 @@ impl Orchestrator {
             .ok_or_else(|| anyhow!("Task \"{}\" is not in the task graph", id))
     }
 
-    pub fn set_hash(&self, idx: TaskIdx, hash: Option<String>) {
-        self.processor.hashes.set(idx, hash);
-    }
-
     pub(super) fn hash(&self, idx: TaskIdx) -> Option<String> {
         self.processor.hashes.get(idx)
     }
