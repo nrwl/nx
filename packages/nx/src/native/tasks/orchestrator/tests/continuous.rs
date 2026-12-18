@@ -1604,6 +1604,46 @@ fn a_server_another_process_runs_exits_once_its_row_is_gone() {
 }
 
 #[test]
+fn a_server_another_process_runs_is_still_heard_ending_after_dispose() {
+    let workspace = tempfile::tempdir().unwrap();
+    let running = Rc::new(Cell::new(true));
+    let (host, o) = orchestrator_with(
+        served_elsewhere(workspace.path(), &running),
+        Arc::default(),
+        false,
+        false,
+        &[("serve", NONE)],
+        1,
+        false,
+        |_, _| {},
+    );
+    // The thread's runtime ends once `serve_jobs` returns
+    block_on(async {
+        o.init().await.unwrap();
+        let serve = o.task_idx("serve").unwrap();
+        let start = o
+            .start_continuous_task(serve, 0, js_handle(&host, "serve"))
+            .await
+            .unwrap();
+        assert!(matches!(start, super::super::StartOutcome::Shared));
+        let (jobs, rx) = tokio::sync::mpsc::unbounded_channel();
+        // `dispose()`
+        drop(jobs);
+        let gone = async {
+            logged_message(&host, WAITING_ELSEWHERE).await;
+            running.set(false);
+        };
+        let served = tokio::time::timeout(
+            Duration::from_secs(5),
+            super::super::napi::serve_jobs(Rc::clone(&o), rx),
+        );
+        let (served, ()) = tokio::join!(served, gone);
+        served.expect("the thread outlived the watch");
+    });
+    position(&host.log.borrow(), "endTasks serve");
+}
+
+#[test]
 fn a_watch_that_cannot_read_the_rows_warns_once_and_keeps_polling() {
     let workspace = tempfile::tempdir().unwrap();
     // Running at start, then failed reads until the row is gone
