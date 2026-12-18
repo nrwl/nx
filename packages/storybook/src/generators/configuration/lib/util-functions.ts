@@ -25,7 +25,7 @@ import {
   TsConfig,
 } from '../../../utils/utilities';
 import { StorybookConfigureSchema } from '../schema';
-import { getStartStorybookReadyWhen } from '../../../utils/dev-server-ready-check';
+import { getStartStorybookReadyWhen } from '../../../utils/start-storybook-ready-when';
 import { UiFramework } from '../../../utils/models';
 import { nxVersion } from '../../../utils/versions';
 import { findEslintFile, useFlatConfig } from '@nx/eslint/internal';

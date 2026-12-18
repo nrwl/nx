@@ -1,30 +1,36 @@
 import {
-  loadConfigFile,
+  AggregateCreateNodesError,
+  type CreateNodesContext,
+  createNodesFromFiles,
+  type CreateNodesResultArray,
+  type CreateNodes,
+} from '@nx/devkit/create-nodes';
+import { loadConfigFile } from '@nx/devkit/internals/config-files';
+import {
   getNamedInputs,
   calculateHashesForCreateNodes,
-  getReadyCheckReadyWhen,
+} from '@nx/devkit/internals/create-nodes';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
+import {
   PluginCache,
   workspaceDataDirectory,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/plugin-cache';
+import { getReadyCheckReadyWhen } from '@nx/devkit/internals/ready-when';
 import {
-  AggregateCreateNodesError,
-  CreateNodesContext,
-  createNodesFromFiles,
-  CreateNodesResultArray,
-  CreateNodes,
   detectPackageManager,
   getPackageManagerCommand,
+} from '@nx/devkit/package-manager';
+import {
   joinPathFragments,
-  TargetConfiguration,
   workspaceRoot,
   normalizePath,
-} from '@nx/devkit';
-import { getLockFileName } from '@nx/js';
+} from '@nx/devkit/path';
+import type { TargetConfiguration } from '@nx/devkit/project-configuration';
+import { addBuildAndWatchDepsTargets } from '@nx/js/internals/build-and-watch-deps';
 import { dirname, isAbsolute, join, relative } from 'path';
 import { readdirSync } from 'fs';
 import { loadNuxtKitDynamicImport } from '../utils/executor-utils';
 import { loadsReadySignalModule } from '../utils/ready-signal';
-import { addBuildAndWatchDepsTargets } from '@nx/js/internal';
 
 type NuxtTargets = Record<string, TargetConfiguration>;
 

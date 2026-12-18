@@ -1,5 +1,10 @@
-import { CreateNodesResultArray, CreateNodes, hashArray } from '@nx/devkit';
-import { hashObject, hashWithWorkspaceContext } from '@nx/devkit/internal';
+import type {
+  CreateNodesResultArray,
+  CreateNodes,
+} from '@nx/devkit/create-nodes';
+import { hashArray } from '@nx/devkit/hash';
+import { hashObject } from '@nx/devkit/internals/hash';
+import { hashWithWorkspaceContext } from '@nx/devkit/internals/workspace-context';
 import { relative } from 'path';
 import { nxVersion } from '../utils/versions';
 import { DEFAULT_OPTIONS, MavenPluginOptions } from './types';

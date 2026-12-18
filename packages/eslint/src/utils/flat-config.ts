@@ -1,4 +1,4 @@
-import { Tree } from '@nx/devkit';
+import type { Tree } from '@nx/devkit/tree';
 
 export const eslintFlatConfigFilenames = [
   'eslint.config.cjs',

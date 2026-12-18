@@ -1,35 +1,39 @@
 import {
+  AggregateCreateNodesError,
+  type CreateNodesContext,
+  createNodesFromFiles,
+  type CreateNodesResultArray,
+  type CreateNodes,
+} from '@nx/devkit/create-nodes';
+import { loadConfigFile } from '@nx/devkit/internals/config-files';
+import {
   getNamedInputs,
   calculateHashesForCreateNodes,
-  loadConfigFile,
+} from '@nx/devkit/internals/create-nodes';
+import { hashObject } from '@nx/devkit/internals/hash';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
+import {
   PluginCache,
   workspaceDataDirectory,
-  hashObject,
-  getReadyCheckReadyWhen,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/plugin-cache';
+import { getReadyCheckReadyWhen } from '@nx/devkit/internals/ready-when';
+import { parseJson } from '@nx/devkit/json';
 import {
-  AggregateCreateNodesError,
-  CreateNodesContext,
-  createNodesFromFiles,
-  CreateNodesResultArray,
-  CreateNodes,
   detectPackageManager,
   getPackageManagerCommand,
-  joinPathFragments,
-  parseJson,
-  TargetConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/package-manager';
+import { joinPathFragments } from '@nx/devkit/path';
+import type { TargetConfiguration } from '@nx/devkit/project-configuration';
+import { addBuildAndWatchDepsTargets } from '@nx/js/internals/build-and-watch-deps';
 import { dirname, join } from 'path';
 import { existsSync, readdirSync, readFileSync } from 'fs';
-import { getLockFileName } from '@nx/js';
 import type { StorybookConfig } from 'storybook/internal/types';
-import { addBuildAndWatchDepsTargets } from '@nx/js/internal';
 import {
   findStorybookAndBuildTargetsAndCompiler,
   parseStorybookFramework,
   storybookFilePatterns,
 } from '../utils/utilities';
-import { getStartStorybookReadyWhen } from '../utils/dev-server-ready-check';
+import { getStartStorybookReadyWhen } from '../utils/start-storybook-ready-when';
 import {
   getProjectRootFromConfigPath,
   nameFromRoot,
@@ -38,7 +42,7 @@ import {
 import {
   findStorybookVitestConfig,
   isViteBuilderFramework,
-} from '../utils/vitest-addon';
+} from '../utils/vitest-addon-detection';
 
 export interface StorybookPluginOptions {
   buildStorybookTargetName?: string;

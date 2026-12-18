@@ -1,26 +1,21 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-import {
-  AggregateCreateNodesError,
-  hashArray,
-  logger,
-  ProjectConfiguration,
-  ProjectGraphExternalNode,
-  readJsonFile,
-  StaticDependency,
-  writeJsonFile,
-} from '@nx/devkit';
+import type { StaticDependency } from '@nx/devkit/create-dependencies';
+import { AggregateCreateNodesError } from '@nx/devkit/create-nodes';
+import { hashArray } from '@nx/devkit/hash';
+import { hashObject } from '@nx/devkit/internals/hash';
+import { workspaceDataDirectory } from '@nx/devkit/internals/plugin-cache';
+import { hashWithWorkspaceContext } from '@nx/devkit/internals/workspace-context';
+import { readJsonFile, writeJsonFile } from '@nx/devkit/json';
+import { logger } from '@nx/devkit/logger';
+import type { ProjectConfiguration } from '@nx/devkit/project-configuration';
+import type { ProjectGraphExternalNode } from '@nx/devkit/project-graph';
 
 import { gradleConfigAndTestGlob } from '../../utils/split-config-files';
 import { nxVersion } from '../../utils/versions';
 import { getNxProjectGraphLines } from './get-project-graph-lines';
 import { GradlePluginOptions, normalizeOptions } from './gradle-plugin-options';
-import {
-  hashWithWorkspaceContext,
-  workspaceDataDirectory,
-  hashObject,
-} from '@nx/devkit/internal';
 
 // the output json file from the gradle plugin
 export interface ProjectGraphReport {

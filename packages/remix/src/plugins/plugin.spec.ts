@@ -1,15 +1,13 @@
 import type { Mock } from 'vitest';
-import {
-  type CreateNodesContext,
-  detectPackageManager,
-  joinPathFragments,
-} from '@nx/devkit';
+import type { CreateNodesContext } from '@nx/devkit/create-nodes';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
+import { workspaceDataDirectory } from '@nx/devkit/internals/plugin-cache';
+import { detectPackageManager } from '@nx/devkit/package-manager';
+import { joinPathFragments } from '@nx/devkit/path';
+import { isUsingTsSolutionSetup } from '@nx/js/internals/ts-solution';
 import { createNodesV2 as createNodes } from './plugin';
 import { loadViteDynamicImport } from '../utils/executor-utils';
-import { isUsingTsSolutionSetup } from '@nx/js/internal';
-import { getLockFileName } from '@nx/js';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
-import { workspaceDataDirectory } from '@nx/devkit/internal';
 import { existsSync, readdirSync, rmSync } from 'fs';
 import { join } from 'path';
 
@@ -19,8 +17,8 @@ vi.mock('../utils/executor-utils', () => ({
   }),
 }));
 
-vi.mock('@nx/js/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/js/internal')),
+vi.mock('@nx/js/internals/ts-solution', async () => ({
+  ...(await vi.importActual<any>('@nx/js/internals/ts-solution')),
   isUsingTsSolutionSetup: vi.fn(),
 }));
 

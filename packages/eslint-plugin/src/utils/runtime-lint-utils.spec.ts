@@ -33,6 +33,10 @@ vi.mock('@nx/devkit', async () => ({
   ...(await vi.importActual<any>('@nx/devkit')),
   workspaceRoot: '/root',
 }));
+vi.mock('@nx/devkit/path', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/path')),
+  workspaceRoot: '/root',
+}));
 
 describe('findConstraintsFor', () => {
   it('should find constraints matching tag', () => {

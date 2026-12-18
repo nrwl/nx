@@ -1,30 +1,34 @@
 import {
+  AggregateCreateNodesError,
+  type CreateNodesContext,
+  createNodesFromFiles,
+  type CreateNodesResultArray,
+  type CreateNodes,
+} from '@nx/devkit/create-nodes';
+import {
   calculateHashesForCreateNodes,
   getNamedInputs,
+} from '@nx/devkit/internals/create-nodes';
+import { hashObject } from '@nx/devkit/internals/hash';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
+import {
   PluginCache,
   workspaceDataDirectory,
-  hashObject,
-} from '@nx/devkit/internal';
-import { basename, dirname, join } from 'path';
-import { readdirSync } from 'fs';
+} from '@nx/devkit/internals/plugin-cache';
 import {
-  AggregateCreateNodesError,
-  CreateNodesContext,
-  createNodesFromFiles,
-  CreateNodesResultArray,
-  CreateNodes,
   detectPackageManager,
   getPackageManagerCommand,
-  joinPathFragments,
-  type TargetConfiguration,
-} from '@nx/devkit';
-import { getLockFileName } from '@nx/js';
-import { type RollupOptions } from 'rollup';
+} from '@nx/devkit/package-manager';
+import { joinPathFragments } from '@nx/devkit/path';
+import type { TargetConfiguration } from '@nx/devkit/project-configuration';
+import { addBuildAndWatchDepsTargets } from '@nx/js/internals/build-and-watch-deps';
 import {
   isUsingTsSolutionSetup,
   TS_SOLUTION_SETUP_TSCONFIG_INPUT,
-  addBuildAndWatchDepsTargets,
-} from '@nx/js/internal';
+} from '@nx/js/internals/ts-solution';
+import { basename, dirname, join } from 'path';
+import { readdirSync } from 'fs';
+import { type RollupOptions } from 'rollup';
 
 export interface RollupPluginOptions {
   buildTargetName?: string;

@@ -1,20 +1,24 @@
 import {
+  type CreateNodes,
+  createNodesFromFiles,
+  type CreateNodesContext,
+} from '@nx/devkit/create-nodes';
+import {
   calculateHashesForCreateNodes,
   getNamedInputs,
-  PluginCache,
-  hashObject,
-  workspaceDataDirectory,
-  getLatestCommitSha,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/create-nodes';
+import { getLatestCommitSha } from '@nx/devkit/internals/git';
+import { hashObject } from '@nx/devkit/internals/hash';
 import {
-  type CreateNodes,
-  type ProjectConfiguration,
-  type TargetConfiguration,
-  createNodesFromFiles,
-  readJsonFile,
-  CreateNodesContext,
-  workspaceRoot,
-} from '@nx/devkit';
+  PluginCache,
+  workspaceDataDirectory,
+} from '@nx/devkit/internals/plugin-cache';
+import { readJsonFile } from '@nx/devkit/json';
+import { workspaceRoot } from '@nx/devkit/path';
+import type {
+  ProjectConfiguration,
+  TargetConfiguration,
+} from '@nx/devkit/project-configuration';
 import { existsSync } from 'fs';
 import { dirname, join } from 'path';
 import { interpolateObject } from '../utils/interpolate-pattern';

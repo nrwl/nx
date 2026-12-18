@@ -26,6 +26,8 @@ vi.mock('@nx/cypress/internal', async () => ({
   getInstalledCypressMajorVersion: vi.fn(),
 }));
 
+const mocks = vi.hoisted(() => ({ detectPackageManager: vi.fn() }));
+
 let projectGraph: ProjectGraph;
 vi.mock('@nx/devkit', async () => {
   const original = await vi.importActual<any>('@nx/devkit');
@@ -34,9 +36,13 @@ vi.mock('@nx/devkit', async () => {
     createProjectGraphAsync: vi
       .fn()
       .mockImplementation(() => Promise.resolve(projectGraph)),
-    detectPackageManager: vi.fn(),
+    detectPackageManager: mocks.detectPackageManager,
   };
 });
+vi.mock('@nx/devkit/package-manager', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/package-manager')),
+  detectPackageManager: mocks.detectPackageManager,
+}));
 
 const packageCmd = getPackageManagerCommand().exec;
 

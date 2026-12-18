@@ -1,27 +1,33 @@
 import {
-  calculateHashesForCreateNodes,
-  getNamedInputs,
-  getReadyCheckReadyWhen,
-  PluginCache,
-  hashObject,
-  workspaceDataDirectory,
-} from '@nx/devkit/internal';
-import {
   AggregateCreateNodesError,
   type CreateNodesContext,
   createNodesFromFiles,
   type CreateNodesResult,
-  CreateNodesResultArray,
+  type CreateNodesResultArray,
   type CreateNodes,
+} from '@nx/devkit/create-nodes';
+import {
+  calculateHashesForCreateNodes,
+  getNamedInputs,
+} from '@nx/devkit/internals/create-nodes';
+import { hashObject } from '@nx/devkit/internals/hash';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
+import {
+  PluginCache,
+  workspaceDataDirectory,
+} from '@nx/devkit/internals/plugin-cache';
+import { getReadyCheckReadyWhen } from '@nx/devkit/internals/ready-when';
+import { readJsonFile } from '@nx/devkit/json';
+import {
   detectPackageManager,
   getPackageManagerCommand,
-  type ProjectConfiguration,
-  readJsonFile,
-  type Target,
-  type TargetConfiguration,
-  normalizePath,
-} from '@nx/devkit';
-import { getLockFileName } from '@nx/js';
+} from '@nx/devkit/package-manager';
+import { normalizePath } from '@nx/devkit/path';
+import type {
+  ProjectConfiguration,
+  TargetConfiguration,
+} from '@nx/devkit/project-configuration';
+import type { Target } from '@nx/devkit';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import {
   basename,

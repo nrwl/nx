@@ -1,27 +1,28 @@
 import {
+  AggregateCreateNodesError,
+  type CreateNodesContext,
+  createNodesFromFiles,
+  type CreateNodesResult,
+  type CreateNodesResultArray,
+  type CreateNodes,
+} from '@nx/devkit/create-nodes';
+import { loadConfigFile } from '@nx/devkit/internals/config-files';
+import {
   getNamedInputs,
   calculateHashesForCreateNodes,
-  loadConfigFile,
+} from '@nx/devkit/internals/create-nodes';
+import { hashObject } from '@nx/devkit/internals/hash';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
+import {
   PluginCache,
   workspaceDataDirectory,
-  hashObject,
-} from '@nx/devkit/internal';
-import {
-  AggregateCreateNodesError,
-  CreateNodesContext,
-  createNodesFromFiles,
-  CreateNodesResult,
-  CreateNodesResultArray,
-  CreateNodes,
-  detectPackageManager,
-  joinPathFragments,
-  NxJsonConfiguration,
-  offsetFromRoot,
-  readJsonFile,
-  TargetConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/internals/plugin-cache';
+import { readJsonFile } from '@nx/devkit/json';
+import type { NxJsonConfiguration } from '@nx/devkit/nx-json';
+import { detectPackageManager } from '@nx/devkit/package-manager';
+import { joinPathFragments, offsetFromRoot } from '@nx/devkit/path';
+import type { TargetConfiguration } from '@nx/devkit/project-configuration';
 import { dirname, join } from 'path';
-import { getLockFileName } from '@nx/js';
 import { existsSync, readdirSync } from 'fs';
 
 export interface ReactNativePluginOptions {
