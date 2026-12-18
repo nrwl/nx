@@ -8,19 +8,19 @@ import type { IntervalHistogram } from 'perf_hooks';
 
 import type { TrackedDetail } from './perf-hooks';
 import type { NativeSpan } from './perf-report';
-import { getProcessRole, readPerfLoggingMode } from './perf-logging-mode';
+import {
+  getPerfReportDir,
+  getPerfRunId,
+  getProcessRole,
+  readPerfLoggingMode,
+} from './perf-logging-mode';
 
 // ── Profile collection ────────────────────────────────────────────────────────
-// When NX_PERF_LOGGING is a directory, every performance measure and native
+// When NX_PERF_LOGGING asks for reports, every performance measure and native
 // span is also kept in memory and flushed to <dir>/<pid>_<role>.json on exit.
-const { reportDir } = readPerfLoggingMode();
-const REPORT_DIR = reportDir
-  ? (require('path') as typeof import('path')).resolve(reportDir)
-  : undefined;
-if (REPORT_DIR) {
-  // Child processes run from other directories, so hand them an absolute path.
-  process.env.NX_PERF_LOGGING = REPORT_DIR;
-}
+const PERF_MODE = readPerfLoggingMode();
+const REPORTING = PERF_MODE.report;
+let flushReport: (() => void) | undefined;
 const profileEntries: Array<{
   name: string;
   duration: number;
@@ -28,7 +28,7 @@ const profileEntries: Array<{
 }> = [];
 const nativeProfileEntries: NativeSpan[] = [];
 
-// GC stats and event-loop-delay monitor — only populated when REPORT_DIR is set
+// GC stats and event-loop-delay monitor — only populated when REPORTING
 let gcStats: { totalMs: number; majorMs: number; count: number } | null = null;
 let eldMonitor: IntervalHistogram | null = null;
 
@@ -62,16 +62,27 @@ function logPerf(lines: string[]) {
 
 function logNativeSpans() {
   const spans = drainNativeSpans();
-  if (REPORT_DIR) nativeProfileEntries.push(...spans);
+  if (REPORTING) nativeProfileEntries.push(...spans);
   logPerf(spans.map((s) => `Time taken for '${s.name}' ${s.durationMs}ms`));
 }
 
 // Native spans recorded after the last measure would otherwise never print.
-if (readPerfLoggingMode().enabled) {
+if (PERF_MODE.enabled) {
   process.on('exit', logNativeSpans);
 }
 
-if (REPORT_DIR) {
+if (PERF_MODE.reportDir) {
+  // Child processes run from other directories, so hand them an absolute path.
+  PERF_MODE.reportDir = (require('path') as typeof import('path')).resolve(
+    PERF_MODE.reportDir
+  );
+  process.env.NX_PERF_LOGGING = PERF_MODE.reportDir;
+} else if (REPORTING) {
+  // Set before any child process starts, so they inherit it.
+  getPerfRunId();
+}
+
+if (REPORTING) {
   // ── GC tracking ────────────────────────────────────────────────────────────
   gcStats = { totalMs: 0, majorMs: 0, count: 0 };
   const gcObs = new PerformanceObserver((list) => {
@@ -99,10 +110,13 @@ if (REPORT_DIR) {
 
   let flushed = false;
   const flushProfile = () => {
-    // A SIGTERM flush is followed by 'exit', which must not write a second
-    // report over the first.
+    // A SIGTERM or `flushPerfReport()` flush is followed by 'exit', which must
+    // not write a second report, even when the first flush had nothing to write.
     if (flushed) return;
+    flushed = true;
     try {
+      // Measures the observer has not delivered yet.
+      onMeasures(measureObserver.takeRecords() as PerformanceMeasure[]);
       nativeProfileEntries.push(...drainNativeSpans());
 
       // A process can have native timings and no JS measures (e.g. a
@@ -112,7 +126,6 @@ if (REPORT_DIR) {
       if (profileEntries.length === 0 && nativeProfileEntries.length === 0) {
         return;
       }
-      flushed = true;
 
       // Required lazily so invocations that never flush a profile skip it.
       const { buildReport, writePidReport } =
@@ -137,23 +150,24 @@ if (REPORT_DIR) {
           role: getProcessRole(isOnDaemon()),
         }
       );
-      writePidReport(report, REPORT_DIR);
+      writePidReport(report, getPerfReportDir(PERF_MODE));
     } catch (e) {
       process.stderr.write(`[profile] failed to write report: ${e}\n`);
     }
   };
 
+  flushReport = flushProfile;
   // 'exit' fires synchronously before the process terminates.
   process.on('exit', flushProfile);
 
   // SIGTERM needs care: registering *any* listener suppresses Node's default
   // termination, so we must not simply return (the process would become
   // unkillable by SIGTERM). Equally we must not `process.exit()` here — this
-  // listener registers at module load, so it runs before every other SIGTERM
-  // handler in the process, and exiting would starve them: the orchestrator's
-  // task cleanup (task-orchestrator.ts), the daemon's shutdown (server.ts) and
-  // the plugin worker's socket unlink would all be skipped, and a signalled
-  // death would report exit code 0.
+  // listener registers at module load, so it usually runs before other SIGTERM
+  // handlers, and exiting would starve them: the orchestrator's task cleanup
+  // (task-orchestrator.ts), the daemon's shutdown (server.ts) and the plugin
+  // worker's socket unlink would all be skipped, and a signalled death would
+  // report exit code 0.
   //
   // So: defer to any other handler if one exists — they own shutdown, and the
   // 'exit' flush above will still run (and will capture measures emitted during
@@ -170,6 +184,17 @@ if (REPORT_DIR) {
   };
   process.on('SIGTERM', onSigterm);
 }
+
+/**
+ * Writes this process's report now instead of at exit, and returns the
+ * directory the run's reports go to. Nx Cloud calls it before uploading them.
+ * Measures taken after this call are not reported.
+ */
+export function flushPerfReport(): string | undefined {
+  if (!flushReport) return undefined;
+  flushReport();
+  return getPerfReportDir(PERF_MODE);
+}
 // ─────────────────────────────────────────────────────────────────────────────
 
 function isTrackedDetail(detail: unknown): detail is TrackedDetail {
@@ -180,14 +205,12 @@ function isTrackedDetail(detail: unknown): detail is TrackedDetail {
   );
 }
 
-new PerformanceObserver((list) => {
-  // observer is configured for 'measure' entries only (see .observe call below)
-  const entries = list.getEntries() as PerformanceMeasure[];
+function onMeasures(entries: PerformanceMeasure[]) {
   const logEnabled = readPerfLoggingMode().enabled;
   const tracked = entries.filter((e) => isTrackedDetail(e.detail));
 
   // Capture every measure for the profile report before any short-circuit.
-  if (REPORT_DIR) {
+  if (REPORTING) {
     for (const entry of entries) {
       profileEntries.push({
         name: entry.name,
@@ -223,4 +246,9 @@ new PerformanceObserver((list) => {
     }
     reportEvent(entry.name, params);
   }
-}).observe({ entryTypes: ['measure'] });
+}
+
+const measureObserver = new PerformanceObserver((list) =>
+  onMeasures(list.getEntries() as PerformanceMeasure[])
+);
+measureObserver.observe({ entryTypes: ['measure'] });
