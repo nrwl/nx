@@ -24,6 +24,8 @@ import {
   type RspackPluginInstance,
   sources,
 } from '@rspack/core';
+import { parse, type ParseError } from 'jsonc-parser';
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import {
   basename,
@@ -47,22 +49,73 @@ import { getStatsOptions } from '../config/config-utils/get-stats-options';
 
 const PLUGIN_NAME = 'AngularRspackPlugin';
 
+interface CliCacheConfig {
+  enabled?: boolean;
+  environment?: 'local' | 'ci' | 'all';
+  path?: string;
+}
+
+function readWorkspaceCacheConfig(): CliCacheConfig | undefined {
+  for (const configFile of ['angular.json', 'nx.json']) {
+    const configPath = join(workspaceRoot, configFile);
+    if (!existsSync(configPath)) {
+      continue;
+    }
+    try {
+      const errors: ParseError[] = [];
+      const config = parse(readFileSync(configPath, 'utf-8'), errors, {
+        allowTrailingComma: true,
+      });
+      if (
+        errors.length === 0 &&
+        config &&
+        typeof config === 'object' &&
+        config.cli &&
+        typeof config.cli === 'object' &&
+        config.cli.cache &&
+        typeof config.cli.cache === 'object' &&
+        !Array.isArray(config.cli.cache)
+      ) {
+        return config.cli.cache as CliCacheConfig;
+      }
+    } catch {
+      // Ignore unreadable workspace config files and fall back to defaults.
+    }
+  }
+  return undefined;
+}
+
 // A project-scoped directory under the Angular CLI cache directory, with an
 // `angular-rspack` leaf so the state never collides with @angular/build's own
 // cache for the same project.
 function getPersistentCachePath(
   options: NormalizedAngularRspackPluginOptions
 ): string | undefined {
-  // Skip disk caching in CI, where fresh checkouts never reuse it, and in
-  // web containers, where it brings no benefit, costs browser memory, and
-  // the lmdb-backed transformer cache is unsupported.
-  const ci = process.env['CI'];
-  if (ci === '1' || ci?.toLowerCase() === 'true') {
-    return undefined;
-  }
+  // Skip disk caching in web containers, where it brings no benefit, costs
+  // browser memory, and the lmdb-backed transformer cache is unsupported.
   if (process.versions.webcontainer) {
     return undefined;
   }
+
+  const cacheConfig = readWorkspaceCacheConfig();
+  if (cacheConfig?.enabled === false) {
+    return undefined;
+  }
+
+  // Match Angular CLI's `cli.cache.environment` semantics: default to `'local'`
+  // (disabled in CI, where fresh checkouts never reuse it).
+  const ci = process.env['CI'];
+  const isCI = ci === '1' || ci?.toLowerCase() === 'true';
+  const environment =
+    cacheConfig?.environment === 'ci' ||
+    cacheConfig?.environment === 'all' ||
+    cacheConfig?.environment === 'local'
+      ? cacheConfig.environment
+      : 'local';
+  if ((environment === 'local' && isCI) || (environment === 'ci' && !isCI)) {
+    return undefined;
+  }
+
   // In Nx workspaces the project name scopes the cache. Outside them (plain
   // programmatic `createConfig` usage) there is no project graph to name the
   // project, so scope by the project root instead of skipping the cache.
@@ -74,15 +127,13 @@ function getPersistentCachePath(
         ? relativeRoot.replace(/[\\/]/g, '-')
         : basename(options.root);
   }
+  const configuredPath =
+    typeof cacheConfig?.path === 'string' && cacheConfig.path.trim().length > 0
+      ? cacheConfig.path.trim()
+      : join('.angular', 'cache');
+  const cacheBasePath = resolve(workspaceRoot, configuredPath);
   const { version } = createRequire(__filename)('@angular/build/package.json');
-  return join(
-    workspaceRoot,
-    '.angular',
-    'cache',
-    version,
-    projectScope,
-    'angular-rspack'
-  );
+  return join(cacheBasePath, version, projectScope, 'angular-rspack');
 }
 
 export class AngularRspackPlugin implements RspackPluginInstance {
