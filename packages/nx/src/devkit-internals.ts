@@ -238,7 +238,6 @@ export {
   FileLock,
   IS_WASM,
   isAiAgent,
-  killProcessTreeGraceful,
   matchGlobPaths,
   matchPluginFiles,
   readShebangHeaders,
@@ -246,6 +245,7 @@ export {
 } from './native';
 export { transformProjectGraphForProjectMatching } from './native/transform-objects';
 export { killChildOnHostExit } from './utils/kill-child-on-host-exit';
+export { killProcessTreeGraceful } from './utils/kill-process-tree';
 export { connectToNxCloud } from './nx-cloud/generators/connect-to-nx-cloud/connect-to-nx-cloud';
 export type { NxCloudOnBoardingStatus } from './nx-cloud/models/onboarding-status';
 export {
