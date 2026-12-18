@@ -144,6 +144,9 @@ impl LocalCache for FakeCache {
     }
 
     fn pin(&self, hashes: Vec<String>) -> anyhow::Result<()> {
+        if self.failing.contains(&"pin") {
+            anyhow::bail!("the disk is full");
+        }
         if let Some(events) = &self.events {
             events
                 .lock()

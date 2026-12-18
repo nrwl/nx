@@ -369,7 +369,7 @@ impl JsRemoteCache {
             let reply = host
                 .call(kind, payload)
                 .await
-                // `remote_cache_failed` stops the run on InvalidArg
+                // `remote_cache_failed` passes InvalidArg on as fatal
                 .map_err(|e| ::napi::Error::new(::napi::Status::InvalidArg, format!("{e:#}")))?;
             let reply: JsRemoteReply = serde_json::from_value(reply)
                 .map_err(|e| ::napi::Error::new(::napi::Status::InvalidArg, e.to_string()))?;
@@ -778,6 +778,9 @@ impl Orchestrator {
         &self,
         results: &[TaskResult],
     ) -> anyhow::Result<Vec<CachedTask>> {
+        if results.is_empty() {
+            return Ok(vec![]);
+        }
         let hashes: Vec<String> = results
             .iter()
             .filter_map(|r| self.hash(self.graph.idx(&r.task_id)?))
@@ -925,7 +928,8 @@ impl Orchestrator {
         Ok(found.into_iter().flatten().collect())
     }
 
-    /// `handleRemoteCacheError`: a fatal error stops the run, the rest warn
+    /// `handleRemoteCacheError`: a fatal error is returned, the rest warn.
+    /// Returned from a read it stops the run; from a write it fails the task.
     pub(super) async fn remote_cache_failed(
         &self,
         e: ::napi::Error,

@@ -399,6 +399,33 @@ fn a_fatal_http_cache_error_stops_the_run() {
 }
 
 #[test]
+fn a_task_whose_results_cannot_be_stored_fails_without_storing_the_failure() {
+    // As a fatal upload error, with no retries to wait out
+    let cache = Arc::new(FakeCache {
+        failing: vec!["pin"],
+        ..Default::default()
+    });
+    let remote = Rc::new(FakeRemote::default());
+    let host = FakeHost {
+        http: Some(Rc::clone(&remote)),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::clone(&cache),
+        true,
+        false,
+        &[("a", NONE)],
+        1,
+        false,
+    );
+    let (a, _) = &post_run_results(&host)["a"];
+    assert_eq!(a["status"], "failure");
+    assert_eq!(a["terminalOutput"], "the disk is full");
+    assert!(remote.stores.borrow().is_empty());
+}
+
+#[test]
 fn http_cache_hits_are_applied_one_at_a_time() {
     let cache = Arc::new(FakeCache {
         apply_delay: Duration::from_millis(50),
