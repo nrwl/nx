@@ -104,5 +104,7 @@ describe('task IO subscribers', () => {
       { taskId: 'proj:build', inputs },
       { taskId: 'proj:build', outputs: ['dist/proj'] },
     ]);
+    // Not copied through Rust: the file lists can be long
+    expect((heard[0] as { inputs: unknown }).inputs).toBe(inputs);
   });
 });
