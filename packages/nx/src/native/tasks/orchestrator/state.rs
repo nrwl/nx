@@ -16,7 +16,7 @@ pub struct TaskStatic {
     pub stream_output: bool,
     /// The options `runTask` combines for a run-commands task, as JSON
     pub run_commands_options: Option<String>,
-    /// `forkMessage`, for any task that runs something
+    /// The message its fork waits for, for any task that runs something
     pub fork_message: Option<String>,
     /// `!pipeOutputCapture`: under `NX_NATIVE_COMMAND_RUNNER=false`, its fork
     /// writes its own output

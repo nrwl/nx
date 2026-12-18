@@ -311,7 +311,7 @@ struct FakeHost {
     run_commands_options: HashMap<String, String>,
     /// Each atomized task's `envOwnerTarget`
     env_owner_targets: HashMap<String, (String, Option<String>)>,
-    /// Each forked task's `forkMessage`, and what forks run
+    /// Each forked task's fork message, and what forks run
     fork_messages: HashMap<String, String>,
     /// `getExecutorNameForTask` per task, where the id doesn't say
     executor_names: HashMap<String, Option<String>>,
@@ -666,7 +666,7 @@ fn styled_plan(id: &str) -> Option<Value> {
     Some(plan)
 }
 
-/// What `forkMessage` gives a `fork*` task. `fork-deaf`'s is more than a
+/// The fork message of a `fork*` task. `fork-deaf`'s is more than a
 /// socket buffer holds
 fn fork_message(id: &str) -> String {
     let pad = match id {

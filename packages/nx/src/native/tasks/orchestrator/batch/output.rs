@@ -24,7 +24,7 @@ struct CompleteBatch {
     results: Ordered,
 }
 
-/// What the worker reports of a task, as `batchTaskReport` reads it
+/// What the worker reports of a task
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct WorkerResult {

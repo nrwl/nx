@@ -707,7 +707,7 @@ fn a_server_given_no_signal_socket_never_starts() {
 
 #[test]
 fn parses_the_ready_when_inputs_js_sends() {
-    // `native-task-orchestrator.spec.ts` checks JS sends this
+    // The payload `TaskReads::ready_when_inputs` builds
     let json = include_str!("../fixtures/ready-when-inputs.json");
     let schema: JsValue = serde_json::from_str(r#"{ "properties": {} }"#).unwrap();
     let config = ReadyWhen::parse_for(&json!({ "port": "{options.port}" }), "web", "serve");

@@ -141,7 +141,7 @@ impl TaskLauncher {
         }
     }
 
-    /// `prefixedProject`: the project `NX_PREFIX_OUTPUT` starts streamed lines with
+    /// The project `NX_PREFIX_OUTPUT` starts streamed lines with
     fn prefixed_project(&self, task: TaskIdx) -> Option<String> {
         (self.statics[task].stream_output
             && self.config.process_env.is("NX_PREFIX_OUTPUT", "true")

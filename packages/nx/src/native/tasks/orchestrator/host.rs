@@ -1,5 +1,5 @@
 //! The JS side of the orchestrator. The run loop decides; the host does the
-//! work only JS can: hashing, the JS remote caches, life cycles, executors and output.
+//! work only JS can, such as hashing, the JS remote caches and the JS life cycles.
 
 pub use crate::native::tasks::task_status::TaskStatus;
 use std::collections::HashMap;
