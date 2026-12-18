@@ -1313,19 +1313,37 @@ function reportUltracacheConfigurations(
 }
 
 /**
+ * Starts this run's Ultracache load so it overlaps building the project graph.
+ * `undefined` when the runner can't be resolved: the run reports that itself.
+ */
+export function startUltracacheConfigurationsLoad(
+  nxArgs: NxArgs,
+  nxJson: NxJsonConfiguration
+): Promise<UltracacheConfigurationOutcome | null> | undefined {
+  try {
+    return loadUltracacheConfigurationsForRun(
+      nxJson,
+      getRunner(nxArgs, nxJson).runnerOptions
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * What affected task selection reads from the runner options, so it plans as
  * the run hashes. The Ultracache configurations are loaded once, for selection and the run.
  */
-export async function runnerInputsForSelection(
+export function runnerInputsForSelection(
   nxArgs: NxArgs,
   nxJson: NxJsonConfiguration
-): Promise<{
-  ultracacheConfigurationOutcome: UltracacheConfigurationOutcome | null;
+): {
+  ultracacheConfigurationOutcome: Promise<UltracacheConfigurationOutcome | null>;
   selectivelyHashTsConfig: boolean;
-}> {
+} {
   const { runnerOptions } = getRunner(nxArgs, nxJson);
   return {
-    ultracacheConfigurationOutcome: await loadUltracacheConfigurationsForRun(
+    ultracacheConfigurationOutcome: loadUltracacheConfigurationsForRun(
       nxJson,
       runnerOptions
     ),

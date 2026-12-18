@@ -121,7 +121,10 @@ export interface ComputeAffectedTasksOptions {
   exclude?: string[];
   packageJson?: any;
   /** This command's Ultracache configurations. Selection plans with them, as the run hashes with them. */
-  ultracacheConfigurationOutcome?: UltracacheConfigurationOutcome | null;
+  ultracacheConfigurationOutcome?:
+    | UltracacheConfigurationOutcome
+    | null
+    | Promise<UltracacheConfigurationOutcome | null>;
   selectivelyHashTsConfig?: boolean;
   /** Whether to say why each task is affected, for `--explain`. */
   explain?: boolean;
@@ -179,17 +182,16 @@ export async function computeAffectedTasks(
     selectivelyHashTsConfig: opts.selectivelyHashTsConfig,
     explain: opts.explain,
   };
-  const ultracacheConfigurations = configurationsOf(
-    opts.ultracacheConfigurationOutcome ?? null
-  );
-  if (ultracacheConfigurations) {
-    request.ultracacheConfigurationsVersion = {
-      commit: ultracacheConfigurations.commit,
-      fetchedAt: ultracacheConfigurations.resolution.fetchedAt,
-    };
-  }
 
   if (!isOnDaemon() && daemonClient.enabled()) {
+    const outcome = await opts.ultracacheConfigurationOutcome;
+    const configurations = configurationsOf(outcome ?? null);
+    if (configurations) {
+      request.ultracacheConfigurationsVersion = {
+        commit: configurations.commit,
+        fetchedAt: configurations.resolution.fetchedAt,
+      };
+    }
     try {
       const selection = await daemonClient.selectAffectedTasks(request);
       return {
@@ -199,7 +201,7 @@ export async function computeAffectedTasks(
           selection.explanation && hydrateExplanation(selection.explanation),
         taskSelection: {
           ...selection.taskSelection,
-          ultracacheConfigurationOutcome: opts.ultracacheConfigurationOutcome,
+          ultracacheConfigurationOutcome: outcome,
         },
       };
     } catch (e) {
@@ -212,8 +214,12 @@ export async function computeAffectedTasks(
     }
   }
 
-  const projectGraph =
-    opts.projectGraph ?? (await createProjectGraphAsync({ exitOnError: true }));
+  // The graph builds while the Ultracache configurations load.
+  const [projectGraph, outcome] = await Promise.all([
+    opts.projectGraph ?? createProjectGraphAsync({ exitOnError: true }),
+    opts.ultracacheConfigurationOutcome,
+  ]);
+  const ultracacheConfigurations = configurationsOf(outcome ?? null);
   const planningContext = createTaskPlanningContext(projectGraph, opts.nxJson);
   const selection = await selectAffectedTasks(
     projectGraph,
@@ -237,7 +243,7 @@ export async function computeAffectedTasks(
       ...selection.taskSelection,
       // The planner remembers what selection planned, so the run's hashing reuses it.
       planningContext,
-      ultracacheConfigurationOutcome: opts.ultracacheConfigurationOutcome,
+      ultracacheConfigurationOutcome: outcome,
     },
   };
 }

@@ -45,6 +45,21 @@ vi.mock('../build-project-graph', async (importOriginal) => {
     }),
   };
 });
+// Builds the graph for real unless a test stands one in.
+const graphBuild = vi.hoisted(() => ({
+  next: undefined as undefined | (() => Promise<unknown>),
+}));
+vi.mock('../project-graph', async (importOriginal) => {
+  const actual = await importOriginal<any>();
+  return {
+    ...actual,
+    createProjectGraphAsync: (...args: any[]) => {
+      const next = graphBuild.next;
+      graphBuild.next = undefined;
+      return next ? next() : actual.createProjectGraphAsync(...args);
+    },
+  };
+});
 const nativeAffectedTasks = vi.hoisted(() => ({
   projectFiles: [] as unknown[],
 }));
@@ -1235,6 +1250,63 @@ describe('tasks with a custom hasher', () => {
     expect(explanation.affected).toEqual({
       'lib:test': [{ kind: 'custom-hasher' }],
     });
+  });
+});
+
+describe('computeAffectedTasks loading Ultracache configurations', () => {
+  it('builds the graph while the configurations load', async () => {
+    let resolveOutcome!: (outcome: null) => void;
+    const outcome = new Promise<null>((resolve) => (resolveOutcome = resolve));
+    // The load only settles once the graph build has started.
+    graphBuild.next = async () => {
+      resolveOutcome(null);
+      return graph();
+    };
+
+    const result = await computeAffectedTasks({
+      nxJson: {
+        namedInputs: { production: ['{projectRoot}/src/**/*'] },
+      } as any,
+      targets: ['test'],
+      touchedFiles: [],
+      ultracacheConfigurationOutcome: outcome,
+    });
+
+    expect(result.taskSelection.ultracacheConfigurationOutcome).toBeNull();
+  });
+
+  it('waits for a pending load before asking the daemon', async () => {
+    daemon.enabled.mockReturnValueOnce(true);
+    const empty = {
+      roots: [],
+      tasks: {},
+      dependencies: {},
+      continuousDependencies: {},
+    };
+    daemon.selectAffectedTasks.mockResolvedValueOnce({
+      projectGraph: graph(),
+      affectedTaskIds: [],
+      taskGraph: empty,
+      taskSelection: { taskGraph: empty, initiatingTaskIds: [], taskIds: [] },
+    });
+    const outcome = {
+      status: 'fetched',
+      configurations: { commit: 'abc', resolution: { fetchedAt: 7 } },
+    } as any;
+
+    const result = await computeAffectedTasks({
+      nxJson: {} as any,
+      targets: ['test'],
+      touchedFiles: [],
+      ultracacheConfigurationOutcome: Promise.resolve(outcome),
+    });
+
+    const [request] = daemon.selectAffectedTasks.mock.calls[0];
+    expect(request.ultracacheConfigurationsVersion).toEqual({
+      commit: 'abc',
+      fetchedAt: 7,
+    });
+    expect(result.taskSelection.ultracacheConfigurationOutcome).toBe(outcome);
   });
 });
 
