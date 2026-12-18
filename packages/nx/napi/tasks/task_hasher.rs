@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use napi::bindgen_prelude::{Buffer, Env, External, Object, ToNapiValue};
 use napi::sys;
-use nx_core::project_graph::types::ProjectGraph;
+use nx_core::project_graph::hashing::HashingProjectGraph;
 use nx_core::tasks::task_hasher as core;
 use nx_core::tasks::types::HashPlans;
 use nx_core::types::FileData;
@@ -98,8 +98,8 @@ impl TaskHasher {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         workspace_root: String,
-        #[napi(ts_arg_type = "ExternalObject<ProjectGraph>")] project_graph: &External<
-            Arc<ProjectGraph>,
+        #[napi(ts_arg_type = "ExternalObject<HashingProjectGraph>")] project_graph: &External<
+            Arc<HashingProjectGraph>,
         >,
         #[napi(ts_arg_type = "ExternalObject<Record<string, Array<FileData>>>")]
         project_file_map: &External<Arc<ProjectFiles>>,

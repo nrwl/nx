@@ -12,7 +12,9 @@ use super::hosted::failure;
 use crate::plugins::isolation::client::IsolatedPluginClient;
 use crate::plugins::isolation::lifecycle::{PluginHook, PluginPhase};
 use crate::plugins::public_api::CreateNodesContext;
-use crate::project_graph::configuration::create_nodes::{NodesPlugin, PluginCreateNodesResults};
+use crate::project_graph::configuration::create_nodes::{
+    NodesPlugin, PluginCreateNodesResults, read_results,
+};
 
 pub type Call = oneshot::Receiver<std::result::Result<PluginCreateNodesResults, PluginFailure>>;
 
@@ -30,7 +32,8 @@ pub fn start(
             .create_nodes(config_files, context, false)
             .await
             .map(Option::unwrap_or_default)
-            .map_err(failure);
+            .map_err(failure)
+            .and_then(read_results);
         let _ = sender.send(result);
     });
     call

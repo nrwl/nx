@@ -491,7 +491,13 @@ mod plan_memo_tests {
             ]),
             external_nodes: HashMap::new(),
         };
-        HashPlanner::new(NxJson { named_inputs: None, max_cache_size: None }, &Arc::new(graph))
+        HashPlanner::new(
+            NxJson {
+                named_inputs: None,
+                max_cache_size: None,
+            },
+            &Arc::new(graph),
+        )
     }
 
     fn graph(lib_outputs: &[&str]) -> TaskGraph {
@@ -621,7 +627,13 @@ mod continuous_inputs_tests {
                 .collect(),
             external_nodes: HashMap::new(),
         };
-        HashPlanner::new(NxJson { named_inputs: None, max_cache_size: None }, &Arc::new(graph))
+        HashPlanner::new(
+            NxJson {
+                named_inputs: None,
+                max_cache_size: None,
+            },
+            &Arc::new(graph),
+        )
     }
 
     fn graph(continuous: &[(&str, &[&str])], without_inputs: &[(&str, &[&str])]) -> TaskGraph {

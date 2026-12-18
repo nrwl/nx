@@ -111,7 +111,7 @@ impl Task for FilesReady {
 
 #[napi]
 pub struct WorkspaceContext {
-    inner: context::WorkspaceContext,
+    pub(crate) inner: context::WorkspaceContext,
 }
 
 // TODO(v25): drop options in third place, the pre-24.2 signature Nx
@@ -269,7 +269,7 @@ impl WorkspaceContext {
 
     /// Applies changes a caller learned of on its own. Waits through a walk in
     /// progress so the answer reflects them. Returns what really changed; the
-    /// batch is not published to subscribers.
+    /// batch is not published to subscribers, only told to the observer.
     #[napi]
     pub fn incremental_update(
         &self,

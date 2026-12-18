@@ -1,8 +1,6 @@
 /// `parseMaxCacheSize`: a number with an optional unit (KB, MB, GB)
 pub fn parse_max_cache_size(text: &str) -> Result<f64, String> {
-    let invalid = |why: String| {
-        format!("Invalid max cache size specified in nx.json: {text}{why}")
-    };
+    let invalid = |why: String| format!("Invalid max cache size specified in nx.json: {text}{why}");
     // /^(?<size>[\d|.]+)\s?((?<unit>[KMG]?B)?)$/
     let size_len = text
         .find(|c: char| !(c.is_ascii_digit() || c == '|' || c == '.'))

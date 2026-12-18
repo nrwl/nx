@@ -229,7 +229,10 @@ fn opening_an_existing_compact_store_preserves_its_configurations() {
         .unwrap();
     let reopened = store(&dir);
     let warm = reopened.get("head".into()).unwrap();
-    assert_eq!(warm.resolution().fetched_at, old.resolution().fetched_at);
+    assert_eq!(
+        warm.resolution_ref().fetched_at,
+        old.resolution_ref().fetched_at
+    );
     let entries = warm.entries_for(&["p"]).unwrap();
     assert_eq!(inputs(&entries, "p"), ["a"]);
     assert_eq!(entries.tasks["p"].include_unstable_files, None);
@@ -254,9 +257,15 @@ fn the_artifact_policy_is_part_of_its_identity_and_stays_pinned() {
             &plain_id: {"sizeBytes": plain.len()}
         }
     });
-    let first = import_files(&db, &dir, &manifest).unwrap().resolution();
+    let first = import_files(&db, &dir, &manifest)
+        .unwrap()
+        .resolution_ref()
+        .clone();
     manifest["tasks"]["a"] = task(&on_id);
-    let second = import_files(&db, &dir, &manifest).unwrap().resolution();
+    let second = import_files(&db, &dir, &manifest)
+        .unwrap()
+        .resolution_ref()
+        .clone();
     assert!(second.fetched_at > first.fetched_at);
 
     let worker = store(&dir);

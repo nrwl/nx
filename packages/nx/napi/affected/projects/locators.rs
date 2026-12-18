@@ -4,7 +4,7 @@ use napi::Status;
 use napi::bindgen_prelude::{External, Promise};
 use napi::threadsafe_function::ThreadsafeFunction;
 use nx_core::affected::projects::locators as core;
-use nx_core::project_graph::types::ProjectGraph;
+use nx_core::project_graph::hashing::HashingProjectGraph;
 
 use crate::types::NxJson;
 
@@ -43,7 +43,7 @@ impl From<AffectedOptions> for core::AffectedOptions {
 /// `result.nodes` insertion order and so `nx show projects --affected`.
 #[napi]
 pub async fn locate_touched_projects(
-    project_graph: &External<Arc<ProjectGraph>>,
+    project_graph: &External<Arc<HashingProjectGraph>>,
     nx_json: NxJson,
     touched_files: Vec<String>,
     options: AffectedOptions,
@@ -67,7 +67,7 @@ pub async fn locate_touched_projects(
 /// order. `nx release` version plans ignore implicit and config-derived touches.
 #[napi]
 pub fn directly_touched_projects(
-    project_graph: &External<Arc<ProjectGraph>>,
+    project_graph: &External<Arc<HashingProjectGraph>>,
     touched_files: Vec<String>,
 ) -> Vec<String> {
     core::directly_touched_projects(project_graph, &touched_files)

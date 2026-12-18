@@ -53,7 +53,7 @@ impl UltracacheConfigurationStore {
         &self,
         requested_commit: String,
         #[napi(
-            ts_arg_type = "Readonly<Record<string, { commit: string; inputs: readonly string[] }>>"
+            ts_arg_type = "Readonly<Record<string, { commit: string; inputs: readonly string[]; includeUnstableFiles?: boolean }>>"
         )]
         configurations: Object<'_>,
     ) -> napi::Result<UltracacheConfigurations, String> {
@@ -77,7 +77,11 @@ impl UltracacheConfigurationStore {
                 .get::<Vec<String>>("inputs")
                 .map_err(invalid_response)?
                 .ok_or_else(|| invalid_response("missing inputs"))?;
-            entries.push((id, inputs));
+            let include_unstable_files = entry
+                .get::<Option<bool>>("includeUnstableFiles")
+                .map_err(invalid_response)?
+                .flatten();
+            entries.push((id, inputs, include_unstable_files));
         }
         self.inner
             .import_entries(requested_commit, entries)

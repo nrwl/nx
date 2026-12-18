@@ -386,7 +386,10 @@ mod always_tests {
                 .extend(deps.iter().map(|d| d.to_string()));
         }
         HashPlanner::new(
-            NxJson { named_inputs: None, max_cache_size: None },
+            NxJson {
+                named_inputs: None,
+                max_cache_size: None,
+            },
             &Arc::new(HashingProjectGraph {
                 nodes,
                 dependencies,

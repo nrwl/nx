@@ -22,7 +22,7 @@ impl From<core::UltracacheConfigurationResolution> for UltracacheConfigurationRe
 #[napi(object)]
 pub struct UltracacheConfigurationImportOptions {
     pub requested_commit: String,
-    /// `Record<taskId, { commit, inputs, outputs }>` as JSON.
+    /// `Record<taskId, { commit, inputs, outputs, includeUnstableFiles? }>` as JSON.
     pub configurations_json: String,
     /// Hash the folder state of each task's project beside its configuration, as a
     /// manifest's `hashFolderState` does. Defaults to `false`.

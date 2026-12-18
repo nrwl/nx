@@ -7,7 +7,8 @@ pub mod cache;
 mod normalize;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub mod napi;
+pub mod built;
+pub mod hosted;
 pub mod output;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pipeline;
