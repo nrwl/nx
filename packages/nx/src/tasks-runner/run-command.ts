@@ -74,8 +74,8 @@ export interface TaskSelection {
   planningContext?: TaskPlanningContext;
   /** The Ultracache configurations selection planned with; the run hashes with the same ones. */
   ultracacheConfigurationOutcome?: UltracacheConfigurationOutcome | null;
-  /** Every task `nx affected` dropped. Unset for other commands and for project-level affected. */
-  skippedTaskIds?: string[];
+  /** The cacheable tasks `nx affected` dropped. Unset for other commands and for project-level affected. */
+  skippedTasks?: SkippedTask[];
   /** The dropped tasks hashed from a configuration. Unset for commands that do not select. */
   ultracacheSkippedTaskIds?: string[];
 }
@@ -110,7 +110,7 @@ import {
   makeAcyclic,
   validateNoAtomizedTasks,
 } from './task-graph-utils';
-import { TasksRunner, TaskStatus } from './tasks-runner';
+import { SkippedTask, TasksRunner, TaskStatus } from './tasks-runner';
 import { pruneToSelectedTasks, shouldStreamOutput } from './utils';
 import { didCommandComplete, getRunExitCode } from './run-outcome';
 import { handleImport } from '../utils/handle-import';
@@ -655,7 +655,7 @@ export async function runTasksForCommand(
       planningContext: taskSelection.planningContext,
       ultracacheConfigurationOutcome:
         taskSelection.ultracacheConfigurationOutcome,
-      skippedTaskIds: taskSelection.skippedTaskIds,
+      skippedTasks: taskSelection.skippedTasks,
       ultracacheSkippedTaskIds: taskSelection.ultracacheSkippedTaskIds,
     });
 
@@ -1029,7 +1029,7 @@ export async function invokeTasksRunner({
   initiatingTasks,
   planningContext,
   ultracacheConfigurationOutcome: loadedUltracacheConfigurationOutcome,
-  skippedTaskIds,
+  skippedTasks,
   ultracacheSkippedTaskIds,
 }: {
   tasks: Task[];
@@ -1043,7 +1043,7 @@ export async function invokeTasksRunner({
   planningContext?: TaskPlanningContext;
   /** Already loaded for this command; `undefined` loads it here. */
   ultracacheConfigurationOutcome?: UltracacheConfigurationOutcome | null;
-  skippedTaskIds?: string[];
+  skippedTasks?: SkippedTask[];
   ultracacheSkippedTaskIds?: string[];
 }): Promise<{
   taskResults: { [id: string]: TaskResult };
@@ -1181,7 +1181,7 @@ export async function invokeTasksRunner({
       },
       daemon: daemonClient,
       hashingDeferredTaskIds,
-      skippedTaskIds: skippedTaskIds && new Set(skippedTaskIds),
+      skippedTasks,
       ultracacheSkippedTaskIds:
         ultracacheSkippedTaskIds && new Set(ultracacheSkippedTaskIds),
     }

@@ -306,7 +306,7 @@ async function matchAffectedTasks(
         taskGraph: empty,
         initiatingTaskIds: [],
         taskIds: [],
-        skippedTaskIds: [],
+        skippedTasks: [],
         ultracacheSkippedTaskIds: [],
       },
       explanation: request.explain
@@ -418,7 +418,12 @@ async function matchAffectedTasks(
     }
   }
   const kept = new Set(keep);
-  const skippedTaskIds = [...runnable].filter((id) => !kept.has(id));
+  const skippedTasks = [...runnable]
+    .filter((id) => !kept.has(id) && taskGraph.tasks[id].cache)
+    .map((id) => {
+      const { project, target } = taskGraph.tasks[id].target;
+      return { id, project, target };
+    });
   const ultracacheSkippedTaskIds = ultracacheConfigurations
     ? buildUltracacheOverrides(
         projectGraph,
@@ -467,7 +472,7 @@ async function matchAffectedTasks(
         ),
       initiatingTaskIds: keep.filter((id) => initial.has(id)),
       taskIds: keep,
-      skippedTaskIds,
+      skippedTasks,
       ultracacheSkippedTaskIds,
     },
   };
