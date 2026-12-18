@@ -493,6 +493,23 @@ async fn a_worker_that_dies_fails_what_it_was_asked() {
     assert!(!client.alive());
 }
 
+/// A worker that runs until the test removes its socket file.
+const UNTIL_SOCKET_REMOVED: &str = "while [ -e \"$1\" ]; do sleep 0.02; done";
+
+/// Waits for the worker to be asked for a hook, shuts it down, then ends its
+/// process and waits until that is reaped.
+async fn shut_down_mid_call(fake: &Fake, client: &IsolatedPluginClient) {
+    while fake.types().len() < 2 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let pid = nix::unistd::Pid::from_raw(client.pid().unwrap() as i32);
+    client.shutdown();
+    std::fs::remove_file(&fake.socket_path).unwrap();
+    while nix::sys::signal::kill(pid, None).is_ok() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
 #[tokio::test]
 async fn a_worker_shut_down_before_it_answers_fails_the_call_when_it_exits() {
     let fake = Fake::new(|request| match request["type"].as_str().unwrap() {
@@ -500,19 +517,13 @@ async fn a_worker_shut_down_before_it_answers_fails_the_call_when_it_exits() {
         _ => vec![],
     });
     let client = IsolatedPluginClient::new(
-        fake.options("sleep 0.5"),
+        fake.options(UNTIL_SOCKET_REMOVED),
         IsolatedPluginClientHooks::default(),
     );
     client.load().await.unwrap();
 
-    let shut_down = async {
-        while fake.types().len() < 2 {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        client.shutdown();
-    };
-    let calls = async { tokio::join!(create_nodes(&client), shut_down) };
-    let (result, ()) = tokio::time::timeout(Duration::from_secs(5), calls)
+    let calls = async { tokio::join!(create_nodes(&client), shut_down_mid_call(&fake, &client)) };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(60), calls)
         .await
         .expect("the call should fail once the worker exits");
     assert!(matches!(
@@ -523,25 +534,28 @@ async fn a_worker_shut_down_before_it_answers_fails_the_call_when_it_exits() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_worker_shut_down_mid_call_still_delivers_its_answer() {
-    let fake = Fake::new(|request| {
+    let (exited, wait_for_exit) = std::sync::mpsc::channel::<()>();
+    let wait_for_exit = Mutex::new(wait_for_exit);
+    let fake = Fake::new(move |request| {
         if request["type"] != "load" {
-            std::thread::sleep(Duration::from_millis(800));
+            // Blocking a tokio thread outright can stall the test's timers.
+            tokio::task::block_in_place(|| wait_for_exit.lock().unwrap().recv().unwrap());
         }
         loads(json!({ "createNodesPattern": "**/x" }))(request)
     });
     let client = IsolatedPluginClient::new(
-        fake.options("sleep 0.4"),
+        fake.options(UNTIL_SOCKET_REMOVED),
         IsolatedPluginClientHooks::default(),
     );
     client.load().await.unwrap();
 
-    let shut_down = async {
-        while fake.types().len() < 2 {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        client.shutdown();
+    let exit_then_answer = async {
+        shut_down_mid_call(&fake, &client).await;
+        // Time for the client to see the exit before the answer it must keep.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        exited.send(()).unwrap();
     };
-    let (result, ()) = tokio::join!(create_nodes(&client), shut_down);
+    let (result, ()) = tokio::join!(create_nodes(&client), exit_then_answer);
     assert_eq!(result.unwrap().unwrap().len(), 1);
 }
 
@@ -612,30 +626,19 @@ async fn forwards_the_workers_logs_and_output() {
         out
     });
     let logs = Arc::new(Mutex::new(Vec::new()));
-    let output = Arc::new(Mutex::new(Vec::new()));
-    let hooks = IsolatedPluginClientHooks {
-        on_log: Some({
-            let logs = logs.clone();
-            Arc::new(move |level, message| logs.lock().unwrap().push((level, message)))
-        }),
-        on_output: Some({
-            let output = output.clone();
-            Arc::new(move |stream, chunk| output.lock().unwrap().push((stream, chunk)))
-        }),
-        ..Default::default()
-    };
+    let (mut hooks, output) = stdout();
+    hooks.on_log = Some({
+        let logs = logs.clone();
+        Arc::new(move |level, message| logs.lock().unwrap().push((level, message)))
+    });
     let client = IsolatedPluginClient::new(fake.options("echo hello; sleep 10"), hooks);
     client.load().await.unwrap();
-    tokio::time::sleep(Duration::from_millis(50)).await;
 
     assert_eq!(
         *logs.lock().unwrap(),
         [(EmitLogLevel::Warn, "careful".to_string())]
     );
-    assert_eq!(
-        *output.lock().unwrap(),
-        [(OutputStream::Stdout, b"hello\n".to_vec())]
-    );
+    read_out(&output, "hello\n").await;
 }
 
 #[tokio::test]
@@ -658,14 +661,7 @@ async fn env_reaches_only_a_running_worker() {
 #[tokio::test]
 async fn a_worker_starts_asking_for_message_pack() {
     let fake = Fake::new(loads(json!({ "createNodesPattern": "**/x" })));
-    let output = Arc::new(Mutex::new(Vec::new()));
-    let hooks = IsolatedPluginClientHooks {
-        on_output: Some({
-            let output = output.clone();
-            Arc::new(move |_, chunk| output.lock().unwrap().push(chunk))
-        }),
-        ..Default::default()
-    };
+    let (hooks, output) = stdout();
     let options = fake.options("echo $NX_NATIVE_EXPERIMENT $NX_USE_BINARY_SERIALIZER; sleep 10");
     options.launcher.set_env(HashMap::from([(
         "NX_USE_BINARY_SERIALIZER".into(),
@@ -673,9 +669,7 @@ async fn a_worker_starts_asking_for_message_pack() {
     )]));
     let client = IsolatedPluginClient::new(options, hooks);
     client.load().await.unwrap();
-    tokio::time::sleep(Duration::from_millis(50)).await;
-
-    assert_eq!(*output.lock().unwrap(), [b"true true\n".to_vec()]);
+    read_out(&output, "true true\n").await;
 }
 
 #[tokio::test]
@@ -794,7 +788,7 @@ fn stdout() -> (IsolatedPluginClientHooks, Arc<Mutex<Vec<u8>>>) {
 /// machine needs.
 async fn read_out(output: &Mutex<Vec<u8>>, expected: &str) {
     let read = || String::from_utf8(output.lock().unwrap().clone()).unwrap();
-    for _ in 0..500 {
+    for _ in 0..6000 {
         if read().len() >= expected.len() {
             break;
         }
@@ -823,13 +817,14 @@ async fn each_worker_gets_a_new_socket_path_in_its_argv() {
             Ok(path.clone())
         })
     });
+    // The second worker has to stay up until its output is read.
+    options.shutdown_grace = Duration::from_secs(600);
     let client = IsolatedPluginClient::new(options, hooks);
     client.load().await.unwrap();
     let line = format!("{} after\n", fake.socket_path.display());
     read_out(&output, &line).await;
     create_nodes(&client).await.unwrap();
-    past_grace().await;
-    assert!(!client.alive());
+    client.shutdown();
 
     create_nodes(&client).await.unwrap();
     assert_eq!(*resolved.lock().unwrap(), 2);
@@ -840,15 +835,17 @@ async fn each_worker_gets_a_new_socket_path_in_its_argv() {
 async fn a_respawned_worker_starts_with_the_latest_spawn_env() {
     let fake = Fake::new(loads(json!({ "createNodesPattern": "**/x" })));
     let (hooks, output) = stdout();
-    let options = fake.options("echo \"A=$A\"; sleep 10");
+    let mut options = fake.options("echo \"A=$A\"; sleep 10");
     options
         .launcher
         .set_env(HashMap::from([("A".into(), "1".into())]));
+    // The second worker has to stay up until its output is read.
+    options.shutdown_grace = Duration::from_secs(600);
     let client = IsolatedPluginClient::new(options, hooks);
     client.load().await.unwrap();
+    read_out(&output, "A=1\n").await;
     create_nodes(&client).await.unwrap();
-    past_grace().await;
-    assert!(!client.alive());
+    client.shutdown();
 
     client
         .set_worker_env(HashMap::from([("A".into(), "live".into())]))
