@@ -20,10 +20,26 @@ describe('dotnet nx-plugin.json', () => {
     });
 
     it('should create nothing', async () => {
-      const plugin = await import('./src/index');
+      const ranAnyway = () => {
+        throw new Error('the real hook ran');
+      };
+      vi.doMock('./src/plugins/create-nodes', () => ({
+        createNodes: ['**/*', ranAnyway],
+      }));
+      vi.doMock('./src/plugins/create-dependencies', () => ({
+        createDependencies: ranAnyway,
+      }));
+      try {
+        const plugin = await import('./src/index');
 
-      expect(await plugin.createNodes[1](['file'], {}, {} as any)).toEqual([]);
-      expect(await plugin.createDependencies({}, {} as any)).toEqual([]);
+        expect(await plugin.createNodes[1](['file'], {}, {} as any)).toEqual(
+          []
+        );
+        expect(await plugin.createDependencies({}, {} as any)).toEqual([]);
+      } finally {
+        vi.doUnmock('./src/plugins/create-nodes');
+        vi.doUnmock('./src/plugins/create-dependencies');
+      }
     });
   });
 });

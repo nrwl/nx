@@ -189,6 +189,11 @@ export class IsolatedPlugin implements LoadedNxPlugin {
    */
   private workerServedCall = false;
   /**
+   * Whether the current worker has answered a hook call that was not traced.
+   * What it loaded then is in no entry, so a traced call needs a new worker.
+   */
+  private workerRanUntraced = false;
+  /**
    * How many first entries in a row each hook failed to store from a fresh
    * worker. A plugin that reads its own cache with plugin caches off never
    * stores, so after two it runs untraced instead of restarting the worker on
@@ -321,6 +326,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     this.dropReadTrace();
     this.createNodesRanInWorker = false;
     this.workerServedCall = false;
+    this.workerRanUntraced = false;
     this.worker = worker;
     this.socket = socket;
     this.readTrace = readTrace;
@@ -862,6 +868,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       ).preTasksExecution = wrap(
         'preTasksExecution',
         async (context) => {
+          this.workerRanUntraced = true;
           const result = await this.sendRequest('preTasksExecution', {
             context,
           });
@@ -880,6 +887,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       ).postTasksExecution = wrap(
         'postTasksExecution',
         async (context) => {
+          this.workerRanUntraced = true;
           const result = await this.sendRequest('postTasksExecution', {
             context: stubTerminalOutputs(context),
           });
@@ -945,7 +953,9 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       isReadTracingEnabled() &&
       (this.unstoredFirstEntries.get(hook) ?? 0) < 2;
     const firstEntry =
-      traceable && !!this.readTrace && !cache.canCarryForward();
+      traceable &&
+      !!this.readTrace &&
+      (this.workerRanUntraced || !cache.canCarryForward());
     let fresh = true;
     if (firstEntry && this.workerServedCall) {
       fresh = this.pendingCount === 0;
@@ -1020,8 +1030,9 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     } finally {
       // The call may have filled the plugin's caches with results whose reads
       // the entry does not hold. With the cache off, nothing may open its
-      // database, and `canCarryForward` notices the caches were rewritten.
+      // database. `canCarryForward` notices caches that were rewritten.
       if (!stored && isReadTracingEnabled()) cache.forget();
+      if (!traceId) this.workerRanUntraced = true;
     }
   }
 

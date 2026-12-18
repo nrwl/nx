@@ -46,6 +46,7 @@ vi.mock('./read-tracing', async (importOriginal) => ({
 vi.mock('../../../utils/cache-directory', () => ({
   workspaceDataDirectory: dataDir,
   workspaceDataDirectoryForWorkspace: () => dataDir,
+  LOCAL_DB_NAME: 'workspace',
   sharedDataDirectory: () => dataDir,
 }));
 const root = vi.hoisted(() => ({ current: '/nonexistent-workspace' }));
@@ -60,12 +61,13 @@ vi.mock('../../../hasher/file-hasher', async (importOriginal) => {
   return { ...hasher, hashFile: vi.fn(hasher.hashFile) };
 });
 vi.mock('../../../utils/workspace-context', () => ({
-  globWithWorkspaceContext: async () => [],
+  globWithWorkspaceContext: vi.fn(async () => []),
 }));
 
 import { hashFile } from '../../../hasher/file-hasher';
 import { PluginCache } from '../../../native';
 import { removeDbConnections } from '../../../utils/db-connection';
+import { globWithWorkspaceContext } from '../../../utils/workspace-context';
 import {
   CreateDependenciesCache,
   CreateMetadataCache,
@@ -561,11 +563,21 @@ describe('LoadResultCache', () => {
     'NX_HEAD',
     'NX_CI_EXECUTION_ID',
     'NX_CLOUD_WORKER_ID',
+    'NX_WORKSPACE_REPO_KEY',
+    'NX_VERBOSE_LOGGING',
   ])('should still hit when %s changes', async (name) => {
     vi.stubEnv(name, 'one');
     cache.store(result, reads([pluginFile]), later());
 
     vi.stubEnv(name, 'two');
+    expect(await cache.lookup()).toEqual(result);
+  });
+
+  it('should still hit with --verbose when loading read the logging level', async () => {
+    const env = { names: ['NX_VERBOSE_LOGGING'], all: false };
+    cache.store(result, { ...reads([pluginFile]), env }, later());
+
+    vi.stubEnv('NX_VERBOSE_LOGGING', 'true');
     expect(await cache.lookup()).toEqual(result);
   });
 
@@ -579,13 +591,16 @@ describe('LoadResultCache', () => {
     expect(await cache.lookup()).toBeNull();
   });
 
-  it('should hit in a new analytics session after loading started a child', async () => {
-    vi.stubEnv('NX_ANALYTICS_SESSION_ID', 'one');
-    cache.store(result, { ...reads([pluginFile]), spawned: true }, later());
+  it.each([undefined, 'one'])(
+    'should hit in a new analytics session after loading started a child in session %s',
+    async (session) => {
+      vi.stubEnv('NX_ANALYTICS_SESSION_ID', session);
+      cache.store(result, { ...reads([pluginFile]), spawned: true }, later());
 
-    vi.stubEnv('NX_ANALYTICS_SESSION_ID', 'two');
-    expect(await cache.lookup()).toEqual(result);
-  });
+      vi.stubEnv('NX_ANALYTICS_SESSION_ID', 'two');
+      expect(await cache.lookup()).toEqual(result);
+    }
+  );
 
   it('should not store when a file changed while loading', async () => {
     cache.store(result, reads([pluginFile]), 0n);
@@ -2878,6 +2893,122 @@ describe('checkouts of one workspace', () => {
     vi.mocked(hashFile).mockClear();
     expect(await lookup('two')).toBeNull();
     expect(hashFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('should hash a file again when it changes between two entries', async () => {
+    await store('one', 'before the edit');
+    await store('one', 'another version');
+    const config = join(dir, 'one', 'config.js');
+    writeFileSync(config, 'before the edit');
+    const real = vi.mocked(hashFile).getMockImplementation()!;
+    vi.mocked(hashFile).mockImplementationOnce((path) => {
+      const hash = real(path);
+      writeFileSync(config, 'edited');
+      return hash;
+    });
+
+    expect(await lookup('one')).toBeNull();
+    expect(await lookup('one')).toBeNull();
+  });
+
+  it('should list project files once, however many entries it tries', async () => {
+    const config = join(dir, 'one', 'config.js');
+    for (const read of [[config], [config, dir]]) {
+      await inCheckout('one', (cache) =>
+        cache.store(
+          ['config.js'],
+          context,
+          named('same'),
+          reads(read),
+          later(),
+          true
+        )
+      );
+    }
+    vi.mocked(globWithWorkspaceContext)
+      .mockClear()
+      .mockResolvedValue(['added.js']);
+    try {
+      expect(await lookup('one')).toBeNull();
+      expect(globWithWorkspaceContext).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.mocked(globWithWorkspaceContext).mockResolvedValue([]);
+    }
+  });
+
+  it('should each keep the dependencies they carried processed files into', async () => {
+    const file = (name: string, hash: string) => ({ file: name, hash });
+    const map = (...files: Array<{ file: string; hash: string }>) => ({
+      projectFileMap: { p: files },
+      nonProjectFiles: [],
+    });
+    const open = (checkout: string) => {
+      root.current = join(dir, checkout);
+      return new CreateDependenciesCache(plugin, 0, 'plugin', 'plugin.js');
+    };
+    const contextOf = (toProcess: 'a' | 'b') => {
+      const path = (name: string) => join(root.current, name);
+      const files = {
+        a: file('a.ts', hashFile(path('a.ts'))!),
+        b: file('b.ts', hashFile(path('b.ts'))!),
+      };
+      return {
+        workspaceRoot: root.current,
+        nxJsonConfiguration: {},
+        projects: {},
+        externalNodes: {},
+        fileMap: map(files.a, files.b),
+        filesToProcess: map(files[toProcess]),
+      } as any;
+    };
+    const edgeOf = (checkout: string) => [
+      { source: checkout, target: 'p', type: 'static' } as any,
+    ];
+    for (const checkout of ['one', 'two']) {
+      const cache = open(checkout);
+      writeFileSync(join(root.current, 'a.ts'), `a in ${checkout}`);
+      writeFileSync(join(root.current, 'b.ts'), 'b');
+      for (const processed of ['a', 'b'] as const) {
+        await cache.store(
+          contextOf(processed),
+          edgeOf(checkout),
+          reads([join(root.current, `${processed}.ts`)]),
+          later(),
+          processed === 'a',
+          ['filesToProcess']
+        );
+      }
+    }
+
+    for (const checkout of ['one', 'two']) {
+      expect(await open(checkout).lookup(contextOf('b'))).toEqual(
+        edgeOf(checkout)
+      );
+    }
+  });
+
+  it('should record inputs in one order, wherever the checkout is', async () => {
+    const outside = join(dir, 'p-outside.js');
+    writeFileSync(outside, '');
+    const stored = vi.spyOn(PluginCache.prototype, 'store');
+    // One sorts before the outside file by absolute path and one after it.
+    for (const checkout of ['one', 'two']) {
+      const config = join(dir, checkout, 'config.js');
+      await inCheckout(checkout, (cache) =>
+        cache.store(
+          ['config.js'],
+          context,
+          named('same'),
+          reads([config, outside]),
+          later(),
+          true
+        )
+      );
+    }
+
+    const [one, two] = stored.mock.calls.map(([entry]) => entry.id);
+    stored.mockRestore();
+    expect(one).toBe(two);
   });
 
   it("should not carry another checkout's inputs forward", async () => {

@@ -61,9 +61,12 @@ import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
  * started. Every checkout of the workspace shares the entries, so a branch one
  * of them has built can hit in another. What a result depended on:
  *
- * - the plugin's identity and options, `nx.json`, the `NX_*` variables that
- *   reach the daemon and the variables the worker read, or the whole environment once it enumerated
- *   it or started a child, less the variables that never reach the daemon;
+ * - the plugin's identity and options, `nx.json` and the `NX_*` variables that
+ *   reach the daemon, less the session and commit ones (`SESSION_VARS`,
+ *   `COMMIT_VARS`);
+ * - the variables the worker read, or once it enumerated them or started a
+ *   child, the whole environment, less the session ones, the `NX_*` ones that
+ *   never reach the daemon and, on the daemon, all others that never reach it;
  * - the hook's arguments: for `createNodes` the exact config files its pattern
  *   matched, and which files git does not ignore under each config file's
  *   directory and each project root it produced (names only); for
@@ -222,7 +225,8 @@ function portableFingerprint(path: string): string {
  * The fingerprint a recorded input holds with now, or `null` when it changed.
  * Its stat answers in the checkout that recorded it; a stat that differs, as in
  * another checkout, falls back to the portable part and takes the new stat.
- * `portables` keeps what one lookup hashed for the next entry it tries.
+ * `portables` keeps what one lookup hashed for the next entry it tries, by path
+ * and stat, so a file edited in between is hashed again.
  */
 function inputHolds(
   stored: string,
@@ -241,10 +245,11 @@ function inputHolds(
   const stat = describe(s);
   if (stat === fp.slice(0, split)) return fp;
   const portable = fp.slice(split + 1);
-  let now = portables.get(path);
+  const version = `${stat}|${path}`;
+  let now = portables.get(version);
   if (now === undefined) {
     now = portableFingerprint(path);
-    portables.set(path, now);
+    portables.set(version, now);
   }
   return now === portable ? `${recordedStat(s)}|${portable}` : null;
 }
@@ -663,7 +668,7 @@ function nxEnv(): string[] {
     .filter(
       (k) =>
         k.startsWith('NX_') &&
-        isReflectedDaemonEnvVar(k) &&
+        !isNxVarNoGraphUses(k) &&
         !SESSION_VARS.has(k) &&
         !COMMIT_VARS.has(k)
     )
@@ -671,10 +676,17 @@ function nxEnv(): string[] {
     .map((k) => `${k}=${withoutRoot(process.env[k] ?? '')}`);
 }
 
+/** Whether Nx keeps `name`, its own variable, from the daemon as one no graph uses. */
+function isNxVarNoGraphUses(name: string): boolean {
+  return name.startsWith('NX_') && !isReflectedDaemonEnvVar(name);
+}
+
 /** The value a digest of the whole environment counts for `name`. */
 function portableEnvValue(name: string): string | undefined {
   const value = process.env[name];
-  return value === undefined || SESSION_VARS.has(name)
+  return value === undefined ||
+    SESSION_VARS.has(name) ||
+    isNxVarNoGraphUses(name)
     ? undefined
     : withoutRoot(value);
 }
@@ -716,7 +728,9 @@ function envInputs(env: EnvReads): string[] {
       : [all];
   }
   return [...new Set(env.names)]
-    .filter((name) => !onDaemon || isReflectedDaemonEnvVar(name))
+    .filter((name) =>
+      onDaemon ? isReflectedDaemonEnvVar(name) : !isNxVarNoGraphUses(name)
+    )
     .sort()
     .map((k) => JSON.stringify([k, envValue(k)]));
 }
@@ -1112,15 +1126,17 @@ class EntryStore<T, Extra extends object = object> {
   ): boolean {
     const { key, env, contextFields, pluginCaches, ...record } = entry;
     const onlyRoot = namesWorkspaceRoot(result) ? workspaceRoot : undefined;
+    const serialized = JSON.stringify({ result });
     return withPluginCache((db) => {
       db.store({
-        id: hashArray([this.slot, stamp, onlyRoot ?? '']),
+        // The result counts, because it lists the files each checkout processed.
+        id: hashArray([this.slot, stamp, onlyRoot ?? '', serialized]),
         slot: this.slot,
         key,
         onlyRoot,
         header: JSON.stringify({ env, contextFields } satisfies EntryHeader),
         record: toRecord(record as unknown as Fingerprints),
-        result: JSON.stringify({ result }),
+        result: serialized,
         workspaceRoot,
         stats: toStats(entry.inputs),
         pluginCaches: JSON.stringify(pluginCaches),
@@ -1461,17 +1477,24 @@ export class CreateNodesCache extends HookCache<
   private async listingHash(
     workspaceRoot: string,
     configFiles: string[],
-    projectRoots: string[]
+    projectRoots: string[],
+    known = new Map<string, string>()
   ): Promise<string> {
     const roots = new Set<string>(projectRoots);
     for (const file of configFiles) roots.add(dirname(file));
     const patterns = [...roots]
       .sort()
       .map((r) => (r === '.' || r === '' ? '**/*' : `${r}/**/*`));
-    const files = patterns.length
-      ? await globWithWorkspaceContext(workspaceRoot, patterns)
-      : [];
-    return hashArray([...files].sort());
+    const key = JSON.stringify(patterns);
+    let hash = known.get(key);
+    if (hash === undefined) {
+      const files = patterns.length
+        ? await globWithWorkspaceContext(workspaceRoot, patterns)
+        : [];
+      hash = hashArray([...files].sort());
+      known.set(key, hash);
+    }
+    return hash;
   }
 
   async lookup(
@@ -1480,6 +1503,7 @@ export class CreateNodesCache extends HookCache<
   ): Promise<CreateNodesResults | null> {
     this.stamp = null;
     const files = [...configFiles].sort();
+    const listings = new Map<string, string>();
     const entry = await this.lookupEntry(
       contextScope(context),
       async (entry, log) => {
@@ -1497,7 +1521,8 @@ export class CreateNodesCache extends HookCache<
         const listing = await this.listingHash(
           context.workspaceRoot,
           files,
-          entry.projectRoots ?? []
+          entry.projectRoots ?? [],
+          listings
         );
         if (listing !== entry.listingHash) {
           if (log) {

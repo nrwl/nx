@@ -388,6 +388,35 @@ describe('IsolatedPlugin caches', () => {
       expect(fourth.bypassPluginCaches).toBe(true);
     });
 
+    it('restarts a worker that answered a call while the cache was off', async () => {
+      const plugin = await loadPlugin();
+      const restart = vi
+        .spyOn(plugin as any, 'restartWorker')
+        .mockResolvedValue(undefined);
+      await call(plugin);
+      mocks.tracing = false;
+      await call(plugin);
+      mocks.tracing = true;
+
+      const sent = await call(plugin);
+
+      expect(restart).toHaveBeenCalledTimes(1);
+      expect(sent.bypassPluginCaches).toBe(true);
+    });
+
+    it('restarts a worker that ran a task hook', async () => {
+      const plugin = await loadPlugin({ hasPreTasksExecution: true });
+      const restart = vi
+        .spyOn(plugin as any, 'restartWorker')
+        .mockResolvedValue(undefined);
+      await call(plugin);
+      await plugin.preTasksExecution!({} as any);
+
+      await call(plugin);
+
+      expect(restart).toHaveBeenCalledTimes(1);
+    });
+
     it('keeps the worker for a call that carries inputs forward', async () => {
       const plugin = await loadPlugin();
       const restart = vi
