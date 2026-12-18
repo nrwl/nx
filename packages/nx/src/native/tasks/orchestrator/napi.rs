@@ -1427,15 +1427,32 @@ impl TaskOrchestrator {
     /// Kills the children this orchestrator spawned, for a process exit hook
     #[napi]
     pub fn kill_spawned_processes(&self) {
-        kill_live_pids(&self.live_pids);
+        kill_live_pids(&self.live_pids, false);
     }
 
-    /// Ends the orchestrator thread once no shared task is watched; calls
-    /// still in flight then are cancelled and reject
+    /// Kills the forks and batch workers still running, as JS's `dispose`
+    /// does, and ends the orchestrator thread once no shared task is watched;
+    /// calls still in flight then are cancelled and reject
     #[napi]
     pub fn dispose(&mut self) {
+        kill_live_pids(&self.live_pids, true);
+        let mut left = LEFT_RUNNING.lock().unwrap();
+        left.retain(|live| !live.lock().unwrap().is_empty());
+        left.push(Arc::clone(&self.live_pids));
+        drop(left);
         self.jobs = None;
         self.terminal = None;
+    }
+}
+
+/// The children disposed orchestrators left running, such as a server a
+/// `readyWhen` left, which nx kills as it exits, as run-commands does its own
+static LEFT_RUNNING: Mutex<Vec<LivePids>> = Mutex::new(Vec::new());
+
+#[napi]
+pub fn kill_processes_left_running() {
+    for live in LEFT_RUNNING.lock().unwrap().iter() {
+        kill_live_pids(live, false);
     }
 }
 

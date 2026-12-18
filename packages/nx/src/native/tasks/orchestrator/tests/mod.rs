@@ -606,6 +606,10 @@ fn styled_plan(id: &str) -> Option<Value> {
             ],
             json!({ "readyWhen": ["up"] }),
         ),
+        "par-ready-stays" => (
+            &["echo up; sleep 30", "sleep 30"],
+            json!({ "readyWhen": ["up"] }),
+        ),
         "par-ready-split" => (
             &[
                 "echo api-up; sleep 1; echo late",

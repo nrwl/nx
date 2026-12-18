@@ -1,5 +1,8 @@
 import { setImmediate as nextTurn } from 'node:timers/promises';
-import { TaskStatus as NativeTaskStatus } from '../native';
+import {
+  killProcessesLeftRunning,
+  TaskStatus as NativeTaskStatus,
+} from '../native';
 import { SchemaError } from '../utils/params';
 import {
   forkedNodeArgv,
@@ -232,7 +235,7 @@ describe('NativeTaskOrchestrator', () => {
     });
   });
 
-  it('should kill the children Rust holds before ending its thread on dispose', async () => {
+  it('should leave the children Rust did not fork to the exit listener on dispose', async () => {
     const calls: string[] = [];
     const orchestrator = orchestratorWith({
       signalHandlers: [],
@@ -245,7 +248,8 @@ describe('NativeTaskOrchestrator', () => {
 
     await orchestrator.dispose();
 
-    expect(calls).toEqual(['kill', 'dispose']);
+    expect(calls).toEqual(['dispose']);
+    expect(process.listeners('exit')).toContain(killProcessesLeftRunning);
   });
 
   describe('the terminal', () => {

@@ -523,8 +523,9 @@ export declare class TaskOrchestrator {
   /** Kills the children this orchestrator spawned, for a process exit hook */
   killSpawnedProcesses(): void
   /**
-   * Ends the orchestrator thread once no shared task is watched; calls
-   * still in flight then are cancelled and reject
+   * Kills the forks and batch workers still running, as JS's `dispose`
+   * does, and ends the orchestrator thread once no shared task is watched;
+   * calls still in flight then are cancelled and reject
    */
   dispose(): void
 }
@@ -1507,6 +1508,8 @@ export interface JsonInput {
    */
   always?: boolean
 }
+
+export declare function killProcessesLeftRunning(): void
 
 /**
  * Kill a process and all its descendants (fire-and-forget).
