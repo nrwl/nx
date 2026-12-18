@@ -24,6 +24,18 @@ Atomizer automatically splits tasks on [Workers](#workers), providing you detail
 
 > See: [Automatically Split E2E Tasks](/docs/kb/split-e2e-tasks)
 
+### Avoided-work rate
+
+The share of [tasks](#task) that a CI pipeline could have run but did not have to. Nx Cloud reports it in place of a cache hit rate, which goes down when more tasks are skipped outright.
+
+```text
+avoided-work rate = (skipped tasks + cache hits) / (skipped tasks + tasks in the run)
+```
+
+- Skipped tasks are the ones `nx affected` left out because none of their inputs changed, with or without [Ultracache](#ultracache). A task counts once.
+- [Cache hits](#cache-hit) are tasks in the run whose result was replayed from the [cache](#cache).
+- Tasks in the run are every task the pipeline ran or replayed, cacheable or not.
+
 ### Batch mode
 
 A way to run multiple [tasks](#task) in a single process instead of spawning a separate process for each one.
