@@ -137,6 +137,26 @@ impl LocalCache for FakeCache {
             .collect())
     }
 
+    fn pin(&self, hashes: Vec<String>) -> anyhow::Result<()> {
+        if let Some(events) = &self.events {
+            events
+                .lock()
+                .unwrap()
+                .push(format!("pin {}", hashes.join(",")));
+        }
+        Ok(())
+    }
+
+    fn unpin(&self, hashes: Vec<String>) -> anyhow::Result<()> {
+        if let Some(events) = &self.events {
+            events
+                .lock()
+                .unwrap()
+                .push(format!("unpin {}", hashes.join(",")));
+        }
+        Ok(())
+    }
+
     fn put(
         &self,
         hash: String,
@@ -366,6 +386,8 @@ struct FakeRemote {
     store_delay: Duration,
     storing: Rc<Cell<usize>>,
     most_storing: Rc<Cell<usize>>,
+    /// Shared with the local cache, to order stores among its writes
+    events: Option<Arc<Mutex<Vec<String>>>>,
 }
 
 impl RemoteCache for FakeRemote {
@@ -394,6 +416,9 @@ impl RemoteCache for FakeRemote {
         _terminal_output: String,
         _code: u32,
     ) -> LocalBoxFuture<'static, napi::Result<bool>> {
+        if let Some(events) = &self.events {
+            events.lock().unwrap().push(format!("store {hash}"));
+        }
         self.stores.borrow_mut().push(hash);
         let failures = self.store_failures.get();
         self.store_failures.set(failures.saturating_sub(1));
