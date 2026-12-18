@@ -40,7 +40,7 @@ pub struct Project {
 }
 
 #[napi(object)]
-pub struct ProjectGraph {
+pub struct HashingProjectGraph {
     pub nodes: HashMap<String, Project>,
     pub dependencies: HashMap<String, Vec<String>>,
     pub external_nodes: HashMap<String, ExternalNode>,

@@ -9,9 +9,9 @@
  * unpaired UTF-16 surrogate is written as U+FFFD, as UTF-8 writes it, so two
  * keys that differ only there decode as one.
  *
- * Every string literal takes the next index, and a repeat of an earlier
- * string is written as extension `STRING_REF_EXTENSION` holding that index.
- * Project graphs repeat most of their strings, so this keeps payloads small and
+ * Every string literal takes the next index, and a repeat of a tracked string
+ * is written as extension `STRING_REF_EXTENSION` holding that index. Project
+ * graphs repeat most of their strings, so this keeps payloads small and
  * decoding fast. A decoder must count literals in the order they appear.
  */
 
@@ -29,11 +29,25 @@ const RETAINED_BUFFER_LIMIT = 1024 * 1024;
 /** Short ASCII strings are copied by hand; `Buffer.write` costs more below this. */
 const INLINE_STRING_LENGTH = 32;
 
+/** Strings this short are always tracked for reference. */
+const SHORT_STRING_LENGTH = 16;
+
+/**
+ * Long strings are judged in windows of this many lookups. Most are paths and
+ * hashes that never repeat, and tracking them costs more than it saves, so a
+ * window that hits under a quarter of the time stops new ones being tracked.
+ */
+const LONG_STRING_WINDOW = 4096;
+
 class Encoder {
   busy = false;
   private buf = Buffer.allocUnsafe(BUFFER_SIZE);
   private pos = 0;
   private strings = new Map<string, number>();
+  private literals = 0;
+  private longLookups = 0;
+  private longHits = 0;
+  private skipsLongStrings = false;
 
   encode(value: unknown): Buffer {
     this.busy = true;
@@ -46,6 +60,10 @@ class Encoder {
     } finally {
       this.busy = false;
       this.strings.clear();
+      this.literals = 0;
+      this.longLookups = 0;
+      this.longHits = 0;
+      this.skipsLongStrings = false;
       if (this.buf.length > RETAINED_BUFFER_LIMIT) {
         this.buf = Buffer.allocUnsafe(BUFFER_SIZE);
       }
@@ -99,13 +117,20 @@ class Encoder {
   }
 
   private string(s: string): void {
+    const length = s.length;
     const ref = this.strings.get(s);
+    const long = length > SHORT_STRING_LENGTH;
+    if (long) {
+      this.countLongLookup(ref !== undefined);
+    }
     if (ref !== undefined) {
       return this.stringRef(ref);
     }
-    this.strings.set(s, this.strings.size);
+    if (!long || !this.skipsLongStrings) {
+      this.strings.set(s, this.literals);
+    }
+    this.literals++;
 
-    const length = s.length;
     if (length < INLINE_STRING_LENGTH) {
       this.reserve(1 + length);
       const start = this.pos;
@@ -148,6 +173,18 @@ class Encoder {
       this.buf[start] = 0xdb;
       this.buf.writeUInt32BE(written, start + 1);
       this.pos = start + 5 + written;
+    }
+  }
+
+  private countLongLookup(hit: boolean): void {
+    this.longLookups++;
+    if (hit) {
+      this.longHits++;
+    }
+    if (this.longLookups === LONG_STRING_WINDOW) {
+      this.skipsLongStrings = this.longHits * 4 < LONG_STRING_WINDOW;
+      this.longLookups = 0;
+      this.longHits = 0;
     }
   }
 
@@ -284,18 +321,19 @@ class Encoder {
     const length = items.length;
     this.header(length, 0x90, 0xdc, 0xdd);
     for (let i = 0; i < length; i++) {
-      this.value(toJson(items[i], String(i)), depth);
+      this.value(toJson(items[i], i), depth);
     }
   }
 
   private map(object: Record<string, unknown>, depth: number): void {
-    // The entry count is known only after skipping what JSON leaves out, so
-    // reserve a map32 header and shrink it afterwards.
-    this.reserve(5);
+    // Write the header for every key, then fix it if JSON's rules skipped
+    // some. Skipping only shrinks the count, so the header never grows.
+    const keys = Object.keys(object);
     const start = this.pos;
-    this.pos += 5;
+    this.header(keys.length, 0x80, 0xde, 0xdf);
+    const width = this.pos - start;
     let count = 0;
-    for (const key of Object.keys(object)) {
+    for (const key of keys) {
       const v = toJson(object[key], key);
       if (v === undefined || typeof v === 'function' || typeof v === 'symbol') {
         continue;
@@ -304,24 +342,27 @@ class Encoder {
       this.value(v, depth);
       count++;
     }
-    if (count < 16) {
-      this.buf[start] = 0x80 | count;
-      this.buf.copy(this.buf, start + 1, start + 5, this.pos);
-      this.pos -= 4;
-    } else {
-      this.buf[start] = 0xdf;
-      this.buf.writeUInt32BE(count, start + 1);
+    if (count === keys.length) {
+      return;
     }
+    const end = this.pos;
+    this.pos = start;
+    this.header(count, 0x80, 0xde, 0xdf);
+    const shrink = width - (this.pos - start);
+    if (shrink > 0) {
+      this.buf.copy(this.buf, this.pos, start + width, end);
+    }
+    this.pos = end - shrink;
   }
 }
 
 /** What `JSON.stringify` writes for `value`: its `toJSON`, then unboxed. */
-function toJson(value: unknown, key: string): unknown {
+function toJson(value: unknown, key: string | number): unknown {
   if (value === null || typeof value !== 'object') {
     return value;
   }
   if (typeof (value as { toJSON?: unknown }).toJSON === 'function') {
-    value = (value as { toJSON(key: string): unknown }).toJSON(key);
+    value = (value as { toJSON(key: string): unknown }).toJSON(String(key));
   }
   if (value instanceof Number) {
     return Number(value);

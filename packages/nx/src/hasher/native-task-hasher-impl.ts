@@ -8,7 +8,7 @@ import {
   hashArray,
   HashPlanner,
   UltracacheConfigurations,
-  ProjectGraph as NativeProjectGraph,
+  HashingProjectGraph,
   NxWorkspaceFilesExternals,
   TaskHasher,
 } from '../native';
@@ -25,7 +25,7 @@ import { PartialHash, TaskHasherImpl } from './task-hasher';
 export class NativeTaskHasherImpl implements TaskHasherImpl {
   hasher: TaskHasher;
   planner: HashPlanner;
-  projectGraphRef: ExternalObject<NativeProjectGraph>;
+  projectGraphRef: ExternalObject<HashingProjectGraph>;
   allWorkspaceFilesRef: ExternalObject<FileData[]>;
   projectFileMapRef: ExternalObject<Record<string, FileData[]>>;
   ignoredIndexRef: ExternalObject<IgnoredIndexReader>;

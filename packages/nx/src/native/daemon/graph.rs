@@ -7,7 +7,7 @@ use napi::bindgen_prelude::Either9;
 use std::collections::HashMap;
 
 use crate::native::ipc::value::DaemonValue;
-use crate::native::project_graph::types::{ExternalNode, Project, ProjectGraph, Target};
+use crate::native::project_graph::hashing::{ExternalNode, HashingProjectGraph, Project, Target};
 use crate::native::types::{
     DepsOutputsInput, EnvironmentInput, ExternalDependenciesInput, FileSetInput, InputsInput,
     JsInputs, JsonInput, RuntimeInput, WorkingDirectoryInput,
@@ -20,7 +20,7 @@ type Result<T> = std::result::Result<T, String>;
 pub fn hashing_graph(
     graph: &DaemonValue,
     executor_projects: &HashMap<String, String>,
-) -> Result<ProjectGraph> {
+) -> Result<HashingProjectGraph> {
     let empty = Default::default();
     let all_dependencies = graph
         .get("dependencies")
@@ -69,7 +69,7 @@ pub fn hashing_graph(
         );
         add_dependencies(name);
     }
-    Ok(ProjectGraph {
+    Ok(HashingProjectGraph {
         nodes,
         dependencies,
         external_nodes,

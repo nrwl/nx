@@ -11,8 +11,10 @@ use serde::de::{
     self, DeserializeOwned, DeserializeSeed, IntoDeserializer, MapAccess, SeqAccess, Visitor,
 };
 use serde::ser::{self, Serialize};
+use std::borrow::Cow;
 use std::fmt;
 use std::ptr;
+use std::sync::{OnceLock, mpsc};
 
 use super::decode::Sink;
 use super::message_pack::bigint_parts;
@@ -58,7 +60,7 @@ impl<T: DeserializeOwned> FromNapiValue for Js<T> {
 impl<T: Serialize> Js<T> {
     /// # Safety
     /// `env` must be the current JS thread's env.
-    pub unsafe fn to_napi_value_inner(self, env: sys::napi_env) -> Result<sys::napi_value> {
+    pub unsafe fn to_napi_value_inner(&self, env: sys::napi_env) -> Result<sys::napi_value> {
         let mut sink = unsafe { JsSink::new(env) };
         self.0
             .serialize(SinkSerializer {
@@ -69,9 +71,29 @@ impl<T: Serialize> Js<T> {
     }
 }
 
-impl<T: Serialize> ToNapiValue for Js<T> {
+impl<T: Serialize + Send + 'static> ToNapiValue for Js<T> {
     unsafe fn to_napi_value(env: sys::napi_env, val: Self) -> Result<sys::napi_value> {
-        unsafe { val.to_napi_value_inner(env) }
+        let value = unsafe { val.to_napi_value_inner(env) };
+        drop_off_thread(val.0);
+        value
+    }
+}
+
+/// Frees a value on a background thread. A large result takes milliseconds
+/// to free, and once it is converted the JS thread has no use for it.
+fn drop_off_thread<T: Send + 'static>(value: T) {
+    static DROPPER: OnceLock<Option<mpsc::Sender<Box<dyn Send>>>> = OnceLock::new();
+    let dropper = DROPPER.get_or_init(|| {
+        let (sender, receiver) = mpsc::channel::<Box<dyn Send>>();
+        std::thread::Builder::new()
+            .name("nx-js-drop".into())
+            .spawn(move || receiver.into_iter().for_each(drop))
+            .ok()
+            .map(|_| sender)
+    });
+    if let Some(dropper) = dropper {
+        // A send fails only if the thread is gone; the value then drops here.
+        let _ = dropper.send(Box::new(value));
     }
 }
 
@@ -365,10 +387,12 @@ impl<'de> MapAccess<'de> for JsMap<'_> {
                 continue;
             }
             self.pending = Some((item, ty));
-            let name = unsafe { self.reader.string(key) }.map_err(js_error)?;
-            return seed
-                .deserialize(StringDeserializer::<JsError>::new(name))
-                .map(Some);
+            // Field names only need a borrow; a map key that keeps it copies it.
+            return match unsafe { self.reader.str(key) }.map_err(js_error)? {
+                Cow::Borrowed(name) => seed.deserialize(name.into_deserializer()),
+                Cow::Owned(name) => seed.deserialize(StringDeserializer::<JsError>::new(name)),
+            }
+            .map(Some);
         }
         Ok(None)
     }

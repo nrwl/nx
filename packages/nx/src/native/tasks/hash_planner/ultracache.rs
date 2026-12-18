@@ -273,7 +273,7 @@ pub(super) fn retained_inputs<'a>(inputs: &[Input<'a>]) -> Vec<Input<'a>> {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod always_tests {
     use super::*;
-    use crate::native::project_graph::types::{Project, ProjectGraph, Target};
+    use crate::native::project_graph::hashing::{HashingProjectGraph, Project, Target};
     use crate::native::test_utils::{
         UltracacheImport, excluding_unstable_files, including_unstable_files, task_graph,
         ultracache_configurations, ultracache_configurations_imported,
@@ -380,7 +380,7 @@ mod always_tests {
         }
         HashPlanner::new(
             NxJson { named_inputs: None },
-            &External::new(Arc::new(ProjectGraph {
+            &External::new(Arc::new(HashingProjectGraph {
                 nodes,
                 dependencies,
                 external_nodes: HashMap::new(),
