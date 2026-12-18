@@ -62,6 +62,18 @@ const BATCH_OUTPUT_MAX_BYTES: u64 = 1024 * 1024 * 1024;
 /// How recently a log must have been written to count as live.
 const BATCH_OUTPUT_MIN_EVICTION_AGE: Duration = Duration::from_secs(60 * 60);
 
+/// One row per holder of a pin, so one holder's unpin leaves another's in
+/// place. Holders that renew their pins keep them; a holder that died stops
+/// blocking eviction once its pins pass `PIN_LEASE`.
+const PINS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS cache_pins (
+    hash TEXT NOT NULL,
+    holder TEXT NOT NULL,
+    pinned_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (hash, holder)
+);";
+/// The oldest `pinned_at` that still holds a pin.
+const PIN_LEASE: &str = "datetime('now', '-1 day')";
+
 /// One directory, one file per batch — keyed by the batch rather than a
 /// task hash, since one worker produces one log and the hash of any task in
 /// it is still preliminary while it runs. Mirrored by
@@ -271,7 +283,7 @@ impl NxCache {
         self.db
             .lock()
             .unwrap()
-            .execute(query, [])
+            .execute_batch(&format!("{query}{PINS_SCHEMA}"))
             .map_err(anyhow::Error::from)?;
         Ok(())
     }
@@ -617,6 +629,36 @@ impl NxCache {
         self.ensure_cache_size_within_limit()
     }
 
+    /// Keeps `hashes` out of size eviction by every cache on this db until
+    /// `holder` unpins them or the pin is a day old, so a remote cache upload
+    /// reading `<cacheDir>/<hash>` does not lose it midway. Pinning again
+    /// renews the pin.
+    #[napi]
+    pub fn pin(&self, hashes: Vec<String>, holder: String) -> anyhow::Result<()> {
+        self.db.lock().unwrap().transaction(|conn| {
+            let mut insert = conn.prepare(
+                "INSERT INTO cache_pins (hash, holder) VALUES (?1, ?2)
+                 ON CONFLICT(hash, holder) DO UPDATE SET pinned_at = CURRENT_TIMESTAMP",
+            )?;
+            for hash in &hashes {
+                insert.execute(params![hash, holder])?;
+            }
+            Ok(())
+        })
+    }
+
+    #[napi]
+    pub fn unpin(&self, hashes: Vec<String>, holder: String) -> anyhow::Result<()> {
+        self.db.lock().unwrap().transaction(|conn| {
+            let mut delete =
+                conn.prepare("DELETE FROM cache_pins WHERE hash = ?1 AND holder = ?2")?;
+            for hash in &hashes {
+                delete.execute(params![hash, holder])?;
+            }
+            Ok(())
+        })
+    }
+
     #[napi]
     pub fn get_cache_size(&self) -> anyhow::Result<i64> {
         self.db
@@ -671,7 +713,11 @@ impl NxCache {
                 }
                 let oldest = conn
                     .prepare(
-                        "SELECT hash, size FROM cache_outputs ORDER BY accessed_at ASC LIMIT 100",
+                        &format!(
+                            "SELECT hash, size FROM cache_outputs
+                             WHERE hash NOT IN (SELECT hash FROM cache_pins WHERE pinned_at > {PIN_LEASE})
+                             ORDER BY accessed_at ASC LIMIT 100"
+                        ),
                     )?
                     .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -792,6 +838,10 @@ impl NxCache {
             .collect::<Vec<_>>();
 
         remove_items(&outdated_cache)?;
+        self.db.lock().unwrap().execute(
+            &format!("DELETE FROM cache_pins WHERE pinned_at <= {PIN_LEASE}"),
+            [],
+        )?;
 
         // Whatever the headroom says, since other processes sharing the cache
         // write without moving it.
@@ -1959,5 +2009,122 @@ mod test {
             local_hit.terminal_output.as_deref(),
             Some(replayed.as_str())
         );
+    }
+
+    /// Two caches on one db, like two Nx processes, each with a 2000-byte
+    /// output for `hashes` in the workspace. `other` evicts past 3000 bytes.
+    fn caches_sharing_a_db(temp: &TempDir, hashes: &[&str]) -> (NxCache, NxCache) {
+        let workspace = temp.path().join("workspace");
+        let db = temp.path().join("test.db");
+        let cache_dir = temp.path().join("cache");
+        let uploader = cache_with(&workspace, &db, &cache_dir);
+        let mut other = cache_with(&workspace, &db, &cache_dir);
+        other.max_cache_size = 3000;
+        for hash in hashes {
+            let output = workspace.join("apps").join(hash);
+            create_dir_all(&output).unwrap();
+            std::fs::write(output.join("app.dll"), vec![0u8; 2000]).unwrap();
+            record_task(&uploader, hash);
+        }
+        (uploader, other)
+    }
+
+    /// Stores `hash` from `cache` and makes it the oldest entry.
+    fn put_oldest(cache: &NxCache, hash: &str) {
+        cache
+            .put(hash.into(), "log".into(), vec![format!("apps/{hash}")], 0)
+            .unwrap();
+        cache
+            .db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE cache_outputs SET accessed_at = datetime('now', '-1 minute') WHERE hash = ?1",
+                params![hash],
+            )
+            .unwrap();
+    }
+
+    fn put_next(cache: &NxCache) {
+        cache
+            .put("next".into(), "log".into(), vec!["apps/next".into()], 0)
+            .unwrap();
+    }
+
+    #[test]
+    fn size_eviction_skips_an_entry_another_process_pinned_for_upload() {
+        let temp = TempDir::new().unwrap();
+        let (uploader, other) = caches_sharing_a_db(&temp, &["uploading", "next"]);
+
+        uploader
+            .pin(vec!["uploading".into()], "upload".into())
+            .unwrap();
+        put_oldest(&uploader, "uploading");
+        let uploaded = uploader.cache_path.join("uploading");
+        let listed: Vec<_> = read_dir(&uploaded)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+
+        other.pin(vec!["next".into()], "run".into()).unwrap();
+        put_next(&other);
+        for path in &listed {
+            assert!(symlink_metadata(path).is_ok(), "{path:?} was evicted");
+        }
+        assert!(other.cache_path.join("next").exists());
+
+        uploader
+            .unpin(vec!["uploading".into()], "upload".into())
+            .unwrap();
+        other.unpin(vec!["next".into()], "run".into()).unwrap();
+        other.remove_old_cache_records().unwrap();
+        assert!(!uploaded.exists());
+        assert!(other.cache_path.join("next").exists());
+    }
+
+    #[test]
+    fn unpinning_leaves_another_holders_pin_in_place() {
+        let temp = TempDir::new().unwrap();
+        let (uploader, other) = caches_sharing_a_db(&temp, &["uploading", "next"]);
+
+        uploader
+            .pin(vec!["uploading".into()], "run".into())
+            .unwrap();
+        uploader
+            .pin(vec!["uploading".into()], "upload".into())
+            .unwrap();
+        put_oldest(&uploader, "uploading");
+        uploader
+            .unpin(vec!["uploading".into()], "run".into())
+            .unwrap();
+
+        other.pin(vec!["next".into()], "run".into()).unwrap();
+        put_next(&other);
+        assert!(uploader.cache_path.join("uploading").exists());
+    }
+
+    #[test]
+    fn size_eviction_takes_an_entry_whose_pin_outlived_its_lease() {
+        let temp = TempDir::new().unwrap();
+        let (uploader, other) = caches_sharing_a_db(&temp, &["uploading", "next"]);
+
+        uploader
+            .pin(vec!["uploading".into()], "upload".into())
+            .unwrap();
+        put_oldest(&uploader, "uploading");
+        uploader
+            .db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE cache_pins SET pinned_at = datetime('now', '-2 days')",
+                [],
+            )
+            .unwrap();
+
+        other.pin(vec!["next".into()], "run".into()).unwrap();
+        put_next(&other);
+        assert!(!uploader.cache_path.join("uploading").exists());
+        assert!(other.cache_path.join("next").exists());
     }
 }

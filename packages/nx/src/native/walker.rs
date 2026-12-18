@@ -236,7 +236,7 @@ fn walk_and_find_ignore_files(
 
             if dir_entry.file_type().is_some_and(|d| d.is_dir()) {
                 if collect_ignore_files && let Ok(dir) = dir_entry.path().strip_prefix(directory) {
-                    for name in [".gitignore", ".nxignore"] {
+                    for name in IGNORE_FILE_NAMES {
                         if dir_entry.path().join(name).is_file() {
                             ignore_files.lock().push(dir.join(name));
                         }
@@ -317,6 +317,9 @@ pub fn get_hardcoded_ignore_patterns() -> Vec<String> {
         .map(|pattern| pattern.to_string())
         .collect()
 }
+
+/// The per-directory files a walk reads ignore rules from.
+pub(crate) const IGNORE_FILE_NAMES: [&str; 2] = [".gitignore", ".nxignore"];
 
 pub(crate) fn create_walker<P>(directory: P, use_ignores: bool) -> WalkBuilder
 where
