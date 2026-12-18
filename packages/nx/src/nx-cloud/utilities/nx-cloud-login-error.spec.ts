@@ -57,9 +57,6 @@ describe('nx-cloud-login-error', () => {
       '',
       '  npx nx@latest login https://eu.nx.app',
       '  npx nx@latest connect',
-      '',
-      'No browser? Create a personal access token at https://eu.nx.app/profile/tokens, then run:',
-      '  npx nx-cloud configure --personal-access-token=<PAT> --nx-cloud-url=https://eu.nx.app',
     ]);
     expect(error.message).toContain('npx nx@latest login https://eu.nx.app');
   });

@@ -95,6 +95,10 @@ export function addConnectUrlToReadme(
   return false;
 }
 
+export function stripNxCloudMarkersFromReadme(directory: string): boolean {
+  return addConnectUrlToReadme(directory, undefined);
+}
+
 /**
  * Commits README.md changes, either by amending the initial commit or creating a new one.
  * - If already pushed to VCS: creates a new commit (to avoid requiring force push)

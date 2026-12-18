@@ -10,6 +10,12 @@ import {
   openCloudSetupUrl,
   readNxCloudToken,
 } from './utils/nx/nx-cloud';
+import { execAndWait } from './utils/child-process-utils';
+import {
+  initializeGitRepo,
+  pushToGitHub,
+  VcsPushStatus,
+} from './utils/git/git';
 import type { Mock } from 'vitest';
 import {
   existsSync,
@@ -29,6 +35,12 @@ vi.mock('./utils/template/download-template', () => ({
 
 vi.mock('./utils/child-process-utils', () => ({
   execAndWait: vi.fn(async () => undefined),
+}));
+
+vi.mock('./utils/git/git', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./utils/git/git')>()),
+  initializeGitRepo: vi.fn(),
+  pushToGitHub: vi.fn(),
 }));
 
 vi.mock('./utils/ai/ai-output', () => ({
@@ -139,22 +151,7 @@ describe('createWorkspace - template flow when Nx Cloud requires a login', () =>
     delete process.env.NRWL_API;
     vi.clearAllMocks();
     root = realpathSync(mkdtempSync(join(tmpdir(), 'cnw-login-')));
-    (downloadTemplate as Mock).mockImplementation(
-      async (_template: string, directory: string) => {
-        writeTemplateFile(
-          join(directory, 'package.json'),
-          '{"name":"example"}\n'
-        );
-        writeTemplateFile(
-          join(directory, 'nx.json'),
-          '{"nxCloudUrl":"https://eu.nx.app"}\n'
-        );
-        writeTemplateFile(
-          join(directory, 'README.md'),
-          '# workspace\n<!-- BEGIN: nx-cloud -->\nCloud section\n<!-- END: nx-cloud -->\n'
-        );
-      }
-    );
+    mockTemplateWithCloudMarkers();
   });
 
   afterEach(() => {
@@ -187,6 +184,72 @@ describe('createWorkspace - template flow when Nx Cloud requires a login', () =>
     (connectToNxCloudForTemplate as Mock).mockRejectedValue(error);
 
     await expect(createTemplateWorkspace(root)).rejects.toBe(error);
+  });
+
+  it('should commit the README without its markers and push nothing more after the first push', async () => {
+    (connectToNxCloudForTemplate as Mock).mockRejectedValue(
+      Object.assign(new Error('Unauthorized'), { status: 401 })
+    );
+    const readmeAtFirstCommit = recordReadmeAtFirstCommit();
+
+    const result = await createTemplateWorkspace(root, {
+      skipGit: false,
+      commit: gitCommit,
+    });
+
+    expectLoginRequired(result);
+    expect(result.pushedToVcs).toBe(VcsPushStatus.PushedToVcs);
+    expect(readmeAtFirstCommit()).toBe('# workspace\nCloud section\n');
+    expect(pushToGitHub).toHaveBeenCalledTimes(1);
+    expect(gitCommands()).toEqual([]);
+  });
+});
+
+describe('createWorkspace - template README with git', () => {
+  let root: string;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'cnw-readme-')));
+    mockTemplateWithCloudMarkers();
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('should commit the README without its markers when Nx Cloud is skipped', async () => {
+    const readmeAtFirstCommit = recordReadmeAtFirstCommit();
+
+    await createTemplateWorkspace(root, {
+      nxCloud: 'skip',
+      skipGit: false,
+      commit: gitCommit,
+    });
+
+    expect(readmeAtFirstCommit()).toBe('# workspace\nCloud section\n');
+    expect(pushToGitHub).not.toHaveBeenCalled();
+    expect(gitCommands()).toEqual([]);
+  });
+
+  it('should add the connect link in a new pushed commit when the repo was pushed', async () => {
+    (connectToNxCloudForTemplate as Mock).mockResolvedValue(undefined);
+    (createNxCloudOnboardingUrl as Mock).mockResolvedValue(
+      'https://cloud.nx.app/connect/abc'
+    );
+    const readmeAtFirstCommit = recordReadmeAtFirstCommit();
+
+    await createTemplateWorkspace(root, { skipGit: false, commit: gitCommit });
+
+    expect(readmeAtFirstCommit()).toContain('<!-- BEGIN: nx-cloud -->');
+    expect(readFileSync(join(root, 'example', 'README.md'), 'utf-8')).toContain(
+      'https://cloud.nx.app/connect/abc'
+    );
+    expect(gitCommands()).toEqual([
+      'git add README.md',
+      'git commit -m "chore: add Nx Cloud setup link to README"',
+      'git push',
+    ]);
   });
 });
 
@@ -337,7 +400,10 @@ async function scaffoldTemplate(
   return { root, workspace: join(root, 'example') };
 }
 
-function createTemplateWorkspace(root: string) {
+function createTemplateWorkspace(
+  root: string,
+  overrides: Record<string, unknown> = {}
+) {
   return createWorkspace(undefined, {
     template: 'nrwl/empty-template',
     name: 'example',
@@ -345,7 +411,50 @@ function createTemplateWorkspace(root: string) {
     packageManager: 'npm',
     nxCloud: 'yes',
     skipGit: true,
+    ...overrides,
   } as any);
+}
+
+const gitCommit = {
+  name: 'Example',
+  email: 'example@example.com',
+  message: 'Initial commit',
+};
+
+function mockTemplateWithCloudMarkers(): void {
+  (downloadTemplate as Mock).mockImplementation(
+    async (_template: string, directory: string) => {
+      writeTemplateFile(
+        join(directory, 'package.json'),
+        '{"name":"example"}\n'
+      );
+      writeTemplateFile(
+        join(directory, 'nx.json'),
+        '{"nxCloudUrl":"https://eu.nx.app"}\n'
+      );
+      writeTemplateFile(
+        join(directory, 'README.md'),
+        '# workspace\n<!-- BEGIN: nx-cloud -->\nCloud section\n<!-- END: nx-cloud -->\n'
+      );
+    }
+  );
+}
+
+/** Mocks a successful git init and push; returns the README as the first commit saw it. */
+function recordReadmeAtFirstCommit(): () => string | undefined {
+  let readme: string | undefined;
+  (initializeGitRepo as Mock).mockImplementation(async (directory: string) => {
+    readme = readFileSync(join(directory, 'README.md'), 'utf-8');
+  });
+  (pushToGitHub as Mock).mockResolvedValue(VcsPushStatus.PushedToVcs);
+  return () => readme;
+}
+
+/** Git commands run through `execAndWait`; the mocked init and push add none. */
+function gitCommands(): string[] {
+  return (execAndWait as Mock).mock.calls
+    .map(([command]) => command as string)
+    .filter((command) => command.startsWith('git '));
 }
 
 function expectLoginRequired(
