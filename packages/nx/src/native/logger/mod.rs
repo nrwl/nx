@@ -156,10 +156,7 @@ fn initialize_logger() {
         .with_ansi(colors)
         .with_writer(LogWriter)
         .event_format(NxLogFormatter)
-        .with_filter(
-            EnvFilter::try_from_env("NX_NATIVE_LOGGING")
-                .unwrap_or_else(|_| EnvFilter::new("nx::native=info")),
-        );
+        .with_filter(stdout_filter(env::var("NX_NATIVE_LOGGING").ok()));
 
     // The task runner cannot use the TUI without a terminal on stderr,
     // unless its explicit capability-check override is enabled. Avoid
@@ -203,6 +200,16 @@ fn initialize_logger() {
         );
 
     registry.with(file_layer).try_init().ok();
+}
+
+/// `NX_NATIVE_LOGGING`, but the orchestrator's info and above always pass:
+/// they stand in for the `console` calls it ports, which nothing silences
+fn stdout_filter<S>(directives: Option<String>) -> impl tracing_subscriber::layer::Filter<S> {
+    use tracing_subscriber::filter::{FilterExt, filter_fn};
+    let env = directives
+        .and_then(|d| EnvFilter::try_new(d).ok())
+        .unwrap_or_else(|| EnvFilter::new("nx::native=info"));
+    filter_fn(|meta| *meta.level() <= Level::INFO && from_orchestrator(meta)).or(env)
 }
 
 /// stdout, or the terminal's ordered queue while a native orchestrator owns it
@@ -368,6 +375,27 @@ mod tests {
             ]
         );
         assert_eq!(logged(true), []);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn nx_native_logging_does_not_silence_the_orchestrator_s_messages() {
+        use crate::native::terminal::{Owner, capture};
+        let sent = capture::sent(|| {
+            let _owner = Owner::new(false);
+            let layer = tracing_subscriber::fmt::layer()
+                .with_writer(LogWriter)
+                .with_ansi(false)
+                .event_format(NxLogFormatter)
+                .with_filter(stdout_filter(Some("false".into())));
+            tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
+                const ORCHESTRATOR: &str = "nx::native::tasks::orchestrator";
+                tracing::info!(target: ORCHESTRATOR, "shown");
+                tracing::debug!(target: ORCHESTRATOR, "debug");
+                tracing::info!(target: "nx::native::hasher", "elsewhere");
+            });
+        });
+        assert_eq!(sent.len(), 1, "{sent:?}");
     }
 
     #[cfg(not(target_arch = "wasm32"))]
