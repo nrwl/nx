@@ -1126,6 +1126,7 @@ impl TaskLauncher {
         command: Option<&Rc<ParallelChild>>,
     ) -> anyhow::Result<(i32, Option<i32>)> {
         let pid = child.pid;
+        let reading = self.reading();
         let _watched = handle.watch_pid(pid);
         self.live_pids().lock().unwrap().insert(pid, ipc.is_some());
         if let Some(task_processes) = &self.config.task_processes {
@@ -1228,7 +1229,7 @@ impl TaskLauncher {
             }
         }
         if stdout.open() || stderr.open() {
-            self.read_on(pane, [stdout, stderr], stream, command, handle);
+            self.read_on(pane, [stdout, stderr], stream, command, handle, reading);
         }
         Ok((code.unwrap_or(1), signal))
     }
@@ -1242,17 +1243,13 @@ impl TaskLauncher {
         stream: Stream<'_>,
         command: Option<&Rc<ParallelChild>>,
         handle: &Rc<SpawnedTask>,
+        reading: oneshot::Sender<()>,
     ) {
         let this = Rc::clone(self);
         let pane = pane.map(str::to_string);
         let (prefixer, stream) = stream.detach();
         let command = command.cloned();
         let handle = Rc::clone(handle);
-        let (reading, read) = oneshot::channel::<()>();
-        let mut readers = self.readers.borrow_mut();
-        readers.retain_mut(|r| r.try_recv() == Err(oneshot::error::TryRecvError::Empty));
-        readers.push(read);
-        drop(readers);
         self.spawn_task(async move {
             let _reading = reading;
             let stream = prefixer.as_ref().map_or(stream, Stream::Prefixed);
@@ -1278,6 +1275,15 @@ impl TaskLauncher {
                     .await;
             }
         });
+    }
+
+    /// Held while a child's output is read, which can outlast its task
+    fn reading(&self) -> oneshot::Sender<()> {
+        let (reading, read) = oneshot::channel();
+        let mut readers = self.readers.borrow_mut();
+        readers.retain_mut(|r| r.try_recv() == Err(oneshot::error::TryRecvError::Empty));
+        readers.push(read);
+        reading
     }
 
     /// Resolves once every output reader has ended
