@@ -201,3 +201,48 @@ fn shown_in_summary(id: &str, pty: bool) -> String {
     });
     summary.output_of(id)
 }
+
+#[test]
+fn a_command_settles_after_its_exit_and_what_it_leaves_still_prints() {
+    let (host, o) = orchestrator_with(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("orphan", NONE)],
+        1,
+        false,
+        |_, _| {},
+    );
+    let started = std::time::Instant::now();
+    let settled = block_on(async {
+        o.init().await.unwrap();
+        o.run_loops(1, 0).await.unwrap();
+        let settled = started.elapsed();
+        let late = || {
+            calls_of(&host, "writeTaskOutput")
+                .iter()
+                .any(|c| c["chunk"] == "late\n")
+        };
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !late() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("what the command left was never read");
+        settled
+    });
+    assert!(settled < Duration::from_millis(1300), "{settled:?}");
+    let result = &post_run_results(&host)["orphan"].0;
+    assert_eq!(
+        output_of(result),
+        "> echo early; (sleep 1.3; echo late) &\r\n\r\nearly\n"
+    );
+}
+
+#[test]
+fn ready_when_text_a_command_leaves_after_its_exit_completes_the_task() {
+    let (_, result) = run_one("par-ready-orphan");
+    assert_eq!(result["code"], 0, "{result}");
+}

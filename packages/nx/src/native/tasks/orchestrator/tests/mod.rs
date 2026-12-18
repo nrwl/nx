@@ -587,6 +587,14 @@ fn styled_plan(id: &str) -> Option<Value> {
     let (commands, extra): (&[&str], Value) = match id {
         "par-ok" => (&["sleep 0.3; echo one", "echo two"], json!({})),
         "serial-ok" => (&["echo one", "echo two"], json!({ "parallel": false })),
+        "orphan" => (
+            &["echo early; (sleep 1.3; echo late) &"],
+            json!({ "parallel": false, "streamOutput": true }),
+        ),
+        "par-ready-orphan" => (
+            &["(sleep 1.3; echo up) & exit 0"],
+            json!({ "readyWhen": ["up"] }),
+        ),
         "par-fail" => (&["sleep 5", "echo bad; exit 2"], json!({})),
         "par-ready" => (
             &[
@@ -679,8 +687,8 @@ fn fork_argv(ids: &[&str]) -> Vec<String> {
             fork-pty-interrupted) read -r line <&3; echo '{{"custom":2}}' >&3; kill -INT $$ ;;
             fork-garbled) echo nope >&3 ;;
             fork-deaf) exit 0 ;;
-            # Keeps the channel open past the exit
-            fork-lingering) sleep 3 >/dev/null 2>&1 & exit 0 ;;
+            # Keeps the channel and stdout open past the exit
+            fork-lingering) (sleep 2; echo late) & exit 0 ;;
             *-direct-unwritten) read -r line <&3; exit 3 ;;
             *-direct-killed) read -r line <&3; kill -TERM $$ ;;
             *-direct*) {DIRECT} ;;

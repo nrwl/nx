@@ -164,6 +164,13 @@ impl ParallelChild {
         matched_now && all(&found)
     }
 
+    /// `RunningNodeProcess` at a clean exit before the `readyWhen` text
+    pub(super) fn awaits_ready_when(&self) -> bool {
+        !self.shared.ready_when.is_empty()
+            && !self.failed()
+            && !self.shared.found.borrow().iter().all(|&f| f)
+    }
+
     pub(super) fn exited(&self, code: i32) {
         self.exited.set(true);
         self.shared.failed.borrow_mut()[self.index] = code != 0;

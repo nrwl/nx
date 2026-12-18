@@ -185,7 +185,7 @@ fn a_fork_that_cannot_start_fails_its_task() {
 }
 
 #[test]
-fn a_fork_ends_without_reading_its_message_or_closing_its_channel() {
+fn a_fork_ends_without_reading_its_message_once_its_channel_and_pipes_close() {
     let started = std::time::Instant::now();
     let host = run_on(
         FakeHost::default(),
@@ -198,9 +198,11 @@ fn a_fork_ends_without_reading_its_message_or_closing_its_channel() {
     );
     let results = post_run_results(&host);
     assert_eq!(results["fork-deaf"].0["status"], "success");
-    assert_eq!(results["fork-lingering"].0["status"], "success");
-    // The grandchild holds the channel 3s; the drain lets it go after 1s
-    assert!(started.elapsed() < Duration::from_millis(2500));
+    let lingering = &results["fork-lingering"].0;
+    assert_eq!(lingering["status"], "success");
+    // As JS's 'close', which waits on the grandchild that holds both 2s
+    assert!(output_of(lingering).contains("late"), "{lingering}");
+    assert!(started.elapsed() >= Duration::from_millis(1800));
 }
 
 #[test]
