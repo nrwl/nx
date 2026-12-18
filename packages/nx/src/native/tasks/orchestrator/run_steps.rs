@@ -108,6 +108,7 @@ impl Orchestrator {
                 && !stop
                 && !self.graph[t].outputs.is_empty()
                 && r.status != TaskStatus::LocalCacheKeptExisting
+                && !self.cache_state.unrestored(t)
         };
         // Printed as the task exits, as TaskOrchestrator does, not after its
         // cache write or the daemon's record

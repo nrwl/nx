@@ -234,6 +234,42 @@ fn hits_are_restored_unless_the_daemon_has_their_outputs() {
 }
 
 #[test]
+fn a_hit_that_cannot_be_restored_fails_alone_and_leaves_its_entry_as_it_was() {
+    let cache = Arc::new(FakeCache {
+        hits: HashMap::from([
+            ("h-unrestorable".to_string(), (0, "u".to_string())),
+            ("h-copied".to_string(), (0, "c".to_string())),
+        ]),
+        ..Default::default()
+    });
+    let host = FakeHost {
+        daemon: true,
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        cache.clone(),
+        true,
+        true,
+        &[("unrestorable", NONE), ("copied", NONE)],
+        2,
+        false,
+    );
+    let results = post_run_results(&host);
+    assert_eq!(results["unrestorable"].0["status"], "failure");
+    assert_eq!(results["copied"].0["status"], "local-cache");
+    // Its cached log is not replaced by the error, nor its outputs recorded
+    assert_eq!(cache.kept.lock().unwrap().get("h-unrestorable"), None);
+    let recorded: Vec<String> = host
+        .recorded
+        .borrow()
+        .iter()
+        .map(|r| r.hash.clone())
+        .collect();
+    assert_eq!(recorded, ["h-copied"]);
+}
+
+#[test]
 fn a_planned_task_prints_before_the_daemon_records_its_outputs() {
     let host = FakeHost {
         daemon: true,
