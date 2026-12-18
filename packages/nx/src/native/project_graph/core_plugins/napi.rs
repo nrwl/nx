@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 use super::{CoreContext, CorePlugin, PackageJsonEnvironment};
+use crate::native::config::nx_json::NxJsonConfiguration;
 use crate::native::ipc::js::Js;
-use crate::native::models::nx_json::NxJsonConfiguration;
-use crate::native::models::plugins::CreateNodesResult;
+use crate::native::plugins::public_api::CreateNodesResult;
 
 #[napi(object, object_from_js = false)]
 pub struct NativeCorePluginOutcome {

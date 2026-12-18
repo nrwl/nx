@@ -373,7 +373,11 @@ mod tests {
         matching_by(patterns, graph, MatchRules::TypeScript)
     }
 
-    fn matching_by(patterns: &[&str], graph: &HashingProjectGraph, rules: MatchRules) -> Vec<String> {
+    fn matching_by(
+        patterns: &[&str],
+        graph: &HashingProjectGraph,
+        rules: MatchRules,
+    ) -> Vec<String> {
         let mut found: Vec<String> = find_matching_projects(patterns, graph, rules)
             .unwrap()
             .into_iter()

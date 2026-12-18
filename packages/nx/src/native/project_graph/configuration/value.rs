@@ -26,6 +26,30 @@ pub fn as_object_mut(value: &mut Value) -> Option<&mut Object> {
     }
 }
 
+/// The keys and values `{ ...value }` copies, which `for...in` also visits.
+/// Arrays and strings give their indices; other primitives give nothing.
+pub fn spread_entries(value: &Value) -> Vec<(String, Value)> {
+    match value {
+        Value::Object(object) => object.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        Value::Array(items) => items
+            .iter()
+            .enumerate()
+            .map(|(i, v)| (i.to_string(), v.clone()))
+            .collect(),
+        Value::String(text) => text
+            .encode_utf16()
+            .enumerate()
+            .map(|(i, unit)| {
+                (
+                    i.to_string(),
+                    Value::String(String::from_utf16_lossy(&[unit])),
+                )
+            })
+            .collect(),
+        _ => vec![],
+    }
+}
+
 /// Whether a key is an array index, which JS enumerates before every other key.
 pub fn is_integer_like(key: &str) -> bool {
     key == "0"

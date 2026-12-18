@@ -17,8 +17,8 @@ use super::target_normalization::{
     ValidateProjectError, analyze_worktree_conflicts,
 };
 use super::utils::is_truthy;
-use super::value::js_insert;
-use crate::native::models::project::{OptionalRootProjectConfiguration, ProjectConfiguration};
+use super::value::{Object, Value, js_insert, spread_entries};
+use crate::native::config::project::{OptionalRootProjectConfiguration, ProjectConfiguration};
 
 pub use super::target_normalization::validate_project;
 
@@ -135,7 +135,7 @@ pub fn merge_project_configuration_into_root_map(
         record_if_absent(&mut source_map, info, "generators");
         for (generator, options) in &generators {
             record(&mut source_map, info, &format!("generators.{generator}"));
-            for property in options.keys() {
+            for (property, _) in spread_entries(options) {
                 record(
                     &mut source_map,
                     info,
@@ -145,11 +145,15 @@ pub fn merge_project_configuration_into_root_map(
         }
         let mut merged = generators.clone();
         for (generator, existing) in matching.generators.iter().flatten() {
-            let mut options = existing.clone();
-            for (key, value) in generators.get(generator).into_iter().flatten() {
-                js_insert(&mut options, key.clone(), value.clone());
+            let mut options = Object::new();
+            let overrides = generators.get(generator).map(spread_entries);
+            for (key, value) in spread_entries(existing)
+                .into_iter()
+                .chain(overrides.into_iter().flatten())
+            {
+                js_insert(&mut options, key, value);
             }
-            merged.insert(generator.clone(), options);
+            merged.insert(generator.clone(), Value::Object(options));
         }
         merged
     });
@@ -687,6 +691,24 @@ mod tests {
             value(
                 r#"{"@nx/angular:component":{"style":"scss","flat":true},
                     "@nx/angular:service":{"spec":false}}"#
+            )
+        );
+    }
+
+    #[test]
+    fn merges_generator_defaults_that_are_not_objects_as_js_spreads_them() {
+        let mut map = root_map(&[r#"{"root":"libs/lib-a","name":"lib-a","generators":{
+                "dir":"libs","tier":1,"envs":["dev"],"keep":"x"}}"#]);
+        merge(
+            &mut map,
+            r#"{"root":"libs/lib-a","name":"lib-a","generators":{
+                "dir":{"flat":true},"tier":2,"envs":"ab"}}"#,
+        );
+        assert_eq!(
+            at(&map["libs/lib-a"], &["generators"]),
+            value(
+                r#"{"dir":{"0":"l","1":"i","2":"b","3":"s","flat":true},"tier":{},
+                    "envs":{"0":"a","1":"b"},"keep":{"0":"x"}}"#
             )
         );
     }

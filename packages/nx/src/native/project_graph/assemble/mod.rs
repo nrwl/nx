@@ -23,15 +23,16 @@ use serde::Deserialize;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::native::config::nx_json::NxJsonConfiguration;
+use crate::native::config::project::ProjectConfiguration;
 use crate::native::ipc::value::DaemonValue;
-use crate::native::models::graph::{FileData, FileMap, ProjectGraph, ProjectGraphExternalNode};
-use crate::native::models::nx_json::NxJsonConfiguration;
-use crate::native::models::plugins::{
+use crate::native::plugins::public_api::{
     CreateDependenciesContext, CreateMetadataContext, ProjectsMetadata, RawProjectGraphDependency,
 };
-use crate::native::models::project::ProjectConfiguration;
 use crate::native::project_graph::configuration::source_maps::SourceMap;
 use crate::native::project_graph::configuration::target_merging::merge_metadata;
+use crate::native::project_graph::file_map::{FileData, FileMap};
+use crate::native::project_graph::{ProjectGraph, ProjectGraphExternalNode};
 use crate::native::types::FileData as WorkspaceFileData;
 use crate::native::workspace::types::ProjectFiles;
 use builder::{GraphBuilder, restore_cached_deps};

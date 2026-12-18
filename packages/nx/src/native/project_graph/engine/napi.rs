@@ -13,9 +13,9 @@ use super::registry::{
     OnSpawned, PluginRegistry, PluginResolution, RegisteredPlugin, RegistryError, ResolvedPlugin,
 };
 use crate::native::ipc::js::Js;
-use crate::native::plugins::isolation::error::{Failure, PluginHostError};
+use crate::native::plugins::isolation::error::{Failure, IsolatedPluginClientError};
 use crate::native::plugins::isolation::napi::{
-    HostLimits, PluginWorkerLog, PluginWorkerOutput, Weak, host_error, host_hooks,
+    ClientLimits, PluginWorkerLog, PluginWorkerOutput, Weak, client_error, client_hooks,
 };
 use crate::native::project_graph::assemble::cache::read_file_map_cache;
 use crate::native::project_graph::assemble::napi::{
@@ -139,7 +139,7 @@ struct Finished {
 /// JS can tell a worker that never started from a plugin that threw.
 #[derive(Clone, Debug)]
 enum EngineFailure {
-    Host(PluginHostError),
+    Host(IsolatedPluginClientError),
     Other(String),
 }
 
@@ -162,7 +162,7 @@ impl From<BuildError> for EngineFailure {
     fn from(error: BuildError) -> Self {
         match error {
             BuildError::Plugins(RegistryError::Load {
-                failure: Failure::Host(error),
+                failure: Failure::Client(error),
                 ..
             }) => Self::Host(error),
             error => Self::Other(error.to_string()),
@@ -188,7 +188,7 @@ impl<T: ToNapiValue> ToNapiValue for EngineReply<T> {
     unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
         match val.0 {
             Ok(value) => unsafe { T::to_napi_value(env, value) },
-            Err(EngineFailure::Host(error)) => Err(unsafe { host_error(env, &error)? }),
+            Err(EngineFailure::Host(error)) => Err(unsafe { client_error(env, &error)? }),
             Err(EngineFailure::Other(message)) => Err(Error::from_reason(message)),
         }
     }
@@ -416,7 +416,7 @@ impl WorkspaceContext {
         let engine = GraphEngine {
             registry: PluginRegistry::new(
                 resolve,
-                host_hooks(on_log, on_output, None),
+                client_hooks(on_log, on_output, None),
                 on_spawned.map(|callback| {
                     Arc::new(move |pid, name: &str, index| {
                         callback.call(
@@ -429,7 +429,7 @@ impl WorkspaceContext {
                         );
                     }) as OnSpawned
                 }),
-                HostLimits::from_env(),
+                ClientLimits::from_env(),
             ),
             read_inputs: Arc::new(read_inputs),
             resolve_executors: Arc::new(resolve_executors),
