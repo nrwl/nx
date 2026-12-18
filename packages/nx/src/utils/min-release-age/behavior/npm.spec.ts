@@ -427,6 +427,143 @@ describe('npm min-release-age behavior', () => {
       }
     });
 
+    describe('min-release-age-exclude', () => {
+      async function readExcluded(
+        config: Record<string, unknown>,
+        pmVersion = '11.17.0',
+        env: NodeJS.ProcessEnv = {}
+      ) {
+        mockConfig(config);
+        const result = await readNpmPolicy('/root', pmVersion, env);
+        expect(result.outcome).toBe('active');
+        if (result.outcome !== 'active') {
+          throw new Error('expected an active policy');
+        }
+        return (name: string) => result.policy.isExcluded(name, '1.0.0');
+      }
+
+      it('exempts exact names and minimatch globs from min-release-age', async () => {
+        const isExcluded = await readExcluded({
+          'min-release-age': 7,
+          'min-release-age-exclude': ['nx', '@myorg/*'],
+        });
+        expect(isExcluded('nx')).toBe(true);
+        expect(isExcluded('@myorg/shared-utils')).toBe(true);
+        expect(isExcluded('@other/shared-utils')).toBe(false);
+        expect(isExcluded('nx-plugin')).toBe(false);
+        expect(isExcluded('other')).toBe(false);
+      });
+
+      it('exempts matching names from a before cutoff', async () => {
+        const isExcluded = await readExcluded({
+          before: '2020-01-01T00:00:00.000Z',
+          'min-release-age-exclude': ['nx'],
+        });
+        expect(isExcluded('nx')).toBe(true);
+        expect(isExcluded('other')).toBe(false);
+      });
+
+      it('exempts matching names when both keys are set', async () => {
+        const isExcluded = await readExcluded({
+          'min-release-age': 7,
+          before: '2020-01-01T00:00:00.000Z',
+          'min-release-age-exclude': ['nx'],
+        });
+        expect(isExcluded('nx')).toBe(true);
+        expect(isExcluded('other')).toBe(false);
+      });
+
+      it('exempts matching names when min-release-age wins over before', async () => {
+        npmrcFiles['/home/user/.npmrc'] = 'before=2020-01-01T00:00:00.000Z\n';
+        const isExcluded = await readExcluded(
+          {
+            'min-release-age': 7,
+            before: '2020-01-01T00:00:00.000Z',
+            'min-release-age-exclude': ['nx'],
+          },
+          '11.17.0',
+          { npm_config_min_release_age: '7' }
+        );
+        expect(isExcluded('nx')).toBe(true);
+        expect(isExcluded('other')).toBe(false);
+      });
+
+      it('splits comma-packed entries and trims whitespace', async () => {
+        const isExcluded = await readExcluded({
+          'min-release-age': 7,
+          'min-release-age-exclude': ['nx, @nx/*,', ' typescript '],
+        });
+        expect(isExcluded('nx')).toBe(true);
+        expect(isExcluded('@nx/devkit')).toBe(true);
+        expect(isExcluded('typescript')).toBe(true);
+        expect(isExcluded('')).toBe(false);
+        expect(isExcluded('other')).toBe(false);
+      });
+
+      it('keeps a leading ! or # literal instead of negating or commenting', async () => {
+        const isExcluded = await readExcluded({
+          'min-release-age': 7,
+          'min-release-age-exclude': ['!nx', '#n*'],
+        });
+        expect(isExcluded('other')).toBe(false);
+        expect(isExcluded('nx')).toBe(false);
+        expect(isExcluded('!nx')).toBe(true);
+        expect(isExcluded('#nx')).toBe(true);
+      });
+
+      it('does not treat extglob syntax as a pattern', async () => {
+        const isExcluded = await readExcluded({
+          'min-release-age': 7,
+          'min-release-age-exclude': ['@(nx|other)'],
+        });
+        expect(isExcluded('nx')).toBe(false);
+        expect(isExcluded('other')).toBe(false);
+      });
+
+      it('excludes nothing when the list is empty', async () => {
+        const isExcluded = await readExcluded({
+          'min-release-age': 7,
+          'min-release-age-exclude': [],
+        });
+        expect(isExcluded('nx')).toBe(false);
+      });
+
+      it('ignores the list on npm versions before 11.17.0', async () => {
+        const isExcluded = await readExcluded(
+          { 'min-release-age': 7, 'min-release-age-exclude': ['nx'] },
+          '11.16.0'
+        );
+        expect(isExcluded('nx')).toBe(false);
+      });
+
+      it('lets an excluded package resolve past the window', async () => {
+        mockConfig({
+          'min-release-age': 7,
+          'min-release-age-exclude': ['nx'],
+        });
+        const result = await readNpmPolicy('/root', '11.17.0', {});
+        expect(result.outcome).toBe('active');
+        if (result.outcome !== 'active') {
+          return;
+        }
+        const publishedHourAgo = (name: string): RegistryMetadata => ({
+          name,
+          versions: ['1.0.0', '1.0.1'],
+          time: {
+            '1.0.0': new Date(Date.now() - 30 * 24 * HOUR).toISOString(),
+            '1.0.1': new Date(Date.now() - HOUR).toISOString(),
+          },
+          distTags: { latest: '1.0.1' },
+        });
+        expect(
+          pickNpmVersion('latest', publishedHourAgo('nx'), result.policy)
+        ).toEqual({ version: '1.0.1', unconstrained: '1.0.1' });
+        expect(
+          pickNpmVersion('latest', publishedHourAgo('other'), result.policy)
+        ).toEqual({ version: '1.0.0', unconstrained: '1.0.1' });
+      });
+    });
+
     it('invalid min-release-age -> ambiguous', async () => {
       mockConfig({ 'min-release-age': 'abc' });
       const result = await readNpmPolicy('/root', '11.16.0');
