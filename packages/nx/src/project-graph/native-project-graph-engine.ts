@@ -71,7 +71,9 @@ function configure(context: WorkspaceContext): void {
     return;
   }
   context.configureProjectGraph(
-    () => readNativeGraphInput(readNxJson(workspaceRoot)),
+    // Async, so an nx.json caught half-written fails the build: an error
+    // thrown to the binding is uncaught and ends the process.
+    async () => readNativeGraphInput(readNxJson(workspaceRoot)),
     resolvePlugins,
     resolveContinuousExecutors,
     ({ level, message }) =>
