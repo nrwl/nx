@@ -441,12 +441,11 @@ describe('validateAndNormalizeProjectRootMap', () => {
       ]);
     });
 
+    // A task that waits for it still fails on it
     it.each([{}, { timeout: 5000 }, { '...': true, timeout: 5000 }])(
-      'should reject no probe in %j',
+      'should leave no probe in %j to the task',
       (readyWhen) => {
-        expect(readyWhenErrors(readyWhen)).toEqual([
-          expect.stringMatching(/expected exactly one of "url"/),
-        ]);
+        expect(readyWhenErrors(readyWhen)).toEqual([]);
       }
     );
 
@@ -584,6 +583,16 @@ describe('validateAndNormalizeProjectRootMap', () => {
           false
         );
         expect(errors).toEqual([]);
+      });
+
+      it('should accept a targetDefaults spread on a target with no check', async () => {
+        const result = await merge(undefined, {
+          serve: { readyWhen: { '...': true, timeout: 1200000 } },
+        });
+        expect(result).toEqual({
+          readyWhen: { timeout: 1200000 },
+          errors: [],
+        });
       });
 
       it('should validate the merged readyWhen', async () => {
