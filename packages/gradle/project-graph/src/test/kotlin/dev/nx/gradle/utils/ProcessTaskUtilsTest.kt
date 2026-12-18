@@ -4,6 +4,7 @@ import dev.nx.gradle.data.Dependency
 import dev.nx.gradle.data.DependsOnEntry
 import dev.nx.gradle.data.ExternalNode
 import groovy.lang.Closure
+import java.io.File
 import kotlin.io.path.Path
 import org.gradle.api.Project
 import org.gradle.api.Task
@@ -31,13 +32,78 @@ class ProcessTaskUtilsTest {
     val projectRoot = Path("home", "user", "workspace", "project").toString()
     val workspaceRoot = Path("home", "user", "workspace").toString()
 
+    assertEquals("{projectRoot}/src/main/java", replaceRootInPath(path, projectRoot, workspaceRoot))
     assertEquals(
-        Path("{projectRoot}", "src", "main", "java").toString(),
-        replaceRootInPath(path, projectRoot, workspaceRoot))
-    assertEquals(
-        Path("{workspaceRoot}", "project", "src", "main", "java").toString(),
+        "{workspaceRoot}/project/src/main/java",
         replaceRootInPath(path, Path("other", "path").toString(), workspaceRoot))
     assertNull(replaceRootInPath(Path("external", "other").toString(), projectRoot, workspaceRoot))
+  }
+
+  @Test
+  fun `replaceRootInPath uses forward slashes for Windows paths`() {
+    fun native(vararg parts: String) = parts.joinToString(File.separator)
+    val projectRoot = native("C:", "ws", "apps", "my-app")
+    val workspaceRoot = native("C:", "ws")
+    val otherRoot = native("D:", "other")
+
+    assertEquals(
+        "{projectRoot}/src/main/java",
+        replaceRootInPath(
+            native("C:", "ws", "apps", "my-app", "src", "main", "java"),
+            projectRoot,
+            workspaceRoot))
+    assertEquals(
+        "{projectRoot}/src/main/java/**/*",
+        replaceRootInPath(
+                native("C:", "ws", "apps", "my-app", "src", "main", "java"),
+                projectRoot,
+                workspaceRoot)
+            ?.plus("/**/*"))
+    assertEquals(
+        "{workspaceRoot}/tmp/apps/my-app/classes/java/main",
+        replaceRootInPath(
+            native("C:", "ws", "tmp", "apps", "my-app", "classes", "java", "main"),
+            projectRoot,
+            workspaceRoot))
+    assertEquals(
+        "{workspaceRoot}/gradle/wrapper/gradle-wrapper.jar",
+        replaceRootInPath(
+            native("C:", "ws", "gradle", "wrapper", "gradle-wrapper.jar"),
+            otherRoot,
+            workspaceRoot))
+    assertEquals("{projectRoot}", replaceRootInPath(projectRoot, projectRoot, workspaceRoot))
+    assertEquals("{workspaceRoot}", replaceRootInPath(workspaceRoot, otherRoot, workspaceRoot))
+    assertNull(replaceRootInPath(native("D:", "external", "lib.jar"), projectRoot, workspaceRoot))
+  }
+
+  @Test
+  fun `gradle fileset paths use forward slashes for Windows relative paths`() {
+    val tempDir =
+        File.createTempFile("workspace", "").apply {
+          delete()
+          mkdirs()
+        }
+
+    try {
+      val gradleWrapperDir = File(tempDir, "gradle/wrapper")
+      gradleWrapperDir.mkdirs()
+      File(gradleWrapperDir, "gradle-wrapper.jar").writeBytes(ByteArray(0))
+      File(tempDir, "gradle.properties").writeText("org.gradle.jvmargs=-Xmx2g")
+
+      val result = getGradleFilesInputs(tempDir.path)
+
+      assertTrue(
+          result.contains("{workspaceRoot}/gradle/wrapper/gradle-wrapper.jar"),
+          "Expected forward-slash gradle-wrapper.jar path in $result")
+      assertTrue(
+          result.contains("{workspaceRoot}/gradle.properties"),
+          "Expected forward-slash gradle.properties path in $result")
+      assertTrue(
+          result.none { it.contains('\\') },
+          "Gradle fileset paths must not use backslashes, got $result")
+    } finally {
+      tempDir.deleteRecursively()
+    }
   }
 
   @Test
@@ -327,10 +393,7 @@ class ProcessTaskUtilsTest {
           })
 
       // Should contain the non-conflicting input file
-      assertTrue(
-          result.any {
-            it == includeIgnoredInput(Path("{projectRoot}", "src", "main.kt").toString())
-          })
+      assertTrue(result.any { it == includeIgnoredInput("{projectRoot}/src/main.kt") })
     }
 
     @Test
@@ -906,15 +969,12 @@ class ProcessTaskUtilsTest {
           getInputsForTask(
               null, copyTask, projectRoot, workspaceRoot, mutableMapOf(), buildOutputClassifier)!!
 
-      val dirGlob = Path("{projectRoot}", "src", "main", "resources").toString() + "/**/*"
+      val dirGlob = "{projectRoot}/src/main/resources/**/*"
       assertTrue(
           result.contains(includeIgnoredInput(dirGlob)),
           "Expected directory glob $dirGlob, got $result")
       assertFalse(
-          result.contains(
-              includeIgnoredInput(
-                  Path("{projectRoot}", "src", "main", "resources", "application.conf")
-                      .toString())),
+          result.contains(includeIgnoredInput("{projectRoot}/src/main/resources/application.conf")),
           "Files under a globbed source dir must not be enumerated, got $result")
     }
 
@@ -938,15 +998,12 @@ class ProcessTaskUtilsTest {
               mutableMapOf(),
               buildOutputClassifier)!!
 
-      val dirGlob = Path("{projectRoot}", "src", "main", "resources").toString() + "/**/*"
+      val dirGlob = "{projectRoot}/src/main/resources/**/*"
       assertTrue(
           result.contains(includeIgnoredInput(dirGlob)),
           "Expected directory glob $dirGlob, got $result")
       assertFalse(
-          result.contains(
-              includeIgnoredInput(
-                  Path("{projectRoot}", "src", "main", "resources", "application.conf")
-                      .toString())),
+          result.contains(includeIgnoredInput("{projectRoot}/src/main/resources/application.conf")),
           "Resource files under a globbed source dir must not be enumerated, got $result")
     }
 
@@ -994,12 +1051,10 @@ class ProcessTaskUtilsTest {
 
       assertEquals(clean, built)
       assertTrue(
-          built!!.contains(
-              includeIgnoredInput(Path("{projectRoot}", "dist", "app.tar.gz").toString())),
+          built!!.contains(includeIgnoredInput("{projectRoot}/dist/app.tar.gz")),
           "Expected the copied file as an input, got $built")
       assertTrue(
-          built.contains(
-              includeIgnoredInput(Path("{projectRoot}", "web-dist").toString() + "/**/*")),
+          built.contains(includeIgnoredInput("{projectRoot}/web-dist/**/*")),
           "Expected a glob for the copied dir, got $built")
     }
 
@@ -1031,13 +1086,9 @@ class ProcessTaskUtilsTest {
 
       assertEquals(clean, built)
       assertTrue(
-          built!!.contains(
-              includeIgnoredInput(Path("{workspaceRoot}", "web", "dist", "app.tar.gz").toString())),
+          built!!.contains(includeIgnoredInput("{workspaceRoot}/web/dist/app.tar.gz")),
           "got $built")
-      assertTrue(
-          built.contains(
-              includeIgnoredInput(Path("{workspaceRoot}", "web", "site").toString() + "/**/*")),
-          "got $built")
+      assertTrue(built.contains(includeIgnoredInput("{workspaceRoot}/web/site/**/*")), "got $built")
     }
 
     @Test
@@ -1052,8 +1103,7 @@ class ProcessTaskUtilsTest {
 
       assertTrue(result.contains(includeIgnoredInput("{projectRoot}/**/*")), "got $result")
       assertTrue(
-          result.contains(
-              includeIgnoredInput("!" + Path("{projectRoot}", "build").toString() + "/**")),
+          result.contains(includeIgnoredInput("!{projectRoot}/build/**")),
           "A task must not hash its own build dir, got $result")
     }
 
@@ -1077,14 +1127,12 @@ class ProcessTaskUtilsTest {
               mutableMapOf(),
               buildOutputClassifier)!!
 
-      val rootGlob = Path("{projectRoot}", "src", "main", "java").toString() + "/**/*"
+      val rootGlob = "{projectRoot}/src/main/java/**/*"
       assertTrue(
           result.contains(includeIgnoredInput(rootGlob)),
           "Expected source root glob $rootGlob, got $result")
       assertFalse(
-          result.contains(
-              includeIgnoredInput(
-                  Path("{projectRoot}", "src", "main", "java", "Foo.java").toString())),
+          result.contains(includeIgnoredInput("{projectRoot}/src/main/java/Foo.java")),
           "Source files under a globbed root must not be enumerated, got $result")
     }
 
@@ -1110,8 +1158,8 @@ class ProcessTaskUtilsTest {
               ?.filter { (it as? Map<*, *>)?.get("fileset").toString().endsWith("/**/*") }
               ?: emptyList()
 
-      val mainGlob = Path("{projectRoot}", "src", "main", "java").toString() + "/**/*"
-      val testGlob = Path("{projectRoot}", "src", "test", "java").toString() + "/**/*"
+      val mainGlob = "{projectRoot}/src/main/java/**/*"
+      val testGlob = "{projectRoot}/src/test/java/**/*"
       assertTrue(globsOf("compileJava").contains(includeIgnoredInput(mainGlob)))
       assertFalse(globsOf("compileJava").contains(includeIgnoredInput(testGlob)))
       assertTrue(globsOf("compileTestJava").contains(includeIgnoredInput(testGlob)))
@@ -1442,13 +1490,9 @@ class ProcessTaskUtilsTest {
 
       // Should contain the input file
       assertTrue(
-          resultWithPreComputed.any {
-            it == includeIgnoredInput(Path("{projectRoot}", "src", "main.kt").toString())
-          })
+          resultWithPreComputed.any { it == includeIgnoredInput("{projectRoot}/src/main.kt") })
       assertTrue(
-          resultWithoutPreComputed.any {
-            it == includeIgnoredInput(Path("{projectRoot}", "src", "main.kt").toString())
-          })
+          resultWithoutPreComputed.any { it == includeIgnoredInput("{projectRoot}/src/main.kt") })
     }
 
     @Test
@@ -1556,14 +1600,8 @@ class ProcessTaskUtilsTest {
           })
 
       // Should contain regular input files
-      assertTrue(
-          result.any {
-            it == includeIgnoredInput(Path("{projectRoot}", "src", "main.kt").toString())
-          })
-      assertTrue(
-          result.any {
-            it == includeIgnoredInput(Path("{projectRoot}", "config", "app.properties").toString())
-          })
+      assertTrue(result.any { it == includeIgnoredInput("{projectRoot}/src/main.kt") })
+      assertTrue(result.any { it == includeIgnoredInput("{projectRoot}/config/app.properties") })
 
       // Verify we have exactly 3 dependentTasksOutputFiles entries (one per unique extension: jar,
       // class, xml)
@@ -1607,27 +1645,17 @@ class ProcessTaskUtilsTest {
       assertNotNull(result)
 
       // Source file should be regular input
-      assertTrue(
-          result!!.any {
-            it == includeIgnoredInput(Path("{projectRoot}", "src", "main.kt").toString())
-          })
+      assertTrue(result!!.any { it == includeIgnoredInput("{projectRoot}/src/main.kt") })
 
       // Config file should be regular input
-      assertTrue(
-          result.any {
-            it == includeIgnoredInput(Path("{projectRoot}", "config", "app.properties").toString())
-          })
+      assertTrue(result.any { it == includeIgnoredInput("{projectRoot}/config/app.properties") })
 
       // Build output must NOT be a direct input.
       assertFalse(
-          result.any {
-            it ==
-                includeIgnoredInput(
-                    Path("{projectRoot}", "build", "classes", "Main.class").toString())
-          },
+          result.any { it == includeIgnoredInput("{projectRoot}/build/classes/Main.class") },
           "Build output should not be a direct input: $result")
       assertTrue(
-          result.any { it == includeIgnoredInput(Path("{projectRoot}", "app.log").toString()) },
+          result.any { it == includeIgnoredInput("{projectRoot}/app.log") },
           "An ignored file outside the build directory should be a direct input: $result")
 
       // Extensions are NOT harvested from build output on disk; they are derived from the task
@@ -1664,23 +1692,14 @@ class ProcessTaskUtilsTest {
 
       assertNotNull(result)
 
-      assertTrue(
-          result!!.any {
-            it == includeIgnoredInput(Path("{projectRoot}", "src", "Main.java").toString())
-          })
+      assertTrue(result!!.any { it == includeIgnoredInput("{projectRoot}/src/Main.java") })
 
       // Build output must NOT be a direct input.
       assertFalse(
-          result.any {
-            it ==
-                includeIgnoredInput(
-                    Path("{projectRoot}", "dist", "production", "Main.class").toString())
-          },
+          result.any { it == includeIgnoredInput("{projectRoot}/dist/production/Main.class") },
           "Build output should not be a direct input: $result")
       assertFalse(
-          result.any {
-            it == includeIgnoredInput(Path("{projectRoot}", "dist", "app.jar").toString())
-          },
+          result.any { it == includeIgnoredInput("{projectRoot}/dist/app.jar") },
           "Build output should not be a direct input: $result")
 
       // Extensions are NOT harvested from build output on disk (this task has no dependents).
@@ -1743,10 +1762,7 @@ class ProcessTaskUtilsTest {
     // Verify inputs contain both regular inputs and consolidated dependentTasksOutputFiles
     val inputs = result["inputs"] as? List<*>
     assertNotNull(inputs)
-    assertTrue(
-        inputs!!.any {
-          it == includeIgnoredInput(Path("{projectRoot}", "src", "test.kt").toString())
-        })
+    assertTrue(inputs!!.any { it == includeIgnoredInput("{projectRoot}/src/test.kt") })
     assertTrue(
         inputs.any {
           it is Map<*, *> &&
@@ -1959,13 +1975,10 @@ class ProcessTaskUtilsTest {
 
         assertEquals(2, result.size, "Expected 2 gradle wrapper files")
         assertTrue(
-            result.contains(
-                Path("{workspaceRoot}", "gradle", "wrapper", "gradle-wrapper.jar").toString()),
+            result.contains("{workspaceRoot}/gradle/wrapper/gradle-wrapper.jar"),
             "Expected gradle-wrapper.jar in $result")
         assertTrue(
-            result.contains(
-                Path("{workspaceRoot}", "gradle", "wrapper", "gradle-wrapper.properties")
-                    .toString()),
+            result.contains("{workspaceRoot}/gradle/wrapper/gradle-wrapper.properties"),
             "Expected gradle-wrapper.properties in $result")
       } finally {
         tempDir.deleteRecursively()
@@ -1988,7 +2001,7 @@ class ProcessTaskUtilsTest {
 
         assertEquals(1, result.size, "Expected 1 gradle file")
         assertTrue(
-            result.contains(Path("{workspaceRoot}", "gradle.properties").toString()),
+            result.contains("{workspaceRoot}/gradle.properties"),
             "Expected gradle.properties in $result")
       } finally {
         tempDir.deleteRecursively()
@@ -2015,17 +2028,13 @@ class ProcessTaskUtilsTest {
 
         assertEquals(3, result.size, "Expected 3 gradle files")
         assertTrue(
-            result.contains(
-                Path("{workspaceRoot}", "gradle", "wrapper", "gradle-wrapper.jar").toString()),
+            result.contains("{workspaceRoot}/gradle/wrapper/gradle-wrapper.jar"),
             "Expected gradle-wrapper.jar")
         assertTrue(
-            result.contains(
-                Path("{workspaceRoot}", "gradle", "wrapper", "gradle-wrapper.properties")
-                    .toString()),
+            result.contains("{workspaceRoot}/gradle/wrapper/gradle-wrapper.properties"),
             "Expected gradle-wrapper.properties")
         assertTrue(
-            result.contains(Path("{workspaceRoot}", "gradle.properties").toString()),
-            "Expected gradle.properties")
+            result.contains("{workspaceRoot}/gradle.properties"), "Expected gradle.properties")
       } finally {
         tempDir.deleteRecursively()
       }
@@ -2062,14 +2071,10 @@ class ProcessTaskUtilsTest {
 
         assertNotNull(result)
         assertTrue(
-            result!!.any {
-              it == includeIgnoredInput(Path("{workspaceRoot}", "gradle.properties").toString())
-            },
+            result!!.any { it == includeIgnoredInput("{workspaceRoot}/gradle.properties") },
             "Expected gradle.properties in inputs: $result")
         assertTrue(
-            result.any {
-              it == includeIgnoredInput(Path("{projectRoot}", "src", "main.kt").toString())
-            },
+            result.any { it == includeIgnoredInput("{projectRoot}/src/main.kt") },
             "Expected src/main.kt in inputs: $result")
       } finally {
         tempDir.deleteRecursively()
@@ -2106,9 +2111,7 @@ class ProcessTaskUtilsTest {
         assertNotNull(result)
         // Should have src/main.kt but no gradle files
         assertTrue(
-            result!!.any {
-              it == includeIgnoredInput(Path("{projectRoot}", "src", "main.kt").toString())
-            },
+            result!!.any { it == includeIgnoredInput("{projectRoot}/src/main.kt") },
             "Expected src/main.kt in inputs: $result")
         assertFalse(
             result.any { it.toString().contains("gradle") },
