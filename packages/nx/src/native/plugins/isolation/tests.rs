@@ -281,6 +281,37 @@ async fn a_graph_only_plugin_shuts_down_after_the_graph_and_restarts_when_called
 }
 
 #[tokio::test]
+async fn calls_that_share_a_restart_reach_the_worker_in_the_order_made() {
+    let fake = Fake::new(loads(json!({ "createNodesPattern": "**/x" })));
+    let client = fake.client();
+    client.load().await.unwrap();
+    create_nodes(&client).await.unwrap();
+    past_grace().await;
+    assert!(!client.alive());
+
+    let call = |file: &str| {
+        let context = CreateNodesContext {
+            workspace_root: "/repo".into(),
+            ..Default::default()
+        };
+        client.create_nodes(vec![file.into()], context, false)
+    };
+    let first = call("first");
+    let second = tokio::spawn(call("second"));
+    // The second call's task runs first and restarts the worker.
+    past_grace().await;
+    assert_eq!(fake.types(), ["load", "createNodes", "load"]);
+    first.await.unwrap();
+    second.await.unwrap().unwrap();
+
+    let files: Vec<_> = fake.requests()[3..]
+        .iter()
+        .map(|r| r["payload"]["configFiles"][0].clone())
+        .collect();
+    assert_eq!(files, ["first", "second"]);
+}
+
+#[tokio::test]
 async fn a_plugin_without_graph_hooks_stops_until_tasks_run() {
     let fake = Fake::new(loads(json!({ "hasPostTasksExecution": true })));
     let spawned = Arc::new(Mutex::new(0));

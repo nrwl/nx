@@ -6,6 +6,7 @@
 use futures::FutureExt;
 use interprocess::local_socket::tokio::RecvHalf;
 use std::collections::HashMap;
+use std::future::Future;
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -30,6 +31,7 @@ use super::messages::{
     PostTasksExecutionPayload, PreTasksExecutionPayload,
 };
 use super::shutdown::ShutdownTimer;
+use super::turns::{Turn, Turns};
 use super::worker::{Answer, Worker, WorkerSlot, lock};
 use crate::native::config::nx_json::PluginConfiguration;
 pub use crate::native::daemon::client::LogHandler;
@@ -102,6 +104,7 @@ struct Inner {
     /// Requests that hold the worker up.
     pending: AtomicUsize,
     next_tx: AtomicU64,
+    turns: Turns,
     released: AtomicBool,
 }
 
@@ -123,6 +126,7 @@ impl IsolatedPluginClient {
                 shutdown_timer: ShutdownTimer::default(),
                 pending: AtomicUsize::new(0),
                 next_tx: AtomicU64::new(0),
+                turns: Turns::default(),
                 released: AtomicBool::new(false),
             }),
         }
@@ -169,93 +173,94 @@ impl IsolatedPluginClient {
         Ok(result)
     }
 
+    /// Hooks reach the worker in the order these methods are called, whenever
+    /// their futures are polled.
+    ///
     /// `None` from a hook means the worker no longer offers it, as a respawn
     /// under a changed env can do. A `standalone` call opens and closes a
     /// graph session of its own, for when no `createDependencies` follows.
-    pub async fn create_nodes(
+    pub fn create_nodes(
         &self,
         config_files: Vec<String>,
         context: CreateNodesContext,
         standalone: bool,
-    ) -> Result<Option<CreateNodesResults>, Failure> {
+    ) -> impl Future<Output = Result<Option<CreateNodesResults>, Failure>> + Send + use<> {
         let request = PluginWorkerRequest::CreateNodes {
             payload: CreateNodesPayload {
                 config_files,
                 context,
             },
         };
-        let outcome = self
-            .call_hook(PluginHook::CreateNodes, standalone, request)
-            .await?;
-        Ok(outcome.map(|o| o.result.unwrap_or_default()))
+        let outcome = self.call_hook(PluginHook::CreateNodes, standalone, request);
+        async move { Ok(outcome.await?.map(|o| o.result.unwrap_or_default())) }
     }
 
-    pub async fn create_dependencies(
+    pub fn create_dependencies(
         &self,
         context: Arc<CreateDependenciesContext>,
-    ) -> Result<Option<Vec<RawProjectGraphDependency>>, Failure> {
+    ) -> impl Future<Output = Result<Option<Vec<RawProjectGraphDependency>>, Failure>> + Send + use<>
+    {
         let request = PluginWorkerRequest::CreateDependencies {
             payload: CreateDependenciesPayload { context },
         };
-        let outcome = self
-            .call_hook(PluginHook::CreateDependencies, false, request)
-            .await?;
-        Ok(outcome.map(|o| o.dependencies.unwrap_or_default()))
+        let outcome = self.call_hook(PluginHook::CreateDependencies, false, request);
+        async move { Ok(outcome.await?.map(|o| o.dependencies.unwrap_or_default())) }
     }
 
-    pub async fn create_metadata(
+    pub fn create_metadata(
         &self,
         graph: Arc<ProjectGraph>,
         context: CreateMetadataContext,
-    ) -> Result<Option<ProjectsMetadata>, Failure> {
+    ) -> impl Future<Output = Result<Option<ProjectsMetadata>, Failure>> + Send + use<> {
         let request = PluginWorkerRequest::CreateMetadata {
             payload: CreateMetadataPayload { graph, context },
         };
-        let outcome = self
-            .call_hook(PluginHook::CreateMetadata, false, request)
-            .await?;
-        Ok(outcome.map(|o| o.metadata.unwrap_or_default()))
+        let outcome = self.call_hook(PluginHook::CreateMetadata, false, request);
+        async move { Ok(outcome.await?.map(|o| o.metadata.unwrap_or_default())) }
     }
 
-    pub async fn pre_tasks_execution(
+    pub fn pre_tasks_execution(
         &self,
         context: PreTasksExecutionContext,
-    ) -> Result<Option<IndexMap<String, String>>, Failure> {
+    ) -> impl Future<Output = Result<Option<IndexMap<String, String>>, Failure>> + Send + use<>
+    {
         let request = PluginWorkerRequest::PreTasksExecution {
             payload: PreTasksExecutionPayload { context },
         };
-        let outcome = self
-            .call_hook(PluginHook::PreTasksExecution, false, request)
-            .await?;
-        Ok(outcome.map(|o| o.mutations.unwrap_or_default()))
+        let outcome = self.call_hook(PluginHook::PreTasksExecution, false, request);
+        async move { Ok(outcome.await?.map(|o| o.mutations.unwrap_or_default())) }
     }
 
-    pub async fn post_tasks_execution(
+    pub fn post_tasks_execution(
         &self,
         context: MaybeStubbedPostTasksExecutionContext,
-    ) -> Result<(), Failure> {
+    ) -> impl Future<Output = Result<(), Failure>> + Send + use<> {
         let request = PluginWorkerRequest::PostTasksExecution {
             payload: PostTasksExecutionPayload { context },
         };
-        self.call_hook(PluginHook::PostTasksExecution, false, request)
-            .await
-            .map(drop)
+        let outcome = self.call_hook(PluginHook::PostTasksExecution, false, request);
+        async move { outcome.await.map(drop) }
     }
 
-    /// Runs one hook inside its lifecycle session.
-    async fn call_hook(
+    /// Runs one hook inside its lifecycle session. Its turn is taken before
+    /// the future is first polled.
+    fn call_hook(
         &self,
         hook: PluginHook,
         standalone: bool,
         request: PluginWorkerRequest,
-    ) -> Result<Option<HookOutcome>, Failure> {
-        self.with_lifecycle(|lifecycle| lifecycle.enter(hook, standalone))?;
-        self.inner.shutdown_timer.cancel();
-        let result = self.run_hook(hook, request).await;
-        if self.with_lifecycle(|lifecycle| lifecycle.exit(hook, standalone))? {
-            self.schedule_shutdown(hook);
+    ) -> impl Future<Output = Result<Option<HookOutcome>, Failure>> + Send + use<> {
+        let client = self.clone();
+        let turn = self.inner.turns.take();
+        async move {
+            client.with_lifecycle(|lifecycle| lifecycle.enter(hook, standalone))?;
+            client.inner.shutdown_timer.cancel();
+            let result = client.run_hook(hook, request, turn).await;
+            if client.with_lifecycle(|lifecycle| lifecycle.exit(hook, standalone))? {
+                client.schedule_shutdown(hook);
+            }
+            result
         }
-        result
     }
 
     fn with_lifecycle<T>(
@@ -273,12 +278,14 @@ impl IsolatedPluginClient {
         &self,
         hook: PluginHook,
         request: PluginWorkerRequest,
+        mut turn: Turn,
     ) -> Result<Option<HookOutcome>, Failure> {
         self.ensure_alive().await?;
+        turn.wait().await;
         let offered = lock(&self.inner.offered).contains(&hook);
         let result = if offered {
             let sent = request.kind();
-            match self.send_request(request, true).await {
+            match self.send_request(request, true, Some(turn)).await {
                 Ok((kind, answer)) => expect_result(sent, &kind)
                     .and_then(|()| self.hook_outcome(sent, answer))
                     .map(Some),
@@ -341,7 +348,7 @@ impl IsolatedPluginClient {
         let request = PluginWorkerRequest::SetWorkerEnv {
             payload: with_message_pack_env(env),
         };
-        let (kind, answer) = self.send_request(request, true).await?;
+        let (kind, answer) = self.send_request(request, true, None).await?;
         expect_result("setWorkerEnv", &kind)?;
         self.hook_outcome("setWorkerEnv", answer).map(drop)
     }
@@ -489,7 +496,7 @@ impl IsolatedPluginClient {
                 should_register_ts_transpiler: self.inner.options.should_register_ts_transpiler,
             },
         };
-        let (kind, answer) = self.send_request(request, false).await?;
+        let (kind, answer) = self.send_request(request, false, None).await?;
         expect_result("load", &kind)?;
         let Answer::Frame(frame) = answer else {
             return Err(
@@ -653,11 +660,12 @@ impl IsolatedPluginClient {
 
     /// Sends `request` and waits for its result. `counted` requests hold the
     /// worker up: one is not shut down while they are pending. The request is
-    /// freed while the worker works, not after it answers.
+    /// freed while the worker works, not after it answers, and so is `turn`.
     async fn send_request(
         &self,
         request: PluginWorkerRequest,
         counted: bool,
+        turn: Option<Turn>,
     ) -> Result<(String, Answer), Failure> {
         let kind = request.kind();
         let worker = self
@@ -677,6 +685,7 @@ impl IsolatedPluginClient {
         let result = async {
             let frame = self.encode(&request, &tx)?;
             worker.write(&frame).await?;
+            drop(turn);
             drop(request);
             drop(frame);
             match tokio::time::timeout(self.inner.options.message_timeout, receiver).await {
