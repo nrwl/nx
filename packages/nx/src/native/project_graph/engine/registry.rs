@@ -7,7 +7,7 @@ use futures::TryFutureExt;
 use futures::future::{BoxFuture, Shared, join_all};
 use indexmap::IndexMap;
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use tokio::sync::oneshot;
 
 use crate::native::config::nx_json::{NxJsonConfiguration, PluginConfiguration};
@@ -15,6 +15,7 @@ use crate::native::config::project::ProjectConfiguration;
 use crate::native::glob::plugin_globs::PluginGlobs;
 use crate::native::plugins::isolation::client::{IsolatedPluginClient, IsolatedPluginClientHooks};
 use crate::native::plugins::isolation::error::Failure;
+use crate::native::plugins::isolation::launcher::SocketPathSource;
 use crate::native::plugins::isolation::lifecycle::{PluginHook, PluginPhase};
 use crate::native::plugins::isolation::napi::{
     ClientLimits, NativeIsolatedPluginClientOptions, client_from_options,
@@ -175,6 +176,7 @@ pub struct PluginRegistry {
     hooks: IsolatedPluginClientHooks,
     on_spawned: Option<OnSpawned>,
     limits: ClientLimits,
+    sockets: Arc<RwLock<SocketPathSource>>,
     loaded: tokio::sync::Mutex<Option<Arc<LoadedPlugins>>>,
 }
 
@@ -184,14 +186,29 @@ impl PluginRegistry {
         hooks: IsolatedPluginClientHooks,
         on_spawned: Option<OnSpawned>,
         limits: ClientLimits,
+        sockets: SocketPathSource,
     ) -> Self {
         Self {
             resolve,
             hooks,
             on_spawned,
             limits,
+            sockets: Arc::new(RwLock::new(sockets)),
             loaded: tokio::sync::Mutex::new(None),
         }
+    }
+
+    /// Where workers started from now on listen, for plugins already loaded too.
+    pub fn set_sockets(&self, sockets: SocketPathSource) {
+        *self.sockets.write().unwrap() = sockets;
+    }
+
+    fn sockets(&self) -> SocketPathSource {
+        let sockets = Arc::clone(&self.sockets);
+        Arc::new(move || {
+            let current = sockets.read().unwrap().clone();
+            current()
+        })
     }
 
     /// The plugins for this nx.json, loading them when its `plugins` changed.
@@ -240,7 +257,7 @@ impl PluginRegistry {
                 let (spawned_name, index) = (name.clone(), plugin.index);
                 hooks.on_spawned = Some(Arc::new(move |pid| on_spawned(pid, &spawned_name, index)));
             }
-            let host = client_from_options(plugin.options, hooks, self.limits);
+            let host = client_from_options(plugin.options, hooks, self.limits, self.sockets());
             let glob = glob.clone();
             let context = Arc::clone(&context);
             async move {
