@@ -61,8 +61,7 @@ pub(in crate::native::tasks::orchestrator) use planning::{
     PlanSources, cannot_run_message, logged_command, printable_command,
 };
 
-/// As `whenStdioClosed`: a descendant can hold the pipes open. JS waits on a
-/// fork's 'close' with no limit
+/// As `whenStdioClosed`: a descendant can hold the pipes open
 pub(in crate::native::tasks::orchestrator) const DRAIN_AFTER_EXIT: Duration =
     Duration::from_secs(1);
 /// Matches `RunningNodeProcess.kill`'s wait for the streams to close
@@ -79,7 +78,7 @@ enum Stream<'a> {
     Lines,
     /// `NX_PREFIX_OUTPUT`: non-empty lines after the project's name
     #[cfg_attr(not(unix), allow(dead_code))]
-    Prefixed(&'a Prefixer),
+    Prefixed(&'a Rc<Prefixer>),
 }
 
 impl Stream<'_> {
@@ -88,6 +87,16 @@ impl Stream<'_> {
             Stream::Raw
         } else {
             Stream::Off
+        }
+    }
+
+    /// For a reader that outlives the borrow: the prefixer, or the stream
+    fn detach(self) -> (Option<Rc<Prefixer>>, Stream<'static>) {
+        match self {
+            Stream::Off => (None, Stream::Off),
+            Stream::Raw => (None, Stream::Raw),
+            Stream::Lines => (None, Stream::Lines),
+            Stream::Prefixed(prefixer) => (Some(Rc::clone(prefixer)), Stream::Off),
         }
     }
 }
@@ -821,11 +830,11 @@ impl TaskLauncher {
     /// `SeriallyRunningTasks`, or a lone command on a pty as
     /// `runSingleCommandWithPseudoTerminal` runs it
     async fn run_commands(
-        &self,
+        self: &Rc<Self>,
         task: TaskIdx,
         plan: &CommandsPlan,
         pty: bool,
-        handle: &SpawnedTask,
+        handle: &Rc<SpawnedTask>,
     ) -> anyhow::Result<RunOutcome> {
         let id = self.id(task);
         let lone_pty = pty && plan.commands.len() == 1;
@@ -836,10 +845,12 @@ impl TaskLauncher {
             self.append_warnings(&id, plan);
         }
         let pane = pane.map(|_| id.as_str());
-        let prefixer = plan
-            .prefix
-            .as_deref()
-            .map(|project| Prefixer::for_run_commands(project, self.config.color_supported));
+        let prefixer = plan.prefix.as_deref().map(|project| {
+            Rc::new(Prefixer::for_run_commands(
+                project,
+                self.config.color_supported,
+            ))
+        });
         // `runCommands` streams nothing itself when the output is prefixed
         let quiet = if prefixer.is_some() {
             Stream::Off
@@ -904,13 +915,13 @@ impl TaskLauncher {
 
     #[allow(clippy::too_many_arguments)]
     async fn run_command(
-        &self,
+        self: &Rc<Self>,
         id: &str,
         pane: Option<&str>,
         command: &str,
         plan: &CommandsPlan,
         stream: Stream<'_>,
-        handle: &SpawnedTask,
+        handle: &Rc<SpawnedTask>,
         output: &mut String,
     ) -> anyhow::Result<i32> {
         let spawn_start = profiler::start();
@@ -939,10 +950,10 @@ impl TaskLauncher {
     /// plan on a pty, or `forkProcessDirectOutputCapture` for one with an
     /// output path: the executor in its own Node, told what to run over IPC
     async fn run_fork(
-        &self,
+        self: &Rc<Self>,
         task: TaskIdx,
         plan: &ForkPlan,
-        handle: &SpawnedTask,
+        handle: &Rc<SpawnedTask>,
     ) -> anyhow::Result<RunOutcome> {
         let id = self.id(task);
         if plan.pty {
@@ -964,7 +975,7 @@ impl TaskLauncher {
         let prefixer = plan
             .prefix
             .as_deref()
-            .map(|project| Prefixer::for_fork(project, self.config.color_supported));
+            .map(|project| Rc::new(Prefixer::for_fork(project, self.config.color_supported)));
         let stream = match &prefixer {
             _ if !plan.stream_output => Stream::Off,
             Some(prefixer) => Stream::Prefixed(prefixer),
@@ -1095,15 +1106,15 @@ impl TaskLauncher {
     /// and the signal that ended it.
     #[allow(clippy::too_many_arguments)]
     async fn watch_child(
-        &self,
+        self: &Rc<Self>,
         id: &str,
         pane: Option<&str>,
         child: plain_child::PlainChild,
         ipc: Option<Ipc<'_>>,
         stream: Stream<'_>,
-        handle: &SpawnedTask,
+        handle: &Rc<SpawnedTask>,
         output: &mut String,
-        command: Option<&ParallelChild>,
+        command: Option<&Rc<ParallelChild>>,
     ) -> anyhow::Result<(i32, Option<i32>)> {
         let pid = child.pid;
         let _watched = handle.watch_pid(pid);
@@ -1129,6 +1140,8 @@ impl TaskLauncher {
         }
         self.task_process_started(id, pid).await?;
 
+        // A fork's result waits on its 'close' with no limit
+        let drains = ipc.is_none();
         let (mut messages, mut sending) = match ipc {
             Some(Ipc {
                 messages,
@@ -1156,11 +1169,13 @@ impl TaskLauncher {
         let mut signal = None;
         let drain = tokio::time::sleep(Duration::MAX);
         tokio::pin!(drain);
+        let mut draining = false;
+        let parallel = command.map(|c| &**c);
         while code.is_none() || stdout.open() || stderr.open() || messages_open(&messages) {
             tokio::select! {
                 biased;
-                text = stdout.read(), if stdout.open() => self.emit_child_output(pane, &text, false, stream, output, command, handle).await?,
-                text = stderr.read(), if stderr.open() => self.emit_child_output(pane, &text, true, stream, output, command, handle).await?,
+                text = stdout.read(), if stdout.open() => self.emit_child_output(pane, &text, false, stream, output, parallel, handle).await?,
+                text = stderr.read(), if stderr.open() => self.emit_child_output(pane, &text, true, stream, output, parallel, handle).await?,
                 message = async { messages.as_mut().unwrap().recv().await }, if messages_open(&messages) => {
                     // Re-emitted, as `NodeChildProcessWithNonDirectOutput` does
                     match message {
@@ -1188,34 +1203,66 @@ impl TaskLauncher {
                         command.exited(exited);
                     }
                     code = Some(exited);
-                    // A descendant can hold the pipes, or the channel, open
-                    drain.as_mut().reset(tokio::time::Instant::now() + DRAIN_AFTER_EXIT);
+                    if drains {
+                        drain.as_mut().reset(tokio::time::Instant::now() + DRAIN_AFTER_EXIT);
+                        draining = true;
+                    }
                 }
-                _ = &mut drain, if code.is_some() => break,
+                _ = &mut drain, if draining => {
+                    // A clean exit before the `readyWhen` text waits on 'close'
+                    if parallel.is_some_and(ParallelChild::awaits_ready_when) {
+                        draining = false;
+                    } else {
+                        break;
+                    }
+                }
             }
         }
-        // A descendant still holds a pipe: keep what arrived
-        self.emit_child_output(
-            pane,
-            &stdout.carry.flush(),
-            false,
-            stream,
-            output,
-            command,
-            handle,
-        )
-        .await?;
-        self.emit_child_output(
-            pane,
-            &stderr.carry.flush(),
-            true,
-            stream,
-            output,
-            command,
-            handle,
-        )
-        .await?;
+        if stdout.open() || stderr.open() {
+            self.read_on(pane, [stdout, stderr], stream, command, handle);
+        }
         Ok((code.unwrap_or(1), signal))
+    }
+
+    /// `RunningNodeProcess` keeps its listeners once its result settles: a
+    /// descendant still writing sees its output shown, not a closed pipe
+    fn read_on<R: AsyncRead + Unpin + 'static>(
+        self: &Rc<Self>,
+        pane: Option<&str>,
+        pipes: [Pipe<R>; 2],
+        stream: Stream<'_>,
+        command: Option<&Rc<ParallelChild>>,
+        handle: &Rc<SpawnedTask>,
+    ) {
+        let this = Rc::clone(self);
+        let pane = pane.map(str::to_string);
+        let (prefixer, stream) = stream.detach();
+        let command = command.cloned();
+        let handle = Rc::clone(handle);
+        self.spawn_task(async move {
+            let stream = prefixer.as_ref().map_or(stream, Stream::Prefixed);
+            let [mut stdout, mut stderr] = pipes;
+            let mut shown = String::new();
+            while stdout.open() || stderr.open() {
+                let (text, is_stderr) = tokio::select! {
+                    text = stdout.read(), if stdout.open() => (text, false),
+                    text = stderr.read(), if stderr.open() => (text, true),
+                };
+                shown.clear();
+                // Read on even so: a closed pipe would end the descendant
+                let _ = this
+                    .emit_child_output(
+                        pane.as_deref(),
+                        &text,
+                        is_stderr,
+                        stream,
+                        &mut shown,
+                        command.as_deref(),
+                        &handle,
+                    )
+                    .await;
+            }
+        });
     }
 
     /// A parallel command's output takes its style, then counts toward
@@ -1311,7 +1358,7 @@ impl TaskLauncher {
         id: &str,
         command: &str,
         plan: &CommandsPlan,
-        prefixer: Option<&Prefixer>,
+        prefixer: Option<&Rc<Prefixer>>,
         terminal: &mut Option<PseudoTerminal>,
         handle: &SpawnedTask,
         output: &mut String,
