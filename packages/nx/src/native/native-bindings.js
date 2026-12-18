@@ -850,6 +850,7 @@ module.exports.NxCache = nativeBinding.NxCache
 module.exports.NxConsolePreferences = nativeBinding.NxConsolePreferences
 module.exports.NxPluginCapabilities = nativeBinding.NxPluginCapabilities
 module.exports.NxTaskHistory = nativeBinding.NxTaskHistory
+module.exports.PluginCache = nativeBinding.PluginCache
 module.exports.ProcessMetricsCollector = nativeBinding.ProcessMetricsCollector
 module.exports.ReadinessProbe = nativeBinding.ReadinessProbe
 module.exports.RepoKeys = nativeBinding.RepoKeys

@@ -45,6 +45,8 @@ vi.mock('./read-tracing', async (importOriginal) => ({
 }));
 vi.mock('../../../utils/cache-directory', () => ({
   workspaceDataDirectory: dataDir,
+  workspaceDataDirectoryForWorkspace: () => dataDir,
+  sharedDataDirectory: () => dataDir,
 }));
 const root = vi.hoisted(() => ({ current: '/nonexistent-workspace' }));
 vi.mock('../../../utils/workspace-root', () => ({
@@ -62,6 +64,8 @@ vi.mock('../../../utils/workspace-context', () => ({
 }));
 
 import { hashFile } from '../../../hasher/file-hasher';
+import { PluginCache } from '../../../native';
+import { removeDbConnections } from '../../../utils/db-connection';
 import {
   CreateDependenciesCache,
   CreateMetadataCache,
@@ -71,6 +75,11 @@ import {
   readLoadTrace,
   startStamp,
 } from './evaluation-cache';
+
+afterAll(() => {
+  removeDbConnections();
+  rmSync(dataDir, { recursive: true, force: true });
+});
 
 const noEnv = { names: [], all: false };
 const reads = (files: string[], probes: string[] = []) => ({
@@ -503,56 +512,51 @@ describe('LoadResultCache', () => {
     delete process.env.LOAD_CACHE_TEST;
   });
 
-  // chmod does not stop root, so the write cannot be made to fail there.
-  it.skipIf(process.getuid?.() === 0)(
-    'should still answer when the stats it took on cannot be saved',
-    () => {
-      cache.store(result, reads([pluginFile]), later());
-      utimesSync(pluginFile, new Date(0), new Date(0));
-      const files = readdirSync(join(dataDir, 'plugin-evaluations')).map((f) =>
-        join(dataDir, 'plugin-evaluations', f)
-      );
-      try {
-        for (const file of files) chmodSync(file, 0o444);
-        chmodSync(join(dataDir, 'plugin-evaluations'), 0o555);
-
-        expect(cache.lookup()).toEqual(result);
-      } finally {
-        chmodSync(join(dataDir, 'plugin-evaluations'), 0o755);
-        for (const file of files) chmodSync(file, 0o644);
-      }
-    }
-  );
-
-  it('should reuse the result until a file read while loading changes', () => {
+  it('should still answer when the stats it took on cannot be saved', async () => {
     cache.store(result, reads([pluginFile]), later());
-    expect(cache.lookup()).toEqual(result);
+    utimesSync(pluginFile, new Date(0), new Date(0));
+    const markUsed = vi
+      .spyOn(PluginCache.prototype, 'markUsed')
+      .mockImplementation(() => {
+        throw new Error('database is locked');
+      });
+    try {
+      expect(await cache.lookup()).toEqual(result);
+      expect(markUsed).toHaveBeenCalled();
+    } finally {
+      markUsed.mockRestore();
+    }
+  });
+
+  it('should reuse the result until a file read while loading changes', async () => {
+    cache.store(result, reads([pluginFile]), later());
+    expect(await cache.lookup()).toEqual(result);
 
     writeFileSync(pluginFile, 'module.exports = { changed: true }');
-    expect(cache.lookup()).toBeNull();
+    expect(await cache.lookup()).toBeNull();
   });
 
-  it('should miss when a path probed while loading appears', () => {
+  it('should miss when a path probed while loading appears', async () => {
     const flag = join(dir, 'FLAG');
     cache.store(result, reads([pluginFile], [flag]), later());
-    expect(cache.lookup()).toEqual(result);
+    expect(await cache.lookup()).toEqual(result);
 
     writeFileSync(flag, '');
-    expect(cache.lookup()).toBeNull();
+    expect(await cache.lookup()).toBeNull();
   });
 
-  it('should miss when the NX_ environment changes', () => {
+  it('should miss when the NX_ environment changes', async () => {
     cache.store(result, reads([pluginFile]), later());
     process.env.NX_LOAD_TEST = '1';
-    expect(cache.lookup()).toBeNull();
+    expect(await cache.lookup()).toBeNull();
   });
 
-  it('should not store when a file changed while loading', () => {
+  it('should not store when a file changed while loading', async () => {
     cache.store(result, reads([pluginFile]), 0n);
-    expect(cache.lookup()).toBeNull();
+    expect(await cache.lookup()).toBeNull();
   });
 
-  it('should miss when a variable read while loading changes', () => {
+  it('should miss when a variable read while loading changes', async () => {
     process.env.LOAD_CACHE_TEST = 'a';
     cache.store(
       result,
@@ -562,26 +566,26 @@ describe('LoadResultCache', () => {
       },
       later()
     );
-    expect(cache.lookup()).toEqual(result);
+    expect(await cache.lookup()).toEqual(result);
 
     process.env.LOAD_CACHE_TEST = 'b';
-    expect(cache.lookup()).toBeNull();
+    expect(await cache.lookup()).toBeNull();
   });
 
-  it('should miss on any variable change when loading started a child', () => {
+  it('should miss on any variable change when loading started a child', async () => {
     cache.store(result, { ...reads([pluginFile]), spawned: true }, later());
-    expect(cache.lookup()).toEqual(result);
+    expect(await cache.lookup()).toEqual(result);
 
     process.env.LOAD_CACHE_TEST = 'changed';
-    expect(cache.lookup()).toBeNull();
+    expect(await cache.lookup()).toBeNull();
   });
 
-  it('should leave plugin cache files out', () => {
+  it('should leave plugin cache files out', async () => {
     const pluginCache = join(dataDir, 'load-plugin.hash');
     writeFileSync(pluginCache, '{}');
     cache.store(result, reads([pluginFile, pluginCache]), later());
     writeFileSync(pluginCache, '{"rewritten":true}');
-    expect(cache.lookup()).toEqual(result);
+    expect(await cache.lookup()).toEqual(result);
   });
 });
 
@@ -630,7 +634,6 @@ describe('CreateNodesCache', () => {
     delete process.env.TERM_SESSION_ID;
     delete process.env.GITHUB_REF;
   });
-  afterAll(() => rmSync(dataDir, { recursive: true, force: true }));
 
   // A call start the filesystem clock dates after `file`'s last change.
   const stampAfter = async (file: string) => {
@@ -1534,7 +1537,7 @@ describe('CreateNodesCache', () => {
       });
     });
 
-    it('should stop once the entry is forgotten', async () => {
+    it('should stop once the baseline is forgotten, while the entry still holds', async () => {
       await cache.store(
         configFiles,
         context,
@@ -1545,7 +1548,7 @@ describe('CreateNodesCache', () => {
       );
       cache.forget();
       expect(cache.canCarryForward()).toBe(false);
-      expect(await cache.lookup(configFiles, context)).toBeNull();
+      expect(await cache.lookup(configFiles, context)).toEqual(results);
     });
   });
 
@@ -1820,29 +1823,26 @@ describe('CreateNodesCache', () => {
 describe('stored results', () => {
   const context = { nxJsonConfiguration: {}, workspaceRoot: '/ws' };
   const later = () => BigInt(Date.now() + 60_000) * 1_000_000n;
-  const cacheDir = join(dataDir, 'plugin-evaluations');
+  const named = (name: string): any => [
+    ['plugin', 'a/config.js', { projects: { a: { name } } }],
+  ];
   let dir: string;
   let input: string;
   let cache: CreateNodesCache;
-  let before: Set<string>;
-  const added = () => readdirSync(cacheDir).filter((f) => !before.has(f));
-  const store = (nxJsonConfiguration: object = {}, results: any = []) =>
+  const store = (results: any = []) =>
     cache.store(
       ['a/config.js'],
-      { ...context, nxJsonConfiguration },
+      context,
       results,
       reads([input]),
       later(),
       true
     );
-  const indexFile = () => added().find((f) => !f.includes('-'))!;
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'stored-results-'));
     input = join(dir, 'input.txt');
     writeFileSync(input, 'a');
-    mkdirSync(cacheDir, { recursive: true });
-    before = new Set(readdirSync(cacheDir));
     cache = new CreateNodesCache(
       `plugin-${Math.random()}`,
       0,
@@ -1850,66 +1850,47 @@ describe('stored results', () => {
       'plugin.js'
     );
   });
-  afterEach(() => rmSync(dir, { recursive: true, force: true }));
-
-  it('should keep a result file for each entry it keeps', async () => {
-    for (const run of [1, 2, 3, 4, 5]) await store({ run });
-
-    expect(added()).toHaveLength(1 + 4);
+  afterEach(() => {
+    vi.restoreAllMocks();
+    rmSync(dir, { recursive: true, force: true });
   });
 
-  it('should miss when the result file of an entry is gone', async () => {
+  it('should keep the result of each version of an input', async () => {
+    await store(named('one'));
+    writeFileSync(input, 'b');
+    await store(named('two'));
+    expect(await cache.lookup(['a/config.js'], context)).toEqual(named('two'));
+
+    writeFileSync(input, 'a');
+    expect(await cache.lookup(['a/config.js'], context)).toEqual(named('one'));
+  });
+
+  it('should miss when an entry is evicted as it is read', async () => {
     expect(await store()).toBe(true);
-    for (const file of added().filter((f) => f.includes('-'))) {
-      rmSync(join(cacheDir, file));
-    }
+    vi.spyOn(PluginCache.prototype, 'result').mockReturnValue(null);
 
     expect(await cache.lookup(['a/config.js'], context)).toBeNull();
   });
 
-  it('should remove the result files when it forgets its entries', async () => {
-    expect(await store()).toBe(true);
-    cache.forget();
-
-    expect(added()).toEqual([]);
-  });
-
-  // chmod does not stop root, so an index write cannot be made to fail there.
-  it.skipIf(process.getuid?.() === 0)(
-    'should not pair an entry with a result stored for other inputs',
-    async () => {
-      const one = [
-        ['plugin', 'a/config.js', { projects: { a: { name: 'one' } } }],
-      ];
-      const two = [
-        ['plugin', 'a/config.js', { projects: { a: { name: 'two' } } }],
-      ];
-      await store({}, one);
-      const index = join(cacheDir, indexFile());
-      writeFileSync(input, 'b');
-      // The second store writes its result, then its index write fails.
-      chmodSync(index, 0o444);
-      try {
-        await expect(store({}, two)).rejects.toThrow();
-      } finally {
-        chmodSync(index, 0o644);
-      }
-      writeFileSync(input, 'a');
-
-      expect(await cache.lookup(['a/config.js'], context)).toEqual(one);
-    }
-  );
-
-  it('should remove result files its index does not name', async () => {
+  it('should run the plugin uncached when the database fails', async () => {
     await store();
-    const orphan = join(
-      cacheDir,
-      `${indexFile().slice(0, -'.json'.length)}-orphan.json`
-    );
-    writeFileSync(orphan, '{}');
-    await store({ run: 2 });
+    const fail = () => {
+      throw new Error('database disk image is malformed');
+    };
+    for (const method of [
+      'candidates',
+      'baseline',
+      'store',
+      'forgetBaseline',
+    ] as const) {
+      vi.spyOn(PluginCache.prototype, method).mockImplementation(fail);
+    }
 
-    expect(existsSync(orphan)).toBe(false);
+    expect(await cache.lookup(['a/config.js'], context)).toBeNull();
+    expect(cache.hasEntry()).toBe(false);
+    expect(cache.canCarryForward()).toBe(false);
+    expect(await store()).toBe(false);
+    expect(() => cache.forget()).not.toThrow();
   });
 });
 
@@ -2276,9 +2257,6 @@ describe('CreateDependenciesCache', () => {
     });
 
     it('should not store over an earlier entry whose result is gone', async () => {
-      const cacheDir = join(dataDir, 'plugin-evaluations');
-      mkdirSync(cacheDir, { recursive: true });
-      const before = new Set(readdirSync(cacheDir));
       const a = write('a/index.ts', 'import "b";');
       const b = write('b/index.ts', 'import "c";');
       await cache.store(
@@ -2289,12 +2267,8 @@ describe('CreateDependenciesCache', () => {
         true,
         ['filesToProcess']
       );
-      // Another process swept the result the index still names.
-      for (const file of readdirSync(cacheDir)) {
-        if (!before.has(file) && file.includes('-')) {
-          rmSync(join(cacheDir, file));
-        }
-      }
+      // The result was evicted after the baseline was read.
+      vi.spyOn(PluginCache.prototype, 'result').mockReturnValueOnce(null);
       writeFileSync(a.path, 'import "d";');
       const editedA = { file: 'a/index.ts', hash: hashFile(a.path)! };
 
@@ -2343,10 +2317,8 @@ describe('CreateDependenciesCache', () => {
       expect(await cache.lookup(context)).toEqual(dependencies);
     });
 
-    it('should keep what it processed out of the index', async () => {
-      const cacheDir = join(dataDir, 'plugin-evaluations');
-      mkdirSync(cacheDir, { recursive: true });
-      const before = new Set(readdirSync(cacheDir));
+    it('should keep what it processed out of the record', async () => {
+      const store = vi.spyOn(PluginCache.prototype, 'store');
       const a = write('a/index.ts', 'import "b";');
       await cache.store(
         contextOf([a.data], [a.data]),
@@ -2357,12 +2329,10 @@ describe('CreateDependenciesCache', () => {
         ['filesToProcess']
       );
 
-      const index = readdirSync(cacheDir).find(
-        (f) => !before.has(f) && !f.includes('-')
-      )!;
-      expect(readFileSync(join(cacheDir, index), 'utf8')).not.toContain(
-        'a/index.ts'
-      );
+      const { header, record, result } = store.mock.lastCall![0];
+      store.mockRestore();
+      expect(result).toContain('a/index.ts');
+      expect(header + record).not.toContain('a/index.ts');
     });
 
     it('should not store when a file changed after Nx hashed it', async () => {
@@ -2398,26 +2368,6 @@ describe('CreateDependenciesCache', () => {
     await store([]);
     await store([file('a/index.ts', '2')]);
     expect(await cache.lookup(contextWith(files, []))).toEqual(dependencies);
-  });
-
-  it('should keep only the four newest entries', async () => {
-    const files = [file('a/index.ts')];
-    for (const hash of ['1', '2', '3', '4', '5']) {
-      await cache.store(
-        contextWith(files, [file('a/index.ts', hash)]),
-        dependencies,
-        reads([input]),
-        later(),
-        true,
-        ['filesToProcess']
-      );
-    }
-    expect(
-      await cache.lookup(contextWith(files, [file('a/index.ts', '1')]))
-    ).toBeNull();
-    expect(
-      await cache.lookup(contextWith(files, [file('a/index.ts', '2')]))
-    ).toEqual(dependencies);
   });
 
   it('should miss when the createNodes entry it replayed from changes', async () => {
@@ -2751,9 +2701,7 @@ describe('portable entries', () => {
   it('should store workspace paths relative to the workspace', async () => {
     root.current = dir;
     writeFileSync(join(dir, 'config.js'), 'one');
-    const cacheDir = join(dataDir, 'plugin-evaluations');
-    mkdirSync(cacheDir, { recursive: true });
-    const before = new Set(readdirSync(cacheDir));
+    const store = vi.spyOn(PluginCache.prototype, 'store');
     const name = `plugin-${Math.random()}`;
     await new CreateNodesCache(name, 0, 'plugin', 'plugin.js').store(
       ['config.js'],
@@ -2764,15 +2712,13 @@ describe('portable entries', () => {
       true
     );
 
-    // The index is the new file without a result id in its name.
-    const [index] = readdirSync(cacheDir).filter(
-      (f) => !before.has(f) && f.endsWith('.json') && !f.includes('-')
-    );
-    const stored = readFileSync(join(cacheDir, index), 'utf8');
-    expect(JSON.parse(stored).entries[0].inputs.map(([path]) => path)).toEqual([
+    const { workspaceRoot, ...shared } = store.mock.lastCall![0];
+    store.mockRestore();
+    expect(workspaceRoot).toBe(dir);
+    expect(JSON.parse(shared.record).inputs.map(([path]) => path)).toEqual([
       'config.js',
     ]);
-    expect(stored).not.toContain(dir);
+    expect(JSON.stringify(shared)).not.toContain(dir);
   });
 
   it('should rerun when a package outside the workspace changes within a version', async () => {
@@ -2802,6 +2748,132 @@ describe('portable entries', () => {
     // A patch-package edit keeps the version.
     writeFileSync(join(pkg, 'index.js'), 'patched');
     expect(await cache.lookup([], context)).toBeNull();
+  });
+});
+
+describe('checkouts of one workspace', () => {
+  const later = () => BigInt(Date.now() + 60_000) * 1_000_000n;
+  const context = { nxJsonConfiguration: {}, workspaceRoot: '/ignored' };
+  const named = (name: string): any => [
+    ['plugin', 'config.js', { projects: { a: { name } } }],
+  ];
+  let dir: string;
+  let plugin: string;
+
+  // Each call works in `checkout`, as its own nx process would.
+  const inCheckout = <T>(
+    checkout: string,
+    use: (cache: CreateNodesCache) => T
+  ): T => {
+    root.current = join(dir, checkout);
+    return use(new CreateNodesCache(plugin, 0, 'plugin', 'plugin.js'));
+  };
+  const store = (checkout: string, content: string, { env = noEnv } = {}) =>
+    inCheckout(checkout, (cache) => {
+      const config = join(root.current, 'config.js');
+      writeFileSync(config, content);
+      return cache.store(
+        ['config.js'],
+        context,
+        named(content),
+        { ...reads([config]), env },
+        later(),
+        true
+      );
+    });
+  const lookup = (checkout: string) =>
+    inCheckout(checkout, (cache) => cache.lookup(['config.js'], context));
+  const canCarryForward = (checkout: string) =>
+    inCheckout(checkout, (cache) => cache.canCarryForward());
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'checkouts-'));
+    plugin = `plugin-${Math.random()}`;
+    for (const checkout of ['one', 'two', 'one-more']) {
+      mkdirSync(join(dir, checkout));
+      writeFileSync(join(dir, checkout, 'config.js'), 'same');
+    }
+  });
+  afterEach(() => {
+    root.current = '/nonexistent-workspace';
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('should reuse a result another checkout stored', async () => {
+    await store('one', 'same');
+
+    expect(await lookup('two')).toEqual(named('same'));
+  });
+
+  it('should each keep the result for their own version of a file', async () => {
+    await store('one', 'main');
+    await store('two', 'branch');
+
+    expect(await lookup('one')).toEqual(named('main'));
+    expect(await lookup('two')).toEqual(named('branch'));
+  });
+
+  it('should each keep their own stats of a shared entry', async () => {
+    await store('one', 'same');
+    for (const checkout of ['one', 'two']) {
+      utimesSync(join(dir, checkout, 'config.js'), new Date(0), new Date(0));
+      await lookup(checkout);
+    }
+
+    vi.mocked(hashFile).mockClear();
+    await lookup('one');
+    await lookup('two');
+    expect(hashFile).not.toHaveBeenCalled();
+  });
+
+  it('should hash a file once, however many entries it is compared with', async () => {
+    await store('one', 'first');
+    await store('one', 'second');
+    await store('one', 'third');
+
+    vi.mocked(hashFile).mockClear();
+    expect(await lookup('two')).toBeNull();
+    expect(hashFile).toHaveBeenCalledTimes(1);
+  });
+
+  it("should not carry another checkout's inputs forward", async () => {
+    await store('one', 'same');
+    await lookup('two');
+
+    expect(canCarryForward('one')).toBe(true);
+    expect(canCarryForward('two')).toBe(false);
+  });
+
+  it("should leave another checkout's baseline when one forgets its own", async () => {
+    await store('one', 'same');
+    await store('two', 'same');
+    inCheckout('two', (cache) => cache.forget());
+
+    expect(canCarryForward('one')).toBe(true);
+    expect(canCarryForward('two')).toBe(false);
+    expect(await lookup('two')).toEqual(named('same'));
+  });
+
+  it('should reuse a result when a variable names a path in each checkout', async () => {
+    const env = { names: ['EVAL_CACHE_READ'], all: false };
+    const setEnv = (checkout: string) => {
+      vi.stubEnv('NX_CHECKOUT_TEST', `key|${join(dir, checkout)}`);
+      vi.stubEnv('EVAL_CACHE_READ', join(dir, checkout, 'sub'));
+    };
+    setEnv('one');
+    await store('one', 'same', { env });
+    setEnv('two');
+
+    expect(await lookup('two')).toEqual(named('same'));
+  });
+
+  it('should miss when a variable names another directory that starts the same', async () => {
+    vi.stubEnv('NX_CHECKOUT_TEST', join(dir, 'one'));
+    await store('one', 'same');
+    vi.stubEnv('NX_CHECKOUT_TEST', join(dir, 'one-more'));
+
+    expect(await lookup('one')).toBeNull();
   });
 });
 

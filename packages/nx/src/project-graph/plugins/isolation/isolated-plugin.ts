@@ -227,7 +227,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
         pluginPath,
         root
       );
-      const known = declared ?? instance.loadCache.lookup();
+      const known = declared ?? (await instance.loadCache.lookup());
       if (known) {
         instance.expectedHooks = {
           hooks: describeHooks(known),

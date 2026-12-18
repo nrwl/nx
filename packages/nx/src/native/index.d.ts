@@ -306,6 +306,24 @@ export declare class NxTaskHistory {
   getEstimatedTaskTimings(targets: Array<TaskTarget>): Record<string, number>
 }
 
+export declare class PluginCache {
+  constructor(db: ExternalObject<NxDbConnection>)
+  /**
+   * The slot's entries `workspace_root` may use: those it has used first,
+   * then the most recently used.
+   */
+  candidates(slot: string, workspaceRoot: string): Array<PluginCacheCandidate>
+  record(id: string, workspaceRoot: string): PluginCacheRecord | null
+  result(id: string): string | null
+  /** Notes that `workspace_root` used the entry, with the stats it took on. */
+  markUsed(id: string, workspaceRoot: string, stats?: string | undefined | null): void
+  baseline(slot: string, workspaceRoot: string): PluginCacheBaseline | null
+  /** Stores an entry and makes it the checkout's baseline. */
+  store(entry: NewPluginCacheEntry): void
+  /** Drops the checkout's baseline. The slot's entries still hold. */
+  forgetBaseline(slot: string, workspaceRoot: string): void
+}
+
 /**
  * High-performance metrics collector for Nx tasks
  * Thread-safe and designed for minimal overhead
@@ -1483,6 +1501,20 @@ export interface NativeHashTasksRequest {
   ultracacheConfigurationsVersion?: UltracacheConfigurationVersion
 }
 
+export interface NewPluginCacheEntry {
+  id: string
+  slot: string
+  key: string
+  /** The only checkout the result holds in, when it names that checkout. */
+  onlyRoot?: string
+  header: string
+  record: string
+  result: string
+  workspaceRoot: string
+  stats: string
+  pluginCaches: string
+}
+
 export interface NxConsoleStatusResponse {
   shouldPrompt: boolean
 }
@@ -1547,6 +1579,29 @@ export interface PerformanceSummaryPayload {
    * remote-cache CTA); empty when none apply.
    */
   links: Array<Link>
+}
+
+/** The entry a checkout's plugin cache files were last left by. */
+export interface PluginCacheBaseline {
+  id: string
+  key: string
+  header: string
+  record: string
+  stats?: string
+  pluginCaches: string
+}
+
+/** What decides whether an entry is worth checking against the disk. */
+export interface PluginCacheCandidate {
+  id: string
+  key: string
+  header: string
+}
+
+export interface PluginCacheRecord {
+  record: string
+  /** The stats `workspace_root` saw, or `null` when it never used the entry. */
+  stats?: string
 }
 
 /** The globs that decide which files a plugin's `createNodes` receives. */

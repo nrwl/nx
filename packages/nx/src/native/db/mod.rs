@@ -1,5 +1,6 @@
 pub mod connection;
 pub(crate) mod initialize;
+pub mod plugin_cache;
 pub mod repo_keys;
 
 use crate::native::machine_id::get_machine_id;
