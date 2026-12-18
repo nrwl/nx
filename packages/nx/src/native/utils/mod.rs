@@ -6,12 +6,14 @@ pub mod native_experiment;
 mod normalize_trait;
 pub mod owned_dir;
 pub mod path;
+mod process_id;
 pub mod socket_path;
 pub mod time;
 
 pub use find_matching_projects::*;
 pub use get_mod_time::*;
 pub use normalize_trait::Normalize;
+pub use process_id::process_id;
 
 pub mod ai;
 #[cfg_attr(not(target_arch = "wasm32"), path = "atomics/default.rs")]

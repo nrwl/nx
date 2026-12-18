@@ -207,7 +207,7 @@ fn sweep_orphaned_staging_files(cache_dir: &Path) {
 fn staging_path(archive_path: &Path) -> PathBuf {
     archive_path.with_extension(format!(
         "nxt.{}.{:016x}.tmp",
-        std::process::id(),
+        crate::native::utils::process_id(),
         rand::random::<u64>()
     ))
 }

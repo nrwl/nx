@@ -368,7 +368,7 @@ fn short_hash(parts: &[&str], length: usize) -> String {
 }
 
 fn daemon_socket_dir_name(root: &Path, workspace_root: &str) -> PathBuf {
-    let pid = std::process::id().to_string();
+    let pid = super::process_id().to_string();
     root.join(short_hash(&[&workspace_root.to_lowercase(), &pid], 20))
 }
 
