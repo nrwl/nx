@@ -49,7 +49,7 @@ pub enum ProducerWait {
         message: String,
         invalid_ready_when: bool,
         /// The wait for a row an owner elsewhere settles
-        row_wait: ReadyWait,
+        elsewhere_wait: ReadyWait,
     },
 }
 
@@ -388,7 +388,7 @@ impl TaskLauncher {
         let invalid = |message: String, invalid_ready_when: bool| ProducerWait::Invalid {
             message,
             invalid_ready_when,
-            row_wait: ReadyWait {
+            elsewhere_wait: ReadyWait {
                 timeout: Duration::from_millis(DEFAULT_READY_TIMEOUT.into()),
                 timeout_message: ready_when::timeout_message(id, DEFAULT_READY_TIMEOUT, "invalid"),
             },

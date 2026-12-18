@@ -44,7 +44,7 @@ use super::output::{self, Entry};
 use super::task_reads::{self, TaskReads};
 use super::{
     BatchGraph, LivePids, Orchestrator, OrchestratorConfig, OutputsDaemon, ProcessEnv,
-    ReadyWhenInputs, RemoteCache, RemoteCacheSource, TaskRows, kill_live_pids,
+    ReadyWhenInputs, RemoteCache, RemoteCacheSource, RunningTasks, kill_live_pids,
 };
 use crate::native::tasks::graph::{IndexedTaskGraph, PerTask};
 use crate::native::tasks::hashing::task_hashing::{DaemonHasher, NativeHasher, TaskHashing};
@@ -642,7 +642,7 @@ type Job = Box<dyn FnOnce(Rc<Orchestrator>) -> LocalBoxFuture<'static, ()> + Sen
 pub struct TaskOrchestrator {
     jobs: Option<mpsc::UnboundedSender<Job>>,
     /// For the JS thread's own reads and releases of the checkout's rows
-    rows: RunningTasksService,
+    running_tasks: RunningTasksService,
     /// The run's continuous tasks, whose rows a signal releases
     continuous_ids: Vec<String>,
     live_pids: LivePids,
@@ -758,7 +758,7 @@ impl TaskOrchestrator {
         let cwd = std::env::current_dir()?;
         // The checkout's own, as `getLocalDbConnection`, and the shared one, as `getDbConnection`
         let db = db_connection(options.workspace_data_directory.into())?;
-        let js_rows = RunningTasksService::new(&External::new(Arc::clone(&db)))
+        let js_running_tasks = RunningTasksService::new(&External::new(Arc::clone(&db)))
             .map_err(|e| Error::from_reason(e.to_string()))?;
         let history_db = db_connection(options.shared_workspace_data_directory.into())?;
         let profile_file = std::env::var("NX_PROFILE")
@@ -1066,9 +1066,12 @@ impl TaskOrchestrator {
                         invocation_ancestor_pids,
                     )
                     .ok();
-                    let rows = RunningTasksService::new(&External::new(db))
-                        .ok()
-                        .map(|rows| Box::new(RefCell::new(rows)) as Box<dyn TaskRows>);
+                    let running_tasks =
+                        RunningTasksService::new(&External::new(db))
+                            .ok()
+                            .map(|running_tasks| {
+                                Box::new(RefCell::new(running_tasks)) as Box<dyn RunningTasks>
+                            });
                     let host: Rc<dyn Host> = Rc::new(TsfnHost {
                         call: host,
                         colors: config.color_supported,
@@ -1092,7 +1095,7 @@ impl TaskOrchestrator {
                         project_graph,
                         statics,
                         tracker,
-                        rows,
+                        running_tasks,
                         task_history,
                         cache,
                         Some(Box::new(|| {
@@ -1111,7 +1114,7 @@ impl TaskOrchestrator {
 
         Ok(Self {
             jobs: Some(jobs_tx),
-            rows: js_rows,
+            running_tasks: js_running_tasks,
             continuous_ids,
             live_pids,
             life_cycles,
@@ -1385,14 +1388,14 @@ impl TaskOrchestrator {
     /// Which of `ids` some Nx process runs
     #[napi]
     pub fn running_tasks(&self, ids: Vec<String>) -> anyhow::Result<Vec<String>> {
-        self.rows.get_running_tasks(ids)
+        self.running_tasks.get_running_tasks(ids)
     }
 
     /// Removes this process's claims on the run's continuous tasks' rows
     #[napi]
     pub fn release_continuous_rows(&self) -> anyhow::Result<()> {
         for id in &self.continuous_ids {
-            self.rows.remove_running_task(id.clone())?;
+            self.running_tasks.remove_running_task(id.clone())?;
         }
         Ok(())
     }
