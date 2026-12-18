@@ -4,19 +4,9 @@
  */
 
 /**
- * @category Tree
- */
-export type { FileChange, Tree } from './generators/tree';
-
-/**
  * @category Workspace
  */
 export type {
-  ProjectConfiguration,
-  ProjectsConfigurations,
-  ProjectType,
-  TargetConfiguration,
-  TargetDependencyConfig,
   Workspace,
   WorkspaceJsonConfiguration,
 } from './config/workspace-json-project-json';
@@ -43,68 +33,7 @@ export type {
 
 export { workspaceLayout } from './config/configuration';
 
-export type * from './project-graph/plugins/public-api';
-
-export {
-  AggregateCreateNodesError,
-  StaleProjectGraphCacheError,
-} from './project-graph/error-types';
-
-export { createNodesFromFiles } from './project-graph/plugins';
-
-/**
- * @category Tasks
- */
-export type { Task, TaskGraph, TaskGraphEdge } from './config/task-graph';
-
-/**
- * @category Tasks
- */
-export type { TaskResult, TaskResults } from './tasks-runner/life-cycle';
-
-/**
- * @category Workspace
- */
-export type {
-  ExpandedPluginConfiguration,
-  ImplicitDependencyEntry,
-  ImplicitJsonSubsetDependency,
-  NxAffectedConfig,
-  NxConformanceConfiguration,
-  NxOwnersConfiguration,
-  NxJsonConfiguration,
-  PluginConfiguration,
-  TargetDefaults,
-  TargetDefaultEntry,
-  TargetDefaultValue,
-  TargetDefaultArrayEntry,
-  TargetDefaultFilter,
-} from './config/nx-json';
-
-/**
- * @category Logger
- */
-export { logger } from './utils/logger';
-
-/**
- * @category Utils
- */
-export { output } from './utils/output';
-
-/**
- * @category Package Manager
- */
-export type { PackageManager } from './utils/package-manager';
-
-/**
- * @category Package Manager
- */
-export {
-  detectPackageManager,
-  getPackageManagerCommand,
-  getPackageManagerVersion,
-  isWorkspacesEnabled,
-} from './utils/package-manager';
+export type { Optional } from './project-graph/plugins/public-api';
 
 /**
  * @category Package Manager
@@ -123,97 +52,21 @@ export { runExecutor } from './command-line/run/run';
 /**
  * @category Generators
  */
-export {
-  addProjectConfiguration,
-  getProjects,
-  readProjectConfiguration,
-  removeProjectConfiguration,
-  updateProjectConfiguration,
-} from './generators/utils/project-configuration';
-
-/**
- * @category Generators
- */
 export { glob, globAsync } from './generators/utils/glob';
 
 /**
  * @category Generators
  */
 export {
+  addProjectConfiguration,
+  getProjects,
   readNxJson,
+  readProjectConfiguration,
+  removeProjectConfiguration,
   updateNxJson,
+  updateProjectConfiguration,
 } from './generators/utils/project-configuration';
 
-/**
- * @category Project Graph
- */
-export type {
-  FileData,
-  FileMap,
-  ProjectFileMap,
-  ProjectGraph,
-  ProjectGraphDependency,
-  ProjectGraphExternalNode,
-  ProjectGraphProjectNode,
-} from './config/project-graph';
-
-export type { GraphJson } from './command-line/graph/graph';
-
-/**
- * @category Project Graph
- */
-export { DependencyType } from './config/project-graph';
-
-/**
- * @category Project Graph
- */
-export {
-  DynamicDependency,
-  ImplicitDependency,
-  RawProjectGraphDependency,
-  StaticDependency,
-  validateDependency,
-} from './project-graph/project-graph-builder';
-
-/**
- * @category Generators
- */
-export { readJson, updateJson, writeJson } from './generators/utils/json';
-
-/**
- * @category Utils
- */
-export { parseJson, serializeJson, stripJsonComments } from './utils/json';
-
-/**
- * @category Utils
- */
-export type { JsonParseOptions, JsonSerializeOptions } from './utils/json';
-
-/**
- * @category Utils
- */
-export { readJsonFile, writeJsonFile } from './utils/fileutils';
-
-/**
- * @category Utils
- */
-export { stripIndents } from './utils/strip-indents';
-
-/**
- * @category Utils
- */
-export { joinPathFragments, normalizePath } from './utils/path';
-
-/**
- * @category Utils
- */
-export { workspaceRoot } from './utils/workspace-root';
-
-/**
- * @category Utils
- */
-export { reverse } from './project-graph/operators';
 /**
  * @category Utils
  */
@@ -222,6 +75,13 @@ export {
   readCachedProjectGraph,
   readProjectsConfigurationFromProjectGraph,
 } from './project-graph/project-graph';
+
+/**
+ * @category Utils
+ */
+export { createProjectFileMapUsingProjectGraph } from './project-graph/file-map-utils';
+
+export { isDaemonEnabled } from './daemon/client';
 
 /**
  * @category Utils
@@ -236,24 +96,7 @@ export {
   DefaultTasksRunnerOptions,
   RemoteCache,
 } from './tasks-runner/default-tasks-runner';
-
-/**
- * @category Utils
- */
-export { hashArray } from './hasher/file-hasher';
 export { Hash, Hasher, TaskHasher } from './hasher/task-hasher';
-
-/**
- * @category Utils
- */
-export { cacheDir } from './utils/cache-directory';
-
-/**
- * @category Utils
- */
-export { createProjectFileMapUsingProjectGraph } from './project-graph/file-map-utils';
-
-export { isDaemonEnabled } from './daemon/client';
 
 /**
  * @category Utils
@@ -262,3 +105,7 @@ export {
   getReadyUrl,
   emitReadySignal,
 } from './tasks-runner/readiness/ready-signal';
+
+export * from './devkit-exports/common';
+export * from './devkit-exports/create-dependencies';
+export * from './devkit-exports/create-nodes';

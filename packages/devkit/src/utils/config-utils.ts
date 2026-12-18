@@ -1,14 +1,14 @@
 import { existsSync, readdirSync } from 'fs';
 import { pathToFileURL } from 'node:url';
 import { types } from 'node:util';
-import { workspaceRoot } from 'nx/src/devkit-exports';
+import { workspaceRoot } from '../nx/devkit-exports/common';
 import {
   forceRegisterEsmLoader,
   isRequireInEsmScopeError,
   isTsEsmNamedExportLinkageError,
   loadTsFile,
   registerTsProject,
-} from 'nx/src/devkit-internals';
+} from '../nx/devkit-internals/typescript';
 import { dirname, extname, join, sep } from 'path';
 import { createRequire } from 'node:module';
 
