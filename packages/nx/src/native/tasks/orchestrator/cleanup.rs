@@ -27,7 +27,7 @@ impl Orchestrator {
             Some(cleanup) => cleanup,
             None => {
                 let this = Rc::clone(self);
-                let cleanup = self.shared(async move {
+                let cleanup = self.background.shared(async move {
                     this.perform_cleanup().await.map_err(|e| format!("{:#}", e))
                 });
                 *self.cleanup.borrow_mut() = Some(cleanup.clone());

@@ -182,7 +182,7 @@ impl Orchestrator {
                 let this = Rc::clone(self);
                 let message = e.message().to_string();
                 let task_id = id.clone();
-                let completion = self.shared(async move {
+                let completion = self.background.shared(async move {
                     let _failing = failing;
                     let _ = this
                         .complete(
@@ -324,7 +324,7 @@ impl Orchestrator {
         };
         let handle = Rc::clone(handle);
         let this = Rc::clone(self);
-        let run = self.shared(async move {
+        let run = self.background.shared(async move {
             let id = this.id(task);
             // As JS probes once `runTask` resolves, so its clock skips the start
             tokio::select! {

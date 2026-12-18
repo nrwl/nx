@@ -1,12 +1,13 @@
 /// The target of the orchestrator's own logs
 pub const LOG_TARGET: &str = module_path!();
 
+mod background;
 mod batch;
 mod caching;
 mod cleanup;
 mod command_planning;
-mod completion;
 mod continuous;
+mod discrete;
 mod groups;
 mod hash_tasks;
 pub mod host;
@@ -50,6 +51,7 @@ use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate};
 use crate::native::tasks::types::Task;
 use crate::native::workspace::outputs_tracking::{OutputFile, TaskOutputs};
 use anyhow::anyhow;
+use background::{AWAITED_PANIC, BackgroundJobs, panic_message};
 use batch::Batches;
 use caching::*;
 pub use caching::{

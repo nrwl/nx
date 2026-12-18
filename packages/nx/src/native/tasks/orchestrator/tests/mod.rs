@@ -2118,7 +2118,7 @@ fn stop_a_server_around_its_probe(in_flight: bool) {
         *stop.borrow_mut() = Some(Box::new(move || {
             if in_flight {
                 let this = Rc::clone(&stopping);
-                *spawned.borrow_mut() = Some(stopping.spawn_task(async move {
+                *spawned.borrow_mut() = Some(stopping.background.spawn(async move {
                     this.request_stop();
                     this.cleanup().await.unwrap();
                 }));
@@ -2128,7 +2128,9 @@ fn stop_a_server_around_its_probe(in_flight: bool) {
         }));
         let this = Rc::clone(&o);
         // As napi's `run` cleans up on a stop while the loops still run
-        let loops = o.spawn_task(async move { this.run_loops(1, 1).await });
+        let loops = o
+            .background
+            .spawn(async move { this.run_loops(1, 1).await });
         logged(&host, "writeTaskOutput ").await;
         let spawned = cleanup.borrow_mut().take();
         match spawned {
@@ -2400,15 +2402,15 @@ fn a_shared_task_s_panic_comes_before_its_awaiters() {
         false,
     );
     block_on(async {
-        let shared = o.shared(async { panic!("boom") });
-        o.spawn_task(shared.clone());
-        o.spawn_task(shared);
+        let shared = o.background.shared(async { panic!("boom") });
+        o.background.spawn(shared.clone());
+        o.background.spawn(shared);
         tokio::time::timeout(Duration::from_secs(5), o.stopped())
             .await
             .unwrap();
-        o.reap_tasks();
+        o.background.reap();
     });
-    assert_eq!(o.panic.borrow().as_deref(), Some("boom"));
+    assert_eq!(o.background.panic().as_deref(), Some("boom"));
 }
 
 #[test]
@@ -2423,12 +2425,13 @@ fn a_job_reports_the_panic_of_a_task_it_awaited() {
         false,
     );
     let message = block_on(async {
-        let shared = o.shared(async { panic!("boom") });
+        let shared = o.background.shared(async { panic!("boom") });
         let awaited = tokio::task::spawn_local(shared).await.unwrap_err();
-        o.job_panicked(super::panic_message(&*awaited.into_panic()))
+        o.background
+            .job_panicked(super::panic_message(&*awaited.into_panic()))
     });
     assert_eq!(message, "boom");
-    assert_eq!(o.panic.borrow().as_deref(), Some("boom"));
+    assert_eq!(o.background.panic().as_deref(), Some("boom"));
     assert!(o.stop_requested());
 }
 
@@ -2443,12 +2446,12 @@ fn a_job_s_own_panic_is_recorded() {
         1,
         false,
     );
-    assert_eq!(o.job_panicked("in the job".into()), "in the job");
-    assert_eq!(o.panic.borrow().as_deref(), Some("in the job"));
+    assert_eq!(o.background.job_panicked("in the job".into()), "in the job");
+    assert_eq!(o.background.panic().as_deref(), Some("in the job"));
     assert!(o.stop_requested());
     // A later job reports its own panic; `run()` keeps the first
-    assert_eq!(o.job_panicked("in another".into()), "in another");
-    assert_eq!(o.panic.borrow().as_deref(), Some("in the job"));
+    assert_eq!(o.background.job_panicked("in another".into()), "in another");
+    assert_eq!(o.background.panic().as_deref(), Some("in the job"));
 }
 
 #[test]
@@ -2463,10 +2466,10 @@ fn a_panic_outside_a_run_requests_a_stop() {
         false,
     );
     block_on(async {
-        o.spawn_task(async { panic!("after the run") });
+        o.background.spawn(async { panic!("after the run") });
         tokio::time::timeout(Duration::from_secs(5), o.stopped())
             .await
             .unwrap();
     });
-    assert_eq!(o.panic.borrow().as_deref(), Some("after the run"));
+    assert_eq!(o.background.panic().as_deref(), Some("after the run"));
 }

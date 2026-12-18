@@ -849,6 +849,78 @@ impl Orchestrator {
             })
             .collect()
     }
+
+    /// `finishPut`, but its JS upload: each outputs notice, then the warnings
+    /// for outputs below a link
+    pub(super) async fn finish_puts(&self, cached: &[CachedTask]) -> anyhow::Result<()> {
+        let notices = cached.iter().map(|c| {
+            self.host.task_outputs(TaskOutputsUpdate {
+                task_id: c.task_id.clone(),
+                outputs: c.expanded_outputs.clone(),
+            })
+        });
+        join_all(notices)
+            .await
+            .into_iter()
+            .collect::<anyhow::Result<Vec<()>>>()?;
+        for c in cached {
+            if !c.outputs_below_a_link.is_empty() {
+                let outputs: Vec<String> = c
+                    .outputs_below_a_link
+                    .iter()
+                    .map(|o| format!("- {o}"))
+                    .collect();
+                tracing::warn!(
+                    "Not caching {}\n\nThese outputs are inside a symlinked directory, so they cannot be cached:\n{}",
+                    c.task_id,
+                    outputs.join("\n")
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Leaves each run task's output at its terminal output path, written
+    /// once, and records its size
+    pub(super) async fn persist_terminal_outputs(
+        &self,
+        results: &[TaskResult],
+        cached: &[CachedTask],
+    ) -> anyhow::Result<()> {
+        let mut writes = vec![];
+        let mut records = vec![];
+        let cached: HashSet<&str> = cached.iter().map(|c| c.task_id.as_str()).collect();
+        {
+            for r in results {
+                let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+                // A task that failed before it was hashed has no path to write to
+                let (Some(output), Some(hash)) = (&r.terminal_output, self.hashes.get(t)) else {
+                    continue;
+                };
+                if r.status == TaskStatus::Skipped
+                    || r.status.is_cache_hit()
+                    || cached.contains(r.task_id.as_str())
+                {
+                    continue;
+                }
+                if self.cache_state.persist(t) {
+                    writes.push((hash.clone(), output.clone()));
+                }
+                records.push((hash, output.len() as u64));
+            }
+        }
+        if records.is_empty() {
+            return Ok(());
+        }
+        let cache = Arc::clone(&self.cache);
+        blocking(move || {
+            for (hash, output) in writes {
+                cache.write_terminal_output(&hash, &output)?;
+            }
+            cache.record_terminal_outputs(records)
+        })
+        .await
+    }
 }
 
 const REJECT_UNKNOWN_LOCAL_CACHE: &str = "NX_REJECT_UNKNOWN_LOCAL_CACHE=0 is not supported with the new database cache. Read more at https://nx.dev/deprecated/legacy-cache#nxrejectunknownlocalcache.";

@@ -1,5 +1,5 @@
-//! Port of `TaskOrchestrator`'s run loop. Method names follow the JS ones so
-//! the two can be read side by side.
+//! Port of `TaskOrchestrator`: its run loop, and each task's pre- and post-run
+//! steps. Method names follow the JS ones so the two can be read side by side.
 //!
 //! Runs on one thread, cooperatively: state only changes between awaits, as in
 //! the JS event loop, so the JS invariants about what can interleave hold here.
@@ -48,23 +48,7 @@ pub struct Orchestrator {
     pub(super) cleanup: RefCell<Option<SharedCleanup>>,
     wake: Notify,
     pub(super) stop: Notify,
-    /// Everything `spawn_task` started, which `watch_tasks` drains
-    tasks: RefCell<tokio::task::JoinSet<()>>,
-    /// Wakes `watch_tasks` when the set gains a task
-    spawned: Rc<Notify>,
-    watching: Cell<bool>,
-    /// The first panic among the spawned tasks
-    pub(super) panic: RefCell<Option<String>>,
-}
-
-pub(super) const AWAITED_PANIC: &str = "a task it awaited panicked";
-
-pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
-    payload
-        .downcast_ref::<&str>()
-        .map(|s| s.to_string())
-        .or_else(|| payload.downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| "unknown panic".to_string())
+    pub(super) background: Rc<BackgroundJobs>,
 }
 
 impl Orchestrator {
@@ -132,50 +116,55 @@ impl Orchestrator {
             cache: Arc::clone(&cache),
             task_envs: Arc::clone(&task_envs),
         };
-        Rc::new_cyclic(|this| Self {
-            launcher: Rc::new(TaskLauncher::new(
-                Rc::clone(&host),
-                Rc::clone(&life_cycles),
-                Arc::clone(&graph),
-                launch_config,
-                sources,
-                Self::spawner(this.clone()),
-            )),
-            host,
-            life_cycles,
-            workers: Workers::default(),
-            batches: Batches::default(),
-            groups: Groups::new(config.parallel),
-            cache_state: CacheState::default(),
-            runs: Rc::clone(&runs),
-            hashes: TaskHashes::new(graph.tasks().map(|t| t.hash.clone()).collect()),
-            execution: Cell::default(),
-            bailed: Cell::new(false),
-            stop_requested: Cell::new(false),
-            loop_failed: Cell::new(false),
-            run_error: RefCell::default(),
-            registered_invocations: RefCell::default(),
-            cleanup: RefCell::default(),
-            schedule: RefCell::new(schedule),
-            continuous,
-            graph,
-            config,
-            project_graph,
-            statics,
-            tracker,
-            rows,
-            cache,
-            http_cache_source,
-            hashing,
-            daemon,
-            task_envs,
-            pid: std::process::id(),
-            wake: Notify::new(),
-            stop: Notify::new(),
-            tasks: RefCell::default(),
-            spawned: Rc::default(),
-            watching: Cell::new(false),
-            panic: RefCell::default(),
+        Rc::new_cyclic(|this: &std::rc::Weak<Self>| {
+            let stopper = this.clone();
+            let background = BackgroundJobs::new(move || {
+                if let Some(o) = stopper.upgrade() {
+                    o.request_stop();
+                }
+            });
+            Self {
+                launcher: Rc::new(TaskLauncher::new(
+                    Rc::clone(&host),
+                    Rc::clone(&life_cycles),
+                    Arc::clone(&graph),
+                    launch_config,
+                    sources,
+                    background.spawner(),
+                )),
+                host,
+                life_cycles,
+                workers: Workers::default(),
+                batches: Batches::default(),
+                groups: Groups::new(config.parallel),
+                cache_state: CacheState::default(),
+                runs: Rc::clone(&runs),
+                hashes: TaskHashes::new(graph.tasks().map(|t| t.hash.clone()).collect()),
+                execution: Cell::default(),
+                bailed: Cell::new(false),
+                stop_requested: Cell::new(false),
+                loop_failed: Cell::new(false),
+                run_error: RefCell::default(),
+                registered_invocations: RefCell::default(),
+                cleanup: RefCell::default(),
+                schedule: RefCell::new(schedule),
+                continuous,
+                graph,
+                config,
+                project_graph,
+                statics,
+                tracker,
+                rows,
+                cache,
+                http_cache_source,
+                hashing,
+                daemon,
+                task_envs,
+                pid: std::process::id(),
+                wake: Notify::new(),
+                stop: Notify::new(),
+                background,
+            }
         })
     }
 
@@ -207,103 +196,6 @@ impl Orchestrator {
 
     pub(super) fn is_completed(&self, idx: TaskIdx) -> bool {
         self.runs.is_completed(idx)
-    }
-
-    /// Runs `f` on the orchestrator thread whether or not anything awaits it,
-    /// like a promise. A panic stops the run, and `run()` rejects with it.
-    pub(crate) fn spawn_task<T: 'static>(
-        self: &Rc<Self>,
-        f: impl std::future::Future<Output = T> + 'static,
-    ) -> tokio::sync::oneshot::Receiver<T> {
-        if !self.watching.replace(true) {
-            tokio::task::spawn_local(Self::watch_tasks(
-                Rc::downgrade(self),
-                Rc::clone(&self.spawned),
-            ));
-        }
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        // Boxed, so tokio's task code is compiled once and not per future
-        let task = async move {
-            let _ = tx.send(f.await);
-        }
-        .boxed_local();
-        self.tasks.borrow_mut().spawn_local(task);
-        self.spawned.notify_one();
-        rx
-    }
-
-    /// `spawn_task`, for a part that holds no orchestrator
-    fn spawner(this: std::rc::Weak<Self>) -> launcher::Spawn {
-        Box::new(move |task| {
-            if let Some(this) = this.upgrade() {
-                drop(this.spawn_task(task));
-            }
-        })
-    }
-
-    /// `spawn_task`, awaitable many times. Awaiters panic too, after the task,
-    /// so `run()` sees the task's own message first.
-    pub(super) fn shared<T: Clone + 'static>(
-        self: &Rc<Self>,
-        f: impl std::future::Future<Output = T> + 'static,
-    ) -> Shared<LocalBoxFuture<'static, T>> {
-        let rx = self.spawn_task(f);
-        async move { rx.await.unwrap_or_else(|_| panic!("{AWAITED_PANIC}")) }
-            .boxed_local()
-            .shared()
-    }
-
-    /// Reaps spawned tasks, in or out of a run; a panic stops the run. The
-    /// set yields tasks in the order they end. Weak, so it ends with the
-    /// orchestrator.
-    async fn watch_tasks(this: std::rc::Weak<Self>, spawned: Rc<Notify>) {
-        loop {
-            let ended = std::future::poll_fn(|cx| match this.upgrade() {
-                None => std::task::Poll::Ready(None),
-                Some(o) => {
-                    let ended = o.tasks.borrow_mut().poll_join_next(cx);
-                    ended.map(Some)
-                }
-            })
-            .await;
-            match ended {
-                None => return,
-                Some(Some(ended)) => match this.upgrade() {
-                    Some(o) => o.reaped(ended),
-                    None => return,
-                },
-                Some(None) => spawned.notified().await,
-            }
-        }
-    }
-
-    /// Reaps the tasks that already ended
-    pub(super) fn reap_tasks(&self) {
-        while let Some(ended) = self.tasks.borrow_mut().try_join_next() {
-            self.reaped(ended);
-        }
-    }
-
-    fn reaped(&self, ended: Result<(), tokio::task::JoinError>) {
-        if let Err(e) = ended
-            && e.is_panic()
-        {
-            let message = panic_message(&*e.into_panic());
-            self.panic.borrow_mut().get_or_insert(message);
-            self.request_stop();
-        }
-    }
-
-    /// A job's panic, which stops the run. An awaiter's message gives way to
-    /// the spawned task's, and is not recorded, so `run()` still sees the task's.
-    pub(crate) fn job_panicked(&self, message: String) -> String {
-        self.reap_tasks();
-        self.request_stop();
-        if message == AWAITED_PANIC {
-            return self.panic.borrow().clone().unwrap_or(message);
-        }
-        self.panic.borrow_mut().get_or_insert(message.clone());
-        message
     }
 
     /// Resolves once an in-flight batch has reported its results
@@ -342,11 +234,12 @@ impl Orchestrator {
         self.start_command(discrete + continuous, discrete).await?;
         let this = Rc::clone(self);
         let ran = self
-            .spawn_task(async move { this.run_to_end(discrete, continuous).await })
+            .background
+            .spawn(async move { this.run_to_end(discrete, continuous).await })
             .await;
         // A panic the watcher has not reaped yet, `run_to_end`'s own included
-        self.reap_tasks();
-        let panic = self.panic.borrow().clone();
+        self.background.reap();
+        let panic = self.background.panic();
         let ran = match panic {
             Some(message) => Err(anyhow::anyhow!("The task orchestrator panicked: {message}")),
             None => ran.expect("run_to_end ended"),
@@ -359,7 +252,9 @@ impl Orchestrator {
         self.init().await?;
         let this = Rc::clone(self);
         // Spawned: a stop must not cancel a batch the coordinator awaits
-        let mut loops = self.spawn_task(async move { this.run_loops(discrete, continuous).await });
+        let mut loops = self
+            .background
+            .spawn(async move { this.run_loops(discrete, continuous).await });
         let stopped = tokio::select! {
             r = &mut loops => {
                 match r {
@@ -500,13 +395,14 @@ impl Orchestrator {
         self.execution
             .set((Some(Instant::now()), self.execution.get().1));
         let this = Rc::clone(self);
-        let coordinator = self.spawn_task(async move {
+        let coordinator = self.background.spawn(async move {
             this.execute_coordinator_loop(this.config.do_not_skip_cache, discrete)
                 .await
         });
         let continuous_loops = (0..continuous).map(|_| {
             let this = Rc::clone(self);
-            self.spawn_task(async move { this.execute_continuous_task_loop(continuous).await })
+            self.background
+                .spawn(async move { this.execute_continuous_task_loop(continuous).await })
         });
         let mut loops: futures::stream::FuturesUnordered<_> = std::iter::once(coordinator)
             .chain(continuous_loops)
@@ -768,7 +664,7 @@ impl Orchestrator {
         let tasks = pending.clone();
         // `processTask`: hashes a task that has no hash yet, then fires
         // `scheduleTask`. Each task's error, if any; `Shared` clones it per awaiter
-        let batch = self.shared(async move {
+        let batch = self.background.shared(async move {
             this.load_task_envs(&tasks).await;
             // JS's `processTask` would expand a failed env forever
             let ready: Vec<TaskIdx> = tasks
@@ -801,7 +697,7 @@ impl Orchestrator {
         for idx in pending {
             let this = Rc::clone(self);
             let batch = batch.clone();
-            let processed = self.shared(async move {
+            let processed = self.background.shared(async move {
                 let failed = batch.await;
                 // `processTask` reads the env before it hashes
                 this.task_env(idx)?;
@@ -823,7 +719,7 @@ impl Orchestrator {
         Ok(())
     }
 
-    fn detect_task_invocation_loop(&self, idx: TaskIdx) -> Option<Vec<String>> {
+    pub(super) fn detect_task_invocation_loop(&self, idx: TaskIdx) -> Option<Vec<String>> {
         let tracker = self.tracker.as_ref()?;
         if self.registered_invocations.borrow().contains(&idx) {
             return None;
@@ -877,187 +773,399 @@ impl Orchestrator {
 
     // endregion
 
-    // region discrete tasks
+    // region run steps
 
-    fn dispatch_discrete_worker(
-        self: &Rc<Self>,
-        do_not_skip_cache: bool,
-        task: TaskIdx,
+    /// Stamps each task's start and tells the life cycles, as `preRunSteps` does
+    pub(in crate::native::tasks::orchestrator) async fn pre_run_steps(
+        &self,
+        tasks: &[TaskIdx],
         group_id: usize,
-        may_free_early: bool,
-        is_last_task: bool,
-    ) {
-        let worker_id = self.workers.next_id(task, group_id, may_free_early);
-        let this = Rc::clone(self);
-        let worker = self.shared(async move {
-            if let Err(e) = this
-                .run_task_directly(do_not_skip_cache, task, group_id, is_last_task)
-                .await
-            {
-                let _ = this
-                    .handle_discrete_worker_failure(
-                        do_not_skip_cache,
-                        task,
-                        group_id,
-                        &e.to_string(),
-                    )
-                    .await;
-            }
-            if this.workers.finish(worker_id, task, may_free_early) {
-                this.groups.open(group_id);
-            }
-            // The removal may satisfy the coordinator's exit condition
-            this.release_threads();
-        });
-        self.workers.add(worker_id, worker);
-    }
-
-    /// Routes a worker failure through the normal failure path, once
-    pub(super) async fn handle_discrete_worker_failure(
-        self: &Rc<Self>,
-        do_not_skip_cache: bool,
-        task: TaskIdx,
-        group_id: usize,
-        message: &str,
     ) -> anyhow::Result<()> {
-        if self.is_completed(task) {
-            return Ok(());
-        }
-        let id = self.id(task);
-        self.cache_state.forget_persisted(task);
-        self.life_cycles
-            .print_output(&id, TaskStatus::Failure, message)
-            .await?;
-        self.post_run_steps(
-            &[TaskResult {
-                task_id: id,
-                status: TaskStatus::Failure,
-                code: 1,
-                terminal_output: Some(message.to_string()),
-            }],
-            do_not_skip_cache,
-            group_id,
-        )
-        .await
+        let now = now_ms();
+        self.runs.stamp_start(tasks, now);
+        let started: Vec<&Task> = tasks.iter().map(|&t| &self.graph[t]).collect();
+        self.life_cycles.start_tasks(&started, group_id, now).await
     }
 
-    /// Spawns and waits on a task's process, with no cache lookup
-    pub async fn run_task_directly(
-        self: &Rc<Self>,
-        do_not_skip_cache: bool,
-        task: TaskIdx,
+    /// Tells the life cycles `end` ended. `outputs`: where each one's terminal
+    /// output is, as JS's `endTasks` gets it
+    async fn end_tasks(
+        &self,
+        end: &[TaskResult],
+        outputs: &[TaskResult],
+        shown: &[Printed<'_>],
         group_id: usize,
-        is_last_task: bool,
-    ) -> anyhow::Result<TaskResult> {
-        self.processed(task).await?;
-        let id = self.id(task);
-
-        let wait = self.wait_for_ready_dependencies(task).await;
-        // Skipped by a failed dependency's propagation while waiting
-        let completed = self.runs.status(task);
-        if let Some(status) = completed {
-            return Ok(TaskResult {
-                task_id: id,
-                status,
-                code: 1,
-                terminal_output: Some(String::new()),
-            });
-        }
-        match wait {
-            Ok(()) => {}
-            Err(ReadinessError::ProducerFailed(_)) => {
-                self.skip_waiter(task, group_id).await?;
-                return Ok(TaskResult {
-                    task_id: id,
-                    status: TaskStatus::Skipped,
-                    code: 1,
-                    terminal_output: Some(String::new()),
-                });
-            }
-            Err(e) => {
-                self.fail_task_before_start(task, group_id, e.message(), do_not_skip_cache)
-                    .await?;
-                return Ok(TaskResult {
-                    task_id: id,
-                    status: TaskStatus::Failure,
-                    code: 1,
-                    terminal_output: Some(e.message().to_string()),
-                });
-            }
-        }
-
-        let _in_run = self.runs.raise(task, |r| &mut r.in_run);
-        self.run_discrete(do_not_skip_cache, task, group_id, is_last_task)
+        js: JsEnd<'_>,
+    ) -> anyhow::Result<()> {
+        let outputs: HashMap<&str, &str> = outputs
+            .iter()
+            .filter_map(|r| Some((r.task_id.as_str(), r.terminal_output.as_deref()?)))
+            .collect();
+        let hashes: Vec<(TaskIdx, Option<String>)> = end
+            .iter()
+            .map(|r| {
+                let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+                (t, self.hash(t))
+            })
+            .collect();
+        let ended: Vec<EndedTask> = end
+            .iter()
+            .zip(&hashes)
+            .map(|(r, (t, hash))| {
+                let (start_time, end_time) = self.runs.times(*t);
+                EndedTask {
+                    task: &self.graph[*t],
+                    status: r.status,
+                    code: r.code,
+                    hash: hash.as_deref(),
+                    start_time,
+                    end_time,
+                    terminal_output: outputs.get(r.task_id.as_str()).copied(),
+                }
+            })
+            .collect();
+        self.life_cycles
+            .end_tasks(&TasksEnded {
+                ended: &ended,
+                shown,
+                group_id,
+                now: now_ms(),
+                js,
+            })
             .await
     }
 
-    /// Whether `runTask` gives run-commands the pty when the TUI is off
-    pub(super) fn is_last_task(&self) -> bool {
-        !self.schedule.borrow().has_tasks() && !self.continuous.any_running()
-    }
-
-    async fn run_discrete(
+    pub(in crate::native::tasks::orchestrator) async fn post_run_steps(
         self: &Rc<Self>,
-        do_not_skip_cache: bool,
-        task: TaskIdx,
+        results: &[TaskResult],
+        should_cache: bool,
         group_id: usize,
-        is_last_task: bool,
-    ) -> anyhow::Result<TaskResult> {
-        let id = self.id(task);
-        let invocation_loop = self.detect_task_invocation_loop(task);
-        let url_env = self
-            .continuous
-            .ready_url_env(self.config.ready_producers.get(self.graph.id(task)));
-        let hash = self.hash(task);
-        let start = async {
-            // Here, so a stop counts it as running only once it is planned
-            self.runs.start_running(task);
-            self.pre_run_steps(&[task], group_id).await
-        };
-        let (outcome, planned) = self
-            .launcher
-            .run_task(
-                task,
-                hash.as_deref(),
-                &url_env,
-                is_last_task,
-                invocation_loop,
-                start,
-            )
-            .await?;
-        let stopping = self.runs.stop_running(task);
-        let result = TaskResult {
-            task_id: id,
-            code: outcome.code,
-            status: if stopping {
-                TaskStatus::Stopped
-            } else if outcome.code == 0 {
-                TaskStatus::Success
-            } else {
-                TaskStatus::Failure
-            },
-            terminal_output: Some(outcome.terminal_output),
-        };
-        self.release_worker_slot(task);
-        self.post_run_steps_after(
-            std::slice::from_ref(&result),
-            planned.then_some(result.task_id.as_str()),
-            do_not_skip_cache,
-            false,
-            group_id,
-        )
-        .await?;
-        Ok(result)
+    ) -> anyhow::Result<()> {
+        self.post_run_steps_after(results, None, should_cache, false, group_id)
+            .await
     }
 
-    /// Lets the coordinator start another task while this one's post-run steps
-    /// finish. JS starts handling them before the next task's calls, but they overlap.
-    fn release_worker_slot(&self, task: TaskIdx) {
-        let Some(group_id) = self.workers.free_slot(task) else {
-            return;
+    /// `exited`: a planned task whose output the host prints first.
+    /// `replayed`: the results are cache hits, whose output it prints first.
+    pub(super) async fn post_run_steps_after(
+        self: &Rc<Self>,
+        results: &[TaskResult],
+        exited: Option<&str>,
+        should_cache: bool,
+        replayed: bool,
+        group_id: usize,
+    ) -> anyhow::Result<()> {
+        let ended_at = now_ms();
+        // A streamed task's output is already on screen
+        let exited = exited.filter(|id| {
+            self.graph
+                .idx(id)
+                .is_some_and(|t| !self.statics[t].stream_output)
+        });
+        for r in results {
+            let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+            self.runs.stamp_end(t, ended_at);
+        }
+        let stop = self.stop_requested();
+        let to_cache = if should_cache && !stop {
+            self.results_to_cache(results)
+        } else {
+            vec![]
         };
-        self.groups.open(group_id);
+        // What the daemon records: not outputs it already matched
+        let recorded = |r: &TaskResult| {
+            let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+            self.daemon.is_some()
+                && !stop
+                && !self.graph[t].outputs.is_empty()
+                && r.status != TaskStatus::LocalCacheKeptExisting
+        };
+        // Printed as the task exits, as TaskOrchestrator does, not after its
+        // cache write or the daemon's record
+        let print_first = exited.filter(|_| !to_cache.is_empty() || results.iter().any(recorded));
+        let print = async {
+            let Some(id) = print_first else {
+                return Ok(());
+            };
+            let result = results.iter().find(|r| r.task_id == id);
+            let result = result.expect("the exited task's result");
+            let output = result.terminal_output.as_deref().unwrap_or_default();
+            self.print_planned_output(&result.task_id, result.code, output)
+                .await
+        };
+        let (printed, cached) = futures::join!(print, self.cache_results(&to_cache));
+        printed?;
+        let cached = cached.unwrap_or_else(|e| {
+            warn_not_stored(results, e);
+            vec![]
+        });
+        let exited = exited.filter(|_| print_first.is_none());
+        let mut print: Vec<PrintedTask> = vec![];
+        if replayed {
+            print.extend(results.iter().map(|r| PrintedTask {
+                task_id: &r.task_id,
+                status: r.status,
+            }));
+        }
+        if let Some(r) = exited.and_then(|id| results.iter().find(|r| r.task_id == id)) {
+            print.push(PrintedTask {
+                task_id: &r.task_id,
+                status: planned_status(r.code),
+            });
+        }
+
+        let record: Vec<TaskOutputs> = {
+            let mut record = vec![];
+            for r in results {
+                let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+                let files = self.cache_state.take_output_files(t);
+                if recorded(r) {
+                    let Some(hash) = self.hashes.get(t) else {
+                        anyhow::bail!("Task {} has not been hashed", r.task_id);
+                    };
+                    record.push(TaskOutputs {
+                        outputs: self.graph[t].outputs.clone(),
+                        hash,
+                        files,
+                    });
+                }
+            }
+            record
+        };
+        let mut end = self.results_to_report(results.iter());
+        // `results` already carries the output
+        for r in &mut end {
+            r.terminal_output = None;
+        }
+        let ending: Vec<TaskIdx> = end
+            .iter()
+            .map(|r| self.graph.idx(&r.task_id).expect("result of a graph task"))
+            .collect();
+        self.runs.start_ending(&ending);
+        let with_display: Vec<_> = results.iter().map(|r| (r.clone(), None)).collect();
+        let statuses = self.status_updates(&with_display);
+        let times = self.take_reported_times(&end);
+        // Each failure here warns: the tasks still complete
+        if let Err(e) = self.persist_terminal_outputs(results, &cached).await {
+            warn_not_stored(results, e);
+        }
+        if let Err(e) = self.finish_puts(&cached).await {
+            warn_not_stored(results, e);
+        }
+        // Recorded before `endTasks`, as `postRunSteps` does
+        if let Some(daemon) = self.daemon.as_ref().filter(|_| !record.is_empty())
+            && let Err(e) = daemon.record_outputs(record).await
+        {
+            warn_not_stored(results, e);
+        }
+        // In the order `postRunSteps` calls JS's hooks
+        let shown: Vec<Printed> = print
+            .iter()
+            .map(|p| {
+                let result = results.iter().find(|r| r.task_id == p.task_id);
+                let output = result.and_then(|r| r.terminal_output.as_deref());
+                Printed {
+                    task_id: p.task_id,
+                    status: p.status,
+                    terminal_output: output.unwrap_or_default(),
+                }
+            })
+            .collect();
+        let steps = PostRun {
+            results,
+            print: &print,
+            ended_at,
+            end: &end,
+            times: &times,
+            group_id,
+        };
+        let posted = self
+            .end_tasks(&end, results, &shown, group_id, JsEnd::PostRun(steps))
+            .await;
+        // Once JS has ended the tasks, as `endTasks` showed them
+        self.life_cycles.set_task_statuses(&statuses).await;
+        // The tasks complete even when JS failed the run, so nothing waits on them
+        let completed = self.complete_tasks(with_display, group_id, true).await;
+        self.runs.finish_ending(&ending);
+        if let Err(e) = &posted {
+            self.fail_run(e);
+        }
+        posted?;
+        completed?;
+        self.clean_up_unneeded_continuous_tasks();
+        self.schedule_next_tasks_and_release_threads().await
+    }
+
+    pub(in crate::native::tasks::orchestrator) async fn schedule_next_tasks_and_release_threads(
+        &self,
+    ) -> anyhow::Result<()> {
+        if !self.stop_requested() {
+            self.schedule_next_tasks().await?;
+        }
         self.release_threads();
+        Ok(())
+    }
+
+    pub(super) fn record_completed(&self, idx: TaskIdx, status: TaskStatus) {
+        self.runs.record(idx, status);
+    }
+
+    pub(in crate::native::tasks::orchestrator) async fn complete(
+        self: &Rc<Self>,
+        results: &[TaskResult],
+        group_id: usize,
+    ) -> anyhow::Result<()> {
+        let with_display: Vec<(TaskResult, Option<TuiTaskStatus>)> =
+            results.iter().map(|r| (r.clone(), None)).collect();
+        self.complete_with_display(with_display, group_id).await
+    }
+
+    pub(in crate::native::tasks::orchestrator) async fn complete_with_display(
+        self: &Rc<Self>,
+        results: Vec<(TaskResult, Option<TuiTaskStatus>)>,
+        group_id: usize,
+    ) -> anyhow::Result<()> {
+        self.complete_tasks(results, group_id, false).await?;
+        self.clean_up_unneeded_continuous_tasks();
+        Ok(())
+    }
+
+    fn take_reported_times(&self, results: &[TaskResult]) -> Vec<TaskTimes> {
+        results
+            .iter()
+            .filter_map(|r| {
+                let (start_time, end_time) =
+                    self.runs.take_reported(self.graph.idx(&r.task_id)?)?;
+                Some(TaskTimes {
+                    task_id: r.task_id.clone(),
+                    start_time,
+                    end_time,
+                })
+            })
+            .collect()
+    }
+
+    /// `printTaskTerminalOutput` for a planned task that did not stream, as
+    /// `TaskOrchestrator` prints it once the task exits
+    pub(in crate::native::tasks::orchestrator) async fn print_planned_output(
+        &self,
+        task_id: &str,
+        code: i32,
+        output: &str,
+    ) -> anyhow::Result<()> {
+        self.life_cycles
+            .print_output(task_id, planned_status(code), output)
+            .await
+    }
+
+    /// Results `endTasks` reports: not yet completed and not skipped
+    pub(super) fn results_to_report<'a>(
+        &self,
+        results: impl Iterator<Item = &'a TaskResult>,
+    ) -> Vec<TaskResult> {
+        results
+            .filter(|r| {
+                let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+                !self.is_completed(t) && r.status != TaskStatus::Skipped
+            })
+            .map(|r| TaskResult {
+                code: r.status.code(),
+                ..r.clone()
+            })
+            .collect()
+    }
+
+    /// The TUI statuses `complete_tasks` sets: one per task not yet completed
+    pub(super) fn status_updates(
+        &self,
+        results: &[(TaskResult, Option<TuiTaskStatus>)],
+    ) -> Vec<StatusUpdate> {
+        if !self.config.tui_enabled {
+            return vec![];
+        }
+        let mut seen = HashSet::new();
+        results
+            .iter()
+            .filter(|(r, _)| {
+                let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+                !self.is_completed(t) && seen.insert(t)
+            })
+            .map(|(r, display)| StatusUpdate {
+                task_id: r.task_id.clone(),
+                status: r.status,
+                display: *display,
+            })
+            .collect()
+    }
+
+    /// `reported`: the caller already ended these and set their statuses
+    pub(super) async fn complete_tasks(
+        self: &Rc<Self>,
+        mut results: Vec<(TaskResult, Option<TuiTaskStatus>)>,
+        group_id: usize,
+        mut reported: bool,
+    ) -> anyhow::Result<()> {
+        loop {
+            if !std::mem::take(&mut reported) {
+                let statuses = self.status_updates(&results);
+                let to_report = self.results_to_report(results.iter().map(|(r, _)| r));
+                if !to_report.is_empty() {
+                    let times = self.take_reported_times(&to_report);
+                    let js = JsEnd::EndTasks {
+                        results: &to_report,
+                        times: &times,
+                    };
+                    self.end_tasks(&to_report, &to_report, &[], group_id, js)
+                        .await?;
+                }
+                self.life_cycles.set_task_statuses(&statuses).await;
+            }
+
+            let idxs: Vec<TaskIdx> = results
+                .iter()
+                .map(|(r, _)| self.graph.idx(&r.task_id).expect("result of a graph task"))
+                .collect();
+            self.schedule.borrow_mut().complete(&idxs);
+
+            let mut skip: Vec<(TaskResult, Option<TuiTaskStatus>)> = vec![];
+            for ((result, _), &t) in results.iter().zip(&idxs) {
+                if self.is_completed(t) {
+                    continue;
+                }
+                self.record_completed(t, result.status);
+                self.release_task_invocation(t);
+                if result.status.is_failure_like() {
+                    if self.config.bail {
+                        // Only the tasks already running finish
+                        self.bailed.set(true);
+                        self.abort_all_readiness();
+                    } else {
+                        for dependent in self.graph.dependents(t) {
+                            // A running task's own exit sets its status
+                            if self.runs.is_running(dependent)
+                                || self.runs.is_ending(dependent)
+                                || self.continuous.is_running(dependent)
+                            {
+                                continue;
+                            }
+                            skip.push((
+                                TaskResult {
+                                    task_id: self.id(dependent),
+                                    status: TaskStatus::Skipped,
+                                    code: 1,
+                                    terminal_output: None,
+                                },
+                                None,
+                            ));
+                        }
+                    }
+                }
+            }
+            if skip.is_empty() {
+                return Ok(());
+            }
+            results = skip;
+        }
     }
 
     // endregion
@@ -1094,4 +1202,17 @@ impl Orchestrator {
     }
 
     // endregion
+}
+
+fn warn_not_stored(results: &[TaskResult], e: anyhow::Error) {
+    let ids: Vec<&str> = results.iter().map(|r| r.task_id.as_str()).collect();
+    tracing::warn!("Could not store the results of {}\n\n{e:#}", ids.join(", "));
+}
+
+/// How the host prints a planned task's output
+fn planned_status(code: i32) -> TaskStatus {
+    match code {
+        0 => TaskStatus::Success,
+        _ => TaskStatus::Failure,
+    }
 }
