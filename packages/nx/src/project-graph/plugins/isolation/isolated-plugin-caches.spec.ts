@@ -617,6 +617,18 @@ describe('IsolatedPlugin caches', () => {
       expect(inProcess.createNodes[1]).toHaveBeenCalledTimes(1);
     });
 
+    it('loads the plugin once for hooks refused together', async () => {
+      const fallBack = vi.fn(async () => inProcess as any);
+      const plugin = await loadRefused(fallBack);
+
+      await Promise.all([
+        plugin.createNodes![1](['a/config.js'], ctx),
+        plugin.createNodes![1](['b/config.js'], ctx),
+      ]);
+
+      expect(fallBack).toHaveBeenCalledTimes(1);
+    });
+
     it('runs a cached createNodes here before a hook that reads its state', async () => {
       vi.spyOn(CreateNodesCache.prototype, 'lookup').mockResolvedValue([]);
       const plugin = await loadRefused(async () => inProcess as any);

@@ -701,12 +701,16 @@ function withoutRoot(value: string): string {
     workspaceRoot,
     workspaceRoot.split(sep).join('/'),
   ])) {
-    // A path that only starts with the same characters is another directory.
+    // A path that only starts or ends with the same characters is another one.
     result = result
       .split(root)
       .reduce(
         (before, after) =>
-          before + (/^[\w.-]/.test(after) ? root : '{workspaceRoot}') + after
+          before +
+          (/[\w.-]$/.test(before) || /^[\w.-]/.test(after)
+            ? root
+            : '{workspaceRoot}') +
+          after
       );
   }
   return result;

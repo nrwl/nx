@@ -3051,6 +3051,17 @@ describe('checkouts of one workspace', () => {
     expect(await lookup('two')).toBeNull();
   });
 
+  it('should miss when a variable names another directory that ends the same', async () => {
+    const elsewhere = (checkout: string) =>
+      join('/data', `x${join(dir, checkout)}`);
+    vi.stubEnv('NX_CHECKOUT_TEST', elsewhere('one'));
+    await store('one', 'same');
+    expect(await lookup('one')).toEqual(named('same'));
+
+    vi.stubEnv('NX_CHECKOUT_TEST', elsewhere('two'));
+    expect(await lookup('two')).toBeNull();
+  });
+
   describe.each([false, true])('with the daemon %s', (onDaemon) => {
     beforeEach(() => {
       if (onDaemon) global.NX_DAEMON = true;
