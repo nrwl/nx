@@ -1,0 +1,91 @@
+import { workspaceRoot } from '@nx/devkit';
+import {
+  checkFilesExist,
+  cleanupProject,
+  newProject,
+  readFile,
+  removeFile,
+  runCLI,
+  tmpProjPath,
+  updateFile,
+} from '@nx/e2e-utils';
+import { copyFileSync, realpathSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+
+const runOnWasm = (command: string) =>
+  runCLI(command, { daemon: false, env: { NAPI_RS_FORCE_WASI: 'error' } });
+
+describe('nx on the WASM binding', () => {
+  beforeAll(() => {
+    newProject({ packages: [] });
+    installWasmBinding();
+  });
+
+  afterAll(() => cleanupProject());
+
+  it('should run tasks and restore them from the cache', () => {
+    updateFile(
+      'tools/build.js',
+      `const { appendFileSync, mkdirSync, writeFileSync } = require('fs');
+const project = process.argv[2];
+appendFileSync('runs.log', project + '\\n');
+mkdirSync('dist/' + project, { recursive: true });
+writeFileSync('dist/' + project + '/out.txt', project);`
+    );
+    for (const project of ['a', 'b']) {
+      updateFile(`libs/${project}/src/index.txt`, project);
+      updateFile(
+        `libs/${project}/project.json`,
+        JSON.stringify({
+          name: project,
+          implicitDependencies: project === 'b' ? ['a'] : [],
+          targets: {
+            build: {
+              command: `node tools/build.js ${project}`,
+              cache: true,
+              dependsOn: ['^build'],
+              inputs: ['{projectRoot}/**/*'],
+              outputs: [`{workspaceRoot}/dist/${project}`],
+            },
+          },
+        })
+      );
+    }
+
+    expect(JSON.parse(runOnWasm('show projects --json'))).toEqual(
+      expect.arrayContaining(['a', 'b'])
+    );
+
+    runOnWasm('run-many -t build --projects=a,b');
+    expect(runs()).toEqual(['a', 'b']);
+
+    runOnWasm('run-many -t build --projects=a,b');
+    expect(runs()).toEqual(['a', 'b']);
+
+    removeFile('dist');
+    runOnWasm('run-many -t build --projects=a,b');
+    expect(runs()).toEqual(['a', 'b']);
+    checkFilesExist('dist/a/out.txt', 'dist/b/out.txt');
+  });
+});
+
+/** Puts the binding where publishing does: the local registry's nx ships without one. */
+function installWasmBinding() {
+  const nativeDir = join(
+    realpathSync(tmpProjPath('node_modules/nx')),
+    'dist/src/native'
+  );
+  // The loader prefers a debug binding, and a stale one may be hard-linked
+  // into the package manager's store, so unlink both before copying.
+  for (const file of ['nx.wasm32-wasi.wasm', 'nx.wasm32-wasi.debug.wasm']) {
+    rmSync(join(nativeDir, file), { force: true });
+  }
+  copyFileSync(
+    join(workspaceRoot, 'dist/nx-wasm-e2e/nx.wasm32-wasi.wasm'),
+    join(nativeDir, 'nx.wasm32-wasi.wasm')
+  );
+}
+
+function runs() {
+  return readFile('runs.log').split('\n').filter(Boolean);
+}

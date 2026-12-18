@@ -146,6 +146,9 @@
       "path": "./e2e/lerna-smoke-tests"
     },
     {
+      "path": "./e2e/nx-wasm"
+    },
+    {
       "path": "./e2e/workspace-create"
     },
     {
