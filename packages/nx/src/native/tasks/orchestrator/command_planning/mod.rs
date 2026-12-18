@@ -799,16 +799,41 @@ fn is_already_quoted(s: &str) -> bool {
 
 /// `wrapArgIntoQuotesIfNeeded`
 fn wrap_arg_into_quotes_if_needed(arg: &str) -> String {
-    if let Some((key, value)) = arg.split_once('=') {
-        if key.starts_with("--") && needs_shell_quoting(value) && !is_already_quoted(value) {
-            return format!("{key}=\"{}\"", value.replace('"', "\\\""));
+    if arg.starts_with("--")
+        && let Some((key, value)) = arg.split_once('=')
+    {
+        if needs_shell_quoting(value) && !is_already_quoted(value) {
+            return format!("{key}={}", wrap_in_double_quotes(value));
         }
         return arg.to_string();
     }
     if needs_shell_quoting(arg) && !is_already_quoted(arg) {
-        return format!("\"{}\"", arg.replace('"', "\\\""));
+        return wrap_in_double_quotes(arg);
     }
     arg.to_string()
+}
+
+/// `wrapInDoubleQuotes`: backslashes before a quote, or the closing one,
+/// are doubled to stay literal
+fn wrap_in_double_quotes(value: &str) -> String {
+    let mut quoted = String::from("\"");
+    let mut backslashes = 0;
+    for c in value.chars() {
+        if c == '\\' {
+            backslashes += 1;
+            continue;
+        }
+        if c == '"' {
+            quoted.push_str(&"\\".repeat(backslashes * 2 + 1));
+        } else {
+            quoted.push_str(&"\\".repeat(backslashes));
+        }
+        backslashes = 0;
+        quoted.push(c);
+    }
+    quoted.push_str(&"\\".repeat(backslashes * 2));
+    quoted.push('"');
+    quoted
 }
 
 /// tokens.ts' `resolveTokens` for `{args.*}`, whose fallbacks can read `env.*`

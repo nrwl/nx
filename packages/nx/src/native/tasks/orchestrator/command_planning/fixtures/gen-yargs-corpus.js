@@ -181,7 +181,7 @@ function generate(
 module.exports = { generate };
 
 if (require.main === module) {
-  const nx = require('path').resolve(__dirname, '../../../../../../..');
+  const nx = require('path').resolve(__dirname, '../../../../../..');
   const { normalizeArgs } = require(
     `${nx}/dist/src/executors/run-commands/run-commands.impl.js`
   );
