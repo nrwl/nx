@@ -52,13 +52,13 @@ pub struct Project {
 
 #[napi(object)]
 #[derive(Default)]
-pub struct ProjectGraph {
+pub struct HashingProjectGraph {
     pub nodes: HashMap<String, Project>,
     pub dependencies: HashMap<String, Vec<String>>,
     pub external_nodes: HashMap<String, ExternalNode>,
 }
 
-impl ProjectGraph {
+impl HashingProjectGraph {
     /// `getTargetConfigurationForTask`
     pub fn target_of(&self, task: &Task) -> Result<Option<&Target>, String> {
         let project = &task.target.project;
@@ -100,7 +100,7 @@ mod tests {
 
     #[test]
     fn a_task_whose_project_is_missing_has_no_executor() {
-        let graph = ProjectGraph::default();
+        let graph = HashingProjectGraph::default();
         let error = graph
             .executor_name(&Task::new("gone", "build"))
             .unwrap_err();

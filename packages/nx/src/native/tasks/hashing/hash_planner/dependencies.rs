@@ -646,7 +646,9 @@ fn propagates_unchanged(before: &Input, after: &Input) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::project_graph::types::{ExternalNode, Project, ProjectGraph, Target};
+    use crate::native::project_graph::hashing::{
+        ExternalNode, HashingProjectGraph, Project, Target,
+    };
     use crate::native::tasks::hashing::plan::InstructionIdSet;
     use crate::native::test_utils::edges_to;
     use crate::native::types::NxJson;
@@ -713,7 +715,7 @@ mod tests {
                 named_inputs: None,
                 max_cache_size: None,
             },
-            &External::new(Arc::new(ProjectGraph {
+            &External::new(Arc::new(HashingProjectGraph {
                 nodes,
                 dependencies,
                 external_nodes: HashMap::from([(
@@ -1036,7 +1038,7 @@ mod tests {
         for leaf in &leaves {
             dependencies.insert(leaf.clone(), vec![]);
         }
-        let graph = ProjectGraph {
+        let graph = HashingProjectGraph {
             nodes: names
                 .iter()
                 .map(|name| {
@@ -1129,7 +1131,7 @@ mod tests {
         for dep in &direct {
             dependencies.insert(dep.clone(), shared.clone());
         }
-        let graph = ProjectGraph {
+        let graph = HashingProjectGraph {
             nodes: HashMap::from([(
                 "app".to_string(),
                 Project {
@@ -1212,7 +1214,7 @@ mod tests {
             nodes.insert(app.to_string(), project(app.to_string()));
             dependencies.insert(app.to_string(), vec![lib(0)]);
         }
-        let graph = ProjectGraph {
+        let graph = HashingProjectGraph {
             nodes,
             dependencies,
             external_nodes: (0..chain)

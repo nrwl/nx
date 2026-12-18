@@ -106,7 +106,7 @@ pub struct OrchestratorOptions {
 
 /// Who waits on whose readiness, from the full graph's continuous edges
 pub(super) struct Readiness<'a> {
-    pub(super) project_graph: &'a ProjectGraph,
+    pub(super) project_graph: &'a HashingProjectGraph,
     pub(super) ready_producers: HashMap<String, Vec<String>>,
     /// On an agent the waiter may run in another process
     pub(super) waited_producers: HashSet<String>,
@@ -120,7 +120,7 @@ impl<'a> Readiness<'a> {
     pub(super) fn of(
         graph: &IndexedTaskGraph,
         full: &TaskGraph,
-        project_graph: &'a ProjectGraph,
+        project_graph: &'a HashingProjectGraph,
     ) -> Self {
         let full_tasks = full.tasks.values().map(|t| {
             (
@@ -174,7 +174,7 @@ impl<'a> Readiness<'a> {
 }
 
 /// `getReadyWhenConfig`
-fn ready_when_of(project_graph: &ProjectGraph, task: &Task) -> Option<ReadyWhenConfig> {
+fn ready_when_of(project_graph: &HashingProjectGraph, task: &Task) -> Option<ReadyWhenConfig> {
     if !task.is_continuous() {
         return None;
     }
@@ -185,7 +185,7 @@ fn ready_when_of(project_graph: &ProjectGraph, task: &Task) -> Option<ReadyWhenC
 
 /// Whether a task has a readyWhen, and what `getReadyWhenInputs` reads
 pub(super) fn inputs_of(
-    project_graph: &ProjectGraph,
+    project_graph: &HashingProjectGraph,
     schemas: &[Option<Arc<JsValue>>],
     task: &Task,
     json: impl FnOnce() -> Option<String>,
@@ -199,7 +199,7 @@ pub(super) fn inputs_of(
 }
 
 /// `pipeOutputCapture`'s read: a log probe reads the captured output
-pub(super) fn logs_ready(project_graph: &ProjectGraph, task: &Task) -> bool {
+pub(super) fn logs_ready(project_graph: &HashingProjectGraph, task: &Task) -> bool {
     let target = project_graph.target_of(task).ok().flatten();
     let ready_when = target.and_then(|t| t.ready_when.as_ref()?.as_object());
     task.is_continuous() && ready_when.is_some_and(|r| r.contains_key("logMatches"))

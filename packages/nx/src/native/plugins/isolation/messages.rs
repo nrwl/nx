@@ -8,14 +8,14 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::native::config::nx_json::PluginConfiguration;
 use crate::native::ipc::value::DaemonValue;
-use crate::native::models::nx_json::PluginConfiguration;
-use crate::native::models::plugins::{
+use crate::native::plugins::public_api::{
     CreateDependenciesContext, CreateMetadataContext, CreateNodesContext, CreateNodesResult,
     PostTasksExecutionContext, PreTasksExecutionContext, ProjectsMetadata,
     RawProjectGraphDependency,
 };
-use crate::native::models::project_graph::ProjectGraph;
+use crate::native::project_graph::ProjectGraph;
 
 #[derive(Debug, Clone, Serialize)]
 #[napi(

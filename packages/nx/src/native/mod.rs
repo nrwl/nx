@@ -18,7 +18,7 @@ pub mod utils;
 mod walker;
 pub mod workspace;
 
-mod config;
+pub mod config;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod daemon;
 pub mod daemon_environment;
@@ -27,8 +27,6 @@ pub mod db;
 pub mod ipc;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod metrics;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod models;
 pub mod pseudo_terminal;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod telemetry;

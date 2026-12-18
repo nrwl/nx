@@ -1,9 +1,9 @@
-use crate::native::project_graph::types::ProjectGraph;
+use crate::native::project_graph::hashing::HashingProjectGraph;
 use hashbrown::HashSet;
 
 pub(super) fn find_all_project_node_dependencies<'a>(
     parent_node_name: &str,
-    project_graph: &'a ProjectGraph,
+    project_graph: &'a HashingProjectGraph,
     exclude_external_dependencies: bool,
 ) -> Vec<&'a String> {
     let mut dependent_node_names = HashSet::new();
@@ -17,7 +17,7 @@ pub(super) fn find_all_project_node_dependencies<'a>(
 }
 
 fn collect_dependent_project_node_names<'a>(
-    project_graph: &'a ProjectGraph,
+    project_graph: &'a HashingProjectGraph,
     parent_node_name: &str,
     dependent_node_names: &mut HashSet<&'a String>,
     exclude_external_dependencies: bool,

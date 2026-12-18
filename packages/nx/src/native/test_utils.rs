@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::native::project_graph::types::{Project, ProjectGraph};
+use crate::native::project_graph::hashing::{HashingProjectGraph, Project};
 use crate::native::tasks::types::{
     HashInstruction, HashPlans, InstructionPool, Task, TaskGraph, TaskGraphEdge, TaskTarget,
     TaskUltracacheSettings,
@@ -16,8 +16,8 @@ pub(crate) fn project(root: &str) -> Project {
     }
 }
 
-pub(crate) fn graph(projects: Vec<(&str, Project)>) -> ProjectGraph {
-    ProjectGraph {
+pub(crate) fn graph(projects: Vec<(&str, Project)>) -> HashingProjectGraph {
+    HashingProjectGraph {
         nodes: projects
             .into_iter()
             .map(|(name, p)| (name.to_string(), p))
@@ -28,7 +28,7 @@ pub(crate) fn graph(projects: Vec<(&str, Project)>) -> ProjectGraph {
 }
 
 /// Projects from `(name, root)` pairs, with nothing but their roots.
-pub(crate) fn graph_of_roots(roots: &[(&str, &str)]) -> ProjectGraph {
+pub(crate) fn graph_of_roots(roots: &[(&str, &str)]) -> HashingProjectGraph {
     graph(
         roots
             .iter()

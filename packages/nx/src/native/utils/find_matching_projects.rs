@@ -1,5 +1,5 @@
 use crate::native::glob::{NxGlobSet, build_glob_set};
-use crate::native::project_graph::types::{Project, ProjectGraph};
+use crate::native::project_graph::hashing::{HashingProjectGraph, Project};
 use hashbrown::HashSet;
 use napi::bindgen_prelude::External;
 use std::collections::HashMap;
@@ -31,7 +31,7 @@ impl ProjectPatternType {
 // Find matching project names given a list of potential project names or globs
 pub fn find_matching_projects<'a>(
     patterns: &[&'a str],
-    project_graph: &'a ProjectGraph,
+    project_graph: &'a HashingProjectGraph,
 ) -> anyhow::Result<Vec<&'a str>> {
     if patterns.is_empty() {
         return Ok(vec![]);
@@ -118,7 +118,7 @@ pub fn find_matching_projects<'a>(
 /// checks an `always` input. `!` patterns are skipped.
 pub fn find_unmatched_patterns<'a>(
     patterns: &[&'a str],
-    project_graph: &ProjectGraph,
+    project_graph: &HashingProjectGraph,
 ) -> anyhow::Result<Vec<&'a str>> {
     let mut unmatched = vec![];
     for pattern in patterns.iter().filter(|p| !p.starts_with('!')) {
@@ -131,7 +131,7 @@ pub fn find_unmatched_patterns<'a>(
 
 #[napi]
 pub fn unmatched_project_patterns(
-    project_graph: &External<Arc<ProjectGraph>>,
+    project_graph: &External<Arc<HashingProjectGraph>>,
     patterns: Vec<String>,
 ) -> anyhow::Result<Vec<String>> {
     let patterns: Vec<&str> = patterns.iter().map(String::as_str).collect();
@@ -294,7 +294,7 @@ fn get_matching_strings<'a>(
 mod tests {
     use super::*;
 
-    fn graph(projects: &[(&str, &str, &[&str])]) -> ProjectGraph {
+    fn graph(projects: &[(&str, &str, &[&str])]) -> HashingProjectGraph {
         let nodes = projects
             .iter()
             .map(|(name, root, tags)| {
@@ -308,14 +308,14 @@ mod tests {
                 (name.to_string(), project)
             })
             .collect();
-        ProjectGraph {
+        HashingProjectGraph {
             nodes,
             dependencies: HashMap::new(),
             external_nodes: HashMap::new(),
         }
     }
 
-    fn matching(patterns: &[&str], graph: &ProjectGraph) -> Vec<String> {
+    fn matching(patterns: &[&str], graph: &HashingProjectGraph) -> Vec<String> {
         let mut found: Vec<String> = find_matching_projects(patterns, graph)
             .unwrap()
             .into_iter()

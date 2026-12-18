@@ -26,12 +26,12 @@ use super::error::{Failure, IsolatedPluginClientError};
 use super::launcher::IsolatedPluginLauncher;
 use super::lifecycle::{PluginHook, PluginPhase};
 use super::messages::{CreateNodesResults, MaybeStubbedPostTasksExecutionContext};
+use crate::native::config::nx_json::PluginConfiguration;
 use crate::native::daemon::messages::EmitLogLevel;
 use crate::native::ipc::framing::{read_frame, write_frame};
 use crate::native::ipc::message_pack;
 use crate::native::ipc::value::DaemonValue;
-use crate::native::models::nx_json::PluginConfiguration;
-use crate::native::models::plugins::{
+use crate::native::plugins::public_api::{
     CreateNodesContext, PostTasksExecutionContext, PreTasksExecutionContext,
 };
 

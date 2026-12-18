@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use super::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
-use crate::native::project_graph::types::ProjectGraph;
+use crate::native::project_graph::hashing::HashingProjectGraph;
 use crate::native::project_graph::utils::count_dependents;
 use crate::native::tasks::graph::{IndexedTaskGraph, TaskIdx};
 use crate::native::tasks::running_tasks_service::TaskReadiness;
@@ -185,7 +185,7 @@ impl Fixture {
     }
 
     fn project_dependencies(&self) -> HashMap<String, f64> {
-        let mut graph = ProjectGraph::default();
+        let mut graph = HashingProjectGraph::default();
         let projects = self.tasks.iter().map(|t| t.target.project.as_str());
         let edges = self
             .project_deps

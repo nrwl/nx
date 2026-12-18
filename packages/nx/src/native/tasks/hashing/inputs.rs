@@ -1,4 +1,4 @@
-use crate::native::project_graph::types::{Project, ProjectGraph};
+use crate::native::project_graph::hashing::{HashingProjectGraph, Project};
 use crate::native::tasks::types::Task;
 use crate::native::types::{Input, JsInputs, NxJson};
 use std::collections::HashMap;
@@ -13,7 +13,7 @@ pub(super) struct SplitInputs<'a> {
 
 pub(super) fn get_inputs<'a>(
     task: &'a Task,
-    project_graph: &'a ProjectGraph,
+    project_graph: &'a HashingProjectGraph,
     nx_json: &'a NxJson,
 ) -> anyhow::Result<SplitInputs<'a>> {
     let project_node = project_graph

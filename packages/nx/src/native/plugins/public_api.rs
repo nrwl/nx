@@ -3,10 +3,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::native::ipc::value::DaemonValue;
 
-use super::file_map::FileMap;
-use super::nx_json::NxJsonConfiguration;
-use super::project::{OptionalRootProjectConfiguration, ProjectConfiguration, ProjectMetadata};
-use super::project_graph::ProjectGraphExternalNode;
+use crate::native::config::nx_json::NxJsonConfiguration;
+use crate::native::config::project::{
+    OptionalRootProjectConfiguration, ProjectConfiguration, ProjectMetadata,
+};
+use crate::native::project_graph::ProjectGraphExternalNode;
+use crate::native::project_graph::file_map::FileMap;
 use crate::native::tasks::types::TaskResult;
 
 /// `CreateNodesContext` in project-graph/plugins/public-api.ts.

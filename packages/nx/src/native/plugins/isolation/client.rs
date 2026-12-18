@@ -29,16 +29,16 @@ use super::messages::{
 };
 use super::shutdown::ShutdownTimer;
 use super::worker::{Answer, Worker, WorkerSlot, lock};
+use crate::native::config::nx_json::PluginConfiguration;
 pub use crate::native::daemon::client::LogHandler;
 use crate::native::ipc::connection::Connection;
 use crate::native::ipc::framing::{FrameError, deserialize, read_frame};
 use crate::native::ipc::message_pack;
-use crate::native::models::nx_json::PluginConfiguration;
-use crate::native::models::plugins::{
+use crate::native::plugins::public_api::{
     CreateDependenciesContext, CreateMetadataContext, CreateNodesContext, PreTasksExecutionContext,
     ProjectsMetadata, RawProjectGraphDependency,
 };
-use crate::native::models::project_graph::ProjectGraph;
+use crate::native::project_graph::ProjectGraph;
 use indexmap::IndexMap;
 
 const TIMEOUT_MINUTES: u64 = 10;

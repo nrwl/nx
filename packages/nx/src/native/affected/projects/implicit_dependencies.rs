@@ -5,7 +5,7 @@ use tracing::trace;
 
 use super::locators::all_project_names;
 use crate::native::glob::normalize_glob;
-use crate::native::project_graph::types::{Project, ProjectGraph, Target};
+use crate::native::project_graph::hashing::{HashingProjectGraph, Project, Target};
 use crate::native::tasks::hashing::hashers::FileSet;
 use crate::native::types::{JsInputs, NxJson};
 
@@ -18,7 +18,7 @@ enum Implicit<'a> {
 /// Matches changed files against `nx.json` and against every `{workspaceRoot}/…`
 /// fileset declared by a target input.
 pub(super) fn implicitly_touched_projects(
-    graph: &ProjectGraph,
+    graph: &HashingProjectGraph,
     nx_json: &NxJson,
     touched_files: &[String],
 ) -> Result<Vec<String>> {
@@ -292,7 +292,7 @@ mod tests {
     }
 
     /// Asserted sorted: `nx show projects --affected --json` surfaces this list
-    /// directly, and `ProjectGraph.nodes` is a `HashMap`, so without the sort the
+    /// directly, and `HashingProjectGraph.nodes` is a `HashMap`, so without the sort the
     /// same set would come back in a different order every run.
     #[test]
     fn returns_every_project_when_nx_json_is_touched() {

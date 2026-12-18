@@ -1,5 +1,5 @@
 use super::*;
-use crate::native::project_graph::types::{Project, Target};
+use crate::native::project_graph::hashing::{Project, Target};
 use crate::native::tasks::types::TaskTarget;
 
 fn task(id: &str, continuous: bool) -> Task {
@@ -30,7 +30,7 @@ fn finds_the_env_owner_target_as_get_owner_target_for_task_does() {
         non_atomized_target: non_atomized.map(Into::into),
         ..Default::default()
     };
-    let graph = ProjectGraph {
+    let graph = HashingProjectGraph {
         nodes: HashMap::from([(
             "app".to_string(),
             Project {
@@ -58,7 +58,7 @@ fn finds_the_env_owner_target_as_get_owner_target_for_task_does() {
 
 #[test]
 fn reads_a_log_probe_as_pipe_output_capture_does() {
-    let graph = |ready_when: serde_json::Value| ProjectGraph {
+    let graph = |ready_when: serde_json::Value| HashingProjectGraph {
         nodes: HashMap::from([(
             "app".to_string(),
             Project {
@@ -183,7 +183,7 @@ fn selects_the_run_graph_as_prune_to_selected_tasks_does() {
 
 #[test]
 fn pairs_the_inputs_js_sends_with_the_graph_s_ready_when() {
-    let mut project_graph = ProjectGraph::default();
+    let mut project_graph = HashingProjectGraph::default();
     let project = project_graph.nodes.entry("app".into()).or_default();
     project.targets.insert(
         "serve".into(),
@@ -226,7 +226,7 @@ fn reads_readiness_from_the_full_graph() {
         ready_when,
         ..Default::default()
     };
-    let project_graph = ProjectGraph {
+    let project_graph = HashingProjectGraph {
         nodes: HashMap::from([(
             "app".to_string(),
             Project {
