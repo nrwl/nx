@@ -653,6 +653,7 @@ pub(super) async fn serve_jobs(
         tokio::task::spawn_local(job(Rc::clone(&orchestrator)));
     }
     orchestrator.shared_tasks_ended().await;
+    orchestrator.launcher.readers_ended().await;
 }
 
 #[napi]
