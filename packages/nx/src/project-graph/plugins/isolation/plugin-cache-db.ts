@@ -1,13 +1,17 @@
 import { PluginCache } from '../../../native';
-import { getDbConnection } from '../../../utils/db-connection';
+import {
+  getDbConnection,
+  getLocalDbConnection,
+} from '../../../utils/db-connection';
+import { isCI } from '../../../utils/is-ci';
 import { logger } from '../../../utils/logger';
 
 /**
- * Results are large, so they get a database of their own rather than lengthen
- * the writes task runs wait on. Its name does not depend on the machine, so it
- * can be restored on another one.
+ * Results are large, so the database checkouts share keeps them out of the one
+ * task runs write to. Its name does not depend on the machine, so it can be
+ * restored on another one.
  */
-const DB_NAME = 'plugin-cache';
+const SHARED_DB_NAME = 'plugin-cache';
 
 let cache: PluginCache | null | undefined;
 
@@ -23,7 +27,12 @@ export function withPluginCache<T, F>(
     if (cache === undefined) {
       // Set first, so a database that cannot be opened is tried only once.
       cache = null;
-      cache = new PluginCache(getDbConnection({ dbName: DB_NAME }));
+      cache = new PluginCache(
+        // CI saves and restores the workspace, not the home directory.
+        isCI()
+          ? getLocalDbConnection()
+          : getDbConnection({ dbName: SHARED_DB_NAME })
+      );
     }
     return cache ? use(cache) : fallback;
   } catch (e) {

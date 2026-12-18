@@ -1,6 +1,7 @@
 use crate::native::db::connection::NxDbConnection;
 use napi::bindgen_prelude::External;
 use rusqlite::params;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tracing::debug;
 
@@ -18,6 +19,10 @@ pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS task_invocations (
 /// a terminating `app:build -> app:build --flag` chain, so it bounds a
 /// recursion whose arguments keep changing at three nested Nx processes.
 const MAX_ANCESTOR_INVOCATIONS_PER_TASK: usize = 2;
+
+/// Whether this process dropped the rows an earlier one left under its pid.
+/// Once, because a process can run several orchestrators at a time.
+static CLEARED_OWN_ROOT: AtomicBool = AtomicBool::new(false);
 
 #[napi(object)]
 #[derive(Clone, Debug)]
@@ -66,11 +71,15 @@ impl TaskInvocationTracker {
         root_pid: u32,
         ancestor_pids: Vec<u32>,
     ) -> anyhow::Result<Self> {
-        Ok(Self {
+        let tracker = Self {
             db: Arc::clone(db),
             root_pid,
             ancestor_pids,
-        })
+        };
+        if root_pid == std::process::id() && !CLEARED_OWN_ROOT.swap(true, Ordering::Relaxed) {
+            tracker.clear_root()?;
+        }
+        Ok(tracker)
     }
 
     /// Register a task as invoked by the process identified by `pid`.
@@ -161,6 +170,16 @@ impl TaskInvocationTracker {
         Ok(())
     }
 
+    /// A process killed mid-task leaves its rows, and a later one can get its
+    /// pid, most often in a container restored with the database.
+    fn clear_root(&self) -> anyhow::Result<()> {
+        self.db.lock().unwrap().execute(
+            "DELETE FROM task_invocations WHERE root_pid = ?1",
+            params![self.root_pid],
+        )?;
+        Ok(())
+    }
+
     /// Every task invoked along this process's ancestry path, outermost
     /// ancestor first. Ordering comes from the ancestry itself rather than
     /// from `created_at`, whose one-second granularity cannot order rows
@@ -221,6 +240,36 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(SCHEMA).unwrap();
         Arc::new(Mutex::new(NxDbConnection::new(conn)))
+    }
+
+    #[test]
+    fn a_root_process_drops_what_an_earlier_one_left_under_its_pid() {
+        let db = in_memory_db();
+        let own_pid = std::process::id();
+        let leftover = TaskInvocationTracker {
+            db: Arc::clone(&db),
+            root_pid: own_pid,
+            ancestor_pids: vec![],
+        };
+        for (root_pid, tracker) in [(own_pid, &leftover), (ROOT_PID, &tracker(&db, vec![]))] {
+            tracker
+                .register_task(root_pid, "app:build".into(), NO_OVERRIDES.into())
+                .unwrap();
+        }
+
+        let external = External::new(Arc::clone(&db));
+        let root = TaskInvocationTracker::new(&external, own_pid, vec![]).unwrap();
+        assert!(root.invocations_for_root().unwrap().is_empty());
+        assert_eq!(
+            tracker(&db, vec![]).invocations_for_root().unwrap().len(),
+            1
+        );
+
+        // A second orchestrator in this process must keep the first one's rows.
+        root.register_task(own_pid, "app:build".into(), NO_OVERRIDES.into())
+            .unwrap();
+        TaskInvocationTracker::new(&external, own_pid, vec![]).unwrap();
+        assert_eq!(root.invocations_for_root().unwrap().len(), 1);
     }
 
     #[test]

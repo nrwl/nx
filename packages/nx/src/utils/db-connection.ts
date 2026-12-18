@@ -1,5 +1,6 @@
 import { closeDbConnection, connectToNxDb, ExternalObject } from '../native';
 import {
+  LOCAL_DB_NAME,
   sharedDataDirectory,
   workspaceDataDirectoryForWorkspace,
 } from './cache-directory';
@@ -22,6 +23,11 @@ export function sharedWorkspaceDataDirectory(root: string): string {
   return _sharedDir;
 }
 
+/**
+ * The DB the task cache is indexed in. Unless `dbName` is given, the machine
+ * names it wherever it lives, so task results another machine recorded are
+ * never used.
+ */
 export function getDbConnection(
   opts: {
     directory?: string;
@@ -41,19 +47,14 @@ export function getDbConnection(
  * Returns a DB connection scoped to the local worktree (not shared).
  * Use this for data that is inherently local to a worktree, such as
  * running task tracking, where sharing across worktrees would cause
- * false conflicts.
+ * false conflicts. It can be restored on another machine, so it must hold
+ * nothing that is only true or only trusted on the one that wrote it.
  */
-export function getLocalDbConnection(
-  opts: {
-    dbName?: string;
-  } = {}
-) {
+export function getLocalDbConnection() {
   const directory = workspaceDataDirectoryForWorkspace(workspaceRoot);
-  const key = `${directory}:${opts.dbName ?? 'default'}`;
-  const connection = getEntryOrSet(dbConnectionMap, key, () =>
-    connectToNxDb(directory, opts.dbName)
+  return getEntryOrSet(dbConnectionMap, `${directory}:${LOCAL_DB_NAME}`, () =>
+    connectToNxDb(directory, LOCAL_DB_NAME)
   );
-  return connection;
 }
 
 export function removeDbConnections() {
