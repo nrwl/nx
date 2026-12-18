@@ -125,10 +125,31 @@ impl Orchestrator {
         };
         let (printed, cached) = futures::join!(print, self.cache_results(&to_cache));
         printed?;
-        let cached = cached.unwrap_or_else(|e| {
-            warn_not_stored(results, e);
-            vec![]
-        });
+        let cached = match cached {
+            Ok(cached) => cached,
+            // As `handleDiscreteWorkerFailure`, without storing the failure
+            Err(e) => {
+                let message = format!("{e:#}");
+                let mut failed = results.to_vec();
+                for r in &mut failed {
+                    if !to_cache.iter().any(|c| c.task_id == r.task_id) {
+                        continue;
+                    }
+                    let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+                    self.cache_state.forget_persisted(t);
+                    self.life_cycles
+                        .print_output(&r.task_id, TaskStatus::Failure, &message)
+                        .await?;
+                    r.status = TaskStatus::Failure;
+                    r.code = 1;
+                    r.terminal_output = Some(message.clone());
+                }
+                return Box::pin(
+                    self.post_run_steps_after(&failed, None, false, replayed, group_id),
+                )
+                .await;
+            }
+        };
         let exited = exited.filter(|_| print_first.is_none());
         let mut print: Vec<PrintedTask> = vec![];
         if replayed {
