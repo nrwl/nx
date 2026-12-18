@@ -27,7 +27,7 @@ use crate::project_graph::assemble::pipeline::ResolveExecutors;
 use crate::project_graph::configuration::source_maps::ConfigurationSourceMaps;
 use crate::project_graph::engine::graph::{GraphEngine, GraphStatus, ReadInputs};
 use crate::project_graph::engine::registry::{
-    PluginRegistry, PluginResolution, PluginSource, ResolvePlugins, ResolvedPlugin,
+    PluginRegistry, PluginResolution, ResolvePlugins, ResolvedPlugin,
 };
 use crate::utils::socket_path::PluginSocketDir;
 
@@ -221,6 +221,15 @@ pub enum EngineOp {
         env: HashMap<String, String>,
         spawn_env: HashMap<String, String>,
     },
+    /// Answers once everything queued before it is applied.
+    Drained(tokio::sync::oneshot::Sender<()>),
+}
+
+/// Waits for the ops queued so far.
+pub async fn drain_ops(state: &State) {
+    let (drained, done) = tokio::sync::oneshot::channel();
+    enqueue(state, EngineOp::Drained(drained));
+    let _ = done.await;
 }
 
 /// Queues `op`; without an engine there is nothing to apply it to.
@@ -244,33 +253,27 @@ async fn run_engine_ops(
         };
         match op {
             EngineOp::Invalidate => engine.force_invalidate(),
+            EngineOp::Drained(done) => {
+                let _ = done.send(());
+            }
             EngineOp::WorkerEnv { env, spawn_env } => {
-                let Some(plugins) = engine.plugins().await else {
-                    continue;
-                };
-                let forwards = plugins.plugins.iter().filter_map(|plugin| match &plugin.source {
-                    PluginSource::Hosted(host) => {
-                        let (env, spawn_env) = (env.clone(), spawn_env.clone());
-                        Some(async move {
-                            host.set_spawn_env(spawn_env);
-                            if let Err(failure) = host.set_worker_env(env).await {
-                                log(format!(
-                                    "Failed to forward env to plugin worker \"{}\": {failure:?}",
-                                    plugin.name
-                                ));
-                            }
-                        })
+                // On its own task, so a timeout stops the wait and not the send.
+                let forward =
+                    tokio::spawn(async move { engine.set_worker_env(env, spawn_env).await });
+                match tokio::time::timeout(ENV_FORWARD_TIMEOUT, forward).await {
+                    Ok(Ok(failures)) => {
+                        for failure in failures {
+                            log(format!(
+                                "Failed to forward env to plugin worker \"{}\": {}",
+                                failure.plugin, failure.message
+                            ));
+                        }
                     }
-                    PluginSource::Core(_) => None,
-                });
-                if tokio::time::timeout(ENV_FORWARD_TIMEOUT, futures::future::join_all(forwards))
-                    .await
-                    .is_err()
-                {
-                    log(format!(
+                    Ok(Err(e)) => log(format!("Failed to forward env to plugin workers: {e}")),
+                    Err(_) => log(format!(
                         "Timed out forwarding the new env to plugin workers after {}ms; continuing without their acknowledgement.",
                         ENV_FORWARD_TIMEOUT.as_millis()
-                    ));
+                    )),
                 }
             }
         }
