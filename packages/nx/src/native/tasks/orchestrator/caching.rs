@@ -837,7 +837,7 @@ impl Orchestrator {
             .into_iter()
             .collect::<anyhow::Result<_>>()?;
         if let Some(remote) = &remote {
-            // Uncapped, as JS's Promise.all over finishPut
+            // Uncapped, as postRunSteps' Promise.all over `cache.put`
             let cache_directory = self.cache.cache_directory();
             let uploads = written.iter().filter_map(|(cached, upload)| {
                 let (hash, terminal_output) = upload.as_ref()?;
@@ -877,7 +877,7 @@ impl Orchestrator {
         }
     }
 
-    /// `getRemoteBatch`
+    /// The remote half of `DbCache.getBatch`
     pub(super) async fn remote_cache_hits(
         &self,
         remote: &dyn RemoteCache,
@@ -974,8 +974,8 @@ impl Orchestrator {
             .collect()
     }
 
-    /// `finishPut`, but its JS upload: each outputs notice, then the warnings
-    /// for outputs below a link
+    /// The end of `cache.put`, less its upload: each outputs notice, then the
+    /// warnings for outputs below a link
     pub(super) async fn finish_puts(&self, cached: &[CachedTask]) -> anyhow::Result<()> {
         let notices = cached.iter().map(|c| {
             self.host.task_outputs(TaskOutputsUpdate {

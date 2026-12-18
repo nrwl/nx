@@ -100,7 +100,7 @@ fn rust_finishes_each_cache_write_and_uploads_what_has_no_link() {
         .clone();
     assert_eq!(outputs["outputs"], json!(["dist/out"]));
     assert_eq!(*host.warnings.borrow(), ["Not caching symlinked"]);
-    // The notice, then the warning, both before `postRunSteps`, as in `finishPut`
+    // The notice, then the warning, both before `postRunSteps`, as in `cache.put`
     let calls = host.calls.borrow();
     let at = |kind: &str, check: &dyn Fn(&Value) -> bool| {
         calls
