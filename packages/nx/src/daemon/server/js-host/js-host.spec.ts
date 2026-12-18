@@ -320,6 +320,34 @@ describe('JsHost', () => {
     });
   });
 
+  it("says a client's env is applied only once it is", async () => {
+    const channel = startHost();
+    let applied!: () => void;
+    vi.mocked(handleClientEnv).mockImplementationOnce(
+      () => new Promise<void>((resolve) => (applied = resolve))
+    );
+
+    channel.deliver(encodeControl(6, { type: 'CLIENT_ENV', env: { A: '1' } }));
+    channel.deliver(
+      encodeControl(0, {
+        type: 'CALL',
+        id: 7,
+        method: 'CLIENT_ENV_APPLIED',
+        args: 6,
+      })
+    );
+    await settle();
+    expect(channel.sent).toHaveLength(1);
+
+    applied();
+    await settle();
+    expect(decodeControl(channel.sent[1].body)).toEqual({
+      type: 'REPLY',
+      id: 7,
+      value: null,
+    });
+  });
+
   it('answers a call that throws, or has no method, with its error', async () => {
     const channel = startHost();
 

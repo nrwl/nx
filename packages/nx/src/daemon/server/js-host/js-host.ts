@@ -167,6 +167,11 @@ export class JsHost {
   private async answer(id: number, method: string, args: unknown) {
     let reply: HostToDaemon;
     try {
+      if (method === 'CLIENT_ENV_APPLIED') {
+        // What the env changes was sent to the daemon before this answer.
+        await this.envApplies.get(args as number)?.catch(() => {});
+        return this.send(encodeControl(0, { type: 'REPLY', id, value: null }));
+      }
       const handler = hostMethods[method];
       if (!handler) {
         throw new Error(`The JS host has no method ${method}`);
