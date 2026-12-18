@@ -81,6 +81,7 @@ import { getColor, writePrefixedLines } from './running-tasks/output-prefix';
 import { RunningTask } from './running-tasks/running-task';
 import { SharedRunningTask } from './running-tasks/shared-running-task';
 import {
+  CONTINUOUS_DEPENDENCY_ENV,
   getEnvVariablesForBatchProcess,
   getEnvVariablesForTask,
   getForceColorForChild,
@@ -2117,6 +2118,9 @@ export class TaskOrchestrator {
             temporaryOutputPath,
             streamOutput
           );
+      if (this.isContinuousDependency(task.id)) {
+        env[CONTINUOUS_DEPENDENCY_ENV] = 'true';
+      }
       const readyWhenInputs = getReadyWhenInputs(
         task,
         this.projectGraph,
@@ -3070,6 +3074,14 @@ export class TaskOrchestrator {
         'crashed'
       );
     }
+  }
+
+  // Read from the full graph: an agent starts the dependent and its continuous
+  // dependency as separate initiating tasks.
+  private isContinuousDependency(taskId: string): boolean {
+    return Object.values(this.fullTaskGraph.continuousDependencies).some(
+      (edges) => edges.some((edge) => edge.id === taskId)
+    );
   }
 
   private isContinuousTaskNeeded(taskId: string): boolean {

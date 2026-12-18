@@ -72,9 +72,26 @@ describe('@nx/js/node', () => {
       serve: expect.objectContaining({
         command: 'node --watch src/main.ts',
         continuous: true,
+        dependsOn: [{ target: 'watch-deps', waitFor: 'ready' }],
         options: { cwd: 'apps/api' },
       }),
     });
+  });
+
+  it('should use the configured dependencies in watch mode only', async () => {
+    const files = {
+      'package.json': '{ "name": "root", "nx": {} }',
+      'scripts/a.js': '#!/usr/bin/env node\n',
+    };
+
+    const watching = await targetsFor(files, '.', {
+      watchDependsOn: ['watch-libs'],
+    });
+    expect(watching.a.dependsOn).toEqual(['watch-libs']);
+
+    const once = await targetsFor(files, '.', { watch: false });
+    expect(once.a.command).toBe('node scripts/a.js');
+    expect(once.a.dependsOn).toBeUndefined();
   });
 
   it('should infer bin targets', async () => {
