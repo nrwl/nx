@@ -16,7 +16,10 @@ import {
 import { hashArray } from '../../../hasher/file-hasher';
 import { CreateDependenciesContext } from '../../../project-graph/plugins';
 import { getWorkspacePackagesFromGraph } from '../utils/get-workspace-packages-from-graph';
-import { getExternalNodes } from './project-graph-pruning';
+import {
+  getExternalNodes,
+  type LockedVersionResolver,
+} from './project-graph-pruning';
 
 /**
  * NPM
@@ -90,6 +93,35 @@ function parsePackageLockFile(lockFileContent: string, lockFileHash: string) {
   parsedLockFile = results;
   currentLockFileHash = lockFileHash;
   return results;
+}
+
+/**
+ * A dependency installed from a remote tarball (`"xlsx": "https://.../x.tgz"`)
+ * records that URL as its specifier, while its lockfile entry (and so its
+ * external node) carries the package's own version, so a version-based lookup
+ * cannot match the two. The entry's `resolved` URL links them.
+ */
+export function getNpmLockedVersionResolver(
+  lockFileContent: string
+): LockedVersionResolver {
+  let packages: NpmLockFile['packages'];
+  return (packageName, range) => {
+    if (!/^https?:\/\//.test(range)) {
+      return undefined;
+    }
+    // Parsed on first use, as only tarball URL specifiers need it.
+    packages ??= (JSON.parse(lockFileContent) as NpmLockFile).packages ?? {};
+    for (const [key, snapshot] of Object.entries(packages)) {
+      if (
+        (key === `node_modules/${packageName}` ||
+          key.endsWith(`/node_modules/${packageName}`)) &&
+        snapshot.resolved === range
+      ) {
+        return findV3Version(snapshot, packageName);
+      }
+    }
+    return undefined;
+  };
 }
 
 export function getNpmLockfileNodes(
