@@ -1,26 +1,21 @@
-//! Port of the continuous-task and readiness regions of `TaskOrchestrator`.
-//! This thread plans, runs and probes every server.
+//! Port of the continuous-task region of `TaskOrchestrator`. This thread
+//! plans and runs every server; `ReadinessTracker` checks they are ready.
 
-use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::cell::Cell;
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use futures::FutureExt;
-use tokio::sync::watch;
-use tokio_util::sync::CancellationToken;
 
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 
 use super::host::{JsHandle, TaskResult, TaskStatus, TuiTaskStatus};
-use super::launcher::TaskLauncher;
-use super::launcher::readiness::ready_when::{NormalizedReadyWhen, ReadyCheck};
-use super::launcher::readiness::{Prepared, ProbeVerdict, ProducerWait, ReadyWait};
+use super::launcher::readiness::ready_when::NormalizedReadyWhen;
+use super::launcher::readiness::{Prepared, ProbeVerdict, ReadyWait};
 use super::launcher::{Forwarded, PreparedLaunch, SpawnedTask};
-use super::runs::{
-    ContinuousEntry, ExitState, Flag, Readiness, ReadinessError, StopReason, TaskRuns,
-};
+use super::runs::{ContinuousEntry, ExitState, Flag, ReadinessError, StopReason, TaskRuns};
 use crate::native::tasks::graph::{EdgeKind, TaskIdx};
 use napi::Either;
 
@@ -32,36 +27,16 @@ mod readiness;
 /// Exit codes of a task ended by SIGHUP, SIGINT, SIGQUIT or SIGTERM
 const EXPECTED_TERMINATION_SIGNALS: [i32; 4] = [129, 130, 131, 143];
 
-/// What `ContinuousTasks` reads of the run's options
-pub(super) struct ContinuousConfig {
-    pub tui_enabled: bool,
-    pub prints_task_output: bool,
-    pub tui: Option<crate::native::tui::lifecycle::AppLifeCycle>,
-}
-
-/// Owns the readiness of the continuous tasks this thread runs or waits on
+/// The continuous tasks this thread runs or shares
 pub(super) struct ContinuousTasks {
-    config: ContinuousConfig,
-    /// The probes this thread runs, which a stop waits for
-    probe_runs: RefCell<Vec<SharedUnit>>,
-    /// Producers whose hold was logged; each is logged once
-    waiting_logged: RefCell<HashSet<String>>,
-    pub(super) ready_urls: RefCell<HashMap<String, String>>,
-    /// A verdict settled since the coordinator last rescheduled
-    readiness_settled: Cell<bool>,
     runs: Rc<TaskRuns>,
     tasks_started: Cell<usize>,
     seq: Cell<usize>,
 }
 
 impl ContinuousTasks {
-    pub(super) fn new(config: ContinuousConfig, runs: Rc<TaskRuns>) -> Self {
+    pub(super) fn new(runs: Rc<TaskRuns>) -> Self {
         Self {
-            config,
-            probe_runs: RefCell::default(),
-            waiting_logged: RefCell::default(),
-            ready_urls: RefCell::default(),
-            readiness_settled: Cell::new(false),
             runs,
             tasks_started: Cell::new(0),
             seq: Cell::new(0),
@@ -73,14 +48,6 @@ impl ContinuousTasks {
         let started = self.tasks_started.get();
         self.tasks_started.set(started + 1);
         parallel + started
-    }
-
-    pub(super) fn readiness_settled(&self) -> bool {
-        self.readiness_settled.get()
-    }
-
-    pub(super) fn take_readiness_settled(&self) -> bool {
-        self.readiness_settled.replace(false)
     }
 
     pub(super) fn tasks_started(&self) -> usize {
@@ -250,7 +217,7 @@ pub enum StartOutcome {
     Noop(String),
 }
 
-fn verbose() -> bool {
+pub(super) fn verbose() -> bool {
     std::env::var("NX_VERBOSE_LOGGING").as_deref() == Ok("true")
 }
 
@@ -294,7 +261,7 @@ impl Orchestrator {
             if self.continuous.tasks_started() >= continuous_task_count {
                 return Ok(());
             }
-            if self.continuous.readiness_settled() {
+            if self.readiness.settled() {
                 continue;
             }
             self.wait_for_tasks().await;
@@ -334,10 +301,8 @@ impl Orchestrator {
                 .prepare_launch(task, self.hash(task).as_deref())
                 .await
                 .map_err(ReadinessError::Other)?;
-            self.wait_for_ready_dependencies(task).await?;
-            let url_env = self
-                .continuous
-                .ready_url_env(self.config.ready_producers.get(self.graph.id(task)));
+            self.readiness.wait_for_producers(task).await?;
+            let url_env = self.readiness.ready_url_env(task);
             self.launcher
                 .resolve_launch(task, self.hash(task).as_deref(), launch, url_env)
                 .await
@@ -371,7 +336,7 @@ impl Orchestrator {
             let is_last_task =
                 !self.schedule.borrow().has_tasks() && !self.continuous.any_running();
             if check.probe {
-                self.arm_readiness(task);
+                self.readiness.arm(task);
             }
             if let Some(command) = planned.logged_command() {
                 let line = logged_command(command, self.config.color_supported);
@@ -408,14 +373,16 @@ impl Orchestrator {
             if check.unchecked_reason.is_some() {
                 // Its run warns once its pane exists. No probe settles the
                 // row, and a waiter elsewhere polls it
-                self.publish_readiness(&id, TaskReadiness::Failed, None)
+                self.readiness
+                    .publish(&id, TaskReadiness::Failed, None)
                     .await;
             }
             if check.ready_on_start {
-                self.record_readiness(task, TaskReadiness::Ready, None)
+                self.readiness
+                    .record(task, TaskReadiness::Ready, None)
                     .await?;
-                self.arm_readiness(task);
-                self.settle_readiness(task, Ok(()));
+                self.readiness.arm(task);
+                self.readiness.settle(task, Ok(()));
             }
             Ok(())
         }
@@ -474,23 +441,21 @@ impl Orchestrator {
         let gate = self.continuous.open_start_gate(task);
         self.watch_shared_task(task).await?;
         if let Some(reason) = &check.unchecked_reason {
-            self.continuous
-                .warn_unchecked_readiness(&id, reason)
-                .await?;
+            self.readiness.warn_unchecked(&id, reason).await?;
         }
         if let (Some(timeout_ms), Some(timeout_message)) =
             (check.wait_timeout_ms, check.wait_timeout_message)
         {
-            let aborted = self.arm_readiness(task);
+            let aborted = self.readiness.arm(task);
             // JS settles an already-ready row before any other task runs
-            if let Ok(Some(TaskReadiness::Ready)) = self.row_readiness(&id) {
-                if let Some(url) = self.row_ready_url(&id).await {
-                    self.continuous
+            if let Ok(Some(TaskReadiness::Ready)) = self.readiness.row_readiness(&id) {
+                if let Some(url) = self.readiness.row_ready_url(&id).await {
+                    self.readiness
                         .ready_urls
                         .borrow_mut()
                         .insert(id.clone(), url);
                 }
-                self.settle_readiness(task, Ok(()));
+                self.readiness.settle(task, Ok(()));
                 self.life_cycles
                     .set_task_readiness(&id, TaskReadiness::Ready)
                     .await;
@@ -503,13 +468,14 @@ impl Orchestrator {
                 let producer = id.clone();
                 self.background.spawn(async move {
                     let polled = this
-                        .poll_readiness_row(&producer, &wait, Some(&aborted), true, false)
+                        .readiness
+                        .poll_row(&producer, &wait, Some(&aborted), true, false)
                         .await;
                     if aborted.get() {
                         return;
                     }
                     match polled {
-                        Ok(_) => this.settle_readiness(task, Ok(())),
+                        Ok(_) => this.readiness.settle(task, Ok(())),
                         Err(e) => {
                             let _ = this.fail_readiness(task, e).await;
                         }
@@ -544,9 +510,7 @@ impl Orchestrator {
         let warn = async {
             if let Some(reason) = &unchecked {
                 handle.wait_started().await;
-                self.continuous
-                    .warn_unchecked_readiness(&id, reason)
-                    .await?;
+                self.readiness.warn_unchecked(&id, reason).await?;
             }
             anyhow::Ok(())
         };
@@ -567,7 +531,7 @@ impl Orchestrator {
             // Released first, so a failed output call cannot strand its row
             self.release_row(&id);
             // The reason it failed is appended to the output
-            self.continuous.readiness_failure_settled(task).await;
+            self.readiness.failure_settled(task).await;
             // A JS handle hears all of its output before the exit
             if commands_left {
                 handle.output_flushed().await;
@@ -577,7 +541,7 @@ impl Orchestrator {
                 // Its commands may have ended since its run did
                 self.launcher.forget(task, &handle);
             }
-            let failure = self.continuous.readiness_failure_reason(task);
+            let failure = self.readiness.failure_reason(task);
             if let Err(e) = self
                 .keep_continuous_output(task, code, &output, failure, printed, written)
                 .await
@@ -680,7 +644,7 @@ impl Orchestrator {
         let Some((group_id, owns)) = self.continuous.group_of(task) else {
             return Ok(());
         };
-        self.continuous.readiness_failure_settled(task).await;
+        self.readiness.failure_settled(task).await;
         let id = self.id(task);
         // Completed by cleanup, or failed its readiness check while running
         if self.is_completed(task) {
@@ -736,7 +700,7 @@ impl Orchestrator {
         owns: bool,
         reason: StopReason,
     ) -> anyhow::Result<()> {
-        self.continuous.readiness_failure_settled(task).await;
+        self.readiness.failure_settled(task).await;
         let id = self.id(task);
         self.continuous.remove_running(task);
         if owns {
@@ -744,7 +708,7 @@ impl Orchestrator {
         }
         // A probe that does not need the child could still pass and release
         // dependents of an exited producer
-        self.continuous.abort_readiness_probe(task);
+        self.readiness.abort_probe(task);
         if self.is_completed(task) {
             return Ok(());
         }
@@ -769,7 +733,7 @@ impl Orchestrator {
         )
         .await?;
         // After the skip propagation, so a waiter reads as skipped, not failed
-        self.abort_readiness(task, "exited");
+        self.readiness.abort(task, "exited");
         // Skipped dependents leave nothing in flight to wake the loops
         self.release_threads();
         Ok(())
@@ -922,30 +886,6 @@ impl Orchestrator {
     fn release_row(&self, id: &str) {
         if let Some(Err(e)) = self.rows.as_ref().map(|rows| rows.release(id)) {
             tracing::debug!("Failed to release {id}: {e:#}");
-        }
-    }
-
-    fn row_readiness(&self, id: &str) -> anyhow::Result<Option<TaskReadiness>> {
-        self.rows
-            .as_ref()
-            .map_or(Ok(None), |rows| rows.readiness(id))
-    }
-
-    /// Only other processes read the row, so a failed write must not fail this one
-    async fn publish_readiness(&self, id: &str, status: TaskReadiness, url: Option<&str>) {
-        let Some(Err(e)) = self.rows.as_ref().map(|rows| rows.publish(id, status, url)) else {
-            return;
-        };
-        tracing::debug!("Failed to record readiness of \"{id}\": {e:#}");
-    }
-
-    async fn row_ready_url(&self, id: &str) -> Option<String> {
-        match self.rows.as_ref()?.ready_url(id) {
-            Ok(url) => url,
-            Err(e) => {
-                tracing::debug!("Failed to read the url of \"{id}\": {e:#}");
-                None
-            }
         }
     }
 

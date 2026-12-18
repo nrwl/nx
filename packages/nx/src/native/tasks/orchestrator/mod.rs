@@ -18,6 +18,7 @@ mod napi;
 mod orchestrator;
 pub mod output;
 mod processing;
+mod readiness_tracker;
 mod runs;
 mod schedule_oracle;
 mod state;
@@ -60,7 +61,7 @@ pub use caching::{
     LocalCache, OutputsDaemon, RemoteCache, RemoteCacheSource, db_cache_enabled, logger_warn,
 };
 pub use continuous::StartOutcome;
-use continuous::{ContinuousConfig, ContinuousTasks, gate};
+use continuous::{ContinuousTasks, gate};
 use futures::future::{LocalBoxFuture, Shared, join_all};
 use futures::{FutureExt, StreamExt, TryStreamExt};
 use groups::Groups;
@@ -79,6 +80,7 @@ use life_cycle::{CompositeLifeCycle, JsEnd, LifeCycle, Printed, TasksEnded};
 pub use orchestrator::*;
 use output::paint;
 use processing::TaskProcessor;
+use readiness_tracker::{ReadinessConfig, ReadinessTracker};
 use runs::{ContinuousEntry, ReadinessError, StopReason, TaskRuns};
 pub use schedule_oracle::StaticOracle;
 pub use state::*;

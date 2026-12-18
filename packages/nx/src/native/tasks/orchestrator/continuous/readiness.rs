@@ -1,151 +1,34 @@
-//! Readiness of continuous tasks: waits, probes, verdicts and ready signals
+//! Acting on readiness verdicts: failing a producer, skipping its waiters
 
 use super::*;
 
 impl Orchestrator {
-    /// `waitForReadyDependencies`
-    pub(in crate::native::tasks::orchestrator) async fn wait_for_ready_dependencies(
-        self: &Rc<Self>,
-        task: TaskIdx,
-    ) -> Result<(), ReadinessError> {
-        let id = self.id(task);
-        let producers = self
-            .config
-            .ready_producers
-            .get(&id)
-            .cloned()
-            .unwrap_or_default();
-        for producer in producers {
-            match self.launcher.producer_wait(&producer).await {
-                ProducerWait::Invalid {
-                    message,
-                    invalid_ready_when,
-                    row_wait,
-                } => {
-                    // An owner elsewhere runs it unchecked and marks its row
-                    // failed, or drops the row; without a row nothing settles it
-                    if !invalid_ready_when || self.graph.idx(&producer).is_some() {
-                        return Err(ReadinessError::Other(message));
-                    }
-                    let owned = self
-                        .poll_readiness_row(&producer, &row_wait, None, false, true)
-                        .await?;
-                    if !owned {
-                        return Err(ReadinessError::Other(message));
-                    }
-                }
-                ProducerWait::Wait(wait) => {
-                    // A producer in this graph is settled by its probe or row
-                    // poll; one outside it has only its row
-                    if let Some(p) = self.graph.idx(&producer) {
-                        self.readiness_of(p).await?;
-                    } else {
-                        self.poll_readiness_row(&producer, &wait, None, false, true)
-                            .await?;
-                    }
-                }
-                ProducerWait::None => {
-                    if verbose() {
-                        tracing::info!(
-                            "Task \"{producer}\" declares no \"readyWhen\", so \"{id}\" runs once it has started."
-                        );
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// A row absent from the start means no process this one can see owns
-    /// the producer (`Ok(false)`), unless its owner was already seen. A row
-    /// that disappears mid-wait means the producer exited.
-    pub(super) async fn poll_readiness_row(
-        &self,
-        producer: &str,
-        wait: &ReadyWait,
-        aborted: Option<&Rc<Cell<bool>>>,
-        owner_observed: bool,
-        report_holds: bool,
-    ) -> Result<bool, ReadinessError> {
-        let other = |e: anyhow::Error| ReadinessError::Other(format!("{e:#}"));
-        let deadline = Instant::now() + wait.timeout;
-        let mut last: Option<TaskReadiness> = None;
-        loop {
-            if aborted.is_some_and(|a| a.get()) {
-                return Err(ReadinessError::not_ready(producer, "exited"));
-            }
-            if self.stop_requested() || self.bailed.get() {
-                return Err(ReadinessError::not_ready(producer, "was stopped"));
-            }
-            let status = self.row_readiness(producer).map_err(other)?;
-            let Some(status) = status else {
-                if last.is_some() || owner_observed {
-                    return Err(ReadinessError::not_ready(producer, "exited"));
-                }
-                return Ok(false);
-            };
-            if Some(status) != last {
-                last = Some(status);
-                self.life_cycles.set_task_readiness(producer, status).await;
-            }
-            match status {
-                TaskReadiness::Ready => {
-                    if let Some(url) = self.row_ready_url(producer).await {
-                        self.continuous
-                            .ready_urls
-                            .borrow_mut()
-                            .insert(producer.to_string(), url);
-                    }
-                    return Ok(true);
-                }
-                TaskReadiness::Failed => {
-                    return Err(ReadinessError::ProducerFailed(format!(
-                        "Task \"{producer}\" failed its readiness check in the process that started it."
-                    )));
-                }
-                TaskReadiness::Pending => {}
-            }
-            if Instant::now() >= deadline {
-                return Err(ReadinessError::Other(wait.timeout_message.clone()));
-            }
-            if report_holds {
-                self.continuous
-                    .log_readiness_holds(&[producer.to_string()])
-                    .await
-                    .map_err(other)?;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    }
-
     /// A probe's verdict, reported by the host
     pub async fn readiness_verdict(
         self: &Rc<Self>,
         task: TaskIdx,
         verdict: ProbeVerdict,
     ) -> anyhow::Result<()> {
-        let aborted = self.runs.read(task, |r| match &r.readiness {
-            Some(r) => r.aborted.get() || r.settled,
-            None => true,
-        });
-        if aborted {
+        if self.readiness.is_closed(task) {
             return Ok(());
         }
         let id = self.id(task);
         match verdict {
             ProbeVerdict::Ready { url } => {
                 if let Some(url) = &url {
-                    self.continuous
+                    self.readiness
                         .ready_urls
                         .borrow_mut()
                         .insert(id.clone(), url.clone());
                 }
-                self.record_readiness(task, TaskReadiness::Ready, url.as_deref())
+                self.readiness
+                    .record(task, TaskReadiness::Ready, url.as_deref())
                     .await?;
-                self.settle_readiness(task, Ok(()));
+                self.readiness.settle(task, Ok(()));
             }
             ProbeVerdict::Failed { message, not_ready } => {
-                self.record_readiness(task, TaskReadiness::Failed, None)
+                self.readiness
+                    .record(task, TaskReadiness::Failed, None)
                     .await?;
                 let e = if not_ready {
                     ReadinessError::NotReady(message)
@@ -171,9 +54,7 @@ impl Orchestrator {
             !matches!(e, ReadinessError::NotReady(_)) && self.config.waited_producers.contains(&id);
         match group_id {
             Some(group_id) if fails_producer => {
-                self.continuous
-                    .print_readiness_message(&id, e.message())
-                    .await?;
+                self.readiness.print_message(&id, e.message()).await?;
                 let reason = e.message().to_string();
                 self.runs
                     .write(task, |r| r.readiness_failure = Some(reason));
@@ -204,7 +85,7 @@ impl Orchestrator {
                 }
             }
         }
-        self.settle_readiness(task, Err(e));
+        self.readiness.settle(task, Err(e));
         Ok(())
     }
 
@@ -229,74 +110,7 @@ impl Orchestrator {
         Ok(())
     }
 
-    pub(super) async fn record_readiness(
-        &self,
-        task: TaskIdx,
-        status: TaskReadiness,
-        url: Option<&str>,
-    ) -> anyhow::Result<()> {
-        let id = self.graph.id(task);
-        self.life_cycles.set_task_readiness(id, status).await;
-        self.publish_readiness(id, status, url).await;
-        Ok(())
-    }
-
-    /// Resolves once the producer is ready
-    pub(super) async fn readiness_of(&self, task: TaskIdx) -> Result<(), ReadinessError> {
-        if self.runs.read(task, |r| r.readiness.is_none()) {
-            self.arm_readiness(task);
-        }
-        let mut rx = self.runs.read(task, |r| {
-            r.readiness
-                .as_ref()
-                .expect("armed above")
-                .verdict
-                .subscribe()
-        });
-        let verdict = rx
-            .wait_for(Option::is_some)
-            .await
-            .map(|v| v.clone())
-            .ok()
-            .flatten();
-        verdict.unwrap_or_else(|| {
-            Err(ReadinessError::not_ready(
-                self.graph.id(task),
-                "was stopped",
-            ))
-        })
-    }
-
-    /// Replaces a state an earlier start settled, so a restart re-arms it.
-    /// Returns its abort flag.
-    pub(super) fn arm_readiness(&self, task: TaskIdx) -> Rc<Cell<bool>> {
-        let armed = self.runs.read(task, |r| {
-            r.readiness
-                .as_ref()
-                .filter(|r| !r.settled)
-                .map(|r| Rc::clone(&r.aborted))
-        });
-        if let Some(aborted) = armed {
-            return aborted;
-        }
-        self.schedule
-            .borrow_mut()
-            .mark_readiness_pending(self.graph.id(task));
-        let (verdict, _) = watch::channel(None);
-        let aborted = Rc::new(Cell::new(false));
-        self.runs.write(task, |r| {
-            r.readiness = Some(Readiness {
-                settled: false,
-                verdict,
-                aborted: Rc::clone(&aborted),
-                probe: None,
-            });
-        });
-        aborted
-    }
-
-    /// Runs the probe until it settles or is cancelled. None starts once the
-    /// readiness is aborted: a stop cancels only the probes it finds
+    /// Starts the task's probe, unless the run is stopping
     pub(super) fn spawn_probe(
         self: &Rc<Self>,
         task: TaskIdx,
@@ -306,93 +120,17 @@ impl Orchestrator {
         if self.stop_requested() || self.cleanup.borrow().is_some() {
             return;
         }
-        let token = CancellationToken::new();
-        let armed = self.runs.write(task, |r| match &mut r.readiness {
-            Some(r) if !r.settled && !r.aborted.get() => {
-                r.probe = Some(token.clone());
-                true
-            }
-            _ => false,
-        });
-        if !armed {
-            return;
-        }
-        // Before the run's first output
-        let matched = match &ready_when.check {
-            ReadyCheck::LogMatches(patterns) => Some(handle.watch_log(patterns.clone())),
-            _ => None,
-        };
-        let handle = Rc::clone(handle);
         let this = Rc::clone(self);
-        let run = self.background.shared(async move {
-            let id = this.id(task);
-            // As JS probes once `runTask` resolves, so its clock skips the start
-            tokio::select! {
-                biased;
-                () = token.cancelled() => return,
-                () = handle.wait_started() => {}
-            }
-            // As `startReadinessProbe`: a restart drops the last verdict's label
-            this.life_cycles
-                .set_task_readiness(&id, TaskReadiness::Pending)
-                .await;
-            let verdict = this.launcher.probe(&id, &ready_when, matched, &token).await;
-            if token.is_cancelled() {
-                return;
-            }
-            if let Err(e) = this.readiness_verdict(task, verdict).await {
-                tracing::debug!("Failed to report the readiness of {id}: {e:#}");
-            }
-        });
-        self.continuous.probe_runs.borrow_mut().push(run);
-    }
-
-    pub(super) fn settle_readiness(&self, task: TaskIdx, verdict: Result<(), ReadinessError>) {
-        let ready = verdict.is_ok();
-        let settled = self.runs.write(task, |r| match &mut r.readiness {
-            Some(r) if !r.settled => {
-                r.settled = true;
-                r.verdict.send_replace(Some(verdict));
-                true
-            }
-            _ => false,
-        });
-        if !settled {
-            return;
-        }
-        self.continuous.readiness_settled.set(true);
-        let id = self.graph.id(task);
-        if ready {
-            self.schedule.borrow_mut().mark_ready(id);
-        } else {
-            self.schedule.borrow_mut().mark_readiness_failed(id);
-        }
-        self.release_threads();
-    }
-
-    pub(in crate::native::tasks::orchestrator) fn abort_readiness(
-        &self,
-        task: TaskIdx,
-        reason: &str,
-    ) {
-        let Some(flag) = self.runs.read(task, |r| {
-            r.readiness.as_ref().map(|r| Rc::clone(&r.aborted))
-        }) else {
-            return;
-        };
-        flag.set(true);
-        self.settle_readiness(
-            task,
-            Err(ReadinessError::not_ready(self.graph.id(task), reason)),
-        );
-        self.continuous.cancel_probe(task);
-    }
-
-    pub(in crate::native::tasks::orchestrator) fn abort_all_readiness(&self) {
-        let armed = self.runs.each(|_, r| r.readiness.as_ref().map(|_| ()));
-        for (task, ()) in armed {
-            self.abort_readiness(task, "was stopped");
-        }
+        self.readiness
+            .spawn_probe(task, ready_when, handle, move |verdict| {
+                async move {
+                    if let Err(e) = this.readiness_verdict(task, verdict).await {
+                        let id = this.id(task);
+                        tracing::debug!("Failed to report the readiness of {id}: {e:#}");
+                    }
+                }
+                .boxed_local()
+            });
     }
 
     /// `failTaskBeforeStart`
@@ -403,7 +141,7 @@ impl Orchestrator {
         message: &str,
         do_not_skip_cache: bool,
     ) -> anyhow::Result<StartOutcome> {
-        self.abort_readiness(task, "failed");
+        self.readiness.abort(task, "failed");
         // Already skipped by a failed dependency's propagation
         if !self.is_completed(task) {
             // Life cycles pair endTasks with startTasks
@@ -412,109 +150,5 @@ impl Orchestrator {
                 .await?;
         }
         Ok(StartOutcome::Noop(message.to_string()))
-    }
-}
-
-impl ContinuousTasks {
-    /// A waiter learns the url of the one ready producer that reported it
-    pub(in crate::native::tasks::orchestrator) fn ready_url_env(
-        &self,
-        producers: Option<&Vec<String>>,
-    ) -> HashMap<String, String> {
-        let ready_urls = self.ready_urls.borrow();
-        let urls: Vec<&String> = producers
-            .into_iter()
-            .flatten()
-            .filter_map(|p| ready_urls.get(p))
-            .collect();
-        match urls.as_slice() {
-            [url] => HashMap::from([("NX_READY_URL".to_string(), (*url).clone())]),
-            _ => HashMap::new(),
-        }
-    }
-
-    /// Why `task` failed its check, if it did
-    pub(super) fn readiness_failure_reason(&self, task: TaskIdx) -> Option<String> {
-        self.runs.read(task, |r| r.readiness_failure.clone())
-    }
-
-    /// `Waiting for "{producer}" to be ready...`, once per producer
-    pub(in crate::native::tasks::orchestrator) async fn log_readiness_holds(
-        &self,
-        producer_ids: &[String],
-    ) -> anyhow::Result<()> {
-        if self.config.tui_enabled || !self.config.prints_task_output {
-            return Ok(());
-        }
-        for id in producer_ids {
-            if self.waiting_logged.borrow_mut().insert(id.clone()) {
-                tracing::info!("Waiting for \"{id}\" to be ready...");
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) async fn warn_unchecked_readiness(
-        &self,
-        id: &str,
-        reason: &str,
-    ) -> anyhow::Result<()> {
-        let message = format!(
-            "{reason} Nothing in this run waits for it to be ready, so it runs without a readiness check."
-        );
-        self.print_readiness_message(id, &message).await
-    }
-
-    /// In the task's pane under the TUI, otherwise on stderr
-    pub(in crate::native::tasks::orchestrator) async fn print_readiness_message(
-        &self,
-        id: &str,
-        message: &str,
-    ) -> anyhow::Result<()> {
-        if !self.config.tui_enabled {
-            tracing::error!("{message}");
-            return Ok(());
-        }
-        // A run with no `AppLifeCycle` has no pane, here or in JS
-        if let Some(tui) = &self.config.tui {
-            tui.append_plain_task_output(id.to_string(), format!("\r\n{message}\r\n"));
-        }
-        Ok(())
-    }
-
-    pub(super) async fn readiness_failure_settled(&self, task: TaskIdx) {
-        self.runs
-            .wait_until(task, |r| r.readiness_failing == 0)
-            .await;
-    }
-
-    pub(super) fn abort_readiness_probe(&self, task: TaskIdx) {
-        let flag = self.runs.read(task, |r| {
-            r.readiness.as_ref().map(|r| Rc::clone(&r.aborted))
-        });
-        if let Some(flag) = flag {
-            flag.set(true);
-            self.cancel_probe(task);
-        }
-    }
-
-    pub(super) fn cancel_probe(&self, task: TaskIdx) {
-        let probe = self
-            .runs
-            .read(task, |r| r.readiness.as_ref().and_then(|r| r.probe.clone()));
-        if let Some(probe) = probe {
-            probe.cancel();
-        }
-    }
-
-    /// Waits for the probes, which `abort_all_readiness` cancelled, then
-    /// closes the ready-signal server
-    pub(in crate::native::tasks::orchestrator) async fn stop_readiness_probes(
-        &self,
-        launcher: &TaskLauncher,
-    ) {
-        let runs = std::mem::take(&mut *self.probe_runs.borrow_mut());
-        futures::future::join_all(runs).await;
-        launcher.close_ready_signal();
     }
 }

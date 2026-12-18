@@ -222,7 +222,7 @@ fn a_signal_reaches_the_server_here() {
             client.write_all(frame.as_bytes()).await.unwrap();
             logged(host, "publishReadiness serve").await;
             assert_eq!(
-                o.continuous
+                o.readiness
                     .ready_urls
                     .borrow()
                     .get("serve")
@@ -932,14 +932,8 @@ fn a_hold_is_logged_once_and_only_where_task_output_prints() {
     let logged = |configure| {
         let (host, o) = configured(configure);
         block_on(async {
-            o.continuous
-                .log_readiness_holds(&["serve".into()])
-                .await
-                .unwrap();
-            o.continuous
-                .log_readiness_holds(&["serve".into()])
-                .await
-                .unwrap();
+            o.readiness.log_holds(&["serve".into()]).await.unwrap();
+            o.readiness.log_holds(&["serve".into()]).await.unwrap();
         });
         calls_of(&host, "log")
     };
@@ -958,7 +952,7 @@ fn a_hold_is_logged_once_and_only_where_task_output_prints() {
 #[test]
 fn a_readiness_message_stays_off_stderr_under_the_tui() {
     let (host, o) = configured(|c| c.tui_enabled = true);
-    block_on(o.continuous.print_readiness_message("serve", "Not ready.")).unwrap();
+    block_on(o.readiness.print_message("serve", "Not ready.")).unwrap();
     assert_eq!(calls_of(&host, "log"), Vec::<Value>::new());
 }
 
