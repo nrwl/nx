@@ -74,11 +74,12 @@ Nx implicitly trusts the local cache which is stored by default in a per-user `~
 ### Restore plugin results only from jobs you trust
 
 With the experimental [`NX_PLUGIN_CACHE=true`](/docs/reference/environment-variables), Nx stores plugin results in
-a `plugin-cache` database in `~/.nx/<id>/databases`.
+a database.
+On CI it's `.nx/workspace-data/workspace-v<N>.db`, and elsewhere it's `plugin-cache-v<N>.db` in `~/.nx/<id>/databases`.
 Those results include the commands your targets run, and Nx accepts them from any machine without a warning.
 Anyone who can change that file can run commands wherever you restore it.
 
-If your CI saves and restores `~/.nx`, don't let a trusted job, such as one that builds `main` or deploys,
+If your CI saves and restores `.nx/workspace-data`, don't let a trusted job, such as one that builds `main` or deploys,
 restore a copy that a pull request job could write.
 
 ### Configure end to end encryption
