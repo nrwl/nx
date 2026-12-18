@@ -321,10 +321,10 @@ describe('WorkspaceContext graph engine', () => {
     }
 
     it("rejects with the plugin host's code and exit", async () => {
-      const { PluginHostErrorCode } = await import('../native');
+      const { IsolatedPluginClientErrorCode } = await import('../native');
 
       expect(await failedBuild(SOCKET_REFUSED_EXIT_CODE)).toMatchObject({
-        code: PluginHostErrorCode.PluginWorkerExitedBeforeConnect,
+        code: IsolatedPluginClientErrorCode.PluginWorkerExitedBeforeConnect,
         exitCode: SOCKET_REFUSED_EXIT_CODE,
       });
     });

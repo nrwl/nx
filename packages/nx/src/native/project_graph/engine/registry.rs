@@ -10,16 +10,16 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 use tokio::sync::oneshot;
 
+use crate::native::config::nx_json::{NxJsonConfiguration, PluginConfiguration};
+use crate::native::config::project::ProjectConfiguration;
 use crate::native::glob::plugin_globs::PluginGlobs;
-use crate::native::models::nx_json::{NxJsonConfiguration, PluginConfiguration};
-use crate::native::models::plugins::CreateNodesContext;
-use crate::native::models::project::ProjectConfiguration;
+use crate::native::plugins::isolation::client::{IsolatedPluginClient, IsolatedPluginClientHooks};
 use crate::native::plugins::isolation::error::Failure;
-use crate::native::plugins::isolation::host::{PluginHost, PluginHostHooks};
 use crate::native::plugins::isolation::lifecycle::{PluginHook, PluginPhase};
 use crate::native::plugins::isolation::napi::{
-    HostLimits, NativePluginWorkerHostOptions, host_from_options,
+    ClientLimits, NativeIsolatedPluginClientOptions, client_from_options,
 };
+use crate::native::plugins::public_api::CreateNodesContext;
 use crate::native::project_graph::assemble::PluginFailure;
 use crate::native::project_graph::assemble::napi::failure;
 use crate::native::project_graph::configuration::create_nodes::PluginCreateNodesResults;
@@ -38,7 +38,7 @@ pub struct PluginResolution {
 /// `plugins`, and whether it is one of Nx's default plugins.
 #[napi(object, object_to_js = false)]
 pub struct ResolvedPlugin {
-    pub options: NativePluginWorkerHostOptions,
+    pub options: NativeIsolatedPluginClientOptions,
     pub index: Option<u32>,
     pub is_default: bool,
 }
@@ -49,7 +49,7 @@ pub type ResolvePlugins = dyn Fn(PluginResolution) -> BoxFuture<'static, anyhow:
 
 /// What a plugin answers to: a worker host, or a core plugin run in Rust.
 pub enum PluginSource {
-    Hosted(PluginHost),
+    Hosted(IsolatedPluginClient),
     Core(CorePlugin),
 }
 
@@ -137,7 +137,7 @@ impl std::fmt::Display for RegistryError {
         match self {
             Self::Resolve(message) => f.write_str(message),
             Self::Load {
-                failure: Failure::Host(error),
+                failure: Failure::Client(error),
                 ..
             } => write!(f, "{error}"),
             Self::Load {
@@ -172,18 +172,18 @@ pub type PendingGlob = Shared<BoxFuture<'static, Arc<GlobPlugin>>>;
 
 pub struct PluginRegistry {
     resolve: Arc<ResolvePlugins>,
-    hooks: PluginHostHooks,
+    hooks: IsolatedPluginClientHooks,
     on_spawned: Option<OnSpawned>,
-    limits: HostLimits,
+    limits: ClientLimits,
     loaded: tokio::sync::Mutex<Option<Arc<LoadedPlugins>>>,
 }
 
 impl PluginRegistry {
     pub fn new(
         resolve: Arc<ResolvePlugins>,
-        hooks: PluginHostHooks,
+        hooks: IsolatedPluginClientHooks,
         on_spawned: Option<OnSpawned>,
-        limits: HostLimits,
+        limits: ClientLimits,
     ) -> Self {
         Self {
             resolve,
@@ -240,7 +240,7 @@ impl PluginRegistry {
                 let (spawned_name, index) = (name.clone(), plugin.index);
                 hooks.on_spawned = Some(Arc::new(move |pid| on_spawned(pid, &spawned_name, index)));
             }
-            let host = host_from_options(plugin.options, hooks, self.limits);
+            let host = client_from_options(plugin.options, hooks, self.limits);
             let glob = glob.clone();
             let context = Arc::clone(&context);
             async move {

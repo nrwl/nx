@@ -7,11 +7,12 @@ use std::fs;
 use std::io::{BufReader, BufWriter, Write};
 use std::path::Path;
 
+use crate::native::config::nx_json::{NxJsonConfiguration, PluginConfiguration};
+use crate::native::config::project::ProjectConfiguration;
 use crate::native::hasher::hash_array;
 use crate::native::ipc::value::DaemonValue;
-use crate::native::models::graph::{FileData, FileMap, ProjectGraphExternalNode};
-use crate::native::models::nx_json::{NxJsonConfiguration, PluginConfiguration};
-use crate::native::models::project::ProjectConfiguration;
+use crate::native::project_graph::ProjectGraphExternalNode;
+use crate::native::project_graph::file_map::{FileData, FileMap};
 
 pub const FILE_MAP_CACHE_VERSION: &str = "6.0";
 
