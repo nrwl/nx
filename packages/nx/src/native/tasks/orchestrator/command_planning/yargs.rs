@@ -126,22 +126,22 @@ impl Parser {
         line: &str,
     ) -> Result<usize, PlanError> {
         let arg = &args[i];
-        if arg.chars().any(|c| c > '\u{FFFF}') {
-            return Err(format!("JS splits '{arg}' into UTF-16 code units").into());
-        }
         let strip = self.string_input;
-        let chars: Vec<char> = arg.chars().collect();
-        let code_unit = |j: usize| chars.get(j).filter(|c| !is_line_terminator(**c));
-        if code_unit(1).is_some() && chars.get(2) == Some(&'.') && code_unit(3).is_some() {
+        // JS reads it by UTF-16 code units
+        let units: Vec<u16> = arg.encode_utf16().collect();
+        let terminates = |u: &u16| char::from_u32((*u).into()).is_some_and(is_line_terminator);
+        let code_unit = |j: usize| units.get(j).is_some_and(|u| !terminates(u));
+        let is = |j: usize, c: u8| units.get(j) == Some(&c.into());
+        if code_unit(1) && is(2, b'.') && code_unit(3) {
             // `-a.b=c`, if the line holds an `=` after `-a.b`
-            if chars[3..]
+            if units[3..]
                 .iter()
-                .take_while(|c| !is_line_terminator(**c))
+                .take_while(|u| !terminates(u))
                 .skip(1)
-                .any(|c| *c == '=')
+                .any(|&u| u == u16::from(b'='))
             {
                 // `^-([^=]+)=`, which a leading `=` fails
-                if chars[1] != '=' {
+                if !is(1, b'=') {
                     let eq = arg.find('=').unwrap_or_default();
                     self.set_arg(&arg[1..eq], JsValue::String(arg[eq + 1..].into()), strip)?;
                 }
@@ -158,41 +158,50 @@ impl Parser {
             return Ok(i);
         }
         // A group of letters, each a flag until one takes the rest as its value
-        let rest = |from: usize| chars[from..].iter().collect::<String>();
-        let letters = &chars[1..chars.len() - 1];
-        for (j, letter) in letters.iter().enumerate() {
-            let key = letter.to_string();
+        let rest = |from: usize| String::from_utf16_lossy(&units[from..]);
+        let ascii = |u: u16| u8::try_from(u).ok().filter(u8::is_ascii);
+        let letters = &units[1..units.len() - 1];
+        for (j, &letter) in letters.iter().enumerate() {
             let next = rest(j + 2);
-            if letters.get(j + 1) == Some(&'=') {
-                self.set_arg(&key, JsValue::String(rest(j + 3)), strip)?;
+            if letters.get(j + 1) == Some(&b'='.into()) {
+                self.set_letter(letter, JsValue::String(rest(j + 3)), strip)?;
                 return Ok(i);
             }
             if next == "-" {
-                self.set_arg(&key, JsValue::String(next), strip)?;
+                self.set_letter(letter, JsValue::String(next), strip)?;
                 continue;
             }
-            if letter.is_ascii_alphabetic() && is_short_option_number(&next)
-                || letters
-                    .get(j + 1)
-                    .is_some_and(|c| !c.is_ascii_alphanumeric() && *c != '_')
+            if ascii(letter).is_some_and(|c| c.is_ascii_alphabetic())
+                && is_short_option_number(&next)
+                || letters.get(j + 1).is_some_and(|&u| {
+                    !ascii(u).is_some_and(|c| c.is_ascii_alphanumeric() || c == b'_')
+                })
             {
-                self.set_arg(&key, JsValue::String(next), strip)?;
+                self.set_letter(letter, JsValue::String(next), strip)?;
                 return Ok(i);
             }
-            self.set_arg(&key, JsValue::Bool(true), false)?;
+            self.set_letter(letter, JsValue::Bool(true), false)?;
         }
-        let last = chars[chars.len() - 1];
-        if last != '-' {
-            let key = last.to_string();
+        let last = units[units.len() - 1];
+        if last != u16::from(b'-') {
             match args.get(i + 1) {
                 Some(next) if !looks_like_an_option(next) || is_negative_number(next) => {
-                    self.set_arg(&key, JsValue::String(next.clone()), strip)?;
+                    self.set_letter(last, JsValue::String(next.clone()), strip)?;
                     i += 1;
                 }
-                _ => self.set_arg(&key, JsValue::Bool(true), false)?,
+                _ => self.set_letter(last, JsValue::Bool(true), false)?,
             }
         }
         Ok(i)
+    }
+
+    /// `setArg` for one letter of a group. Half a surrogate pair sets nothing:
+    /// no option can name it, and the raw argument is what gets forwarded.
+    fn set_letter(&mut self, unit: u16, value: JsValue, strip: bool) -> Result<(), PlanError> {
+        match char::from_u32(unit.into()) {
+            Some(letter) => self.set_arg(&letter.to_string(), value, strip),
+            None => Ok(()),
+        }
     }
 
     /// `argv._`, which `--_ 1` turns into a string JS then fails to push to

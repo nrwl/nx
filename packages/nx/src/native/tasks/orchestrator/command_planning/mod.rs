@@ -3,7 +3,7 @@
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::output::output_style::CommandStyle;
 use super::task_env::read_env;
@@ -550,10 +550,14 @@ fn process_env(
         let JsValue::String(file) = env_file else {
             return Err("envFile is not a string".into());
         };
-        if file.starts_with('~') {
-            return Err("dotenv reads a leading ~ as the home directory".into());
-        }
-        let file = Path::new(file);
+        // dotenv's `_resolveHome`, from `os.homedir()`
+        let file = match file.strip_prefix('~') {
+            Some(rest) => std::env::home_dir()
+                .ok_or("There is no home directory for the envFile's leading ~")?
+                .join(rest.trim_start_matches(|c| c == '/' || cx.windows && c == '\\')),
+            None => PathBuf::from(file),
+        };
+        let file = file.as_path();
         let thrown = |e| match e {
             DotEnvError::Fs(message) => PlanError::thrown(JsError::error(message)),
             DotEnvError::Other(e) => PlanError::Unread(format!("{e:#}")),

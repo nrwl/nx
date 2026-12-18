@@ -559,11 +559,11 @@ fn a_server_whose_check_reads_an_env_rust_cannot_build_cannot_run() {
         ..planned_server(
             workspace.path(),
             json!({ "url": "http://localhost:{env.PORT}" }),
-            r#"{ "command": "echo serving; sleep 30", "envFile": "~/.env" }"#,
+            r#"{ "command": "echo serving; sleep 30", "env": { "PORT": 1 } }"#,
         )
     };
     let host = run_server(host, async |_, _| {});
-    assert_cannot_run(&host, "dotenv reads a leading ~ as the home directory");
+    assert_cannot_run(&host, "An env value is not a string");
 }
 
 #[test]
