@@ -20,15 +20,15 @@ use super::lifecycle::{PluginHook, PluginPhase};
 use super::messages::{
     CreateNodesResults, MaybeStubbedPostTasksExecutionContext, PluginWorkerLoadResult,
 };
+use crate::native::config::nx_json::PluginConfiguration;
 use crate::native::ipc::framing::max_message_size;
 use crate::native::ipc::js::Js;
 use crate::native::ipc::value::DaemonValue;
-use crate::native::models::nx_json::PluginConfiguration;
-use crate::native::models::plugins::{
+use crate::native::plugins::public_api::{
     CreateDependenciesContext, CreateMetadataContext, CreateNodesContext, PreTasksExecutionContext,
     ProjectsMetadata, RawProjectGraphDependency,
 };
-use crate::native::models::project_graph::ProjectGraph;
+use crate::native::project_graph::ProjectGraph;
 use crate::native::utils::socket_path::plugin_socket_path;
 use indexmap::IndexMap;
 

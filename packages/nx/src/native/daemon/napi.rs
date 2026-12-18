@@ -27,7 +27,7 @@ use crate::native::daemon_environment::{daemon_env, daemon_spawn_env};
 use crate::native::ipc::framing::{describe_tail, deserialize, max_message_size};
 use crate::native::ipc::to_js::payload_to_js;
 use crate::native::ipc::value::{DaemonValue, type_of};
-use crate::native::project_graph::types::ProjectGraph;
+use crate::native::project_graph::hashing::HashingProjectGraph;
 use crate::native::tasks::types::TaskTarget;
 use crate::native::utils::native_experiment::native_experiment_enabled;
 use crate::native::utils::socket_path::workspace_data_directory;
@@ -785,7 +785,7 @@ unsafe fn payload_to_js_or_error(
 pub fn project_graph_for_hashing(
     graph: &External<DaemonProjectGraph>,
     executor_projects: HashMap<String, String>,
-) -> Result<External<Arc<ProjectGraph>>> {
+) -> Result<External<Arc<HashingProjectGraph>>> {
     // A sync call, so the environment is read on the JS thread.
     let response: DaemonValue = deserialize(&graph.0, max_message_size())
         .map_err(|e| napi::Error::from_reason(e.to_string()))?;

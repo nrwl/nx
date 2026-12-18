@@ -11,7 +11,7 @@ import {
   HashInputs,
   HashPlanner,
   HashPlanInspector as NativeHashPlanInspector,
-  ProjectGraph as NativeProjectGraph,
+  HashingProjectGraph,
 } from '../native';
 import { transformProjectGraphForRust } from '../native/transform-objects';
 import { createProjectRootMappings } from '../project-graph/utils/find-project-for-path';
@@ -21,7 +21,7 @@ import { getNxWorkspaceFilesFromContext } from '../utils/workspace-context';
 import { workspaceRoot } from '../utils/workspace-root';
 
 export class HashPlanInspector {
-  private readonly projectGraphRef: ExternalObject<NativeProjectGraph>;
+  private readonly projectGraphRef: ExternalObject<HashingProjectGraph>;
   private planner: HashPlanner;
   private inspector: NativeHashPlanInspector | undefined;
   private readonly nxJson: NxJsonConfiguration;

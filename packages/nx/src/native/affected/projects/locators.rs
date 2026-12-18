@@ -1,6 +1,6 @@
 //! Project-level `nx affected`: the locators that name touched projects.
 //!
-//! Graph pruning stays in TypeScript: the native `ProjectGraph` models
+//! Graph pruning stays in TypeScript: the native `HashingProjectGraph` models
 //! `dependencies` as `HashMap<String, Vec<String>>`, with no edge `type` or
 //! `source`, so it cannot rebuild what `filterAffected` returns.
 
@@ -11,7 +11,7 @@ use std::sync::Arc;
 use super::implicit_dependencies::implicitly_touched_projects;
 use super::project_glob_changes::projects_from_project_glob_changes;
 use super::touched_projects::touched_projects;
-use crate::native::project_graph::types::ProjectGraph;
+use crate::native::project_graph::hashing::HashingProjectGraph;
 use crate::native::types::NxJson;
 
 /// A locator implemented in JavaScript, called once per run with the changed paths.
@@ -39,7 +39,7 @@ pub struct AffectedOptions {
 /// `result.nodes` insertion order and so `nx show projects --affected`.
 #[napi]
 pub async fn locate_touched_projects(
-    project_graph: &External<Arc<ProjectGraph>>,
+    project_graph: &External<Arc<HashingProjectGraph>>,
     nx_json: NxJson,
     touched_files: Vec<String>,
     options: AffectedOptions,
@@ -74,16 +74,16 @@ pub async fn locate_touched_projects(
 /// order. `nx release` version plans ignore implicit and config-derived touches.
 #[napi]
 pub fn directly_touched_projects(
-    project_graph: &External<Arc<ProjectGraph>>,
+    project_graph: &External<Arc<HashingProjectGraph>>,
     touched_files: Vec<String>,
 ) -> Vec<String> {
     touched_projects(project_graph, &touched_files)
 }
 
-/// Sorted, because `ProjectGraph.nodes` is a `HashMap` and callers surface this
+/// Sorted, because `HashingProjectGraph.nodes` is a `HashMap` and callers surface this
 /// list directly — `nx show projects --affected --json` would otherwise emit the
 /// same set in a different order on every run.
-pub(super) fn all_project_names(graph: &ProjectGraph) -> Vec<String> {
+pub(super) fn all_project_names(graph: &HashingProjectGraph) -> Vec<String> {
     let mut names: Vec<String> = graph.nodes.keys().cloned().collect();
     names.sort();
     names
