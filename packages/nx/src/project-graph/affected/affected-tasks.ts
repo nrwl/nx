@@ -121,10 +121,7 @@ export interface ComputeAffectedTasksOptions {
   exclude?: string[];
   packageJson?: any;
   /** This command's Ultracache configurations. Selection plans with them, as the run hashes with them. */
-  ultracacheConfigurationOutcome?:
-    | UltracacheConfigurationOutcome
-    | null
-    | Promise<UltracacheConfigurationOutcome | null>;
+  ultracacheConfigurationOutcome?: Promise<UltracacheConfigurationOutcome | null>;
   selectivelyHashTsConfig?: boolean;
   /** Whether to say why each task is affected, for `--explain`. */
   explain?: boolean;

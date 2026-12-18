@@ -989,10 +989,10 @@ describe('selection with Ultracache configurations', () => {
               getChanges: () => [new WholeFileChange()],
             },
           ],
-          ultracacheConfigurationOutcome: {
+          ultracacheConfigurationOutcome: Promise.resolve({
             status: 'cached',
             configurations,
-          },
+          }),
         });
 
       const first = record(false);
@@ -1034,7 +1034,9 @@ describe('selection with Ultracache configurations', () => {
         touchedFiles: [
           { file: 'docs/README.md', getChanges: () => [new WholeFileChange()] },
         ] as any,
-        ultracacheConfigurationOutcome,
+        ultracacheConfigurationOutcome: Promise.resolve(
+          ultracacheConfigurationOutcome
+        ),
       });
 
     expect([...(await select()).affectedTaskIds]).toEqual([]);
@@ -1090,10 +1092,10 @@ describe('selection with Ultracache configurations', () => {
             getChanges: () => [new WholeFileChange()],
           },
         ] as any,
-        ultracacheConfigurationOutcome: {
+        ultracacheConfigurationOutcome: Promise.resolve({
           status: 'fetched',
           configurations: new UltracacheConfigurationStore(db).get(commit),
-        } as any,
+        } as any),
       });
       expect([...result.affectedTaskIds].sort()).toEqual(expected);
     }
@@ -1134,10 +1136,10 @@ describe('selection with Ultracache configurations', () => {
         touchedFiles: [
           { file, getChanges: () => [new WholeFileChange()] },
         ] as any,
-        ultracacheConfigurationOutcome: {
+        ultracacheConfigurationOutcome: Promise.resolve({
           status: 'fetched',
           configurations: new UltracacheConfigurationStore(db).get(commit),
-        } as any,
+        } as any),
         ...opts,
       });
     };
@@ -1274,40 +1276,6 @@ describe('computeAffectedTasks loading Ultracache configurations', () => {
 
     expect(result.taskSelection.ultracacheConfigurationOutcome).toBeNull();
   });
-
-  it('waits for a pending load before asking the daemon', async () => {
-    daemon.enabled.mockReturnValueOnce(true);
-    const empty = {
-      roots: [],
-      tasks: {},
-      dependencies: {},
-      continuousDependencies: {},
-    };
-    daemon.selectAffectedTasks.mockResolvedValueOnce({
-      projectGraph: graph(),
-      affectedTaskIds: [],
-      taskGraph: empty,
-      taskSelection: { taskGraph: empty, initiatingTaskIds: [], taskIds: [] },
-    });
-    const outcome = {
-      status: 'fetched',
-      configurations: { commit: 'abc', resolution: { fetchedAt: 7 } },
-    } as any;
-
-    const result = await computeAffectedTasks({
-      nxJson: {} as any,
-      targets: ['test'],
-      touchedFiles: [],
-      ultracacheConfigurationOutcome: Promise.resolve(outcome),
-    });
-
-    const [request] = daemon.selectAffectedTasks.mock.calls[0];
-    expect(request.ultracacheConfigurationsVersion).toEqual({
-      commit: 'abc',
-      fetchedAt: 7,
-    });
-    expect(result.taskSelection.ultracacheConfigurationOutcome).toBe(outcome);
-  });
 });
 
 describe('computeAffectedTasks with the daemon on', () => {
@@ -1342,7 +1310,7 @@ describe('computeAffectedTasks with the daemon on', () => {
       nxJson: {} as any,
       targets: ['test'],
       touchedFiles: [],
-      ultracacheConfigurationOutcome: outcome,
+      ultracacheConfigurationOutcome: Promise.resolve(outcome),
     });
 
     const [request] = daemon.selectAffectedTasks.mock.calls[0];
