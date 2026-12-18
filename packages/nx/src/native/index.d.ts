@@ -522,7 +522,10 @@ export declare class TaskOrchestrator {
   releaseContinuousRows(): void
   /** Kills the children this orchestrator spawned, for a process exit hook */
   killSpawnedProcesses(): void
-  /** Ends the orchestrator thread; calls still in flight are cancelled and reject */
+  /**
+   * Ends the orchestrator thread once no shared task is watched; calls
+   * still in flight then are cancelled and reject
+   */
   dispose(): void
 }
 

@@ -641,7 +641,19 @@ pub struct ExecutionTimes {
     pub since_end: f64,
 }
 
-type Job = Box<dyn FnOnce(Rc<Orchestrator>) -> LocalBoxFuture<'static, ()> + Send>;
+pub(super) type Job = Box<dyn FnOnce(Rc<Orchestrator>) -> LocalBoxFuture<'static, ()> + Send>;
+
+/// The orchestrator thread's work: each job, then, once `dispose()` drops the
+/// sender, the shared tasks it still watches
+pub(super) async fn serve_jobs(
+    orchestrator: Rc<Orchestrator>,
+    mut jobs: mpsc::UnboundedReceiver<Job>,
+) {
+    while let Some(job) = jobs.recv().await {
+        tokio::task::spawn_local(job(Rc::clone(&orchestrator)));
+    }
+    orchestrator.shared_tasks_ended().await;
+}
 
 #[napi]
 pub struct TaskOrchestrator {
@@ -1028,7 +1040,7 @@ impl TaskOrchestrator {
             .unwrap_or_else(std::process::id);
 
         let task_io = threaded_subscribers();
-        let (jobs_tx, mut jobs_rx) = mpsc::unbounded_channel::<Job>();
+        let (jobs_tx, jobs_rx) = mpsc::unbounded_channel::<Job>();
         // Weak, so the TUI does not keep the orchestrator's thread alive
         #[cfg(not(test))]
         if let Some(tui) = &config.tui {
@@ -1119,9 +1131,7 @@ impl TaskOrchestrator {
                         daemon.map(|daemon| Rc::new(daemon) as Rc<dyn OutputsDaemon>),
                         members,
                     );
-                    while let Some(job) = jobs_rx.recv().await {
-                        tokio::task::spawn_local(job(Rc::clone(&orchestrator)));
-                    }
+                    serve_jobs(orchestrator, jobs_rx).await;
                 });
             })
             .map_err(|e| Error::from_reason(e.to_string()))?;
@@ -1420,7 +1430,8 @@ impl TaskOrchestrator {
         kill_live_pids(&self.live_pids);
     }
 
-    /// Ends the orchestrator thread; calls still in flight are cancelled and reject
+    /// Ends the orchestrator thread once no shared task is watched; calls
+    /// still in flight then are cancelled and reject
     #[napi]
     pub fn dispose(&mut self) {
         self.jobs = None;

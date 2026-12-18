@@ -1,7 +1,7 @@
 //! Port of the continuous-task region of `TaskOrchestrator`. This thread
 //! plans and runs every server; `ReadinessTracker` checks they are ready.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -32,6 +32,8 @@ pub(super) struct ContinuousTasks {
     runs: Rc<TaskRuns>,
     tasks_started: Cell<usize>,
     seq: Cell<usize>,
+    /// Shared tasks' watches, and the exits they handle
+    shared_watches: RefCell<Vec<tokio::sync::oneshot::Receiver<()>>>,
 }
 
 impl ContinuousTasks {
@@ -40,6 +42,7 @@ impl ContinuousTasks {
             runs,
             tasks_started: Cell::new(0),
             seq: Cell::new(0),
+            shared_watches: RefCell::default(),
         }
     }
 
@@ -825,7 +828,7 @@ impl Orchestrator {
         let detached = Rc::new(Cell::new(false));
         self.continuous.add_shared(task, Rc::clone(&detached));
         let this = Rc::clone(self);
-        self.background.spawn(async move {
+        let watch = self.background.spawn(async move {
             let mut warned = false;
             loop {
                 tokio::time::sleep(Duration::from_millis(100)).await;
@@ -846,6 +849,7 @@ impl Orchestrator {
             this.continuous.remove_shared(task);
             this.shared_task_exited(task).await;
         });
+        self.continuous.shared_watches.borrow_mut().push(watch);
         Ok(())
     }
 
@@ -857,9 +861,25 @@ impl Orchestrator {
         };
         detached.set(true);
         let this = Rc::clone(self);
-        self.background
+        let exited = self
+            .background
             .spawn(async move { this.shared_task_exited(task).await });
+        self.continuous.shared_watches.borrow_mut().push(exited);
         true
+    }
+
+    /// Once no shared task is watched, and each one's exit is handled. JS's
+    /// `onExit` outlives `dispose()`, so the caller still hears it end.
+    pub async fn shared_tasks_ended(&self) {
+        loop {
+            let watches = std::mem::take(&mut *self.continuous.shared_watches.borrow_mut());
+            if watches.is_empty() {
+                return;
+            }
+            for watch in watches {
+                let _ = watch.await;
+            }
+        }
     }
 
     async fn shared_task_exited(self: &Rc<Self>, task: TaskIdx) {
