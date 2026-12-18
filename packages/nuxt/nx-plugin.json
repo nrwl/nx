@@ -2,7 +2,11 @@
   "plugins": {
     "./plugin": {
       "name": "@nx/nuxt/plugin",
-      "createNodes": "**/nuxt.config.{js,ts,mjs,mts,cjs,cts}"
+      "hooks": {
+        "createNodes": {
+          "pattern": "**/nuxt.config.{js,ts,mjs,mts,cjs,cts}"
+        }
+      }
     }
   }
 }

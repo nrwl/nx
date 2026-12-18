@@ -30,9 +30,11 @@ describe('readDeclaredManifest', () => {
         plugins: {
           './plugin': {
             name: '@scope/pkg',
-            createNodes: '**/thing.json',
-            hooks: ['createDependencies', 'postTasksExecution'],
-            dependenciesFromCreateNodes: false,
+            hooks: {
+              createNodes: { pattern: '**/thing.json' },
+              createDependencies: { standalone: true },
+              postTasksExecution: {},
+            },
           },
         },
       })
@@ -58,8 +60,36 @@ describe('readDeclaredManifest', () => {
       hasCreateMetadata: false,
       hasPreTasksExecution: false,
       hasPostTasksExecution: true,
-      dependenciesFromCreateNodes: false,
+      standaloneDependencies: true,
+      standaloneMetadata: false,
       success: true,
+    });
+  });
+
+  it('should take a hook that does not say it is standalone as one that is not', () => {
+    writeFileSync(
+      join(root, 'nx-plugin.json'),
+      JSON.stringify({
+        plugins: {
+          './plugin': {
+            name: '@scope/pkg',
+            hooks: { createDependencies: {}, createMetadata: {} },
+          },
+        },
+      })
+    );
+    expect(
+      readDeclaredManifest(
+        '@scope/pkg/plugin',
+        '@scope/pkg/plugin',
+        pluginPath,
+        workspace
+      )
+    ).toMatchObject({
+      hasCreateDependencies: true,
+      hasCreateMetadata: true,
+      standaloneDependencies: false,
+      standaloneMetadata: false,
     });
   });
 
@@ -220,7 +250,7 @@ describe('describeHooks', () => {
       describeHooks({
         ...base,
         include: ['a'],
-        dependenciesFromCreateNodes: true,
+        standaloneDependencies: true,
       })
     );
   });

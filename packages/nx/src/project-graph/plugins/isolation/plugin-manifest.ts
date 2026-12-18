@@ -11,26 +11,30 @@ import type { LoadResultPayload } from './isolated-plugin';
  * `./plugin`), so Nx can set up its hooks without loading it:
  *
  * ```json
- * { "plugins": { "./plugin": { "name": "@nx/vite/plugin", "createNodes": "**\/vite.config.{js,ts,mjs,mts,cjs,cts}" } } }
+ * { "plugins": { "./plugin": { "name": "@nx/vite/plugin", "hooks": { "createNodes": { "pattern": "**\/vite.config.{js,ts,mjs,mts,cjs,cts}" } } } } }
  * ```
  *
  * A plugin whose hooks depend on its options or the environment declares none.
  */
 export interface NxPluginManifestEntry {
   name: string;
-  /** The createNodes pattern, when the plugin has createNodes. */
-  createNodes?: string;
-  hooks?: Array<
-    | 'createDependencies'
-    | 'createMetadata'
-    | 'preTasksExecution'
-    | 'postTasksExecution'
-  >;
+  hooks?: {
+    /** `standalone` changes nothing here, because createNodes runs first. */
+    createNodes?: GraphHookDeclaration & { pattern: string };
+    createDependencies?: GraphHookDeclaration;
+    createMetadata?: GraphHookDeclaration;
+    preTasksExecution?: Record<string, never>;
+    postTasksExecution?: Record<string, never>;
+  };
+}
+
+interface GraphHookDeclaration {
   /**
-   * Whether `createDependencies` reads state that createNodes left in the
-   * worker. Assumed when unset and the plugin has both.
+   * Whether the hook reads nothing that the plugin's earlier hooks left in the
+   * worker. Defaults to false. It describes the plugin, unlike the
+   * `standalone` in `HookCallOptions`, which describes one call.
    */
-  dependenciesFromCreateNodes?: boolean;
+  standalone?: boolean;
 }
 
 /** The `package.json` field naming a package's plugin manifest. */
@@ -119,19 +123,20 @@ export function readDeclaredManifest(
     return null;
   }
   if (!declared?.name) return null;
-  const hooks = new Set(declared.hooks ?? []);
+  const hooks = declared.hooks ?? {};
   const config = typeof plugin === 'string' ? undefined : plugin;
   return {
     name: declared.name,
     include: config?.include,
     exclude: config?.exclude,
-    createNodesPattern: declared.createNodes,
-    hasCreateDependencies: hooks.has('createDependencies'),
+    createNodesPattern: hooks.createNodes?.pattern,
+    hasCreateDependencies: !!hooks.createDependencies,
     hasProcessProjectGraph: false,
-    hasCreateMetadata: hooks.has('createMetadata'),
-    hasPreTasksExecution: hooks.has('preTasksExecution'),
-    hasPostTasksExecution: hooks.has('postTasksExecution'),
-    dependenciesFromCreateNodes: declared.dependenciesFromCreateNodes,
+    hasCreateMetadata: !!hooks.createMetadata,
+    hasPreTasksExecution: !!hooks.preTasksExecution,
+    hasPostTasksExecution: !!hooks.postTasksExecution,
+    standaloneDependencies: hooks.createDependencies?.standalone === true,
+    standaloneMetadata: hooks.createMetadata?.standalone === true,
     success: true,
   };
 }

@@ -423,6 +423,21 @@ describe('IsolatedPlugin caches', () => {
       );
     });
 
+    it('is cached for a plugin whose createMetadata is standalone', async () => {
+      const plugin = await loadPlugin({
+        createNodesPattern: undefined,
+        hasCreateDependencies: true,
+        hasCreateMetadata: true,
+        standaloneMetadata: true,
+      });
+      mocks.depsLookup.mockResolvedValue(null);
+      mocks.depsStore.mockResolvedValue(true);
+
+      await call(plugin);
+
+      expect(mocks.depsStore).toHaveBeenCalled();
+    });
+
     it('does not hash the file map when results cannot be cached', async () => {
       mocks.tracing = false;
       const plugin = await loadPlugin({
@@ -546,6 +561,25 @@ describe('IsolatedPlugin caches', () => {
 
       expect(mocks.metadataLookup).toHaveBeenCalled();
       expect(mocks.metadataStore).toHaveBeenCalled();
+    });
+
+    it('is cached, without replaying createNodes, when it is declared standalone', async () => {
+      vi.spyOn(CreateNodesCache.prototype, 'lookup').mockResolvedValue([]);
+      const plugin = await loadPlugin({
+        hasCreateMetadata: true,
+        standaloneMetadata: true,
+      });
+      const ctx = { nxJsonConfiguration: {}, workspaceRoot: '/root' } as any;
+      await plugin.createNodes![1](['a/config.js'], ctx);
+      mocks.metadataLookup.mockResolvedValue(null);
+      mocks.metadataStore.mockResolvedValue(true);
+
+      await call(plugin);
+
+      expect(mocks.metadataStore).toHaveBeenCalled();
+      expect(
+        (plugin as any).sendRequest.mock.calls.map(([type]) => type)
+      ).toEqual(['createMetadata']);
     });
 
     it('is not cached for a plugin whose earlier graph hooks can leave it state', async () => {

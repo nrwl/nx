@@ -2,7 +2,11 @@
   "plugins": {
     ".": {
       "name": "@nx/vitest",
-      "createNodes": "**/{vite,vitest}.config*.{js,ts,mjs,mts,cjs,cts}"
+      "hooks": {
+        "createNodes": {
+          "pattern": "**/{vite,vitest}.config*.{js,ts,mjs,mts,cjs,cts}"
+        }
+      }
     }
   }
 }

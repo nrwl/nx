@@ -52,19 +52,25 @@ export function assertValidPluginManifest(
       const plugin = (await load()) as PluginModule;
       const createNodes = plugin.createNodes ?? plugin.createNodesV2;
       const hooks = HOOKS.filter((hook) => plugin[hook]);
-      const { dependenciesFromCreateNodes, ...entry } = declared[subpath];
+      const entry = declared[subpath];
 
       // Nx names a plugin without a `name` export after its nx.json specifier.
-      expect(entry).toStrictEqual({
-        name: plugin.name ?? `${packageName}${subpath.slice(1)}`,
-        ...(createNodes && { createNodes: createNodes[0] }),
-        ...(hooks.length && { hooks }),
-      });
-
-      // Only a plugin with both hooks can share state between them.
-      expect(typeof dependenciesFromCreateNodes).toBe(
-        createNodes && plugin.createDependencies ? 'boolean' : 'undefined'
+      expect(entry.name).toBe(
+        plugin.name ?? `${packageName}${subpath.slice(1)}`
       );
+      expect(Object.keys(entry.hooks ?? {}).sort()).toEqual(
+        [...(createNodes ? ['createNodes'] : []), ...hooks].sort()
+      );
+      expect(entry.hooks?.createNodes?.pattern).toBe(createNodes?.[0]);
+
+      // A hook with an earlier one to take state from must say whether it does.
+      const { createDependencies, createMetadata } = entry.hooks ?? {};
+      if (createDependencies && createNodes) {
+        expect(typeof createDependencies.standalone).toBe('boolean');
+      }
+      if (createMetadata && (createNodes || createDependencies)) {
+        expect(typeof createMetadata.standalone).toBe('boolean');
+      }
     });
   }
 }

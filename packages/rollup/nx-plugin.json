@@ -2,7 +2,11 @@
   "plugins": {
     "./plugin": {
       "name": "@nx/rollup/plugin",
-      "createNodes": "**/rollup.config.{js,cjs,mjs,ts,cts,mts}"
+      "hooks": {
+        "createNodes": {
+          "pattern": "**/rollup.config.{js,cjs,mjs,ts,cts,mts}"
+        }
+      }
     }
   }
 }

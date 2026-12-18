@@ -2,7 +2,11 @@
   "plugins": {
     "./plugin": {
       "name": "@nx/remix/plugin",
-      "createNodes": "**/{remix,vite}.config.{js,cjs,mjs,ts,cts,mts}"
+      "hooks": {
+        "createNodes": {
+          "pattern": "**/{remix,vite}.config.{js,cjs,mjs,ts,cts,mts}"
+        }
+      }
     }
   }
 }
