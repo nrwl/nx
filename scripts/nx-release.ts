@@ -6,7 +6,7 @@ import { rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { URL } from 'node:url';
 import { isRelativeVersionKeyword } from 'nx/src/command-line/release/utils/semver';
-import { ReleaseType, major, parse } from 'semver';
+import { ReleaseType, major, minor, parse } from 'semver';
 import yargs from 'yargs';
 
 const LARGE_BUFFER = 1024 * 1000000;
@@ -555,7 +555,7 @@ function hackFixForDevkitPeerDependencies() {
     );
     devkitPackageJson.peerDependencies['nx'] = `>= ${majorVersion - 1} <= ${
       majorVersion + 1
-    } || ^${majorVersion}.0.0-0`;
+    } || ^${majorVersion}.${minor(beforeVersion)}.0-0`;
     writeFileSync(
       './packages/devkit/package.json',
       JSON.stringify(devkitPackageJson, null, 2)
