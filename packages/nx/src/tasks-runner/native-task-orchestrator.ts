@@ -157,7 +157,8 @@ function forRust(task: Task): Task {
   return { ...pruneTask(task), overrides: {} };
 }
 
-// napi reads null as absent, but master reads `maxCacheSize: null` as no limit, as '0' is
+// napi reads null as absent, but `resolveMaxCacheSize` reads
+// `maxCacheSize: null` as no limit, as '0' is
 export function nxJsonForRust(
   nxJson: NxJsonConfiguration
 ): NxJsonConfiguration {

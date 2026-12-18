@@ -229,8 +229,9 @@ class CLIOutput {
    * adding to it is that you are writing to stdout during a run without going
    * through {@link writeToStream}, {@link writeTaskOutputChunk} or
    * {@link noteExternalWrite}.
+   *
+   * @internal
    */
-  /** @internal */
   atLineStart = true;
 
   private writeToStream(str: string, stream: WriteStream = process.stdout) {

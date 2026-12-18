@@ -31,8 +31,8 @@ export type MetricsCallback = (event: MetricsUpdate) => void;
 
 /**
  * JS access to the process's Rust metrics collector, which Nx Cloud's client
- * also reads. Metrics are optional, so nothing here throws, and the collector
- * does not exist on WASM.
+ * also reads. Metrics are optional, so nothing here throws, except `subscribe`
+ * on WASM, where the collector does not exist.
  */
 class ProcessMetricsService {
   private cleanupRegistered = false;

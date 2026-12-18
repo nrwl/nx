@@ -2148,7 +2148,7 @@ export declare const enum SupportedEditor {
 }
 
 /**
- * A free function, not a method: `BatchProcess` writes these logs whichever
+ * A free function, not a method: batches write these logs whichever
  * cache implementation is active, so the sweep must not be reachable only
  * through the DB-backed one.
  *
