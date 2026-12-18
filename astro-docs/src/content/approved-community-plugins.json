@@ -608,5 +608,10 @@
     "name": "@cdwr/nx-payload",
     "description": "Generate Payload CMS apps on Next.js with Postgres or MongoDB, a Dockerfile and Docker Compose, with inferred targets for the Payload CLI",
     "url": "https://github.com/codeware-sthlm/cdwr/tree/main/packages/nx-payload"
+  },
+  {
+    "name": "nx-forgekit-ui",
+    "description": "Nx generators to install ForgeKit UI (85 Ark UI v5 + Panda CSS v2 React components & 10 Page Blocks) with colocated Storybook, Panda designSystem, and optional Feature-Based or FSD architectures.",
+    "url": "https://github.com/effinrich/forgekit-ui/tree/main/packages/nx-forgekit-ui"
   }
 ]
