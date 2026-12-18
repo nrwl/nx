@@ -21,12 +21,7 @@
       "cache": true,
       "inputs": ["native"],
       "outputs": ["{workspaceRoot}/dist/nx-wasm-e2e"],
-      "executor": "@monodon/rust:napi",
-      "options": {
-        "target": "wasm32-wasip1-threads",
-        "dist": "dist/nx-wasm-e2e",
-        "jsFile": "native-bindings.js"
-      }
+      "command": "rustup target add wasm32-wasip1-threads && napi build --platform --target wasm32-wasip1-threads --manifest-path packages/nx/Cargo.toml --package-json-path packages/nx/package.json --output-dir dist/nx-wasm-e2e --js native-bindings.js"
     },
     "build-native-wasm": {
       "cache": true,
