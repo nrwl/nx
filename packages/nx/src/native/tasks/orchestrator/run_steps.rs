@@ -149,10 +149,10 @@ impl Orchestrator {
             for r in results {
                 let t = self.graph.idx(&r.task_id).expect("result of a graph task");
                 let files = self.cache_state.take_output_files(t);
-                if recorded(r) {
-                    let Some(hash) = self.hash(t) else {
-                        anyhow::bail!("Task {} has not been hashed", r.task_id);
-                    };
+                // A task that failed before it was hashed has nothing to record
+                if recorded(r)
+                    && let Some(hash) = self.hash(t)
+                {
                     record.push(TaskOutputs {
                         outputs: self.graph[t].outputs.clone(),
                         hash,

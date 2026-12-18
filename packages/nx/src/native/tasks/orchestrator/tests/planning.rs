@@ -1621,6 +1621,33 @@ fn a_run_with_a_task_that_fails_to_hash_runs_the_rest() {
 }
 
 #[test]
+fn a_task_with_outputs_that_fails_to_hash_fails_alone_under_the_daemon() {
+    let host = FakeHost {
+        hashing: Some(Arc::default()),
+        daemon: true,
+        ..Default::default()
+    };
+    let (_host, o) = orchestrator(
+        host,
+        Arc::default(),
+        true,
+        true,
+        &[("unhashed-ok", NONE), ("unhashed-bad", NONE)],
+        1,
+        false,
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), o.run_loops(1, 0))
+            .await
+            .expect("the run finishes")
+            .unwrap();
+    });
+    assert_eq!(o.runs.status(ix(0)), Some(TaskStatus::Success));
+    assert_eq!(o.runs.status(ix(1)), Some(TaskStatus::Failure));
+}
+
+#[test]
 fn a_task_hashed_in_rust_whose_env_never_settles_fails_alone() {
     let (_workspace, host) = host_with_a_task_whose_env_never_settles();
     let (_host, o) = orchestrator(
