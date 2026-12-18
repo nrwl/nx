@@ -244,6 +244,21 @@ module.exports = function (modulePath, options) {
       }
     }
 
+    // Wildcard `exports` entries (e.g. `@nx/devkit/*` -> `goldens/*.ts`) have
+    // no fixed file layout. Resolving from inside the package makes it a
+    // self-reference, so its own package.json is read, not an installed copy.
+    if (nxOtherMatch) {
+      try {
+        const resolved = enhancedResolver(
+          path.join(packagesPath, nxOtherMatch[1]),
+          modulePath
+        );
+        if (isWorkspaceFile(resolved)) {
+          return resolved;
+        }
+      } catch {}
+    }
+
     // Block excluded Nx packages from auto-resolution
     if (
       modulePath.startsWith('@nx/') &&

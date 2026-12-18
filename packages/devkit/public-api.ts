@@ -57,10 +57,10 @@ export { readTargetOptions } from './src/executors/read-target-options';
 export {
   addDependenciesToPackageJson,
   removeDependenciesFromPackageJson,
-  ensurePackage,
-  getDependencyVersionFromPackageJson,
   NX_VERSION,
 } from './src/utils/package-json';
+export { ensurePackage } from './src/utils/ensure-package';
+export { getDependencyVersionFromPackageJson } from './src/utils/dependency-version';
 
 /**
  * @category Utils

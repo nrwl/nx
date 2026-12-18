@@ -154,7 +154,7 @@ describe('isTranspilerRecoverableError', () => {
     vi.resetModules();
     // Each name listed as `undefined`: vitest throws on reading an export its
     // mock factory did not return.
-    vi.doMock('nx/src/devkit-internals', () => ({
+    vi.doMock('../nx/devkit-internals/typescript', () => ({
       forceRegisterEsmLoader: undefined,
       isRequireInEsmScopeError: undefined,
       isTsEsmNamedExportLinkageError: undefined,
@@ -168,7 +168,7 @@ describe('isTranspilerRecoverableError', () => {
         expect(withoutHostClassifiers(err, path)).toBe(expected);
       }
     } finally {
-      vi.doUnmock('nx/src/devkit-internals');
+      vi.doUnmock('../nx/devkit-internals/typescript');
       vi.resetModules();
     }
   });
