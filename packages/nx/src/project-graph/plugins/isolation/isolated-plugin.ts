@@ -182,7 +182,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
    */
   private createNodesRanInWorker = false;
   /** Answers the hooks once the plugin's worker was refused. */
-  private inProcess: LoadedNxPlugin | null = null;
+  private inProcess: Promise<LoadedNxPlugin> | null = null;
   /**
    * Whether the current worker has answered a hook call. Such a worker holds
    * modules and memos from that call, which a later call uses without reading.
@@ -615,11 +615,15 @@ export class IsolatedPlugin implements LoadedNxPlugin {
               await this.ensureAlive();
             } catch (e) {
               if (!this.fallBack) throw e;
-              this.inProcess = await this.fallBack(e);
+              // A promise, so calls refused together load the plugin once.
+              this.inProcess ??= this.fallBack(e).catch((reason) => {
+                this.inProcess = null;
+                throw reason;
+              });
             }
           }
           if (this.inProcess) {
-            return runInProcess(this.inProcess, hook, args, withdrawn);
+            return runInProcess(await this.inProcess, hook, args, withdrawn);
           }
           try {
             if (!this.workerHooks.has(hook)) {
