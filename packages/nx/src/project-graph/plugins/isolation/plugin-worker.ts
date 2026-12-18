@@ -16,6 +16,7 @@ import { coerceToError } from '../../error-types';
 import { assertNotForeignWorkspaceMessage } from '../../../daemon/message-types/daemon-message';
 import type { LoadedNxPlugin } from '../loaded-nx-plugin';
 import type { NxPlugin } from '../public-api';
+import { setIoTimeout } from './io-timeout';
 import { consumeMessage, isPluginWorkerMessage } from './messaging';
 import { setPluginWorkerHostSocket } from './worker-streaming';
 
@@ -385,19 +386,10 @@ function setErrorTimeout(
   if (environment.NX_PLUGIN_NO_TIMEOUTS === 'true') {
     return;
   }
-  let cleared = false;
-  const timeout = setTimeout(() => {
-    if (!cleared) {
-      console.error(errorMessage);
-      process.exit(1);
-    }
-  }, timeoutMs).unref();
-  return {
-    clear: () => {
-      cleared = true;
-      clearTimeout(timeout);
-    },
-  };
+  return setIoTimeout(timeoutMs, () => {
+    console.error(errorMessage);
+    process.exit(1);
+  });
 }
 
 const cleanup = () => {
