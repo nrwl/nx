@@ -86,6 +86,9 @@ pub struct PluginWorkerOutput {
 /// Held weakly: a worker's callbacks must not keep the client process alive.
 type Weak<T> = ThreadsafeFunction<T, Unknown<'static>, T, Status, false, true>;
 
+/// A hook's promise. `null` means the worker no longer offers the hook.
+type HookPromise<'env, T> = PromiseRaw<'env, Reply<Option<Js<T>>>>;
+
 #[napi]
 pub struct NativeIsolatedPluginClient {
     client: IsolatedPluginClient,
@@ -196,40 +199,42 @@ impl NativeIsolatedPluginClient {
     #[napi(
         ts_return_type = "Promise<Array<readonly [plugin: string, file: string, result: import('../project-graph/plugins/public-api').CreateNodesResult]> | null>"
     )]
-    pub async fn create_nodes(
+    pub fn create_nodes<'env>(
         &self,
+        env: &'env Env,
         config_files: Vec<String>,
         #[napi(ts_arg_type = "import('../project-graph/plugins/public-api').CreateNodesContext")]
         context: Js<CreateNodesContext>,
         options: Option<PluginHookCallOptions>,
-    ) -> Result<Reply<Option<Js<CreateNodesResults>>>> {
+    ) -> Result<HookPromise<'env, CreateNodesResults>> {
         let standalone = options.and_then(|o| o.standalone).unwrap_or(false);
         let result = self
             .client
-            .create_nodes(config_files, context.0, standalone)
-            .await;
-        Ok(Reply(result.map(|r| r.map(Js))))
+            .create_nodes(config_files, context.0, standalone);
+        env.spawn_future(async move { Ok(Reply(result.await.map(|r| r.map(Js)))) })
     }
 
     #[napi(
         ts_return_type = "Promise<Array<import('../project-graph/project-graph-builder').RawProjectGraphDependency> | null>"
     )]
-    pub async fn create_dependencies(
+    pub fn create_dependencies<'env>(
         &self,
+        env: &'env Env,
         #[napi(
             ts_arg_type = "import('../project-graph/plugins/public-api').CreateDependenciesContext"
         )]
         context: Js<CreateDependenciesContext>,
-    ) -> Result<Reply<Option<Js<Vec<RawProjectGraphDependency>>>>> {
-        let result = self.client.create_dependencies(Arc::new(context.0)).await;
-        Ok(Reply(result.map(|r| r.map(Js))))
+    ) -> Result<HookPromise<'env, Vec<RawProjectGraphDependency>>> {
+        let result = self.client.create_dependencies(Arc::new(context.0));
+        env.spawn_future(async move { Ok(Reply(result.await.map(|r| r.map(Js)))) })
     }
 
     #[napi(
         ts_return_type = "Promise<import('../project-graph/plugins/public-api').ProjectsMetadata | null>"
     )]
-    pub async fn create_metadata(
+    pub fn create_metadata<'env>(
         &self,
+        env: &'env Env,
         #[napi(ts_arg_type = "import('../config/project-graph').ProjectGraph")] graph: Js<
             ProjectGraph,
         >,
@@ -237,36 +242,35 @@ impl NativeIsolatedPluginClient {
             ts_arg_type = "import('../project-graph/plugins/public-api').CreateMetadataContext"
         )]
         context: Js<CreateMetadataContext>,
-    ) -> Result<Reply<Option<Js<ProjectsMetadata>>>> {
-        let result = self
-            .client
-            .create_metadata(Arc::new(graph.0), context.0)
-            .await;
-        Ok(Reply(result.map(|r| r.map(Js))))
+    ) -> Result<HookPromise<'env, ProjectsMetadata>> {
+        let result = self.client.create_metadata(Arc::new(graph.0), context.0);
+        env.spawn_future(async move { Ok(Reply(result.await.map(|r| r.map(Js)))) })
     }
 
     #[napi(ts_return_type = "Promise<Record<string, string> | null>")]
-    pub async fn pre_tasks_execution(
+    pub fn pre_tasks_execution<'env>(
         &self,
+        env: &'env Env,
         #[napi(
             ts_arg_type = "import('../project-graph/plugins/public-api').PreTasksExecutionContext"
         )]
         context: Js<PreTasksExecutionContext>,
-    ) -> Result<Reply<Option<Js<IndexMap<String, String>>>>> {
-        let result = self.client.pre_tasks_execution(context.0).await;
-        Ok(Reply(result.map(|r| r.map(Js))))
+    ) -> Result<HookPromise<'env, IndexMap<String, String>>> {
+        let result = self.client.pre_tasks_execution(context.0);
+        env.spawn_future(async move { Ok(Reply(result.await.map(|r| r.map(Js)))) })
     }
 
     #[napi(ts_return_type = "Promise<void>")]
-    pub async fn post_tasks_execution(
+    pub fn post_tasks_execution<'env>(
         &self,
+        env: &'env Env,
         #[napi(
             ts_arg_type = "import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext"
         )]
         context: Js<MaybeStubbedPostTasksExecutionContext>,
-    ) -> Result<Reply<()>> {
-        let result = self.client.post_tasks_execution(context.0).await;
-        Ok(Reply(result))
+    ) -> Result<PromiseRaw<'env, Reply<()>>> {
+        let result = self.client.post_tasks_execution(context.0);
+        env.spawn_future(async move { Ok(Reply(result.await)) })
     }
 
     /// Sends `env` to a running worker. Resolves without sending when no
