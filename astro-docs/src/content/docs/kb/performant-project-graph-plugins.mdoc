@@ -230,9 +230,11 @@ Key each entry in the manifest by the subpath users write in `nx.json`
   "plugins": {
     "./plugin": {
       "name": "my-plugin",
-      "createNodes": "**/my-tool.config.{js,ts}",
-      "hooks": ["createDependencies"],
-      "dependenciesFromCreateNodes": false
+      "hooks": {
+        "createNodes": { "pattern": "**/my-tool.config.{js,ts}" },
+        "createDependencies": { "standalone": true },
+        "postTasksExecution": {}
+      }
     }
   }
 }
@@ -242,16 +244,20 @@ Each entry takes these fields:
 
 - `name` must match your plugin's exported `name`,
   or the specifier users write in `nx.json` when it exports none.
-- `createNodes` must match your plugin's exported glob exactly.
-- `hooks` lists whichever of `createDependencies`, `createMetadata`, `preTasksExecution`,
-  and `postTasksExecution` your plugin exports.
-- Set `dependenciesFromCreateNodes` to `false` when `createDependencies` doesn't read state
-  that `createNodes` left in memory.
-  Otherwise Nx assumes it does, and reruns `createNodes` before running `createDependencies`
-  whenever it answered `createNodes` from cache.
+- `hooks` has a key for each of `createNodes`, `createDependencies`, `createMetadata`,
+  `preTasksExecution`, and `postTasksExecution` that your plugin exports.
+- `hooks.createNodes.pattern` must match your plugin's exported glob exactly.
+- Set `standalone` to `true` on `createDependencies` or `createMetadata` when the hook doesn't read
+  state that your plugin's earlier hooks left in memory.
+  It defaults to `false`.
+  Nx then reruns `createNodes` before the hook whenever it answered `createNodes` from cache,
+  and doesn't cache a `createMetadata` that follows another hook.
+  `createNodes` runs first, so `standalone` changes nothing there.
 
 Leave the manifest out when your glob or your hooks depend on plugin options or environment
 variables.
+To turn a plugin off with an environment variable, keep exporting the same hooks and return nothing
+from them.
 When the loaded plugin disagrees with its manifest, Nx warns and calls only the declared hooks.
 If your `package.json` has a `files` list, add the manifest to it so it ships with your package.
 
