@@ -10,9 +10,10 @@ use serde::Serialize;
 
 use crate::ipc::serde_value::from_value;
 use crate::ipc::value::DaemonValue;
-use crate::models::plugins::PreTasksExecutionContext;
+use crate::plugins::isolation::client::IsolatedPluginClient;
 use crate::plugins::isolation::error::Failure;
 use crate::plugins::isolation::messages::MaybeStubbedPostTasksExecutionContext;
+use crate::plugins::public_api::PreTasksExecutionContext;
 use crate::project_graph::engine::registry::{LoadedPlugins, PluginSource, RegisteredPlugin};
 
 use super::reply;
@@ -115,7 +116,7 @@ pub async fn handle(
 fn with_hook<'a>(
     plugins: &'a LoadedPlugins,
     has_hook: impl Fn(&RegisteredPlugin) -> bool + 'a,
-) -> impl Iterator<Item = &'a crate::plugins::isolation::host::PluginHost> + 'a {
+) -> impl Iterator<Item = &'a IsolatedPluginClient> + 'a {
     plugins
         .plugins
         .iter()
@@ -128,7 +129,7 @@ fn with_hook<'a>(
 
 fn message_of(failure: &Failure) -> String {
     match failure {
-        Failure::Host(error) => error.to_string(),
+        Failure::Client(error) => error.to_string(),
         Failure::Worker(thrown) => thrown
             .get("message")
             .and_then(DaemonValue::as_str)
