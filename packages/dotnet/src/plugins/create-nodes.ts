@@ -1,19 +1,19 @@
+import type { CreateNodes } from '@nx/devkit/create-nodes';
+import { mergeTargetConfigurations } from '@nx/devkit/internals/create-nodes';
 import {
-  CreateNodes,
+  runCommandsSchema,
+  serializeOverridesIntoCommandLine,
+} from '@nx/devkit/internals/run-commands';
+import {
   logger,
-  ProjectConfiguration,
-  TargetConfiguration,
-} from '@nx/devkit';
+  type ProjectConfiguration,
+  type TargetConfiguration,
+} from '@nx/devkit/common';
 import {
   ANALYZER_CANCELLED_MESSAGE,
   analyzeProjects,
   isAnalysisErrorResult,
 } from '../analyzer/analyzer-client';
-import {
-  mergeTargetConfigurations,
-  runCommandsSchema,
-  serializeOverridesIntoCommandLine,
-} from '@nx/devkit/internal';
 
 const executionOptions = new Set([
   ...Object.keys(runCommandsSchema.properties),

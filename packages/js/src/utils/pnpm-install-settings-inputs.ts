@@ -1,6 +1,5 @@
 import type { JsonInput } from '@nx/devkit/internals/project-configuration';
-import { readJsonFile } from '@nx/devkit/json';
-import type { PackageManager } from '@nx/devkit/package-manager';
+import { type PackageManager, readJsonFile } from '@nx/devkit/common';
 import { parseVersionFromPackageManagerField } from '@nx/devkit/internals/package-manager';
 import { join } from 'path';
 

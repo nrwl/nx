@@ -1,33 +1,40 @@
 import {
+  type CreateNodesContext,
+  createNodesFromFiles,
+  type CreateNodes,
+} from '@nx/devkit/create-nodes';
+import { retryOnRequireEsmRace } from '@nx/devkit/internals/config-files';
+import {
   calculateHashesForCreateNodes,
   getNamedInputs,
-  getReadyCheckReadyWhen,
-  PluginCache,
-  hashObject,
-  workspaceDataDirectory,
-  retryOnRequireEsmRace,
   emitPluginWorkerLog,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/create-nodes';
+import { hashObject } from '@nx/devkit/internals/hash';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
 import {
-  CreateNodesContext,
-  createNodesFromFiles,
-  CreateNodes,
+  PluginCache,
+  workspaceDataDirectory,
+} from '@nx/devkit/internals/plugin-cache';
+import { getReadyCheckReadyWhen } from '@nx/devkit/internals/ready-when';
+import {
   detectPackageManager,
   getPackageManagerCommand,
   joinPathFragments,
-  ProjectConfiguration,
-  TargetConfiguration,
   normalizePath,
-} from '@nx/devkit';
-import { getLockFileName, getRootTsConfigFileName } from '@nx/js';
+  type ProjectConfiguration,
+  type TargetConfiguration,
+} from '@nx/devkit/common';
+import { addBuildAndWatchDepsTargets } from '@nx/js/internals/build-and-watch-deps';
+import { isUsingTsSolutionSetup as _isUsingTsSolutionSetup } from '@nx/js/internals/ts-solution';
 import {
+  getRootTsConfigFileName,
   walkTsconfigExtendsChain,
   type RawTsconfigJsonCache,
-  addBuildAndWatchDepsTargets,
+} from '@nx/js/internals/tsconfig';
+import {
   createTypecheckTarget,
-  isUsingTsSolutionSetup as _isUsingTsSolutionSetup,
   selectTypecheckTsConfig,
-} from '@nx/js/internal';
+} from '@nx/js/internals/typecheck';
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { loadViteDynamicImport } from '../utils/executor-utils';

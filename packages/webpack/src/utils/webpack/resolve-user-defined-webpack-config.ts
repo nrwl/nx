@@ -1,5 +1,5 @@
-import { clearRequireCache } from '@nx/devkit/internal';
-import { loadTsFile } from '@nx/js/internal';
+import { clearRequireCache } from '@nx/devkit/internals/config-files';
+import { loadTsFile } from '@nx/devkit/internals/typescript';
 import { createRequire } from 'node:module';
 
 // Node passes a stand-in require, without a cache, require.extensions or

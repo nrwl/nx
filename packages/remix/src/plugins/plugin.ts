@@ -1,33 +1,35 @@
 import { warnRemixDeprecation } from '../utils/deprecation';
 import {
-  calculateHashesForCreateNodes,
-  getNamedInputs,
-  loadConfigFile,
-  PluginCache,
-  workspaceDataDirectory,
-  hashObject,
-} from '@nx/devkit/internal';
-import {
   AggregateCreateNodesError,
   type CreateNodesContext,
   createNodesFromFiles,
-  CreateNodesResultArray,
-  CreateNodes,
+  type CreateNodesResultArray,
+  type CreateNodes,
+} from '@nx/devkit/create-nodes';
+import { loadConfigFile } from '@nx/devkit/internals/config-files';
+import {
+  calculateHashesForCreateNodes,
+  getNamedInputs,
+} from '@nx/devkit/internals/create-nodes';
+import { hashObject } from '@nx/devkit/internals/hash';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
+import {
+  PluginCache,
+  workspaceDataDirectory,
+} from '@nx/devkit/internals/plugin-cache';
+import {
   detectPackageManager,
   getPackageManagerCommand,
   joinPathFragments,
-  ProjectConfiguration,
+  type ProjectConfiguration,
   type TargetConfiguration,
-} from '@nx/devkit';
-import { getLockFileName } from '@nx/js';
+} from '@nx/devkit/common';
+import { addBuildAndWatchDepsTargets } from '@nx/js/internals/build-and-watch-deps';
+import { isUsingTsSolutionSetup as _isUsingTsSolutionSetup } from '@nx/js/internals/ts-solution';
 import { type AppConfig } from '@remix-run/dev';
 import { dirname, join } from 'path';
 import { readdirSync, readFileSync } from 'fs';
 import { loadViteDynamicImport } from '../utils/executor-utils';
-import {
-  addBuildAndWatchDepsTargets,
-  isUsingTsSolutionSetup as _isUsingTsSolutionSetup,
-} from '@nx/js/internal';
 export interface RemixPluginOptions {
   buildTargetName?: string;
   devTargetName?: string;

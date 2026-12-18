@@ -1,36 +1,38 @@
 import {
-  getNamedInputs,
-  getReadyCheckReadyWhen,
-  PluginCache,
-  hashFile,
-  hashObject,
-  workspaceDataDirectory,
-} from '@nx/devkit/internal';
-import { sendsReadySignal } from '../utils/dev-server-ready-signal';
-import {
-  CreateNodesContext,
+  type CreateNodesContext,
   createNodesFromFiles,
-  CreateNodes,
+  type CreateNodes,
+} from '@nx/devkit/create-nodes';
+import {
   detectPackageManager,
-  PackageManager,
-  ProjectConfiguration,
-  readJsonFile,
-  workspaceRoot,
-  hashArray,
   getPackageManagerCommand,
-  TargetConfiguration,
-  normalizePath,
+  hashArray,
   joinPathFragments,
-} from '@nx/devkit';
-import { getLockFileName, getRootTsConfigPath } from '@nx/js';
+  normalizePath,
+  type PackageManager,
+  type ProjectConfiguration,
+  readJsonFile,
+  type TargetConfiguration,
+  workspaceRoot,
+} from '@nx/devkit/common';
+import { getNamedInputs } from '@nx/devkit/internals/create-nodes';
+import { hashFile, hashObject } from '@nx/devkit/internals/hash';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
+import {
+  PluginCache,
+  workspaceDataDirectory,
+} from '@nx/devkit/internals/plugin-cache';
+import { getReadyCheckReadyWhen } from '@nx/devkit/internals/ready-when';
+import { addBuildAndWatchDepsTargets } from '@nx/js/internals/build-and-watch-deps';
 import {
   BUN_INSTALL_SETTINGS_INPUTS,
-  isUsingTsSolutionSetup,
   pnpmInstallSettingsInputsForInferredTarget,
   shouldIncludeBunInstallSettingsInputs,
   shouldIncludePnpmMajorRuntimeInput,
-  addBuildAndWatchDepsTargets,
-} from '@nx/js/internal';
+} from '@nx/js/internals/install-settings';
+import { isUsingTsSolutionSetup } from '@nx/js/internals/ts-solution';
+import { getRootTsConfigPath } from '@nx/js/internals/tsconfig';
+import { sendsReadySignal } from '../utils/dev-server-ready-signal';
 import { readdirSync } from 'fs';
 import {
   basename,

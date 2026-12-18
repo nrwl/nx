@@ -1,36 +1,39 @@
 import {
-  getNamedInputs,
-  calculateHashesForCreateNodes,
-  clearRequireCache,
-  getReadyCheckReadyWhen,
-  retryOnRequireEsmRace,
-  resolveInstalledPackage,
-  loadConfigFile,
-  PluginCache,
-  hashObject,
-  hashFile,
-  workspaceDataDirectory,
-} from '@nx/devkit/internal';
-import {
   type CreateNodes,
   type CreateNodesContext,
-  detectPackageManager,
-  type TargetConfiguration,
   createNodesFromFiles,
+} from '@nx/devkit/create-nodes';
+import {
+  clearRequireCache,
+  retryOnRequireEsmRace,
+  loadConfigFile,
+} from '@nx/devkit/internals/config-files';
+import {
+  getNamedInputs,
+  calculateHashesForCreateNodes,
+} from '@nx/devkit/internals/create-nodes';
+import { hashObject, hashFile } from '@nx/devkit/internals/hash';
+import { resolveInstalledPackage } from '@nx/devkit/internals/installed-packages';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
+import {
+  PluginCache,
+  workspaceDataDirectory,
+} from '@nx/devkit/internals/plugin-cache';
+import { getReadyCheckReadyWhen } from '@nx/devkit/internals/ready-when';
+import {
+  detectPackageManager,
   getPackageManagerCommand,
   joinPathFragments,
-  readJsonFile,
   type ProjectConfiguration,
-} from '@nx/devkit';
+  readJsonFile,
+  type TargetConfiguration,
+} from '@nx/devkit/common';
+import { addBuildAndWatchDepsTargets } from '@nx/js/internals/build-and-watch-deps';
+import { isUsingTsSolutionSetup as _isUsingTsSolutionSetup } from '@nx/js/internals/ts-solution';
 
 import { dirname, join, resolve } from 'path';
 import { existsSync, readdirSync, statSync } from 'fs';
 import { pathToFileURL } from 'node:url';
-import { getLockFileName } from '@nx/js';
-import {
-  addBuildAndWatchDepsTargets,
-  isUsingTsSolutionSetup as _isUsingTsSolutionSetup,
-} from '@nx/js/internal';
 import { resolveOptionalModule } from './router-plugin-utils';
 import { createRequire } from 'node:module';
 

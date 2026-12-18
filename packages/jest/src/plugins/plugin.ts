@@ -1,37 +1,48 @@
 import {
-  calculateHashesForCreateNodes,
+  type CreateNodesContext,
+  createNodesFromFiles,
+  type CreateNodes,
+} from '@nx/devkit/create-nodes';
+import { quoteShellArg } from '@nx/devkit/internals/child-process';
+import {
   clearRequireCache,
   loadConfigFile,
-  getNamedInputs,
-  PluginCache,
-  hashObject,
-  getGlobPatternsFromPackageManagerWorkspaces,
-  combineGlobPatterns,
-  getNxRequirePaths,
-  deriveGroupNameFromTarget,
-  globWithWorkspaceContext,
-  workspaceDataDirectory,
-  applyTestFileDirectives,
-  quoteShellArg,
   createConfigFileTargetResolver,
   assertUniqueConfigTargetNames,
   type ConfigFileEntry,
   type ConfigFileTargetNames,
   type ConfigFileTargets,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/config-files';
 import {
-  escapeGlob,
-  CreateNodesContext,
-  createNodesFromFiles,
-  CreateNodes,
+  calculateHashesForCreateNodes,
+  getNamedInputs,
+  deriveGroupNameFromTarget,
+} from '@nx/devkit/internals/create-nodes';
+import { combineGlobPatterns } from '@nx/devkit/internals/globs';
+import { hashObject } from '@nx/devkit/internals/hash';
+import { getNxRequirePaths } from '@nx/devkit/internals/installed-packages';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
+import { getGlobPatternsFromPackageManagerWorkspaces } from '@nx/devkit/internals/package-json';
+import {
+  PluginCache,
+  workspaceDataDirectory,
+} from '@nx/devkit/internals/plugin-cache';
+import { applyTestFileDirectives } from '@nx/devkit/internals/test-file-directives';
+import { globWithWorkspaceContext } from '@nx/devkit/internals/workspace-context';
+import {
   detectPackageManager,
+  escapeGlob,
   getPackageManagerCommand,
   joinPathFragments,
   normalizePath,
-  NxJsonConfiguration,
-  ProjectConfiguration,
-  TargetConfiguration,
-} from '@nx/devkit';
+  type NxJsonConfiguration,
+  type ProjectConfiguration,
+  type TargetConfiguration,
+} from '@nx/devkit/common';
+import {
+  walkTsconfigExtendsChain,
+  type RawTsconfigJsonCache,
+} from '@nx/js/internals/tsconfig';
 import { minimatch } from 'minimatch';
 import picomatch = require('picomatch');
 import { spawn } from 'node:child_process';
@@ -47,11 +58,6 @@ import {
   sep,
 } from 'node:path';
 import * as posix from 'node:path/posix';
-import { getLockFileName } from '@nx/js';
-import {
-  walkTsconfigExtendsChain,
-  type RawTsconfigJsonCache,
-} from '@nx/js/internal';
 import { getInstalledJestMajorVersion } from '../utils/versions';
 import { jestConfigFileNamePatterns } from '../utils/config/config-file';
 import { createRequire } from 'node:module';
