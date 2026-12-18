@@ -172,7 +172,7 @@ impl<'de> de::Deserializer<'de> for ValueDeserializer<'de> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::models::project::ProjectConfiguration;
+    use crate::native::config::project::ProjectConfiguration;
     use serde_json::json;
 
     #[test]

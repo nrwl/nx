@@ -2229,7 +2229,7 @@ export declare function resolveDaemonSocketPath(workspaceRoot: string, env?: Rec
  * `plugins`, and whether it is one of Nx's default plugins.
  */
 export interface ResolvedPlugin {
-  options: NativePluginWorkerHostOptions
+  options: NativeIsolatedPluginClientOptions
   index?: number
   isDefault: boolean
 }

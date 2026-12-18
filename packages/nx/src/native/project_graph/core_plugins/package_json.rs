@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use super::{CoreContext, CoreOutcome, dirname, read_json, to_value, typed};
-use crate::native::models::project::{ProjectMetadata, TargetConfiguration};
+use crate::native::config::project::{ProjectMetadata, TargetConfiguration};
 use crate::native::project_graph::configuration::target_defaults::{
     TargetDefaultsLookup, read_target_defaults_for_target,
 };
@@ -87,7 +87,7 @@ fn create_node(
     context: &CoreContext,
     file: &str,
     in_workspaces: bool,
-) -> Result<crate::native::models::plugins::CreateNodesResult, String> {
+) -> Result<crate::native::plugins::public_api::CreateNodesResult, String> {
     let Value::Object(mut json) = read_json(&context.workspace_root.join(file), file)? else {
         return Err(format!("{file} is not an object"));
     };

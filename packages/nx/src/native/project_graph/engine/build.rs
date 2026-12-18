@@ -11,10 +11,10 @@ use super::registry::{
     GlobPlugin, LoadedPlugins, PendingGlob, PluginRegistry, PluginSource, RegisteredPlugin,
     RegistryError,
 };
+use crate::native::config::nx_json::NxJsonConfiguration;
+use crate::native::config::project::ProjectConfiguration;
 use crate::native::glob::plugin_globs::{PluginGlobMatcher, PluginGlobs};
-use crate::native::models::nx_json::NxJsonConfiguration;
-use crate::native::models::plugins::CreateNodesContext;
-use crate::native::models::project::ProjectConfiguration;
+use crate::native::plugins::public_api::CreateNodesContext;
 use crate::native::project_graph::assemble::cache::hash_lock_files;
 use crate::native::project_graph::assemble::napi::{
     CoreGraphPlugin, HostedNodes, HostedPlugin, NativeGraphInput,

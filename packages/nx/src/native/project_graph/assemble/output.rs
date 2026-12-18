@@ -11,9 +11,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 
 use super::cache::{FileMapCache, write_file_map_cache};
+use super::napi::Shared;
 use crate::native::ipc::js::Js;
-use crate::native::models::graph::ProjectGraph;
 use crate::native::profiler;
+use crate::native::project_graph::ProjectGraph;
 use crate::native::project_graph::configuration::source_maps::ConfigurationSourceMaps;
 
 pub type NativeGraphOutput = Arc<GraphOutput>;
@@ -86,8 +87,8 @@ fn to_error(e: impl std::fmt::Display) -> Error {
 )]
 pub fn read_native_source_maps(
     #[napi(ts_arg_type = "ExternalObject<NativeGraphOutput>")] output: &External<NativeGraphOutput>,
-) -> Js<Arc<ConfigurationSourceMaps>> {
-    Js(Arc::clone(&output.source_maps))
+) -> Js<Shared<ConfigurationSourceMaps>> {
+    Js(Shared(Arc::clone(&output.source_maps)))
 }
 
 #[napi(object, object_from_js = false)]

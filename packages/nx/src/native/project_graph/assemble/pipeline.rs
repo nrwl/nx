@@ -12,9 +12,9 @@ use super::{
     AssembleInput, GraphError, GraphPlugin, OnHookSettled, assemble_project_graph,
     file_map_from_workspace,
 };
-use crate::native::models::graph::ProjectGraph;
-use crate::native::models::nx_json::NxJsonConfiguration;
-use crate::native::models::project::ProjectConfiguration;
+use crate::native::config::nx_json::NxJsonConfiguration;
+use crate::native::config::project::ProjectConfiguration;
+use crate::native::project_graph::ProjectGraph;
 use crate::native::project_graph::configuration::create_nodes::{
     CreateNodesResultEntry, NodesPluginRun, run_create_nodes,
 };

@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use indexmap::IndexMap;
 use thiserror::Error;
 
-use crate::native::models::nx_json::StringOrStrings;
-use crate::native::models::project::{
+use crate::native::config::nx_json::StringOrStrings;
+use crate::native::config::project::{
     InputDefinition, InputEntry, ProjectConfiguration, TargetConfiguration, TargetDependency,
 };
 

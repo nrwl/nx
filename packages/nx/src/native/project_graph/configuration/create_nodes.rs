@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use super::value::{Object, Value};
 use crate::native::ipc::message_pack;
-use crate::native::models::plugins::CreateNodesResult;
+use crate::native::plugins::public_api::CreateNodesResult;
 use crate::native::project_graph::assemble::{GraphHook, OnHookSettled, PluginFailure};
 
 /// `CreateNodesResultEntry`: `[plugin, file, result, pluginIndex?]`.

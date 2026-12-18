@@ -14,22 +14,23 @@ use super::cache::{CacheInputs, FileMapCache, read_file_map_cache, write_file_ma
 use super::output::{GraphOutput, NativeGraphOutput};
 use super::pipeline::{GraphState, PipelineOutcome, WorkspaceFileReferences};
 use super::{GraphError, GraphHook, GraphPlugin, PluginFailure, file_map_from_workspace};
+use crate::native::config::nx_json::NxJsonConfiguration;
+use crate::native::config::project::ProjectConfiguration;
 use crate::native::ipc::js::Js;
 use crate::native::ipc::value::DaemonValue;
-use crate::native::models::graph::{FileMap, ProjectGraph};
-use crate::native::models::nx_json::NxJsonConfiguration;
-use crate::native::models::plugins::{
+use crate::native::plugins::isolation::client::IsolatedPluginClient;
+use crate::native::plugins::isolation::error::Failure;
+use crate::native::plugins::public_api::{
     CreateDependenciesContext, CreateMetadataContext, ProjectsMetadata, RawProjectGraphDependency,
 };
-use crate::native::models::plugins::{CreateNodesContext, CreateNodesResult};
-use crate::native::models::project::ProjectConfiguration;
-use crate::native::plugins::isolation::error::Failure;
-use crate::native::plugins::isolation::host::PluginHost;
+use crate::native::plugins::public_api::{CreateNodesContext, CreateNodesResult};
 use crate::native::profiler;
+use crate::native::project_graph::ProjectGraph;
 use crate::native::project_graph::configuration::create_nodes::{CreateNodesFailure, NodesPlugin};
 use crate::native::project_graph::configuration::merge::{ConfigurationError, MergeCause};
 use crate::native::project_graph::configuration::target_normalization::ProjectConfigurationError;
 use crate::native::project_graph::core_plugins::{CorePlugin, PackageJsonEnvironment};
+use crate::native::project_graph::file_map::FileMap;
 use crate::native::types::FileData as WorkspaceFileData;
 use crate::native::workspace::types::NxWorkspaceFilesExternals;
 use crate::native::workspace::types::ProjectFiles;
@@ -80,10 +81,22 @@ pub(crate) type ResolveExecutorsCallback = ThreadsafeFunction<
     false,
 >;
 
+/// A value shared with the build that converts to JS without a copy.
+pub struct Shared<T>(pub Arc<T>);
+
+impl<T: Serialize> Serialize for Shared<T> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        T::serialize(&self.0, serializer)
+    }
+}
+
 #[napi(object, object_from_js = false)]
 pub struct NativeProjectGraphBuild {
     #[napi(ts_type = "import('../config/project-graph').ProjectGraph")]
-    pub project_graph: Js<Arc<ProjectGraph>>,
+    pub project_graph: Js<Shared<ProjectGraph>>,
     /// The source maps and serialized graph, for `readNativeSourceMaps`,
     /// `serializeNativeGraph` and `writeNativeGraphCache`.
     #[napi(ts_type = "ExternalObject<NativeGraphOutput>")]
@@ -95,11 +108,11 @@ pub struct NativeProjectGraphBuild {
     #[napi(
         ts_type = "Array<import('../project-graph/build-project-graph-native').NativeConfigurationError>"
     )]
-    pub configuration_errors: Js<Arc<Vec<ConfigurationErrorOutput>>>,
+    pub configuration_errors: Js<Shared<Vec<ConfigurationErrorOutput>>>,
     #[napi(
         ts_type = "Array<import('../project-graph/build-project-graph-native').NativeProjectGraphError>"
     )]
-    pub errors: Js<Arc<Vec<ErrorOutput>>>,
+    pub errors: Js<Shared<Vec<ErrorOutput>>>,
 }
 
 /// The JS file map of a workspace context's files, for callers that still
@@ -239,7 +252,7 @@ impl BuiltGraph {
     pub(crate) fn output(&self) -> NativeProjectGraphBuild {
         let files = &self.file_references;
         NativeProjectGraphBuild {
-            project_graph: Js(Arc::clone(&self.graph)),
+            project_graph: Js(Shared(Arc::clone(&self.graph))),
             output: External::new(Arc::clone(&self.output)),
             file_references: NxWorkspaceFilesExternals {
                 project_files: External::new(Arc::clone(&files.project_files)),
@@ -252,14 +265,14 @@ impl BuiltGraph {
                 .as_ref()
                 .and_then(|state| state.file_map_cache())
                 .map(External::new),
-            configuration_errors: Js(Arc::clone(&self.configuration_errors)),
-            errors: Js(Arc::clone(&self.errors)),
+            configuration_errors: Js(Shared(Arc::clone(&self.configuration_errors))),
+            errors: Js(Shared(Arc::clone(&self.errors))),
         }
     }
 }
 
 pub(crate) struct HostedNodes {
-    pub(crate) host: PluginHost,
+    pub(crate) host: IsolatedPluginClient,
     pub(crate) name: String,
     pub(crate) index: Option<u32>,
     pub(crate) context: Arc<CreateNodesContext>,
@@ -330,7 +343,7 @@ impl GraphPlugin for CoreGraphPlugin {
 }
 
 pub(crate) struct HostedPlugin {
-    pub(crate) host: PluginHost,
+    pub(crate) host: IsolatedPluginClient,
     pub(crate) name: String,
     pub(crate) has_create_dependencies: bool,
     pub(crate) has_create_metadata: bool,
@@ -373,7 +386,7 @@ impl GraphPlugin for HostedPlugin {
 pub(crate) fn failure(failure: Failure) -> PluginFailure {
     match failure {
         Failure::Worker(value) => PluginFailure::Thrown(value),
-        Failure::Host(error) => PluginFailure::Host {
+        Failure::Client(error) => PluginFailure::Host {
             code: upper_snake(&format!("{:?}", error.code())),
             message: error.to_string(),
             exit_code: error.exit().and_then(|exit| exit.code),
@@ -382,7 +395,7 @@ pub(crate) fn failure(failure: Failure) -> PluginFailure {
     }
 }
 
-/// `PluginHostErrorCode`'s JS value, from its variant name.
+/// `IsolatedPluginClientErrorCode`'s JS value, from its variant name.
 fn upper_snake(name: &str) -> String {
     let mut out = String::with_capacity(name.len() + 8);
     for (i, c) in name.chars().enumerate() {

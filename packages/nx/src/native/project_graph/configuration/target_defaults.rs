@@ -13,13 +13,13 @@ use super::target_merging::{
 };
 use super::utils::{get_property, own_keys};
 use super::value::{Object, Value, js_insert};
-use crate::native::models::nx_json::{
+use crate::native::config::nx_json::{
     TargetDefaultArrayEntry, TargetDefaultFilter, TargetDefaultValue, TargetDefaults,
 };
-use crate::native::models::plugins::{CreateNodesResult, CreateNodesResultArray};
-use crate::native::models::project::{
+use crate::native::config::project::{
     OptionalRootProjectConfiguration, ProjectConfiguration, TargetConfiguration,
 };
+use crate::native::plugins::public_api::{CreateNodesResult, CreateNodesResultArray};
 use crate::native::utils::{MatchRules, MatchableProjects, find_matching_projects};
 
 #[derive(Debug, thiserror::Error)]

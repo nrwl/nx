@@ -17,9 +17,9 @@ use super::assemble::PluginFailure;
 use super::configuration::create_nodes::{NodesPlugin, PluginCreateNodesResults};
 use super::configuration::target_normalization::json_to_value;
 use super::configuration::value::{Object, Value, js_insert};
+use crate::native::config::nx_json::NxJsonConfiguration;
 use crate::native::ipc::message_pack;
-use crate::native::models::nx_json::NxJsonConfiguration;
-use crate::native::models::plugins::CreateNodesResult;
+use crate::native::plugins::public_api::CreateNodesResult;
 
 pub use napi::*;
 pub use package_json::PackageJsonEnvironment;
