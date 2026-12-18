@@ -17,8 +17,7 @@ import {
   workspaceDataDirectory,
 } from '@nx/devkit/internals/plugin-cache';
 import { readShebangHeaders } from '@nx/devkit/internals/shebang';
-import { readJsonFile } from '@nx/devkit/json';
-import type { TargetConfiguration } from '@nx/devkit/project-configuration';
+import { readJsonFile, type TargetConfiguration } from '@nx/devkit/common';
 import { basename, dirname, extname, join, posix } from 'node:path';
 import { getShebangLine, parseShebang, type Shebang } from './shebang';
 import { parseTargetName } from './target-name';

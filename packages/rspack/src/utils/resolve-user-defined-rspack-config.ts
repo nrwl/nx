@@ -1,4 +1,4 @@
-import { loadConfigFile } from '@nx/devkit/internal';
+import { loadConfigFile } from '@nx/devkit/internals/config-files';
 
 export async function resolveUserDefinedRspackConfig(
   path: string,

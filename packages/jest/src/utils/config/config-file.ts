@@ -1,5 +1,5 @@
-import { readJson, type Tree } from '@nx/devkit';
-import type { ConfigFileNamePatterns } from '@nx/devkit/internal';
+import type { ConfigFileNamePatterns } from '@nx/devkit/internals/config-files';
+import { readJson, type Tree } from '@nx/devkit/common';
 
 export const jestConfigExtensions = [
   'js',

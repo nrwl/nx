@@ -1,38 +1,47 @@
 import {
-  applyTestFileDirectives,
-  calculateHashesForCreateNodes,
-  getNamedInputs,
-  PluginCache,
-  hashObject,
-  workspaceDataDirectory,
-  deriveGroupNameFromTarget,
-  getFilesInDirectoryUsingContext,
-  globWithWorkspaceContext,
-  quoteShellArg,
+  type CreateNodesContext,
+  createNodesFromFiles,
+  type CreateNodes,
+} from '@nx/devkit/create-nodes';
+import { quoteShellArg } from '@nx/devkit/internals/child-process';
+import {
   retryOnRequireEsmRace,
   createConfigFileTargetResolver,
   assertUniqueConfigTargetNames,
   type ConfigFileEntry,
   type ConfigFileTargetNames,
   type ConfigFileTargets,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/config-files';
 import {
-  escapeGlob,
-  CreateNodesContext,
-  createNodesFromFiles,
-  CreateNodes,
+  calculateHashesForCreateNodes,
+  getNamedInputs,
+  deriveGroupNameFromTarget,
+} from '@nx/devkit/internals/create-nodes';
+import { hashObject } from '@nx/devkit/internals/hash';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
+import {
+  PluginCache,
+  workspaceDataDirectory,
+} from '@nx/devkit/internals/plugin-cache';
+import { applyTestFileDirectives } from '@nx/devkit/internals/test-file-directives';
+import {
+  getFilesInDirectoryUsingContext,
+  globWithWorkspaceContext,
+} from '@nx/devkit/internals/workspace-context';
+import {
   detectPackageManager,
+  escapeGlob,
   getPackageManagerCommand,
   joinPathFragments,
   normalizePath,
-  ProjectConfiguration,
-  TargetConfiguration,
-} from '@nx/devkit';
-import { getLockFileName, getRootTsConfigFileName } from '@nx/js';
+  type ProjectConfiguration,
+  type TargetConfiguration,
+} from '@nx/devkit/common';
 import {
+  getRootTsConfigFileName,
   walkTsconfigExtendsChain,
   type RawTsconfigJsonCache,
-} from '@nx/js/internal';
+} from '@nx/js/internals/tsconfig';
 import { existsSync, readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';

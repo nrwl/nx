@@ -1,8 +1,6 @@
 import type { JsonInput } from '@nx/devkit/internals/project-configuration';
 import { FsTree } from '@nx/devkit/internals/tree';
-import { readJson } from '@nx/devkit/json';
-import { workspaceRoot } from '@nx/devkit/path';
-import type { Tree } from '@nx/devkit/tree';
+import { readJson, type Tree, workspaceRoot } from '@nx/devkit/common';
 import { isUsingPackageManagerWorkspaces } from '../package-manager-workspaces';
 
 export const TS_SOLUTION_SETUP_TSCONFIG_INPUT: JsonInput = {

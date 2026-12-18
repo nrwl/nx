@@ -1,5 +1,9 @@
-import type { NxJsonConfiguration, NxOwnersConfiguration } from '@nx/devkit';
-import { type CLIErrorMessageConfig, SyncError } from '@nx/devkit/internal';
+import type { CLIErrorMessageConfig } from '@nx/devkit/internals/logger';
+import { SyncError } from '@nx/devkit/internals/sync';
+import type {
+  NxJsonConfiguration,
+  NxOwnersConfiguration,
+} from '@nx/devkit/common';
 
 export type OwnerId = string;
 

@@ -1,5 +1,4 @@
-import { workspaceRoot } from '@nx/devkit/path';
-import type { Tree } from '@nx/devkit/tree';
+import { type Tree, workspaceRoot } from '@nx/devkit/common';
 import { existsSync } from 'fs';
 import { join } from 'path';
 

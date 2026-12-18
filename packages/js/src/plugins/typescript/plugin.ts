@@ -3,7 +3,19 @@ import {
   type CreateNodesContext,
   type CreateNodes,
 } from '@nx/devkit/create-nodes';
-import { hashArray } from '@nx/devkit/hash';
+import {
+  detectPackageManager,
+  escapeGlob,
+  getPackageManagerCommand,
+  hashArray,
+  joinPathFragments,
+  normalizePath,
+  type NxJsonConfiguration,
+  type ProjectConfiguration,
+  readJsonFile,
+  type TargetConfiguration,
+  writeJsonFile,
+} from '@nx/devkit/common';
 import { getCatalogManager } from '@nx/devkit/internals/catalog';
 import {
   getNamedInputs,
@@ -16,17 +28,6 @@ import type { PackageJson } from '@nx/devkit/internals/package-json';
 import { workspaceDataDirectory } from '@nx/devkit/internals/plugin-cache';
 import { FsTree } from '@nx/devkit/internals/tree';
 import { readTsConfigWithoutFiles } from '@nx/devkit/internals/typescript';
-import { readJsonFile, writeJsonFile } from '@nx/devkit/json';
-import type { NxJsonConfiguration } from '@nx/devkit/nx-json';
-import {
-  detectPackageManager,
-  getPackageManagerCommand,
-} from '@nx/devkit/package-manager';
-import { escapeGlob, joinPathFragments, normalizePath } from '@nx/devkit/path';
-import type {
-  ProjectConfiguration,
-  TargetConfiguration,
-} from '@nx/devkit/project-configuration';
 import {
   existsSync,
   readdirSync,

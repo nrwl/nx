@@ -2,13 +2,13 @@ import {
   getGlobPatternsFromPackageManagerWorkspaces,
   type PackageJson,
 } from '@nx/devkit/internals/package-json';
-import { readJson } from '@nx/devkit/json';
-import { output } from '@nx/devkit/logger';
 import {
   detectPackageManager,
   getPackageManagerVersion,
-} from '@nx/devkit/package-manager';
-import type { Tree } from '@nx/devkit/tree';
+  output,
+  readJson,
+  type Tree,
+} from '@nx/devkit/common';
 import type { GeneratorCallback } from '@nx/devkit';
 import picomatch = require('picomatch');
 import { join } from 'node:path/posix';

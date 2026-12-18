@@ -3,8 +3,10 @@ import { emitPluginWorkerLog } from '@nx/devkit/internals/create-nodes';
 import { matchGlobPaths } from '@nx/devkit/internals/globs';
 import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
 import { setupWorkspaceContext } from '@nx/devkit/internals/workspace-context';
-import { detectPackageManager } from '@nx/devkit/package-manager';
-import type { TargetConfiguration } from '@nx/devkit/project-configuration';
+import {
+  detectPackageManager,
+  type TargetConfiguration,
+} from '@nx/devkit/common';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import picomatch = require('picomatch');
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
