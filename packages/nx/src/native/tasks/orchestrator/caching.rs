@@ -438,7 +438,14 @@ pub(super) async fn with_retries<T: Send + 'static>(
     .await
 }
 
-/// `tryAndRetry`: six attempts, backing off over up to ~20 s
+/// `tryAndRetry`'s step: its six attempts back off over up to ~20 s
+#[cfg(not(test))]
+const RETRY_STEP_SECS: f64 = 0.015;
+/// So a test of what fails every attempt does not wait out the backoff
+#[cfg(test)]
+const RETRY_STEP_SECS: f64 = 0.000_1;
+
+/// `tryAndRetry`: six attempts, backing off
 pub(super) async fn retrying<
     T,
     E: std::fmt::Debug,
@@ -454,7 +461,7 @@ pub(super) async fn retrying<
             Err(e) if attempts < 6 => {
                 tracing::debug!("Retrying a cache operation: {e:?}");
                 tokio::time::sleep(std::time::Duration::from_secs_f64(
-                    0.015 * base.powi(attempts),
+                    RETRY_STEP_SECS * base.powi(attempts),
                 ))
                 .await;
             }
