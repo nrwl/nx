@@ -3,7 +3,7 @@
 use super::*;
 
 /// Diagnostic only: a db failure never fails the run
-pub(super) struct InvocationLoops {
+pub(super) struct TaskLoopDetector {
     tracker: Option<TaskInvocationTracker>,
     graph: Arc<IndexedTaskGraph>,
     statics: Rc<PerTask<TaskStatic>>,
@@ -11,7 +11,7 @@ pub(super) struct InvocationLoops {
     registered: RefCell<HashSet<TaskIdx>>,
 }
 
-impl InvocationLoops {
+impl TaskLoopDetector {
     pub(super) fn new(
         tracker: Option<TaskInvocationTracker>,
         graph: Arc<IndexedTaskGraph>,
@@ -68,7 +68,7 @@ impl InvocationLoops {
 
 impl Orchestrator {
     pub(super) async fn check_task_invocation_loop(&self, idx: TaskIdx) -> anyhow::Result<()> {
-        if let Some(chain) = self.invocations.detect(idx) {
+        if let Some(chain) = self.loop_detector.detect(idx) {
             self.calls()
                 .report_invocation_loop(&chain, &self.graph[idx])
                 .await?;

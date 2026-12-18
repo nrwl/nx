@@ -11,7 +11,6 @@ mod discrete;
 mod groups;
 mod hash_tasks;
 pub mod host;
-mod invocation_loops;
 mod launcher;
 mod life_cycle;
 mod napi;
@@ -23,6 +22,7 @@ mod runs;
 mod schedule_oracle;
 mod state;
 mod task_env;
+mod task_loop_detector;
 mod task_reads;
 mod task_rows;
 #[cfg(all(test, unix))]
@@ -69,7 +69,6 @@ use host::{
     CachedTask, HashedTask, Host, HostCalls, PostRun, PrintedTask, RemoteCacheKind, StatusUpdate,
     TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,
 };
-use invocation_loops::InvocationLoops;
 pub use launcher::readiness::{
     LaunchCheck, ProbeVerdict, ProducerReadyWhen, ProducerWait, ReadyWait, ReadyWhenInputs,
     SharedCheck,
@@ -90,6 +89,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use task_env::{DotEnvTarget, TaskEnvs};
 pub use task_env::{ProcessEnv, batch_env};
+use task_loop_detector::TaskLoopDetector;
 pub use task_rows::TaskRows;
 use tokio::sync::Notify;
 use workers::Workers;
