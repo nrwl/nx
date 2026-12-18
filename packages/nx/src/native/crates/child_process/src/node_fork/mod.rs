@@ -141,18 +141,19 @@ impl IpcReceiver {
     }
 
     /// The next message the child sends as `process.send` delivers it; `None`
-    /// once the channel closes. A line that is not JSON closes it too, where
-    /// Node would throw.
+    /// once the channel closes, or is reset as a child dying with a message
+    /// unread leaves it. A line that is not JSON closes it too, where Node
+    /// would throw.
     pub async fn recv(&mut self) -> Option<io::Result<Message>> {
         loop {
             let lines = self.0.as_mut()?;
             let read = match lines.next_line().await {
                 Ok(Some(line)) => parse(line),
-                Ok(None) => {
+                Err(e) if e.kind() == io::ErrorKind::InvalidData => Err(e),
+                Ok(None) | Err(_) => {
                     self.0 = None;
                     return None;
                 }
-                Err(e) => Err(e),
             };
             match read {
                 Ok(Some(message)) => return Some(Ok(message)),
@@ -310,6 +311,19 @@ mod tests {
                 .read_to_string(&mut out)
                 .unwrap();
             assert_eq!(out, "1\nclosed\n");
+        });
+    }
+
+    // Linux resets a socket closed with data unread
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_reset_channel_closes_as_a_disconnect_does() {
+        run(async {
+            let (parent, child) = UnixStream::pair().unwrap();
+            let (mut messages, mut sender) = connect(parent).unwrap();
+            sender.send("1").await.unwrap();
+            drop(child);
+            assert!(messages.recv().await.is_none());
         });
     }
 }
