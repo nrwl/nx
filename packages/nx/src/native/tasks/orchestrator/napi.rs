@@ -895,6 +895,7 @@ impl TaskOrchestrator {
                 readiness.probed_producers.clone(),
                 options.workspace_root.clone(),
             )
+            .with_summary(summary.clone())
         });
         let ready_signal_socket = graph
             .tasks()

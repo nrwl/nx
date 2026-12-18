@@ -341,6 +341,8 @@ fn prime_env_caches() {
 pub struct AppLifeCycle {
     app: SharedAppInstance,
     workspace_root: Arc<String>,
+    /// The native orchestrator's summary, which hears what the TUI shows
+    summary: Option<crate::native::tasks::orchestrator::output::tui_summary::SummaryStatuses>,
 }
 
 impl std::fmt::Debug for AppLifeCycle {
@@ -350,6 +352,21 @@ impl std::fmt::Debug for AppLifeCycle {
 }
 
 impl AppLifeCycle {
+    pub(crate) fn with_summary(
+        mut self,
+        summary: Option<crate::native::tasks::orchestrator::output::tui_summary::SummaryStatuses>,
+    ) -> Self {
+        self.summary = summary;
+        self
+    }
+
+    /// What hears a pty's output, which reaches the TUI on its own
+    pub(crate) fn summary(
+        &self,
+    ) -> Option<crate::native::tasks::orchestrator::output::tui_summary::SummaryStatuses> {
+        self.summary.clone()
+    }
+
     /// Execute a closure with access to the current TUI app
     ///
     /// This handles the double-lock pattern cleanly:
@@ -457,6 +474,7 @@ impl AppLifeCycle {
         Self {
             app,
             workspace_root: Arc::new(workspace_root),
+            summary: None,
         }
     }
 
@@ -760,6 +778,9 @@ impl AppLifeCycle {
     }
 
     pub(crate) fn append_plain_task_output(&self, task_id: String, output: String) {
+        if let Some(summary) = &self.summary {
+            summary.output(&task_id, &output);
+        }
         self.with_app(|app| app.append_task_output(task_id, output));
     }
 
