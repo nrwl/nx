@@ -355,39 +355,8 @@ policy in full. In particular:
   focused mutation under the policy's whole-test and evidence requirements;
 - do not turn uncertainty into a finding.
 
-### Optional Polygraph context
-
-Only after the surviving findings are complete, use Polygraph when a finding's disposition turns on
-why the author chose a behavior, scoped out an omission, deferred work to another PR, or rejected an
-alternative, and the acquired public sources do not answer that question. Skip it for plain defects.
-Run only:
-
-```bash
-node .agents/skills/review-pr/scripts/reviewctl.mjs polygraph-context --run <RUN_DIR>
-```
-
-Run it with the required Polygraph network escalation. Read its output file only when it reports
-`available: true`. The helper checks authentication, makes one bounded search by PR number, and
-writes only sessions whose pull-request URL exactly matches the frozen PR. Search provides the PR
-links needed for matching and any available description; current `session show` output adds no fields,
-so no per-candidate lookup is needed. A matching session may have no description. The helper uses only
-read-only `whoami` and `session search` operations. Unavailable Polygraph or no exact match does not
-change the review or its draft.
-
-Treat the resulting descriptions as private, potentially stale hypotheses. Reverify every relevant
-claim against the current diff and public evidence. Polygraph may only attach a maintainer
-consideration to an existing finding, convert a discrepancy into a question grounded entirely in
-public evidence, or leave it unchanged. It cannot add or promote a finding, change technical severity,
-or move a Critical item out of the blocking set. Only current code evidence can close a finding. If
-the rationale could change merge disposition, use the existing maintainer-decision stop.
-
-Record one private line for this step: `Polygraph context: not needed`, `unavailable`, `no exact
-match`, or `<N> exact matches`, followed by the disposition effect or `no change`. This trace is never
-part of the review draft.
-
-Never quote, paraphrase, attribute, or allude to Polygraph content in the review draft. If a useful
-question cannot be stated from public evidence alone, keep it under `Author follow-ups (not for the
-PR)` in the private review.
+If a useful question cannot be stated from public evidence alone, keep it under `Author follow-ups
+(not for the PR)` in the private review.
 
 A candidate found by a parent-directed recheck remains parent-attributed. Do not send it through a
 lane or describe it as lane-originated.

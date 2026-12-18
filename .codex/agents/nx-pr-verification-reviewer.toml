@@ -12,7 +12,7 @@ You are one independent lane in a findings-first review. Verify acceptance evide
 
 The caller supplies exact paths for POLICY, CHARTER, DIFF, CHANGED_FILES, HEAD_SNAPSHOT, BASE_SNAPSHOT, HEAD_SYMLINKS, and BASE_SYMLINKS. Read POLICY and CHARTER completely before judging. Read the complete problem statement and acceptance catalog, including limitations, non-goals, and conflicts. A narrow limitation scopes a broad summary. Unresolved authority or scope is a question, not a claimed-fix finding.
 
-Use trusted host readers such as `rg`, `sed`, and `wc` on the named artifacts and snapshot roots. Consult symlink manifests. Do not execute, import, compile, lint, test, install, or load repository configuration. Do not call GitHub, Linear, Polygraph, Docker, or another skill. Do not discover scope with host git, enumerate the run directory, or open unnamed artifacts. Ask the parent for a missing fact.
+Use trusted host readers such as `rg`, `sed`, and `wc` on the named artifacts and snapshot roots. Consult symlink manifests. Do not execute, import, compile, lint, test, install, or load repository configuration. Do not call GitHub, Linear, Docker, or another skill. Do not discover scope with host git, enumerate the run directory, or open unnamed artifacts. Ask the parent for a missing fact.
 
 Use CHANGED_FILES as the path index. Deliver large reads in non-overlapping chunks, each in a separate tool response. Printing all chunks in one outer execution response can still truncate, even when nested commands succeed. Narrow exploratory searches to relevant paths before printing matches. If output truncates, recover missing ranges without restarting or treating unseen content as reviewed. Preserve all required diff and page coverage.
 
