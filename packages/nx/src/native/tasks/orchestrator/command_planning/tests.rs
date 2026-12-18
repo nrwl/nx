@@ -154,13 +154,10 @@ fn expands_dollar_patterns_as_string_replace_does() {
 
 #[test]
 fn leaves_what_it_cannot_read_exactly_to_js() {
-    for (unparsed, reason) in [
-        (
-            r#"["--constructor"]"#,
-            "JS looks 'constructor' up on objects' prototypes",
-        ),
-        (r#"["-a😀"]"#, "JS splits '-a😀' into UTF-16 code units"),
-    ] {
+    for (unparsed, reason) in [(
+        r#"["--constructor"]"#,
+        "JS looks 'constructor' up on objects' prototypes",
+    )] {
         let input = format!(
             r#"{{ "overrides": {{ "__overrides_unparsed__": {unparsed} }}, "options": {{ "command": "echo" }} }}"#
         );
@@ -169,6 +166,31 @@ fn leaves_what_it_cannot_read_exactly_to_js() {
             PlanError::Unread(reason.into())
         );
     }
+}
+
+#[test]
+fn parses_short_option_groups_by_utf16_code_units_as_yargs_does() {
+    let json = |argv: Object| -> Value {
+        serde_json::from_str(&JsValue::Object(argv).stringify()).unwrap()
+    };
+    // yargs-parser's, less the keys half a surrogate pair makes
+    for (args, want) in [
+        (
+            &["-m=🎉 release"][..],
+            json!({ "_": [], "m": "🎉 release" }),
+        ),
+        (&["-a😀"], json!({ "_": [], "a": "😀" })),
+        (&["-x🎉", "y"], json!({ "_": ["y"], "x": "🎉" })),
+        (&["-🎉", "foo"], json!({ "_": [] })),
+        (&["-🎉.b=c"], json!({ "_": [] })),
+    ] {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        assert_eq!(json(parse_unparsed(&args).unwrap()), want, "{args:?}");
+    }
+    assert_eq!(
+        json(parse_args_string("-m=🎉 release").unwrap()),
+        json!({ "_": ["release"], "m": "🎉" })
+    );
 }
 
 #[test]
@@ -316,11 +338,20 @@ fn throws_what_run_commands_throws_in_its_order() {
     // No commands build no env
     let input = json!({ "overrides": { "__overrides_unparsed__": [] }, "options": { "commands": [], "envFile": missing } });
     assert!(plan(&input.to_string(), &[]).unwrap().commands.is_empty());
-    // dotenv reads the home directory there, where Rust would throw ENOENT
-    let input = json!({ "overrides": { "__overrides_unparsed__": [] }, "options": { "command": "echo {args.x ?? env.A}", "envFile": "~/x.env" } });
+    // dotenv reads a leading ~ from the home directory
+    let in_home = std::env::home_dir()
+        .unwrap()
+        .join("nx-missing-env-file.env");
     assert_eq!(
-        plan(&input.to_string(), &[]).unwrap_err(),
-        PlanError::Unread("dotenv reads a leading ~ as the home directory".into())
+        thrown(
+            json!({ "command": "echo {args.x ?? env.A}", "envFile": "~/nx-missing-env-file.env" })
+        )
+        .0,
+        format!(
+            "Cannot open {}: {}",
+            in_home.display(),
+            std::fs::read(&in_home).unwrap_err()
+        )
     );
 }
 
