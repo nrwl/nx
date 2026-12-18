@@ -2,7 +2,11 @@
   "plugins": {
     "./plugin": {
       "name": "@nx/next/plugin",
-      "createNodes": "**/next.config.{ts,js,cjs,mjs}"
+      "hooks": {
+        "createNodes": {
+          "pattern": "**/next.config.{ts,js,cjs,mjs}"
+        }
+      }
     }
   }
 }

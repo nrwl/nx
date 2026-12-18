@@ -475,8 +475,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       });
     }
 
-    // A respawn reloads the plugin under the current env, which can drop
-    // hooks, as NX_GRADLE_DISABLE=true does.
+    // A respawn reloads the plugin under the current env, which can drop hooks.
     this.workerHooks = new Set(offeredHooks(await this._connectPromise));
   }
 
@@ -623,12 +622,12 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     const nodesCache = loadResult.createNodesPattern
       ? new CreateNodesCache(...cacheArgs)
       : null;
-    // Until a plugin says otherwise, its dependencies may come from state
-    // createNodes left in the worker.
+    // Until a plugin says otherwise, a hook may read state that an earlier one
+    // left in the worker.
     const depsFromCreateNodes =
       !!nodesCache &&
       !!loadResult.hasCreateDependencies &&
-      loadResult.dependenciesFromCreateNodes !== false;
+      !loadResult.standaloneDependencies;
 
     if (nodesCache && loadResult.createNodesPattern) {
       const sendCreateNodes = async (
@@ -758,10 +757,11 @@ export class IsolatedPlugin implements LoadedNxPlugin {
 
     if (loadResult.hasCreateMetadata) {
       const metadataCache = new CreateMetadataCache(...cacheArgs);
-      // Earlier graph hooks can leave state in the worker that createMetadata
-      // reads, and a metadata entry records none of their reads.
+      // A metadata entry records none of the earlier graph hooks' reads, so it
+      // holds only for a createMetadata that takes nothing from them.
       const cacheMetadata =
-        !loadResult.createNodesPattern && !loadResult.hasCreateDependencies;
+        !!loadResult.standaloneMetadata ||
+        (!loadResult.createNodesPattern && !loadResult.hasCreateDependencies);
       (
         this as { createMetadata: IsolatedPlugin['createMetadata'] }
       ).createMetadata = wrap(
@@ -771,7 +771,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
             'createMetadata',
             metadataCache,
             async (trace) => {
-              if (nodesCache) {
+              if (nodesCache && !loadResult.standaloneMetadata) {
                 await this.replayCreateNodes(trace);
               }
               return this.sendRequest('createMetadata', {
@@ -1596,9 +1596,12 @@ function handlePluginWorkerNotification(
 }
 
 /**
- * createMetadata can read state createDependencies leaves in the worker, which
- * a cache hit would skip.
+ * A createMetadata that is not standalone can read state createDependencies
+ * leaves in the worker, which a cache hit would skip.
  */
 function cachesDependencies(loadResult: LoadResultPayload): boolean {
-  return !!loadResult.hasCreateDependencies && !loadResult.hasCreateMetadata;
+  return (
+    !!loadResult.hasCreateDependencies &&
+    (!loadResult.hasCreateMetadata || !!loadResult.standaloneMetadata)
+  );
 }

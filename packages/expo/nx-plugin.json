@@ -2,7 +2,11 @@
   "plugins": {
     "./plugin": {
       "name": "@nx/expo/plugin",
-      "createNodes": "**/app.{json,config.js,config.ts}"
+      "hooks": {
+        "createNodes": {
+          "pattern": "**/app.{json,config.js,config.ts}"
+        }
+      }
     }
   }
 }

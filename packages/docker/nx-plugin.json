@@ -2,7 +2,11 @@
   "plugins": {
     ".": {
       "name": "@nx/docker",
-      "createNodes": "**/Dockerfile"
+      "hooks": {
+        "createNodes": {
+          "pattern": "**/Dockerfile"
+        }
+      }
     }
   }
 }

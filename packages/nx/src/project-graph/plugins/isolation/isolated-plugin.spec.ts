@@ -629,7 +629,7 @@ describe('IsolatedPlugin', () => {
       );
       await plugin.shutdown();
 
-      // e.g. NX_GRADLE_DISABLE=true reached the daemon before the respawn
+      // An env change that drops hooks reached the daemon before the respawn.
       spawnAndConnect.mockImplementation(async () => {
         plugin._alive = true;
         return createLoadResult({});

@@ -2,7 +2,11 @@
   "plugins": {
     ".": {
       "name": "@nx/rsbuild",
-      "createNodes": "**/rsbuild.config.{js,ts,mjs,mts,cjs,cts}"
+      "hooks": {
+        "createNodes": {
+          "pattern": "**/rsbuild.config.{js,ts,mjs,mts,cjs,cts}"
+        }
+      }
     }
   }
 }

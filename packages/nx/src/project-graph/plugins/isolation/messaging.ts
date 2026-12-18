@@ -53,8 +53,9 @@ type PluginMessageDefs = DefineMessages<{
           hasCreateMetadata: boolean;
           hasPreTasksExecution: boolean;
           hasPostTasksExecution: boolean;
-          /** Declared in a manifest; a loaded plugin leaves it unset. */
-          dependenciesFromCreateNodes?: boolean;
+          /** Declared in a manifest; a loaded plugin leaves these unset. */
+          standaloneDependencies?: boolean;
+          standaloneMetadata?: boolean;
           /** Present when the worker is traced. */
           envReads?: EnvReads;
           success: true;
