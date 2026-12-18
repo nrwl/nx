@@ -306,6 +306,7 @@ async function matchAffectedTasks(
         taskGraph: empty,
         initiatingTaskIds: [],
         taskIds: [],
+        skippedTasks: [],
         ultracacheSkippedTaskIds: [],
       },
       explanation: request.explain
@@ -397,36 +398,39 @@ async function matchAffectedTasks(
     ? selection.required.filter((id) => initial.has(id))
     : selection.required;
 
-  let ultracacheSkippedTaskIds: string[] = [];
-  if (ultracacheConfigurations) {
-    // `--exclude` and `--exclude-task-dependencies` drop tasks with or without Ultracache.
-    const runnable = new Set(
-      taskIds.filter((id) => {
-        const { project, target } = taskGraph.tasks[id].target;
-        return (
-          targets.includes(target) &&
-          !options.excludedProjects.includes(project)
-        );
-      })
-    );
-    if (!request.excludeTaskDependencies) {
-      // A Set visits what is added while iterating it.
-      for (const id of runnable) {
-        for (const dep of [
-          ...(taskGraph.dependencies[id] ?? []),
-          ...(taskGraph.continuousDependencies[id] ?? []),
-        ]) {
-          runnable.add(dep.id);
-        }
+  // `--exclude` and `--exclude-task-dependencies` drop tasks whatever changed.
+  const excluded = new Set(options.excludedProjects);
+  const runnable = new Set(
+    taskIds.filter((id) => {
+      const { project, target } = taskGraph.tasks[id].target;
+      return targets.includes(target) && !excluded.has(project);
+    })
+  );
+  if (!request.excludeTaskDependencies) {
+    // A Set visits what is added while iterating it.
+    for (const id of runnable) {
+      for (const dep of [
+        ...(taskGraph.dependencies[id] ?? []),
+        ...(taskGraph.continuousDependencies[id] ?? []),
+      ]) {
+        runnable.add(dep.id);
       }
     }
-    const kept = new Set(keep);
-    ultracacheSkippedTaskIds = buildUltracacheOverrides(
-      projectGraph,
-      taskGraph,
-      ultracacheConfigurations
-    ).used.filter((id) => runnable.has(id) && !kept.has(id));
   }
+  const kept = new Set(keep);
+  const skippedTasks = [...runnable]
+    .filter((id) => !kept.has(id) && taskGraph.tasks[id].cache)
+    .map((id) => {
+      const { project, target } = taskGraph.tasks[id].target;
+      return { id, project, target };
+    });
+  const ultracacheSkippedTaskIds = ultracacheConfigurations
+    ? buildUltracacheOverrides(
+        projectGraph,
+        taskGraph,
+        ultracacheConfigurations
+      ).used.filter((id) => runnable.has(id) && !kept.has(id))
+    : [];
 
   return {
     affectedTaskIds: new Set(selection.affected),
@@ -452,7 +456,7 @@ async function matchAffectedTasks(
           taskGraph,
           dependencyOverrides,
           initial,
-          new Set(keep)
+          kept
         ) ??
         pruneToSelectedTasks(
           createTaskGraph(
@@ -468,6 +472,7 @@ async function matchAffectedTasks(
         ),
       initiatingTaskIds: keep.filter((id) => initial.has(id)),
       taskIds: keep,
+      skippedTasks,
       ultracacheSkippedTaskIds,
     },
   };
