@@ -1577,6 +1577,41 @@ describe('flushPerformanceReport', () => {
       expect(logged!.endsWith('\n')).toBe(false);
     }));
 
+  it('skips the terminal report when printToTerminal is false', () =>
+    withEnvironmentVariables(envFor({}), () => {
+      const a = makeTask('a', { start: 0, end: 1000 });
+      feedActive(makeGraph([a]));
+
+      flushPerformanceReport({ printToTerminal: false });
+
+      expect(logSpy).not.toHaveBeenCalled();
+    }));
+
+  it('still writes the GitHub Actions job summary when printToTerminal is false', () => {
+    const dir = mkdtempSync(join(os.tmpdir(), 'nx-perf-gha-'));
+    const summaryFile = join(dir, 'summary.md');
+    try {
+      withEnvironmentVariables(
+        {
+          ...envFor({}),
+          GITHUB_ACTIONS: 'true',
+          GITHUB_STEP_SUMMARY: summaryFile,
+          NX_TASK_TARGET_PROJECT: null,
+        },
+        () => {
+          const a = makeTask('a', { start: 0, end: 1000 });
+          feedActive(makeGraph([a]));
+          flushPerformanceReport({ printToTerminal: false });
+        }
+      );
+
+      expect(logSpy).not.toHaveBeenCalled();
+      expect(readFileSync(summaryFile, 'utf-8')).toContain('## Nx Run Report');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('is a no-op once the payload was already consumed', () =>
     withEnvironmentVariables(envFor({}), () => {
       const a = makeTask('a', { start: 0, end: 1000 });
