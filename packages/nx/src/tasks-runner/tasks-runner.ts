@@ -39,7 +39,7 @@ export type TasksRunner<T = unknown> = (
     daemon?: DaemonClient;
     /** Tasks hashed only once the tasks they read outputs from have run. */
     hashingDeferredTaskIds?: ReadonlySet<string>;
-    /** Cacheable tasks task-level `nx affected` dropped before running. Empty if none, unset otherwise. */
+    /** Cacheable tasks dropped by task-level `nx affected`. Empty if none, unset for other commands and project-level affected. */
     skippedTasks?: readonly SkippedTask[];
     /** The dropped tasks hashed from an Ultracache configuration, which Nx Cloud bills for. */
     ultracacheSkippedTaskIds?: ReadonlySet<string>;

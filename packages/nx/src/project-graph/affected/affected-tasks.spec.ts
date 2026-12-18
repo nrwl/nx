@@ -1094,7 +1094,7 @@ describe('selection with Ultracache configurations', () => {
       );
       expect([...affectedTaskIds].sort()).toEqual(['app:test', 'lib:test']);
       expect(taskSelection.ultracacheSkippedTaskIds).toEqual([]);
-      expect(taskSelection.skippedTasks.map((t) => t.id)).toEqual([]);
+      expect(taskSelection.skippedTasks).toEqual([]);
     });
 
     it('leaves out the tasks of an excluded project and what only they depend on', async () => {
@@ -1126,18 +1126,18 @@ describe('selection with Ultracache configurations', () => {
       ]);
     });
 
-    it('reports a continuous dependency the skipped task would have run', async () => {
+    it('reports a non-cacheable dependency to Ultracache only', async () => {
       const projectGraph = graphWithBuildDependency();
-      projectGraph.nodes.lib.data.targets.build.continuous = true;
       projectGraph.nodes.lib.data.targets.build.cache = false;
       const { taskSelection } = await select(
         ['app:test', 'lib:build'],
         'docs/other.md',
         { projectGraph }
       );
-      // A continuous task is never hashed from a configuration.
-      expect(taskSelection.ultracacheSkippedTaskIds).toEqual(['app:test']);
-      // Only cacheable tasks are reported.
+      expect(taskSelection.ultracacheSkippedTaskIds).toEqual([
+        'app:test',
+        'lib:build',
+      ]);
       expect(taskSelection.skippedTasks.map((t) => t.id).sort()).toEqual([
         'app:test',
         'lib:test',
