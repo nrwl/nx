@@ -127,7 +127,7 @@ A few things to get right:
   ```
 
 - **Respect `NX_CACHE_PROJECT_GRAPH=false`.** `PluginCache` already does this: it returns an empty cache when the variable is set, which is what makes the [development overrides](#develop-and-debug-your-plugin) below work.
-  With the experimental `NX_PLUGIN_CACHE=true`, Nx sets the variable for the first call it records, and never reuses results from a plugin that reads its own cache anyway.
+  With the experimental `NX_PLUGIN_CACHE=true`, Nx sets the variable for the first call it records. If your plugin still reads its own cache during that call, Nx doesn't reuse its results. `PluginCache` is safe.
 
 ## Hoist shared work out of the per-file loop
 
