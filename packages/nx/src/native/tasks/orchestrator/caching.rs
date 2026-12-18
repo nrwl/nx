@@ -492,6 +492,9 @@ pub(super) async fn restore_outputs(
     .await
 }
 
+/// Tasks whose results could not be stored, with why
+pub(super) type Failed = Vec<(String, anyhow::Error)>;
+
 /// A cache hit, before its outputs are restored
 pub(in crate::native::tasks::orchestrator) struct CacheHit {
     code: i32,
@@ -780,69 +783,84 @@ impl Orchestrator {
     }
 
     /// Writes each result to the local cache, in parallel, pinned until
-    /// its upload ends, as `DbCache.put` does
-    pub(super) async fn cache_results(
-        &self,
-        results: &[TaskResult],
-    ) -> anyhow::Result<Vec<CachedTask>> {
+    /// its upload ends, as `DbCache.put` does. Returns what it stored
+    /// locally, and each task that failed to store or upload.
+    pub(super) async fn cache_results(&self, results: &[TaskResult]) -> (Vec<CachedTask>, Failed) {
         if results.is_empty() {
-            return Ok(vec![]);
+            return (vec![], vec![]);
         }
         let hashes: Vec<String> = results
             .iter()
             .filter_map(|r| self.hash(self.graph.idx(&r.task_id)?))
             .collect();
         let cache = Arc::clone(&self.cache);
-        blocking({
+        let each_failed = |e: anyhow::Error, failed: &mut Failed| {
+            for r in results {
+                if !failed.iter().any(|(id, _)| *id == r.task_id) {
+                    failed.push((r.task_id.clone(), anyhow!("{e:#}")));
+                }
+            }
+        };
+        let pinned = blocking({
             let (cache, hashes) = (Arc::clone(&cache), hashes.clone());
             move || cache.pin(hashes)
         })
-        .await?;
-        let cached = self.put_and_upload(results).await;
-        blocking(move || cache.unpin(hashes)).await?;
-        cached
+        .await;
+        if let Err(e) = pinned {
+            let mut failed = vec![];
+            each_failed(e, &mut failed);
+            return (vec![], failed);
+        }
+        let (cached, mut failed) = self.put_and_upload(results).await;
+        if let Err(e) = blocking(move || cache.unpin(hashes)).await {
+            each_failed(e, &mut failed);
+        }
+        (cached, failed)
     }
 
-    async fn put_and_upload(&self, results: &[TaskResult]) -> anyhow::Result<Vec<CachedTask>> {
+    async fn put_and_upload(&self, results: &[TaskResult]) -> (Vec<CachedTask>, Failed) {
         let remote = self.cache_state.remote();
         let puts = futures::stream::iter(results).map(|r| async move {
-            let t = self.graph.idx(&r.task_id).expect("result of a graph task");
-            let terminal_output = r
-                .terminal_output
-                .clone()
-                .ok_or_else(|| anyhow!("Task {} has no terminal output to cache.", r.task_id))?;
-            let hash = self
-                .hash(t)
-                .ok_or_else(|| anyhow!("Task {} has no hash to cache under.", r.task_id))?;
-            let cache = Arc::clone(&self.cache);
-            let outputs = self.graph[t].outputs.clone();
-            let code = r.code as i16;
-            let written = with_retries({
-                let (hash, terminal_output) = (hash.clone(), terminal_output.clone());
-                move || cache.put(hash.clone(), terminal_output.clone(), outputs.clone(), code)
-            })
-            .await?;
-            {
+            let put = async {
+                let t = self.graph.idx(&r.task_id).expect("result of a graph task");
+                let terminal_output = r.terminal_output.clone().ok_or_else(|| {
+                    anyhow!("Task {} has no terminal output to cache.", r.task_id)
+                })?;
+                let hash = self
+                    .hash(t)
+                    .ok_or_else(|| anyhow!("Task {} has no hash to cache under.", r.task_id))?;
+                let cache = Arc::clone(&self.cache);
+                let outputs = self.graph[t].outputs.clone();
+                let code = r.code as i16;
+                let written = with_retries({
+                    let (hash, terminal_output) = (hash.clone(), terminal_output.clone());
+                    move || cache.put(hash.clone(), terminal_output.clone(), outputs.clone(), code)
+                })
+                .await?;
                 if self.daemon.is_some() {
                     self.cache_state.add_output_files(t, written.files);
                 }
-            }
-            let links = !written.outputs_below_a_link.is_empty();
-            let upload = (!links).then_some((hash, terminal_output));
-            let cached = CachedTask {
-                task_id: r.task_id.clone(),
-                code: r.code,
-                expanded_outputs: written.expanded_outputs,
-                outputs_below_a_link: written.outputs_below_a_link,
+                let links = !written.outputs_below_a_link.is_empty();
+                let upload = (!links).then_some((hash, terminal_output));
+                let cached = CachedTask {
+                    task_id: r.task_id.clone(),
+                    code: r.code,
+                    expanded_outputs: written.expanded_outputs,
+                    outputs_below_a_link: written.outputs_below_a_link,
+                };
+                anyhow::Ok((cached, upload))
             };
-            Ok((cached, upload))
+            (r.task_id.clone(), put.await)
         });
-        let written: Vec<(CachedTask, Option<(String, String)>)> = puts
-            .buffer_unordered(self.cache_concurrency())
-            .collect::<Vec<_>>()
-            .await
-            .into_iter()
-            .collect::<anyhow::Result<_>>()?;
+        let mut written: Vec<(CachedTask, Option<(String, String)>)> = vec![];
+        let mut failed = vec![];
+        let puts = puts.buffer_unordered(self.cache_concurrency());
+        for (id, put) in puts.collect::<Vec<_>>().await {
+            match put {
+                Ok(put) => written.push(put),
+                Err(e) => failed.push((id, e)),
+            }
+        }
         if let Some(remote) = &remote {
             // Uncapped, as postRunSteps' Promise.all over `cache.put`
             let cache_directory = self.cache.cache_directory();
@@ -859,21 +877,18 @@ impl Orchestrator {
                         )
                     })
                     .await;
-                    match stored {
-                        Ok(_) => Ok(()),
-                        Err(e) => {
-                            self.remote_cache_failed(e, "write to", &cached.task_id)
-                                .await
-                        }
-                    }
+                    let Err(e) = stored else {
+                        return None;
+                    };
+                    let id = &cached.task_id;
+                    let failed = self.remote_cache_failed(e, "write to", id).await;
+                    failed.err().map(|e| (id.clone(), e))
                 })
             });
-            join_all(uploads)
-                .await
-                .into_iter()
-                .collect::<anyhow::Result<Vec<()>>>()?;
+            failed.extend(join_all(uploads).await.into_iter().flatten());
         }
-        Ok(written.into_iter().map(|(cached, _)| cached).collect())
+        let cached = written.into_iter().map(|(cached, _)| cached).collect();
+        (cached, failed)
     }
 
     /// `remoteCacheRetrieveConcurrency`: `--parallel`, 10 when unset, at most 16

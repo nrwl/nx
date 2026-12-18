@@ -471,6 +471,44 @@ fn a_failed_upload_is_retried() {
 }
 
 #[test]
+fn a_rejected_upload_fails_only_its_task_and_each_stored_task_keeps_its_log() {
+    let remote = Rc::new(FakeRemote {
+        rejected: vec!["h-b"],
+        ..Default::default()
+    });
+    let host = FakeHost {
+        http: Some(Rc::clone(&remote)),
+        ..Default::default()
+    };
+    let cache = Arc::new(FakeCache::default());
+    let tasks = [("a", NONE), ("b", NONE), ("c", NONE)];
+    let (host, o) = orchestrator(host, Arc::clone(&cache), true, false, &tasks, 1, false);
+    // As a batch's results come
+    let results: Vec<TaskResult> = tasks
+        .iter()
+        .map(|(id, _)| TaskResult {
+            task_id: id.to_string(),
+            status: TaskStatus::Success,
+            code: 0,
+            terminal_output: Some(format!("log of {id}")),
+        })
+        .collect();
+    block_on(async {
+        o.init().await.unwrap();
+        o.post_run_steps(&results, true, 0).await.unwrap();
+    });
+    let posted = post_run_results(&host);
+    let status = |id: &str| posted[id].0["status"].clone();
+    assert_eq!(
+        [status("a"), status("b"), status("c")],
+        ["success", "failure", "success"]
+    );
+    assert_eq!(posted["b"].0["terminalOutput"], "Unauthorized: bad token");
+    // Each was stored locally, so no log is written over
+    assert!(cache.kept.lock().unwrap().is_empty());
+}
+
+#[test]
 fn uploads_are_not_capped_by_parallel() {
     let remote = Rc::new(FakeRemote {
         store_delay: Duration::from_millis(50),
@@ -491,10 +529,11 @@ fn uploads_are_not_capped_by_parallel() {
             terminal_output: Some(String::new()),
         })
         .collect();
-    let cached = block_on(async {
+    let (cached, failed) = block_on(async {
         o.init().await.unwrap();
-        o.cache_results(&results).await.unwrap()
+        o.cache_results(&results).await
     });
+    assert!(failed.is_empty());
     assert_eq!(cached.len(), 3);
     // As a batch's would, with JS's Promise.all
     assert_eq!(remote.most_storing.get(), 3);

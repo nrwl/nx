@@ -392,6 +392,8 @@ struct FakeRemote {
     stores: RefCell<Vec<String>>,
     /// The first this many stores fail
     store_failures: Cell<usize>,
+    /// Stores of these hashes fail fatally, as a 401 does
+    rejected: Vec<&'static str>,
     store_delay: Duration,
     storing: Rc<Cell<usize>>,
     most_storing: Rc<Cell<usize>>,
@@ -428,7 +430,13 @@ impl RemoteCache for FakeRemote {
         if let Some(events) = &self.events {
             events.lock().unwrap().push(format!("store {hash}"));
         }
+        let rejected = self.rejected.contains(&hash.as_str());
         self.stores.borrow_mut().push(hash);
+        if rejected {
+            let unauthorized =
+                napi::Error::new(napi::Status::InvalidArg, "Unauthorized: bad token");
+            return futures::future::ready(Err(unauthorized)).boxed_local();
+        }
         let failures = self.store_failures.get();
         self.store_failures.set(failures.saturating_sub(1));
         let (delay, storing, most) = (
