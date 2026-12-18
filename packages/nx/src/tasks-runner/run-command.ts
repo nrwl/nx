@@ -72,7 +72,7 @@ export interface TaskSelection {
   taskIds?: string[];
   /** The planner selection used. It remembers those plans, so hashing the run reuses them. */
   planningContext?: TaskPlanningContext;
-  /** The Ultracache configurations selection planned with; the run hashes with the same ones. */
+  /** This command's Ultracache configurations, already loaded. Affected selection plans with them; the run hashes with them. */
   ultracacheConfigurationOutcome?: UltracacheConfigurationOutcome | null;
   /** What `nx affected` dropped from tasks hashed from a configuration. Unset for commands that do not select. */
   ultracacheSkippedTaskIds?: string[];
@@ -1313,19 +1313,37 @@ function reportUltracacheConfigurations(
 }
 
 /**
+ * Starts this run's Ultracache load so it overlaps building the project graph.
+ * `undefined` when the runner can't be resolved: the run reports that itself.
+ */
+export function startUltracacheConfigurationsLoad(
+  nxArgs: NxArgs,
+  nxJson: NxJsonConfiguration
+): Promise<UltracacheConfigurationOutcome | null> | undefined {
+  try {
+    return loadUltracacheConfigurationsForRun(
+      nxJson,
+      getRunner(nxArgs, nxJson).runnerOptions
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * What affected task selection reads from the runner options, so it plans as
  * the run hashes. The Ultracache configurations are loaded once, for selection and the run.
  */
-export async function runnerInputsForSelection(
+export function runnerInputsForSelection(
   nxArgs: NxArgs,
   nxJson: NxJsonConfiguration
-): Promise<{
-  ultracacheConfigurationOutcome: UltracacheConfigurationOutcome | null;
+): {
+  ultracacheConfigurationOutcome: Promise<UltracacheConfigurationOutcome | null>;
   selectivelyHashTsConfig: boolean;
-}> {
+} {
   const { runnerOptions } = getRunner(nxArgs, nxJson);
   return {
-    ultracacheConfigurationOutcome: await loadUltracacheConfigurationsForRun(
+    ultracacheConfigurationOutcome: loadUltracacheConfigurationsForRun(
       nxJson,
       runnerOptions
     ),
@@ -1367,6 +1385,7 @@ export function getRunner(
 }
 
 const defaultTasksRunnerPath = require.resolve('./default-tasks-runner');
+let warnedAboutCodex = false;
 
 function getTasksRunnerPath(
   runner: string,
@@ -1375,12 +1394,16 @@ function getTasksRunnerPath(
   // If running inside of Codex, there will be no internet access, so we cannot use the cloud runner, regardless of other config.
   // We can infer this scenario by checking for certain environment variables defined in their base image: https://github.com/openai/codex-universal
   if (process.env.CODEX_ENV_NODE_VERSION) {
-    output.warn({
-      title: 'Codex environment detected, using default tasks runner',
-      bodyLines: [
-        'Codex does not have internet access when it runs tasks, so Nx will use the default tasks runner and only leverage local caching.',
-      ],
-    });
+    // One command resolves its runner several times.
+    if (!warnedAboutCodex) {
+      warnedAboutCodex = true;
+      output.warn({
+        title: 'Codex environment detected, using default tasks runner',
+        bodyLines: [
+          'Codex does not have internet access when it runs tasks, so Nx will use the default tasks runner and only leverage local caching.',
+        ],
+      });
+    }
     return defaultTasksRunnerPath;
   }
 

@@ -1,6 +1,7 @@
 import {
   runCommand,
   selectTasksForProjects,
+  startUltracacheConfigurationsLoad,
 } from '../../tasks-runner/run-command';
 import {
   NxArgs,
@@ -50,6 +51,9 @@ export async function runMany(
 
   await connectToNxCloudIfExplicitlyAsked(nxArgs);
 
+  const ultracacheConfigurationOutcome = nxArgs.graph
+    ? undefined
+    : startUltracacheConfigurationsLoad(nxArgs, nxJson);
   const projectGraph = await createProjectGraphAsync({ exitOnError: true });
   const projects = projectsToRun(nxArgs, projectGraph);
 
@@ -83,7 +87,10 @@ export async function runMany(
     );
   } else {
     const status = await runCommand(
-      selectTasks(),
+      {
+        ...selectTasks(),
+        ultracacheConfigurationOutcome: await ultracacheConfigurationOutcome,
+      },
       projectGraph,
       { nxJson },
       nxArgs,
