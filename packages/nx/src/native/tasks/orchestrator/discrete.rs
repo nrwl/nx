@@ -76,7 +76,7 @@ impl Orchestrator {
         self.processor.processed(task).await?;
         let id = self.id(task);
 
-        let wait = self.wait_for_ready_dependencies(task).await;
+        let wait = self.readiness.wait_for_producers(task).await;
         // Skipped by a failed dependency's propagation while waiting
         let completed = self.runs.status(task);
         if let Some(status) = completed {
@@ -129,9 +129,7 @@ impl Orchestrator {
     ) -> anyhow::Result<TaskResult> {
         let id = self.id(task);
         let invocation_loop = self.loop_detector.detect(task);
-        let url_env = self
-            .continuous
-            .ready_url_env(self.config.ready_producers.get(self.graph.id(task)));
+        let url_env = self.readiness.ready_url_env(task);
         let hash = self.hash(task);
         let start = async {
             // Here, so a stop counts it as running only once it is planned

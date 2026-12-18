@@ -15,7 +15,7 @@ pub struct Orchestrator {
     project_graph: Arc<ProjectGraph>,
     pub(super) statics: Rc<PerTask<TaskStatic>>,
     /// None where JS has no `RunningTasksService`
-    pub(super) rows: Option<Box<dyn TaskRows>>,
+    pub(super) rows: Option<Rc<dyn TaskRows>>,
     pub(super) cache: Arc<dyn LocalCache>,
     /// Without one, the HTTP cache is reached through the host
     http_cache_source: Option<RemoteCacheSource>,
@@ -24,6 +24,7 @@ pub struct Orchestrator {
     pub(super) schedule: RefCell<TasksSchedule>,
     pub(super) launcher: Rc<TaskLauncher>,
     pub(super) continuous: ContinuousTasks,
+    pub(super) readiness: ReadinessTracker,
     pub(super) processor: Rc<TaskProcessor>,
     pub(super) loop_detector: TaskLoopDetector,
     pub(super) workers: Workers,
@@ -97,14 +98,14 @@ impl Orchestrator {
             ready_url_producers: config.ready_url_producers.clone(),
         };
         let runs = Rc::new(TaskRuns::new(graph.len()));
-        let continuous = ContinuousTasks::new(
-            ContinuousConfig {
-                tui_enabled: config.tui_enabled,
-                prints_task_output: config.prints_task_output,
-                tui: config.tui.clone(),
-            },
-            Rc::clone(&runs),
-        );
+        let continuous = ContinuousTasks::new(Rc::clone(&runs));
+        let readiness_config = ReadinessConfig {
+            tui_enabled: config.tui_enabled,
+            prints_task_output: config.prints_task_output,
+            tui: config.tui.clone(),
+            ready_producers: config.ready_producers.clone(),
+        };
+        let rows: Option<Rc<dyn TaskRows>> = rows.map(Rc::from);
         let sources = PlanSources {
             project_graph: Arc::clone(&project_graph),
             statics: Rc::clone(&statics),
@@ -128,15 +129,48 @@ impl Orchestrator {
                 task_envs,
                 Rc::clone(&background),
             ));
+            let launcher = Rc::new(TaskLauncher::new(
+                Rc::clone(&host),
+                Rc::clone(&life_cycles),
+                Arc::clone(&graph),
+                launch_config,
+                sources,
+                background.spawner(),
+            ));
+            let scheduler = this.clone();
+            let stopping = this.clone();
+            let readiness = ReadinessTracker::new(
+                readiness_config,
+                Arc::clone(&graph),
+                Rc::clone(&runs),
+                rows.clone(),
+                Rc::clone(&life_cycles),
+                Rc::clone(&launcher),
+                Rc::clone(&background),
+                move |id, status| {
+                    let Some(o) = scheduler.upgrade() else {
+                        return;
+                    };
+                    let mut schedule = o.schedule.borrow_mut();
+                    match status {
+                        TaskReadiness::Pending => schedule.mark_readiness_pending(id),
+                        TaskReadiness::Ready => schedule.mark_ready(id),
+                        TaskReadiness::Failed => schedule.mark_readiness_failed(id),
+                    }
+                    drop(schedule);
+                    if status != TaskReadiness::Pending {
+                        o.release_threads();
+                    }
+                },
+                move || {
+                    stopping
+                        .upgrade()
+                        .is_some_and(|o| o.stop_requested() || o.bailed.get())
+                },
+            );
             Self {
-                launcher: Rc::new(TaskLauncher::new(
-                    Rc::clone(&host),
-                    Rc::clone(&life_cycles),
-                    Arc::clone(&graph),
-                    launch_config,
-                    sources,
-                    background.spawner(),
-                )),
+                launcher,
+                readiness,
                 host,
                 life_cycles,
                 workers: Workers::default(),
@@ -353,7 +387,7 @@ impl Orchestrator {
             holds
         };
         if !holds.is_empty() {
-            self.continuous.log_readiness_holds(&holds).await?;
+            self.readiness.log_holds(&holds).await?;
         }
         Ok(())
     }
@@ -571,7 +605,7 @@ impl Orchestrator {
             }
 
             // 7. Wait for a worker to finish
-            if self.continuous.readiness_settled() {
+            if self.readiness.settled() {
                 continue;
             }
             self.wait_for_tasks().await;
@@ -615,7 +649,7 @@ impl Orchestrator {
 
     /// A verdict releases tasks the schedule has not admitted yet
     pub(super) async fn schedule_after_readiness(&self) -> anyhow::Result<()> {
-        if self.continuous.take_readiness_settled() {
+        if self.readiness.take_settled() {
             self.schedule_next_tasks_and_release_threads().await?;
         }
         Ok(())
@@ -999,7 +1033,7 @@ impl Orchestrator {
                     if self.config.bail {
                         // Only the tasks already running finish
                         self.bailed.set(true);
-                        self.abort_all_readiness();
+                        self.readiness.abort_all();
                     } else {
                         for dependent in self.graph.dependents(t) {
                             // A running task's own exit sets its status
