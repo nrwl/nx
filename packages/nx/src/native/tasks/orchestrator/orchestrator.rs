@@ -25,7 +25,7 @@ pub struct Orchestrator {
     pub(super) launcher: Rc<TaskLauncher>,
     pub(super) continuous: ContinuousTasks,
     pub(super) processor: Rc<TaskProcessor>,
-    pub(super) invocations: InvocationLoops,
+    pub(super) loop_detector: TaskLoopDetector,
     pub(super) workers: Workers,
     pub(super) batches: Batches,
     pub(super) groups: Groups,
@@ -145,7 +145,11 @@ impl Orchestrator {
                 cache_state: CacheState::default(),
                 runs: Rc::clone(&runs),
                 processor,
-                invocations: InvocationLoops::new(tracker, Arc::clone(&graph), Rc::clone(&statics)),
+                loop_detector: TaskLoopDetector::new(
+                    tracker,
+                    Arc::clone(&graph),
+                    Rc::clone(&statics),
+                ),
                 execution: Cell::default(),
                 bailed: Cell::new(false),
                 stop_requested: Cell::new(false),
@@ -357,7 +361,7 @@ impl Orchestrator {
     // region init / run
 
     pub async fn init(self: &Rc<Self>) -> anyhow::Result<()> {
-        self.invocations.cleanup_stale()?;
+        self.loop_detector.cleanup_stale()?;
         let calls = self.calls();
         // `init` is polled first, so JS works on it while the query runs
         let (data, schedule) = futures::join!(calls.init(), async {
@@ -990,7 +994,7 @@ impl Orchestrator {
                     continue;
                 }
                 self.record_completed(t, result.status);
-                self.invocations.release(t);
+                self.loop_detector.release(t);
                 if result.status.is_failure_like() {
                     if self.config.bail {
                         // Only the tasks already running finish

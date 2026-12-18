@@ -128,7 +128,7 @@ impl Orchestrator {
         is_last_task: bool,
     ) -> anyhow::Result<TaskResult> {
         let id = self.id(task);
-        let invocation_loop = self.invocations.detect(task);
+        let invocation_loop = self.loop_detector.detect(task);
         let url_env = self
             .continuous
             .ready_url_env(self.config.ready_producers.get(self.graph.id(task)));
