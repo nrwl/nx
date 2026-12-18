@@ -68,6 +68,7 @@ export {
 } from './lock-file-paths';
 import {
   getNpmLockfileDependencies,
+  getNpmLockedVersionResolver,
   getNpmLockfileNodes,
   stringifyNpmLockfile,
 } from './npm-parser';
@@ -463,7 +464,9 @@ function buildLockFile(
             content,
             readRootResolutions(workspaceRootPath)
           )
-        : undefined
+        : packageManager === 'npm'
+          ? getNpmLockedVersionResolver(content)
+          : undefined
     );
     if (packageManager === 'yarn') {
       return stringifyYarnLockfile(prunedGraph, content, normalizedPackageJson);
