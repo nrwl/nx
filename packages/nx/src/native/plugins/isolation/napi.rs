@@ -251,7 +251,7 @@ impl NativeIsolatedPluginClient {
 }
 
 /// Resolves the directory now and names a socket in it for each worker.
-fn plugin_sockets(workspace_root: &str) -> SocketPathSource {
+pub(crate) fn plugin_sockets(workspace_root: &str) -> SocketPathSource {
     let dir = PluginSocketDir::resolve(workspace_root);
     Arc::new(move || dir.as_ref().map_err(Clone::clone)?.socket(socket_id()))
 }
