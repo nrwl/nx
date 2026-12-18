@@ -141,6 +141,12 @@ function generate(
     ['--name=a b'],
     ['--x=$HOME'],
     ['--usePty'],
+    // wrapInDoubleQuotes' backslashes
+    ['--foo=C:\\my dir\\'],
+    ['--j={"msg":"say \\"hi\\""}'],
+    ['--x=a\\";touch /tmp/x;\\"'],
+    ['dir x\\'],
+    ['k=a b'],
   ];
   const commands = [
     'echo hi',
@@ -488,7 +494,7 @@ module.exports = { generate };
 
 if (require.main === module) {
   process.env.NO_COLOR = '1';
-  const nx = require('path').resolve(__dirname, '../../../../../../..');
+  const nx = require('path').resolve(__dirname, '../../../../../..');
   const dist = `${nx}/dist/src`;
   const { combineOptionsForExecutor } = require(`${dist}/utils/params.js`);
   const { normalizeExecutorSchema } = require(
