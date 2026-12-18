@@ -549,7 +549,7 @@ export declare class WorkspaceContext {
    * Sets up the graph engine. Plugin hosts start on the first build; the
    * environment they read is captured here, on the JS thread.
    */
-  configureProjectGraph(readInputs: () => Promise<import('../project-graph/build-project-graph-native').NativeProjectGraphBuildInput>, resolvePlugins: (resolution: { plugins: import('../config/nx-json').PluginConfiguration[]; projects: Record<string, import('../config/workspace-json-project-json').ProjectConfiguration> | null }) => Promise<ResolvedPlugin[]>, resolveExecutors: (lookup: { executors: string[]; projects: Record<string, import('../config/workspace-json-project-json').ProjectConfiguration> }) => Promise<Record<string, boolean>>, onLog?: (log: PluginWorkerLog) => void, onOutput?: (output: PluginWorkerOutput) => void, onSpawned?: (worker: SpawnedPluginWorker) => void): void
+  configureProjectGraph(readInputs: () => Promise<import('../project-graph/build-project-graph-native').NativeProjectGraphBuildInput>, resolvePlugins: (resolution: { plugins: import('../config/nx-json').PluginConfiguration[]; defaultPlugins: string[]; projects: Record<string, import('../config/workspace-json-project-json').ProjectConfiguration> | null }) => Promise<ResolvedPlugin[]>, resolveExecutors: (lookup: { executors: string[]; projects: Record<string, import('../config/workspace-json-project-json').ProjectConfiguration> }) => Promise<Record<string, boolean>>, onLog?: (log: PluginWorkerLog) => void, onOutput?: (output: PluginWorkerOutput) => void, onSpawned?: (worker: SpawnedPluginWorker) => void): void
   /**
    * Builds the graph from this context's files, updating the last build
    * without errors from the files changed since. A context's first build
@@ -579,6 +579,11 @@ export declare class WorkspaceContext {
    * the environment plugins run in.
    */
   invalidateProjectGraph(): void
+  /**
+   * Sends `env` to the engine's running plugin workers, and has later ones
+   * start with `spawnEnv`. Resolves with the plugins that did not take it.
+   */
+  setProjectGraphWorkerEnv(workerEnv: Record<string, string>, spawnEnv: Record<string, string>): Promise<PluginEnvFailure[]>
   /** Stops the engine's recompute and plugin workers. */
   disposeProjectGraph(): void
   /**
@@ -1725,6 +1730,12 @@ export interface PerformanceSummaryPayload {
    * remote-cache CTA); empty when none apply.
    */
   links: Array<Link>
+}
+
+/** A plugin whose worker did not take the environment it was sent. */
+export interface PluginEnvFailure {
+  plugin: string
+  message: string
 }
 
 /** The globs that decide which files a plugin's `createNodes` receives. */

@@ -87,6 +87,7 @@ pub async fn build(
     let plugins = registry
         .plugins_for(
             &input.nx_json,
+            &input.default_plugins,
             &input.workspace_root,
             projects,
             pending_glob.clone(),

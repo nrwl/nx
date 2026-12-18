@@ -5,9 +5,11 @@
 // plugin error, and one holding `--log=<message>` first emits a log. A
 // graph hook answers with the `fakeNodes` (by config file),
 // `fakeDependencies`, `fakeMetadata` or `fakeFail` (for `fakeFailHooks`)
-// its context's nx.json carries. It speaks MessagePack, as the native host requires, so it runs
+// its context's nx.json carries; `fakeEnvTag` names a variable whose value
+// `createNodes` tags each project with. It speaks MessagePack, as the native host requires, so it runs
 // under `@swc-node/register` to load Nx's encoder.
 const { createServer } = require('net');
+const { dirname } = require('path');
 const {
   decodeMessagePack,
   encodeMessagePack,
@@ -50,7 +52,21 @@ function answer(request) {
         hasPreTasksExecution: true,
         hasPostTasksExecution: true,
       };
+    case 'setWorkerEnv':
+      Object.assign(process.env, request.payload);
+      return { success: true };
     case 'createNodes':
+      if (nxJson.fakeEnvTag) {
+        const tags = [process.env[nxJson.fakeEnvTag] ?? 'unset'];
+        return {
+          success: true,
+          result: request.payload.configFiles.map((file) => [
+            'fake-plugin',
+            file,
+            { projects: { [dirname(file)]: { tags } } },
+          ]),
+        };
+      }
       if (nxJson.fakeNodes) {
         return {
           success: true,

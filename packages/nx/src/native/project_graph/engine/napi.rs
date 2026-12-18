@@ -3,6 +3,7 @@
 
 use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
+use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -10,7 +11,8 @@ use tokio::sync::Notify;
 
 use super::build::{BuildError, build, diff_files};
 use super::registry::{
-    OnSpawned, PluginRegistry, PluginResolution, RegisteredPlugin, RegistryError, ResolvedPlugin,
+    OnSpawned, PluginEnvFailure, PluginRegistry, PluginResolution, RegisteredPlugin, RegistryError,
+    ResolvedPlugin,
 };
 use crate::native::ipc::js::Js;
 use crate::native::plugins::isolation::error::{Failure, IsolatedPluginClientError};
@@ -384,7 +386,7 @@ impl WorkspaceContext {
         )]
         read_inputs: ReadInputsCallback,
         #[napi(
-            ts_arg_type = "(resolution: { plugins: import('../config/nx-json').PluginConfiguration[]; projects: Record<string, import('../config/workspace-json-project-json').ProjectConfiguration> | null }) => Promise<ResolvedPlugin[]>"
+            ts_arg_type = "(resolution: { plugins: import('../config/nx-json').PluginConfiguration[]; defaultPlugins: string[]; projects: Record<string, import('../config/workspace-json-project-json').ProjectConfiguration> | null }) => Promise<ResolvedPlugin[]>"
         )]
         resolve_plugins: ResolvePluginsCallback,
         #[napi(
@@ -563,6 +565,22 @@ impl WorkspaceContext {
             engine.watch.forced.store(true, Ordering::SeqCst);
             engine.invalidate();
         }
+    }
+
+    /// Sends `env` to the engine's running plugin workers, and has later ones
+    /// start with `spawnEnv`. Resolves with the plugins that did not take it.
+    #[napi(ts_return_type = "Promise<PluginEnvFailure[]>")]
+    pub fn set_project_graph_worker_env(
+        &self,
+        env: Env,
+        worker_env: HashMap<String, String>,
+        spawn_env: HashMap<String, String>,
+    ) -> Result<PromiseRaw<'static, Vec<PluginEnvFailure>>> {
+        let engine = self.configured_engine()?;
+        let promise = env.spawn_future(async move {
+            Ok(engine.registry.set_worker_env(worker_env, spawn_env).await)
+        })?;
+        Ok(unsafe { static_promise(promise) })
     }
 
     /// Stops the engine's recompute and plugin workers.
