@@ -6,10 +6,10 @@ use std::cell::RefCell;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, RwLock};
 
-use napi::bindgen_prelude::{Function, FunctionRef, ToNapiValue};
+use napi::bindgen_prelude::{FromNapiValue, Function, FunctionRef, JsValue, ToNapiValue, Unknown};
 #[cfg(not(target_arch = "wasm32"))]
 use napi::threadsafe_function::ThreadsafeFunction;
-use napi::{Env, Result};
+use napi::{Env, Result, sys};
 
 use crate::native::tasks::hashing::task_hasher::HashInputs;
 
@@ -86,10 +86,29 @@ fn closing(called: Result<()>) -> anyhow::Result<()> {
     }
 }
 
+/// A `TaskInputInfo` whose inputs are still the JS object JS passed, so the
+/// file lists are not copied into Rust and back for each subscriber
+#[derive(Clone)]
+struct JsTaskInputInfo {
+    task_id: String,
+    inputs: sys::napi_value,
+}
+
+impl ToNapiValue for JsTaskInputInfo {
+    unsafe fn to_napi_value(env: sys::napi_env, val: Self) -> Result<sys::napi_value> {
+        let mut object = napi::bindgen_prelude::Object::new(&Env::from(env))?;
+        object.set("taskId", val.task_id)?;
+        object.set("inputs", unsafe {
+            Unknown::from_napi_value(env, val.inputs)?
+        })?;
+        Ok(object.raw())
+    }
+}
+
 #[derive(Default)]
 struct Subscribers {
     pids: Vec<FunctionRef<TaskPidUpdate, ()>>,
-    inputs: Vec<FunctionRef<TaskInputInfo, ()>>,
+    inputs: Vec<FunctionRef<JsTaskInputInfo, ()>>,
     outputs: Vec<FunctionRef<TaskOutputsUpdate, ()>>,
     #[cfg(not(target_arch = "wasm32"))]
     threaded: ThreadedSubscribers,
@@ -178,6 +197,8 @@ impl TaskIoService {
                     .weak::<true>()
                     .build()?,
             ));
+            let callback: Function<JsTaskInputInfo, ()> =
+                unsafe { Function::from_napi_value(env.raw(), callback.value().value)? };
             s.inputs.push(callback.create_ref()?);
             Ok(())
         })
@@ -257,8 +278,16 @@ pub fn register_task_process_start(env: Env, task: StartedTask, pid: u32) {
 }
 
 #[napi]
-pub fn notify_task_inputs(env: Env, task_id: String, inputs: HashInputs) {
-    notify(&env, |s| &s.inputs, TaskInputInfo { task_id, inputs });
+pub fn notify_task_inputs(
+    env: Env,
+    task_id: String,
+    #[napi(ts_arg_type = "HashInputs")] inputs: Unknown,
+) {
+    let info = JsTaskInputInfo {
+        task_id,
+        inputs: inputs.value().value,
+    };
+    notify(&env, |s| &s.inputs, info);
 }
 
 #[napi]
