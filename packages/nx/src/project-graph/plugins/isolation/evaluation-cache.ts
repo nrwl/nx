@@ -479,9 +479,14 @@ class TraceLog {
       // A line still being written is left for the next read.
       const end = bytes.lastIndexOf(0x0a, filled - 1);
       if (end < 0) return true;
+      const lines = bytes.toString('utf8', 0, end).split('\n');
       this.offset += end + 1;
-      for (const line of bytes.toString('utf8', 0, end).split('\n')) {
-        this.parse(line);
+      for (const line of lines) {
+        try {
+          this.parse(line);
+        } catch (e) {
+          this.distrust(`could not parse ${line}: ${e}`);
+        }
       }
       return true;
     } catch {
@@ -508,12 +513,27 @@ class TraceLog {
     };
   }
 
+  /** The load, or every call open now: what the line being parsed belongs to. */
+  private openSpans(): TraceSpan[] {
+    return this.loadDone ? [...this.active.values()] : [this.load];
+  }
+
+  private distrust(reason: string): void {
+    const spans = this.openSpans();
+    if (spans.length === 0) return;
+    logger.verbose(`[plugin-evaluation-cache] untraced: ${reason}`);
+    for (const span of spans) span.distrusted = true;
+  }
+
   private parse(line: string): void {
     if (!line) return;
     if (line.startsWith('!begin ')) {
       // Reads before any call marker are the worker loading the plugin.
       this.loadDone = true;
-      this.active.set(line.slice(7), newSpan());
+      const id = line.slice(7);
+      // A createNodes replay and the hook it runs for share an id, one after the other.
+      this.active.set(id, this.finished.get(id) ?? newSpan());
+      this.finished.delete(id);
       return;
     }
     if (line.startsWith('!end ')) {
@@ -528,27 +548,22 @@ class TraceLog {
       }
       return;
     }
-    // A line belongs to the load, or to every call open when it was written.
-    const spans = this.loadDone ? [...this.active.values()] : [this.load];
+    const spans = this.openSpans();
     if (spans.length === 0) return;
-    const distrust = (reason: string) => {
-      logger.verbose(`[plugin-evaluation-cache] untraced: ${reason}`);
-      for (const span of spans) span.distrusted = true;
-    };
     const record = (key: 'reads' | 'listings' | 'probes', path: string) => {
       if (isNoise(path)) return;
       for (const span of spans) span[key].add(path);
     };
     // A path that is not UTF-8 would be fingerprinted under the wrong name.
     if (line.includes('\uFFFD')) {
-      return distrust('a logged path is not valid UTF-8');
+      return this.distrust('a logged path is not valid UTF-8');
     }
-    if (line.startsWith('!untraced ')) return distrust(line.slice(10));
+    if (line.startsWith('!untraced ')) return this.distrust(line.slice(10));
     const parents = parentsLeftByDotDot(
       line.replace(/^!(list|probe|write|failed) /, '')
     );
     if (!parents) {
-      return distrust(
+      return this.distrust(
         `${line} steps out of a symlink or a missing directory with ..`
       );
     }
@@ -556,7 +571,7 @@ class TraceLog {
     if (line.startsWith('!failed ')) {
       const path = resolve(line.slice(8));
       if (isNoise(path)) return;
-      return distrust(
+      return this.distrust(
         `an open of ${path} failed for a reason no fingerprint covers`
       );
     }

@@ -310,6 +310,51 @@ describe('readCallTrace', () => {
       );
     });
 
+    it('should merge the spans of a call that opened its markers twice', () => {
+      append('!begin a', '/ws/nodes.js', '!exec /usr/bin/mvn', '!end a');
+      append('/ws/between.js', '!begin a', '/ws/deps.js', '!end a');
+      expect(readCallTrace(m, 'a')).toMatchObject({
+        reads: [
+          workerScript,
+          '/ws/plugin.js',
+          '/ws/nodes.js',
+          '/ws/deps.js',
+        ].map((p) => resolve(p)),
+        spawned: true,
+      });
+    });
+
+    it('should merge the spans when another call reads the log between them', () => {
+      append('!begin a', '/ws/nodes.js', '!end a', '!begin b', '!end b');
+      expect(readCallTrace(m, 'b')).not.toBeNull();
+
+      append('!begin a', '/ws/deps.js', '!end a');
+      expect(readCallTrace(m, 'a')?.reads).toEqual(
+        expect.arrayContaining(
+          ['/ws/nodes.js', '/ws/deps.js'].map((p) => resolve(p))
+        )
+      );
+    });
+
+    it('should keep distrusting a call whose first span was untraced', () => {
+      append('!begin a', '!untraced a static binary', '!end a');
+      append('!begin a', '/ws/deps.js', '!end a');
+      expect(readCallTrace(m, 'a')).toBeNull();
+    });
+
+    it.skipIf(process.platform === 'win32')(
+      'should distrust every call open at a line it cannot parse, and no later one',
+      () => {
+        writeFileSync(join(dir, 'file'), '');
+        append('!begin a', '!begin b', `${dir}/file/sub/../x`, '!end a');
+        expect(readCallTrace(m, 'a')).toBeNull();
+
+        append('!end b', '!begin c', '/ws/c.js', '!end c');
+        expect(readCallTrace(m, 'b')).toBeNull();
+        expect(readCallTrace(m, 'c')?.reads).toContain(resolve('/ws/c.js'));
+      }
+    );
+
     it('should read each part of the log once', () => {
       vi.mocked(readSync).mockClear();
       for (let i = 0; i < 50; i++) {
