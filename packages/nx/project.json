@@ -17,6 +17,30 @@
       "parallelism": false,
       "command": "./scripts/check-wasm-target.sh"
     },
+    "build-native-wasm-smoke": {
+      "cache": true,
+      "inputs": ["native"],
+      "outputs": ["{projectRoot}/.wasm-smoke"],
+      "executor": "@monodon/rust:napi",
+      "options": {
+        "target": "wasm32-wasip1-threads",
+        "dist": "packages/nx/.wasm-smoke",
+        "jsFile": "native-bindings.js"
+      }
+    },
+    "check-native-wasm-runtime": {
+      "cache": true,
+      "dependsOn": ["build", "build-native-wasm-smoke"],
+      "inputs": [
+        "production",
+        "^production",
+        "{workspaceRoot}/scripts/check-wasm-runtime.mjs",
+        { "dependentTasksOutputFiles": "**/*" }
+      ],
+      "outputs": [],
+      "parallelism": false,
+      "command": "node ./scripts/check-wasm-runtime.mjs"
+    },
     "build-native-wasm": {
       "cache": true,
       "inputs": ["native", { "env": "CARGO_PROFILE_RELEASE_LTO" }],
