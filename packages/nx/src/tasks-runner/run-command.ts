@@ -76,7 +76,7 @@ export interface TaskSelection {
   ultracacheConfigurationOutcome?: UltracacheConfigurationOutcome | null;
   /** The cacheable tasks `nx affected` dropped. Unset for other commands and for project-level affected. */
   skippedTasks?: SkippedTask[];
-  /** The dropped tasks hashed from a configuration. Unset for commands that do not select. */
+  /** Dropped tasks, cacheable or not, hashed from a configuration. Unset for commands that do not select. */
   ultracacheSkippedTaskIds?: string[];
 }
 import { isTuiEnabled, ORIGINAL_TUI_ENV_VALUE } from './is-tui-enabled';

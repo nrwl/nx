@@ -1205,7 +1205,7 @@ describe('selection with Ultracache configurations', () => {
         { file: 'docs/other.md', getChanges: () => [new WholeFileChange()] },
       ] as any,
     });
-    expect(taskSelection.skippedTasks.map((t) => t.id)).toEqual([]);
+    expect(taskSelection.skippedTasks).toEqual([]);
   });
 });
 

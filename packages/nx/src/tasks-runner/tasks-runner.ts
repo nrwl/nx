@@ -41,7 +41,7 @@ export type TasksRunner<T = unknown> = (
     hashingDeferredTaskIds?: ReadonlySet<string>;
     /** Cacheable tasks dropped by task-level `nx affected`. Empty if none, unset for other commands and project-level affected. */
     skippedTasks?: readonly SkippedTask[];
-    /** The dropped tasks hashed from an Ultracache configuration, which Nx Cloud bills for. */
+    /** Dropped tasks, cacheable or not, hashed from an Ultracache configuration, which Nx Cloud bills for. Empty if none, unset for commands that do not select. */
     ultracacheSkippedTaskIds?: ReadonlySet<string>;
   }
 ) => any | Promise<{ [id: string]: TaskStatus }>;
