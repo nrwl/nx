@@ -244,7 +244,7 @@ impl HttpRemoteCache {
             .map_err(|e| napi::Error::from(convert_request_error(&e, true)))?;
 
         match response.status() {
-            StatusCode::OK => Ok(true),
+            status if status.is_success() => Ok(true),
             // Cache entry already exists, silently do not store new data
             StatusCode::CONFLICT => Ok(false),
             // User is authorized but server does not allow
@@ -805,31 +805,41 @@ mod test {
         }
     }
 
-    /// Answer one request with a bare `status`, so the classifier runs against a
-    /// real `reqwest::Response` instead of a hand-built one.
-    async fn classify_response_status(status: u16) -> HttpRemoteCacheErrors {
+    /// Serve a single HTTP request and return the address of the stub.
+    fn serve_response_status(status: u16) -> std::net::SocketAddr {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         std::thread::spawn(move || {
             use std::io::{BufRead, Write};
-            let Some(mut stream) = listener.incoming().flatten().next() else {
-                return;
-            };
-            // Drain the request line and headers before replying, so the client
-            // reads the status under test rather than a connection reset.
-            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(CONNECT_TIMEOUT)).unwrap();
+            let mut reader = io::BufReader::new(&mut stream);
+            let mut content_length = 0;
             let mut line = String::new();
-            while reader.read_line(&mut line).unwrap_or(0) > 0 {
+            while reader.read_line(&mut line).unwrap() > 0 {
                 if line == "\r\n" {
                     break;
                 }
+                if let Some((name, value)) = line.split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    content_length = value.trim().parse().unwrap();
+                }
                 line.clear();
             }
-            let _ = stream.write_all(
-                format!("HTTP/1.1 {} Stub\r\nContent-Length: 0\r\n\r\n", status).as_bytes(),
-            );
+            // Drain the upload body before replying to avoid a connection reset.
+            io::copy(&mut reader.take(content_length), &mut io::sink()).unwrap();
+            write!(
+                stream,
+                "HTTP/1.1 {status} Stub\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
         });
+        addr
+    }
 
+    async fn classify_response_status(status: u16) -> HttpRemoteCacheErrors {
+        let addr = serve_response_status(status);
         let response = ClientBuilder::new()
             .connect_timeout(CONNECT_TIMEOUT)
             .build()
@@ -840,6 +850,33 @@ mod test {
             .expect("the stub server should answer");
 
         convert_response_to_error(response).await
+    }
+
+    #[tokio::test]
+    async fn store_accepts_success_statuses_and_skips_forbidden_or_conflicting_uploads() {
+        let temp = TempDir::new().unwrap();
+        let hash = "123";
+        fs::create_dir_all(temp.join(hash)).unwrap();
+
+        for (status, stored) in [
+            (200, true),
+            (201, true),
+            (204, true),
+            (403, false),
+            (409, false),
+        ] {
+            let addr = serve_response_status(status);
+            let cache = HttpRemoteCache::with_read_timeouts(
+                format!("http://{addr}"),
+                CONNECT_TIMEOUT,
+                CONNECT_TIMEOUT,
+            );
+            let result = cache
+                .store(hash.into(), temp.to_path_buf(), String::new(), 0)
+                .await
+                .unwrap_or_else(|err| panic!("PUT returned {status}: {err}"));
+            assert_eq!(result, stored, "PUT returned {status}");
+        }
     }
 
     /// The #36107 502 and the 429 a rate-limited cache answers with both arrive
