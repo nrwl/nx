@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use napi::bindgen_prelude::{ClassInstance, External};
-use nx_core::project_graph::types::ProjectGraph;
+use nx_core::project_graph::hashing::HashingProjectGraph;
 use nx_core::tasks::hash_planner as core;
 use nx_core::tasks::types::HashPlans;
 
@@ -21,8 +21,8 @@ impl HashPlanner {
     #[napi(constructor)]
     pub fn new(
         nx_json: NxJson,
-        #[napi(ts_arg_type = "ExternalObject<ProjectGraph>")] project_graph: &External<
-            Arc<ProjectGraph>,
+        #[napi(ts_arg_type = "ExternalObject<HashingProjectGraph>")] project_graph: &External<
+            Arc<HashingProjectGraph>,
         >,
     ) -> Self {
         Self {

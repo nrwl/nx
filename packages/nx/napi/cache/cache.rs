@@ -206,6 +206,20 @@ impl NxCache {
         self.inner.get_task_outputs_path(hash)
     }
 
+    /// Keeps `hashes` out of size eviction by every cache on this db until
+    /// `holder` unpins them or the pin is a day old, so a remote cache upload
+    /// reading `<cacheDir>/<hash>` does not lose it midway. Pinning again
+    /// renews the pin.
+    #[napi]
+    pub fn pin(&self, hashes: Vec<String>, holder: String) -> anyhow::Result<()> {
+        self.inner.pin(hashes, holder)
+    }
+
+    #[napi]
+    pub fn unpin(&self, hashes: Vec<String>, holder: String) -> anyhow::Result<()> {
+        self.inner.unpin(hashes, holder)
+    }
+
     #[napi]
     pub fn get_cache_size(&self) -> anyhow::Result<i64> {
         self.inner.get_cache_size()

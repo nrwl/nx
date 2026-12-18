@@ -1,9 +1,9 @@
-use nx_core::models::graph::ProjectGraph;
-use nx_core::models::nx_json::PluginConfiguration;
-use nx_core::models::plugins::{
+use nx_core::config::nx_json::PluginConfiguration;
+use nx_core::plugins::isolation::messages::{self as core, MaybeStubbedPostTasksExecutionContext};
+use nx_core::plugins::public_api::{
     CreateDependenciesContext, CreateMetadataContext, CreateNodesContext, PreTasksExecutionContext,
 };
-use nx_core::plugins::isolation::messages::{self as core, MaybeStubbedPostTasksExecutionContext};
+use nx_core::project_graph::ProjectGraph;
 use std::collections::HashMap;
 use std::sync::Arc;
 

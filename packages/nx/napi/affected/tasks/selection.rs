@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use napi::bindgen_prelude::External;
 use nx_core::affected::tasks::selection as core;
-use nx_core::project_graph::types::ProjectGraph;
+use nx_core::project_graph::hashing::HashingProjectGraph;
 use nx_core::tasks::types::HashPlans;
 use nx_core::workspace::types::ProjectFiles;
 
@@ -130,7 +130,7 @@ impl From<core::AffectedTaskExplanation> for AffectedTaskExplanation {
 
 #[napi]
 pub fn affected_tasks(
-    project_graph: &External<Arc<ProjectGraph>>,
+    project_graph: &External<Arc<HashingProjectGraph>>,
     #[napi(ts_arg_type = "ExternalObject<Record<string, Array<HashInstruction>>>")]
     hash_plans: &External<HashPlans>,
     task_graph: TaskGraph,

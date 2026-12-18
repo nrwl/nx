@@ -7,7 +7,7 @@ use serde::de::{self, DeserializeOwned, IntoDeserializer, Visitor};
 use std::fmt;
 
 use super::decode::Sink;
-use super::js::SinkSerializer;
+use super::sink_serializer::SinkSerializer;
 use super::value::DaemonValue;
 
 #[derive(Debug)]

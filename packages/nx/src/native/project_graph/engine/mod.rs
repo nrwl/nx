@@ -2,5 +2,5 @@
 //! graph it keeps current.
 
 pub mod build;
-pub mod napi;
+pub mod graph;
 pub mod registry;

@@ -4,6 +4,7 @@
 use futures::FutureExt;
 use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use nx_core::plugins::isolation::spawn::ClientLimits;
@@ -98,6 +99,22 @@ pub struct SpawnedPluginWorker {
     pub index: Option<u32>,
 }
 
+/// A plugin whose worker did not take the environment it was sent.
+#[napi(object, object_from_js = false)]
+pub struct PluginEnvFailure {
+    pub plugin: String,
+    pub message: String,
+}
+
+impl From<registry::PluginEnvFailure> for PluginEnvFailure {
+    fn from(failure: registry::PluginEnvFailure) -> Self {
+        Self {
+            plugin: failure.plugin,
+            message: failure.message,
+        }
+    }
+}
+
 /// Where a watched graph stands: changed and rebuilding, or rebuilt for the
 /// files as of `generation`.
 #[napi(object, object_from_js = false)]
@@ -155,7 +172,7 @@ impl WorkspaceContext {
         )]
         read_inputs: ReadInputsCallback,
         #[napi(
-            ts_arg_type = "(resolution: { plugins: import('../config/nx-json').PluginConfiguration[]; projects: Record<string, import('../config/workspace-json-project-json').ProjectConfiguration> | null }) => Promise<ResolvedPlugin[]>"
+            ts_arg_type = "(resolution: { plugins: import('../config/nx-json').PluginConfiguration[]; defaultPlugins: string[]; projects: Record<string, import('../config/workspace-json-project-json').ProjectConfiguration> | null }) => Promise<ResolvedPlugin[]>"
         )]
         resolve_plugins: ResolvePluginsCallback,
         #[napi(
@@ -356,6 +373,23 @@ impl WorkspaceContext {
         if let Some(engine) = self.inner.graph_engine() {
             engine.force_invalidate();
         }
+    }
+
+    /// Sends `env` to the engine's running plugin workers, and has later ones
+    /// start with `spawnEnv`. Resolves with the plugins that did not take it.
+    #[napi(ts_return_type = "Promise<PluginEnvFailure[]>")]
+    pub fn set_project_graph_worker_env(
+        &self,
+        env: Env,
+        worker_env: HashMap<String, String>,
+        spawn_env: HashMap<String, String>,
+    ) -> Result<PromiseRaw<'static, Vec<PluginEnvFailure>>> {
+        let engine = self.configured_engine()?;
+        let promise = env.spawn_future(async move {
+            let failures = engine.set_worker_env(worker_env, spawn_env).await;
+            Ok(failures.into_iter().map(Into::into).collect())
+        })?;
+        Ok(unsafe { static_promise(promise) })
     }
 
     /// Stops the engine's recompute and plugin workers.

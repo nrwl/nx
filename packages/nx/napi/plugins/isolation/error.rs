@@ -3,7 +3,7 @@ use nx_core::plugins::isolation::error as core;
 /// Lets `isolation/native-isolated-plugin.ts` tell failures apart, and mark
 /// the ones that kept a worker from starting.
 #[napi(string_enum = "UPPER_SNAKE")]
-pub enum PluginHostErrorCode {
+pub enum IsolatedPluginClientErrorCode {
     PluginWorkerExitedBeforeConnect,
     PluginWorkerConnectRefused,
     PluginWorkerStartFailed,
@@ -16,25 +16,31 @@ pub enum PluginHostErrorCode {
     PluginWorkerIo,
 }
 
-impl From<core::PluginHostErrorCode> for PluginHostErrorCode {
-    fn from(code: core::PluginHostErrorCode) -> Self {
+impl From<core::IsolatedPluginClientErrorCode> for IsolatedPluginClientErrorCode {
+    fn from(code: core::IsolatedPluginClientErrorCode) -> Self {
         match code {
-            core::PluginHostErrorCode::PluginWorkerExitedBeforeConnect => {
+            core::IsolatedPluginClientErrorCode::PluginWorkerExitedBeforeConnect => {
                 Self::PluginWorkerExitedBeforeConnect
             }
-            core::PluginHostErrorCode::PluginWorkerConnectRefused => {
+            core::IsolatedPluginClientErrorCode::PluginWorkerConnectRefused => {
                 Self::PluginWorkerConnectRefused
             }
-            core::PluginHostErrorCode::PluginWorkerStartFailed => Self::PluginWorkerStartFailed,
-            core::PluginHostErrorCode::PluginWorkerExited => Self::PluginWorkerExited,
-            core::PluginHostErrorCode::PluginWorkerFraming => Self::PluginWorkerFraming,
-            core::PluginHostErrorCode::PluginWorkerTimeout => Self::PluginWorkerTimeout,
-            core::PluginHostErrorCode::PluginWorkerUnexpectedResult => {
+            core::IsolatedPluginClientErrorCode::PluginWorkerStartFailed => {
+                Self::PluginWorkerStartFailed
+            }
+            core::IsolatedPluginClientErrorCode::PluginWorkerExited => Self::PluginWorkerExited,
+            core::IsolatedPluginClientErrorCode::PluginWorkerFraming => Self::PluginWorkerFraming,
+            core::IsolatedPluginClientErrorCode::PluginWorkerTimeout => Self::PluginWorkerTimeout,
+            core::IsolatedPluginClientErrorCode::PluginWorkerUnexpectedResult => {
                 Self::PluginWorkerUnexpectedResult
             }
-            core::PluginHostErrorCode::PluginWorkerNotConnected => Self::PluginWorkerNotConnected,
-            core::PluginHostErrorCode::PluginWorkerLifecycle => Self::PluginWorkerLifecycle,
-            core::PluginHostErrorCode::PluginWorkerIo => Self::PluginWorkerIo,
+            core::IsolatedPluginClientErrorCode::PluginWorkerNotConnected => {
+                Self::PluginWorkerNotConnected
+            }
+            core::IsolatedPluginClientErrorCode::PluginWorkerLifecycle => {
+                Self::PluginWorkerLifecycle
+            }
+            core::IsolatedPluginClientErrorCode::PluginWorkerIo => Self::PluginWorkerIo,
         }
     }
 }
