@@ -1,7 +1,6 @@
 import {
   type BigIntStats,
   closeSync,
-  existsSync,
   fstatSync,
   lstatSync,
   mkdirSync,
@@ -13,7 +12,6 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import {
   basename,
@@ -33,7 +31,6 @@ import { isOnDaemon } from '../../../daemon/is-on-daemon';
 import { hashArray, hashFile, hashObject } from '../../../hasher/file-hasher';
 import { isReflectedDaemonEnvVar } from '../../../native';
 import { workspaceDataDirectory } from '../../../utils/cache-directory';
-import { readJsonFile, writeJsonFile } from '../../../utils/fileutils';
 import { logger } from '../../../utils/logger';
 import { NX_TMP_DIR } from '../../../utils/nx-tmp-dir';
 import { canonicalDir } from '../../../utils/owned-private-dir';
@@ -55,14 +52,14 @@ import type {
 } from '../public-api';
 import type { EnvReads } from './env-reads';
 import { PACKAGE_MANAGER_ENV } from '../../../utils/host-value';
+import { withPluginCache } from './plugin-cache-db';
 import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
 
 /**
  * Reuses an isolated plugin's last result for each graph hook while nothing it
  * depended on has changed, so the plugin is not called and its worker is not
- * started. Each hook keeps an entry for each of its few most recent keys, so
- * returning to an earlier key (for example a different nx.json or environment)
- * can hit again. What a result depended on:
+ * started. Every checkout of the workspace shares the entries, so a branch one
+ * of them has built can hit in another. What a result depended on:
  *
  * - the plugin's identity and options, `nx.json`, the `NX_*` environment and
  *   the variables the worker read, or the whole environment once it enumerated
@@ -86,19 +83,20 @@ import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
  *
  * A plugin's own result cache answers unchanged projects without reading
  * their inputs, so one call's reads cover only what it re-evaluated. Inputs
- * therefore carry forward from the previous entry, and the first entry comes
- * from a call made with plugin caches off. Carrying forward holds only while
- * every call that filled those caches was recorded here, so a call that does
- * not store deletes the entry. The entry also fingerprints the cache files as
- * its last call left them, which catches a process that never comes through
- * here. Either way, the next call runs with plugin caches off. The cache files
- * are not inputs, because every call rewrites them.
+ * therefore carry forward from the checkout's baseline, the last entry it
+ * stored, and its first entry comes from a call made with plugin caches off.
+ * Carrying forward holds only while every call that filled those caches was
+ * recorded here, so a call that does not store drops the baseline. The baseline
+ * also fingerprints the cache files as its call left them, which catches a
+ * process that never comes through here. Either way, the next call runs with
+ * plugin caches off. The cache files are not inputs, because every call
+ * rewrites them.
  *
- * Entries live in the workspace data directory and hold on another machine
- * that restores it, except one whose result names the workspace root, which
- * holds only under that root. Paths are stored relative to the workspace or
- * the home directory, or absolute otherwise, and each file keeps its stat,
- * checked first, and its content hash, checked when the stat differs.
+ * Entries hold in any checkout and on any machine, except one whose result
+ * names the workspace root, which holds only under that root. Paths are stored
+ * relative to the workspace or the home directory, or absolute otherwise. Each
+ * file keeps its content hash, and each checkout keeps the stats it saw, which
+ * are checked first.
  */
 
 type CreateNodesResults = Array<
@@ -137,8 +135,6 @@ export interface TraceMarkers {
   workerScript: string;
 }
 
-const CACHE_DIR = join(workspaceDataDirectory, 'plugin-evaluations');
-
 let stamps = 0;
 
 /**
@@ -146,9 +142,9 @@ let stamps = 0;
  * than `performance`, so only this can say whether a write followed it.
  */
 export function startStamp(): bigint | null {
-  const path = join(CACHE_DIR, `.stamp-${process.pid}-${stamps++}`);
+  const path = join(READ_LOG_DIR, `${process.pid}-${stamps++}.stamp`);
   try {
-    mkdirSync(CACHE_DIR, { recursive: true });
+    mkdirSync(READ_LOG_DIR, { recursive: true });
     writeFileSync(path, '');
     return statSync(path, { bigint: true }).mtimeNs;
   } catch {
@@ -224,10 +220,15 @@ function portableFingerprint(path: string): string {
 
 /**
  * The fingerprint a recorded input holds with now, or `null` when it changed.
- * Its stat answers on the machine that recorded it; a stat that differs, as on
- * another machine, falls back to the portable part and takes the new stat.
+ * Its stat answers in the checkout that recorded it; a stat that differs, as in
+ * another checkout, falls back to the portable part and takes the new stat.
+ * `portables` keeps what one lookup hashed for the next entry it tries.
  */
-function inputHolds(stored: string, fp: string): string | null {
+function inputHolds(
+  stored: string,
+  fp: string,
+  portables: Map<string, string>
+): string | null {
   const path = fromStored(stored);
   let s: BigIntStats;
   try {
@@ -240,9 +241,12 @@ function inputHolds(stored: string, fp: string): string | null {
   const stat = describe(s);
   if (stat === fp.slice(0, split)) return fp;
   const portable = fp.slice(split + 1);
-  return portableFingerprint(path) === portable
-    ? `${recordedStat(s)}|${portable}`
-    : null;
+  let now = portables.get(path);
+  if (now === undefined) {
+    now = portableFingerprint(path);
+    portables.set(path, now);
+  }
+  return now === portable ? `${recordedStat(s)}|${portable}` : null;
 }
 
 /**
@@ -642,7 +646,28 @@ function nxEnv(): string[] {
   return Object.keys(process.env)
     .filter((k) => k.startsWith('NX_'))
     .sort()
-    .map((k) => `${k}=${process.env[k]}`);
+    .map((k) => `${k}=${withoutRoot(process.env[k] ?? '')}`);
+}
+
+/**
+ * `value` with the workspace root named by a token, since Nx and its users set
+ * variables to paths in the checkout, which another checkout sets to its own.
+ */
+function withoutRoot(value: string): string {
+  let result = value;
+  for (const root of new Set([
+    workspaceRoot,
+    workspaceRoot.split(sep).join('/'),
+  ])) {
+    // A path that only starts with the same characters is another directory.
+    result = result
+      .split(root)
+      .reduce(
+        (before, after) =>
+          before + (/^[\w.-]/.test(after) ? root : '{workspaceRoot}') + after
+      );
+  }
+  return result;
 }
 
 /**
@@ -668,7 +693,9 @@ function envInputs(env: EnvReads): string[] {
 function envValue(name: string): unknown {
   return name === PACKAGE_MANAGER_ENV
     ? hostPackageManager()
-    : (process.env[name] ?? null);
+    : process.env[name] === undefined
+      ? null
+      : withoutRoot(process.env[name]);
 }
 
 /** What a call read, counting a child it started as reading everything. */
@@ -689,11 +716,12 @@ function mergeEnvReads(a: EnvReads | undefined, b: EnvReads): EnvReads {
 function unchanged(
   plugin: string,
   { inputs, listings, probes }: Fingerprints,
-  log = true
+  log: boolean,
+  portables: Map<string, string>
 ): Fingerprints['inputs'] | null {
   const holding: Fingerprints['inputs'] = [];
   for (const [path, fp] of inputs) {
-    const now = inputHolds(path, fp);
+    const now = inputHolds(path, fp, portables);
     if (now === null) {
       if (log) {
         logger.verbose(`[plugin-evaluation-cache] ${plugin}: ${path} changed`);
@@ -725,7 +753,7 @@ function unchanged(
   return holding;
 }
 
-/** Whether checking `inputs` took on new stats, so the entry should be saved. */
+/** Whether checking `inputs` took on new stats, which are then worth saving. */
 function restatted(
   before: Fingerprints['inputs'],
   after: Fingerprints['inputs']
@@ -875,18 +903,198 @@ function changedCarriedInput(
   );
 }
 
+/** A fingerprint's part that holds in any checkout. */
+function portablePart(fp: string): string {
+  return fp.slice(fp.indexOf('|') + 1);
+}
+
+/** What an entry holds for every checkout, with inputs stripped of their stats. */
+function toRecord<E extends Fingerprints>(entry: E): string {
+  return JSON.stringify({
+    ...entry,
+    inputs: entry.inputs.map(([path, fp]) => [path, portablePart(fp)]),
+  });
+}
+
+/** This checkout's stats of `inputs`, in their order. */
+function toStats(inputs: Fingerprints['inputs']): string {
+  return JSON.stringify(
+    inputs.map(([, fp]) => fp.slice(0, Math.max(0, fp.indexOf('|'))))
+  );
+}
+
+/** A stored record with this checkout's stats, or empty ones, which match nothing. */
+function fromRecord<E extends Fingerprints>(
+  record: string,
+  stats: string | null | undefined
+): E {
+  const entry: E = JSON.parse(record);
+  const known: string[] = stats ? JSON.parse(stats) : [];
+  return {
+    ...entry,
+    inputs: entry.inputs.map(([path, portable], i) => [
+      path,
+      portable === '-' ? portable : `${known[i] ?? ''}|${portable}`,
+    ]),
+  };
+}
+
+/** Names what an entry holds. Stats are left out, since they differ by checkout. */
+function contentStamp(
+  key: string,
+  { inputs, listings, probes }: Fingerprints
+): string {
+  return hashObject([
+    key,
+    inputs.map(([path, fp]) => [path, portablePart(fp)]),
+    listings,
+    probes,
+  ]);
+}
+
+/** What decides an entry's key besides the hook's arguments. */
+interface EntryHeader {
+  env: EnvReads;
+  /** The createDependencies context fields the plugin read. */
+  contextFields?: string[];
+}
+
+type StoredEntry<Extra extends object> = Fingerprints &
+  Extra &
+  EntryHeader & { id: string; key: string };
+
 /**
- * Saves the new stats a hit took on. A hit is valid without them, so a failed
- * write only costs later lookups: the portable check again, or a miss if the
- * write left the file cut short.
+ * The entry this checkout last stored, which its next one carries inputs
+ * forward from.
  */
-function saveRestatted(path: string, data: object, plugin: string): void {
-  try {
-    writeJsonFile(path, data);
-  } catch (e) {
-    logger.verbose(
-      `[plugin-evaluation-cache] ${plugin}: could not save new stats to ${path}: ${e}`
+type Baseline<Extra extends object> = StoredEntry<Extra> & {
+  /** The plugin's own cache files, as the call that stored the entry left them. */
+  pluginCaches: Array<[path: string, fingerprint: string]>;
+};
+
+/** The entries one plugin has for one hook, or for its load. */
+class EntryStore<T, Extra extends object = object> {
+  private readonly slot: string;
+
+  constructor(identity: string[]) {
+    this.slot = hashArray(identity);
+  }
+
+  /**
+   * The first entry under the key `keyOf` gives its header for which `holds`
+   * answers the inputs as they are now. `first` is set for the first entry
+   * tried, whose miss is the one worth logging.
+   */
+  async find(
+    keyOf: (header: EntryHeader) => string,
+    holds: (
+      entry: StoredEntry<Extra>,
+      first: boolean
+    ) => Promise<Fingerprints['inputs'] | null>,
+    accept: (result: T, first: boolean) => boolean,
+    onOtherKeys: () => void
+  ): Promise<(StoredEntry<Extra> & { result: T }) | null> {
+    let first = true;
+    const candidates = withPluginCache(
+      (db) => db.candidates(this.slot, workspaceRoot),
+      []
     );
+    for (const { id, key, header } of candidates) {
+      const parsed: EntryHeader = JSON.parse(header);
+      if (key !== keyOf(parsed)) continue;
+      const stored = withPluginCache(
+        (db) => db.record(id, workspaceRoot),
+        null
+      );
+      if (!stored) continue;
+      const entry: StoredEntry<Extra> = {
+        ...fromRecord<Fingerprints & Extra>(stored.record, stored.stats),
+        ...parsed,
+        id,
+        key,
+      };
+      const inputs = await holds(entry, first);
+      const result = inputs ? this.result(id) : undefined;
+      if (inputs && result !== undefined && accept(result, first)) {
+        withPluginCache(
+          (db) =>
+            db.markUsed(
+              id,
+              workspaceRoot,
+              restatted(entry.inputs, inputs) ? toStats(inputs) : undefined
+            ),
+          null
+        );
+        return { ...entry, inputs, result };
+      }
+      first = false;
+    }
+    if (first && candidates.length) onOtherKeys();
+    return null;
+  }
+
+  result(id: string): T | undefined {
+    const stored = withPluginCache((db) => db.result(id), null);
+    return stored === null
+      ? undefined
+      : (JSON.parse(stored) as { result: T }).result;
+  }
+
+  hasEntry(): boolean {
+    return withPluginCache(
+      (db) => db.candidates(this.slot, workspaceRoot).length > 0,
+      false
+    );
+  }
+
+  baseline(): Baseline<Extra> | null {
+    const stored = withPluginCache(
+      (db) => db.baseline(this.slot, workspaceRoot),
+      null
+    );
+    return (
+      stored && {
+        ...fromRecord<Fingerprints & Extra>(stored.record, stored.stats),
+        ...(JSON.parse(stored.header) as EntryHeader),
+        id: stored.id,
+        key: stored.key,
+        pluginCaches: JSON.parse(stored.pluginCaches),
+      }
+    );
+  }
+
+  /** Whether the entry was stored, as this checkout's baseline. */
+  store(
+    entry: Fingerprints &
+      Extra &
+      EntryHeader & {
+        key: string;
+        pluginCaches: Array<[path: string, fingerprint: string]>;
+      },
+    stamp: string,
+    result: T
+  ): boolean {
+    const { key, env, contextFields, pluginCaches, ...record } = entry;
+    const onlyRoot = namesWorkspaceRoot(result) ? workspaceRoot : undefined;
+    return withPluginCache((db) => {
+      db.store({
+        id: hashArray([this.slot, stamp, onlyRoot ?? '']),
+        slot: this.slot,
+        key,
+        onlyRoot,
+        header: JSON.stringify({ env, contextFields } satisfies EntryHeader),
+        record: toRecord(record as unknown as Fingerprints),
+        result: JSON.stringify({ result }),
+        workspaceRoot,
+        stats: toStats(entry.inputs),
+        pluginCaches: JSON.stringify(pluginCaches),
+      });
+      return true;
+    }, false);
+  }
+
+  forgetBaseline(): void {
+    withPluginCache((db) => db.forgetBaseline(this.slot, workspaceRoot), null);
   }
 }
 
@@ -897,7 +1105,7 @@ function saveRestatted(path: string, data: object, plugin: string): void {
  * a worker. Plugin caches are left out: they do not shape that answer.
  */
 export class LoadResultCache<T> {
-  private readonly cachePath: string;
+  private readonly entries: EntryStore<T>;
   private readonly identity: string[];
 
   constructor(
@@ -907,32 +1115,23 @@ export class LoadResultCache<T> {
     pluginPath: string
   ) {
     this.identity = ['load', ...identityOf(name, index, plugin, pluginPath)];
-    this.cachePath = join(CACHE_DIR, `${hashArray(this.identity)}.json`);
+    this.entries = new EntryStore(this.identity);
   }
 
   private key(env: EnvReads): string {
     return hashArray([...this.identity, ...nxEnv(), ...envInputs(env)]);
   }
 
-  private read():
-    | (Fingerprints & { key: string; env: EnvReads; result: T })
-    | null {
-    try {
-      return readJsonFile(this.cachePath);
-    } catch {
-      return null;
-    }
-  }
-
-  lookup(): T | null {
-    const entry = this.read();
-    if (!entry?.env || entry.key !== this.key(entry.env)) return null;
-    const inputs = unchanged(this.identity[3], entry);
-    if (!inputs) return null;
-    if (restatted(entry.inputs, inputs)) {
-      saveRestatted(this.cachePath, { ...entry, inputs }, this.identity[3]);
-    }
-    return entry.result;
+  async lookup(): Promise<T | null> {
+    const portables = new Map<string, string>();
+    const entry = await this.entries.find(
+      ({ env }) => this.key(env),
+      async (entry, first) =>
+        unchanged(this.identity[3], entry, first, portables),
+      () => true,
+      () => {}
+    );
+    return entry?.result ?? null;
   }
 
   store(result: T, call: CallReads, startedNs: bigint): void {
@@ -943,39 +1142,17 @@ export class LoadResultCache<T> {
       call.probes.filter((p) => !isPluginCache(p)),
       new Set(call.writes),
       () => startedNs,
-      this.read()
+      this.entries.baseline()
     );
     if (!fingerprints) return;
-    mkdirSync(CACHE_DIR, { recursive: true });
     const env = envOf(call);
-    writeJsonFile(this.cachePath, {
-      key: this.key(env),
-      env,
-      ...fingerprints,
-      result,
-    });
+    const key = this.key(env);
+    this.entries.store(
+      { key, env, ...fingerprints, pluginCaches: [] },
+      contentStamp(key, fingerprints),
+      result
+    );
   }
-}
-
-const MAX_ENTRIES = 4;
-
-/** What `randomUUID` names a stored result, so no other path is read. */
-const RESULT_ID = /^[0-9a-f-]{36}$/;
-
-/**
- * One stored entry in a hook's index. Its result lives in a file of its own,
- * written under a fresh id for that entry. Lookups read it once the entry
- * holds, and a dependencies store reads the newest one to carry forward the
- * files it processed.
- */
-interface HookEntry extends Fingerprints {
-  key: string;
-  resultId: string;
-  env: EnvReads;
-  /** The plugin's own cache files, as the call that stored this entry left them. */
-  pluginCaches: Array<[path: string, fingerprint: string]>;
-  /** The workspace root, when the result names it and so only holds there. */
-  root?: string;
 }
 
 export type CachedHook =
@@ -984,12 +1161,12 @@ export type CachedHook =
   | 'createMetadata';
 
 /**
- * One hook's few most recent results for one plugin, each reused while its
- * scope (the hook's arguments, reduced to what decides the answer) and
- * everything its call read or listed are unchanged.
+ * One hook's results for one plugin, each reused while its scope (the hook's
+ * arguments, reduced to what decides the answer) and everything its call read
+ * or listed are unchanged.
  */
 class HookCache<T, Extra extends object = object> {
-  private readonly cachePath: string;
+  protected readonly entries: EntryStore<T, Extra>;
   protected readonly identity: string[];
 
   constructor(
@@ -1000,10 +1177,7 @@ class HookCache<T, Extra extends object = object> {
     pluginPath: string
   ) {
     this.identity = identityOf(name, index, plugin, pluginPath);
-    this.cachePath = join(
-      CACHE_DIR,
-      `${hashArray([hook, ...this.identity])}.json`
-    );
+    this.entries = new EntryStore([hook, ...this.identity]);
   }
 
   protected get plugin(): string {
@@ -1019,37 +1193,19 @@ class HookCache<T, Extra extends object = object> {
     ]);
   }
 
-  /** Stored entries, newest first. */
-  private readEntries(): Array<HookEntry & Extra> {
-    if (!existsSync(this.cachePath)) return [];
-    try {
-      return (
-        readJsonFile<{ entries?: Array<HookEntry & Extra> }>(this.cachePath)
-          .entries ?? []
-      );
-    } catch {
-      return [];
-    }
-  }
-
-  /** The newest entry, which a new one carries inputs forward from. */
-  protected readEntry(): (HookEntry & Extra) | null {
-    return this.readEntries()[0] ?? null;
-  }
-
-  /** Whether a cache file exists for this hook. */
+  /** Whether any checkout stored an entry this one could use. */
   hasEntry(): boolean {
-    return existsSync(this.cachePath);
+    return this.entries.hasEntry();
   }
 
   /**
-   * Whether the next call can carry this entry's inputs forward, or must run
+   * Whether the next call can carry the baseline's inputs forward, or must run
    * with plugin caches off and build them again.
    */
   canCarryForward(): boolean {
-    const entry = this.readEntry();
-    if (!entry) return false;
-    for (const [path, fp] of entry.pluginCaches) {
+    const baseline = this.entries.baseline();
+    if (!baseline) return false;
+    for (const [path, fp] of baseline.pluginCaches) {
       if (cacheFingerprint(fromStored(path)) !== fp) {
         logger.verbose(
           `[plugin-evaluation-cache] ${this.plugin}: ${path} was rewritten by a call this cache did not record`
@@ -1060,84 +1216,48 @@ class HookCache<T, Extra extends object = object> {
     return true;
   }
 
-  /** Drops the entries after a call that filled the plugin's caches without storing. */
+  /**
+   * Drops the baseline after a call that filled the plugin's caches without
+   * storing. Entries still hold, because they do not rest on those caches.
+   */
   forget(): void {
-    this.sweepResults(new Set());
-    try {
-      rmSync(this.cachePath, { force: true });
-    } catch (e) {
-      logger.verbose(
-        `[plugin-evaluation-cache] ${this.plugin}: could not remove ${this.cachePath}: ${e}`
-      );
-    }
+    this.entries.forgetBaseline();
+  }
+
+  /** Names what one stored entry holds, so a result derived from it can key on it. */
+  protected stampOf(entry: Fingerprints & Extra & { key: string }): string {
+    return contentStamp(entry.key, entry);
   }
 
   /**
-   * Names what one stored entry holds, so a result derived from it can key on
-   * it. Stats are left out: they differ by machine and are refreshed on a hit.
+   * An entry that still holds. `scope` may depend on what an entry recorded
+   * about its call, and `accept` checks what the key cannot.
    */
-  protected stampOf(entry: HookEntry & Extra): string {
-    return hashObject([
-      entry.key,
-      entry.inputs.map(([path, fp]) => [path, fp.slice(fp.indexOf('|') + 1)]),
-      entry.listings,
-      entry.probes,
-    ]);
-  }
-
-  /**
-   * The newest entry that still holds. `scope` may depend on what an entry
-   * recorded about its call, and `accept` checks what the key cannot. Only the
-   * newest entry's miss is logged.
-   */
-  protected async lookupEntry(
-    scope: string[] | ((entry: HookEntry & Extra) => string[]),
+  protected lookupEntry(
+    scope: string[] | ((header: EntryHeader) => string[]),
     accept: (
-      entry: HookEntry & Extra,
+      entry: StoredEntry<Extra>,
       log: boolean
     ) => boolean | Promise<boolean> = () => true,
     acceptResult: (result: T, log: boolean) => boolean = () => true
-  ): Promise<(HookEntry & Extra & { result: T }) | null> {
-    const entries = this.readEntries();
-    for (const [i, entry] of entries.entries()) {
-      const log = i === 0;
-      if (entry.root !== undefined && entry.root !== workspaceRoot) {
-        if (log) {
-          logger.verbose(
-            `[plugin-evaluation-cache] ${this.plugin}: its result names another workspace root`
-          );
-        }
-        continue;
-      }
-      const keyScope = typeof scope === 'function' ? scope(entry) : scope;
-      if (!entry.env || entry.key !== this.key(keyScope, entry.env)) {
-        if (log) {
-          logger.verbose(
-            `[plugin-evaluation-cache] ${this.plugin}: its arguments, nx.json, the plugin's options or an environment variable it read changed`
-          );
-        }
-        continue;
-      }
-      const inputs = unchanged(this.plugin, entry, log);
-      if (inputs && (await accept(entry, log))) {
-        const result = this.readResult(entry);
-        if (result === undefined) {
-          if (log) {
-            logger.verbose(
-              `[plugin-evaluation-cache] ${this.plugin}: its stored result could not be read`
-            );
-          }
-          continue;
-        }
-        if (!acceptResult(result, log)) continue;
-        if (restatted(entry.inputs, inputs)) {
-          entries[i] = { ...entry, inputs };
-          saveRestatted(this.cachePath, { entries }, this.plugin);
-        }
-        return { ...entries[i], result };
-      }
-    }
-    return null;
+  ): Promise<(StoredEntry<Extra> & { result: T }) | null> {
+    const portables = new Map<string, string>();
+    return this.entries.find(
+      (header) =>
+        this.key(
+          typeof scope === 'function' ? scope(header) : scope,
+          header.env
+        ),
+      async (entry, log) => {
+        const inputs = unchanged(this.plugin, entry, log, portables);
+        return inputs && (await accept(entry, log)) ? inputs : null;
+      },
+      acceptResult,
+      () =>
+        logger.verbose(
+          `[plugin-evaluation-cache] ${this.plugin}: its arguments, nx.json, the plugin's options or an environment variable it read changed`
+        )
+    );
   }
 
   protected async storeEntry(
@@ -1148,8 +1268,8 @@ class HookCache<T, Extra extends object = object> {
     bypassedPluginCaches: boolean,
     extra: (result: T) => Extra | Promise<Extra>
   ): Promise<string | null> {
-    const existing = this.readEntries();
-    const previous = bypassedPluginCaches ? null : (existing[0] ?? null);
+    const baseline = this.entries.baseline();
+    const previous = bypassedPluginCaches ? null : baseline;
     if (!bypassedPluginCaches && !previous) {
       // Nothing to carry forward, and plugin caches may have skipped reads.
       return null;
@@ -1214,7 +1334,7 @@ class HookCache<T, Extra extends object = object> {
       new Set(call.writes),
       (path) =>
         loaded.has(path) ? (loadStartedNs ?? callStartedNs) : callStartedNs,
-      existing[0] ?? null
+      baseline
     );
     if (!fingerprints) return null;
     const stale = previous && changedCarriedInput(previous, call, fingerprints);
@@ -1225,79 +1345,18 @@ class HookCache<T, Extra extends object = object> {
       return null;
     }
     const env = mergeEnvReads(previous?.env, envOf(call));
-    const entry: HookEntry = {
-      key: this.key(scope, env),
-      resultId: randomUUID(),
+    const entry = {
       ...fingerprints,
+      ...(await extra(result)),
+      key: this.key(scope, env),
       env,
       pluginCaches: [...pluginCaches].sort().flatMap((path) => {
         const fp = cacheFingerprint(path);
         return fp ? [[toStored(path), fp] as [string, string]] : [];
       }),
-      ...(namesWorkspaceRoot(result) ? { root: workspaceRoot } : {}),
     };
-    const stored = { ...entry, ...(await extra(result)) };
-    // One entry per key, the newest few, so returning to an earlier key (for
-    // example a different nx.json or environment) finds its entry again.
-    const entries = [
-      stored,
-      ...existing.filter((e) => e.key !== entry.key),
-    ].slice(0, MAX_ENTRIES);
-    mkdirSync(CACHE_DIR, { recursive: true });
-    // Each store writes its result under a new id, so an index only ever names
-    // a result written for that entry, whatever another process wrote.
-    writeJsonFile(this.resultPath(entry.resultId), { result });
-    writeJsonFile(this.cachePath, { entries });
-    this.sweepResults(new Set(entries.map((e) => e.resultId)));
-    return this.stampOf(stored);
-  }
-
-  private get resultPrefix(): string {
-    return `${basename(this.cachePath, '.json')}-`;
-  }
-
-  private resultPath(id: string): string {
-    return join(CACHE_DIR, `${this.resultPrefix}${id}.json`);
-  }
-
-  /** The stored result for an entry, or `undefined` when it cannot be read. */
-  protected readResult(entry: HookEntry): T | undefined {
-    if (!RESULT_ID.test(entry.resultId ?? '')) return undefined;
-    try {
-      return readJsonFile<{ result: T }>(this.resultPath(entry.resultId))
-        .result;
-    } catch {
-      return undefined;
-    }
-  }
-
-  /**
-   * Removes this hook's result files that `keep` does not name, including
-   * ones a store cut short or another process left behind. A result another
-   * process has written but not yet indexed goes too, which costs it a miss.
-   */
-  private sweepResults(keep: Set<string>): void {
-    let files: string[];
-    try {
-      files = readdirSync(CACHE_DIR);
-    } catch {
-      return;
-    }
-    for (const file of files) {
-      if (!file.startsWith(this.resultPrefix) || !file.endsWith('.json')) {
-        continue;
-      }
-      if (keep.has(file.slice(this.resultPrefix.length, -'.json'.length))) {
-        continue;
-      }
-      try {
-        rmSync(join(CACHE_DIR, file), { force: true });
-      } catch (e) {
-        logger.verbose(
-          `[plugin-evaluation-cache] ${this.plugin}: could not remove ${file}: ${e}`
-        );
-      }
-    }
+    const stamp = this.stampOf(entry);
+    return this.entries.store(entry, stamp, result) ? stamp : null;
   }
 }
 
@@ -1340,7 +1399,8 @@ export class CreateNodesCache extends HookCache<
    * state from without opening them.
    */
   protected stampOf(
-    entry: HookEntry & {
+    entry: Fingerprints & {
+      key: string;
       configFiles: string[];
       projectRoots: string[];
       listingHash: string;
@@ -1615,7 +1675,7 @@ function fileMapHash(
 
 /**
  * A stored dependencies result, with the files the call processed. Those can
- * cover the whole workspace, so they stay out of the index.
+ * cover the whole workspace, so only an entry that otherwise holds loads them.
  */
 interface StoredDependencies {
   dependencies: RawProjectGraphDependency[];
@@ -1674,8 +1734,8 @@ export class CreateDependenciesCache extends HookCache<
     createNodesStamp?: string
   ): Promise<RawProjectGraphDependency[] | null> {
     const entry = await this.lookupEntry(
-      (entry) =>
-        this.scope(context, entry.contextFields ?? [], createNodesStamp),
+      (header) =>
+        this.scope(context, header.contextFields ?? [], createNodesStamp),
       undefined,
       (result, log) => {
         const changed = result.processed.find(
@@ -1701,11 +1761,11 @@ export class CreateDependenciesCache extends HookCache<
     contextFields: readonly string[],
     createNodesStamp?: string
   ): Promise<boolean> {
-    const previous = bypassedPluginCaches ? null : this.readEntry();
+    const previous = bypassedPluginCaches ? null : this.entries.baseline();
     // Carried forward like inputs: a plugin cache may have skipped the fields
     // and the files it processed. An entry whose result is gone has nothing to
     // carry the files from, so this call is not stored.
-    const carried = previous ? this.readResult(previous) : null;
+    const carried = previous ? this.entries.result(previous.id) : null;
     if (previous && !carried) {
       logger.verbose(
         `[plugin-evaluation-cache] not caching ${this.plugin}: the result it would carry forward could not be read`

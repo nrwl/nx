@@ -24,6 +24,10 @@ import { logger } from '../../../utils/logger';
 // whether tracing is available depends on the machine having built the tracer.
 delete process.env.NX_PLUGIN_CACHE;
 
+vi.mock('./plugin-cache-db', () => ({
+  withPluginCache: (_use: unknown, fallback: unknown) => fallback,
+}));
+
 vi.mock('../../../daemon/socket-utils', () => ({
   getPluginOsSocketPath: vi.fn(() => '/mock/socket/path'),
 }));

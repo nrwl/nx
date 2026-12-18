@@ -9,6 +9,10 @@ const mocks = vi.hoisted(() => ({
   removeReadLog: vi.fn(),
 }));
 
+vi.mock('./plugin-cache-db', () => ({
+  withPluginCache: (_use: unknown, fallback: unknown) => fallback,
+}));
+
 vi.mock('child_process', async (importOriginal) => ({
   ...(await importOriginal<typeof import('child_process')>()),
   spawn: vi.fn(),
