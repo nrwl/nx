@@ -5,6 +5,7 @@ use napi::bindgen_prelude::External;
 
 use nx_core::db;
 use nx_core::db::connection::NxDbConnection;
+use nx_core::db::repo_keys;
 
 #[napi]
 pub fn connect_to_nx_db(
@@ -21,4 +22,58 @@ pub fn close_db_connection(
     >,
 ) -> anyhow::Result<()> {
     db::close_db_connection(connection)
+}
+
+/// A stored key, which is `null` for a workspace with no identity.
+#[napi(object)]
+pub struct StoredRepoKey {
+    pub repo_key: Option<String>,
+}
+
+impl From<repo_keys::StoredRepoKey> for StoredRepoKey {
+    fn from(stored: repo_keys::StoredRepoKey) -> Self {
+        Self {
+            repo_key: stored.repo_key,
+        }
+    }
+}
+
+#[napi]
+pub struct RepoKeys {
+    inner: repo_keys::RepoKeys,
+}
+
+#[napi]
+impl RepoKeys {
+    #[napi(constructor)]
+    pub fn new(
+        #[napi(ts_arg_type = "ExternalObject<NxDbConnection>")] db: &External<
+            Arc<Mutex<NxDbConnection>>,
+        >,
+    ) -> anyhow::Result<Self> {
+        Ok(Self {
+            inner: repo_keys::RepoKeys::new(db)?,
+        })
+    }
+
+    /// The key stored for `workspace_root`, if it was derived from the same
+    /// `fingerprint`.
+    #[napi]
+    pub fn get(
+        &self,
+        workspace_root: String,
+        fingerprint: String,
+    ) -> anyhow::Result<Option<StoredRepoKey>> {
+        Ok(self.inner.get(workspace_root, fingerprint)?.map(Into::into))
+    }
+
+    #[napi]
+    pub fn record(
+        &self,
+        workspace_root: String,
+        fingerprint: String,
+        repo_key: Option<String>,
+    ) -> anyhow::Result<()> {
+        self.inner.record(workspace_root, fingerprint, repo_key)
+    }
 }
