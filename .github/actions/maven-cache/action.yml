@@ -1,4 +1,4 @@
-name: Nightly Maven caches
+name: Maven caches
 description: Cache the root Maven wrapper distribution and Maven repository independently
 inputs:
   mode:

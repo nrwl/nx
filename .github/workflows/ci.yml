@@ -95,6 +95,13 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@48b5f213c81028ace310571dc5ec0fbbca0b2947 # v4.4.3
 
+      - name: Restore Maven caches
+        timeout-minutes: 3
+        continue-on-error: true
+        uses: ./.github/actions/maven-cache
+        with:
+          mode: restore
+
       - name: Install project dependencies
         run: pnpm install --frozen-lockfile
 
@@ -313,6 +320,14 @@ jobs:
           key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: |
             ${{ runner.os }}-pnpm-store-
+
+      - name: Restore Maven caches
+        if: steps.check-changes.outputs.has_changes == 'true'
+        timeout-minutes: 3
+        continue-on-error: true
+        uses: ./.github/actions/maven-cache
+        with:
+          mode: restore
 
       - name: Install project dependencies
         if: steps.check-changes.outputs.has_changes == 'true'
