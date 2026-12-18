@@ -29,14 +29,28 @@ Atomizer automatically splits tasks on [Workers](#workers), providing you detail
 The share of a CI pipeline's cacheable [task](#task) time that did not have to run. Unlike a cache hit rate, it does not go down when more tasks are skipped outright, and a long task weighs more than a short one.
 
 ```text
-avoided-work rate = (skipped time + cached time) / (skipped time + cached time + executed time)
+avoided-work rate = time of the avoided tasks / time of all cacheable tasks
+                  = (skipped time + cached time) / (skipped time + cached time + executed time)
 ```
+
+A task is avoided when it was skipped or was a cache hit. All cacheable tasks are the avoided ones plus the ones that ran, so executed time is only in the bottom half.
 
 - Skipped time covers the cacheable tasks `nx affected` left out because none of their inputs changed, with or without [Ultracache](#ultracache).
 - Cached time covers [cache hits](#cache-hit): tasks whose result was replayed from the [cache](#cache).
 - Executed time is how long the cacheable tasks that missed the cache took to run.
 
 Skipped and cached tasks did not run, so each counts for how long that task last took to run in CI. A task that has not run yet has no duration and is left out. Nx Cloud shows no rate when too few of a workspace's tasks have one.
+
+For example, a pipeline has 80 cacheable tasks:
+
+| Cacheable tasks | Count | Time   |
+| --------------- | ----- | ------ |
+| Skipped         | 40    | 35 min |
+| Cache hits      | 10    | 10 min |
+| Ran             | 30    | 15 min |
+| All             | 80    | 60 min |
+
+The avoided-work rate is (35 + 10) / 60 = 75%. By count, 50 of 80 tasks were avoided (63%), but they were the longer ones. The cache hit rate of the same pipeline is 10 of 40 (25%), because skipped tasks are not counted in it.
 
 ### Batch mode
 
