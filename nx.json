@@ -34,6 +34,7 @@
       "{projectRoot}/**/*.rs",
       "{projectRoot}/**/Cargo.*",
       "{projectRoot}/src/native/dts-header.d.ts",
+      "{projectRoot}/src/executors/run-commands/schema.json",
       "{workspaceRoot}/Cargo.toml",
       "{workspaceRoot}/Cargo.lock",
       "{workspaceRoot}/clippy.toml",
