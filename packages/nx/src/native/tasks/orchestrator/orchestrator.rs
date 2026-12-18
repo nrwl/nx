@@ -12,7 +12,7 @@ pub struct Orchestrator {
     pub(super) life_cycles: Rc<CompositeLifeCycle>,
     pub(super) graph: Arc<IndexedTaskGraph>,
     pub(super) config: OrchestratorConfig,
-    project_graph: Arc<ProjectGraph>,
+    project_graph: Arc<HashingProjectGraph>,
     pub(super) statics: Rc<PerTask<TaskStatic>>,
     /// None where JS has no `RunningTasksService`
     pub(super) running_tasks: Option<Rc<dyn RunningTasksTable>>,
@@ -53,7 +53,7 @@ impl Orchestrator {
         host: Rc<dyn Host>,
         graph: Arc<IndexedTaskGraph>,
         config: OrchestratorConfig,
-        project_graph: Arc<ProjectGraph>,
+        project_graph: Arc<HashingProjectGraph>,
         statics: PerTask<TaskStatic>,
         tracker: Option<TaskInvocationTracker>,
         running_tasks: Option<Box<dyn RunningTasksTable>>,

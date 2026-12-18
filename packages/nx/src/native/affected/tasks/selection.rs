@@ -13,7 +13,7 @@ use super::dependency_closure::dependency_closure;
 use super::dependent_outputs::compute_dependent_output_edges;
 use super::touched::{ChangedExternals, InputMatches, TaskInputMatches, compute_input_matches};
 use crate::native::glob::build_glob_set;
-use crate::native::project_graph::types::ProjectGraph;
+use crate::native::project_graph::hashing::HashingProjectGraph;
 use crate::native::tasks::types::{HashPlans, TaskGraph};
 use crate::native::workspace::types::ProjectFiles;
 
@@ -87,7 +87,7 @@ pub struct AffectedTaskExplanation {
 
 #[napi]
 pub fn affected_tasks(
-    project_graph: &External<Arc<ProjectGraph>>,
+    project_graph: &External<Arc<HashingProjectGraph>>,
     #[napi(ts_arg_type = "ExternalObject<Record<string, Array<HashInstruction>>>")]
     hash_plans: &External<HashPlans>,
     task_graph: TaskGraph,
@@ -110,7 +110,7 @@ pub fn affected_tasks(
 }
 
 pub(crate) fn compute_affected_task_selection(
-    graph: &ProjectGraph,
+    graph: &HashingProjectGraph,
     hash_plans: &HashPlans,
     task_graph: &TaskGraph,
     changed_files: &[String],
@@ -408,7 +408,7 @@ mod tests {
 
     #[test]
     fn a_named_input_of_only_negations_selects_the_task_and_its_dependents() {
-        use crate::native::project_graph::types::{Project, ProjectGraph, Target};
+        use crate::native::project_graph::hashing::{HashingProjectGraph, Project, Target};
         use crate::native::tasks::hashing::hash_planner::HashPlanner;
         use crate::native::types::NxJson;
         use napi::bindgen_prelude::{Either9, External};
@@ -433,7 +433,7 @@ mod tests {
             )]),
             ..Default::default()
         };
-        let graph = Arc::new(ProjectGraph {
+        let graph = Arc::new(HashingProjectGraph {
             nodes: HashMap::from([
                 ("app".to_string(), project("apps/app")),
                 ("lib".to_string(), project("libs/lib")),

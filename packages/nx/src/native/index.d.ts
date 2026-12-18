@@ -155,7 +155,7 @@ export declare class HashPlanInspector {
 
 /** Shares its state, memos included, with clones such as the native orchestrator's */
 export declare class HashPlanner {
-  constructor(nxJson: NxJson, projectGraph: ExternalObject<ProjectGraph>)
+  constructor(nxJson: NxJson, projectGraph: ExternalObject<HashingProjectGraph>)
   /**
    * `configurations` is this run's Ultracache configurations; a task with an
    * eligible entry hashes its observed reads instead of its declared
@@ -452,7 +452,7 @@ export declare class TaskDetails {
 
 /** Shares its state, caches included, with clones such as the native orchestrator's */
 export declare class TaskHasher {
-  constructor(workspaceRoot: string, projectGraph: ExternalObject<ProjectGraph>, projectFileMap: ExternalObject<Record<string, Array<FileData>>>, allWorkspaceFiles: ExternalObject<Array<FileData>>, tsConfig: Buffer, tsConfigPaths: Record<string, Array<string>>, rootTsconfigPath: string | undefined | null, options: HasherOptions | undefined | null, ignoredIndex: ExternalObject<IgnoredIndexReader>)
+  constructor(workspaceRoot: string, projectGraph: ExternalObject<HashingProjectGraph>, projectFileMap: ExternalObject<Record<string, Array<FileData>>>, allWorkspaceFiles: ExternalObject<Array<FileData>>, tsConfig: Buffer, tsConfigPaths: Record<string, Array<string>>, rootTsconfigPath: string | undefined | null, options: HasherOptions | undefined | null, ignoredIndex: ExternalObject<IgnoredIndexReader>)
   /**
    * Hash each task's instructions using the env map keyed by `task.id`.
    * Every task in `hash_plans` must have an entry in `per_task_envs` —
@@ -784,7 +784,7 @@ export interface AffectedTaskExplanation {
   taskInputMatches: Record<string, Array<number>>
 }
 
-export declare function affectedTasks(projectGraph: ExternalObject<ProjectGraph>, hashPlans: ExternalObject<Record<string, Array<HashInstruction>>>, taskGraph: TaskGraph, changedFiles: Array<string>, options: AffectedTasksOptions, projectFiles?: ExternalObject<Record<string, Array<FileData>>> | undefined | null): AffectedTaskSelection
+export declare function affectedTasks(projectGraph: ExternalObject<HashingProjectGraph>, hashPlans: ExternalObject<Record<string, Array<HashInstruction>>>, taskGraph: TaskGraph, changedFiles: Array<string>, options: AffectedTasksOptions, projectFiles?: ExternalObject<Record<string, Array<FileData>>> | undefined | null): AffectedTaskSelection
 
 export interface AffectedTaskSelection {
   /** Every affected task, sorted. */
@@ -1180,7 +1180,7 @@ export declare function diffJson(lhs: string, rhs: string): Array<JsonChange> | 
  * Only the projects that own a changed file, one entry per file, in input
  * order. `nx release` version plans ignore implicit and config-derived touches.
  */
-export declare function directlyTouchedProjects(projectGraph: ExternalObject<ProjectGraph>, touchedFiles: Array<string>): Array<string>
+export declare function directlyTouchedProjects(projectGraph: ExternalObject<HashingProjectGraph>, touchedFiles: Array<string>): Array<string>
 
 /** `output`'s `ensureLineStart`, decided where the queue is written */
 export declare function ensureTerminalLineStart(): void
@@ -1454,6 +1454,12 @@ export interface HasherOptions {
 
 export declare function hashFile(file: string): string | null
 
+export interface HashingProjectGraph {
+  nodes: Record<string, Project>
+  dependencies: Record<string, Array<string>>
+  externalNodes: Record<string, ExternalNode>
+}
+
 /** NAPI-compatible struct for returning hash inputs to JavaScript */
 export interface HashInputs {
   /** Expanded file paths that were used as inputs */
@@ -1633,7 +1639,7 @@ export interface Link {
  * Every branch is deterministic, and must stay so: this order reaches
  * `result.nodes` insertion order and so `nx show projects --affected`.
  */
-export declare function locateTouchedProjects(projectGraph: ExternalObject<ProjectGraph>, nxJson: NxJson, touchedFiles: Array<string>, options: AffectedOptions, jsLocators: Array<(files: string[]) => Promise<string[]>>): Promise<Array<string>>
+export declare function locateTouchedProjects(projectGraph: ExternalObject<HashingProjectGraph>, nxJson: NxJson, touchedFiles: Array<string>, options: AffectedOptions, jsLocators: Array<(files: string[]) => Promise<string[]>>): Promise<Array<string>>
 
 export declare function logDebug(message: string): void
 
@@ -2122,18 +2128,12 @@ export interface Project {
   targetGroups?: Array<Array<string>>
 }
 
-export interface ProjectGraph {
-  nodes: Record<string, Project>
-  dependencies: Record<string, Array<string>>
-  externalNodes: Record<string, ExternalNode>
-}
-
 /**
  * The hasher's graph, built from a graph the native client received instead
  * of copied from JS. `executorProjects` maps each local `@nx/*` executor
  * package to the project it loads from.
  */
-export declare function projectGraphForHashing(graph: ExternalObject<DaemonProjectGraph>, executorProjects: Record<string, string>): ExternalObject<ProjectGraph>
+export declare function projectGraphForHashing(graph: ExternalObject<DaemonProjectGraph>, executorProjects: Record<string, string>): ExternalObject<HashingProjectGraph>
 
 /** Exactly one of `url`, `port` or `command` is set. */
 export interface ReadinessProbeConfig {
@@ -2672,7 +2672,7 @@ export declare function trackPageView(pageTitle: string, pageLocation?: string |
  * Transfer the project graph from the JS world to the Rust world, so that we can pass the project graph via memory quicker
  * This wont be needed once the project graph is created in Rust
  */
-export declare function transferProjectGraph(projectGraph: ProjectGraph): ExternalObject<ProjectGraph>
+export declare function transferProjectGraph(projectGraph: HashingProjectGraph): ExternalObject<HashingProjectGraph>
 
 export interface TuiCliArgs {
   targets?: string[] | undefined
@@ -2773,7 +2773,7 @@ export interface UltracacheReport {
   resolution: UltracacheConfigurationResolution
 }
 
-export declare function unmatchedProjectPatterns(projectGraph: ExternalObject<ProjectGraph>, patterns: Array<string>): Array<string>
+export declare function unmatchedProjectPatterns(projectGraph: ExternalObject<HashingProjectGraph>, patterns: Array<string>): Array<string>
 
 export interface UpdatedWorkspaceFiles {
   fileMap: FileMap

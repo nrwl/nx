@@ -18,7 +18,7 @@ use super::super::output::paint;
 use super::super::task_env::{OutputPath, TaskEnv, TaskEnvs, child_env};
 use super::super::{AWAITED_PANIC, TaskStatic};
 use super::TaskLauncher;
-use crate::native::project_graph::types::ProjectGraph;
+use crate::native::project_graph::hashing::HashingProjectGraph;
 use crate::native::tasks::graph::{PerTask, TaskIdx};
 use crate::native::tasks::types::Task;
 
@@ -27,7 +27,7 @@ pub(in crate::native::tasks::orchestrator) type SharedJson =
 
 /// What planning reads of the run, beyond its options
 pub(in crate::native::tasks::orchestrator) struct PlanSources {
-    pub project_graph: Arc<ProjectGraph>,
+    pub project_graph: Arc<HashingProjectGraph>,
     pub statics: Rc<PerTask<TaskStatic>>,
     pub cache: Arc<dyn LocalCache>,
     pub task_envs: Arc<TaskEnvs>,

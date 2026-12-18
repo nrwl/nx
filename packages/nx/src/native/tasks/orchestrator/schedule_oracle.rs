@@ -3,7 +3,7 @@ use super::*;
 /// Answers the schedule from what the host reported up front
 pub struct StaticOracle<'a> {
     pub graph: &'a IndexedTaskGraph,
-    pub project_graph: &'a ProjectGraph,
+    pub project_graph: &'a HashingProjectGraph,
     pub statics: &'a PerTask<TaskStatic>,
     /// Readiness of a producer outside the task graph
     pub readiness_elsewhere: &'a dyn Fn(&str) -> Option<TaskReadiness>,

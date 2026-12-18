@@ -1,12 +1,12 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::native::project_graph::types::ProjectGraph;
+use crate::native::project_graph::hashing::HashingProjectGraph;
 
 /// `findAllProjectNodeDependencies(project, reverse(graph)).length` for each
 /// project: how many projects depend on it, directly or not. A project in a
 /// cycle counts itself.
 pub fn count_dependents<'a>(
-    graph: &ProjectGraph,
+    graph: &HashingProjectGraph,
     projects: impl IntoIterator<Item = &'a str>,
 ) -> HashMap<String, f64> {
     let mut dependents: HashMap<&str, Vec<&str>> = HashMap::new();
@@ -38,10 +38,10 @@ pub fn count_dependents<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::project_graph::types::{ExternalNode, Project};
+    use crate::native::project_graph::hashing::{ExternalNode, Project};
 
-    fn graph(edges: &[(&str, &[&str])]) -> ProjectGraph {
-        let mut graph = ProjectGraph::default();
+    fn graph(edges: &[(&str, &[&str])]) -> HashingProjectGraph {
+        let mut graph = HashingProjectGraph::default();
         for (source, targets) in edges {
             for name in std::iter::once(source).chain(targets.iter()) {
                 if name.starts_with("npm:") {

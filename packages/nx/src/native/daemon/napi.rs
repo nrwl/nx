@@ -27,7 +27,7 @@ use crate::native::daemon_environment::{daemon_env, daemon_spawn_env};
 use crate::native::ipc::framing::{describe_tail, deserialize, max_message_size};
 use crate::native::ipc::to_js::payload_to_js;
 use crate::native::ipc::value::{DaemonValue, type_of};
-use crate::native::project_graph::types::ProjectGraph;
+use crate::native::project_graph::hashing::HashingProjectGraph;
 use crate::native::tasks::types::TaskTarget;
 use crate::native::utils::native_experiment::native_experiment_enabled;
 use crate::native::utils::socket_path::workspace_data_directory;
@@ -717,7 +717,7 @@ fn progress_handler(callback: ProgressCallback) -> ProgressHandler {
 pub struct DaemonProjectGraph {
     bytes: Arc<Vec<u8>>,
     /// The hasher's graph, built once
-    hashing: Arc<OnceLock<std::result::Result<Arc<ProjectGraph>, String>>>,
+    hashing: Arc<OnceLock<std::result::Result<Arc<HashingProjectGraph>, String>>>,
 }
 
 /// The graph reply: its value, and a `handle` to the same graph in Rust.
@@ -808,7 +808,7 @@ unsafe fn payload_to_js_or_error(
 pub fn project_graph_for_hashing(
     graph: &External<DaemonProjectGraph>,
     executor_projects: HashMap<String, String>,
-) -> Result<External<Arc<ProjectGraph>>> {
+) -> Result<External<Arc<HashingProjectGraph>>> {
     // A sync call, so the environment is read on the JS thread.
     let max_message_size = max_message_size();
     graph
@@ -837,7 +837,7 @@ fn build_hashing_graph(
     bytes: &[u8],
     max_message_size: Option<u64>,
     executor_projects: &HashMap<String, String>,
-) -> std::result::Result<Arc<ProjectGraph>, String> {
+) -> std::result::Result<Arc<HashingProjectGraph>, String> {
     let response: DaemonValue = deserialize(bytes, max_message_size).map_err(|e| e.to_string())?;
     let project_graph = response
         .get("projectGraph")

@@ -44,7 +44,7 @@ use crate::native::daemon::error::DaemonClientError;
 use crate::native::daemon::messages::DaemonRequest;
 use crate::native::hasher::hash_array;
 use crate::native::metrics::collector::TaskProcessRegistrar;
-use crate::native::project_graph::types::ProjectGraph;
+use crate::native::project_graph::hashing::HashingProjectGraph;
 use crate::native::project_graph::utils::count_dependents;
 pub use crate::native::tasks::batch_graph::BatchGraph;
 use crate::native::tasks::running_tasks_service::TaskReadiness;

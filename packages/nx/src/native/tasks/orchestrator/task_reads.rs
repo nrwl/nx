@@ -4,7 +4,7 @@ use std::path::{Component, Path};
 
 use nx_js_value::JsValue;
 
-use crate::native::project_graph::types::{ProjectGraph, Target};
+use crate::native::project_graph::hashing::{HashingProjectGraph, Target};
 use crate::native::tasks::types::Task;
 
 /// A task's overrides as JS sends them, with its target in the graph
@@ -17,7 +17,7 @@ pub(super) struct TaskReads<'a> {
 }
 
 impl<'a> TaskReads<'a> {
-    pub fn new(graph: &'a ProjectGraph, task: &'a Task, overrides: Option<&'a str>) -> Self {
+    pub fn new(graph: &'a HashingProjectGraph, task: &'a Task, overrides: Option<&'a str>) -> Self {
         let target = graph.target_of(task).ok().flatten();
         Self {
             task,
@@ -188,11 +188,11 @@ fn js_relative(from: &Path, to: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::project_graph::types::Project;
+    use crate::native::project_graph::hashing::Project;
     use crate::native::tasks::types::TaskTarget;
 
-    fn graph(executor: &str, options: Option<&str>) -> ProjectGraph {
-        let mut graph = ProjectGraph::default();
+    fn graph(executor: &str, options: Option<&str>) -> HashingProjectGraph {
+        let mut graph = HashingProjectGraph::default();
         let project = Project {
             root: "apps/app".into(),
             ..Default::default()

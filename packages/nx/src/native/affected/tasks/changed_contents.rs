@@ -10,7 +10,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, OnceLock};
 
-use crate::native::project_graph::types::ProjectGraph;
+use crate::native::project_graph::hashing::HashingProjectGraph;
 use crate::native::project_graph::utils::{create_project_root_mappings, find_project_for_path};
 use crate::native::tasks::hashing::hashers::{OnceCache, file_kind};
 use crate::native::tasks::types::JsonFileSetInput;
@@ -39,7 +39,7 @@ pub struct FileRevisions {
 }
 
 pub(crate) struct ChangedContents<'a> {
-    graph: Option<&'a ProjectGraph>,
+    graph: Option<&'a HashingProjectGraph>,
     files: Revisions<'a>,
     changed_files: &'a [String],
     /// `selectivelyHashTsConfig`: a task hashes its own project's paths
@@ -92,7 +92,7 @@ impl Default for ChangedContents<'_> {
 
 impl<'a> ChangedContents<'a> {
     pub(crate) fn new(
-        graph: &'a ProjectGraph,
+        graph: &'a HashingProjectGraph,
         workspace_root: &'a str,
         revisions: Option<&'a FileRevisions>,
         changed_files: &'a [String],
@@ -381,7 +381,7 @@ fn path_mappings(paths: Ordered) -> Option<HashMap<String, Vec<String>>> {
 }
 
 fn compare_ts_configs(
-    graph: &ProjectGraph,
+    graph: &HashingProjectGraph,
     before: &[u8],
     after: &[u8],
     selective: bool,
@@ -402,7 +402,7 @@ fn compare_ts_configs(
 /// them, differ between the two versions: per changed key, the owners whose
 /// own targets changed. Only changed keys are walked, not every project.
 fn projects_with_changed_paths(
-    graph: &ProjectGraph,
+    graph: &HashingProjectGraph,
     paths_before: &HashMap<String, Vec<String>>,
     paths_after: &HashMap<String, Vec<String>>,
 ) -> HashSet<String> {

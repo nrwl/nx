@@ -13,7 +13,7 @@ import {
   prepareProjectGraphForHashing,
   projectGraphForHashing,
   Target,
-  ProjectGraph as RustProjectGraph,
+  HashingProjectGraph,
   transferProjectGraph,
 } from './index';
 
@@ -23,7 +23,7 @@ import {
  */
 const transferred = new WeakMap<
   ProjectGraph,
-  ExternalObject<RustProjectGraph>
+  ExternalObject<HashingProjectGraph>
 >();
 
 type DaemonGraphHandle = Parameters<typeof projectGraphForHashing>[0];
@@ -55,7 +55,7 @@ export function prepareProjectGraphForRust(graph: ProjectGraph): void {
  */
 export function transformProjectGraphForRust(
   graph: ProjectGraph
-): ExternalObject<RustProjectGraph> {
+): ExternalObject<HashingProjectGraph> {
   let ref = transferred.get(graph);
   if (!ref) {
     const handle = fromDaemon.get(graph);
@@ -88,7 +88,7 @@ function executorProjects(
 /** Per graph like `transferred`: `nx release` runs the locators once per commit. */
 const transferredForLocators = new WeakMap<
   ProjectGraph,
-  ExternalObject<RustProjectGraph>
+  ExternalObject<HashingProjectGraph>
 >();
 
 /**
@@ -98,7 +98,7 @@ const transferredForLocators = new WeakMap<
  */
 export function transformProjectGraphForLocators(
   graph: ProjectGraph
-): ExternalObject<RustProjectGraph> {
+): ExternalObject<HashingProjectGraph> {
   let ref = transferredForLocators.get(graph);
   if (!ref) {
     const nodes: Record<string, Project> = {};
@@ -121,13 +121,13 @@ export function transformProjectGraphForLocators(
 
 const transferredForProjectMatching = new WeakMap<
   ProjectGraph,
-  ExternalObject<RustProjectGraph>
+  ExternalObject<HashingProjectGraph>
 >();
 
 /** Only what project patterns match against: names, roots and tags. */
 export function transformProjectGraphForProjectMatching(
   graph: ProjectGraph
-): ExternalObject<RustProjectGraph> {
+): ExternalObject<HashingProjectGraph> {
   let ref = transferredForProjectMatching.get(graph);
   if (!ref) {
     const nodes: Record<string, Project> = {};
@@ -144,7 +144,7 @@ export function transformProjectGraphForProjectMatching(
 export function toRustProjectGraph(
   graph: ProjectGraph,
   root = workspaceRoot
-): RustProjectGraph {
+): HashingProjectGraph {
   const dependencies: Record<string, string[]> = {};
   const nodes: Record<string, Project> = {};
   const externalNodes: Record<string, ExternalNode> = {};

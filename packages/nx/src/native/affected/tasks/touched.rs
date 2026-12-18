@@ -11,7 +11,7 @@ use super::dependent_outputs::is_path_prefix;
 use super::plan_ids::referenced_ids;
 use crate::native::affected::project_paths::ProjectRoots;
 use crate::native::glob::{build_glob_set, normalize_glob, partition_glob};
-use crate::native::project_graph::types::{ExternalNode, ProjectGraph};
+use crate::native::project_graph::hashing::{ExternalNode, HashingProjectGraph};
 use crate::native::tasks::hashing::hashers::{FileSet, ScopedMatcher, globs_from_workspace_globs};
 use crate::native::tasks::types::{HashInstruction, HashPlans, JsonFileSetInput};
 use crate::native::utils::path::normalize_js_path;
@@ -271,7 +271,7 @@ impl InputMatches {
 /// configuration still on disk. Without `detail`, a fileset stops at its first
 /// matching file and names no pattern: selection only asks whether it matched.
 pub(crate) fn compute_input_matches(
-    graph: &ProjectGraph,
+    graph: &HashingProjectGraph,
     hash_plans: &HashPlans,
     changed_files: &[String],
     changed_project_configs: &[String],
@@ -532,7 +532,7 @@ mod tests {
 
     /// The tasks with any input match: what selection treats as touched.
     fn touched_tasks(
-        graph: &ProjectGraph,
+        graph: &HashingProjectGraph,
         hash_plans: &HashPlans,
         changed_files: &[String],
         changed_project_configs: &[String],
@@ -566,7 +566,7 @@ mod tests {
     }
 
     /// Named external nodes with their ecosystem, so `ChangedExternals::includes` can match on type.
-    fn externals_graph(externals: &[(&str, &str)]) -> ProjectGraph {
+    fn externals_graph(externals: &[(&str, &str)]) -> HashingProjectGraph {
         let mut g = graph(&[("a", "libs/a")]);
         g.external_nodes = externals
             .iter()
@@ -586,7 +586,7 @@ mod tests {
     }
 
     fn touched_for(
-        g: &ProjectGraph,
+        g: &HashingProjectGraph,
         instructions: Vec<HashInstruction>,
         changed: &[&str],
     ) -> Vec<String> {
@@ -619,7 +619,7 @@ mod tests {
     }
 
     fn touched_in(
-        g: ProjectGraph,
+        g: HashingProjectGraph,
         instructions: Vec<HashInstruction>,
         moved: &[&str],
         types: &[&str],
