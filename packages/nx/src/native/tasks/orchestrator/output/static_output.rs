@@ -53,6 +53,29 @@ struct Ended {
     task: usize,
     has_output: bool,
     log_path: Option<String>,
+    /// The output's last lines, printed for a failure
+    tail: Vec<String>,
+}
+
+/// `FAILURE_TAIL_LINES` in summary-terminal-output-life-cycle.ts
+const FAILURE_TAIL_LINES: usize = 10;
+
+/// `lastLines`: trims as JS's `trimEnd` does
+fn last_lines(text: &str, count: usize) -> Vec<String> {
+    let trimmed =
+        text.trim_end_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}');
+    let lines: Vec<&str> = if trimmed.is_empty() {
+        vec![]
+    } else {
+        trimmed
+            .split('\n')
+            .map(|l| l.strip_suffix('\r').unwrap_or(l))
+            .collect()
+    };
+    lines[lines.len().saturating_sub(count)..]
+        .iter()
+        .map(|l| l.to_string())
+        .collect()
 }
 
 #[napi]
@@ -150,8 +173,13 @@ impl TerminalOutput {
                 continue;
             };
             self.completed[task] = true;
+            let tail = match (&r.terminal_output, parse_status(&r.status)) {
+                (Some(o), Some(TaskStatus::Failure)) => last_lines(o, FAILURE_TAIL_LINES),
+                _ => vec![],
+            };
             let ended = Ended {
                 task,
+                tail,
                 has_output: r.terminal_output.is_some_and(|o| !o.is_empty()),
                 log_path: r.task.hash.map(|hash| {
                     Path::new(&self.cache_dir)
@@ -431,7 +459,8 @@ impl TerminalOutput {
     fn write_summary(&self, out: &mut Out) {
         let skipped = self.skipped().count();
         let mut body = vec![];
-        let log = |out: &Out, path: &str| out.paint("dim", &format!("  full log: {path}"));
+        let log =
+            |out: &Out, path: &str| out.paint("dim", &format!("  full output available in {path}"));
         for e in &self.failed {
             body.push(String::new());
             body.push(format!(
@@ -439,6 +468,7 @@ impl TerminalOutput {
                 out.paint("red", CROSS),
                 out.command_of(&self.tasks[e.task].id)
             ));
+            body.extend(e.tail.iter().map(|line| format!("  {line}")));
             if let (true, Some(path)) = (e.has_output, &e.log_path) {
                 body.push(log(out, path));
             }
@@ -604,5 +634,15 @@ mod tests {
              - c:t\n\nFailed tasks:\n\n- b:t\n\n\
              Output of 1 successful task was not shown. Run with --verbose or --output-style=static to see it.\n\n"
         );
+    }
+
+    #[test]
+    fn keeps_the_last_lines_as_js_splits_them() {
+        let text: String = (1..=12).map(|i| format!("l{i}\r\n")).collect();
+        let tail = last_lines(&format!("{text}  \n"), 10);
+        assert_eq!(tail.first().map(String::as_str), Some("l3"));
+        assert_eq!(tail.last().map(String::as_str), Some("l12"));
+        assert_eq!(tail.len(), 10);
+        assert!(last_lines(" \n", 10).is_empty());
     }
 }

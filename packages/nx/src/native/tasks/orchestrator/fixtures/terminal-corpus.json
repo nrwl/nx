@@ -1120,7 +1120,7 @@
    "js": [
     [
      "err",
-     "\n NX   6 tasks: 1 succeeded, 1 cached, 2 failed, 1 stopped, 2 skipped\n\n\n✖ nx run a:t\n  full log: /cache/terminalOutputs/ha\n\n✖ nx run b:t\n\nStopped before finishing:\n- c:t\n  full log: /cache/terminalOutputs/hc\n\nBatch worker logs:\n- batch-1: /tmp/b1.log\n\nView logs: https://cloud.example/runs/1\n\nRe-run with --output-style=static to inline logs.\n\n"
+     "\n NX   6 tasks: 1 succeeded, 1 cached, 2 failed, 1 stopped, 2 skipped\n\n\n✖ nx run a:t\n  out\n  full output available in /cache/terminalOutputs/ha\n\n✖ nx run b:t\n\nStopped before finishing:\n- c:t\n  full output available in /cache/terminalOutputs/hc\n\nBatch worker logs:\n- batch-1: /tmp/b1.log\n\nView logs: https://cloud.example/runs/1\n\nRe-run with --output-style=static to inline logs.\n\n"
     ]
    ]
   },
@@ -4587,7 +4587,7 @@
    "js": [
     [
      "err",
-     "\n NX   6 tasks: 1 succeeded, 1 cached, 2 failed, 1 stopped, 2 skipped\n\n\n✖ nx run a:t\n  full log: /cache/terminalOutputs/ha\n\n✖ nx run b:t\n\nStopped before finishing:\n- c:t\n  full log: /cache/terminalOutputs/hc\n\nBatch worker logs:\n- batch-1: /tmp/b1.log\n\nView logs: https://cloud.example/runs/1\n\nRe-run with --output-style=static to inline logs.\n\n"
+     "\n NX   6 tasks: 1 succeeded, 1 cached, 2 failed, 1 stopped, 2 skipped\n\n\n✖ nx run a:t\n  out\n  full output available in /cache/terminalOutputs/ha\n\n✖ nx run b:t\n\nStopped before finishing:\n- c:t\n  full output available in /cache/terminalOutputs/hc\n\nBatch worker logs:\n- batch-1: /tmp/b1.log\n\nView logs: https://cloud.example/runs/1\n\nRe-run with --output-style=static to inline logs.\n\n"
     ]
    ]
   },
@@ -8063,7 +8063,7 @@
    "js": [
     [
      "err",
-     "\n NX   6 tasks: 1 succeeded, 1 cached, 2 failed, 1 stopped, 2 skipped\n\n\n✖ nx run a:t\n  full log: /cache/terminalOutputs/ha\n\n✖ nx run b:t\n\nStopped before finishing:\n- c:t\n  full log: /cache/terminalOutputs/hc\n\nBatch worker logs:\n- batch-1: /tmp/b1.log\n\nView logs: https://cloud.example/runs/1\n\nRe-run with --output-style=static to inline logs.\n\n"
+     "\n NX   6 tasks: 1 succeeded, 1 cached, 2 failed, 1 stopped, 2 skipped\n\n\n✖ nx run a:t\n  out\n  full output available in /cache/terminalOutputs/ha\n\n✖ nx run b:t\n\nStopped before finishing:\n- c:t\n  full output available in /cache/terminalOutputs/hc\n\nBatch worker logs:\n- batch-1: /tmp/b1.log\n\nView logs: https://cloud.example/runs/1\n\nRe-run with --output-style=static to inline logs.\n\n"
     ]
    ]
   },
@@ -11554,7 +11554,7 @@
    "js": [
     [
      "err",
-     "\n NX   6 tasks: 1 succeeded, 1 cached, 2 failed, 1 stopped, 2 skipped\n\n\n✖ nx run a:t\n  full log: /cache/terminalOutputs/ha\n\n✖ nx run b:t\n\nStopped before finishing:\n- c:t\n  full log: /cache/terminalOutputs/hc\n\nBatch worker logs:\n- batch-1: /tmp/b1.log\n\nView logs: https://cloud.example/runs/1\n\nRe-run with --output-style=static to inline logs.\n\n"
+     "\n NX   6 tasks: 1 succeeded, 1 cached, 2 failed, 1 stopped, 2 skipped\n\n\n✖ nx run a:t\n  out\n  full output available in /cache/terminalOutputs/ha\n\n✖ nx run b:t\n\nStopped before finishing:\n- c:t\n  full output available in /cache/terminalOutputs/hc\n\nBatch worker logs:\n- batch-1: /tmp/b1.log\n\nView logs: https://cloud.example/runs/1\n\nRe-run with --output-style=static to inline logs.\n\n"
     ]
    ]
   },
@@ -15036,7 +15036,7 @@
    "js": [
     [
      "err",
-     "\n\u001b[7m\u001b[1m\u001b[31m NX \u001b[39m\u001b[22m\u001b[27m  \u001b[31m6 tasks: 1 succeeded, 1 cached, 2 failed, 1 stopped, 2 skipped\u001b[39m\n\n\n\u001b[31m✖\u001b[39m \u001b[2mnx run\u001b[22m a:t\n\u001b[2m  full log: /cache/terminalOutputs/ha\u001b[22m\n\n\u001b[31m✖\u001b[39m \u001b[2mnx run\u001b[22m b:t\n\n\u001b[2mStopped before finishing:\u001b[22m\n\u001b[2m-\u001b[22m c:t\n\u001b[2m  full log: /cache/terminalOutputs/hc\u001b[22m\n\n\u001b[2mBatch worker logs:\u001b[22m\n\u001b[2m-\u001b[22m \u001b[2mbatch-1: /tmp/b1.log\u001b[22m\n\nView logs: https://cloud.example/runs/1\n\n\u001b[2mRe-run with --output-style=static to inline logs.\u001b[22m\n\n"
+     "\n\u001b[7m\u001b[1m\u001b[31m NX \u001b[39m\u001b[22m\u001b[27m  \u001b[31m6 tasks: 1 succeeded, 1 cached, 2 failed, 1 stopped, 2 skipped\u001b[39m\n\n\n\u001b[31m✖\u001b[39m \u001b[2mnx run\u001b[22m a:t\n  out\n\u001b[2m  full output available in /cache/terminalOutputs/ha\u001b[22m\n\n\u001b[31m✖\u001b[39m \u001b[2mnx run\u001b[22m b:t\n\n\u001b[2mStopped before finishing:\u001b[22m\n\u001b[2m-\u001b[22m c:t\n\u001b[2m  full output available in /cache/terminalOutputs/hc\u001b[22m\n\n\u001b[2mBatch worker logs:\u001b[22m\n\u001b[2m-\u001b[22m \u001b[2mbatch-1: /tmp/b1.log\u001b[22m\n\nView logs: https://cloud.example/runs/1\n\n\u001b[2mRe-run with --output-style=static to inline logs.\u001b[22m\n\n"
     ]
    ]
   },
@@ -18503,7 +18503,7 @@
    "js": [
     [
      "err",
-     "\n\u001b[7m\u001b[1m\u001b[31m NX \u001b[39m\u001b[22m\u001b[27m  \u001b[31m6 tasks: 1 succeeded, 1 cached, 2 failed, 1 stopped, 2 skipped\u001b[39m\n\n\n\u001b[31m✖\u001b[39m \u001b[2mnx run\u001b[22m a:t\n\u001b[2m  full log: /cache/terminalOutputs/ha\u001b[22m\n\n\u001b[31m✖\u001b[39m \u001b[2mnx run\u001b[22m b:t\n\n\u001b[2mStopped before finishing:\u001b[22m\n\u001b[2m-\u001b[22m c:t\n\u001b[2m  full log: /cache/terminalOutputs/hc\u001b[22m\n\n\u001b[2mBatch worker logs:\u001b[22m\n\u001b[2m-\u001b[22m \u001b[2mbatch-1: /tmp/b1.log\u001b[22m\n\nView logs: https://cloud.example/runs/1\n\n\u001b[2mRe-run with --output-style=static to inline logs.\u001b[22m\n\n"
+     "\n\u001b[7m\u001b[1m\u001b[31m NX \u001b[39m\u001b[22m\u001b[27m  \u001b[31m6 tasks: 1 succeeded, 1 cached, 2 failed, 1 stopped, 2 skipped\u001b[39m\n\n\n\u001b[31m✖\u001b[39m \u001b[2mnx run\u001b[22m a:t\n  out\n\u001b[2m  full output available in /cache/terminalOutputs/ha\u001b[22m\n\n\u001b[31m✖\u001b[39m \u001b[2mnx run\u001b[22m b:t\n\n\u001b[2mStopped before finishing:\u001b[22m\n\u001b[2m-\u001b[22m c:t\n\u001b[2m  full output available in /cache/terminalOutputs/hc\u001b[22m\n\n\u001b[2mBatch worker logs:\u001b[22m\n\u001b[2m-\u001b[22m \u001b[2mbatch-1: /tmp/b1.log\u001b[22m\n\nView logs: https://cloud.example/runs/1\n\n\u001b[2mRe-run with --output-style=static to inline logs.\u001b[22m\n\n"
     ]
    ]
   },
@@ -21979,7 +21979,7 @@
    "js": [
     [
      "err",
-     "\n\u001b[7m\u001b[1m\u001b[31m NX \u001b[39m\u001b[22m\u001b[27m  \u001b[31m6 tasks: 1 succeeded, 1 cached, 2 failed, 1 stopped, 2 skipped\u001b[39m\n\n\n\u001b[31m✖\u001b[39m \u001b[2mnx run\u001b[22m a:t\n\u001b[2m  full log: /cache/terminalOutputs/ha\u001b[22m\n\n\u001b[31m✖\u001b[39m \u001b[2mnx run\u001b[22m b:t\n\n\u001b[2mStopped before finishing:\u001b[22m\n\u001b[2m-\u001b[22m c:t\n\u001b[2m  full log: /cache/terminalOutputs/hc\u001b[22m\n\n\u001b[2mBatch worker logs:\u001b[22m\n\u001b[2m-\u001b[22m \u001b[2mbatch-1: /tmp/b1.log\u001b[22m\n\nView logs: https://cloud.example/runs/1\n\n\u001b[2mRe-run with --output-style=static to inline logs.\u001b[22m\n\n"
+     "\n\u001b[7m\u001b[1m\u001b[31m NX \u001b[39m\u001b[22m\u001b[27m  \u001b[31m6 tasks: 1 succeeded, 1 cached, 2 failed, 1 stopped, 2 skipped\u001b[39m\n\n\n\u001b[31m✖\u001b[39m \u001b[2mnx run\u001b[22m a:t\n  out\n\u001b[2m  full output available in /cache/terminalOutputs/ha\u001b[22m\n\n\u001b[31m✖\u001b[39m \u001b[2mnx run\u001b[22m b:t\n\n\u001b[2mStopped before finishing:\u001b[22m\n\u001b[2m-\u001b[22m c:t\n\u001b[2m  full output available in /cache/terminalOutputs/hc\u001b[22m\n\n\u001b[2mBatch worker logs:\u001b[22m\n\u001b[2m-\u001b[22m \u001b[2mbatch-1: /tmp/b1.log\u001b[22m\n\nView logs: https://cloud.example/runs/1\n\n\u001b[2mRe-run with --output-style=static to inline logs.\u001b[22m\n\n"
     ]
    ]
   },
@@ -25470,7 +25470,7 @@
    "js": [
     [
      "err",
-     "\n\u001b[7m\u001b[1m\u001b[31m NX \u001b[39m\u001b[22m\u001b[27m  \u001b[31m6 tasks: 1 succeeded, 1 cached, 2 failed, 1 stopped, 2 skipped\u001b[39m\n\n\n\u001b[31m✖\u001b[39m \u001b[2mnx run\u001b[22m a:t\n\u001b[2m  full log: /cache/terminalOutputs/ha\u001b[22m\n\n\u001b[31m✖\u001b[39m \u001b[2mnx run\u001b[22m b:t\n\n\u001b[2mStopped before finishing:\u001b[22m\n\u001b[2m-\u001b[22m c:t\n\u001b[2m  full log: /cache/terminalOutputs/hc\u001b[22m\n\n\u001b[2mBatch worker logs:\u001b[22m\n\u001b[2m-\u001b[22m \u001b[2mbatch-1: /tmp/b1.log\u001b[22m\n\nView logs: https://cloud.example/runs/1\n\n\u001b[2mRe-run with --output-style=static to inline logs.\u001b[22m\n\n"
+     "\n\u001b[7m\u001b[1m\u001b[31m NX \u001b[39m\u001b[22m\u001b[27m  \u001b[31m6 tasks: 1 succeeded, 1 cached, 2 failed, 1 stopped, 2 skipped\u001b[39m\n\n\n\u001b[31m✖\u001b[39m \u001b[2mnx run\u001b[22m a:t\n  out\n\u001b[2m  full output available in /cache/terminalOutputs/ha\u001b[22m\n\n\u001b[31m✖\u001b[39m \u001b[2mnx run\u001b[22m b:t\n\n\u001b[2mStopped before finishing:\u001b[22m\n\u001b[2m-\u001b[22m c:t\n\u001b[2m  full output available in /cache/terminalOutputs/hc\u001b[22m\n\n\u001b[2mBatch worker logs:\u001b[22m\n\u001b[2m-\u001b[22m \u001b[2mbatch-1: /tmp/b1.log\u001b[22m\n\nView logs: https://cloud.example/runs/1\n\n\u001b[2mRe-run with --output-style=static to inline logs.\u001b[22m\n\n"
     ]
    ]
   },
