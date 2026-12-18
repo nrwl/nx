@@ -123,33 +123,27 @@ impl Orchestrator {
             self.print_planned_output(&result.task_id, result.code, output)
                 .await
         };
-        let (printed, cached) = futures::join!(print, self.cache_results(&to_cache));
+        let (printed, (cached, failed)) = futures::join!(print, self.cache_results(&to_cache));
         printed?;
-        let cached = match cached {
-            Ok(cached) => cached,
-            // As `handleDiscreteWorkerFailure`, without storing the failure
-            Err(e) => {
-                let message = format!("{e:#}");
-                let mut failed = results.to_vec();
-                for r in &mut failed {
-                    if !to_cache.iter().any(|c| c.task_id == r.task_id) {
-                        continue;
-                    }
-                    let t = self.graph.idx(&r.task_id).expect("result of a graph task");
-                    self.cache_state.forget_persisted(t);
-                    self.life_cycles
-                        .print_output(&r.task_id, TaskStatus::Failure, &message)
-                        .await?;
-                    r.status = TaskStatus::Failure;
-                    r.code = 1;
-                    r.terminal_output = Some(message.clone());
-                }
-                return Box::pin(
-                    self.post_run_steps_after(&failed, None, false, replayed, group_id),
-                )
-                .await;
+        let mut results = std::borrow::Cow::Borrowed(results);
+        // As `handleDiscreteWorkerFailure`, for each task alone. One stored
+        // locally keeps its log.
+        for (id, e) in failed {
+            let message = format!("{e:#}");
+            if !cached.iter().any(|c| c.task_id == id) {
+                let t = self.graph.idx(&id).expect("result of a graph task");
+                self.cache_state.forget_persisted(t);
             }
-        };
+            self.life_cycles
+                .print_output(&id, TaskStatus::Failure, &message)
+                .await?;
+            let r = results.to_mut().iter_mut().find(|r| r.task_id == id);
+            let r = r.expect("a result it stored");
+            r.status = TaskStatus::Failure;
+            r.code = 1;
+            r.terminal_output = Some(message);
+        }
+        let results = &*results;
         let exited = exited.filter(|_| print_first.is_none());
         let mut print: Vec<PrintedTask> = vec![];
         if replayed {
