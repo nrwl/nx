@@ -11,6 +11,7 @@ use super::launcher::SpawnedTask;
 use super::launcher::readiness::ready_when::{NormalizedReadyWhen, ReadyCheck};
 use super::runs::Readiness;
 use super::*;
+use std::rc::Weak;
 
 type OnChange = Box<dyn Fn(&str, TaskReadiness)>;
 
@@ -25,6 +26,7 @@ pub(super) struct ReadinessConfig {
 /// Owns readiness: arms and settles each task's check, runs its probe and
 /// waits on producers. Holds no orchestrator, as the launcher does not.
 pub(super) struct ReadinessTracker {
+    this: Weak<Self>,
     config: ReadinessConfig,
     graph: Arc<IndexedTaskGraph>,
     runs: Rc<TaskRuns>,
@@ -43,6 +45,11 @@ pub(super) struct ReadinessTracker {
     pub(super) ready_urls: RefCell<HashMap<String, String>>,
     /// A verdict settled since the coordinator last rescheduled
     settled: Cell<bool>,
+    /// Producers outside this graph whose row a job polls for every waiter
+    outside_watched: RefCell<HashSet<String>>,
+    outside_verdicts: RefCell<HashMap<String, Result<(), ReadinessError>>>,
+    /// Set by `abort_all`, so a cleanup does not wait out their timeouts
+    outside_aborted: Rc<Cell<bool>>,
 }
 
 impl ReadinessTracker {
@@ -57,8 +64,9 @@ impl ReadinessTracker {
         background: Rc<BackgroundJobs>,
         on_change: impl Fn(&str, TaskReadiness) + 'static,
         stopping: impl Fn() -> bool + 'static,
-    ) -> Self {
-        Self {
+    ) -> Rc<Self> {
+        Rc::new_cyclic(|this| Self {
+            this: this.clone(),
             config,
             graph,
             runs,
@@ -72,7 +80,10 @@ impl ReadinessTracker {
             waiting_logged: RefCell::default(),
             ready_urls: RefCell::default(),
             settled: Cell::new(false),
-        }
+            outside_watched: RefCell::default(),
+            outside_verdicts: RefCell::default(),
+            outside_aborted: Rc::default(),
+        })
     }
 
     pub(super) fn settled(&self) -> bool {
@@ -93,6 +104,11 @@ impl ReadinessTracker {
             .cloned()
             .unwrap_or_default();
         for producer in producers {
+            let watched = self.outside_verdicts.borrow().get(&producer).cloned();
+            if let Some(verdict) = watched {
+                verdict?;
+                continue;
+            }
             match self.launcher.producer_wait(&producer).await {
                 ProducerWait::Invalid {
                     message,
@@ -130,6 +146,68 @@ impl ReadinessTracker {
             }
         }
         Ok(())
+    }
+
+    /// Polls the row of a producer outside this graph in a job, once for
+    /// every task the schedule holds on it, then settles the hold
+    pub(super) fn watch_outside(&self, producer: &str) {
+        if !self
+            .outside_watched
+            .borrow_mut()
+            .insert(producer.to_string())
+        {
+            return;
+        }
+        let Some(this) = self.this.upgrade() else {
+            return;
+        };
+        let producer = producer.to_string();
+        let run = self.background.shared(async move {
+            let verdict = this.poll_outside(&producer).await;
+            let ready = verdict.is_ok();
+            this.outside_verdicts
+                .borrow_mut()
+                .insert(producer.clone(), verdict);
+            this.settled.set(true);
+            let status = if ready {
+                TaskReadiness::Ready
+            } else {
+                TaskReadiness::Failed
+            };
+            (this.on_change)(&producer, status);
+        });
+        self.probe_runs.borrow_mut().push(run);
+    }
+
+    /// What `wait_for_producers` waits for on a producer outside this graph
+    async fn poll_outside(&self, producer: &str) -> Result<(), ReadinessError> {
+        match self.launcher.producer_wait(producer).await {
+            ProducerWait::Invalid {
+                message,
+                invalid_ready_when,
+                row_wait,
+            } => {
+                if !invalid_ready_when
+                    || !self
+                        .poll_row(
+                            producer,
+                            &row_wait,
+                            Some(&self.outside_aborted),
+                            false,
+                            true,
+                        )
+                        .await?
+                {
+                    return Err(ReadinessError::Other(message));
+                }
+                Ok(())
+            }
+            ProducerWait::Wait(wait) => self
+                .poll_row(producer, &wait, Some(&self.outside_aborted), false, true)
+                .await
+                .map(|_| ()),
+            ProducerWait::None => Ok(()),
+        }
     }
 
     /// A row absent from the start means no process this one can see owns
@@ -352,6 +430,7 @@ impl ReadinessTracker {
     }
 
     pub(super) fn abort_all(&self) {
+        self.outside_aborted.set(true);
         let armed = self.runs.each(|_, r| r.readiness.as_ref().map(|_| ()));
         for (task, ()) in armed {
             self.abort(task, "was stopped");

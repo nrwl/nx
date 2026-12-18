@@ -29,6 +29,9 @@ pub trait ScheduleOracle {
     /// Readiness of a producer outside this schedule's task graph
     fn readiness_elsewhere(&mut self, producer_id: &str) -> anyhow::Result<Option<TaskReadiness>>;
     fn on_readiness_hold(&mut self, producer_id: &str) -> anyhow::Result<()>;
+    /// A task waits on this producer outside the graph; it stays held until
+    /// `mark_ready` or `mark_readiness_failed` names the producer
+    fn on_outside_hold(&mut self, producer_id: &str) -> anyhow::Result<()>;
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -462,7 +465,6 @@ impl TasksSchedule {
         self.are_continuous_dependencies_ready(idx, oracle)
     }
 
-    /// A producer outside this task graph is polled by the task itself
     fn are_continuous_dependencies_ready(
         &self,
         idx: TaskIdx,
@@ -486,6 +488,24 @@ impl TasksSchedule {
         Ok(pending.is_empty())
     }
 
+    /// Not in `tasks-schedule.ts`, which lets the task take a worker slot and
+    /// poll there. Asked last, so the poll starts once nothing else holds it
+    fn are_outside_producers_settled(
+        &self,
+        idx: TaskIdx,
+        oracle: &mut dyn ScheduleOracle,
+    ) -> anyhow::Result<bool> {
+        let pending: Vec<&String> = self
+            .probed_producers_of(idx)
+            .iter()
+            .filter(|p| self.graph.idx(p).is_none() && !self.readiness.contains_key(*p))
+            .collect();
+        for producer in &pending {
+            oracle.on_outside_hold(producer)?;
+        }
+        Ok(pending.is_empty())
+    }
+
     fn can_be_scheduled(
         &self,
         idx: TaskIdx,
@@ -497,6 +517,9 @@ impl TasksSchedule {
             .all(|d| self.completed[d]);
         let continuous_ready = self.are_continuous_dependencies_ready(idx, oracle)?;
         if !deps_done || !continuous_ready {
+            return Ok(false);
+        }
+        if !self.are_outside_producers_settled(idx, oracle)? {
             return Ok(false);
         }
         if self.running.is_empty() {
