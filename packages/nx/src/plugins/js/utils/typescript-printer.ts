@@ -9,6 +9,8 @@ import {
   type ApiTypescriptBackend,
   type TypescriptBackend,
 } from './typescript-backend';
+import type { TypescriptAst } from './typescript-ast';
+import type { Node, SourceFile, SyntaxKind } from './typescript-types';
 
 /** @ts-ignore resolves only when `typescript` is >= 7.1 */
 type TypescriptAstVisitorModule = typeof import('typescript/ast/visitor');
@@ -17,11 +19,11 @@ type ApiEmitContext = import('typescript/sync').EmitContext;
 
 /** What the printer needs from the adapter in `typescript-ast.ts`. */
 export interface TypescriptPrinterHost {
-  ast: Pick<typeof ts, 'createSourceFile' | 'forEachChild'> & {
-    ScriptTarget: Pick<typeof ts.ScriptTarget, 'Latest'>;
+  ast: Pick<TypescriptAst, 'createSourceFile' | 'forEachChild'> & {
+    ScriptTarget: Pick<TypescriptAst['ScriptTarget'], 'Latest'>;
     SyntaxKind: Record<string, number | string>;
   };
-  hasParseErrors(sourceFile: ts.SourceFile): boolean;
+  hasParseErrors(sourceFile: SourceFile): boolean;
 }
 
 export interface TypescriptPrinter {
@@ -31,16 +33,16 @@ export interface TypescriptPrinter {
    * file, never reprinted. Throws for an edit it does not support, and when
    * the file with the result spliced in no longer parses.
    */
-  printNodeUpdate(original: ts.Node, updated: ts.Node): string;
+  printNodeUpdate(original: Node, updated: Node): string;
   /** Prints a node that holds no parsed code, with its leading comments. */
-  printBuiltNode(node: ts.Node): string;
+  printBuiltNode(node: Node): string;
   /**
    * `ts.addSyntheticLeadingComment` on both backends. Throws for a parsed
    * node, whose text is copied rather than printed.
    */
-  addSyntheticLeadingComment<T extends ts.Node>(
+  addSyntheticLeadingComment<T extends Node>(
     node: T,
-    kind: ts.SyntaxKind,
+    kind: SyntaxKind,
     text: string,
     hasTrailingNewLine?: boolean
   ): T;

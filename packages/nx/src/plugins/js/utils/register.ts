@@ -1,7 +1,7 @@
 import { dirname, isAbsolute, resolve, sep } from 'path';
 import { existsSync } from 'fs';
 import type { TsConfigOptions } from 'ts-node';
-import type { CompilerOptions } from 'typescript';
+import type { CompilerOptions } from './typescript-types';
 import { readJsonFile } from '../../../utils/fileutils';
 import { resolveInstalledPackage } from '../../../utils/installation-directory';
 import { logger, NX_PREFIX, stripIndent } from '../../../utils/logger';
