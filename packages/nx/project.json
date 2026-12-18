@@ -84,7 +84,13 @@
       "dependsOn": ["echo"]
     },
     "build-base": {
-      "inputs": ["...", { "externalDependencies": ["@typescript/native"] }],
+      "inputs": [
+        "...",
+        { "externalDependencies": ["@typescript/native"] },
+        {
+          "dependentTasksOutputFiles": "packages/nx/dist/**/*.{js,cjs,mjs,json}"
+        }
+      ],
       "outputs": [
         "{projectRoot}/dist/**/*.{js,cjs,mjs,jsx,json,d.ts,d.cts,d.mts}{,.map}",
         "{projectRoot}/dist/tsconfig.tsbuildinfo"
