@@ -30,8 +30,8 @@ impl Groups {
                 return i;
             }
         }
-        // Cache hits can resolve while every slot runs a worker; their ids
-        // start past the continuous range
+        // Workers and a cache round can take every slot. Ids past the
+        // continuous range only add lanes to the `NX_PROFILE` trace
         let mut i = self.overflow_start.get();
         loop {
             if !taken.get(i).copied().unwrap_or(false) {

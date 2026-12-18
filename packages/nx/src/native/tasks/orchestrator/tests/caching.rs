@@ -504,3 +504,63 @@ fn a_remote_cache_skips_the_unindexed_cache_files_check() {
     );
     assert_eq!(cache.sync_checks.load(Ordering::SeqCst), 0);
 }
+
+/// `a` hits, and its lookup takes 300 ms
+fn slow_lookup(tasks: &[(&str, &[&str])]) -> Rc<FakeHost> {
+    let cache = Arc::new(FakeCache {
+        hits: HashMap::from([("h-a".to_string(), (0, "cached a".to_string()))]),
+        get_delay: Duration::from_millis(300),
+        ..Default::default()
+    });
+    run_on(FakeHost::default(), cache, true, false, tasks, 1, false)
+}
+
+fn line_at(log: &[String], line: &str) -> usize {
+    log.iter()
+        .position(|l| l == line)
+        .unwrap_or_else(|| panic!("no {line}: {log:#?}"))
+}
+
+#[test]
+fn a_slow_cache_lookup_does_not_hold_up_a_task_with_nothing_to_look_up() {
+    let host = slow_lookup(&[("a", NONE), ("uncached1", NONE), ("uncached2", NONE)]);
+    let log = host.log.borrow();
+    assert!(
+        line_at(&log, "startTasks uncached1") < line_at(&log, "startTasks a"),
+        "{log:#?}"
+    );
+    let results = post_run_results(&host);
+    assert_eq!(results["a"].0["status"], "local-cache-kept-existing");
+    assert_eq!(results["uncached1"].0["status"], "success");
+    assert_eq!(results["uncached2"].0["status"], "success");
+}
+
+#[test]
+fn the_last_task_waits_for_a_lookup_that_decides_it_is_last() {
+    // Dispatched beside the lookup, it would not get the last task's pty
+    let host = slow_lookup(&[("a", NONE), ("uncached", NONE)]);
+    let log = host.log.borrow();
+    assert!(
+        line_at(&log, "postRunSteps-done a") < line_at(&log, "startTasks uncached"),
+        "{log:#?}"
+    );
+}
+
+#[test]
+fn misses_dispatch_while_the_hits_restore() {
+    let cache = Arc::new(FakeCache {
+        hits: HashMap::from([("h-a".to_string(), (0, "cached a".to_string()))]),
+        restore_delay: Duration::from_millis(300),
+        ..Default::default()
+    });
+    let tasks: &[(&str, &[&str])] = &[("a", NONE), ("b", NONE), ("c", NONE)];
+    let host = run_on(FakeHost::default(), cache, true, true, tasks, 1, false);
+    let log = host.log.borrow();
+    assert!(
+        line_at(&log, "startTasks b") < line_at(&log, "postRunSteps-done a"),
+        "{log:#?}"
+    );
+    let results = post_run_results(&host);
+    assert_eq!(results["a"].0["status"], "local-cache");
+    assert_eq!(results["b"].0["status"], "success");
+}

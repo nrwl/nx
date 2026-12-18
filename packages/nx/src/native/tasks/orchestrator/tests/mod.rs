@@ -51,6 +51,8 @@ struct FakeCache {
     /// The cache directory, `cache` unless set
     directory: Option<String>,
     hits: HashMap<String, (i16, String)>,
+    get_delay: Duration,
+    restore_delay: Duration,
     puts: Mutex<Vec<String>>,
     put_delay: Duration,
     /// Shared with the host, to order writes among host calls
@@ -108,6 +110,7 @@ impl LocalCache for FakeCache {
         if self.failing.contains(&"get_batch") {
             anyhow::bail!("get_batch failed");
         }
+        std::thread::sleep(self.get_delay);
         Ok(hashes
             .iter()
             .map(|h| {
@@ -122,6 +125,7 @@ impl LocalCache for FakeCache {
     }
 
     fn restore(&self, entries: Vec<CacheRestore>) -> anyhow::Result<Vec<Option<Vec<OutputFile>>>> {
+        std::thread::sleep(self.restore_delay);
         Ok(entries
             .iter()
             .map(|_| {
@@ -1176,7 +1180,7 @@ fn orchestrator_with(
                 project_root: None,
                 continuous: Some(id.starts_with("serve")),
                 parallelism: Some(true),
-                cache: cacheable,
+                cache: cacheable && !id.starts_with("uncached"),
                 outputs: if has_outputs {
                     vec!["{projectRoot}/dist".into()]
                 } else {

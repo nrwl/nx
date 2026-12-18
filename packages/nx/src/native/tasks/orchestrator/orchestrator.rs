@@ -358,8 +358,12 @@ impl Orchestrator {
         }
     }
 
+    /// Not those a cache round has yet to look up, which it schedules if hit
     pub fn process_all_scheduled_tasks(&self) {
-        let scheduled = self.schedule.borrow().scheduled_tasks().to_vec();
+        let scheduled: Vec<TaskIdx> = (self.schedule.borrow().scheduled_tasks().iter())
+            .copied()
+            .filter(|&t| self.is_cache_resolved(t, self.config.do_not_skip_cache))
+            .collect();
         self.processor.process_tasks(&scheduled);
     }
 
@@ -499,11 +503,13 @@ impl Orchestrator {
     ) -> anyhow::Result<()> {
         loop {
             if self.stop_requested() {
+                self.settle_cache_round().await;
                 break;
             }
             // On bail, start nothing new but let running tasks finish
             if self.bailed.get() {
                 join_all(self.workers.pending()).await;
+                self.settle_cache_round().await;
                 if self.stop_requested() {
                     break;
                 }
@@ -534,14 +540,10 @@ impl Orchestrator {
                 failed?;
             }
 
-            // 2. Bulk-resolve cache hits before processing
+            // 2. Look up cache hits beside the loop. A task waits for its
+            // lookup; the rest are processed and dispatched meanwhile
             if do_not_skip_cache {
-                if self.resolve_cached_tasks_bulk().await? {
-                    continue;
-                }
-                if self.has_unresolved_cacheable_task() {
-                    continue;
-                }
+                self.start_cache_round();
             }
 
             // The awaits above may have outlasted a stop
@@ -584,11 +586,22 @@ impl Orchestrator {
                 continue;
             }
 
+            // A round that failed fails the run before its tasks dispatch
+            if let Some(e) = self.cache_state.take_round_error() {
+                return Err(e);
+            }
+
             // 5. Dispatch cache misses as individual workers
+            if self.round_decides_last_task(do_not_skip_cache) {
+                self.settle_cache_round().await;
+                continue;
+            }
             while self.workers.has_free_slot(parallelism) {
                 let next = {
                     let graph = &self.graph;
-                    let discrete = |t: TaskIdx| !graph[t].is_continuous();
+                    let discrete = |t: TaskIdx| {
+                        !graph[t].is_continuous() && self.is_cache_resolved(t, do_not_skip_cache)
+                    };
                     self.schedule.borrow_mut().next_task(Some(&discrete))
                 };
                 let Some(task) = next else { break };
@@ -608,7 +621,8 @@ impl Orchestrator {
                 );
             }
 
-            // 6. Nothing left to dispatch and nothing in flight
+            // 6. Nothing left to dispatch and nothing in flight. A cache
+            // round's tasks stay scheduled until it completes them
             if !self.schedule.borrow().has_tasks() && self.workers.none_pending() {
                 break;
             }
