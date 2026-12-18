@@ -633,6 +633,12 @@ jobs:
     name: Publish
     runs-on: ubuntu-latest
     environment: npm-registry
+    # A newer run in the group cancels one still waiting for approval, which
+    # GitHub would otherwise hold for 30 days. It also cancels an approved
+    # publish that is still running. Release tags never share a group.
+    concurrency:
+      group: publish-${{ github.event_name }}-${{ github.event.inputs.pr || github.ref }}
+      cancel-in-progress: true
     permissions:
       id-token: write
       contents: write
