@@ -71,6 +71,16 @@ In order to guarantee that cache poisoning will never affect your end users, [sk
 
 Nx implicitly trusts the local cache which is stored by default in a per-user `~/.nx/<id>/cache` folder. You can change the location of that folder in the `nx.json` file, so it could be tempting to place it on a network drive and easily share your cache with everyone on the company network. However, by doing this you've voided the guarantee of immutability from your cache. If someone has direct access to the cached files, they could directly poison the cache. Nx will automatically detect if a cache entry has been created in your local cache using a different machine and warn you with an [Unknown Local Cache Error](/docs/kb/unknown-local-cache). Instead, use Nx Cloud [remote caching](/docs/features/ci-features/remote-cache).
 
+### Restore plugin results only from jobs you trust
+
+With the experimental [`NX_PLUGIN_CACHE=true`](/docs/reference/environment-variables), Nx stores plugin results in
+a `plugin-cache` database in `~/.nx/<id>/databases`.
+Those results include the commands your targets run, and Nx accepts them from any machine without a warning.
+Anyone who can change that file can run commands wherever you restore it.
+
+If your CI saves and restores `~/.nx`, don't let a trusted job, such as one that builds `main` or deploys,
+restore a copy that a pull request job could write.
+
 ### Configure end to end encryption
 
 Nx Cloud guarantees your cache entries will remain immutable.
