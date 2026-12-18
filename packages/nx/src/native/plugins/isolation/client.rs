@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
 use tokio::sync::{oneshot, watch};
+use tokio::task::JoinHandle;
 use tracing::debug;
 
 use super::error::{Failure, IsolatedPluginClientError, WorkerExit};
@@ -106,6 +107,15 @@ struct Inner {
     next_tx: AtomicU64,
     turns: Turns,
     released: AtomicBool,
+}
+
+/// One of the requests counted in `Inner::pending`.
+struct PendingRequest<'a>(&'a AtomicUsize);
+
+impl Drop for PendingRequest<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 #[derive(Clone)]
@@ -278,28 +288,42 @@ impl IsolatedPluginClient {
         &self,
         hook: PluginHook,
         request: PluginWorkerRequest,
-        mut turn: Turn,
+        turn: Turn,
     ) -> Result<Option<HookOutcome>, Failure> {
-        self.ensure_alive().await?;
-        turn.wait().await;
-        let offered = lock(&self.inner.offered).contains(&hook);
-        let result = if offered {
-            let sent = request.kind();
-            match self.send_request(request, true, Some(turn)).await {
-                Ok((kind, answer)) => expect_result(sent, &kind)
-                    .and_then(|()| self.hook_outcome(sent, answer))
-                    .map(Some),
-                Err(failure) => Err(failure),
-            }
-        } else {
-            Ok(None)
-        };
+        let pending = self.hold_worker();
+        let result = self.answer_hook(hook, request, turn).await;
+        drop(pending);
         // A released plugin still answers, then shuts its worker straight
         // back down.
         if self.inner.released.load(Ordering::SeqCst) {
             self.shutdown_if_inactive(hook);
         }
         result
+    }
+
+    async fn answer_hook(
+        &self,
+        hook: PluginHook,
+        request: PluginWorkerRequest,
+        mut turn: Turn,
+    ) -> Result<Option<HookOutcome>, Failure> {
+        self.ensure_alive().await?;
+        turn.wait().await;
+        if !lock(&self.inner.offered).contains(&hook) {
+            return Ok(None);
+        }
+        let sent = request.kind();
+        let (kind, answer) = self.send_request(request, Some(turn)).await?;
+        expect_result(sent, &kind)?;
+        self.hook_outcome(sent, answer).map(Some)
+    }
+
+    /// Keeps the worker from being shut down as inactive until dropped. Taken
+    /// before looking at whether the worker is alive, so it cannot stop in
+    /// between.
+    fn hold_worker(&self) -> PendingRequest<'_> {
+        self.inner.pending.fetch_add(1, Ordering::SeqCst);
+        PendingRequest(&self.inner.pending)
     }
 
     /// Restarts a stopped worker. Concurrent callers share one restart, and a
@@ -342,13 +366,14 @@ impl IsolatedPluginClient {
         if let Some(connecting) = self.inner.worker.starting() {
             connecting.await?;
         }
+        let _pending = self.hold_worker();
         if !self.alive() {
             return Ok(());
         }
         let request = PluginWorkerRequest::SetWorkerEnv {
             payload: with_message_pack_env(env),
         };
-        let (kind, answer) = self.send_request(request, true, None).await?;
+        let (kind, answer) = self.send_request(request, None).await?;
         expect_result("setWorkerEnv", &kind)?;
         self.hook_outcome("setWorkerEnv", answer).map(drop)
     }
@@ -396,7 +421,7 @@ impl IsolatedPluginClient {
     /// worker still starting is left to the hook call waiting for it.
     pub fn shutdown(&self) {
         self.inner.shutdown_timer.cancel();
-        if let Some(worker) = self.inner.worker.take() {
+        if let Some(worker) = self.inner.worker.take_if(|| true) {
             worker.close();
         }
     }
@@ -421,18 +446,20 @@ impl IsolatedPluginClient {
 
     fn shutdown_if_inactive(&self, hook: PluginHook) {
         let name = self.name();
-        let pending = self.inner.pending.load(Ordering::SeqCst);
-        if pending > 0 {
+        let pending = || self.inner.pending.load(Ordering::SeqCst);
+        if let Some(worker) = self.inner.worker.take_if(|| pending() == 0) {
             debug!(
-                "[isolated-plugin] worker for \"{name}\" has {pending} pending request(s), not shutting down yet"
+                "[isolated-plugin] shutting down worker for \"{name}\" after {}",
+                hook.name()
             );
-            return;
+            self.inner.shutdown_timer.cancel();
+            worker.close();
+        } else if pending() > 0 {
+            debug!(
+                "[isolated-plugin] worker for \"{name}\" has {} pending request(s), not shutting down yet",
+                pending()
+            );
         }
-        debug!(
-            "[isolated-plugin] shutting down worker for \"{name}\" after {}",
-            hook.name()
-        );
-        self.shutdown();
     }
 
     async fn spawn_and_connect(&self) -> Result<PluginWorkerLoadResult, Failure> {
@@ -472,8 +499,8 @@ impl IsolatedPluginClient {
         let (reader, writer) = connection.into_halves();
         worker.attach(writer);
         self.inner.worker.install(worker.clone());
-        self.read_frames(reader, &worker);
-        self.on_exit(exited, &worker);
+        let reading = self.read_frames(reader, &worker);
+        self.on_exit(exited, reading, &worker);
 
         let loaded = self.load_plugin(name).await;
         if loaded.is_ok() {
@@ -496,7 +523,7 @@ impl IsolatedPluginClient {
                 should_register_ts_transpiler: self.inner.options.should_register_ts_transpiler,
             },
         };
-        let (kind, answer) = self.send_request(request, false, None).await?;
+        let (kind, answer) = self.send_request(request, None).await?;
         expect_result("load", &kind)?;
         let Answer::Frame(frame) = answer else {
             return Err(
@@ -573,7 +600,7 @@ impl IsolatedPluginClient {
         });
     }
 
-    fn read_frames(&self, mut reader: BufReader<RecvHalf>, worker: &Arc<Worker>) {
+    fn read_frames(&self, mut reader: BufReader<RecvHalf>, worker: &Arc<Worker>) -> JoinHandle<()> {
         let client = self.clone();
         let worker_ref = Arc::downgrade(worker);
         let max = self.inner.options.max_message_size;
@@ -600,6 +627,7 @@ impl IsolatedPluginClient {
             }
         });
         worker.set_reader(task.abort_handle());
+        task
     }
 
     fn on_frame(&self, worker: &Worker, frame: Vec<u8>) {
@@ -631,7 +659,12 @@ impl IsolatedPluginClient {
         }
     }
 
-    fn on_exit(&self, mut exited: watch::Receiver<Option<WorkerExit>>, worker: &Arc<Worker>) {
+    fn on_exit(
+        &self,
+        mut exited: watch::Receiver<Option<WorkerExit>>,
+        reading: JoinHandle<()>,
+        worker: &Arc<Worker>,
+    ) {
         let client = self.clone();
         let worker = worker.clone();
         tokio::spawn(async move {
@@ -639,6 +672,9 @@ impl IsolatedPluginClient {
                 return;
             };
             if worker.is_closed() {
+                // It may have answered before it exited.
+                let _ = reading.await;
+                worker.fail_pending(IsolatedPluginClientError::NotConnected.into());
                 return;
             }
             client.inner.worker.mark_unusable(&worker);
@@ -658,13 +694,11 @@ impl IsolatedPluginClient {
         }
     }
 
-    /// Sends `request` and waits for its result. `counted` requests hold the
-    /// worker up: one is not shut down while they are pending. The request is
-    /// freed while the worker works, not after it answers, and so is `turn`.
+    /// Sends `request` and waits for its result. The request is freed while
+    /// the worker works, not after it answers, and so is `turn`.
     async fn send_request(
         &self,
         request: PluginWorkerRequest,
-        counted: bool,
         turn: Option<Turn>,
     ) -> Result<(String, Answer), Failure> {
         let kind = request.kind();
@@ -677,9 +711,6 @@ impl IsolatedPluginClient {
         let pid = worker.pid.map(|p| p.to_string()).unwrap_or_default();
         let n = self.inner.next_tx.fetch_add(1, Ordering::Relaxed);
         let tx = format!("{name}:{pid}:{kind}:{n}");
-        if counted {
-            self.inner.pending.fetch_add(1, Ordering::SeqCst);
-        }
         let receiver = worker.expect(tx.clone());
 
         let result = async {
@@ -700,9 +731,6 @@ impl IsolatedPluginClient {
         .await;
 
         worker.forget(&tx);
-        if counted {
-            self.inner.pending.fetch_sub(1, Ordering::SeqCst);
-        }
         result
     }
 
