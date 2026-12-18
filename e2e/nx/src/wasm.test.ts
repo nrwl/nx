@@ -106,21 +106,26 @@ setInterval(() => {}, 1000);`
   });
 });
 
-/** Puts the binding where publishing does: the local registry's nx ships without one. */
+/** Puts the binding and its loader where publishing does: the local registry's nx ships neither. */
 function installWasmBinding() {
   const nativeDir = join(
     realpathSync(tmpProjPath('node_modules/nx')),
     'dist/src/native'
   );
-  // The loader prefers a debug binding, and a stale one may be hard-linked
-  // into the package manager's store, so unlink both before copying.
-  for (const file of ['nx.wasm32-wasi.wasm', 'nx.wasm32-wasi.debug.wasm']) {
+  // The loader prefers a debug binding, and files may be hard-linked into the
+  // package manager's store, so unlink before copying.
+  rmSync(join(nativeDir, 'nx.wasm32-wasi.debug.wasm'), { force: true });
+  for (const file of [
+    'nx.wasi.cjs',
+    'wasi-worker.mjs',
+    'nx.wasm32-wasi.wasm',
+  ]) {
     rmSync(join(nativeDir, file), { force: true });
+    copyFileSync(
+      join(workspaceRoot, 'dist/nx-wasm-e2e', file),
+      join(nativeDir, file)
+    );
   }
-  copyFileSync(
-    join(workspaceRoot, 'dist/nx-wasm-e2e/nx.wasm32-wasi.wasm'),
-    join(nativeDir, 'nx.wasm32-wasi.wasm')
-  );
 }
 
 function runs() {
