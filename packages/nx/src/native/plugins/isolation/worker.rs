@@ -204,12 +204,13 @@ impl WorkerSlot {
         }
     }
 
-    /// Takes the worker, if no start is in flight. Dropping a start would let
-    /// the next hook call begin another, and one of the two workers would
-    /// never be closed.
-    pub fn take(&self) -> Option<Arc<Worker>> {
+    /// Takes the worker if `allowed` and no start is in flight. Dropping a
+    /// start would let the next hook call begin another, and one of the two
+    /// workers would never be closed. `allowed` runs under the slot's lock, so
+    /// a call that found the worker alive cannot lose it to a stale answer.
+    pub fn take_if(&self, allowed: impl FnOnce() -> bool) -> Option<Arc<Worker>> {
         let mut slot = lock(&self.0);
-        if !slot.alive && slot.connecting.is_some() {
+        if (!slot.alive && slot.connecting.is_some()) || !allowed() {
             return None;
         }
         slot.alive = false;
@@ -249,5 +250,18 @@ mod tests {
         slot.mark_unusable(&worker);
 
         assert!(slot.starting().is_some());
+    }
+
+    #[test]
+    fn a_worker_in_use_is_not_taken() {
+        let slot = WorkerSlot::default();
+        let worker = Arc::new(Worker::new(None));
+        slot.install(worker.clone());
+        slot.mark_loaded(&worker);
+
+        assert!(slot.take_if(|| false).is_none());
+        assert!(slot.alive());
+        assert!(slot.take_if(|| true).is_some());
+        assert!(!slot.alive());
     }
 }
