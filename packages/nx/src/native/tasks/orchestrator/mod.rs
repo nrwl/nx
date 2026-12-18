@@ -11,12 +11,14 @@ mod discrete;
 mod groups;
 mod hash_tasks;
 pub mod host;
+mod invocation_loops;
 mod launcher;
 mod life_cycle;
 mod napi;
 #[allow(clippy::module_inception)]
 mod orchestrator;
 pub mod output;
+mod processing;
 mod runs;
 mod schedule_oracle;
 mod state;
@@ -67,6 +69,7 @@ use host::{
     CachedTask, HashedTask, Host, HostCalls, PostRun, PrintedTask, RemoteCacheKind, StatusUpdate,
     TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,
 };
+use invocation_loops::InvocationLoops;
 pub use launcher::readiness::{
     LaunchCheck, ProbeVerdict, ProducerReadyWhen, ProducerWait, ReadyWait, ReadyWhenInputs,
     SharedCheck,
@@ -76,6 +79,7 @@ use launcher::{LaunchConfig, PlanSources, TaskLauncher, printable_command};
 use life_cycle::{CompositeLifeCycle, JsEnd, LifeCycle, Printed, TasksEnded};
 pub use orchestrator::*;
 use output::paint;
+use processing::TaskProcessor;
 use runs::{ContinuousEntry, ReadinessError, StopReason, TaskRuns};
 pub use schedule_oracle::StaticOracle;
 pub use state::*;

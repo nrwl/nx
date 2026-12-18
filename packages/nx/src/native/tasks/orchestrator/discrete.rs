@@ -73,7 +73,7 @@ impl Orchestrator {
         group_id: usize,
         is_last_task: bool,
     ) -> anyhow::Result<TaskResult> {
-        self.processed(task).await?;
+        self.processor.processed(task).await?;
         let id = self.id(task);
 
         let wait = self.wait_for_ready_dependencies(task).await;
@@ -128,7 +128,7 @@ impl Orchestrator {
         is_last_task: bool,
     ) -> anyhow::Result<TaskResult> {
         let id = self.id(task);
-        let invocation_loop = self.detect_task_invocation_loop(task);
+        let invocation_loop = self.invocations.detect(task);
         let url_env = self
             .continuous
             .ready_url_env(self.config.ready_producers.get(self.graph.id(task)));

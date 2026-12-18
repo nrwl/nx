@@ -1054,7 +1054,7 @@ fn a_caller_of_start_continuous_task_gets_a_server_run_here() {
         o.init().await.unwrap();
         let serve = o.task_idx("serve").unwrap();
         // As `runContinuousTasks` does first
-        o.process_tasks(&[serve]);
+        o.processor.process_tasks(&[serve]);
         o.start_continuous_task(serve, 0, js_handle(&host, "serve"))
             .await
             .unwrap();
@@ -1302,7 +1302,7 @@ fn a_server_s_check_reads_its_env_file_only_as_js_builds_it() {
     let start = block_on(async {
         o.init().await.unwrap();
         let serve = o.task_idx("serve").unwrap();
-        o.process_tasks(&[serve]);
+        o.processor.process_tasks(&[serve]);
         o.start_continuous_task(serve, 0, js_handle(&host, "serve"))
             .await
             .unwrap()

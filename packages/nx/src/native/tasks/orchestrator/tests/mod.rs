@@ -1650,7 +1650,7 @@ fn planned_fork(
     );
     block_on(async {
         o.init().await.unwrap();
-        o.load_task_envs(&[ix(0)]).await;
+        o.processor.load_task_envs(&[ix(0)]).await;
         // `plan_fork`: its TUI rows have no TUI handle
         let (hash, env) = (o.hash(ix(0)), HashMap::new());
         match o.launcher.plan_fork(ix(0), hash.as_deref(), &env).await {
@@ -2059,7 +2059,7 @@ fn run_handled_server(
         o.init().await.unwrap();
         let serve = o.task_idx("serve").unwrap();
         // As `runContinuousTasks` does first
-        o.process_tasks(&[serve]);
+        o.processor.process_tasks(&[serve]);
         o.start_continuous_task(serve, 0, js_handle(&host, "serve"))
             .await
             .unwrap();

@@ -1340,10 +1340,10 @@ fn a_task_whose_env_never_settles_is_never_scheduled() {
     block_on(async {
         o.init().await.unwrap();
         // As the continuous loop does, before any hash
-        o.process_tasks(&[ix(0), ix(1)]);
-        o.processed(ix(0)).await.unwrap();
+        o.processor.process_tasks(&[ix(0), ix(1)]);
+        o.processor.processed(ix(0)).await.unwrap();
         assert_eq!(
-            o.processed(ix(1)).await.unwrap_err().to_string(),
+            o.processor.processed(ix(1)).await.unwrap_err().to_string(),
             "Expanding AMP from its dotenv files never ends"
         );
     });
@@ -1369,9 +1369,9 @@ fn processing_hashes_a_task_with_no_hash_then_schedules_it() {
         );
         block_on(async {
             o.init().await.unwrap();
-            o.process_tasks(&[ix(0), ix(1)]);
-            let a = o.processed(ix(0)).await;
-            o.processed(ix(1)).await.unwrap();
+            o.processor.process_tasks(&[ix(0), ix(1)]);
+            let a = o.processor.processed(ix(0)).await;
+            o.processor.processed(ix(1)).await.unwrap();
             if failing {
                 assert!(a.unwrap_err().to_string().contains("hashTasks"));
             } else {
@@ -1412,18 +1412,18 @@ fn a_task_that_fails_to_hash_or_schedule_fails_only_itself() {
     );
     block_on(async {
         o.init().await.unwrap();
-        o.process_tasks(&[ix(0), ix(1), ix(2), ix(3)]);
-        o.processed(ix(0)).await.unwrap();
+        o.processor.process_tasks(&[ix(0), ix(1), ix(2), ix(3)]);
+        o.processor.processed(ix(0)).await.unwrap();
         assert_eq!(o.hash(ix(0)).as_deref(), Some("js-custom-ok"));
         assert_eq!(
-            o.processed(ix(1)).await.unwrap_err().to_string(),
+            o.processor.processed(ix(1)).await.unwrap_err().to_string(),
             "Hashing custom-bad failed"
         );
         assert_eq!(
-            o.processed(ix(2)).await.unwrap_err().to_string(),
+            o.processor.processed(ix(2)).await.unwrap_err().to_string(),
             "Scheduling schedule-bad failed"
         );
-        o.processed(ix(3)).await.unwrap();
+        o.processor.processed(ix(3)).await.unwrap();
     });
     // One pass hashes both, with no pass for each task alone
     let log = host.log.borrow();
@@ -1457,10 +1457,10 @@ fn a_task_that_fails_to_hash_in_rust_fails_only_itself() {
     );
     block_on(async {
         o.init().await.unwrap();
-        o.process_tasks(&[ix(0), ix(1)]);
-        o.processed(ix(0)).await.unwrap();
+        o.processor.process_tasks(&[ix(0), ix(1)]);
+        o.processor.processed(ix(0)).await.unwrap();
         assert_eq!(
-            o.processed(ix(1)).await.unwrap_err().to_string(),
+            o.processor.processed(ix(1)).await.unwrap_err().to_string(),
             "Hashing unhashed-bad failed"
         );
     });
@@ -1665,10 +1665,10 @@ fn a_hashed_task_hashes_in_rust_again_only_when_asked_to() {
     );
     block_on(async {
         o.init().await.unwrap();
-        o.hash_tasks(&[ix(0)], false).await.unwrap();
-        o.hash_tasks(&[ix(0)], false).await.unwrap();
+        o.processor.hash_tasks(&[ix(0)], false).await.unwrap();
+        o.processor.hash_tasks(&[ix(0)], false).await.unwrap();
         // As after a batch, once its dependencies' outputs are on disk
-        o.hash_tasks(&[ix(0)], true).await.unwrap();
+        o.processor.hash_tasks(&[ix(0)], true).await.unwrap();
     });
     let hashed = host
         .log

@@ -455,7 +455,11 @@ impl Orchestrator {
         let to_query: Vec<TaskIdx> = tasks
             .iter()
             .copied()
-            .filter(|&t| self.hashes.hash_is(t, |h| !self.cache_state.missed(h)))
+            .filter(|&t| {
+                self.processor
+                    .hashes
+                    .hash_is(t, |h| !self.cache_state.missed(h))
+            })
             .collect();
         if to_query.is_empty() {
             return Ok(vec![]);
@@ -531,7 +535,11 @@ impl Orchestrator {
                         .iter()
                         .map(|&i| TaskOutputs {
                             outputs: self.graph[hits[i].0].outputs.clone(),
-                            hash: self.hashes.get(hits[i].0).expect("a hit has a hash"),
+                            hash: self
+                                .processor
+                                .hashes
+                                .get(hits[i].0)
+                                .expect("a hit has a hash"),
                             files: None,
                         })
                         .collect()
@@ -607,7 +615,9 @@ impl Orchestrator {
                 .copied()
                 .filter(|&t| {
                     let task = &self.graph[t];
-                    self.hashes.hash_is(t, |h| !self.cache_state.missed(h))
+                    self.processor
+                        .hashes
+                        .hash_is(t, |h| !self.cache_state.missed(h))
                         && !task.is_continuous()
                         && task.cache
                 })
@@ -642,7 +652,7 @@ impl Orchestrator {
             return Ok(vec![]);
         }
         // One that failed to process fails in its own worker
-        let processed = join_all(cacheable.iter().map(|&t| self.processed(t))).await;
+        let processed = join_all(cacheable.iter().map(|&t| self.processor.processed(t))).await;
         let cacheable: Vec<TaskIdx> = cacheable
             .into_iter()
             .zip(processed)
@@ -658,7 +668,7 @@ impl Orchestrator {
         let unprocessed: Vec<TaskIdx> = hits
             .iter()
             .map(|(t, _)| *t)
-            .filter(|&t| !self.hashes.is_processed(t))
+            .filter(|&t| !self.processor.hashes.is_processed(t))
             .collect();
         let results = self
             .finalize_cache_hits(hits, Some((group_id, &unprocessed)))
@@ -894,7 +904,8 @@ impl Orchestrator {
             for r in results {
                 let t = self.graph.idx(&r.task_id).expect("result of a graph task");
                 // A task that failed before it was hashed has no path to write to
-                let (Some(output), Some(hash)) = (&r.terminal_output, self.hashes.get(t)) else {
+                let (Some(output), Some(hash)) = (&r.terminal_output, self.processor.hashes.get(t))
+                else {
                     continue;
                 };
                 if r.status == TaskStatus::Skipped
