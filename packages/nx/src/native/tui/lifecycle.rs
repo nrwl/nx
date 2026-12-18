@@ -6,13 +6,15 @@ use std::sync::Arc;
 use tracing::{debug, trace};
 
 #[cfg(not(test))]
-use napi::threadsafe_function::ThreadsafeFunction;
+use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 #[cfg(not(test))]
 use napi::{Status, bindgen_prelude::Unknown};
 
 #[cfg(not(test))]
 use crate::native::ide::nx_console::messaging::NxConsoleMessageConnection;
-use crate::native::pseudo_terminal::pseudo_terminal::{MasterArc, ParserArc, WriterArc};
+use crate::native::pseudo_terminal::pseudo_terminal::{
+    MasterArc, ParserArc, PtyHandles, WriterArc,
+};
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 use crate::native::tasks::types::{Task, TaskGraph, TaskResult};
 
@@ -97,7 +99,8 @@ pub enum BatchStatus {
 /// A docs link rendered as an OSC 8 hyperlink. Both fields come from TS so the
 /// popup never hardcodes a URL.
 #[napi(object)]
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Link {
     pub text: String,
     pub href: String,
@@ -106,7 +109,8 @@ pub struct Link {
 /// Cache hits vs total; present only when there was a cache outcome. A bypassed
 /// cache is signalled separately by `cache_skipped`.
 #[napi(object)]
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CacheStat {
     pub hits: u32,
     pub total: u32,
@@ -115,7 +119,8 @@ pub struct CacheStat {
 /// Structured run report shown in the exit-countdown popup. The TUI builds the
 /// visual from these numbers rather than receiving a pre-formatted string.
 #[napi(object)]
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PerformanceSummaryPayload {
     pub run_duration_ms: f64,
     pub critical_path_ms: f64,
@@ -336,9 +341,32 @@ fn prime_env_caches() {
 pub struct AppLifeCycle {
     app: SharedAppInstance,
     workspace_root: Arc<String>,
+    /// The native orchestrator's summary, which hears what the TUI shows
+    summary: Option<crate::native::tasks::orchestrator::output::tui_summary::SummaryStatuses>,
+}
+
+impl std::fmt::Debug for AppLifeCycle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppLifeCycle").finish_non_exhaustive()
+    }
 }
 
 impl AppLifeCycle {
+    pub(crate) fn with_summary(
+        mut self,
+        summary: Option<crate::native::tasks::orchestrator::output::tui_summary::SummaryStatuses>,
+    ) -> Self {
+        self.summary = summary;
+        self
+    }
+
+    /// What hears a pty's output, which reaches the TUI on its own
+    pub(crate) fn summary(
+        &self,
+    ) -> Option<crate::native::tasks::orchestrator::output::tui_summary::SummaryStatuses> {
+        self.summary.clone()
+    }
+
     /// Execute a closure with access to the current TUI app
     ///
     /// This handles the double-lock pattern cleanly:
@@ -349,6 +377,43 @@ impl AppLifeCycle {
         let app_instance = self.app.lock();
         let mut guard = app_instance.lock();
         f(&mut *guard)
+    }
+
+    // The hooks the native orchestrator calls on the TUI it made
+
+    pub(crate) fn start_command_from_rust(&self, thread_count: Option<u32>) {
+        self.with_app(|app| app.start_command(thread_count));
+    }
+
+    pub(crate) fn start_tasks_from_rust(&self, tasks: Vec<Task>) {
+        self.with_app(|app| app.start_tasks(tasks));
+    }
+
+    pub(crate) fn print_task_terminal_output_from_rust(&self, task_id: String, output: String) {
+        self.with_app(|app| app.print_task_terminal_output(task_id, output));
+    }
+
+    pub(crate) fn end_tasks_from_rust(&self, task_results: Vec<TaskResult>) {
+        self.with_app(|app| app.end_tasks(task_results));
+    }
+
+    pub(crate) fn end_command_from_rust(&self, summary: Option<PerformanceSummaryPayload>) {
+        self.end_command_now(summary);
+    }
+
+    /// What a forced shutdown from the TUI calls, in place of JS's callback
+    #[cfg(not(test))]
+    pub(crate) fn on_forced_shutdown(&self, callback: impl Fn() + Send + Sync + 'static) {
+        self.with_app(|app| app.set_forced_shutdown_callback(Box::new(callback)));
+    }
+
+    fn end_command_now(&self, summary: Option<PerformanceSummaryPayload>) {
+        self.with_app(|app| {
+            if let Some(summary) = summary {
+                app.set_exit_summary(summary);
+            }
+            app.end_command();
+        });
     }
 }
 
@@ -409,6 +474,7 @@ impl AppLifeCycle {
         Self {
             app,
             workspace_root: Arc::new(workspace_root),
+            summary: None,
         }
     }
 
@@ -450,12 +516,7 @@ impl AppLifeCycle {
 
     #[napi(async_runtime)]
     pub fn end_command(&self, summary: Option<PerformanceSummaryPayload>) -> napi::Result<()> {
-        self.with_app(|app| {
-            if let Some(summary) = summary {
-                app.set_exit_summary(summary);
-            }
-            app.end_command();
-        });
+        self.end_command_now(summary);
         Ok(())
     }
 
@@ -468,6 +529,14 @@ impl AppLifeCycle {
         &self,
         done_callback: ThreadsafeFunction<(), Unknown<'static>, (), Status, false>,
     ) -> napi::Result<()> {
+        self.start(Box::new(move || {
+            done_callback.call((), ThreadsafeFunctionCallMode::Blocking);
+        }))
+    }
+
+    /// Draws the TUI until it closes, then calls `done_callback`
+    #[cfg(not(test))]
+    pub(crate) fn start(&self, done_callback: super::tui_state::DoneCallback) -> napi::Result<()> {
         debug!("AppLifeCycle::__init called");
 
         // Always start in FullScreen mode
@@ -695,16 +764,31 @@ impl AppLifeCycle {
         self.with_app(|app| app.register_running_interactive_task(task_id, &**pty_handles));
     }
 
+    pub(crate) fn register_running_pty_task(&self, task_id: String, pty_handles: &PtyHandles) {
+        self.with_app(|app| app.register_running_interactive_task(task_id, pty_handles));
+    }
+
     #[napi]
     pub fn register_running_task_with_empty_parser(&self, task_id: String) {
+        self.register_running_plain_task(task_id);
+    }
+
+    pub(crate) fn register_running_plain_task(&self, task_id: String) {
         self.with_app(|app| app.register_running_non_interactive_task(task_id));
+    }
+
+    pub(crate) fn append_plain_task_output(&self, task_id: String, output: String) {
+        if let Some(summary) = &self.summary {
+            summary.output(&task_id, &output);
+        }
+        self.with_app(|app| app.append_task_output(task_id, output));
     }
 
     #[napi]
     pub fn append_task_output(&self, task_id: String, output: String, is_pty_output: bool) {
         // If its from a pty, we already have it in the parser, so we don't need to append it again
         if !is_pty_output {
-            self.with_app(|app| app.append_task_output(task_id, output));
+            self.append_plain_task_output(task_id, output);
         }
     }
 
@@ -731,7 +815,10 @@ impl AppLifeCycle {
         &self,
         forced_shutdown_callback: ThreadsafeFunction<(), Unknown<'static>, (), Status, false>,
     ) -> napi::Result<()> {
-        self.with_app(|app| app.set_forced_shutdown_callback(forced_shutdown_callback));
+        let callback = move || {
+            forced_shutdown_callback.call((), ThreadsafeFunctionCallMode::Blocking);
+        };
+        self.with_app(|app| app.set_forced_shutdown_callback(Box::new(callback)));
         Ok(())
     }
 

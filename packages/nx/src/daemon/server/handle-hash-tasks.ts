@@ -60,6 +60,26 @@ export async function handleHashTasks(
   };
 }
 
+export async function handleHashTasksSettled(
+  payload: HashTasksPayload
+): Promise<HandlerResult<DaemonResponseOf<'HASH_TASKS_SETTLED'>>> {
+  const hasher = await getHasher(payload.runnerOptions);
+  const response = await hasher.hashTasksSettled(
+    payload.tasks,
+    payload.taskGraph,
+    expandTaskEnvs(payload.taskEnvs),
+    payload.cwd,
+    payload.collectInputs,
+    getUltracacheConfigurationsForVersion(
+      payload.ultracacheConfigurationsVersion
+    )
+  );
+  return {
+    response,
+    description: 'handleHashTasksSettled',
+  };
+}
+
 export async function handleHashTasksUpfront(
   payload: HashTasksPayload
 ): Promise<HandlerResult<DaemonResponseOf<'HASH_TASKS_UPFRONT'>>> {

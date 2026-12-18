@@ -1,66 +1,74 @@
 import type { ProjectGraph } from '../config/project-graph';
+import { transferProjectGraph } from './index';
+import { toRustProjectGraph } from './transform-objects';
 
-const transfer = vi.hoisted(() => vi.fn((graph) => ({ graph })));
-vi.mock('./index', () => ({ transferProjectGraph: transfer }));
-import { transformProjectGraphForLocators } from './transform-objects';
-
-describe('transformProjectGraphForLocators', () => {
-  const graph = (): ProjectGraph =>
+describe('toRustProjectGraph', () => {
+  const withServe = (serve: Record<string, unknown>) =>
     ({
       nodes: {
         app: {
           name: 'app',
           type: 'app',
+          data: { root: 'app', targets: { serve } },
+        },
+      },
+      dependencies: {},
+      externalNodes: {},
+    }) as unknown as ProjectGraph;
+
+  it('should copy only the readyWhen keys the graph validated', () => {
+    const readyWhen = {
+      url: 'http://localhost',
+      host: NaN,
+      extra: () => {},
+    };
+    const copied = (continuous: unknown) =>
+      toRustProjectGraph(withServe({ continuous, readyWhen }), '/root').nodes
+        .app.targets.serve.readyWhen;
+
+    expect(copied(true)).toEqual({ url: 'http://localhost' });
+    expect(copied('true')).toBeUndefined();
+    expect(copied(undefined)).toBeUndefined();
+    expect(
+      toRustProjectGraph(
+        withServe({ continuous: true, readyWhen: { port: 1, host: 'h' } }),
+        '/root'
+      ).nodes.app.targets.serve.readyWhen
+    ).toEqual({ port: 1, host: 'h' });
+  });
+
+  it('should keep only the string arrays of targetGroups', () => {
+    const graph = {
+      nodes: {
+        app: {
+          name: 'app',
+          type: 'app',
           data: {
-            root: 'apps/app',
-            namedInputs: { production: ['default'] },
-            targets: {
-              build: {
-                executor: 'x:y',
-                inputs: ['production'],
-                outputs: ['{projectRoot}/dist'],
-                options: { a: 1 },
-                configurations: { prod: { b: 2 } },
-              },
+            root: 'app',
+            targets: {},
+            metadata: {
+              targetGroups: { a: 'e2e', b: [1, 'e2e-ci'], c: ['e2e'] },
             },
           },
         },
       },
-      externalNodes: {
-        'npm:react': {
-          name: 'npm:react',
-          type: 'npm',
-          data: { packageName: 'react', version: '18.0.0' },
-        },
-      },
-      dependencies: {
-        app: [{ source: 'app', target: 'npm:react', type: 'static' }],
-      },
-    }) as unknown as ProjectGraph;
-
-  beforeEach(() => transfer.mockClear());
-
-  // The locators read roots and the filesets targets hash, nothing else.
-  it('copies only project roots, named inputs and target inputs', () => {
-    transformProjectGraphForLocators(graph());
-    expect(transfer).toHaveBeenCalledWith({
-      nodes: {
-        app: {
-          root: 'apps/app',
-          namedInputs: { production: ['default'] },
-          targets: { build: { inputs: ['production'] } },
-        },
-      },
-      externalNodes: {},
       dependencies: {},
-    });
+      externalNodes: {},
+    } as unknown as ProjectGraph;
+
+    const rust = toRustProjectGraph(graph, '/root');
+
+    expect(rust.nodes.app.targetGroups).toEqual([['e2e-ci'], ['e2e']]);
+    expect(() => transferProjectGraph(rust)).not.toThrow();
   });
 
-  it('copies each graph once', () => {
-    const g = graph();
-    expect(transformProjectGraphForLocators(g)).toBe(
-      transformProjectGraphForLocators(g)
+  it('should drop a defaultConfiguration that is not a string', () => {
+    const rust = toRustProjectGraph(
+      withServe({ executor: 'nx:noop', defaultConfiguration: true }),
+      '/root'
     );
-    expect(transfer).toHaveBeenCalledTimes(1);
+
+    expect(rust.nodes.app.targets.serve.defaultConfiguration).toBeUndefined();
+    expect(() => transferProjectGraph(rust)).not.toThrow();
   });
 });

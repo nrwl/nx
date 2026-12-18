@@ -16,10 +16,14 @@ import {
 } from '../tokens';
 import { getExecutorForTask } from '../utils';
 import { formatDuration } from '../../native';
+import {
+  getReadyWhenShapeErrors,
+  isPositiveInteger,
+  MAX_DURATION,
+  PROBE_KEYS,
+} from './ready-when-shape';
 
 export const DEFAULT_READY_TIMEOUT = 600_000;
-// Node timers take at most a signed 32-bit count of milliseconds
-const MAX_DURATION = 2_147_483_647;
 
 // No interval means the probe's own default applies. A command's env is set
 // only by getReadyWhen, which knows the env the producer runs with.
@@ -51,8 +55,6 @@ export interface ReadyWhenWait {
   timeout: number;
   description: string;
 }
-
-const PROBE_KEYS = ['url', 'port', 'command', 'logMatches', 'signal'] as const;
 
 class EnvUnknownHere extends Error {}
 
@@ -104,8 +106,9 @@ function resolveReadyWhen(
       `Task "${taskId}" has an invalid "readyWhen": ${reason}.`
     );
 
-  if (typeof readyWhen !== 'object' || readyWhen === null) {
-    throw invalid('expected an object');
+  const [shapeError] = getReadyWhenShapeErrors(readyWhen);
+  if (shapeError) {
+    throw invalid(shapeError);
   }
 
   const config = readyWhen as unknown as Record<string, unknown>;
@@ -174,21 +177,10 @@ function resolveReadyWhen(
     return value;
   };
   const present = PROBE_KEYS.filter((key) => config[key] != null);
-  if (present.length !== 1) {
-    throw invalid(
-      `expected exactly one of ${PROBE_KEYS.map((k) => `"${k}"`).join(', ')}`
-    );
-  }
-  const timeout = config.timeout ?? DEFAULT_READY_TIMEOUT;
-  if (!isDuration(timeout)) {
-    throw invalid(`"timeout" must be an integer from 1 to ${MAX_DURATION}`);
-  }
+  const timeout = (config.timeout ?? DEFAULT_READY_TIMEOUT) as number;
   const shared: { timeout: number; interval?: number } = { timeout };
   if (config.interval != null) {
-    if (!isDuration(config.interval)) {
-      throw invalid(`"interval" must be an integer from 1 to ${MAX_DURATION}`);
-    }
-    shared.interval = config.interval;
+    shared.interval = config.interval as number;
   }
 
   switch (present[0]) {
@@ -260,15 +252,8 @@ function resolveReadyWhen(
       }
       return { kind: 'logMatches', logMatches, ...shared };
     }
-    case 'signal': {
-      if (config.signal !== true) {
-        throw invalid('"signal" must be true');
-      }
-      if (config.interval != null) {
-        throw invalid('"interval" is not used by "signal"');
-      }
+    case 'signal':
       return { kind: 'signal', timeout };
-    }
   }
 }
 
@@ -531,14 +516,6 @@ export function getReadyDependencies(
     }
   }
   return readyDependencies;
-}
-
-function isPositiveInteger(value: unknown): value is number {
-  return Number.isInteger(value) && (value as number) > 0;
-}
-
-function isDuration(value: unknown): value is number {
-  return isPositiveInteger(value) && value <= MAX_DURATION;
 }
 
 function isHttpUrl(value: string): boolean {

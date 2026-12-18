@@ -68,7 +68,11 @@ import {
   handleMultiGlob,
 } from './handle-glob';
 import { handleHashGlob, handleHashMultiGlob } from './handle-hash-glob';
-import { handleHashTasks, handleHashTasksUpfront } from './handle-hash-tasks';
+import {
+  handleHashTasks,
+  handleHashTasksSettled,
+  handleHashTasksUpfront,
+} from './handle-hash-tasks';
 import {
   handleGetNxConsoleStatus,
   handleSetNxConsolePreferenceAndInstall,
@@ -271,6 +275,13 @@ export async function handleMessage(socket: Socket, data: Buffer) {
     );
   } else if (isDaemonRequest(payload, 'HASH_TASKS')) {
     return handleRequest(socket, payload, () => handleHashTasks(payload), mode);
+  } else if (isDaemonRequest(payload, 'HASH_TASKS_SETTLED')) {
+    return handleRequest(
+      socket,
+      payload,
+      () => handleHashTasksSettled(payload),
+      mode
+    );
   } else if (isDaemonRequest(payload, 'HASH_TASKS_UPFRONT')) {
     return handleRequest(
       socket,

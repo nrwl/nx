@@ -9,6 +9,7 @@ import {
   killProcessTree,
   killProcessTreeGraceful,
   LogMatcher,
+  registerTaskProcessStart,
 } from '../../native';
 import {
   createPseudoTerminal,
@@ -22,7 +23,6 @@ import {
 } from '../../tasks-runner/task-env';
 import { readEnv } from '../../tasks-runner/tokens';
 import type { Task } from '../../config/task-graph';
-import { registerTaskProcessStart } from '../../tasks-runner/task-io-service';
 import { hasExited, whenStdioClosed } from '../../utils/child-process';
 import { signalToCode } from '../../utils/exit-codes';
 import { output as cliOutput } from '../../utils/output';

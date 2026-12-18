@@ -12,14 +12,18 @@
   "targets": {
     "check-native-wasm": {
       "cache": true,
-      "inputs": ["native", "{workspaceRoot}/scripts/check-wasm-target.sh"],
+      "inputs": [
+        "native",
+        "^native",
+        "{workspaceRoot}/scripts/check-wasm-target.sh"
+      ],
       "outputs": [],
       "parallelism": false,
       "command": "./scripts/check-wasm-target.sh"
     },
     "build-native-wasm": {
       "cache": true,
-      "inputs": ["native", { "env": "CARGO_PROFILE_RELEASE_LTO" }],
+      "inputs": ["native", "^native", { "env": "CARGO_PROFILE_RELEASE_LTO" }],
       "outputs": [
         "{projectRoot}/src/native/*.wasm",
         "{projectRoot}/src/native/!(index|browser).js",
@@ -118,7 +122,7 @@
     "format-native": {
       "command": "cargo fmt",
       "cache": true,
-      "inputs": ["native"],
+      "inputs": ["native", "^native"],
       "options": {
         "cwd": "{projectRoot}/src/native",
         "args": ["--all", "--check"]
@@ -135,7 +139,7 @@
     "lint-native": {
       "command": "cargo clippy",
       "cache": true,
-      "inputs": ["native"],
+      "inputs": ["native", "^native"],
       "options": {
         "cwd": "{projectRoot}/src/native",
         "args": ["--frozen"]
