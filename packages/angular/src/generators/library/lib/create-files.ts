@@ -8,10 +8,9 @@ import {
 } from '@nx/devkit';
 import { getRootTsConfigFileName } from '@nx/js';
 import { getProjectSourceRoot } from '@nx/js/internal';
-import { parse } from 'semver';
 import { UnitTestRunner } from '../../../utils/test-runners';
 import type { AngularProjectConfiguration } from '../../../utils/types';
-import { getInstalledAngularVersion } from '../../utils/version-utils';
+import { getAngularPeerDependencyRange } from '../../utils/version-utils';
 import type { NormalizedSchema } from './normalized-schema';
 
 export function createFiles(
@@ -28,12 +27,7 @@ export function createFiles(
         options.libraryOptions.fileName
       );
 
-  const version = getInstalledAngularVersion(tree);
-  const parsedVersion = parse(version);
-  if (!parsedVersion) {
-    throw new TypeError(`Invalid Version: ${version}`);
-  }
-  const { major, minor } = parsedVersion;
+  const angularPeerDepVersion = getAngularPeerDependencyRange(tree);
 
   const componentType = options.componentOptions.type
     ? names(options.componentOptions.type).className
@@ -55,12 +49,13 @@ export function createFiles(
     unitTesting: options.libraryOptions.unitTestRunner !== UnitTestRunner.None,
     rootTsConfig: joinPathFragments(rootOffset, rootTsConfigFileName),
     skipModule: options.libraryOptions.skipModule,
+    standalone: options.libraryOptions.standalone,
     projectRoot: options.libraryOptions.projectRoot,
     routing: options.libraryOptions.routing,
     pathToComponent,
     importPath: options.libraryOptions.importPath,
     rootOffset,
-    angularPeerDepVersion: `^${major}.${minor}.0`,
+    angularPeerDepVersion,
     componentType,
     componentFileSuffix,
     moduleTypeSeparator: options.libraryOptions.moduleTypeSeparator,

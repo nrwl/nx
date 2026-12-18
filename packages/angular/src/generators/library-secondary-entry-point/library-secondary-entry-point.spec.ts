@@ -11,7 +11,7 @@ import {
   updateNxJson,
   writeJson,
 } from '@nx/devkit';
-import { TempFs } from '@nx/devkit/internal-testing-utils';
+import { TempFs, withPnpm } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { symlinkSync } from 'node:fs';
 import { join } from 'node:path';
@@ -97,6 +97,82 @@ describe('librarySecondaryEntryPoint generator', () => {
     expect(
       tree.read('libs/lib1/testing/src/index.ts', 'utf-8')
     ).toMatchSnapshot();
+  });
+
+  it.each([
+    {
+      scenario: 'add @angular/common for the generated module',
+      skipModule: false,
+      peerDependencies: { '@angular/core': '^22.3.0' },
+      expected: { '@angular/common': '^22.3.0', '@angular/core': '^22.3.0' },
+    },
+    {
+      scenario: 'not add @angular/common without a module',
+      skipModule: true,
+      peerDependencies: { '@angular/core': '^22.3.0' },
+      expected: { '@angular/core': '^22.3.0' },
+    },
+    {
+      scenario: 'add @angular/common with the declared @angular/core range',
+      skipModule: false,
+      peerDependencies: { '@angular/core': '>=21' },
+      expected: { '@angular/common': '>=21', '@angular/core': '>=21' },
+    },
+    {
+      scenario: 'add @angular/common with the range of a named catalog',
+      skipModule: false,
+      peerDependencies: { '@angular/core': 'catalog:angular21' },
+      expected: {
+        '@angular/common': '^21.0.0',
+        '@angular/core': 'catalog:angular21',
+      },
+    },
+    {
+      scenario:
+        'add @angular/common with the workspace range when @angular/core does not resolve to a range',
+      skipModule: false,
+      peerDependencies: { '@angular/core': 'workspace:*' },
+      expected: {
+        '@angular/common': '^22.3.0',
+        '@angular/core': 'workspace:*',
+      },
+    },
+    {
+      scenario: 'keep the declared @angular/common range',
+      skipModule: false,
+      peerDependencies: { '@angular/common': '>=21', '@angular/core': '>=21' },
+      expected: { '@angular/common': '>=21', '@angular/core': '>=21' },
+    },
+  ])('should $scenario', async ({ skipModule, peerDependencies, expected }) => {
+    updateJson(tree, 'package.json', (json) => ({
+      ...json,
+      dependencies: { ...json.dependencies, '@angular/core': '~22.3.1' },
+    }));
+    addProjectConfiguration(tree, 'lib1', {
+      root: 'libs/lib1',
+      projectType: 'library',
+    });
+    writeJson(tree, 'libs/lib1/package.json', {
+      name: '@my-org/lib1',
+      peerDependencies,
+    });
+    tree.write(
+      'pnpm-workspace.yaml',
+      `catalogs:\n  angular21:\n    '@angular/core': ^21.0.0\n`
+    );
+
+    await withPnpm(tree, '11.2.2', () =>
+      librarySecondaryEntryPointGenerator(tree, {
+        name: 'testing',
+        library: 'lib1',
+        skipModule,
+        skipFormat: true,
+      })
+    );
+
+    expect(
+      readJson(tree, 'libs/lib1/package.json').peerDependencies
+    ).toStrictEqual(expected);
   });
 
   it('should generate the module file respecting the "typeSeparator" generator default', async () => {
