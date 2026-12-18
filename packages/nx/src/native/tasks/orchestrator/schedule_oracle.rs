@@ -8,6 +8,7 @@ pub struct StaticOracle<'a> {
     /// Readiness of a producer outside the task graph
     pub readiness_elsewhere: &'a dyn Fn(&str) -> Option<TaskReadiness>,
     pub holds: &'a mut Vec<String>,
+    pub outside_holds: &'a mut Vec<String>,
 }
 
 impl StaticOracle<'_> {
@@ -44,6 +45,11 @@ impl ScheduleOracle for StaticOracle<'_> {
 
     fn on_readiness_hold(&mut self, producer_id: &str) -> anyhow::Result<()> {
         self.holds.push(producer_id.to_string());
+        Ok(())
+    }
+
+    fn on_outside_hold(&mut self, producer_id: &str) -> anyhow::Result<()> {
+        self.outside_holds.push(producer_id.to_string());
         Ok(())
     }
 }

@@ -1982,3 +1982,75 @@ fn a_handle_hears_its_exit_even_when_its_output_cannot_be_kept() {
     let [exit] = handle_exits(&host).try_into().unwrap();
     assert_eq!(exit["code"], 0);
 }
+
+/// Pending for as many reads as it holds, then ready
+struct ReadyAfter(Cell<usize>);
+
+impl TaskRows for ReadyAfter {
+    fn running(&self, _: &[String]) -> anyhow::Result<Vec<String>> {
+        Ok(vec![])
+    }
+    fn claim(&self, _: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn release(&self, _: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn readiness(&self, _: &str) -> anyhow::Result<Option<TaskReadiness>> {
+        let left = self.0.get();
+        self.0.set(left.saturating_sub(1));
+        Ok(Some(if left == 0 {
+            TaskReadiness::Ready
+        } else {
+            TaskReadiness::Pending
+        }))
+    }
+    fn publish(&self, _: &str, _: TaskReadiness, _: Option<&str>) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn ready_url(&self, _: &str) -> anyhow::Result<Option<String>> {
+        Ok(None)
+    }
+}
+
+#[test]
+fn a_task_waiting_on_a_server_elsewhere_leaves_its_slot_to_others() {
+    let schema: JsValue = serde_json::from_str(r#"{ "properties": {} }"#).unwrap();
+    let json = json!({
+        "overrides": {}, "configuration": "", "options": { "port": 4400 },
+        "readyWhen": { "port": "{options.port}", "timeout": 5000 }, "runCommands": false,
+        "schema": 0, "projectRoot": "", "projectName": "app", "relativeCwd": "",
+    });
+    let producer = ProducerReadyWhen {
+        has_config: true,
+        inputs: parse_inputs(&json.to_string(), &[Some(Arc::new(schema))]).map(Arc::new),
+        error: None,
+    };
+    let host = FakeHost {
+        rows: RefCell::new(Some(Box::new(ReadyAfter(Cell::new(3))))),
+        ready_producers: HashMap::from([("a".to_string(), vec!["app:serve".to_string()])]),
+        probed_producers: HashMap::from([("a".to_string(), vec!["app:serve".to_string()])]),
+        producer_ready_whens: HashMap::from([("app:serve".to_string(), producer)]),
+        ..Default::default()
+    };
+    let host = run_on(
+        host,
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE), ("b", NONE)],
+        1,
+        false,
+    );
+    let log = host.log.borrow();
+    let started = |id: &str| {
+        log.iter()
+            .position(|l| *l == format!("startTasks {id}"))
+            .unwrap_or_else(|| panic!("{id} never started: {log:#?}"))
+    };
+    // With one slot, `a` would have held it while it polled
+    assert!(started("b") < started("a"), "{log:#?}");
+    let results = post_run_results(&host);
+    assert_eq!(results["a"].0["status"], "success");
+    assert_eq!(results["b"].0["status"], "success");
+}

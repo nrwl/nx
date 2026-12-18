@@ -276,6 +276,7 @@ impl Fixture {
                 batch_info: self.batch_info,
                 readiness_elsewhere,
                 holds: vec![],
+                outside_holds: vec![],
             },
         }
     }
@@ -288,6 +289,7 @@ struct TestOracle {
     batch_info: HashMap<String, (bool, bool)>,
     readiness_elsewhere: HashMap<String, TaskReadiness>,
     holds: Vec<String>,
+    outside_holds: Vec<String>,
 }
 
 impl ScheduleOracle for TestOracle {
@@ -318,6 +320,11 @@ impl ScheduleOracle for TestOracle {
 
     fn on_readiness_hold(&mut self, producer_id: &str) -> anyhow::Result<()> {
         self.holds.push(producer_id.to_string());
+        Ok(())
+    }
+
+    fn on_outside_hold(&mut self, producer_id: &str) -> anyhow::Result<()> {
+        self.outside_holds.push(producer_id.to_string());
         Ok(())
     }
 }
@@ -1280,25 +1287,59 @@ mod tasks_waiting_for_a_continuous_dependency_to_be_ready {
             assert!(s.next_batch().unwrap().has("app1:build"));
         }
 
-        fn assert_runs_on_its_own(readiness: Option<TaskReadiness>) {
+        /// Unlike `tasks-schedule.ts`, which lets it take a worker slot and poll
+        fn assert_held_until_a_verdict(readiness: Option<TaskReadiness>, ready: bool) {
             let mut s = create_worker_schedule(readiness);
+            assert!(s.next_batch().is_none());
+            assert_eq!(s.next_task(), None);
+            assert_eq!(s.oracle.outside_holds, vec!["app1:serve"]);
+
+            if ready {
+                s.schedule.mark_ready("app1:serve");
+            } else {
+                s.schedule.mark_readiness_failed("app1:serve");
+            }
+            s.schedule_next_tasks();
             assert!(s.next_batch().is_none());
             assert_eq!(s.next_task(), some("app1:build"));
         }
 
         #[test]
-        fn runs_the_task_on_its_own_when_the_row_says_pending() {
-            assert_runs_on_its_own(Some(TaskReadiness::Pending));
+        fn holds_the_task_until_a_verdict_when_the_row_says_pending() {
+            assert_held_until_a_verdict(Some(TaskReadiness::Pending), true);
         }
 
         #[test]
-        fn runs_the_task_on_its_own_when_the_row_says_failed() {
-            assert_runs_on_its_own(Some(TaskReadiness::Failed));
+        fn holds_the_task_until_a_verdict_when_the_row_says_failed() {
+            assert_held_until_a_verdict(Some(TaskReadiness::Failed), false);
         }
 
         #[test]
-        fn runs_the_task_on_its_own_when_there_is_no_row() {
-            assert_runs_on_its_own(None);
+        fn holds_the_task_until_a_verdict_when_there_is_no_row() {
+            assert_held_until_a_verdict(None, true);
+        }
+
+        #[test]
+        fn holds_the_task_only_once_its_other_dependencies_complete() {
+            let f = fixture().batch_mode(env_batch_off());
+            let tasks = ["lib1:build", "app1:build"].map(|id| f.task_by_id(id).clone());
+            let graph = IndexedTaskGraph::from_parts(
+                tasks.to_vec(),
+                vec!["lib1:build".to_string()],
+                vec![vec![], vec![edge("lib1:build", None)]],
+                vec![vec![], vec![]],
+            )
+            .unwrap();
+            let mut s = f.harness(graph, HashMap::new());
+
+            s.schedule_next_tasks();
+            assert!(s.oracle.outside_holds.is_empty());
+            assert_eq!(s.next_task(), some("lib1:build"));
+
+            s.complete(&["lib1:build"]);
+            s.schedule_next_tasks();
+            assert_eq!(s.oracle.outside_holds, vec!["app1:serve"]);
+            assert_eq!(s.next_task(), None);
         }
     }
 }

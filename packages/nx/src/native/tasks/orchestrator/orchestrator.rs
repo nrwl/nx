@@ -24,7 +24,7 @@ pub struct Orchestrator {
     pub(super) schedule: RefCell<TasksSchedule>,
     pub(super) launcher: Rc<TaskLauncher>,
     pub(super) continuous: ContinuousTasks,
-    pub(super) readiness: ReadinessTracker,
+    pub(super) readiness: Rc<ReadinessTracker>,
     pub(super) processor: Rc<TaskProcessor>,
     pub(super) loop_detector: TaskLoopDetector,
     pub(super) workers: Workers,
@@ -369,8 +369,9 @@ impl Orchestrator {
 
     /// `tasksSchedule.scheduleNextTasks()`, then logging any readiness holds
     pub(super) async fn schedule_next_tasks(&self) -> anyhow::Result<()> {
-        let holds = {
+        let (holds, outside_holds) = {
             let mut holds = vec![];
+            let mut outside_holds = vec![];
             let rows = self.rows.as_deref();
             let readiness_elsewhere =
                 |id: &str| rows.and_then(|rows| rows.readiness(id).ok().flatten());
@@ -380,14 +381,18 @@ impl Orchestrator {
                 statics: &self.statics,
                 readiness_elsewhere: &readiness_elsewhere,
                 holds: &mut holds,
+                outside_holds: &mut outside_holds,
             };
             self.schedule
                 .borrow_mut()
                 .schedule_next_tasks(self.batch_mode(), &mut oracle)?;
-            holds
+            (holds, outside_holds)
         };
         if !holds.is_empty() {
             self.readiness.log_holds(&holds).await?;
+        }
+        for producer in &outside_holds {
+            self.readiness.watch_outside(producer);
         }
         Ok(())
     }
