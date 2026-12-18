@@ -1,6 +1,6 @@
 import {
   ensureTerminalLineStart,
-  flushTerminal,
+  flushTerminalAtExit,
   noteTerminalLineStart,
   terminalAtLineStart,
   writeTerminal,
@@ -11,14 +11,16 @@ import { output } from '../utils/output';
 const sharedTerminal: {
   owners: number;
   ready: Promise<void>;
+  /** JS's writes routed to the queue */
+  writes: number;
   saved?: {
     stdout: typeof process.stdout.write;
     stderr: typeof process.stderr.write;
     routed: [typeof process.stdout.write, typeof process.stderr.write];
   };
-} = { owners: 0, ready: Promise.resolve() };
+} = { owners: 0, ready: Promise.resolve(), writes: 0 };
 
-const flushTerminalOnExit = () => flushTerminal(true);
+const flushTerminalOnExit = () => flushTerminalAtExit();
 
 function routeTo(stderr: boolean) {
   return ((
@@ -27,6 +29,7 @@ function routeTo(stderr: boolean) {
     callback?: (error?: Error | null) => void
   ) => {
     const done = typeof encoding === 'function' ? encoding : callback;
+    sharedTerminal.writes++;
     writeTerminal(
       typeof chunk !== 'string'
         ? Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
@@ -61,11 +64,20 @@ export function shareTerminal(): Promise<void> {
 }
 
 /** @internal Gives JS its writes back once the last owner lets go */
-export function unshareTerminal() {
+export async function unshareTerminal() {
   if (sharedTerminal.owners === 0 || --sharedTerminal.owners > 0) return;
   const saved = sharedTerminal.saved;
   if (!saved) return;
-  output.atLineStart = terminalAtLineStart();
+  // Once the queue holds none of JS's writes, so none is overtaken
+  let writes: number;
+  let atLineStart: boolean;
+  do {
+    writes = sharedTerminal.writes;
+    atLineStart = await terminalAtLineStart();
+  } while (writes !== sharedTerminal.writes);
+  // Shared again meanwhile, or given back by an unshare that overlapped
+  if (sharedTerminal.owners > 0 || sharedTerminal.saved !== saved) return;
+  output.atLineStart = atLineStart;
   // A write someone swapped in since, such as the Ctrl-C no-op, stays
   if (process.stdout.write === saved.routed[0])
     process.stdout.write = saved.stdout;

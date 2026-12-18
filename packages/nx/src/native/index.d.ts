@@ -1256,10 +1256,16 @@ export declare function findImports(projectFileMap: Record<string, Array<string>
 export declare function flushTelemetry(): void
 
 /**
- * Returns once everything queued for the terminal is written, or at exit
- * once its reader stalls
+ * Resolves once everything queued for the terminal is written, or once a
+ * run is stopped
  */
-export declare function flushTerminal(atExit?: boolean | undefined | null): void
+export declare function flushTerminal(): Promise<void>
+
+/**
+ * Returns once everything queued for the terminal is written, or once its
+ * reader stalls
+ */
+export declare function flushTerminalAtExit(): void
 
 /**
  * The single duration formatter — used by the task list, terminal report, and TUI
@@ -2446,7 +2452,7 @@ export interface TaskUltracacheSettings {
 }
 
 /** Whether the cursor is at a line's start once everything queued is written */
-export declare function terminalAtLineStart(): boolean
+export declare function terminalAtLineStart(): Promise<boolean>
 
 export interface TerminalOutputRecord {
   hash: string

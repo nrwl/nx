@@ -174,7 +174,7 @@ async function getTerminalOutputLifeCycle(
   overrides: Record<string, unknown>
 ): Promise<{
   lifeCycle: LifeCycle;
-  printSummary?: () => void;
+  printSummary?: () => void | Promise<void>;
   restoreTerminal?: () => void;
   renderIsDone: Promise<void>;
 }> {
@@ -751,7 +751,7 @@ export async function runTasksForCommand(
     await renderIsDone.finally(() => restoreTerminal?.());
 
     if (printSummary) {
-      printSummary();
+      await printSummary();
     }
 
     await printConfigureAiAgentsDisclaimer();

@@ -1211,6 +1211,7 @@ impl TaskOrchestrator {
     /// Stops the run; resolves once cleanup has run
     #[napi]
     pub fn stop<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
+        terminal::stop_waiting();
         self.run_job(env, |o| {
             async move {
                 if o.request_stop() {

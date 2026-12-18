@@ -33,7 +33,7 @@ export async function createRustDynamicOutputRenderer(
     native.stop();
     process.stdout.off('resize', onResize);
     showCursor();
-    unshareTerminal();
+    return unshareTerminal();
   });
 
   const lifeCycle = new CompositeLifeCycle([
@@ -46,13 +46,13 @@ export async function createRustDynamicOutputRenderer(
         await shared;
         await output.drain();
         const done = native.writeStart();
-        flushTerminal();
+        await flushTerminal();
         if (done) resolveRenderIsDone();
       },
       async endCommand() {
         await output.drain();
         native.writeEnd();
-        flushTerminal();
+        await flushTerminal();
         resolveRenderIsDone();
       },
     },
