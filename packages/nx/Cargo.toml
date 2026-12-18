@@ -135,7 +135,7 @@ rustls = { version = "0.23", default-features = false, features = [
   "ring",
   "std",
 ] }
-rusqlite = { version = "0.32.1", features = ["bundled", "array", "vtab"] }
+rusqlite = { version = "0.44", features = ["bundled", "array", "vtab"] }
 notify = "=9.0.0-rc.5"
 machine-uid = "0.5.2"
 interprocess = { version = "=2.2.3", features = ["tokio"] }
