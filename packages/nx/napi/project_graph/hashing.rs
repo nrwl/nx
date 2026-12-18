@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use nx_core::project_graph::types as core;
+use nx_core::project_graph::hashing as core;
 
 use crate::types::{JsInputEntry, core_inputs, core_named_inputs};
 
@@ -14,7 +14,7 @@ pub struct ExternalNode {
     pub hash: Option<String>,
 }
 
-#[napi(object)]
+#[napi(object, object_to_js = false)]
 pub struct Target {
     pub executor: Option<String>,
     #[napi(
@@ -29,7 +29,7 @@ pub struct Target {
     pub executor_project: Option<String>,
 }
 
-#[napi(object)]
+#[napi(object, object_to_js = false)]
 pub struct Project {
     pub root: String,
     #[napi(
@@ -40,8 +40,8 @@ pub struct Project {
     pub targets: HashMap<String, Target>,
 }
 
-#[napi(object)]
-pub struct ProjectGraph {
+#[napi(object, object_to_js = false)]
+pub struct HashingProjectGraph {
     pub nodes: HashMap<String, Project>,
     pub dependencies: HashMap<String, Vec<String>>,
     pub external_nodes: HashMap<String, ExternalNode>,
@@ -87,8 +87,8 @@ impl From<Project> for core::Project {
     }
 }
 
-impl From<ProjectGraph> for core::ProjectGraph {
-    fn from(graph: ProjectGraph) -> Self {
+impl From<HashingProjectGraph> for core::HashingProjectGraph {
+    fn from(graph: HashingProjectGraph) -> Self {
         Self {
             nodes: graph
                 .nodes

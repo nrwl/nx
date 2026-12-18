@@ -2,7 +2,6 @@
 //! maps are serialized once, on a background thread, for the graph cache and
 //! daemon clients; the source maps become JS only for a caller that reads them.
 
-use napi::bindgen_prelude::*;
 use std::fs;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -11,8 +10,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 
 use super::cache::{FileMapCache, write_file_map_cache};
-use super::napi::Shared;
-use crate::ipc::js::Js;
 use crate::profiler;
 use crate::project_graph::ProjectGraph;
 use crate::project_graph::configuration::source_maps::ConfigurationSourceMaps;
@@ -25,9 +22,9 @@ pub struct GraphOutput {
     serialized: OnceLock<std::result::Result<SerializedGraph, String>>,
 }
 
-struct SerializedGraph {
-    project_graph: String,
-    source_maps: String,
+pub struct SerializedGraph {
+    pub project_graph: String,
+    pub source_maps: String,
 }
 
 impl GraphOutput {
@@ -50,7 +47,11 @@ impl GraphOutput {
         output
     }
 
-    fn serialized(&self) -> Result<&SerializedGraph> {
+    pub fn source_maps(&self) -> &Arc<ConfigurationSourceMaps> {
+        &self.source_maps
+    }
+
+    pub fn serialized(&self) -> Result<&SerializedGraph, String> {
         self.serialized
             .get_or_init(|| {
                 let handle = self.serializing.lock().unwrap().take();
@@ -61,7 +62,7 @@ impl GraphOutput {
                 }
             })
             .as_ref()
-            .map_err(|reason| Error::from_reason(reason.clone()))
+            .map_err(Clone::clone)
     }
 }
 
@@ -78,110 +79,47 @@ fn serialize(
     Ok(serialized)
 }
 
-fn to_error(e: impl std::fmt::Display) -> Error {
-    Error::from_reason(e.to_string())
-}
-
-#[napi(
-    ts_return_type = "import('../project-graph/utils/project-configuration/source-maps').ConfigurationSourceMaps"
-)]
-pub fn read_native_source_maps(
-    #[napi(ts_arg_type = "ExternalObject<NativeGraphOutput>")] output: &External<NativeGraphOutput>,
-) -> Js<Shared<ConfigurationSourceMaps>> {
-    Js(Shared(Arc::clone(&output.source_maps)))
-}
-
-#[napi(object, object_from_js = false)]
-pub struct NativeSerializedGraph {
-    pub project_graph: String,
-    pub source_maps: String,
-}
-
-/// The graph and source maps as `JSON.stringify` would write them.
-#[napi]
-pub fn serialize_native_graph(
-    #[napi(ts_arg_type = "ExternalObject<NativeGraphOutput>")] output: &External<NativeGraphOutput>,
-) -> Result<NativeSerializedGraph> {
-    let serialized = output.serialized()?;
-    Ok(NativeSerializedGraph {
-        project_graph: serialized.project_graph.clone(),
-        source_maps: serialized.source_maps.clone(),
-    })
-}
-
-#[napi(object)]
-pub struct NativeGraphCachePaths {
+pub struct GraphCachePaths {
     pub project_graph: String,
     pub source_maps: String,
     pub file_map: String,
 }
 
-pub struct WriteGraphCache {
-    output: NativeGraphOutput,
-    file_map_cache: Option<Arc<FileMapCache>>,
-    paths: NativeGraphCachePaths,
+/// Writes the graph cache files from the serialized graph. The file map is
+/// written only when a cache is given.
+pub fn write_graph_cache(
+    output: &GraphOutput,
+    file_map_cache: Option<&FileMapCache>,
+    paths: &GraphCachePaths,
     computed_at: i64,
-}
-
-impl Task for WriteGraphCache {
-    type Output = ();
-    type JsValue = ();
-
-    fn compute(&mut self) -> Result<()> {
-        let span = profiler::start();
-        let serialized = self.output.serialized()?;
-        // `{ ...projectGraph, errors: [], computedAt }`, as the TS writer has it.
-        let graph = serialized
-            .project_graph
-            .strip_suffix('}')
-            .ok_or_else(|| Error::from_reason("The project graph is not a JSON object"))?;
-        let tail = format!(",\"errors\":[],\"computedAt\":{}}}", self.computed_at);
-        write_atomically(
-            Path::new(&self.paths.project_graph),
-            &[graph.as_bytes(), tail.as_bytes()],
-        )
-        .map_err(to_error)?;
-        write_atomically(
-            Path::new(&self.paths.source_maps),
-            &[serialized.source_maps.as_bytes()],
-        )
-        .map_err(to_error)?;
-        if let Some(cache) = &self.file_map_cache {
-            let path = Path::new(&self.paths.file_map);
-            let tmp = tmp_path(path);
-            write_file_map_cache(cache, &tmp)
-                .and_then(|()| fs::rename(&tmp, path).map_err(Into::into))
-                .inspect_err(|_| {
-                    let _ = fs::remove_file(&tmp);
-                })
-                .map_err(to_error)?;
-        }
-        profiler::record("projectGraph::writeCache", span);
-        Ok(())
+) -> anyhow::Result<()> {
+    let span = profiler::start();
+    let serialized = output.serialized().map_err(anyhow::Error::msg)?;
+    // `{ ...projectGraph, errors: [], computedAt }`, as the TS writer has it.
+    let graph = serialized
+        .project_graph
+        .strip_suffix('}')
+        .ok_or_else(|| anyhow::anyhow!("The project graph is not a JSON object"))?;
+    let tail = format!(",\"errors\":[],\"computedAt\":{computed_at}}}");
+    write_atomically(
+        Path::new(&paths.project_graph),
+        &[graph.as_bytes(), tail.as_bytes()],
+    )?;
+    write_atomically(
+        Path::new(&paths.source_maps),
+        &[serialized.source_maps.as_bytes()],
+    )?;
+    if let Some(cache) = file_map_cache {
+        let path = Path::new(&paths.file_map);
+        let tmp = tmp_path(path);
+        write_file_map_cache(cache, &tmp)
+            .and_then(|()| fs::rename(&tmp, path).map_err(Into::into))
+            .inspect_err(|_| {
+                let _ = fs::remove_file(&tmp);
+            })?;
     }
-
-    fn resolve(&mut self, _env: Env, _output: ()) -> Result<()> {
-        Ok(())
-    }
-}
-
-/// Writes the graph cache files from the serialized graph, off the JS
-/// thread. The file map is written only when a cache is given.
-#[napi(ts_return_type = "Promise<void>")]
-pub fn write_native_graph_cache(
-    #[napi(ts_arg_type = "ExternalObject<NativeGraphOutput>")] output: &External<NativeGraphOutput>,
-    #[napi(ts_arg_type = "ExternalObject<NativeFileMapCache> | null")] file_map_cache: Option<
-        &External<Arc<FileMapCache>>,
-    >,
-    paths: NativeGraphCachePaths,
-    computed_at: i64,
-) -> AsyncTask<WriteGraphCache> {
-    AsyncTask::new(WriteGraphCache {
-        output: Arc::clone(output),
-        file_map_cache: file_map_cache.map(|cache| Arc::clone(cache)),
-        paths,
-        computed_at,
-    })
+    profiler::record("projectGraph::writeCache", span);
+    Ok(())
 }
 
 /// Writes beside `path` and renames over it, so a reader never sees half a file.

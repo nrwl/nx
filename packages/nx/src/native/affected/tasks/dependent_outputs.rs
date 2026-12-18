@@ -602,7 +602,13 @@ mod tests {
                 tasks: indexmap::IndexMap::from([(app.id.clone(), app), (ui.id.clone(), ui)]),
             }
         };
-        let planner = HashPlanner::new(NxJson { named_inputs: None, max_cache_size: None }, &Arc::new(graph));
+        let planner = HashPlanner::new(
+            NxJson {
+                named_inputs: None,
+                max_cache_size: None,
+            },
+            &Arc::new(graph),
+        );
         let plans = planner
             .get_plans_internal(vec!["app:build", "ui:build"], &graph_of_tasks(), None, &[])
             .unwrap();

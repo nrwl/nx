@@ -16,10 +16,9 @@ use crate::config::project::ProjectConfiguration;
 use crate::glob::plugin_globs::{PluginGlobMatcher, PluginGlobs};
 use crate::ipc::relayed::Relayed;
 use crate::plugins::public_api::CreateNodesContext;
+use crate::project_graph::assemble::built::NativeGraphInput;
 use crate::project_graph::assemble::cache::hash_lock_files;
-use crate::project_graph::assemble::napi::{
-    CoreGraphPlugin, HostedNodes, HostedPlugin, NativeGraphInput,
-};
+use crate::project_graph::assemble::hosted::{CoreGraphPlugin, HostedNodes, HostedPlugin};
 use crate::project_graph::assemble::pipeline::{
     FileChanges, PipelineInput, PipelineOutcome, PipelinePlugin, PreviousBuild, ResolveExecutors,
     WorkspaceSnapshot, build_project_graph_from_plugins,
