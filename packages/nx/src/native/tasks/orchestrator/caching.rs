@@ -247,6 +247,11 @@ pub(super) struct CacheState {
     output_files: RefCell<HashMap<TaskIdx, Vec<OutputFile>>>,
     /// Tasks whose terminal output file this run wrote
     persisted: RefCell<HashSet<TaskIdx>>,
+    /// Tasks a cache round has looked up, hit or not
+    looked_up: RefCell<HashSet<TaskIdx>>,
+    /// The cache round in flight
+    round: RefCell<Option<SharedUnit>>,
+    round_error: RefCell<Option<anyhow::Error>>,
 }
 
 impl CacheState {
@@ -277,6 +282,26 @@ impl CacheState {
     /// Whether this is the first time `task`'s output was written
     pub(super) fn persist(&self, task: TaskIdx) -> bool {
         self.persisted.borrow_mut().insert(task)
+    }
+
+    pub(super) fn looked_up(&self, task: TaskIdx) -> bool {
+        self.looked_up.borrow().contains(&task)
+    }
+
+    pub(super) fn round(&self) -> Option<SharedUnit> {
+        self.round.borrow().clone()
+    }
+
+    fn end_round(&self, tasks: &[TaskIdx], error: Option<anyhow::Error>) {
+        self.looked_up.borrow_mut().extend(tasks);
+        self.round.borrow_mut().take();
+        if let Some(e) = error {
+            self.round_error.borrow_mut().get_or_insert(e);
+        }
+    }
+
+    pub(super) fn take_round_error(&self) -> Option<anyhow::Error> {
+        self.round_error.borrow_mut().take()
     }
 
     pub(super) fn forget_persisted(&self, task: TaskIdx) {
@@ -606,7 +631,12 @@ impl Orchestrator {
     }
 
     /// Peeks at the scheduled tasks and resolves the cacheable ones that hit
-    pub(super) async fn resolve_cached_tasks_bulk(self: &Rc<Self>) -> anyhow::Result<bool> {
+    /// Looks up the scheduled tasks' cache hits in a round beside the
+    /// coordinator, which dispatches the rest meanwhile. One round at a time
+    pub(super) fn start_cache_round(self: &Rc<Self>) {
+        if self.cache_state.round().is_some() {
+            return;
+        }
         let candidates: Vec<TaskIdx> = {
             let schedule = self.schedule.borrow();
             schedule
@@ -620,16 +650,54 @@ impl Orchestrator {
                         .hash_is(t, |h| !self.cache_state.missed(h))
                         && !task.is_continuous()
                         && task.cache
+                        && !self.cache_state.looked_up(t)
                 })
                 .collect()
         };
         if candidates.is_empty() {
-            return Ok(false);
+            return;
         }
-        let group_id = self.groups.close();
-        let results = self.resolve_cached_tasks(true, &candidates, group_id).await;
-        self.groups.open(group_id);
-        Ok(!results?.is_empty())
+        let this = Rc::clone(self);
+        let round = self.background.shared(async move {
+            let group_id = this.groups.close();
+            let results = this.resolve_cached_tasks(true, &candidates, group_id).await;
+            this.groups.open(group_id);
+            this.cache_state.end_round(&candidates, results.err());
+            this.release_threads();
+        });
+        *self.cache_state.round.borrow_mut() = Some(round);
+    }
+
+    /// Whether `task` may be processed and dispatched: a cache round has
+    /// looked it up, or it has nothing to look up
+    pub(super) fn is_cache_resolved(&self, task: TaskIdx, do_not_skip_cache: bool) -> bool {
+        let t = &self.graph[task];
+        !do_not_skip_cache
+            || t.is_continuous()
+            || !t.cache
+            || self.cache_state.looked_up(task)
+            || (self.processor.hashes).hash_is(task, |h| self.cache_state.missed(h))
+    }
+
+    /// Whether the next task dispatched is the run's last unless the round in
+    /// flight misses, and so must wait for it to know whether it gets a pty
+    pub(super) fn round_decides_last_task(&self, do_not_skip_cache: bool) -> bool {
+        if self.config.tui_enabled || self.cache_state.round().is_none() {
+            return false;
+        }
+        let schedule = self.schedule.borrow();
+        let resolved = (schedule.scheduled_tasks().iter())
+            .filter(|&&t| self.is_cache_resolved(t, do_not_skip_cache))
+            .count();
+        schedule.has_only_scheduled_tasks() && resolved == 1 && !self.continuous.any_running()
+    }
+
+    /// Waits out the cache round in flight, if any
+    pub(super) async fn settle_cache_round(&self) {
+        let round = self.cache_state.round();
+        if let Some(round) = round {
+            round.await;
+        }
     }
 
     /// Resolves the tasks that hit the cache and returns their results; the
@@ -660,6 +728,8 @@ impl Orchestrator {
             .collect();
 
         let hits = self.fetch_cache_hits(&cacheable).await?;
+        // Misses dispatch while the hits restore
+        self.release_threads();
         if hits.is_empty() {
             return Ok(vec![]);
         }

@@ -76,17 +76,6 @@ impl Orchestrator {
             .collect()
     }
 
-    pub(super) fn has_unresolved_cacheable_task(&self) -> bool {
-        let schedule = self.schedule.borrow();
-        schedule.scheduled_tasks().iter().any(|&t| {
-            let task = &self.graph[t];
-            !task.is_continuous()
-                && task.cache
-                && (!self.processor.hashes.is_hashed(t)
-                    || (self.processor.hashes).hash_is(t, |h| !self.cache_state.missed(h)))
-        })
-    }
-
     /// Hashes `tasks` and fails on its own each that fails to hash, which
     /// skips its dependents. Resolves to the failed tasks' results.
     pub(in crate::native::tasks::orchestrator) async fn hash_or_fail_each(

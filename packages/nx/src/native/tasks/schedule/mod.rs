@@ -159,6 +159,11 @@ impl TasksSchedule {
         self.scheduled_batches.len() + self.scheduled_tasks.len() + self.not_scheduled.len() != 0
     }
 
+    /// No batch is scheduled and no task is left to schedule
+    pub fn has_only_scheduled_tasks(&self) -> bool {
+        self.scheduled_batches.is_empty() && self.not_scheduled.is_empty()
+    }
+
     pub fn complete(&mut self, ids: &[TaskIdx]) {
         let removed: HashSet<TaskIdx> = ids.iter().copied().collect();
         for &idx in ids {
