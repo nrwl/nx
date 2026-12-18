@@ -28,7 +28,7 @@ overrides:
   'handlebars@<4.7.10': '^4.7.10'
   minimist: '^1.2.6'
   underscore: '^1.13.8'
-  brace-expansion: '^5.0.12'
+  brace-expansion: '^5.0.13'
   axios: '1.20.0'
   shell-quote: '^1.11.0'
   form-data: '^4.0.6'
