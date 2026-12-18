@@ -494,6 +494,58 @@ async fn a_worker_that_dies_fails_what_it_was_asked() {
 }
 
 #[tokio::test]
+async fn a_worker_shut_down_before_it_answers_fails_the_call_when_it_exits() {
+    let fake = Fake::new(|request| match request["type"].as_str().unwrap() {
+        "load" => loads(json!({ "createNodesPattern": "**/x" }))(request),
+        _ => vec![],
+    });
+    let client = IsolatedPluginClient::new(
+        fake.options("sleep 0.5"),
+        IsolatedPluginClientHooks::default(),
+    );
+    client.load().await.unwrap();
+
+    let shut_down = async {
+        while fake.types().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        client.shutdown();
+    };
+    let calls = async { tokio::join!(create_nodes(&client), shut_down) };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(5), calls)
+        .await
+        .expect("the call should fail once the worker exits");
+    assert!(matches!(
+        client_error(result),
+        IsolatedPluginClientError::NotConnected
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_shut_down_mid_call_still_delivers_its_answer() {
+    let fake = Fake::new(|request| {
+        if request["type"] != "load" {
+            std::thread::sleep(Duration::from_millis(800));
+        }
+        loads(json!({ "createNodesPattern": "**/x" }))(request)
+    });
+    let client = IsolatedPluginClient::new(
+        fake.options("sleep 0.4"),
+        IsolatedPluginClientHooks::default(),
+    );
+    client.load().await.unwrap();
+
+    let shut_down = async {
+        while fake.types().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        client.shutdown();
+    };
+    let (result, ()) = tokio::join!(create_nodes(&client), shut_down);
+    assert_eq!(result.unwrap().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn a_json_message_drops_the_connection() {
     let fake = Fake::new(|request| match request["type"].as_str().unwrap() {
         "load" => loads(json!({ "createNodesPattern": "**/x" }))(request),
