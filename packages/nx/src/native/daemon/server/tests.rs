@@ -576,7 +576,8 @@ fn only_requests_that_read_the_graph_wait_for_the_watch_to_settle() {
 
 /// A fake JS host for a daemon that builds the graph: answers the engine's
 /// calls for a workspace with no hosted plugins, and records the project
-/// names in each graph revision it is sent.
+/// names in each graph revision it is sent. A client env that differs from
+/// the last makes the graph stale.
 fn graph_host(root: String, revisions: Arc<std::sync::Mutex<Vec<Vec<String>>>>) -> HostLauncher {
     // GRAPH_ERROR fails once, as when the host falls over mid-call.
     let graph_errors = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -606,10 +607,18 @@ fn graph_host(root: String, revisions: Arc<std::sync::Mutex<Vec<Vec<String>>>>) 
                         names.sort();
                         revisions.lock().unwrap().push(names);
                     }
+                    Some("CLIENT_ENV") => {
+                        // Slow enough that a request not waiting gets ahead.
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        let stale = encode(&json!({"type": "INVALIDATE_GRAPH"}));
+                        let frame = Frame::new(FrameKind::Control, 0, stale);
+                        write_frame(&mut writer, &frame.encode()).await.unwrap();
+                    }
                     Some("CALL") => {
                         let value = match control["method"].as_str() {
                             Some("READ_GRAPH_INPUTS") => json!({
                                 "nxJson": {},
+                                "defaultPlugins": [],
                                 "workspaceRoot": root,
                                 "cacheInputs": {
                                     "nxVersion": "0.0.0",
@@ -737,6 +746,34 @@ async fn builds_and_serves_the_graph_in_rust() {
         &vec!["a".to_string(), "b".to_string()]
     );
 
+    stop(daemon, &mut stream).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_client_env_is_applied_before_the_graph_is_served() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("nx.json"), "{}").unwrap();
+    let revisions = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let daemon = start_graph_daemon(root, Arc::clone(&revisions));
+    let graph = async |env: Option<&str>| {
+        let mut stream = daemon.connect().await;
+        let mut message = json!({"type": "REQUEST_PROJECT_GRAPH"});
+        if let Some(value) = env {
+            message["env"] = json!({"PROBE_VAR": value});
+        }
+        let reply = request(&mut stream, message).await;
+        assert_eq!(reply["error"], Value::Null, "{reply}");
+        // The host records a revision it was sent before this reply.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        revisions.lock().unwrap().len()
+    };
+
+    let first = graph(None).await;
+    assert_eq!(graph(Some("one")).await, first + 1, "a new env");
+    assert_eq!(graph(Some("one")).await, first + 1, "the same env");
+    assert_eq!(graph(Some("two")).await, first + 2, "another env");
+
+    let mut stream = daemon.connect().await;
     stop(daemon, &mut stream).await;
 }
 

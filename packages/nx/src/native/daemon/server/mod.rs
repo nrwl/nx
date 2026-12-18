@@ -373,7 +373,11 @@ async fn handle_message(
         );
     }
     if let Some(env) = envelope.env {
-        state.set_client_env(id, env);
+        if state.graph_in_rust {
+            state.apply_client_env(id, env).await;
+        } else {
+            state.set_client_env(id, env);
+        }
     }
     let Some(kind) = envelope.kind else {
         return fail("Invalid payload from the client", "The message has no type");

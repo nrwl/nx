@@ -33,6 +33,9 @@ struct Client {
     env: Option<HashMap<String, String>>,
     /// The host generation this client's env and messages have reached.
     host_generation: Option<u64>,
+    /// The host generation holding this client's env, which the client
+    /// outlives unless its messages went there too.
+    env_generation: Option<u64>,
     /// Registered a file watcher or graph listener, which keeps the daemon up.
     listener: bool,
 }
@@ -78,6 +81,9 @@ pub struct State {
     pub(super) engine_ops:
         Mutex<Option<tokio::sync::mpsc::UnboundedSender<super::graph::EngineOp>>>,
     pub(super) prompts: super::prompts::Prompts,
+    /// The client env last applied, and the host generation that has it. Held
+    /// while one is applied, so no request runs under half of it.
+    applied_env: tokio::sync::Mutex<Option<(u64, HashMap<String, String>)>>,
 }
 
 /// `own` with the client's env applied and the reflected keys the client did
@@ -132,6 +138,7 @@ impl State {
             file_watchers: Mutex::new(HashMap::new()),
             graph_waiters: Mutex::new(HashMap::new()),
             engine_ops: Mutex::new(None),
+            applied_env: tokio::sync::Mutex::new(None),
             cache_persisted: std::sync::atomic::AtomicBool::new(false),
             prompts: Default::default(),
         })
@@ -200,6 +207,7 @@ impl State {
                 tx,
                 env: None,
                 host_generation: None,
+                env_generation: None,
                 listener: false,
             },
         );
@@ -234,10 +242,8 @@ impl State {
         self.graph_waiters.lock().remove(&id);
         self.file_watchers.lock().remove(&id);
         let removed = self.clients.lock().remove(&id);
-        if let Some(Client {
-            host_generation: Some(generation),
-            ..
-        }) = removed
+        if let Some(generation) =
+            removed.and_then(|client| client.host_generation.or(client.env_generation))
         {
             self.send_to_host(generation, Frame::new(FrameKind::ClientEnd, id, Vec::new()));
         }
@@ -254,6 +260,47 @@ impl State {
                 }
             }
         }
+    }
+
+    /// Applies a client's env before its request runs, for a daemon that
+    /// answers without the host: the host works out what the plugin workers
+    /// need and whether the graph is stale, as `handleClientEnv` does.
+    pub async fn apply_client_env(self: &Arc<Self>, id: u32, env: HashMap<String, String>) {
+        if let Some(client) = self.clients.lock().get_mut(&id) {
+            client.env = Some(env.clone());
+        }
+        let mut applied = self.applied_env.lock().await;
+        match applied.as_ref() {
+            Some((generation, current)) => {
+                if *current == env && self.host_generation.load(Ordering::Relaxed) == *generation {
+                    return;
+                }
+            }
+            // The host starts with the daemon's own env.
+            None => {
+                let own: HashMap<_, _> = std::env::vars().collect();
+                if with_client_env(own.clone(), Some(env.clone())) == own {
+                    return;
+                }
+            }
+        }
+
+        let generation = self.ensure_host();
+        if let Some(client) = self.clients.lock().get_mut(&id) {
+            client.env_generation = Some(generation);
+        }
+        if let Ok(frame) = Frame::control(id, &DaemonToHost::ClientEnv { env: env.clone() }) {
+            self.send_to_host(generation, frame);
+        }
+        // Answered after the host queued what the env changes.
+        match self
+            .call_host("CLIENT_ENV_APPLIED", DaemonValue::Number(id.into()))
+            .await
+        {
+            Ok(_) => *applied = Some((generation, env)),
+            Err(e) => log(format!("Could not apply a client's env: {e:#}")),
+        }
+        super::graph::drain_ops(self).await;
     }
 
     /// The env the TS daemon runs a client's request under.
@@ -295,7 +342,11 @@ impl State {
                 None
             } else {
                 client.host_generation = Some(generation);
-                client.env.clone()
+                if client.env_generation == Some(generation) {
+                    None
+                } else {
+                    client.env.clone()
+                }
             }
         };
         if let Some(env) = env
