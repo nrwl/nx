@@ -1,13 +1,14 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { spawn } from 'child_process';
+import type { Mock } from 'vitest';
 import { waitForSocketConnection } from '../../../utils/wait-for-socket-connection';
 import {
   applyDaemonEnvFromClient,
   getDaemonClientEnvGeneration,
 } from '../../../daemon/client/daemon-environment';
-import { CreateNodesCache } from './evaluation-cache';
-import { IsolatedPlugin } from './isolated-plugin';
+import { CreateNodesCache, LoadResultCache } from './evaluation-cache';
+import { IsolatedPlugin, type WorkerFallback } from './isolated-plugin';
 
 const mocks = vi.hoisted(() => ({
   stamp: 0n,
@@ -258,13 +259,23 @@ describe('IsolatedPlugin caches', () => {
     });
 
     it('drops the evaluation entry when it is untraced', async () => {
+      const plugin = await loadPlugin();
+      (plugin as any).readTrace = null;
+
+      await call(plugin);
+
+      expect(mocks.evaluationStore).not.toHaveBeenCalled();
+      expect(mocks.forget).toHaveBeenCalled();
+    });
+
+    it('leaves the cache alone while it is off', async () => {
       mocks.tracing = false;
       const plugin = await loadPlugin();
 
       await call(plugin);
 
       expect(mocks.evaluationStore).not.toHaveBeenCalled();
-      expect(mocks.forget).toHaveBeenCalled();
+      expect(mocks.forget).not.toHaveBeenCalled();
     });
 
     it('drops the evaluation entry when the plugin throws', async () => {
@@ -530,6 +541,86 @@ describe('IsolatedPlugin caches', () => {
         traceId: deps[1].traceId,
         bypassPluginCaches: deps[1].bypassPluginCaches,
       });
+    });
+  });
+
+  describe('a plugin set up without a worker that is then refused', () => {
+    const ctx = { nxJsonConfiguration: {}, workspaceRoot: '/root' } as any;
+    const refusal = new Error('the sandbox refused the worker socket');
+    let inProcess: {
+      createNodes: [string, Mock];
+      createDependencies: Mock;
+    };
+
+    async function loadRefused(fallBack?: WorkerFallback, declared = {}) {
+      vi.spyOn(LoadResultCache.prototype, 'lookup').mockResolvedValue({
+        name: 'test-plugin',
+        createNodesPattern: '**/config.js',
+        hasCreateDependencies: true,
+        ...declared,
+      } as any);
+      vi.spyOn(
+        IsolatedPlugin.prototype as any,
+        'spawnAndConnect'
+      ).mockRejectedValue(refusal);
+      return IsolatedPlugin.load('test-plugin', '/root', 0, fallBack);
+    }
+
+    beforeEach(() => {
+      mocks.depsLookup.mockResolvedValue(null);
+      inProcess = {
+        createNodes: ['**/config.js', vi.fn(async () => ['nodes'])],
+        createDependencies: vi.fn(async () => ['dependency']),
+      };
+    });
+
+    it('answers its hooks in this process', async () => {
+      const fallBack = vi.fn(async () => inProcess as any);
+      const plugin = await loadRefused(fallBack);
+
+      expect(await plugin.createNodes![1](['a/config.js'], ctx)).toEqual([
+        'nodes',
+      ]);
+      expect(await plugin.createDependencies!(ctx)).toEqual(['dependency']);
+
+      expect(fallBack).toHaveBeenCalledTimes(1);
+      expect(fallBack).toHaveBeenCalledWith(refusal);
+      expect(inProcess.createNodes[1]).toHaveBeenCalledTimes(1);
+    });
+
+    it('runs a cached createNodes here before a hook that reads its state', async () => {
+      vi.spyOn(CreateNodesCache.prototype, 'lookup').mockResolvedValue([]);
+      const plugin = await loadRefused(async () => inProcess as any);
+
+      await plugin.createNodes![1](['a/config.js'], ctx);
+      await plugin.createDependencies!(ctx);
+
+      expect(inProcess.createNodes[1]).toHaveBeenCalledWith(
+        ['a/config.js'],
+        ctx
+      );
+    });
+
+    it('leaves a cached createNodes alone before a standalone hook', async () => {
+      vi.spyOn(CreateNodesCache.prototype, 'lookup').mockResolvedValue([]);
+      const plugin = await loadRefused(async () => inProcess as any, {
+        standaloneDependencies: true,
+      });
+
+      await plugin.createNodes![1](['a/config.js'], ctx);
+      await plugin.createDependencies!(ctx);
+
+      expect(inProcess.createNodes[1]).not.toHaveBeenCalled();
+    });
+
+    it('fails the hook when the failure is not worth falling back for', async () => {
+      const plugin = await loadRefused(async (reason) => {
+        throw reason;
+      });
+
+      await expect(
+        plugin.createNodes![1](['a/config.js'], ctx)
+      ).rejects.toThrow(refusal);
     });
   });
 

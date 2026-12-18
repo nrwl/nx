@@ -63,18 +63,6 @@ vi.mock('./evaluation-cache', async (importOriginal) => ({
     }
     store() {}
   },
-  EvaluationCache: class {
-    canCarryForward() {
-      return false;
-    }
-    async lookup() {
-      return null;
-    }
-    async store() {
-      return false;
-    }
-    forget() {}
-  },
 }));
 
 const noEnv = { names: [], all: false };
