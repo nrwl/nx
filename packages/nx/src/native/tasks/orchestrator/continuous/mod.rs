@@ -328,7 +328,7 @@ impl Orchestrator {
 
         let prepared: Result<Prepared, ReadinessError> = async {
             let other = |e: anyhow::Error| ReadinessError::Other(format!("{e:#}"));
-            self.processed(task).await.map_err(other)?;
+            self.processor.processed(task).await.map_err(other)?;
             let launch = self
                 .launcher
                 .prepare_launch(task, self.hash(task).as_deref())
@@ -451,7 +451,7 @@ impl Orchestrator {
     ) -> anyhow::Result<StartOutcome> {
         let id = self.id(task);
         // This branch never reads the hash, so a failure to compute it is dropped
-        if let Some(processed) = self.hashes.processed(task) {
+        if let Some(processed) = self.processor.hashes.processed(task) {
             self.background.spawn(async move {
                 let _ = processed.await;
             });

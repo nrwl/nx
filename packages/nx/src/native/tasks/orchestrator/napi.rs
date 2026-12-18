@@ -1206,7 +1206,7 @@ impl TaskOrchestrator {
                     .iter()
                     .map(|id| o.task_idx(id))
                     .collect::<anyhow::Result<Vec<_>>>()?;
-                o.process_tasks(&idxs);
+                o.processor.process_tasks(&idxs);
                 Ok(())
             }
             .boxed_local()

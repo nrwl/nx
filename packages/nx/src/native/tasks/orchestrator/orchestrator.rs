@@ -1,4 +1,4 @@
-//! Port of `TaskOrchestrator`: its run loop, and each task's pre- and post-run
+//! t wPort of `TaskOrchestrator`: its run loop, and each task's pre- and post-run
 //! steps. Method names follow the JS ones so the two can be read side by side.
 //!
 //! Runs on one thread, cooperatively: state only changes between awaits, as in
@@ -14,22 +14,18 @@ pub struct Orchestrator {
     pub(super) config: OrchestratorConfig,
     project_graph: Arc<ProjectGraph>,
     pub(super) statics: Rc<PerTask<TaskStatic>>,
-    tracker: Option<TaskInvocationTracker>,
     /// None where JS has no `RunningTasksService`
     pub(super) rows: Option<Box<dyn TaskRows>>,
     pub(super) cache: Arc<dyn LocalCache>,
     /// Without one, the HTTP cache is reached through the host
     http_cache_source: Option<RemoteCacheSource>,
-    /// Without one, every task hashes through the host
-    pub(super) hashing: Option<Arc<dyn TaskHashing>>,
     /// Checks and records outputs, where the daemon is on
     pub(super) daemon: Option<Rc<dyn OutputsDaemon>>,
-    task_envs: Arc<TaskEnvs>,
-    pid: u32,
     pub(super) schedule: RefCell<TasksSchedule>,
     pub(super) launcher: Rc<TaskLauncher>,
     pub(super) continuous: ContinuousTasks,
-    pub(super) hashes: TaskHashes,
+    pub(super) processor: Rc<TaskProcessor>,
+    pub(super) invocations: InvocationLoops,
     pub(super) workers: Workers,
     pub(super) batches: Batches,
     pub(super) groups: Groups,
@@ -44,7 +40,6 @@ pub struct Orchestrator {
     /// The first error that fails the run where it happened, such as a
     /// throwing `postRunSteps`, returned once the run ends
     run_error: RefCell<Option<anyhow::Error>>,
-    registered_invocations: RefCell<HashSet<TaskIdx>>,
     pub(super) cleanup: RefCell<Option<SharedCleanup>>,
     wake: Notify,
     pub(super) stop: Notify,
@@ -123,6 +118,16 @@ impl Orchestrator {
                     o.request_stop();
                 }
             });
+            let processor = Rc::new(TaskProcessor::new(
+                Rc::clone(&host),
+                Rc::clone(&life_cycles),
+                Arc::clone(&graph),
+                Rc::clone(&statics),
+                hashing,
+                config.collect_task_inputs,
+                task_envs,
+                Rc::clone(&background),
+            ));
             Self {
                 launcher: Rc::new(TaskLauncher::new(
                     Rc::clone(&host),
@@ -139,13 +144,13 @@ impl Orchestrator {
                 groups: Groups::new(config.parallel),
                 cache_state: CacheState::default(),
                 runs: Rc::clone(&runs),
-                hashes: TaskHashes::new(graph.tasks().map(|t| t.hash.clone()).collect()),
+                processor,
+                invocations: InvocationLoops::new(tracker, Arc::clone(&graph), Rc::clone(&statics)),
                 execution: Cell::default(),
                 bailed: Cell::new(false),
                 stop_requested: Cell::new(false),
                 loop_failed: Cell::new(false),
                 run_error: RefCell::default(),
-                registered_invocations: RefCell::default(),
                 cleanup: RefCell::default(),
                 schedule: RefCell::new(schedule),
                 continuous,
@@ -153,14 +158,10 @@ impl Orchestrator {
                 config,
                 project_graph,
                 statics,
-                tracker,
                 rows,
                 cache,
                 http_cache_source,
-                hashing,
                 daemon,
-                task_envs,
-                pid: std::process::id(),
                 wake: Notify::new(),
                 stop: Notify::new(),
                 background,
@@ -187,11 +188,11 @@ impl Orchestrator {
     }
 
     pub fn set_hash(&self, idx: TaskIdx, hash: Option<String>) {
-        self.hashes.set(idx, hash);
+        self.processor.hashes.set(idx, hash);
     }
 
     pub(super) fn hash(&self, idx: TaskIdx) -> Option<String> {
-        self.hashes.get(idx)
+        self.processor.hashes.get(idx)
     }
 
     pub(super) fn is_completed(&self, idx: TaskIdx) -> bool {
@@ -323,6 +324,11 @@ impl Orchestrator {
         }
     }
 
+    pub fn process_all_scheduled_tasks(&self) {
+        let scheduled = self.schedule.borrow().scheduled_tasks().to_vec();
+        self.processor.process_tasks(&scheduled);
+    }
+
     /// `tasksSchedule.scheduleNextTasks()`, then logging any readiness holds
     pub(super) async fn schedule_next_tasks(&self) -> anyhow::Result<()> {
         let holds = {
@@ -351,9 +357,7 @@ impl Orchestrator {
     // region init / run
 
     pub async fn init(self: &Rc<Self>) -> anyhow::Result<()> {
-        if let Some(tracker) = &self.tracker {
-            tracker.cleanup_stale()?;
-        }
+        self.invocations.cleanup_stale()?;
         let calls = self.calls();
         // `init` is polled first, so JS works on it while the query runs
         let (data, schedule) = futures::join!(calls.init(), async {
@@ -432,6 +436,11 @@ impl Orchestrator {
         Ok(())
     }
 
+    fn project_dependents(&self) -> HashMap<String, f64> {
+        let projects = self.graph.tasks().map(|t| t.target.project.as_str());
+        count_dependents(&self.project_graph, projects)
+    }
+
     // endregion
 
     // region coordinator
@@ -469,7 +478,7 @@ impl Orchestrator {
             // 1. Hash before processing, so the cache lookup below sees hashes
             let unhashed = self.batch_hashable_tasks();
             if !unhashed.is_empty() {
-                self.hashes.request(&unhashed);
+                self.processor.hashes.request(&unhashed);
                 let group_id = self.groups.close();
                 let failed = self
                     .hash_or_fail_each(&unhashed, do_not_skip_cache, group_id)
@@ -606,158 +615,6 @@ impl Orchestrator {
             self.schedule_next_tasks_and_release_threads().await?;
         }
         Ok(())
-    }
-
-    // endregion
-
-    // region processing
-
-    fn project_dependents(&self) -> HashMap<String, f64> {
-        let projects = self.graph.tasks().map(|t| t.target.project.as_str());
-        count_dependents(&self.project_graph, projects)
-    }
-
-    pub fn process_all_scheduled_tasks(self: &Rc<Self>) {
-        let scheduled = self.schedule.borrow().scheduled_tasks().to_vec();
-        self.process_tasks(&scheduled);
-    }
-
-    /// A task's env, once `load_task_envs` read it
-    pub(super) fn task_env(&self, task: TaskIdx) -> Result<Arc<task_env::TaskEnv>, String> {
-        let missing = || Err(format!("No env was read for {}", self.id(task)));
-        self.task_envs.get(task).unwrap_or_else(missing)
-    }
-
-    /// Reads the env of each task that has none yet, off this thread
-    pub(super) async fn load_task_envs(&self, tasks: &[TaskIdx]) {
-        let missing: Vec<(TaskIdx, DotEnvTarget)> = (self.task_envs.missing(tasks).into_iter())
-            .map(|t| {
-                let owner = self.statics[t].env_owner_target.as_ref();
-                (t, DotEnvTarget::new(&self.graph[t], owner))
-            })
-            .collect();
-        if missing.is_empty() {
-            return;
-        }
-        let order: Vec<TaskIdx> = missing.iter().map(|(t, _)| *t).collect();
-        let envs = Arc::clone(&self.task_envs);
-        if let Err(e) = blocking(move || Ok(envs.load(missing))).await {
-            for t in order {
-                self.task_envs.record(t, Err(e.to_string()));
-            }
-        }
-    }
-
-    pub fn process_tasks(self: &Rc<Self>, tasks: &[TaskIdx]) {
-        let pending: Vec<TaskIdx> = {
-            let mut seen = HashSet::new();
-            tasks
-                .iter()
-                .copied()
-                .filter(|&t| !self.hashes.is_processed(t) && seen.insert(t))
-                .collect()
-        };
-        if pending.is_empty() {
-            return;
-        }
-        let this = Rc::clone(self);
-        let tasks = pending.clone();
-        // `processTask`: hashes a task that has no hash yet, then fires
-        // `scheduleTask`. Each task's error, if any; `Shared` clones it per awaiter
-        let batch = self.background.shared(async move {
-            this.load_task_envs(&tasks).await;
-            // JS's `processTask` would expand a failed env forever
-            let ready: Vec<TaskIdx> = tasks
-                .iter()
-                .copied()
-                .filter(|&t| this.task_env(t).is_ok())
-                .collect();
-            let unhashed: Vec<TaskIdx> = ready
-                .iter()
-                .copied()
-                .filter(|&t| !this.hashes.is_hashed(t))
-                .collect();
-            let mut failed: HashMap<TaskIdx, String> = HashMap::new();
-            if !unhashed.is_empty() {
-                failed.extend(this.hash_failures(&unhashed, false).await);
-            }
-            let scheduled = ready.into_iter().filter(|t| !failed.contains_key(t));
-            let scheduled = join_all(scheduled.map(|t| {
-                let this = &this;
-                async move { (t, this.schedule_tasks(&[t]).await) }
-            }))
-            .await;
-            for (t, result) in scheduled {
-                if let Err(e) = result {
-                    failed.insert(t, e.to_string());
-                }
-            }
-            Rc::new(failed)
-        });
-        for idx in pending {
-            let this = Rc::clone(self);
-            let batch = batch.clone();
-            let processed = self.background.shared(async move {
-                let failed = batch.await;
-                // `processTask` reads the env before it hashes
-                this.task_env(idx)?;
-                if let Some(error) = failed.get(&idx) {
-                    return Err(error.clone());
-                }
-                Ok(this.hash(idx))
-            });
-            self.hashes.set_processed(idx, processed);
-        }
-    }
-
-    /// Awaits a task's `processTask`, if it was processed
-    pub(super) async fn processed(&self, idx: TaskIdx) -> anyhow::Result<()> {
-        let processed = self.hashes.processed(idx);
-        if let Some(processed) = processed {
-            processed.await.map_err(|e| anyhow!(e))?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn detect_task_invocation_loop(&self, idx: TaskIdx) -> Option<Vec<String>> {
-        let tracker = self.tracker.as_ref()?;
-        if self.registered_invocations.borrow().contains(&idx) {
-            return None;
-        }
-        // Loop detection is diagnostic only; a DB failure must not fail the run
-        let chain = tracker
-            .register_task(
-                self.pid,
-                self.id(idx),
-                self.statics[idx].overrides_hash.clone(),
-            )
-            .ok()?;
-        match chain {
-            None => {
-                self.registered_invocations.borrow_mut().insert(idx);
-                None
-            }
-            Some(chain) => Some(chain.into_iter().map(|r| r.task_id).collect()),
-        }
-    }
-
-    pub(super) async fn check_task_invocation_loop(&self, idx: TaskIdx) -> anyhow::Result<()> {
-        if let Some(chain) = self.detect_task_invocation_loop(idx) {
-            self.calls()
-                .report_invocation_loop(&chain, &self.graph[idx])
-                .await?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn release_task_invocation(&self, idx: TaskIdx) {
-        if !self.registered_invocations.borrow_mut().remove(&idx) {
-            return;
-        }
-        if let Some(tracker) = &self.tracker {
-            // Diagnostic only, like registration. A leftover row is swept as stale.
-            let _ = tracker.unregister_task(self.pid, self.id(idx));
-        }
     }
 
     // endregion
@@ -920,7 +777,7 @@ impl Orchestrator {
                 let t = self.graph.idx(&r.task_id).expect("result of a graph task");
                 let files = self.cache_state.take_output_files(t);
                 if recorded(r) {
-                    let Some(hash) = self.hashes.get(t) else {
+                    let Some(hash) = self.hash(t) else {
                         anyhow::bail!("Task {} has not been hashed", r.task_id);
                     };
                     record.push(TaskOutputs {
@@ -1133,7 +990,7 @@ impl Orchestrator {
                     continue;
                 }
                 self.record_completed(t, result.status);
-                self.release_task_invocation(t);
+                self.invocations.release(t);
                 if result.status.is_failure_like() {
                     if self.config.bail {
                         // Only the tasks already running finish

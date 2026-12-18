@@ -193,7 +193,7 @@ impl Orchestrator {
                 .collect();
             let failed = match to_rehash.is_empty() {
                 true => HashMap::new(),
-                false => self.hash_failures(&to_rehash, true).await,
+                false => self.processor.hash_failures(&to_rehash, true).await,
             };
             // Ran, but with no hash to cache it under
             for result in &mut batch_results {
