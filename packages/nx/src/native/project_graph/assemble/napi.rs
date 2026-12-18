@@ -49,6 +49,9 @@ pub struct NativeGraphInput {
     pub(crate) lock_files: Vec<String>,
     /// What the package.json core plugin reads from the environment.
     pub(crate) package_json: PackageJsonEnvironment,
+    /// The paths of the default plugins that run in a worker. The workspace's
+    /// files decide which apply.
+    pub(crate) default_plugins: Vec<String>,
 }
 
 #[napi(object, object_from_js = false)]

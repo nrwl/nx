@@ -1,4 +1,5 @@
 import type { EventEmitter } from 'node:events';
+import { setNativeProjectGraphWorkerEnv } from '../../project-graph/native-project-graph-engine';
 import {
   daemonHostsPluginsInProcess,
   getPluginsIfLoadedOrLoading,
@@ -273,6 +274,34 @@ async function forwardEnvToPluginWorkers(
 async function forwardEnvToPluginWorkersUnbounded(
   env: Record<string, string>
 ): Promise<void> {
+  await Promise.all([forwardEnvToEngine(env), forwardEnvToLoadedPlugins(env)]);
+}
+
+async function forwardEnvToEngine(env: Record<string, string>): Promise<void> {
+  try {
+    for (const { plugin, message } of await setNativeProjectGraphWorkerEnv(
+      env
+    )) {
+      logForwardFailure(plugin, message);
+    }
+  } catch (e) {
+    serverLogger.log(
+      `Failed to forward env to the graph engine's plugin workers: ${
+        e instanceof Error ? e.message : e
+      }`
+    );
+  }
+}
+
+function logForwardFailure(plugin: string, message: string): void {
+  serverLogger.log(
+    `Failed to forward env to plugin worker "${plugin}": ${message}`
+  );
+}
+
+async function forwardEnvToLoadedPlugins(
+  env: Record<string, string>
+): Promise<void> {
   const pluginsPromise = getPluginsIfLoadedOrLoading();
   if (!pluginsPromise) {
     return;
@@ -286,11 +315,9 @@ async function forwardEnvToPluginWorkersUnbounded(
   }
   await Promise.all(
     plugins.map((plugin) =>
-      plugin.setWorkerEnv?.(env)?.catch((e) => {
-        serverLogger.log(
-          `Failed to forward env to plugin worker "${plugin.name}": ${e.message}`
-        );
-      })
+      plugin
+        .setWorkerEnv?.(env)
+        ?.catch((e) => logForwardFailure(plugin.name, e.message))
     )
   );
 }
