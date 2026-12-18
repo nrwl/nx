@@ -27,7 +27,10 @@ type LocalPluginMatch = {
 const TS_SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.cts', '.mts']);
 
 let projectsWithoutInference: Record<string, ProjectConfiguration> | undefined;
-let localPluginLookup: LocalPluginLookup | undefined;
+let localPluginLookups = new WeakMap<
+  Record<string, ProjectConfiguration>,
+  LocalPluginLookup
+>();
 let projectsWithoutInferencePromise: Promise<
   Record<string, ProjectConfiguration>
 > | null = null;
@@ -319,7 +322,11 @@ function lookupLocalPlugin(
   projects: Record<string, ProjectConfiguration>,
   root = workspaceRoot
 ): LocalPluginMatch | null {
-  localPluginLookup ??= createLocalPluginLookup(projects, root);
+  let localPluginLookup = localPluginLookups.get(projects);
+  if (!localPluginLookup) {
+    localPluginLookup = createLocalPluginLookup(projects, root);
+    localPluginLookups.set(projects, localPluginLookup);
+  }
   const match = findNxProjectForImportPath(
     importPath,
     projects,
@@ -354,7 +361,7 @@ function lookupLocalPlugin(
 export function resetResolvePluginCache(): void {
   projectsWithoutInference = undefined;
   projectsWithoutInferencePromise = null;
-  localPluginLookup = undefined;
+  localPluginLookups = new WeakMap();
   const { clearProjectsWithoutPluginInferenceCache } =
     require('../utils/retrieve-workspace-files') as typeof import('../utils/retrieve-workspace-files');
   clearProjectsWithoutPluginInferenceCache();
