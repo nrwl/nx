@@ -2118,13 +2118,6 @@ export interface SocketDirDetails {
   refusalDetails?: string
 }
 
-/** A stored key, which is `null` for a workspace with no identity. */
-export interface StoredRepoKey {
-  repoKey?: string
-}
-
-export declare function subscribeToTaskInputs(callback: (info: TaskInputInfo) => void): void
-
 /** The parts of a `Task` `registerTaskProcessStart` reads */
 export interface StartedTask {
   id: string
@@ -2148,6 +2141,11 @@ export declare function startProcessMetricsCollection(): void
 
 /** Returns false if collection was not running */
 export declare function stopProcessMetricsCollection(): boolean
+
+/** A stored key, which is `null` for a workspace with no identity. */
+export interface StoredRepoKey {
+  repoKey?: string
+}
 
 export declare function subscribeToProcessMetrics(callback: (err: Error | null, event: MetricsUpdate) => void): void
 
