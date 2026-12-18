@@ -149,13 +149,13 @@ export {
 export {
   getForwardedArgs,
   getListeningUrl,
-  getReadyCheckReadyWhen,
   getServerAddress,
   parseCacArgs,
   parseCommanderArgs,
   runReadyCheck,
   type ServerAddress,
 } from './src/utils/readiness';
+export { getReadyCheckReadyWhen } from './src/utils/ready-when';
 export {
   applyTestFileDirectives,
   appliesTestFileDirective,

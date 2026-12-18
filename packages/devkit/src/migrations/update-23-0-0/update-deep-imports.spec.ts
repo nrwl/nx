@@ -386,7 +386,7 @@ describe('update-deep-imports migration with TypeScript 7.1', () => {
     // The migration caches the TypeScript module it loads.
     vi.resetModules();
     // The vitest setup swaps ensurePackage for a require from this repo.
-    vi.doUnmock('../../utils/package-json');
+    vi.doUnmock('../../utils/ensure-package');
     (await import('nx/src/utils/workspace-root')).setWorkspaceRoot(fs.tempDir);
     const { getTypescriptBackend } = await import('nx/src/devkit-internals');
     expect(getTypescriptBackend().kind).toBe('api');

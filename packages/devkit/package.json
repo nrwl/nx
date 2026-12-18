@@ -49,6 +49,13 @@
       ],
       "internal-testing-utils/mock-prettier": [
         "dist/internal-testing-utils/mock-prettier.d.ts"
+      ],
+      "internals/*": [
+        "dist/internals/*.d.ts"
+      ],
+      "*": [
+        "dist/goldens/*.d.ts",
+        "*"
       ]
     }
   },
@@ -121,6 +128,16 @@
       "@nx/nx-source": "./testing.ts",
       "types": "./dist/testing.d.ts",
       "default": "./dist/testing.js"
+    },
+    "./internals/*": {
+      "@nx/nx-source": "./internals/*.ts",
+      "types": "./dist/internals/*.d.ts",
+      "default": "./dist/internals/*.js"
+    },
+    "./*": {
+      "@nx/nx-source": "./goldens/*.ts",
+      "types": "./dist/goldens/*.d.ts",
+      "default": "./dist/goldens/*.js"
     }
   }
 }

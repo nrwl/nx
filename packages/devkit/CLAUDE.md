@@ -15,7 +15,26 @@
   ├── @nx/devkit/testing       → nx/src/devkit-testing-exports
   ├── @nx/devkit/ngcli-adapter → nx/src/adapter/ngcli-adapter
   └── @nx/devkit/internal      → nx/src/devkit-internals (subset)
+
+@nx/devkit/<entry>              (goldens/<entry>.ts)
+  ├── re-exports: nx/src/devkit-exports/<entry>
+  └── exports: devkit-owned utilities for the entry (src/)
+
+@nx/devkit/internals/<subject>  (internals/<subject>.ts)
+  ├── re-exports: nx/src/devkit-internals/<subject> (subset)
+  └── exports: devkit-owned internal utilities for the subject (src/)
 ```
+
+### Public Entries
+
+`@nx/devkit/common` holds the types and light helpers any plugin code can load. `create-nodes`, `create-dependencies`, `executors` and `generators` each serve one kind of plugin code. The root entry and `@nx/devkit/internal` load about 530 modules.
+
+- Code that loads while Nx builds the project graph must import from these entries or the internal subject entries, including the files it imports. One import of `@nx/devkit`, `@nx/devkit/internal`, `@nx/js` or `@nx/js/internal` loads the whole barrel in every plugin worker. `@nx/js/internals/<subject>` is the `@nx/js` counterpart.
+- An export that fits none of the four goes in `common` when it loads few modules. A heavy one stays in the root entry until it has a home of its own.
+- Each value is exported from one entry. `goldens.spec.ts` checks it.
+- `nx/src/devkit-exports/<entry>.ts` backs each public entry. Internal symbols are grouped by subject in `nx/src/devkit-internals/<subject>.ts`. The barrels re-export those files.
+- `packages/devkit/src/` loads nx values through the `src/nx/<kind>/<name>.ts` shims. They fall back to the full barrel on an nx that doesn't ship the file.
+- When `packages/devkit/src/` needs an nx internal that has no subject yet, put it in a new subject file. An nx that already ships the subject without that symbol gives `undefined`, because the shim only falls back when the whole file is missing.
 
 ## Version Compatibility Contract
 
@@ -23,7 +42,9 @@
 
 `@nx/devkit` supports `nx` at the current major version **+/- 1 major version**. The `peerDependencies` in `package.json` encode this — e.g. `"nx": ">= 21 <= 23"` means `@nx/devkit@22` works with `nx@21`, `nx@22`, and `nx@23`.
 
-**This tolerance applies to the public `@nx/devkit` API surface only.** It exists for _external_ plugins, which are built against one `@nx/devkit` major and may run against a neighbouring `nx`. It does **not** extend to `@nx/devkit/internal` — see below.
+**This tolerance applies to the root `@nx/devkit` entry only.** The other entries import `nx/src/devkit-exports/<entry>` directly, so they fail to load on an nx that doesn't ship those files.
+
+**The root entry's tolerance covers the public API surface only.** It exists for _external_ plugins, which are built against one `@nx/devkit` major and may run against a neighbouring `nx`. It does **not** extend to `@nx/devkit/internal` or `@nx/devkit/internals/*` — see below.
 
 ### What This Means for Changes
 
@@ -60,6 +81,8 @@
 | ------------------------------------------- | -------------------------------------------------------------------------- |
 | `packages/devkit/index.ts`                  | Main entry point — re-exports from `nx` + `public-api`                     |
 | `packages/devkit/public-api.ts`             | Plugin-author utilities owned by devkit (formatFiles, generateFiles, etc.) |
+| `packages/devkit/goldens/<entry>.ts`        | `@nx/devkit/<entry>` public entries                                        |
+| `packages/devkit/internals/<subject>.ts`    | `@nx/devkit/internals/<subject>` first-party entries                       |
 | `packages/nx/src/devkit-exports.ts`         | Stable public API surface exposed through `@nx/devkit`                     |
 | `packages/nx/src/devkit-internals.ts`       | Semi-private internals used by devkit's implementation                     |
 | `packages/nx/src/devkit-testing-exports.ts` | Testing utilities for `@nx/devkit/testing`                                 |
