@@ -27,6 +27,13 @@ static COPY_POOL: LazyLock<rayon::ThreadPool> = LazyLock::new(|| {
         .expect("failed to build the copy thread pool")
 });
 
+/// Runs `f` on the copy pool. A batch of restores must start there: one on
+/// another pool steals more restores while it waits on this one, and nests
+/// them until its stack overflows
+pub fn in_copy_pool<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+    COPY_POOL.install(f)
+}
+
 #[napi]
 pub fn remove(src: String) -> anyhow::Result<()> {
     fs_extra::remove_items(&[src]).map_err(|err| match err.kind {
