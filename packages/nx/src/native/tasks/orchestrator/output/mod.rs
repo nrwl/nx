@@ -257,7 +257,7 @@ impl Out {
 
     /// `applyNxPrefix`
     pub fn nx_prefix(&self, color: &str, text: &str) -> String {
-        let name = self.paint(color, " NX ");
+        let name = self.paint(color, &format!(" {} ", cli_name()));
         format!(
             "{}  {text}",
             self.paint("inverse", &self.paint("bold", &name))
@@ -304,7 +304,7 @@ impl Out {
 
     /// `formatCommand`
     pub fn command_of(&self, id: &str) -> String {
-        format!("{} {id}", self.paint("dim", "nx run"))
+        format_command(id, self.colors)
     }
 
     /// `formatCommand` of `normalizeMessage`
@@ -392,9 +392,48 @@ pub(super) const LEFT_PAD: &str = "   ";
 pub(super) const SPACER: &str = "  ";
 pub(super) const EXTENDED_LEFT_PAD: &str = "      ";
 pub(super) use crate::native::tui::status_icons::{CROSS, NEXT_TRACK, SQUARE, TICK};
+/// `output.cliName`, and what `output.formatCommand` puts before and after
+/// its argument, which a wrapper such as Lerna changes
+#[derive(Default)]
+pub struct OutputNames {
+    pub cli_name: Option<String>,
+    pub command: Option<(String, String)>,
+}
+
+impl OutputNames {
+    fn cli_name(&self) -> &str {
+        self.cli_name.as_deref().unwrap_or("NX")
+    }
+
+    /// `output.formatCommand(id)`
+    fn command(&self, id: &str, colors: bool) -> String {
+        match &self.command {
+            Some((before, after)) => format!("{before}{id}{after}"),
+            None => format!("{} {id}", paint("dim", "nx run", colors)),
+        }
+    }
+}
+
+static OUTPUT_NAMES: std::sync::RwLock<OutputNames> = std::sync::RwLock::new(OutputNames {
+    cli_name: None,
+    command: None,
+});
+
+pub fn set_output_names(names: OutputNames) {
+    *OUTPUT_NAMES.write().unwrap() = names;
+}
+
+fn cli_name() -> String {
+    OUTPUT_NAMES.read().unwrap().cli_name().to_string()
+}
+
+pub fn format_command(id: &str, colors: bool) -> String {
+    OUTPUT_NAMES.read().unwrap().command(id, colors)
+}
+
 /// `output.warn`'s title line: `applyNxPrefix('yellow', pc.yellow(title))`
 pub fn warn_title(title: &str, colors: bool) -> String {
-    let nx = paint("yellow", " NX ", colors);
+    let nx = paint("yellow", &format!(" {} ", cli_name()), colors);
     let nx = paint("inverse", &paint("bold", &nx, colors), colors);
     format!("{nx}  {}", paint("yellow", title, colors))
 }
@@ -529,5 +568,18 @@ mod tests {
                 "{EOL}::group::\u{274c} > batch exec 1{EOL}{EOL}boom{EOL}::endgroup::{EOL}{CROSS}  nx run a:t  {note}{EOL}{SQUARE}  nx run b:t  {note}{EOL}"
             )
         );
+    }
+
+    #[test]
+    fn a_wrapper_s_cli_name_and_command_format_replace_nx_s() {
+        let lerna = OutputNames {
+            cli_name: Some("Lerna (powered by Nx)".into()),
+            command: Some((String::new(), String::new())),
+        };
+        assert_eq!(lerna.cli_name(), "Lerna (powered by Nx)");
+        assert_eq!(lerna.command("p:t --x", false), "p:t --x");
+        let nx = OutputNames::default();
+        assert_eq!(nx.cli_name(), "NX");
+        assert_eq!(nx.command("p:t", false), "nx run p:t");
     }
 }

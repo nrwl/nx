@@ -38,6 +38,7 @@ import { ultracacheEligibilityOptions } from '../ultracache/overrides';
 import type { NxArgs } from '../utils/command-line-utils';
 import { sharedWorkspaceDataDirectory } from '../utils/db-connection';
 import { signalToCode } from '../utils/exit-codes';
+import { output } from '../utils/output';
 import { SchemaError } from '../utils/params';
 import { workspaceRoot } from '../utils/workspace-root';
 import { isFatalRemoteCacheError, loadRemoteCache } from './cache';
@@ -165,6 +166,23 @@ export function nxJsonForRust(
   return nxJson.maxCacheSize === null
     ? { ...nxJson, maxCacheSize: '0' }
     : nxJson;
+}
+
+/**
+ * `output.cliName` and `formatCommand` where a wrapper such as Lerna changed
+ * them. Rust takes the command as what it puts around its argument.
+ */
+export function outputNames(): { cliName?: string; commandFormat?: string[] } {
+  const marker = '\u0000';
+  const [before, after, ...extra] = output.formatCommand(marker).split(marker);
+  const changed =
+    extra.length === 0 &&
+    after !== undefined &&
+    (before !== `${pc.dim('nx run')} ` || after !== '');
+  return {
+    cliName: output.cliName === 'NX' ? undefined : output.cliName,
+    commandFormat: changed ? [before, after] : undefined,
+  };
 }
 
 function errorMessage(e: unknown): string {
@@ -298,6 +316,7 @@ export class NativeTaskOrchestrator {
         forkRelay: join(__dirname, 'fork.js'),
         bail: !!bail,
         colorSupported: pc.isColorSupported,
+        ...outputNames(),
         initiatingTaskIds: initiatingTasks.map((t) => t.id),
         initiatingProject: this.initiatingProject ?? undefined,
         tui: tui?.options,

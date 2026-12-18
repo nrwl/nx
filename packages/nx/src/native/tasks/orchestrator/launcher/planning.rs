@@ -410,6 +410,6 @@ pub(in crate::native::tasks::orchestrator) fn logged_command(
     colors: bool,
 ) -> String {
     let command = command.strip_prefix("run ").unwrap_or(command);
-    let (arrow, nx_run) = (paint("dim", "> ", colors), paint("dim", "nx run", colors));
-    format!("\n{arrow}{nx_run} {command}\n\n")
+    let command = super::super::output::format_command(command, colors);
+    format!("\n{}{command}\n\n", paint("dim", "> ", colors))
 }

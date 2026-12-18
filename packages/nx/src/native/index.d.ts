@@ -1705,6 +1705,13 @@ export interface OrchestratorOptions {
   bail: boolean
   /** `picocolors`' `isColorSupported` */
   colorSupported: boolean
+  /** `output.cliName`, where a wrapper such as Lerna changed it */
+  cliName?: string
+  /**
+   * What `output.formatCommand` puts before and after its argument, where a
+   * wrapper changed it
+   */
+  commandFormat?: Array<string>
   /** Before `expandInitiatingTasksThroughNoop` */
   initiatingTaskIds: Array<string>
   /** `initiatingProject` */

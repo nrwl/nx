@@ -262,6 +262,11 @@ pub struct OrchestratorOptions {
     pub bail: bool,
     /// `picocolors`' `isColorSupported`
     pub color_supported: bool,
+    /// `output.cliName`, where a wrapper such as Lerna changed it
+    pub cli_name: Option<String>,
+    /// What `output.formatCommand` puts before and after its argument, where a
+    /// wrapper changed it
+    pub command_format: Option<Vec<String>>,
     /// Before `expandInitiatingTasksThroughNoop`
     pub initiating_task_ids: Vec<String>,
     /// `initiatingProject`
@@ -925,6 +930,14 @@ impl TaskOrchestrator {
                 ),
             });
         colored::control::set_override(options.color_supported);
+        let command_format = match options.command_format.as_deref() {
+            Some([before, after]) => Some((before.clone(), after.clone())),
+            _ => None,
+        };
+        super::output::set_output_names(super::output::OutputNames {
+            cli_name: options.cli_name.clone(),
+            command: command_format,
+        });
         let config = OrchestratorConfig {
             task_processes: (!forked_executor).then(|| process_metrics().task_process_registrar()),
             notify_task_pids: !forked_executor && task_io::has_task_pid_subscribers(),
