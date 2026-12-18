@@ -5,7 +5,9 @@ import {
   forkedNodeArgv,
   NativeTaskOrchestrator,
   nxJsonForRust,
+  outputNames,
 } from './native-task-orchestrator';
+import { output } from '../utils/output';
 import { performance } from 'perf_hooks';
 import { customDimensions } from '../analytics';
 import { NativeRunningTask } from './running-tasks/native-running-task';
@@ -392,5 +394,26 @@ describe('forkedNodeArgv', () => {
       ...process.execArgv,
       '/s.js',
     ]);
+  });
+});
+
+describe('outputNames', () => {
+  const { cliName, formatCommand } = output;
+  afterEach(() => {
+    output.cliName = cliName;
+    output.formatCommand = formatCommand;
+  });
+
+  it("sends Rust nothing for Nx's own output", () => {
+    expect(outputNames()).toEqual({});
+  });
+
+  it("sends a wrapper's name and what its formatCommand adds", () => {
+    output.cliName = 'Lerna (powered by Nx)';
+    output.formatCommand = (taskId) => `[${taskId}]`;
+    expect(outputNames()).toEqual({
+      cliName: 'Lerna (powered by Nx)',
+      commandFormat: ['[', ']'],
+    });
   });
 });
