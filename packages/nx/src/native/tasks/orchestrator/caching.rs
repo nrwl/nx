@@ -28,6 +28,13 @@ pub trait LocalCache: Send + Sync {
         outputs: Vec<String>,
         code: i16,
     ) -> anyhow::Result<CachedOutputs>;
+    /// Keeps `hashes` out of size eviction while their uploads read them
+    fn pin(&self, _hashes: Vec<String>) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn unpin(&self, _hashes: Vec<String>) -> anyhow::Result<()> {
+        Ok(())
+    }
     /// Prunes old cache records and batch logs as a run ends
     fn finish_run(&self) -> anyhow::Result<()>;
     /// `checkCacheFsInSync`: whether every entry in the cache directory is indexed
@@ -112,11 +119,24 @@ impl LocalCache for NxCache {
         self.check_cache_fs_in_sync()
     }
 
+    fn pin(&self, hashes: Vec<String>) -> anyhow::Result<()> {
+        NxCache::pin(self, hashes, pin_holder())
+    }
+
+    fn unpin(&self, hashes: Vec<String>) -> anyhow::Result<()> {
+        NxCache::unpin(self, hashes, pin_holder())
+    }
+
     fn finish_run(&self) -> anyhow::Result<()> {
         self.remove_old_cache_records()?;
         // Batch workers write these logs whichever cache is active
         crate::native::cache::cache::sweep_batch_outputs(self.cache_directory.clone().into())
     }
+}
+
+/// `PIN_HOLDER` in tasks-runner/cache.ts: this process's pins
+fn pin_holder() -> String {
+    format!("nx:{}", std::process::id())
 }
 
 /// A remote cache: the self-hosted HTTP one, or one only JS can load
@@ -749,11 +769,28 @@ impl Orchestrator {
         Ok(results)
     }
 
-    /// Writes each result to the local cache, in parallel
+    /// Writes each result to the local cache, in parallel, pinned until
+    /// its upload ends, as `DbCache.put` does
     pub(super) async fn cache_results(
         &self,
         results: &[TaskResult],
     ) -> anyhow::Result<Vec<CachedTask>> {
+        let hashes: Vec<String> = results
+            .iter()
+            .filter_map(|r| self.hash(self.graph.idx(&r.task_id)?))
+            .collect();
+        let cache = Arc::clone(&self.cache);
+        blocking({
+            let (cache, hashes) = (Arc::clone(&cache), hashes.clone());
+            move || cache.pin(hashes)
+        })
+        .await?;
+        let cached = self.put_and_upload(results).await;
+        blocking(move || cache.unpin(hashes)).await?;
+        cached
+    }
+
+    async fn put_and_upload(&self, results: &[TaskResult]) -> anyhow::Result<Vec<CachedTask>> {
         let remote = self.cache_state.remote();
         let puts = futures::stream::iter(results).map(|r| async move {
             let t = self.graph.idx(&r.task_id).expect("result of a graph task");

@@ -251,6 +251,30 @@ fn a_planned_task_prints_before_the_daemon_records_its_outputs() {
 }
 
 #[test]
+fn a_cache_entry_stays_pinned_until_its_upload_ends() {
+    let events = Arc::new(Mutex::new(vec![]));
+    let cache = Arc::new(FakeCache {
+        events: Some(Arc::clone(&events)),
+        ..Default::default()
+    });
+    let remote = Rc::new(FakeRemote {
+        events: Some(Arc::clone(&events)),
+        ..Default::default()
+    });
+    let host = FakeHost {
+        http: Some(remote),
+        ..Default::default()
+    };
+    run_on(host, cache, true, false, &[("a", NONE)], 1, false);
+    let events = events.lock().unwrap();
+    assert_eq!(
+        *events,
+        ["pin h-a", "put h-a", "store h-a", "unpin h-a"],
+        "{events:#?}"
+    );
+}
+
+#[test]
 fn http_cache_misses_are_fetched_and_stored_without_the_host() {
     let cache = Arc::new(FakeCache {
         hits: HashMap::from([("h-a".to_string(), (0, "cached a".to_string()))]),
