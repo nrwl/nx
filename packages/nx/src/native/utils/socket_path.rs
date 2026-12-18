@@ -117,7 +117,7 @@ fn var(env: Option<&HashMap<String, String>>, key: &str) -> Option<String> {
 }
 
 fn system_tmp_dir() -> PathBuf {
-    resolve_path(&std::env::temp_dir())
+    resolve_path(&super::os_temp_dir())
 }
 
 /// Stable root for Nx runtime artifacts that need an OS tmp location. On POSIX a
@@ -689,7 +689,7 @@ fn legacy_nx_console_socket_dir(
         let hash = crate::native::hasher::hash(
             format!("{},nx-console", workspace_root.to_lowercase()).as_bytes(),
         );
-        std::env::temp_dir().join(hash)
+        super::os_temp_dir().join(hash)
     })
 }
 
