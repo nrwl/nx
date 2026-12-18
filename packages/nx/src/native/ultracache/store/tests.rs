@@ -45,6 +45,7 @@ fn import_files(
 
 fn inputs<'a>(entries: &'a Entries, task: &str) -> Vec<&'a str> {
     entries.tasks[task]
+        .inputs
         .iter()
         .map(|&glob| &*entries.globs[glob as usize])
         .collect()
@@ -62,8 +63,8 @@ fn legacy_imports_share_lists_and_each_version_stays_pinned() {
         &db,
         "head",
         r#"{
-        "a":{"commit":"parent","inputs":["shared","a","a"],"outputs":["dist/a"]},
-        "b":{"commit":"head","inputs":["a","shared"],"extra":true}
+        "a":{"commit":"parent","inputs":["shared","a","a"],"outputs":["dist/a"],"includeUnstableFiles":false},
+        "b":{"commit":"head","inputs":["a","shared"],"extra":true,"includeUnstableFiles":false}
     }"#,
     )
     .unwrap();
@@ -88,7 +89,13 @@ fn legacy_imports_share_lists_and_each_version_stays_pinned() {
     assert_eq!(db.get("head".into()).unwrap().resolution().tasks, 1);
     let old = reopened.entries_for(&["a", "b", "c"]).unwrap();
     assert_eq!(old.tasks.len(), 2);
-    assert!(Arc::ptr_eq(&old.tasks["a"], &old.tasks["b"]));
+    assert_eq!(old.tasks["a"].include_unstable_files, Some(false));
+    assert_eq!(old.tasks["b"].include_unstable_files, Some(false));
+    assert_eq!(
+        latest.entries_for(&["a"]).unwrap().tasks["a"].include_unstable_files,
+        None
+    );
+    assert!(Arc::ptr_eq(&old.tasks["a"].inputs, &old.tasks["b"].inputs));
     assert_eq!(inputs(&old, "a"), ["a", "shared"]);
     assert!(latest.entries_for(&["b"]).unwrap().tasks.is_empty());
     assert!(db.get_version("other".into(), pinned + 1000).is_none());
@@ -100,8 +107,8 @@ fn legacy_imports_share_lists_and_each_version_stays_pinned() {
         .execute("DELETE FROM io_snapshot_compact_tasks", [])
         .unwrap();
     assert!(Arc::ptr_eq(
-        &reopened.entries_for(&["b"]).unwrap().tasks["b"],
-        &old.tasks["a"]
+        &reopened.entries_for(&["b"]).unwrap().tasks["b"].inputs,
+        &old.tasks["a"].inputs
     ));
     assert_eq!(reopened.cached_counts(), (3, 1, 2));
 }
@@ -119,8 +126,11 @@ fn a_glob_loaded_later_still_sorts_before_an_earlier_one() {
     let first = stored.entries_for(&["first"]).unwrap();
     let second = stored.entries_for(&["second"]).unwrap();
     // "b" got the lower index by loading first; "!a" has the lower text order.
-    assert_eq!(first.tasks["first"][0], second.tasks["second"][1]);
-    assert!(second.tasks["second"][0] > second.tasks["second"][1]);
+    assert_eq!(
+        first.tasks["first"].inputs[0],
+        second.tasks["second"].inputs[1]
+    );
+    assert!(second.tasks["second"].inputs[0] > second.tasks["second"].inputs[1]);
     assert_eq!(inputs(&second, "second"), ["!a", "b"]);
 }
 
@@ -152,7 +162,7 @@ fn reads_pre_dictionary_json_rows_and_reports_corruption() {
     let first = old.entries_for(&["a"]).unwrap();
     let next = old.entries_for(&["b"]).unwrap();
     assert_eq!(inputs(&first, "a"), ["a", "shared"]);
-    assert_eq!(first.tasks["a"][1], next.tasks["b"][0]);
+    assert_eq!(first.tasks["a"].inputs[1], next.tasks["b"].inputs[0]);
     assert!(old.entries_for(&["bad"]).is_err());
     let fresh = import(&db, "head", "{}").unwrap();
     assert!(fresh.resolution().fetched_at > pin);
@@ -187,13 +197,119 @@ fn refuses_a_pin_that_a_legacy_writer_reused_for_another_version() {
 fn rejects_invalid_legacy_responses_before_writing() {
     let dir = tempfile::tempdir().unwrap();
     let db = store(&dir);
-    for payload in ["{", r#"{"task":{"commit":"head","inputs":{}}}"#] {
+    for payload in [
+        "{",
+        r#"{"task":{"commit":"head","inputs":{}}}"#,
+        r#"{"task":{"commit":"head","inputs":[],"includeUnstableFiles":"false"}}"#,
+    ] {
         assert_eq!(
             import(&db, "head", payload).err().unwrap().status,
             "INVALID_RESPONSE"
         );
     }
     assert!(db.get("head".into()).is_none());
+}
+
+#[test]
+fn opening_an_existing_compact_store_preserves_its_configurations() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = store(&dir);
+    let old = import(&db, "head", r#"{"p":{"commit":"head","inputs":["a"]}}"#).unwrap();
+    // Simulate a v7 database created before recordings could specify this option.
+    db.db
+        .lock()
+        .unwrap()
+        .execute_batch(
+            "DROP TRIGGER io_snapshot_delete_artifact_settings;
+         DROP TABLE io_snapshot_compact_artifact_settings;",
+        )
+        .unwrap();
+    let reopened = store(&dir);
+    let warm = reopened.get("head".into()).unwrap();
+    assert_eq!(warm.resolution().fetched_at, old.resolution().fetched_at);
+    let entries = warm.entries_for(&["p"]).unwrap();
+    assert_eq!(inputs(&entries, "p"), ["a"]);
+    assert_eq!(entries.tasks["p"].include_unstable_files, None);
+}
+
+#[test]
+fn the_artifact_policy_is_part_of_its_identity_and_stays_pinned() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = store(&dir);
+    let plain = br#"{"inputs":["a"],"outputs":[]}"#;
+    let off = br#"{"inputs":["a"],"outputs":[],"includeUnstableFiles":false}"#;
+    let on = br#"{"inputs":["a"],"outputs":[],"includeUnstableFiles":true}"#;
+    let plain_id = object(&dir, plain);
+    let off_id = object(&dir, off);
+    let on_id = object(&dir, on);
+    let mut manifest = json!({
+        "enabled": true, "updatedAt": 1,
+        "tasks": {"a": task(&off_id), "b": task(&on_id), "c": task(&plain_id), "d": task(&off_id)},
+        "artifacts": {
+            &off_id: {"sizeBytes": off.len()},
+            &on_id: {"sizeBytes": on.len()},
+            &plain_id: {"sizeBytes": plain.len()}
+        }
+    });
+    let first = import_files(&db, &dir, &manifest).unwrap().resolution();
+    manifest["tasks"]["a"] = task(&on_id);
+    let second = import_files(&db, &dir, &manifest).unwrap().resolution();
+    assert!(second.fetched_at > first.fetched_at);
+
+    let worker = store(&dir);
+    let warm = worker.get("head".into()).unwrap();
+    let pinned = worker.get_version("head".into(), first.fetched_at).unwrap();
+    let entries = pinned.entries_for(&["a", "b", "c", "d"]).unwrap();
+    // Four tasks share three configurations and one glob.
+    assert_eq!(pinned.cached_counts(), (4, 3, 1));
+    assert!(Arc::ptr_eq(
+        &entries.tasks["a"].inputs,
+        &entries.tasks["d"].inputs
+    ));
+    assert_eq!(entries.tasks["a"].include_unstable_files, Some(false));
+    assert_eq!(entries.tasks["b"].include_unstable_files, Some(true));
+    assert_eq!(entries.tasks["c"].include_unstable_files, None);
+    assert_eq!(
+        warm.entries_for(&["a"]).unwrap().tasks["a"].include_unstable_files,
+        Some(true)
+    );
+}
+
+#[test]
+fn compact_checksums_cover_the_optional_flag_in_both_encodings() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = store(&dir);
+    let page = br#"{"a":0,"out":1}"#;
+    let page_id = object(&dir, page);
+    let mut previous: Option<String> = None;
+    for (flag, suffix) in [
+        (None, ""),
+        (Some(false), r#","includeUnstableFiles":false"#),
+        (Some(true), r#","includeUnstableFiles":true"#),
+    ] {
+        let plain = format!(r#"{{"inputs":["a"],"outputs":["out"]{suffix}}}"#);
+        let compact = format!(r#"{{"inputs":[0],"outputs":[1]{suffix}}}"#);
+        let logical = format!("{:x}", Sha256::digest(plain.as_bytes()));
+        let checksum = object(&dir, compact.as_bytes());
+        let manifest = |id: &str| {
+            json!({
+                "enabled": true, "updatedAt": 1, "tasks": {"p": task(id)},
+                "artifacts": {id: {"storageVersion": 3, "objectChecksum": checksum,
+                  "sizeBytes": compact.len(), "dictionaryPageIds": [page_id]}},
+                "dictionaryPages": {&page_id: {"sizeBytes": page.len()}}
+            })
+        };
+        if let Some(old_id) = &previous {
+            // Valid object checksum, but the logical id names a different policy.
+            let err = import_files(&db, &dir, &manifest(old_id)).err().unwrap();
+            assert!(err.reason.contains("logical artifact checksum mismatch"));
+        }
+        let handle = import_files(&db, &dir, &manifest(&logical)).unwrap();
+        let entries = handle.entries_for(&["p"]).unwrap();
+        assert_eq!(inputs(&entries, "p"), ["a"]);
+        assert_eq!(entries.tasks["p"].include_unstable_files, flag);
+        previous = Some(logical);
+    }
 }
 
 #[test]
@@ -237,9 +353,9 @@ fn imports_a_large_mixed_bundle_once_and_reopens_only_the_requested_globs() {
     assert_eq!(inputs(&one, "p0:build"), ["!*.bad", "a"]);
     assert_eq!(worker.cached_counts(), (1, 1, 2));
     let other = worker.entries_for(&["v2", "empty"]).unwrap();
-    assert!(other.tasks["empty"].is_empty());
+    assert!(other.tasks["empty"].inputs.is_empty());
     assert_eq!(inputs(&other, "v2"), ["a", "unrelated"]);
-    assert_eq!(one.tasks["p0:build"][1], other.tasks["v2"][0]);
+    assert_eq!(one.tasks["p0:build"].inputs[1], other.tasks["v2"].inputs[0]);
     assert_eq!(worker.cached_counts(), (3, 3, 3));
     let many = worker
         .entries_for(&ids.iter().map(String::as_str).collect::<Vec<_>>())
@@ -248,7 +364,7 @@ fn imports_a_large_mixed_bundle_once_and_reopens_only_the_requested_globs() {
     assert!(
         many.tasks
             .values()
-            .all(|inputs| Arc::ptr_eq(inputs, &one.tasks["p0:build"]))
+            .all(|entry| Arc::ptr_eq(&entry.inputs, &one.tasks["p0:build"].inputs))
     );
     assert_eq!(worker.cached_counts(), (40_002, 3, 3));
 }
@@ -308,7 +424,7 @@ fn importing_a_commits_newest_bundle_again_reuses_it_without_reading_its_objects
 fn publishing_deletes_the_versions_fetched_more_than_a_day_before() {
     let dir = tempfile::tempdir().unwrap();
     let db = store(&dir);
-    let config = br#"{"inputs":["a"],"outputs":[]}"#;
+    let config = br#"{"inputs":["a"],"outputs":[],"includeUnstableFiles":false}"#;
     let id = object(&dir, config);
     let manifest = json!({"enabled":true,"updatedAt":1,
         "tasks":{"p":task(&id)},"artifacts":{&id:{"sizeBytes":config.len()}}});
@@ -350,6 +466,7 @@ fn publishing_deletes_the_versions_fetched_more_than_a_day_before() {
         "io_snapshot_compact_artifacts",
         "io_snapshot_compact_globs",
         "io_snapshot_compact_manifests",
+        "io_snapshot_compact_artifact_settings",
         "io_snapshot_versions",
         "io_snapshot_entries",
     ]
@@ -365,7 +482,7 @@ fn publishing_deletes_the_versions_fetched_more_than_a_day_before() {
             .unwrap()
     })
     .collect();
-    assert_eq!(rows, [2, 1, 1, 1, 0, 0, 0]);
+    assert_eq!(rows, [2, 1, 1, 1, 0, 0, 0, 0]);
 }
 
 #[test]
@@ -542,7 +659,10 @@ fn verifies_sparse_pages_conflicting_ids_and_configurations_longer_than_a_chunk(
     let ids: Vec<u32> = (0..8_000).collect();
     let long = v3(&names, &ids, &[Json::Object(page).to_string().as_bytes()]);
     let stored = import_files(&db, &dir, &long).unwrap();
-    assert_eq!(stored.entries_for(&["p"]).unwrap().tasks["p"].len(), 8_000);
+    assert_eq!(
+        stored.entries_for(&["p"]).unwrap().tasks["p"].inputs.len(),
+        8_000
+    );
 }
 
 #[test]
@@ -613,7 +733,7 @@ fn distinct_artifacts_intern_shared_page_strings_on_disk_and_in_the_worker() {
     let b = reopened.entries_for(&["p1"]).unwrap();
     assert_eq!(reopened.cached_counts(), (2, 2, SHARED + 2));
     for i in 0..SHARED {
-        assert_eq!(a.tasks["p0"][i], b.tasks["p1"][i]);
+        assert_eq!(a.tasks["p0"].inputs[i], b.tasks["p1"].inputs[i]);
     }
 }
 

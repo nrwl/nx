@@ -275,7 +275,12 @@ describe('importUltracacheConfigurations', () => {
     const handle = { commit: 'head' };
     store.importEntries.mockReturnValue(handle);
     const configurations = {
-      'web:build': { commit: 'head', inputs: ['apps/web/**'], outputs: [] },
+      'web:build': {
+        commit: 'head',
+        inputs: ['apps/web/**'],
+        outputs: [],
+        includeUnstableFiles: false,
+      },
     };
     expect(importUltracacheConfigurations('head', configurations)).toBe(handle);
     expect(store.importEntries).toHaveBeenCalledWith('head', configurations);

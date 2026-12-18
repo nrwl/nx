@@ -200,8 +200,8 @@ export class NativeTaskHasherImpl implements TaskHasherImpl {
 
 /**
  * Everything the planner reads from a task graph: each task's target and
- * outputs, and the graph's edges, plus the Ultracache configurations the plans were
- * built against. The project graph and nx.json are fixed for the life of a
+ * outputs, and the graph's edges, plus the Ultracache overrides and configurations
+ * the plans were built against. The project graph and nx.json are fixed for the life of a
  * hasher, so equal fingerprints mean equal plans. A run's
  * results (hash, timings) are left out so hashing one task does not
  * invalidate the plans of the rest.
@@ -217,6 +217,10 @@ function taskGraphFingerprint(
   ];
   for (const id of Object.keys(taskGraph.tasks).sort()) {
     const task = taskGraph.tasks[id];
+    if (ultracacheConfigurations) {
+      // The snapshot pins the default. An explicit true can override a recorded false.
+      parts.push(String(task.ultracache?.includeUnstableFiles));
+    }
     parts.push(
       id,
       task.target.project,

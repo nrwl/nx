@@ -72,8 +72,13 @@ import { ProjectGraphError } from '../error-types';
 import type { ProjectGraph } from '../../config/project-graph';
 import { createTaskGraph } from '../../tasks-runner/create-task-graph';
 import { pruneToSelectedTasks } from '../../tasks-runner/utils';
-import { connectToNxDb, UltracacheConfigurationStore } from '../../native';
-import { mkdtempSync, rmSync } from 'fs';
+import {
+  closeDbConnection,
+  connectToNxDb,
+  UltracacheConfigurationStore,
+} from '../../native';
+import { createHash } from 'crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { JsonDiffType } from '../../utils/json-diff';
@@ -924,6 +929,73 @@ describe('selection with Ultracache configurations', () => {
     dir = mkdtempSync(join(tmpdir(), 'affected-ultracache-'));
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('uses a cached recording for selection without copying its default to the task', async () => {
+    const db = connectToNxDb(dir, 'ultracache');
+    try {
+      const commit = 'a'.repeat(40);
+      const store = new UltracacheConfigurationStore(db);
+      const record = (includeUnstableFiles: boolean) => {
+        const config = JSON.stringify({
+          inputs: ['packages/nx/src/index.ts'],
+          outputs: [],
+          includeUnstableFiles,
+        });
+        const artifactId = createHash('sha256').update(config).digest('hex');
+        writeFileSync(join(dir, artifactId + '.json'), config);
+        const manifest = join(dir, 'ready.json');
+        writeFileSync(
+          manifest,
+          JSON.stringify({
+            enabled: true,
+            updatedAt: 1,
+            tasks: { 'lib:test': { commit, project: 'lib', artifactId } },
+            artifacts: {
+              [artifactId]: { sizeBytes: Buffer.byteLength(config) },
+            },
+          })
+        );
+        return store.importFiles(commit, manifest, dir);
+      };
+      const projectGraph = graph();
+      // The declared includeIgnored fileset survives when recorded reads cover tracked files alone.
+      const target = projectGraph.nodes.lib.data.targets!.test;
+      target.inputs = [
+        { fileset: '{workspaceRoot}/dist/lib/**', includeIgnored: true },
+      ];
+      const select = (configurations = store.get(commit)!) =>
+        computeAffectedTasks({
+          projectGraph,
+          nxJson: { namedInputs: { production: ['{projectRoot}/src/**/*'] } },
+          targets: ['test'],
+          touchedFiles: [
+            {
+              file: 'dist/lib/index.js',
+              getChanges: () => [new WholeFileChange()],
+            },
+          ],
+          ultracacheConfigurationOutcome: {
+            status: 'cached',
+            configurations,
+          },
+        });
+
+      const first = record(false);
+      const selected = await select();
+      expect([...selected.affectedTaskIds]).toEqual(['lib:test']);
+      expect(
+        selected.taskSelection.taskGraph.tasks['lib:test'].ultracache
+      ).toBeUndefined();
+      record(true);
+      expect([...(await select()).affectedTaskIds]).toEqual([]);
+      // The daemon can still select against the exact version the caller requested.
+      const pinned = store.getVersion(commit, first.resolution.fetchedAt)!;
+      expect([...(await select(pinned)).affectedTaskIds]).toEqual(['lib:test']);
+      expect(target.ultracache).toBeUndefined();
+    } finally {
+      closeDbConnection(db);
+    }
+  });
 
   // The run hashes lib:test from what it read, so a change to a file it read
   // but never declared has to select it.

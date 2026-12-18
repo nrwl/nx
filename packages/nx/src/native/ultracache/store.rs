@@ -10,7 +10,7 @@ use rusqlite::{params, types::Value};
 use tracing::debug;
 
 use super::configurations::EntryCache;
-use super::set::{CompactSet, LegacyEntry};
+use super::set::{CompactSet, LegacyEntry, RecordedInputs};
 use super::{
     UltracacheConfigurationImportOptions, UltracacheConfigurationResolution,
     UltracacheConfigurations, files,
@@ -58,7 +58,7 @@ impl UltracacheConfigurationStore {
             serde_json::from_str(&options.configurations_json).map_err(invalid_response)?;
         let mut set = CompactSet::default();
         for (id, entry) in entries {
-            set.add_legacy(id, entry.inputs);
+            set.add_legacy(id, entry.inputs, entry.include_unstable_files);
         }
         set.hash_folder_state = options.hash_folder_state.unwrap_or(false);
         self.publish(options.requested_commit, set, None)
@@ -70,7 +70,7 @@ impl UltracacheConfigurationStore {
         &self,
         requested_commit: String,
         #[napi(
-            ts_arg_type = "Readonly<Record<string, { commit: string; inputs: readonly string[] }>>"
+            ts_arg_type = "Readonly<Record<string, { commit: string; inputs: readonly string[]; includeUnstableFiles?: boolean }>>"
         )]
         configurations: Object<'_>,
     ) -> napi::Result<UltracacheConfigurations, String> {
@@ -94,7 +94,11 @@ impl UltracacheConfigurationStore {
                 .get::<Vec<String>>("inputs")
                 .map_err(invalid_response)?
                 .ok_or_else(|| invalid_response("missing inputs"))?;
-            set.add_legacy(id, inputs);
+            let include_unstable_files = entry
+                .get::<Option<bool>>("includeUnstableFiles")
+                .map_err(invalid_response)?
+                .flatten();
+            set.add_legacy(id, inputs, include_unstable_files);
         }
         self.publish(requested_commit, set, None)
     }
@@ -160,6 +164,15 @@ CREATE TABLE IF NOT EXISTS io_snapshot_compact_artifacts (
     version INTEGER NOT NULL, id INTEGER NOT NULL, inputs BLOB NOT NULL,
     PRIMARY KEY (version, id)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS io_snapshot_compact_artifact_settings (
+    version INTEGER NOT NULL, artifact INTEGER NOT NULL, include_unstable_files INTEGER NOT NULL,
+    PRIMARY KEY (version, artifact)
+) WITHOUT ROWID;
+-- Older Nx clients can expire a version too, without knowing about its settings.
+CREATE TRIGGER IF NOT EXISTS io_snapshot_delete_artifact_settings
+AFTER DELETE ON io_snapshot_compact_versions BEGIN
+    DELETE FROM io_snapshot_compact_artifact_settings WHERE version = OLD.id;
+END;
 CREATE TABLE IF NOT EXISTS io_snapshot_compact_globs (
     version INTEGER NOT NULL, id INTEGER NOT NULL, glob TEXT NOT NULL,
     PRIMARY KEY (version, id)
@@ -228,7 +241,7 @@ impl UltracacheConfigurationStore {
         // A page can also describe recorded outputs and other tasks in the workspace.
         // Persist only the strings this snapshot needs for hashing.
         let mut used = vec![false; set.globs.len()];
-        for &glob in set.inputs.keys().flatten() {
+        for &glob in set.artifacts.keys().flat_map(|a| &a.inputs) {
             used[glob as usize] = true;
         }
         let (version, fetched_at) = self.db.lock().unwrap().transaction_immediate(|conn| {
@@ -259,9 +272,15 @@ impl UltracacheConfigurationStore {
                 }
             }
             let mut artifacts = conn.prepare("INSERT INTO io_snapshot_compact_artifacts VALUES (?1, ?2, ?3)")?;
-            for (inputs, id) in &set.inputs {
-                let bytes: Vec<u8> = inputs.iter().flat_map(|id| id.to_le_bytes()).collect();
+            // Keep the existing artifact rows readable by older Nx versions.
+            // Only artifacts with a recorded setting need a companion row.
+            let mut settings = conn.prepare("INSERT INTO io_snapshot_compact_artifact_settings VALUES (?1, ?2, ?3)")?;
+            for (artifact, id) in &set.artifacts {
+                let bytes: Vec<u8> = artifact.inputs.iter().flat_map(|id| id.to_le_bytes()).collect();
                 artifacts.execute(params![version, id, bytes])?;
+                if let Some(include) = artifact.include_unstable_files {
+                    settings.execute(params![version, id, include])?;
+                }
             }
             let mut insert_task = conn.prepare("INSERT INTO io_snapshot_compact_tasks VALUES (?1, ?2, ?3)")?;
             for (task, artifact) in &set.tasks {
@@ -363,13 +382,19 @@ impl UltracacheConfigurationStore {
                         index
                     })
                     .collect();
-                lists.push((id, inputs));
+                lists.push(((id, entry.include_unstable_files), inputs));
             }
             let ranks = text_ranks(&cache.globs, &lists);
-            for (id, mut inputs) in lists {
+            for ((id, include_unstable_files), mut inputs) in lists {
                 inputs.sort_unstable_by_key(|&glob| ranks[glob as usize]);
                 inputs.dedup();
-                cache.tasks.insert(id, Some(inputs.into()));
+                cache.tasks.insert(
+                    id,
+                    Some(RecordedInputs {
+                        inputs: inputs.into(),
+                        include_unstable_files,
+                    }),
+                );
             }
             return Ok(());
         };
@@ -382,16 +407,18 @@ impl UltracacheConfigurationStore {
             .filter(|id| !cache.artifacts.contains_key(id))
             .collect();
         if !needed.is_empty() {
-            let rows: Vec<(u32, Vec<u8>)> = self.db.lock().unwrap().query_map(
-                "SELECT id, inputs FROM io_snapshot_compact_artifacts WHERE version = ?1 AND id IN rarray(?2)",
-                (version, integers(needed.iter().copied())), |row| Ok((row.get(0)?, row.get(1)?)))?;
+            let rows: Vec<(u32, Vec<u8>, Option<bool>)> = self.db.lock().unwrap().query_map(
+                "SELECT a.id, a.inputs, s.include_unstable_files FROM io_snapshot_compact_artifacts a
+                 LEFT JOIN io_snapshot_compact_artifact_settings s ON s.version = a.version AND s.artifact = a.id
+                 WHERE a.version = ?1 AND a.id IN rarray(?2)",
+                (version, integers(needed.iter().copied())), |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
             ensure!(
                 rows.len() == needed.len(),
                 "missing stored Ultracache artifact"
             );
             let mut glob_ids = hashbrown::HashSet::new();
             let mut artifacts = Vec::with_capacity(rows.len());
-            for (id, bytes) in rows {
+            for (id, bytes, include_unstable_files) in rows {
                 let (words, trailing) = bytes.as_chunks::<4>();
                 ensure!(trailing.is_empty(), "invalid stored Ultracache input ids");
                 let inputs: Vec<u32> = words.iter().copied().map(u32::from_le_bytes).collect();
@@ -401,7 +428,7 @@ impl UltracacheConfigurationStore {
                         .copied()
                         .filter(|g| !cache.glob_ids.contains_key(g)),
                 );
-                artifacts.push((id, inputs));
+                artifacts.push(((id, include_unstable_files), inputs));
             }
             if !glob_ids.is_empty() {
                 let rows: Vec<(u32, String)> = self.db.lock().unwrap().query_map(
@@ -425,9 +452,15 @@ impl UltracacheConfigurationStore {
             let ranks = text_ranks(&cache.globs, &artifacts);
             let lists: Vec<_> = artifacts
                 .into_par_iter()
-                .map(|(id, mut inputs)| {
+                .map(|((id, include_unstable_files), mut inputs)| {
                     inputs.sort_unstable_by_key(|&glob| ranks[glob as usize]);
-                    (id, Arc::<[_]>::from(inputs))
+                    (
+                        id,
+                        RecordedInputs {
+                            inputs: inputs.into(),
+                            include_unstable_files,
+                        },
+                    )
                 })
                 .collect();
             cache.artifacts.extend(lists);

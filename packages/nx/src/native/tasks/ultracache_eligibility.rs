@@ -56,6 +56,7 @@ pub(crate) struct UltracacheTask {
     pub dictionary: SharedInputs,
     pub files: Vec<u32>,
     pub digest: String,
+    pub include_unstable_files: bool,
     /// Also hash the folder state of the task's project: the configurations
     /// ask for it and the target does not set `excludeFolderStateHash`.
     pub folder_state: bool,
@@ -176,7 +177,7 @@ pub(crate) fn resolve<'a>(
     // keeps its diagnostic and grouping order using only integers.
     let mut used = vec![false; globs.len()];
     for (_, _, entry) in &eligible {
-        for &glob in entry.iter() {
+        for &glob in entry.inputs.iter() {
             used[glob as usize] = true;
         }
     }
@@ -218,7 +219,7 @@ pub(crate) fn resolve<'a>(
     let resolved: Vec<_> = eligible
         .into_par_iter()
         .map(|(task_id, ultracache, stored)| {
-            let mut files: Vec<u32> = stored.iter().map(|&g| ids[g as usize]).collect();
+            let mut files: Vec<u32> = stored.inputs.iter().map(|&g| ids[g as usize]).collect();
             // Stored input lists and dictionary IDs are both in glob-text order.
             files.dedup();
             if let Some((&id, reason)) = [
@@ -236,12 +237,15 @@ pub(crate) fn resolve<'a>(
                 diagnostic.glob = Some(dictionary[id as usize].to_string());
                 return Err(diagnostic);
             }
+            let include_unstable_files =
+                include_unstable_files(ultracache, stored.include_unstable_files);
             Ok((
                 task_id.to_string(),
                 UltracacheTask {
                     dictionary: Arc::clone(&dictionary),
                     files,
-                    digest: configuration_digest(ultracache),
+                    digest: configuration_digest(ultracache, include_unstable_files),
+                    include_unstable_files,
                     folder_state: folder_state
                         && !ultracache
                             .and_then(|ultracache| ultracache.exclude_folder_state_hash)
@@ -287,33 +291,46 @@ pub fn get_ultracache_report(
     .report()
 }
 
+/// The recording supplies a default only for this snapshot. Leave the target
+/// settings intact so Cloud can distinguish an override on the next recording.
+fn include_unstable_files(
+    settings: Option<&TaskUltracacheSettings>,
+    recorded: Option<bool>,
+) -> bool {
+    settings
+        .and_then(|s| s.include_unstable_files)
+        .or(recorded)
+        .unwrap_or(true)
+}
+
 /// The marker's digest: the task's `ignoreReads`, `collectStats` and
 /// `includeUnstableFiles`, which shape the reads its recording holds, and
 /// `excludeFolderStateHash`, which changes what its hash covers. Editing any
 /// of them re-runs the task and records it afresh. `ignoreReads` is sorted
 /// first, since glob order means nothing.
-fn configuration_digest(ultracache: Option<&TaskUltracacheSettings>) -> String {
+fn configuration_digest(
+    ultracache: Option<&TaskUltracacheSettings>,
+    include_unstable_files: bool,
+) -> String {
     // Destructured so a new ultracache key must be placed here: one left out
     // would never re-run a task that keeps hitting. Any mode but `on` means no
     // marker, since the task never reaches here. Recorded writes are never
     // used, so `ignoreWrites` can't change what the task caches.
-    let (mut reads, collect_stats, include_unstable_files, exclude_folder_state_hash) =
-        match ultracache {
-            Some(TaskUltracacheSettings {
-                ignore_reads,
-                ignore_writes: _,
-                mode: _,
-                collect_stats,
-                include_unstable_files,
-                exclude_folder_state_hash,
-            }) => (
-                ignore_reads.clone().unwrap_or_default(),
-                collect_stats.unwrap_or(false),
-                include_unstable_files.unwrap_or(true),
-                exclude_folder_state_hash.unwrap_or(false),
-            ),
-            None => (Vec::new(), false, true, false),
-        };
+    let (mut reads, collect_stats, exclude_folder_state_hash) = match ultracache {
+        Some(TaskUltracacheSettings {
+            ignore_reads,
+            ignore_writes: _,
+            mode: _,
+            collect_stats,
+            include_unstable_files: _,
+            exclude_folder_state_hash,
+        }) => (
+            ignore_reads.clone().unwrap_or_default(),
+            collect_stats.unwrap_or(false),
+            exclude_folder_state_hash.unwrap_or(false),
+        ),
+        None => (Vec::new(), false, false),
+    };
     reads.sort();
     reads.dedup();
     // Equals the old marker of a task with no exclusions that recorded no writes.
@@ -454,18 +471,11 @@ pub fn get_ultracache_deferred_task_ids(
     configurations: &UltracacheConfigurations,
     task_graph: TaskGraph,
 ) -> Vec<String> {
-    let ids: Vec<&str> = task_graph
+    if task_graph
         .tasks
-        .iter()
-        .filter(|(_, task)| {
-            task.ultracache
-                .as_ref()
-                .and_then(|ultracache| ultracache.include_unstable_files)
-                .unwrap_or(true)
-        })
-        .map(|(id, _)| id.as_str())
-        .collect();
-    if ids.is_empty() {
+        .values()
+        .all(|task| !include_unstable_files(task.ultracache.as_ref(), None))
+    {
         return Vec::new();
     }
     // An unreadable set makes the whole eligibility check fall back together.
@@ -474,14 +484,15 @@ pub fn get_ultracache_deferred_task_ids(
         globs,
         tasks: entries,
     } = configurations.entries_for(&all_ids).unwrap_or_default();
-    let mut deferred: Vec<String> = ids
+    let mut deferred: Vec<String> = entries
         .into_par_iter()
-        .filter(|id| {
-            entries
-                .get(*id)
-                .is_some_and(|stored| reads_dependency_outputs(id, stored, &globs, &task_graph))
+        .filter(|(id, stored)| {
+            include_unstable_files(
+                task_graph.tasks[id].ultracache.as_ref(),
+                stored.include_unstable_files,
+            ) && reads_dependency_outputs(id, &stored.inputs, &globs, &task_graph)
         })
-        .map(str::to_owned)
+        .map(|(id, _)| id)
         .collect();
     deferred.sort();
     deferred
@@ -562,13 +573,16 @@ mod tests {
     #[test]
     fn only_exclude_folder_state_hash_true_changes_the_configuration_digest() {
         let digest = |exclude_folder_state_hash, collect_stats| {
-            configuration_digest(Some(&TaskUltracacheSettings {
-                exclude_folder_state_hash,
-                collect_stats,
-                ..Default::default()
-            }))
+            configuration_digest(
+                Some(&TaskUltracacheSettings {
+                    exclude_folder_state_hash,
+                    collect_stats,
+                    ..Default::default()
+                }),
+                true,
+            )
         };
-        assert_eq!(digest(None, None), configuration_digest(None));
+        assert_eq!(digest(None, None), configuration_digest(None, true));
         assert_eq!(digest(Some(false), None), digest(None, None));
         assert_ne!(digest(Some(true), None), digest(None, None));
         assert_ne!(digest(Some(true), Some(true)), digest(None, Some(true)));
@@ -578,15 +592,18 @@ mod tests {
     #[test]
     fn only_collect_stats_true_changes_the_configuration_digest() {
         let digest = |collect_stats, ignore_reads: Option<Vec<String>>| {
-            configuration_digest(Some(&TaskUltracacheSettings {
-                collect_stats,
-                ignore_reads,
-                ..Default::default()
-            }))
+            configuration_digest(
+                Some(&TaskUltracacheSettings {
+                    collect_stats,
+                    ignore_reads,
+                    ..Default::default()
+                }),
+                true,
+            )
         };
         let reads = Some(vec!["tmp/**".to_string()]);
 
-        assert_eq!(digest(None, None), configuration_digest(None));
+        assert_eq!(digest(None, None), configuration_digest(None, true));
         assert_eq!(digest(Some(false), None), digest(None, None));
         assert_ne!(digest(Some(true), None), digest(None, None));
         assert_eq!(

@@ -2004,6 +2004,73 @@ describe('native task hasher', () => {
     closeDbConnection(configurationDb);
   });
 
+  it('invalidates upfront plans for a new recording or an explicit override of its unstable file setting', async () => {
+    const { taskGraph, impl } = await upfrontFixture();
+    const task = taskGraph.tasks['child:compile'];
+    delete task.ultracache;
+    const db = connectToNxDb(
+      join(tempFs.tempDir, 'ultracache-defaults-db'),
+      'ultracache'
+    );
+    try {
+      const commit = 'a'.repeat(40);
+      const store = new UltracacheConfigurationStore(db);
+      const record = (includeUnstableFiles: boolean) =>
+        store.importEntries(commit, {
+          [task.id]: {
+            commit,
+            inputs: ['libs/child/src/index.ts'],
+            includeUnstableFiles,
+          },
+        });
+      const configurations = record(false);
+      const upfront = await impl.hashTasksUpfront(
+        [task],
+        taskGraph,
+        { [task.id]: {} },
+        tempFs.tempDir,
+        true,
+        configurations
+      );
+      const latest = record(true);
+      const rehashed = await impl.hashTask(
+        task,
+        taskGraph,
+        {},
+        tempFs.tempDir,
+        true,
+        latest
+      );
+      expect(rehashed.value).not.toBe(upfront[task.id].value);
+      const next = structuredClone(taskGraph);
+      next.tasks[task.id].ultracache = { includeUnstableFiles: true };
+      const hash = await impl.hashTask(
+        next.tasks[task.id],
+        next,
+        {},
+        tempFs.tempDir,
+        true,
+        configurations
+      );
+      expect(hash.value).toBe(rehashed.value);
+      const pinned = store.getVersion(
+        commit,
+        configurations.resolution.fetchedAt
+      );
+      const original = await impl.hashTask(
+        task,
+        taskGraph,
+        {},
+        tempFs.tempDir,
+        true,
+        pinned
+      );
+      expect(original.value).toBe(upfront[task.id].value);
+    } finally {
+      closeDbConnection(db);
+    }
+  });
+
   it('keeps hashing from its own version after the commit is re-imported', async () => {
     const { taskGraph, impl } = await upfrontFixture({
       includeUnstableFiles: true,

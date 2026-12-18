@@ -835,7 +835,12 @@ If you change an inferred dev target's command to something that doesn't report,
 
 ### Ultracache
 
-Nx Cloud records the files each task reads and writes. From the reads it builds each task's Ultracache configuration, which Nx hashes the task from in place of the target's declared `inputs`. Reads of files that `.gitignore` and `.nxignore` exclude count too, unless the target sets [`includeUnstableFiles`](#include-unstable-files) to `false`. Inputs with `"always": true` and [`dependentTasksOutputFiles`](/docs/reference/inputs#outputs-of-dependent-tasks) inputs stay in the hash. Nx still caches the target's declared `outputs`. The `ultracache` property adjusts that for a single target.
+Nx Cloud records the files each task reads and writes.
+Nx hashes the task from its recorded reads in place of the target's declared `inputs`.
+Reads of files that `.gitignore` and `.nxignore` exclude count too, unless [`includeUnstableFiles`](#include-unstable-files) is `false`.
+Inputs with `"always": true` and [`dependentTasksOutputFiles`](/docs/reference/inputs#outputs-of-dependent-tasks) inputs stay in the hash.
+Nx still caches the target's declared `outputs`.
+Use the `ultracache` property to adjust this behavior for a single target.
 
 Set `mode` to choose how a target participates:
 
@@ -904,7 +909,18 @@ The first path segment cannot contain `*`, so `**/generated/**` is not supported
 
 #### Include unstable files
 
-A file that `.gitignore` or `.nxignore` excludes is unstable: it can differ between two runs on the same commit. Nx hashes recorded reads of such files, such as `dist/libs/ui/index.d.ts`, unless you set `includeUnstableFiles: false`. It defaults to `true`.
+A file that `.gitignore` or `.nxignore` excludes can differ between runs on the same commit.
+By default, Nx hashes recorded reads of these unstable files, such as `dist/libs/ui/index.d.ts`.
+
+Nx Cloud can store `includeUnstableFiles` alongside the recorded inputs and outputs in a task's
+Ultracache configuration.
+Set `ultracache.includeUnstableFiles` on a target or in `targetDefaults` to override that value.
+If neither the target nor the configuration specifies a value, Nx uses `true`.
+`nx affected` uses the same value to select tasks.
+
+When Nx reuses a cached configuration, it keeps the recorded value.
+Changes to the Nx Cloud default take effect when Nx loads a configuration with the new value.
+Without a recording, Nx hashes the task from its declared inputs.
 
 `includeUnstableFiles` requires Nx 24.1.0 or later.
 Nx 24.0 always hashes those reads and fails with an error when a target sets the option ([Ultracache and Nx versions](/docs/kb/ultracache-nx-versions#unstable-files-in-nx-240)).
@@ -927,7 +943,7 @@ With it on:
 - The reads replace the target's declared `includeIgnored` filesets.
 - If the recording read an output of a task this one depends on, Nx hashes the task only after that task runs.
 
-Changing `includeUnstableFiles` re-runs the task, so its next recording follows the new setting.
+Changing the effective value of `includeUnstableFiles` changes the task hash.
 
 To hash specific unstable files without the rest, turn it off and declare an [`includeIgnored` fileset](/docs/reference/inputs#gitignored-files) or a [`dependentTasksOutputFiles`](/docs/reference/inputs#outputs-of-dependent-tasks) input instead.
 
