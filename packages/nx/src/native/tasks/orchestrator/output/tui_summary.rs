@@ -17,27 +17,50 @@ use crate::native::tasks::task_status::TaskStatus;
 use crate::native::terminal::{self, EOL};
 use crate::native::tui::components::tasks_list;
 
-/// Tasks the orchestrator marks stopped or skipped, from its own thread; the
-/// summary applies them before its next call, as JS's `setTaskStatus` would land
+/// Tasks the orchestrator marks stopped or skipped, and the output the TUI
+/// shows, from other threads; the summary applies them before its next call,
+/// as JS's `setTaskStatus` and `appendTaskOutput` would land
 #[derive(Clone, Default)]
-pub struct SummaryStatuses(Arc<Mutex<Vec<(String, bool)>>>);
+pub struct SummaryStatuses(Arc<Mutex<Vec<Mark>>>);
+
+enum Mark {
+    Stopped(String),
+    Skipped(String),
+    Output(String, String),
+}
 
 impl SummaryStatuses {
     /// Keeps only a stop or a skip, as `setTaskStatus` does
     pub fn set(&self, task_id: &str, status: tasks_list::TaskStatus) {
         match status {
-            tasks_list::TaskStatus::Stopped => self.push(task_id, true),
-            tasks_list::TaskStatus::Skipped => self.push(task_id, false),
+            tasks_list::TaskStatus::Stopped => self.push(Mark::Stopped(task_id.to_string())),
+            tasks_list::TaskStatus::Skipped => self.push(Mark::Skipped(task_id.to_string())),
             _ => {}
         }
     }
 
-    fn push(&self, task_id: &str, stopped: bool) {
-        let mut marks = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        marks.push((task_id.to_string(), stopped));
+    pub fn output(&self, task_id: &str, output: &str) {
+        self.push(Mark::Output(task_id.to_string(), output.to_string()));
     }
 
-    fn take(&self) -> Vec<(String, bool)> {
+    fn push(&self, mark: Mark) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).push(mark);
+    }
+
+    /// The output sent for `task_id` so far
+    #[cfg(test)]
+    pub fn output_of(&self, task_id: &str) -> String {
+        let marks = self.0.lock().unwrap();
+        marks
+            .iter()
+            .filter_map(|mark| match mark {
+                Mark::Output(id, output) if id == task_id => Some(output.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn take(&self) -> Vec<Mark> {
         std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()))
     }
 }
@@ -124,9 +147,7 @@ impl TuiSummary {
     #[napi]
     pub fn append_task_output(&mut self, task_id: String, output: String) {
         self.apply_marks();
-        if let Some(chunks) = self.chunks.get_mut(&task_id) {
-            chunks.push_str(&output);
-        }
+        self.append(&task_id, &output);
     }
 
     #[napi]
@@ -238,8 +259,19 @@ impl TuiSummary {
     }
 
     fn apply_marks(&mut self) {
-        for (task_id, stopped) in self.marks.take() {
-            self.mark(task_id, stopped);
+        for mark in self.marks.take() {
+            match mark {
+                Mark::Stopped(task_id) => self.mark(task_id, true),
+                Mark::Skipped(task_id) => self.mark(task_id, false),
+                Mark::Output(task_id, output) => self.append(&task_id, &output),
+            }
+        }
+    }
+
+    /// Output after `endTasks` is dropped, as JS drops it
+    fn append(&mut self, task_id: &str, output: &str) {
+        if let Some(chunks) = self.chunks.get_mut(task_id) {
+            chunks.push_str(output);
         }
     }
 
@@ -601,6 +633,15 @@ mod tests {
             grouping: false,
             colors: false,
         })
+    }
+
+    #[test]
+    fn a_task_s_shown_output_stands_in_until_its_own_arrives() {
+        let mut summary = run_many(1);
+        summary.start_tasks(tasks(&["serve:t"]));
+        summary.marks().output("serve:t", "boom\n");
+        summary.end_command();
+        assert_eq!(summary.output_of("serve:t"), "boom\n");
     }
 
     #[test]

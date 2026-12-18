@@ -139,3 +139,65 @@ fn the_ready_when_warning_is_prefixed_too() {
         ]
     );
 }
+
+#[test]
+fn what_the_tui_shows_of_a_task_reaches_its_summary() {
+    let _real_pty = crate::native::pseudo_terminal::pseudo_terminal::lock_real_pty();
+    for pty in [false, true] {
+        let shown = shown_in_summary("serial-ok", pty);
+        assert!(
+            shown.contains("one\n") && shown.contains("two\n"),
+            "pty {pty}: {shown:?}"
+        );
+    }
+}
+
+fn shown_in_summary(id: &str, pty: bool) -> String {
+    use crate::native::tui::lifecycle::{TuiCliArgs, TuiConfig};
+    let summary =
+        crate::native::tasks::orchestrator::output::tui_summary::SummaryStatuses::default();
+    let marks = summary.clone();
+    let tui = super::super::tui::create(
+        super::super::tui::TuiOptions {
+            project_names: vec![],
+            cli_args: TuiCliArgs {
+                targets: None,
+                tui_auto_exit: None,
+            },
+            config: TuiConfig {
+                auto_exit: None,
+                suppress_hints: None,
+            },
+            cloud: false,
+        },
+        crate::native::tasks::types::TaskGraph {
+            roots: vec![],
+            tasks: Default::default(),
+            dependencies: Default::default(),
+            continuous_dependencies: Default::default(),
+        },
+        vec![],
+        true,
+        HashMap::new(),
+        String::new(),
+    );
+    let (_, o) = orchestrator_with(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[(id, NONE)],
+        1,
+        false,
+        |config, _| {
+            config.pty_supported = pty;
+            config.tui_enabled = true;
+            config.tui = Some(tui.with_summary(Some(marks)));
+        },
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        o.run_loops(1, 0).await.unwrap();
+    });
+    summary.output_of(id)
+}

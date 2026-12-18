@@ -581,11 +581,12 @@ fn run_commands_input(id: &str) -> Option<String> {
     Some(input.to_string())
 }
 
-/// `par-*` run their commands in parallel; `prefixed*` stream with
-/// `NX_PREFIX_OUTPUT`; `*colored*` have colors on
+/// `par-*` run their commands in parallel, `serial-ok` one at a time;
+/// `prefixed*` stream with `NX_PREFIX_OUTPUT`; `*colored*` have colors on
 fn styled_plan(id: &str) -> Option<Value> {
     let (commands, extra): (&[&str], Value) = match id {
         "par-ok" => (&["sleep 0.3; echo one", "echo two"], json!({})),
+        "serial-ok" => (&["echo one", "echo two"], json!({ "parallel": false })),
         "par-fail" => (&["sleep 5", "echo bad; exit 2"], json!({})),
         "par-ready" => (
             &[

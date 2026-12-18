@@ -1529,12 +1529,17 @@ impl TaskLauncher {
         // Chunks as they come, as `onOutput` reads them. The exit message
         // follows the reader's last chunk.
         let (tx, rx) = mpsc::unbounded_channel();
+        let summary = self.config.tui.as_ref().and_then(|tui| tui.summary());
+        let task_id = id.to_string();
         std::thread::spawn(move || {
             let send = |chunk| {
                 let (text, header) = match chunk {
                     PtyOutput::Process(text) => (text, false),
                     PtyOutput::CommandHeader(text) => (text, true),
                 };
+                if let Some(summary) = &summary {
+                    summary.output(&task_id, &text);
+                }
                 let _ = tx.send(PtyEvent::Chunk { text, header });
             };
             let exit = loop {
