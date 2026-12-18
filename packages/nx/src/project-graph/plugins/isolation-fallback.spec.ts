@@ -75,6 +75,19 @@ describe('plugin isolation fallback', () => {
     expect(mockInProcess).toHaveBeenCalled();
   });
 
+  it('falls back when the worker is refused after the plugin was set up', async () => {
+    mockIsSandbox.mockReturnValue(true);
+    mockIsolated.mockReturnValue(isolatedResolving('isolated'));
+    await loadingMethod('p', '/root');
+    const fallBack = mockIsolated.mock.lastCall[3];
+
+    expect(await fallBack(startupFailure())).toBe('in-process');
+    expect(warn).toHaveBeenCalledTimes(1);
+    await expect(fallBack(new Error('plugin blew up'))).rejects.toThrow(
+      'plugin blew up'
+    );
+  });
+
   it('says so rather than degrading silently, and names the remedy', async () => {
     // A silent downgrade leaves the user with slower, less isolated runs and no
     // reason to go configure their sandbox.

@@ -108,6 +108,12 @@ export type LoadResultPayload = Extract<
   { success: true }
 >;
 
+/**
+ * Loads the plugin in this process when its worker could not be started for the
+ * reason given and that is worth degrading for, or rethrows the reason.
+ */
+export type WorkerFallback = (reason: unknown) => Promise<LoadedNxPlugin>;
+
 export class IsolatedPlugin implements LoadedNxPlugin {
   readonly name: string;
   readonly include?: string[];
@@ -170,11 +176,13 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   /** The daemon client env generation the worker's env matches. */
   private workerEnvGeneration = 0;
   /**
-   * Whether createNodes ran in the current worker for the graph being built, as
-   * opposed to being answered from cache. A plugin whose `createDependencies`
+   * Whether createNodes ran in the current worker, or in `inProcess`, for the
+   * graph being built, as opposed to being answered from cache. A plugin whose `createDependencies`
    * replays state from createNodes needs that state in the worker.
    */
   private createNodesRanInWorker = false;
+  /** Answers the hooks once the plugin's worker was refused. */
+  private inProcess: LoadedNxPlugin | null = null;
   /**
    * Whether the current worker has answered a hook call. Such a worker holds
    * modules and memos from that call, which a later call uses without reading.
@@ -204,7 +212,8 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   static async load(
     plugin: PluginConfiguration,
     root: string,
-    index?: number
+    index?: number,
+    fallBack?: WorkerFallback
   ): Promise<IsolatedPlugin> {
     const moduleName = typeof plugin === 'string' ? plugin : plugin.plugin;
     const { name, pluginPath, shouldRegisterTSTranspiler } =
@@ -216,7 +225,8 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       name,
       pluginPath,
       shouldRegisterTSTranspiler,
-      index
+      index,
+      fallBack
     );
 
     if (isReadTracingEnabled()) {
@@ -279,7 +289,8 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     name: string,
     pluginPath: string,
     shouldRegisterTSTranspiler: boolean,
-    public readonly index?: number
+    public readonly index?: number,
+    private readonly fallBack?: WorkerFallback
   ) {
     this.plugin = plugin;
     this.root = root;
@@ -593,7 +604,17 @@ export class IsolatedPlugin implements LoadedNxPlugin {
             return hit;
           }
           this.cancelScheduledShutdown();
-          await this.ensureAlive();
+          if (!this.inProcess) {
+            try {
+              await this.ensureAlive();
+            } catch (e) {
+              if (!this.fallBack) throw e;
+              this.inProcess = await this.fallBack(e);
+            }
+          }
+          if (this.inProcess) {
+            return runInProcess(this.inProcess, hook, args, withdrawn);
+          }
           try {
             if (!this.workerHooks.has(hook)) {
               return withdrawn();
@@ -610,6 +631,40 @@ export class IsolatedPlugin implements LoadedNxPlugin {
         () => this.scheduleShutdown(hook),
         options
       );
+
+    const runInProcess = async <TArgs extends unknown[], TReturn>(
+      plugin: LoadedNxPlugin,
+      hook: Hook,
+      args: TArgs,
+      withdrawn: () => TReturn
+    ): Promise<TReturn> => {
+      const createNodes = plugin.createNodes?.[1];
+      const readsCreateNodesState =
+        (hook === 'createDependencies' && !loadResult.standaloneDependencies) ||
+        (hook === 'createMetadata' && !loadResult.standaloneMetadata);
+      if (
+        readsCreateNodesState &&
+        createNodes &&
+        !this.createNodesRanInWorker &&
+        this.lastCreateNodesArgs
+      ) {
+        await createNodes(...this.lastCreateNodesArgs);
+        this.createNodesRanInWorker = true;
+      }
+      const run = (hook === 'createNodes' ? createNodes : plugin[hook]) as
+        | ((...args: TArgs) => Promise<TReturn>)
+        | undefined;
+      if (!run) {
+        return withdrawn();
+      }
+      try {
+        return await run(...args);
+      } finally {
+        if (hook === 'createNodes') {
+          this.createNodesRanInWorker = true;
+        }
+      }
+    };
 
     // Each cache is looked up and stored only while the cache is enabled, which
     // is checked per call so turning it off reaches a running daemon.
@@ -964,8 +1019,9 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       return ok;
     } finally {
       // The call may have filled the plugin's caches with results whose reads
-      // the entry does not hold.
-      if (!stored) cache.forget();
+      // the entry does not hold. With the cache off, nothing may open its
+      // database, and `canCarryForward` notices the caches were rewritten.
+      if (!stored && isReadTracingEnabled()) cache.forget();
     }
   }
 
