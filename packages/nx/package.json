@@ -173,7 +173,10 @@
   "executors": "./executors.json",
   "builders": "./executors.json",
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "executableFiles": [
+      "./dist/src/native/nx"
+    ]
   },
   "napi": {
     "binaryName": "nx",
