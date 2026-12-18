@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
+import { PluginCache } from '@nx/devkit/internal';
 import {
   ANALYZER_CANCELLED_MESSAGE,
   analyzeProjects,
@@ -16,6 +17,7 @@ vi.mock('node:fs', async () => ({
 
 const mocks = {
   hashWithWorkspaceContext: vi.fn(async () => 'files-hash'),
+  hashFile: vi.fn(() => 'analyzer-hash'),
   safeSpawn: vi.fn(),
   killChildOnHostExit: vi.fn(),
   killProcessTreeGraceful: vi.fn(() => Promise.resolve()),
@@ -27,7 +29,8 @@ vi.mock('@nx/devkit/internal', async () => ({
   isCI: () => false,
   hashWithWorkspaceContext: (...args: unknown[]) =>
     mocks.hashWithWorkspaceContext(...args),
-  hashObject: () => 'options-hash',
+  hashObject: (value: unknown) => JSON.stringify(value),
+  hashFile: (...args: unknown[]) => mocks.hashFile(...args),
   workspaceDataDirectory: '/tmp/workspace-data',
   PluginCache: vi.fn(function () {
     return {
@@ -61,6 +64,7 @@ describe('analyzeProjects', () => {
     clearCache();
     vi.clearAllMocks();
     mocks.hashWithWorkspaceContext.mockImplementation(async () => 'files-hash');
+    mocks.hashFile.mockReturnValue('analyzer-hash');
     mocks.pluginCacheGet.mockReturnValue(undefined);
     vi.mocked(existsSync).mockImplementation(() => true);
     delete process.env.NX_DOTNET_PROJECT_GRAPH_TIMEOUT;
@@ -112,6 +116,51 @@ describe('analyzeProjects', () => {
 
     expect(child.stdin.end).toHaveBeenCalledWith('\na/a.csproj');
   });
+
+  it('reads the persisted cache only after an in-memory miss', async () => {
+    const child = fakeChild();
+    mocks.safeSpawn.mockReturnValue(child);
+    const initial = analyzeProjects(['a/a.csproj'], { tfmVariants: true });
+    await new Promise(setImmediate);
+    child.stdout.emit('data', '{"nodesByFile":{},"referencesByRoot":{}}');
+    child.emit('close', 0);
+    await initial;
+    vi.mocked(PluginCache).mockClear();
+
+    await analyzeProjects(['a/a.csproj'], { tfmVariants: true });
+
+    expect(PluginCache).not.toHaveBeenCalled();
+    expect(mocks.safeSpawn).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['options', 'analyzer binary'])(
+    'does not reuse inference after %s changes',
+    async (change) => {
+      const first = fakeChild();
+      const second = fakeChild();
+      mocks.safeSpawn.mockReturnValue(first);
+      const initial = analyzeProjects(['a/a.csproj'], {
+        tfmVariants: true,
+        ridVariants: true,
+      });
+      await new Promise(setImmediate);
+      first.stdout.emit('data', '{"nodesByFile":{},"referencesByRoot":{}}');
+      first.emit('close', 0);
+      await initial;
+      mocks.safeSpawn.mockReturnValue(second);
+      if (change === 'analyzer binary')
+        mocks.hashFile.mockReturnValue('updated-analyzer-hash');
+      const next = analyzeProjects(['a/a.csproj'], {
+        tfmVariants: true,
+        ridVariants: change !== 'options',
+      });
+      await new Promise(setImmediate);
+      second.stdout.emit('data', '{"nodesByFile":{},"referencesByRoot":{}}');
+      second.emit('close', 0);
+      await next;
+      expect(mocks.safeSpawn).toHaveBeenCalledTimes(2);
+    }
+  );
 
   it('should register the analyzer process to be killed on host exit', async () => {
     const child = fakeChild();
