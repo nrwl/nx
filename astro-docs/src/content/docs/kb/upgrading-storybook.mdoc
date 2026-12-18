@@ -56,7 +56,7 @@ When a project can't move to the Vitest addon, for example because its framework
 See [Converting from the test runner](/docs/kb/storybook-interaction-tests#converting-from-the-test-runner).
 
 The Storybook upgrade also stops before it changes anything when one of its checks fails.
-For example, an installed package is older than Storybook 11 supports, such as Angular 20 or React 17, or Node.js is older than 22.12.
+For example, an installed package is older than Storybook 11 supports, such as Next.js 14 or Vite 6.2, or Node.js is older than 22.12.
 If the migration already moved your interaction tests, that change stays in place on Storybook 10.
 The tests run with the Vitest addon once you finish the steps the migration lists, such as installing the Playwright browser.
 Fix the problems Storybook reports, then run `nx g @nx/storybook:migrate-11`.
