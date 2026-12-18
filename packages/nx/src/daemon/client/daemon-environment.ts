@@ -20,8 +20,10 @@ export function hashDaemonClientEnv(
 ): string {
   const env: NodeJS.ProcessEnv = {};
   for (const key in process.env) {
-    if (isReflectedDaemonEnvVar(key)) {
-      env[key] = valueOf(key);
+    // Assigning `undefined` would still count the name.
+    const value = isReflectedDaemonEnvVar(key) ? valueOf(key) : undefined;
+    if (value !== undefined) {
+      env[key] = value;
     }
   }
   env.NX_LOAD_DOT_ENV_FILES = normalizedLoadDotEnvFiles();
@@ -36,7 +38,10 @@ export function hashDaemonClientEnv(
 export function hashProcessEnv(valueOf: EnvValueReader = readEnvValue): string {
   const env: NodeJS.ProcessEnv = {};
   for (const key in process.env) {
-    env[key] = valueOf(key);
+    const value = valueOf(key);
+    if (value !== undefined) {
+      env[key] = value;
+    }
   }
   env.NX_LOAD_DOT_ENV_FILES = normalizedLoadDotEnvFiles();
   return hashObject(env);

@@ -20,10 +20,26 @@ describe('gradle nx-plugin.json', () => {
     });
 
     it('should create nothing', async () => {
-      const plugin = await import('./index');
+      const ranAnyway = () => {
+        throw new Error('the real hook ran');
+      };
+      vi.doMock('./src/plugin/nodes', () => ({
+        createNodes: ['**/*', ranAnyway],
+      }));
+      vi.doMock('./src/plugin/dependencies', () => ({
+        createDependencies: ranAnyway,
+      }));
+      try {
+        const plugin = await import('./index');
 
-      expect(await plugin.createNodes[1](['file'], {}, {} as any)).toEqual([]);
-      expect(await plugin.createDependencies({}, {} as any)).toEqual([]);
+        expect(await plugin.createNodes[1](['file'], {}, {} as any)).toEqual(
+          []
+        );
+        expect(await plugin.createDependencies({}, {} as any)).toEqual([]);
+      } finally {
+        vi.doUnmock('./src/plugin/nodes');
+        vi.doUnmock('./src/plugin/dependencies');
+      }
     });
   });
 });
