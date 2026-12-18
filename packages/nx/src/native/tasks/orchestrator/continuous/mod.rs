@@ -396,7 +396,7 @@ impl Orchestrator {
             let this = Rc::clone(self);
             let warning = check.unchecked_reason.clone();
             let started = handle;
-            let run = self.shared(async move {
+            let run = self.background.shared(async move {
                 this.run_continuous(task, launch, warning).await;
             });
             self.continuous.add_run(task, run);
@@ -452,7 +452,7 @@ impl Orchestrator {
         let id = self.id(task);
         // This branch never reads the hash, so a failure to compute it is dropped
         if let Some(processed) = self.hashes.processed(task) {
-            self.spawn_task(async move {
+            self.background.spawn(async move {
                 let _ = processed.await;
             });
         }
@@ -501,7 +501,7 @@ impl Orchestrator {
                 };
                 let this = Rc::clone(self);
                 let producer = id.clone();
-                self.spawn_task(async move {
+                self.background.spawn(async move {
                     let polled = this
                         .poll_readiness_row(&producer, &wait, Some(&aborted), true, false)
                         .await;
@@ -651,7 +651,7 @@ impl Orchestrator {
     fn outlive_exit(self: &Rc<Self>, task: TaskIdx, handle: &Rc<SpawnedTask>) {
         let gone = self.continuous.open_commands_left(task);
         let (this, handle) = (Rc::clone(self), Rc::clone(handle));
-        self.spawn_task(async move {
+        self.background.spawn(async move {
             handle.commands_gone().await;
             handle.output_drained().await;
             this.launcher.forget(task, &handle);
@@ -793,7 +793,7 @@ impl Orchestrator {
         for t in unneeded {
             let this = Rc::clone(self);
             // Not awaited, as `runningTask.kill()` is not
-            self.spawn_task(async move {
+            self.background.spawn(async move {
                 let _ = this.kill(t).await;
             });
         }
@@ -814,7 +814,7 @@ impl Orchestrator {
             return;
         };
         self.continuous.add_js_handle(task, Rc::clone(&js_handle));
-        self.spawn_task(async move {
+        self.background.spawn(async move {
             while let Some(forwarded) = chunks.recv().await {
                 match forwarded {
                     Forwarded::Chunk(output, header) => {
@@ -861,7 +861,7 @@ impl Orchestrator {
         let detached = Rc::new(Cell::new(false));
         self.continuous.add_shared(task, Rc::clone(&detached));
         let this = Rc::clone(self);
-        self.spawn_task(async move {
+        self.background.spawn(async move {
             let mut warned = false;
             loop {
                 tokio::time::sleep(Duration::from_millis(100)).await;
@@ -893,7 +893,8 @@ impl Orchestrator {
         };
         detached.set(true);
         let this = Rc::clone(self);
-        self.spawn_task(async move { this.shared_task_exited(task).await });
+        self.background
+            .spawn(async move { this.shared_task_exited(task).await });
         true
     }
 

@@ -672,7 +672,7 @@ impl TaskOrchestrator {
                             Ok(payload) => super::panic_message(&*payload),
                             Err(e) => e.to_string(),
                         };
-                        let message = o.job_panicked(message);
+                        let message = o.background.job_panicked(message);
                         Err(anyhow::anyhow!("The task orchestrator panicked: {message}"))
                     });
                 let _ = tx.send(result);
