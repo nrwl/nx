@@ -286,6 +286,16 @@ Use `task-exclusions` to scope exclusions to a specific project, target, configu
 Patterns use glob syntax relative to the workspace root.
 Runs that don't get an `ultracache` block from `ci.yaml` read the same keys from `.nx/workflows/ultracache-config.yaml`.
 
+Nx Cloud also ignores some reads by default, on top of the patterns you configure.
+Test and TypeScript output left on a Worker by an earlier task would otherwise cause cache misses.
+
+| Tasks                          | Reads ignored by default                                                                        |
+| ------------------------------ | ----------------------------------------------------------------------------------------------- |
+| All tasks                      | `test-output/**`, `apps/**/test-output/**`, `libs/**/test-output/**`, `tools/**/test-output/**` |
+| Targets named `test` or `lint` | `apps/**/out-tsc/**`, `libs/**/out-tsc/**`, `tools/**/out-tsc/**`, `packages/**/out-tsc/**`     |
+
+Nx Cloud doesn't check these reads or record them as cache inputs, including for a `test` or `lint` task that does read from `out-tsc`.
+
 To exclude paths for a single target, or to stop tracking it altogether, use the
 [`ultracache` target property](/docs/reference/project-configuration#ultracache).
 Its patterns add to the ones here rather than replacing them.
