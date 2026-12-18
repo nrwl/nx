@@ -6,6 +6,7 @@ import {
   IS_WASM,
   nativeExperimentEnabled,
   type GraphPluginInfo,
+  type PluginEnvFailure,
   type ProjectGraphStatus,
   type ResolvedPlugin,
   type WorkspaceContext,
@@ -20,20 +21,16 @@ import {
   trackGraphHooks,
   type NativeGraphBuild,
 } from './build-project-graph-native';
-import {
-  getDefaultPlugins,
-  isolationRefused,
-  refuseIsolation,
-} from './plugins/get-plugins';
+import { isolationRefused, refuseIsolation } from './plugins/get-plugins';
 import { isIsolationEnabled } from './plugins/isolation/enabled';
 import {
   getPluginWorkerSocketId,
   handlePluginWorkerNotification,
+  pluginWorkerEnv,
   pluginWorkerTemplate,
   registerPluginWorkerMetrics,
 } from './plugins/isolation/isolated-plugin';
 import { toPluginError } from './plugins/isolation/native-isolated-plugin';
-import { isNativeCorePluginPath } from './plugins/native-core-plugins';
 import type { NxPluginCapabilities } from './plugins/nx-plugin-capabilities';
 import {
   needsWorkspaceProjects,
@@ -127,6 +124,18 @@ export function invalidateNativeProjectGraph(): void {
   configured?.invalidateProjectGraph();
 }
 
+/**
+ * Sends a client's `env` to the engine's plugin workers, resolving with the
+ * plugins that did not take it. Workers it starts later get this process's.
+ */
+export async function setNativeProjectGraphWorkerEnv(
+  env: Record<string, string>
+): Promise<PluginEnvFailure[]> {
+  return (
+    (await configured?.setProjectGraphWorkerEnv(env, pluginWorkerEnv())) ?? []
+  );
+}
+
 /** Stops the engine's plugin workers, for a process that is shutting down. */
 export function disposeNativeProjectGraphEngine(): void {
   configured?.disposeProjectGraph();
@@ -179,9 +188,11 @@ export async function buildProjectGraphWithEngine(
  */
 async function resolvePlugins({
   plugins,
+  defaultPlugins,
   projects,
 }: {
   plugins: PluginConfiguration[];
+  defaultPlugins: string[];
   projects: Record<string, ProjectConfiguration> | null;
 }): Promise<ResolvedPlugin[]> {
   // Throws for a refused NX_SOCKET_DIR, and warns once about a fallback.
@@ -228,8 +239,6 @@ async function resolvePlugins({
         ? [resolve(plugin, index, false)]
         : []
     ),
-    ...getDefaultPlugins(workspaceRoot)
-      .filter((path) => !isNativeCorePluginPath(path))
-      .map((path) => resolve(path, undefined, true)),
+    ...defaultPlugins.map((path) => resolve(path, undefined, true)),
   ];
 }

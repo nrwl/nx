@@ -41,8 +41,10 @@ import {
   WorkspaceValidityError,
 } from './error-types';
 import type { NativeFileMapCache } from './nx-deps-cache';
+import { getDefaultPlugins } from './plugins/get-plugins';
 import { toPluginError } from './plugins/isolation/native-isolated-plugin';
 import {
+  isNativeCorePluginPath,
   type PackageJsonEnvironment,
   readPackageJsonEnvironment,
 } from './plugins/native-core-plugins';
@@ -60,6 +62,8 @@ export interface NativeProjectGraphBuildInput {
   };
   /** Hashed in Rust from the build's files, as `cacheInputs.lockFileHash`. */
   lockFiles: string[];
+  /** Those that run in a worker; the workspace's files decide which apply. */
+  defaultPlugins: string[];
   packageJson: PackageJsonEnvironment;
 }
 
@@ -139,6 +143,9 @@ export async function readNativeGraphInput(
       catalogsHash: hashCatalogDefinitions(),
     },
     lockFiles: LOCKFILES,
+    defaultPlugins: getDefaultPlugins(workspaceRoot).filter(
+      (path) => !isNativeCorePluginPath(path)
+    ),
   };
 }
 

@@ -47,7 +47,9 @@ describe('WorkspaceContext graph engine', () => {
       join(fs.tempDir, '.nx/workspace-data')
     );
     const spawned: string[] = [];
+    const pids: number[] = [];
     const resolutions: unknown[] = [];
+    const defaultPlugins: string[] = [];
     context.configureProjectGraph(
       async () => ({
         nxJson: nxJson as any,
@@ -68,42 +70,47 @@ describe('WorkspaceContext graph engine', () => {
           catalogsHash: '',
         },
         lockFiles: ['package-lock.json'],
+        defaultPlugins: [...defaultPlugins],
       }),
       async (resolution) => {
         resolutions.push(resolution);
         if (local && !resolution.projects) return [];
-        return [
-          {
-            options: {
-              plugin: 'fake-plugin',
-              name: 'fake-plugin',
-              root: fs.tempDir,
-              pluginPath: workerScript,
-              shouldRegisterTSTranspiler: false,
-              workspaceRoot: fs.tempDir,
-              worker: {
-                program: process.execPath,
-                args: ['--require', swcRegister, workerScript],
-                socketArg: 3,
-                cwd: fs.tempDir,
-                env: {
-                  PATH: process.env.PATH ?? '',
-                  SWC_NODE_PROJECT: join(__dirname, '../../tsconfig.lib.json'),
-                },
-              },
+        const options = (name: string) => ({
+          plugin: name,
+          name,
+          root: fs.tempDir,
+          pluginPath: workerScript,
+          shouldRegisterTSTranspiler: false,
+          workspaceRoot: fs.tempDir,
+          worker: {
+            program: process.execPath,
+            args: ['--require', swcRegister, workerScript],
+            socketArg: 3,
+            cwd: fs.tempDir,
+            env: {
+              PATH: process.env.PATH ?? '',
+              SWC_NODE_PROJECT: join(__dirname, '../../tsconfig.lib.json'),
             },
-            index: 0,
-            isDefault: false,
           },
+        });
+        return [
+          { options: options('fake-plugin'), index: 0, isDefault: false },
+          ...resolution.defaultPlugins.map((name) => ({
+            options: options(name),
+            isDefault: true,
+          })),
         ];
       },
       async () => ({}),
       undefined,
       undefined,
-      ({ name }) => spawned.push(name)
+      ({ name, pid }) => {
+        spawned.push(name);
+        pids.push(pid);
+      }
     );
     dispose.push(() => context.disposeProjectGraph());
-    return { context, spawned, resolutions };
+    return { context, spawned, pids, resolutions, defaultPlugins };
   }
 
   it('builds with the plugins it resolved and the core plugins', async () => {
@@ -139,9 +146,10 @@ describe('WorkspaceContext graph engine', () => {
     expect(spawned).toEqual(['fake-plugin']);
     // A plugin JS cannot resolve without projects waits for the core plugins.
     expect(resolutions).toEqual([
-      { plugins: ['fake-plugin'], projects: null },
+      { plugins: ['fake-plugin'], defaultPlugins: [], projects: null },
       {
         plugins: ['fake-plugin'],
+        defaultPlugins: [],
         projects: expect.objectContaining({
           'apps/app': expect.objectContaining({ name: 'app' }),
           'libs/lib': expect.objectContaining({ name: 'lib' }),
@@ -167,6 +175,52 @@ describe('WorkspaceContext graph engine', () => {
     await context.buildProjectGraph(null);
 
     expect(spawned).toEqual(['fake-plugin']);
+  });
+
+  it('reloads its plugins when the default plugins that apply change', async () => {
+    const { context, spawned, defaultPlugins } = await engine({
+      fakeNodes: {},
+      fakeDependencies: [],
+    });
+    await context.buildProjectGraph(null);
+    expect(spawned.splice(0)).toEqual(['fake-plugin']);
+
+    defaultPlugins.push('default-plugin');
+    await context.buildProjectGraph(null);
+    expect(spawned.splice(0).sort()).toEqual(['default-plugin', 'fake-plugin']);
+
+    defaultPlugins.pop();
+    await context.buildProjectGraph(null);
+    expect(spawned).toEqual(['fake-plugin']);
+  });
+
+  it('runs its plugins in the environment they were last sent', async () => {
+    const { context, pids } = await engine({
+      fakeEnvTag: 'NX_FAKE_ENV',
+      fakeDependencies: [],
+    });
+    const tags = async () =>
+      (await context.buildProjectGraph(null)).projectGraph.nodes.app.data.tags;
+    const spawnEnv = (value: string) => ({
+      PATH: process.env.PATH ?? '',
+      SWC_NODE_PROJECT: join(__dirname, '../../tsconfig.lib.json'),
+      NX_FAKE_ENV: value,
+    });
+    expect(await tags()).toEqual(['unset']);
+
+    const failures = await context.setProjectGraphWorkerEnv(
+      { NX_FAKE_ENV: 'sent' },
+      spawnEnv('spawned')
+    );
+
+    expect(failures).toEqual([]);
+    expect(await tags()).toEqual(['sent']);
+    expect(pids).toHaveLength(1);
+
+    process.kill(pids[0]);
+    await vi.waitFor(() => expect(() => process.kill(pids[0], 0)).toThrow());
+    expect(await tags()).toEqual(['spawned']);
+    expect(pids).toHaveLength(2);
   });
 
   it('updates from its last build as a fresh build would', async () => {

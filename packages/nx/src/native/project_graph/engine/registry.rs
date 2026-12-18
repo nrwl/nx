@@ -1,11 +1,13 @@
 //! The plugins a graph build runs. JS resolves each configured plugin to the
 //! options its worker host needs; the registry starts and loads those hosts,
 //! runs the core plugins itself, and starts each hosted plugin's createNodes
-//! as soon as it loads. Hosts are reused until nx.json's `plugins` change.
+//! as soon as it loads. Hosts are reused until nx.json's `plugins` or the
+//! default plugins that apply change.
 
 use futures::TryFutureExt;
 use futures::future::{BoxFuture, Shared, join_all};
 use indexmap::IndexMap;
+use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex, RwLock};
 use tokio::sync::oneshot;
@@ -13,6 +15,7 @@ use tokio::sync::oneshot;
 use crate::native::config::nx_json::{NxJsonConfiguration, PluginConfiguration};
 use crate::native::config::project::ProjectConfiguration;
 use crate::native::glob::plugin_globs::PluginGlobs;
+use crate::native::ipc::value::DaemonValue;
 use crate::native::plugins::isolation::client::{IsolatedPluginClient, IsolatedPluginClientHooks};
 use crate::native::plugins::isolation::error::Failure;
 use crate::native::plugins::isolation::launcher::SocketPathSource;
@@ -30,8 +33,10 @@ use crate::native::project_graph::core_plugins::CorePlugin;
 /// nx.json, and the projects the default plugins find, which locate local
 /// plugins. Without `projects`, JS leaves out the plugins that need them.
 #[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PluginResolution {
     pub plugins: Vec<PluginConfiguration>,
+    pub default_plugins: Vec<String>,
     pub projects: Option<IndexMap<String, ProjectConfiguration>>,
 }
 
@@ -144,22 +149,27 @@ impl std::fmt::Display for RegistryError {
             Self::Load {
                 plugin,
                 failure: Failure::Worker(thrown),
-            } => {
-                let message = match thrown {
-                    crate::native::ipc::value::DaemonValue::Object(error) => error
-                        .get("message")
-                        .and_then(|m| m.as_str())
-                        .map(str::to_string),
-                    _ => None,
-                };
-                write!(
-                    f,
-                    "Could not load plugin \"{plugin}\": {}",
-                    message.unwrap_or_else(|| "it threw while loading".into())
-                )
-            }
+            } => write!(
+                f,
+                "Could not load plugin \"{plugin}\": {}",
+                thrown_message(thrown).unwrap_or("it threw while loading")
+            ),
         }
     }
+}
+
+fn thrown_message(thrown: &DaemonValue) -> Option<&str> {
+    match thrown {
+        DaemonValue::Object(error) => error.get("message").and_then(|m| m.as_str()),
+        _ => None,
+    }
+}
+
+/// A plugin whose worker did not take the environment it was sent.
+#[napi(object, object_from_js = false)]
+pub struct PluginEnvFailure {
+    pub plugin: String,
+    pub message: String,
 }
 
 /// Hears each worker a host starts: its pid, plugin name and nx.json index.
@@ -211,19 +221,54 @@ impl PluginRegistry {
         })
     }
 
-    /// The plugins for this nx.json, loading them when its `plugins` changed.
+    /// Forwards `env` to every plugin's running worker, once any load in
+    /// progress is done. Workers started later get `spawn_env`.
+    pub async fn set_worker_env(
+        &self,
+        env: HashMap<String, String>,
+        spawn_env: HashMap<String, String>,
+    ) -> Vec<PluginEnvFailure> {
+        let Some(loaded) = self.loaded.lock().await.clone() else {
+            return Vec::new();
+        };
+        let forwards = loaded.plugins.iter().filter_map(|plugin| {
+            let PluginSource::Hosted(host) = &plugin.source else {
+                return None;
+            };
+            host.set_spawn_env(spawn_env.clone());
+            let env = env.clone();
+            Some(async move {
+                let failure = host.set_worker_env(env).await.err()?;
+                Some(PluginEnvFailure {
+                    plugin: plugin.name.clone(),
+                    message: match failure {
+                        Failure::Client(error) => error.to_string(),
+                        Failure::Worker(thrown) => thrown_message(&thrown)
+                            .unwrap_or("its worker threw")
+                            .to_string(),
+                    },
+                })
+            })
+        });
+        join_all(forwards).await.into_iter().flatten().collect()
+    }
+
+    /// The plugins for this nx.json and these default plugins, loading them
+    /// when its `plugins` or the defaults changed.
     /// Plugins Node can resolve on its own start loading at once; `projects`,
     /// what the default plugins found, is awaited only to locate local
     /// plugins. `glob` selects a plugin's config files for its prefetch.
     pub async fn plugins_for(
         &self,
         nx_json: &NxJsonConfiguration,
+        default_plugins: &[String],
         workspace_root: &str,
         projects: impl Future<Output = IndexMap<String, ProjectConfiguration>>,
         glob: PendingGlob,
     ) -> Result<Arc<LoadedPlugins>, RegistryError> {
         let configured = nx_json.plugins.clone().unwrap_or_default();
-        let plugins_key = serde_json::to_string(&configured).unwrap_or_default();
+        let plugins_key =
+            serde_json::to_string(&(&configured, default_plugins)).unwrap_or_default();
         let mut loaded = self.loaded.lock().await;
         if let Some(current) = loaded.as_ref().filter(|l| l.plugins_key == plugins_key) {
             return Ok(Arc::clone(current));
@@ -234,6 +279,7 @@ impl PluginRegistry {
         let resolve = |projects| {
             (self.resolve)(PluginResolution {
                 plugins: configured.clone(),
+                default_plugins: default_plugins.to_vec(),
                 projects,
             })
             .map_err(|e| RegistryError::Resolve(e.to_string()))
