@@ -1,5 +1,5 @@
-import type { PackageManager } from '@nx/devkit';
-import type { JsonInput } from '@nx/devkit/internal';
+import type { JsonInput } from '@nx/devkit/internals/project-configuration';
+import type { PackageManager } from '@nx/devkit/package-manager';
 import { existsSync } from 'fs';
 import { join } from 'path';
 
