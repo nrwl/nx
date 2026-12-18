@@ -61,8 +61,8 @@ import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
  * started. Every checkout of the workspace shares the entries, so a branch one
  * of them has built can hit in another. What a result depended on:
  *
- * - the plugin's identity and options, `nx.json`, the `NX_*` environment and
- *   the variables the worker read, or the whole environment once it enumerated
+ * - the plugin's identity and options, `nx.json`, the `NX_*` variables that
+ *   reach the daemon and the variables the worker read, or the whole environment once it enumerated
  *   it or started a child, less the variables that never reach the daemon;
  * - the hook's arguments: for `createNodes` the exact config files its pattern
  *   matched, and which files git does not ignore under each config file's
@@ -642,11 +642,41 @@ function identityOf(
   ];
 }
 
+/**
+ * Variables Nx sets for a session or a process, which no graph depends on. A
+ * new value must not empty the cache.
+ */
+const SESSION_VARS = new Set([
+  'NX_ANALYTICS_SESSION_ID',
+  'NX_INVOCATION_ANCESTOR_PIDS',
+]);
+
+/** The commits CI compares, which a plugin that reads them is keyed on by name. */
+const COMMIT_VARS = new Set(['NX_BASE', 'NX_HEAD']);
+
+/**
+ * The `NX_*` variables any plugin may depend on through Nx itself, whose own
+ * reads while the worker starts are not recorded.
+ */
 function nxEnv(): string[] {
   return Object.keys(process.env)
-    .filter((k) => k.startsWith('NX_'))
+    .filter(
+      (k) =>
+        k.startsWith('NX_') &&
+        isReflectedDaemonEnvVar(k) &&
+        !SESSION_VARS.has(k) &&
+        !COMMIT_VARS.has(k)
+    )
     .sort()
     .map((k) => `${k}=${withoutRoot(process.env[k] ?? '')}`);
+}
+
+/** The value a digest of the whole environment counts for `name`. */
+function portableEnvValue(name: string): string | undefined {
+  const value = process.env[name];
+  return value === undefined || SESSION_VARS.has(name)
+    ? undefined
+    : withoutRoot(value);
 }
 
 /**
@@ -678,7 +708,9 @@ function withoutRoot(value: string): string {
 function envInputs(env: EnvReads): string[] {
   const onDaemon = isOnDaemon();
   if (env.all) {
-    const all = onDaemon ? hashDaemonClientEnv() : hashProcessEnv();
+    const all = onDaemon
+      ? hashDaemonClientEnv(portableEnvValue)
+      : hashProcessEnv(portableEnvValue);
     return env.names.includes(PACKAGE_MANAGER_ENV)
       ? [all, JSON.stringify(hostPackageManager())]
       : [all];
@@ -863,6 +895,10 @@ function fingerprintTrace(
     if (!written.has(path) && addedOrRemovedDuringCall(path))
       return changed(path);
     probes.push([toStored(path), kind]);
+  }
+  // Stored paths sort the same in every checkout, so equal content is one entry.
+  for (const entries of [inputs, listings, probes]) {
+    entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   }
   return { inputs, listings, probes };
 }

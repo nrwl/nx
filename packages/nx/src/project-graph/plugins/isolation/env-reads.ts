@@ -16,6 +16,7 @@ const TRACER_VARS = new Set([
   'DYLD_INSERT_LIBRARIES',
   ANALYTICS_INPUTS_ENV,
   REPO_KEY_ENV,
+  'NX_ANALYTICS_SESSION_ID',
 ]);
 
 export class EnvReadRecorder {
