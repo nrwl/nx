@@ -915,6 +915,7 @@ module.exports.IS_WASM = nativeBinding.IS_WASM
 module.exports.isAiAgent = nativeBinding.isAiAgent
 module.exports.isEditorInstalled = nativeBinding.isEditorInstalled
 module.exports.isReflectedDaemonEnvVar = nativeBinding.isReflectedDaemonEnvVar
+module.exports.killProcessesLeftRunning = nativeBinding.killProcessesLeftRunning
 module.exports.killProcessTree = nativeBinding.killProcessTree
 module.exports.killProcessTreeGraceful = nativeBinding.killProcessTreeGraceful
 module.exports.locateTouchedProjects = nativeBinding.locateTouchedProjects

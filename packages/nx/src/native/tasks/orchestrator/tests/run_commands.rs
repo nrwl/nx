@@ -60,6 +60,47 @@ fn ready_when_ends_the_task_once_its_text_is_printed() {
 }
 
 #[test]
+fn dispose_kills_forks_but_not_what_a_ready_when_leaves_running() {
+    use crate::native::tasks::orchestrator::kill_live_pids;
+    let tasks = [("par-ready-stays", NONE)];
+    let (_, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &tasks,
+        1,
+        false,
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), o.run_loops(1, 0))
+            .await
+            .unwrap()
+            .unwrap();
+        let live = &o.config.live_pids;
+        let server: Vec<u32> = live.lock().unwrap().keys().copied().collect();
+        assert!(!server.is_empty());
+        let mut fork = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        live.lock().unwrap().insert(fork.id(), true);
+        // As `dispose` does
+        kill_live_pids(live, true);
+        assert!(fork.wait().is_ok_and(|status| !status.success()));
+        // Its watcher would have reaped it by now
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(
+            server
+                .iter()
+                .all(|pid| live.lock().unwrap().contains_key(pid))
+        );
+        kill_live_pids(live, false);
+    });
+}
+
+#[test]
 fn ready_when_counts_strings_any_command_prints() {
     let (_, result) = run_one("par-ready-split");
     assert_eq!(result["status"], "success");

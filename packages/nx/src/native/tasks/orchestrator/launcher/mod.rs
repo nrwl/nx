@@ -101,13 +101,19 @@ impl Stream<'_> {
     }
 }
 
-/// Pids of the children running, for a synchronous kill on process exit
-pub type LivePids = Arc<Mutex<HashSet<u32>>>;
+/// Pids of the children running, for a synchronous kill on process exit, and
+/// whether each is a fork or batch worker, which `dispose` kills too
+pub type LivePids = Arc<Mutex<HashMap<u32, bool>>>;
 
-pub fn kill_live_pids(live: &LivePids) {
+pub fn kill_live_pids(live: &LivePids, forks_only: bool) {
     let pids: Vec<u32> = live
         .lock()
-        .map(|p| p.iter().copied().collect())
+        .map(|p| {
+            p.iter()
+                .filter(|(_, fork)| **fork || !forks_only)
+                .map(|(pid, _)| *pid)
+                .collect()
+        })
         .unwrap_or_default();
     for pid in pids {
         kill_process_tree_internal(pid as i32, None);
@@ -581,7 +587,7 @@ impl TaskLauncher {
     }
 
     pub(in crate::native::tasks::orchestrator) fn batch_pids(&self) -> Vec<u32> {
-        self.batch_pids.lock().unwrap().iter().copied().collect()
+        self.batch_pids.lock().unwrap().keys().copied().collect()
     }
 
     fn spawn_task(&self, f: impl Future<Output = ()> + 'static) {
@@ -1118,7 +1124,7 @@ impl TaskLauncher {
     ) -> anyhow::Result<(i32, Option<i32>)> {
         let pid = child.pid;
         let _watched = handle.watch_pid(pid);
-        self.live_pids().lock().unwrap().insert(pid);
+        self.live_pids().lock().unwrap().insert(pid, ipc.is_some());
         if let Some(task_processes) = &self.config.task_processes {
             task_processes.register_task_process(id.to_string(), pid as i32);
         }
@@ -1378,7 +1384,7 @@ impl TaskLauncher {
         };
         let first = terminal.is_none();
         let Some((watched, mut rx)) = self
-            .start_on_pty(id, terminal, handle, output, start)
+            .start_on_pty(id, terminal, handle, output, false, start)
             .await?
         else {
             return Ok(1);
@@ -1447,7 +1453,7 @@ impl TaskLauncher {
         };
         let mut terminal = None;
         let Some((watched, mut rx)) = self
-            .start_on_pty(id, &mut terminal, handle, output, start)
+            .start_on_pty(id, &mut terminal, handle, output, true, start)
             .await?
         else {
             return Ok(1);
@@ -1523,6 +1529,7 @@ impl TaskLauncher {
         terminal: &mut Option<PseudoTerminal>,
         handle: &'a SpawnedTask,
         output: &mut String,
+        fork: bool,
         start: impl FnOnce(&mut PseudoTerminal) -> napi::Result<ChildProcess> + Send + 'static,
     ) -> anyhow::Result<Option<(Watched<'a>, mpsc::UnboundedReceiver<PtyEvent>)>> {
         let spawn_start = profiler::start();
@@ -1557,7 +1564,7 @@ impl TaskLauncher {
         };
         let pid = pid as u32;
         let watched = handle.watch_pid(pid);
-        self.live_pids().lock().unwrap().insert(pid);
+        self.live_pids().lock().unwrap().insert(pid, fork);
         // A kill that came while the pty opened found no pid to signal
         if let Some(signal) = handle.kill_signal()
             && !handle.first_signals([pid]).is_empty()

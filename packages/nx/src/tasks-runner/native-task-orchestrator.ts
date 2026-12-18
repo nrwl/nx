@@ -28,6 +28,7 @@ import {
   type PerformanceSummaryPayload,
   type ScheduledBatch,
   flushTerminal,
+  killProcessesLeftRunning,
   silenceTerminal,
   taskGraphReference,
   TuiSummary,
@@ -94,6 +95,8 @@ function clientErrors<T>(call: Promise<T>): Promise<T> {
     throw toClientError(e);
   });
 }
+
+let killsLeftRunningOnExit = false;
 
 let nativeTui: {
   options: TuiOptions;
@@ -560,9 +563,11 @@ export class NativeTaskOrchestrator {
     }
     this.signalHandlers = [];
     process.off('exit', this.killSpawnedOnExit);
-    // A batch worker can outlive its results; only `run` and `stop` kill it
-    this.native.killSpawnedProcesses();
     this.native.dispose();
+    if (!killsLeftRunningOnExit) {
+      killsLeftRunningOnExit = true;
+      process.on('exit', killProcessesLeftRunning);
+    }
     this.releaseTerminal();
   }
 

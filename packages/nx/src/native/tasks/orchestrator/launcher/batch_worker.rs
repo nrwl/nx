@@ -227,8 +227,8 @@ impl TaskLauncher {
             }
         };
         let pid = node.child.pid;
-        self.live_pids().lock().unwrap().insert(pid);
-        self.batch_pids.lock().unwrap().insert(pid);
+        self.live_pids().lock().unwrap().insert(pid, true);
+        self.batch_pids.lock().unwrap().insert(pid, true);
         if let Some(task_processes) = &self.config.task_processes {
             let ids = batch.tasks.iter().map(|&t| self.id(t)).collect();
             task_processes.register_batch(batch.id.clone(), ids, pid as i32);
