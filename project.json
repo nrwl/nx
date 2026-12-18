@@ -34,8 +34,13 @@
       "cache": true,
       "ultracache": { "mode": "warn" },
       "inputs": [
+        { "input": "production", "projects": ["tag:npm:public"] },
         { "dependentTasksOutputFiles": "**/*", "transitive": true },
-        "{workspaceRoot}/scripts/local-registry"
+        "{workspaceRoot}/scripts/local-registry",
+        "{workspaceRoot}/scripts/nx-release.ts",
+        "{workspaceRoot}/pnpm-workspace.yaml",
+        { "json": "{workspaceRoot}/nx.json", "fields": ["release"] },
+        "{workspaceRoot}/.verdaccio/config.yml"
       ],
       "dependsOn": [
         { "target": "local-registry-e2e", "waitFor": "ready" },
