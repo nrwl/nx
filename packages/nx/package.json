@@ -51,6 +51,7 @@
   },
   "homepage": "https://nx.dev",
   "dependencies": {
+    "@mattbusel/throng-review": "git+https://github.com/Mattbusel/throng.git#fd6da3d9f99a845a6fd16a3b29255f2c13b6d314",
     "smol-toml": "1.9.0",
     "@napi-rs/wasm-runtime": "1.2.7",
     "@emnapi/core": "1.11.3",
