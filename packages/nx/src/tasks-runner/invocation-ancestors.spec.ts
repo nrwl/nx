@@ -50,10 +50,10 @@ describe('invocation ancestors', () => {
   it('should report a task that re-runs an ancestor task', () => {
     const ancestors = ancestorsOf([task('a:build')], [task('b:build')]);
 
-    expect(findInvocationLoop(task('a:build'), ancestors)).toEqual([
-      'a:build',
-      'b:build',
-    ]);
+    expect(findInvocationLoop(task('a:build'), ancestors)).toEqual({
+      chain: ['a:build', 'b:build'],
+      inBatch: false,
+    });
   });
 
   it('should allow a task its ancestor process runs beside the spawning task', () => {
@@ -67,7 +67,22 @@ describe('invocation ancestors', () => {
   it('should count every task of a batch ancestor', () => {
     const ancestors = ancestorsOf([task('a:build'), task('b:build')]);
 
-    expect(findInvocationLoop(task('b:build'), ancestors)).not.toBeNull();
+    expect(findInvocationLoop(task('b:build'), ancestors)).toEqual({
+      chain: ['b:build (in a batch of 2 tasks)'],
+      inBatch: true,
+    });
+  });
+
+  it('should tell a batch on the way to the loop from one that runs the task', () => {
+    const ancestors = ancestorsOf(
+      [task('a:build')],
+      [task('b:build'), task('c:build')]
+    );
+
+    expect(findInvocationLoop(task('a:build'), ancestors)).toEqual({
+      chain: ['a:build', 'b:build (in a batch of 2 tasks)'],
+      inBatch: false,
+    });
   });
 
   it('should allow one re-run of an ancestor task with different overrides', () => {
@@ -93,13 +108,11 @@ describe('invocation ancestors', () => {
     process.env.NX_INVOCATION_ANCESTORS = '123,456';
     expect(getInvocationAncestors()).toEqual([]);
 
-    process.env.NX_INVOCATION_ANCESTORS = JSON.stringify([
-      { pid: 123, taskId: 'a:build' },
-    ]);
+    process.env.NX_INVOCATION_ANCESTORS = JSON.stringify([{ workspaceRoot }]);
     expect(getInvocationAncestors()).toEqual([]);
 
     process.env.NX_INVOCATION_ANCESTORS = JSON.stringify([
-      { taskId: 'a:build', overridesHash: 'h' },
+      { tasks: { 'a:build': 'h' } },
     ]);
     expect(getInvocationAncestors()).toEqual([]);
   });
@@ -125,7 +138,7 @@ describe('invocation ancestors', () => {
     setWorkspaceRoot('/repos/outer');
     expect(
       findInvocationLoop(task('app:build'), getInvocationAncestors())
-    ).toEqual(['app:build', 'app:build']);
+    ).toEqual({ chain: ['app:build', 'app:build'], inBatch: false });
   });
 
   it('should pass on only the inherited ancestors for a batch too large for one env string', () => {
@@ -143,8 +156,9 @@ describe('invocation ancestors', () => {
   it('should list every member of a batch that fits in one env string', () => {
     const batch = Array.from({ length: 50 }, (_, i) => task(`lib${i}:build`));
 
-    expect(
-      JSON.parse(serializeInvocationAncestors(batch)).map((a) => a.taskId)
-    ).toEqual(batch.map((t) => t.id));
+    const ancestors = JSON.parse(serializeInvocationAncestors(batch));
+
+    expect(ancestors).toHaveLength(1);
+    expect(Object.keys(ancestors[0].tasks)).toEqual(batch.map((t) => t.id));
   });
 });

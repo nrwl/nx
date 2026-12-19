@@ -248,8 +248,8 @@ describe('TaskOrchestrator', () => {
 
       const env = orchestrator.runBatch.mock.calls[0][1];
       expect(
-        JSON.parse(env.NX_INVOCATION_ANCESTORS).map((a) => a.taskId)
-      ).toEqual(['dep:build']);
+        JSON.parse(env.NX_INVOCATION_ANCESTORS).map((a) => Object.keys(a.tasks))
+      ).toEqual([['dep:build']]);
     });
 
     it('does not fork a batch whose every member was skipped meanwhile', async () => {
@@ -1987,6 +1987,19 @@ describe('TaskOrchestrator', () => {
 
       expect(exits).toEqual([[1]]);
       expect(bodyLines).toContain('  app:build -> app:build');
+    });
+
+    it('should say that a batch was already running the task', () => {
+      const sibling = { ...task, id: 'lib:build' } as Task;
+      const { exits, bodyLines } = detect([sibling, task]);
+
+      expect(exits).toEqual([[1]]);
+      expect(bodyLines).toContain(
+        '  app:build (in a batch of 2 tasks) -> app:build'
+      );
+      expect(bodyLines).toContain(
+        'Task "app:build" was started from inside a batch that was already running it.'
+      );
     });
 
     it('should run a task its parent ran with other overrides', () => {

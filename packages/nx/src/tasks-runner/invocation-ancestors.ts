@@ -3,13 +3,21 @@ import { workspaceRoot } from '../utils/workspace-root';
 import { hashTaskOverrides } from './utils';
 
 /**
- * A task whose command started a nested Nx process. Nested processes inherit
- * the list through `NX_INVOCATION_ANCESTORS`, outermost first.
+ * The task, or the batch of tasks, whose process started a nested Nx process.
+ * Nested processes inherit the list through `NX_INVOCATION_ANCESTORS`,
+ * outermost first.
  */
 export interface InvocationAncestor {
-  taskId: string;
-  overridesHash: string;
   workspaceRoot: string;
+  /** Overrides hash by task id. Only a batch has more than one. */
+  tasks: Record<string, string>;
+}
+
+export interface InvocationLoop {
+  /** A label for each ancestor, outermost first. */
+  chain: string[];
+  /** Whether an ancestor batch was running the task. */
+  inBatch: boolean;
 }
 
 // `app:build -> app:build --flag` is a legitimate chain that stops after one
@@ -33,26 +41,27 @@ export function getInvocationAncestors(): InvocationAncestor[] {
   if (!Array.isArray(parsed)) return [];
   return parsed.filter(
     (ancestor): ancestor is InvocationAncestor =>
-      typeof ancestor?.taskId === 'string' &&
-      typeof ancestor.overridesHash === 'string' &&
-      typeof ancestor.workspaceRoot === 'string'
+      typeof ancestor?.workspaceRoot === 'string' &&
+      typeof ancestor.tasks === 'object' &&
+      ancestor.tasks !== null
   );
 }
 
 /**
  * The value of `NX_INVOCATION_ANCESTORS` for a child process that runs
- * `tasks`. A batch worker runs several tasks under one env, so each of them
- * counts as an ancestor of any Nx process it starts.
+ * `tasks`. A batch worker runs several tasks under one env, so any of them
+ * could be the one that starts a nested Nx process.
  */
 export function serializeInvocationAncestors(tasks: Task[]): string {
   const inherited = getInvocationAncestors();
   const serialized = JSON.stringify([
     ...inherited,
-    ...tasks.map((task) => ({
-      taskId: task.id,
-      overridesHash: hashTaskOverrides(task),
+    {
       workspaceRoot,
-    })),
+      tasks: Object.fromEntries(
+        tasks.map((task) => [task.id, hashTaskOverrides(task)])
+      ),
+    },
   ]);
   return Buffer.byteLength(serialized) > MAX_INVOCATION_ANCESTORS_BYTES
     ? JSON.stringify(inherited)
@@ -60,21 +69,32 @@ export function serializeInvocationAncestors(tasks: Task[]): string {
 }
 
 /**
- * Returns the ancestor task ids when running `task` would re-enter one of its
- * own ancestor tasks in this workspace, or `null` when it would not.
+ * Returns the loop when running `task` would re-enter one of its own ancestor
+ * tasks in this workspace, or `null` when it would not.
  */
 export function findInvocationLoop(
   task: Task,
   ancestors: InvocationAncestor[]
-): string[] | null {
+): InvocationLoop | null {
   const ancestorsRunningTask = ancestors.filter(
-    (a) => a.taskId === task.id && a.workspaceRoot === workspaceRoot
+    (a) => a.workspaceRoot === workspaceRoot && task.id in a.tasks
   );
   if (ancestorsRunningTask.length === 0) return null;
 
   const overridesHash = hashTaskOverrides(task);
   const isLoop =
-    ancestorsRunningTask.some((a) => a.overridesHash === overridesHash) ||
+    ancestorsRunningTask.some((a) => a.tasks[task.id] === overridesHash) ||
     ancestorsRunningTask.length >= MAX_ANCESTOR_INVOCATIONS_PER_TASK;
-  return isLoop ? ancestors.map((a) => a.taskId) : null;
+  if (!isLoop) return null;
+
+  return {
+    chain: ancestors.map((a) => describeAncestor(a, task)),
+    inBatch: ancestorsRunningTask.some((a) => Object.keys(a.tasks).length > 1),
+  };
+}
+
+function describeAncestor({ tasks }: InvocationAncestor, task: Task): string {
+  const ids = Object.keys(tasks);
+  const id = task.id in tasks ? task.id : ids[0];
+  return ids.length > 1 ? `${id} (in a batch of ${ids.length} tasks)` : id;
 }
