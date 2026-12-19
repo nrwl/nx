@@ -68,16 +68,6 @@ export type { Target } from './command-line/run/run';
 export { runExecutor } from './command-line/run/run';
 
 /**
- * @category Generators
- */
-export { glob, globAsync } from './generators/utils/glob';
-
-/**
- * @category Utils
- */
-export { stripIndents } from './utils/strip-indents';
-
-/**
  * @category Utils
  */
 export { getOutputsForTargetAndConfiguration } from './tasks-runner/utils';
@@ -111,4 +101,5 @@ export * from './devkit-exports/package-manager';
 export * from './devkit-exports/path';
 export * from './devkit-exports/project-configuration';
 export * from './devkit-exports/project-graph';
+export * from './devkit-exports/strings';
 export * from './devkit-exports/tree';

@@ -33,6 +33,7 @@ Each subject entry covers one subject, such as `json`, `path` or `create-nodes`,
 - Group exports by subject, not by who uses them. Give an export its own entry when it costs far more to load than the rest of the subject.
 - An nx symbol with a subject is exported from `devkit-exports/<subject>.ts` or `devkit-internals/<subject>.ts`. The barrels re-export those files.
 - `packages/devkit/src/` loads nx values for a subject through the `src/nx/<kind>/<subject>.ts` shims. They fall back to the full barrel on an nx that doesn't ship the subject files.
+- When `packages/devkit/src/` needs an nx internal that has no subject yet, put it in a new subject file. An nx that already ships the subject without that symbol gives `undefined`, because the shim only falls back when the whole file is missing.
 
 ## Version Compatibility Contract
 

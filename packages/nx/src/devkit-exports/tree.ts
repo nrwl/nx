@@ -3,3 +3,8 @@
  * @category Tree
  */
 export type { FileChange, Tree } from '../generators/tree';
+
+/**
+ * @category Generators
+ */
+export { glob, globAsync } from '../generators/utils/glob';
