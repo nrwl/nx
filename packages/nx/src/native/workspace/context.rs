@@ -1,3 +1,5 @@
+#[cfg(not(target_arch = "wasm32"))]
+use crate::native::project_graph::engine::napi::GraphEngine;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -33,7 +35,7 @@ use crate::native::workspace::files_hashing::{
     GatheredHashes, full_files_hash, selective_files_hash,
 };
 use crate::native::workspace::glob_hashing::{hash_glob_groups, needs_scan};
-use crate::native::workspace::ignored_index::{IgnoredIndex, IgnoredIndexReader};
+use crate::native::workspace::ignored_index::{CatchUp, IgnoredIndex, IgnoredIndexReader};
 use crate::native::workspace::outputs_tracking::{OutputRecords, TaskOutputs};
 use crate::native::workspace::types::{
     FileMap, NxWorkspaceFilesExternals, ProjectFiles, UpdatedWorkspaceFiles,
@@ -85,6 +87,9 @@ pub struct WorkspaceContext {
     /// watch and stop hearing it once the context stops watching.
     #[cfg(not(target_arch = "wasm32"))]
     watch: Arc<Mutex<Option<WatchSession>>>,
+    /// Builds the project graph once `configureProjectGraph` set it up.
+    #[cfg(not(target_arch = "wasm32"))]
+    graph_engine: Mutex<Option<Arc<GraphEngine>>>,
 }
 
 /// Sorted by path, which is the order every reader hands out.
@@ -1108,6 +1113,11 @@ impl napi::bindgen_prelude::ToNapiValue for PendingChanges {
 /// arrives.
 pub(crate) type Sink<T> = Arc<dyn Fn(std::result::Result<T, String>) + Send + Sync + 'static>;
 
+/// A snapshot of the files and a reader of the ignored index, from any thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type Snapshotter =
+    Arc<dyn Fn() -> (Vec<FileData>, IgnoredIndexReader) + Send + Sync + 'static>;
+
 struct Publisher<T>(Arc<Mutex<PublisherState<T>>>);
 
 impl<T> Clone for Publisher<T> {
@@ -1120,6 +1130,7 @@ impl<T> Default for Publisher<T> {
     fn default() -> Self {
         Publisher(Arc::new(Mutex::new(PublisherState {
             sink: None,
+            observer: None,
             pending_error: None,
         })))
     }
@@ -1127,12 +1138,21 @@ impl<T> Default for Publisher<T> {
 
 struct PublisherState<T> {
     sink: Option<Sink<T>>,
+    /// Hears that something was published, before the sink takes it.
+    observer: Option<Arc<dyn Fn() + Send + Sync>>,
     pending_error: Option<String>,
 }
 
 impl<T> Publisher<T> {
     fn publish(&self, result: std::result::Result<T, String>) {
         let mut state = self.0.lock();
+        if result.is_ok()
+            && let Some(observer) = state.observer.clone()
+        {
+            drop(state);
+            observer();
+            state = self.0.lock();
+        }
         match (&state.sink, result) {
             (Some(sink), result) => {
                 let sink = Arc::clone(sink);
@@ -1156,6 +1176,18 @@ impl<T> Publisher<T> {
 
     fn clear(&self) {
         self.0.lock().sink = None;
+    }
+
+    fn observe(&self, observer: Option<Arc<dyn Fn() + Send + Sync>>) {
+        self.0.lock().observer = observer;
+    }
+
+    /// Tells the observer of changes a caller took without publishing them.
+    fn notify_observer(&self) {
+        let observer = self.0.lock().observer.clone();
+        if let Some(observer) = observer {
+            observer();
+        }
     }
 }
 
@@ -1305,6 +1337,8 @@ impl WorkspaceContext {
             cache_dir,
             #[cfg(not(target_arch = "wasm32"))]
             watch: Arc::new(Mutex::new(watch)),
+            #[cfg(not(target_arch = "wasm32"))]
+            graph_engine: Mutex::new(None),
         })
     }
 
@@ -1410,6 +1444,12 @@ impl WorkspaceContext {
     /// is waited out, so a listing never predates a reported write or misses
     /// a rescan's re-listing.
     fn reader(&self) -> IgnoredIndexReader {
+        IgnoredIndexReader::new(Arc::clone(&self.ignored), self.catch_up())
+    }
+
+    /// Applies what the watch has delivered, telling the subscriber as any
+    /// other batch, and waits out a walk in progress.
+    fn catch_up(&self) -> CatchUp {
         let files = self.files.clone();
         #[cfg(not(target_arch = "wasm32"))]
         let (batches, events, watch, root, cache_dir) = (
@@ -1419,27 +1459,47 @@ impl WorkspaceContext {
             self.workspace_root_path.clone(),
             self.cache_dir.clone(),
         );
-        IgnoredIndexReader::new(
-            Arc::clone(&self.ignored),
-            Arc::new(move || {
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    let batch = drain_watch(
-                        &files,
-                        &watch,
-                        &events,
-                        &root,
-                        &cache_dir,
-                        FlushMode::Delivered,
-                        WhenScanning::Wait,
-                    );
-                    if !batch.is_empty() {
-                        batches.publish(Ok(PendingChanges::new(&files, &root, &cache_dir)));
-                    }
+        Arc::new(move || {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let batch = drain_watch(
+                    &files,
+                    &watch,
+                    &events,
+                    &root,
+                    &cache_dir,
+                    FlushMode::Delivered,
+                    WhenScanning::Wait,
+                );
+                if !batch.is_empty() {
+                    batches.publish(Ok(PendingChanges::new(&files, &root, &cache_dir)));
                 }
-                files.wait_ready();
-            }),
-        )
+            }
+            files.wait_ready();
+        })
+    }
+
+    /// Takes snapshots of the files from any thread, caught up as the
+    /// context's own reads are.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn snapshotter(&self) -> Snapshotter {
+        let catch_up = self.catch_up();
+        let files = self.files.clone();
+        let ignored = Arc::clone(&self.ignored);
+        Arc::new(move || {
+            catch_up();
+            (
+                files.get_files(None),
+                IgnoredIndexReader::new(Arc::clone(&ignored), Arc::clone(&catch_up)),
+            )
+        })
+    }
+
+    /// Calls `observer` whenever the context's files may have changed: a
+    /// batch the watch delivered, or one a caller took.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn observe_changes(&self, observer: Option<Arc<dyn Fn() + Send + Sync>>) {
+        self.batches.observe(observer);
     }
 
     fn pending_changes(&self) -> PendingChanges {
@@ -1668,7 +1728,7 @@ impl WorkspaceContext {
 
     /// Applies changes a caller learned of on its own. Waits through a walk in
     /// progress so the answer reflects them. Returns what really changed; the
-    /// batch is not published to subscribers.
+    /// batch is not published to subscribers, only told to the observer.
     #[napi]
     pub fn incremental_update(
         &self,
@@ -1686,12 +1746,16 @@ impl WorkspaceContext {
                 kind: ChangeKind::Updated,
             }))
             .collect();
-        self.files.ingest(
+        let batch = self.files.ingest(
             &self.workspace_root_path,
             &self.cache_dir,
             changes,
             WhenScanning::Wait,
-        )
+        );
+        if !batch.is_empty() {
+            self.batches.notify_observer();
+        }
+        batch
     }
 
     #[napi]
@@ -1706,10 +1770,64 @@ impl WorkspaceContext {
         updated_files: HashMap<String, String>,
         deleted_files: Vec<String>,
     ) -> UpdatedWorkspaceFiles {
+        let (project_files_map, non_project_files) = Self::apply_project_file_updates(
+            project_root_mappings,
+            project_files,
+            global_files,
+            updated_files,
+            deleted_files,
+        );
+        UpdatedWorkspaceFiles {
+            file_map: FileMap {
+                project_file_map: project_files_map.clone(),
+                non_project_files: non_project_files.clone(),
+            },
+            external_references: self.file_references(project_files_map, non_project_files),
+        }
+    }
+
+    /// The files and ignored-index reader a graph build takes off the JS
+    /// thread, as `getWorkspaceFiles` would read them now.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn graph_engine(&self) -> Option<Arc<GraphEngine>> {
+        self.graph_engine.lock().clone()
+    }
+
+    /// Replaces the graph engine, returning the one it replaced.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn set_graph_engine(
+        &self,
+        engine: Option<Arc<GraphEngine>>,
+    ) -> Option<Arc<GraphEngine>> {
+        std::mem::replace(&mut *self.graph_engine.lock(), engine)
+    }
+
+    fn file_references(
+        &self,
+        project_files: ProjectFiles,
+        global_files: Vec<FileData>,
+    ) -> NxWorkspaceFilesExternals {
+        NxWorkspaceFilesExternals {
+            project_files: External::new(Arc::new(project_files)),
+            global_files: External::new(Arc::new(global_files)),
+            all_workspace_files: External::new(Arc::new(self.current_files())),
+            ignored_index: External::new(Arc::new(self.reader())),
+        }
+    }
+
+    /// The project files after `updated_files` and `deleted_files`, with each
+    /// file placed under the project `project_root_mappings` gives it.
+    pub(crate) fn apply_project_file_updates(
+        project_root_mappings: ProjectRootMappings,
+        project_files: &Arc<ProjectFiles>,
+        global_files: &Arc<Vec<FileData>>,
+        updated_files: HashMap<String, String>,
+        deleted_files: Vec<String>,
+    ) -> (ProjectFiles, Vec<FileData>) {
         trace!("updating project files");
         trace!("{project_root_mappings:?}");
         let deleted_files: Vec<&str> = deleted_files.iter().map(|s| s.as_str()).collect();
-        let mut project_files_map: ProjectFiles = (***project_files).clone();
+        let mut project_files_map: ProjectFiles = (**project_files).clone();
         let mut global_files = global_files
             .iter()
             .map(|f| (f.file.clone(), f.hash.clone()))
@@ -1781,23 +1899,13 @@ impl WorkspaceContext {
             }
         }
 
-        let non_project_files = global_files
+        let mut non_project_files = global_files
             .into_iter()
             .map(|(file, hash)| FileData { file, hash })
             .collect::<Vec<_>>();
+        non_project_files.sort();
 
-        UpdatedWorkspaceFiles {
-            file_map: FileMap {
-                project_file_map: project_files_map.clone(),
-                non_project_files: non_project_files.clone(),
-            },
-            external_references: NxWorkspaceFilesExternals {
-                project_files: External::new(Arc::new(project_files_map)),
-                global_files: External::new(Arc::new(non_project_files)),
-                all_workspace_files: External::new(Arc::new(self.current_files())),
-                ignored_index: External::new(Arc::new(self.reader())),
-            },
-        }
+        (project_files_map, non_project_files)
     }
 
     #[napi]
@@ -1948,7 +2056,11 @@ impl WorkspaceContext {
     #[napi]
     pub fn settle(&self) -> ChangeBatch {
         self.drain(FlushMode::Settled, WhenScanning::Wait);
-        self.files.take_pending()
+        let batch = self.files.take_pending();
+        if !batch.is_empty() {
+            self.batches.notify_observer();
+        }
+        batch
     }
 
     /// Takes every change applied and not yet taken, without waiting for the
@@ -1956,7 +2068,11 @@ impl WorkspaceContext {
     /// `incrementalUpdate` or `rescanAndDiff`.
     #[napi]
     pub fn take_applied_changes(&self) -> ChangeBatch {
-        self.files.take_pending()
+        let batch = self.files.take_pending();
+        if !batch.is_empty() {
+            self.batches.notify_observer();
+        }
+        batch
     }
 
     /// Stops the watcher and forgets the subscribers. The files stay as they

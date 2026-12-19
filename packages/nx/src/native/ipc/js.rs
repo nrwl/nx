@@ -73,8 +73,13 @@ impl<T: Serialize> Js<T> {
 
 impl<T: Serialize + Send + 'static> ToNapiValue for Js<T> {
     unsafe fn to_napi_value(env: sys::napi_env, val: Self) -> Result<sys::napi_value> {
+        let span = crate::native::profiler::start();
         let value = unsafe { val.to_napi_value_inner(env) };
         drop_off_thread(val.0);
+        if span.is_some() {
+            let name = format!("napi::toJs<{}>", std::any::type_name::<T>());
+            crate::native::profiler::record(&name, span);
+        }
         value
     }
 }
@@ -428,6 +433,13 @@ fn sink_error(message: String) -> JsError {
 }
 
 impl<'s, S: Sink> SinkSerializer<'s, S> {
+    pub(crate) fn new(sink: &'s mut S) -> Self {
+        Self {
+            sink,
+            bigint: false,
+        }
+    }
+
     fn wrap(sink: &mut S, variant: &str, value: S::Value) -> JsResult<S::Value> {
         let key = sink.key(variant, false).map_err(sink_error)?;
         sink.object(vec![(key, value)]).map_err(sink_error)

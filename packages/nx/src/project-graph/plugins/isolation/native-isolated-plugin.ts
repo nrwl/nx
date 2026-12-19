@@ -206,7 +206,7 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
  * Rebuilds the error the TS client throws for the same failure. A value the
  * plugin threw passes through as the worker sent it.
  */
-function toPluginError(e: unknown): unknown {
+export function toPluginError(e: unknown): unknown {
   const { code, exitCode } = (e ?? {}) as {
     code?: unknown;
     exitCode?: number | null;

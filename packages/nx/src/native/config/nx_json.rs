@@ -112,7 +112,8 @@ pub struct TargetDefaultFilter {
     pub rest: IndexMap<String, DaemonValue>,
 }
 
-/// `TargetDefaultArrayEntry` in config/nx-json.ts.
+/// `TargetDefaultArrayEntry` in config/nx-json.ts. Keys `TargetConfiguration`
+/// does not declare land in `config.rest`.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TargetDefaultArrayEntry {
@@ -120,16 +121,15 @@ pub struct TargetDefaultArrayEntry {
     pub filter: Option<TargetDefaultFilter>,
     #[serde(flatten)]
     pub config: TargetConfiguration,
-    #[serde(flatten)]
-    pub rest: IndexMap<String, DaemonValue>,
 }
 
-/// `TargetDefaultValue` in config/nx-json.ts.
+/// `TargetDefaultValue` in config/nx-json.ts. The TS type forbids `filter` on
+/// the object form, but graph construction honors one there.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum TargetDefaultValue {
     Entries(Vec<TargetDefaultArrayEntry>),
-    Config(Box<TargetConfiguration>),
+    Config(Box<TargetDefaultArrayEntry>),
 }
 
 /// `TargetDefaults` in config/nx-json.ts.
@@ -1126,7 +1126,15 @@ mod tests {
         let TargetDefaultValue::Config(build) = &target_defaults["build"] else {
             panic!("expected the object form");
         };
-        assert!(build.options.as_ref().unwrap().get("custom").is_some());
+        assert!(
+            build
+                .config
+                .options
+                .as_ref()
+                .unwrap()
+                .get("custom")
+                .is_some()
+        );
         let TargetDefaultValue::Entries(test) = &target_defaults["test"] else {
             panic!("expected the array form");
         };

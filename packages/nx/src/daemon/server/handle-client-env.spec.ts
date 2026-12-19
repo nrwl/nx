@@ -8,6 +8,7 @@ import {
   daemonHostsPluginsInProcess,
   getPluginsIfLoadedOrLoading,
 } from '../../project-graph/plugins/get-plugins';
+import { setNativeProjectGraphWorkerEnv } from '../../project-graph/native-project-graph-engine';
 import {
   applyDaemonEnvFromClient,
   getAppliedDaemonClientEnv,
@@ -43,6 +44,9 @@ vi.mock('../../project-graph/plugins/get-plugins', () => ({
   daemonHostsPluginsInProcess: vi.fn(),
   getPluginsIfLoadedOrLoading: vi.fn(),
 }));
+vi.mock('../../project-graph/native-project-graph-engine', () => ({
+  setNativeProjectGraphWorkerEnv: vi.fn(),
+}));
 vi.mock('./project-graph-incremental-recomputation', () => ({
   invalidateGraphCache: vi.fn(),
   noteCacheDirectoryMayHaveMoved: vi.fn(),
@@ -64,6 +68,26 @@ describe('handleClientEnv', () => {
     });
     (getPluginsIfLoadedOrLoading as Mock).mockReturnValue(undefined);
     (daemonHostsPluginsInProcess as Mock).mockReturnValue(false);
+    (setNativeProjectGraphWorkerEnv as Mock).mockResolvedValue([]);
+  });
+
+  it("invalidates the graph only once the graph engine's workers have the env", async () => {
+    let forwarded: (failures: unknown[]) => void;
+    (setNativeProjectGraphWorkerEnv as Mock).mockReturnValue(
+      new Promise((resolve) => (forwarded = resolve))
+    );
+
+    const handled = handleClientEnv(env);
+    await flushMicrotasks();
+    expect(setNativeProjectGraphWorkerEnv).toHaveBeenCalledWith(env);
+    expect(invalidateGraphCache).not.toHaveBeenCalled();
+
+    forwarded!([{ plugin: 'a', message: 'it threw' }]);
+    await handled;
+    expect(invalidateGraphCache).toHaveBeenCalledTimes(1);
+    expect(serverLogger.log).toHaveBeenCalledWith(
+      'Failed to forward env to plugin worker "a": it threw'
+    );
   });
 
   it('marks the cache folder for a check only when NX_CACHE_DIRECTORY changed', async () => {

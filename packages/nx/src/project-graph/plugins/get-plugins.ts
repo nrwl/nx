@@ -35,6 +35,7 @@ import { isAiAgent } from '../../native';
 import { output } from '../../utils/output';
 import type { LoadedNxPlugin } from './loaded-nx-plugin';
 import type { CreateNodesHandoff } from './create-nodes-handoff';
+import { loadNativeCorePlugin } from './native-core-plugins';
 import {
   cleanupPluginTSTranspiler,
   pluginTranspilerIsRegistered,
@@ -115,6 +116,59 @@ export function resetIsolationFallbackForTesting() {
   isolationRefusedInThisProcess = false;
 }
 
+/** Whether a refused worker made this process run plugins in process. */
+export function isolationRefused(): boolean {
+  return isolationRefusedInThisProcess;
+}
+
+/**
+ * Whether the plugin worker failure `e` means this process runs plugins in
+ * process from now on. The first refusal warns.
+ */
+export function refuseIsolation(e: unknown): boolean {
+  // Proof, kept separate from policy. The errno on the worker's socket is
+  // what makes the message certain; whether that errno is also grounds for
+  // degrading is a different question, and conflating them made the warning
+  // assert a sandbox for agents the hint itself declines to name.
+  const provenRefusal = isPluginWorkerSocketRefusal(e);
+  // An agent is required alongside the errno, so a refusal on an ordinary
+  // workstation still surfaces rather than silently losing isolation.
+  if (
+    !isPluginWorkerStartupFailure(e) ||
+    !((provenRefusal && isAiAgent()) || isSandbox())
+  ) {
+    return false;
+  }
+
+  // Read and set in one synchronous step. Concurrently loaded plugins each
+  // arrive here with their own failure, so testing the latch after setting it
+  // is what keeps the advice to one copy.
+  const alreadyRefused = isolationRefusedInThisProcess;
+  isolationRefusedInThisProcess = true;
+  if (!alreadyRefused) {
+    output.warn({
+      // Names what Nx observed, not what it infers. `isAiAgent()` is broader
+      // than the agents `sandboxSpecificRemedy` will name a setting for, so a
+      // title asserting a sandbox could sit above a body that deliberately
+      // does not.
+      title: provenRefusal
+        ? 'Nx was denied permission to use a plugin worker socket. Running plugins in the main process instead.'
+        : 'Could not start a plugin worker. Running plugins in the main process instead.',
+      bodyLines: [
+        'Plugins that expect isolation may misbehave, and this is slower than a worker.',
+        // `certain` on the errno alone. Reaching here via `isSandbox()` proves
+        // only that a worker died before it connected, which denied permission
+        // explains but so does an OOM kill or a broken install.
+        ...sandboxSocketHint({
+          certain: provenRefusal,
+          operation: getRefusedSocketOperation(e),
+        }),
+      ],
+    });
+  }
+  return true;
+}
+
 let daemonHostsPlugins = false;
 
 /** Whether this daemon has loaded a plugin into its own process. */
@@ -166,47 +220,9 @@ export const loadingMethod = async (
   try {
     return await loadIsolatedNxPlugin(plugin, root, index);
   } catch (e) {
-    // Proof, kept separate from policy. The errno on the worker's socket is
-    // what makes the message certain; whether that errno is also grounds for
-    // degrading is a different question, and conflating them made the warning
-    // assert a sandbox for agents the hint itself declines to name.
-    const provenRefusal = isPluginWorkerSocketRefusal(e);
-    // An agent is required alongside the errno, so a refusal on an ordinary
-    // workstation still surfaces rather than silently losing isolation.
-    if (
-      !isPluginWorkerStartupFailure(e) ||
-      !((provenRefusal && isAiAgent()) || isSandbox())
-    ) {
+    if (!refuseIsolation(e)) {
       throw e;
     }
-
-    // Read and set in one synchronous step. Concurrently loaded plugins each
-    // arrive here with their own failure, so testing the latch after setting it
-    // is what keeps the advice to one copy.
-    const alreadyRefused = isolationRefusedInThisProcess;
-    isolationRefusedInThisProcess = true;
-    if (!alreadyRefused) {
-      output.warn({
-        // Names what Nx observed, not what it infers. `isAiAgent()` is broader
-        // than the agents `sandboxSpecificRemedy` will name a setting for, so a
-        // title asserting a sandbox could sit above a body that deliberately
-        // does not.
-        title: provenRefusal
-          ? 'Nx was denied permission to use a plugin worker socket. Running plugins in the main process instead.'
-          : 'Could not start a plugin worker. Running plugins in the main process instead.',
-        bodyLines: [
-          'Plugins that expect isolation may misbehave, and this is slower than a worker.',
-          // `certain` on the errno alone. Reaching here via `isSandbox()` proves
-          // only that a worker died before it connected, which denied permission
-          // explains but so does an OOM kill or a broken install.
-          ...sandboxSocketHint({
-            certain: provenRefusal,
-            operation: getRefusedSocketOperation(e),
-          }),
-        ],
-      });
-    }
-
     return loadNxPluginInProcess(plugin, root, index);
   }
 };
@@ -434,7 +450,11 @@ async function loadPlugins(
       const label = pluginLabel(plugin);
       performance.mark(`Load Nx Plugin: ${label} - start`);
 
-      const res = await loadingMethod(plugin, root, index);
+      const res =
+        (loader === 'default' &&
+          typeof plugin === 'string' &&
+          loadNativeCorePlugin(plugin)) ||
+        (await loadingMethod(plugin, root, index));
       performance.mark(`Load Nx Plugin: ${label} - end`);
       performance.measure(
         `Load Nx Plugin: ${label}`,
@@ -579,7 +599,7 @@ export function reasonToError(reason: unknown): Error {
   return new Error(String(reason));
 }
 
-function getDefaultPlugins(root: string) {
+export function getDefaultPlugins(root: string) {
   return [
     join(__dirname, '../../plugins/js'),
     ...(shouldMergeAngularProjects(root, false)

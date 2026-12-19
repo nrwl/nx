@@ -1,5 +1,10 @@
+use std::fmt;
+use std::marker::PhantomData;
+
 use indexmap::IndexMap;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::de::value::{MapAccessDeserializer, StrDeserializer};
+use serde::de::{DeserializeSeed, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::nx_json::{
     CurrentVersionResolver, FallbackCurrentVersionResolver, ManifestRootToUpdate,
@@ -13,6 +18,131 @@ fn nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 ) -> Result<Option<Option<T>>, D::Error> {
     Option::<T>::deserialize(deserializer).map(Some)
 }
+
+/// A `"..."` key set to `true`, with the keys authored before and after it.
+/// A key's position relative to the spread decides which side of a merge
+/// wins it, so the position survives deserialization.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Spread {
+    pub before: Vec<String>,
+    pub after: Vec<String>,
+}
+
+impl Spread {
+    pub const KEY: &'static str = "...";
+}
+
+impl Serialize for Spread {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bool(true)
+    }
+}
+
+impl<'de> Deserialize<'de> for Spread {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        True::deserialize(deserializer).map(|_| Spread::default())
+    }
+}
+
+/// An object type with a `"..."` field, deserialized by its derived
+/// `remote = "Self"` impl.
+trait SpreadObject: Sized {
+    fn deserialize_fields<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error>;
+    fn spread_mut(&mut self) -> Option<&mut Spread>;
+}
+
+fn deserialize_spread_object<'de, D: Deserializer<'de>, T: SpreadObject>(
+    deserializer: D,
+) -> Result<T, D::Error> {
+    deserializer.deserialize_map(SpreadObjectVisitor(PhantomData))
+}
+
+struct SpreadObjectVisitor<T>(PhantomData<T>);
+
+impl<'de, T: SpreadObject> Visitor<'de> for SpreadObjectVisitor<T> {
+    type Value = T;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("an object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
+        let mut keys = Vec::new();
+        let mut value = T::deserialize_fields(MapAccessDeserializer::new(KeyRecorder {
+            inner: map,
+            keys: &mut keys,
+        }))?;
+        if let Some(spread) = value.spread_mut()
+            && let Some(position) = keys.iter().position(|k| k == Spread::KEY)
+        {
+            spread.after = keys.split_off(position + 1);
+            keys.pop();
+            spread.before = keys;
+        }
+        Ok(value)
+    }
+}
+
+/// Passes a map through and keeps its keys in order.
+struct KeyRecorder<'k, A> {
+    inner: A,
+    keys: &'k mut Vec<String>,
+}
+
+impl<'de, A: MapAccess<'de>> MapAccess<'de> for KeyRecorder<'_, A> {
+    type Error = A::Error;
+
+    fn next_key_seed<K: DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, A::Error> {
+        let Some(key) = self.inner.next_key::<String>()? else {
+            return Ok(None);
+        };
+        let value = seed.deserialize(StrDeserializer::<A::Error>::new(&key))?;
+        self.keys.push(key);
+        Ok(Some(value))
+    }
+
+    fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, A::Error> {
+        self.inner.next_value_seed(seed)
+    }
+
+    fn size_hint(&self) -> Option<usize> {
+        self.inner.size_hint()
+    }
+}
+
+macro_rules! spread_object_serde {
+    ($type:ty) => {
+        impl SpreadObject for $type {
+            fn deserialize_fields<'de, D: Deserializer<'de>>(
+                deserializer: D,
+            ) -> Result<Self, D::Error> {
+                <$type>::deserialize(deserializer)
+            }
+
+            fn spread_mut(&mut self) -> Option<&mut Spread> {
+                self.spread.as_mut()
+            }
+        }
+
+        impl Serialize for $type {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                <$type>::serialize(self, serializer)
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $type {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                deserialize_spread_object(deserializer)
+            }
+        }
+    };
+}
+
+spread_object_serde!(TargetUltracacheSettings);
+spread_object_serde!(TargetConfiguration);
 
 /// The type of `ProjectConfiguration['root']`, required or optional.
 pub trait ProjectRoot {
@@ -266,7 +396,7 @@ pub enum UltracacheMode {
 
 /// `TargetUltracacheSettings` in config/workspace-json-project-json.ts.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct TargetUltracacheSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<UltracacheMode>,
@@ -279,7 +409,7 @@ pub struct TargetUltracacheSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub include_unstable_files: Option<bool>,
     #[serde(rename = "...", default, skip_serializing_if = "Option::is_none")]
-    pub spread: Option<True>,
+    pub spread: Option<Spread>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
@@ -389,28 +519,39 @@ pub enum WorkingDirectory {
     Absolute,
 }
 
-/// `InputDefinition` in config/workspace-json-project-json.ts.
+/// `InputDefinition` in config/workspace-json-project-json.ts. Each variant
+/// keeps keys it does not declare in `rest`, so a tolerated shape survives
+/// a round trip.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
 pub enum InputDefinition {
+    /// Any input object with `projects`. TS declares it with `input`, but
+    /// resolves the project names of every input object that has `projects`.
     ProjectsInput {
-        input: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input: Option<String>,
         projects: StringOrStrings,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         dependencies: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         always: Option<bool>,
+        #[serde(flatten)]
+        rest: IndexMap<String, DaemonValue>,
     },
     DependenciesInput {
         input: String,
         dependencies: True,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         always: Option<bool>,
+        #[serde(flatten)]
+        rest: IndexMap<String, DaemonValue>,
     },
     Input {
         input: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         always: Option<bool>,
+        #[serde(flatten)]
+        rest: IndexMap<String, DaemonValue>,
     },
     DependenciesFileset {
         fileset: String,
@@ -419,6 +560,8 @@ pub enum InputDefinition {
         include_ignored: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         always: Option<bool>,
+        #[serde(flatten)]
+        rest: IndexMap<String, DaemonValue>,
     },
     Fileset {
         fileset: String,
@@ -426,23 +569,35 @@ pub enum InputDefinition {
         include_ignored: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         always: Option<bool>,
+        #[serde(flatten)]
+        rest: IndexMap<String, DaemonValue>,
     },
     Runtime {
         runtime: String,
+        #[serde(flatten)]
+        rest: IndexMap<String, DaemonValue>,
     },
     ExternalDependencies {
         external_dependencies: Vec<String>,
+        #[serde(flatten)]
+        rest: IndexMap<String, DaemonValue>,
     },
     DependentTasksOutputFiles {
         dependent_tasks_output_files: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         transitive: Option<bool>,
+        #[serde(flatten)]
+        rest: IndexMap<String, DaemonValue>,
     },
     Env {
         env: String,
+        #[serde(flatten)]
+        rest: IndexMap<String, DaemonValue>,
     },
     WorkingDirectory {
         working_directory: WorkingDirectory,
+        #[serde(flatten)]
+        rest: IndexMap<String, DaemonValue>,
     },
     Json {
         json: String,
@@ -452,6 +607,8 @@ pub enum InputDefinition {
         exclude_fields: Option<Vec<String>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         always: Option<bool>,
+        #[serde(flatten)]
+        rest: IndexMap<String, DaemonValue>,
     },
 }
 
@@ -465,7 +622,7 @@ pub enum InputEntry {
 
 /// `TargetConfiguration` in config/workspace-json-project-json.ts.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct TargetConfiguration {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub executor: Option<String>,
@@ -503,7 +660,7 @@ pub struct TargetConfiguration {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync_generators: Option<Vec<String>>,
     #[serde(rename = "...", default, skip_serializing_if = "Option::is_none")]
-    pub spread: Option<True>,
+    pub spread: Option<Spread>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
@@ -643,9 +800,70 @@ mod tests {
     }
 
     #[test]
+    fn spread_remembers_the_keys_around_it() {
+        let target: TargetConfiguration = serde_json::from_str(
+            r#"{"dependsOn":["lint"],"...":true,"cache":true,"ultracache":{"mode":"off","...":true}}"#,
+        )
+        .unwrap();
+        let spread = target.spread.as_ref().unwrap();
+        assert_eq!(spread.before, ["dependsOn"]);
+        assert_eq!(spread.after, ["cache", "ultracache"]);
+        let ultracache = target.ultracache.as_ref().unwrap().spread.as_ref().unwrap();
+        assert_eq!(ultracache.before, ["mode"]);
+        assert!(ultracache.after.is_empty());
+
+        assert_eq!(
+            serde_json::to_value(&target).unwrap(),
+            json!({ "dependsOn": ["lint"], "cache": true, "ultracache": { "mode": "off", "...": true }, "...": true })
+        );
+        assert!(serde_json::from_str::<TargetConfiguration>(r#"{"...":false}"#).is_err());
+    }
+
+    #[test]
     fn ready_when_signal_requires_true() {
         assert!(serde_json::from_value::<ReadyWhen>(json!({ "signal": false })).is_err());
         let _: ReadyWhen = round_trip(json!({ "signal": true, "timeout": 5.0 }));
         let _: ReadyWhen = round_trip(json!({ "logMatches": ["ready", "listening"] }));
+    }
+
+    #[test]
+    fn round_trips_every_input_shape() {
+        let shapes = [
+            json!({ "input": "production", "projects": "app" }),
+            json!({ "input": "production", "projects": ["app", "lib"], "dependencies": true, "always": true }),
+            json!({ "input": "production", "dependencies": true, "always": false }),
+            json!({ "input": "production", "always": true }),
+            json!({ "fileset": "{projectRoot}/**/*", "includeIgnored": true, "always": true }),
+            json!({ "fileset": "{projectRoot}/**/*", "dependencies": true, "includeIgnored": false }),
+            json!({ "runtime": "node -v" }),
+            json!({ "externalDependencies": ["vite"] }),
+            json!({ "dependentTasksOutputFiles": "**/*.d.ts", "transitive": true }),
+            json!({ "env": "CI" }),
+            json!({ "workingDirectory": "absolute" }),
+            json!({ "json": "package.json", "fields": ["version"], "excludeFields": ["scripts"], "always": true }),
+            json!({ "input": "production", "dependencies": false }),
+            json!({ "env": "CI", "pluginOwned": { "deep": [1] } }),
+        ];
+        for shape in shapes {
+            round_trip::<InputEntry>(shape);
+        }
+    }
+
+    #[test]
+    fn keeps_projects_on_an_input_object_without_input() {
+        let projects_only: InputEntry = round_trip(json!({ "projects": ["app"] }));
+        assert!(matches!(
+            projects_only,
+            InputEntry::Definition(InputDefinition::ProjectsInput { input: None, .. })
+        ));
+
+        let fileset: InputEntry =
+            round_trip(json!({ "fileset": "{projectRoot}/**/*", "projects": "app" }));
+        let InputEntry::Definition(InputDefinition::ProjectsInput { projects, rest, .. }) = fileset
+        else {
+            panic!("expected a projects input: {fileset:?}");
+        };
+        assert_eq!(projects, StringOrStrings::String("app".into()));
+        assert_eq!(rest["fileset"].as_str(), Some("{projectRoot}/**/*"));
     }
 }
