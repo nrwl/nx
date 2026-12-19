@@ -12,8 +12,11 @@ import type {
 } from '../../native';
 import { buildProjectGraphUsingProjectFileMap as buildProjectGraphUsingFileMap } from '../../project-graph/build-project-graph';
 import {
+  type NativeConfigurationError,
   type NativeGraphBuild,
   type NativeGraphOutput,
+  type NativeProjectGraphError,
+  toProjectGraphErrors,
 } from '../../project-graph/build-project-graph-native';
 import {
   currentProjectGraphFromEngine,
@@ -58,6 +61,7 @@ import {
 } from '../../project-graph/utils/retrieve-workspace-files';
 import { fileExists } from '../../utils/fileutils';
 import {
+  getNxWorkspaceFilesFromContext,
   isEmptyBatch,
   isWatchingWorkspaceContext,
   resetWorkspaceContext,
@@ -67,6 +71,7 @@ import {
 } from '../../utils/workspace-context';
 import { cacheDirectoryForWorkspace } from '../../utils/cache-directory';
 import { workspaceRoot } from '../../utils/workspace-root';
+import { createSerializableError } from '../../utils/serializable-error';
 import { ProgressTopics } from '../../utils/progress-topics';
 import {
   subscribeClientToTopic,
@@ -88,7 +93,8 @@ type SerializedProjectGraph =
   | {
       error: null;
       projectGraph: ProjectGraph;
-      projectFileMapCache: AnyFileMapCache;
+      /** Unset when the Rust daemon builds and persists the graph. */
+      projectFileMapCache: AnyFileMapCache | null;
       serializedProjectGraph: string;
       serializedSourceMaps: string;
       sourceMaps: ConfigurationSourceMaps;
@@ -263,9 +269,129 @@ function readNxJsonPluginsHash(): string {
   return hashObject(readNxJson(workspaceRoot).plugins ?? []);
 }
 
+/** A graph revision the Rust daemon built and sent its JS host. */
+export interface DaemonGraphRevision {
+  revision: number | null;
+  projectGraph: ProjectGraph | null;
+  sourceMaps: ConfigurationSourceMaps | null;
+  configurationErrors: NativeConfigurationError[];
+  errors: NativeProjectGraphError[];
+  failure: string | null;
+}
+
+/**
+ * Whether the Rust daemon builds the graph and sends it here. Its JS host then
+ * serves only the graph's JS readers, such as sync generators.
+ */
+export function graphFromDaemon(): boolean {
+  return daemonBuildsGraph;
+}
+
+let daemonBuildsGraph = false;
+
+let invalidateDaemonGraph: (() => void) | undefined;
+
+/** How the JS host asks its daemon to rebuild the graph it builds. */
+export function onInvalidateDaemonGraph(invalidate: () => void): void {
+  invalidateDaemonGraph = invalidate;
+}
+
+/** Set once, when the JS host starts, from what its daemon passed it. */
+export function setGraphFromDaemon(value: boolean): void {
+  daemonBuildsGraph = value;
+}
+
+let daemonGraph: Promise<SerializedProjectGraph> | undefined;
+let daemonGraphArrived:
+  | ((result: Promise<SerializedProjectGraph>) => void)
+  | undefined;
+const firstDaemonGraph = new Promise<Promise<SerializedProjectGraph>>(
+  (resolve) => (daemonGraphArrived = resolve)
+);
+
+/**
+ * Takes a revision the daemon sent. It is recorded before anything else runs,
+ * so a request the daemon forwards right after it reads this revision.
+ */
+export function receiveDaemonGraph(revision: DaemonGraphRevision): void {
+  const result = daemonGraphResult(revision);
+  daemonGraph = result;
+  daemonGraphArrived?.(result);
+  daemonGraphArrived = undefined;
+  result.then((served) => {
+    if (daemonGraph !== result || !served.projectGraph) return;
+    for (const listener of projectGraphRecomputationListeners) {
+      listener(served.projectGraph, served.sourceMaps, null);
+    }
+  });
+}
+
+/** The error the daemon replies with for the graph it last sent. */
+export async function daemonGraphError(): Promise<unknown> {
+  const { error } = await (daemonGraph ?? (await firstDaemonGraph));
+  if (!error) {
+    throw new Error('The project graph the daemon sent has no error');
+  }
+  return createSerializableError(error);
+}
+
+async function daemonGraphResult(
+  revision: DaemonGraphRevision
+): Promise<SerializedProjectGraph> {
+  if (revision.failure !== null) {
+    return errorResult(new Error(revision.failure));
+  }
+  // A revision that did not fail carries both.
+  const projectGraph = revision.projectGraph!;
+  const sourceMaps = revision.sourceMaps!;
+  currentProjectGraph = projectGraph;
+  currentSourceMaps = sourceMaps;
+  if (revision.configurationErrors.length || revision.errors.length) {
+    return errorResult(
+      new DaemonProjectGraphError(
+        toProjectGraphErrors(
+          revision.configurationErrors,
+          revision.errors,
+          projectGraph
+        ),
+        projectGraph,
+        sourceMaps
+      )
+    );
+  }
+  // Task hashing and affected selection read the files through these.
+  const rootMap = Object.fromEntries(
+    Object.entries(projectGraph.nodes).map(([name, node]) => [
+      node.data.root,
+      name,
+    ])
+  );
+  const { externalReferences: rustReferences } =
+    await getNxWorkspaceFilesFromContext(workspaceRoot, rootMap);
+  fileMapWithFiles = { fileMap: undefined, rustReferences };
+  let serializedProjectGraph: string | undefined;
+  let serializedSourceMaps: string | undefined;
+  return {
+    error: null,
+    projectGraph,
+    projectFileMapCache: null,
+    get serializedProjectGraph() {
+      return (serializedProjectGraph ??= JSON.stringify(projectGraph));
+    },
+    get serializedSourceMaps() {
+      return (serializedSourceMaps ??= JSON.stringify(sourceMaps));
+    },
+    sourceMaps,
+    rustReferences: rustReferences ?? null,
+  };
+}
+
 export async function getCachedSerializedProjectGraphPromise(
   socket?: Socket
 ): Promise<SerializedProjectGraph> {
+  if (graphFromDaemon()) {
+    return daemonGraph ?? (await firstDaemonGraph);
+  }
   // Subscribe the requesting client to the graph-construction topic
   // for the duration of the await, so in-flight progress/log messages
   // — including those produced by a recomputation that was already
@@ -654,6 +780,7 @@ export function invalidateGraphCache() {
   ++recomputationGeneration;
   servedGraphState = null;
   invalidateNativeProjectGraph();
+  invalidateDaemonGraph?.();
 }
 
 /**
@@ -957,7 +1084,7 @@ async function serveEngineRevision(
     currentProjectGraph = build.projectGraph;
     currentSourceMaps = build.sourceMaps;
     if (result.projectGraph) {
-      currentProjectFileMapCache = result.projectFileMapCache;
+      currentProjectFileMapCache = result.projectFileMapCache ?? undefined;
       notifyProjectGraphRecomputationListeners(
         result.projectGraph,
         result.sourceMaps,

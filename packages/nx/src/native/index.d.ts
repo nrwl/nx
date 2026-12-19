@@ -644,6 +644,11 @@ export declare class WorkspaceContext {
    * batch is not published to subscribers, only told to the observer.
    */
   incrementalUpdate(updatedFiles: Array<string>, deletedFiles: Array<string>): ChangeBatch
+  /**
+   * Applies a batch another process's watching context produced, for a
+   * context that does not watch. Nothing is read or hashed again.
+   */
+  applyChangeBatch(batch: ChangeBatch): ChangeBatch
   updateProjectFiles(projectRootMappings: Record<string, string>, projectFiles: ExternalObject<Record<string, Array<FileData>>>, globalFiles: ExternalObject<Array<FileData>>, updatedFiles: Record<string, string>, deletedFiles: Array<string>): UpdatedWorkspaceFiles
   allFileData(): Array<FileData>
   /**
@@ -1596,6 +1601,25 @@ export interface NativeDaemonClientOptions {
   daemonScript: string
   /** Node arguments that precede the script. */
   nodeArgs: Array<string>
+  /** Starts the Rust daemon instead of the daemon script. */
+  nativeDaemon?: NativeDaemonLaunch
+}
+
+/** What the `nx` binary needs to run the daemon. */
+export interface NativeDaemonLaunch {
+  /** The `nx` binary. */
+  binary: string
+  /** The script Node runs to host what only JS can answer. */
+  jsHostScript: string
+  workspaceDataDirectory: string
+  /** Where the workspace database is, shared by the repository's checkouts. */
+  dbDirectory: string
+  cacheDirectory?: string
+  /**
+   * The `package.json` of the nx the workspace has installed. The daemon
+   * stops once its version changes.
+   */
+  installedNxPackageJson?: string
 }
 
 /** A log line the daemon pushed while a request was in flight. */

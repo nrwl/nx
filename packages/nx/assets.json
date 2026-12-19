@@ -17,6 +17,7 @@
       "includeIgnoredFiles": true
     },
     { "glob": "src/native/*.{node,wasm}", "includeIgnoredFiles": true },
+    { "glob": "src/native/{nx,nx.exe}", "includeIgnoredFiles": true },
     { "glob": "native-packages/*/package.json" },
     {
       "glob": "index.d.ts",

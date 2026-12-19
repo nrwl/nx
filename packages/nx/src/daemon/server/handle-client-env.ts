@@ -245,6 +245,15 @@ async function applyEnvChange(
   invalidateGraphCache();
 }
 
+let forwardToDaemon: ((env: Record<string, string>) => void) | undefined;
+
+/** How the JS host hands env to the plugin workers its daemon runs. */
+export function onForwardEnvToDaemon(
+  forward: ((env: Record<string, string>) => void) | undefined
+): void {
+  forwardToDaemon = forward;
+}
+
 // Covers committed workers and an in-flight load, whose workers forked under
 // the previous env before this apply and would otherwise keep it for good. A
 // load started after this needs no forwarding: its workers fork with the
@@ -274,6 +283,10 @@ async function forwardEnvToPluginWorkers(
 async function forwardEnvToPluginWorkersUnbounded(
   env: Record<string, string>
 ): Promise<void> {
+  if (forwardToDaemon) {
+    forwardToDaemon(env);
+    return;
+  }
   await Promise.all([forwardEnvToEngine(env), forwardEnvToLoadedPlugins(env)]);
 }
 

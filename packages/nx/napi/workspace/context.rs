@@ -66,6 +66,17 @@ impl From<context::ChangeBatch> for ChangeBatch {
     }
 }
 
+impl From<ChangeBatch> for context::ChangeBatch {
+    fn from(batch: ChangeBatch) -> Self {
+        Self {
+            seq: batch.seq,
+            created_files: batch.created_files.into_iter().map(Into::into).collect(),
+            updated_files: batch.updated_files.into_iter().map(Into::into).collect(),
+            deleted_files: batch.deleted_files,
+        }
+    }
+}
+
 /// Converted on the JS thread, where converting applies what the watch
 /// delivered and takes everything applied since the last take.
 #[cfg(not(target_arch = "wasm32"))]
@@ -279,6 +290,13 @@ impl WorkspaceContext {
         self.inner
             .incremental_update(updated_files, deleted_files)
             .into()
+    }
+
+    /// Applies a batch another process's watching context produced, for a
+    /// context that does not watch. Nothing is read or hashed again.
+    #[napi]
+    pub fn apply_change_batch(&self, batch: ChangeBatch) -> ChangeBatch {
+        self.inner.apply_change_batch(batch.into()).into()
     }
 
     #[napi]

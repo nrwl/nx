@@ -863,6 +863,43 @@ impl FileState {
         seal(&mut state, outcomes)
     }
 
+    /// Applies files another context already read and hashed, without
+    /// reading them again. Waits through a walk in progress.
+    fn apply_hashed(&self, written: Vec<FileData>, deleted: Vec<String>) -> ChangeBatch {
+        let Some(sync) = &self.0 else {
+            return ChangeBatch::default();
+        };
+        let (lock, cvar) = sync.deref();
+        let state = lock.lock().expect("Should be able to lock files");
+        let mut state = cvar
+            .wait(state, |s| s.phase == Phase::Scanning)
+            .expect("Should be able to wait for files");
+        let mut outcomes = Outcomes::new();
+        for path in deleted {
+            let key = PathBuf::from(&path);
+            if state.files.remove(&key).is_some() {
+                outcomes.insert(path, Outcome::Deleted);
+            }
+        }
+        for FileData { file, hash } in written {
+            let key = PathBuf::from(&file);
+            if state
+                .files
+                .get(&key)
+                .is_some_and(|existing| *existing == hash)
+            {
+                continue;
+            }
+            let outcome = if state.files.insert(key, hash.clone()).is_none() {
+                Outcome::Created(hash)
+            } else {
+                Outcome::Updated(hash)
+            };
+            outcomes.insert(file, outcome);
+        }
+        seal(&mut state, outcomes)
+    }
+
     /// The subset of `paths` the files hold, in the order given. One lookup
     /// each, so a batch never copies the map.
     fn holds(&self, paths: Vec<String>) -> Vec<String> {
@@ -1428,7 +1465,7 @@ impl WorkspaceContext {
     }
 
     /// Calls `observer` whenever the context's files may have changed: a
-    /// batch the watch delivered, or one a caller took.
+    /// batch the watch delivered, or one a caller took or applied.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn observe_changes(&self, observer: Option<Arc<dyn Fn() + Send + Sync>>) {
         self.batches.observe(observer);
@@ -1807,6 +1844,22 @@ impl WorkspaceContext {
         non_project_files.sort();
 
         (project_files_map, non_project_files)
+    }
+
+    /// Applies a batch another process's watching context produced, for a
+    /// context that does not watch. Nothing is read or hashed again. What
+    /// really changed is told to the observer.
+    pub fn apply_change_batch(&self, batch: ChangeBatch) -> ChangeBatch {
+        let written = batch
+            .created_files
+            .into_iter()
+            .chain(batch.updated_files)
+            .collect();
+        let applied = self.files.apply_hashed(written, batch.deleted_files);
+        if !applied.is_empty() {
+            self.batches.notify_observer();
+        }
+        applied
     }
 
     pub fn all_file_data(&self) -> Vec<FileData> {
@@ -2542,6 +2595,80 @@ mod tests {
                 vec!["apps/api/src/a.ts", "apps/api/src/z.ts"],
                 vec!["apps/api/project.json", "libs/a/project.json"],
             ]
+        );
+    }
+
+    #[test]
+    fn apply_change_batch_takes_the_hashes_it_is_given() {
+        let temp = TempDir::new().unwrap();
+        temp.child("a.txt").write_str("hello").unwrap();
+        temp.child("b.txt").write_str("world").unwrap();
+        let cache = TempDir::new().unwrap();
+        let ctx = context(&temp, &cache);
+        let file = |file: &str, hash: &str| FileData {
+            file: file.into(),
+            hash: hash.into(),
+        };
+
+        // Nothing on disk changed: the hashes come only from the batch.
+        let applied = ctx.apply_change_batch(ChangeBatch {
+            seq: 7,
+            created_files: vec![file("c.txt", "c-hash")],
+            updated_files: vec![file("a.txt", "a-hash")],
+            deleted_files: vec!["b.txt".into()],
+        });
+        assert_eq!(applied.created_files, vec![file("c.txt", "c-hash")]);
+        assert_eq!(applied.updated_files, vec![file("a.txt", "a-hash")]);
+        assert_eq!(applied.deleted_files, vec!["b.txt".to_string()]);
+
+        let mut files = ctx.all_file_data();
+        files.sort();
+        assert_eq!(
+            files,
+            vec![file("a.txt", "a-hash"), file("c.txt", "c-hash")]
+        );
+
+        let again = ctx.apply_change_batch(ChangeBatch {
+            seq: 8,
+            created_files: vec![],
+            updated_files: vec![file("a.txt", "a-hash")],
+            deleted_files: vec![],
+        });
+        assert!(
+            again.is_empty(),
+            "an unchanged hash is not a change; got {again:?}"
+        );
+    }
+
+    #[test]
+    fn apply_change_batch_tells_the_observer_what_changed() {
+        let temp = TempDir::new().unwrap();
+        temp.child("a.txt").write_str("hello").unwrap();
+        let cache = TempDir::new().unwrap();
+        let ctx = context(&temp, &cache);
+        let told = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = Arc::clone(&told);
+        ctx.observe_changes(Some(Arc::new(move || {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        })));
+        let batch = || ChangeBatch {
+            seq: 1,
+            created_files: vec![FileData {
+                file: "b.txt".into(),
+                hash: "b-hash".into(),
+            }],
+            updated_files: vec![],
+            deleted_files: vec![],
+        };
+
+        ctx.apply_change_batch(batch());
+        assert_eq!(told.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        ctx.apply_change_batch(batch());
+        assert_eq!(
+            told.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "a batch that changes nothing is not told"
         );
     }
 

@@ -50,6 +50,24 @@ pub struct NativeDaemonClientOptions {
     pub daemon_script: String,
     /// Node arguments that precede the script.
     pub node_args: Vec<String>,
+    /// Starts the Rust daemon instead of the daemon script.
+    pub native_daemon: Option<NativeDaemonLaunch>,
+}
+
+/// What the `nx` binary needs to run the daemon.
+#[napi(object)]
+pub struct NativeDaemonLaunch {
+    /// The `nx` binary.
+    pub binary: String,
+    /// The script Node runs to host what only JS can answer.
+    pub js_host_script: String,
+    pub workspace_data_directory: String,
+    /// Where the workspace database is, shared by the repository's checkouts.
+    pub db_directory: String,
+    pub cache_directory: Option<String>,
+    /// The `package.json` of the nx the workspace has installed. The daemon
+    /// stops once its version changes.
+    pub installed_nx_package_json: Option<String>,
 }
 
 /// What `hashTasks` and `hashTasksUpfront` send.
@@ -833,13 +851,46 @@ pub fn project_graph_for_hashing(
 /// thread, so reading this process's environment here is safe.
 fn client_options(options: NativeDaemonClientOptions) -> Result<DaemonClientOptions> {
     let daemon_dir = workspace_data_directory(&options.workspace_root, None).join("d");
+    let node = std::env::current_exe()?;
+    let (program, args) = match options.native_daemon {
+        Some(native) => {
+            let mut args = vec![
+                "daemon".to_string(),
+                "--workspace-root".into(),
+                options.workspace_root.clone(),
+                "--workspace-data-directory".into(),
+                native.workspace_data_directory,
+                "--db-directory".into(),
+                native.db_directory,
+                "--nx-version".into(),
+                options.nx_version.clone(),
+                "--node".into(),
+                node.display().to_string(),
+                "--js-host".into(),
+                native.js_host_script,
+            ];
+            if let Some(cache_directory) = native.cache_directory {
+                args.extend(["--cache-directory".into(), cache_directory]);
+            }
+            if let Some(package_json) = native.installed_nx_package_json {
+                args.extend(["--installed-nx-package-json".into(), package_json]);
+            }
+            args.push("--".into());
+            args.extend(options.node_args);
+            (PathBuf::from(native.binary), args)
+        }
+        None => (
+            node,
+            options
+                .node_args
+                .into_iter()
+                .chain([options.daemon_script])
+                .collect(),
+        ),
+    };
     let launcher = DaemonLauncher {
-        program: std::env::current_exe()?,
-        args: options
-            .node_args
-            .into_iter()
-            .chain([options.daemon_script])
-            .collect(),
+        program,
+        args,
         cwd: PathBuf::from(&options.workspace_root),
         log_file: daemon_dir.join("daemon.log"),
     };
@@ -910,6 +961,7 @@ mod tests {
             is_plugin_worker,
             daemon_script: "/nx/daemon/server/start.js".into(),
             node_args: vec!["--conditions".into(), "dev".into()],
+            native_daemon: None,
         }
     }
 
@@ -926,6 +978,49 @@ mod tests {
         assert_eq!(launcher.cwd, PathBuf::from("/repo"));
         assert_eq!(launcher.log_file, options.daemon_dir.join("daemon.log"));
         assert!(options.daemon_dir.ends_with("d"));
+    }
+
+    #[test]
+    fn starts_the_native_daemon_binary_with_the_js_host() {
+        let options = client_options(NativeDaemonClientOptions {
+            native_daemon: Some(NativeDaemonLaunch {
+                binary: "/nx/native/nx".into(),
+                js_host_script: "/nx/daemon/server/js-host/start.js".into(),
+                workspace_data_directory: "/repo/.nx/workspace-data".into(),
+                db_directory: "/home/.nx/repo/workspace-data".into(),
+                cache_directory: Some("/repo/.nx/cache".into()),
+                installed_nx_package_json: None,
+            }),
+            ..options(false)
+        })
+        .unwrap();
+        let launcher = options.launcher.unwrap();
+        let node = std::env::current_exe().unwrap().display().to_string();
+
+        assert_eq!(launcher.program, PathBuf::from("/nx/native/nx"));
+        assert_eq!(
+            launcher.args,
+            [
+                "daemon",
+                "--workspace-root",
+                "/repo",
+                "--workspace-data-directory",
+                "/repo/.nx/workspace-data",
+                "--db-directory",
+                "/home/.nx/repo/workspace-data",
+                "--nx-version",
+                "1.0.0",
+                "--node",
+                &node,
+                "--js-host",
+                "/nx/daemon/server/js-host/start.js",
+                "--cache-directory",
+                "/repo/.nx/cache",
+                "--",
+                "--conditions",
+                "dev",
+            ]
+        );
     }
 
     #[test]

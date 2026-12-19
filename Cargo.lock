@@ -2678,6 +2678,7 @@ dependencies = [
  "vt100-ctt",
  "vte 0.14.1",
  "walkdir",
+ "widestring",
  "winapi",
  "wrap-ansi",
  "xxhash-rust",

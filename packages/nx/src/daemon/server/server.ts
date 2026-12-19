@@ -717,7 +717,10 @@ function lockFileHashChanged(): boolean {
  * we need to recompute the cached serialized project graph so that it is readily
  * available for the next client request to the server.
  */
-const handleWorkspaceChanges: WorkspaceChangesListener = (err, batch) => {
+export const handleWorkspaceChanges: WorkspaceChangesListener = (
+  err,
+  batch
+) => {
   if (workspaceWatcherError) {
     serverLogger.watcherLog(
       'Skipping handleWorkspaceChanges because of a previously recorded watcher error.'

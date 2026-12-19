@@ -82,8 +82,22 @@
         "mode": "off"
       }
     },
+    "build-native-cli": {
+      "cache": true,
+      "inputs": ["native", "{workspaceRoot}/scripts/build-native-cli.js"],
+      "outputs": [
+        "{projectRoot}/src/native/nx",
+        "{projectRoot}/src/native/nx.exe"
+      ],
+      "command": "node scripts/build-native-cli.js",
+      "configurations": {
+        "local": {
+          "args": ["--debug"]
+        }
+      }
+    },
     "copy-assets": {
-      "dependsOn": ["build-native", "^build-client"]
+      "dependsOn": ["build-native", "build-native-cli", "^build-client"]
     },
     "build": {
       "dependsOn": ["build-base"],

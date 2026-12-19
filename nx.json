@@ -583,6 +583,8 @@
             "NX_FORKED_TASK_EXECUTOR",
             "NX_RUN_COMMANDS_DIRECTLY",
             "NX_DAEMON_PROCESS",
+            "NX_DAEMON_JS_HOST_SOCKET",
+            "NX_DAEMON_GRAPH_IN_RUST",
             "NX_IPC_CHANNEL_ID",
             "NX_PSEUDO_TERMINAL_EXEC_ARGV",
             "NX_PSEUDO_IPC_PATH",

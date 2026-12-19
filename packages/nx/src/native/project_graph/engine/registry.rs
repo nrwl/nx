@@ -36,7 +36,10 @@ pub struct PluginResolution {
 
 /// A plugin JS resolved: how to host it, its position in nx.json `plugins`,
 /// and whether it is one of Nx's default plugins.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ResolvedPlugin {
+    #[serde(rename = "options")]
     pub spec: PluginSpec,
     pub index: Option<u32>,
     pub is_default: bool,
@@ -372,6 +375,11 @@ impl PluginRegistry {
         });
         *loaded = Some(Arc::clone(&plugins));
         Ok(plugins)
+    }
+
+    /// The plugins the last build loaded, if any did.
+    pub async fn loaded(&self) -> Option<Arc<LoadedPlugins>> {
+        self.loaded.lock().await.clone()
     }
 
     /// Stops every worker; the next build loads the plugins again.
