@@ -642,17 +642,24 @@ export class TaskOrchestrator {
    * decided by `findInvocationLoop`.
    */
   private detectTaskInvocationLoop(task: Task): void {
-    const chain = findInvocationLoop(task, getInvocationAncestors());
-    if (!chain) return;
+    const loop = findInvocationLoop(task, getInvocationAncestors());
+    if (!loop) return;
 
     output.error({
       title: 'Recursive task invocation detected',
       bodyLines: [
         `Nx detected a recursive loop of task invocations:`,
         ``,
-        `  ${[...chain, task.id].join(' -> ')}`,
+        `  ${[...loop.chain, task.id].join(' -> ')}`,
         ``,
-        `Task "${task.id}" was already invoked by a parent Nx process in this chain.`,
+        ...(loop.inBatch
+          ? [
+              `Task "${task.id}" was started from inside a batch that was already running it.`,
+              `Any task of that batch may have started it.`,
+            ]
+          : [
+              `Task "${task.id}" was already invoked by a parent Nx process in this chain.`,
+            ]),
         `This typically happens when a task's command (e.g., "nx ${task.target.target} ${task.target.project}")`,
         `triggers a chain of tasks that eventually re-invokes itself.`,
         ``,
