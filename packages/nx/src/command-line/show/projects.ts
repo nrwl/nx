@@ -4,6 +4,8 @@ import {
   ProjectGraph,
   ProjectGraphProjectNode,
 } from '../../config/project-graph';
+import { workspaceRoot } from '../../utils/workspace-root';
+import { addInputFileLines } from '../../project-graph/affected/input-file-lines';
 import { printAffectedExplanation } from '../../project-graph/affected/print-explanation';
 import {
   explainUnavailable,
@@ -90,6 +92,11 @@ export async function showProjectsHandler(
         if (!affectedTasks.explanation) {
           throw new Error('Affected task selection returned no explanation.');
         }
+        await addInputFileLines(
+          affectedTasks.explanation,
+          nxArgs,
+          workspaceRoot
+        );
         printAffectedExplanation(
           affectedTasks.explanation,
           'Affected tasks',

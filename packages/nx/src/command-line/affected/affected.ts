@@ -35,6 +35,8 @@ import {
   isExplaining,
   type AffectedExplanation,
 } from '../../project-graph/affected/affected-reasons';
+import { workspaceRoot } from '../../utils/workspace-root';
+import { addInputFileLines } from '../../project-graph/affected/input-file-lines';
 import { printAffectedExplanation } from '../../project-graph/affected/print-explanation';
 
 export async function affected(
@@ -116,6 +118,7 @@ export async function affected(
       if (!explanation) {
         throw new Error('Affected task selection returned no explanation.');
       }
+      await addInputFileLines(explanation, nxArgs, workspaceRoot);
       printAffectedExplanation(explanation, 'Affected tasks', nxArgs.explain, {
         verbose: args.verbose,
       });
