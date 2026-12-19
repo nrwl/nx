@@ -1,10 +1,10 @@
-import { workspaceRoot } from '@nx/devkit';
+import { readNxJsonFromDisk } from '@nx/devkit/internals/nx-json';
+import { workspaceRoot } from '@nx/devkit/path';
 import type { Configuration } from '@rspack/core';
 import {
   isNxRspackComposablePlugin,
   type NxRspackExecutionContext,
 } from './config';
-import { readNxJsonFromDisk } from '@nx/devkit/internal';
 
 /**
  * Reads the Rspack options from a give Rspack configuration. The configuration can be:

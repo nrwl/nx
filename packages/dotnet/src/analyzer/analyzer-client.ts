@@ -1,22 +1,21 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  logger,
-  parseJson,
-  workspaceRoot,
-  ProjectConfiguration,
-} from '@nx/devkit';
-import {
-  hashWithWorkspaceContext,
-  workspaceDataDirectory,
-  hashObject,
-  hashFile,
-  isCI,
   killChildOnHostExit,
   killProcessTreeGraceful,
-  PluginCache,
   safeSpawn,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/child-process';
+import { isCI } from '@nx/devkit/internals/environment';
+import { hashObject, hashFile } from '@nx/devkit/internals/hash';
+import {
+  workspaceDataDirectory,
+  PluginCache,
+} from '@nx/devkit/internals/plugin-cache';
+import { hashWithWorkspaceContext } from '@nx/devkit/internals/workspace-context';
+import { parseJson } from '@nx/devkit/json';
+import { logger } from '@nx/devkit/logger';
+import { workspaceRoot } from '@nx/devkit/path';
+import type { ProjectConfiguration } from '@nx/devkit/project-configuration';
 
 const DEFAULT_ANALYSIS_TIMEOUT_SECONDS = isCI() ? 600 : 120;
 // setTimeout silently clamps a delay past the 32-bit signed max to 1ms, which

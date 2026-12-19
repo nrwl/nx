@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
-import { PluginCache } from '@nx/devkit/internal';
+import { PluginCache } from '@nx/devkit/internals/plugin-cache';
 import {
   ANALYZER_CANCELLED_MESSAGE,
   analyzeProjects,
@@ -24,13 +24,22 @@ const mocks = {
   pluginCacheGet: vi.fn(() => undefined),
 };
 
-vi.mock('@nx/devkit/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit/internal')),
+vi.mock('@nx/devkit/internals/environment', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/environment')),
   isCI: () => false,
+}));
+vi.mock('@nx/devkit/internals/workspace-context', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/workspace-context')),
   hashWithWorkspaceContext: (...args: unknown[]) =>
     mocks.hashWithWorkspaceContext(...args),
+}));
+vi.mock('@nx/devkit/internals/hash', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/hash')),
   hashObject: (value: unknown) => JSON.stringify(value),
   hashFile: (...args: unknown[]) => mocks.hashFile(...args),
+}));
+vi.mock('@nx/devkit/internals/plugin-cache', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/plugin-cache')),
   workspaceDataDirectory: '/tmp/workspace-data',
   PluginCache: vi.fn(function () {
     return {
@@ -39,6 +48,9 @@ vi.mock('@nx/devkit/internal', async () => ({
       writeToDisk: vi.fn(),
     };
   }),
+}));
+vi.mock('@nx/devkit/internals/child-process', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/child-process')),
   safeSpawn: (...args: unknown[]) => mocks.safeSpawn(...args),
   killChildOnHostExit: (...args: unknown[]) =>
     mocks.killChildOnHostExit(...args),

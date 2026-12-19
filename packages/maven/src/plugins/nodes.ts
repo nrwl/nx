@@ -1,5 +1,10 @@
-import { CreateNodesResultArray, CreateNodes, hashArray } from '@nx/devkit';
-import { calculateHashesForCreateNodes, hashObject } from '@nx/devkit/internal';
+import type {
+  CreateNodesResultArray,
+  CreateNodes,
+} from '@nx/devkit/create-nodes';
+import { hashArray } from '@nx/devkit/hash';
+import { calculateHashesForCreateNodes } from '@nx/devkit/internals/create-nodes';
+import { hashObject } from '@nx/devkit/internals/hash';
 import { dirname, relative } from 'path';
 import { DEFAULT_OPTIONS, MavenPluginOptions } from './types';
 import { runMavenAnalysis } from './maven-analyzer';

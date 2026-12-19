@@ -1,11 +1,11 @@
-import {
-  joinPathFragments,
-  readJson,
-  type ProjectConfiguration,
-  type Target,
-  type TargetConfiguration,
-  type Tree,
-} from '@nx/devkit';
+import { readJson } from '@nx/devkit/json';
+import { joinPathFragments } from '@nx/devkit/path';
+import type {
+  ProjectConfiguration,
+  TargetConfiguration,
+} from '@nx/devkit/project-configuration';
+import type { Tree } from '@nx/devkit/tree';
+import type { Target } from '@nx/devkit';
 
 export function* allProjectTargets<T>(
   project: ProjectConfiguration

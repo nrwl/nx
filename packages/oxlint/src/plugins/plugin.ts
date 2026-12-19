@@ -1,35 +1,42 @@
 import {
+  type CreateDependencies,
+  DependencyType,
+  type RawProjectGraphDependency,
+  validateDependency,
+} from '@nx/devkit/create-dependencies';
+import {
+  type CreateNodes,
+  type CreateNodesContext,
+  createNodesFromFiles,
+  type CreateNodesResult,
+} from '@nx/devkit/create-nodes';
+import { calculateHashesForCreateNodes } from '@nx/devkit/internals/create-nodes';
+import { combineGlobPatterns } from '@nx/devkit/internals/globs';
+import { hashObject } from '@nx/devkit/internals/hash';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
+import {
   buildPackageJsonPatterns,
   buildPackageJsonWorkspacesMatcher,
-  calculateHashesForCreateNodes,
-  combineGlobPatterns,
-  globWithWorkspaceContext,
-  hashObject,
-  PluginCache,
-  TargetProjectLocator,
-  workspaceDataDirectory,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/package-json';
 import {
-  escapeGlob,
-  CreateDependencies,
-  CreateNodes,
-  CreateNodesContext,
-  createNodesFromFiles,
-  CreateNodesResult,
-  DependencyType,
+  PluginCache,
+  workspaceDataDirectory,
+} from '@nx/devkit/internals/plugin-cache';
+import { TargetProjectLocator } from '@nx/devkit/internals/target-project-locator';
+import { globWithWorkspaceContext } from '@nx/devkit/internals/workspace-context';
+import { readJsonFile } from '@nx/devkit/json';
+import {
   detectPackageManager,
   getPackageManagerCommand,
-  ProjectGraphProjectNode,
-  RawProjectGraphDependency,
-  readJsonFile,
-  TargetConfiguration,
-  validateDependency,
-} from '@nx/devkit';
-import { getLockFileName, getRootTsConfigFileName } from '@nx/js';
+} from '@nx/devkit/package-manager';
+import { escapeGlob } from '@nx/devkit/path';
+import type { TargetConfiguration } from '@nx/devkit/project-configuration';
+import type { ProjectGraphProjectNode } from '@nx/devkit/project-graph';
 import {
+  getRootTsConfigFileName,
   walkTsconfigExtendsChain,
   type RawTsconfigJsonCache,
-} from '@nx/js/internal';
+} from '@nx/js/internals/tsconfig';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { relative as nativeRelative, sep as nativeSep } from 'node:path';

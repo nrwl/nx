@@ -1,23 +1,27 @@
 import {
+  type CreateNodesContext,
+  createNodesFromFiles,
+  type CreateNodesResult,
+  type CreateNodes,
+} from '@nx/devkit/create-nodes';
+import {
   getNamedInputs,
   calculateHashesForCreateNodes,
+} from '@nx/devkit/internals/create-nodes';
+import { hashObject } from '@nx/devkit/internals/hash';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
+import {
   PluginCache,
   workspaceDataDirectory,
-  hashObject,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/plugin-cache';
+import type { NxJsonConfiguration } from '@nx/devkit/nx-json';
 import {
-  CreateNodesContext,
-  createNodesFromFiles,
-  CreateNodesResult,
-  CreateNodes,
   detectPackageManager,
   getPackageManagerCommand,
-  NxJsonConfiguration,
-  TargetConfiguration,
-} from '@nx/devkit';
+} from '@nx/devkit/package-manager';
+import type { TargetConfiguration } from '@nx/devkit/project-configuration';
+import { addBuildAndWatchDepsTargets } from '@nx/js/internals/build-and-watch-deps';
 import { dirname, join } from 'path';
-import { getLockFileName } from '@nx/js';
-import { addBuildAndWatchDepsTargets } from '@nx/js/internal';
 
 export interface DetoxPluginOptions {
   buildTargetName?: string;

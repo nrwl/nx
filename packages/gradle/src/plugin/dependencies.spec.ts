@@ -1,4 +1,4 @@
-import { DependencyType } from '@nx/devkit';
+import { DependencyType } from '@nx/devkit/create-dependencies';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 
 let tempFs: TempFs;
@@ -23,17 +23,19 @@ describe('@nx/gradle/plugin/dependencies', () => {
         dependencies: reportDependencies,
       }),
     }));
-    vi.doMock('@nx/devkit/internal', async () => ({
-      ...(await vi.importActual<any>('@nx/devkit/internal')),
+    vi.doMock('@nx/devkit/internals/workspace-context', async () => ({
+      ...(await vi.importActual<any>('@nx/devkit/internals/workspace-context')),
       globWithWorkspaceContext: vi.fn().mockResolvedValue(['gradlew']),
     }));
-    vi.doMock('@nx/devkit', async () => {
-      const actual = await vi.importActual<any>('@nx/devkit');
-      return {
-        ...actual,
-        workspaceRoot: tempFs.tempDir,
-        validateDependency: vi.fn(),
-      };
+    vi.doMock('@nx/devkit/path', async () => {
+      const actual = await vi.importActual<any>('@nx/devkit/path');
+      return { ...actual, workspaceRoot: tempFs.tempDir };
+    });
+    vi.doMock('@nx/devkit/create-dependencies', async () => {
+      const actual = await vi.importActual<any>(
+        '@nx/devkit/create-dependencies'
+      );
+      return { ...actual, validateDependency: vi.fn() };
     });
 
     createDependencies = (await import('./dependencies')).createDependencies;

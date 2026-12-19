@@ -1,5 +1,6 @@
-import { getDependencyVersionFromPackageJson, type Tree } from '@nx/devkit';
-import { getInstalledPackageVersion } from '@nx/devkit/internal';
+import { getInstalledPackageVersion } from '@nx/devkit/internals/installed-packages';
+import { getDependencyVersionFromPackageJson } from '@nx/devkit/package-json';
+import type { Tree } from '@nx/devkit/tree';
 import { join } from 'path';
 import { clean, coerce, major } from 'semver';
 

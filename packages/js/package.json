@@ -54,6 +54,9 @@
       "internal": [
         "dist/internal.d.ts"
       ],
+      "internals/*": [
+        "dist/internals/*.d.ts"
+      ],
       "src/internal": [
         "dist/src/internal.d.ts"
       ],
@@ -129,6 +132,11 @@
       "@nx/nx-source": "./internal.ts",
       "types": "./dist/internal.d.ts",
       "default": "./dist/internal.js"
+    },
+    "./internals/*": {
+      "@nx/nx-source": "./internals/*.ts",
+      "types": "./dist/internals/*.d.ts",
+      "default": "./dist/internals/*.js"
     },
     "./src/internal": {
       "@nx/nx-source": "./src/internal.ts",

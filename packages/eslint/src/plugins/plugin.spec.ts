@@ -1,12 +1,8 @@
-import {
-  calculateHashesForCreateNodes,
-  globWithWorkspaceContext,
-} from '@nx/devkit/internal';
-import {
-  CreateNodesContext,
-  getOutputsForTargetAndConfiguration,
-  type ProjectGraphProjectNode,
-} from '@nx/devkit';
+import type { CreateNodesContext } from '@nx/devkit/create-nodes';
+import { calculateHashesForCreateNodes } from '@nx/devkit/internals/create-nodes';
+import { globWithWorkspaceContext } from '@nx/devkit/internals/workspace-context';
+import type { ProjectGraphProjectNode } from '@nx/devkit/project-graph';
+import { getOutputsForTargetAndConfiguration } from '@nx/devkit';
 import { minimatch } from 'minimatch';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { createNodesV2, EslintPluginOptions } from './plugin';
@@ -16,19 +12,29 @@ import { join } from 'path';
 // Covers the eslintrc path, which ESLint 10 removed.
 vi.mock('eslint', async () => vi.importActual('eslint-v9'));
 
-vi.mock('@nx/devkit/internal', async () => {
-  const actual = await vi.importActual<any>('@nx/devkit/internal');
+vi.mock('@nx/devkit/internals/create-nodes', async () => {
+  const actual = await vi.importActual<any>(
+    '@nx/devkit/internals/create-nodes'
+  );
   return {
     ...actual,
     calculateHashesForCreateNodes: vi.fn(actual.calculateHashesForCreateNodes),
+  };
+});
+vi.mock('@nx/devkit/internals/workspace-context', async () => {
+  const actual = await vi.importActual<any>(
+    '@nx/devkit/internals/workspace-context'
+  );
+  return {
+    ...actual,
     globWithWorkspaceContext: vi.fn(actual.globWithWorkspaceContext),
   };
 });
 
 // The shared setup's `@nx/devkit` mock spreads the module, freezing
 // `workspaceRoot` before TempFs moves it; `getRootTsConfigFileName` reads it.
-vi.mock('@nx/devkit', async () => {
-  const actual = await vi.importActual<any>('@nx/devkit');
+vi.mock('@nx/devkit/path', async () => {
+  const actual = await vi.importActual<any>('@nx/devkit/path');
   return Object.defineProperty({ ...actual }, 'workspaceRoot', {
     get: () => actual.workspaceRoot,
   });

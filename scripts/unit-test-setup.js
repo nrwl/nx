@@ -80,6 +80,15 @@ module.exports = () => {
        */
       ensurePackage: jest.fn((pkg) => jest.requireActual(pkg)),
     }));
+    // Projects that consume the published @nx/devkit (resolver: undefined)
+    // may get a version without the subject entries.
+    try {
+      jest.doMock('@nx/devkit/project-graph', () => ({
+        __esModule: true,
+        ...jest.requireActual('@nx/devkit/project-graph'),
+        createProjectGraphAsync: jest.fn(async () => emptyProjectGraph),
+      }));
+    } catch {}
   }
 
   /**

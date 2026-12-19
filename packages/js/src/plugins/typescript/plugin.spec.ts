@@ -1,32 +1,30 @@
-import {
-  detectPackageManager,
-  type CreateNodesContext,
-  type TargetConfiguration,
-} from '@nx/devkit';
+import type { CreateNodesContext } from '@nx/devkit/create-nodes';
+import { emitPluginWorkerLog } from '@nx/devkit/internals/create-nodes';
+import { matchGlobPaths } from '@nx/devkit/internals/globs';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
+import { setupWorkspaceContext } from '@nx/devkit/internals/workspace-context';
+import { detectPackageManager } from '@nx/devkit/package-manager';
+import type { TargetConfiguration } from '@nx/devkit/project-configuration';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import picomatch = require('picomatch');
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import Module = require('node:module');
 import { join } from 'node:path';
-import {
-  emitPluginWorkerLog,
-  getLockFileName,
-  matchGlobPaths,
-  setupWorkspaceContext,
-} from '@nx/devkit/internal';
 import type { Mock } from 'vitest';
-import { isUsingTsSolutionSetup } from '../../utils/typescript/ts-solution-setup';
+import { isUsingTsSolutionSetup } from '../../utils/typescript/ts-solution-detection';
 import { PLUGIN_NAME, createNodesV2, type TscPluginOptions } from './plugin';
 
 type TargetInput = NonNullable<TargetConfiguration['inputs']>[number];
 
-vi.mock('../../utils/typescript/ts-solution-setup', async () => ({
-  ...(await vi.importActual<any>('../../utils/typescript/ts-solution-setup')),
+vi.mock('../../utils/typescript/ts-solution-detection', async () => ({
+  ...(await vi.importActual<any>(
+    '../../utils/typescript/ts-solution-detection'
+  )),
   isUsingTsSolutionSetup: vi.fn(),
 }));
 
-vi.mock('@nx/devkit/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit/internal')),
+vi.mock('@nx/devkit/internals/create-nodes', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internals/create-nodes')),
   emitPluginWorkerLog: vi.fn(),
 }));
 

@@ -1,10 +1,10 @@
-import { workspaceRoot } from '@nx/devkit';
+import { readNxJsonFromDisk } from '@nx/devkit/internals/nx-json';
+import { workspaceRoot } from '@nx/devkit/path';
 import {
   isNxWebpackComposablePlugin,
   type NxWebpackExecutionContext,
 } from '../config';
 import type { Configuration } from 'webpack';
-import { readNxJsonFromDisk } from '@nx/devkit/internal';
 
 /**
  * Reads the webpack options from a give webpack configuration. The configuration can be:

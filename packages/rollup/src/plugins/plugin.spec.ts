@@ -1,4 +1,4 @@
-import { type CreateNodesContext } from '@nx/devkit';
+import type { CreateNodesContext } from '@nx/devkit/create-nodes';
 import { createNodesV2 } from './plugin';
 import { mockCjsModule, TempFs } from '@nx/devkit/internal-testing-utils';
 
@@ -7,16 +7,16 @@ const loadConfigFile = vi.fn();
 mockCjsModule(import.meta.url, 'rollup/loadConfigFile', { loadConfigFile });
 
 // Mock getPackageManagerCommand to ensure consistent test environment
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/package-manager', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/package-manager')),
   getPackageManagerCommand: vi.fn(() => ({
     exec: 'npx',
   })),
 }));
 
 // Mock isUsingTsSolutionSetup to ensure consistent test environment
-vi.mock('@nx/js/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/js/internal')),
+vi.mock('@nx/js/internals/ts-solution', async () => ({
+  ...(await vi.importActual<any>('@nx/js/internals/ts-solution')),
   isUsingTsSolutionSetup: vi.fn(() => false),
 }));
 
