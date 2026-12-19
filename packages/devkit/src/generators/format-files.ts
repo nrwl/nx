@@ -1,21 +1,19 @@
-import {
-  readJson,
-  Tree,
-  writeJson,
-  type FileChange,
-} from 'nx/src/devkit-exports';
+import type { FileChange, Tree } from 'nx/src/devkit-exports';
 import type { FormatterType, TreeIgnoreChecker } from 'nx/src/devkit-internals';
+import * as path from 'path';
+import type * as Prettier from 'prettier';
+import { readJson, writeJson } from '../nx/devkit-exports/json';
 import {
-  createOxfmtIgnoreChecker,
-  createPrettierIgnoreChecker,
   detectFormatterInTree,
   formatFilesWithOxfmt,
   isUsingPrettierInTree,
   oxfmtConfigFiles,
-  sortObjectByKeys,
-} from 'nx/src/devkit-internals';
-import * as path from 'path';
-import type * as Prettier from 'prettier';
+} from '../nx/devkit-internals/formatters';
+import {
+  createOxfmtIgnoreChecker,
+  createPrettierIgnoreChecker,
+} from '../nx/devkit-internals/ignore';
+import { sortObjectByKeys } from '../nx/devkit-internals/object';
 import { NOTHING_IGNORED } from '../utils/nx-ignore-internals';
 
 // Prettier v3 (ESM) exposes its API as named exports; v2 (CJS) exposes it under
