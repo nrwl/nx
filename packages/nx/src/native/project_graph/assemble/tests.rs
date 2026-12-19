@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use super::cache::FileMapCache;
 use super::*;
-use crate::native::ipc::value::DaemonValue;
+use crate::ipc::value::DaemonValue;
 
 type DepsFn = dyn Fn(&CreateDependenciesContext) -> Result<Vec<RawProjectGraphDependency>, PluginFailure>
     + Send
@@ -431,10 +431,8 @@ async fn ignores_a_cache_from_another_nx_version() {
 #[tokio::test]
 async fn hashes_external_nodes_like_hash_object() {
     // `hashObject({ 'npm:react': '19.0.0' })`: sorted keys, JSON values.
-    let expected = crate::native::hasher::hash_array(vec![
-        Some("npm:react".into()),
-        Some("\"19.0.0\"".into()),
-    ]);
+    let expected =
+        crate::hasher::hash_array(vec![Some("npm:react".into()), Some("\"19.0.0\"".into())]);
     assert_eq!(
         cache::hash_external_nodes(&two_projects().input.external_nodes),
         expected

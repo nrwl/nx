@@ -305,7 +305,13 @@
   "plugins": [
     "./tools/workspace-plugin/src/plugins/copy-assets-plugin.ts",
     "./tools/workspace-plugin/src/plugins/examples-plugin.ts",
-    "@monodon/rust",
+    {
+      "plugin": "@monodon/rust",
+      "exclude": [
+        "packages/nx/src/native/Cargo.toml",
+        "packages/nx/cli/Cargo.toml"
+      ]
+    },
     {
       "plugin": "@nx/vite/plugin",
       "include": [

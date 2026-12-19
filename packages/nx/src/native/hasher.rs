@@ -7,7 +7,6 @@ pub fn hash(content: &[u8]) -> String {
     xxh3::xxh3_64(content).to_string()
 }
 
-#[napi]
 pub fn hash_array(input: Vec<Option<String>>) -> String {
     let joined = input
         .iter()
@@ -23,7 +22,6 @@ pub fn hash_array(input: Vec<Option<String>>) -> String {
     hash(content)
 }
 
-#[napi]
 pub fn hash_file(file: PathBuf) -> Option<String> {
     hash_file_path(file)
 }
@@ -45,7 +43,7 @@ pub fn hash_file_path<P: AsRef<Path>>(path: P) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use crate::native::hasher::{hash_array, hash_file};
+    use crate::hasher::{hash_array, hash_file};
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
 

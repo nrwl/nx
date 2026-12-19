@@ -98,15 +98,12 @@ where
 /// Examples:
 /// - `NX_NATIVE_LOGGING=trace|warn|debug|error|info` - enable all logs for all crates and modules
 /// - `NX_NATIVE_LOGGING=off` - disable all logging
-/// - `NX_NATIVE_LOGGING=nx=trace` - enable all logs for the `nx` (this) crate
-/// - `NX_NATIVE_LOGGING=nx::native::tasks::hashers::hash_project_files=trace` - enable all logs for the `hash_project_files` module
+/// - `NX_NATIVE_LOGGING=nx=trace` - enable all logs for the `nx`, `nx_core` and `nx_cli` crates (targets match by prefix)
+/// - `NX_NATIVE_LOGGING=nx_core::tasks::hashers::hash_project_files=trace` - enable all logs for the `hash_project_files` module
 /// - `NX_NATIVE_LOGGING=[{project_name=project}]` - enable logs that contain the project in its span
 /// NX_NATIVE_FILE_LOGGING acts the same but logs to .nx/workspace-data/nx.log instead of stdout
-///
-/// Runs once when the native module is loaded, so nothing else has to call it.
-#[module_init]
-fn enable_logger() {
-    crate::native::profiler::init();
+pub fn enable_logger() {
+    crate::profiler::init();
     initialize_logger();
 }
 
@@ -117,7 +114,7 @@ fn initialize_logger() {
         .event_format(NxLogFormatter)
         .with_filter(
             EnvFilter::try_from_env("NX_NATIVE_LOGGING")
-                .unwrap_or_else(|_| EnvFilter::new("nx::native=info")),
+                .unwrap_or_else(|_| EnvFilter::new("nx=info")),
         );
 
     // The task runner cannot use the TUI without a terminal on stderr,

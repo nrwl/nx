@@ -11,14 +11,14 @@ use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher a
 use tracing::{debug, trace};
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-use crate::native::glob::{NxGlobSet, build_glob_set};
+use crate::glob::{NxGlobSet, build_glob_set};
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-use crate::native::walker::create_walker;
-use crate::native::walker::{HARDCODED_IGNORE_PATTERNS, TRANSIENT_FILE_GLOBS};
-use crate::native::watch::types::{
+use crate::walker::create_walker;
+use crate::walker::{HARDCODED_IGNORE_PATTERNS, TRANSIENT_FILE_GLOBS};
+use crate::watch::types::{
     EventType, RawWatchEvent, WatchEvent, WatchEventInternal, transform_event_to_watch_events,
 };
-use crate::native::watch::watch_filterer;
+use crate::watch::watch_filterer;
 
 /// now − mtime in ms; `-1` if mtime is unreadable. Surfaces upstream
 /// delivery delay (kernel → inotify → notify worker → notify_rx).
@@ -291,7 +291,7 @@ impl WatchPipeline {
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     fn new_directories_from_event(&self, event: &RawWatchEvent) -> Vec<PathBuf> {
-        use crate::native::watch::types::meta_is_dir;
+        use crate::watch::types::meta_is_dir;
         use notify::{
             EventKind,
             event::{CreateKind, ModifyKind, RenameMode},
@@ -323,7 +323,7 @@ impl WatchPipeline {
         &mut self,
         dirs: &[PathBuf],
     ) -> std::result::Result<(), notify::Error> {
-        use crate::native::walker::nx_walker_sync;
+        use crate::walker::nx_walker_sync;
 
         debug!(?dirs, "registering watches for new directories");
         register_watches(&mut self.watcher, dirs)?;
@@ -692,7 +692,7 @@ impl WatchSession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::watch::types::EventType;
+    use crate::watch::types::EventType;
     use std::fs;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
@@ -706,10 +706,10 @@ mod tests {
     /// The ignore files the workspace scan hands the filter.
     fn scanned_ignore_files(origin: impl AsRef<Path>) -> Option<Vec<PathBuf>> {
         let root = origin.as_ref();
-        let (_, found) = crate::native::walker::nx_walker_with_ignore_files(root);
+        let (_, found) = crate::walker::nx_walker_with_ignore_files(root);
         let mut ignore_files: Vec<PathBuf> = found.iter().map(|path| root.join(path)).collect();
         ignore_files.extend(
-            crate::native::utils::git::parent_gitignore_files(root)
+            crate::utils::git::parent_gitignore_files(root)
                 .into_iter()
                 .flatten(),
         );
@@ -1426,7 +1426,7 @@ mod tests {
 
     #[test]
     fn is_dir_from_kind_only_answers_definitive_kinds() {
-        use crate::native::watch::types::is_dir_from_kind;
+        use crate::watch::types::is_dir_from_kind;
         use notify::EventKind;
         use notify::event::{CreateKind, DataChange, ModifyKind, RemoveKind, RenameMode};
 

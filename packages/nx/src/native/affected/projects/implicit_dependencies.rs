@@ -1,13 +1,12 @@
-use napi::bindgen_prelude::*;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use tracing::trace;
 
 use super::locators::all_project_names;
-use crate::native::glob::normalize_glob;
-use crate::native::project_graph::hashing::{HashingProjectGraph, Project, Target};
-use crate::native::tasks::hashers::FileSet;
-use crate::native::types::{JsInputs, NxJson};
+use crate::glob::normalize_glob;
+use crate::project_graph::hashing::{HashingProjectGraph, Project, Target};
+use crate::tasks::hashers::FileSet;
+use crate::types::{JsInputs, NxJson};
 
 /// What a matched implicit pattern marks affected.
 enum Implicit<'a> {
@@ -21,7 +20,7 @@ pub(super) fn implicitly_touched_projects(
     graph: &HashingProjectGraph,
     nx_json: &NxJson,
     touched_files: &[String],
-) -> Result<Vec<String>> {
+) -> anyhow::Result<Vec<String>> {
     // BTreeMap so the scan, and its logs, run in a stable order.
     let mut implicits: std::collections::BTreeMap<&str, Implicit> = Default::default();
     implicits.insert("nx.json", Implicit::AllProjects);
@@ -135,7 +134,7 @@ fn collect_filesets<'a>(
 ) {
     for input in inputs {
         match input {
-            Either9::B(value) => {
+            JsInputs::String(value) => {
                 if let Some(referenced) = named_inputs.get(value.as_str()) {
                     if visiting.insert(value.as_str()) {
                         collect_filesets(referenced, named_inputs, visiting, out);
@@ -145,7 +144,7 @@ fn collect_filesets<'a>(
                     out.push(rest);
                 }
             }
-            Either9::C(file_set) => {
+            JsInputs::FileSet(file_set) => {
                 if let Some(rest) = file_set.fileset.strip_prefix(WORKSPACE_ROOT) {
                     out.push(rest);
                 }
@@ -158,18 +157,21 @@ fn collect_filesets<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::test_utils::{files, graph, project};
+    use crate::test_utils::{files, graph, project};
 
     fn string_inputs(values: &[&str]) -> Vec<JsInputs> {
-        values.iter().map(|v| Either9::B(v.to_string())).collect()
+        values
+            .iter()
+            .map(|v| JsInputs::String(v.to_string()))
+            .collect()
     }
 
     fn fileset_inputs(values: &[(&str, bool)]) -> Vec<JsInputs> {
-        use crate::native::types::FileSetInput;
+        use crate::types::FileSetInput;
         values
             .iter()
             .map(|(fileset, include_ignored)| {
-                Either9::C(FileSetInput {
+                JsInputs::FileSet(FileSetInput {
                     fileset: (*fileset).to_string(),
                     dependencies: None,
                     include_ignored: Some(*include_ignored),

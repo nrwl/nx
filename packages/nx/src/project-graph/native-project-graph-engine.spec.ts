@@ -286,6 +286,27 @@ describe('WorkspaceContext graph engine', () => {
     expect(statuses).toContain('updated');
   });
 
+  it('rejects with the error reading its inputs threw', async () => {
+    fs.createFilesSync({ 'nx.json': '{}' });
+    const { WorkspaceContext } = await import('../native');
+    const context = new WorkspaceContext(
+      fs.tempDir,
+      join(fs.tempDir, '.nx/workspace-data')
+    );
+    class InputsError extends Error {}
+    const thrown = new InputsError('Cannot parse tsconfig.base.json');
+    context.configureProjectGraph(
+      async () => {
+        throw thrown;
+      },
+      async () => [],
+      async () => ({})
+    );
+    dispose.push(() => context.disposeProjectGraph());
+
+    await expect(context.buildProjectGraph(null)).rejects.toBe(thrown);
+  });
+
   it('fails the build when a plugin does not load', async () => {
     const { context } = await engine(
       { fakeDependencies: [] },

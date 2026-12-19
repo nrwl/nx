@@ -3,7 +3,7 @@ use serde::de::{Error as _, Unexpected};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::project::{InputEntry, TargetConfiguration};
-use crate::native::ipc::value::DaemonValue;
+use crate::ipc::value::DaemonValue;
 
 /// A boolean literal type such as `true` or `false` in TS.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

@@ -1,7 +1,6 @@
-use crate::native::db::connection::NxDbConnection;
-use crate::native::utils::Normalize;
+use crate::db::connection::NxDbConnection;
+use crate::utils::Normalize;
 use hashbrown::HashSet;
-use napi::bindgen_prelude::External;
 use std::env::args_os;
 use std::ffi::OsString;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -21,7 +20,6 @@ pub const READINESS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS running_task_read
     url TEXT
 );";
 
-#[napi]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskReadiness {
     Pending,
@@ -44,27 +42,19 @@ impl TaskReadiness {
 /// because the Nx orchestrators in a process share one database connection.
 static CLAIMED_TASKS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
-#[napi]
-struct RunningTasksService {
+pub struct RunningTasksService {
     db: Arc<Mutex<NxDbConnection>>,
     added_tasks: HashSet<String>,
 }
 
-#[napi]
 impl RunningTasksService {
-    #[napi(constructor)]
-    pub fn new(
-        #[napi(ts_arg_type = "ExternalObject<NxDbConnection>")] db: &External<
-            Arc<Mutex<NxDbConnection>>,
-        >,
-    ) -> anyhow::Result<Self> {
+    pub fn new(db: &Arc<Mutex<NxDbConnection>>) -> anyhow::Result<Self> {
         Ok(Self {
             db: Arc::clone(db),
             added_tasks: Default::default(),
         })
     }
 
-    #[napi]
     pub fn get_running_tasks(&self, ids: Vec<String>) -> anyhow::Result<Vec<String>> {
         let mut results = Vec::<String>::with_capacity(ids.len());
         for id in ids.into_iter() {
@@ -133,7 +123,6 @@ impl RunningTasksService {
         }
     }
 
-    #[napi]
     pub fn add_running_task(&mut self, task_id: String) -> anyhow::Result<()> {
         let pid = std::process::id();
         let command = args_os().collect::<Vec<OsString>>();
@@ -165,9 +154,6 @@ impl RunningTasksService {
         Ok(())
     }
 
-    /// Release this process's claim on a task and its readiness. A row another
-    /// process has since taken over is left in place.
-    #[napi]
     pub fn remove_running_task(&self, task_id: String) -> anyhow::Result<()> {
         self.db.lock().unwrap().transaction(|conn| {
             let released = conn.execute(
@@ -186,11 +172,6 @@ impl RunningTasksService {
         Ok(())
     }
 
-    /// No-op unless this process holds the task's claim, so a late or displaced
-    /// probe result cannot overwrite the current owner's verdict. `url` is the
-    /// address the task reported, written with its status so a reader never
-    /// sees one without the other.
-    #[napi]
     pub fn set_task_readiness(
         &self,
         task_id: String,
@@ -208,8 +189,6 @@ impl RunningTasksService {
         Ok(())
     }
 
-    /// `None` when the task is not running.
-    #[napi]
     pub fn get_task_readiness(&self, task_id: String) -> anyhow::Result<Option<TaskReadiness>> {
         if !self.is_task_running(&task_id)? {
             return Ok(None);
@@ -222,8 +201,6 @@ impl RunningTasksService {
         status.map(TaskReadiness::from_db).transpose()
     }
 
-    /// The address a running task reported with its readiness, if any.
-    #[napi]
     pub fn get_task_ready_url(&self, task_id: String) -> anyhow::Result<Option<String>> {
         if !self.is_task_running(&task_id)? {
             return Ok(None);
@@ -251,7 +228,7 @@ impl Drop for RunningTasksService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::db::initialize::initialize_db;
+    use crate::db::initialize::initialize_db;
     use std::env::args_os;
     use std::ffi::OsString;
 
@@ -259,14 +236,10 @@ mod tests {
     fn readiness_is_visible_through_another_connection() {
         let temp_dir = tempfile::tempdir().unwrap();
         let path = temp_dir.path().join("test.db");
-        let mut owner = RunningTasksService::new(&External::new(Arc::new(Mutex::new(
-            initialize_db(&path).unwrap(),
-        ))))
-        .unwrap();
-        let reader = RunningTasksService::new(&External::new(Arc::new(Mutex::new(
-            initialize_db(&path).unwrap(),
-        ))))
-        .unwrap();
+        let mut owner =
+            RunningTasksService::new(&Arc::new(Mutex::new(initialize_db(&path).unwrap()))).unwrap();
+        let reader =
+            RunningTasksService::new(&Arc::new(Mutex::new(initialize_db(&path).unwrap()))).unwrap();
         let id = "app:serve".to_string();
 
         assert_eq!(reader.get_task_readiness(id.clone()).unwrap(), None);
@@ -303,14 +276,10 @@ mod tests {
     fn ready_url_is_visible_through_another_connection_and_cleared_on_restart() {
         let temp_dir = tempfile::tempdir().unwrap();
         let path = temp_dir.path().join("test.db");
-        let mut owner = RunningTasksService::new(&External::new(Arc::new(Mutex::new(
-            initialize_db(&path).unwrap(),
-        ))))
-        .unwrap();
-        let reader = RunningTasksService::new(&External::new(Arc::new(Mutex::new(
-            initialize_db(&path).unwrap(),
-        ))))
-        .unwrap();
+        let mut owner =
+            RunningTasksService::new(&Arc::new(Mutex::new(initialize_db(&path).unwrap()))).unwrap();
+        let reader =
+            RunningTasksService::new(&Arc::new(Mutex::new(initialize_db(&path).unwrap()))).unwrap();
         let id = "app:serve".to_string();
 
         owner.add_running_task(id.clone()).unwrap();

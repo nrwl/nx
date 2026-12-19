@@ -1,4 +1,4 @@
-use crate::native::utils::command::create_command;
+use crate::utils::command::create_command;
 use dashmap::DashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -13,7 +13,6 @@ static MAIN_WORKTREE_ROOTS: OnceLock<DashMap<PathBuf, Option<String>>> = OnceLoc
 
 /// If `workspace_root` is inside a git worktree, returns the main repo root.
 /// Returns `None` when already in the main repo (or not in a git repo at all).
-#[napi]
 pub fn get_main_worktree_root(workspace_root: PathBuf) -> anyhow::Result<Option<String>> {
     let cache = MAIN_WORKTREE_ROOTS.get_or_init(DashMap::new);
     if let Some(cached) = cache.get(&workspace_root) {

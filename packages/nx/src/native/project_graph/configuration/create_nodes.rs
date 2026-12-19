@@ -8,9 +8,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::value::{Object, Value};
-use crate::native::ipc::message_pack;
-use crate::native::plugins::public_api::CreateNodesResult;
-use crate::native::project_graph::assemble::{GraphHook, OnHookSettled, PluginFailure};
+use crate::ipc::message_pack;
+use crate::plugins::public_api::CreateNodesResult;
+use crate::project_graph::assemble::{GraphHook, OnHookSettled, PluginFailure};
 
 /// `CreateNodesResultEntry`: `[plugin, file, result, pluginIndex?]`.
 #[derive(Debug, Clone)]

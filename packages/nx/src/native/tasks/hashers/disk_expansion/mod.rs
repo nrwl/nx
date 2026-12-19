@@ -3,7 +3,7 @@
 //! map.
 //!
 //! - `entries` holds one parsed positive or negation. The glob text rules
-//!   themselves live in `crate::native::glob::glob_transform`.
+//!   themselves live in `crate::glob::glob_transform`.
 //! - `expansion` resolves the entries into files, leaning on the workspace
 //!   context or an index wherever it can, and walking where it cannot.
 //! - `scope` keeps an entry to its project's files, out of nested projects.
@@ -40,8 +40,8 @@ pub(crate) use scope::{ProjectScope, ScopedMatcher, scope_roots};
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::native::walker::PathPredicate;
-    use crate::native::workspace::ignored_index::IgnoredIndex;
+    use crate::walker::PathPredicate;
+    use crate::workspace::ignored_index::IgnoredIndex;
     use anyhow::Result;
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
@@ -370,7 +370,7 @@ pub(crate) mod tests {
         let skipped = std::sync::Mutex::new(Vec::new());
         let reading = |dir: &str, accept: PathPredicate, skip: &[String]| {
             skipped.lock().unwrap().extend(skip.iter().cloned());
-            crate::native::walker::read_directory(temp.path(), dir, accept, skip)
+            crate::walker::read_directory(temp.path(), dir, accept, skip)
         };
         let expand = |group: &[&str]| {
             skipped.lock().unwrap().clear();

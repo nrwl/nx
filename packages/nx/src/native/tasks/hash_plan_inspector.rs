@@ -1,19 +1,17 @@
-use crate::native::tasks::hashers::{
+use crate::tasks::hashers::{
     ProjectFileIndicesCache, WorkspaceFileIndex, collect_json_input_files,
     collect_project_file_paths_cached, collect_workspace_file_paths, expand_globs,
     resolve_task_output_files,
 };
-use crate::native::tasks::task_hasher::{HashInputs, HashInputsBuilder};
-use crate::native::tasks::types::{HashInstruction, HashPlans};
-use crate::native::types::FileData;
-use crate::native::workspace::ignored_index::IgnoredIndexReader;
+use crate::tasks::task_hasher::{HashInputs, HashInputsBuilder};
+use crate::tasks::types::{HashInstruction, HashPlans};
+use crate::types::FileData;
+use crate::workspace::ignored_index::IgnoredIndexReader;
 use hashbrown::HashSet;
-use napi::bindgen_prelude::External;
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-#[napi]
 pub struct HashPlanInspector {
     all_workspace_files: Arc<Vec<FileData>>,
     project_file_map: Arc<HashMap<String, Vec<FileData>>>,
@@ -26,18 +24,11 @@ pub struct HashPlanInspector {
     tracked: WorkspaceFileIndex,
 }
 
-#[napi]
 impl HashPlanInspector {
-    #[napi(constructor)]
     pub fn new(
-        #[napi(ts_arg_type = "ExternalObject<Array<FileData>>")] all_workspace_files: &External<
-            Arc<Vec<FileData>>,
-        >,
-        #[napi(ts_arg_type = "ExternalObject<Record<string, Array<FileData>>>")]
-        project_file_map: &External<Arc<HashMap<String, Vec<FileData>>>>,
-        #[napi(ts_arg_type = "ExternalObject<IgnoredIndexReader>")] ignored_index: &External<
-            Arc<IgnoredIndexReader>,
-        >,
+        all_workspace_files: &Arc<Vec<FileData>>,
+        project_file_map: &Arc<HashMap<String, Vec<FileData>>>,
+        ignored_index: &Arc<IgnoredIndexReader>,
         workspace_root: String,
     ) -> Self {
         Self {
@@ -49,13 +40,7 @@ impl HashPlanInspector {
         }
     }
 
-    /// @deprecated Use `inspectInputs()` instead for structured output.
-    #[napi(ts_return_type = "Record<string, string[]>")]
-    pub fn inspect(
-        &self,
-        #[napi(ts_arg_type = "ExternalObject<Record<string, Array<HashInstruction>>>")]
-        hash_plans: &External<HashPlans>,
-    ) -> anyhow::Result<HashMap<String, Vec<String>>> {
+    pub fn inspect(&self, hash_plans: &HashPlans) -> anyhow::Result<HashMap<String, Vec<String>>> {
         let project_file_indices_cache = ProjectFileIndicesCache::new();
         let pool = &hash_plans.pool;
         let results: Vec<(&String, Vec<String>)> = hash_plans
@@ -99,17 +84,9 @@ impl HashPlanInspector {
             }))
     }
 
-    /// Like `inspect()` but returns structured `HashInputs` objects instead of flat strings.
-    /// Each `HashInstruction` is categorized into the appropriate bucket (files, runtime,
-    /// environment, depOutputs, external). TsConfiguration is resolved to the root tsconfig
-    /// file path. JsonFileSet is resolved to the matched JSON file paths (field/excludeField
-    /// filters only affect hashing, not which files are reported as inputs).
-    /// ProjectConfiguration is skipped for now. Cwd is skipped as it's ambient.
-    #[napi(ts_return_type = "Record<string, HashInputs>")]
     pub fn inspect_inputs(
         &self,
-        #[napi(ts_arg_type = "ExternalObject<Record<string, Array<HashInstruction>>>")]
-        hash_plans: &External<HashPlans>,
+        hash_plans: &HashPlans,
     ) -> anyhow::Result<HashMap<String, HashInputs>> {
         let project_file_indices_cache = ProjectFileIndicesCache::new();
         let pool = &hash_plans.pool;

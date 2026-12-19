@@ -13,9 +13,9 @@ use tracing::{debug, trace};
 
 use super::dependency_closure::walk_dependencies;
 use super::plan_ids::referenced_ids;
-use crate::native::glob::{normalize_glob, parse_glob, partition_glob};
-use crate::native::tasks::hashers::{Positive, ProjectScope};
-use crate::native::tasks::types::{HashInstruction, HashPlans, TaskGraph};
+use crate::glob::{normalize_glob, parse_glob, partition_glob};
+use crate::tasks::hashers::{Positive, ProjectScope};
+use crate::tasks::types::{HashInstruction, HashPlans, TaskGraph};
 
 /// Consumer task id -> the upstream task ids whose declared outputs it reads.
 /// Searched over the whole dependency closure: `TaskOutput` does not keep its
@@ -64,10 +64,7 @@ fn producers_by_consumer(
             let producers = producers_read_by(
                 consumer,
                 &plan
-                    .only(
-                        crate::native::tasks::plan::kind::DISK
-                            | crate::native::tasks::plan::kind::OUTPUT,
-                    )
+                    .only(crate::tasks::plan::kind::DISK | crate::tasks::plan::kind::OUTPUT)
                     .ids(),
                 reads,
                 patterns_of,
@@ -262,8 +259,8 @@ pub(super) fn is_path_prefix(prefix: &str, path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::tasks::types::Task;
-    use crate::native::test_utils::{edges_to, hash_plans, strings, task_graph};
+    use crate::tasks::types::Task;
+    use crate::test_utils::{edges_to, hash_plans, strings, task_graph};
     use std::sync::Arc;
 
     fn edges(
@@ -553,15 +550,14 @@ mod tests {
     /// instead of silently unlinking every producer.
     #[test]
     fn a_planned_task_output_still_names_its_producer() {
-        use crate::native::project_graph::hashing::{HashingProjectGraph, Project, Target};
-        use crate::native::tasks::hash_planner::HashPlanner;
-        use crate::native::types::{DepsOutputsInput, NxJson};
-        use napi::bindgen_prelude::{Either9, External};
+        use crate::project_graph::hashing::{HashingProjectGraph, Project, Target};
+        use crate::tasks::hash_planner::HashPlanner;
+        use crate::types::{DepsOutputsInput, JsInputs, NxJson};
 
         let target = |reads_outputs: bool| Target {
             executor: None,
             inputs: reads_outputs.then(|| {
-                vec![Either9::G(DepsOutputsInput {
+                vec![JsInputs::DepsOutputs(DepsOutputsInput {
                     dependent_tasks_output_files: "**/*.js".into(),
                     transitive: Some(false),
                 })]
@@ -598,10 +594,7 @@ mod tests {
                 tasks: HashMap::from([(app.id.clone(), app), (ui.id.clone(), ui)]),
             }
         };
-        let planner = HashPlanner::new(
-            NxJson { named_inputs: None },
-            &External::new(Arc::new(graph)),
-        );
+        let planner = HashPlanner::new(NxJson { named_inputs: None }, &Arc::new(graph));
         let plans = planner
             .get_plans_internal(vec!["app:build", "ui:build"], graph_of_tasks(), None, &[])
             .unwrap();

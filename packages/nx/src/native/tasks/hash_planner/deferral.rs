@@ -1,8 +1,8 @@
-use crate::native::glob::{normalize_glob, partition_glob};
-use crate::native::tasks::hashers::{Positive, ProjectScope};
-use crate::native::tasks::plan::{Plan, kind};
-use crate::native::tasks::types::{HashInstruction, InstructionPool, TaskGraph};
-use crate::native::utils::path::parent_dirs;
+use crate::glob::{normalize_glob, partition_glob};
+use crate::tasks::hashers::{Positive, ProjectScope};
+use crate::tasks::plan::{Plan, kind};
+use crate::tasks::types::{HashInstruction, InstructionPool, TaskGraph};
+use crate::utils::path::parent_dirs;
 use dashmap::DashMap;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -194,7 +194,7 @@ fn any_upstream_task(graph: &TaskGraph, id: &str, mut check: impl FnMut(&str) ->
 }
 
 /// `paths_overlap` against each of `sorted_roots`, by lookup instead of a scan.
-pub(in crate::native::tasks) fn overlaps_any(sorted_roots: &[String], root: &str) -> bool {
+pub(in crate::tasks) fn overlaps_any(sorted_roots: &[String], root: &str) -> bool {
     if root.is_empty() || sorted_roots.first().is_some_and(|r| r.is_empty()) {
         return !sorted_roots.is_empty();
     }
@@ -228,8 +228,8 @@ fn paths_overlap(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::tasks::types::{CwdMode, Task};
-    use crate::native::test_utils::edges_to;
+    use crate::tasks::types::{CwdMode, Task};
+    use crate::test_utils::edges_to;
 
     #[test]
     fn defers_a_task_that_reads_an_upstream_output() {

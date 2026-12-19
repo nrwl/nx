@@ -6,9 +6,9 @@ use super::disk_expansion::{
     CallMatches, EntryMatches, Excluded, GlobEntries, GlobMatches, GlobRules, Negation, RootState,
     SortedPaths, below, exact,
 };
-use crate::native::glob::build_glob_set;
-use crate::native::tasks::recorded_globs::{GLOBSET_LIMIT, RootRead, root_read};
-use crate::native::types::FileData;
+use crate::glob::build_glob_set;
+use crate::tasks::recorded_globs::{GLOBSET_LIMIT, RootRead, root_read};
+use crate::types::FileData;
 use anyhow::Result;
 use dashmap::DashMap;
 use std::collections::HashMap;
@@ -360,7 +360,7 @@ impl<'a> TrackedBatch<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::tasks::hashers::{
+    use crate::tasks::hashers::{
         WorkspaceFileIndex, WorkspaceFileIndicesCache, collect_project_files,
         collect_workspace_file_paths_cached,
     };

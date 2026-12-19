@@ -1,14 +1,14 @@
 use std::collections::HashMap;
 
-use crate::native::tasks::running_tasks_service::TaskReadiness;
-use crate::native::tasks::types::TaskGraph;
-use crate::native::tui::action::Action;
-use crate::native::tui::components::nx_paragraph::NxParagraph;
-use crate::native::tui::components::tasks_list::TaskStatus;
-use crate::native::tui::graph_utils::{get_dependency_chain_failures, is_task_continuous};
-use crate::native::tui::scroll_momentum::ScrollDirection;
-use crate::native::tui::status_icons;
-use crate::native::tui::theme::THEME;
+use crate::tasks::running_tasks_service::TaskReadiness;
+use crate::tasks::types::TaskGraph;
+use crate::tui::action::Action;
+use crate::tui::components::nx_paragraph::NxParagraph;
+use crate::tui::components::tasks_list::TaskStatus;
+use crate::tui::graph_utils::{get_dependency_chain_failures, is_task_continuous};
+use crate::tui::scroll_momentum::ScrollDirection;
+use crate::tui::status_icons;
+use crate::tui::theme::THEME;
 use ratatui::{
     buffer::Buffer,
     layout::{Alignment, Rect},
@@ -51,7 +51,7 @@ impl DependencyViewState {
         throbber_counter: usize,
         pane_area: ratatui::layout::Rect,
     ) -> Self {
-        use crate::native::tui::graph_utils::{
+        use crate::tui::graph_utils::{
             collect_all_dependencies_with_levels, count_all_dependencies,
         };
 
@@ -843,8 +843,8 @@ impl<'a> StatefulWidget for DependencyView<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::tasks::types::TaskGraph;
-    use crate::native::test_utils::edges_to;
+    use crate::tasks::types::TaskGraph;
+    use crate::test_utils::edges_to;
     use ratatui::buffer::{Buffer, Cell};
     use std::collections::HashMap;
 
@@ -1208,9 +1208,9 @@ mod tests {
     }
 
     fn readiness_task_graph() -> TaskGraph {
-        let serve = crate::native::tasks::types::Task::new("srv", "serve").with_continuous(true);
-        let api = crate::native::tasks::types::Task::new("api", "serve").with_continuous(true);
-        let build = crate::native::tasks::types::Task::new("lib", "build");
+        let serve = crate::tasks::types::Task::new("srv", "serve").with_continuous(true);
+        let api = crate::tasks::types::Task::new("api", "serve").with_continuous(true);
+        let build = crate::tasks::types::Task::new("lib", "build");
         TaskGraph {
             tasks: HashMap::from([
                 ("srv:serve".to_string(), serve),

@@ -3,8 +3,8 @@ use super::hash_planner::{ALWAYS_ON_FILES, overlaps_any, walk_root};
 use super::hashers::{parse_group, scope_roots};
 use super::types::{HashInstruction, InstructionPool};
 use super::ultracache_eligibility::UltracacheTask;
-use crate::native::glob::{expand_literal_braces, normalize_glob};
-use crate::native::utils::path::parent_dirs;
+use crate::glob::{expand_literal_braces, normalize_glob};
+use crate::utils::path::parent_dirs;
 use dashmap::DashMap;
 use hashbrown::{HashMap, HashSet};
 use std::collections::{BTreeMap, BTreeSet};
@@ -515,7 +515,7 @@ impl<'a> RecordedGlobs<'a> {
 mod tests {
     use super::super::hash_planner::ROOT_TSCONFIG_FILES;
     use super::*;
-    use crate::native::glob::NxGlobSetBuilder;
+    use crate::glob::NxGlobSetBuilder;
 
     #[test]
     fn root_projection_respects_the_combined_compiler_limit_and_invalid_reads() {

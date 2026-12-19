@@ -2580,6 +2580,35 @@ name = "nx"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "futures",
+ "hashbrown 0.14.5",
+ "indexmap",
+ "napi",
+ "napi-build",
+ "napi-derive",
+ "nix 0.30.1",
+ "nx_core",
+ "serde",
+ "serde_json",
+ "static_vcruntime",
+ "strum 0.28.0",
+ "tikv-jemallocator",
+ "tokio",
+ "winres",
+]
+
+[[package]]
+name = "nx_cli"
+version = "0.1.0"
+dependencies = [
+ "nx_core",
+]
+
+[[package]]
+name = "nx_core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
  "arboard",
  "assert_fs",
  "better-panic",
@@ -2607,9 +2636,6 @@ dependencies = [
  "libc",
  "machine-uid",
  "mio",
- "napi",
- "napi-build",
- "napi-derive",
  "nix 0.30.1",
  "nom 7.1.3",
  "notify",
@@ -2629,7 +2655,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "static_assertions",
- "static_vcruntime",
  "strum 0.28.0",
  "swc_common",
  "swc_ecma_ast",
@@ -2641,7 +2666,6 @@ dependencies = [
  "tempfile",
  "terminal-colorsaurus",
  "thiserror 1.0.69",
- "tikv-jemallocator",
  "tokio",
  "tokio-util",
  "tracing",
@@ -2655,7 +2679,6 @@ dependencies = [
  "vte 0.14.1",
  "walkdir",
  "winapi",
- "winres",
  "wrap-ansi",
  "xxhash-rust",
 ]

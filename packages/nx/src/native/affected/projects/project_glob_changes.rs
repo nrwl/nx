@@ -1,10 +1,9 @@
-use napi::bindgen_prelude::*;
 use std::path::{Component, Path};
 use tracing::trace;
 
 use super::locators::{AffectedOptions, all_project_names};
-use crate::native::glob::build_glob_set;
-use crate::native::project_graph::hashing::HashingProjectGraph;
+use crate::glob::build_glob_set;
+use crate::project_graph::hashing::HashingProjectGraph;
 
 /// A deleted project-configuration file invalidates the whole graph unless the
 /// caller opts out: the project it described is gone and has no tasks left to
@@ -14,7 +13,7 @@ pub(super) fn projects_from_project_glob_changes(
     graph: &HashingProjectGraph,
     touched_files: &[String],
     options: &AffectedOptions,
-) -> Result<Vec<String>> {
+) -> anyhow::Result<Vec<String>> {
     if options.project_glob_patterns.is_empty() {
         return Ok(Vec::new());
     }
@@ -65,7 +64,7 @@ fn is_rooted(file: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::test_utils::{files, graph, project};
+    use crate::test_utils::{files, graph, project};
 
     fn glob_options(deletion_affects_all: bool) -> AffectedOptions {
         AffectedOptions {

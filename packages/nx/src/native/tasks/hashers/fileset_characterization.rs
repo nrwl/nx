@@ -10,7 +10,7 @@ use super::{
     FileSet, WorkspaceFileIndex, collect_project_file_paths, collect_workspace_file_paths,
     globs_from_workspace_globs,
 };
-use crate::native::types::FileData;
+use crate::types::FileData;
 
 const WORKSPACE: &[&str] = &[
     ".gitignore",

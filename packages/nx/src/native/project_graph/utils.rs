@@ -1,4 +1,4 @@
-use crate::native::project_graph::hashing::Project;
+use crate::project_graph::hashing::Project;
 use std::collections::HashMap;
 
 mod find_project_for_path;

@@ -10,19 +10,18 @@ use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, OnceLock};
 
-use crate::native::project_graph::hashing::HashingProjectGraph;
-use crate::native::project_graph::utils::{create_project_root_mappings, find_project_for_path};
-use crate::native::tasks::hashers::{OnceCache, file_kind};
-use crate::native::tasks::types::JsonFileSetInput;
-use crate::native::utils::command::create_command;
-use crate::native::utils::json_diff::{MODIFIED, Ordered, json_changes, parse_ordered};
-use crate::native::utils::path::normalize_js_path;
-use crate::native::workspace::types::ProjectFiles;
+use crate::project_graph::hashing::HashingProjectGraph;
+use crate::project_graph::utils::{create_project_root_mappings, find_project_for_path};
+use crate::tasks::hashers::{OnceCache, file_kind};
+use crate::tasks::types::JsonFileSetInput;
+use crate::utils::command::create_command;
+use crate::utils::json_diff::{MODIFIED, Ordered, json_changes, parse_ordered};
+use crate::utils::path::normalize_js_path;
+use crate::workspace::types::ProjectFiles;
 
 const ROOT_TSCONFIG_FILES: [&str; 2] = ["tsconfig.base.json", "tsconfig.json"];
 
 /// How git saw a changed file between the two ends of the diff.
-#[napi(string_enum = "lowercase")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChangedFileStatus {
     Added,
@@ -32,7 +31,6 @@ pub enum ChangedFileStatus {
 
 /// Where a changed file's two versions are read: `base` from git, `head` from
 /// git or, unset, the working tree.
-#[napi(object)]
 pub struct FileRevisions {
     pub base: String,
     pub head: Option<String>,
@@ -472,7 +470,7 @@ fn field_change_reaches_hash(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::test_utils::{graph_of_roots, strings};
+    use crate::test_utils::{graph_of_roots, strings};
 
     fn path(p: &str) -> Vec<String> {
         p.split('.').map(String::from).collect()

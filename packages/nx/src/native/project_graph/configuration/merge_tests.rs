@@ -17,9 +17,9 @@ use super::source_maps::{ConfigurationSourceMaps, SourceInformation, SourceMap};
 use super::target_merging::merge_target_configurations;
 use super::target_normalization::ProjectConfigurationError;
 use super::value::Value;
-use crate::native::config::nx_json::NxJsonConfiguration;
-use crate::native::config::project::{ProjectConfiguration, TargetConfiguration};
-use crate::native::plugins::public_api::CreateNodesResult;
+use crate::config::nx_json::NxJsonConfiguration;
+use crate::config::project::{ProjectConfiguration, TargetConfiguration};
+use crate::plugins::public_api::CreateNodesResult;
 
 const FIXTURE: &str =
     include_str!("../../../project-graph/utils/__fixtures__/merge-create-nodes-args.json");

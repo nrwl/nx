@@ -1,0 +1,2 @@
+#[napi]
+pub struct IgnoredIndexReader {}

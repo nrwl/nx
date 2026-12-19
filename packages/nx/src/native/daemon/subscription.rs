@@ -16,8 +16,8 @@ use super::client::{
 };
 use super::error::{DaemonClientError, Result, error_message};
 use super::messages::{DaemonErrorCode, DaemonPush, DaemonRequest, FileWatcherConfig};
-use crate::native::ipc::framing::{deserialize, write_frame};
-use crate::native::ipc::message_pack;
+use crate::ipc::framing::{deserialize, write_frame};
+use crate::ipc::message_pack;
 
 /// A framing failure repeats on every redial, so a channel stops re-dialing
 /// once this many land back to back without a message in between.
@@ -188,7 +188,7 @@ impl Subscriptions {
                 let Some(inner) = weak.upgrade() else { return };
                 let max = inner.options.max_message_size;
                 drop(inner);
-                let frame = crate::native::ipc::framing::read_frame(&mut reader, max)
+                let frame = crate::ipc::framing::read_frame(&mut reader, max)
                     .await
                     .map_err(DaemonClientError::from);
                 let Some(inner) = weak.upgrade() else { return };

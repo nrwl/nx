@@ -2,20 +2,18 @@ pub mod connection;
 pub(crate) mod initialize;
 pub mod repo_keys;
 
-use crate::native::machine_id::get_machine_id;
-use crate::native::{db::connection::NxDbConnection, hasher::hash};
-use napi::bindgen_prelude::External;
+use crate::machine_id::get_machine_id;
+use crate::{db::connection::NxDbConnection, hasher::hash};
 use std::fs::{create_dir_all, read_dir, remove_file};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::{mem, process};
 use tracing::{trace, trace_span};
 
-#[napi]
 pub fn connect_to_nx_db(
     cache_dir: PathBuf,
     db_name: Option<String>,
-) -> anyhow::Result<External<Arc<Mutex<NxDbConnection>>>> {
+) -> anyhow::Result<Arc<Mutex<NxDbConnection>>> {
     let mut db_file_name = db_name.unwrap_or_else(get_machine_id);
 
     if db_file_name.is_empty() {
@@ -38,7 +36,7 @@ pub fn connect_to_nx_db(
         // Clean up DB files from older schema versions
         cleanup_stale_db_files(&cache_dir, &db_file_name);
 
-        Ok(External::new(Arc::new(Mutex::new(c))))
+        Ok(Arc::new(Mutex::new(c)))
     })
 }
 
@@ -98,12 +96,7 @@ fn cleanup_stale_db_files(cache_dir: &Path, db_name: &str) {
     }
 }
 
-#[napi]
-pub fn close_db_connection(
-    #[napi(ts_arg_type = "ExternalObject<NxDbConnection>")] connection: &External<
-        Arc<Mutex<NxDbConnection>>,
-    >,
-) -> anyhow::Result<()> {
+pub fn close_db_connection(connection: &Mutex<NxDbConnection>) -> anyhow::Result<()> {
     let conn = mem::take(&mut *connection.lock().unwrap());
     conn.close()
 }

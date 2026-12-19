@@ -15,10 +15,10 @@ use dashmap::DashMap;
 use parking_lot::RwLock;
 use tracing::{debug, trace};
 
-use crate::native::hasher::hash_file_path;
-use crate::native::tasks::hashers::{DiskListing, Source};
-use crate::native::walker::{DiskWalkIgnores, PathPredicate, read_directory};
-use crate::native::workspace::files_hashing::GatheredHashes;
+use crate::hasher::hash_file_path;
+use crate::tasks::hashers::{DiskListing, Source};
+use crate::walker::{DiskWalkIgnores, PathPredicate, read_directory};
+use crate::workspace::files_hashing::GatheredHashes;
 
 /// Whether the watch delivers events for a workspace-relative directory.
 pub(crate) type DeliversUnder = Arc<dyn Fn(&str) -> bool + Send + Sync>;
@@ -787,7 +787,6 @@ impl IgnoredIndex {
 /// owns the watch.
 pub(crate) type CatchUp = Arc<dyn Fn() + Send + Sync>;
 
-#[napi]
 #[derive(Clone)]
 pub struct IgnoredIndexReader {
     index: Arc<IgnoredIndex>,
@@ -801,7 +800,7 @@ impl IgnoredIndexReader {
 
     /// A reader over an index nothing watches, for a hasher built without a
     /// context.
-    pub(crate) fn unwatched() -> Self {
+    pub fn unwatched() -> Self {
         Self::new(Arc::new(IgnoredIndex::new(None)), Arc::new(|| {}))
     }
 
@@ -1278,9 +1277,9 @@ mod tests {
 
     /// A gather that read `path` as it is on disk now, hashing it as `hash`.
     fn gathered(temp: &TempDir, path: &str, hash: &str, gathered_at: i64) -> GatheredHashes {
-        use crate::native::workspace::files_archive::{NxFileHashed, NxFileHashes};
+        use crate::workspace::files_archive::{NxFileHashed, NxFileHashes};
         let metadata = std::fs::metadata(temp.path().join(path)).unwrap();
-        let key = crate::native::utils::get_metadata_key(&metadata);
+        let key = crate::utils::get_metadata_key(&metadata);
         let hashes: NxFileHashes = [(path.to_string(), NxFileHashed(hash.to_string(), key))]
             .into_iter()
             .collect();
@@ -1294,7 +1293,7 @@ mod tests {
         let file = temp.path().join("src/index.ts");
         age(&file);
         // Not the content's hash, so a read would show.
-        let now = crate::native::utils::gather_stamp();
+        let now = crate::utils::gather_stamp();
         index.set_gathered(gathered(&temp, "src/index.ts", "42", now));
         let after_a_task = || {
             index.hash_file(
@@ -1317,7 +1316,7 @@ mod tests {
         let index = IgnoredIndex::new(None);
         let file = temp.path().join("src/index.ts");
         age(&file);
-        let written = crate::native::utils::get_mod_time(&std::fs::metadata(&file).unwrap());
+        let written = crate::utils::get_mod_time(&std::fs::metadata(&file).unwrap());
         index.set_gathered(gathered(&temp, "src/index.ts", "42", written));
         assert_eq!(
             index.hash_file(

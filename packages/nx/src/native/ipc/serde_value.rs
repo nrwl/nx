@@ -7,7 +7,7 @@ use serde::de::{self, DeserializeOwned, IntoDeserializer, Visitor};
 use std::fmt;
 
 use super::decode::Sink;
-use super::js::SinkSerializer;
+use super::sink_serializer::SinkSerializer;
 use super::value::DaemonValue;
 
 #[derive(Debug)]
@@ -172,7 +172,7 @@ impl<'de> de::Deserializer<'de> for ValueDeserializer<'de> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::config::project::ProjectConfiguration;
+    use crate::config::project::ProjectConfiguration;
     use serde_json::json;
 
     #[test]

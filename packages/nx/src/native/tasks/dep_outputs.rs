@@ -1,5 +1,5 @@
-use crate::native::tasks::types::HashInstruction;
-use crate::native::tasks::types::{Task, TaskGraph, TaskGraphEdge};
+use crate::tasks::types::HashInstruction;
+use crate::tasks::types::{Task, TaskGraph, TaskGraphEdge};
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet, VecDeque};
 use tracing::{debug, trace};
@@ -150,7 +150,7 @@ pub(super) fn get_dep_output(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::test_utils::edges_to;
+    use crate::test_utils::edges_to;
     use std::collections::HashMap;
 
     pub(super) fn create_test_task(project: &str, outputs: Vec<String>) -> Task {

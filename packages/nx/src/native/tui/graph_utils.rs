@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
-use crate::native::tasks::types::TaskGraph;
-use crate::native::tui::components::tasks_list::TaskStatus;
+use crate::tasks::types::TaskGraph;
+use crate::tui::components::tasks_list::TaskStatus;
 
 /// Recursively counts all dependencies for a given task.
 /// Returns the total count of direct dependencies, continuous dependencies,

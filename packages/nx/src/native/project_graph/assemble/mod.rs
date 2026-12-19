@@ -7,7 +7,8 @@ pub mod cache;
 mod normalize;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub mod napi;
+pub mod built;
+pub mod hosted;
 pub mod output;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pipeline;
@@ -16,25 +17,25 @@ pub mod prefetch;
 #[cfg(test)]
 mod tests;
 
-use crate::native::profiler;
+use crate::profiler;
 use futures::future::{BoxFuture, join_all};
 use indexmap::IndexMap;
 use serde::Deserialize;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::native::config::nx_json::NxJsonConfiguration;
-use crate::native::config::project::ProjectConfiguration;
-use crate::native::ipc::value::DaemonValue;
-use crate::native::plugins::public_api::{
+use crate::config::nx_json::NxJsonConfiguration;
+use crate::config::project::ProjectConfiguration;
+use crate::ipc::value::DaemonValue;
+use crate::plugins::public_api::{
     CreateDependenciesContext, CreateMetadataContext, ProjectsMetadata, RawProjectGraphDependency,
 };
-use crate::native::project_graph::configuration::source_maps::SourceMap;
-use crate::native::project_graph::configuration::target_merging::merge_metadata;
-use crate::native::project_graph::file_map::{FileData, FileMap};
-use crate::native::project_graph::{ProjectGraph, ProjectGraphExternalNode};
-use crate::native::types::FileData as WorkspaceFileData;
-use crate::native::workspace::types::ProjectFiles;
+use crate::project_graph::configuration::source_maps::SourceMap;
+use crate::project_graph::configuration::target_merging::merge_metadata;
+use crate::project_graph::file_map::{FileData, FileMap};
+use crate::project_graph::{ProjectGraph, ProjectGraphExternalNode};
+use crate::types::FileData as WorkspaceFileData;
+use crate::workspace::types::ProjectFiles;
 use builder::{GraphBuilder, restore_cached_deps};
 use cache::{
     CacheInputs, CachedFileData, FileMapCache, create_file_map_cache, extract_cached_file_data,

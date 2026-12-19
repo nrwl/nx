@@ -1,8 +1,8 @@
-use crate::native::tasks::hashers::OnceCache;
-use crate::native::tasks::inputs::get_inputs_for_dependency_group;
-use crate::native::tasks::plan::{Plan, PlanBuilder};
-use crate::native::tasks::types::{HashInstruction, Task, TaskGraph};
-use crate::native::types::Input;
+use crate::tasks::hashers::OnceCache;
+use crate::tasks::inputs::get_inputs_for_dependency_group;
+use crate::tasks::plan::{Plan, PlanBuilder};
+use crate::tasks::types::{HashInstruction, Task, TaskGraph};
+use crate::types::Input;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -646,17 +646,13 @@ fn propagates_unchanged(before: &Input, after: &Input) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::project_graph::hashing::{
-        ExternalNode, HashingProjectGraph, Project, Target,
-    };
-    use crate::native::tasks::plan::InstructionIdSet;
-    use crate::native::test_utils::edges_to;
-    use crate::native::types::NxJson;
-    use napi::bindgen_prelude::External;
+    use crate::project_graph::hashing::{ExternalNode, HashingProjectGraph, Project, Target};
+    use crate::tasks::plan::InstructionIdSet;
+    use crate::test_utils::edges_to;
+    use crate::types::NxJson;
 
     fn mixed_cycle_planner(with_outputs: bool) -> HashPlanner {
-        use crate::native::types::{DepsOutputsInput, JsInputs};
-        use napi::bindgen_prelude::Either9;
+        use crate::types::{DepsOutputsInput, JsInputs};
         let edges = [
             ("app", vec!["cycle-a", "cycle-b", "branch", "leaf"]),
             ("cycle-a", vec!["cycle-b", "branch"]),
@@ -669,9 +665,9 @@ mod tests {
         let nodes = edges
             .iter()
             .map(|(name, _)| {
-                let mut prod: Vec<JsInputs> = vec![Either9::B("{projectRoot}/prod".into())];
+                let mut prod: Vec<JsInputs> = vec![JsInputs::String("{projectRoot}/prod".into())];
                 if with_outputs && *name == "leaf" {
-                    prod.push(Either9::G(DepsOutputsInput {
+                    prod.push(JsInputs::DepsOutputs(DepsOutputsInput {
                         dependent_tasks_output_files: "**/*.js".into(),
                         transitive: Some(true),
                     }));
@@ -682,15 +678,18 @@ mod tests {
                         root: name.to_string(),
                         named_inputs: Some(HashMap::from([
                             ("prod".into(), prod),
-                            ("spec".into(), vec![Either9::B("{projectRoot}/spec".into())]),
+                            (
+                                "spec".into(),
+                                vec![JsInputs::String("{projectRoot}/spec".into())],
+                            ),
                         ])),
                         targets: HashMap::from([(
                             "build".into(),
                             Target {
                                 inputs: Some(vec![
-                                    Either9::B("default".into()),
-                                    Either9::B("^prod".into()),
-                                    Either9::B("^spec".into()),
+                                    JsInputs::String("default".into()),
+                                    JsInputs::String("^prod".into()),
+                                    JsInputs::String("^spec".into()),
                                 ]),
                                 ..Default::default()
                             },
@@ -712,7 +711,7 @@ mod tests {
         dependencies.insert("npm:external".into(), vec!["npm:external".into()]);
         HashPlanner::new(
             NxJson { named_inputs: None },
-            &External::new(Arc::new(HashingProjectGraph {
+            &Arc::new(HashingProjectGraph {
                 nodes,
                 dependencies,
                 external_nodes: HashMap::from([(
@@ -724,7 +723,7 @@ mod tests {
                         hash: None,
                     },
                 )]),
-            })),
+            }),
         )
     }
 
@@ -1052,10 +1051,7 @@ mod tests {
             dependencies,
             external_nodes: HashMap::new(),
         };
-        let planner = HashPlanner::new(
-            NxJson { named_inputs: None },
-            &External::new(Arc::new(graph)),
-        );
+        let planner = HashPlanner::new(NxJson { named_inputs: None }, &Arc::new(graph));
         let subtree = planner
             .memoized_dep_subtree(
                 "app",
@@ -1158,10 +1154,7 @@ mod tests {
                 })
                 .collect(),
         };
-        let planner = HashPlanner::new(
-            NxJson { named_inputs: None },
-            &External::new(Arc::new(graph)),
-        );
+        let planner = HashPlanner::new(NxJson { named_inputs: None }, &Arc::new(graph));
         let task = Task::new("app", "build");
         let task_graph = TaskGraph {
             roots: vec![task.id.clone()],
@@ -1222,10 +1215,7 @@ mod tests {
                 })
                 .collect(),
         };
-        let planner = HashPlanner::new(
-            NxJson { named_inputs: None },
-            &External::new(Arc::new(graph)),
-        );
+        let planner = HashPlanner::new(NxJson { named_inputs: None }, &Arc::new(graph));
         let (a, b) = (Task::new("a", "build"), Task::new("b", "build"));
         let task_graph = TaskGraph {
             roots: vec![a.id.clone(), b.id.clone()],

@@ -1,5 +1,3 @@
-#[cfg(not(target_arch = "wasm32"))]
-use napi::bindgen_prelude::*;
 use std::fs;
 use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
@@ -17,30 +15,23 @@ use fs4::fs_std::FileExt;
 #[cfg(not(target_arch = "wasm32"))]
 const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(25);
 
-#[napi]
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub struct FileLock {
-    #[napi]
     pub locked: bool,
     file: fs::File,
     lock_file_path: PathBuf,
 }
 
-/// const lock = new FileLock('lockfile.lock');
-/// if (lock.locked) {
-///   lock.wait()
-///   readFromCache()
-/// } else {
-///  lock.lock()
-///  ... do some work
-///  writeToCache()
-///  lock.unlock()
-/// }
+#[derive(Debug, thiserror::Error)]
+pub enum FileLockError {
+    #[error("timeoutMs must be a non-negative number of milliseconds, got {0}")]
+    InvalidTimeout(f64),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
 
-#[napi]
 #[cfg(not(target_arch = "wasm32"))]
 impl FileLock {
-    #[napi(constructor)]
     pub fn new(lock_file_path: PathBuf) -> anyhow::Result<Self> {
         // Creates the directory where the lock file will be stored
         fs::create_dir_all(lock_file_path.parent().unwrap())?;
@@ -65,8 +56,7 @@ impl FileLock {
         })
     }
 
-    #[napi]
-    pub fn unlock(&mut self) -> Result<()> {
+    pub fn unlock(&mut self) -> std::io::Result<()> {
         fs4::fs_std::FileExt::unlock(&self.file)?;
         self.locked = false;
         Ok(())
@@ -74,8 +64,7 @@ impl FileLock {
 
     /// Whether anybody holds the lock, the caller included. A free lock is
     /// briefly taken and released to answer.
-    #[napi]
-    pub fn check(&mut self) -> Result<bool> {
+    pub fn check(&mut self) -> std::io::Result<bool> {
         // Own description: flock re-locks one that already holds the lock, and
         // the unlock below would then release the caller's.
         let Some(probe) = open_existing_lock_file(&self.lock_file_path)? else {
@@ -93,55 +82,7 @@ impl FileLock {
         Ok(self.locked)
     }
 
-    #[napi(ts_return_type = "Promise<void>")]
-    pub fn wait(&mut self, env: Env) -> napi::Result<PromiseRaw<'static, ()>> {
-        if self.locked {
-            let lock_file_path = self.lock_file_path.clone();
-            self.locked = false;
-            let promise = env.spawn_future(async move {
-                if let Some(file) = open_existing_lock_file(&lock_file_path)? {
-                    fs4::fs_std::FileExt::lock_shared(&file)?;
-                    fs4::fs_std::FileExt::unlock(&file)?;
-                }
-                Ok(())
-            })?;
-            // SAFETY: PromiseRaw's inner napi_value is GC-managed by V8
-            // and remains valid beyond this stack frame.
-            Ok(unsafe { std::mem::transmute(promise) })
-        } else {
-            let promise = env.spawn_future(async move { Ok(()) })?;
-            Ok(unsafe { std::mem::transmute(promise) })
-        }
-    }
-
-    /// Resolves `true` once nobody holds the lock, `false` if `timeoutMs` passes
-    /// first. `Infinity` is `wait()`; negative or NaN throws synchronously.
-    /// Leaves `locked` as it was.
-    #[napi(ts_return_type = "Promise<boolean>")]
-    pub fn wait_timeout(
-        &self,
-        env: Env,
-        timeout_ms: f64,
-    ) -> napi::Result<PromiseRaw<'static, bool>> {
-        let timeout = timeout_from_ms(timeout_ms)?;
-        let lock_file_path = self.lock_file_path.clone();
-        let promise = env.spawn_future(async move {
-            // The poll sleeps its thread, so keep it off the async workers.
-            tokio::task::spawn_blocking(move || -> napi::Result<bool> {
-                Ok(wait_for_release(&lock_file_path, timeout)?)
-            })
-            .await
-            .map_err(|e| napi::Error::from_reason(e.to_string()))?
-        })?;
-        // SAFETY: PromiseRaw's inner napi_value is GC-managed by V8
-        // and remains valid beyond this stack frame.
-        Ok(unsafe {
-            std::mem::transmute::<PromiseRaw<'_, bool>, PromiseRaw<'static, bool>>(promise)
-        })
-    }
-
-    #[napi]
-    pub fn lock(&mut self) -> napi::Result<()> {
+    pub fn lock(&mut self) -> std::io::Result<()> {
         self.file.lock_exclusive()?;
         self.locked = true;
         Ok(())
@@ -150,8 +91,7 @@ impl FileLock {
     /// `lock()` that gives up: `false` if the lock is still held after
     /// `timeoutMs`. `0` is a single attempt and `Infinity` is `lock()`;
     /// negative or NaN throws. As with `tryLock()`, `false` leaves `locked` true.
-    #[napi]
-    pub fn lock_timeout(&mut self, timeout_ms: f64) -> napi::Result<bool> {
+    pub fn lock_timeout(&mut self, timeout_ms: f64) -> Result<bool, FileLockError> {
         let deadline = timeout_from_ms(timeout_ms)?.and_then(deadline_after);
         let Some(deadline) = deadline else {
             // Unbounded: lock() blocks in the kernel instead of polling.
@@ -189,31 +129,27 @@ impl FileLock {
         }
     }
 
-    /// Takes the lock without blocking; false means another handle holds it.
-    #[napi(js_name = "tryLock")]
-    pub fn try_lock_js(&mut self) -> napi::Result<bool> {
-        Ok(self.try_lock()?)
+    pub fn lock_file_path(&self) -> &Path {
+        &self.lock_file_path
     }
 
     /// Blocks the calling thread until the current holder releases or
     /// `timeout` passes, and says which. The same shared-then-release dance as
-    /// `wait`, for callers without a napi `Env`, polled so that a holder that
-    /// never returns (suspended, or on a filesystem that has stalled) cannot
-    /// hold the caller forever.
+    /// the JS `wait()`, for callers that can block, polled so that a holder
+    /// that never returns (suspended, or on a filesystem that has stalled)
+    /// cannot hold the caller forever.
     pub fn wait_blocking(&self, timeout: Duration) -> std::io::Result<bool> {
         wait_for_release(&self.lock_file_path, Some(timeout))
     }
 }
 
-/// `None` for no deadline. The parameter is an `f64`, not a `u32`: napi converts
-/// a `u32` through `ToUint32`, so `Infinity` arrives as 0 and `-1` as 4294967295.
+/// `None` for no deadline. The parameter is an `f64`, not a `u32`: a JS number
+/// bound to a `u32` goes through `ToUint32`, so `Infinity` arrives as 0 and
+/// `-1` as 4294967295.
 #[cfg(not(target_arch = "wasm32"))]
-fn timeout_from_ms(timeout_ms: f64) -> napi::Result<Option<Duration>> {
+pub fn timeout_from_ms(timeout_ms: f64) -> Result<Option<Duration>, FileLockError> {
     if timeout_ms.is_nan() || timeout_ms < 0.0 {
-        return Err(napi::Error::new(
-            napi::Status::InvalidArg,
-            format!("timeoutMs must be a non-negative number of milliseconds, got {timeout_ms}"),
-        ));
+        return Err(FileLockError::InvalidTimeout(timeout_ms));
     }
     if timeout_ms.is_infinite() {
         return Ok(None);
@@ -253,7 +189,7 @@ fn open_existing_lock_file(path: &Path) -> std::io::Result<Option<fs::File>> {
 /// deadline. Probes on a description of its own: flock grants a shared lock to
 /// a description that already holds the exclusive one.
 #[cfg(not(target_arch = "wasm32"))]
-fn wait_for_release(lock_file_path: &Path, timeout: Option<Duration>) -> std::io::Result<bool> {
+pub fn wait_for_release(lock_file_path: &Path, timeout: Option<Duration>) -> std::io::Result<bool> {
     let Some(file) = open_existing_lock_file(lock_file_path)? else {
         return Ok(true);
     };
@@ -282,10 +218,8 @@ fn wait_for_release(lock_file_path: &Path, timeout: Option<Duration>) -> std::io
     }
 }
 
-#[napi]
 #[cfg(target_arch = "wasm32")]
 impl FileLock {
-    #[napi(constructor)]
     pub fn new(_lock_file_path: PathBuf) -> anyhow::Result<Self> {
         anyhow::bail!("FileLock is not supported on WASM")
     }

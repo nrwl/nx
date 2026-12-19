@@ -7,7 +7,7 @@ use super::plan::Plan;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
 
-use crate::native::tasks::types::{TaskGraph, TaskGraphEdge, TaskTarget, TaskUltracacheSettings};
+use crate::tasks::types::{TaskGraph, TaskGraphEdge, TaskTarget, TaskUltracacheSettings};
 
 #[derive(Default)]
 pub(super) struct PlanMemo {
@@ -185,7 +185,7 @@ fn dependents_of<'a>(task_graph: &'a TaskGraph, changed: Vec<&'a str>) -> HashSe
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::test_utils::{edges_to, task_graph};
+    use crate::test_utils::{edges_to, task_graph};
 
     /// Plans every task of `graph` and returns which ones were planned.
     fn plan_all(memo: &PlanMemo, graph: &TaskGraph) -> Vec<String> {

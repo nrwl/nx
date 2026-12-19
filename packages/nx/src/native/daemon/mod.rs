@@ -7,6 +7,5 @@ pub mod messages;
 pub mod subscription;
 pub mod tap;
 
-pub mod napi;
 #[cfg(all(test, unix))]
 mod tests;

@@ -1,5 +1,5 @@
-use crate::native::config::dir::get_user_config_dir;
-use crate::native::utils::json::{JsonResult, read_json_file};
+use crate::config::dir::get_user_config_dir;
+use crate::utils::json::{JsonResult, read_json_file};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
@@ -7,7 +7,6 @@ use tracing::debug;
 
 const NX_CONSOLE_PREFERENCES_FILE_NAME: &str = "ide.json";
 
-#[napi]
 #[derive(Debug, Serialize, Deserialize)]
 pub struct NxConsolePreferences {
     auto_install_console: Option<bool>,
@@ -15,9 +14,7 @@ pub struct NxConsolePreferences {
     path: PathBuf,
 }
 
-#[napi]
 impl NxConsolePreferences {
-    #[napi(constructor)]
     pub fn new(home_dir: PathBuf) -> Self {
         let config_dir = get_user_config_dir(home_dir);
         Self {
@@ -26,7 +23,6 @@ impl NxConsolePreferences {
         }
     }
 
-    #[napi]
     pub fn get_auto_install_preference(&self) -> Option<bool> {
         if let Ok(prefs) = self.load() {
             prefs.auto_install_console
@@ -35,7 +31,6 @@ impl NxConsolePreferences {
         }
     }
 
-    #[napi]
     pub fn set_auto_install_preference(&mut self, auto_install: bool) {
         self.auto_install_console = Some(auto_install);
         if let Err(err) = self.save() {

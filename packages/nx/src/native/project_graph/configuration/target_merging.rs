@@ -17,12 +17,12 @@ use super::utils::{
     record_replaced_primitive, unique_keys_in_objects, write_top_level_source_map,
 };
 use super::value::{Object, Value, is_typeof_object, js_insert};
-use crate::native::config::project::{
+use crate::config::project::{
     InputEntry, ProjectConfiguration, ProjectMetadata, ProjectMetadataJs, ProjectOwner, ReadyWhen,
     Spread, TargetConfiguration, TargetDependency, TargetMetadata, TargetMetadataHelp,
     TargetUltracacheSettings,
 };
-use crate::native::ipc::serde_value::to_value;
+use crate::ipc::serde_value::to_value;
 
 /// The TS messages of `ExecutorAndCommand` and `MisplacedWorkspaceRoot`
 /// start with `NX_PREFIX` and a space; the caller adds the prefix, since its

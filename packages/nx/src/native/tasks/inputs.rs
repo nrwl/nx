@@ -1,6 +1,6 @@
-use crate::native::project_graph::hashing::{HashingProjectGraph, Project};
-use crate::native::tasks::types::Task;
-use crate::native::types::{Input, JsInputs, NxJson};
+use crate::project_graph::hashing::{HashingProjectGraph, Project};
+use crate::tasks::types::Task;
+use crate::types::{Input, JsInputs, NxJson};
 use std::collections::HashMap;
 
 #[derive(Debug)]
@@ -407,10 +407,12 @@ pub(super) fn get_named_inputs<'a>(nx_json: &'a NxJson, project: &'a Project) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use napi::bindgen_prelude::Either9;
 
     fn strings(values: &[&str]) -> Vec<JsInputs> {
-        values.iter().map(|v| Either9::B(v.to_string())).collect()
+        values
+            .iter()
+            .map(|v| JsInputs::String(v.to_string()))
+            .collect()
     }
 
     #[test]

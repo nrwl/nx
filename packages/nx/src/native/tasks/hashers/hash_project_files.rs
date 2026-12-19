@@ -7,7 +7,7 @@ use tracing::{trace, trace_span};
 use super::disk_expansion::{PathIndex, fold_files, match_file_map};
 use super::once_cache::OnceCache;
 use super::tracked_batch::TrackedBatch;
-use crate::native::types::FileData;
+use crate::types::FileData;
 
 /// Compute-once cache for project fileset hashes. Holds only the hash, so
 /// retaining it for the TaskHasher lifetime stays O(projects), not O(files).
@@ -156,7 +156,7 @@ pub(crate) fn collect_project_file_paths_cached(
 
 #[cfg(test)]
 mod tests {
-    use crate::native::hasher::hash;
+    use crate::hasher::hash;
 
     use super::*;
     use std::collections::HashMap;
@@ -167,7 +167,7 @@ mod tests {
     // so this is what stops them drifting apart.
     #[test]
     fn a_directory_entry_means_the_same_on_both_roads() {
-        use crate::native::tasks::hashers::disk_expansion::tests::expand_files;
+        use crate::tasks::hashers::disk_expansion::tests::expand_files;
         use assert_fs::TempDir;
         use assert_fs::prelude::*;
 

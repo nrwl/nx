@@ -4,7 +4,15 @@ This directory contains the core Nx functionality written in Rust, providing hig
 
 ## Overview
 
-The native module uses [napi-rs](https://napi.rs/) to create Node.js bindings for Rust code, enabling seamless integration between the TypeScript Nx codebase and performance-critical Rust implementations.
+The Rust code is three crates in the root Cargo workspace:
+
+| Crate     | Source                   | Builds                                |
+| --------- | ------------------------ | ------------------------------------- |
+| `nx_core` | `packages/nx/src/native` | All logic, as plain Rust. No napi.    |
+| `nx`      | `packages/nx/napi`       | The `.node` binding, built by napi-rs |
+| `nx_cli`  | `packages/nx/cli`        | The `nx` binary                       |
+
+Core never depends on napi. Everything JS sees (`#[napi]` functions, classes and objects, `External<T>`, threadsafe functions) lives in `packages/nx/napi`, mirroring the core module it wraps, and converts to and from core types. Its doc comments generate `index.d.ts`.
 
 ## Building the Native Module
 
@@ -39,7 +47,8 @@ This command:
 Run Rust tests with:
 
 ```bash
-cargo test
+cargo test -p nx_core   # no Node needed
+cargo test -p nx        # the napi conversions
 ```
 
 Integration tests that verify the TypeScript/Rust boundary should be written in the TypeScript test files.
@@ -55,5 +64,5 @@ To change a table, column or index, edit its `SCHEMA` constant and bump `DB_VERS
 ## Common Issues
 
 - **Module not found errors**: Ensure you've run the build command after changes
-- **Type mismatches**: Check that the napi-rs decorators match the TypeScript expectations
+- **Type mismatches**: Check that the napi-rs attributes in `packages/nx/napi` match the TypeScript expectations
 - **Performance regressions**: Profile before and after changes to ensure optimizations work as expected

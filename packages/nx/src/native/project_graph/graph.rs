@@ -1,9 +1,9 @@
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use crate::native::ipc::value::DaemonValue;
+use crate::ipc::value::DaemonValue;
 
-use crate::native::config::project::ProjectConfiguration;
+use crate::config::project::ProjectConfiguration;
 
 /// `ProjectGraph` in config/project-graph.ts.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]

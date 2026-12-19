@@ -17,12 +17,12 @@ use super::launcher::DaemonLauncher;
 use super::messages::{DaemonEnvelope, DaemonMessage, DaemonPush, DaemonRequest, EmitLogLevel};
 use super::subscription::{SubscriptionKind, Subscriptions};
 use super::tap::{Tap, TapSeed};
-pub(crate) use crate::native::ipc::connection::Connection;
-use crate::native::ipc::framing::{
+pub(crate) use crate::ipc::connection::Connection;
+use crate::ipc::framing::{
     FrameError, describe_tail, deserialize, deserialize_seed, foreign_format,
 };
-use crate::native::ipc::message_pack;
-use crate::native::ipc::value::DaemonValue;
+use crate::ipc::message_pack;
+use crate::ipc::value::DaemonValue;
 
 pub type LogHandler = Arc<dyn Fn(EmitLogLevel, String) + Send + Sync>;
 pub type ConnectedHandler = Arc<dyn Fn(Option<u32>) + Send + Sync>;
@@ -129,6 +129,10 @@ impl DaemonClient {
         }
     }
 
+    pub fn max_message_size(&self) -> Option<u64> {
+        self.inner.options.max_message_size
+    }
+
     /// Sends a typed request and parses its response. Each frame is parsed
     /// once, its `type` and `error` read on the way.
     pub async fn request<T: DeserializeOwned>(
@@ -202,7 +206,7 @@ impl DaemonClient {
         );
         let payload = self.inner.stamp(&message, env)?;
 
-        let round_trip = crate::native::profiler::start();
+        let round_trip = crate::profiler::start();
         self.ensure_connected(&mut state).await?;
         let mut redialed = false;
         loop {
@@ -236,7 +240,7 @@ impl DaemonClient {
             match result {
                 Ok(response) => {
                     if round_trip.is_some() {
-                        crate::native::profiler::record(
+                        crate::profiler::record(
                             &format!("native daemon client: {message_type} round trip"),
                             round_trip,
                         );
@@ -275,10 +279,10 @@ impl DaemonClient {
             if !reply_carries_env(message_type) {
                 trace!(body = %describe_frame(&frame), "daemon message in");
             }
-            let decode = crate::native::profiler::start();
+            let decode = crate::profiler::start();
             let frame = classify(frame)?;
             if decode.is_some() {
-                crate::native::profiler::record(
+                crate::profiler::record(
                     &format!("native daemon client: {message_type} decode frame"),
                     decode,
                 );
@@ -743,7 +747,7 @@ fn terminate(pid: i32) -> Result<()> {
 }
 
 fn remove_socket_dir(workspace_root: &str) {
-    use crate::native::utils::socket_path::{SocketKind, resolve_socket_path};
+    use crate::utils::socket_path::{SocketKind, resolve_socket_path};
 
     if let Ok(resolution) = resolve_socket_path(SocketKind::Daemon, workspace_root, None) {
         let _ = std::fs::remove_dir_all(resolution.dir);
@@ -753,7 +757,7 @@ fn remove_socket_dir(workspace_root: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::ipc::value::DaemonValue;
+    use crate::ipc::value::DaemonValue;
 
     #[test]
     fn signalable_pid_refuses_pids_that_reach_more_than_one_process() {

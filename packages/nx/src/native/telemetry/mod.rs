@@ -1,7 +1,7 @@
 //! Telemetry service for tracking analytics events
 //!
-//! This module provides both a NAPI-exposed TelemetryService for TypeScript
-//! and a global instance that Rust code can use directly.
+//! This module provides a global TelemetryService instance, used both by the
+//! JS-facing functions and directly by Rust code.
 //!
 //! The service uses an unbounded channel architecture with a background task
 //! that batches events and sends them every 50ms. Page view events are
@@ -9,7 +9,7 @@
 //!
 //! # Example usage from Rust code:
 //! ```rust,no_run
-//! use nx::native::telemetry::track_rust_event;
+//! use nx_core::telemetry::track_rust_event;
 //! use std::collections::HashMap;
 //!
 //! let mut params = HashMap::new();
@@ -20,25 +20,19 @@
 pub mod constants;
 mod service;
 
-use napi::bindgen_prelude::*;
+use anyhow::{Result, anyhow};
 use once_cell::sync::OnceCell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use crate::native::db::connection::NxDbConnection;
+use crate::db::connection::NxDbConnection;
 use constants::SESSION_TIMEOUT_SECS;
-use constants::event_dimension;
 use service::{TelemetryOptions, TelemetryService, is_session_within_rate, persist_session_to_db};
 
 // Global telemetry instance for Rust code to use directly
 static GLOBAL_TELEMETRY: OnceCell<Arc<TelemetryService>> = OnceCell::new();
 
-// =============================================================================
-// Public NAPI API
-// =============================================================================
-
 /// Track an event using the global telemetry instance
-#[napi]
 pub fn track_event(event_name: String, parameters: Option<HashMap<String, String>>) -> Result<()> {
     tracing::trace!("Tracking event: {}", event_name);
     if let Some(telemetry) = GLOBAL_TELEMETRY.get() {
@@ -50,7 +44,6 @@ pub fn track_event(event_name: String, parameters: Option<HashMap<String, String
 }
 
 /// Track a page view using the global telemetry instance
-#[napi]
 pub fn track_page_view(
     page_title: String,
     page_location: Option<String>,
@@ -74,11 +67,8 @@ pub fn track_page_view(
 /// for persisting session refreshes, and returns the session ID
 /// so the caller can set it as an env var for child processes.
 /// Used by CLI and daemon.
-#[napi]
 pub fn initialize_telemetry(
-    #[napi(ts_arg_type = "ExternalObject<NxDbConnection>")] connection: &External<
-        Arc<Mutex<NxDbConnection>>,
-    >,
+    connection: &Arc<Mutex<NxDbConnection>>,
     workspace_id: String,
     user_id: Option<String>,
     nx_version: String,
@@ -103,7 +93,7 @@ pub fn initialize_telemetry(
         true,
         TelemetryOptions {
             session_id: session_id.clone(),
-            db_connection: Some((**connection).clone()),
+            db_connection: Some(connection.clone()),
             workspace_id,
             user_id,
             nx_version,
@@ -125,7 +115,6 @@ pub fn initialize_telemetry(
 /// No DB connection — used by plugin workers that inherit the
 /// session ID from their parent process via env var.
 /// `sampled_event_rate` is the rate the caller stamps on its sampled events.
-#[napi]
 pub fn initialize_telemetry_with_session_id(
     session_id: String,
     workspace_id: String,
@@ -172,12 +161,12 @@ pub fn initialize_telemetry_with_session_id(
 fn init_service(build_client: bool, opts: TelemetryOptions) -> Result<()> {
     let service = TelemetryService::new(opts)?;
     if build_client && !service.ensure_client() {
-        return Err(Error::from_reason("Failed to create HTTP client"));
+        return Err(anyhow!("Failed to create HTTP client"));
     }
 
     GLOBAL_TELEMETRY
         .set(Arc::new(service))
-        .map_err(|_| Error::from_reason("Telemetry already initialized"))?;
+        .map_err(|_| anyhow!("Telemetry already initialized"))?;
 
     tracing::debug!("Telemetry service initialized successfully");
     Ok(())
@@ -185,84 +174,12 @@ fn init_service(build_client: bool, opts: TelemetryOptions) -> Result<()> {
 
 /// Flush all pending telemetry data
 /// This should be called before process exit
-#[napi]
 pub fn flush_telemetry() -> Result<()> {
     if let Some(telemetry) = GLOBAL_TELEMETRY.get() {
         telemetry.flush()?;
     }
     Ok(())
 }
-
-/// Canonical event dimension and metric names for GA4.
-/// TypeScript imports these from the native module instead of redefining the strings.
-#[napi(object)]
-pub struct EventDimensions {
-    pub command: String,
-    pub generator_name: String,
-    pub package_name: String,
-    pub package_version: String,
-    pub duration: String,
-    pub sample_rate: String,
-    pub task_count: String,
-    pub project_count: String,
-    pub cached_task_count: String,
-    pub cli_source: String,
-    pub interactive: String,
-    pub exclude_applied_migrations: String,
-    pub include: String,
-    pub include_source: String,
-    pub multi_major_choice: String,
-    pub fetch_method: String,
-    pub fetch_fallback_reason: String,
-    pub create_commits: String,
-    pub agentic_outcome: String,
-    pub agent_used: String,
-    pub error_name: String,
-    pub error_location: String,
-    pub migration_name: String,
-    pub prompt_choice: String,
-    pub majors_crossed: String,
-    pub migration_count: String,
-    pub applied_count: String,
-}
-
-/// Returns the canonical event dimension names.
-#[napi]
-pub fn get_event_dimensions() -> EventDimensions {
-    EventDimensions {
-        command: event_dimension::COMMAND.to_string(),
-        generator_name: event_dimension::GENERATOR_NAME.to_string(),
-        package_name: event_dimension::PACKAGE_NAME.to_string(),
-        package_version: event_dimension::PACKAGE_VERSION.to_string(),
-        duration: event_dimension::DURATION.to_string(),
-        sample_rate: event_dimension::SAMPLE_RATE.to_string(),
-        task_count: event_dimension::TASK_COUNT.to_string(),
-        project_count: event_dimension::PROJECT_COUNT.to_string(),
-        cached_task_count: event_dimension::CACHED_TASK_COUNT.to_string(),
-        cli_source: event_dimension::CLI_SOURCE.to_string(),
-        interactive: event_dimension::INTERACTIVE.to_string(),
-        exclude_applied_migrations: event_dimension::EXCLUDE_APPLIED_MIGRATIONS.to_string(),
-        include: event_dimension::INCLUDE.to_string(),
-        include_source: event_dimension::INCLUDE_SOURCE.to_string(),
-        multi_major_choice: event_dimension::MULTI_MAJOR_CHOICE.to_string(),
-        fetch_method: event_dimension::FETCH_METHOD.to_string(),
-        fetch_fallback_reason: event_dimension::FETCH_FALLBACK_REASON.to_string(),
-        create_commits: event_dimension::CREATE_COMMITS.to_string(),
-        agentic_outcome: event_dimension::AGENTIC_OUTCOME.to_string(),
-        agent_used: event_dimension::AGENT_USED.to_string(),
-        error_name: event_dimension::ERROR_NAME.to_string(),
-        error_location: event_dimension::ERROR_LOCATION.to_string(),
-        migration_name: event_dimension::MIGRATION_NAME.to_string(),
-        prompt_choice: event_dimension::PROMPT_CHOICE.to_string(),
-        majors_crossed: event_dimension::MAJORS_CROSSED.to_string(),
-        migration_count: event_dimension::MIGRATION_COUNT.to_string(),
-        applied_count: event_dimension::APPLIED_COUNT.to_string(),
-    }
-}
-
-// =============================================================================
-// Rust-only API
-// =============================================================================
 
 /// Track an event from Rust code
 /// This is a fire-and-forget operation - errors are logged but not returned
@@ -278,10 +195,10 @@ pub fn track_rust_event(event_name: impl Into<String>, parameters: HashMap<Strin
 /// Get or create an analytics session ID from the database.
 /// Reuses an existing session if the last activity was within 30 minutes,
 /// otherwise creates a new session.
-fn get_or_create_session_id(connection: &External<Arc<Mutex<NxDbConnection>>>) -> Result<String> {
+fn get_or_create_session_id(connection: &Arc<Mutex<NxDbConnection>>) -> Result<String> {
     let mut conn = connection
         .lock()
-        .map_err(|e| Error::from_reason(format!("Failed to lock database connection: {}", e)))?;
+        .map_err(|e| anyhow!("Failed to lock database connection: {}", e))?;
 
     // Return session ID only if it exists and last activity was within 30 minutes
     let active_session = conn
@@ -295,7 +212,7 @@ fn get_or_create_session_id(connection: &External<Arc<Mutex<NxDbConnection>>>) -
             [],
             |row| row.get::<_, String>(0),
         )
-        .map_err(|e| Error::from_reason(format!("Failed to query session: {}", e)))?;
+        .map_err(|e| anyhow!("Failed to query session: {}", e))?;
 
     let session_id = if let Some(id) = active_session {
         tracing::trace!("Reusing existing analytics session: {}", id);
@@ -314,7 +231,7 @@ fn get_or_create_session_id(connection: &External<Arc<Mutex<NxDbConnection>>>) -
 
 #[cfg(test)]
 mod tests {
-    use crate::native::db::initialize::initialize_db;
+    use crate::db::initialize::initialize_db;
 
     use super::*;
 

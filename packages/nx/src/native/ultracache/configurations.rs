@@ -6,7 +6,6 @@ use super::set::{InputIds, RecordedInputs};
 
 /// One pinned version of a commit's configurations. Reads and caches only the
 /// requested tasks, their distinct input lists, and the globs those lists use.
-#[napi]
 pub struct UltracacheConfigurations {
     resolution: UltracacheConfigurationResolution,
     #[cfg(not(target_arch = "wasm32"))]
@@ -71,19 +70,8 @@ impl UltracacheConfigurations {
     }
 }
 
-#[napi]
 impl UltracacheConfigurations {
-    #[napi(getter)]
-    pub fn commit(&self) -> String {
-        self.resolution.requested_commit.clone()
-    }
-
-    #[napi(getter)]
-    pub fn resolution(&self) -> UltracacheConfigurationResolution {
-        self.resolution.clone()
-    }
-
-    pub(crate) fn resolution_ref(&self) -> &UltracacheConfigurationResolution {
+    pub fn resolution_ref(&self) -> &UltracacheConfigurationResolution {
         &self.resolution
     }
 
