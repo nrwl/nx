@@ -34,17 +34,6 @@ export {
   readTargetDefaultsForTarget,
   resolveApplicableTargetDefaults,
 } from './project-graph/utils/project-configuration/target-defaults';
-// Only the tree-bound checkers and their type cross the boundary. The
-// primitives they are built from carry preconditions a caller can violate - a
-// chain must be resolved from the file's own directory, and the array it
-// returns is the memo cache itself - and nothing outside this package needs
-// them.
-export {
-  createGitIgnoreChecker,
-  createOxfmtIgnoreChecker,
-  createPrettierIgnoreChecker,
-  type TreeIgnoreChecker,
-} from './utils/ignore';
 export { splitTarget } from './utils/split-target';
 export {
   selectPrompt,
@@ -57,7 +46,6 @@ export {
   combineOptionsForExecutor,
   validateOptsAgainstSchema,
 } from './utils/params';
-export { sortObjectByKeys } from './utils/object-sort';
 export { splitByColons } from './utils/split-target';
 export { retrieveProjectConfigurations } from './project-graph/utils/retrieve-workspace-files';
 export { LoadedNxPlugin } from './project-graph/plugins/loaded-nx-plugin';
@@ -65,16 +53,6 @@ export * from './project-graph/error-types';
 export { interpolate } from './tasks-runner/utils';
 export { createCliOptions } from './utils/create-cli-options';
 export { createOverrides } from './utils/command-line-utils';
-export {
-  isUsingPrettierInTree,
-  prettierConfigFiles,
-} from './utils/formatters/prettier';
-export { detectFormatter, detectFormatterInTree } from './utils/formatters';
-export type { FormatterType } from './utils/formatters';
-export {
-  formatFilesWithOxfmt,
-  oxfmtConfigFiles,
-} from './utils/formatters/oxfmt';
 export { globalSpinner } from './utils/spinner';
 export { handleErrors } from './utils/handle-errors';
 export {
@@ -257,15 +235,18 @@ export * from './devkit-internals/child-process';
 export * from './devkit-internals/create-nodes';
 export * from './devkit-internals/environment';
 export * from './devkit-internals/file-map';
+export * from './devkit-internals/formatters';
 export * from './devkit-internals/git';
 export * from './devkit-internals/globs';
 export * from './devkit-internals/hash';
+export * from './devkit-internals/ignore';
 export * from './devkit-internals/installed-packages';
 export * from './devkit-internals/json';
 export * from './devkit-internals/lock-file';
 export * from './devkit-internals/lock-file-name';
 export * from './devkit-internals/logger';
 export * from './devkit-internals/nx-json';
+export * from './devkit-internals/object';
 export * from './devkit-internals/package-json';
 export * from './devkit-internals/package-manager';
 export * from './devkit-internals/plugin-cache';
