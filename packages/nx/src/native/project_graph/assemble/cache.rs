@@ -280,3 +280,304 @@ fn plugins_config(nx_json: &NxJsonConfiguration) -> Option<DaemonValue> {
 fn json<T: Serialize + ?Sized>(value: &T) -> String {
     serde_json::to_string(value).unwrap_or_default()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    /// The arguments of `should_recompute_whole_graph`, with a cache that
+    /// matches them until a test changes one side.
+    struct Case {
+        cache: FileMapCache,
+        projects: IndexMap<String, ProjectConfiguration>,
+        nx_json: Value,
+        inputs: CacheInputs,
+        external_nodes_hash: String,
+    }
+
+    impl Case {
+        fn new() -> Self {
+            Self {
+                cache: cache_with(json!({ "mylib": [] })),
+                projects: serde_json::from_value(json!({ "mylib": { "root": "libs/mylib" } }))
+                    .unwrap(),
+                nx_json: json!({ "plugins": ["plugin"] }),
+                inputs: serde_json::from_value(json!({
+                    "nxVersion": "1.0.0",
+                    "packageJsonDeps": { "@nx/workspace": "12.0.0", "plugin": "1.0.0" },
+                    "pathMappings": { "mylib": ["libs/mylib/index.ts"] },
+                    "lockFileHash": "lock",
+                    "typescriptResolvable": true,
+                    "catalogsHash": "catalogs"
+                }))
+                .unwrap(),
+                external_nodes_hash: hash_of(json!({})),
+            }
+        }
+
+        fn recomputes(&self) -> bool {
+            should_recompute_whole_graph(
+                &self.cache,
+                &self.projects,
+                &serde_json::from_value(self.nx_json.clone()).unwrap(),
+                &self.inputs,
+                &self.external_nodes_hash,
+            )
+        }
+    }
+
+    fn cache_with(project_file_map: Value) -> FileMapCache {
+        serde_json::from_value(json!({
+            "version": FILE_MAP_CACHE_VERSION,
+            "nxVersion": "1.0.0",
+            "pathMappings": { "mylib": ["libs/mylib/index.ts"] },
+            "nxJsonPlugins": [{ "name": "plugin", "version": "1.0.0" }],
+            "fileMap": { "nonProjectFiles": [], "projectFileMap": project_file_map },
+            "externalNodesHash": hash_of(json!({})),
+            "lockFileHash": "lock",
+            "typescriptResolvable": true,
+            "catalogsHash": "catalogs"
+        }))
+        .unwrap()
+    }
+
+    fn hash_of(versions: Value) -> String {
+        let nodes = versions
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(name, version)| {
+                let node = json!({
+                    "type": "npm",
+                    "name": name,
+                    "data": { "version": version, "packageName": name }
+                });
+                (name.clone(), serde_json::from_value(node).unwrap())
+            })
+            .collect();
+        hash_external_nodes(&nodes)
+    }
+
+    #[test]
+    fn reuses_the_cache_when_nothing_changes() {
+        assert!(!Case::new().recomputes());
+    }
+
+    #[test]
+    fn recomputes_when_the_cache_version_is_outdated() {
+        let mut case = Case::new();
+        case.cache.version = "4.0".into();
+        assert!(case.recomputes());
+    }
+
+    #[test]
+    fn recomputes_when_the_nx_version_changes() {
+        let mut case = Case::new();
+        case.cache.nx_version = "0.9.0".into();
+        assert!(case.recomputes());
+    }
+
+    #[test]
+    fn recomputes_when_a_cached_project_is_missing() {
+        let mut case = Case::new();
+        case.cache = cache_with(json!({ "renamed-mylib": [] }));
+        assert!(case.recomputes());
+    }
+
+    #[test]
+    fn recomputes_when_a_path_mapping_changes_or_goes_away() {
+        let mut case = Case::new();
+        case.inputs.path_mappings =
+            serde_json::from_value(json!({ "mylib": ["libs/mylib/changed.ts"] })).unwrap();
+        assert!(case.recomputes());
+
+        case.inputs.path_mappings = IndexMap::new();
+        assert!(case.recomputes());
+    }
+
+    #[test]
+    fn recomputes_when_the_number_of_plugins_changes() {
+        let mut case = Case::new();
+        case.nx_json = json!({ "plugins": ["plugin", "plugin2"] });
+        assert!(case.recomputes());
+    }
+
+    #[test]
+    fn recomputes_when_a_plugin_version_changes() {
+        let mut case = Case::new();
+        case.inputs
+            .package_json_deps
+            .insert("plugin".into(), "2.0.0".into());
+        assert!(case.recomputes());
+    }
+
+    #[test]
+    fn recomputes_when_plugin_options_change() {
+        let mut case = Case::new();
+        case.nx_json = json!({ "plugins": [{ "plugin": "plugin", "options": { "a": 1 } }] });
+        assert!(case.recomputes());
+    }
+
+    #[test]
+    fn recomputes_when_plugins_config_changes() {
+        let mut case = Case::new();
+        case.nx_json = json!({
+            "plugins": ["plugin"],
+            "pluginsConfig": { "somePlugin": { "one": 1 } }
+        });
+        assert!(case.recomputes());
+    }
+
+    #[test]
+    fn reuses_the_cache_when_external_nodes_did_not_change() {
+        let mut case = Case::new();
+        case.cache.external_nodes_hash = Some(hash_of(json!({ "npm:react": "18.0.0" })));
+        case.external_nodes_hash = hash_of(json!({ "npm:react": "18.0.0" }));
+        assert!(!case.recomputes());
+    }
+
+    #[test]
+    fn recomputes_when_external_nodes_are_added_removed_or_updated() {
+        let none = hash_of(json!({}));
+        let react_18 = hash_of(json!({ "npm:react": "18.0.0" }));
+        let react_19 = hash_of(json!({ "npm:react": "19.0.0" }));
+        for (cached, current) in [
+            (&none, &react_18),
+            (&react_18, &none),
+            (&react_18, &react_19),
+        ] {
+            let mut case = Case::new();
+            case.cache.external_nodes_hash = Some(cached.clone());
+            case.external_nodes_hash = current.clone();
+            assert!(case.recomputes());
+        }
+    }
+
+    #[test]
+    fn recomputes_when_the_lock_files_change() {
+        let mut case = Case::new();
+        case.inputs.lock_file_hash = "lock-after-install".into();
+        assert!(case.recomputes());
+    }
+
+    #[test]
+    fn recomputes_when_typescript_becomes_resolvable() {
+        let mut case = Case::new();
+        case.cache.typescript_resolvable = Some(false);
+        assert!(case.recomputes());
+    }
+
+    #[test]
+    fn recomputes_when_the_catalog_definitions_change() {
+        let mut case = Case::new();
+        case.inputs.catalogs_hash = "catalogs-after-edit".into();
+        assert!(case.recomputes());
+    }
+
+    fn extract(current: Value, cached: Value) -> (Value, Value) {
+        let file_map = serde_json::from_value(json!({
+            "nonProjectFiles": [],
+            "projectFileMap": current
+        }))
+        .unwrap();
+        let (files_to_process, cached_data) =
+            extract_cached_file_data(&file_map, &cache_with(cached));
+        assert!(files_to_process.non_project_files.is_empty());
+        assert!(cached_data.non_project_files.is_empty());
+        (
+            serde_json::to_value(files_to_process.project_file_map).unwrap(),
+            serde_json::to_value(cached_data.project_file_map).unwrap(),
+        )
+    }
+
+    #[test]
+    fn takes_every_file_from_the_cache_when_nothing_changed() {
+        let files = json!({ "mylib": [{ "file": "index.ts", "hash": "hash1" }] });
+
+        let (to_process, cached) = extract(files.clone(), files);
+
+        assert_eq!(to_process, json!({}));
+        assert_eq!(
+            cached,
+            json!({ "mylib": { "index.ts": { "file": "index.ts", "hash": "hash1" } } })
+        );
+    }
+
+    #[test]
+    fn processes_the_files_of_a_new_project() {
+        let (to_process, cached) = extract(
+            json!({
+                "mylib": [{ "file": "index.ts", "hash": "hash1" }],
+                "secondlib": [{ "file": "index.ts", "hash": "hash2" }]
+            }),
+            json!({ "mylib": [{ "file": "index.ts", "hash": "hash1" }] }),
+        );
+
+        assert_eq!(
+            to_process,
+            json!({ "secondlib": [{ "file": "index.ts", "hash": "hash2" }] })
+        );
+        assert_eq!(
+            cached,
+            json!({ "mylib": { "index.ts": { "file": "index.ts", "hash": "hash1" } } })
+        );
+    }
+
+    #[test]
+    fn processes_changed_and_added_files_and_forgets_deleted_ones() {
+        let (to_process, cached) = extract(
+            json!({ "mylib": [
+                { "file": "index1.ts", "hash": "hash1" },
+                { "file": "index2.ts", "hash": "hash2b" },
+                { "file": "index4.ts", "hash": "hash4" }
+            ] }),
+            json!({ "mylib": [
+                { "file": "index1.ts", "hash": "hash1" },
+                { "file": "index2.ts", "hash": "hash2" },
+                { "file": "index3.ts", "hash": "hash3" }
+            ] }),
+        );
+
+        assert_eq!(
+            to_process,
+            json!({ "mylib": [
+                { "file": "index2.ts", "hash": "hash2b" },
+                { "file": "index4.ts", "hash": "hash4" }
+            ] })
+        );
+        assert_eq!(
+            cached,
+            json!({ "mylib": { "index1.ts": { "file": "index1.ts", "hash": "hash1" } } })
+        );
+    }
+
+    #[test]
+    fn splits_non_project_files_by_hash() {
+        let file_map = serde_json::from_value(json!({
+            "nonProjectFiles": [
+                { "file": "same.json", "hash": "1" },
+                { "file": "changed.json", "hash": "2b" }
+            ],
+            "projectFileMap": {}
+        }))
+        .unwrap();
+        let mut cache = cache_with(json!({}));
+        cache.file_map.non_project_files = serde_json::from_value(json!([
+            { "file": "same.json", "hash": "1" },
+            { "file": "changed.json", "hash": "2" }
+        ]))
+        .unwrap();
+
+        let (files_to_process, cached) = extract_cached_file_data(&file_map, &cache);
+
+        assert_eq!(
+            serde_json::to_value(files_to_process.non_project_files).unwrap(),
+            json!([{ "file": "changed.json", "hash": "2b" }])
+        );
+        assert_eq!(
+            cached.non_project_files.keys().collect::<Vec<_>>(),
+            ["same.json"]
+        );
+    }
+}

@@ -458,3 +458,282 @@ pub fn restore_cached_deps(file_map: &mut FileMap, cached: &super::cache::Cached
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn file_map(non_project_files: Value) -> FileMap {
+        serde_json::from_value(json!({
+            "nonProjectFiles": non_project_files,
+            "projectFileMap": {
+                "source": [
+                    { "file": "source/index.ts", "hash": "1" },
+                    { "file": "source/second.ts", "hash": "2" }
+                ],
+                "target": []
+            }
+        }))
+        .unwrap()
+    }
+
+    fn builder_with(projects: &[&str], file_map: FileMap) -> GraphBuilder {
+        let mut builder = GraphBuilder::empty(file_map);
+        for name in projects {
+            let node = json!({ "type": "lib", "name": name, "data": { "root": name } });
+            builder
+                .add_node(serde_json::from_value(node).unwrap())
+                .unwrap();
+        }
+        builder
+    }
+
+    fn builder() -> GraphBuilder {
+        builder_with(&["source", "target"], file_map(json!([])))
+    }
+
+    fn add_external(builder: &mut GraphBuilder, name: &str) {
+        let node = json!({
+            "type": "npm",
+            "name": name,
+            "data": { "version": "1.0.0", "packageName": name }
+        });
+        builder
+            .add_external_node(serde_json::from_value(node).unwrap())
+            .unwrap();
+    }
+
+    fn static_dep(source: &str, target: &str, file: Option<&str>) -> RawProjectGraphDependency {
+        RawProjectGraphDependency::Static {
+            source: source.into(),
+            target: target.into(),
+            source_file: file.map(Into::into),
+        }
+    }
+
+    fn dynamic_dep(source: &str, target: &str, file: &str) -> RawProjectGraphDependency {
+        RawProjectGraphDependency::Dynamic {
+            source: source.into(),
+            target: target.into(),
+            source_file: file.into(),
+        }
+    }
+
+    fn edge(source: &str, target: &str, kind: &str) -> Value {
+        json!({ "source": source, "target": target, "type": kind })
+    }
+
+    fn dependencies(graph: &ProjectGraph) -> Value {
+        serde_json::to_value(&graph.dependencies).unwrap()
+    }
+
+    #[test]
+    fn adds_one_edge_per_dependency_type() {
+        let mut builder = builder();
+        // A file may name a target the graph does not have. It adds no edge.
+        builder
+            .add_dependency(&static_dep(
+                "source",
+                "invalid-target",
+                Some("source/index.ts"),
+            ))
+            .unwrap();
+        builder
+            .add_dependency(&dynamic_dep("source", "source", "source/index.ts"))
+            .unwrap();
+        for _ in 0..2 {
+            builder.add_implicit_dependency("source", "target").unwrap();
+            builder
+                .add_dependency(&static_dep("source", "target", Some("source/index.ts")))
+                .unwrap();
+            builder
+                .add_dependency(&dynamic_dep("source", "target", "source/index.ts"))
+                .unwrap();
+        }
+
+        let (graph, _) = builder.finish().unwrap();
+
+        assert_eq!(
+            dependencies(&graph),
+            json!({
+                "source": [
+                    edge("source", "target", "implicit"),
+                    edge("source", "target", "static"),
+                    edge("source", "target", "dynamic")
+                ],
+                "target": []
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_dependencies_that_name_unknown_projects_or_files() {
+        let mut builder = builder();
+        let mut error = |dependency| builder.add_dependency(&dependency).unwrap_err().to_string();
+
+        assert_eq!(
+            error(RawProjectGraphDependency::Implicit {
+                source: "invalid-source".into(),
+                target: "target".into(),
+            }),
+            "Source project does not exist: invalid-source"
+        );
+        assert_eq!(
+            error(RawProjectGraphDependency::Implicit {
+                source: "source".into(),
+                target: "invalid-target".into(),
+            }),
+            "Target project does not exist: invalid-target"
+        );
+        assert_eq!(
+            error(static_dep(
+                "invalid-source",
+                "target",
+                Some("source/index.ts")
+            )),
+            "Source project does not exist: invalid-source"
+        );
+        assert_eq!(
+            error(static_dep(
+                "source",
+                "target",
+                Some("source/invalid-index.ts")
+            )),
+            "Source file \"source/invalid-index.ts\" does not exist in the workspace."
+        );
+    }
+
+    #[test]
+    fn records_a_dependency_on_every_file_that_has_it() {
+        let mut builder = builder();
+        for file in ["source/index.ts", "source/second.ts"] {
+            builder
+                .add_dependency(&static_dep("source", "target", Some(file)))
+                .unwrap();
+        }
+
+        let (graph, file_map) = builder.finish().unwrap();
+
+        assert_eq!(
+            dependencies(&graph)["source"],
+            json!([edge("source", "target", "static")])
+        );
+        assert_eq!(
+            serde_json::to_value(&file_map.project_file_map["source"]).unwrap(),
+            json!([
+                { "file": "source/index.ts", "hash": "1", "deps": ["target"] },
+                { "file": "source/second.ts", "hash": "2", "deps": ["target"] }
+            ])
+        );
+    }
+
+    #[test]
+    fn keeps_each_projects_dependency_on_a_non_project_file() {
+        let mut builder = builder_with(
+            &["source", "second", "target"],
+            file_map(json!([{ "file": "shared.lock", "hash": "x" }])),
+        );
+        for source in ["source", "second", "second"] {
+            builder
+                .add_dependency(&static_dep(source, "target", Some("shared.lock")))
+                .unwrap();
+        }
+
+        let (graph, file_map) = builder.finish().unwrap();
+
+        assert_eq!(
+            dependencies(&graph),
+            json!({
+                "source": [edge("source", "target", "static")],
+                "second": [edge("second", "target", "static")],
+                "target": []
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(&file_map.non_project_files).unwrap(),
+            json!([{
+                "file": "shared.lock",
+                "hash": "x",
+                "deps": [["source", "target", "static"], ["second", "target", "static"]]
+            }])
+        );
+    }
+
+    #[test]
+    fn removes_every_edge_to_a_target() {
+        let mut builder = builder_with(&["source", "target", "target2"], file_map(json!([])));
+        builder.add_implicit_dependency("source", "target").unwrap();
+        builder
+            .add_dependency(&static_dep("source", "target", Some("source/index.ts")))
+            .unwrap();
+        builder
+            .add_implicit_dependency("source", "target2")
+            .unwrap();
+        builder.remove_dependency("source", "target").unwrap();
+
+        let (graph, _) = builder.finish().unwrap();
+
+        assert_eq!(
+            dependencies(&graph),
+            json!({
+                "source": [edge("source", "target2", "implicit")],
+                "target": [],
+                "target2": []
+            })
+        );
+    }
+
+    #[test]
+    fn drops_an_edge_once_no_file_has_it() {
+        let mut builder = builder();
+        add_external(&mut builder, "npm:external");
+        add_external(&mut builder, "npm:external2");
+        builder.add_implicit_dependency("source", "target").unwrap();
+        for dependency in [
+            static_dep("npm:external", "npm:external2", None),
+            static_dep("source", "npm:external", Some("source/index.ts")),
+            dynamic_dep("source", "npm:external2", "source/second.ts"),
+        ] {
+            builder.add_dependency(&dependency).unwrap();
+        }
+
+        let (graph, mut file_map) = builder.finish().unwrap();
+
+        assert_eq!(
+            dependencies(&graph),
+            json!({
+                "npm:external": [edge("npm:external", "npm:external2", "static")],
+                "source": [
+                    edge("source", "target", "implicit"),
+                    edge("source", "npm:external", "static"),
+                    edge("source", "npm:external2", "dynamic")
+                ],
+                "target": []
+            })
+        );
+        let files = &mut file_map.project_file_map["source"];
+        assert_eq!(
+            serde_json::to_value(&files).unwrap(),
+            json!([
+                { "file": "source/index.ts", "hash": "1", "deps": ["npm:external"] },
+                { "file": "source/second.ts", "hash": "2", "deps": [["npm:external2", "dynamic"]] }
+            ])
+        );
+
+        files[0].deps = None;
+        let (updated, _) = GraphBuilder::new(graph, file_map).finish().unwrap();
+
+        assert_eq!(
+            dependencies(&updated),
+            json!({
+                "npm:external": [edge("npm:external", "npm:external2", "static")],
+                "source": [
+                    edge("source", "target", "implicit"),
+                    edge("source", "npm:external2", "dynamic")
+                ],
+                "target": []
+            })
+        );
+    }
+}
