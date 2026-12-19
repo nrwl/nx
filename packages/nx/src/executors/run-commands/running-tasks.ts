@@ -4,18 +4,17 @@ import type { Readable } from 'stream';
 import { env as appendLocalEnv } from 'npm-run-path';
 import { isAbsolute, join } from 'path';
 import { ExecutorContext } from '../../config/misc-interfaces';
-import {
-  IS_WASM,
-  killProcessTree,
-  killProcessTreeGraceful,
-  LogMatcher,
-} from '../../native';
+import { IS_WASM, LogMatcher } from '../../native';
 import {
   createPseudoTerminal,
   PseudoTerminal,
   PseudoTtyProcess,
 } from '../../tasks-runner/pseudo-terminal';
 import { RunningTask } from '../../tasks-runner/running-tasks/running-task';
+import {
+  killProcessTree,
+  killProcessTreeGraceful,
+} from '../../utils/kill-process-tree';
 import {
   loadAndExpandDotEnvFile,
   unloadDotEnvFile,

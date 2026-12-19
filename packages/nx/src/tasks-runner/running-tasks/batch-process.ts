@@ -3,7 +3,7 @@ import type { Readable } from 'stream';
 import { createWriteStream, mkdirSync, rmSync, type WriteStream } from 'fs';
 import { randomBytes } from 'crypto';
 import { dirname } from 'path';
-import { killProcessTreeGraceful } from '../../native';
+import { killProcessTreeGraceful } from '../../utils/kill-process-tree';
 import type { TaskResult } from '../../config/misc-interfaces';
 import { batchOutputPathForKey } from '../cache';
 import { whenStdioClosed } from '../../utils/child-process';
