@@ -79,10 +79,6 @@ export {
   checkFilesAreInputs,
   checkFilesAreOutputs,
 } from './hasher/check-task-files';
-export {
-  acknowledgeBuildScripts,
-  acknowledgeDeclaredBuildScripts,
-} from './utils/acknowledge-build-scripts';
 
 // Exposed for first-party plugins in this repo (imported via @nx/devkit/internal).
 export { default as runCommandsExecutor } from './executors/run-commands/run-commands.impl';
@@ -233,6 +229,7 @@ export { resolveStartupHost } from './tasks-runner/readiness/startup-host';
 export * from './devkit-internals/catalog';
 export * from './devkit-internals/child-process';
 export * from './devkit-internals/create-nodes';
+export * from './devkit-internals/dependencies';
 export * from './devkit-internals/environment';
 export * from './devkit-internals/file-map';
 export * from './devkit-internals/formatters';
