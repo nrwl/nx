@@ -44,6 +44,14 @@ describe('the plugins a process has loaded', () => {
     expect(first).toBe(second);
   });
 
+  it('hands the fallback for a refused worker to the plugin', async () => {
+    const fallBack = vi.fn();
+
+    await loadIsolatedNxPlugin('p', '/root', 0, fallBack);
+
+    expect(load).toHaveBeenCalledWith('p', '/root', 0, fallBack);
+  });
+
   it('keeps the plugins the next configuration still names', async () => {
     wantPlugins('specified', [{ plugin: 'a' }, { plugin: 'b' }], '/root');
     await loadIsolatedNxPlugin('a', '/root');

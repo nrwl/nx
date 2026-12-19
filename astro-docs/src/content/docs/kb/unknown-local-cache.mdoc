@@ -42,6 +42,9 @@ cache artifact, the actor would need access to the machine itself.
 However, when artifacts in the local cache are created by a different machine, we cannot make such assumption. By
 default, Nx will refuse to use such artifacts and will throw the "Invalid Cache Directory" error or "Unrecognized Cache Artifacts" error.
 
+This check doesn't cover plugin results stored with the experimental `NX_PLUGIN_CACHE=true`, which Nx accepts from any
+machine. [Restore them only from jobs you trust](/docs/kb/cache-security#restore-plugin-results-only-from-jobs-you-trust).
+
 ## Your machineId has changed
 
 Upgrading your computer's hardware may alter its Machine ID, yielding one of the errors above. To fix it execute `nx reset` to

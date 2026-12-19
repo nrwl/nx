@@ -1,0 +1,15 @@
+{
+  "plugins": {
+    ".": {
+      "name": "@nx/oxlint",
+      "hooks": {
+        "createNodes": {
+          "pattern": "{**/.oxlintrc.json,**/.oxlintrc.jsonc,**/oxlint.config.ts,**/oxlint.config.mts,**/project.json,**/package.json}"
+        },
+        "createDependencies": {
+          "standalone": true
+        }
+      }
+    }
+  }
+}

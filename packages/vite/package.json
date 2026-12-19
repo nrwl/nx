@@ -6,6 +6,7 @@
   "files": [
     "dist",
     "!dist/tsconfig.tsbuildinfo",
+    "nx-plugin.json",
     "migrations.json",
     "executors.json",
     "generators.json"
@@ -104,6 +105,7 @@
   "homepage": "https://nx.dev",
   "generators": "./generators.json",
   "executors": "./executors.json",
+  "nx-plugins": "./nx-plugin.json",
   "ng-update": {
     "requirements": {},
     "migrations": "./migrations.json",

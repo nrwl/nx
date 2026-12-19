@@ -13,12 +13,10 @@ import type {
   EventDimensions,
 } from '../native';
 import parse = require('semver/functions/parse');
-import valid = require('semver/functions/valid');
 import * as os from 'os';
 import { createHash } from 'crypto';
-import { getCurrentMachineId } from '../utils/machine-id-cache';
-import { handleImport } from '../utils/handle-import';
 import { isCI } from '../utils/is-ci';
+import { analyticsInputs } from './analytics-inputs';
 import { generateWorkspaceId } from '../utils/workspace-id';
 import { getDbConnection } from '../utils/db-connection';
 
@@ -80,6 +78,10 @@ export async function startAnalytics() {
       // Not a git repo — no telemetry
       return;
     }
+    const inputs = await analyticsInputs();
+    if (!inputs) {
+      return;
+    }
     const isNxCloud = !!(nxJson?.nxCloudId ?? nxJson?.nxCloudAccessToken);
     // The Nx Cloud id or access token is a credential; the repo key is
     // already a digest.
@@ -89,8 +91,11 @@ export async function startAnalytics() {
     // A CI fleet is not a user: shared images bake in /etc/machine-id, so a
     // uid would collapse whole fleets into one GA "user" (and trip per-user
     // collection caps). GA falls back to cid = workspace for CI traffic.
-    const userId = isCI() ? undefined : await getTelemetryUserId(workspaceId);
-    const packageManagerInfo = await getPackageManagerInfo();
+    const userId =
+      inputs.machineId === undefined
+        ? undefined
+        : getTelemetryUserId(inputs.machineId, workspaceId);
+    const packageManagerInfo = inputs.packageManager;
 
     const nodeVersion = parse(process.version);
     const nodeVersionString = nodeVersion
@@ -282,31 +287,9 @@ export function flushAnalytics() {
   }
 }
 
-async function getPackageManagerInfo() {
-  // Imported on use: a process with analytics off never needs the module.
-  const { detectPackageManager, getPackageManagerVersion } = await handleImport<
-    typeof import('../utils/package-manager')
-  >('../utils/package-manager.js', __dirname);
-  const name = detectPackageManager();
-  // `<pm> --version` is a process spawn. The package manager that launched nx
-  // already reported its version, and child nx processes inherit ours.
-  const version = (process.env.NX_ANALYTICS_PACKAGE_MANAGER_VERSION ??=
-    getInvokingPackageManagerVersion(name) ?? getPackageManagerVersion(name));
-  return { name, version };
-}
-
-function getInvokingPackageManagerVersion(
-  packageManager: string
-): string | undefined {
-  const [invoker, version] =
-    process.env.npm_config_user_agent?.split(' ')[0].split('/') ?? [];
-  return invoker === packageManager && valid(version) ? version : undefined;
-}
-
 // Mix workspace id in: shared Docker images (Gitpod, Cypress, etc.) bake
 // in /etc/machine-id, so machine-id alone collapses many users into one.
-async function getTelemetryUserId(workspaceId: string): Promise<string> {
-  const machineId = await getCurrentMachineId();
+function getTelemetryUserId(machineId: string, workspaceId: string): string {
   return createHash('sha256')
     .update(`${machineId}|${workspaceId}`)
     .digest('hex');

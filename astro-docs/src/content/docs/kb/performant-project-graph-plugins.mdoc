@@ -6,7 +6,7 @@ topics:
   - 'Extending Nx'
 ---
 
-Your plugin's `createNodes` function runs every time Nx computes the project graph, which happens before _any_ task is restored from cache. If it does expensive work for every matching file, that cost is paid on every command (`nx build`, `nx graph`, even editor integrations), and it is paid by every developer and every CI machine. A plugin that recomputes everything from scratch is a common cause of slow graph creation, and the cost is magnified on Windows, where filesystem and process-spawn operations are significantly more expensive than on Linux or macOS.
+By default, your plugin's `createNodes` function runs every time Nx computes the project graph, which happens before _any_ task is restored from cache. If it does expensive work for every matching file, that cost is paid on every command (`nx build`, `nx graph`, even editor integrations), and it is paid by every developer and every CI machine. A plugin that recomputes everything from scratch is a common cause of slow graph creation, and the cost is magnified on Windows, where filesystem and process-spawn operations are significantly more expensive than on Linux or macOS. With the experimental [`NX_PLUGIN_CACHE`](/docs/reference/environment-variables) set to `true`, Nx skips a call when nothing your plugin read has changed.
 
 The patterns below are the ones the first-party Nx plugins use to keep graph creation fast. They assume you've already [created a plugin](/docs/kb/add-language-support) with a working `createNodes` function.
 
@@ -127,6 +127,7 @@ A few things to get right:
   ```
 
 - **Respect `NX_CACHE_PROJECT_GRAPH=false`.** `PluginCache` already does this: it returns an empty cache when the variable is set, which is what makes the [development overrides](#develop-and-debug-your-plugin) below work.
+  With the experimental `NX_PLUGIN_CACHE=true`, Nx sets the variable for the first call it records. If your plugin still reads its own cache during that call, Nx doesn't reuse its results. `PluginCache` is safe.
 
 ## Hoist shared work out of the per-file loop
 
@@ -192,12 +193,74 @@ Nx hashes the graph node your plugin produces to decide whether cached task resu
 
 Sort arrays (`targets`, `inputs`, `outputs`, `dependsOn`) explicitly before returning, and avoid leaking `process.env` values, absolute paths, timestamps, or random IDs into target configuration. Prefer workspace-relative tokens like `{workspaceRoot}` and `{projectRoot}`.
 
+The same goes for anything you derive from where the workspace is checked out, such as a project named after the workspace directory.
+With the experimental `NX_PLUGIN_CACHE=true`, Nx reuses your results in a copy of the workspace at another path, so output like that stays stale there. It also compares files by content, so a result you choose by comparing file timestamps stays stale when only the timestamps change.
+
 ## Avoid per-file process spawning and heavy top-level imports
 
 Two patterns quietly dominate graph-creation time:
 
 - **Spawning a child process per file.** If your plugin shells out to a tool to read configuration, the process-startup cost is paid for every project and is especially expensive on Windows. Batch the work into a single invocation where possible, or read the configuration directly instead of shelling out.
-- **Heavy imports at module load.** Everything imported at the top of your plugin entry point is loaded every time Nx loads the plugin, even on a full cache hit. Keep top-level imports light and `await import(...)` heavy or rarely-used dependencies inside the code path that actually needs them.
+- **Heavy imports at module load.** Everything imported at the top of your plugin entry point is loaded every time Nx loads the plugin, even when your plugin's own cache answers every file. Keep top-level imports light and `await import(...)` heavy or rarely-used dependencies inside the code path that actually needs them.
+
+## Declare your hooks in a plugin manifest
+
+Nx loads your plugin to learn its `createNodes` glob and which hooks it exports.
+With the experimental `NX_PLUGIN_CACHE=true`, your package can declare them in a manifest,
+and Nx sets the plugin up without loading it.
+Nx then starts your plugin only when one of its hooks has to run.
+If its glob matches no files, `createNodes` never starts it.
+Once the project graph is built, a task run starts it only if it declares
+`preTasksExecution` or `postTasksExecution`.
+
+Point to the manifest from your `package.json` with `nx-plugins`,
+the same way `generators` and `executors` point to theirs:
+
+```json title="package.json"
+{
+  "name": "my-plugin",
+  "nx-plugins": "./nx-plugin.json"
+}
+```
+
+Key each entry in the manifest by the subpath users write in `nx.json`
+(`.` for `my-plugin`, `./plugin` for `my-plugin/plugin`):
+
+```json title="nx-plugin.json"
+{
+  "plugins": {
+    "./plugin": {
+      "name": "my-plugin",
+      "hooks": {
+        "createNodes": { "pattern": "**/my-tool.config.{js,ts}" },
+        "createDependencies": { "standalone": true },
+        "postTasksExecution": {}
+      }
+    }
+  }
+}
+```
+
+Each entry takes these fields:
+
+- `name` must match your plugin's exported `name`,
+  or the specifier users write in `nx.json` when it exports none.
+- `hooks` has a key for each of `createNodes`, `createDependencies`, `createMetadata`,
+  `preTasksExecution`, and `postTasksExecution` that your plugin exports.
+- `hooks.createNodes.pattern` must match your plugin's exported glob exactly.
+- Set `standalone` to `true` on `createDependencies` or `createMetadata` when the hook doesn't read
+  state that your plugin's earlier hooks left in memory.
+  It defaults to `false`.
+  Nx then reruns `createNodes` before the hook whenever it answered `createNodes` from cache,
+  and doesn't cache a `createMetadata` that follows another hook.
+  `createNodes` runs first, so `standalone` changes nothing there.
+
+Leave the manifest out when your glob or your hooks depend on plugin options or environment
+variables.
+To turn a plugin off with an environment variable, keep exporting the same hooks and return nothing
+from them.
+When the loaded plugin disagrees with its manifest, Nx warns and calls only the declared hooks.
+If your `package.json` has a `files` list, add the manifest to it so it ships with your package.
 
 ## Develop and debug your plugin
 

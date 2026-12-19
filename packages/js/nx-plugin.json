@@ -1,0 +1,28 @@
+{
+  "plugins": {
+    "./typescript": {
+      "name": "@nx/js/typescript",
+      "hooks": {
+        "createNodes": {
+          "pattern": "**/tsconfig*.json"
+        }
+      }
+    },
+    "./node": {
+      "name": "@nx/js/node",
+      "hooks": {
+        "createNodes": {
+          "pattern": "{**/!(*.spec|*.test|*.stories|*.d).{js,cjs,mjs,ts,cts,mts},**/package.json,**/project.json}"
+        }
+      }
+    },
+    "./tsx": {
+      "name": "@nx/js/tsx",
+      "hooks": {
+        "createNodes": {
+          "pattern": "{**/!(*.spec|*.test|*.stories|*.d).{js,cjs,mjs,ts,cts,mts},**/package.json,**/project.json}"
+        }
+      }
+    }
+  }
+}
