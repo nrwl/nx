@@ -1,4 +1,4 @@
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import { output } from '../../../utils/output';
 import { Tree } from '../../../generators/tree';
 import { readJson, updateJson } from '../../../generators/utils/json';
@@ -50,13 +50,15 @@ function getRootPackageName(tree: Tree, directory: string | undefined): string {
 
 function getNxInitDate(): string | null {
   try {
-    const nxInitIso = execSync(
-      'git log --diff-filter=A --follow --format=%aI -- nx.json | tail -1',
-      { stdio: 'pipe', windowsHide: true }
+    // No shell pipe to `tail`: Windows does not have it.
+    const addedDates = execFileSync(
+      'git',
+      ['log', '--diff-filter=A', '--follow', '--format=%aI', '--', 'nx.json'],
+      { encoding: 'utf8', stdio: 'pipe', windowsHide: true }
     )
-      .toString()
-      .trim();
-    const nxInitDate = new Date(nxInitIso);
+      .trim()
+      .split('\n');
+    const nxInitDate = new Date(addedDates[addedDates.length - 1]);
     return nxInitDate.toISOString();
   } catch (e) {
     return new Date().toISOString();
