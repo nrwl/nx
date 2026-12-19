@@ -180,6 +180,84 @@ describe('native core plugins', () => {
     expect(actual).toEqual(expected);
   });
 
+  it.each([
+    [
+      'pnpm-workspace.yaml',
+      'packages:\n  - "packages/*"\n  - "!packages/skip"\n  - "!packages/also-skip"\n',
+    ],
+    [
+      'lerna.json',
+      { packages: ['packages/*', '!packages/skip', '!packages/also-skip'] },
+    ],
+  ])('leaves out projects %s negates', async (file, content) => {
+    const { expected, actual } = await both('package-json', {
+      'package.json': { name: 'root' },
+      [file]: content,
+      'packages/vite/package.json': { name: 'vite' },
+      'packages/skip/package.json': { name: 'skip' },
+      'packages/also-skip/package.json': { name: 'also-skip' },
+    });
+    expect(actual).toEqual(expected);
+    expect((actual as any).results.map(([path]: [string]) => path)).toEqual([
+      'packages/vite/package.json',
+    ]);
+  });
+
+  it.each([
+    [
+      'only libsDir',
+      { libsDir: 'packages' },
+      { '.': undefined, example: undefined, 'packages/mylib': 'library' },
+    ],
+    [
+      'empty appsDir and libsDir',
+      { appsDir: '', libsDir: '' },
+      { '.': 'library', example: 'library', 'packages/mylib': 'library' },
+    ],
+  ])(
+    'infers project types with %s',
+    async (_, workspaceLayout, projectTypes) => {
+      const { expected, actual } = await both(
+        'package-json',
+        {
+          'package.json': {
+            name: 'root',
+            nx: {},
+            workspaces: ['example', 'packages/*'],
+          },
+          'example/package.json': { name: 'example' },
+          'packages/mylib/package.json': { name: 'mylib' },
+        },
+        { workspaceLayout }
+      );
+      expect(actual).toEqual(expected);
+      const found = Object.fromEntries(
+        (actual as any).results.flatMap(([, { projects }]: [string, any]) =>
+          Object.entries<any>(projects).map(([root, project]) => [
+            root,
+            project.projectType,
+          ])
+        )
+      );
+      expect(found).toEqual(projectTypes);
+    }
+  );
+
+  it('merges target groups from nx.metadata with the inferred ones', async () => {
+    const { expected, actual } = await both('package-json', {
+      'package.json': {
+        name: 'root',
+        scripts: { build: 'echo 1' },
+        nx: { metadata: { foo: 'bar', targetGroups: { Custom: ['lint'] } } },
+      },
+    });
+    expect(actual).toEqual(expected);
+    expect((actual as any).results[0][1].projects['.'].metadata).toMatchObject({
+      foo: 'bar',
+      targetGroups: { 'NPM Scripts': ['build'], Custom: ['lint'] },
+    });
+  });
+
   it('requires a name on a root package.json project', async () => {
     const { expected, actual } = await both('package-json', {
       'package.json': { workspaces: ['packages/*'], nx: {} },

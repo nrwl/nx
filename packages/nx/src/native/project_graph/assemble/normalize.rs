@@ -251,3 +251,61 @@ pub fn workspace_validity_error(projects: &Projects) -> anyhow::Result<Option<St
     );
     Ok(Some(message))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn implicit_dependencies(patterns: Option<&[&str]>) -> Vec<String> {
+        let projects: IndexMap<String, MatchNode> = [
+            ("a", vec!["api", "theme2"]),
+            ("b", vec!["ui"]),
+            ("b-1", vec![]),
+            ("c", vec!["api"]),
+            ("test-project", vec!["api", "theme1"]),
+        ]
+        .into_iter()
+        .map(|(name, tags)| {
+            let node = MatchNode {
+                root: format!("lib/{name}"),
+                tags: tags.into_iter().map(String::from).collect(),
+            };
+            (name.to_string(), node)
+        })
+        .collect();
+        let patterns: Option<Vec<String>> =
+            patterns.map(|p| p.iter().map(|p| p.to_string()).collect());
+        normalize_implicit_dependencies("test-project", patterns.as_deref(), &projects).unwrap()
+    }
+
+    #[test]
+    fn expands_a_wildcard_to_every_other_project() {
+        assert_eq!(implicit_dependencies(Some(&["*"])), ["a", "b", "b-1", "c"]);
+    }
+
+    #[test]
+    fn treats_absent_implicit_dependencies_as_none() {
+        assert!(implicit_dependencies(None).is_empty());
+    }
+
+    #[test]
+    fn expands_a_name_glob() {
+        assert_eq!(implicit_dependencies(Some(&["b*"])), ["b", "b-1"]);
+    }
+
+    #[test]
+    fn keeps_a_negated_project_so_its_edge_can_be_removed() {
+        assert_eq!(
+            implicit_dependencies(Some(&["*", "!a"])),
+            ["b", "b-1", "c", "!a"]
+        );
+    }
+
+    #[test]
+    fn expands_a_negated_tag_without_selecting_any_project() {
+        assert_eq!(
+            implicit_dependencies(Some(&["!tag:api"])),
+            ["!a", "!c", "!test-project"]
+        );
+    }
+}
