@@ -54,11 +54,6 @@ export type { Task, TaskGraph, TaskGraphEdge } from './config/task-graph';
 export type { TaskResult, TaskResults } from './tasks-runner/life-cycle';
 
 /**
- * @category Package Manager
- */
-export { acknowledgeBuildScripts } from './utils/acknowledge-build-scripts';
-
-/**
  * @category Commands
  */
 export type { Target } from './command-line/run/run';
@@ -93,6 +88,7 @@ export {
 export * from './devkit-exports/create-dependencies';
 export * from './devkit-exports/create-metadata';
 export * from './devkit-exports/create-nodes';
+export * from './devkit-exports/dependencies';
 export * from './devkit-exports/hash';
 export * from './devkit-exports/json';
 export * from './devkit-exports/logger';

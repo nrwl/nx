@@ -1,13 +1,9 @@
-import {
-  type GeneratorCallback,
-  output,
-  readJson,
-  type Tree,
-  updateJson,
-} from 'nx/src/devkit-exports';
+import type { GeneratorCallback, Tree } from 'nx/src/devkit-exports';
 import type { PackageJson } from 'nx/src/utils/package-json';
 import { join } from 'path';
 import { clean, coerce, gt } from 'semver';
+import { readJson, updateJson } from '../nx/devkit-exports/json';
+import { output } from '../nx/devkit-exports/logger';
 import { installPackagesTask } from '../tasks/install-packages-task';
 // oxlint-disable-next-line no-restricted-imports -- nx/src/utils/catalog exists since nx 22.0.0, the whole supported range; swap to the nx/src/devkit-internals re-export in v25
 import {
