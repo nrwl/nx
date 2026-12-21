@@ -45,7 +45,7 @@ use super::output::{self, Entry};
 use super::task_reads::{self, TaskReads};
 use super::{
     BatchGraph, LivePids, Orchestrator, OrchestratorConfig, OutputsDaemon, ProcessEnv,
-    ReadyWhenInputs, RemoteCache, RemoteCacheSource, RunningTasks, kill_live_pids,
+    ReadyWhenInputs, RemoteCache, RemoteCacheSource, RunningTasksTable, kill_live_pids,
 };
 use crate::native::tasks::graph::{IndexedTaskGraph, PerTask};
 use crate::native::tasks::hashing::task_hashing::{DaemonHasher, NativeHasher, TaskHashing};
@@ -574,7 +574,7 @@ impl TaskOrchestrator {
                         RunningTasksService::new(&External::new(db))
                             .ok()
                             .map(|running_tasks| {
-                                Box::new(RefCell::new(running_tasks)) as Box<dyn RunningTasks>
+                                Box::new(RefCell::new(running_tasks)) as Box<dyn RunningTasksTable>
                             });
                     let host: Rc<dyn Host> = Rc::new(TsfnHost {
                         call: host,

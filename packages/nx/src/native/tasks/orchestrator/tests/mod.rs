@@ -16,7 +16,7 @@ use super::life_cycle::{Hook, HostLifeCycle, LifeCycle, Printed, TasksEnded, hea
 use super::output::{Entry, test_colors};
 use super::{
     LocalCache, Orchestrator, OrchestratorConfig, OutputsDaemon, ProcessEnv, ProducerReadyWhen,
-    ProducerWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource, RunningTasks, TaskStatic,
+    ProducerWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource, RunningTasksTable, TaskStatic,
 };
 use crate::native::cache::cache::{CacheRestore, CachedOutputs, CachedResult};
 use crate::native::db::initialize::initialize_db;
@@ -121,7 +121,7 @@ struct FakeHost {
     tracker: RefCell<Option<TaskInvocationTracker>>,
     life_cycles: Option<crate::native::tasks::life_cycles::LifeCycleSet>,
     /// Given to the orchestrator in place of `FakeRunningTasks`
-    running_tasks: RefCell<Option<Box<dyn RunningTasks>>>,
+    running_tasks: RefCell<Option<Box<dyn RunningTasksTable>>>,
     /// Each server target's `readyWhen`
     ready_whens: HashMap<String, Value>,
     ready_signal_socket: Option<Result<String, String>>,

@@ -275,7 +275,7 @@ impl RemoteCache for FakeRemote {
     }
 }
 
-impl RunningTasks for FakeRunningTasks {
+impl RunningTasksTable for FakeRunningTasks {
     fn running(&self, _: &[String]) -> anyhow::Result<Vec<String>> {
         Ok(vec![])
     }
@@ -380,7 +380,7 @@ impl OutputsDaemon for FakeDaemon {
     }
 }
 
-impl RunningTasks for ServeElsewhere {
+impl RunningTasksTable for ServeElsewhere {
     fn running(&self, ids: &[String]) -> anyhow::Result<Vec<String>> {
         Ok(ids.iter().filter(|id| *id == "serve").cloned().collect())
     }

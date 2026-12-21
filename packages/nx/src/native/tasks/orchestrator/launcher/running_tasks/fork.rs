@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use super::child::{Ipc, signal_name};
-use super::{SpawnedTask, Stream, TaskLauncher};
+use super::{RunningTask, Stream, TaskLauncher};
 use crate::native::profiler;
 use crate::native::tasks::graph::TaskIdx;
 use crate::native::tasks::orchestrator::command_planning::ForkPlan;
@@ -22,7 +22,7 @@ impl TaskLauncher {
         self: &Rc<Self>,
         task: TaskIdx,
         plan: &ForkPlan,
-        handle: &Rc<SpawnedTask>,
+        handle: &Rc<RunningTask>,
     ) -> anyhow::Result<RunOutcome> {
         let id = self.id(task);
         if plan.pty {

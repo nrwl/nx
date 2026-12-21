@@ -14,7 +14,7 @@ use crate::native::tasks::running_tasks_service::TaskReadiness;
 use super::host::{TaskResult, TaskStatus, TuiTaskStatus};
 use super::launcher::readiness::ready_when::NormalizedReadyWhen;
 use super::launcher::readiness::{Prepared, ProbeVerdict, ReadyWait};
-use super::launcher::{JsHandle, PreparedLaunch, SpawnedTask};
+use super::launcher::{JsHandle, PreparedLaunch, RunningTask};
 use super::runs::{ContinuousEntry, ExitState, Flag, ReadinessError, StopReason, TaskRuns};
 use crate::native::tasks::graph::{EdgeKind, TaskIdx};
 
@@ -614,7 +614,7 @@ impl Orchestrator {
     /// JS handle still hears their output, and a kill still reaches them.
     /// `waitForContinuousTaskExit` waits for them, so `runContinuousTasks`'
     /// dispose waits for them too.
-    fn outlive_exit(self: &Rc<Self>, task: TaskIdx, handle: &Rc<SpawnedTask>) {
+    fn outlive_exit(self: &Rc<Self>, task: TaskIdx, handle: &Rc<RunningTask>) {
         let gone = self.continuous.open_commands_left(task);
         let (this, handle) = (Rc::clone(self), Rc::clone(handle));
         self.background.spawn(async move {

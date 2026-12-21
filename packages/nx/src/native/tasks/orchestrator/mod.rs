@@ -74,7 +74,7 @@ pub use launcher::readiness::{
     LaunchCheck, ProbeVerdict, ProducerReadyWhen, ProducerWait, ReadyWait, ReadyWhenInputs,
     SharedCheck,
 };
-pub use launcher::{BatchWorker, LivePids, RunningTasks, kill_live_pids};
+pub use launcher::{BatchWorker, LivePids, RunningTasksTable, kill_live_pids};
 use launcher::{LaunchConfig, PlanSources, TaskLauncher, printable_command};
 use life_cycle::{CompositeLifeCycle, JsEnd, LifeCycle, Printed, TasksEnded};
 pub use orchestrator::*;

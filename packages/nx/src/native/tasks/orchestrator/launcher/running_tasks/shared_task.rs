@@ -10,7 +10,7 @@ use crate::native::tasks::orchestrator::Orchestrator;
 use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
 
 /// The `running_tasks` table, through which nx processes share continuous tasks
-pub trait RunningTasks {
+pub trait RunningTasksTable {
     /// Those of `ids` a live process has claimed
     fn running(&self, ids: &[String]) -> anyhow::Result<Vec<String>>;
     fn claim(&self, id: &str) -> anyhow::Result<()>;
@@ -21,7 +21,7 @@ pub trait RunningTasks {
     fn ready_url(&self, id: &str) -> anyhow::Result<Option<String>>;
 }
 
-impl RunningTasks for RefCell<RunningTasksService> {
+impl RunningTasksTable for RefCell<RunningTasksService> {
     fn running(&self, ids: &[String]) -> anyhow::Result<Vec<String>> {
         self.borrow_mut().get_running_tasks(ids.to_vec())
     }

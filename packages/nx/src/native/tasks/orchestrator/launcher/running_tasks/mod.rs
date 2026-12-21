@@ -1,5 +1,5 @@
 //! What runs a planned task: a file for each JS `RunningTask` class this
-//! ports, and the handle and child reading they share
+//! ports, and the `RunningTask` and child reading they share
 
 use std::rc::Rc;
 
@@ -17,13 +17,13 @@ mod native_task;
 mod noop;
 mod parallel_tasks;
 mod pty;
+mod running_task;
 mod serial_tasks;
 mod shared_task;
-mod spawned_task;
 pub(in crate::native::tasks::orchestrator) use native_task::JsHandle;
-pub use shared_task::RunningTasks;
-pub(in crate::native::tasks::orchestrator) use spawned_task::SpawnedTask;
-use spawned_task::{Ended, Forwarded};
+pub(in crate::native::tasks::orchestrator) use running_task::RunningTask;
+use running_task::{Ended, Forwarded};
+pub use shared_task::RunningTasksTable;
 
 /// How a child's output reaches the terminal as it comes
 #[derive(Clone, Copy)]
@@ -64,7 +64,7 @@ impl TaskLauncher {
         task: TaskIdx,
         plan: TaskPlan,
         is_last_task: bool,
-        handle: Rc<SpawnedTask>,
+        handle: Rc<RunningTask>,
     ) -> anyhow::Result<RunOutcome> {
         let _ended = Ended(&handle);
         let outcome = match &plan {

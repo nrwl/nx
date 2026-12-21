@@ -39,8 +39,8 @@ pub(in crate::native::tasks::orchestrator) use planning::UNPARSED_NOT_SPREAD;
 pub(in crate::native::tasks::orchestrator) use planning::{
     PlanSources, cannot_run_message, logged_command, printable_command,
 };
-pub use running_tasks::{BatchWorker, RunningTasks};
-pub(in crate::native::tasks::orchestrator) use running_tasks::{JsHandle, SpawnedTask};
+pub use running_tasks::{BatchWorker, RunningTasksTable};
+pub(in crate::native::tasks::orchestrator) use running_tasks::{JsHandle, RunningTask};
 
 /// As `whenStdioClosed`: a descendant can hold the pipes open
 pub(in crate::native::tasks::orchestrator) const DRAIN_AFTER_EXIT: Duration =
@@ -134,11 +134,11 @@ pub(in crate::native::tasks::orchestrator) struct PreparedLaunch {
     task: TaskIdx,
     plan: TaskPlan,
     is_last_task: bool,
-    handle: Rc<SpawnedTask>,
+    handle: Rc<RunningTask>,
 }
 
 impl PreparedLaunch {
-    pub(in crate::native::tasks::orchestrator) fn handle(&self) -> &Rc<SpawnedTask> {
+    pub(in crate::native::tasks::orchestrator) fn handle(&self) -> &Rc<RunningTask> {
         &self.handle
     }
 
@@ -167,7 +167,7 @@ pub(in crate::native::tasks::orchestrator) struct TaskLauncher {
     fork_json: RefCell<HashMap<ForkJson, SharedJson>>,
     spawn: Spawn,
     /// Tasks whose processes this thread spawns, from their plan until they end
-    spawned: RefCell<HashMap<TaskIdx, Rc<SpawnedTask>>>,
+    spawned: RefCell<HashMap<TaskIdx, Rc<RunningTask>>>,
     /// Batch workers not yet reaped, which cleanup kills
     batch_pids: LivePids,
     /// Output readers still running, which the thread outlives `dispose` for

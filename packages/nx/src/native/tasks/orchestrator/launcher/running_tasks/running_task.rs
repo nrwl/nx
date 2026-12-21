@@ -1,6 +1,6 @@
-//! `SpawnedTask`: the handle a task's processes start under. A kill finds
-//! their pids through it, and their output's listeners hang on it, as each
-//! JS `RunningTask` keeps them.
+//! `RunningTask`: what every JS `RunningTask` class keeps of a task's
+//! processes. A kill finds their pids through it, and their output's
+//! listeners hang on it.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -17,7 +17,7 @@ use crate::native::pseudo_terminal::process_killer::{
 };
 use crate::native::tasks::graph::TaskIdx;
 
-pub(in crate::native::tasks::orchestrator) struct SpawnedTask {
+pub(in crate::native::tasks::orchestrator) struct RunningTask {
     /// The commands running now, each until it is reaped, and whether it was signaled
     pub(super) pids: RefCell<HashMap<u32, bool>>,
     /// How many commands are still read: past its exit, until its pipes close
@@ -52,7 +52,7 @@ pub(in crate::native::tasks::orchestrator) enum Forwarded {
 /// A command being read. Dropped however its watcher returns, so no later
 /// kill finds its pid.
 pub(super) struct Watched<'a> {
-    handle: &'a SpawnedTask,
+    handle: &'a RunningTask,
     pub(super) pid: u32,
 }
 
@@ -64,7 +64,7 @@ impl Drop for Watched<'_> {
 }
 
 /// Wakes a task's waiters however its run ends, a panic included
-pub(super) struct Ended<'a>(pub(super) &'a SpawnedTask);
+pub(super) struct Ended<'a>(pub(super) &'a RunningTask);
 
 impl Drop for Ended<'_> {
     fn drop(&mut self) {
@@ -73,7 +73,7 @@ impl Drop for Ended<'_> {
     }
 }
 
-impl SpawnedTask {
+impl RunningTask {
     /// Settles once the output tapped here shows every pattern
     pub(in crate::native::tasks::orchestrator) fn watch_log(
         &self,
@@ -230,7 +230,7 @@ impl TaskLauncher {
     pub(in crate::native::tasks::orchestrator) fn spawned(
         &self,
         task: TaskIdx,
-    ) -> Option<Rc<SpawnedTask>> {
+    ) -> Option<Rc<RunningTask>> {
         self.spawned.borrow().get(&task).cloned()
     }
 
@@ -238,7 +238,7 @@ impl TaskLauncher {
     pub(in crate::native::tasks::orchestrator) fn forget(
         &self,
         task: TaskIdx,
-        handle: &Rc<SpawnedTask>,
+        handle: &Rc<RunningTask>,
     ) {
         let mut spawned = self.spawned.borrow_mut();
         if spawned.get(&task).is_some_and(|h| Rc::ptr_eq(h, handle)) {
@@ -250,8 +250,8 @@ impl TaskLauncher {
     pub(in crate::native::tasks::orchestrator::launcher) fn spawned_handle(
         &self,
         task: TaskIdx,
-    ) -> Rc<SpawnedTask> {
-        let handle = Rc::new(SpawnedTask {
+    ) -> Rc<RunningTask> {
+        let handle = Rc::new(RunningTask {
             pids: RefCell::default(),
             watched: watch::Sender::new(0),
             kill: Cell::new(None),
@@ -297,11 +297,11 @@ impl TaskLauncher {
 
 #[cfg(test)]
 mod tests {
-    use super::SpawnedTask;
+    use super::RunningTask;
     use napi::Either;
 
-    fn handle() -> SpawnedTask {
-        SpawnedTask {
+    fn handle() -> RunningTask {
+        RunningTask {
             pids: Default::default(),
             watched: tokio::sync::watch::Sender::new(0),
             kill: Default::default(),

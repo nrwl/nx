@@ -7,8 +7,8 @@ use std::time::Duration;
 use napi::Either;
 use tokio::sync::mpsc;
 
-use super::spawned_task::Watched;
-use super::{DRAIN_AFTER_EXIT, SpawnedTask, Stream, TaskLauncher};
+use super::running_task::Watched;
+use super::{DRAIN_AFTER_EXIT, RunningTask, Stream, TaskLauncher};
 use crate::native::profiler;
 use crate::native::pseudo_terminal::child_process::ChildProcess;
 use crate::native::pseudo_terminal::process_killer::kill_process_tree_graceful;
@@ -60,7 +60,7 @@ impl TaskLauncher {
         plan: &CommandsPlan,
         prefixer: Option<&Rc<Prefixer>>,
         terminal: &mut Option<PseudoTerminal>,
-        handle: &SpawnedTask,
+        handle: &RunningTask,
         output: &mut String,
     ) -> anyhow::Result<i32> {
         let _reading = self.reading();
@@ -114,7 +114,7 @@ impl TaskLauncher {
         &self,
         id: &str,
         plan: &ForkPlan,
-        handle: &SpawnedTask,
+        handle: &RunningTask,
         output: &mut String,
     ) -> anyhow::Result<i32> {
         let _reading = self.reading();
@@ -212,7 +212,7 @@ impl TaskLauncher {
         &self,
         id: &str,
         terminal: &mut Option<PseudoTerminal>,
-        handle: &'a SpawnedTask,
+        handle: &'a RunningTask,
         output: &mut String,
         fork: bool,
         start: impl FnOnce(&mut PseudoTerminal) -> napi::Result<ChildProcess> + Send + 'static,
@@ -299,7 +299,7 @@ impl TaskLauncher {
     async fn finish_on_pty(
         &self,
         pid: u32,
-        handle: &SpawnedTask,
+        handle: &RunningTask,
         quiet: bool,
         last: &str,
     ) -> anyhow::Result<()> {

@@ -13,7 +13,7 @@ use tokio::sync::mpsc;
 use super::super::log_matcher::LogMatcher;
 use crate::native::pseudo_terminal::process_killer::kill_process_tree_graceful;
 
-use super::{CommandsPlan, SpawnedTask, Stream, TaskLauncher};
+use super::{CommandsPlan, RunningTask, Stream, TaskLauncher};
 use crate::native::tasks::graph::TaskIdx;
 use crate::native::tasks::orchestrator::host::RunOutcome;
 use crate::native::tasks::orchestrator::output::output_style::{self, CommandStyle, Prefixer};
@@ -236,7 +236,7 @@ impl TaskLauncher {
         self: &Rc<Self>,
         task: TaskIdx,
         plan: &CommandsPlan,
-        handle: &Rc<SpawnedTask>,
+        handle: &Rc<RunningTask>,
     ) -> anyhow::Result<RunOutcome> {
         let id = self.id(task);
         if let Some(code) = handle.killed_code() {
@@ -370,7 +370,7 @@ impl TaskLauncher {
         children: &[Rc<ParallelChild>],
         failed: &mut Option<usize>,
         index: usize,
-        handle: &SpawnedTask,
+        handle: &RunningTask,
     ) {
         if failed.is_some() {
             return;
@@ -392,7 +392,7 @@ impl TaskLauncher {
         children: &[Rc<ParallelChild>],
         rx: &mut mpsc::UnboundedReceiver<Event>,
         quiet: Stream<'_>,
-        handle: &SpawnedTask,
+        handle: &RunningTask,
     ) -> anyhow::Result<RunOutcome> {
         let mut outputs = Vec::with_capacity(children.len());
         let mut failed = None;
@@ -445,7 +445,7 @@ impl TaskLauncher {
         rx: &mut mpsc::UnboundedReceiver<Event>,
         quiet: Stream<'_>,
         prefixer: Option<&Prefixer>,
-        handle: &SpawnedTask,
+        handle: &RunningTask,
     ) -> anyhow::Result<RunOutcome> {
         let found = |children: &[Rc<ParallelChild>]| children[0].shared.found.borrow().clone();
         // What each command left once it exited without settling the task

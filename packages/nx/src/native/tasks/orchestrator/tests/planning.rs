@@ -702,7 +702,7 @@ fn a_server_whose_ready_when_rust_cannot_read_fails_with_why() {
         (true, Err(executor_error.clone()), &executor_error),
     ] {
         let running_tasks = running_tasks
-            .then(|| Box::new(ServeElsewhere(TaskReadiness::Ready)) as Box<dyn RunningTasks>);
+            .then(|| Box::new(ServeElsewhere(TaskReadiness::Ready)) as Box<dyn RunningTasksTable>);
         let workspace = tempfile::tempdir().unwrap();
         let host = FakeHost {
             running_tasks: RefCell::new(running_tasks),

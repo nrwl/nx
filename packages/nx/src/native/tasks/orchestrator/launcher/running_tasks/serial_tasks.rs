@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use super::parallel_tasks::non_zero_warning;
-use super::{SpawnedTask, Stream, TaskLauncher};
+use super::{RunningTask, Stream, TaskLauncher};
 use crate::native::profiler;
 use crate::native::tasks::graph::TaskIdx;
 use crate::native::tasks::orchestrator::command_planning::CommandsPlan;
@@ -21,7 +21,7 @@ impl TaskLauncher {
         task: TaskIdx,
         plan: &CommandsPlan,
         pty: bool,
-        handle: &Rc<SpawnedTask>,
+        handle: &Rc<RunningTask>,
     ) -> anyhow::Result<RunOutcome> {
         let id = self.id(task);
         let lone_pty = pty && plan.commands.len() == 1;
@@ -107,7 +107,7 @@ impl TaskLauncher {
         command: &str,
         plan: &CommandsPlan,
         stream: Stream<'_>,
-        handle: &Rc<SpawnedTask>,
+        handle: &Rc<RunningTask>,
         output: &mut String,
     ) -> anyhow::Result<i32> {
         let spawn_start = profiler::start();

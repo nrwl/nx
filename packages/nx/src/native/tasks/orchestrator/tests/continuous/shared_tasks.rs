@@ -317,7 +317,7 @@ fn a_server_holds_its_row_until_it_stops() {
 /// Pending for as many reads as it holds, then ready
 struct ReadyAfter(Cell<usize>);
 
-impl RunningTasks for ReadyAfter {
+impl RunningTasksTable for ReadyAfter {
     fn running(&self, _: &[String]) -> anyhow::Result<Vec<String>> {
         Ok(vec![])
     }

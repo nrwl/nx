@@ -15,7 +15,7 @@ pub struct Orchestrator {
     project_graph: Arc<ProjectGraph>,
     pub(super) statics: Rc<PerTask<TaskStatic>>,
     /// None where JS has no `RunningTasksService`
-    pub(super) running_tasks: Option<Rc<dyn RunningTasks>>,
+    pub(super) running_tasks: Option<Rc<dyn RunningTasksTable>>,
     pub(super) cache: Arc<dyn LocalCache>,
     /// Without one, the HTTP cache is reached through the host
     http_cache_source: Option<RemoteCacheSource>,
@@ -56,7 +56,7 @@ impl Orchestrator {
         project_graph: Arc<ProjectGraph>,
         statics: PerTask<TaskStatic>,
         tracker: Option<TaskInvocationTracker>,
-        running_tasks: Option<Box<dyn RunningTasks>>,
+        running_tasks: Option<Box<dyn RunningTasksTable>>,
         task_history: NxTaskHistory,
         cache: Arc<dyn LocalCache>,
         http_cache_source: Option<RemoteCacheSource>,
@@ -105,7 +105,7 @@ impl Orchestrator {
             tui: config.tui.clone(),
             ready_producers: config.ready_producers.clone(),
         };
-        let running_tasks: Option<Rc<dyn RunningTasks>> = running_tasks.map(Rc::from);
+        let running_tasks: Option<Rc<dyn RunningTasksTable>> = running_tasks.map(Rc::from);
         let sources = PlanSources {
             project_graph: Arc::clone(&project_graph),
             statics: Rc::clone(&statics),

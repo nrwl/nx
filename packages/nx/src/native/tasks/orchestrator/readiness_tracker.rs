@@ -7,7 +7,7 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use super::continuous::verbose;
-use super::launcher::SpawnedTask;
+use super::launcher::RunningTask;
 use super::launcher::readiness::ready_when::{NormalizedReadyWhen, ReadyCheck};
 use super::runs::Readiness;
 use super::*;
@@ -30,7 +30,7 @@ pub(super) struct ReadinessTracker {
     config: ReadinessConfig,
     graph: Arc<IndexedTaskGraph>,
     runs: Rc<TaskRuns>,
-    running_tasks: Option<Rc<dyn RunningTasks>>,
+    running_tasks: Option<Rc<dyn RunningTasksTable>>,
     life_cycles: Rc<CompositeLifeCycle>,
     launcher: Rc<TaskLauncher>,
     background: Rc<BackgroundJobs>,
@@ -58,7 +58,7 @@ impl ReadinessTracker {
         config: ReadinessConfig,
         graph: Arc<IndexedTaskGraph>,
         runs: Rc<TaskRuns>,
-        running_tasks: Option<Rc<dyn RunningTasks>>,
+        running_tasks: Option<Rc<dyn RunningTasksTable>>,
         life_cycles: Rc<CompositeLifeCycle>,
         launcher: Rc<TaskLauncher>,
         background: Rc<BackgroundJobs>,
@@ -351,7 +351,7 @@ impl ReadinessTracker {
         &self,
         task: TaskIdx,
         ready_when: NormalizedReadyWhen,
-        handle: &Rc<SpawnedTask>,
+        handle: &Rc<RunningTask>,
         on_verdict: impl FnOnce(ProbeVerdict) -> LocalBoxFuture<'static, ()> + 'static,
     ) {
         let token = CancellationToken::new();

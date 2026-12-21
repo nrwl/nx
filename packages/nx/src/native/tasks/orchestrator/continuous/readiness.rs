@@ -115,7 +115,7 @@ impl Orchestrator {
         self: &Rc<Self>,
         task: TaskIdx,
         ready_when: NormalizedReadyWhen,
-        handle: &Rc<SpawnedTask>,
+        handle: &Rc<RunningTask>,
     ) {
         if self.stop_requested() || self.cleanup.borrow().is_some() {
             return;

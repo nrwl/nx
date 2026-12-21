@@ -307,7 +307,7 @@ async fn logged_message(host: &FakeHost, message: &str) {
 /// many times they were read
 struct ServeElsewhereWhile(Rc<Cell<bool>>, Rc<Cell<usize>>);
 
-impl RunningTasks for ServeElsewhereWhile {
+impl RunningTasksTable for ServeElsewhereWhile {
     fn running(&self, ids: &[String]) -> anyhow::Result<Vec<String>> {
         self.1.set(self.1.get() + 1);
         let running = self.0.get();
@@ -348,7 +348,7 @@ fn served_elsewhere(workspace: &std::path::Path, running: &Rc<Cell<bool>>) -> Fa
 /// a read past the queue fails
 struct ServeElsewhereReads(Rc<RefCell<std::collections::VecDeque<bool>>>);
 
-impl RunningTasks for ServeElsewhereReads {
+impl RunningTasksTable for ServeElsewhereReads {
     fn running(&self, ids: &[String]) -> anyhow::Result<Vec<String>> {
         match self.0.borrow_mut().pop_front() {
             Some(true) => Ok(ids.iter().filter(|id| *id == "serve").cloned().collect()),

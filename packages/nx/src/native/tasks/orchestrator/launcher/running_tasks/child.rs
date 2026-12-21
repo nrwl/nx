@@ -14,7 +14,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::oneshot;
 
 use super::parallel_tasks::ParallelChild;
-use super::{DRAIN_AFTER_EXIT, SpawnedTask, Stream, TaskLauncher};
+use super::{DRAIN_AFTER_EXIT, RunningTask, Stream, TaskLauncher};
 use crate::native::pseudo_terminal::process_killer::kill_process_tree_graceful;
 use crate::native::pseudo_terminal::utf8_carry::Utf8Carry;
 use crate::native::tasks::orchestrator::output::output_style;
@@ -121,7 +121,7 @@ impl TaskLauncher {
         child: plain_child::PlainChild,
         ipc: Option<Ipc<'_>>,
         stream: Stream<'_>,
-        handle: &Rc<SpawnedTask>,
+        handle: &Rc<RunningTask>,
         output: &mut String,
         command: Option<&Rc<ParallelChild>>,
     ) -> anyhow::Result<(i32, Option<i32>)> {
@@ -242,7 +242,7 @@ impl TaskLauncher {
         pipes: [Pipe<R>; 2],
         stream: Stream<'_>,
         command: Option<&Rc<ParallelChild>>,
-        handle: &Rc<SpawnedTask>,
+        handle: &Rc<RunningTask>,
         reading: oneshot::Sender<()>,
     ) {
         let this = Rc::clone(self);
@@ -311,7 +311,7 @@ impl TaskLauncher {
         stream: Stream<'_>,
         output: &mut String,
         command: Option<&ParallelChild>,
-        handle: &SpawnedTask,
+        handle: &RunningTask,
     ) -> anyhow::Result<()> {
         let Some(command) = command else {
             handle.tap(text);
