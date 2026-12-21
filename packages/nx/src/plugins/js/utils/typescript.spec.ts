@@ -1,6 +1,7 @@
-import { symlinkSync } from 'fs';
+import { readFileSync, statSync, symlinkSync } from 'fs';
 import { dirname, join, relative, resolve } from 'path';
 import { TempFs } from '../../../internal-testing-utils/temp-fs';
+import type { TsConfigHost } from './typescript';
 
 // Real installs: the repo's `typescript` is TS 6, and 7.1 is aliased.
 const typescriptInstalls = [
@@ -214,6 +215,75 @@ describe.each(typescriptInstalls)(
           outDir: 'libs/a/dist',
           target: 9,
         });
+      });
+    });
+
+    describe('with a host whose current directory is not the working directory', () => {
+      let originalCwd: string;
+      let diskHost: Required<
+        Pick<TsConfigHost, 'readFile' | 'fileExists' | 'directoryExists'>
+      >;
+
+      beforeEach(async () => {
+        await fs.createFiles({
+          'node_modules/@proj/configs/tsconfig.base.json': JSON.stringify({
+            compilerOptions: { composite: true },
+          }),
+          'libs/a/tsconfig.json': JSON.stringify({
+            extends: '@proj/configs/tsconfig.base.json',
+            include: ['src/**/*.ts'],
+          }),
+          'libs/a/src/index.ts': '',
+        });
+        const onDisk = (path: string) =>
+          statSync(resolve(fs.tempDir, path), { throwIfNoEntry: false });
+        diskHost = {
+          readFile: (path) =>
+            onDisk(path)?.isFile()
+              ? readFileSync(resolve(fs.tempDir, path), 'utf-8')
+              : undefined,
+          fileExists: (path) => onDisk(path)?.isFile() ?? false,
+          directoryExists: (path) => onDisk(path)?.isDirectory() ?? false,
+        };
+        // As when nx runs from a project's folder.
+        originalCwd = process.cwd();
+        process.chdir(join(fs.tempDir, 'libs/a'));
+      });
+
+      afterEach(() => {
+        process.chdir(originalCwd);
+      });
+
+      it.each([
+        ['readFile', ['readFile']],
+        ['fileExists', ['fileExists']],
+        ['directoryExists', ['directoryExists']],
+        ['any file member', ['readFile', 'fileExists', 'directoryExists']],
+      ] as const)(
+        'should resolve the disk reads of a host without %s against it',
+        (_, leftOut) => {
+          const host: TsConfigHost = {
+            ...diskHost,
+            getCurrentDirectory: () => fs.tempDir,
+          };
+          for (const member of leftOut) {
+            delete host[member];
+          }
+
+          expect(
+            typescript.readTsConfigWithoutFiles('libs/a/tsconfig.json', host)
+              .options
+          ).toMatchObject({ composite: true });
+        }
+      );
+
+      it('should scan for the source files against it', () => {
+        expect(
+          typescript.readTsConfig('libs/a/tsconfig.json', {
+            ...diskHost,
+            getCurrentDirectory: () => fs.tempDir,
+          }).fileNames
+        ).toEqual(['libs/a/src/index.ts']);
       });
     });
 
