@@ -9,6 +9,7 @@ use std::rc::Rc;
 use napi::Either;
 use tokio::sync::{mpsc, oneshot, watch};
 
+use super::child::signal_code;
 use super::log_matcher::LogMatcher;
 use super::{CLOSE_AFTER_KILL, TaskLauncher};
 use crate::native::pseudo_terminal::process_killer::{
@@ -108,6 +109,15 @@ impl SpawnedTask {
         }
     }
 
+    /// A pty's chunk: a command header goes only to a JS handle
+    pub(super) fn pty_chunk(&self, text: &str, header: bool) {
+        if header {
+            self.forward(text, true);
+        } else {
+            self.tap(text);
+        }
+    }
+
     pub(in crate::native::tasks::orchestrator) fn has_js_handle(&self) -> bool {
         self.output_watch.borrow().is_some()
     }
@@ -127,7 +137,7 @@ impl SpawnedTask {
         Some((chunks, drained_tx))
     }
 
-    pub(super) fn forward(&self, text: &str, header: bool) {
+    fn forward(&self, text: &str, header: bool) {
         if !self.output_wanted.get() {
             return;
         }
@@ -164,14 +174,8 @@ impl SpawnedTask {
     ) -> &'static str {
         let sent = normalize_signal(signal).unwrap_or("SIGTERM");
         let code = match signal {
-            None => 143,
-            Some(Either::A(name)) => match name.as_str() {
-                "SIGHUP" => 129,
-                "SIGINT" => 130,
-                "SIGQUIT" => 131,
-                "SIGTERM" => 143,
-                _ => 128,
-            },
+            None => signal_code("SIGTERM"),
+            Some(Either::A(name)) => signal_code(name),
             Some(Either::B(_)) => 128,
         };
         self.kill.set(Some((sent, code)));

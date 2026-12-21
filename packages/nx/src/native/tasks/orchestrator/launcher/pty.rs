@@ -92,11 +92,7 @@ impl TaskLauncher {
         let code = loop {
             match rx.recv().await {
                 Some(PtyEvent::Chunk { text, header }) => {
-                    if header {
-                        handle.forward(&text, true);
-                    } else {
-                        handle.tap(&text);
-                    }
+                    handle.pty_chunk(&text, header);
                     // `writePrefixedLines`, as `runTask` writes a quiet pty's output
                     if let Some(prefixer) = prefixer {
                         self.emit(&text, false, Stream::Prefixed(prefixer), &mut String::new())
@@ -177,11 +173,7 @@ impl TaskLauncher {
                 event = rx.recv(), if code.is_none() => {
                     let exited = match event {
                         Some(PtyEvent::Chunk { text, header }) => {
-                            if header {
-                                handle.forward(&text, true);
-                            } else {
-                                handle.tap(&text);
-                            }
+                            handle.pty_chunk(&text, header);
                             output.push_str(&text);
                             last = text;
                             continue;

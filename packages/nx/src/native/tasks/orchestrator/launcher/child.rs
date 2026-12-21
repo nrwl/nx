@@ -58,14 +58,18 @@ pub(in crate::native::tasks::orchestrator) fn signal_to_code(status: &ExitStatus
 
 #[cfg(unix)]
 pub(in crate::native::tasks::orchestrator) fn signal_to_code(status: &ExitStatus) -> i32 {
-    if let Some(code) = status.code() {
-        return code;
-    }
-    match status.signal() {
-        Some(1) => 129,
-        Some(2) => 130,
-        Some(3) => 131,
-        Some(15) => 143,
+    status
+        .code()
+        .unwrap_or_else(|| signal_code(status.signal().map_or("null", signal_name)))
+}
+
+/// `signalToCode`
+pub(super) fn signal_code(signal: &str) -> i32 {
+    match signal {
+        "SIGHUP" => 129,
+        "SIGINT" => 130,
+        "SIGQUIT" => 131,
+        "SIGTERM" => 143,
         _ => 128,
     }
 }
@@ -370,5 +374,31 @@ impl TaskLauncher {
         }
         output.push_str(text);
         Ok(())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::ExitStatus;
+
+    use super::signal_to_code;
+
+    #[test]
+    fn a_child_ended_by_a_signal_gets_the_code_js_gives_it() {
+        for (wait_status, code) in [
+            (3 << 8, 3),
+            (1, 129),
+            (2, 130),
+            (3, 131),
+            (15, 143),
+            (9, 128),
+        ] {
+            assert_eq!(
+                signal_to_code(&ExitStatus::from_raw(wait_status)),
+                code,
+                "{wait_status}"
+            );
+        }
     }
 }

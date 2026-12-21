@@ -210,7 +210,7 @@ impl Drop for DoneReport {
     }
 }
 
-fn non_zero_warning(command: &str) -> String {
+pub(super) fn non_zero_warning(command: &str) -> String {
     format!("Warning: command \"{command}\" exited with non-zero status code")
 }
 

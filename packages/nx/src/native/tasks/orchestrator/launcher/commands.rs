@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use super::parallel::non_zero_warning;
 use super::{SpawnedTask, Stream, TaskLauncher};
 use crate::native::profiler;
 use crate::native::tasks::graph::TaskIdx;
@@ -86,8 +87,7 @@ impl TaskLauncher {
             };
             if code != 0 {
                 if !lone_pty {
-                    let warning =
-                        format!("Warning: command \"{command}\" exited with non-zero status code");
+                    let warning = non_zero_warning(command);
                     self.emit(&warning, true, quiet, &mut output).await?;
                 }
                 break;
