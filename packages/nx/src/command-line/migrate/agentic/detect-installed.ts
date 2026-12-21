@@ -6,7 +6,7 @@ import {
 import { access, constants } from 'fs/promises';
 import { delimiter, resolve } from 'path';
 import which from 'which';
-import { IS_WASM, killProcessTree } from '../../../native';
+import { killProcessTree } from '../../../utils/kill-process-tree';
 import { logger } from '../../../utils/logger';
 import { workspaceRoot } from '../../../utils/workspace-root';
 import { singleLine } from '../text';
@@ -303,12 +303,7 @@ function stopProbe(binary: string, child: ChildProcess | undefined): void {
     child.signalCode === null
   ) {
     try {
-      // The WASM build has no process-tree kill.
-      if (IS_WASM) {
-        child.kill('SIGKILL');
-      } else {
-        killProcessTree(child.pid, 'SIGKILL');
-      }
+      killProcessTree(child.pid, 'SIGKILL');
     } catch (e) {
       logger.verbose(
         `Agent detection: could not stop ${binary}: ${e instanceof Error ? e.message : String(e)}`
