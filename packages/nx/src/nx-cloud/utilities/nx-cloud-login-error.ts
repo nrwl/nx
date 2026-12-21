@@ -79,9 +79,6 @@ export function createNxCloudLoginRequiredError(
       '',
       `  npx nx@latest login ${nxCloudUrl}`,
       `  ${connectCommand}`,
-      '',
-      `No browser? Create a personal access token at ${nxCloudUrl}/profile/tokens, then run:`,
-      `  npx nx-cloud configure --personal-access-token=<PAT> --nx-cloud-url=${nxCloudUrl}`,
     ]
   );
 }

@@ -35,6 +35,7 @@ import {
 import {
   addConnectUrlToReadme,
   amendOrCommitReadme,
+  stripNxCloudMarkersFromReadme,
 } from './utils/template/update-readme';
 import { execAndWait } from './utils/child-process-utils';
 import {
@@ -277,6 +278,12 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
     delete process.env.NX_SKIP_FORMAT;
   }
 
+  const templateGetsNoConnectLink =
+    isTemplate && (!!nxCloudLoginRequired || nxCloud === 'skip');
+  if (templateGetsNoConnectLink) {
+    stripNxCloudMarkersFromReadme(directory);
+  }
+
   if (!skipFormatRequested && workspaceHasFormatter(directory)) {
     try {
       const pmc = getPackageManagerCommand(packageManager);
@@ -376,13 +383,6 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
 
   let nxCloudError: string | undefined;
   if (nxCloudLoginRequired) {
-    // Nothing was connected, so the README loses its connect markers as for
-    // a skipped connection, and the login steps print last.
-    const readmeUpdated = addConnectUrlToReadme(directory, undefined);
-    if (readmeUpdated && !skipGit && commit) {
-      const alreadyPushed = pushedToVcs === VcsPushStatus.PushedToVcs;
-      await amendOrCommitReadme(directory, alreadyPushed);
-    }
     const workspacePath = relative(process.cwd(), directory);
     nxCloudInfo = getNxCloudLoginRequiredInfo(
       nxCloudLoginRequired,
@@ -437,13 +437,6 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
       openCloudSetupUrl({ connectUrl, workspaceDirectory: directory });
     }
   } else if (isTemplate && nxCloud === 'skip') {
-    // Strip marker comments from README
-    const readmeUpdated = addConnectUrlToReadme(directory, undefined);
-    if (readmeUpdated && !skipGit && commit) {
-      const alreadyPushed = pushedToVcs === VcsPushStatus.PushedToVcs;
-      await amendOrCommitReadme(directory, alreadyPushed);
-    }
-
     nxCloudInfo = getSkippedNxCloudInfo();
   }
 

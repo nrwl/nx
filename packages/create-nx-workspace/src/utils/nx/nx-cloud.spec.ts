@@ -159,7 +159,7 @@ describe('Nx Cloud login required', () => {
       expect(bodyLines.join('\n')).not.toContain('NX_CLOUD_API=');
     });
 
-    it('should include the cd, login and personal access token steps', () => {
+    it('should include the cd and login steps, and no personal access token', () => {
       const { bodyLines } = getNxCloudLoginRequiredMessage(
         { nxCloudUrl: 'https://cloud.example.com', reason: 'login-required' },
         'myworkspace'
@@ -168,11 +168,9 @@ describe('Nx Cloud login required', () => {
       expect(bodyLines).toContain(
         '  npx nx@latest login https://cloud.example.com'
       );
-      expect(bodyLines.join('\n')).toContain(
-        'https://cloud.example.com/profile/tokens'
-      );
-      expect(bodyLines).toContain(
-        '  npx nx-cloud configure --personal-access-token=<PAT> --nx-cloud-url=https://cloud.example.com'
+      expect(bodyLines.at(-1)).toBe('  npx nx@latest connect');
+      expect(bodyLines.join('\n')).not.toMatch(
+        /personal access token|personal-access-token/i
       );
     });
 
