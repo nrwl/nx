@@ -47,11 +47,6 @@ export type TaskWithCachedResult = { task: Task; cachedResult: CachedResult };
 
 // This function is called once during tasks runner initialization. It checks if the db cache is enabled and logs a warning if it is not.
 export function dbCacheEnabled() {
-  // ...but if on wasm and the the db cache isnt supported we shouldn't warn
-  if (IS_WASM) {
-    return false;
-  }
-  // Below this point we are using the db cache.
   if (
     // The NX_REJECT_UNKNOWN_LOCAL_CACHE env var is not supported with the db cache.
     // If the user has tried to use it, we can point them to powerpack as it
@@ -79,20 +74,8 @@ export function getCache(options: DefaultTasksRunnerOptions): DbCache | Cache {
     : new Cache(options);
 }
 
-/**
- * Collects the batch worker logs written by `batchOutputPathForKey`.
- *
- * Guarded rather than called straight through: `cache.rs` is
- * `#[cfg(not(target_arch = "wasm32"))]`, so this export does not exist in the
- * WASM binding and calling it there is a `TypeError`. Every other native cache
- * entry point is kept off that path by `dbCacheEnabled()`; this one is a free
- * function, so it needs its own guard. The logs are collected on the next
- * non-WASM run.
- */
+/** Collects the batch worker logs written by `batchOutputPathForKey`. */
 export function sweepBatchOutputs(): void {
-  if (IS_WASM) {
-    return;
-  }
   nativeSweepBatchOutputs(cacheDir);
 }
 

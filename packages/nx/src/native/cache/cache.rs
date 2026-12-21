@@ -1029,6 +1029,10 @@ pub fn resolve_max_cache_size(
 /// tasks, and those stall while disk images attach or detach.
 #[napi]
 fn get_default_max_cache_size(cache_path: PathBuf) -> i64 {
+    // WASI cannot ask a filesystem for its size.
+    #[cfg(target_arch = "wasm32")]
+    let _ = cache_path;
+    #[cfg(not(target_arch = "wasm32"))]
     for directory in cache_path.ancestors() {
         match fs4::total_space(directory) {
             Ok(total) => return (total as f64 * 0.1) as i64,

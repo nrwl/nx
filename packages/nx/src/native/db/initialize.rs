@@ -6,7 +6,9 @@ use crate::native::tasks::task_history::SCHEMA as TASK_HISTORY_SCHEMA;
 use crate::native::tasks::task_invocation_tracker::SCHEMA as TASK_INVOCATIONS_SCHEMA;
 use rusqlite::vtab::array;
 use rusqlite::{Connection, OpenFlags};
-use std::fs::{File, remove_file, write};
+#[cfg(not(target_arch = "wasm32"))]
+use std::fs::File;
+use std::fs::{remove_file, write};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use tracing::{debug, trace};
@@ -128,10 +130,43 @@ fn create_db_error(operation: &str, error: anyhow::Error) -> anyhow::Error {
     )
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn unlock_file(lock_file: &File) {
     fs4::fs_std::FileExt::unlock(lock_file).ok();
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(super) fn unlock_file(lock_dir: &Path) {
+    std::fs::remove_dir(lock_dir).ok();
+}
+
+/// WASI has no flock; `mkdir` is atomic, but a killed holder leaves the
+/// directory behind, so one older than any setup could take is taken over.
+#[cfg(target_arch = "wasm32")]
+pub(super) fn create_lock_file(db_path: &Path) -> anyhow::Result<PathBuf> {
+    const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+    let lock_dir = db_path.with_extension("lock.d");
+    loop {
+        match std::fs::create_dir(&lock_dir) {
+            Ok(()) => return Ok(lock_dir),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                let stale = std::fs::metadata(&lock_dir)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age > STALE_AFTER);
+                if stale {
+                    std::fs::remove_dir(&lock_dir).ok();
+                } else {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+            }
+            Err(e) => return Err(create_io_error("create lock directory", &lock_dir, e)),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn create_lock_file(db_path: &Path) -> anyhow::Result<File> {
     let lock_file_path = db_path.with_extension("lock");
     trace!("Creating lock file at {:?}", lock_file_path);
@@ -323,6 +358,10 @@ fn set_journal_mode(
 }
 
 fn is_known_incompatible_environment() -> bool {
+    // WASI has no shared memory for WAL's index.
+    if cfg!(target_arch = "wasm32") {
+        return true;
+    }
     #[cfg(target_os = "linux")]
     {
         if is_wsl1() {

@@ -8,9 +8,9 @@ use crate::native::{db::connection::NxDbConnection, hasher::hash};
 use napi::bindgen_prelude::External;
 use std::collections::HashMap;
 use std::fs::{create_dir_all, read_dir, remove_file};
+use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::{mem, process};
 use tracing::{trace, trace_span};
 
 type Connections = HashMap<(PathBuf, Option<String>), Arc<Mutex<NxDbConnection>>>;
@@ -73,10 +73,22 @@ fn open_nx_db(
         db_file_name = hash(b"machine");
     }
 
+    // WASI SQLite locks with dotfiles, which native SQLite's fcntl locks don't see.
+    #[cfg(target_arch = "wasm32")]
+    db_file_name.push_str("-wasm");
+
     let db_path = cache_dir.join(format!("{}-v{}.db", db_file_name, initialize::DB_VERSION));
     create_dir_all(cache_dir)?;
 
-    trace_span!("process", id = process::id()).in_scope(|| {
+    // rusqlite skips its check for single-threaded SQLite on wasm32.
+    #[cfg(target_arch = "wasm32")]
+    if unsafe { rusqlite::ffi::sqlite3_threadsafe() } == 0 {
+        anyhow::bail!(
+            "This WASM build of Nx has single-threaded SQLite. Build it with scripts/with-wasi-sdk.sh."
+        );
+    }
+
+    trace_span!("process", id = crate::native::utils::process_id()).in_scope(|| {
         trace!("Creating connection to {:?}", db_path);
         let lock_file = initialize::create_lock_file(&db_path)?;
 

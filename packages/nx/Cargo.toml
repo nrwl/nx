@@ -55,6 +55,7 @@ regex-automata = "0.4"
 regex = "1.9.1"
 rayon = "1.7.0"
 rkyv = { version = "0.7", features = ["validation"] }
+rusqlite = { version = "0.44", features = ["bundled", "array", "vtab"] }
 swc_common = "26.0.0"
 swc_ecma_lexer = "44.0.2"
 swc_ecma_ast = "29.0.2"
@@ -154,7 +155,6 @@ rustls = { version = "0.23", default-features = false, features = [
   "ring",
   "std",
 ] }
-rusqlite = { version = "0.44", features = ["bundled", "array", "vtab"] }
 notify = "=9.0.0-rc.5"
 machine-uid = "0.5.2"
 interprocess = { version = "=2.2.3", features = ["tokio"] }
