@@ -735,3 +735,84 @@ fn cleanup_kills_a_batch_worker_that_outlives_its_results() {
         until(|| o.launcher.batch_pids().is_empty()).await;
     });
 }
+
+/// What a batch rendered: `{ fold }` or `{ print }`, in order
+fn renders(host: &FakeHost) -> Vec<Value> {
+    assert!(calls_of(host, "writeTaskOutput").is_empty());
+    host.calls
+        .borrow()
+        .iter()
+        .filter_map(|(kind, payload)| match kind.as_str() {
+            "batchFold" => Some(json!({ "fold": payload })),
+            "printTaskTerminalOutput" => Some(json!({ "print": payload })),
+            _ => None,
+        })
+        .collect()
+}
+
+fn grouped_batch(tasks: &[(&str, &[&str])]) -> (Rc<FakeHost>, Rc<Orchestrator>) {
+    let host = FakeHost {
+        configure: Some(|c| c.group_batch_output = true),
+        ..Default::default()
+    };
+    orchestrator(host, Arc::default(), false, false, tasks, 1, false)
+}
+
+const REPORTS: &str = r#"
+    read -r line <&3
+    case "$line" in '{"type":0'*) ;; *) exit 9 ;; esac
+    echo out; echo err >&2
+    echo '{"type":1,"task":"a","result":{"success":true}}' >&3
+    echo '{"custom":1}' >&3
+    echo '{"cmd":"NODE_HANDLE_ACK"}' >&3
+    echo '{"type":2,"results":{"a":{"success":true}}}' >&3
+    cat <&3 >/dev/null
+    echo after
+"#;
+
+#[test]
+fn a_batch_worker_reports_over_its_channel_and_its_output_is_captured() {
+    let dir = assert_fs::TempDir::new().unwrap();
+    let capture = dir.path().join("batchOutputs/exec-1.log");
+    let (host, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE)],
+        1,
+        false,
+    );
+    block_on(async {
+        let end = o
+            .fork_batch_worker(&batch_of(&[0]), worker(REPORTS, Some(&capture)))
+            .await;
+        assert_eq!(end.error, None);
+        assert_eq!(
+            end.message.as_deref(),
+            Some(r#"{"type":2,"results":{"a":{"success":true}}}"#)
+        );
+        assert_eq!(end.captured_output_path.as_deref(), capture.to_str());
+        // Disconnected, the worker ends, and is reaped
+        until(|| o.launcher.batch_pids().is_empty()).await;
+        // The watcher read its pipes to the end
+        until(|| Rc::strong_count(&o) == 1).await;
+    });
+    let captured = std::fs::read_to_string(&capture).unwrap();
+    assert!(
+        captured.contains("out\n") && captured.contains("err\n"),
+        "{captured}"
+    );
+    // Dropped once the results are in
+    assert!(!captured.contains("after"), "{captured}");
+    assert_eq!(
+        calls_of(&host, "setTaskStatuses"),
+        [json!({ "statuses": [{ "taskId": "a", "status": "success", "display": null }] })]
+    );
+    assert_eq!(
+        calls_of(&host, "sendToParent"),
+        [json!({ "message": r#"{"custom":1}"# })]
+    );
+    assert!(calls_of(&host, "writeTaskOutput").is_empty());
+    assert!(o.config.live_pids.lock().unwrap().is_empty());
+}

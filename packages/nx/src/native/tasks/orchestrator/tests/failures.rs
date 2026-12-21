@@ -273,3 +273,87 @@ fn a_run_stopped_during_a_js_call_starts_nothing_more() {
         );
     });
 }
+
+#[test]
+fn a_shared_task_s_panic_comes_before_its_awaiters() {
+    let (_, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE)],
+        1,
+        false,
+    );
+    block_on(async {
+        let shared = o.background.shared(async { panic!("boom") });
+        o.background.spawn(shared.clone());
+        o.background.spawn(shared);
+        tokio::time::timeout(Duration::from_secs(5), o.stopped())
+            .await
+            .unwrap();
+        o.background.reap();
+    });
+    assert_eq!(o.background.panic().as_deref(), Some("boom"));
+}
+
+#[test]
+fn a_job_reports_the_panic_of_a_task_it_awaited() {
+    let (_, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE)],
+        1,
+        false,
+    );
+    let message = block_on(async {
+        let shared = o.background.shared(async { panic!("boom") });
+        let awaited = tokio::task::spawn_local(shared).await.unwrap_err();
+        o.background
+            .job_panicked(super::super::panic_message(&*awaited.into_panic()))
+    });
+    assert_eq!(message, "boom");
+    assert_eq!(o.background.panic().as_deref(), Some("boom"));
+    assert!(o.stop_requested());
+}
+
+#[test]
+fn a_job_s_own_panic_is_recorded() {
+    let (_, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE)],
+        1,
+        false,
+    );
+    assert_eq!(o.background.job_panicked("in the job".into()), "in the job");
+    assert_eq!(o.background.panic().as_deref(), Some("in the job"));
+    assert!(o.stop_requested());
+    // A later job reports its own panic; `run()` keeps the first
+    assert_eq!(o.background.job_panicked("in another".into()), "in another");
+    assert_eq!(o.background.panic().as_deref(), Some("in the job"));
+}
+
+#[test]
+fn a_panic_outside_a_run_requests_a_stop() {
+    let (_, o) = orchestrator(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("a", NONE)],
+        1,
+        false,
+    );
+    block_on(async {
+        o.background.spawn(async { panic!("after the run") });
+        tokio::time::timeout(Duration::from_secs(5), o.stopped())
+            .await
+            .unwrap();
+    });
+    assert_eq!(o.background.panic().as_deref(), Some("after the run"));
+}
