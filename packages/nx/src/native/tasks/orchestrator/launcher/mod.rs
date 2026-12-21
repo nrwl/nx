@@ -24,31 +24,23 @@ use super::command_planning::JsError;
 use super::command_planning::{CommandsPlan, TaskPlan};
 use super::host::{ForkJson, Host, HostCalls, RunOutcome};
 use super::life_cycle::CompositeLifeCycle;
-use super::output::output_style::Prefixer;
 use super::task_env::{ProcessEnv, TaskEnvs};
 use crate::native::project_graph::types::ProjectGraph;
 use crate::native::tasks::graph::{IndexedTaskGraph, PerTask, TaskIdx};
 use nx_dotenv::DotEnvFiles;
 
-mod batch_worker;
-pub use batch_worker::BatchWorker;
-mod child;
-mod commands;
-mod fork;
 mod log_matcher;
-mod parallel;
 mod planning;
-mod pty;
 pub(in crate::native::tasks::orchestrator) mod readiness;
-mod spawned_task;
+mod running_tasks;
 use planning::SharedJson;
 #[cfg(test)]
 pub(in crate::native::tasks::orchestrator) use planning::UNPARSED_NOT_SPREAD;
 pub(in crate::native::tasks::orchestrator) use planning::{
     PlanSources, cannot_run_message, logged_command, printable_command,
 };
-use spawned_task::Ended;
-pub(in crate::native::tasks::orchestrator) use spawned_task::{Forwarded, SpawnedTask};
+pub use running_tasks::{BatchWorker, RunningTasks};
+pub(in crate::native::tasks::orchestrator) use running_tasks::{JsHandle, SpawnedTask};
 
 /// As `whenStdioClosed`: a descendant can hold the pipes open
 pub(in crate::native::tasks::orchestrator) const DRAIN_AFTER_EXIT: Duration =
@@ -56,39 +48,6 @@ pub(in crate::native::tasks::orchestrator) const DRAIN_AFTER_EXIT: Duration =
 /// Matches `RunningNodeProcess.kill`'s wait for the streams to close
 pub(in crate::native::tasks::orchestrator) const CLOSE_AFTER_KILL: Duration =
     Duration::from_secs(1);
-
-/// How a child's output reaches the terminal as it comes
-#[derive(Clone, Copy)]
-enum Stream<'a> {
-    Off,
-    Raw,
-    /// `addPrefixTransformer()`: non-empty lines only
-    #[cfg_attr(not(unix), allow(dead_code))]
-    Lines,
-    /// `NX_PREFIX_OUTPUT`: non-empty lines after the project's name
-    #[cfg_attr(not(unix), allow(dead_code))]
-    Prefixed(&'a Rc<Prefixer>),
-}
-
-impl Stream<'_> {
-    fn of(stream_output: bool) -> Self {
-        if stream_output {
-            Stream::Raw
-        } else {
-            Stream::Off
-        }
-    }
-
-    /// For a reader that outlives the borrow: the prefixer, or the stream
-    fn detach(self) -> (Option<Rc<Prefixer>>, Stream<'static>) {
-        match self {
-            Stream::Off => (None, Stream::Off),
-            Stream::Raw => (None, Stream::Raw),
-            Stream::Lines => (None, Stream::Lines),
-            Stream::Prefixed(prefixer) => (Some(Rc::clone(prefixer)), Stream::Off),
-        }
-    }
-}
 
 /// Pids of the children running, for a synchronous kill on process exit, and
 /// whether each is a fork or batch worker, which `dispose` kills too
@@ -405,66 +364,6 @@ impl TaskLauncher {
             handle,
         } = launch;
         self.run_spawned(task, plan, is_last_task, handle).await
-    }
-
-    async fn run_spawned(
-        self: &Rc<Self>,
-        task: TaskIdx,
-        plan: TaskPlan,
-        is_last_task: bool,
-        handle: Rc<SpawnedTask>,
-    ) -> anyhow::Result<RunOutcome> {
-        let _ended = Ended(&handle);
-        let outcome = match &plan {
-            // `runCommands`' `NoopChildProcess`, which `runTask` gives a pane
-            TaskPlan::Commands(plan) if plan.commands.is_empty() => {
-                if let Some(tui) = &self.config.tui {
-                    tui.register_running_plain_task(self.id(task));
-                }
-                Ok(RunOutcome {
-                    code: 0,
-                    terminal_output: String::new(),
-                })
-            }
-            TaskPlan::Commands(plan) => {
-                let pty = uses_pty(
-                    self.config.pty_supported,
-                    self.config.tui_enabled,
-                    is_last_task,
-                    plan,
-                    self.graph[task].is_continuous(),
-                );
-                if plan.parallel && !pty {
-                    debug_assert!(plan.env_error.is_none(), "`throw_env_error` throws it");
-                    self.run_parallel(task, plan, &handle).await
-                } else {
-                    self.run_commands(task, plan, pty, &handle).await
-                }
-            }
-            TaskPlan::Fork(plan) => self.run_fork(task, plan, &handle).await,
-            TaskPlan::Noop => Ok(RunOutcome {
-                code: 0,
-                terminal_output: String::new(),
-            }),
-            TaskPlan::Thrown { error, cause, .. } => {
-                if let Some(cause) = cause
-                    && self.config.process_env.is("NX_VERBOSE_LOGGING", "true")
-                {
-                    tracing::error!("{}", cause.message);
-                }
-                tracing::error!("{}", error.message);
-                Ok(RunOutcome {
-                    code: 1,
-                    terminal_output: error.message.clone(),
-                })
-            }
-        };
-        // A `readyWhen` match ends the run with commands still running, which
-        // a kill still reaches, as in `ParallelRunningTasks`
-        if !handle.commands_left() {
-            self.spawned.borrow_mut().remove(&task);
-        }
-        outcome
     }
 }
 

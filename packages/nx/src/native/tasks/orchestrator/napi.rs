@@ -34,7 +34,8 @@ use crate::native::ultracache::UltracacheConfigurations;
 use crate::native::utils::socket_path::forked_process_socket_path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::host::{Host, JsHandle, OrchestratorTaskResult, StatusUpdate};
+use super::host::{Host, OrchestratorTaskResult, StatusUpdate};
+use super::launcher::JsHandle;
 use super::launcher::readiness::ready_when::{self, ReadyWhen, ReadyWhenConfig};
 use super::life_cycle::{HostLifeCycle, LifeCycle};
 use super::output::dynamic::{DynamicOutput, DynamicOutputOptions, DynamicTask};

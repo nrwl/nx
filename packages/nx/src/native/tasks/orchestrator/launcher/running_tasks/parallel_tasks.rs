@@ -10,7 +10,7 @@ use std::rc::Rc;
 use napi::Either;
 use tokio::sync::mpsc;
 
-use super::log_matcher::LogMatcher;
+use super::super::log_matcher::LogMatcher;
 use crate::native::pseudo_terminal::process_killer::kill_process_tree_graceful;
 
 use super::{CommandsPlan, SpawnedTask, Stream, TaskLauncher};

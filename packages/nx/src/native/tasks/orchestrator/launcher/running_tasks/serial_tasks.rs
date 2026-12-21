@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use super::parallel::non_zero_warning;
+use super::parallel_tasks::non_zero_warning;
 use super::{SpawnedTask, Stream, TaskLauncher};
 use crate::native::profiler;
 use crate::native::tasks::graph::TaskIdx;

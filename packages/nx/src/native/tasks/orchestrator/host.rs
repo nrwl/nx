@@ -41,14 +41,6 @@ pub trait Host {
     ) -> LocalBoxFuture<'a, anyhow::Result<()>>;
 }
 
-/// The `RunningTask` a caller of `startContinuousTask` keeps: each call
-/// resolves once the handle has heard it
-pub trait JsHandle {
-    fn output(&self, output: &str, is_command_header: bool) -> LocalBoxFuture<'_, ()>;
-    /// After its output
-    fn exit(&self, code: i32, terminal_output: &str) -> LocalBoxFuture<'_, ()>;
-}
-
 impl StatusUpdate {
     /// The TUI's status, as JS's `parseTaskStatus` reads the run status
     pub fn shown(&self) -> Option<TuiTaskStatus> {

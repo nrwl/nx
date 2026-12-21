@@ -20,7 +20,6 @@ pub mod output;
 mod processing;
 mod readiness_tracker;
 mod run_steps;
-mod running_tasks;
 mod runs;
 mod schedule_oracle;
 mod state;
@@ -48,7 +47,7 @@ use crate::native::metrics::collector::TaskProcessRegistrar;
 use crate::native::project_graph::types::ProjectGraph;
 use crate::native::project_graph::utils::count_dependents;
 pub use crate::native::tasks::batch_graph::BatchGraph;
-use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
+use crate::native::tasks::running_tasks_service::TaskReadiness;
 use crate::native::tasks::task_history::NxTaskHistory;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate};
@@ -75,14 +74,13 @@ pub use launcher::readiness::{
     LaunchCheck, ProbeVerdict, ProducerReadyWhen, ProducerWait, ReadyWait, ReadyWhenInputs,
     SharedCheck,
 };
-pub use launcher::{BatchWorker, LivePids, kill_live_pids};
+pub use launcher::{BatchWorker, LivePids, RunningTasks, kill_live_pids};
 use launcher::{LaunchConfig, PlanSources, TaskLauncher, printable_command};
 use life_cycle::{CompositeLifeCycle, JsEnd, LifeCycle, Printed, TasksEnded};
 pub use orchestrator::*;
 use output::paint;
 use processing::TaskProcessor;
 use readiness_tracker::{ReadinessConfig, ReadinessTracker};
-pub use running_tasks::RunningTasks;
 use runs::{ContinuousEntry, ReadinessError, StopReason, TaskRuns};
 pub use schedule_oracle::StaticOracle;
 pub use state::*;

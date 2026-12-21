@@ -13,7 +13,7 @@ use napi::Either;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::oneshot;
 
-use super::parallel::ParallelChild;
+use super::parallel_tasks::ParallelChild;
 use super::{DRAIN_AFTER_EXIT, SpawnedTask, Stream, TaskLauncher};
 use crate::native::pseudo_terminal::process_killer::kill_process_tree_graceful;
 use crate::native::pseudo_terminal::utf8_carry::Utf8Carry;

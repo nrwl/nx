@@ -12,11 +12,11 @@ use tokio::sync::oneshot;
 
 use crate::native::profiler;
 
-use super::super::host::{BatchEnd, BatchFork, EdgePayload, ForkJson};
 use super::child::{Pipe, signal_to_code};
 use super::{DRAIN_AFTER_EXIT, TaskLauncher};
 use crate::native::tasks::batch_graph::BatchGraph;
 use crate::native::tasks::graph::{IndexedTaskGraph, TaskIdx};
+use crate::native::tasks::orchestrator::host::{BatchEnd, BatchFork, EdgePayload, ForkJson};
 use crate::native::tasks::types::TaskGraphEdge;
 use nx_child_process::node_fork::{self, NodeChild};
 use nx_child_process::plain_child;

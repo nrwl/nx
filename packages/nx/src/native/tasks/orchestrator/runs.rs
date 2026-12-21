@@ -1,7 +1,7 @@
 //! Where each task is in its run, one record per task
 
 use super::*;
-use host::JsHandle;
+use launcher::JsHandle;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 

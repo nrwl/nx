@@ -11,13 +11,12 @@ use futures::FutureExt;
 
 use crate::native::tasks::running_tasks_service::TaskReadiness;
 
-use super::host::{JsHandle, TaskResult, TaskStatus, TuiTaskStatus};
+use super::host::{TaskResult, TaskStatus, TuiTaskStatus};
 use super::launcher::readiness::ready_when::NormalizedReadyWhen;
 use super::launcher::readiness::{Prepared, ProbeVerdict, ReadyWait};
-use super::launcher::{Forwarded, PreparedLaunch, SpawnedTask};
+use super::launcher::{JsHandle, PreparedLaunch, SpawnedTask};
 use super::runs::{ContinuousEntry, ExitState, Flag, ReadinessError, StopReason, TaskRuns};
 use crate::native::tasks::graph::{EdgeKind, TaskIdx};
-use napi::Either;
 
 use super::launcher::logged_command;
 use super::{Orchestrator, SharedUnit, logger_warn};
@@ -33,7 +32,7 @@ pub(super) struct ContinuousTasks {
     tasks_started: Cell<usize>,
     seq: Cell<usize>,
     /// Shared tasks' watches, and the exits they handle
-    shared_watches: RefCell<Vec<tokio::sync::oneshot::Receiver<()>>>,
+    pub(super) shared_watches: RefCell<Vec<tokio::sync::oneshot::Receiver<()>>>,
 }
 
 impl ContinuousTasks {
@@ -145,7 +144,7 @@ impl ContinuousTasks {
         });
     }
 
-    async fn exit_and_commands_handled(&self, task: TaskIdx) {
+    pub(super) async fn exit_and_commands_handled(&self, task: TaskIdx) {
         self.wait_exit_handled(task).await;
         self.runs.wait_until(task, |r| r.commands_left == 0).await;
     }
@@ -187,7 +186,7 @@ impl ContinuousTasks {
             .collect()
     }
 
-    fn add_js_handle(&self, task: TaskIdx, js_handle: Rc<dyn JsHandle>) {
+    pub(super) fn add_js_handle(&self, task: TaskIdx, js_handle: Rc<dyn JsHandle>) {
         self.runs.write(task, |r| r.js_handle = Some(js_handle));
     }
 
@@ -200,11 +199,11 @@ impl ContinuousTasks {
         self.runs.raise(task, |r| &mut r.commands_left)
     }
 
-    fn add_shared(&self, task: TaskIdx, detached: Rc<Cell<bool>>) {
+    pub(super) fn add_shared(&self, task: TaskIdx, detached: Rc<Cell<bool>>) {
         self.runs.write(task, |r| r.shared = Some(detached));
     }
 
-    fn remove_shared(&self, task: TaskIdx) -> Option<Rc<Cell<bool>>> {
+    pub(super) fn remove_shared(&self, task: TaskIdx) -> Option<Rc<Cell<bool>>> {
         self.runs.write(task, |r| r.shared.take())
     }
 }
@@ -763,155 +762,6 @@ impl Orchestrator {
             self.background.spawn(async move {
                 let _ = this.kill(t).await;
             });
-        }
-    }
-
-    // endregion
-
-    // region output and shared tasks
-
-    /// The output of a task a JS handle stands for, in order, while JS wants it
-    pub(super) fn watch_continuous_output(
-        self: &Rc<Self>,
-        task: TaskIdx,
-        js_handle: Rc<dyn JsHandle>,
-    ) {
-        let watch = self.launcher.spawned(task).and_then(|h| h.watch_output());
-        let Some((mut chunks, drained_tx)) = watch else {
-            return;
-        };
-        self.continuous.add_js_handle(task, Rc::clone(&js_handle));
-        self.background.spawn(async move {
-            while let Some(forwarded) = chunks.recv().await {
-                match forwarded {
-                    Forwarded::Chunk(output, header) => {
-                        js_handle.output(&output, header).await;
-                    }
-                    Forwarded::Flush(flushed) => {
-                        let _ = flushed.send(());
-                    }
-                }
-            }
-            let _ = drained_tx.send(());
-        });
-    }
-
-    /// Whether a JS handle reads its task's output: JS stops it once nothing
-    /// subscribed in the turn the handle was returned
-    pub fn want_continuous_output(&self, task: TaskIdx, wanted: bool) {
-        if let Some(handle) = self.launcher.spawned(task) {
-            handle.output_wanted.set(wanted);
-        }
-    }
-
-    /// A JS handle's `kill`, for a continuous task this thread runs or watches
-    pub async fn kill_continuous_task(
-        self: &Rc<Self>,
-        task: TaskIdx,
-        signal: Option<&Either<String, i32>>,
-    ) {
-        if !self.launcher.kill_spawned(task, signal).await {
-            self.detach_shared_task(task);
-        }
-    }
-
-    /// Resolves once the exit of a continuous task this thread started or
-    /// watches is handled, and no command it left runs
-    pub async fn continuous_task_exit_handled(&self, task: TaskIdx) {
-        self.continuous.exit_and_commands_handled(task).await;
-    }
-
-    /// `SharedRunningTask`: it exits once its row is gone, or once detached
-    async fn watch_shared_task(self: &Rc<Self>, task: TaskIdx) -> anyhow::Result<()> {
-        let id = self.id(task);
-        tracing::info!("Waiting for {id} in another nx process");
-        let detached = Rc::new(Cell::new(false));
-        self.continuous.add_shared(task, Rc::clone(&detached));
-        let this = Rc::clone(self);
-        let watch = self.background.spawn(async move {
-            let mut warned = false;
-            loop {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                if detached.get() {
-                    return;
-                }
-                match this.running_elsewhere(&id) {
-                    Ok(true) => {}
-                    Ok(false) => break,
-                    // Kept polling, so a busy database recovers
-                    Err(e) if !warned => {
-                        warned = true;
-                        tracing::debug!("Failed to watch {id}: {e:#}");
-                    }
-                    Err(_) => {}
-                }
-            }
-            this.continuous.remove_shared(task);
-            this.shared_task_exited(task).await;
-        });
-        self.continuous.shared_watches.borrow_mut().push(watch);
-        Ok(())
-    }
-
-    /// `SharedRunningTask.kill`: the owner keeps running it. Its exit is
-    /// handled after this returns, as JS's exit callbacks are.
-    pub(super) fn detach_shared_task(self: &Rc<Self>, task: TaskIdx) -> bool {
-        let Some(detached) = self.continuous.remove_shared(task) else {
-            return false;
-        };
-        detached.set(true);
-        let this = Rc::clone(self);
-        let exited = self
-            .background
-            .spawn(async move { this.shared_task_exited(task).await });
-        self.continuous.shared_watches.borrow_mut().push(exited);
-        true
-    }
-
-    /// Once no shared task is watched, and each one's exit is handled. JS's
-    /// `onExit` outlives `dispose()`, so the caller still hears it end.
-    pub async fn shared_tasks_ended(&self) {
-        loop {
-            let watches = std::mem::take(&mut *self.continuous.shared_watches.borrow_mut());
-            if watches.is_empty() {
-                return;
-            }
-            for watch in watches {
-                let _ = watch.await;
-            }
-        }
-    }
-
-    async fn shared_task_exited(self: &Rc<Self>, task: TaskIdx) {
-        if let Err(e) = self.handle_continuous_task_exit(task, 0).await {
-            tracing::debug!("Failed to handle the exit of {}: {e:#}", self.id(task));
-        }
-    }
-
-    // endregion
-
-    // region running tasks, untouched without a service
-
-    fn running_elsewhere(&self, id: &str) -> anyhow::Result<bool> {
-        let Some(running_tasks) = &self.running_tasks else {
-            return Ok(false);
-        };
-        Ok(!running_tasks.running(&[id.to_string()])?.is_empty())
-    }
-
-    fn claim_running(&self, id: &str) -> anyhow::Result<()> {
-        self.running_tasks
-            .as_ref()
-            .map_or(Ok(()), |running_tasks| running_tasks.claim(id))
-    }
-
-    fn release_running(&self, id: &str) {
-        if let Some(Err(e)) = self
-            .running_tasks
-            .as_ref()
-            .map(|running_tasks| running_tasks.release(id))
-        {
-            tracing::debug!("Failed to release {id}: {e:#}");
         }
     }
 

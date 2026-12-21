@@ -9,8 +9,8 @@ use std::rc::Rc;
 use napi::Either;
 use tokio::sync::{mpsc, oneshot, watch};
 
+use super::super::log_matcher::LogMatcher;
 use super::child::signal_code;
-use super::log_matcher::LogMatcher;
 use super::{CLOSE_AFTER_KILL, TaskLauncher};
 use crate::native::pseudo_terminal::process_killer::{
     kill_process_tree_graceful, normalize_signal,
@@ -247,7 +247,10 @@ impl TaskLauncher {
     }
 
     /// The handle a kill finds a task's processes by, from before they start
-    pub(super) fn spawned_handle(&self, task: TaskIdx) -> Rc<SpawnedTask> {
+    pub(in crate::native::tasks::orchestrator::launcher) fn spawned_handle(
+        &self,
+        task: TaskIdx,
+    ) -> Rc<SpawnedTask> {
         let handle = Rc::new(SpawnedTask {
             pids: RefCell::default(),
             watched: watch::Sender::new(0),

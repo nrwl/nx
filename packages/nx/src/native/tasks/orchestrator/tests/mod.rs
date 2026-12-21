@@ -10,10 +10,8 @@ use futures::{FutureExt, TryFutureExt};
 use serde_json::{Value, json};
 
 use super::command_planning::{ForkPlan, TaskPlan};
-use super::host::{
-    BatchEnd, BatchFork, Host, HostCalls, JsHandle, StatusUpdate, TaskResult, TaskStatus,
-};
-use super::launcher::cannot_run_message;
+use super::host::{BatchEnd, BatchFork, Host, HostCalls, StatusUpdate, TaskResult, TaskStatus};
+use super::launcher::{JsHandle, cannot_run_message};
 use super::life_cycle::{Hook, HostLifeCycle, LifeCycle, Printed, TasksEnded, heard};
 use super::output::{Entry, test_colors};
 use super::{
