@@ -74,6 +74,44 @@ describe('update-project-next-version migration', () => {
     );
   });
 
+  it.each([
+    '>=15.0.0',
+    '^15.0.0 || ^16.0.0',
+    '^14.0.0 || ^15.0.0',
+    '>=16.0.0',
+    '*',
+  ])(
+    'should leave %s unchanged and report it, since it spans majors',
+    async (version) => {
+      writeNextVersion('apps/app1/package.json', version);
+      const originalContent = tree.read('apps/app1/package.json', 'utf-8');
+
+      const result = await update(tree);
+
+      expect(tree.read('apps/app1/package.json', 'utf-8')).toEqual(
+        originalContent
+      );
+      expect(result?.nextSteps).toEqual([
+        expect.stringContaining('spans more than one major version'),
+      ]);
+      expect(result?.nextSteps[0]).toContain('apps/app1/package.json');
+      expect(result?.agentContext).toEqual(result?.nextSteps);
+    }
+  );
+
+  it.each(['>=16.5.2', '^16.5.2 || ^17.0.0', '>=17.0.0'])(
+    'should not report %s, which spans majors but allows no unpatched release',
+    async (version) => {
+      writeNextVersion('apps/app1/package.json', version);
+      const originalContent = tree.read('apps/app1/package.json', 'utf-8');
+
+      expect(await update(tree)).toBeUndefined();
+      expect(tree.read('apps/app1/package.json', 'utf-8')).toEqual(
+        originalContent
+      );
+    }
+  );
+
   it('should leave the root package.json unchanged', async () => {
     writeNextVersion('package.json', '~16.4.1');
 
@@ -112,9 +150,24 @@ describe('update-project-next-version migration', () => {
     const afterFirstRun = tree.read('apps/app1/package.json', 'utf-8');
     expect(afterFirstRun).not.toBeNull();
 
-    await update(tree);
+    expect(await update(tree)).toBeUndefined();
 
     expect(tree.read('apps/app1/package.json', 'utf-8')).toEqual(afterFirstRun);
+  });
+
+  it('should list the updated files and ask for an install', async () => {
+    writeNextVersion('apps/app1/package.json', '~16.4.1');
+    writeNextVersion('apps/app2/package.json', '~15.5.28');
+    writeNextVersion('apps/app3/package.json', '~16.5.2');
+
+    const result = await update(tree);
+
+    expect(result?.nextSteps).toMatchInlineSnapshot(`
+      [
+        "Updated "next" in these package.json files. Run your package manager's install command so the lock file and node_modules pick up the patched release: apps/app1/package.json, apps/app2/package.json",
+      ]
+    `);
+    expect(result?.agentContext).toEqual(result?.nextSteps);
   });
 
   it('should skip and report a package.json it cannot parse', async () => {
@@ -126,16 +179,15 @@ describe('update-project-next-version migration', () => {
     expect(readJson(tree, 'apps/app1/package.json').dependencies.next).toBe(
       '~16.5.2'
     );
-    expect(result.nextSteps).toContainEqual(
-      expect.stringContaining('apps/broken/package.json')
+    expect(result?.nextSteps).toContainEqual(
+      expect.stringContaining('Could not parse')
     );
-    expect(result.agentContext).toContainEqual(
-      expect.stringContaining('apps/broken/package.json')
-    );
+    expect(result?.nextSteps.at(-1)).toContain('apps/broken/package.json');
+    expect(result?.agentContext).toEqual(result?.nextSteps);
   });
 
-  it('should return nothing when every file parses', async () => {
-    writeNextVersion('apps/app1/package.json', '~16.4.1');
+  it('should return nothing when no file needs attention', async () => {
+    writeNextVersion('apps/app1/package.json', '~16.5.2');
 
     expect(await update(tree)).toBeUndefined();
   });
