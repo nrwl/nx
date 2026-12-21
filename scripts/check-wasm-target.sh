@@ -5,8 +5,6 @@ set -euo pipefail
 
 TARGET=wasm32-wasip1-threads
 
-rustup target add "$TARGET"
-
 # napi-build reads this; nothing is linked, but the build script still resolves it.
 export EMNAPI_LINK_DIR="$PWD/node_modules/emnapi/lib/wasm32-wasi-threads"
 
