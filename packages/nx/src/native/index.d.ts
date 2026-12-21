@@ -524,8 +524,8 @@ export declare class TaskOrchestrator {
   killSpawnedProcesses(): void
   /**
    * Kills the forks and batch workers still running, as JS's `dispose`
-   * does, and ends the orchestrator thread once no shared task is watched;
-   * calls still in flight then are cancelled and reject
+   * does, and ends the orchestrator thread once no shared task is watched
+   * and no child is read; calls still in flight then are cancelled and reject
    */
   dispose(): void
 }
@@ -1255,10 +1255,7 @@ export declare function findImports(projectFileMap: Record<string, Array<string>
  */
 export declare function flushTelemetry(): void
 
-/**
- * Resolves once everything queued for the terminal is written, or once a
- * run is stopped
- */
+/** Resolves once everything queued for the terminal is written */
 export declare function flushTerminal(): Promise<void>
 
 /**

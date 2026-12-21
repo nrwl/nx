@@ -644,7 +644,7 @@ pub struct ExecutionTimes {
 pub(super) type Job = Box<dyn FnOnce(Rc<Orchestrator>) -> LocalBoxFuture<'static, ()> + Send>;
 
 /// The orchestrator thread's work: each job, then, once `dispose()` drops the
-/// sender, the shared tasks it still watches
+/// sender, the shared tasks it still watches and the children it still reads
 pub(super) async fn serve_jobs(
     orchestrator: Rc<Orchestrator>,
     mut jobs: mpsc::UnboundedReceiver<Job>,
@@ -1211,7 +1211,6 @@ impl TaskOrchestrator {
     /// Stops the run; resolves once cleanup has run
     #[napi]
     pub fn stop<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
-        terminal::stop_waiting();
         self.run_job(env, |o| {
             async move {
                 if o.request_stop() {
@@ -1433,8 +1432,8 @@ impl TaskOrchestrator {
     }
 
     /// Kills the forks and batch workers still running, as JS's `dispose`
-    /// does, and ends the orchestrator thread once no shared task is watched;
-    /// calls still in flight then are cancelled and reject
+    /// does, and ends the orchestrator thread once no shared task is watched
+    /// and no child is read; calls still in flight then are cancelled and reject
     #[napi]
     pub fn dispose(&mut self) {
         kill_live_pids(&self.live_pids, true);

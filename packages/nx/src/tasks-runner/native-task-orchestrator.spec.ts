@@ -235,6 +235,28 @@ describe('NativeTaskOrchestrator', () => {
     });
   });
 
+  it("should remove its signal handlers before the life cycles' end, as JS's dispose does", async () => {
+    const handler = () => {};
+    process.on('SIGINT', handler);
+    let listening: boolean | undefined;
+    const orchestrator = orchestratorWith({
+      signalHandlers: [['SIGINT', handler]],
+      exitSummaryRead: true,
+      options: {
+        lifeCycle: {
+          endCommand: async () => {
+            listening = process.listeners('SIGINT').includes(handler);
+          },
+        },
+      },
+    });
+
+    await orchestrator.endCommand({ batchLogs: [] });
+    process.off('SIGINT', handler);
+
+    expect(listening).toBe(false);
+  });
+
   it('should leave the children Rust did not fork to the exit listener on dispose', async () => {
     const calls: string[] = [];
     const orchestrator = orchestratorWith({

@@ -557,10 +557,7 @@ export class NativeTaskOrchestrator {
 
   async dispose() {
     this.disposed = true;
-    for (const [signal, handler] of this.signalHandlers) {
-      process.off(signal, handler);
-    }
-    this.signalHandlers = [];
+    this.removeSignalHandlers();
     process.off('exit', this.killSpawnedOnExit);
     this.native.dispose();
     if (!killsLeftRunningOnExit) {
@@ -609,6 +606,27 @@ export class NativeTaskOrchestrator {
       code: r.code,
       terminalOutput: r.terminalOutput,
     };
+  }
+
+  private async endCommand({
+    batchLogs,
+  }: {
+    batchLogs: { batchId: string; path: string }[];
+  }) {
+    // As JS's `run()` disposes first: a signal while the end's output drains
+    // does what it does once no run is left
+    this.removeSignalHandlers();
+    for (const { batchId, path } of batchLogs) {
+      this.options.lifeCycle.batchOutputAvailable?.(batchId, path);
+    }
+    await this.options.lifeCycle.endCommand?.(this.exitSummary());
+  }
+
+  private removeSignalHandlers() {
+    for (const [signal, handler] of this.signalHandlers) {
+      process.off(signal, handler);
+    }
+    this.signalHandlers = [];
   }
 
   private setupSignalHandlers() {
@@ -733,16 +751,8 @@ export class NativeTaskOrchestrator {
       performance.mark('task-execution-lifecycle:start');
     },
 
-    endCommand: async ({
-      batchLogs,
-    }: {
-      batchLogs: { batchId: string; path: string }[];
-    }) => {
-      for (const { batchId, path } of batchLogs) {
-        this.options.lifeCycle.batchOutputAvailable?.(batchId, path);
-      }
-      await this.options.lifeCycle.endCommand?.(this.exitSummary());
-    },
+    endCommand: (payload: { batchLogs: { batchId: string; path: string }[] }) =>
+      this.endCommand(payload),
 
     // Rust hands the TUI its exit summary before `endCommand`, which hands its
     // hooks the same one

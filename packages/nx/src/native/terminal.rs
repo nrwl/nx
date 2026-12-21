@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 
-use tokio::sync::{oneshot, watch};
+use tokio::sync::oneshot;
 
 use napi::Either;
 use napi::bindgen_prelude::Buffer;
@@ -165,35 +165,21 @@ fn after_written(f: impl FnOnce() + Send + 'static) -> bool {
 /// reader takes
 pub fn flush() {
     let (done, wait) = mpsc::channel();
-    if after_written(move || drop(done.send(()))) {
+    if after_written(move || {
+        let _ = done.send(());
+    }) {
         let _ = wait.recv();
     }
 }
 
-/// Set once a run is stopped: JS's flushes no longer wait, as nx exits
-static STOPPED: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::Sender::new(false));
-
-pub fn stop_waiting() {
-    STOPPED.send_replace(true);
-}
-
-/// `flush` for JS, which awaits it as `output.drain()`, until `stopped`
-async fn flushed_until(stopped: impl Future<Output = ()>) {
-    let (done, written) = oneshot::channel();
-    if after_written(move || drop(done.send(()))) {
-        tokio::select! {
-            _ = written => {}
-            _ = stopped => {}
-        }
-    }
-}
-
+/// `flush` for JS, which awaits it as `output.drain()`
 async fn flushed() {
-    let mut stopped = STOPPED.subscribe();
-    flushed_until(async move {
-        let _ = stopped.wait_for(|stopped| *stopped).await;
-    })
-    .await
+    let (done, written) = oneshot::channel();
+    if after_written(move || {
+        let _ = done.send(());
+    }) {
+        let _ = written.await;
+    }
 }
 
 /// `flush` as nx exits mid-run: a POSIX pipe whose reader takes nothing for
@@ -207,8 +193,9 @@ fn flush_at_exit() {
         return;
     }
     let (done, wait) = mpsc::channel();
-    if after_written(move || drop(done.send(())))
-        && let Some(at) = wait_while_writing(&wait, &WRITTEN, &POLLING, STALL)
+    if after_written(move || {
+        let _ = done.send(());
+    }) && let Some(at) = wait_while_writing(&wait, &WRITTEN, &POLLING, STALL)
     {
         STALLED_AT.store(at, Ordering::Relaxed);
     }
@@ -451,8 +438,7 @@ pub fn silence_terminal() {
     send(vec![Piece::Silence]);
 }
 
-/// Resolves once everything queued for the terminal is written, or once a
-/// run is stopped
+/// Resolves once everything queued for the terminal is written
 #[napi]
 pub async fn flush_terminal() {
     flushed().await
@@ -471,23 +457,19 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn a_flush_js_awaits_ends_once_a_run_is_stopped() {
+    async fn a_flush_js_awaits_waits_for_the_writer_without_blocking() {
         // The writer waits on a file that has nothing to read yet
         let (read, write) = std::io::pipe().unwrap();
         let file = std::fs::File::from(std::os::fd::OwnedFd::from(read));
         send(vec![Piece::File(OpenFile(file))]);
-        let (stop, stopped) = oneshot::channel::<()>();
-        let flushed = flushed_until(async {
-            let _ = stopped.await;
-        });
+        let flushed = flushed();
         tokio::pin!(flushed);
         let waited = tokio::time::timeout(Duration::from_millis(100), &mut flushed).await;
         assert!(waited.is_err(), "the flush did not wait for the writer");
-        stop.send(()).unwrap();
+        drop(write);
         tokio::time::timeout(Duration::from_secs(1), flushed)
             .await
-            .expect("the flush outlived the stop");
-        drop(write);
+            .expect("the flush outlived the write");
     }
 
     #[cfg(unix)]
