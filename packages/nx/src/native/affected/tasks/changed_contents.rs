@@ -393,7 +393,7 @@ fn compare_ts_configs(
             TsConfigTouch::Projects(if selective {
                 projects_with_changed_paths(graph, &before.paths, &after.paths)
             } else {
-                HashSet::new()
+                projects_gaining_a_key(graph, &before.paths, &after.paths)
             })
         }
         _ => TsConfigTouch::All,
@@ -433,6 +433,31 @@ fn projects_with_changed_paths(
         let (before, after) = (by_owner(before, &mappings), by_owner(after, &mappings));
         for owner in before.keys().chain(after.keys()) {
             if before.get(owner) != after.get(owner) {
+                projects.insert(owner.to_string());
+            }
+        }
+    }
+    projects
+}
+
+/// The projects that a key points into and did not before. No task hashes the
+/// paths here, but the key's importers now depend on such a project, so
+/// touching it reaches them through their dependency inputs.
+fn projects_gaining_a_key(
+    graph: &ProjectGraph,
+    paths_before: &HashMap<String, Vec<String>>,
+    paths_after: &HashMap<String, Vec<String>>,
+) -> HashSet<String> {
+    let mappings = create_project_root_mappings(&graph.nodes);
+    let mut projects = HashSet::new();
+    for (key, after) in paths_after {
+        let before = targets(paths_before, key);
+        if before == after.as_slice() {
+            continue;
+        }
+        let before = by_owner(before, &mappings);
+        for owner in by_owner(after, &mappings).into_keys() {
+            if !before.contains_key(owner) {
                 projects.insert(owner.to_string());
             }
         }
@@ -689,10 +714,18 @@ mod tests {
 
     /// Without selective hashing no task hashes the paths at all.
     #[test]
-    fn a_paths_change_touches_nothing_when_paths_are_not_hashed() {
+    fn a_target_moved_within_its_project_touches_nothing_when_paths_are_not_hashed() {
         let before = tsconfig("libs/a/src/index.ts", "");
         let after = tsconfig("libs/a/src/main.ts", "");
         assert!(touched(&before, &after, false).is_empty());
+    }
+
+    #[test]
+    fn a_key_moved_to_another_project_touches_that_project_either_way() {
+        let before = tsconfig("libs/a/src/index.ts", "");
+        let after = tsconfig("libs/b/src/a.ts", "");
+        assert_eq!(touched(&before, &after, true), ["a", "b"]);
+        assert_eq!(touched(&before, &after, false), ["b"]);
     }
 
     /// A root tsconfig with these `paths` entries and nothing else.
@@ -723,12 +756,14 @@ mod tests {
     }
 
     #[test]
-    fn a_new_key_touches_only_the_project_it_maps_into() {
+    fn a_new_key_touches_only_the_project_it_maps_into_either_way() {
         let before = tsconfig_with_paths(r#""@ws/b": ["libs/b/src/index.ts"]"#);
         let after = tsconfig_with_paths(
             r#""@ws/a": ["libs/a/src/index.ts"], "@ws/b": ["libs/b/src/index.ts"]"#,
         );
-        assert_eq!(touched(&before, &after, true), ["a"]);
+        for selective in [true, false] {
+            assert_eq!(touched(&before, &after, selective), ["a"]);
+        }
     }
 
     #[test]
