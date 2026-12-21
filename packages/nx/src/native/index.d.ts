@@ -669,7 +669,7 @@ export declare class WorkspaceContext {
    * Recover from dropped watch events: re-walk, and report what changed
    * against the files this context was holding. The fresh files are
    * adopted, so the caller only has to feed the returned changes through
-   * its normal recomputation path; subscribers do not see them.
+   * its normal recomputation path; `onChanges` does not see them.
    */
   rescanAndDiff(): ChangeBatch
   /**
@@ -703,8 +703,8 @@ export declare class WorkspaceContext {
   /**
    * Subscribes to every event the watch delivers, whether or not it
    * concerns the files: writes under ignored directories included, and
-   * the `rescan` marker when the kernel dropped events. The re-walk after
-   * a `rescan` reports the gitignored dotenv files it found changed here.
+   * the `rescan` marker when the kernel dropped events. A re-walk reports
+   * the gitignored dotenv files it found changed here.
    * Replaces any earlier subscriber. Batches applied to the files are
    * `onChanges`.
    */

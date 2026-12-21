@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::native::glob::plugin_globs::{PluginGlobMatcher, PluginGlobs};
 use crate::native::glob::{build_glob_set, glob_files::glob_files};
-use crate::native::hasher::{hash, hash_file_path};
+use crate::native::hasher::hash;
 use crate::native::project_graph::utils::{ProjectRootMappings, find_project_for_path};
 use crate::native::types::FileData;
 #[cfg(not(target_arch = "wasm32"))]
@@ -33,7 +33,9 @@ use crate::native::workspace::files_hashing::{
     GatheredHashes, full_files_hash, selective_files_hash,
 };
 use crate::native::workspace::glob_hashing::{hash_glob_groups, needs_scan};
-use crate::native::workspace::ignored_dotenv::{find_ignored_dotenv_files, is_dotenv_path};
+use crate::native::workspace::ignored_dotenv::{
+    find_ignored_dotenv_files, hash_dotenv_file, is_dotenv_path,
+};
 use crate::native::workspace::ignored_index::{IgnoredIndex, IgnoredIndexReader};
 use crate::native::workspace::outputs_tracking::{OutputRecords, TaskOutputs};
 use crate::native::workspace::types::{
@@ -803,11 +805,11 @@ impl FileState {
             #[cfg(not(target_arch = "wasm32"))]
             let events = state.events.clone();
             drop(state);
-            cvar.notify_all();
             #[cfg(not(target_arch = "wasm32"))]
             if !dotenv_outcomes.is_empty() {
                 events.publish(Ok(outcomes_to_events(dotenv_outcomes)));
             }
+            cvar.notify_all();
             return batch;
         }
     }
@@ -1098,7 +1100,7 @@ fn note_dotenv_changes(state: &mut State, workspace_root: &Path, changes: &[Chan
             continue;
         }
         let hash = (!state.files.contains_key(path))
-            .then(|| hash_file_path(workspace_root.join(path)))
+            .then(|| hash_dotenv_file(&workspace_root.join(path)))
             .flatten();
         match hash {
             Some(hash) => state.dotenv.insert(path.to_path_buf(), hash),
@@ -1894,7 +1896,7 @@ impl WorkspaceContext {
     /// Recover from dropped watch events: re-walk, and report what changed
     /// against the files this context was holding. The fresh files are
     /// adopted, so the caller only has to feed the returned changes through
-    /// its normal recomputation path; subscribers do not see them.
+    /// its normal recomputation path; `onChanges` does not see them.
     #[napi]
     pub fn rescan_and_diff(&self) -> ChangeBatch {
         self.files.ingest(
@@ -2005,8 +2007,8 @@ impl WorkspaceContext {
 
     /// Subscribes to every event the watch delivers, whether or not it
     /// concerns the files: writes under ignored directories included, and
-    /// the `rescan` marker when the kernel dropped events. The re-walk after
-    /// a `rescan` reports the gitignored dotenv files it found changed here.
+    /// the `rescan` marker when the kernel dropped events. A re-walk reports
+    /// the gitignored dotenv files it found changed here.
     /// Replaces any earlier subscriber. Batches applied to the files are
     /// `onChanges`.
     #[napi]
@@ -3746,7 +3748,9 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     fn a_rescan_reports_the_ignored_dotenv_files_that_changed() {
         let temp = workspace_with(&["libs/foo/a.ts"]);
-        temp.child(".gitignore").write_str(".env*\ndist\n").unwrap();
+        temp.child(".gitignore")
+            .write_str(".env*\n*.env\ndist\n")
+            .unwrap();
         for name in ["edited", "deleted", "reverted", "same"] {
             temp.child(format!("libs/foo/.env.{name}"))
                 .write_str("1")
@@ -3778,10 +3782,12 @@ mod tests {
         write("libs/foo/.env.reverted", "1");
         write("libs/foo/.env.edited", "2");
         write("libs/foo/.env.ci/smoke", "1");
+        write("libs/foo/.ci/smoke.env", "1");
         std::fs::remove_file(temp.child("libs/foo/.env.deleted").path()).unwrap();
 
         assert!(ctx.rescan_and_diff().is_empty(), "none join the files");
         let expected = [
+            "create libs/foo/.ci/smoke.env",
             "create libs/foo/.env.ci/smoke",
             "delete libs/foo/.env.deleted",
             "update libs/foo/.env.edited",
