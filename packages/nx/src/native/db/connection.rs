@@ -1,8 +1,7 @@
 use anyhow::Result;
 
 use rusqlite::{
-    Connection, DatabaseName, Error, OptionalExtension, Params, Row, Statement, ToSql,
-    TransactionBehavior,
+    Connection, Error, OptionalExtension, Params, Row, Statement, ToSql, TransactionBehavior,
 };
 use std::thread;
 use std::time::Duration;
@@ -43,10 +42,7 @@ macro_rules! retry_db_operation_when_busy {
                 };
             }
             break 'retry Err(Error::SqliteFailure(
-                rusqlite::ffi::Error {
-                    code: rusqlite::ErrorCode::DatabaseBusy,
-                    extended_code: 0,
-                },
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
                 Some("Database busy. Retried maximum number of times.".to_string()),
             ));
         };
@@ -171,7 +167,7 @@ impl NxDbConnection {
 
     pub fn pragma_update<V>(
         &self,
-        schema_name: Option<DatabaseName<'_>>,
+        schema_name: Option<&str>,
         pragma_name: &str,
         pragma_value: V,
     ) -> Result<()>
@@ -190,8 +186,8 @@ impl NxDbConnection {
         }
     }
 
-    pub fn busy_handler(&self, callback: Option<fn(i32) -> bool>) -> Result<()> {
-        if let Some(conn) = &self.conn {
+    pub fn busy_handler(&mut self, callback: Option<fn(i32) -> bool>) -> Result<()> {
+        if let Some(conn) = &mut self.conn {
             retry_db_operation_when_busy!(conn.busy_handler(callback))
                 .map_err(|e| anyhow::anyhow!("DB busy handler error: {:?}", e))
         } else {

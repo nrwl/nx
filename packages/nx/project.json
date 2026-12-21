@@ -10,8 +10,13 @@
     }
   },
   "targets": {
+    "install-wasm-target": {
+      "cache": false,
+      "command": "rustup target add wasm32-wasip1-threads"
+    },
     "check-native-wasm": {
       "cache": true,
+      "dependsOn": ["install-wasm-target"],
       "inputs": ["native", "{workspaceRoot}/scripts/check-wasm-target.sh"],
       "outputs": [],
       "parallelism": false,
@@ -19,12 +24,14 @@
     },
     "build-native-wasm-e2e": {
       "cache": true,
+      "dependsOn": ["install-wasm-target"],
       "inputs": ["native"],
       "outputs": ["{workspaceRoot}/dist/nx-wasm-e2e"],
-      "command": "rustup target add wasm32-wasip1-threads && napi build --platform --target wasm32-wasip1-threads --manifest-path packages/nx/Cargo.toml --package-json-path packages/nx/package.json --output-dir dist/nx-wasm-e2e --js native-bindings.js"
+      "command": "napi build --platform --target wasm32-wasip1-threads --manifest-path packages/nx/Cargo.toml --package-json-path packages/nx/package.json --output-dir dist/nx-wasm-e2e --js native-bindings.js"
     },
     "build-native-wasm": {
       "cache": true,
+      "dependsOn": ["install-wasm-target"],
       "inputs": ["native", { "env": "CARGO_PROFILE_RELEASE_LTO" }],
       "outputs": [
         "{projectRoot}/src/native/*.wasm",
