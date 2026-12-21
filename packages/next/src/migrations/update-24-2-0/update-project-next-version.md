@@ -1,13 +1,13 @@
 #### Update `next` in project `package.json` files
 
-Raises `next` to `~16.5.2` in project-level `package.json` files that set a Next.js 16 range starting below 16.5.2. Next.js 16.5.2 fixes several security advisories, and no earlier 16.x release has the fixes.
+Raises `next` in project-level `package.json` files to a release that fixes several security advisories. A Next.js 16 range starting below 16.5.2 becomes `~16.5.2`, and a Next.js 15 range starting below 15.5.31 becomes `~15.5.31`. No earlier release on either line has the fixes.
 
 `nx migrate` updates the root `package.json` on its own. This migration covers the `package.json` of each app or library, where the application generator also adds `next` in a workspace that uses package manager workspaces.
 
 The migration checks `dependencies` and `devDependencies`. It leaves these values unchanged:
 
-- A range that already starts at 16.5.2 or later, including canary releases of a later version.
-- A Next.js 14 or 15 range.
+- A range that already starts at 16.5.2 or later, or at 15.5.31 or later on Next.js 15, including canary releases of a later version.
+- A Next.js 14 range.
 - A `catalog:` or `workspace:` reference, or any other value that isn't a version range.
 
 #### Sample code changes
@@ -37,3 +37,4 @@ The migration checks `dependencies` and `devDependencies`. It leaves these value
 #### Reference
 
 - [Next.js 16.5.2 release notes](https://github.com/vercel/next.js/releases/tag/v16.5.2)
+- [Next.js 15.5.31 release notes](https://github.com/vercel/next.js/releases/tag/v15.5.31)

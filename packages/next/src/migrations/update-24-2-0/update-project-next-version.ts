@@ -8,8 +8,10 @@ import {
 import { posix } from 'node:path';
 import { lt, major, minVersion, validRange } from 'semver';
 
-const patchedNext16Version = '~16.5.2';
-const firstPatchedNext16Version = '16.5.2';
+const firstPatchedVersionByMajor: Record<number, string> = {
+  15: '15.5.31',
+  16: '16.5.2',
+};
 
 export default async function update(tree: Tree) {
   const unparseable: string[] = [];
@@ -39,8 +41,9 @@ export default async function update(tree: Tree) {
         typeof range === 'string' && validRange(range)
           ? minVersion(range)
           : null;
-      if (min && major(min) === 16 && lt(min, firstPatchedNext16Version)) {
-        json[section].next = patchedNext16Version;
+      const firstPatched = min && firstPatchedVersionByMajor[major(min)];
+      if (firstPatched && lt(min, firstPatched)) {
+        json[section].next = `~${firstPatched}`;
         changed = true;
       }
     }
@@ -52,7 +55,7 @@ export default async function update(tree: Tree) {
   await formatFiles(tree);
 
   if (unparseable.length) {
-    const message = `Could not parse these package.json files to check their "next" version. If one sets "next" to a 16.x range below ${firstPatchedNext16Version}, set it to "${patchedNext16Version}": ${unparseable.join(', ')}`;
+    const message = `Could not parse these package.json files to check their "next" version. If one sets "next" to a 15.x range below 15.5.31 or a 16.x range below 16.5.2, set it to "~15.5.31" or "~16.5.2": ${unparseable.join(', ')}`;
     return { nextSteps: [message], agentContext: [message] };
   }
 }

@@ -30,6 +30,19 @@ describe('update-project-next-version migration', () => {
     }
   );
 
+  it.each(['~15.5.28', '15.5.29', '^15.0.0', '~15.4.0'])(
+    'should raise %s to ~15.5.31',
+    async (version) => {
+      writeNextVersion('apps/app1/package.json', version);
+
+      await update(tree);
+
+      expect(readJson(tree, 'apps/app1/package.json').dependencies.next).toBe(
+        '~15.5.31'
+      );
+    }
+  );
+
   it('should update devDependencies', async () => {
     writeNextVersion('libs/lib1/package.json', '~16.4.1', 'devDependencies');
 
@@ -44,7 +57,8 @@ describe('update-project-next-version migration', () => {
     '~16.5.2',
     '16.5.3',
     '16.6.0-canary.28',
-    '~15.5.28',
+    '~15.5.31',
+    '15.6.0-canary.3',
     '~14.2.35',
     'catalog:',
     'workspace:*',

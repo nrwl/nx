@@ -61,7 +61,7 @@
     },
     "update-24-2-0-update-project-next-version": {
       "version": "24.2.0-beta.7",
-      "description": "Raises Next.js 16 ranges below 16.5.2 to `~16.5.2` in project-level `package.json` files, which the `next` package update does not reach.",
+      "description": "Raises Next.js 15 ranges below 15.5.31 to `~15.5.31` and Next.js 16 ranges below 16.5.2 to `~16.5.2` in project-level `package.json` files, which the `next` package updates do not reach.",
       "implementation": "./dist/src/migrations/update-24-2-0/update-project-next-version",
       "documentation": "./dist/src/migrations/update-24-2-0/update-project-next-version.md"
     }
@@ -189,6 +189,18 @@
       "packages": {
         "@next/eslint-plugin-next": {
           "version": "^16.4.0",
+          "alwaysAddToPackageJson": false
+        }
+      }
+    },
+    "24.2.0-next15": {
+      "version": "24.2.0-beta.7",
+      "requires": {
+        "next": ">=15.0.0 <16.0.0"
+      },
+      "packages": {
+        "next": {
+          "version": "~15.5.31",
           "alwaysAddToPackageJson": false
         }
       }
