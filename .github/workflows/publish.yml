@@ -209,7 +209,9 @@ jobs:
                 set -e
                 # mise's core node/java backends don't ship musl binaries and fall back to
                 # compile-from-source on Alpine, which fails. Install via apk + tarball instead.
-                echo 'https://dl-cdn.alpinelinux.org/alpine/edge/community' >> /etc/apk/repositories
+                # The image is an old snapshot of Alpine edge. Packages from today's edge conflict
+                # with its clang 19, so install from the stable release that ships clang 19.
+                sed -i 's|/edge/|/v3.21/|' /etc/apk/repositories
                 apk add --no-cache curl xz openjdk21 build-base lld icu-libs libgcc libstdc++ zlib
 
                 # Java 21
@@ -217,7 +219,7 @@ jobs:
                 export PATH=\"\$JAVA_HOME/bin:\$PATH\"
                 java --version
 
-                # .NET 9 SDK (needed by @nx/dotnet plugin). Alpine edge dropped dotnet9-sdk after .NET 9 EOL.
+                # .NET 9 SDK (needed by @nx/dotnet plugin).
                 curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
                 bash /tmp/dotnet-install.sh --channel 9.0 --install-dir /usr/local/dotnet
                 export DOTNET_ROOT=/usr/local/dotnet
@@ -311,7 +313,9 @@ jobs:
                 set -e
                 # mise's core node/java backends don't ship musl binaries and fall back to
                 # compile-from-source on Alpine, which fails. Install via apk + tarball instead.
-                echo 'https://dl-cdn.alpinelinux.org/alpine/edge/community' >> /etc/apk/repositories
+                # The image is an old snapshot of Alpine edge. Packages from today's edge conflict
+                # with its clang 19, so install from the stable release that ships clang 19.
+                sed -i 's|/edge/|/v3.21/|' /etc/apk/repositories
                 apk add --no-cache curl xz openjdk21 build-base lld icu-libs libgcc libstdc++ zlib
 
                 # Java 21
@@ -319,7 +323,7 @@ jobs:
                 export PATH=\"\$JAVA_HOME/bin:\$PATH\"
                 java --version
 
-                # .NET 9 SDK (needed by @nx/dotnet plugin). Alpine edge dropped dotnet9-sdk after .NET 9 EOL.
+                # .NET 9 SDK (needed by @nx/dotnet plugin).
                 curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
                 bash /tmp/dotnet-install.sh --channel 9.0 --install-dir /usr/local/dotnet
                 export DOTNET_ROOT=/usr/local/dotnet
