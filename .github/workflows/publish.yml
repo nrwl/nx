@@ -203,14 +203,14 @@ jobs:
               pnpm nx run-many --verbose --target=build-native -- --target=x86_64-unknown-linux-gnu
           - host: ubuntu-latest
             target: x86_64-unknown-linux-musl
-            docker: ghcr.io/napi-rs/napi-rs/nodejs-rust:lts-alpine
+            docker: ghcr.io/napi-rs/napi-rs/nodejs-rust:lts-alpine@sha256:caac2d1b9194eada0c69e669e72763869701351d8957ab805cc45a43999d8be2
             build: |
               bash -c "
                 set -e
                 # mise's core node/java backends don't ship musl binaries and fall back to
                 # compile-from-source on Alpine, which fails. Install via apk + tarball instead.
-                # The image is an old snapshot of Alpine edge. Packages from today's edge conflict
-                # with its clang 19, so install from the stable release that ships clang 19.
+                # The image is an old snapshot of Alpine edge that today's edge packages conflict with.
+                # Install from v3.21, whose clang and lld match the image's clang 19.1.4.
                 sed -i 's|/edge/|/v3.21/|' /etc/apk/repositories
                 apk add --no-cache curl xz openjdk21 build-base lld icu-libs libgcc libstdc++ zlib
 
@@ -307,14 +307,14 @@ jobs:
           #     pnpm nx run-many --target=build-native -- --target=armv7-linux-androideabi
           - host: ubuntu-latest
             target: aarch64-unknown-linux-musl
-            docker: ghcr.io/napi-rs/napi-rs/nodejs-rust:lts-alpine
+            docker: ghcr.io/napi-rs/napi-rs/nodejs-rust:lts-alpine@sha256:caac2d1b9194eada0c69e669e72763869701351d8957ab805cc45a43999d8be2
             build: |
               bash -c "
                 set -e
                 # mise's core node/java backends don't ship musl binaries and fall back to
                 # compile-from-source on Alpine, which fails. Install via apk + tarball instead.
-                # The image is an old snapshot of Alpine edge. Packages from today's edge conflict
-                # with its clang 19, so install from the stable release that ships clang 19.
+                # The image is an old snapshot of Alpine edge that today's edge packages conflict with.
+                # Install from v3.21, whose clang and lld match the image's clang 19.1.4.
                 sed -i 's|/edge/|/v3.21/|' /etc/apk/repositories
                 apk add --no-cache curl xz openjdk21 build-base lld icu-libs libgcc libstdc++ zlib
 
