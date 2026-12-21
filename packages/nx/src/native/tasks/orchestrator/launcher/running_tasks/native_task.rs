@@ -5,7 +5,7 @@ use std::rc::Rc;
 use futures::future::LocalBoxFuture;
 use napi::Either;
 
-use super::Forwarded;
+use super::{Forwarded, RunningTask};
 use crate::native::tasks::graph::TaskIdx;
 use crate::native::tasks::orchestrator::Orchestrator;
 
@@ -22,10 +22,10 @@ impl Orchestrator {
     pub(in crate::native::tasks::orchestrator) fn watch_continuous_output(
         self: &Rc<Self>,
         task: TaskIdx,
+        running: &RunningTask,
         js_handle: Rc<dyn JsHandle>,
     ) {
-        let watch = self.launcher.spawned(task).and_then(|h| h.watch_output());
-        let Some((mut chunks, drained_tx)) = watch else {
+        let Some((mut chunks, drained_tx)) = running.watch_output() else {
             return;
         };
         self.continuous.add_js_handle(task, Rc::clone(&js_handle));
@@ -47,8 +47,8 @@ impl Orchestrator {
     /// Whether a JS handle reads its task's output: JS stops it once nothing
     /// subscribed in the turn the handle was returned
     pub fn want_continuous_output(&self, task: TaskIdx, wanted: bool) {
-        if let Some(handle) = self.launcher.spawned(task) {
-            handle.output_wanted.set(wanted);
+        if let Some(running) = self.runs.running_task(task) {
+            running.output_wanted.set(wanted);
         }
     }
 
@@ -58,9 +58,7 @@ impl Orchestrator {
         task: TaskIdx,
         signal: Option<&Either<String, i32>>,
     ) {
-        if !self.launcher.kill_spawned(task, signal).await {
-            self.detach_shared_task(task);
-        }
+        self.kill(task, signal).await;
     }
 
     /// Resolves once the exit of a continuous task this thread started or

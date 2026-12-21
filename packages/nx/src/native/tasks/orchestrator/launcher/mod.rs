@@ -19,10 +19,10 @@ use crate::native::pseudo_terminal::process_killer::kill_process_tree_internal;
 use crate::native::tui::lifecycle::AppLifeCycle;
 
 use super::TaskStatic;
-use super::caching::{LocalCache, logger_warn};
+use super::caching::LocalCache;
 use super::command_planning::JsError;
 use super::command_planning::{CommandsPlan, TaskPlan};
-use super::host::{ForkJson, Host, HostCalls, RunOutcome};
+use super::host::{ForkJson, Host, HostCalls};
 use super::life_cycle::CompositeLifeCycle;
 use super::task_env::{ProcessEnv, TaskEnvs};
 use crate::native::project_graph::types::ProjectGraph;
@@ -129,28 +129,6 @@ impl PlannedLaunch {
     }
 }
 
-/// A planned task and the handle its processes start under
-pub(in crate::native::tasks::orchestrator) struct PreparedLaunch {
-    task: TaskIdx,
-    plan: TaskPlan,
-    is_last_task: bool,
-    handle: Rc<RunningTask>,
-}
-
-impl PreparedLaunch {
-    pub(in crate::native::tasks::orchestrator) fn handle(&self) -> &Rc<RunningTask> {
-        &self.handle
-    }
-
-    pub(in crate::native::tasks::orchestrator) fn printed_by_host(&self) -> bool {
-        self.plan.printed_by_host()
-    }
-
-    pub(in crate::native::tasks::orchestrator) fn writes_own_output(&self) -> bool {
-        matches!(&self.plan, TaskPlan::Fork(fork) if fork.output_path.is_some())
-    }
-}
-
 /// Plans each task, starts its processes, reads their output and stops them
 pub(in crate::native::tasks::orchestrator) struct TaskLauncher {
     host: Rc<dyn Host>,
@@ -166,8 +144,6 @@ pub(in crate::native::tasks::orchestrator) struct TaskLauncher {
     /// What `forkJson` returned for each key, asked once per run
     fork_json: RefCell<HashMap<ForkJson, SharedJson>>,
     spawn: Spawn,
-    /// Tasks whose processes this thread spawns, from their plan until they end
-    spawned: RefCell<HashMap<TaskIdx, Rc<RunningTask>>>,
     /// Batch workers not yet reaped, which cleanup kills
     batch_pids: LivePids,
     /// Output readers still running, which the thread outlives `dispose` for
@@ -196,7 +172,6 @@ impl TaskLauncher {
             task_envs: sources.task_envs,
             fork_json: RefCell::default(),
             spawn,
-            spawned: RefCell::default(),
             batch_pids: LivePids::default(),
             readers: RefCell::default(),
             ready_signal: RefCell::default(),
@@ -271,57 +246,7 @@ impl TaskLauncher {
         }
     }
 
-    /// Plans `task` and runs it. `start` is `startTasks`, which the command
-    /// line, the warnings and a reported `invocation_loop` follow
-    pub(in crate::native::tasks::orchestrator) async fn run_task(
-        self: &Rc<Self>,
-        task: TaskIdx,
-        hash: Option<&str>,
-        extra_env: &HashMap<String, String>,
-        is_last_task: bool,
-        invocation_loop: Option<Vec<String>>,
-        start: impl Future<Output = anyhow::Result<()>>,
-    ) -> anyhow::Result<(RunOutcome, bool)> {
-        let (plan, logged) = self.plan_in_rust(task, hash, extra_env).await;
-        let plan = self.throw_env_error(task, plan, is_last_task);
-        let printed = plan.printed_by_host();
-        let warnings = self.logged_warnings(&plan);
-        if invocation_loop.is_some() || logged.is_some() || !warnings.is_empty() {
-            // After `startTasks`, as `TaskOrchestrator` does these; a loop exits the host
-            start.await?;
-            if let Some(chain) = &invocation_loop {
-                self.calls()
-                    .report_invocation_loop(chain, &self.graph[task])
-                    .await?;
-            }
-            if let Some(command) = logged {
-                let line = logged_command(&command, self.config.color_supported);
-                self.calls().write_task_output(&line, false).await?;
-            }
-            for warning in &warnings {
-                logger_warn(warning, self.config.color_supported);
-            }
-            Ok((self.run_planned(task, plan, is_last_task).await?, printed))
-        } else {
-            // Spawns without awaiting `startTasks`; the host queue still runs it first
-            let (started, outcome) =
-                futures::join!(start, self.run_planned(task, plan, is_last_task));
-            Ok((started.and(outcome)?, printed))
-        }
-    }
-
-    async fn run_planned(
-        self: &Rc<Self>,
-        task: TaskIdx,
-        plan: TaskPlan,
-        is_last_task: bool,
-    ) -> anyhow::Result<RunOutcome> {
-        let handle = self.spawned_handle(task);
-        self.run_spawned(task, plan, is_last_task, handle).await
-    }
-
-    /// Plans a task whose caller sets up its readiness and output between
-    /// its plan and its start
+    /// Plans `task`, for `launch`
     pub(in crate::native::tasks::orchestrator) async fn plan_launch(
         self: &Rc<Self>,
         task: TaskIdx,
@@ -337,33 +262,6 @@ impl TaskLauncher {
         planned: &PlannedLaunch,
     ) -> Vec<String> {
         self.logged_warnings(&planned.plan)
-    }
-
-    pub(in crate::native::tasks::orchestrator) fn prepare_run(
-        &self,
-        task: TaskIdx,
-        planned: PlannedLaunch,
-        is_last_task: bool,
-    ) -> PreparedLaunch {
-        PreparedLaunch {
-            task,
-            plan: self.throw_env_error(task, planned.plan, is_last_task),
-            is_last_task,
-            handle: self.spawned_handle(task),
-        }
-    }
-
-    pub(in crate::native::tasks::orchestrator) async fn run_prepared(
-        self: &Rc<Self>,
-        launch: PreparedLaunch,
-    ) -> anyhow::Result<RunOutcome> {
-        let PreparedLaunch {
-            task,
-            plan,
-            is_last_task,
-            handle,
-        } = launch;
-        self.run_spawned(task, plan, is_last_task, handle).await
     }
 }
 

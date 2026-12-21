@@ -682,10 +682,48 @@ impl Orchestrator {
 
     // region stop
 
-    pub(super) async fn kill(self: &Rc<Self>, idx: TaskIdx) {
-        if !self.launcher.kill_spawned(idx, None).await {
-            self.detach_shared_task(idx);
+    /// Kills the task's processes, or detaches from it if another nx process runs it
+    pub(super) async fn kill(
+        self: &Rc<Self>,
+        task: TaskIdx,
+        signal: Option<&::napi::Either<String, i32>>,
+    ) {
+        match self.runs.running_task(task) {
+            Some(running) => running.kill(signal).await,
+            None => {
+                self.detach_shared_task(task);
+            }
         }
+    }
+
+    // endregion
+
+    // region launch
+
+    /// `TaskLauncher::launch`, kept where a kill finds it by the task's index
+    pub(super) fn launch(
+        self: &Rc<Self>,
+        task: TaskIdx,
+        planned: launcher::PlannedLaunch,
+        is_last_task: bool,
+    ) -> Rc<launcher::RunningTask> {
+        let running = self.launcher.launch(task, planned, is_last_task);
+        self.runs.keep_running_task(task, &running);
+        running
+    }
+
+    /// Its outcome. A `readyWhen` match ends the run with commands still
+    /// running, which a kill still reaches, as in `ParallelRunningTasks`
+    pub(super) async fn results(
+        &self,
+        task: TaskIdx,
+        running: &Rc<launcher::RunningTask>,
+    ) -> anyhow::Result<host::RunOutcome> {
+        let outcome = running.results().await;
+        if !running.commands_left() {
+            self.runs.forget_running_task(task, running);
+        }
+        outcome
     }
 
     // endregion

@@ -59,10 +59,9 @@ fn a_handle_reads_the_headers_a_pty_prints_as_headers() {
     // A handle's start is the last task only under the TUI, as in JS
     let host = run_initiating_server(host, true, async |host, o| {
         logged(host, "setTaskReadiness serve").await;
-        o.watch_continuous_output(
-            o.task_idx("serve").unwrap(),
-            js_handle(host, "serve").unwrap(),
-        );
+        let serve = o.task_idx("serve").unwrap();
+        let running = o.runs.running_task(serve).unwrap();
+        o.watch_continuous_output(serve, &running, js_handle(host, "serve").unwrap());
     });
     let chunks = output_chunks(&host);
     let header = chunks
@@ -214,7 +213,7 @@ fn a_handle_hears_what_a_ready_when_leaves_until_its_pipes_close() {
         tokio::time::timeout(Duration::from_secs(5), exit)
             .await
             .expect("its commands never ended");
-        assert!(o.launcher.spawned(serve).is_none());
+        assert!(o.runs.running_task(serve).is_none());
     });
     let [exit] = handle_exits(&host).try_into().unwrap();
     assert_eq!(exit["code"], 0);

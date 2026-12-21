@@ -1,7 +1,7 @@
 //! Where each task is in its run, one record per task
 
 use super::*;
-use launcher::JsHandle;
+use launcher::{JsHandle, RunningTask};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
@@ -95,6 +95,8 @@ pub(super) struct TaskRun {
     pub(super) run: Option<SharedUnit>,
     /// The JS handle to a continuous task this thread runs, until it exits
     pub(super) js_handle: Option<Rc<dyn JsHandle>>,
+    /// Its processes, from their launch until they end, for a kill to find
+    pub(super) running_task: Option<Rc<RunningTask>>,
     /// A server another process runs that this thread watches; setting the
     /// flag stops the watch
     pub(super) shared: Option<Rc<Cell<bool>>>,
@@ -145,6 +147,22 @@ impl TaskRuns {
         let written = write(&mut self.runs.borrow_mut()[task]);
         self.changed.notify_waiters();
         written
+    }
+
+    pub(super) fn running_task(&self, task: TaskIdx) -> Option<Rc<RunningTask>> {
+        self.runs.borrow()[task].running_task.clone()
+    }
+
+    pub(super) fn keep_running_task(&self, task: TaskIdx, running: &Rc<RunningTask>) {
+        self.runs.borrow_mut()[task].running_task = Some(Rc::clone(running));
+    }
+
+    /// Drops `running`, unless a restart replaced it
+    pub(super) fn forget_running_task(&self, task: TaskIdx, running: &Rc<RunningTask>) {
+        let kept = &mut self.runs.borrow_mut()[task].running_task;
+        if kept.as_ref().is_some_and(|kept| Rc::ptr_eq(kept, running)) {
+            *kept = None;
+        }
     }
 
     pub(super) fn any(&self, test: impl Fn(&TaskRun) -> bool) -> bool {

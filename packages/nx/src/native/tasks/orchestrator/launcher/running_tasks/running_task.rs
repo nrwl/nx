@@ -1,21 +1,23 @@
-//! `RunningTask`: what every JS `RunningTask` class keeps of a task's
-//! processes. A kill finds their pids through it, and their output's
-//! listeners hang on it.
+//! `RunningTask`: what `TaskLauncher::launch` hands back, as JS's
+//! `runTask` does. A kill finds the task's pids through it, its output's
+//! listeners hang on it, and its outcome comes through it.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use futures::future::LocalBoxFuture;
 use napi::Either;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::super::log_matcher::LogMatcher;
+use super::CLOSE_AFTER_KILL;
 use super::child::signal_code;
-use super::{CLOSE_AFTER_KILL, TaskLauncher};
 use crate::native::pseudo_terminal::process_killer::{
     kill_process_tree_graceful, normalize_signal,
 };
-use crate::native::tasks::graph::TaskIdx;
+use crate::native::tasks::orchestrator::command_planning::TaskPlan;
+use crate::native::tasks::orchestrator::host::RunOutcome;
 
 pub(in crate::native::tasks::orchestrator) struct RunningTask {
     /// The commands running now, each until it is reaped, and whether it was signaled
@@ -37,7 +39,13 @@ pub(in crate::native::tasks::orchestrator) struct RunningTask {
     output_watch: RefCell<Option<(OutputSender, oneshot::Receiver<()>)>>,
     /// Whether that output is sent on to JS, where a handle may read it
     pub(in crate::native::tasks::orchestrator) output_wanted: Cell<bool>,
+    /// Its run, until `results` starts it
+    run: RefCell<Option<Run>>,
+    printed_by_host: bool,
+    writes_own_output: bool,
 }
+
+type Run = Box<dyn FnOnce(Rc<RunningTask>) -> LocalBoxFuture<'static, anyhow::Result<RunOutcome>>>;
 
 type OutputSender = mpsc::UnboundedSender<Forwarded>;
 type OutputChunks = mpsc::UnboundedReceiver<Forwarded>;
@@ -74,6 +82,49 @@ impl Drop for Ended<'_> {
 }
 
 impl RunningTask {
+    pub(super) fn new(
+        plan: TaskPlan,
+        run: impl FnOnce(
+            TaskPlan,
+            Rc<RunningTask>,
+        ) -> LocalBoxFuture<'static, anyhow::Result<RunOutcome>>
+        + 'static,
+    ) -> Self {
+        Self {
+            pids: RefCell::default(),
+            watched: watch::Sender::new(0),
+            kill: Cell::new(None),
+            resignals: Cell::new(false),
+            started: watch::Sender::new(false),
+            done: watch::Sender::new(false),
+            log_check: RefCell::default(),
+            output_watch: RefCell::default(),
+            output_wanted: Cell::new(true),
+            printed_by_host: plan.printed_by_host(),
+            writes_own_output: matches!(&plan, TaskPlan::Fork(fork) if fork.output_path.is_some()),
+            run: RefCell::new(Some(Box::new(move |running| run(plan, running)))),
+        }
+    }
+
+    /// `getResults`, which its one caller awaits. The run starts at the first poll.
+    pub(in crate::native::tasks::orchestrator) async fn results(
+        self: &Rc<Self>,
+    ) -> anyhow::Result<RunOutcome> {
+        let run = self.run.borrow_mut().take();
+        let run = run.expect("a running task's results are awaited once");
+        run(Rc::clone(self)).await
+    }
+
+    /// See `TaskPlan::printed_by_host`
+    pub(in crate::native::tasks::orchestrator) fn printed_by_host(&self) -> bool {
+        self.printed_by_host
+    }
+
+    /// Whether it is a fork that writes its own output file
+    pub(in crate::native::tasks::orchestrator) fn writes_own_output(&self) -> bool {
+        self.writes_own_output
+    }
+
     /// Settles once the output tapped here shows every pattern
     pub(in crate::native::tasks::orchestrator) fn watch_log(
         &self,
@@ -224,94 +275,39 @@ impl RunningTask {
             })
             .collect()
     }
-}
-
-impl TaskLauncher {
-    pub(in crate::native::tasks::orchestrator) fn spawned(
-        &self,
-        task: TaskIdx,
-    ) -> Option<Rc<RunningTask>> {
-        self.spawned.borrow().get(&task).cloned()
-    }
-
-    /// Removes `handle`, if it is still the task's
-    pub(in crate::native::tasks::orchestrator) fn forget(
-        &self,
-        task: TaskIdx,
-        handle: &Rc<RunningTask>,
-    ) {
-        let mut spawned = self.spawned.borrow_mut();
-        if spawned.get(&task).is_some_and(|h| Rc::ptr_eq(h, handle)) {
-            spawned.remove(&task);
-        }
-    }
-
-    /// The handle a kill finds a task's processes by, from before they start
-    pub(in crate::native::tasks::orchestrator::launcher) fn spawned_handle(
-        &self,
-        task: TaskIdx,
-    ) -> Rc<RunningTask> {
-        let handle = Rc::new(RunningTask {
-            pids: RefCell::default(),
-            watched: watch::Sender::new(0),
-            kill: Cell::new(None),
-            resignals: Cell::new(false),
-            started: watch::Sender::new(false),
-            done: watch::Sender::new(false),
-            log_check: RefCell::default(),
-            output_watch: RefCell::default(),
-            output_wanted: Cell::new(true),
-        });
-        self.spawned.borrow_mut().insert(task, Rc::clone(&handle));
-        handle
-    }
 
     /// `RunningNodeProcess.kill`: `signal` to the tree, then wait briefly for the end
-    pub(in crate::native::tasks::orchestrator) async fn kill_spawned(
+    pub(in crate::native::tasks::orchestrator) async fn kill(
         &self,
-        task: TaskIdx,
         signal: Option<&Either<String, i32>>,
-    ) -> bool {
-        let Some(handle) = self.spawned(task) else {
-            return false;
-        };
-        let signal = handle.mark_killed(signal);
-        let running: Vec<u32> = handle.pids.borrow().keys().copied().collect();
-        let pids = match handle.resignals.get() {
+    ) {
+        let signal = self.mark_killed(signal);
+        let running: Vec<u32> = self.pids.borrow().keys().copied().collect();
+        let pids = match self.resignals.get() {
             true => running,
-            false => handle.first_signals(running),
+            false => self.first_signals(running),
         };
         futures::future::join_all(pids.into_iter().map(|pid| {
             kill_process_tree_graceful(pid as i32, Some(Either::A(signal.into())), None)
         }))
         .await;
-        let mut done = handle.done.subscribe();
+        let mut done = self.done.subscribe();
         let closed = async {
             let _ = done.wait_for(|done| *done).await;
-            handle.commands_gone().await;
+            self.commands_gone().await;
         };
         let _ = tokio::time::timeout(CLOSE_AFTER_KILL, closed).await;
-        true
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::RunningTask;
+    use crate::native::tasks::orchestrator::command_planning::TaskPlan;
     use napi::Either;
 
     fn handle() -> RunningTask {
-        RunningTask {
-            pids: Default::default(),
-            watched: tokio::sync::watch::Sender::new(0),
-            kill: Default::default(),
-            resignals: Default::default(),
-            started: tokio::sync::watch::Sender::new(false),
-            done: tokio::sync::watch::Sender::new(false),
-            log_check: Default::default(),
-            output_watch: Default::default(),
-            output_wanted: Default::default(),
-        }
+        RunningTask::new(TaskPlan::Noop, |_, _| unreachable!())
     }
 
     #[test]

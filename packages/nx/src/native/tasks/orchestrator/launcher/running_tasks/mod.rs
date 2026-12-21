@@ -3,7 +3,9 @@
 
 use std::rc::Rc;
 
-use super::{CLOSE_AFTER_KILL, DRAIN_AFTER_EXIT, TaskLauncher, uses_pty};
+use futures::FutureExt;
+
+use super::{CLOSE_AFTER_KILL, DRAIN_AFTER_EXIT, PlannedLaunch, TaskLauncher, uses_pty};
 use crate::native::tasks::graph::TaskIdx;
 use crate::native::tasks::orchestrator::command_planning::{CommandsPlan, TaskPlan};
 use crate::native::tasks::orchestrator::host::RunOutcome;
@@ -59,7 +61,23 @@ impl Stream<'_> {
 }
 
 impl TaskLauncher {
-    pub(super) async fn run_spawned(
+    /// A planned task's `RunningTask`, as JS's `runTask` returns. Its run
+    /// starts once its results are awaited, so a caller that watches or kills
+    /// it first misses nothing.
+    pub(in crate::native::tasks::orchestrator) fn launch(
+        self: &Rc<Self>,
+        task: TaskIdx,
+        planned: PlannedLaunch,
+        is_last_task: bool,
+    ) -> Rc<RunningTask> {
+        let plan = self.throw_env_error(task, planned.plan, is_last_task);
+        let this = Rc::clone(self);
+        Rc::new(RunningTask::new(plan, move |plan, running| {
+            async move { this.run_spawned(task, plan, is_last_task, running).await }.boxed_local()
+        }))
+    }
+
+    async fn run_spawned(
         self: &Rc<Self>,
         task: TaskIdx,
         plan: TaskPlan,
@@ -67,7 +85,7 @@ impl TaskLauncher {
         handle: Rc<RunningTask>,
     ) -> anyhow::Result<RunOutcome> {
         let _ended = Ended(&handle);
-        let outcome = match &plan {
+        match &plan {
             TaskPlan::Commands(plan) if plan.commands.is_empty() => Ok(self.run_no_commands(task)),
             TaskPlan::Commands(plan) => {
                 let pty = uses_pty(
@@ -87,12 +105,6 @@ impl TaskLauncher {
             TaskPlan::Fork(plan) => self.run_fork(task, plan, &handle).await,
             TaskPlan::Noop => Ok(TaskLauncher::run_noop()),
             TaskPlan::Thrown { error, cause, .. } => Ok(self.run_thrown(error, cause.as_ref())),
-        };
-        // A `readyWhen` match ends the run with commands still running, which
-        // a kill still reaches, as in `ParallelRunningTasks`
-        if !handle.commands_left() {
-            self.spawned.borrow_mut().remove(&task);
         }
-        outcome
     }
 }

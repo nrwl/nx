@@ -14,7 +14,7 @@ use crate::native::tasks::running_tasks_service::TaskReadiness;
 use super::host::{TaskResult, TaskStatus, TuiTaskStatus};
 use super::launcher::readiness::ready_when::NormalizedReadyWhen;
 use super::launcher::readiness::{Prepared, ProbeVerdict, ReadyWait};
-use super::launcher::{JsHandle, PreparedLaunch, RunningTask};
+use super::launcher::{JsHandle, RunningTask};
 use super::runs::{ContinuousEntry, ExitState, Flag, ReadinessError, StopReason, TaskRuns};
 use crate::native::tasks::graph::{EdgeKind, TaskIdx};
 
@@ -347,24 +347,23 @@ impl Orchestrator {
             for warning in self.launcher.planned_warnings(&planned) {
                 logger_warn(&warning, self.config.color_supported);
             }
-            let launch = self.launcher.prepare_run(task, planned, is_last_task);
-            let handle = Rc::clone(launch.handle());
+            let running = self.launch(task, planned, is_last_task);
             // From its first header: JS keeps what comes before a caller subscribes
             if let Some(js_handle) = js_handle {
-                self.watch_continuous_output(task, js_handle);
+                self.watch_continuous_output(task, &running, js_handle);
             }
             if let Some(probe) = probe {
-                self.spawn_probe(task, probe.ready_when, &handle);
+                self.spawn_probe(task, probe.ready_when, &running);
             }
             // A stop during the calls above found nothing to kill: it never starts
             if self.stop_requested() || self.cleanup.borrow().is_some() {
-                handle.mark_killed(None);
+                running.mark_killed(None);
             }
             let this = Rc::clone(self);
             let warning = check.unchecked_reason.clone();
-            let started = handle;
+            let started = Rc::clone(&running);
             let run = self.background.shared(async move {
-                this.run_continuous(task, launch, warning).await;
+                this.run_continuous(task, running, warning).await;
             });
             self.continuous.add_run(task, run);
             // As `runTask` is awaited: its command prints before a hold on it
@@ -395,7 +394,9 @@ impl Orchestrator {
             if self.continuous.has_run(task) {
                 // Its run releases the claim and reports the exit as it ends
                 tracing::error!("{message}");
-                self.launcher.kill_spawned(task, None).await;
+                if let Some(running) = self.runs.running_task(task) {
+                    running.kill(None).await;
+                }
             } else {
                 // Nothing releases the claim until the entry below exists
                 self.release_running(&id);
@@ -502,29 +503,26 @@ impl Orchestrator {
     async fn run_continuous(
         self: &Rc<Self>,
         task: TaskIdx,
-        launch: PreparedLaunch,
+        running: Rc<RunningTask>,
         unchecked: Option<String>,
     ) {
         let id = self.id(task);
-        let printed = launch.printed_by_host();
-        let written = launch.writes_own_output();
-        let handle = Rc::clone(launch.handle());
         let warn = async {
             if let Some(reason) = &unchecked {
-                handle.wait_started().await;
+                running.wait_started().await;
                 self.readiness.warn_unchecked(&id, reason).await?;
             }
             anyhow::Ok(())
         };
-        let (ran, warned) = futures::join!(self.launcher.run_prepared(launch), warn);
+        let (ran, warned) = futures::join!(self.results(task, &running), warn);
         let (code, output) = match ran {
             Ok(outcome) => (outcome.code, outcome.terminal_output),
             Err(e) => (1, format!("{e:#}")),
         };
         // A `readyWhen` match ends the run with commands still running
-        let commands_left = handle.commands_left();
+        let commands_left = running.commands_left();
         // Read before the drain below drops its watch
-        let js_handle = handle.has_js_handle();
+        let js_handle = running.has_js_handle();
         let handled: anyhow::Result<()> = async {
             // Each failure is logged, so its exit is still handled
             if let Err(e) = warned {
@@ -536,16 +534,23 @@ impl Orchestrator {
             self.readiness.failure_settled(task).await;
             // A JS handle hears all of its output before the exit
             if commands_left {
-                handle.output_flushed().await;
-                self.outlive_exit(task, &handle);
+                running.output_flushed().await;
+                self.outlive_exit(task, &running);
             } else {
-                handle.output_drained().await;
+                running.output_drained().await;
                 // Its commands may have ended since its run did
-                self.launcher.forget(task, &handle);
+                self.runs.forget_running_task(task, &running);
             }
             let failure = self.readiness.failure_reason(task);
             if let Err(e) = self
-                .keep_continuous_output(task, code, &output, failure, printed, written)
+                .keep_continuous_output(
+                    task,
+                    code,
+                    &output,
+                    failure,
+                    running.printed_by_host(),
+                    running.writes_own_output(),
+                )
                 .await
             {
                 tracing::debug!("Failed to keep the output of {id}: {e:#}");
@@ -614,13 +619,13 @@ impl Orchestrator {
     /// JS handle still hears their output, and a kill still reaches them.
     /// `waitForContinuousTaskExit` waits for them, so `runContinuousTasks`'
     /// dispose waits for them too.
-    fn outlive_exit(self: &Rc<Self>, task: TaskIdx, handle: &Rc<RunningTask>) {
+    fn outlive_exit(self: &Rc<Self>, task: TaskIdx, running: &Rc<RunningTask>) {
         let gone = self.continuous.open_commands_left(task);
-        let (this, handle) = (Rc::clone(self), Rc::clone(handle));
+        let (this, running) = (Rc::clone(self), Rc::clone(running));
         self.background.spawn(async move {
-            handle.commands_gone().await;
-            handle.output_drained().await;
-            this.launcher.forget(task, &handle);
+            running.commands_gone().await;
+            running.output_drained().await;
+            this.runs.forget_running_task(task, &running);
             drop(gone);
         });
     }
@@ -760,7 +765,7 @@ impl Orchestrator {
             let this = Rc::clone(self);
             // Not awaited, as `runningTask.kill()` is not
             self.background.spawn(async move {
-                let _ = this.kill(t).await;
+                this.kill(t, None).await;
             });
         }
     }

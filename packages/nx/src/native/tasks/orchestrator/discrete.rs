@@ -131,22 +131,44 @@ impl Orchestrator {
         let invocation_loop = self.loop_detector.detect(task);
         let url_env = self.readiness.ready_url_env(task);
         let hash = self.hash(task);
+        let planned = self
+            .launcher
+            .plan_launch(task, hash.as_deref(), &url_env)
+            .await;
         let start = async {
             // Here, so a stop counts it as running only once it is planned
             self.runs.start_running(task);
             self.pre_run_steps(&[task], group_id).await
         };
-        let (outcome, planned) = self
-            .launcher
-            .run_task(
-                task,
-                hash.as_deref(),
-                &url_env,
-                is_last_task,
-                invocation_loop,
-                start,
-            )
-            .await?;
+        let warnings = self.launcher.planned_warnings(&planned);
+        let (running, outcome) = if invocation_loop.is_some()
+            || planned.logged_command().is_some()
+            || !warnings.is_empty()
+        {
+            // After `startTasks`, as `TaskOrchestrator` does these; a loop exits the host
+            start.await?;
+            if let Some(chain) = &invocation_loop {
+                self.calls()
+                    .report_invocation_loop(chain, &self.graph[task])
+                    .await?;
+            }
+            if let Some(command) = planned.logged_command() {
+                let line = launcher::logged_command(command, self.config.color_supported);
+                self.calls().write_task_output(&line, false).await?;
+            }
+            for warning in &warnings {
+                logger_warn(warning, self.config.color_supported);
+            }
+            let running = self.launch(task, planned, is_last_task);
+            let outcome = self.results(task, &running).await;
+            (running, outcome)
+        } else {
+            // Starts without awaiting `startTasks`; the host queue still runs it first
+            let running = self.launch(task, planned, is_last_task);
+            let (started, outcome) = futures::join!(start, self.results(task, &running));
+            (running, started.and(outcome))
+        };
+        let outcome = outcome?;
         let stopping = self.runs.stop_running(task);
         let result = TaskResult {
             task_id: id,
@@ -163,7 +185,7 @@ impl Orchestrator {
         self.release_worker_slot(task);
         self.post_run_steps_after(
             std::slice::from_ref(&result),
-            planned.then_some(result.task_id.as_str()),
+            running.printed_by_host().then_some(result.task_id.as_str()),
             do_not_skip_cache,
             false,
             group_id,

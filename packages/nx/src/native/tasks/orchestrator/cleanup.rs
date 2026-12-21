@@ -81,7 +81,7 @@ impl Orchestrator {
                     .iter()
                     .map(|(t, _)| *t)
                     .chain(running.iter().copied())
-                    .map(|t| self.kill(t))
+                    .map(|t| self.kill(t, None))
             ),
             self.kill_batch_workers()
         );
