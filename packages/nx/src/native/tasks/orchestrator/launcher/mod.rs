@@ -1277,7 +1277,8 @@ impl TaskLauncher {
         });
     }
 
-    /// Held while a child's output is read, which can outlast its task
+    /// Held while a child's output is read or its pid is in `live_pids`,
+    /// either of which can outlast its task
     fn reading(&self) -> oneshot::Sender<()> {
         let (reading, read) = oneshot::channel();
         let mut readers = self.readers.borrow_mut();
@@ -1400,6 +1401,7 @@ impl TaskLauncher {
         if let Some(code) = handle.killed_code() {
             return Ok(code);
         }
+        let _reading = self.reading();
         let (command, cwd, env, quiet, tty) = (
             command.to_string(),
             plan.cwd.clone(),
@@ -1457,6 +1459,7 @@ impl TaskLauncher {
         handle: &SpawnedTask,
         output: &mut String,
     ) -> anyhow::Result<i32> {
+        let _reading = self.reading();
         let (argv, cwd, quiet) = (plan.argv.clone(), plan.cwd.clone(), !plan.stream_output);
         let label = plan.command_label.clone().unwrap_or_default();
         #[cfg(unix)]

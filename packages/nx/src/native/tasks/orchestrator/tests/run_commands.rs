@@ -331,6 +331,31 @@ fn a_ready_when_command_is_still_read_once_the_orchestrator_is_disposed() {
 }
 
 #[test]
+fn a_pty_child_left_running_at_dispose_is_forgotten_once_it_exits() {
+    let _real_pty = crate::native::pseudo_terminal::pseudo_terminal::lock_real_pty();
+    let (_, o) = orchestrator_with(
+        FakeHost::default(),
+        Arc::default(),
+        false,
+        false,
+        &[("serve-brief", NONE)],
+        1,
+        false,
+        |config, _| config.pty_supported = true,
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        o.run_loops(1, 1).await.unwrap();
+        assert!(!o.config.live_pids.lock().unwrap().is_empty());
+        let (jobs, closed) = tokio::sync::mpsc::unbounded_channel();
+        drop(jobs);
+        crate::native::tasks::orchestrator::napi::serve_jobs(Rc::clone(&o), closed).await;
+    });
+    // Else the exit hook would kill its pid, which the pty already freed
+    assert!(o.config.live_pids.lock().unwrap().is_empty());
+}
+
+#[test]
 fn ready_when_text_a_command_leaves_after_its_exit_completes_the_task() {
     let (_, result) = run_one("par-ready-orphan");
     assert_eq!(result["code"], 0, "{result}");

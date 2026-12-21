@@ -490,7 +490,7 @@ const FORKED_ON_PTY: &str = r#"
 
 /// Tasks named `slow*` take a while and `fork*` are forked executors (see
 /// `fork_argv`). `serve*` are continuous: `serve-crash` exits 3, `serve-late`
-/// runs 5s, `serve-streamed` streams its header, `serve-unchecked` does too,
+/// runs 5s, `serve-brief` 0.5s, `serve-streamed` streams its header, `serve-unchecked` does too,
 /// has no readiness check and reports its pid, and the rest run until killed.
 /// `fail*` exit 1, and the others exit at once.
 fn plan(id: &str) -> Value {
@@ -502,6 +502,7 @@ fn plan(id: &str) -> Value {
             "echo serving; sleep 30"
         }
         "serve-late" => "echo serving; sleep 5",
+        "serve-brief" => "echo serving; sleep 0.5",
         "serve-crash" => "echo up; exit 3",
         _ if id.starts_with("slowest") => "sleep 2",
         _ if id.starts_with("slow") => "sleep 0.5",
