@@ -269,7 +269,7 @@
     "framer-motion": "^11.3.0",
     "front-matter": "^4.0.2",
     "license-checker": "^25.0.1",
-    "next": "16.4.5",
+    "next": "16.5.3",
     "preact": "10.25.4",
     "react": "catalog:react",
     "react-copy-to-clipboard": "^5.1.0",
