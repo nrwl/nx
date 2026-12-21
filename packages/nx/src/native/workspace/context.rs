@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::native::glob::plugin_globs::{PluginGlobMatcher, PluginGlobs};
 use crate::native::glob::{build_glob_set, glob_files::glob_files};
-use crate::native::hasher::hash;
+use crate::native::hasher::{hash, hash_file_path};
 use crate::native::project_graph::utils::{ProjectRootMappings, find_project_for_path};
 use crate::native::types::FileData;
 #[cfg(not(target_arch = "wasm32"))]
@@ -33,6 +33,7 @@ use crate::native::workspace::files_hashing::{
     GatheredHashes, full_files_hash, selective_files_hash,
 };
 use crate::native::workspace::glob_hashing::{hash_glob_groups, needs_scan};
+use crate::native::workspace::ignored_dotenv::{find_ignored_dotenv_files, is_dotenv_path};
 use crate::native::workspace::ignored_index::{IgnoredIndex, IgnoredIndexReader};
 use crate::native::workspace::outputs_tracking::{OutputRecords, TaskOutputs};
 use crate::native::workspace::types::{
@@ -452,6 +453,21 @@ fn outcomes_to_batch(outcomes: Outcomes, seq: u64) -> ChangeBatch {
     batch
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn outcomes_to_events(outcomes: Outcomes) -> Vec<WatchEvent> {
+    outcomes
+        .into_iter()
+        .map(|(path, outcome)| WatchEvent {
+            path,
+            r#type: match outcome {
+                Outcome::Created(_) => EventType::create,
+                Outcome::Updated(_) => EventType::update,
+                Outcome::Deleted => EventType::delete,
+            },
+        })
+        .collect()
+}
+
 fn is_ignore_file(path: &str) -> bool {
     Path::new(path)
         .file_name()
@@ -556,6 +572,12 @@ struct State {
     ignored: Arc<IgnoredIndex>,
     /// Kept through a re-walk so its result can be diffed against it.
     files: Files,
+    /// The gitignored dotenv files, for a watching context, kept as `files`
+    /// is. Never part of the files.
+    dotenv: Files,
+    /// Hears of the dotenv files a re-walk found changed.
+    #[cfg(not(target_arch = "wasm32"))]
+    events: Publisher<Vec<WatchEvent>>,
     /// Changes reported during a walk, applied on top of its result. A file
     /// the walk also saw is re-hashed, which lands on the same answer.
     queued: Vec<Change>,
@@ -602,6 +624,9 @@ impl FileState {
                 policy: None,
                 ignored,
                 files: Files::new(),
+                dotenv: Files::new(),
+                #[cfg(not(target_arch = "wasm32"))]
+                events: Publisher::default(),
                 queued: Vec::new(),
                 delivered: Vec::new(),
                 change_seq: 0,
@@ -609,6 +634,16 @@ impl FileState {
             }),
             NxCondvar::new(),
         ))))
+    }
+
+    /// Sends the dotenv files a re-walk finds changed to `events`.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn reporting_to(self, events: &Publisher<Vec<WatchEvent>>) -> Self {
+        if let Some(sync) = &self.0 {
+            let (lock, _) = sync.deref();
+            lock.lock().expect("Should be able to lock files").events = events.clone();
+        }
+        self
     }
 
     /// Runs the first walk off-thread. The state stays `Scanning` until it
@@ -695,7 +730,8 @@ impl FileState {
     /// during the walk applied on top. A queued change that needs a walk walks
     /// again: the events a rescan stands for may have been lost after the walk
     /// passed their directories, and the walk may have read an ignore file
-    /// before its edit. Wakes every waiting reader once current.
+    /// before its edit. Wakes every waiting reader once current, then reports
+    /// the gitignored dotenv files it found changed as watch events.
     fn finish_walk(
         &self,
         workspace_root: &Path,
@@ -708,6 +744,7 @@ impl FileState {
         };
         let (lock, cvar) = sync.deref();
         let mut outcomes = Outcomes::new();
+        let mut dotenv_outcomes = Outcomes::new();
         loop {
             // Built unlocked: when the files came from an archive and there is
             // no policy yet, building it walks the workspace for ignore files.
@@ -733,11 +770,18 @@ impl FileState {
                     Arc::clone(&lock.lock().expect("Should be able to lock files").ignored);
                 ignored.reseed(workspace_root);
             }
+            let dotenv = if self.watching() {
+                find_ignored_dotenv_files(workspace_root, &fresh.files)
+            } else {
+                Files::new()
+            };
             let mut state = lock.lock().expect("Should be able to lock files");
             if !initial {
                 outcomes.extend(diff_files(&state.files, &fresh.files));
+                dotenv_outcomes.extend(diff_files(&state.dotenv, &dotenv));
             }
             state.files = fresh.files;
+            state.dotenv = dotenv;
             state.ignored.set_gathered(fresh.gathered);
             #[cfg(not(target_arch = "wasm32"))]
             if policy.is_some() {
@@ -756,8 +800,14 @@ impl FileState {
             outcomes.extend(apply(&mut state, workspace_root, queued));
             let batch = seal(&mut state, outcomes);
             state.phase = Phase::Ready;
+            #[cfg(not(target_arch = "wasm32"))]
+            let events = state.events.clone();
             drop(state);
             cvar.notify_all();
+            #[cfg(not(target_arch = "wasm32"))]
+            if !dotenv_outcomes.is_empty() {
+                events.publish(Ok(outcomes_to_events(dotenv_outcomes)));
+            }
             return batch;
         }
     }
@@ -1024,7 +1074,37 @@ fn apply(state: &mut State, workspace_root: &Path, changes: Vec<Change>) -> Outc
         outcomes.insert(change.path.clone(), outcome);
     }
 
+    if state.watching {
+        note_dotenv_changes(state, workspace_root, &changes);
+    }
+
     outcomes
+}
+
+/// Keeps the gitignored dotenv hashes at what the watch last reported, so a
+/// re-walk is compared with what its listeners already heard.
+fn note_dotenv_changes(state: &mut State, workspace_root: &Path, changes: &[Change]) {
+    let deleted: HashSet<&Path> = changes
+        .iter()
+        .filter(|c| c.kind == ChangeKind::Deleted)
+        .map(|c| Path::new(&c.path))
+        .collect();
+    state
+        .dotenv
+        .retain(|file, _| !file.ancestors().any(|path| deleted.contains(path)));
+    for change in changes {
+        let path = Path::new(&change.path);
+        if change.kind == ChangeKind::Deleted || !is_dotenv_path(path) {
+            continue;
+        }
+        let hash = (!state.files.contains_key(path))
+            .then(|| hash_file_path(workspace_root.join(path)))
+            .flatten();
+        match hash {
+            Some(hash) => state.dotenv.insert(path.to_path_buf(), hash),
+            None => state.dotenv.remove(path),
+        };
+    }
 }
 
 /// Pulls what the watch pipeline holds into the files, after anything it
@@ -1256,7 +1336,8 @@ impl WorkspaceContext {
                     ))
                     .skipping(&skipped),
                 );
-                let files = FileState::new(&workspace_root_path, true, Arc::clone(&ignored));
+                let files = FileState::new(&workspace_root_path, true, Arc::clone(&ignored))
+                    .reporting_to(&events);
                 let session = Self::start_watching(
                     workspace_root.clone(),
                     &workspace_root_path,
@@ -1924,8 +2005,10 @@ impl WorkspaceContext {
 
     /// Subscribes to every event the watch delivers, whether or not it
     /// concerns the files: writes under ignored directories included, and
-    /// the `rescan` marker when the kernel dropped events. Replaces any
-    /// earlier subscriber. Batches applied to the files are `onChanges`.
+    /// the `rescan` marker when the kernel dropped events. The re-walk after
+    /// a `rescan` reports the gitignored dotenv files it found changed here.
+    /// Replaces any earlier subscriber. Batches applied to the files are
+    /// `onChanges`.
     #[napi]
     pub fn on_watch_events(
         &self,
@@ -3657,5 +3740,56 @@ mod tests {
             batch.created_files.iter().any(|f| f.file == "b.ts"),
             "{batch:?}"
         );
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn a_rescan_reports_the_ignored_dotenv_files_that_changed() {
+        let temp = workspace_with(&["libs/foo/a.ts"]);
+        temp.child(".gitignore").write_str(".env*\ndist\n").unwrap();
+        for name in ["edited", "deleted", "reverted", "same"] {
+            temp.child(format!("libs/foo/.env.{name}"))
+                .write_str("1")
+                .unwrap();
+        }
+        let cache = TempDir::new().unwrap();
+        let ctx = watching_context(&temp, &cache);
+        ctx.all_file_data();
+        // From here only the calls below reach the context.
+        *ctx.watch.lock() = None;
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let sink_seen = Arc::clone(&seen);
+        ctx.events.subscribe(Arc::new(move |result| {
+            let events = result.expect("no watcher error");
+            sink_seen
+                .lock()
+                .extend(events.iter().map(|e| format!("{:?} {}", e.r#type, e.path)));
+        }));
+        let write = |path: &str, content: &str| temp.child(path).write_str(content).unwrap();
+
+        write("dist/out.js", "1");
+        write("libs/foo/.env.same", "1");
+        assert!(ctx.rescan_and_diff().is_empty());
+        assert!(seen.lock().is_empty(), "{:?}", seen.lock());
+
+        // The watch reports one edit, and drops the one that undoes it.
+        write("libs/foo/.env.reverted", "2");
+        ctx.incremental_update(vec!["libs/foo/.env.reverted".into()], vec![]);
+        write("libs/foo/.env.reverted", "1");
+        write("libs/foo/.env.edited", "2");
+        write("libs/foo/.env.ci/smoke", "1");
+        std::fs::remove_file(temp.child("libs/foo/.env.deleted").path()).unwrap();
+
+        assert!(ctx.rescan_and_diff().is_empty(), "none join the files");
+        let expected = [
+            "create libs/foo/.env.ci/smoke",
+            "delete libs/foo/.env.deleted",
+            "update libs/foo/.env.edited",
+            "update libs/foo/.env.reverted",
+        ];
+        assert_eq!(*seen.lock(), expected);
+
+        ctx.rescan_and_diff();
+        assert_eq!(seen.lock().len(), expected.len(), "reported once");
     }
 }

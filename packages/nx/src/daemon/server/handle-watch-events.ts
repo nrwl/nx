@@ -50,14 +50,11 @@ export const handleWatchEvents: WatchEventsListener = async (
     }
 
     if (changeEvents.some((event) => event.type === 'rescan')) {
-      // Dropped events cannot be classified: any gitignored dotenv file may
-      // have changed unseen. Recorded outputs are compared by stamp, so they
-      // need nothing.
+      // The context re-walks: tracked files it finds changed reach the
+      // file-change stream, and gitignored dotenv files arrive here by path.
       serverLogger.watcherLog(
-        'The watch reported dropped events; invalidating the graph cache.'
+        'The watch reported dropped events; the workspace is walked again to find what changed.'
       );
-      invalidateGraphCache();
-      return;
     }
 
     // A dotenv change that a task chain loads must refresh the graph so

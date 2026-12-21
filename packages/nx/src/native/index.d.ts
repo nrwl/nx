@@ -703,8 +703,10 @@ export declare class WorkspaceContext {
   /**
    * Subscribes to every event the watch delivers, whether or not it
    * concerns the files: writes under ignored directories included, and
-   * the `rescan` marker when the kernel dropped events. Replaces any
-   * earlier subscriber. Batches applied to the files are `onChanges`.
+   * the `rescan` marker when the kernel dropped events. The re-walk after
+   * a `rescan` reports the gitignored dotenv files it found changed here.
+   * Replaces any earlier subscriber. Batches applied to the files are
+   * `onChanges`.
    */
   onWatchEvents(callback: (err: Error | null, events: WatchEvent[] | null) => void): void
   /**

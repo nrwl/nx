@@ -54,13 +54,21 @@ describe('handleWatchEvents', () => {
     consoleError.mockRestore();
   });
 
-  it('invalidates the graph on a rescan without classifying per-path events', async () => {
-    await handleWatchEvents(null, [{ path: '', type: EventType.rescan }]);
+  it('keeps the graph on a rescan and classifies the events beside it', async () => {
+    const rescan: WatchEvent = { path: '', type: EventType.rescan };
+    await handleWatchEvents(null, [rescan]);
 
-    expect(recomputation.invalidateGraphCache).toHaveBeenCalled();
-    expect(dotenvChanges.classifyDotEnvChanges).not.toHaveBeenCalled();
+    expect(recomputation.invalidateGraphCache).not.toHaveBeenCalled();
     // A rescan is recoverable: the watch stream is still alive.
     expect(getWatchTerminalError()).toBeUndefined();
+
+    dotenvChanges.classifyDotEnvChanges.mockReturnValueOnce({
+      invalidating: ['.env.e2e'],
+      unclassified: [],
+    });
+    await handleWatchEvents(null, [...events, rescan]);
+
+    expect(recomputation.invalidateGraphCache).toHaveBeenCalledTimes(1);
   });
 
   it('records a native watcher error as terminal, preserving its message', async () => {
