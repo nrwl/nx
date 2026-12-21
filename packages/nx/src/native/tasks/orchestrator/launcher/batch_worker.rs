@@ -13,7 +13,8 @@ use tokio::sync::oneshot;
 use crate::native::profiler;
 
 use super::super::host::{BatchEnd, BatchFork, EdgePayload, ForkJson};
-use super::{DRAIN_AFTER_EXIT, Pipe, TaskLauncher, signal_to_code};
+use super::child::{Pipe, signal_to_code};
+use super::{DRAIN_AFTER_EXIT, TaskLauncher};
 use crate::native::tasks::batch_graph::BatchGraph;
 use crate::native::tasks::graph::{IndexedTaskGraph, TaskIdx};
 use crate::native::tasks::types::TaskGraphEdge;
