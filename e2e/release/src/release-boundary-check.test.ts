@@ -69,7 +69,7 @@ describe('nx release releaseBoundaryCheck', () => {
       await runCommandAsync(`git tag ${pkg}@1.0.0`);
     }
     await commitChange(pkgC, `feat(${pkgC}): change c`);
-  }, 120000);
+  });
 
   afterAll(() => cleanupProject());
 
