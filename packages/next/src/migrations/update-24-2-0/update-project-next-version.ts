@@ -80,7 +80,7 @@ export default async function update(tree: Tree) {
   }
   if (spanningMajors.length) {
     messages.push(
-      `These package.json files set "next" to a range that spans more than one major version and allows a release below 15.5.31 or 16.5.2, so they were left unchanged. Raise the lower bound to 15.5.31 or 16.5.2, whichever matches the major version the project uses, then run your package manager's install command: ${spanningMajors.join(', ')}`
+      `These package.json files set "next" to a range that spans more than one major version and allows a release below 15.5.31 or 16.5.2, so they were left unchanged. Set "next" to "~15.5.31" or "~16.5.2", whichever matches the major version the project uses, then run your package manager's install command: ${spanningMajors.join(', ')}`
     );
   }
   if (unparseable.length) {

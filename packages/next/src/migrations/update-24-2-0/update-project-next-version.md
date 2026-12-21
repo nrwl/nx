@@ -9,7 +9,7 @@ The migration checks `dependencies` and `devDependencies`. It leaves these value
 - A range that already starts at 16.5.2 or later, or at 15.5.31 or later on Next.js 15, including canary releases of a later version.
 - A Next.js 14 range.
 - A `catalog:` or `workspace:` reference, or any other value that isn't a version range.
-- A range that spans more than one major version, such as `>=15.0.0` or `^15.0.0 || ^16.0.0`. If it allows an unpatched release, the migration lists the file so you can raise the lower bound yourself.
+- A range that spans more than one major version, such as `>=15.0.0` or `^15.0.0 || ^16.0.0`. If it allows an unpatched release, the migration lists the file so you can set it to `~15.5.31` or `~16.5.2` yourself.
 
 `nx migrate` doesn't run an install after this migration, because the root `package.json` didn't change. The migration lists the files it updated. Run your package manager's install command afterward so the lock file picks up the patched release.
 
