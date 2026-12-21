@@ -63,9 +63,6 @@ impl TaskLauncher {
         handle: &SpawnedTask,
         output: &mut String,
     ) -> anyhow::Result<i32> {
-        if let Some(code) = handle.killed_code() {
-            return Ok(code);
-        }
         let _reading = self.reading();
         let (command, cwd, env, quiet, tty) = (
             command.to_string(),

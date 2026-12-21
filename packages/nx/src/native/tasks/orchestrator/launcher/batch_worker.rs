@@ -378,6 +378,7 @@ impl TaskLauncher {
             self.batch_output(batch, &text, is_stderr, capture).await?;
         }
 
+        // Exit 0 too, where JS's `getResults` would wait forever
         if let Some(tx) = end_tx.take() {
             let code = code.unwrap_or(1);
             let _ = tx.send(BatchEnd {

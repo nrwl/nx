@@ -669,29 +669,31 @@ fn a_batch_workers_output_is_written_as_it_comes_when_not_captured() {
 
 #[test]
 fn a_batch_worker_that_exits_without_results_fails_the_batch() {
-    let dir = assert_fs::TempDir::new().unwrap();
-    let capture = dir.path().join("exec-1.log");
-    let script = "read -r line <&3; echo 'worker blew up' >&2; exit 3";
-    let (_, o) = orchestrator(
-        FakeHost::default(),
-        Arc::default(),
-        false,
-        false,
-        &[("a", NONE)],
-        1,
-        false,
-    );
-    let end = block_on(o.fork_batch_worker(&batch_of(&[0]), worker(script, Some(&capture))));
-    assert_eq!(end.message, None);
-    assert_eq!(
-        end.error.as_deref(),
-        Some(r#""exec" exited unexpectedly with code: 3"#)
-    );
-    assert_eq!(
-        std::fs::read_to_string(&capture).unwrap(),
-        "worker blew up\n"
-    );
-    assert!(o.launcher.batch_pids().is_empty());
+    for code in [3, 0] {
+        let dir = assert_fs::TempDir::new().unwrap();
+        let capture = dir.path().join("exec-1.log");
+        let script = format!("read -r line <&3; echo 'worker blew up' >&2; exit {code}");
+        let (_, o) = orchestrator(
+            FakeHost::default(),
+            Arc::default(),
+            false,
+            false,
+            &[("a", NONE)],
+            1,
+            false,
+        );
+        let end = block_on(o.fork_batch_worker(&batch_of(&[0]), worker(&script, Some(&capture))));
+        assert_eq!(end.message, None);
+        assert_eq!(
+            end.error,
+            Some(format!(r#""exec" exited unexpectedly with code: {code}"#))
+        );
+        assert_eq!(
+            std::fs::read_to_string(&capture).unwrap(),
+            "worker blew up\n"
+        );
+        assert!(o.launcher.batch_pids().is_empty());
+    }
 }
 
 #[test]

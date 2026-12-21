@@ -997,9 +997,6 @@ impl Host for FakeHost {
             if let Some(id) = bad("schedule-bad").filter(|_| kind == "scheduleTasks") {
                 anyhow::bail!("Scheduling {id} failed");
             }
-            let each = |value: &dyn Fn(&str) -> Value| {
-                Value::Object(ids.iter().map(|id| (id.clone(), value(id))).collect())
-            };
             Ok(match kind {
                 "init" => json!({
                     "remoteCache": match (&self.remote_hits, &self.http) {
