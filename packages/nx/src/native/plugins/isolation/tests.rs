@@ -39,6 +39,9 @@ enum Out {
     /// A message; a result gets the request's `tx` unless it names one.
     Message(Value),
     Raw(&'static [u8]),
+    /// Reads nothing more, as a worker whose plugin blocks its event loop.
+    StopReading,
+    HangUp,
 }
 
 type Behavior = Arc<dyn Fn(&Value) -> Vec<Out> + Send + Sync>;
@@ -91,6 +94,8 @@ impl Fake {
                                     writer.write_all(bytes).await.unwrap();
                                     continue;
                                 }
+                                Out::StopReading => std::future::pending().await,
+                                Out::HangUp => return,
                             };
                             write_frame(&mut writer, &bytes).await.unwrap();
                         }
@@ -614,6 +619,84 @@ async fn a_request_without_an_answer_times_out() {
         client_error(create_nodes(&client).await).to_string(),
         "my-plugin timed out after 10 minutes during createNodes. As a last resort, you can set NX_PLUGIN_NO_TIMEOUTS=true to bypass this timeout."
     );
+}
+
+/// A frame no socket buffer holds.
+async fn create_many_nodes(
+    client: &IsolatedPluginClient,
+) -> Result<Option<CreateNodesResults>, Failure> {
+    client
+        .create_nodes(
+            vec!["x".repeat(32 * 1024 * 1024)],
+            CreateNodesContext::default(),
+            false,
+        )
+        .await
+}
+
+fn answers_a_hook_with(out: fn() -> Out) -> impl Fn(&Value) -> Vec<Out> + Send + Sync {
+    move |request| match request["type"].as_str().unwrap() {
+        "load" => loads(json!({ "createNodesPattern": "**/x" }))(request),
+        _ => vec![out()],
+    }
+}
+
+#[tokio::test]
+async fn a_request_the_worker_does_not_read_times_out_and_frees_the_next() {
+    let fake = Fake::new(answers_a_hook_with(|| Out::StopReading));
+    let client = IsolatedPluginClient::new(
+        IsolatedPluginClientOptions {
+            message_timeout: Duration::from_millis(300),
+            ..fake.worker()
+        },
+        IsolatedPluginClientHooks::default(),
+    );
+    client.load().await.unwrap();
+
+    let calls = async {
+        tokio::join!(
+            create_nodes(&client),
+            create_many_nodes(&client),
+            create_nodes(&client)
+        )
+    };
+    let (read, unread, queued) = tokio::time::timeout(Duration::from_secs(10), calls)
+        .await
+        .expect("every call should settle");
+    for result in [read, unread, queued] {
+        assert!(matches!(
+            client_error(result),
+            IsolatedPluginClientError::Timeout(_)
+        ));
+    }
+    assert!(!client.alive(), "its stream ends in part of a frame");
+}
+
+#[tokio::test]
+async fn a_worker_that_dies_while_it_is_written_to_says_how_it_exited() {
+    let fake = Fake::new(answers_a_hook_with(|| Out::HangUp));
+    let client = IsolatedPluginClient::new(
+        fake.options(UNTIL_SOCKET_REMOVED),
+        IsolatedPluginClientHooks::default(),
+    );
+    client.load().await.unwrap();
+
+    let exit = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        std::fs::remove_file(&fake.socket_path).unwrap();
+    };
+    let (first, second, queued, ()) = tokio::join!(
+        create_nodes(&client),
+        create_many_nodes(&client),
+        create_nodes(&client),
+        exit
+    );
+    for result in [first, second, queued] {
+        assert_eq!(
+            client_error(result).to_string(),
+            "Plugin worker \"my-plugin\" exited unexpectedly (exit code 0)."
+        );
+    }
 }
 
 #[tokio::test]
