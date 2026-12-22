@@ -1796,6 +1796,8 @@ export interface Target {
   parallelism?: boolean
   /** The workspace project a local `@nx/*` executor loads from. */
   executorProject?: string
+  /** Test file of an atomized target, from the plugin's testFileDirectives. */
+  testFile?: string
 }
 
 /** A representation of the invocation of an Executor */

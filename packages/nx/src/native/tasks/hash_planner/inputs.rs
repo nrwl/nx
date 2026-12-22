@@ -208,10 +208,31 @@ impl HashPlanner {
         let project_deps = &self.project_graph.dependencies[project_name];
 
         let mut builder = PlanBuilder::default();
+        // The plugin creates a target per test file. Do not make every other file
+        // a configuration dependency of this test. Keep the shared part interned
+        // once per project and leave dependency projects' configurations intact.
+        let test_target = project_name == task.target.project
+            && self.project_graph.nodes[project_name]
+                .targets
+                .get(&task.target.target)
+                .is_some_and(|target| target.test_file.is_some());
+        if test_target {
+            builder.ids([pool.intern(HashInstruction::TestTargetConfiguration(
+                project_name.to_string(),
+                task.target.target.clone(),
+            ))]);
+        }
         builder.ids(
             self.gather_self_inputs(project_name, &inputs.self_inputs, context)?
                 .into_iter()
-                .map(|instruction| pool.intern(instruction)),
+                .map(|instruction| {
+                    pool.intern(match instruction {
+                        HashInstruction::ProjectConfiguration(name) if test_target => {
+                            HashInstruction::TestProjectConfiguration(name)
+                        }
+                        other => other,
+                    })
+                }),
         );
         // With a recording, the task's own TsConfiguration counts only if the
         // root tsconfig was read, `always` inputs or not.
@@ -220,8 +241,12 @@ impl HashPlanner {
                 self.gather_always_self_inputs(project_name, &inputs.self_inputs)?
                     .into_iter()
                     .filter(|id| {
-                        context.is_none()
-                            || !matches!(&*pool.get(*id), HashInstruction::TsConfiguration(_))
+                        // The task's configuration is already retained above.
+                        match &*pool.get(*id) {
+                            HashInstruction::ProjectConfiguration(_) => !test_target,
+                            HashInstruction::TsConfiguration(_) => context.is_none(),
+                            _ => true,
+                        }
                     }),
             );
         }

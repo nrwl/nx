@@ -469,6 +469,60 @@ mod always_tests {
     }
 
     #[test]
+    fn only_the_spec_gets_a_split_project_configuration_even_with_always_inputs() {
+        for recorded in [false, true] {
+            let mut planner = planner(
+                vec![
+                    ("e2e:spec", vec![fileset("{projectRoot}/**/*", true)]),
+                    ("e2e:all", vec![fileset("{projectRoot}/**/*", false)]),
+                ],
+                &[],
+            );
+            let nodes = &mut Arc::get_mut(&mut planner.project_graph).unwrap().nodes;
+            nodes
+                .get_mut("e2e")
+                .unwrap()
+                .targets
+                .get_mut("spec")
+                .unwrap()
+                .test_file = Some("libs/e2e/src/app.spec.ts".into());
+            let (_dir, configurations) =
+                ultracache_configurations(&[("e2e:spec", &["libs/e2e/src/app.spec.ts"])]);
+            let graph = task_graph(&[("e2e:spec", &[]), ("e2e:all", &[])], &[]);
+            let plans = planner
+                .get_plans_internal(
+                    vec!["e2e:spec", "e2e:all"],
+                    graph,
+                    recorded.then_some(&configurations),
+                    &[],
+                )
+                .unwrap();
+            let contains = |task: &str, instruction: HashInstruction| {
+                plans.plans[task]
+                    .ids()
+                    .iter()
+                    .any(|id| *plans.pool.get(*id) == instruction)
+            };
+            assert!(contains(
+                "e2e:spec",
+                HashInstruction::TestProjectConfiguration("e2e".into())
+            ));
+            assert!(contains(
+                "e2e:spec",
+                HashInstruction::TestTargetConfiguration("e2e".into(), "spec".into())
+            ));
+            assert!(!contains(
+                "e2e:spec",
+                HashInstruction::ProjectConfiguration("e2e".into())
+            ));
+            assert!(contains(
+                "e2e:all",
+                HashInstruction::ProjectConfiguration("e2e".into())
+            ));
+        }
+    }
+
+    #[test]
     fn the_folder_state_is_planned_only_when_the_configurations_ask_for_it() {
         let plans = |folder_state: bool| {
             let planner = planner(

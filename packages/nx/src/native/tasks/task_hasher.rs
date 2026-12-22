@@ -24,8 +24,8 @@ use crate::native::{
         collect_project_files, collect_workspace_file_paths_cached, expand_cached, expand_globs,
         expand_task_outputs, file_hashes, fold_file_hashes, hash_all_externals, hash_external,
         hash_files, hash_folder_state_cached, hash_json_files, hash_project_config,
-        hash_project_files_cached, hash_task_output, hash_tsconfig_selectively,
-        hash_workspace_files_cached, output_prefixes,
+        hash_project_files_cached, hash_task_output, hash_test_target_config,
+        hash_tsconfig_selectively, hash_workspace_files_cached, output_prefixes,
     },
     types::FileData,
     walker::{PathPredicate, is_normalized_disk_root},
@@ -106,6 +106,8 @@ impl From<&HashInstruction> for HashInputsBuilder {
             HashInstruction::UltracacheConfiguration(_)
             | HashInstruction::FolderState(_)
             | HashInstruction::ProjectConfiguration(_)
+            | HashInstruction::TestProjectConfiguration(_)
+            | HashInstruction::TestTargetConfiguration(..)
             | HashInstruction::Cwd(_) => HashInputsBuilder::default(),
             // These variants require external context — callers must match on them
             // explicitly before falling through to `.into()`.
@@ -1215,9 +1217,17 @@ impl TaskHasher {
                 };
                 ((*hashed).clone(), inputs)
             }
-            HashInstruction::ProjectConfiguration(project_name) => {
-                let hashed_project_config =
-                    hash_project_config(project_name, &self.project_graph.nodes)?;
+            HashInstruction::TestTargetConfiguration(project, target) => (
+                hash_test_target_config(&self.project_graph.nodes[project], target)?,
+                empty,
+            ),
+            HashInstruction::ProjectConfiguration(project_name)
+            | HashInstruction::TestProjectConfiguration(project_name) => {
+                let hashed_project_config = hash_project_config(
+                    project_name,
+                    &self.project_graph.nodes,
+                    matches!(instruction, HashInstruction::TestProjectConfiguration(_)),
+                )?;
                 trace!(parent: &span, "hash_project_config: {:?}", now.elapsed());
                 (hashed_project_config, empty)
             }

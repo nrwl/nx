@@ -510,7 +510,9 @@ fn instruction_matches_detail(
                     .collect(),
             ))
         }
-        HashInstruction::ProjectConfiguration(project) => Ok(TaskInputMatches {
+        HashInstruction::ProjectConfiguration(project)
+        | HashInstruction::TestProjectConfiguration(project)
+        | HashInstruction::TestTargetConfiguration(project, _) => Ok(TaskInputMatches {
             project_configs: reconfigured
                 .get(project.as_str())
                 .cloned()

@@ -156,6 +156,7 @@ export function toRustProjectGraph(
         configurations: JSON.stringify(targetConfig.configurations),
         parallelism: targetConfig.parallelism,
         executorProject: findExecutorProject(targetConfig.executor),
+        testFile: targetConfig.metadata?.testFileDirectives?.file,
       };
     }
     nodes[projectName] = {
