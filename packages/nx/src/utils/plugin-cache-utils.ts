@@ -11,6 +11,8 @@ interface PluginCacheData<T> {
   accessOrder: string[];
 }
 
+const MAX_ENTRIES = 20;
+
 /**
  * A plugin cache that tracks access order for LRU eviction.
  *
@@ -21,13 +23,16 @@ interface PluginCacheData<T> {
  * happens once at serialization time (`toSerializable()`), keeping per-access
  * cost at O(1).
  *
- * Eviction splices the first half of the deduped access-order queue — the
- * least recently used keys.
+ * `writeToDisk()` keeps `MAX_ENTRIES` entries, or every entry used through this
+ * instance if there are more: most plugins store one entry per project.
  */
 export class PluginCache<T> {
   private entries: Record<string, T>;
   private accessOrder: Set<string>;
   private cachePath: string;
+  private usedKeys = new Set<string>();
+  // The access order as loaded, or `undefined` when the contents must be written.
+  private savedAccessOrder: string[] | undefined;
 
   /**
    * Constructs a `PluginCache`. The `cachePath` is the single source of truth
@@ -52,6 +57,9 @@ export class PluginCache<T> {
       const loaded = loadFromDisk<T>(cachePath);
       this.entries = loaded.entries;
       this.accessOrder = loaded.accessOrder;
+      this.savedAccessOrder = loaded.fromDisk
+        ? [...loaded.accessOrder]
+        : undefined;
     }
   }
 
@@ -59,6 +67,7 @@ export class PluginCache<T> {
     // Sets are guaranteed to maintain insertion order, so we can delete and re-add to move it to the end.
     this.accessOrder.delete(key); // remove from current position in access order
     this.accessOrder.add(key); // add to end of access order (most recently accessed)
+    this.usedKeys.add(key);
   }
 
   /**
@@ -78,6 +87,7 @@ export class PluginCache<T> {
    */
   set(key: string, value: T): void {
     this.entries[key] = value;
+    this.savedAccessOrder = undefined;
     this.touch(key);
   }
 
@@ -101,7 +111,8 @@ export class PluginCache<T> {
   }
 
   /**
-   * Safely writes this cache to the path it was constructed with.
+   * Safely writes this cache to the path it was constructed with. Does nothing
+   * when neither the entries nor their access order changed since loading.
    *
    * Strategy:
    * 1. Serialize to JSON
@@ -113,6 +124,11 @@ export class PluginCache<T> {
    *    write an empty cache so the file is valid
    */
   writeToDisk(): void {
+    this.evictUnusedEntries();
+    if (!this.hasChanges()) {
+      return;
+    }
+
     mkdirSync(dirname(this.cachePath), { recursive: true });
 
     let content: string | undefined;
@@ -152,6 +168,32 @@ export class PluginCache<T> {
     }
   }
 
+  private evictUnusedEntries(): void {
+    const limit = Math.max(MAX_ENTRIES, this.usedKeys.size);
+    // Used keys are at the end of the access order, so they are never reached.
+    for (const key of this.accessOrder) {
+      if (this.accessOrder.size <= limit) {
+        break;
+      }
+      this.accessOrder.delete(key);
+      delete this.entries[key];
+    }
+  }
+
+  private hasChanges(): boolean {
+    const saved = this.savedAccessOrder;
+    if (!saved || saved.length !== this.accessOrder.size) {
+      return true;
+    }
+    let i = 0;
+    for (const key of this.accessOrder) {
+      if (key !== saved[i++]) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /**
    * Evicts the oldest 50% of entries (front of the access-order queue)
    * and returns the remaining entries + accessOrder as a plain object.
@@ -184,10 +226,12 @@ export class PluginCache<T> {
 function loadFromDisk<T>(cachePath: string): {
   entries: Record<string, T>;
   accessOrder: Set<string>;
+  fromDisk: boolean;
 } {
   const empty = {
     entries: {} as Record<string, T>,
     accessOrder: new Set<string>(),
+    fromDisk: false,
   };
   try {
     if (
@@ -206,7 +250,11 @@ function loadFromDisk<T>(cachePath: string): {
       'accessOrder' in raw &&
       Array.isArray(raw.accessOrder)
     ) {
-      return { entries: raw.entries, accessOrder: new Set(raw.accessOrder) };
+      return {
+        entries: raw.entries,
+        accessOrder: new Set(raw.accessOrder),
+        fromDisk: true,
+      };
     }
 
     return empty;
