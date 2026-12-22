@@ -1733,6 +1733,8 @@ export interface OrchestratorOptions {
   workspaceRoot: string
   /** `workspaceDataDirectory`, the checkout's own */
   workspaceDataDirectory: string
+  /** `LOCAL_DB_NAME`, the checkout's own database in it */
+  localDbName: string
   /** `sharedWorkspaceDataDirectory(workspaceRoot)`, where task history and the cache index live */
   sharedWorkspaceDataDirectory: string
   /** `cacheDir` */

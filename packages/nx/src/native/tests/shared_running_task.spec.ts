@@ -36,6 +36,7 @@ const attachAndKill = async (nativePath: string, dir: string) => {
       outputStyle: 'static',
       workspaceRoot: dir,
       workspaceDataDirectory: dir,
+      localDbName: 'workspace',
       sharedWorkspaceDataDirectory: dir,
       cacheDirectory: dir,
       nxJson: {},
@@ -81,7 +82,7 @@ describe('a RunningTask another process runs', () => {
   });
 
   it('should let its process exit once killed after dispose', () => {
-    const owner = new RunningTasksService(getDbConnection(dir));
+    const owner = new RunningTasksService(getDbConnection(dir, 'workspace'));
     owner.addRunningTask('app:serve');
 
     const args = [join(__dirname, '../native-bindings.js'), dir].map((arg) =>

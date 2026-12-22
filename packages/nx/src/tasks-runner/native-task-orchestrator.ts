@@ -42,7 +42,11 @@ import { output } from '../utils/output';
 import { SchemaError } from '../utils/params';
 import { workspaceRoot } from '../utils/workspace-root';
 import { isFatalRemoteCacheError, loadRemoteCache } from './cache';
-import { cacheDir, workspaceDataDirectory } from '../utils/cache-directory';
+import {
+  cacheDir,
+  LOCAL_DB_NAME,
+  workspaceDataDirectory,
+} from '../utils/cache-directory';
 import { isNxCloudUsed } from '../utils/nx-cloud-utils';
 import { shareTerminal, unshareTerminal } from './native-terminal';
 import type {
@@ -302,6 +306,7 @@ export class NativeTaskOrchestrator {
         specifiedOutputStyle: this.specifiedOutputStyle,
         workspaceRoot,
         workspaceDataDirectory,
+        localDbName: LOCAL_DB_NAME,
         sharedWorkspaceDataDirectory:
           sharedWorkspaceDataDirectory(workspaceRoot),
         cacheDirectory: cacheDir,
