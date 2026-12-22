@@ -292,7 +292,10 @@ export async function runContinuousTasks(
         const runningTask = await promise;
         // A shared task is owned by another nx process; this orchestrator has
         // no child to protect for it, so disposal does not wait on it.
-        if (runningTask instanceof SharedRunningTask) {
+        if (
+          runningTask instanceof SharedRunningTask ||
+          (runningTask as { shared?: boolean }).shared
+        ) {
           return;
         }
         await orchestrator.waitForContinuousTaskExit(taskId);

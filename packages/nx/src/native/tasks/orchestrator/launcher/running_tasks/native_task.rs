@@ -1,4 +1,4 @@
-//! `NativeRunningTask`: the JS handle for a continuous task this thread runs
+//! A JS `RunningTask` for a continuous task this thread runs: what it hears and asks for
 
 use std::rc::Rc;
 

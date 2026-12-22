@@ -192,14 +192,6 @@ function createReadinessState(
 // each claim its service made, even one a later orchestrator has since retaken.
 let processRunningTasksService: RunningTasksService | undefined;
 
-export function getProcessRunningTasksService(): RunningTasksService | null {
-  return IS_WASM
-    ? null
-    : (processRunningTasksService ??= new RunningTasksService(
-        getLocalDbConnection()
-      ));
-}
-
 export class TaskOrchestrator {
   private taskDetails: TaskDetails | null = getTaskDetails();
   private cache: DbCache | Cache = getCache(this.options);
@@ -214,7 +206,11 @@ export class TaskOrchestrator {
     this.tuiEnabled
   );
 
-  private runningTasksService = getProcessRunningTasksService();
+  private runningTasksService = !IS_WASM
+    ? (processRunningTasksService ??= new RunningTasksService(
+        getLocalDbConnection()
+      ))
+    : null;
   private taskInvocationTracker = !IS_WASM
     ? new TaskInvocationTracker(
         getLocalDbConnection(),
@@ -2031,7 +2027,6 @@ export class TaskOrchestrator {
         );
       }
 
-      console.log(`Waiting for ${task.id} in another nx process`);
       const runningTask = new SharedRunningTask(
         this.runningTasksService,
         task.id

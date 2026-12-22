@@ -208,14 +208,12 @@ impl ContinuousTasks {
     }
 }
 
-/// What `startContinuousTask` hands back
+/// How `startContinuousTask` went, which its JS `RunningTask` follows
 pub enum StartOutcome {
-    /// A `NativeRunningTask` stands for it
     Started,
-    /// Another Nx process runs it, which this thread watches: a
-    /// `SharedRunningTask` stands for it
+    /// Another Nx process runs it, which this thread watches
     Shared,
-    /// It did not start: a `NoopChildProcess` with this output
+    /// It did not start, for the reason in this output
     Noop(String),
 }
 

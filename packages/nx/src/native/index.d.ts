@@ -356,6 +356,16 @@ export declare class RepoKeys {
   record(workspaceRoot: string, fingerprint: string, repoKey?: string | undefined | null): void
 }
 
+export declare class RunningTask {
+  getResults(): Promise<{ code: number; terminalOutput: string }>
+  onExit(cb: (code: number, terminalOutput: string) => void): void
+  onOutput(cb: (output: string, isCommandHeader?: boolean) => void): void
+  kill(signal?: NodeJS.Signals | number): Promise<undefined>
+  /** Another Nx process runs it, so nothing here waits for its exit */
+  get shared(): boolean
+}
+export type JsRunningTask = RunningTask
+
 export declare class RunningTasksService {
   constructor(db: ExternalObject<NxDbConnection>)
   getRunningTasks(ids: Array<string>): Array<string>
@@ -502,22 +512,13 @@ export declare class TaskOrchestrator {
   /** The next batch the schedule holds, if any */
   nextBatch(): ScheduledBatch | null
   applyFromCacheOrRunBatch(doNotSkipCache: boolean, batchId: string, groupId: number): Promise<Array<OrchestratorTaskResult>>
-  /** Resolves once the task started, or with why it did not */
-  startContinuousTask(taskId: string, groupId: number, onEvent: (event: ContinuousEvent) => void): Promise<StartOutcome>
-  /** A JS handle's `kill`, for a continuous task this thread runs or watches */
-  killContinuousTask(taskId: string, signal?: string | number | undefined | null): Promise<undefined>
-  /**
-   * Whether a JS handle reads its task's output; blocking, so a subscribe
-   * misses nothing printed after it
-   */
-  watchContinuousOutput(taskId: string, watch: boolean): void
+  /** Resolves to the task's `RunningTask` once it started, or did not */
+  startContinuousTask(taskId: string, groupId: number): Promise<RunningTask>
   /**
    * Resolves once the exit of a continuous task this thread started or
    * watches is handled, and no command it left runs
    */
   continuousTaskExitHandled(taskId: string): Promise<undefined>
-  /** Which of `ids` some Nx process runs */
-  runningTasks(ids: Array<string>): Array<string>
   /** Removes this process's claims on the run's continuous tasks' rows */
   releaseContinuousRows(): void
   /** Kills the children this orchestrator spawned, for a process exit hook */
@@ -2133,13 +2134,6 @@ export interface StartedTask {
 /** A string, not `UltracacheMode`, so an unknown mode records as JS did */
 export interface StartedTaskUltracache {
   mode?: string
-}
-
-export interface StartOutcome {
-  started: boolean
-  /** Another Nx process runs it */
-  shared: boolean
-  terminalOutput: string
 }
 
 /** Idempotent */

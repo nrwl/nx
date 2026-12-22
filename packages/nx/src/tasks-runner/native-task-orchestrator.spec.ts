@@ -1,4 +1,3 @@
-import { setImmediate as nextTurn } from 'node:timers/promises';
 import {
   killProcessesLeftRunning,
   TaskStatus as NativeTaskStatus,
@@ -13,8 +12,6 @@ import {
 import { output } from '../utils/output';
 import { performance } from 'perf_hooks';
 import { customDimensions } from '../analytics';
-import { NativeRunningTask } from './running-tasks/native-running-task';
-import { SharedRunningTask } from './running-tasks/shared-running-task';
 import * as nativeTerminal from './native-terminal';
 import * as utils from './utils';
 
@@ -88,82 +85,28 @@ describe('NativeTaskOrchestrator', () => {
   describe('startContinuousTask', () => {
     const task = { id: 'app:serve' } as never;
     const withNative = () => {
-      let onEvent: (event: object) => void = () => {};
+      const handle = { kill: vi.fn(async () => {}) };
       const native = {
-        startContinuousTask: vi.fn(
-          async (_id: string, _group: number, cb: typeof onEvent) => {
-            onEvent = cb;
-            return { started: true, shared: false, terminalOutput: '' };
-          }
-        ),
-        killContinuousTask: vi.fn(async () => {}),
-        watchContinuousOutput: vi.fn(),
+        startContinuousTask: vi.fn(async () => handle),
         continuousTaskExitHandled: vi.fn(async () => {}),
-        runningTasks: vi.fn((_ids: string[]) => ['app:serve']),
       };
       const orchestrator = orchestratorWith({
         native,
         taskGraph: { tasks: { 'app:serve': { id: 'app:serve' } } },
       });
-      const emit = (event: object) => onEvent(event);
-      return { native, orchestrator, emit };
+      return { native, orchestrator, handle };
     };
 
-    it('returns a handle to the server Rust runs', async () => {
-      const { native, orchestrator } = withNative();
+    it('returns the handle Rust starts the server under', async () => {
+      const { native, orchestrator, handle } = withNative();
 
-      const handle = await orchestrator.startContinuousTask(task, 0);
-      await handle.kill('SIGINT');
+      expect(await orchestrator.startContinuousTask(task, 0)).toBe(handle);
       await orchestrator.waitForContinuousTaskExit('app:serve');
 
-      expect(handle).toBeInstanceOf(NativeRunningTask);
-      expect(native.startContinuousTask).toHaveBeenCalledWith(
-        'app:serve',
-        0,
-        expect.any(Function)
-      );
-      expect(native.killContinuousTask).toHaveBeenCalledWith(
-        'app:serve',
-        'SIGINT'
-      );
+      expect(native.startContinuousTask).toHaveBeenCalledWith('app:serve', 0);
       expect(native.continuousTaskExitHandled).toHaveBeenCalledWith(
         'app:serve'
       );
-    });
-
-    it('hands the handle output until no command its exit left runs', async () => {
-      const { native, orchestrator, emit } = withNative();
-      let commandsGone: () => void;
-      native.continuousTaskExitHandled.mockReturnValue(
-        new Promise<void>((resolve) => (commandsGone = resolve))
-      );
-      const handle = await orchestrator.startContinuousTask(task, 0);
-      const output: unknown[] = [];
-      const exits: number[] = [];
-      handle.onOutput((chunk: unknown) => output.push(chunk));
-      handle.onExit((code: number) => exits.push(code));
-
-      emit({ exit: { code: 0, terminalOutput: 'serving' } });
-      emit({ output: 'later', isCommandHeader: false });
-      commandsGone!();
-      await nextTurn();
-
-      expect(exits).toEqual([0]);
-      expect(output).toEqual(['later']);
-    });
-
-    it('keeps output that comes before the start resolves for the handle', async () => {
-      const { native, orchestrator } = withNative();
-      native.startContinuousTask.mockImplementation(async (_id, _group, cb) => {
-        cb({ output: '> serve', isCommandHeader: true });
-        return { started: true, shared: false, terminalOutput: '' };
-      });
-
-      const handle = await orchestrator.startContinuousTask(task, 0);
-      const output: unknown[][] = [];
-      handle.onOutput((...chunk: unknown[]) => output.push(chunk));
-
-      expect(output).toEqual([['> serve', true]]);
     });
 
     it('has nothing to wait for once disposed', async () => {
@@ -176,62 +119,6 @@ describe('NativeTaskOrchestrator', () => {
       await expect(
         orchestrator.waitForContinuousTaskExit('app:serve')
       ).resolves.toBeUndefined();
-    });
-
-    it('returns a shared handle to a server another process runs', async () => {
-      const { native, orchestrator } = withNative();
-      native.startContinuousTask.mockResolvedValue({
-        started: true,
-        shared: true,
-        terminalOutput: '',
-      });
-      // Disposed: its polling still hears the row go
-      native.continuousTaskExitHandled.mockRejectedValue(
-        new Error('The task orchestrator was disposed')
-      );
-      const rows = ['app:serve'];
-      native.runningTasks.mockImplementation(() => rows);
-
-      const handle = await orchestrator.startContinuousTask(task, 0);
-      const exits: number[] = [];
-      handle.onExit((code: number) => exits.push(code));
-      rows.pop();
-      await vi.waitFor(() => expect(exits).toEqual([0]));
-      handle.kill();
-
-      expect(handle).toBeInstanceOf(SharedRunningTask);
-      expect(exits).toEqual([0]);
-    });
-
-    it('detaches a shared handle from the server Rust watches', async () => {
-      const { native, orchestrator } = withNative();
-      native.startContinuousTask.mockResolvedValue({
-        started: true,
-        shared: true,
-        terminalOutput: '',
-      });
-      native.continuousTaskExitHandled.mockReturnValue(new Promise(() => {}));
-
-      const handle = await orchestrator.startContinuousTask(task, 0);
-      handle.kill();
-
-      expect(native.killContinuousTask).toHaveBeenCalledWith('app:serve');
-    });
-
-    it('returns a finished handle to a server that did not start', async () => {
-      const { native, orchestrator } = withNative();
-      native.startContinuousTask.mockResolvedValue({
-        started: false,
-        shared: false,
-        terminalOutput: 'no start',
-      });
-
-      const handle = await orchestrator.startContinuousTask(task, 0);
-
-      expect(await handle.getResults()).toEqual({
-        code: 1,
-        terminalOutput: 'no start',
-      });
     });
   });
 

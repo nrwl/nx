@@ -57,10 +57,7 @@ import {
   type TaskResult,
 } from './life-cycle';
 import { getReadyProducerIds } from './readiness/ready-when';
-import { NativeRunningTask } from './running-tasks/native-running-task';
-import { NoopChildProcess } from './running-tasks/noop-child-process';
 import type { RunningTask } from './running-tasks/running-task';
-import { SharedRunningTask } from './running-tasks/shared-running-task';
 import { getTaskSpecificEnv } from './task-env';
 import type { TaskStatus } from './tasks-runner';
 import type { Batch } from './tasks-schedule';
@@ -500,51 +497,8 @@ export class NativeTaskOrchestrator {
     );
   }
 
-  async startContinuousTask(task: Task, groupId: number): Promise<RunningTask> {
-    // Before the start: its output and exit can come before the start resolves
-    const nativeTask = new NativeRunningTask(
-      (signal) => this.native.killContinuousTask(task.id, signal),
-      (watch) => this.native.watchContinuousOutput(task.id, watch)
-    );
-    const start = await clientErrors(
-      this.native.startContinuousTask(
-        task.id,
-        groupId,
-        ({ output, isCommandHeader, exit }) => {
-          if (exit) {
-            nativeTask.exited(exit.code, exit.terminalOutput);
-          } else {
-            nativeTask.output(output!, isCommandHeader!);
-          }
-        }
-      )
-    );
-    if (!start.started) {
-      return new NoopChildProcess({
-        code: 1,
-        terminalOutput: start.terminalOutput,
-      });
-    }
-    if (start.shared) {
-      const rows = {
-        getRunningTasks: (ids: string[]) => this.native.runningTasks(ids),
-      };
-      return new SharedRunningTask(rows, task.id, {
-        // Disposed: its own polling still hears the other process end
-        stopped: this.native
-          .continuousTaskExitHandled(task.id)
-          .catch(() => new Promise<void>(() => {})),
-        detach: () =>
-          void this.native.killContinuousTask(task.id).catch(() => {}),
-      });
-    }
-    // Commands a readyWhen match leaves running print past the exit
-    void this.native
-      .continuousTaskExitHandled(task.id)
-      .catch(() => {})
-      .then(() => nativeTask.close());
-    nativeTask.returned();
-    return nativeTask;
+  startContinuousTask(task: Task, groupId: number): Promise<RunningTask> {
+    return clientErrors(this.native.startContinuousTask(task.id, groupId));
   }
 
   waitForContinuousTaskExit(taskId: string): Promise<void> {

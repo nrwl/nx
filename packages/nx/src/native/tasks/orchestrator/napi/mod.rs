@@ -60,11 +60,17 @@ use nx_child_process::node_fork;
 use nx_js_value::JsValue;
 
 mod host;
+mod jobs;
+mod js_running_task;
 mod options;
 mod output_settings;
 #[cfg(test)]
 mod tests;
 use host::*;
+#[cfg(test)]
+pub(super) use jobs::serve_jobs;
+use jobs::*;
+pub use js_running_task::JsRunningTask;
 use options::*;
 #[cfg(test)]
 pub(super) use output_settings::build_output;
@@ -84,14 +90,6 @@ fn invocation_ancestor_pids() -> Vec<u32> {
         .filter_map(|pid| pid.trim().parse().ok())
         .filter(|&pid| pid > 0)
         .collect()
-}
-
-#[napi(object)]
-pub struct StartOutcome {
-    pub started: bool,
-    /// Another Nx process runs it
-    pub shared: bool,
-    pub terminal_output: String,
 }
 
 #[napi(object)]
@@ -118,21 +116,6 @@ pub struct ExecutionTimes {
     pub since_end: f64,
 }
 
-pub(super) type Job = Box<dyn FnOnce(Rc<Orchestrator>) -> LocalBoxFuture<'static, ()> + Send>;
-
-/// The orchestrator thread's work: each job, then, once `dispose()` drops the
-/// sender, the shared tasks it still watches and the children it still reads
-pub(super) async fn serve_jobs(
-    orchestrator: Rc<Orchestrator>,
-    mut jobs: mpsc::UnboundedReceiver<Job>,
-) {
-    while let Some(job) = jobs.recv().await {
-        tokio::task::spawn_local(job(Rc::clone(&orchestrator)));
-    }
-    orchestrator.shared_tasks_ended().await;
-    orchestrator.launcher.readers_ended().await;
-}
-
 #[napi]
 pub struct TaskOrchestrator {
     jobs: Option<mpsc::UnboundedSender<Job>>,
@@ -156,67 +139,18 @@ impl TaskOrchestrator {
         env: &'env Env,
         f: impl FnOnce(Rc<Orchestrator>) -> LocalBoxFuture<'static, anyhow::Result<T>> + Send + 'static,
     ) -> Result<PromiseRaw<'env, T>> {
-        let (tx, rx) = oneshot::channel();
-        let job: Job = Box::new(move |o| {
-            async move {
-                // Its own task, so a panic rejects the call rather than leaving it pending
-                let result = tokio::task::spawn_local(f(Rc::clone(&o)))
-                    .await
-                    .unwrap_or_else(|e| {
-                        let message = match e.try_into_panic() {
-                            Ok(payload) => super::panic_message(&*payload),
-                            Err(e) => e.to_string(),
-                        };
-                        let message = o.background.job_panicked(message);
-                        Err(anyhow::anyhow!("The task orchestrator panicked: {message}"))
-                    });
-                let _ = tx.send(result);
-            }
-            .boxed_local()
-        });
-        // Rejects rather than throws, so `.catch()` on the call sees it
-        let sent = match self.jobs.as_ref() {
-            None => Err("The task orchestrator was disposed"),
-            Some(jobs) => jobs
-                .send(job)
-                .map_err(|_| "The task orchestrator has stopped"),
-        };
-        env.spawn_future_with_callback(
-            async move {
-                sent.map_err(Error::from_reason)?;
-                rx.await
-                    .map_err(|_| Error::from_reason("The task orchestrator has stopped"))
-            },
-            |env, result: anyhow::Result<T>| {
-                result.map_err(|e| match e.downcast::<DaemonClientError>() {
-                    // As the daemon client's own calls reject, for JS to rebuild its error
-                    Ok(daemon) => daemon_rejection(env, daemon),
-                    Err(e) => Error::from_reason(format!("{:#}", e)),
-                })
-            },
-        )
+        queue_job(self.jobs.as_ref(), env, f, |env, result| {
+            result.map_err(|e| rejection(env, e))
+        })
     }
-}
 
-impl TaskOrchestrator {
     /// For calls JS makes synchronously. Only for jobs that never call the
     /// host: the JS thread is blocked until the job finishes.
     fn run_job_blocking<T: Send + 'static>(
         &self,
         f: impl FnOnce(Rc<Orchestrator>) -> T + Send + 'static,
     ) -> Result<T> {
-        let (tx, rx) = oneshot::channel();
-        let job: Job = Box::new(move |o| {
-            let _ = tx.send(f(o));
-            async {}.boxed_local()
-        });
-        self.jobs
-            .as_ref()
-            .ok_or_else(|| Error::from_reason("The task orchestrator was disposed"))?
-            .send(job)
-            .map_err(|_| Error::from_reason("The task orchestrator has stopped"))?;
-        rx.blocking_recv()
-            .map_err(|_| Error::from_reason("The task orchestrator has stopped"))
+        queue_job_blocking(self.jobs.as_ref(), f)
     }
 }
 
@@ -800,73 +734,15 @@ impl TaskOrchestrator {
         })
     }
 
-    /// Resolves once the task started, or with why it did not
-    #[napi]
+    /// Resolves to the task's `RunningTask` once it started, or did not
+    #[napi(ts_return_type = "Promise<RunningTask>")]
     pub fn start_continuous_task<'env>(
         &self,
         env: &'env Env,
         task_id: String,
         group_id: u32,
-        #[napi(ts_arg_type = "(event: ContinuousEvent) => void")] on_event: ContinuousEventFn,
-    ) -> Result<PromiseRaw<'env, StartOutcome>> {
-        self.run_job(env, move |o| {
-            async move {
-                let idx = o.task_idx(&task_id)?;
-                let js_handle = Rc::new(TsfnJsHandle(on_event));
-                Ok(
-                    match o
-                        .start_continuous_task(idx, group_id as usize, Some(js_handle))
-                        .await?
-                    {
-                        super::StartOutcome::Started => StartOutcome {
-                            started: true,
-                            shared: false,
-                            terminal_output: String::new(),
-                        },
-                        super::StartOutcome::Shared => StartOutcome {
-                            started: true,
-                            shared: true,
-                            terminal_output: String::new(),
-                        },
-                        super::StartOutcome::Noop(terminal_output) => StartOutcome {
-                            started: false,
-                            shared: false,
-                            terminal_output,
-                        },
-                    },
-                )
-            }
-            .boxed_local()
-        })
-    }
-
-    /// A JS handle's `kill`, for a continuous task this thread runs or watches
-    #[napi]
-    pub fn kill_continuous_task<'env>(
-        &self,
-        env: &'env Env,
-        task_id: String,
-        signal: Option<Either<String, i32>>,
-    ) -> Result<PromiseRaw<'env, ()>> {
-        self.run_job(env, move |o| {
-            async move {
-                let idx = o.task_idx(&task_id)?;
-                o.kill_continuous_task(idx, signal.as_ref()).await;
-                Ok(())
-            }
-            .boxed_local()
-        })
-    }
-
-    /// Whether a JS handle reads its task's output; blocking, so a subscribe
-    /// misses nothing printed after it
-    #[napi]
-    pub fn watch_continuous_output(&self, task_id: String, watch: bool) -> Result<()> {
-        self.run_job_blocking(move |o| {
-            if let Ok(idx) = o.task_idx(&task_id) {
-                o.want_continuous_output(idx, watch);
-            }
-        })
+    ) -> Result<PromiseRaw<'env, JsRunningTask>> {
+        JsRunningTask::start(self.jobs.as_ref(), env, task_id, group_id)
     }
 
     /// Resolves once the exit of a continuous task this thread started or
@@ -885,12 +761,6 @@ impl TaskOrchestrator {
             }
             .boxed_local()
         })
-    }
-
-    /// Which of `ids` some Nx process runs
-    #[napi]
-    pub fn running_tasks(&self, ids: Vec<String>) -> anyhow::Result<Vec<String>> {
-        self.running_tasks.get_running_tasks(ids)
     }
 
     /// Removes this process's claims on the run's continuous tasks' rows
