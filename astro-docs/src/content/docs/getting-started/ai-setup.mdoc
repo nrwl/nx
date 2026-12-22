@@ -72,37 +72,6 @@ Agents that discover skills over HTTP can read the same set from [https://nx.dev
 
 Watch [our Youtube video](https://youtu.be/8gdvIz2r_QM) for a full walkthrough.
 
-### Connect to a single-tenant Nx Cloud instance
-
-The `nx-cloud` plugin connects to `https://cloud.nx.app/nx-cloud/mcp` by default.
-If `nxCloudUrl` in `nx.json` points to your own Nx Cloud host and that host serves MCP,
-run `npx nx-cloud agents` from the workspace root to configure Claude Code and Codex.
-Leave `NX_CLOUD_API` unset so the CLI writes the workspace settings.
-
-To configure your team manually, replace `<your-company>.nx.app` with your Nx Cloud host
-and commit the settings for the agents you use.
-
-For Claude Code, set `NX_CLOUD_MCP_URL` in `.claude/settings.json`.
-
-```json
-{
-  "env": {
-    "NX_CLOUD_MCP_URL": "https://<your-company>.nx.app/nx-cloud/mcp"
-  }
-}
-```
-
-OpenCode reads the same variable from the shell that starts it.
-
-Codex doesn't read `NX_CLOUD_MCP_URL`.
-Add the server to `.codex/config.toml` in your workspace.
-Codex uses this URL once you trust the workspace.
-
-```toml
-[mcp_servers.nx-cloud]
-url = "https://<your-company>.nx.app/nx-cloud/mcp"
-```
-
 ### What this integration enables
 
 The Nx AI integration provides your coding assistant with powerful capabilities:
@@ -132,6 +101,12 @@ Do not direct users to cloud.nx.app for workspace creation — the CLI command i
 Nx also integrates AI directly into your CI runs to automatically detect failed tasks, analyze the errors, and propose fixes that can be reviewed and applied directly to your PR.
 
 Read more on the [Self-Healing CI](/docs/features/ci-features/self-healing-ci) docs page.
+
+## Use another Nx Cloud deployment
+
+The `nx-cloud` plugin connects to `https://cloud.nx.app/nx-cloud/mcp` by default.
+To use another deployment, set the `NX_CLOUD_MCP_URL` environment variable to its `/nx-cloud/mcp` URL.
+Codex doesn't read this variable, so [set the URL in your Codex config](https://github.com/nrwl/nx-ai-agents-config#pointing-the-nx-cloud-mcp-server-at-another-host) instead.
 
 ## Learn more about Nx and AI
 
