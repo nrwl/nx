@@ -8,7 +8,7 @@
 //! is the one caller that cannot reach this module. The parity is in the rules,
 //! not the surface: that copy also carries the guards only the loader needs.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
@@ -296,6 +296,10 @@ mod imp {
         metadata.mode()
     }
 
+    pub(super) fn links_to(metadata: &Metadata) -> u64 {
+        metadata.nlink()
+    }
+
     /// Whether this platform can tell one user's directories from another's.
     pub(super) const HAS_OWNERSHIP: bool = true;
 }
@@ -338,11 +342,17 @@ mod imp {
         0
     }
 
+    pub(super) fn links_to(_metadata: &Metadata) -> u64 {
+        1
+    }
+
     pub(super) const HAS_OWNERSHIP: bool = false;
 }
 
 pub use imp::user_segment;
-use imp::{HAS_OWNERSHIP, chmod_real_directory, current_uid, error_code, mkdir, mode_of, uid_of};
+use imp::{
+    HAS_OWNERSHIP, chmod_real_directory, current_uid, error_code, links_to, mkdir, mode_of, uid_of,
+};
 
 /// A filesystem error that stopped a directory being created, as a refusal.
 pub fn not_created(dir: &Path, e: &io::Error) -> DirRefusal {
@@ -435,6 +445,29 @@ pub fn is_owned_unshared_dir(dir: &Path) -> bool {
         metadata.is_dir()
             && uid_of(&metadata) == current_uid()
             && mode_of(&metadata) & PEER_WRITE_BITS == 0
+    })
+}
+
+/// Whether the entry `name` of `dir` can be acted on by a walk up from the cwd.
+/// In a world-writable directory (`/tmp`) anyone can create it, so it must be
+/// ours or root's. Elsewhere ownership is not checked, so checkouts owned by
+/// another uid keep working. A symlink is judged by who made it.
+///
+/// Anyone can hard-link a file they do not own, so a non-directory entry with
+/// more than one link proves nothing about who placed it.
+pub fn is_trusted_ancestor_entry(dir: &Path, name: &OsStr) -> bool {
+    if !HAS_OWNERSHIP {
+        return true;
+    }
+    let Ok(dir_metadata) = std::fs::metadata(dir) else {
+        return false;
+    };
+    if mode_of(&dir_metadata) & 0o002 == 0 {
+        return true;
+    }
+    std::fs::symlink_metadata(dir.join(name)).is_ok_and(|entry| {
+        (entry.is_dir() || links_to(&entry) == 1)
+            && (uid_of(&entry) == current_uid() || uid_of(&entry) == 0)
     })
 }
 
@@ -1177,5 +1210,34 @@ mod tests {
         std::os::unix::fs::symlink(&target, &link).unwrap();
 
         assert!(!is_peer_writable(&link));
+    }
+
+    #[cfg(all(not(windows), not(target_family = "wasm")))]
+    #[test]
+    fn is_trusted_ancestor_entry_judges_entries_only_in_a_world_writable_directory() {
+        let temp = TempDir::new().unwrap();
+        let dir = temp.path().join("dir");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("ours"), "").unwrap();
+        // Stands in for another user's file, which takes root to make.
+        std::fs::write(temp.path().join("source"), "").unwrap();
+        std::fs::hard_link(temp.path().join("source"), dir.join("linked")).unwrap();
+
+        for (mode, trusts_linked) in [
+            (0o755, true),
+            (0o775, true),
+            (0o777, false),
+            (0o1777, false),
+        ] {
+            chmod_real_directory(&dir, mode);
+
+            assert!(is_trusted_ancestor_entry(&dir, "ours".as_ref()));
+            assert_eq!(
+                is_trusted_ancestor_entry(&dir, "linked".as_ref()),
+                trusts_linked,
+                "mode {mode:o}"
+            );
+        }
+        assert!(!is_trusted_ancestor_entry(&dir, "absent".as_ref()));
     }
 }
