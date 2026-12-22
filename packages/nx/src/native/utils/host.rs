@@ -19,6 +19,8 @@ static PROCESS_ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
 #[cfg(target_arch = "wasm32")]
 static TEMP_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 #[cfg(target_arch = "wasm32")]
+static HOME_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+#[cfg(target_arch = "wasm32")]
 static HOST_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 #[cfg(target_arch = "wasm32")]
 static PLATFORM: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -117,6 +119,9 @@ fn read_host(env: &napi::Env) -> napi::Result<()> {
         let _ = cell.set((env.raw(), spawn_sync));
     });
     nx_child_process::set_wasm_runner(spawn_through_node);
+    // Throws for a user with no home directory, so it goes last.
+    let homedir: Function<(), String> = os.get_named_property("homedir")?;
+    let _ = HOME_DIR.set(PathBuf::from(homedir.call(())?));
     Ok(())
 }
 
@@ -267,4 +272,10 @@ pub fn os_temp_dir() -> PathBuf {
             std::env::var_os("TMPDIR").map_or_else(|| PathBuf::from("/tmp"), PathBuf::from)
         })
     }
+}
+
+/// Node's `os.homedir()`, or `None` when it reported none.
+#[cfg(target_arch = "wasm32")]
+pub fn home_dir() -> Option<PathBuf> {
+    HOME_DIR.get().cloned()
 }
