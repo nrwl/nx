@@ -21,6 +21,10 @@ pub(super) const MESSAGE_PACK_ENV: [(&str, &str); 2] = [
     ("NX_USE_BINARY_SERIALIZER", "true"),
 ];
 
+/// macOS cannot open a close-on-exec pipe in one step, so a worker forked while
+/// another starts can inherit the pipe that start waits on until it closes.
+static SPAWNING: Mutex<()> = Mutex::new(());
+
 /// Starts each worker on a fresh socket path, which goes into `args` at
 /// `socket_arg`.
 pub struct IsolatedPluginLauncher {
@@ -32,6 +36,7 @@ pub struct IsolatedPluginLauncher {
 }
 
 /// What the next worker starts with.
+#[derive(Clone)]
 struct NextWorker {
     env: HashMap<String, String>,
     socket_path: SocketPathSource,
@@ -79,12 +84,13 @@ impl IsolatedPluginLauncher {
     }
 
     pub fn spawn(&self) -> Result<WorkerProcess, LaunchError> {
-        let next_socket = lock(&self.next).socket_path.clone();
-        let socket_path = next_socket().map_err(LaunchError::SocketPath)?;
-        let mut child = self
-            .command(&socket_path)
-            .spawn()
-            .map_err(LaunchError::Spawn)?;
+        let NextWorker { env, socket_path } = lock(&self.next).clone();
+        let socket_path = socket_path().map_err(LaunchError::SocketPath)?;
+        let mut command = self.command(&socket_path, &env);
+        let mut child = {
+            let _turn = cfg!(target_os = "macos").then(|| lock(&SPAWNING));
+            command.spawn().map_err(LaunchError::Spawn)?
+        };
         let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
         let pid = child.id();
         let (exited, kill) = watch_exit(child);
@@ -98,16 +104,19 @@ impl IsolatedPluginLauncher {
         })
     }
 
-    fn command(&self, socket_path: &Path) -> tokio::process::Command {
+    fn command(
+        &self,
+        socket_path: &Path,
+        env: &HashMap<String, String>,
+    ) -> tokio::process::Command {
         let (before, after) = self.args.split_at(self.socket_arg.min(self.args.len()));
-        let next = lock(&self.next);
         let mut command = tokio::process::Command::new(&self.program);
         command
             .args(before)
             .arg(socket_path)
             .args(after)
             .env_clear()
-            .envs(&next.env)
+            .envs(env)
             .envs(MESSAGE_PACK_ENV)
             .current_dir(&self.cwd)
             .stdin(Stdio::null())
@@ -179,4 +188,52 @@ fn base36(mut n: u64) -> String {
 pub(super) fn with_message_pack_env(mut env: HashMap<String, String>) -> HashMap<String, String> {
     env.extend(MESSAGE_PACK_ENV.map(|(k, v)| (k.to_owned(), v.to_owned())));
     env
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 10)]
+    async fn a_start_does_not_wait_for_another_worker_to_exit() {
+        let lifetime = Duration::from_secs(5);
+        let launcher = Arc::new(IsolatedPluginLauncher::new(
+            "/bin/sleep".into(),
+            vec![],
+            0,
+            "/".into(),
+            Arc::new(move || Ok(lifetime.as_secs().to_string().into())),
+            HashMap::new(),
+        ));
+
+        let starts: Vec<_> = (0..10)
+            .map(|_| {
+                let launcher = launcher.clone();
+                tokio::spawn(async move {
+                    let mut slowest = Duration::ZERO;
+                    let mut workers = vec![];
+                    for _ in 0..60 {
+                        let started = Instant::now();
+                        workers.push(launcher.spawn().ok().unwrap().kill);
+                        slowest = slowest.max(started.elapsed());
+                    }
+                    (slowest, workers)
+                })
+            })
+            .collect();
+
+        // Killing a worker frees the starts waiting on it, so all start first.
+        let mut slowest = Duration::ZERO;
+        let mut workers = vec![];
+        for start in starts {
+            let (slowest_here, started) = start.await.unwrap();
+            slowest = slowest.max(slowest_here);
+            workers.extend(started);
+        }
+        for worker in workers {
+            let _ = worker.send(());
+        }
+        assert!(slowest < lifetime / 2, "a start took {slowest:?}");
+    }
 }
