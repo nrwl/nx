@@ -1,3 +1,7 @@
+mod handoff;
+mod local_nx;
+
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use nx_core::daemon::server::{DaemonArgs, run};
@@ -7,21 +11,26 @@ const USAGE: &str = "Usage: nx daemon --workspace-root <dir> --workspace-data-di
 [--installed-nx-package-json <path>] [-- <node args>...]";
 
 fn main() {
-    let argv: Vec<String> = std::env::args().collect();
-    match argv.get(1).map(String::as_str) {
-        Some("--version") | Some("-v") => println!("{}", env!("CARGO_PKG_VERSION")),
-        Some("daemon") => match parse_daemon_args(&argv) {
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if starts_daemon_server(&args) {
+        let argv: Vec<String> = std::env::args().collect();
+        match parse_daemon_args(&argv) {
             Ok(args) => std::process::exit(run(args)),
             Err(message) => {
                 eprintln!("{message}\n{USAGE}");
                 std::process::exit(1);
             }
-        },
-        _ => {
-            eprintln!("{USAGE}");
-            std::process::exit(1);
         }
     }
+
+    eprintln!("\n NX   {}\n", handoff::run(args));
+    std::process::exit(1);
+}
+
+/// `nx daemon` is also a user command, which takes no `--workspace-root`.
+fn starts_daemon_server(args: &[OsString]) -> bool {
+    args.first().is_some_and(|command| command == "daemon")
+        && args.iter().any(|arg| arg == "--workspace-root")
 }
 
 fn parse_daemon_args(argv: &[String]) -> Result<DaemonArgs, String> {
@@ -116,6 +125,18 @@ mod tests {
         assert_eq!(args.node_args, ["--conditions", "development"]);
         assert_eq!(args.cache_directory, None);
         assert_eq!(args.relaunch[1], "daemon");
+    }
+
+    #[test]
+    fn only_the_daemon_client_starts_the_server() {
+        let starts = |args: &[&str]| {
+            starts_daemon_server(&args.iter().map(OsString::from).collect::<Vec<_>>())
+        };
+
+        assert!(starts(&["daemon", "--workspace-root", "/ws"]));
+        assert!(!starts(&["daemon"]));
+        assert!(!starts(&["daemon", "--stop"]));
+        assert!(!starts(&["show", "projects"]));
     }
 
     #[test]

@@ -2661,7 +2661,11 @@ dependencies = [
 name = "nx_cli"
 version = "0.1.0"
 dependencies = [
+ "nix 0.30.1",
  "nx_core",
+ "static_vcruntime",
+ "tempfile",
+ "winapi",
 ]
 
 [[package]]
