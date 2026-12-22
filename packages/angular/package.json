@@ -89,6 +89,7 @@
     "@angular-devkit/build-angular": "catalog:angular-supported-versions",
     "@angular-devkit/core": "catalog:angular-supported-versions",
     "@angular-devkit/schematics": "catalog:angular-supported-versions",
+    "@angular/compiler-cli": "catalog:angular-supported-versions",
     "@nx/cypress": "workspace:*",
     "@nx/playwright": "workspace:*",
     "@schematics/angular": "catalog:angular-supported-versions",
@@ -103,6 +104,9 @@
       "optional": true
     },
     "@angular-devkit/build-angular": {
+      "optional": true
+    },
+    "@angular/compiler-cli": {
       "optional": true
     },
     "@nx/cypress": {
