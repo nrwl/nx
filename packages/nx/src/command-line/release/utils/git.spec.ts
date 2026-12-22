@@ -4,6 +4,7 @@ import {
   getLatestGitTagForPattern,
   gitPush,
   parseConventionalCommitsMessage,
+  parseGitCommit,
   parseVersionPlanCommit,
   sanitizeProjectNameForGitTag,
 } from './git';
@@ -316,6 +317,22 @@ Co-authored-by: Jim <Jimbo> Doe <jim@example.com>`)
         author,
         { name: 'John Doe', email: 'john@example.com' },
       ]);
+    });
+  });
+
+  describe('parseGitCommit', () => {
+    it.each([
+      ['BREAKING CHANGE: the old api is gone', true],
+      ['BREAKING-CHANGE: the old api is gone', true],
+      ['Refs: #123', false],
+    ])('should read the footer "%s" as breaking: %s', (footer, isBreaking) => {
+      const commit = parseGitCommit({
+        message: 'feat(lib): drop the old api',
+        body: `Some context.\n\n${footer}\n"\n\nM\tlibs/lib/src/index.ts\n`,
+        shortHash: 'abc123',
+        author: { name: 'Test Author', email: 'test@example.com' },
+      });
+      expect(commit?.isBreaking).toBe(isBreaking);
     });
   });
 
