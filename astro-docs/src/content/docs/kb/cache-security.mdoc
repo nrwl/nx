@@ -77,7 +77,7 @@ With the experimental [`NX_PLUGIN_CACHE=true`](/docs/reference/environment-varia
 a database.
 On CI it's `.nx/workspace-data/workspace-v<N>.db`, and elsewhere it's `plugin-cache-v<N>.db` in `~/.nx/<id>/databases`,
 or in the workspace data directory when Nx [doesn't use the shared directory](/docs/kb/change-cache-location#opting-out),
-such as when you set `NX_CACHE_DIRECTORY` or when Nx can't write to `~/.nx`.
+such as when you set `NX_CACHE_DIRECTORY` or when Nx [can't use `~/.nx`](/docs/kb/change-cache-location#when-nx-falls-back).
 Those results include the commands your targets run, and Nx accepts them from any machine without a warning.
 Anyone who can change that file can run commands wherever you restore it.
 
