@@ -6,6 +6,7 @@
   "files": [
     "dist",
     "!dist/tsconfig.tsbuildinfo",
+    "nx-plugin.json",
     "migrations.json",
     "generators.json"
   ],
@@ -37,6 +38,7 @@
   },
   "homepage": "https://nx.dev",
   "generators": "./generators.json",
+  "nx-plugins": "./nx-plugin.json",
   "nx-migrations": {
     "migrations": "./migrations.json",
     "supportsOptionalMigrations": true

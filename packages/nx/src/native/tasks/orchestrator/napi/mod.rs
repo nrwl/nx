@@ -77,8 +77,11 @@ pub(super) use output_settings::build_output;
 use output_settings::*;
 
 /// The connection `getDbConnection` gives JS
-fn db_connection(directory: PathBuf) -> Result<Arc<Mutex<NxDbConnection>>> {
-    crate::native::db::shared_db_connection(directory, None)
+fn db_connection(
+    directory: PathBuf,
+    db_name: Option<String>,
+) -> Result<Arc<Mutex<NxDbConnection>>> {
+    crate::native::db::shared_db_connection(directory, db_name)
         .map_err(|e| Error::from_reason(e.to_string()))
 }
 
@@ -186,10 +189,13 @@ impl TaskOrchestrator {
         let summary = tui_summary.map(TuiSummary::marks);
         let cwd = std::env::current_dir()?;
         // The checkout's own, as `getLocalDbConnection`, and the shared one, as `getDbConnection`
-        let db = db_connection(options.workspace_data_directory.into())?;
+        let db = db_connection(
+            options.workspace_data_directory.into(),
+            Some(options.local_db_name),
+        )?;
         let js_running_tasks = RunningTasksService::new(&External::new(Arc::clone(&db)))
             .map_err(|e| Error::from_reason(e.to_string()))?;
-        let history_db = db_connection(options.shared_workspace_data_directory.into())?;
+        let history_db = db_connection(options.shared_workspace_data_directory.into(), None)?;
         let profile_file = std::env::var("NX_PROFILE")
             .ok()
             .filter(|p| !p.is_empty())

@@ -1,0 +1,15 @@
+{
+  "plugins": {
+    ".": {
+      "name": "@nx/dotnet",
+      "hooks": {
+        "createNodes": {
+          "pattern": "**/{*.{csproj,fsproj,vbproj,props,targets},Directory.Build.rsp,global.json,nuget.config,NuGet.config,NuGet.Config,.editorconfig}"
+        },
+        "createDependencies": {
+          "standalone": false
+        }
+      }
+    }
+  }
+}

@@ -61,6 +61,8 @@ pub struct OrchestratorOptions {
     pub workspace_root: String,
     /// `workspaceDataDirectory`, the checkout's own
     pub workspace_data_directory: String,
+    /// `LOCAL_DB_NAME`, the checkout's own database in it
+    pub local_db_name: String,
     /// `sharedWorkspaceDataDirectory(workspaceRoot)`, where task history and the cache index live
     pub shared_workspace_data_directory: String,
     /// `cacheDir`
