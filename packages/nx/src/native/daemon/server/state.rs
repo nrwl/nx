@@ -558,6 +558,7 @@ pub(super) fn settles_before(kind: &str) -> bool {
         kind,
         "REQUEST_PROJECT_GRAPH"
             | "HASH_TASKS"
+            | "HASH_TASKS_SETTLED"
             | "HASH_TASKS_UPFRONT"
             | "SELECT_AFFECTED_TASKS"
             | "GET_SYNC_GENERATOR_CHANGES"
