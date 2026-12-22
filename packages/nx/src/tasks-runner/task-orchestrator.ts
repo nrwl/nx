@@ -42,14 +42,7 @@ import {
 import { combineOptionsForExecutor, Options } from '../utils/params';
 import { workspaceRoot } from '../utils/workspace-root';
 import { isErrorLike } from '../utils/is-error-like';
-import {
-  Cache,
-  CachedResult,
-  DbCache,
-  dbCacheEnabled,
-  getCache,
-  sweepBatchOutputs,
-} from './cache';
+import { CachedResult, DbCache, getCache, sweepBatchOutputs } from './cache';
 import { DefaultTasksRunnerOptions } from './default-tasks-runner';
 import { ForkedProcessTaskRunner } from './forked-process-task-runner';
 import { isTuiEnabled } from './is-tui-enabled';
@@ -193,7 +186,7 @@ let processRunningTasksService: RunningTasksService | undefined;
 
 export class TaskOrchestrator {
   private taskDetails: TaskDetails | null = getTaskDetails();
-  private cache: DbCache | Cache = getCache(this.options);
+  private cache: DbCache = getCache(this.options);
   private readonly tuiEnabled = isTuiEnabled();
   // Derived from projectGraph once — passed to getExecutorForTask /
   // getCustomHasher so they don't have to re-walk the graph per call.
@@ -762,12 +755,11 @@ export class TaskOrchestrator {
     cacheHits: CacheHit[]
   ): Promise<TaskResult[]> {
     // Batch-check which tasks need outputs copied from cache. Remote
-    // cache entries come pre-restored to their output dirs when the
-    // db cache is on, so we only check ones that aren't.
-    const usingDbCache = dbCacheEnabled();
+    // cache entries come pre-restored to their output dirs, so we only
+    // check local ones.
     const tasksNeedingOutputCheck = cacheHits.filter(
       ({ task, cachedResult }) =>
-        task.outputs.length > 0 && (!cachedResult.remote || !usingDbCache)
+        task.outputs.length > 0 && !cachedResult.remote
     );
     const shouldCopyMap = await this.shouldCopyOutputsFromCacheBatch(
       tasksNeedingOutputCheck.map(({ task }) => ({
