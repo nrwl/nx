@@ -132,6 +132,7 @@ describe('IsolatedPlugin', () => {
     plugin.pendingCount = 0;
     plugin.spawnAndConnectCount = 0;
     plugin.unstoredFirstEntries = new Map();
+    plugin.lastRun = { context: null };
 
     // Mock spawnAndConnect
     const spawnAndConnect = vi.fn().mockImplementation(async () => {
@@ -656,7 +657,11 @@ describe('IsolatedPlugin', () => {
           hasCreateDependencies: true,
         })
       );
-      plugin.createNodesToReplay = [['build.gradle'], {}];
+      plugin.latestCreateNodes = {
+        configFiles: ['build.gradle'],
+        context: {},
+        failed: false,
+      };
       plugin.workerHooks = new Set(['createDependencies']);
 
       await plugin.replayCreateNodes({ bypassPluginCaches: false });
