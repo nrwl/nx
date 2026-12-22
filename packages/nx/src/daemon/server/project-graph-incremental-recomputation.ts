@@ -318,12 +318,16 @@ export function receiveDaemonGraph(revision: DaemonGraphRevision): void {
   daemonGraph = result;
   daemonGraphArrived?.(result);
   daemonGraphArrived = undefined;
-  result.then((served) => {
-    if (daemonGraph !== result || !served.projectGraph) return;
-    for (const listener of projectGraphRecomputationListeners) {
-      listener(served.projectGraph, served.sourceMaps, null);
-    }
-  });
+  result
+    .then((served) => {
+      if (daemonGraph !== result || !served.projectGraph) return;
+      for (const listener of projectGraphRecomputationListeners) {
+        listener(served.projectGraph, served.sourceMaps, null);
+      }
+    })
+    .catch((e) =>
+      serverLogger.log('Could not read the graph the daemon sent:', e)
+    );
 }
 
 /** The error the daemon replies with for the graph it last sent. */
