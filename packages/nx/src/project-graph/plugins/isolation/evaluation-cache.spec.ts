@@ -143,8 +143,8 @@ describe('readCallTrace', () => {
     expect(readCallTrace(markers(), 'b')?.reads).toContain(resolve('/ws/b.js'));
   });
 
-  // Overlapping calls only add reads, which can cause an extra run but never a
-  // stale result.
+  // The call that started first only gains reads. One that starts during it can
+  // miss what the first loaded, so the host never traces it.
   it('should keep reads of a call that overlaps this one', () => {
     write(workerScript, '!begin a', '!begin b', '/ws/b.js', '!end b', '!end a');
     expect(readCallTrace(markers(), 'a')?.reads).toContain(resolve('/ws/b.js'));
@@ -2019,6 +2019,44 @@ describe('CreateNodesCache stamp', () => {
     utimesSync(input, new Date(0), new Date(0));
     expect(await cache.lookup(['a/config.js'], context)).toEqual([]);
     expect(cache.stamp).toBe(stored);
+  });
+
+  it('should keep the stamp of a newer call when an older one is stored after it', async () => {
+    const store = (files: string[], ctx: typeof context) =>
+      cache.store(files, ctx, [], reads([input]), later(), true);
+    await store(['b/config.js'], context);
+    const [older, newer] = [{ ...context }, { ...context }];
+    cache.startCall(older);
+    expect(await cache.lookup(['b/config.js'], newer)).toEqual([]);
+    const stamp = cache.stamp;
+
+    expect(await store(['a/config.js'], older)).toBe(true);
+
+    expect(stamp).toEqual(expect.any(String));
+    expect(cache.stamp).toBe(stamp);
+  });
+
+  it('should keep the stamp of a newer call when an older lookup ends after it', async () => {
+    const [older, newer] = [{ ...context }, { ...context }];
+    await cache.store(
+      ['a/config.js'],
+      older,
+      [],
+      reads([input]),
+      later(),
+      true
+    );
+    let finish: (files: string[]) => void;
+    vi.mocked(globWithWorkspaceContext).mockReturnValueOnce(
+      new Promise((resolve) => (finish = resolve))
+    );
+
+    const lookup = cache.lookup(['a/config.js'], older);
+    cache.startCall(newer);
+    finish!([]);
+
+    expect(await lookup).toEqual([]);
+    expect(cache.stamp).toBeNull();
   });
 
   it('should clear the stamp on a miss', async () => {

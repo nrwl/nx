@@ -176,11 +176,11 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   /** The daemon client env generation the worker's env matches. */
   private workerEnvGeneration = 0;
   /**
-   * Whether createNodes ran in the current worker, or in `inProcess`, for the
-   * graph being built, as opposed to being answered from cache. A plugin whose `createDependencies`
-   * replays state from createNodes needs that state in the worker.
+   * The createNodes call that was answered from cache, or by a worker that is
+   * gone, so its state is not in the current worker, or in `inProcess`. A later
+   * hook that reads that state needs the call replayed first.
    */
-  private createNodesRanInWorker = false;
+  private createNodesToReplay: [string[], CreateNodesContext] | null = null;
   /** Answers the hooks once the plugin's worker was refused. */
   private inProcess: Promise<LoadedNxPlugin> | null = null;
   /**
@@ -193,6 +193,9 @@ export class IsolatedPlugin implements LoadedNxPlugin {
    * What it loaded then is in no entry, so a traced call needs a new worker.
    */
   private workerRanUntraced = false;
+  /** Hook calls a worker is answering, and how many have started so far. */
+  private activeCalls = 0;
+  private startedCalls = 0;
   /**
    * How many first entries in a row each hook failed to store from a fresh
    * worker. A plugin that reads its own cache with plugin caches off never
@@ -324,7 +327,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       this.shouldRegisterTSTranspiler
     );
     this.dropReadTrace();
-    this.createNodesRanInWorker = false;
+    this.createNodesToReplay = this.lastCreateNodesArgs;
     this.workerServedCall = false;
     this.workerRanUntraced = false;
     this.worker = worker;
@@ -615,22 +618,28 @@ export class IsolatedPlugin implements LoadedNxPlugin {
               await this.ensureAlive();
             } catch (e) {
               if (!this.fallBack) throw e;
-              // A promise, so calls refused together load the plugin once.
-              this.inProcess ??= this.fallBack(e).catch((reason) => {
-                this.inProcess = null;
-                throw reason;
-              });
+              if (!this.inProcess) {
+                this.createNodesToReplay = this.lastCreateNodesArgs;
+                // A promise, so calls refused together load the plugin once.
+                this.inProcess = this.fallBack(e).catch((reason) => {
+                  this.inProcess = null;
+                  throw reason;
+                });
+              }
             }
           }
           if (this.inProcess) {
             return runInProcess(await this.inProcess, hook, args, withdrawn);
           }
+          this.activeCalls++;
+          this.startedCalls++;
           try {
             if (!this.workerHooks.has(hook)) {
               return withdrawn();
             }
             return await hookFn(...args);
           } finally {
+            this.activeCalls--;
             this.workerServedCall = true;
             // A released plugin still answers, then shuts its worker straight back down.
             if (this._released) {
@@ -652,14 +661,10 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       const readsCreateNodesState =
         (hook === 'createDependencies' && !loadResult.standaloneDependencies) ||
         (hook === 'createMetadata' && !loadResult.standaloneMetadata);
-      if (
-        readsCreateNodesState &&
-        createNodes &&
-        !this.createNodesRanInWorker &&
-        this.lastCreateNodesArgs
-      ) {
-        await createNodes(...this.lastCreateNodesArgs);
-        this.createNodesRanInWorker = true;
+      const toReplay = this.createNodesToReplay;
+      if (readsCreateNodesState && createNodes && toReplay) {
+        await createNodes(...toReplay);
+        this.createNodesReplayed(toReplay);
       }
       const run = (hook === 'createNodes' ? createNodes : plugin[hook]) as
         | ((...args: TArgs) => Promise<TReturn>)
@@ -667,13 +672,10 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       if (!run) {
         return withdrawn();
       }
-      try {
-        return await run(...args);
-      } finally {
-        if (hook === 'createNodes') {
-          this.createNodesRanInWorker = true;
-        }
+      if (hook === 'createNodes') {
+        this.createNodesToReplay = null;
       }
+      return run(...args);
     };
 
     // Each cache is looked up and stored only while the cache is enabled, which
@@ -699,45 +701,50 @@ export class IsolatedPlugin implements LoadedNxPlugin {
         configFiles: string[],
         ctx: CreateNodesContext
       ) => {
-        try {
-          const result = await this.callTraced(
-            'createNodes',
-            nodesCache,
-            (trace) =>
-              this.sendRequest('createNodes', {
-                configFiles,
-                context: ctx,
-                ...trace,
-              }),
-            (result, call, startedNs, bypassed) =>
-              nodesCache.store(
-                configFiles,
-                ctx,
-                result.result,
-                call,
-                startedNs,
-                bypassed
-              )
-          );
-          return result.result;
-        } finally {
-          // A createNodes that failed still ran here; replaying it adds nothing.
-          this.createNodesRanInWorker = true;
-        }
+        const result = await this.callTraced(
+          'createNodes',
+          nodesCache,
+          (trace) => {
+            // Even if it fails: replaying a failed createNodes adds nothing.
+            this.createNodesToReplay = null;
+            return this.sendRequest('createNodes', {
+              configFiles,
+              context: ctx,
+              ...trace,
+            });
+          },
+          (result, call, startedNs, bypassed) =>
+            nodesCache.store(
+              configFiles,
+              ctx,
+              result.result,
+              call,
+              startedNs,
+              bypassed
+            )
+        );
+        return result.result;
       };
       const cachedCreateNodes = (
         configFiles: string[],
         ctx: CreateNodesContext
       ) => {
-        this.lastCreateNodesArgs = [configFiles, ctx];
-        this.createNodesRanInWorker = false;
-        nodesCache.stamp = null;
+        const args: [string[], CreateNodesContext] = [configFiles, ctx];
+        this.lastCreateNodesArgs = args;
+        nodesCache.startCall(ctx);
         if (configFiles.length === 0 && isReadTracingEnabled()) {
           // Nothing matched, so there is nothing to start a worker for.
           nodesCache.stamp = 'no-config-files';
+          this.createNodesToReplay = args;
           return Promise.resolve([]);
         }
-        return this.lookup(() => nodesCache.lookup(configFiles, ctx));
+        return this.lookup(async () => {
+          const hit = await nodesCache.lookup(configFiles, ctx);
+          if (hit && this.lastCreateNodesArgs === args) {
+            this.createNodesToReplay = args;
+          }
+          return hit;
+        });
       };
       const createNodes = wrap(
         'createNodes',
@@ -951,7 +958,8 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       | null
   ): Promise<Extract<R, { success: true }>> {
     // With no inputs to carry forward, the call must read everything, which
-    // only a worker that has answered no other call does.
+    // only a worker that has answered no other call does. Any call must run
+    // alone, or it could use what another one loaded and not read it.
     const traceable =
       !!store &&
       isReadTracingEnabled() &&
@@ -960,16 +968,18 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       traceable &&
       !!this.readTrace &&
       (this.workerRanUntraced || !cache.canCarryForward());
-    let fresh = true;
-    if (firstEntry && this.workerServedCall) {
-      fresh = this.pendingCount === 0;
-      if (fresh) {
+    let alone = this.activeCalls === 1;
+    if (alone && firstEntry && this.workerServedCall) {
+      // A restart would fail a pending `setWorkerEnv`.
+      alone = this.pendingCount === 0;
+      if (alone) {
         await this.restartWorker();
         // Another call can reach the new worker while it starts.
-        fresh = this.pendingCount === 0;
+        alone = this.activeCalls === 1;
       }
     }
-    const readTrace = traceable && fresh ? this.readTrace : null;
+    const startedCalls = this.startedCalls;
+    const readTrace = traceable && alone ? this.readTrace : null;
     const traceId = readTrace ? this.generateTxId(`${hook}Trace`) : undefined;
     const startedNs = readTrace ? startStamp() : null;
     const bypassPluginCaches = !!startedNs && firstEntry;
@@ -982,13 +992,21 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       }
       const ok = result as Extract<R, { success: true }>;
       const envHeld = this.envHeldSince(envGeneration);
+      // A call that started meanwhile can have replaced state this one used.
+      const overlapped = this.startedCalls !== startedCalls;
       if (!envHeld && store && readTrace) {
         logger.verbose(
           `[isolated-plugin] not caching ${hook} results for "${this.name}": the environment changed while it ran`
         );
       }
+      if (overlapped && store && readTrace) {
+        logger.verbose(
+          `[isolated-plugin] not caching ${hook} results for "${this.name}": another hook call started while it ran`
+        );
+      }
       if (
         envHeld &&
+        !overlapped &&
         store &&
         readTrace &&
         traceId &&
@@ -1040,6 +1058,13 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     }
   }
 
+  /** Leaves a createNodes call that was answered since then to be replayed. */
+  private createNodesReplayed(args: [string[], CreateNodesContext]): void {
+    if (this.createNodesToReplay === args) {
+      this.createNodesToReplay = null;
+    }
+  }
+
   /**
    * Runs createNodes in the worker when it was answered from cache, so a
    * later hook that reads what createNodes computed finds it.
@@ -1049,14 +1074,11 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     bypassPluginCaches: boolean;
   }): Promise<void> {
     // A worker that dropped createNodes answered it empty, leaving nothing to replay.
-    if (
-      this.createNodesRanInWorker ||
-      !this.lastCreateNodesArgs ||
-      !this.workerHooks.has('createNodes')
-    ) {
+    const toReplay = this.createNodesToReplay;
+    if (!toReplay || !this.workerHooks.has('createNodes')) {
       return;
     }
-    const [configFiles, context] = this.lastCreateNodesArgs;
+    const [configFiles, context] = toReplay;
     const result = await this.sendRequest('createNodes', {
       configFiles,
       context,
@@ -1065,7 +1087,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     if (result.success === false) {
       throw result.error;
     }
-    this.createNodesRanInWorker = true;
+    this.createNodesReplayed(toReplay);
   }
 
   private generateTxId(type: string): string {

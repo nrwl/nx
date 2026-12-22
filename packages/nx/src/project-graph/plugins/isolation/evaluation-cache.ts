@@ -1343,7 +1343,8 @@ class HookCache<T, Extra extends object = object> {
       if (isPluginCache(path)) {
         if (bypassedPluginCaches) {
           // Read with plugin caches off: a cache that ignores the switch, such
-          // as gradle's or maven's, so this plugin's reads are never complete.
+          // as gradle's, or output kept there, such as maven's. They look the
+          // same, so this plugin's reads never count as complete.
           logger.verbose(
             `[plugin-evaluation-cache] not caching ${this.plugin}: it read ${path} with plugin caches off`
           );
@@ -1449,6 +1450,13 @@ export class CreateNodesCache extends HookCache<
    * `'no-config-files'` when nothing matched and no worker ran.
    */
   stamp: string | null = null;
+  private lastContext: CreateNodesContext | null = null;
+
+  /** Makes the call with `context` the last one, whenever earlier ones finish. */
+  startCall(context: CreateNodesContext): void {
+    this.lastContext = context;
+    this.stamp = null;
+  }
 
   /**
    * Adds the matched config files and the listing, which a plugin can build
@@ -1505,7 +1513,7 @@ export class CreateNodesCache extends HookCache<
     configFiles: readonly string[],
     context: CreateNodesContext
   ): Promise<CreateNodesResults | null> {
-    this.stamp = null;
+    this.startCall(context);
     const files = [...configFiles].sort();
     const listings = new Map<string, string>();
     const entry = await this.lookupEntry(
@@ -1540,7 +1548,7 @@ export class CreateNodesCache extends HookCache<
       }
     );
     if (!entry) return null;
-    this.stamp = this.stampOf(entry);
+    if (this.lastContext === context) this.stamp = this.stampOf(entry);
     return entry.result;
   }
 
@@ -1553,7 +1561,7 @@ export class CreateNodesCache extends HookCache<
     bypassedPluginCaches: boolean
   ): Promise<boolean> {
     const files = [...configFiles].sort();
-    this.stamp = await this.storeEntry(
+    const stamp = await this.storeEntry(
       contextScope(context),
       results,
       call,
@@ -1572,7 +1580,8 @@ export class CreateNodesCache extends HookCache<
         };
       }
     );
-    return this.stamp !== null;
+    if (!this.lastContext || this.lastContext === context) this.stamp = stamp;
+    return stamp !== null;
   }
 }
 

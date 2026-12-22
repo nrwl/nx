@@ -656,8 +656,7 @@ describe('IsolatedPlugin', () => {
           hasCreateDependencies: true,
         })
       );
-      plugin.lastCreateNodesArgs = [['build.gradle'], {}];
-      plugin.createNodesRanInWorker = false;
+      plugin.createNodesToReplay = [['build.gradle'], {}];
       plugin.workerHooks = new Set(['createDependencies']);
 
       await plugin.replayCreateNodes({ bypassPluginCaches: false });

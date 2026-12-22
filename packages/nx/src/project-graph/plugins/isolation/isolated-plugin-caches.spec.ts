@@ -72,6 +72,7 @@ vi.mock('./evaluation-cache', async (importOriginal) => {
     },
     CreateNodesCache: class {
       stamp = null;
+      startCall() {}
       canCarryForward() {
         return mocks.carry;
       }
@@ -417,6 +418,73 @@ describe('IsolatedPlugin caches', () => {
       expect(restart).toHaveBeenCalledTimes(1);
     });
 
+    describe('while another call runs', () => {
+      const ctx = { nxJsonConfiguration: {}, workspaceRoot: '/root' } as any;
+
+      function answerWhenTold(plugin: IsolatedPlugin) {
+        const answers: Array<() => void> = [];
+        const send = vi
+          .spyOn(plugin as any, 'sendRequest')
+          .mockImplementation(
+            () =>
+              new Promise((resolve) =>
+                answers.push(() =>
+                  resolve({ success: true, result: [], envReads: noEnv })
+                )
+              )
+          );
+        const sent = async (count: number) => {
+          await vi.waitFor(() => expect(answers).toHaveLength(count));
+          return send.mock.calls.map(([, payload]) => payload as any);
+        };
+        return { answers, sent };
+      }
+
+      it.each([false, true])(
+        'stores neither, with inputs to carry forward: %s',
+        async (carry) => {
+          const plugin = await loadPlugin();
+          mocks.carry = carry;
+          const { answers, sent } = answerWhenTold(plugin);
+
+          const first = plugin.createNodes![1](['a/config.js'], ctx);
+          await sent(1);
+          const second = plugin.createNodes![1](['b/config.js'], ctx);
+          const [one, two] = await sent(2);
+          answers.forEach((answer) => answer());
+          await Promise.all([first, second]);
+
+          expect(one.traceId).toBeDefined();
+          expect(two.traceId).toBeUndefined();
+          expect(mocks.evaluationStore).not.toHaveBeenCalled();
+        }
+      );
+
+      it('is traced again, in a new worker, once the calls are over', async () => {
+        const plugin = await loadPlugin();
+        const restart = vi
+          .spyOn(plugin as any, 'restartWorker')
+          .mockResolvedValue(undefined);
+        mocks.carry = false;
+        const { answers, sent } = answerWhenTold(plugin);
+        for (const overlap of [1, 2, 3]) {
+          const first = plugin.createNodes![1](['a/config.js'], ctx);
+          await sent(overlap * 2 - 1);
+          const second = plugin.createNodes![1](['b/config.js'], ctx);
+          await sent(overlap * 2);
+          answers.forEach((answer) => answer());
+          await Promise.all([first, second]);
+        }
+        restart.mockClear();
+
+        const after = await call(plugin);
+
+        expect(restart).toHaveBeenCalledTimes(1);
+        expect(after.traceId).toBeDefined();
+        expect(mocks.evaluationStore).toHaveBeenCalledTimes(1);
+      });
+    });
+
     it('keeps the worker for a call that carries inputs forward', async () => {
       const plugin = await loadPlugin();
       const restart = vi
@@ -573,6 +641,69 @@ describe('IsolatedPlugin caches', () => {
     });
   });
 
+  describe('createDependencies while builds overlap', () => {
+    const ctx = () =>
+      ({ nxJsonConfiguration: {}, workspaceRoot: '/root' }) as any;
+
+    function holdCreateNodes(plugin: IsolatedPlugin) {
+      const held: Array<() => void> = [];
+      const sent: Array<[string, string[] | undefined]> = [];
+      (plugin as any).sendRequest = vi.fn((type: string, payload: any) => {
+        sent.push([type, payload.configFiles]);
+        const answer = {
+          success: true,
+          result: [],
+          dependencies: [],
+          envReads: noEnv,
+        };
+        return type === 'createNodes' && payload.configFiles[0] === 'held'
+          ? new Promise((resolve) => held.push(() => resolve(answer)))
+          : Promise.resolve(answer);
+      });
+      return { sent, release: () => held.forEach((answer) => answer()) };
+    }
+
+    it('does not rerun createNodes while the next one runs with the cache off', async () => {
+      mocks.tracing = false;
+      const plugin = await loadPlugin({ hasCreateDependencies: true });
+      const { sent, release } = holdCreateNodes(plugin);
+
+      await plugin.createNodes![1](['a/config.js'], ctx());
+      const next = plugin.createNodes![1](['held'], ctx());
+      await vi.waitFor(() => expect(sent).toHaveLength(2));
+      await plugin.createDependencies!(ctx());
+      release();
+      await next;
+
+      expect(sent.map(([type]) => type)).toEqual([
+        'createNodes',
+        'createNodes',
+        'createDependencies',
+      ]);
+    });
+
+    it('replays a createNodes answered from cache while an older one ran', async () => {
+      vi.spyOn(CreateNodesCache.prototype, 'lookup')
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce([]);
+      const plugin = await loadPlugin({ hasCreateDependencies: true });
+      const { sent, release } = holdCreateNodes(plugin);
+
+      const older = plugin.createNodes![1](['held'], ctx());
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      await plugin.createNodes![1](['b/config.js'], ctx());
+      release();
+      await older;
+      await plugin.createDependencies!(ctx());
+
+      expect(sent).toEqual([
+        ['createNodes', ['held']],
+        ['createNodes', ['b/config.js']],
+        ['createDependencies', undefined],
+      ]);
+    });
+  });
+
   describe('a plugin set up without a worker that is then refused', () => {
     const ctx = { nxJsonConfiguration: {}, workspaceRoot: '/root' } as any;
     const refusal = new Error('the sandbox refused the worker socket');
@@ -635,6 +766,25 @@ describe('IsolatedPlugin caches', () => {
 
       await plugin.createNodes![1](['a/config.js'], ctx);
       await plugin.createDependencies!(ctx);
+
+      expect(inProcess.createNodes[1]).toHaveBeenCalledWith(
+        ['a/config.js'],
+        ctx
+      );
+    });
+
+    it('runs createNodes here when the worker that ran it cannot be replaced', async () => {
+      const plugin = await loadPlugin({ hasCreateDependencies: true });
+      (plugin as any).fallBack = async () => inProcess;
+      vi.spyOn(plugin as any, 'sendRequest').mockResolvedValue({
+        success: true,
+        result: [],
+        envReads: noEnv,
+      });
+      await plugin.createNodes![1](['a/config.js'], ctx);
+      vi.spyOn(plugin as any, 'ensureAlive').mockRejectedValue(refusal);
+
+      expect(await plugin.createDependencies!(ctx)).toEqual(['dependency']);
 
       expect(inProcess.createNodes[1]).toHaveBeenCalledWith(
         ['a/config.js'],
