@@ -140,7 +140,14 @@ impl Worker {
     }
 }
 
-pub(super) type Connecting = Shared<BoxFuture<'static, Result<PluginWorkerLoadResult, Failure>>>;
+/// A start, which gives the worker and what its plugin offers.
+pub(super) type Connecting =
+    Shared<BoxFuture<'static, Result<(Arc<Worker>, PluginWorkerLoadResult), Failure>>>;
+
+pub(super) enum LiveWorker {
+    Running(Arc<Worker>),
+    Starting(Connecting),
+}
 
 /// The worker the client talks to, and the start of the next one.
 #[derive(Default)]
@@ -158,6 +165,11 @@ struct Slot {
 impl WorkerSlot {
     pub fn alive(&self) -> bool {
         lock(&self.0).alive
+    }
+
+    /// The worker, if it is alive.
+    pub fn live(&self) -> Option<Arc<Worker>> {
+        lock(&self.0).live()
     }
 
     pub fn current(&self) -> Option<Arc<Worker>> {
@@ -189,20 +201,20 @@ impl WorkerSlot {
         }
     }
 
-    /// `None` when a worker is alive. Otherwise the start in flight, or one
-    /// begun from `start`, which gets the start's generation.
-    pub fn restart(&self, start: impl FnOnce(u64) -> Connecting) -> Option<Connecting> {
+    /// The live worker, else the start in flight, else one begun from `start`,
+    /// which gets the start's generation.
+    pub fn live_or_start(&self, start: impl FnOnce(u64) -> Connecting) -> LiveWorker {
         let mut slot = lock(&self.0);
-        if slot.alive {
-            return None;
+        if let Some(worker) = slot.live() {
+            return LiveWorker::Running(worker);
         }
         if let Some((_, connecting)) = &slot.connecting {
-            return Some(connecting.clone());
+            return LiveWorker::Starting(connecting.clone());
         }
         slot.generation += 1;
         let connecting = start(slot.generation);
         slot.connecting = Some((slot.generation, connecting.clone()));
-        Some(connecting)
+        LiveWorker::Starting(connecting)
     }
 
     /// The start in flight while no worker is alive.
@@ -237,6 +249,10 @@ impl WorkerSlot {
 }
 
 impl Slot {
+    fn live(&self) -> Option<Arc<Worker>> {
+        self.worker.clone().filter(|_| self.alive)
+    }
+
     fn holds(&self, worker: &Arc<Worker>) -> bool {
         self.worker.as_ref().is_some_and(|w| Arc::ptr_eq(w, worker))
     }
@@ -269,6 +285,25 @@ mod tests {
     }
 
     #[test]
+    fn a_call_that_found_its_worker_alive_hears_how_it_failed() {
+        let slot = WorkerSlot::default();
+        let worker = Arc::new(Worker::new(None));
+        slot.install(worker.clone());
+        slot.mark_loaded(&worker);
+        let LiveWorker::Running(found) = slot.live_or_start(start) else {
+            panic!("the worker is alive");
+        };
+
+        slot.mark_unusable(&worker);
+        worker.fail(IsolatedPluginClientError::Timeout("the cause".into()).into());
+
+        let Ok(Err(failure)) = found.expect("late".into()).try_recv() else {
+            panic!("the request was left waiting");
+        };
+        assert_eq!(failure.client().unwrap().to_string(), "the cause");
+    }
+
+    #[test]
     fn a_worker_reported_twice_leaves_the_next_start_alone() {
         let slot = WorkerSlot::default();
         let worker = Arc::new(Worker::new(None));
@@ -276,7 +311,7 @@ mod tests {
         slot.mark_loaded(&worker);
 
         slot.mark_unusable(&worker);
-        assert!(slot.restart(start).is_some());
+        assert!(matches!(slot.live_or_start(start), LiveWorker::Starting(_)));
         slot.mark_unusable(&worker);
 
         assert!(slot.starting().is_some());

@@ -34,7 +34,7 @@ use super::messages::{
 };
 use super::shutdown::ShutdownTimer;
 use super::turns::{Turn, Turns};
-use super::worker::{Answer, Reply, Worker, WorkerSlot, lock};
+use super::worker::{Answer, LiveWorker, Reply, Worker, WorkerSlot, lock};
 use crate::native::config::nx_json::PluginConfiguration;
 pub use crate::native::daemon::client::LogHandler;
 use crate::native::ipc::connection::Connection;
@@ -166,7 +166,7 @@ impl IsolatedPluginClient {
     /// shuts the worker down: a timed-out one is still running.
     pub async fn load(&self) -> Result<PluginWorkerLoadResult, Failure> {
         let result = match self.spawn_and_connect().await {
-            Ok(result) => result,
+            Ok((_, result)) => result,
             Err(failure) => {
                 self.shutdown();
                 return Err(failure);
@@ -311,13 +311,13 @@ impl IsolatedPluginClient {
         request: PluginWorkerRequest,
         mut turn: Turn,
     ) -> Result<Option<HookOutcome>, Failure> {
-        self.ensure_alive().await?;
+        let worker = self.ensure_alive().await?;
         if !lock(&self.inner.offered).contains(&hook) {
             turn.wait().await;
             return Ok(None);
         }
         let sent = request.kind();
-        let (kind, answer) = self.send_request(request, Some(turn)).await?;
+        let (kind, answer) = self.send_request(&worker, request, Some(turn)).await?;
         expect_result(sent, &kind)?;
         self.hook_outcome(sent, answer).map(Some)
     }
@@ -332,8 +332,8 @@ impl IsolatedPluginClient {
 
     /// Restarts a stopped worker. Concurrent callers share one restart, and a
     /// failed one is retried by the next caller.
-    async fn ensure_alive(&self) -> Result<(), Failure> {
-        let restart = self.inner.worker.restart(|generation| {
+    async fn ensure_alive(&self) -> Result<Arc<Worker>, Failure> {
+        let live = self.inner.worker.live_or_start(|generation| {
             debug!("[plugin-client] restarting worker for \"{}\"", self.name());
             let client = self.clone();
             async move {
@@ -346,12 +346,13 @@ impl IsolatedPluginClient {
             .boxed()
             .shared()
         });
-        let Some(connecting) = restart else {
-            return Ok(());
+        let connecting = match live {
+            LiveWorker::Running(worker) => return Ok(worker),
+            LiveWorker::Starting(connecting) => connecting,
         };
-        let result = connecting.await?;
+        let (worker, result) = connecting.await?;
         *lock(&self.inner.offered) = offered_hooks(&result);
-        Ok(())
+        Ok(worker)
     }
 
     /// The environment the next worker starts with.
@@ -371,13 +372,13 @@ impl IsolatedPluginClient {
             connecting.await?;
         }
         let _pending = self.hold_worker();
-        if !self.alive() {
+        let Some(worker) = self.inner.worker.live() else {
             return Ok(());
-        }
+        };
         let request = PluginWorkerRequest::SetWorkerEnv {
             payload: with_message_pack_env(env),
         };
-        let (kind, answer) = self.send_request(request, None).await?;
+        let (kind, answer) = self.send_request(&worker, request, None).await?;
         expect_result("setWorkerEnv", &kind)?;
         self.hook_outcome("setWorkerEnv", answer).map(drop)
     }
@@ -467,7 +468,7 @@ impl IsolatedPluginClient {
         }
     }
 
-    async fn spawn_and_connect(&self) -> Result<PluginWorkerLoadResult, Failure> {
+    async fn spawn_and_connect(&self) -> Result<(Arc<Worker>, PluginWorkerLoadResult), Failure> {
         let name = self.name();
         let process = self.inner.options.launcher.spawn().map_err(|e| match e {
             LaunchError::SocketPath(detail) => IsolatedPluginClientError::SocketPath {
@@ -507,7 +508,7 @@ impl IsolatedPluginClient {
         let reading = self.read_frames(reader, &worker);
         self.on_exit(exited, reading, &worker);
 
-        let loaded = self.load_plugin(name).await;
+        let loaded = self.load_plugin(&worker, name).await;
         if loaded.is_ok() {
             self.inner.worker.mark_loaded(&worker);
         } else {
@@ -515,10 +516,14 @@ impl IsolatedPluginClient {
             self.inner.worker.mark_unusable(&worker);
             worker.close();
         }
-        loaded
+        loaded.map(|result| (worker, result))
     }
 
-    async fn load_plugin(&self, name: String) -> Result<PluginWorkerLoadResult, Failure> {
+    async fn load_plugin(
+        &self,
+        worker: &Arc<Worker>,
+        name: String,
+    ) -> Result<PluginWorkerLoadResult, Failure> {
         let request = PluginWorkerRequest::Load {
             payload: PluginWorkerLoadPayload {
                 plugin: self.inner.options.plugin.clone(),
@@ -528,7 +533,7 @@ impl IsolatedPluginClient {
                 should_register_ts_transpiler: self.inner.options.should_register_ts_transpiler,
             },
         };
-        let (kind, answer) = self.send_request(request, None).await?;
+        let (kind, answer) = self.send_request(worker, request, None).await?;
         expect_result("load", &kind)?;
         let Answer::Frame(frame) = answer else {
             return Err(
@@ -699,20 +704,17 @@ impl IsolatedPluginClient {
         }
     }
 
-    /// Sends `request` once `turn` comes and waits for its result, all within
-    /// one timeout. A worker that exits fails the request wherever it is.
+    /// Sends `request` to `worker` once `turn` comes and waits for its result,
+    /// all within one timeout. A worker that exits fails the request wherever
+    /// it is.
     /// `turn` is freed once the request is written.
     async fn send_request(
         &self,
+        worker: &Arc<Worker>,
         request: PluginWorkerRequest,
         mut turn: Option<Turn>,
     ) -> Result<(String, Answer), Failure> {
         let kind = request.kind();
-        let worker = self
-            .inner
-            .worker
-            .current()
-            .ok_or(IsolatedPluginClientError::NotConnected)?;
         let name = self.name();
         let pid = worker.pid.map(|p| p.to_string()).unwrap_or_default();
         let n = self.inner.next_tx.fetch_add(1, Ordering::Relaxed);
@@ -745,9 +747,9 @@ impl IsolatedPluginClient {
                 Ok(Err(error)) if worker.is_closed() => Err(error),
                 Ok(Err(error)) => match timeout(EXIT_REPORT, receiver).await {
                     Ok(reply) => settle(reply),
-                    Err(_) => Err(self.abandon(&worker, error)),
+                    Err(_) => Err(self.abandon(worker, error)),
                 },
-                Err(_) => Err(self.abandon(&worker, timed_out().into())),
+                Err(_) => Err(self.abandon(worker, timed_out().into())),
             },
         };
 
