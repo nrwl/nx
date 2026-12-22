@@ -58,6 +58,7 @@ pub struct PluginWorkerLoadPayload {
     pub root: String,
     pub name: String,
     pub plugin_path: String,
+    #[napi(js_name = "shouldRegisterTSTranspiler")]
     #[serde(rename = "shouldRegisterTSTranspiler")]
     pub should_register_ts_transpiler: bool,
 }

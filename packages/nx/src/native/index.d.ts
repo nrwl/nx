@@ -2048,7 +2048,7 @@ export interface PluginWorkerLoadPayload {
   root: string
   name: string
   pluginPath: string
-  shouldRegisterTsTranspiler: boolean
+  shouldRegisterTSTranspiler: boolean
 }
 
 /** What a plugin offers, from a successful `loadResult`. */
