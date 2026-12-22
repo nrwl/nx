@@ -5,10 +5,9 @@ import {
   listFiles,
   newProject,
   readFile,
-  getStrippedEnvironmentVariables,
   removeFile,
   runCLI,
-  runCLIAsync,
+  runCommandUntil,
   tmpProjPath,
   updateFile,
 } from '@nx/e2e-utils';
@@ -114,19 +113,24 @@ writeFileSync('dist/' + project + '/out.txt', project);`
       mkdirSync(lock);
       writeFileSync(join(lock, `${owner.pid}`), '');
       try {
-        const run = runCLIAsync('run-many -t build --projects=a,b', {
-          daemon: false,
-          env: {
-            ...getStrippedEnvironmentVariables(),
-            NAPI_RS_FORCE_WASI: 'error',
-          },
-        });
-        await new Promise((resolve) => setTimeout(resolve, 8000));
+        const run = await runCommandUntil(
+          'run-many -t build --projects=a,b',
+          (output) => output.includes('Database busy'),
+          {
+            env: {
+              NX_DAEMON: 'false',
+              NAPI_RS_FORCE_WASI: 'error',
+              NX_NATIVE_LOGGING: 'nx::native::db=trace',
+            },
+            timeout: 120_000,
+          }
+        );
+        const exitCode = new Promise((resolve) => run.on('close', resolve));
         expect(existsSync(lock)).toBe(true);
 
         const elevenMinutesAgo = new Date(Date.now() - 11 * 60_000);
         utimesSync(lock, elevenMinutesAgo, elevenMinutesAgo);
-        await run;
+        expect(await exitCode).toBe(0);
         expect(existsSync(lock)).toBe(false);
       } finally {
         owner.kill();
