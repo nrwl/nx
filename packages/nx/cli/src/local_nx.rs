@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 
 use nx_core::utils::owned_dir::is_trusted_ancestor_entry;
 
+/// Yarn 3 and later, then Yarn 1 and 2.
+const PNP_MANIFESTS: [&str; 2] = [".pnp.cjs", ".pnp.js"];
+
 /// Newest layout first.
 const NX_BINS: [&str; 2] = ["nx/dist/bin/nx.js", "nx/bin/nx.js"];
 
@@ -96,7 +99,7 @@ pub fn find(cwd: &Path, explicit_root: Option<&Path>) -> Result<PathBuf, Missing
 
     resolve_bin(&root, &root, explicit_root).map_err(|missing| match missing {
         Missing::Nx { root } => refusal.unwrap_or_else(|| {
-            if root.join(".pnp.cjs").is_file() {
+            if PNP_MANIFESTS.iter().any(|name| root.join(name).is_file()) {
                 Missing::PnpSupport { root }
             } else {
                 Missing::Nx { root }
@@ -257,19 +260,21 @@ mod tests {
 
     #[test]
     fn says_yarn_pnp_is_not_supported() {
-        let temp = TempDir::new().unwrap();
-        let ws = temp.path();
-        write(ws, "nx.json");
-        write(ws, ".pnp.cjs");
+        for manifest in [".pnp.cjs", ".pnp.js"] {
+            let temp = TempDir::new().unwrap();
+            let ws = temp.path();
+            write(ws, "nx.json");
+            write(ws, manifest);
 
-        let missing = find(ws, None).unwrap_err();
-        assert_eq!(
-            missing,
-            Missing::PnpSupport {
-                root: ws.to_path_buf()
-            }
-        );
-        assert!(missing.to_string().contains("does not support Yarn PnP"));
+            let missing = find(ws, None).unwrap_err();
+            assert_eq!(
+                missing,
+                Missing::PnpSupport {
+                    root: ws.to_path_buf()
+                }
+            );
+            assert!(missing.to_string().contains("does not support Yarn PnP"));
+        }
     }
 
     #[test]
