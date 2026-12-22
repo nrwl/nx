@@ -19,7 +19,7 @@ public class TargetBuilderTestResultsOutputTests
             fileName: "MyProj.Tests.csproj",
             isTest: true,
             isExe: false,
-            packageRefs: new List<PackageReference>(),
+            externalDependencies: new List<string>(),
             properties: new Dictionary<string, string>(),
             projectDirectory: Path.Combine(WorkspaceRoot, "apps", "MyProj.Tests"),
             workspaceRoot: WorkspaceRoot,

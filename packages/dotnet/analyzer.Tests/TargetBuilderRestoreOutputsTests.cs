@@ -34,7 +34,7 @@ public class TargetBuilderRestoreOutputsTests
             fileName: "MyProj.csproj",
             isTest: false,
             isExe: isExe,
-            packageRefs: new List<PackageReference>(),
+            externalDependencies: new List<string>(),
             properties: properties ?? new Dictionary<string, string>(),
             projectDirectory: Path.Combine(WorkspaceRoot, "apps", "MyProj"),
             workspaceRoot: WorkspaceRoot,

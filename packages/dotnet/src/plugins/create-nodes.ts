@@ -799,7 +799,7 @@ export const createNodes: CreateNodes<DotNetPluginOptions> = [
         throw result.error;
       }
 
-      const { nodesByFile } = result;
+      const { nodesByFile, externalNodes } = result;
 
       // Merge user-specified target configurations with generated targets. The analyzer
       // has already written the Directory.* inputs onto each cacheable target's Inputs.
@@ -823,12 +823,14 @@ export const createNodes: CreateNodes<DotNetPluginOptions> = [
       }
 
       // Return array of [configFile, result] tuples
-      return configFilePaths.map((configFile) => {
+      return configFilePaths.map((configFile, index) => {
+        // Nx merges external nodes across results, so one result carries them all.
+        const externals = index === 0 && externalNodes ? { externalNodes } : {};
         const mergedNode = mergedNodes.get(configFile);
         if (!mergedNode) {
           // Directory.Build.* / Directory.Solution.* files contribute no projects of
           // their own; returning an empty config is the conventional "skip" response.
-          return [configFile, {}];
+          return [configFile, externals];
         }
 
         return [
@@ -837,6 +839,7 @@ export const createNodes: CreateNodes<DotNetPluginOptions> = [
             projects: {
               [mergedNode.root]: mergedNode,
             },
+            ...externals,
           },
         ];
       });

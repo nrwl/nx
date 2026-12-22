@@ -33,7 +33,7 @@ public class TargetBuilderDirectoryBuildInputsTests
             fileName: "MyProj.csproj",
             isTest: isTest,
             isExe: isExe,
-            packageRefs: new List<PackageReference>(),
+            externalDependencies: new List<string>(),
             properties: properties ?? new Dictionary<string, string>(),
             projectDirectory: ProjectDir("apps", "MyProj"),
             workspaceRoot: WorkspaceRoot,

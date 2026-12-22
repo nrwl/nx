@@ -11,18 +11,14 @@ public static partial class TargetBuilder
         Dictionary<string, Target> targets,
         string projectName,
         string fileName,
-        List<PackageReference> packageRefs,
         EvaluatedProperties properties,
         string projectDirectory,
         string workspaceRoot,
         PluginOptions options,
         string productionInput,
+        List<string> externalDependencies,
         List<string> directoryBuildInputs)
     {
-        // TODO(@AgentEnder): We should add this back in after external deps
-        // support is fleshed out.
-        //
-        // var externalDeps = packageRefs.Select(p => p.Include).ToArray();
         var testResultsDir = GetTestResultsDirectory(properties, projectName, projectDirectory, workspaceRoot);
 
         string[] defaultFlags = ["--no-build", "--no-restore"];
@@ -55,7 +51,7 @@ public static partial class TargetBuilder
                 new { workingDirectory = "absolute" },
                 new { dependentTasksOutputFiles = "**/*" },
                 new { env = "NUGET_PACKAGES" },
-                // new { externalDependencies = externalDeps }
+                new { externalDependencies },
                 .. directoryBuildInputs
             ],
             // The option is resolved by dotnet against the project directory (cwd), so the
