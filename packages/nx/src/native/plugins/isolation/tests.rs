@@ -28,12 +28,12 @@ use super::lifecycle::{PluginHook, PluginPhase};
 use super::messages::PluginWorkerLoadPayload;
 use super::messages::{CreateNodesResults, EnvMutations, MaybeStubbedPostTasksExecutionContext};
 use crate::daemon::messages::EmitLogLevel;
-use crate::ipc::framing::{read_frame, write_frame};
-use crate::ipc::message_pack;
-use crate::ipc::value::DaemonValue;
 use crate::plugins::public_api::{
     CreateNodesContext, PostTasksExecutionContext, PreTasksExecutionContext,
 };
+use nx_ipc::framing::{read_frame, write_frame};
+use nx_ipc::message_pack;
+use nx_ipc::value::DaemonValue;
 
 enum Out {
     /// A message; a result gets the request's `tx` unless it names one.

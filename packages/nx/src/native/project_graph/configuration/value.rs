@@ -3,7 +3,7 @@
 
 use indexmap::IndexMap;
 
-pub use crate::ipc::value::DaemonValue as Value;
+pub use nx_ipc::value::DaemonValue as Value;
 
 pub type Object = IndexMap<String, Value>;
 

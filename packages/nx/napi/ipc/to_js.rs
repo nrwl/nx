@@ -7,7 +7,7 @@ use napi::bindgen_prelude::*;
 use napi::sys;
 use std::ptr;
 
-use nx_core::ipc::decode::{Sink, decode};
+use nx_ipc::decode::{Sink, decode};
 
 /// An object with this many properties starts in dictionary mode, as
 /// `JSON.parse` builds one. Added one at a time to a fast-mode object, each

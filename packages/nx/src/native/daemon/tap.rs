@@ -273,12 +273,12 @@ impl<'de> Visitor<'de> for KeyVisitor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ipc::framing::deserialize_seed;
-    use crate::ipc::message_pack::encode;
-    use crate::ipc::value::DaemonValue;
+    use nx_ipc::framing::deserialize_seed;
+    use nx_ipc::message_pack::encode;
+    use nx_ipc::value::DaemonValue;
     use std::collections::HashMap;
 
-    fn tapped<T: de::DeserializeOwned>(payload: &[u8]) -> (crate::ipc::framing::Result<T>, Tap) {
+    fn tapped<T: de::DeserializeOwned>(payload: &[u8]) -> (nx_ipc::framing::Result<T>, Tap) {
         let mut tap = Tap::default();
         let value = deserialize_seed(payload, None, TapSeed::<T>::new(&mut tap));
         (value, tap)

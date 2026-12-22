@@ -6,10 +6,10 @@ use std::path::Path;
 
 use super::builder::GraphBuilder;
 use crate::config::project::{ProjectConfiguration, ProjectType};
-use crate::ipc::relayed::Relayed;
-use crate::ipc::value::DaemonValue;
 use crate::project_graph::{ProjectGraphProjectNode, ProjectNodeType as NodeType};
 use crate::utils::{MatchRules, MatchableProjects, find_matching_projects};
+use nx_ipc::relayed::Relayed;
+use nx_ipc::value::DaemonValue;
 
 pub type Projects = IndexMap<String, ProjectConfiguration>;
 

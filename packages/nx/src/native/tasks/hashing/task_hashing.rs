@@ -4,13 +4,13 @@ use serde_json::Value;
 
 use crate::daemon::client::DaemonClient;
 use crate::daemon::messages::{DaemonRequest, SharedTaskEnvs, UltracacheConfigurationVersion};
-use crate::ipc::value::DaemonValue;
 pub use crate::tasks::details::HashedTask as DetailsRow;
 use crate::tasks::details::TaskDetails;
 use crate::tasks::hashing::hash_planner::HashPlanner;
 use crate::tasks::hashing::task_hasher::{HashDetails, HashInputs, TaskHasher};
 use crate::tasks::types::TaskGraph;
 use crate::ultracache::UltracacheConfigurations;
+use nx_ipc::value::DaemonValue;
 
 /// A task's hash as `TaskHasherImpl` returns it: before its command is folded
 /// in, unless `command` is set

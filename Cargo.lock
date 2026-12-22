@@ -2625,6 +2625,7 @@ dependencies = [
  "nix 0.30.1",
  "nx_child_process",
  "nx_core",
+ "nx_ipc",
  "nx_js_value",
  "serde",
  "serde_json",
@@ -2700,6 +2701,7 @@ dependencies = [
  "notify",
  "nx_child_process",
  "nx_dotenv",
+ "nx_ipc",
  "nx_js_value",
  "nx_json_schema",
  "once_cell",
@@ -2757,6 +2759,24 @@ dependencies = [
  "regex-automata",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "nx_ipc"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "hashbrown 0.14.5",
+ "indexmap",
+ "interprocess",
+ "nix 0.30.1",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "xxhash-rust",
 ]
 
 [[package]]

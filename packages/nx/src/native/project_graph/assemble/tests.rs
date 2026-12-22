@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 
 use super::cache::FileMapCache;
 use super::*;
-use crate::ipc::relayed::Relayed;
-use crate::ipc::value::DaemonValue;
+use nx_ipc::relayed::Relayed;
+use nx_ipc::value::DaemonValue;
 
 type DepsFn = dyn Fn(&CreateDependenciesContext) -> Result<Vec<RawProjectGraphDependency>, PluginFailure>
     + Send

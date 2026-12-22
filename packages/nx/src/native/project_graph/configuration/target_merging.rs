@@ -23,7 +23,7 @@ use crate::config::project::{
     TargetUltracacheSettings,
 };
 use crate::config::tolerant::{TolerantObject, spread_object};
-use crate::ipc::serde_value::to_value;
+use nx_ipc::serde_value::to_value;
 
 /// The TS messages of `ExecutorAndCommand` and `MisplacedWorkspaceRoot`
 /// start with `NX_PREFIX` and a space; the caller adds the prefix, since its

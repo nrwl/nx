@@ -19,9 +19,9 @@ use crate::config::nx_json::{
 use crate::config::project::{
     OptionalRootProjectConfiguration, ProjectConfiguration, TargetConfiguration,
 };
-use crate::ipc::relayed::Relayed;
 use crate::plugins::public_api::{CreateNodesResult, CreateNodesResultArray};
 use crate::utils::{MatchRules, MatchableProjects, find_matching_projects};
+use nx_ipc::relayed::Relayed;
 
 #[derive(Debug, thiserror::Error)]
 pub enum TargetDefaultsError {
@@ -30,7 +30,7 @@ pub enum TargetDefaultsError {
     #[error(transparent)]
     FindMatchingProjects(anyhow::Error),
     #[error(transparent)]
-    Relay(#[from] crate::ipc::message_pack::Error),
+    Relay(#[from] nx_ipc::message_pack::Error),
 }
 
 type Result<T> = std::result::Result<T, TargetDefaultsError>;

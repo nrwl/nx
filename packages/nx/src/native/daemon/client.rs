@@ -17,12 +17,10 @@ use super::launcher::DaemonLauncher;
 use super::messages::{DaemonEnvelope, DaemonMessage, DaemonPush, DaemonRequest, EmitLogLevel};
 use super::subscription::{SubscriptionKind, Subscriptions};
 use super::tap::{Tap, TapSeed};
-pub(crate) use crate::ipc::connection::Connection;
-use crate::ipc::framing::{
-    FrameError, describe_tail, deserialize, deserialize_seed, foreign_format,
-};
-use crate::ipc::message_pack;
-use crate::ipc::value::DaemonValue;
+pub(crate) use nx_ipc::connection::Connection;
+use nx_ipc::framing::{FrameError, describe_tail, deserialize, deserialize_seed, foreign_format};
+use nx_ipc::message_pack;
+use nx_ipc::value::DaemonValue;
 
 pub type LogHandler = Arc<dyn Fn(EmitLogLevel, String) + Send + Sync>;
 pub type ConnectedHandler = Arc<dyn Fn(Option<u32>) + Send + Sync>;
@@ -757,7 +755,7 @@ fn remove_socket_dir(workspace_root: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ipc::value::DaemonValue;
+    use nx_ipc::value::DaemonValue;
 
     #[test]
     fn signalable_pid_refuses_pids_that_reach_more_than_one_process() {

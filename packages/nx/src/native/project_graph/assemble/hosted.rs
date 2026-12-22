@@ -6,7 +6,6 @@ use futures::future::BoxFuture;
 use std::sync::Arc;
 
 use super::{GraphPlugin, PluginFailure};
-use crate::ipc::relayed::Relayed;
 use crate::plugins::isolation::client::IsolatedPluginClient;
 use crate::plugins::isolation::error::Failure;
 use crate::plugins::public_api::{
@@ -16,6 +15,7 @@ use crate::plugins::public_api::{
 use crate::project_graph::ProjectGraph;
 use crate::project_graph::configuration::create_nodes::{NodesPlugin, read_results};
 use crate::project_graph::core_plugins::CorePlugin;
+use nx_ipc::relayed::Relayed;
 
 pub struct HostedNodes {
     pub host: IsolatedPluginClient,

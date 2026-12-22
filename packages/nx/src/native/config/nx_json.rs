@@ -8,10 +8,10 @@ use super::tolerant::{Object, TolerantObject, place_by_serde, spread_object, tol
 use super::ts_types::{
     BooleanOr, False, MaybeAbsent, StringOrFalse, StringOrNumber, StringOrStrings, TrueOr,
 };
-use crate::ipc::serde_value::from_value;
-use crate::ipc::value::DaemonValue;
 use crate::project_graph::configuration::utils::{is_truthy, js_to_string};
 use crate::project_graph::configuration::value::spread_entries;
+use nx_ipc::serde_value::from_value;
+use nx_ipc::value::DaemonValue;
 
 /// The `'*'` literal in `ImplicitDependencyEntry` in config/nx-json.ts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

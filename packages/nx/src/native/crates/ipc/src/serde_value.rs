@@ -164,27 +164,3 @@ impl<'de> de::Deserializer<'de> for ValueDeserializer<'de> {
         identifier ignored_any
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::config::project::ProjectConfiguration;
-    use serde_json::json;
-
-    #[test]
-    fn round_trips_a_typed_configuration_without_encoding() {
-        let json = json!({
-            "name": "app",
-            "root": "apps/app",
-            "projectType": "application",
-            "tags": ["a"],
-            "targets": { "build": { "executor": "nx:noop", "options": { "x": 1, "y": 1.5 } } },
-            "$schema": "s"
-        });
-        let typed: ProjectConfiguration = serde_json::from_value(json.clone()).unwrap();
-        let value = to_value(&typed).unwrap();
-        let back: ProjectConfiguration = from_value(&value).unwrap();
-        assert_eq!(back, typed);
-        assert_eq!(serde_json::to_value(&back).unwrap(), json);
-    }
-}

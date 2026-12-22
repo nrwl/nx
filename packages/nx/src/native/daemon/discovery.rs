@@ -4,7 +4,7 @@ use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
 use super::error::{ConnectFailure, DaemonClientError, Result};
-use crate::ipc::connection::Connection;
+use nx_ipc::connection::Connection;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
