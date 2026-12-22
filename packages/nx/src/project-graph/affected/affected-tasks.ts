@@ -117,7 +117,11 @@ export interface ComputeAffectedTasksOptions {
   overrides?: Record<string, unknown>;
   extraTargetDependencies?: TargetDependencies;
   excludeTaskDependencies?: boolean;
-  /** `--exclude` project patterns. Their tasks leave the selection but still carry a change and run as dependencies. */
+  /**
+   * `--exclude` project patterns. Their tasks do not count as requested, but
+   * still carry a change, run as dependencies, and can be selected in place of
+   * a requested `nx:noop`.
+   */
   exclude?: string[];
   packageJson?: any;
   /** This command's Ultracache configurations. Selection plans with them, as the run hashes with them. */
@@ -475,6 +479,7 @@ async function matchAffectedTasks(
         (id) => initial.has(id) || affected.has(id)
       ),
       requestedTasks,
+      replacedNoops: selection.replacedNoops.map((id) => taskGraph.tasks[id]),
       taskIds: keep,
       skippedTasks,
       ultracacheSkippedTaskIds,

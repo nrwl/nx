@@ -1028,6 +1028,10 @@ describe('a requested nx:noop task', () => {
 
     expect(taskSelection.initiatingTaskIds).toEqual(['web-e2e:e2e-ci--b']);
     expect(requestedProjects(taskSelection)).toEqual(['ci']);
+    expect(taskSelection.replacedNoops.map((t) => t.id)).toEqual([
+      'ci:all',
+      'web-e2e:e2e-ci',
+    ]);
   });
 
   it('counts its dependencies among the tasks selection chose from', async () => {

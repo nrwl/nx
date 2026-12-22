@@ -673,6 +673,11 @@ export interface AffectedTaskSelection {
    * where an `nx:noop` gave way to its dependencies.
    */
   requested: Array<string>
+  /**
+   * Every `nx:noop` that gave way to a task in `affected`, sorted. Includes
+   * ones reached through another noop, which `requested` leaves out.
+   */
+  replacedNoops: Array<string>
   /** How many tasks `affected` was chosen from. */
   candidateCount: number
   /** `affected` plus everything it depends on, sorted: what a run keeps. */
@@ -708,13 +713,14 @@ export interface AffectedTasksOptions {
    */
   changedExternalTypes: Array<string>
   /**
-   * Projects `--exclude` names. Their tasks are dropped from the selection
-   * after the walk, so they still carry a change to the tasks reading them.
+   * Projects `--exclude` names. Their tasks do not count as requested, but
+   * still carry a change to the tasks reading them, and can be selected as
+   * the dependencies of a requested `nx:noop`.
    */
   excludedProjects: Array<string>
   /**
    * The targets the command asked for. The graph also holds what they depend
-   * on, which carries a change but is only ever run as a dependency.
+   * on, which carries a change but is selected only in place of an `nx:noop`.
    */
   targets: Array<string>
   /**

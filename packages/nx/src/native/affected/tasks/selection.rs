@@ -37,11 +37,12 @@ pub struct AffectedTasksOptions {
     /// moved, and a node of any other type does not: a pnpm lock file cannot
     /// have moved a Maven artifact.
     pub changed_external_types: Vec<String>,
-    /// Projects `--exclude` names. Their tasks are dropped from the selection
-    /// after the walk, so they still carry a change to the tasks reading them.
+    /// Projects `--exclude` names. Their tasks do not count as requested, but
+    /// still carry a change to the tasks reading them, and can be selected as
+    /// the dependencies of a requested `nx:noop`.
     pub excluded_projects: Vec<String>,
     /// The targets the command asked for. The graph also holds what they depend
-    /// on, which carries a change but is only ever run as a dependency.
+    /// on, which carries a change but is selected only in place of an `nx:noop`.
     pub targets: Vec<String>,
     /// Whether a requested `nx:noop` task gives way to its dependencies, which
     /// are then selected by their own inputs. Off when dependencies do not run.
@@ -68,6 +69,9 @@ pub struct AffectedTaskSelection {
     /// The requested tasks `affected` came from, sorted. Differs from it only
     /// where an `nx:noop` gave way to its dependencies.
     pub requested: Vec<String>,
+    /// Every `nx:noop` that gave way to a task in `affected`, sorted. Includes
+    /// ones reached through another noop, which `requested` leaves out.
+    pub replaced_noops: Vec<String>,
     /// How many tasks `affected` was chosen from.
     pub candidate_count: u32,
     /// `affected` plus everything it depends on, sorted: what a run keeps.
@@ -220,8 +224,17 @@ pub(crate) fn compute_affected_task_selection(
         matches_duration,
         closure_duration
     );
+    let replaced_noops = candidates.noops_replaced_by(&affected);
+    let mut requested: Vec<String> = affected
+        .iter()
+        .chain(&replaced_noops)
+        .filter(|id| candidates.is_requested(id))
+        .cloned()
+        .collect();
+    requested.sort_unstable();
     Ok(AffectedTaskSelection {
-        requested: candidates.requested_for(&affected),
+        requested,
+        replaced_noops,
         candidate_count: candidates.len() as u32,
         affected,
         required,
@@ -1302,6 +1315,7 @@ mod tests {
 
         assert_eq!(s.affected, strings(&["lib:e2e--a"]));
         assert_eq!(s.requested, strings(&["app:e2e"]));
+        assert_eq!(s.replaced_noops, strings(&["app:e2e", "lib:group"]));
     }
 
     #[test]

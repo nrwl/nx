@@ -65,23 +65,24 @@ impl<'a> Candidates<'a> {
         self.selectable.len()
     }
 
-    /// The requested tasks that `selected` came from, sorted.
-    pub(crate) fn requested_for(&self, selected: &[String]) -> Vec<String> {
-        let mut seen: HashSet<&str> = selected.iter().map(String::as_str).collect();
-        let mut stack: Vec<&str> = seen.iter().copied().collect();
-        let mut requested = Vec::new();
+    /// Every noop, requested or not, that gave way on the path to `selected`, sorted.
+    pub(crate) fn noops_replaced_by(&self, selected: &[String]) -> Vec<String> {
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut stack: Vec<&str> = selected.iter().map(String::as_str).collect();
         while let Some(id) = stack.pop() {
-            if self.requested.contains(id) {
-                requested.push(id.to_string());
-            }
             for noop in self.replaced.get(id).into_iter().flatten() {
                 if seen.insert(noop) {
                     stack.push(noop);
                 }
             }
         }
-        requested.sort_unstable();
-        requested
+        let mut noops: Vec<String> = seen.into_iter().map(String::from).collect();
+        noops.sort_unstable();
+        noops
+    }
+
+    pub(crate) fn is_requested(&self, id: &str) -> bool {
+        self.requested.contains(id)
     }
 }
 

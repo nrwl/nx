@@ -383,8 +383,8 @@ describe('selectTasksForProjects', () => {
 });
 
 describe('runTasksForCommand', () => {
-  // `nx affected -t e2e-ci` runs the split tasks without `e2e-ci` itself, and
-  // only `e2e-ci` says they need Nx Cloud.
+  // `nx affected -t ci` runs the split tasks without `ci` or the `e2e-ci` it
+  // groups, and only `e2e-ci` says they need Nx Cloud.
   it('refuses to run split tasks without Nx Cloud when their nx:noop parent is not in the graph', async () => {
     const task = (target: string) =>
       ({
@@ -410,7 +410,8 @@ describe('runTasksForCommand', () => {
                 continuousDependencies: { [split.id]: [] },
               },
               initiatingTaskIds: [split.id],
-              requestedTasks: [task('e2e-ci')],
+              requestedTasks: [task('ci')],
+              replacedNoops: [task('ci'), task('e2e-ci')],
             },
             {
               nodes: {
@@ -420,6 +421,7 @@ describe('runTasksForCommand', () => {
                   data: {
                     root: 'e2e',
                     targets: {
+                      ci: {},
                       'e2e-ci': { metadata: { nonAtomizedTarget: 'e2e' } },
                       'e2e-ci--a': {},
                     },
@@ -429,7 +431,7 @@ describe('runTasksForCommand', () => {
               dependencies: {},
             },
             { nxJson: {} },
-            { targets: ['e2e-ci'], skipSync: true } as NxArgs,
+            { targets: ['ci'], skipSync: true } as NxArgs,
             {},
             null,
             {},

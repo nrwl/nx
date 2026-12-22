@@ -257,7 +257,7 @@ export function formatAffectedExplanation(
   const touchedSet = new Set(touchedNames);
   const touched = (name: string) => touchedSet.has(name);
 
-  // Out of the requested targets' tasks, so the title says what selection saved.
+  // Out of the tasks selection chose from, so the title says what it saved.
   const n = names.length;
   const title = requested
     ? `${n} out of ${requested.total} ${listed(requested.targets)} ${

@@ -61,15 +61,17 @@ import type { TaskPlanningContext } from '../hasher/task-planning-context';
 export interface TaskSelection {
   taskGraph: TaskGraph;
   /**
-   * The tasks the command asked for, as opposed to ones pulled in as
-   * dependencies.
+   * The tasks the run is for, as opposed to ones pulled in as dependencies.
+   * Dependencies that `nx affected` selected in place of an `nx:noop` count.
    */
   initiatingTaskIds: string[];
   /**
-   * The tasks of the command's own targets, when they differ from the initiating
-   * ones: `nx affected` runs the dependencies of an `nx:noop` in its place.
+   * The tasks of the command's own targets, including each `nx:noop` that gave
+   * way to its dependencies. Unset means the initiating tasks.
    */
   requestedTasks?: Task[];
+  /** Every `nx:noop` that gave way to a selected task, whether or not it was requested. */
+  replacedNoops?: Task[];
   /**
    * What a rebuilt graph is pruned to: the selected tasks and everything they
    * depend on. Unset keeps the whole rebuilt graph.
@@ -512,7 +514,7 @@ function runValidations(
   projectGraph: ProjectGraph,
   taskGraph: TaskGraph,
   nxArgs: NxArgs,
-  requestedTasks: Task[] = []
+  replacedNoops: Task[] = []
 ): TaskGraph {
   assertTaskGraphDoesNotContainInvalidTargets(taskGraph);
 
@@ -541,7 +543,7 @@ function runValidations(
     validateNoAtomizedTasks(
       [
         ...new Map(
-          [...requestedTasks, ...Object.values(taskGraph.tasks)].map((task) => [
+          [...replacedNoops, ...Object.values(taskGraph.tasks)].map((task) => [
             task.id,
             task,
           ])
@@ -751,7 +753,7 @@ async function ensureWorkspaceIsInSyncAndGetGraphs(
     projectGraph,
     taskSelection.taskGraph,
     nxArgs,
-    taskSelection.requestedTasks
+    taskSelection.replacedNoops
   );
 
   if (nxArgs.skipSync || isCI()) {
@@ -924,7 +926,7 @@ async function ensureWorkspaceIsInSyncAndGetGraphs(
         ? pruneToSelectedTasks(rebuilt, taskSelection.taskIds)
         : rebuilt,
       nxArgs,
-      taskSelection.requestedTasks
+      taskSelection.replacedNoops
     );
 
     const successTitle = anySyncGeneratorsFailed
