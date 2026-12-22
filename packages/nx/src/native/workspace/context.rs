@@ -3444,10 +3444,10 @@ mod tests {
     #[test]
     #[cfg(not(target_arch = "wasm32"))]
     fn the_watch_does_not_apply_an_ignore_file_to_its_own_directory() {
-        let path = "packages/foo/bin/main.go";
+        let path = "packages/foo/cmd/main.go";
         let temp = workspace_with(&["a.ts", path]);
-        temp.child("packages/foo/bin/.gitignore")
-            .write_str("foo\nbin\n")
+        temp.child("packages/foo/cmd/.gitignore")
+            .write_str("*\n!main.go\n")
             .unwrap();
 
         let ctx = watching_context(&temp, &TempDir::new().unwrap());

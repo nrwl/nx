@@ -1068,7 +1068,7 @@ nested/child-two/
     }
 
     #[test]
-    fn nxignore_unignores_inside_a_directory_ignored_from_outside_the_workspace_rules() {
+    fn nxignore_unignores_what_a_parent_gitignore_or_git_exclude_ignores() {
         for ignored_by in [".gitignore", "ws/.git/info/exclude"] {
             let temp = TempDir::new().unwrap();
             write_files(
