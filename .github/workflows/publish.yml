@@ -210,8 +210,8 @@ jobs:
                 # mise's core node/java backends don't ship musl binaries and fall back to
                 # compile-from-source on Alpine, which fails. Install via apk + tarball instead.
                 # The image is an old snapshot of Alpine edge that today's edge packages conflict with.
-                # Install from v3.21, whose clang and lld match the image's clang 19.1.4.
-                sed -i 's|/edge/|/v3.21/|' /etc/apk/repositories
+                # Install from v3.25, which still ships the libxml2 2.13 that the image's LLVM 19 needs.
+                sed -i 's|/edge/|/v3.25/|' /etc/apk/repositories
                 apk add --no-cache curl xz openjdk21 build-base lld icu-libs libgcc libstdc++ zlib
 
                 # Java 21
@@ -314,8 +314,8 @@ jobs:
                 # mise's core node/java backends don't ship musl binaries and fall back to
                 # compile-from-source on Alpine, which fails. Install via apk + tarball instead.
                 # The image is an old snapshot of Alpine edge that today's edge packages conflict with.
-                # Install from v3.21, whose clang and lld match the image's clang 19.1.4.
-                sed -i 's|/edge/|/v3.21/|' /etc/apk/repositories
+                # Install from v3.25, which still ships the libxml2 2.13 that the image's LLVM 19 needs.
+                sed -i 's|/edge/|/v3.25/|' /etc/apk/repositories
                 apk add --no-cache curl xz openjdk21 build-base lld icu-libs libgcc libstdc++ zlib
 
                 # Java 21
