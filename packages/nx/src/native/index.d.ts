@@ -2051,7 +2051,10 @@ export interface PluginWorkerLoadPayload {
   shouldRegisterTSTranspiler: boolean
 }
 
-/** What a plugin offers, from a successful `loadResult`. */
+/**
+ * What a plugin offers, from a successful `loadResult`. What the plugin and
+ * `nx.json` wrote is relayed.
+ */
 export interface PluginWorkerLoadResult {
   name: string
   include?: Array<string>

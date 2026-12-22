@@ -29,6 +29,12 @@ impl<T> Default for Relayed<T> {
     }
 }
 
+impl<T> Relayed<T> {
+    pub fn raw(&self) -> &DaemonValue {
+        &self.value
+    }
+}
+
 impl<T: Serialize> Relayed<T> {
     pub fn of(value: &T) -> Result<Self, Error> {
         let bytes = message_pack::encode(value)?;

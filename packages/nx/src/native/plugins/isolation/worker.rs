@@ -5,12 +5,13 @@ use futures::future::{BoxFuture, Shared};
 use interprocess::local_socket::tokio::SendHalf;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use tokio::sync::oneshot;
 use tokio::task::AbortHandle;
 
 use super::error::{Failure, IsolatedPluginClientError};
-use super::messages::{HookOutcome, PluginWorkerLoadResult};
+use super::lifecycle::PluginHook;
+use super::messages::HookOutcome;
 use crate::native::ipc::framing::write_frame;
 
 pub(super) type Reply = Result<(String, Answer), Failure>;
@@ -39,6 +40,8 @@ pub(super) struct Worker {
     /// Shut down on purpose: its exit is expected.
     closed: AtomicBool,
     reader: Mutex<Option<AbortHandle>>,
+    /// Set once it loads. A restart can change which hooks a plugin offers.
+    offered: OnceLock<Vec<PluginHook>>,
 }
 
 impl Worker {
@@ -51,6 +54,7 @@ impl Worker {
             forwarding: AtomicBool::new(true),
             closed: AtomicBool::new(false),
             reader: Mutex::new(None),
+            offered: OnceLock::new(),
         }
     }
 
@@ -61,6 +65,12 @@ impl Worker {
 
     pub fn set_reader(&self, reader: AbortHandle) {
         *lock(&self.reader) = Some(reader);
+    }
+
+    pub fn offers(&self, hook: PluginHook) -> bool {
+        self.offered
+            .get()
+            .is_some_and(|hooks| hooks.contains(&hook))
     }
 
     pub fn is_forwarding(&self) -> bool {
@@ -140,9 +150,8 @@ impl Worker {
     }
 }
 
-/// A start, which gives the worker and what its plugin offers.
-pub(super) type Connecting =
-    Shared<BoxFuture<'static, Result<(Arc<Worker>, PluginWorkerLoadResult), Failure>>>;
+/// A start, which gives the loaded worker.
+pub(super) type Connecting = Shared<BoxFuture<'static, Result<Arc<Worker>, Failure>>>;
 
 pub(super) enum LiveWorker {
     Running(Arc<Worker>),
@@ -180,8 +189,10 @@ impl WorkerSlot {
         lock(&self.0).worker = Some(worker);
     }
 
-    /// Marks `worker` alive, unless another worker took its place.
-    pub fn mark_loaded(&self, worker: &Arc<Worker>) {
+    /// Marks `worker` alive with the hooks it offers, unless another worker
+    /// took its place.
+    pub fn mark_loaded(&self, worker: &Arc<Worker>, offered: Vec<PluginHook>) {
+        let _ = worker.offered.set(offered);
         let mut slot = lock(&self.0);
         if slot.holds(worker) {
             slot.alive = true;
@@ -289,7 +300,7 @@ mod tests {
         let slot = WorkerSlot::default();
         let worker = Arc::new(Worker::new(None));
         slot.install(worker.clone());
-        slot.mark_loaded(&worker);
+        slot.mark_loaded(&worker, vec![]);
         let LiveWorker::Running(found) = slot.live_or_start(start) else {
             panic!("the worker is alive");
         };
@@ -304,11 +315,31 @@ mod tests {
     }
 
     #[test]
+    fn each_worker_answers_for_its_own_hooks() {
+        let slot = WorkerSlot::default();
+        let first = Arc::new(Worker::new(None));
+        slot.install(first.clone());
+        slot.mark_loaded(&first, vec![PluginHook::CreateNodes]);
+        slot.mark_unusable(&first);
+
+        let second = Arc::new(Worker::new(None));
+        slot.install(second.clone());
+        slot.mark_loaded(&second, vec![PluginHook::CreateMetadata]);
+
+        let LiveWorker::Running(found) = slot.live_or_start(start) else {
+            panic!("the worker is alive");
+        };
+        assert!(found.offers(PluginHook::CreateMetadata));
+        assert!(!found.offers(PluginHook::CreateNodes));
+        assert!(first.offers(PluginHook::CreateNodes));
+    }
+
+    #[test]
     fn a_worker_reported_twice_leaves_the_next_start_alone() {
         let slot = WorkerSlot::default();
         let worker = Arc::new(Worker::new(None));
         slot.install(worker.clone());
-        slot.mark_loaded(&worker);
+        slot.mark_loaded(&worker, vec![]);
 
         slot.mark_unusable(&worker);
         assert!(matches!(slot.live_or_start(start), LiveWorker::Starting(_)));
@@ -322,7 +353,7 @@ mod tests {
         let slot = WorkerSlot::default();
         let worker = Arc::new(Worker::new(None));
         slot.install(worker.clone());
-        slot.mark_loaded(&worker);
+        slot.mark_loaded(&worker, vec![]);
 
         assert!(slot.take_if(|| false).is_none());
         assert!(slot.alive());

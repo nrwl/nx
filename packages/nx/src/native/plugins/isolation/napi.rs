@@ -46,7 +46,7 @@ pub struct PluginHookCallOptions {
 #[napi(object, object_to_js = false)]
 pub struct NativeIsolatedPluginClientOptions {
     #[napi(ts_type = "import('../config/nx-json').PluginConfiguration")]
-    pub plugin: Js<PluginConfiguration>,
+    pub plugin: Js<Relayed<PluginConfiguration>>,
     /// The resolved plugin name, until the worker reports its own.
     pub name: String,
     pub root: String,
@@ -192,8 +192,8 @@ impl NativeIsolatedPluginClient {
     }
 
     #[napi(ts_return_type = "Promise<PluginWorkerLoadResult>")]
-    pub async fn load(&self) -> Result<Reply<PluginWorkerLoadResult>> {
-        Ok(Reply(self.client.load().await))
+    pub async fn load(&self) -> Result<Reply<Js<PluginWorkerLoadResult>>> {
+        Ok(Reply(self.client.load().await.map(Js)))
     }
 
     #[napi(
