@@ -1860,7 +1860,7 @@ impl WorkspaceContext {
         globs: Vec<String>,
         project_roots: Option<Vec<String>>,
     ) -> anyhow::Result<Vec<String>> {
-        crate::native::tasks::hashers::expand_files_input(
+        crate::native::tasks::hashing::hashers::expand_files_input(
             &self.workspace_root_path,
             &globs,
             project_roots,

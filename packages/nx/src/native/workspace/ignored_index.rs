@@ -16,7 +16,7 @@ use parking_lot::RwLock;
 use tracing::{debug, trace};
 
 use crate::native::hasher::hash_file_path;
-use crate::native::tasks::hashers::{DiskListing, Source};
+use crate::native::tasks::hashing::hashers::{DiskListing, Source};
 use crate::native::walker::{DiskWalkIgnores, PathPredicate, read_directory};
 use crate::native::workspace::files_hashing::GatheredHashes;
 

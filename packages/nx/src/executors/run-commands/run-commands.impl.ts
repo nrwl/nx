@@ -134,22 +134,7 @@ export async function runCommands(
     warn
   );
 
-  if (normalized.readyWhenStatus.length && !normalized.parallel) {
-    throw new Error(
-      'ERROR: Bad executor config for run-commands - "readyWhen" can only be used when "parallel=true".'
-    );
-  }
-
-  if (
-    normalized.commands.find(
-      (c: any) => c.prefix || c.prefixColor || c.color || c.bgColor
-    ) &&
-    !options.parallel
-  ) {
-    throw new Error(
-      'ERROR: Bad executor config for run-commands - "prefix", "prefixColor", "color" and "bgColor" can only be set when "parallel=true".'
-    );
-  }
+  checkParallelOnlyOptions(normalized);
 
   // Handle empty commands array - return immediately with success
   if (normalized.commands.length === 0) {
@@ -220,7 +205,27 @@ export async function runCommands(
   }
 }
 
-function normalizeOptions(
+export function checkParallelOnlyOptions(
+  normalized: NormalizedRunCommandsOptions
+) {
+  if (normalized.readyWhenStatus.length && !normalized.parallel) {
+    throw new Error(
+      'ERROR: Bad executor config for run-commands - "readyWhen" can only be used when "parallel=true".'
+    );
+  }
+  if (
+    normalized.commands.find(
+      (c) => c.prefix || c.prefixColor || c.color || c.bgColor
+    ) &&
+    !normalized.parallel
+  ) {
+    throw new Error(
+      'ERROR: Bad executor config for run-commands - "prefix", "prefixColor", "color" and "bgColor" can only be set when "parallel=true".'
+    );
+  }
+}
+
+export function normalizeOptions(
   options: RunCommandsOptions,
   env: () => NodeJS.ProcessEnv,
   taskId: string,

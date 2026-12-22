@@ -110,43 +110,62 @@ export class TaskHistoryLifeCycle implements LifeCycle {
   }
 
   printFlakyTasksMessage() {
-    if (this.flakyTasks && this.flakyTasks.length > 0) {
-      const MAX_VISIBLE_FLAKY = 5;
-      const visibleFlaky =
-        this.flakyTasks.length > MAX_VISIBLE_FLAKY + 1
-          ? this.flakyTasks.slice(0, MAX_VISIBLE_FLAKY)
-          : this.flakyTasks;
-      const hiddenCount = this.flakyTasks.length - visibleFlaky.length;
-      const flakyRows = visibleFlaky.map((hash) => {
-        const taskRun = this.taskRuns.get(hash);
-        if (!taskRun) {
-          throw new Error(`No task run was recorded for hash ${hash}`);
-        }
-        return `  ${serializeTarget(
-          taskRun.target.project,
-          taskRun.target.target,
-          taskRun.target.configuration
-        )}`;
-      });
-      if (hiddenCount > 0) {
-        flakyRows.push(`  ${hiddenCount} more...`);
+    printFlakyTasksMessage(this.flakyTasks ?? [], (hash) => {
+      const taskRun = this.taskRuns.get(hash);
+      if (!taskRun) {
+        throw new Error(`No task run was recorded for hash ${hash}`);
       }
-      output.warn({
-        title: `Nx detected ${
-          this.flakyTasks.length === 1
-            ? 'a flaky task'
-            : `${this.flakyTasks.length} flaky tasks`
-        }`,
-        bodyLines: [
-          ...flakyRows,
-          ...(isNxCloudUsed(readNxJson())
-            ? []
-            : [
-                '',
-                `Flaky tasks can disrupt your CI pipeline. Automatically retry them with Nx Cloud. Learn more at https://nx.dev/ci/features/flaky-tasks`,
-              ]),
-        ],
-      });
+      return serializeTarget(
+        taskRun.target.project,
+        taskRun.target.target,
+        taskRun.target.configuration
+      );
+    });
+  }
+}
+
+/** The native orchestrator's flaky tasks, for the TUI summary to print once the TUI is gone */
+let nativeFlakyTasks: string[] = [];
+
+export function setNativeFlakyTasks(targets: string[]) {
+  nativeFlakyTasks = targets;
+}
+
+export function printNativeFlakyTasksMessage() {
+  printFlakyTasksMessage(nativeFlakyTasks, (target) => target);
+}
+
+/** Warns of the flaky tasks; `target` names each one shown */
+export function printFlakyTasksMessage<T>(
+  flakyTasks: T[],
+  target: (flakyTask: T) => string
+) {
+  if (flakyTasks.length > 0) {
+    const MAX_VISIBLE_FLAKY = 5;
+    const visibleFlaky =
+      flakyTasks.length > MAX_VISIBLE_FLAKY + 1
+        ? flakyTasks.slice(0, MAX_VISIBLE_FLAKY)
+        : flakyTasks;
+    const hiddenCount = flakyTasks.length - visibleFlaky.length;
+    const flakyRows = visibleFlaky.map((flaky) => `  ${target(flaky)}`);
+    if (hiddenCount > 0) {
+      flakyRows.push(`  ${hiddenCount} more...`);
     }
+    output.warn({
+      title: `Nx detected ${
+        flakyTasks.length === 1
+          ? 'a flaky task'
+          : `${flakyTasks.length} flaky tasks`
+      }`,
+      bodyLines: [
+        ...flakyRows,
+        ...(isNxCloudUsed(readNxJson())
+          ? []
+          : [
+              '',
+              `Flaky tasks can disrupt your CI pipeline. Automatically retry them with Nx Cloud. Learn more at https://nx.dev/ci/features/flaky-tasks`,
+            ]),
+      ],
+    });
   }
 }

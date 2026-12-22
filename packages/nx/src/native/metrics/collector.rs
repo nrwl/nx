@@ -3,11 +3,10 @@ use anyhow::Result;
 use crossbeam_channel::Receiver;
 use crossbeam_channel::{Sender, unbounded};
 use dashmap::{DashMap, DashSet};
-use napi_derive::napi;
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use sysinfo::{
@@ -920,8 +919,8 @@ impl CollectionRunner {
 }
 
 /// High-performance metrics collector for Nx tasks
-/// Thread-safe and designed for minimal overhead
-#[napi]
+/// Thread-safe and designed for minimal overhead. One per process: see
+/// `process_metrics`.
 pub struct ProcessMetricsCollector {
     /// Configuration for the collector
     config: CollectorConfig,
@@ -959,11 +958,52 @@ pub struct ProcessMetricsCollector {
     is_collecting: Arc<AtomicBool>,
 }
 
-#[napi]
+#[derive(Clone)]
+pub struct TaskProcessRegistrar {
+    individual_tasks: Arc<DashMap<String, IndividualTaskRegistration>>,
+    batches: Arc<DashMap<String, BatchRegistration>>,
+    pids_needing_baseline: Arc<DashSet<i32>>,
+}
+
+impl std::fmt::Debug for TaskProcessRegistrar {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TaskProcessRegistrar")
+    }
+}
+
+impl TaskProcessRegistrar {
+    pub fn register_task_process(&self, task_id: String, pid: i32) {
+        trace!("Registering task process: task_id={}, pid={}", task_id, pid);
+        self.individual_tasks
+            .entry(task_id.clone())
+            .or_insert_with(|| IndividualTaskRegistration::new(task_id.clone()))
+            .anchor_pids
+            .insert(pid);
+        // Track that this PID needs a baseline for accurate first CPU reading
+        self.pids_needing_baseline.insert(pid);
+        trace!("Task process registered: task_id={}, pid={}", task_id, pid);
+    }
+
+    pub fn register_batch(&self, batch_id: String, task_ids: Vec<String>, pid: i32) {
+        trace!(
+            "Registering batch: batch_id={}, task_count={}, pid={}",
+            batch_id,
+            task_ids.len(),
+            pid
+        );
+        self.batches.insert(
+            batch_id.clone(),
+            BatchRegistration::new(batch_id.clone(), task_ids, pid),
+        );
+        // Track that this PID needs a baseline for accurate first CPU reading
+        self.pids_needing_baseline.insert(pid);
+        trace!("Batch registered: batch_id={}, pid={}", batch_id, pid);
+    }
+}
+
 impl ProcessMetricsCollector {
     /// Create a new ProcessMetricsCollector with default configuration
-    #[napi(constructor)]
-    pub fn new() -> Self {
+    fn new() -> Self {
         Self::with_config(CollectorConfig::default())
     }
 
@@ -1006,7 +1046,6 @@ impl ProcessMetricsCollector {
 
     /// Start metrics collection
     /// Idempotent - safe to call multiple times
-    #[napi]
     pub fn start_collection(&self) -> anyhow::Result<()> {
         // Atomically check if collection is not running and start it
         // If already running, this is a no-op (idempotent behavior)
@@ -1169,7 +1208,6 @@ impl ProcessMetricsCollector {
 
     /// Stop metrics collection
     /// Returns true if collection was stopped, false if not running
-    #[napi]
     pub fn stop_collection(&self) -> anyhow::Result<bool> {
         if !self.is_collecting.load(Ordering::Acquire) {
             return Ok(false);
@@ -1204,7 +1242,6 @@ impl ProcessMetricsCollector {
 
     /// Get system information (CPU cores and total memory)
     /// This is separate from the collection interval and meant to be called imperatively
-    #[napi]
     pub fn get_system_info(&self) -> SystemInfo {
         SystemInfo {
             cpu_cores: self.cpu_cores,
@@ -1213,7 +1250,6 @@ impl ProcessMetricsCollector {
     }
 
     /// Register the main CLI process for metrics collection
-    #[napi]
     pub fn register_main_cli_process(&self, pid: i32) {
         trace!("Registering main CLI process: pid={}", pid);
         *self.main_cli_pid.lock() = Some(pid);
@@ -1223,7 +1259,6 @@ impl ProcessMetricsCollector {
     }
 
     /// Register a subprocess of the main CLI for metrics collection
-    #[napi]
     pub fn register_main_cli_subprocess(&self, pid: i32, alias: Option<String>) {
         trace!(
             "Registering main CLI subprocess: pid={}, alias={:?}",
@@ -1236,7 +1271,6 @@ impl ProcessMetricsCollector {
     }
 
     /// Register the daemon process for metrics collection
-    #[napi]
     pub fn register_daemon_process(&self, pid: i32) {
         let mut daemon_pid = self.daemon_pid.lock();
         *daemon_pid = Some(pid);
@@ -1246,39 +1280,27 @@ impl ProcessMetricsCollector {
 
     /// Register a process for a specific task
     /// Automatically creates the task if it doesn't exist
-    #[napi]
     pub fn register_task_process(&self, task_id: String, pid: i32) {
-        trace!("Registering task process: task_id={}, pid={}", task_id, pid);
-        self.individual_tasks
-            .entry(task_id.clone())
-            .or_insert_with(|| IndividualTaskRegistration::new(task_id.clone()))
-            .anchor_pids
-            .insert(pid);
-        // Track that this PID needs a baseline for accurate first CPU reading
-        self.pids_needing_baseline.insert(pid);
-        trace!("Task process registered: task_id={}, pid={}", task_id, pid);
+        self.task_process_registrar()
+            .register_task_process(task_id, pid);
+    }
+
+    /// Registers task processes from another thread, as `register_task_process` does
+    pub(crate) fn task_process_registrar(&self) -> TaskProcessRegistrar {
+        TaskProcessRegistrar {
+            individual_tasks: Arc::clone(&self.individual_tasks),
+            batches: Arc::clone(&self.batches),
+            pids_needing_baseline: Arc::clone(&self.pids_needing_baseline),
+        }
     }
 
     /// Register a batch with multiple tasks sharing a worker
-    #[napi]
     pub fn register_batch(&self, batch_id: String, task_ids: Vec<String>, pid: i32) {
-        trace!(
-            "Registering batch: batch_id={}, task_count={}, pid={}",
-            batch_id,
-            task_ids.len(),
-            pid
-        );
-        self.batches.insert(
-            batch_id.clone(),
-            BatchRegistration::new(batch_id.clone(), task_ids, pid),
-        );
-        // Track that this PID needs a baseline for accurate first CPU reading
-        self.pids_needing_baseline.insert(pid);
-        trace!("Batch registered: batch_id={}, pid={}", batch_id, pid);
+        self.task_process_registrar()
+            .register_batch(batch_id, task_ids, pid);
     }
 
     /// Subscribe to push-based metrics notifications from TypeScript
-    #[napi(ts_args_type = "callback: (err: Error | null, event: MetricsUpdate) => void")]
     pub fn subscribe(&self, callback: ThreadsafeFunction<MetricsUpdate>) -> anyhow::Result<()> {
         // Store callback for future updates
         // The subscriber will receive full metadata on first update via needs_full_metadata flag
@@ -1304,6 +1326,17 @@ impl Drop for ProcessMetricsCollector {
             );
         }
     }
+}
+
+static PROCESS_METRICS: OnceLock<ProcessMetricsCollector> = OnceLock::new();
+
+/// This process's collector, which registers the process as the CLI
+pub(crate) fn process_metrics() -> &'static ProcessMetricsCollector {
+    PROCESS_METRICS.get_or_init(|| {
+        let collector = ProcessMetricsCollector::new();
+        collector.register_main_cli_process(std::process::id() as i32);
+        collector
+    })
 }
 
 #[cfg(test)]

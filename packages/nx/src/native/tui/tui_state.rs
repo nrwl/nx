@@ -1,8 +1,4 @@
 use hashbrown::{HashMap as HashbrownHashMap, HashSet};
-#[cfg(not(test))]
-use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
-#[cfg(not(test))]
-use napi::{Status, bindgen_prelude::Unknown};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -29,10 +25,11 @@ pub type DoneCallback = ();
 #[cfg(test)]
 pub type ForcedShutdownCallback = ();
 
+/// JS's, through a threadsafe function, or the native orchestrator's own
 #[cfg(not(test))]
-pub type DoneCallback = ThreadsafeFunction<(), Unknown<'static>, (), Status, false>;
+pub type DoneCallback = Box<dyn Fn() + Send + Sync>;
 #[cfg(not(test))]
-pub type ForcedShutdownCallback = ThreadsafeFunction<(), Unknown<'static>, (), Status, false>;
+pub type ForcedShutdownCallback = Box<dyn Fn() + Send + Sync>;
 
 /// Batch metadata stored for mode switching persistence
 #[derive(Debug, Clone)]
@@ -464,12 +461,12 @@ impl TuiState {
         // Call forced shutdown callback first if this was a forced shutdown
         if self.is_forced_shutdown {
             if let Some(callback) = &self.forced_shutdown_callback {
-                callback.call((), ThreadsafeFunctionCallMode::Blocking);
+                callback();
             }
         }
         // Then call the regular done callback
         if let Some(callback) = &self.done_callback {
-            callback.call((), ThreadsafeFunctionCallMode::Blocking);
+            callback();
         }
     }
 
@@ -477,7 +474,7 @@ impl TuiState {
     #[cfg(not(test))]
     pub fn call_forced_shutdown_callback(&self) {
         if let Some(callback) = &self.forced_shutdown_callback {
-            callback.call((), ThreadsafeFunctionCallMode::Blocking);
+            callback();
         }
     }
 
@@ -767,7 +764,7 @@ mod tests {
         let tasks = vec![create_test_task("app1"), create_test_task("app2")];
         let initiating_tasks = HashSet::from([String::from("app1:build")]);
         let task_graph = TaskGraph {
-            tasks: HashMap::new(),
+            tasks: indexmap::IndexMap::new(),
             dependencies: HashMap::new(),
             continuous_dependencies: HashMap::new(),
             roots: vec![],
@@ -845,7 +842,7 @@ mod tests {
             Task::new("serve", "build").with_continuous(true),
         );
         let task_graph = TaskGraph {
-            tasks: graph_tasks,
+            tasks: graph_tasks.into_iter().collect(),
             dependencies: HashMap::new(),
             continuous_dependencies: HashMap::new(),
             roots: vec![],
@@ -893,7 +890,7 @@ mod tests {
             Task::new("serve", "build").with_continuous(true),
         );
         let task_graph = TaskGraph {
-            tasks: graph_tasks,
+            tasks: graph_tasks.into_iter().collect(),
             dependencies: HashMap::new(),
             continuous_dependencies: HashMap::new(),
             roots: vec![],
@@ -1215,7 +1212,7 @@ mod integration_tests {
         let tasks = vec![create_test_task("app1"), create_test_task("app2")];
         let initiating_tasks = HashSet::from([String::from("app1:build")]);
         let task_graph = TaskGraph {
-            tasks: HashMap::new(),
+            tasks: indexmap::IndexMap::new(),
             dependencies: HashMap::new(),
             continuous_dependencies: HashMap::new(),
             roots: vec![],

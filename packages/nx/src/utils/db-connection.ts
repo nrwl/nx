@@ -1,11 +1,12 @@
-import { closeDbConnection, connectToNxDb, ExternalObject } from '../native';
+import {
+  closeDbConnections,
+  getDbConnection as getNativeDbConnection,
+} from '../native';
 import {
   sharedDataDirectory,
   workspaceDataDirectoryForWorkspace,
 } from './cache-directory';
 import { workspaceRoot } from './workspace-root';
-
-const dbConnectionMap = new Map<string, ExternalObject<any>>();
 
 /**
  * Where the shared DB lives, resolved once per process.
@@ -30,11 +31,7 @@ export function getDbConnection(
 ) {
   opts.directory ??= sharedWorkspaceDataDirectory(workspaceRoot);
   const directory = opts.directory;
-  const key = `${directory}:${opts.dbName ?? 'default'}`;
-  const connection = getEntryOrSet(dbConnectionMap, key, () =>
-    connectToNxDb(directory, opts.dbName)
-  );
-  return connection;
+  return getNativeDbConnection(directory, opts.dbName);
 }
 
 /**
@@ -49,32 +46,12 @@ export function getLocalDbConnection(
   } = {}
 ) {
   const directory = workspaceDataDirectoryForWorkspace(workspaceRoot);
-  const key = `${directory}:${opts.dbName ?? 'default'}`;
-  const connection = getEntryOrSet(dbConnectionMap, key, () =>
-    connectToNxDb(directory, opts.dbName)
-  );
-  return connection;
+  return getNativeDbConnection(directory, opts.dbName);
 }
 
 export function removeDbConnections() {
-  for (const connection of dbConnectionMap.values()) {
-    closeDbConnection(connection);
-  }
-  dbConnectionMap.clear();
+  // Absent under WASM, which has no db
+  closeDbConnections?.();
 }
 
 process.on('exit', removeDbConnections);
-
-function getEntryOrSet<TKey, TVal>(
-  map: Map<TKey, TVal>,
-  key: TKey,
-  defaultValue: () => TVal
-) {
-  const existing = map.get(key);
-  if (existing) {
-    return existing;
-  }
-  const val = defaultValue();
-  map.set(key, val);
-  return val;
-}

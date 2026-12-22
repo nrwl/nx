@@ -2771,7 +2771,7 @@ mod tests {
             TuiConfig::new(None, None, &cli_args),
             String::from("Test Tasks"),
             TaskGraph {
-                tasks: StdHashMap::new(),
+                tasks: indexmap::IndexMap::new(),
                 dependencies: StdHashMap::new(),
                 continuous_dependencies: StdHashMap::new(),
                 roots: vec![],

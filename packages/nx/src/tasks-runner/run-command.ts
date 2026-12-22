@@ -1,5 +1,11 @@
 import { isErrnoException } from '../utils/is-errno-exception';
 import { readPerfLoggingMode } from '../utils/perf-logging-mode';
+import {
+  nativeOrchestratorEnabled,
+  prepareNativeTui,
+  releaseNativeTui,
+  setNativeTuiCloudMessage,
+} from './native-task-orchestrator';
 import { selectPrompt } from '../utils/prompt-helpers';
 import { stripVTControlCharacters } from 'node:util';
 
@@ -15,11 +21,20 @@ import { TargetDependencyConfig } from '../config/workspace-json-project-json';
 import { daemonClient } from '../daemon/client';
 import { globalSpinner } from '../utils/spinner';
 import { createTaskHasher } from '../hasher/create-task-hasher';
+import { forwardsTo } from '../hasher/task-hasher';
 import {
   getTaskDetails,
   hashTasksThatDoNotDependOnOutputsOfOtherTasks,
 } from '../hasher/hash-task';
-import { hashArray, logDebug, RunMode } from '../native';
+import {
+  type DynamicOutput,
+  hashArray,
+  logDebug,
+  RunMode,
+  type TerminalOutput,
+  type TuiSummary,
+} from '../native';
+import { prepareProjectGraphForRust } from '../native/transform-objects';
 import {
   runPostTasksExecution,
   runPreTasksExecution,
@@ -100,6 +115,10 @@ import {
 } from './life-cycles/performance-life-cycle';
 import { prefetchRemoteCacheOnboardingUrl } from './life-cycles/performance-report';
 import { TaskResultsLifeCycle } from './life-cycles/task-results-life-cycle';
+import { createRustTerminalOutputLifeCycle } from './life-cycles/rust-terminal-output-life-cycle';
+import { createRustDynamicOutputRenderer } from './life-cycles/rust-dynamic-output-life-cycle';
+import { getRustTuiTerminalSummaryLifeCycle } from './life-cycles/rust-tui-summary-life-cycle';
+import { createNativeOutput } from './life-cycles/native-output';
 import { TaskTelemetryLifeCycle } from './life-cycles/task-telemetry-life-cycle';
 import { TaskTimingsLifeCycle } from './life-cycles/task-timings-life-cycle';
 import { getTuiTerminalSummaryLifeCycle } from './life-cycles/tui-summary-life-cycle';
@@ -157,7 +176,7 @@ async function getTerminalOutputLifeCycle(
   overrides: Record<string, unknown>
 ): Promise<{
   lifeCycle: LifeCycle;
-  printSummary?: () => void;
+  printSummary?: () => void | Promise<void>;
   restoreTerminal?: () => void;
   renderIsDone: Promise<void>;
 }> {
@@ -169,6 +188,28 @@ async function getTerminalOutputLifeCycle(
   // Kick off in the background so the URL is ready by the exit report. A brief
   // sync preamble (git remote lookup) runs here; the network call does not.
   prefetchRemoteCacheOnboardingUrl(nxJson);
+
+  const nativeOutput = nativeOrchestratorEnabled()
+    ? createNativeOutput(
+        isTuiEnabled()
+          ? 'tui'
+          : nxArgs.resolvedOutputStyle === 'summary'
+            ? 'summary'
+            : shouldUseDynamicLifeCycle(tasks, nxArgs.specifiedOutputStyle)
+              ? 'dynamic'
+              : isRunOne
+                ? 'runOne'
+                : 'runMany',
+        {
+          tasks,
+          projectNames,
+          initiatingProject,
+          args: nxArgs,
+          overrides: overridesWithoutHidden,
+          taskGraph,
+        }
+      )
+    : undefined;
 
   if (isTuiEnabled()) {
     const interceptedNxCloudLogs: (string | Uint8Array<ArrayBufferLike>)[] = [];
@@ -260,17 +301,25 @@ async function getTerminalOutputLifeCycle(
       (resolve) => (resolveRenderIsDonePromise = resolve)
     );
 
-    const { lifeCycle: tsLifeCycle, printSummary } =
-      getTuiTerminalSummaryLifeCycle({
-        projectNames,
-        tasks,
-        taskGraph,
-        args: nxArgs,
-        overrides: overridesWithoutHidden,
-        initiatingProject,
-        initiatingTasks,
-        resolveRenderIsDonePromise,
-      });
+    const { lifeCycle: tsLifeCycle, printSummary } = nativeOutput
+      ? getRustTuiTerminalSummaryLifeCycle({
+          native: nativeOutput as TuiSummary,
+          projectNames,
+          tasks,
+          args: nxArgs,
+          initiatingProject,
+          resolveRenderIsDonePromise,
+        })
+      : getTuiTerminalSummaryLifeCycle({
+          projectNames,
+          tasks,
+          taskGraph,
+          args: nxArgs,
+          overrides: overridesWithoutHidden,
+          initiatingProject,
+          initiatingTasks,
+          resolveRenderIsDonePromise,
+        });
 
     if (tasks.length === 0) {
       renderIsDone = renderIsDone.then(() => {
@@ -285,23 +334,33 @@ async function getTerminalOutputLifeCycle(
     const lifeCycles: LifeCycle[] = [tsLifeCycle];
     // Only run the TUI if there are tasks to run
     if (tasks.length > 0) {
-      const tuiLifeCycle = new AppLifeCycle(
-        tasks,
-        initiatingTasks.map((t) => t.id),
-        isRunOne ? RunMode.RunOne : RunMode.RunMany,
-        pinnedTasks,
-        nxArgs ?? {},
-        nxJson.tui ?? {},
-        titleText,
-        workspaceRoot,
-        taskGraph,
-        getReadyDependencies(taskGraph, projectGraph),
-        isNxCloudUsed(nxJson)
-      );
-      appLifeCycle = tuiLifeCycle;
-      // The native endCommand renders the perf report in the exit popup; the runner
-      // sources the payload and CompositeLifeCycle forwards it here.
-      lifeCycles.unshift(appLifeCycle as unknown as LifeCycle);
+      // The native orchestrator makes the TUI and calls its hooks
+      const nativeTuiDone = nativeOrchestratorEnabled()
+        ? prepareNativeTui({
+            projectNames,
+            cliArgs: nxArgs ?? {},
+            config: nxJson.tui ?? {},
+            cloud: isNxCloudUsed(nxJson),
+          })
+        : undefined;
+      if (!nativeTuiDone) {
+        appLifeCycle = new AppLifeCycle(
+          tasks,
+          initiatingTasks.map((t) => t.id),
+          isRunOne ? RunMode.RunOne : RunMode.RunMany,
+          pinnedTasks,
+          nxArgs ?? {},
+          nxJson.tui ?? {},
+          titleText,
+          workspaceRoot,
+          taskGraph,
+          getReadyDependencies(taskGraph, projectGraph),
+          isNxCloudUsed(nxJson)
+        );
+        // The native endCommand renders the perf report in the exit popup; the runner
+        // sources the payload and CompositeLifeCycle forwards it here.
+        lifeCycles.unshift(appLifeCycle as unknown as LifeCycle);
+      }
 
       /**
        * Patch stdout.write and stderr.write methods to pass Nx Cloud client logs to the TUI via the lifecycle
@@ -333,9 +392,12 @@ async function getTerminalOutputLifeCycle(
             if (trimmedChunk.length) {
               // Remove ANSI escape codes, the TUI will control the formatting
               // NOTE: this shows any message from the Nx Cloud client, including errors
-              appLifeCycle?.__setCloudMessage(
-                stripVTControlCharacters(trimmedChunk)
-              );
+              const message = stripVTControlCharacters(trimmedChunk);
+              if (appLifeCycle) {
+                appLifeCycle.__setCloudMessage(message);
+              } else {
+                setNativeTuiCloudMessage(message);
+              }
             }
           }
           // Preserve original behavior around callback and return value, just in case
@@ -387,11 +449,14 @@ async function getTerminalOutputLifeCycle(
         },
       });
 
-      renderIsDone = new Promise<void>((resolve) => {
-        tuiLifeCycle.__init(() => {
-          resolve();
+      const tui = appLifeCycle;
+      renderIsDone =
+        nativeTuiDone ??
+        new Promise<void>((resolve) => {
+          tui!.__init(() => {
+            resolve();
+          });
         });
-      });
     }
 
     return {
@@ -410,7 +475,12 @@ async function getTerminalOutputLifeCycle(
 
   if (nxArgs.resolvedOutputStyle === 'summary') {
     return {
-      lifeCycle: new SummaryTerminalOutputLifeCycle(tasks),
+      lifeCycle: nativeOutput
+        ? createRustTerminalOutputLifeCycle(
+            nativeOutput as TerminalOutput,
+            'summary'
+          )
+        : new SummaryTerminalOutputLifeCycle(tasks),
       renderIsDone: Promise.resolve(),
     };
   }
@@ -423,6 +493,11 @@ async function getTerminalOutputLifeCycle(
 
   if (isRunOne) {
     if (useDynamicOutput) {
+      if (nativeOutput) {
+        return await createRustDynamicOutputRenderer(
+          nativeOutput as DynamicOutput
+        );
+      }
       return await createRunOneDynamicOutputRenderer({
         initiatingProject,
         tasks,
@@ -431,16 +506,26 @@ async function getTerminalOutputLifeCycle(
       });
     }
     return {
-      lifeCycle: new StaticRunOneTerminalOutputLifeCycle(
-        initiatingProject,
-        projectNames,
-        tasks,
-        nxArgs
-      ),
+      lifeCycle: nativeOutput
+        ? createRustTerminalOutputLifeCycle(
+            nativeOutput as TerminalOutput,
+            'runOne'
+          )
+        : new StaticRunOneTerminalOutputLifeCycle(
+            initiatingProject,
+            projectNames,
+            tasks,
+            nxArgs
+          ),
       renderIsDone: Promise.resolve(),
     };
   } else {
     if (useDynamicOutput) {
+      if (nativeOutput) {
+        return await createRustDynamicOutputRenderer(
+          nativeOutput as DynamicOutput
+        );
+      }
       return await createRunManyDynamicOutputRenderer({
         projectNames,
         tasks,
@@ -449,12 +534,17 @@ async function getTerminalOutputLifeCycle(
       });
     } else {
       return {
-        lifeCycle: new StaticRunManyTerminalOutputLifeCycle(
-          projectNames,
-          tasks,
-          nxArgs,
-          overridesWithoutHidden
-        ),
+        lifeCycle: nativeOutput
+          ? createRustTerminalOutputLifeCycle(
+              nativeOutput as TerminalOutput,
+              'runMany'
+            )
+          : new StaticRunManyTerminalOutputLifeCycle(
+              projectNames,
+              tasks,
+              nxArgs,
+              overridesWithoutHidden
+            ),
         renderIsDone: Promise.resolve(),
       };
     }
@@ -660,10 +750,11 @@ export async function runTasksForCommand(
       ultracacheSkippedTaskIds: taskSelection.ultracacheSkippedTaskIds,
     });
 
+    releaseNativeTui();
     await renderIsDone.finally(() => restoreTerminal?.());
 
     if (printSummary) {
-      printSummary();
+      await printSummary();
     }
 
     await printConfigureAiAgentsDisclaimer();
@@ -1072,6 +1163,11 @@ export async function invokeTasksRunner({
     planningContext
   );
 
+  if (nativeOrchestratorEnabled()) {
+    // Built while the tasks hash, for the native orchestrator
+    prepareProjectGraphForRust(projectGraph);
+  }
+
   // this is used for two reasons: to fetch all remote cache hits AND
   // to submit everything that is known in advance to Nx Cloud to run in
   // a distributed fashion
@@ -1113,73 +1209,80 @@ export async function invokeTasksRunner({
       nxJson,
       nxArgs,
       taskGraph,
-      hasher: {
-        hashTask(task: Task, taskGraph_?: TaskGraph, env?: NodeJS.ProcessEnv) {
-          if (!taskGraph_) {
-            output.warn({
-              title: `TaskGraph is now required as an argument to hashTask`,
-              bodyLines: [
-                `The TaskGraph object can be retrieved from the context`,
-                'This will result in an error in Nx 20',
-              ],
-            });
-            taskGraph_ = taskGraph;
-          }
-          if (!env) {
-            output.warn({
-              title: `The environment variables are now required as an argument to hashTask`,
-              bodyLines: [
-                `Please pass the environment variables used when running the task`,
-                'This will result in an error in Nx 20',
-              ],
-            });
-            env = process.env;
-          }
-          return hasher.hashTask(task, taskGraph_, env);
+      hasher: forwardsTo(
+        {
+          hashTask(
+            task: Task,
+            taskGraph_?: TaskGraph,
+            env?: NodeJS.ProcessEnv
+          ) {
+            if (!taskGraph_) {
+              output.warn({
+                title: `TaskGraph is now required as an argument to hashTask`,
+                bodyLines: [
+                  `The TaskGraph object can be retrieved from the context`,
+                  'This will result in an error in Nx 20',
+                ],
+              });
+              taskGraph_ = taskGraph;
+            }
+            if (!env) {
+              output.warn({
+                title: `The environment variables are now required as an argument to hashTask`,
+                bodyLines: [
+                  `Please pass the environment variables used when running the task`,
+                  'This will result in an error in Nx 20',
+                ],
+              });
+              env = process.env;
+            }
+            return hasher.hashTask(task, taskGraph_, env);
+          },
+          hashTasks(
+            tasks: Task[],
+            taskGraph_?: TaskGraph,
+            envOrPerTaskEnvs?:
+              | NodeJS.ProcessEnv
+              | Record<string, NodeJS.ProcessEnv>
+          ) {
+            if (!taskGraph_) {
+              output.warn({
+                title: `TaskGraph is now required as an argument to hashTasks`,
+                bodyLines: [
+                  `The TaskGraph object can be retrieved from the context`,
+                  'This will result in an error in Nx 20',
+                ],
+              });
+              taskGraph_ = taskGraph;
+            }
+            if (!envOrPerTaskEnvs) {
+              output.warn({
+                title: `The environment variables are now required as an argument to hashTasks`,
+                bodyLines: [
+                  `Please pass the environment variables used when running the tasks`,
+                  'This will result in an error in Nx 20',
+                ],
+              });
+              envOrPerTaskEnvs = process.env;
+            }
+            // hasher.hashTasks accepts either legacy single-env or the new
+            // per-task-env shape and normalizes internally.
+            return hasher.hashTasks(
+              tasks,
+              taskGraph_,
+              envOrPerTaskEnvs as NodeJS.ProcessEnv
+            );
+          },
+          hashTasksUpfront(
+            tasks: Task[],
+            taskGraph_: TaskGraph,
+            perTaskEnvs: Record<string, NodeJS.ProcessEnv>
+          ) {
+            return hasher.hashTasksUpfront(tasks, taskGraph_, perTaskEnvs);
+          },
         },
-        hashTasks(
-          tasks: Task[],
-          taskGraph_?: TaskGraph,
-          envOrPerTaskEnvs?:
-            | NodeJS.ProcessEnv
-            | Record<string, NodeJS.ProcessEnv>
-        ) {
-          if (!taskGraph_) {
-            output.warn({
-              title: `TaskGraph is now required as an argument to hashTasks`,
-              bodyLines: [
-                `The TaskGraph object can be retrieved from the context`,
-                'This will result in an error in Nx 20',
-              ],
-            });
-            taskGraph_ = taskGraph;
-          }
-          if (!envOrPerTaskEnvs) {
-            output.warn({
-              title: `The environment variables are now required as an argument to hashTasks`,
-              bodyLines: [
-                `Please pass the environment variables used when running the tasks`,
-                'This will result in an error in Nx 20',
-              ],
-            });
-            envOrPerTaskEnvs = process.env;
-          }
-          // hasher.hashTasks accepts either legacy single-env or the new
-          // per-task-env shape and normalizes internally.
-          return hasher.hashTasks(
-            tasks,
-            taskGraph_,
-            envOrPerTaskEnvs as NodeJS.ProcessEnv
-          );
-        },
-        hashTasksUpfront(
-          tasks: Task[],
-          taskGraph_: TaskGraph,
-          perTaskEnvs: Record<string, NodeJS.ProcessEnv>
-        ) {
-          return hasher.hashTasksUpfront(tasks, taskGraph_, perTaskEnvs);
-        },
-      },
+        hasher
+      ),
       daemon: daemonClient,
       hashingDeferredTaskIds,
       skippedTasks,
@@ -1212,6 +1315,10 @@ export function constructLifeCycles(
   nxJson?: NxJsonConfiguration,
   skipNxCache?: boolean
 ): LifeCycle[] {
+  // The native orchestrator runs the rest itself
+  if (nativeOrchestratorEnabled()) {
+    return [lifeCycle];
+  }
   const lifeCycles = [] as LifeCycle[];
   lifeCycles.push(new StoreRunInformationLifeCycle());
   lifeCycles.push(lifeCycle);

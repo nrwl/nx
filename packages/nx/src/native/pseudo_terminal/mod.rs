@@ -13,6 +13,9 @@ pub mod rust_pseudo_terminal;
 
 pub mod process_killer;
 
+#[cfg(unix)]
+mod posix_spawn_tty;
+
 pub mod strip_queries;
 
 pub mod utf8_carry;
