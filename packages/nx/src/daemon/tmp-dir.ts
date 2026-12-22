@@ -299,7 +299,9 @@ export function getDaemonSocketPath(): string {
 
 /** A forked task process's socket, in the daemon's per-run directory. */
 export function getForkedProcessSocketPath(id: string): string {
-  return adopt(resolveForkedProcessSocketPath(workspaceRoot, id));
+  return adoptWorkerSocket(`fp${id}.sock`, () =>
+    resolveForkedProcessSocketPath(workspaceRoot, id)
+  );
 }
 
 /**
@@ -307,14 +309,23 @@ export function getForkedProcessSocketPath(id: string): string {
  * sitting in the shared system temp dir, which cannot be locked down.
  */
 export function getPluginSocketPath(id: string): string {
+  return adoptWorkerSocket(`p${id}.sock`, () =>
+    resolvePluginSocketPath(workspaceRoot, id)
+  );
+}
+
+function adoptWorkerSocket(
+  fileName: string,
+  resolve: () => SocketDirDetails
+): string {
   if (!IS_WASM) {
-    return adopt(resolvePluginSocketPath(workspaceRoot, id));
+    return adopt(resolve());
   }
   // The WASM binding is built for WASI, so it resolves a file path here.
   if (process.platform === 'win32') {
-    return `\\\\.\\pipe\\nx\\p${id}.sock`;
+    return `\\\\.\\pipe\\nx\\${fileName}`;
   }
-  return adopt(lockDownSocketDir(resolvePluginSocketPath(workspaceRoot, id)));
+  return adopt(lockDownSocketDir(resolve()));
 }
 
 /**
@@ -335,7 +346,7 @@ function lockDownSocketDir(details: SocketDirDetails): SocketDirDetails {
   if (!dir || homeRefusal) {
     throw new Error(
       [
-        'Nx could not find a directory for plugin worker sockets that other users cannot write to.',
+        'Nx could not find a socket directory that other users cannot write to.',
         refusal,
         homeRefusal,
         'Set NX_SOCKET_DIR to a directory that only your user can access.',

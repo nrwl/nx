@@ -113,6 +113,17 @@ function removeIfPresent(path) {
 // This prevents the file being loaded from node_modules and causing file locking issues.
 // Will only be called once because the require cache takes over afterwards.
 Module._load = function (request, parent, isMain) {
+  if (
+    process.platform === 'win32' &&
+    basename(parent?.filename ?? '') === 'nx.wasi.cjs'
+  ) {
+    if (request === 'node:wasi') {
+      return require('./wasi-windows/wasi.js');
+    }
+    if (request === 'node:worker_threads') {
+      return require('./wasi-windows/worker-threads.js');
+    }
+  }
   const modulePath = request;
   // Check if we should use the native file cache (enabled by default)
   const useNativeFileCache = process.env.NX_SKIP_NATIVE_FILE_CACHE !== 'true';
@@ -259,6 +270,11 @@ if (require.cache) {
 // A direct re-export: node's CommonJS export lexer follows this form, so ESM
 // importers see the named exports. Assigning via a variable hides them.
 module.exports = require('./native-bindings.js');
+if (process.platform === 'win32' && module.exports.IS_WASM) {
+  require('./wasi-windows/forward-slash-paths.js').acceptWindowsPaths(
+    module.exports
+  );
+}
 // TODO(v25): remove. The Nx Cloud client calls it on Nx before 24.2.
 module.exports.expandFilesInput = (workspaceRoot, globs, projectRoots) =>
   require('../utils/workspace-context').expandFilesInputUsingContextSync(

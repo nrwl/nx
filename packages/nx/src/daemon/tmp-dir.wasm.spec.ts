@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import type { Mock } from 'vitest';
 import { resolvePluginSocketPath } from '../native';
 import {
+  getForkedProcessSocketPath,
   getPluginSocketPath,
   resetSocketDirWarningsForTesting,
 } from './tmp-dir';
@@ -33,7 +34,7 @@ vi.mock('../utils/nx-tmp-dir', async () => ({
 const onPlatform = (platform: NodeJS.Platform) =>
   vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
 
-describe('plugin sockets on the WASM binding', () => {
+describe('worker sockets on the WASM binding', () => {
   let root: string;
 
   const stage = (dir: string) => {
@@ -65,6 +66,7 @@ describe('plugin sockets on the WASM binding', () => {
     onPlatform('win32');
 
     expect(getPluginSocketPath('1')).toBe('\\\\.\\pipe\\nx\\p1.sock');
+    expect(getForkedProcessSocketPath('1')).toBe('\\\\.\\pipe\\nx\\fp1.sock');
     expect(resolvePluginSocketPath).not.toHaveBeenCalled();
   });
 
