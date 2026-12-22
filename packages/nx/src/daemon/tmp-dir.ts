@@ -311,8 +311,8 @@ export function getDaemonSocketPath(): string {
 
 /** A forked task process's socket, in the daemon's per-run directory. */
 export function getForkedProcessSocketPath(id: string): string {
-  return adoptWorkerSocket(`fp${id}.sock`, () =>
-    resolveForkedProcessSocketPath(workspaceRoot, id)
+  return adoptWorkerSocket(`fp${id}.sock`, (...env) =>
+    resolveForkedProcessSocketPath(workspaceRoot, id, ...env)
   );
 }
 
@@ -321,14 +321,14 @@ export function getForkedProcessSocketPath(id: string): string {
  * sitting in the shared system temp dir, which cannot be locked down.
  */
 export function getPluginSocketPath(id: string): string {
-  return adoptWorkerSocket(`p${id}.sock`, () =>
-    resolvePluginSocketPath(workspaceRoot, id)
+  return adoptWorkerSocket(`p${id}.sock`, (...env) =>
+    resolvePluginSocketPath(workspaceRoot, id, ...env)
   );
 }
 
 function adoptWorkerSocket(
   fileName: string,
-  resolve: () => SocketDirDetails
+  resolve: (...env: [Record<string, string>?]) => SocketDirDetails
 ): string {
   if (!IS_WASM) {
     return adopt(resolve());
@@ -337,7 +337,10 @@ function adoptWorkerSocket(
   if (process.platform === 'win32') {
     return `\\\\.\\pipe\\nx\\${fileName}`;
   }
-  return adopt(lockDownSocketDir(resolve()));
+  // WASI copies the environment when the binding loads, before `.env` is read.
+  return adopt(
+    lockDownSocketDir(resolve({ ...process.env } as Record<string, string>))
+  );
 }
 
 /**
@@ -375,20 +378,28 @@ function lockDownSocketDir(details: SocketDirDetails): SocketDirDetails {
     process.env.NX_SOCKET_DIR || process.env.NX_DAEMON_SOCKET_DIR
   );
   if (!details.usedWorkspaceFallback) {
-    const guards = configured
-      ? configuredDirGuards(details.dir)
-      : sharedTmpGuards(details.dir);
-    if (isUsable(...guards)) {
-      return details;
-    }
-
-    if (!configured && NX_HOME_TMP_DIR && homeDirIsDistinctFromSharedTmp()) {
-      const dir = join(NX_HOME_TMP_DIR, 'sockets', basename(details.dir));
-      if (isUsable(...homeGuards(dirname(NX_HOME_TMP_DIR), dir))) {
-        return moveTo(dir, {
-          demotedFrom: details.dir,
-          refusalDetails: refusals[0],
-        });
+    if (configured) {
+      if (isUsable(...configuredDirGuards(details.dir))) {
+        return details;
+      }
+    } else {
+      const home = homeDirIsDistinctFromSharedTmp()
+        ? NX_HOME_TMP_DIR
+        : undefined;
+      const choseHome = !isInside(NX_TMP_DIR, details.dir);
+      if (!choseHome && isUsable(...sharedTmpGuards(details.dir))) {
+        return details;
+      }
+      if (home) {
+        const dir = join(home, 'sockets', basename(details.dir));
+        if (isUsable(...homeGuards(dirname(home), dir))) {
+          return choseHome
+            ? details
+            : moveTo(dir, {
+                demotedFrom: details.dir,
+                refusalDetails: refusals[0],
+              });
+        }
       }
     }
   }
@@ -445,14 +456,25 @@ const homeGuards = (home: string, dir: string): Guard[] => [
 ];
 
 /** The levels of a checkout are the user's to arrange, so only `dir` is judged. */
-function workspaceGuards(dir: string): Guard[] {
-  const parent = dirname(dir);
-  if (relative(workspaceRoot, parent).split(sep)[0] === '..') {
-    return configuredDirGuards(dir);
+const workspaceGuards = (dir: string): Guard[] =>
+  isInside(workspaceRoot, dir)
+    ? [() => createDir(dirname(dir)), () => ensureOwnedPrivateDir(dir)]
+    : configuredDirGuards(dir);
+
+function createDir(dir: string): GuardResult<string> {
+  try {
+    mkdirSync(dir, { recursive: true });
+    return { status: 'ok', path: dir };
+  } catch (e: any) {
+    return {
+      status: 'refused',
+      refusal: { kind: 'not-created', dir, code: e?.code },
+    };
   }
-  mkdirSync(parent, { recursive: true });
-  return [() => ensureOwnedPrivateDir(dir)];
 }
+
+const isInside = (root: string, dir: string) =>
+  relative(root, dir).split(sep)[0] !== '..';
 
 /** One guard for each directory below `root`, down to `dir`. */
 function privateLevels(root: string, dir: string): Guard[] {

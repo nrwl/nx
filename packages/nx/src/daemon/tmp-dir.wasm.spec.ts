@@ -1,6 +1,10 @@
 import { chmodSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { resolvePluginSocketPath, type SocketDirDetails } from '../native';
+import {
+  resolveForkedProcessSocketPath,
+  resolvePluginSocketPath,
+  type SocketDirDetails,
+} from '../native';
 import {
   getForkedProcessSocketPath,
   getPluginSocketPath,
@@ -14,6 +18,7 @@ const { root, dirs } = vi.hoisted(() => {
   return {
     root,
     dirs: {
+      homeIsDistinct: true,
       shared: `${root}/t`,
       home: undefined as string | undefined,
       workspaceData: `${root}/w/d`,
@@ -24,6 +29,7 @@ const { root, dirs } = vi.hoisted(() => {
 vi.mock('../native', async () => ({
   ...(await vi.importActual('../native')),
   IS_WASM: true,
+  resolveForkedProcessSocketPath: vi.fn(),
   resolvePluginSocketPath: vi.fn(),
 }));
 
@@ -33,7 +39,7 @@ vi.mock('../utils/nx-tmp-dir', async () => ({
   get NX_HOME_TMP_DIR() {
     return dirs.home;
   },
-  homeDirIsDistinctFromSharedTmp: () => !!dirs.home,
+  homeDirIsDistinctFromSharedTmp: () => dirs.homeIsDistinct,
 }));
 
 vi.mock('../utils/cache-directory', async () => ({
@@ -52,14 +58,16 @@ const onPlatform = (platform: NodeJS.Platform) =>
 describe('worker sockets on the WASM binding', () => {
   const stage = (dir: string, details: Partial<SocketDirDetails> = {}) => {
     mkdirSync(dir, { recursive: true });
-    vi.mocked(resolvePluginSocketPath).mockReturnValue({
+    const resolved = {
       path: join(dir, 'p1.sock'),
       dir,
       tooLong: false,
       usedWorkspaceFallback: false,
       remedies: [],
       ...details,
-    });
+    };
+    vi.mocked(resolvePluginSocketPath).mockReturnValue(resolved);
+    vi.mocked(resolveForkedProcessSocketPath).mockReturnValue(resolved);
   };
 
   const modeOf = (dir: string) => statSync(dir).mode & 0o777;
@@ -69,6 +77,7 @@ describe('worker sockets on the WASM binding', () => {
     vi.stubEnv('NX_DAEMON_SOCKET_DIR', undefined);
     mkdirSync(root, { recursive: true });
     dirs.home = join(root, 'h');
+    dirs.homeIsDistinct = true;
   });
 
   afterEach(() => {
@@ -110,6 +119,52 @@ describe('worker sockets on the WASM binding', () => {
         0o700, 0o700, 0o700,
       ]);
     });
+
+    it('should resolve with variables set after the binding loaded', () => {
+      const configured = join(root, 'mine');
+      stage(configured);
+      vi.stubEnv('NX_SOCKET_DIR', configured);
+
+      getPluginSocketPath('1');
+      getForkedProcessSocketPath('1');
+
+      const env = expect.objectContaining({ NX_SOCKET_DIR: configured });
+      const workspace = join(root, 'w');
+      expect(resolvePluginSocketPath).toHaveBeenCalledWith(workspace, '1', env);
+      expect(resolveForkedProcessSocketPath).toHaveBeenCalledWith(
+        workspace,
+        '1',
+        env
+      );
+    });
+
+    it('should lock down a home directory that the binding moved to', () => {
+      const sockets = join(dirs.home, 'sockets');
+      const dir = join(sockets, 'hash');
+      stage(dir, { demotedFrom: join(dirs.shared, 'me', 'sockets') });
+      [root, dirs.home, sockets, dir].forEach((level) =>
+        chmodSync(level, 0o755)
+      );
+
+      expect(getPluginSocketPath('1')).toBe(join(dir, 'p1.sock'));
+      expect([root, dirs.home, sockets, dir].map(modeOf)).toEqual([
+        0o755, 0o700, 0o700, 0o700,
+      ]);
+    });
+
+    it.each(['shared', 'home'] as const)(
+      'should skip a home directory inside the shared one when the binding chose the %s one',
+      (chosen) => {
+        stage(join(dirs[chosen], 'sockets', 'hash'));
+        mkdirSync(dirs.shared, { recursive: true });
+        chmodSync(dirs.shared, 0o777);
+        dirs.homeIsDistinct = false;
+
+        expect(getPluginSocketPath('1')).toBe(
+          join(dirs.workspaceData, 'd', 'p1.sock')
+        );
+      }
+    );
 
     it('should move to the workspace when there is no home directory', () => {
       stage(join(dirs.shared, 'me', 'sockets', 'hash'));
@@ -160,6 +215,15 @@ describe('worker sockets on the WASM binding', () => {
       dirs.home = undefined;
       mkdirSync(dirs.workspaceData, { recursive: true });
       writeFileSync(join(dirs.workspaceData, 'd'), '');
+
+      expect(() => getPluginSocketPath('1')).toThrow(/NX_SOCKET_DIR/);
+    });
+
+    it('should give the same advice when the workspace cannot be written to', () => {
+      stage(join(dirs.shared, 'me', 'sockets', 'hash'));
+      chmodSync(dirs.shared, 0o777);
+      dirs.home = undefined;
+      writeFileSync(join(root, 'w'), '');
 
       expect(() => getPluginSocketPath('1')).toThrow(/NX_SOCKET_DIR/);
     });

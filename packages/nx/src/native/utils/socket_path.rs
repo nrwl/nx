@@ -157,7 +157,7 @@ fn native_cache_root() -> PathBuf {
 /// Absolute, not merely non-empty: a relative `$HOME` would put sockets under
 /// the working directory and aim a recursive delete at it. A rootless container
 /// has no `$HOME` and no passwd entry, so this can legitimately be `None`.
-#[cfg(all(not(windows), not(target_family = "wasm")))]
+#[cfg(not(windows))]
 fn nx_home_tmp_dir() -> Option<&'static Path> {
     static HOME: OnceLock<Option<PathBuf>> = OnceLock::new();
     HOME.get_or_init(resolve_home_tmp_dir).as_deref()
@@ -177,7 +177,14 @@ fn resolve_home_tmp_dir() -> Option<PathBuf> {
     home.is_absolute().then(|| home.join(".nx"))
 }
 
-#[cfg(any(windows, target_family = "wasm"))]
+#[cfg(target_family = "wasm")]
+fn resolve_home_tmp_dir() -> Option<PathBuf> {
+    super::home_dir()
+        .filter(|home| home.is_absolute())
+        .map(|home| home.join(".nx"))
+}
+
+#[cfg(windows)]
 fn nx_home_tmp_dir() -> Option<&'static Path> {
     None
 }
