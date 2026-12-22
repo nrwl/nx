@@ -826,6 +826,8 @@ mod tests {
             r#"{"dependsOn":["^build"],"...":true,"cache":true,"executor":"x"}"#,
             r#"{"...":true,"executor":"x","cache":false}"#,
             r#"{"executor":"x","cache":true,"...":true}"#,
+            r#"{"executor":"x","ultracache":{"mode":"off","...":true,"ignoreReads":["a"]}}"#,
+            r#"{"executor":"x","ultracache":{"ignoreReads":["a"],"...":true}}"#,
         ] {
             let target: TargetConfiguration = serde_json::from_str(json).unwrap();
             assert_eq!(serde_json::to_string(&target).unwrap(), json);
