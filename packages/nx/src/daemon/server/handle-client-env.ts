@@ -168,8 +168,9 @@ function liveBerryFolders(): Set<string> {
   );
 }
 
-// A daemon that runs plugins itself is one more plugin host, so its PATH holds
-// the folders its workers do. The graph is computed without them.
+// A daemon that runs more than the default config plugins itself is one more
+// plugin host, so its PATH holds the folders its workers do. The graph is
+// computed without them.
 function hostBerryBinFoldersInProcess(env: NodeJS.ProcessEnv): void {
   if (daemonHostsPluginsInProcess()) {
     adoptBerryBinFoldersOnPath(env);
