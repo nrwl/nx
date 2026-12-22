@@ -25,7 +25,7 @@ use super::client::{
 use super::error::{Failure, IsolatedPluginClientError};
 use super::launcher::IsolatedPluginLauncher;
 use super::lifecycle::{PluginHook, PluginPhase};
-use super::messages::{CreateNodesResults, MaybeStubbedPostTasksExecutionContext};
+use super::messages::{CreateNodesResults, EnvMutations, MaybeStubbedPostTasksExecutionContext};
 use crate::native::config::nx_json::PluginConfiguration;
 use crate::native::daemon::messages::EmitLogLevel;
 use crate::native::ipc::framing::{read_frame, write_frame};
@@ -202,9 +202,7 @@ async fn create_nodes(
         .await
 }
 
-async fn pre_tasks(
-    client: &IsolatedPluginClient,
-) -> Result<Option<indexmap::IndexMap<String, String>>, Failure> {
+async fn pre_tasks(client: &IsolatedPluginClient) -> Result<Option<EnvMutations>, Failure> {
     let context = PreTasksExecutionContext {
         id: "run".into(),
         workspace_root: "/repo".into(),
@@ -254,9 +252,10 @@ async fn loads_the_plugin_and_answers_its_hooks() {
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].0, "my-plugin");
     assert_eq!(results[0].1, "a/project.json");
-    let projects = results[0].2.projects.as_ref().unwrap();
+    let projects = results[0].2.read().unwrap().projects.unwrap();
     assert_eq!(projects["a"].read().unwrap().name.as_deref(), Some("a"));
-    assert_eq!(pre_tasks(&client).await.unwrap().unwrap()["A"], "1");
+    let mutations = pre_tasks(&client).await.unwrap().unwrap();
+    assert_eq!(mutations["A"], DaemonValue::String("1".into()));
 
     let requests = fake.requests();
     assert_eq!(requests[0]["type"], "load");

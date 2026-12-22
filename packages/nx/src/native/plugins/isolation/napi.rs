@@ -18,11 +18,12 @@ use super::error::{Failure, IsolatedPluginClientError, IsolatedPluginClientError
 use super::launcher::{IsolatedPluginLauncher, SocketPathSource, socket_id};
 use super::lifecycle::{PluginHook, PluginPhase};
 use super::messages::{
-    CreateNodesResults, MaybeStubbedPostTasksExecutionContext, PluginWorkerLoadResult,
+    CreateNodesResults, EnvMutations, MaybeStubbedPostTasksExecutionContext, PluginWorkerLoadResult,
 };
 use crate::native::config::nx_json::PluginConfiguration;
 use crate::native::ipc::framing::max_message_size;
 use crate::native::ipc::js::Js;
+use crate::native::ipc::relayed::Relayed;
 use crate::native::ipc::value::DaemonValue;
 use crate::native::plugins::public_api::{
     CreateDependenciesContext, CreateMetadataContext, CreateNodesContext, PreTasksExecutionContext,
@@ -30,7 +31,6 @@ use crate::native::plugins::public_api::{
 };
 use crate::native::project_graph::ProjectGraph;
 use crate::native::utils::socket_path::PluginSocketDir;
-use indexmap::IndexMap;
 
 // Long enough to bridge two hook calls of one command, such as resolving a
 // local plugin and then building the graph.
@@ -224,7 +224,7 @@ impl NativeIsolatedPluginClient {
             ts_arg_type = "import('../project-graph/plugins/public-api').CreateDependenciesContext"
         )]
         context: Js<CreateDependenciesContext>,
-    ) -> Result<HookPromise<'env, Vec<RawProjectGraphDependency>>> {
+    ) -> Result<HookPromise<'env, Vec<Relayed<RawProjectGraphDependency>>>> {
         let result = self.client.create_dependencies(Arc::new(context.0));
         env.spawn_future(async move { Ok(Reply(result.await.map(|r| r.map(Js)))) })
     }
@@ -236,7 +236,7 @@ impl NativeIsolatedPluginClient {
         &self,
         env: &'env Env,
         #[napi(ts_arg_type = "import('../config/project-graph').ProjectGraph")] graph: Js<
-            ProjectGraph,
+            Relayed<ProjectGraph>,
         >,
         #[napi(
             ts_arg_type = "import('../project-graph/plugins/public-api').CreateMetadataContext"
@@ -255,7 +255,7 @@ impl NativeIsolatedPluginClient {
             ts_arg_type = "import('../project-graph/plugins/public-api').PreTasksExecutionContext"
         )]
         context: Js<PreTasksExecutionContext>,
-    ) -> Result<HookPromise<'env, IndexMap<String, String>>> {
+    ) -> Result<HookPromise<'env, EnvMutations>> {
         let result = self.client.pre_tasks_execution(context.0);
         env.spawn_future(async move { Ok(Reply(result.await.map(|r| r.map(Js)))) })
     }

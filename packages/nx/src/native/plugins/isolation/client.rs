@@ -28,7 +28,7 @@ use super::launcher::{
 use super::lifecycle::{Lifecycle, PluginHook, PluginPhase};
 use super::messages::{
     CreateDependenciesPayload, CreateMetadataPayload, CreateNodesPayload, CreateNodesResults,
-    Envelope, HookFrame, HookOutcome, MaybeStubbedPostTasksExecutionContext,
+    EnvMutations, Envelope, HookFrame, HookOutcome, MaybeStubbedPostTasksExecutionContext,
     PluginWorkerLoadPayload, PluginWorkerLoadResult, PluginWorkerRequest,
     PostTasksExecutionPayload, PreTasksExecutionPayload,
 };
@@ -40,12 +40,12 @@ pub use crate::native::daemon::client::LogHandler;
 use crate::native::ipc::connection::Connection;
 use crate::native::ipc::framing::{FrameError, deserialize, read_frame};
 use crate::native::ipc::message_pack;
+use crate::native::ipc::relayed::Relayed;
 use crate::native::plugins::public_api::{
     CreateDependenciesContext, CreateMetadataContext, CreateNodesContext, PreTasksExecutionContext,
     ProjectsMetadata, RawProjectGraphDependency,
 };
 use crate::native::project_graph::ProjectGraph;
-use indexmap::IndexMap;
 
 const TIMEOUT_MINUTES: u64 = 10;
 pub const MESSAGE_TIMEOUT: Duration = Duration::from_secs(60 * TIMEOUT_MINUTES);
@@ -212,8 +212,9 @@ impl IsolatedPluginClient {
     pub fn create_dependencies(
         &self,
         context: Arc<CreateDependenciesContext>,
-    ) -> impl Future<Output = Result<Option<Vec<RawProjectGraphDependency>>, Failure>> + Send + use<>
-    {
+    ) -> impl Future<Output = Result<Option<Vec<Relayed<RawProjectGraphDependency>>>, Failure>>
+    + Send
+    + use<> {
         let request = PluginWorkerRequest::CreateDependencies {
             payload: CreateDependenciesPayload { context },
         };
@@ -223,7 +224,7 @@ impl IsolatedPluginClient {
 
     pub fn create_metadata(
         &self,
-        graph: Arc<ProjectGraph>,
+        graph: Arc<Relayed<ProjectGraph>>,
         context: CreateMetadataContext,
     ) -> impl Future<Output = Result<Option<ProjectsMetadata>, Failure>> + Send + use<> {
         let request = PluginWorkerRequest::CreateMetadata {
@@ -236,8 +237,7 @@ impl IsolatedPluginClient {
     pub fn pre_tasks_execution(
         &self,
         context: PreTasksExecutionContext,
-    ) -> impl Future<Output = Result<Option<IndexMap<String, String>>, Failure>> + Send + use<>
-    {
+    ) -> impl Future<Output = Result<Option<EnvMutations>, Failure>> + Send + use<> {
         let request = PluginWorkerRequest::PreTasksExecution {
             payload: PreTasksExecutionPayload { context },
         };
@@ -384,7 +384,7 @@ impl IsolatedPluginClient {
 
     /// A hook's typed result. The error a plugin threw comes back as the
     /// value the worker sent. A result without its hook's shape is refused
-    /// whole; what each project or node holds is passed on unread.
+    /// whole; what a plugin put in it is passed on unread.
     fn hook_outcome(&self, sent: &str, answer: Answer) -> Result<HookOutcome, Failure> {
         let payload = match answer {
             Answer::Hook(outcome) => *outcome,

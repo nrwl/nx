@@ -1,6 +1,8 @@
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
+use crate::native::ipc::relayed::Relayed;
+
 /// `DependencyType` in config/project-graph.ts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -27,7 +29,7 @@ pub struct FileData {
     pub file: String,
     pub hash: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deps: Option<Vec<FileDataDependency>>,
+    pub deps: Option<Vec<Relayed<FileDataDependency>>>,
 }
 
 /// `ProjectFileMap` in config/project-graph.ts.
