@@ -1,7 +1,11 @@
 pub mod connection;
 pub(crate) mod initialize;
+#[cfg(any(target_arch = "wasm32", all(test, unix)))]
+mod lock_owner;
 pub mod plugin_cache;
 pub mod repo_keys;
+#[cfg(any(target_arch = "wasm32", all(test, unix)))]
+mod wasm_lock;
 
 use crate::native::machine_id::get_machine_id;
 use crate::native::{db::connection::NxDbConnection, hasher::hash};
@@ -87,11 +91,18 @@ fn open_nx_db(
             "This WASM build of Nx has single-threaded SQLite. Build it with scripts/with-wasi-sdk.sh."
         );
     }
+    #[cfg(target_arch = "wasm32")]
+    anyhow::ensure!(
+        lock_owner::register(true),
+        "This WASM build of Nx has no SQLite unix-dotfile VFS to wrap."
+    );
 
     trace_span!("process", id = crate::native::utils::process_id()).in_scope(|| {
         trace!("Creating connection to {:?}", db_path);
         let lock_file = initialize::create_lock_file(&db_path)?;
 
+        #[cfg(target_arch = "wasm32")]
+        wasm_lock::remove_stale_sqlite_lock(&db_path, crate::native::utils::process_is_alive);
         let c = initialize::initialize_db(&db_path)
             .inspect_err(|_| initialize::unlock_file(&lock_file))?;
 

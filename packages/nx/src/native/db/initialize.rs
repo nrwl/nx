@@ -150,14 +150,10 @@ pub(super) fn create_lock_file(db_path: &Path) -> anyhow::Result<PathBuf> {
         match std::fs::create_dir(&lock_dir) {
             Ok(()) => return Ok(lock_dir),
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                let stale = std::fs::metadata(&lock_dir)
-                    .and_then(|m| m.modified())
-                    .ok()
-                    .and_then(|t| t.elapsed().ok())
-                    .is_some_and(|age| age > STALE_AFTER);
-                if stale {
-                    std::fs::remove_dir(&lock_dir).ok();
-                } else {
+                let taken_before = std::time::SystemTime::now() - STALE_AFTER;
+                let removed = super::wasm_lock::remove_stale_lock_dir(&lock_dir, taken_before)
+                    .map_err(|e| create_io_error("remove a stale lock directory", &lock_dir, e))?;
+                if !removed {
                     std::thread::sleep(std::time::Duration::from_millis(25));
                 }
             }
