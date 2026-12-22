@@ -60,6 +60,8 @@ pub struct NativeDaemonClientOptions {
 pub struct NativeDaemonLaunch {
     /// The `nx` binary.
     pub binary: String,
+    /// The directory to run a copy of `binary` from.
+    pub copy_binary_to: Option<String>,
     /// The script Node runs to host what only JS can answer.
     pub js_host_script: String,
     pub workspace_data_directory: String,
@@ -885,8 +887,10 @@ fn build_hashing_graph(
 fn client_options(options: NativeDaemonClientOptions) -> Result<DaemonClientOptions> {
     let daemon_dir = workspace_data_directory(&options.workspace_root, None).join("d");
     let node = std::env::current_exe()?;
+    let mut copy_to = None;
     let (program, args) = match options.native_daemon {
         Some(native) => {
+            copy_to = native.copy_binary_to.map(PathBuf::from);
             let mut args = vec![
                 "daemon".to_string(),
                 "--workspace-root".into(),
@@ -923,6 +927,7 @@ fn client_options(options: NativeDaemonClientOptions) -> Result<DaemonClientOpti
     };
     let launcher = DaemonLauncher {
         program,
+        copy_to,
         args,
         cwd: PathBuf::from(&options.workspace_root),
         log_file: daemon_dir.join("daemon.log"),
@@ -1018,6 +1023,7 @@ mod tests {
         let options = client_options(NativeDaemonClientOptions {
             native_daemon: Some(NativeDaemonLaunch {
                 binary: "/nx/native/nx".into(),
+                copy_binary_to: Some("/tmp/native-cache".into()),
                 js_host_script: "/nx/daemon/server/js-host/start.js".into(),
                 workspace_data_directory: "/repo/.nx/workspace-data".into(),
                 db_directory: "/home/.nx/repo/workspace-data".into(),
@@ -1031,6 +1037,7 @@ mod tests {
         let node = std::env::current_exe().unwrap().display().to_string();
 
         assert_eq!(launcher.program, PathBuf::from("/nx/native/nx"));
+        assert_eq!(launcher.copy_to, Some("/tmp/native-cache".into()));
         assert_eq!(
             launcher.args,
             [
