@@ -45,43 +45,115 @@ pub fn get_machine_id() -> String {
     {
         use crate::native::hasher::hash;
         use std::fs::read_to_string;
+        use std::sync::OnceLock;
 
-        hash(
-            read_to_string("/var/lib/dbus/machine-id")
-                .or_else(|_| read_to_string("/etc/machine-id"))
-                .ok()
-                .or_else(|| crate::native::utils::host_name().map(String::from))
-                .unwrap_or(String::from("machine"))
-                .as_bytes(),
-        )
+        // The lookup can start a process, so run it once.
+        static MACHINE_ID: OnceLock<String> = OnceLock::new();
+        MACHINE_ID
+            .get_or_init(|| {
+                hash(
+                    read_to_string("/var/lib/dbus/machine-id")
+                        .or_else(|_| read_to_string("/etc/machine-id"))
+                        .ok()
+                        .or_else(machine_id_from_command)
+                        .or_else(|| crate::native::utils::host_name().map(String::from))
+                        .unwrap_or(String::from("machine"))
+                        .as_bytes(),
+                )
+            })
+            .clone()
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+/// What native nx reads with `gethostuuid` on macOS and the registry API on
+/// Windows, from the commands that print it
+#[cfg(target_arch = "wasm32")]
+fn machine_id_from_command() -> Option<String> {
+    use nx_child_process::Command;
+    let stdout = |command: &mut Command| {
+        let output = command
+            .output()
+            .inspect_err(|e| tracing::trace!("Could not run the machine id command: {e}"))
+            .ok()
+            .filter(|output| output.success())?;
+        String::from_utf8(output.stdout).ok()
+    };
+    match crate::native::utils::host_platform()? {
+        "darwin" => ioreg_uuid(&stdout(Command::new("ioreg").args(IOREG_ARGS))?),
+        "win32" => reg_machine_guid(&stdout(Command::new("reg").args(REG_ARGS))?),
+        _ => None,
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", all(test, target_os = "macos")))]
+const IOREG_ARGS: [&str; 3] = ["-rd1", "-c", "IOPlatformExpertDevice"];
+
+#[cfg(target_arch = "wasm32")]
+const REG_ARGS: [&str; 5] = [
+    "query",
+    r"HKLM\SOFTWARE\Microsoft\Cryptography",
+    "/v",
+    "MachineGuid",
+    "/reg:64",
+];
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn ioreg_uuid(stdout: &str) -> Option<String> {
+    stdout
+        .lines()
+        .find(|line| line.contains("\"IOPlatformUUID\""))?
+        .split('"')
+        .nth(3)
+        .map(String::from)
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn reg_machine_guid(stdout: &str) -> Option<String> {
+    stdout.lines().find_map(
+        |line| match line.split_whitespace().collect::<Vec<_>>()[..] {
+            ["MachineGuid", "REG_SZ", id] => Some(id.to_string()),
+            _ => None,
+        },
+    )
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_uuid_from_ioreg() {
+        let stdout = "+-o J314sAP  <class IOPlatformExpertDevice>\n  {\n    \"IOPlatformSerialNumber\" = \"X\"\n    \"IOPlatformUUID\" = \"398DA1D5-0000-1111-2222-333344445555\"\n  }\n";
+        assert_eq!(
+            ioreg_uuid(stdout).as_deref(),
+            Some("398DA1D5-0000-1111-2222-333344445555")
+        );
+    }
+
+    #[test]
+    fn reads_the_machine_guid_from_reg_query() {
+        let stdout = "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Cryptography\r\n    MachineGuid    REG_SZ    3f1c2b9a-1111-2222-3333-444455556666\r\n\r\n";
+        assert_eq!(
+            reg_machine_guid(stdout).as_deref(),
+            Some("3f1c2b9a-1111-2222-3333-444455556666")
+        );
+    }
 
     /// Confirm that the syscall-backed `macos_host_uuid()` returns the exact
     /// same string `ioreg` does — same value, same hyphenation, same casing.
     /// If this drifts the workspace DB filename would diverge from existing
     /// caches, so this is a behavioral guarantee, not a perf claim.
+    #[cfg(target_os = "macos")]
     #[test]
     fn macos_host_uuid_matches_ioreg() {
-        use std::process::Command;
-
-        let output = Command::new("ioreg")
-            .args(["-rd1", "-c", "IOPlatformExpertDevice"])
+        let output = nx_child_process::Command::new("ioreg")
+            .args(IOREG_ARGS)
             .output()
             .expect("ioreg invocation failed");
-        assert!(output.status.success(), "ioreg returned non-zero");
+        assert!(output.success(), "ioreg returned non-zero");
 
         let stdout = String::from_utf8(output.stdout).expect("ioreg output not UTF-8");
-        let from_ioreg = stdout
-            .lines()
-            .find(|l| l.contains("IOPlatformUUID"))
-            .and_then(|l| l.split('"').nth(3))
-            .expect("IOPlatformUUID line not found")
-            .to_string();
+        let from_ioreg = ioreg_uuid(&stdout).expect("IOPlatformUUID line not found");
 
         let from_syscall = macos_host_uuid().expect("gethostuuid failed");
 
