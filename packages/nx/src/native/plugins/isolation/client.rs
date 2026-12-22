@@ -37,7 +37,7 @@ use super::turns::{Turn, Turns};
 use super::worker::{Answer, LiveWorker, Reply, Worker, WorkerSlot, lock};
 use crate::native::config::nx_json::PluginConfiguration;
 pub use crate::native::daemon::client::LogHandler;
-use crate::native::ipc::connection::Connection;
+use crate::native::ipc::connection::{Connection, DialError};
 use crate::native::ipc::framing::{FrameError, deserialize, read_frame};
 use crate::native::ipc::message_pack;
 use crate::native::ipc::relayed::Relayed;
@@ -544,8 +544,6 @@ impl IsolatedPluginClient {
         load_result(&frame, self.inner.options.max_message_size)
     }
 
-    /// Polls the worker's socket until it answers, the worker exits, or the
-    /// operating system refuses the connection, which retrying cannot change.
     async fn connect(
         &self,
         socket_path: &Path,
@@ -553,39 +551,35 @@ impl IsolatedPluginClient {
         mut exited: watch::Receiver<Option<WorkerExit>>,
         kill: oneshot::Sender<()>,
     ) -> Result<Connection, Failure> {
-        let early_exit = |exit: WorkerExit| IsolatedPluginClientError::ExitedBeforeConnect {
-            name: name.to_string(),
-            exit,
+        let exit = async {
+            let exit = exited.wait_for(Option::is_some).await;
+            let exit = exit.ok().and_then(|exit| exit.clone());
+            match exit {
+                Some(exit) => exit,
+                None => std::future::pending().await,
+            }
         };
-        for _ in 0..CONNECT_ATTEMPTS {
-            tokio::select! {
-                _ = tokio::time::sleep(CONNECT_DELAY) => {}
-                Ok(exit) = exited.wait_for(Option::is_some) => {
-                    return Err(early_exit(exit.clone().expect("waited for an exit")).into());
-                }
-            }
-            if let Some(exit) = exited.borrow().clone() {
-                return Err(early_exit(exit).into());
-            }
-            match Connection::dial(socket_path).await {
-                Ok(connection) => return Ok(connection),
-                Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-                    // Left running, it would report its own connect timeout
-                    // into whatever this process prints by then.
-                    let _ = kill.send(());
-                    return Err(IsolatedPluginClientError::ConnectRefused {
-                        name: name.to_string(),
-                        detail: describe_connect_error(&e, socket_path),
+        let name = name.to_string();
+        Connection::dial_until(socket_path, CONNECT_DELAY, CONNECT_ATTEMPTS, exit)
+            .await
+            .map_err(|error| {
+                match error {
+                    DialError::Stopped(exit) => {
+                        IsolatedPluginClientError::ExitedBeforeConnect { name, exit }
                     }
-                    .into());
+                    DialError::Refused(e) => {
+                        // Left running, it would report its own connect timeout
+                        // into whatever this process prints by then.
+                        let _ = kill.send(());
+                        IsolatedPluginClientError::ConnectRefused {
+                            name,
+                            detail: describe_connect_error(&e, socket_path),
+                        }
+                    }
+                    DialError::OutOfAttempts => IsolatedPluginClientError::StartFailed { name },
                 }
-                Err(_) => {}
-            }
-        }
-        Err(IsolatedPluginClientError::StartFailed {
-            name: name.to_string(),
-        }
-        .into())
+                .into()
+            })
     }
 
     fn forward(
