@@ -345,7 +345,10 @@ const server = createServer((socket) => {
               return { success: true as const, mutations };
             }),
           postTasksExecution: async ({ context }) =>
-            withErrorHandling(() => plugin.postTasksExecution?.(context)),
+            withErrorHandling(async () => {
+              // The reply is the worker's, whatever the plugin returned.
+              await plugin.postTasksExecution?.(context);
+            }),
           setWorkerEnv: (env) =>
             withErrorHandling(() => {
               applyDaemonEnvFromClient(env);
