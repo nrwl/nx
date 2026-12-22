@@ -40,6 +40,14 @@ pub enum StringOrStrings {
     Strings(Vec<String>),
 }
 
+/// `string | number`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum StringOrNumber {
+    Number(f64),
+    String(String),
+}
+
 /// `boolean | T`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -956,7 +964,7 @@ pub struct NxJsonConfiguration {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owners: Option<BooleanOr<NxOwnersConfiguration>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_cache_size: Option<String>,
+    pub max_cache_size: Option<StringOrNumber>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tui: Option<NxTuiConfiguration>,
     /// Keys nx.json files carry that the TS type does not declare.
@@ -973,6 +981,12 @@ mod tests {
         let parsed: NxJsonConfiguration = serde_json::from_value(json.clone()).unwrap();
         assert_eq!(serde_json::to_value(&parsed).unwrap(), json);
         parsed
+    }
+
+    #[test]
+    fn reads_a_cache_size_of_either_type() {
+        round_trip(json!({ "maxCacheSize": "10GB" }));
+        round_trip(json!({ "maxCacheSize": 0.0 }));
     }
 
     #[test]

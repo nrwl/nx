@@ -1,6 +1,7 @@
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
+use crate::native::ipc::relayed::Relayed;
 use crate::native::ipc::value::DaemonValue;
 
 use crate::native::config::project::ProjectConfiguration;
@@ -11,7 +12,7 @@ use crate::native::config::project::ProjectConfiguration;
 pub struct ProjectGraph {
     pub nodes: IndexMap<String, ProjectGraphProjectNode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub external_nodes: Option<IndexMap<String, ProjectGraphExternalNode>>,
+    pub external_nodes: Option<IndexMap<String, Relayed<ProjectGraphExternalNode>>>,
     pub dependencies: IndexMap<String, Vec<ProjectGraphDependency>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
@@ -33,12 +34,11 @@ pub struct ProjectGraphProjectNode {
     #[serde(rename = "type")]
     pub kind: ProjectType,
     pub name: String,
-    pub data: ProjectNodeData,
+    pub data: Relayed<ProjectNodeData>,
 }
 
 /// The `data` of a `ProjectGraphProjectNode`: `ProjectConfiguration & {
-/// description?: string }`. `description` sits in the rest bag; flattening a
-/// whole configuration under a struct makes serde buffer every node twice.
+/// description?: string }`. `description` sits in the rest bag.
 pub type ProjectNodeData = ProjectConfiguration;
 
 /// `ProjectGraphExternalNode` in config/project-graph.ts.

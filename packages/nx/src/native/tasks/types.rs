@@ -182,6 +182,12 @@ pub struct TaskTarget {
     pub configuration: Option<String>,
 }
 
+/// Windows reports a crash as an unsigned code past `i32::MAX`. It wraps, as
+/// it does when napi converts the number.
+fn exit_code<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<i32, D::Error> {
+    <i64 as serde::Deserialize>::deserialize(deserializer).map(|code| code as i32)
+}
+
 /// The result of a completed Task.
 ///
 /// Task timing information (start and end timestamps) is available
@@ -195,6 +201,7 @@ pub struct TaskResult {
         ts_type = "'success' | 'failure' | 'skipped' | 'stopped' | 'local-cache-kept-existing' | 'local-cache' | 'remote-cache'"
     )]
     pub status: String,
+    #[serde(deserialize_with = "exit_code")]
     pub code: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_output: Option<String>,
@@ -620,6 +627,27 @@ impl fmt::Display for HashInstruction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_a_windows_crash_code_as_napi_does() {
+        let result = |code: u32| {
+            serde_json::from_value::<TaskResult>(serde_json::json!({
+                "task": {
+                    "id": "a:b",
+                    "target": { "project": "a", "target": "b" },
+                    "overrides": {},
+                    "outputs": [],
+                    "cache": false,
+                },
+                "status": "failure",
+                "code": code,
+            }))
+            .unwrap()
+            .code
+        };
+        assert_eq!(result(1), 1);
+        assert_eq!(result(0xC000_0005), 0xC000_0005_u32 as i32);
+    }
 
     #[test]
     fn label_folds_a_large_disk_backed_group_and_keeps_small_ones_verbatim() {
