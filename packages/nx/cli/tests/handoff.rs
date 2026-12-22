@@ -76,7 +76,7 @@ fn a_signal_reaches_the_js_cli_once() {
 
     let ws = workspace(
         "let n = 0;
-         process.on('SIGINT', () => { n++; setTimeout(() => { console.log(n); process.exit(130); }, 200); });
+         process.on('SIGINT', () => { n++; setTimeout(() => { console.log(String(n)); process.exit(130); }, 200); });
          setInterval(() => {}, 1000);
          console.log('ready');",
     );
