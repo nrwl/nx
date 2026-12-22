@@ -624,22 +624,47 @@ launch-templates:
 
 `@nx/dotnet` doesn't set these for you, because local builds are faster with the compiler server
 running.
-Keep them out of target `options` and `nx.json` too.
+Keep these variables out of target `options` and `nx.json` too.
 Target options are part of the task hash, so a CI-only option stops CI and local runs from sharing
 cache entries.
 The variables above aren't inputs of the inferred targets, so the hash is the same with or without
 them.
 
-Two related flags depend on your workspace:
+`-maxcpucount:1` limits a build to one MSBuild node.
+Nx already builds each project as its own task, but MSBuild still starts extra nodes for a project
+that targets several frameworks or references several projects.
+If those nodes overload an agent, add the flag to the inferred `args`, because `dotnet build` ignores
+it in `Directory.Build.rsp`:
 
-- `-maxcpucount:1` limits a build to one MSBuild node.
-  Nx already builds each project as its own task, so this only affects projects that build several
-  frameworks at once.
-  Consider it if those builds overload an agent.
-  Set it in the `build` target's `args` for local runs as well as CI, since `dotnet build` ignores it
-  in `Directory.Build.rsp`.
-  If you set it through the plugin's `build` options, the plugin skips the
-  [framework build targets](#target-individual-frameworks).
-- `--disable-parallel` applies to `dotnet restore`.
-  The opt-in `restore` target restores one project at a time, so the flag only matters when you
-  restore a whole solution yourself.
+```json
+// nx.json
+{
+  "targetDefaults": {
+    "build": [
+      {
+        "filter": { "plugin": "@nx/dotnet" },
+        "options": { "args": ["...", "-maxcpucount:1"] }
+      }
+    ],
+    "build:release": [
+      {
+        "filter": { "plugin": "@nx/dotnet" },
+        "options": { "args": ["...", "-maxcpucount:1"] }
+      }
+    ]
+  }
+}
+```
+
+The `"..."` entry keeps the inferred arguments.
+Without it, every build also restores and builds the projects it references.
+The `debug` and `release` configurations have their own `args`, so if you build with
+`--configuration`, add the same `args` under `configurations`.
+Don't set the flag in the plugin's `build` options, because the plugin then skips the
+[framework build targets](#target-individual-frameworks).
+
+`--disable-parallel` makes `dotnet restore` restore one project at a time and send one request at a
+time to your package feed.
+Consider it if restores overload an agent or the feed.
+Restores that download packages take longer with it, including those from the opt-in `restore`
+target.
