@@ -30,6 +30,8 @@ vi.mock('../../project-graph/prevent-recursion', () => ({
     }
   },
 }));
+const nxBinary = vi.hoisted(() => ({ path: undefined as string | undefined }));
+vi.mock('./nx-binary', () => ({ findNxBinary: () => nxBinary.path }));
 vi.mock('../../native', async () => ({
   ...(await vi.importActual('../../native')),
   nativeExperimentEnabled: () => true,
@@ -51,6 +53,7 @@ function nativeError({
 describe('NativeDaemonClient', () => {
   afterEach(() => {
     recursion.error = null;
+    nxBinary.path = undefined;
   });
 
   beforeEach(() => {
@@ -58,6 +61,16 @@ describe('NativeDaemonClient', () => {
       fn.mockReset();
     }
   });
+
+  it.each(['/platform-package/nx', undefined])(
+    'starts the Rust daemon only with an nx binary (%s)',
+    async (path) => {
+      nxBinary.path = path;
+      await new NativeDaemonClient().isServerAvailable();
+      const [options] = bindingArgs as [{ nativeDaemon?: { binary: string } }];
+      expect(options.nativeDaemon?.binary).toBe(path);
+    }
+  );
 
   it('prints the logs the daemon pushes through the console', async () => {
     binding.glob.mockResolvedValue([]);

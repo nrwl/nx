@@ -40,7 +40,6 @@ import type {
   UltracacheConfigurationVersion,
 } from '../message-types/messages';
 import { sandboxSocketHint } from '../sandbox-socket-hint';
-import { existsSync } from 'fs';
 import {
   cacheDirectoryForWorkspace,
   workspaceDataDirectoryForWorkspace,
@@ -62,6 +61,7 @@ import {
   VersionMismatchError,
 } from './daemon-socket-messenger';
 import { DaemonEnablement } from './enablement';
+import { findNxBinary } from './nx-binary';
 import {
   asProjectGraphError,
   hashTasksPayload,
@@ -76,16 +76,12 @@ interface GraphSubscription {
 }
 
 /**
- * How to start the Rust daemon: the `nx` binary beside the native binding.
- * Without one the client starts the TS server.
+ * How to start the Rust daemon. Without an `nx` binary the client starts the
+ * TS server.
  */
 function nativeDaemonLaunch(): NativeDaemonLaunch | undefined {
-  const binary = join(
-    __dirname,
-    '../../native',
-    process.platform === 'win32' ? 'nx.exe' : 'nx'
-  );
-  if (!existsSync(binary)) {
+  const binary = findNxBinary();
+  if (!binary) {
     return undefined;
   }
   let installedNxPackageJson: string | undefined;

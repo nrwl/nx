@@ -1,0 +1,76 @@
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'fs';
+import { tmpdir } from 'os';
+import { dirname, join } from 'path';
+import { findNxBinary } from './nx-binary';
+
+describe('findNxBinary', () => {
+  const { platform, arch } = process;
+  let root: string;
+  let nativeDirectory: string;
+
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'nx-binary-')));
+    nativeDirectory = join(root, 'node_modules/nx/dist/src/native');
+    mkdirSync(nativeDirectory, { recursive: true });
+  });
+
+  afterEach(() => {
+    setPlatform(platform, arch);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  function setPlatform(platform: string, arch: string) {
+    Object.defineProperty(process, 'platform', { value: platform });
+    Object.defineProperty(process, 'arch', { value: arch });
+  }
+
+  function addFile(path: string): string {
+    const file = join(root, 'node_modules', path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, '');
+    return file;
+  }
+
+  it.each([
+    ['darwin', 'arm64', '@nx/nx-darwin-arm64/nx'],
+    ['darwin', 'x64', '@nx/nx-darwin-x64/nx'],
+    ['freebsd', 'x64', '@nx/nx-freebsd-x64/nx'],
+    ['linux', 'arm', '@nx/nx-linux-arm-gnueabihf/nx'],
+    ['linux', 'arm64', '@nx/nx-linux-arm64-gnu/nx'],
+    ['linux', 'arm64', '@nx/nx-linux-arm64-musl/nx'],
+    ['linux', 'x64', '@nx/nx-linux-x64-gnu/nx'],
+    ['linux', 'x64', '@nx/nx-linux-x64-musl/nx'],
+    ['win32', 'arm64', '@nx/nx-win32-arm64-msvc/nx.exe'],
+    ['win32', 'x64', '@nx/nx-win32-x64-msvc/nx.exe'],
+  ])('finds the %s %s binary in %s', (platform, arch, path) => {
+    const binary = addFile(path);
+    setPlatform(platform, arch);
+    expect(findNxBinary(nativeDirectory)).toBe(binary);
+  });
+
+  it('prefers the binary beside the binding', () => {
+    setPlatform('darwin', 'arm64');
+    addFile('@nx/nx-darwin-arm64/nx');
+    const local = addFile('nx/dist/src/native/nx');
+    expect(findNxBinary(nativeDirectory)).toBe(local);
+  });
+
+  it('prefers the static musl binary when both Linux packages are installed', () => {
+    setPlatform('linux', 'x64');
+    addFile('@nx/nx-linux-x64-gnu/nx');
+    const musl = addFile('@nx/nx-linux-x64-musl/nx');
+    expect(findNxBinary(nativeDirectory)).toBe(musl);
+  });
+
+  it('finds nothing when the platform package has no binary', () => {
+    setPlatform('darwin', 'arm64');
+    addFile('@nx/nx-darwin-arm64/package.json');
+    expect(findNxBinary(nativeDirectory)).toBeUndefined();
+  });
+});
