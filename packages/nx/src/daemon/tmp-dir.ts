@@ -6,15 +6,16 @@
  * It has to: the root is picked at runtime from an ordered chain that can
  * demote, so a second derivation cannot track it, and Nx Console binds the
  * socket Nx dials. What stays here is the wording and the once-per-process
- * latches, because the logger is here.
+ * latches, because the logger is here, and what the WASM binding cannot check.
  *
  * Daemon logs are not here — they live in the workspace data dir alongside the
  * `disabled` marker, which is why that path survives a socket-root change.
  */
 import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'path';
+import { basename, dirname, join } from 'path';
 import { workspaceDataDirectory } from '../utils/cache-directory';
 import {
+  IS_WASM,
   resolveDaemonSocketPath,
   resolveForkedProcessSocketPath,
   resolveNxConsoleSocketPath,
@@ -23,6 +24,11 @@ import {
 } from '../native';
 import { NX_HOME_TMP_DIR, NX_TMP_DIR } from '../utils/nx-tmp-dir';
 import { isSandbox } from '../utils/is-sandbox';
+import {
+  describeRefusal,
+  ensureOwnedPrivateDir,
+  ensureSafeAncestry,
+} from '../utils/owned-private-dir';
 import { workspaceRoot } from '../utils/workspace-root';
 
 /**
@@ -301,7 +307,66 @@ export function getForkedProcessSocketPath(id: string): string {
  * sitting in the shared system temp dir, which cannot be locked down.
  */
 export function getPluginSocketPath(id: string): string {
-  return adopt(resolvePluginSocketPath(workspaceRoot, id));
+  if (!IS_WASM) {
+    return adopt(resolvePluginSocketPath(workspaceRoot, id));
+  }
+  // The WASM binding is built for WASI, so it resolves a file path here.
+  if (process.platform === 'win32') {
+    return `\\\\.\\pipe\\nx\\p${id}.sock`;
+  }
+  return adopt(lockDownSocketDir(resolvePluginSocketPath(workspaceRoot, id)));
+}
+
+/**
+ * WASI reports no file owner or mode, so the WASM binding's own directory
+ * checks always pass. Node can see both.
+ */
+function lockDownSocketDir(details: SocketDirDetails): SocketDirDetails {
+  if (details.invalidReason) {
+    return details;
+  }
+  const refusal = refusalOf(details.dir);
+  if (!refusal) {
+    return details;
+  }
+
+  const dir = NX_HOME_TMP_DIR && join(NX_HOME_TMP_DIR, 'sockets');
+  const homeRefusal = dir ? refusalOf(dir) : 'There is no home directory.';
+  if (!dir || homeRefusal) {
+    throw new Error(
+      [
+        'Nx could not find a directory for plugin worker sockets that other users cannot write to.',
+        refusal,
+        homeRefusal,
+        'Set NX_SOCKET_DIR to a directory that only your user can access.',
+      ].join('\n')
+    );
+  }
+
+  const path = join(dir, basename(details.path));
+  const configured =
+    process.env.NX_SOCKET_DIR || process.env.NX_DAEMON_SOCKET_DIR;
+  return {
+    path,
+    dir,
+    // The same limit as MAX_SOCKET_PATH in native/utils/socket_path.rs.
+    tooLong: Buffer.byteLength(path) > 95,
+    usedWorkspaceFallback: false,
+    remedies: [],
+    ...(configured
+      ? { refusedConfiguredDir: details.dir, refusalError: refusal }
+      : { demotedFrom: details.dir, refusalDetails: refusal }),
+  };
+}
+
+/** Why `dir` cannot hold sockets, or `undefined` once it is locked down. */
+function refusalOf(dir: string): string | undefined {
+  const ancestry = ensureSafeAncestry(dirname(dir));
+  const verdict =
+    ancestry.status === 'refused' ? ancestry : ensureOwnedPrivateDir(dir);
+  return verdict.status === 'refused'
+    ? describeRefusal(verdict.refusal)
+    : undefined;
 }
 
 /**
