@@ -17,12 +17,16 @@
   "files": [
     "nx.linux-x64-musl.node",
     "fstrace.linux.so",
-    "fstrace-linux"
+    "fstrace-linux",
+    "nx"
   ],
   "libc": [
     "musl"
   ],
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "executableFiles": [
+      "./nx"
+    ]
   }
 }
