@@ -15,6 +15,7 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
+use tokio::time::{Instant, timeout, timeout_at};
 use tracing::debug;
 
 use super::error::{Failure, IsolatedPluginClientError, WorkerExit};
@@ -33,7 +34,7 @@ use super::messages::{
 };
 use super::shutdown::ShutdownTimer;
 use super::turns::{Turn, Turns};
-use super::worker::{Answer, Worker, WorkerSlot, lock};
+use super::worker::{Answer, Reply, Worker, WorkerSlot, lock};
 use crate::native::config::nx_json::PluginConfiguration;
 pub use crate::native::daemon::client::LogHandler;
 use crate::native::ipc::connection::Connection;
@@ -52,6 +53,9 @@ pub const MESSAGE_TIMEOUT: Duration = Duration::from_secs(60 * TIMEOUT_MINUTES);
 pub const NO_TIMEOUT: Duration = Duration::from_millis(2_147_483_647);
 const TIMEOUT_HINT: &str =
     "As a last resort, you can set NX_PLUGIN_NO_TIMEOUTS=true to bypass this timeout.";
+/// How long a failed write waits to hear that the worker exited, which says
+/// more than the write's own error.
+const EXIT_REPORT: Duration = Duration::from_secs(1);
 const CONNECT_DELAY: Duration = Duration::from_millis(10);
 const CONNECT_ATTEMPTS: u32 = 10_000;
 
@@ -308,8 +312,8 @@ impl IsolatedPluginClient {
         mut turn: Turn,
     ) -> Result<Option<HookOutcome>, Failure> {
         self.ensure_alive().await?;
-        turn.wait().await;
         if !lock(&self.inner.offered).contains(&hook) {
+            turn.wait().await;
             return Ok(None);
         }
         let sent = request.kind();
@@ -379,7 +383,8 @@ impl IsolatedPluginClient {
     }
 
     /// A hook's typed result. The error a plugin threw comes back as the
-    /// value the worker sent; a result off its TS type is refused whole.
+    /// value the worker sent. A result without its hook's shape is refused
+    /// whole; what each project or node holds is passed on unread.
     fn hook_outcome(&self, sent: &str, answer: Answer) -> Result<HookOutcome, Failure> {
         let payload = match answer {
             Answer::Hook(outcome) => *outcome,
@@ -694,12 +699,13 @@ impl IsolatedPluginClient {
         }
     }
 
-    /// Sends `request` and waits for its result. The request is freed while
-    /// the worker works, not after it answers, and so is `turn`.
+    /// Sends `request` once `turn` comes and waits for its result, all within
+    /// one timeout. A worker that exits fails the request wherever it is.
+    /// `turn` is freed once the request is written.
     async fn send_request(
         &self,
         request: PluginWorkerRequest,
-        turn: Option<Turn>,
+        mut turn: Option<Turn>,
     ) -> Result<(String, Answer), Failure> {
         let kind = request.kind();
         let worker = self
@@ -711,27 +717,51 @@ impl IsolatedPluginClient {
         let pid = worker.pid.map(|p| p.to_string()).unwrap_or_default();
         let n = self.inner.next_tx.fetch_add(1, Ordering::Relaxed);
         let tx = format!("{name}:{pid}:{kind}:{n}");
-        let receiver = worker.expect(tx.clone());
+        let frame = self.encode(&request, &tx)?;
+        drop(request);
+        let mut receiver = worker.expect(tx.clone());
+        let deadline = Instant::now() + self.inner.options.message_timeout;
+        let timed_out = || IsolatedPluginClientError::Timeout(self.timeout_message(kind, &name));
 
-        let result = async {
-            let frame = self.encode(&request, &tx)?;
-            worker.write(&frame).await?;
-            drop(turn);
-            drop(request);
-            drop(frame);
-            match tokio::time::timeout(self.inner.options.message_timeout, receiver).await {
-                Ok(Ok(reply)) => reply,
-                Ok(Err(_)) => Err(IsolatedPluginClientError::NotConnected.into()),
-                Err(_) => Err(IsolatedPluginClientError::Timeout(
-                    self.timeout_message(kind, &name),
-                )
-                .into()),
+        let send = async {
+            if let Some(turn) = &mut turn {
+                turn.wait().await;
             }
-        }
-        .await;
+            worker.write(&frame).await
+        };
+        let result = tokio::select! {
+            biased;
+            reply = &mut receiver => settle(reply),
+            sent = timeout_at(deadline, send) => match sent {
+                Ok(Ok(())) => {
+                    drop(turn);
+                    drop(frame);
+                    match timeout_at(deadline, receiver).await {
+                        Ok(reply) => settle(reply),
+                        Err(_) => Err(timed_out().into()),
+                    }
+                }
+                // Shut down on purpose: requests already sent may still answer.
+                Ok(Err(error)) if worker.is_closed() => Err(error),
+                Ok(Err(error)) => match timeout(EXIT_REPORT, receiver).await {
+                    Ok(reply) => settle(reply),
+                    Err(_) => Err(self.abandon(&worker, error)),
+                },
+                Err(_) => Err(self.abandon(&worker, timed_out().into())),
+            },
+        };
 
         worker.forget(&tx);
         result
+    }
+
+    /// Gives up on a worker whose stream may end in part of a frame, and with
+    /// it on the requests queued behind that frame.
+    fn abandon(&self, worker: &Arc<Worker>, cause: Failure) -> Failure {
+        self.inner.worker.mark_unusable(worker);
+        worker.close();
+        worker.fail_pending(cause.clone());
+        cause
     }
 
     fn encode(&self, request: &PluginWorkerRequest, tx: &str) -> Result<Vec<u8>, Failure> {
@@ -762,6 +792,10 @@ impl IsolatedPluginClient {
             ),
         }
     }
+}
+
+fn settle(reply: Result<Reply, oneshot::error::RecvError>) -> Reply {
+    reply.unwrap_or_else(|_| Err(IsolatedPluginClientError::NotConnected.into()))
 }
 
 /// Node's `connect EACCES <path>`, which the TS client puts in its message.
