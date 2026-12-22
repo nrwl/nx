@@ -38,6 +38,7 @@ describe('nx package.json workspaces plugin', () => {
   it.each([
     ['pnpm-lock.yaml', 'pnpm run build'],
     ['yarn.lock', 'yarn build'],
+    ['bun.lock', 'bun run build'],
   ])(
     'infers scripts without starting the package manager for %s',
     async (lockFile, runCommand) => {
