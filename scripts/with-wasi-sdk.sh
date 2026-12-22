@@ -6,18 +6,17 @@ set -euo pipefail
 
 VERSION=23.0
 
-case "$(uname -s)-$(uname -m)" in
-  Linux-x86_64 | Linux-amd64) platform=x86_64-linux sha=521838d92816c92a731dee9246b0364eb00e300c5e2336e6dfa38f26a6494b06 ;;
-  Linux-aarch64 | Linux-arm64) platform=arm64-linux sha=96110f254e58f002e7c2a13bf63e0a7641f092a67684a537f4422c4cf5adf7dc ;;
-  Darwin-x86_64) platform=x86_64-macos sha=9724921b48df925c45b593518fba5c19d0aacae93428327bacacbe03ba9f5926 ;;
-  Darwin-arm64) platform=arm64-macos sha=808ae100b4328de391d5d2d72e6e96639fee2d36cf0ab8a774094aa829ec0711 ;;
-  *)
-    echo "with-wasi-sdk: no wasi-sdk build for $(uname -s) $(uname -m); set WASI_SDK_PATH" >&2
-    exit 1
-    ;;
-esac
-
 if [[ -z "${WASI_SDK_PATH:-}" ]]; then
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64 | Linux-amd64) platform=x86_64-linux sha=521838d92816c92a731dee9246b0364eb00e300c5e2336e6dfa38f26a6494b06 ;;
+    Linux-aarch64 | Linux-arm64) platform=arm64-linux sha=96110f254e58f002e7c2a13bf63e0a7641f092a67684a537f4422c4cf5adf7dc ;;
+    Darwin-x86_64) platform=x86_64-macos sha=9724921b48df925c45b593518fba5c19d0aacae93428327bacacbe03ba9f5926 ;;
+    Darwin-arm64) platform=arm64-macos sha=808ae100b4328de391d5d2d72e6e96639fee2d36cf0ab8a774094aa829ec0711 ;;
+    *)
+      echo "with-wasi-sdk: no wasi-sdk build for $(uname -s) $(uname -m); set WASI_SDK_PATH" >&2
+      exit 1
+      ;;
+  esac
   cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/nx-wasi-sdk"
   WASI_SDK_PATH="$cache_dir/wasi-sdk-$VERSION-$platform"
   if [[ ! -x "$WASI_SDK_PATH/bin/clang" ]]; then
