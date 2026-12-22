@@ -55,7 +55,7 @@ impl PluginWorkerRequest {
 #[serde(rename_all = "camelCase")]
 pub struct PluginWorkerLoadPayload {
     #[napi(ts_type = "import('../config/nx-json').PluginConfiguration")]
-    pub plugin: PluginConfiguration,
+    pub plugin: Relayed<PluginConfiguration>,
     pub root: String,
     pub name: String,
     pub plugin_path: String,
@@ -169,18 +169,23 @@ pub struct Envelope<'a> {
     pub workspace_root: &'a str,
 }
 
-/// What a plugin offers, from a successful `loadResult`.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[napi(object, object_from_js = false)]
+/// What a plugin offers, from a successful `loadResult`. What the plugin and
+/// `nx.json` wrote is relayed.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[napi(object, object_to_js = false, object_from_js = false)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginWorkerLoadResult {
-    pub name: String,
-    #[serde(default)]
-    pub include: Option<Vec<String>>,
-    #[serde(default)]
-    pub exclude: Option<Vec<String>>,
-    #[serde(default)]
-    pub create_nodes_pattern: Option<String>,
+    #[napi(ts_type = "string")]
+    pub name: Relayed<String>,
+    #[napi(ts_type = "Array<string>")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include: Option<Relayed<Vec<String>>>,
+    #[napi(ts_type = "Array<string>")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclude: Option<Relayed<Vec<String>>>,
+    #[napi(ts_type = "string")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub create_nodes_pattern: Option<Relayed<String>>,
     #[serde(default)]
     pub has_create_dependencies: bool,
     #[serde(default)]
@@ -263,7 +268,7 @@ mod tests {
     fn names_the_load_flag_as_the_worker_does() {
         let request = PluginWorkerRequest::Load {
             payload: PluginWorkerLoadPayload {
-                plugin: PluginConfiguration::Name("p".into()),
+                plugin: DaemonValue::String("p".into()).into(),
                 root: "/repo".into(),
                 name: "p".into(),
                 plugin_path: "/p/index.js".into(),
@@ -302,8 +307,8 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(
-            result.create_nodes_pattern.as_deref(),
-            Some("**/project.json")
+            result.create_nodes_pattern.unwrap().read().unwrap(),
+            "**/project.json"
         );
         assert!(result.has_create_dependencies);
         assert!(result.include.is_none());

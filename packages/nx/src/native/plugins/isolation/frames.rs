@@ -190,8 +190,8 @@ pub(super) fn offered_hooks(result: &PluginWorkerLoadResult) -> Vec<PluginHook> 
         (
             result
                 .create_nodes_pattern
-                .as_deref()
-                .is_some_and(|p| !p.is_empty()),
+                .as_ref()
+                .is_some_and(|pattern| pattern.raw().is_truthy()),
             PluginHook::CreateNodes,
         ),
         (
@@ -305,12 +305,18 @@ mod tests {
     #[test]
     fn offers_create_nodes_only_for_a_pattern() {
         let mut result = PluginWorkerLoadResult {
-            create_nodes_pattern: Some(String::new()),
             has_post_tasks_execution: true,
             ..Default::default()
         };
-        assert_eq!(offered_hooks(&result), [PluginHook::PostTasksExecution]);
-        result.create_nodes_pattern = Some("**/x".into());
+        for falsy in [
+            DaemonValue::String(String::new()),
+            DaemonValue::Bool(false),
+            DaemonValue::Number(0.0),
+        ] {
+            result.create_nodes_pattern = Some(falsy.into());
+            assert_eq!(offered_hooks(&result), [PluginHook::PostTasksExecution]);
+        }
+        result.create_nodes_pattern = Some(DaemonValue::String("**/x".into()).into());
         assert_eq!(
             offered_hooks(&result),
             [PluginHook::CreateNodes, PluginHook::PostTasksExecution]

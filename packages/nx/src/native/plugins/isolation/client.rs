@@ -64,7 +64,7 @@ pub struct IsolatedPluginClientOptions {
     /// The resolved plugin name, replaced by the one the worker loads.
     pub name: String,
     /// The plugin's `nx.json` entry.
-    pub plugin: PluginConfiguration,
+    pub plugin: Relayed<PluginConfiguration>,
     pub root: String,
     pub plugin_path: String,
     pub should_register_ts_transpiler: bool,
@@ -103,8 +103,6 @@ struct Inner {
     /// The resolved name until the worker reports the plugin's own.
     name: RwLock<String>,
     worker: WorkerSlot,
-    /// The hooks the current worker offers.
-    offered: Mutex<Vec<PluginHook>>,
     lifecycle: Mutex<Option<Lifecycle>>,
     shutdown_timer: ShutdownTimer,
     /// Requests that hold the worker up.
@@ -136,7 +134,6 @@ impl IsolatedPluginClient {
                 options,
                 hooks,
                 worker: WorkerSlot::default(),
-                offered: Mutex::default(),
                 lifecycle: Mutex::default(),
                 shutdown_timer: ShutdownTimer::default(),
                 pending: AtomicUsize::new(0),
@@ -173,11 +170,9 @@ impl IsolatedPluginClient {
                 return Err(failure);
             }
         };
-        let hooks = offered_hooks(&result);
-        let lifecycle = Lifecycle::new(&hooks);
+        let lifecycle = Lifecycle::new(&offered_hooks(&result));
         let shutdown_now = lifecycle.should_shutdown_immediately();
-        *self.inner.name.write().unwrap_or_else(|e| e.into_inner()) = result.name.clone();
-        *lock(&self.inner.offered) = hooks;
+        *self.inner.name.write().unwrap_or_else(|e| e.into_inner()) = as_text(result.name.raw());
         *lock(&self.inner.lifecycle) = Some(lifecycle);
         self.inner
             .shutdown_timer
@@ -319,7 +314,7 @@ impl IsolatedPluginClient {
         mut turn: Turn,
     ) -> Result<Option<HookOutcome>, Failure> {
         let worker = self.ensure_alive().await?;
-        if !lock(&self.inner.offered).contains(&hook) {
+        if !worker.offers(hook) {
             turn.wait().await;
             return Ok(None);
         }
@@ -348,18 +343,15 @@ impl IsolatedPluginClient {
                 if result.is_err() {
                     client.inner.worker.start_failed(generation);
                 }
-                result
+                result.map(|(worker, _)| worker)
             }
             .boxed()
             .shared()
         });
-        let connecting = match live {
-            LiveWorker::Running(worker) => return Ok(worker),
-            LiveWorker::Starting(connecting) => connecting,
-        };
-        let (worker, result) = connecting.await?;
-        *lock(&self.inner.offered) = offered_hooks(&result);
-        Ok(worker)
+        match live {
+            LiveWorker::Running(worker) => Ok(worker),
+            LiveWorker::Starting(connecting) => connecting.await,
+        }
     }
 
     /// The environment the next worker starts with.
@@ -516,8 +508,10 @@ impl IsolatedPluginClient {
         self.on_exit(exited, reading, &worker);
 
         let loaded = self.load_plugin(&worker, name).await;
-        if loaded.is_ok() {
-            self.inner.worker.mark_loaded(&worker);
+        if let Ok(result) = &loaded {
+            self.inner
+                .worker
+                .mark_loaded(&worker, offered_hooks(result));
         } else {
             // A worker that failed to load may still be running.
             self.inner.worker.mark_unusable(&worker);
@@ -788,10 +782,8 @@ impl IsolatedPluginClient {
     fn timeout_message(&self, kind: &str, name: &str) -> String {
         match kind {
             "load" => {
-                let module = match &self.inner.options.plugin {
-                    PluginConfiguration::Name(module) => module,
-                    PluginConfiguration::Expanded(expanded) => &expanded.plugin,
-                };
+                let plugin = self.inner.options.plugin.raw();
+                let module = as_text(plugin.get("plugin").unwrap_or(plugin));
                 format!(
                     "Loading \"{module}\" timed out after {TIMEOUT_MINUTES} minutes. {TIMEOUT_HINT}"
                 )
@@ -800,6 +792,14 @@ impl IsolatedPluginClient {
                 "{name} timed out after {TIMEOUT_MINUTES} minutes during {kind}. {TIMEOUT_HINT}"
             ),
         }
+    }
+}
+
+/// A value for a message, which a plugin may not have written as a string.
+fn as_text(value: &DaemonValue) -> String {
+    match value.as_str() {
+        Some(text) => text.to_owned(),
+        None => serde_json::to_string(value).unwrap_or_default(),
     }
 }
 

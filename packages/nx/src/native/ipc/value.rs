@@ -68,6 +68,18 @@ impl DaemonValue {
         }
     }
 
+    /// Whether JavaScript treats the value as true.
+    pub fn is_truthy(&self) -> bool {
+        match self {
+            DaemonValue::Null => false,
+            DaemonValue::Bool(b) => *b,
+            DaemonValue::Number(n) => *n != 0.0 && !n.is_nan(),
+            DaemonValue::BigInt { words, .. } => words.iter().any(|word| *word != 0),
+            DaemonValue::String(s) => !s.is_empty(),
+            DaemonValue::Array(_) | DaemonValue::Object(_) => true,
+        }
+    }
+
     pub fn is_null(&self) -> bool {
         matches!(self, DaemonValue::Null)
     }

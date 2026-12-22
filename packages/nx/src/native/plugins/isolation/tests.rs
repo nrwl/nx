@@ -26,7 +26,6 @@ use super::error::{Failure, IsolatedPluginClientError};
 use super::launcher::IsolatedPluginLauncher;
 use super::lifecycle::{PluginHook, PluginPhase};
 use super::messages::{CreateNodesResults, EnvMutations, MaybeStubbedPostTasksExecutionContext};
-use crate::native::config::nx_json::PluginConfiguration;
 use crate::native::daemon::messages::EmitLogLevel;
 use crate::native::ipc::framing::{read_frame, write_frame};
 use crate::native::ipc::message_pack;
@@ -110,7 +109,7 @@ impl Fake {
         let socket_path = self.socket_path.clone();
         IsolatedPluginClientOptions {
             name: "resolved-plugin".into(),
-            plugin: PluginConfiguration::Name("my-plugin".into()),
+            plugin: DaemonValue::String("my-plugin".into()).into(),
             root: "/repo".into(),
             plugin_path: "/repo/plugin.js".into(),
             should_register_ts_transpiler: false,
@@ -241,10 +240,10 @@ async fn loads_the_plugin_and_answers_its_hooks() {
     let client = fake.client();
 
     let result = client.load().await.unwrap();
-    assert_eq!(result.name, "my-plugin");
+    assert_eq!(result.name.read().unwrap(), "my-plugin");
     assert_eq!(
-        result.create_nodes_pattern.as_deref(),
-        Some("**/project.json")
+        result.create_nodes_pattern.unwrap().read().unwrap(),
+        "**/project.json"
     );
     assert!(client.alive());
 
@@ -303,6 +302,9 @@ async fn calls_that_share_a_restart_reach_the_worker_in_the_order_made() {
     let first = call("first");
     let second = tokio::spawn(call("second"));
     // The second call's task runs first and restarts the worker.
+    while fake.types().len() < 3 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
     past_grace().await;
     assert_eq!(fake.types(), ["load", "createNodes", "load"]);
     first.await.unwrap();
