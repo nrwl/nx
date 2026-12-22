@@ -140,6 +140,8 @@ public static partial class Analyzer
             nodes.Add(node);
         }
 
+        var discoveries = StartTestDiscovery(nodesByPath, workspaceRoot, pluginOptions, roslynAvailable);
+
         using (var analyzeProjectsPerf = PerfLogger.Start($"analyze workspace > transform {nodesByPath.Count} projects"))
         {
             using var variantEvaluator = new VariantEvaluator();
@@ -289,9 +291,12 @@ public static partial class Analyzer
                             properties, TestRunnerSelection.GlobalJsonSelectsTestingPlatform(projectDirectory)),
                         // Passed as a callback so the sources are only read and
                         // parsed for projects that actually opt into splitting.
-                        splitBy => TestClassScanner.Scan(
-                            primaryNode.ProjectInstance!, splitBy, projectDirectory, workspaceRoot,
-                            () => ReferencedSources(primaryNode)),
+                        splitBy => discoveries.TryGetValue(projectPath, out var discovery) &&
+                                   splitBy == pluginOptions.TestCiSplitBy
+                            ? discovery.GetAwaiter().GetResult()
+                            : TestClassScanner.Scan(
+                                primaryNode.ProjectInstance!, splitBy, projectDirectory, workspaceRoot,
+                                () => ReferencedSources(primaryNode)),
                         roslynAvailable);
 
                     // Reuse every grouped inner-build node without re-evaluating MSBuild.
@@ -362,6 +367,57 @@ public static partial class Analyzer
         ["EnableDefaultNoneItems"] = "false",
         ["EnableDefaultContentItems"] = "false",
     };
+
+    /// <summary>
+    /// Starts test discovery for every project that will split, so it runs while
+    /// variants evaluate and other projects transform.
+    /// </summary>
+    /// <remarks>
+    /// Discovery only reads the graph's project instances, which nothing writes
+    /// to after evaluation. A project missing here is scanned when its targets
+    /// are built.
+    /// </remarks>
+    private static Dictionary<string, Task<TestDiscoveryResult>> StartTestDiscovery(
+        Dictionary<string, List<ProjectGraphNode>> nodesByPath,
+        string workspaceRoot,
+        PluginOptions options,
+        bool roslynAvailable)
+    {
+        var discoveries = new Dictionary<string, Task<TestDiscoveryResult>>();
+        if (options.TestCiTargetName is null || !roslynAvailable)
+        {
+            return discoveries;
+        }
+
+        foreach (var (projectPath, nodes) in nodesByPath)
+        {
+            if (!string.Equals(Path.GetExtension(projectPath), ".csproj", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var primaryNode = SelectPrimaryNode(OrderNodes(nodes));
+            var instance = primaryNode.ProjectInstance;
+            if (instance is null)
+            {
+                continue;
+            }
+
+            var properties = CollectProperties(instance);
+            var projectDirectory = Path.GetDirectoryName(projectPath)!;
+            if (!ProjectUtilities.IsTestProject(properties, CollectPackageReferences(instance)) ||
+                !SupportsTestSplitting(properties, TestRunnerSelection.GlobalJsonSelectsTestingPlatform(projectDirectory)))
+            {
+                continue;
+            }
+
+            discoveries[projectPath] = Task.Run(() => TestClassScanner.Scan(
+                instance, options.TestCiSplitBy, projectDirectory, workspaceRoot,
+                () => ReferencedSources(primaryNode)));
+        }
+
+        return discoveries;
+    }
 
     /// <summary>
     /// Inner builds carry the project references, so one of them is primary for
