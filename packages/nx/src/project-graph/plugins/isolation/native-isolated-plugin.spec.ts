@@ -7,7 +7,10 @@ import {
   type PluginWorkerLog,
   type PluginWorkerOutput,
 } from '../../../native';
-import type { NxJsonConfiguration } from '../../../config/nx-json';
+import type {
+  NxJsonConfiguration,
+  PluginConfiguration,
+} from '../../../config/nx-json';
 import type { ProjectGraph } from '../../../config/project-graph';
 import type { IsolatedNxPlugin } from './isolated-nx-plugin';
 import { IsolatedPlugin } from './isolated-plugin';
@@ -215,6 +218,17 @@ describe('NativeIsolatedPlugin', () => {
         createDependencies: () => '',
         createMetadata: (graph, { answer }) => answer,
         postTasksExecution: () => 5,
+      };
+      `
+    );
+    writeFileSync(
+      join(root, 'odd-load-plugin.js'),
+      `
+      module.exports = {
+        name: 5,
+        createNodes: [false, () => []],
+        createMetadata: () => JSON.parse('{ "__proto__": { "metadata": {} } }'),
+        postTasksExecution: () => ({ success: false }),
       };
       `
     );
@@ -471,6 +485,95 @@ describe('NativeIsolatedPlugin', () => {
       ])
     );
   }, 60_000);
+
+  // `createNodes: [enabled && '**/x', fn]` is how a plugin turns itself off.
+  it('loads a plugin whose name, pattern or file filters are off their types', async () => {
+    const context = { nxJsonConfiguration: {}, workspaceRoot: root };
+    const [ts, native] = await Promise.all(
+      [IsolatedPlugin, NativeIsolatedPlugin].map(async (implementation) => {
+        const plugin = await implementation.load(
+          {
+            plugin: './odd-load-plugin.js',
+            include: 'a/*',
+            exclude: [1],
+          } as unknown as PluginConfiguration,
+          root,
+          0
+        );
+        plugins.push(plugin);
+        const { name, include, exclude, createNodes } = plugin;
+        const metadata = await plugin.createMetadata!(
+          { nodes: {}, dependencies: {} },
+          context
+        );
+        const answer = await plugin.postTasksExecution!({
+          ...context,
+          id: 'run',
+          argv: [],
+          taskResults: {},
+          startTime: 0,
+          endTime: 1,
+        });
+        return {
+          name,
+          include,
+          exclude,
+          createNodes,
+          metadata: Object.entries(metadata),
+          answer,
+        };
+      })
+    );
+
+    expect(native).toEqual(ts);
+    expect(native).toEqual({
+      name: 5,
+      include: 'a/*',
+      exclude: [1],
+      createNodes: undefined,
+      metadata: [['__proto__', { metadata: {} }]],
+      answer: undefined,
+    });
+  }, 60_000);
+
+  it.each(['the call', 'setWorkerEnv'])(
+    'restarts a worker that stops unseen with the environment as of %s',
+    async (source) => {
+      const out = join(root, 'unseen.out');
+      const plugin = await NativeIsolatedPlugin.load(
+        { plugin: './post-tasks-plugin.js', options: { out } },
+        root,
+        0
+      );
+      plugins.push(plugin);
+      const client = (
+        plugin as unknown as { client: NativeIsolatedPluginClient }
+      ).client;
+      const context = {
+        id: 'run',
+        workspaceRoot: root,
+        nxJsonConfiguration: {},
+        taskResults: {},
+        argv: [],
+        startTime: 0,
+        endTime: 1,
+      };
+      process.env.NX_PARITY_LATE = '1';
+      try {
+        if (source === 'the call') {
+          vi.spyOn(client, 'alive', 'get').mockReturnValue(true);
+          await plugin.postTasksExecution!(context);
+        } else {
+          await plugin.setWorkerEnv({ NX_PARITY_LATE: '1' });
+          await client.postTasksExecution(context);
+        }
+        expect(readFileSync(out, 'utf8')).toBe('1');
+      } finally {
+        delete process.env.NX_PARITY_LATE;
+      }
+    },
+    60_000
+  );
 
   it('passes on the exit code of a task that crashed on Windows', async () => {
     const out = join(root, 'crash.out');
