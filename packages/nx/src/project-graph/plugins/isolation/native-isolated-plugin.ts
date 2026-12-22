@@ -171,10 +171,9 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
   ): Promise<T> {
     try {
       // A worker the call restarts gets the environment a TS client's
-      // restart would, `preTasksExecution`'s changes included.
-      if (!this.client.alive) {
-        this.client.setSpawnEnv(pluginWorkerEnv());
-      }
+      // restart would, `preTasksExecution`'s changes included. Set it even
+      // for a live worker, which may stop before the call reaches it.
+      this.client.setSpawnEnv(pluginWorkerEnv());
       return (await send()) ?? withdrawn;
     } catch (e) {
       throw toPluginError(e);
@@ -183,6 +182,8 @@ export class NativeIsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
 
   async setWorkerEnv(env: Record<string, string>): Promise<void> {
     try {
+      // A hook call may be about to start the worker this one does not find.
+      this.client.setSpawnEnv(pluginWorkerEnv());
       await this.client.setWorkerEnv(env);
     } catch (e) {
       throw toPluginError(e);
