@@ -119,6 +119,45 @@ mod tests {
         }));
     }
 
+    fn reads_as_message_pack_would<T>(value: DaemonValue)
+    where
+        T: DeserializeOwned + PartialEq + std::fmt::Debug,
+    {
+        let in_memory = Relayed::<T>::from(value.clone()).read().ok();
+        assert_eq!(in_memory, decoded::<T>(&value).ok(), "read {value:?}");
+    }
+
+    #[test]
+    fn reads_a_bigint_as_message_pack_would() {
+        let object = |entries: Vec<(&str, DaemonValue)>| {
+            DaemonValue::Object(entries.into_iter().map(|(k, v)| (k.into(), v)).collect())
+        };
+        for words in [vec![5], vec![0, 1]] {
+            for negative in [false, true] {
+                let big = DaemonValue::BigInt {
+                    negative,
+                    words: words.clone(),
+                };
+                reads_as_message_pack_would::<DaemonValue>(big.clone());
+                reads_as_message_pack_would::<String>(big.clone());
+                reads_as_message_pack_would::<NxJsonConfiguration>(object(vec![(
+                    "parallel",
+                    big.clone(),
+                )]));
+                reads_as_message_pack_would::<ProjectConfiguration>(object(vec![
+                    ("root", DaemonValue::String("a".into())),
+                    (
+                        "targets",
+                        object(vec![(
+                            "t",
+                            object(vec![("options", object(vec![("n", big)]))]),
+                        )]),
+                    ),
+                ]));
+            }
+        }
+    }
+
     #[test]
     fn refuses_an_off_type_value_as_message_pack_would() {
         let off_type: Relayed<NxJsonConfiguration> =
