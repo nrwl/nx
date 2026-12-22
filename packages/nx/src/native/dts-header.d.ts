@@ -38,6 +38,9 @@ export declare function expandFilesInput(
   globs: Array<string>,
   projectRoots?: Array<string> | undefined | null
 ): Array<string>;
+
+/** The `nx` binary shipped beside the loaded `.node` file. */
+export declare const nxBinaryPath: string | undefined;
 interface NativeFileMapCache {
   readonly __brand: unique symbol;
 }
