@@ -68,6 +68,7 @@ import {
   clearPackageManagerVersionCache,
   detectPackageManager,
   getPackageManagerCommand,
+  getScriptRunner,
   getPackageManagerVersion,
   getPackageWorkspaces,
   getWorkspaceRegistryUrlForDisplay,
@@ -1104,6 +1105,26 @@ describe('package-manager', () => {
     ];
     afterEach(() => {
       vi.restoreAllMocks();
+    });
+
+    it.each(['npm', 'yarn', 'pnpm', 'bun'] as const)(
+      'should run a %s script the way getScriptRunner does',
+      (pm) => {
+        expect(getPackageManagerCommand(pm).run('build')).toBe(
+          getScriptRunner(pm).run('build')
+        );
+      }
+    );
+
+    it.each([
+      ['6.35.1', 'pnpm run build -- --watch'],
+      ['10.5.0', 'pnpm run build --watch'],
+    ])('should pass script args for pnpm %s', (pnpmVersion, expected) => {
+      vi.spyOn(childProcess, 'execSync').mockReturnValue(pnpmVersion as any);
+      vi.spyOn(fileUtils, 'readJsonFile').mockReturnValue({});
+      expect(getPackageManagerCommand('pnpm').run('build', '--watch')).toBe(
+        expected
+      );
     });
 
     it('should return npm publish command', () => {

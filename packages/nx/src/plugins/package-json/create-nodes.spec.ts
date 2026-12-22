@@ -1,5 +1,11 @@
 import '../../internal-testing-utils/mock-fs';
 
+const execSync = vi.hoisted(() => vi.fn());
+vi.mock('child_process', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('child_process')>()),
+  execSync,
+}));
+
 import { join } from 'node:path';
 import { vol } from 'memfs';
 import { createNodeFromPackageJson, createNodes } from './create-nodes';
@@ -28,6 +34,40 @@ describe('nx package.json workspaces plugin', () => {
   afterEach(() => {
     vol.reset();
   });
+
+  it.each([
+    ['pnpm-lock.yaml', 'pnpm run build'],
+    ['yarn.lock', 'yarn build'],
+  ])(
+    'infers scripts without starting the package manager for %s',
+    async (lockFile, runCommand) => {
+      vol.reset();
+      vol.fromJSON(
+        {
+          [lockFile]: '',
+          'pnpm-workspace.yaml': 'packages: [packages/*]',
+          'package.json': JSON.stringify({ workspaces: ['packages/*'] }),
+          'packages/a/package.json': JSON.stringify({
+            name: 'a',
+            scripts: { build: 'echo 1' },
+          }),
+        },
+        '/root'
+      );
+      execSync.mockClear();
+
+      const [[, result]] = await createNodes[1](
+        ['packages/a/package.json'],
+        undefined,
+        context
+      );
+
+      expect(
+        result.projects['packages/a'].targets.build.metadata.runCommand
+      ).toBe(runCommand);
+      expect(execSync).not.toHaveBeenCalled();
+    }
+  );
 
   it('uses the Nx configuration supplied for each invocation', async () => {
     vol.fromJSON(

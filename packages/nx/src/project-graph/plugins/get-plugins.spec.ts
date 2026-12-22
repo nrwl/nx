@@ -143,7 +143,9 @@ describe('getPluginsSeparated', () => {
       }
 
       const names = (load: Mock) =>
-        load.mock.calls.map(([plugin]) => plugin.replace(/^.*\/src\//, ''));
+        load.mock.calls.map(([plugin]) =>
+          plugin.replaceAll('\\', '/').replace(/^.*\/src\//, '')
+        );
       expect(names(loadIsolated)).toEqual(['plugins/js', 'test-a']);
       expect(names(loadNxPlugin)).toEqual([
         ...(hasAngularJson ? ['adapter/angular-json'] : []),
@@ -388,6 +390,26 @@ describe.skipIf(process.platform === 'win32')(
 
       expect(daemonHostsPluginsInProcess()).toBe(true);
       expect(process.env.PATH).toEqual([folder, '/usr/bin'].join(delimiter));
+    });
+
+    it('keeps the daemon PATH clean when only the default config plugins load in it', async () => {
+      global.NX_DAEMON = true;
+      const { loadIsolatedNxPlugin } = await import('./isolation');
+      const { loadNxPlugin } = await import('./in-process-loader');
+      for (const load of [loadIsolatedNxPlugin, loadNxPlugin] as Mock[]) {
+        load.mockImplementation(async (plugin) => ({ name: plugin }));
+      }
+      const { getOnlyDefaultPlugins } = await import('./get-plugins');
+      isolation.enabled = true;
+      try {
+        await getOnlyDefaultPlugins('/root');
+      } finally {
+        isolation.enabled = false;
+      }
+
+      expect(loadNxPlugin).toHaveBeenCalled();
+      expect(daemonHostsPluginsInProcess()).toBe(false);
+      expect(process.env.PATH).toEqual('/usr/bin');
     });
 
     it('leaves a client process PATH alone', async () => {
