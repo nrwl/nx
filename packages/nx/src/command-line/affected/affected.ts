@@ -1,5 +1,6 @@
 import { calculateFileChanges } from '../../project-graph/file-utils';
 import {
+  requestedProjects,
   runnerInputsForSelection,
   runCommand,
   selectTasksForProjects,
@@ -144,7 +145,7 @@ export async function affected(
         if (nxArgs.graph) {
           const projectNames =
             useTasks && taskSelection
-              ? initiatingProjects(taskSelection)
+              ? requestedProjects(taskSelection)
               : projectsWithTarget(projects, nxArgs);
           const file = readGraphFileFromGraphArg(nxArgs);
 
@@ -223,16 +224,6 @@ export async function getAffectedGraphNodes(
   }
 
   return Object.values(affectedGraph.nodes);
-}
-
-function initiatingProjects(selection: TaskSelection): string[] {
-  return [
-    ...new Set(
-      selection.initiatingTaskIds.map(
-        (id) => selection.taskGraph.tasks[id].target.project
-      )
-    ),
-  ];
 }
 
 function projectsWithTarget(

@@ -71,6 +71,7 @@ import {
 import { ProjectGraphError } from '../error-types';
 import type { ProjectGraph } from '../../config/project-graph';
 import { createTaskGraph } from '../../tasks-runner/create-task-graph';
+import { requestedProjects } from '../../tasks-runner/run-command';
 import { pruneToSelectedTasks } from '../../tasks-runner/utils';
 import {
   closeDbConnection,
@@ -922,6 +923,128 @@ describe('the run graph with --exclude-task-dependencies', () => {
     expect(Object.keys(result.taskSelection.taskGraph.tasks)).toEqual([
       'app:test',
     ]);
+  });
+});
+
+describe('a requested nx:noop task', () => {
+  // `web-e2e:e2e-ci` runs one task per spec file, and `ci:all` groups it
+  // from a project of its own.
+  function atomizedGraph(): ProjectGraph {
+    const atom = (file: string) => ({
+      executor: 'nx:run-commands',
+      inputs: [`{projectRoot}/src/${file}`],
+    });
+    return {
+      nodes: {
+        'web-e2e': {
+          name: 'web-e2e',
+          type: 'e2e',
+          data: {
+            root: 'packages/js',
+            targets: {
+              'e2e-ci': {
+                executor: 'nx:noop',
+                inputs: ['{projectRoot}/**/*'],
+                dependsOn: [
+                  { target: 'e2e-ci--a', params: 'forward' },
+                  { target: 'e2e-ci--b', params: 'forward' },
+                ],
+              },
+              'e2e-ci--a': atom('a.ts'),
+              'e2e-ci--b': atom('b.ts'),
+            },
+          },
+        },
+        ci: {
+          name: 'ci',
+          type: 'lib',
+          data: {
+            root: 'packages/nx',
+            targets: {
+              all: {
+                executor: 'nx:noop',
+                inputs: [],
+                dependsOn: [{ target: 'e2e-ci', projects: ['web-e2e'] }],
+              },
+            },
+          },
+        },
+      },
+      dependencies: { 'web-e2e': [], ci: [] },
+      externalNodes: {},
+    } as any;
+  }
+
+  const select = (
+    file: string,
+    targets: string[],
+    options: Partial<Parameters<typeof computeAffectedTasks>[0]> = {}
+  ) =>
+    computeAffectedTasks({
+      projectGraph: atomizedGraph(),
+      nxJson: {} as any,
+      targets,
+      touchedFiles: [
+        { file, getChanges: () => [new WholeFileChange()] },
+      ] as any,
+      ...options,
+    });
+
+  it('runs only its affected dependencies, in its place', async () => {
+    const { taskSelection } = await select('packages/js/src/a.ts', ['e2e-ci']);
+
+    expect(Object.keys(taskSelection.taskGraph.tasks)).toEqual([
+      'web-e2e:e2e-ci--a',
+    ]);
+    expect(taskSelection.taskGraph.roots).toEqual(['web-e2e:e2e-ci--a']);
+    expect(taskSelection.initiatingTaskIds).toEqual(['web-e2e:e2e-ci--a']);
+    expect(taskSelection.requestedTasks.map((t) => t.id)).toEqual([
+      'web-e2e:e2e-ci',
+    ]);
+  });
+
+  it('selects nothing when only its own inputs changed', async () => {
+    const { taskSelection } = await select('packages/js/README.md', ['e2e-ci']);
+
+    expect(taskSelection.taskIds).toEqual([]);
+    expect(taskSelection.initiatingTaskIds).toEqual([]);
+  });
+
+  it('forwards the arguments the noop would have forwarded', async () => {
+    const overrides = { grep: 'x', __overrides_unparsed__: ['--grep=x'] };
+    const { taskSelection } = await select('packages/js/src/a.ts', ['e2e-ci'], {
+      overrides,
+    });
+
+    expect(
+      taskSelection.taskGraph.tasks['web-e2e:e2e-ci--a'].overrides
+    ).toEqual(overrides);
+  });
+
+  // The project with the affected task need not have the requested target, so a
+  // graph cannot be rebuilt from it.
+  it('keeps the project that asked for a task in another project', async () => {
+    const { taskSelection } = await select('packages/js/src/b.ts', ['all']);
+
+    expect(taskSelection.initiatingTaskIds).toEqual(['web-e2e:e2e-ci--b']);
+    expect(requestedProjects(taskSelection)).toEqual(['ci']);
+  });
+
+  it('counts its dependencies among the tasks selection chose from', async () => {
+    const { explanation } = await select('packages/js/src/a.ts', ['e2e-ci'], {
+      explain: true,
+    });
+
+    expect(explanation.requested).toEqual({ targets: ['e2e-ci'], total: 2 });
+    expect(Object.keys(explanation.affected)).toEqual(['web-e2e:e2e-ci--a']);
+  });
+
+  it('is selected itself with --exclude-task-dependencies', async () => {
+    const { taskSelection } = await select('packages/js/src/a.ts', ['e2e-ci'], {
+      excludeTaskDependencies: true,
+    });
+
+    expect(taskSelection.taskIds).toEqual(['web-e2e:e2e-ci']);
   });
 });
 

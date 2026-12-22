@@ -62,9 +62,14 @@ export interface TaskSelection {
   taskGraph: TaskGraph;
   /**
    * The tasks the command asked for, as opposed to ones pulled in as
-   * dependencies. A graph rebuilt after a sync is built from their projects.
+   * dependencies.
    */
   initiatingTaskIds: string[];
+  /**
+   * The tasks of the command's own targets, when they differ from the initiating
+   * ones: `nx affected` runs the dependencies of an `nx:noop` in its place.
+   */
+  requestedTasks?: Task[];
   /**
    * What a rebuilt graph is pruned to: the selected tasks and everything they
    * depend on. Unset keeps the whole rebuilt graph.
@@ -461,6 +466,14 @@ async function getTerminalOutputLifeCycle(
   }
 }
 
+/** The projects to build a command's task graph from. */
+export function requestedProjects(selection: TaskSelection): string[] {
+  const tasks =
+    selection.requestedTasks ??
+    selection.initiatingTaskIds.map((id) => selection.taskGraph.tasks[id]);
+  return [...new Set(tasks.map((task) => task.target.project))];
+}
+
 /**
  * `targets` on whole projects, as `run-many` runs them: every task of the
  * projects' targets and what they depend on, with those tasks initiating.
@@ -498,7 +511,8 @@ export function selectTasksForProjects(
 function runValidations(
   projectGraph: ProjectGraph,
   taskGraph: TaskGraph,
-  nxArgs: NxArgs
+  nxArgs: NxArgs,
+  requestedTasks: Task[] = []
 ): TaskGraph {
   assertTaskGraphDoesNotContainInvalidTargets(taskGraph);
 
@@ -524,7 +538,17 @@ function runValidations(
     !isNxCloudUsed(readNxJson()) &&
     !process.env['NX_SKIP_ATOMIZER_VALIDATION']
   ) {
-    validateNoAtomizedTasks(taskGraph, projectGraph);
+    validateNoAtomizedTasks(
+      [
+        ...new Map(
+          [...requestedTasks, ...Object.values(taskGraph.tasks)].map((task) => [
+            task.id,
+            task,
+          ])
+        ).values(),
+      ],
+      projectGraph
+    );
   }
 
   return taskGraph;
@@ -619,9 +643,11 @@ export async function runTasksForCommand(
   const initiatingTasks = taskSelection.initiatingTaskIds
     .map((id) => taskGraph.tasks[id])
     .filter(Boolean);
+  const requestedTasks = taskSelection.requestedTasks ?? initiatingTasks;
   const projectNames = [
-    ...new Set(initiatingTasks.map((t) => t.target.project)),
+    ...new Set(requestedTasks.map((t) => t.target.project)),
   ];
+  const requestedTargets = new Set(requestedTasks.map((t) => t.target.target));
 
   if (tasks.length === 1 && !ORIGINAL_TUI_ENV_VALUE) {
     process.env.NX_TUI = 'false';
@@ -638,7 +664,10 @@ export async function runTasksForCommand(
       tasks,
       taskGraph,
       projectGraph,
-      nxArgs,
+      {
+        ...nxArgs,
+        targets: nxArgs.targets?.filter((t) => requestedTargets.has(t)),
+      },
       nxJson,
       overrides
     );
@@ -718,7 +747,12 @@ async function ensureWorkspaceIsInSyncAndGetGraphs(
   projectGraph: ProjectGraph;
   taskGraph: TaskGraph;
 }> {
-  let taskGraph = runValidations(projectGraph, taskSelection.taskGraph, nxArgs);
+  let taskGraph = runValidations(
+    projectGraph,
+    taskSelection.taskGraph,
+    nxArgs,
+    taskSelection.requestedTasks
+  );
 
   if (nxArgs.skipSync || isCI()) {
     return { projectGraph, taskGraph };
@@ -873,13 +907,7 @@ async function ensureWorkspaceIsInSyncAndGetGraphs(
     // Rebuild rather than carry: a sync generator may remove tasks or move inferred
     // outputs, so the old graph and planning context are stale.
     taskSelection.planningContext = undefined;
-    const projectNames = [
-      ...new Set(
-        taskSelection.initiatingTaskIds
-          .filter((id) => taskGraph.tasks[id])
-          .map((id) => taskGraph.tasks[id].target.project)
-      ),
-    ];
+    const projectNames = requestedProjects(taskSelection);
     projectGraph = await createProjectGraphAsync();
     const rebuilt = selectTasksForProjects(
       projectGraph,
@@ -895,7 +923,8 @@ async function ensureWorkspaceIsInSyncAndGetGraphs(
       taskSelection.taskIds
         ? pruneToSelectedTasks(rebuilt, taskSelection.taskIds)
         : rebuilt,
-      nxArgs
+      nxArgs,
+      taskSelection.requestedTasks
     );
 
     const successTitle = anySyncGeneratorsFailed

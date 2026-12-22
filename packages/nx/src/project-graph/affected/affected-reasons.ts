@@ -77,7 +77,7 @@ export interface AffectedExplanation {
    * selection decided it; every other entry was reached only through another.
    */
   touched: string[];
-  /** The requested targets, and how many of their tasks selection chose among. */
+  /** The requested targets, and how many tasks selection chose among for them. */
   requested?: { targets: string[]; total: number };
   /** The packages each changed dependency file moved, when Nx could name them. */
   moved?: Record<string, string[]>;

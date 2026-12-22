@@ -1,6 +1,8 @@
+import { stripVTControlCharacters } from 'util';
 import {
   getRunner,
   invokeTasksRunner,
+  runTasksForCommand,
   selectTasksForProjects,
   setEnvVarsBasedOnArgs,
 } from './run-command';
@@ -378,4 +380,150 @@ describe('selectTasksForProjects', () => {
       }
     }
   );
+});
+
+describe('runTasksForCommand', () => {
+  // `nx affected -t e2e-ci` runs the split tasks without `e2e-ci` itself, and
+  // only `e2e-ci` says they need Nx Cloud.
+  it('refuses to run split tasks without Nx Cloud when their nx:noop parent is not in the graph', async () => {
+    const task = (target: string) =>
+      ({
+        id: `e2e:${target}`,
+        target: { project: 'e2e', target },
+        overrides: {},
+        outputs: [],
+      }) as unknown as Task;
+    const split = task('e2e-ci--a');
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => {
+      throw new Error('exited');
+    });
+    vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    try {
+      await withEnvironmentVariables({ NX_NO_CLOUD: 'true' }, () =>
+        expect(
+          runTasksForCommand(
+            {
+              taskGraph: {
+                roots: [split.id],
+                tasks: { [split.id]: split },
+                dependencies: { [split.id]: [] },
+                continuousDependencies: { [split.id]: [] },
+              },
+              initiatingTaskIds: [split.id],
+              requestedTasks: [task('e2e-ci')],
+            },
+            {
+              nodes: {
+                e2e: {
+                  name: 'e2e',
+                  type: 'e2e',
+                  data: {
+                    root: 'e2e',
+                    targets: {
+                      'e2e-ci': { metadata: { nonAtomizedTarget: 'e2e' } },
+                      'e2e-ci--a': {},
+                    },
+                  },
+                },
+              },
+              dependencies: {},
+            },
+            { nxJson: {} },
+            { targets: ['e2e-ci'], skipSync: true } as NxArgs,
+            {},
+            null,
+            {},
+            { excludeTaskDependencies: false, loadDotEnvFiles: false }
+          )
+        ).rejects.toThrow('exited')
+      );
+      expect(exit).toHaveBeenCalledWith(1);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('names what was asked for when only its dependencies run', async () => {
+    const task = (project: string, target: string) =>
+      ({
+        id: `${project}:${target}`,
+        target: { project, target },
+        overrides: {},
+        outputs: [],
+      }) as unknown as Task;
+    const split = task('web', 'e2e-ci--a');
+    const shell =
+      require.cache[
+        require.resolve('../nx-cloud/nx-cloud-tasks-runner-shell')
+      ]!;
+    const original = shell.exports;
+    shell.exports = {
+      nxCloudTasksRunnerShell: async (_tasks, { lifeCycle }) => {
+        await lifeCycle.startCommand();
+        return {};
+      },
+    };
+    vi.spyOn(store, 'loadUltracacheConfigurationsForRun').mockResolvedValue({
+      status: 'skipped',
+      reason: 'no-configurations',
+      message: 'first run',
+    });
+    vi.spyOn(hashing, 'getTaskDetails').mockReturnValue(null);
+    vi.spyOn(taskUtils, 'getCustomHasher').mockReturnValue(null);
+    vi.spyOn(taskHasher, 'createTaskHasher').mockReturnValue({
+      hashTasksUpfront: async () => ({
+        [split.id]: { value: 'hash', details: {} },
+      }),
+    } as any);
+    const written: string[] = [];
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      written.push(String(chunk));
+      return true;
+    });
+    try {
+      await withEnvironmentVariables(
+        { NX_TUI: 'false', NX_NO_CLOUD: 'false', CI: 'true' },
+        () =>
+          runTasksForCommand(
+            {
+              taskGraph: {
+                roots: [split.id],
+                tasks: { [split.id]: split },
+                dependencies: { [split.id]: [] },
+                continuousDependencies: { [split.id]: [] },
+              },
+              initiatingTaskIds: [split.id],
+              requestedTasks: [task('ci', 'all')],
+            },
+            {
+              nodes: {
+                web: {
+                  name: 'web',
+                  type: 'app',
+                  data: { root: 'web', targets: { 'e2e-ci--a': {} } },
+                },
+              },
+              dependencies: {},
+            },
+            { nxJson: { nxCloudId: 'id' } },
+            {
+              targets: ['lint', 'all'],
+              skipSync: true,
+              specifiedOutputStyle: 'static',
+              resolvedOutputStyle: 'static',
+            } as unknown as NxArgs,
+            {},
+            null,
+            {},
+            { excludeTaskDependencies: false, loadDotEnvFiles: false }
+          )
+      );
+    } finally {
+      shell.exports = original;
+      vi.restoreAllMocks();
+    }
+    expect(stripVTControlCharacters(written.join(''))).toContain(
+      'Running target all for project ci and 1 task it depends on'
+    );
+  });
 });

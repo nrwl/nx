@@ -298,14 +298,14 @@ export function makeAcyclic(graph: {
 }
 
 export function validateNoAtomizedTasks(
-  taskGraph: TaskGraph,
+  tasks: Task[],
   projectGraph: ProjectGraph
 ) {
   const getNonAtomizedTargetForTask = (task: Task) =>
     projectGraph.nodes[task.target.project]?.data?.targets?.[task.target.target]
       ?.metadata?.nonAtomizedTarget;
 
-  const atomizedRootTasks = Object.values(taskGraph.tasks).filter(
+  const atomizedRootTasks = tasks.filter(
     (task) => getNonAtomizedTargetForTask(task) !== undefined
   );
 

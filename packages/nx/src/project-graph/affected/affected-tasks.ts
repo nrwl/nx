@@ -369,6 +369,7 @@ async function matchAffectedTasks(
       ? findMatchingProjects(request.exclude, projectGraph.nodes)
       : [],
     targets,
+    expandNoops: !request.excludeTaskDependencies,
     revisions: fileRevisions(request.fileChangeArgs),
     selectivelyHashTsConfig: request.selectivelyHashTsConfig ?? false,
     explain: request.explain ?? false,
@@ -384,15 +385,15 @@ async function matchAffectedTasks(
   );
   // The run builds from the owning projects, so only their requested tasks
   // take the CLI overrides there; every other task is a dependency.
-  const owning = new Set(
-    selection.affected.map((id) => taskGraph.tasks[id].target.project)
-  );
+  const requestedTasks = selection.requested.map((id) => taskGraph.tasks[id]);
+  const owning = new Set(requestedTasks.map((task) => task.target.project));
   const initial = new Set(
     taskIds.filter((id) => {
       const { project, target } = taskGraph.tasks[id].target;
       return owning.has(project) && targets.includes(target);
     })
   );
+  const affected = new Set(selection.affected);
   // Without dependencies the run builds its initial tasks and nothing else.
   const keep = request.excludeTaskDependencies
     ? selection.required.filter((id) => initial.has(id))
@@ -433,7 +434,7 @@ async function matchAffectedTasks(
     : [];
 
   return {
-    affectedTaskIds: new Set(selection.affected),
+    affectedTaskIds: affected,
     taskGraph,
     explanation: selection.explanation && {
       ...explainTasks(
@@ -445,7 +446,7 @@ async function matchAffectedTasks(
         customHashed,
         keep
       ),
-      requested: requestedTasks(taskIds, taskGraph, targets, options),
+      requested: { targets, total: selection.candidateCount },
     },
     taskSelection: {
       // Edges that disagree on a dependency's overrides leave it to a build
@@ -470,7 +471,10 @@ async function matchAffectedTasks(
           ),
           keep
         ),
-      initiatingTaskIds: keep.filter((id) => initial.has(id)),
+      initiatingTaskIds: keep.filter(
+        (id) => initial.has(id) || affected.has(id)
+      ),
+      requestedTasks,
       taskIds: keep,
       skippedTasks,
       ultracacheSkippedTaskIds,
@@ -720,24 +724,4 @@ function explainTasks(
     (result.moved[file] ??= []).push(pkg);
   }
   return result;
-}
-
-/**
- * How many tasks of the requested targets selection chose among. Tasks of
- * excluded projects are left out, since they were never candidates.
- */
-function requestedTasks(
-  taskIds: string[],
-  taskGraph: TaskGraph,
-  targets: string[],
-  options: { excludedProjects: string[] }
-): AffectedExplanation['requested'] {
-  const excluded = new Set(options.excludedProjects);
-  return {
-    targets,
-    total: taskIds.filter((id) => {
-      const { project, target } = taskGraph.tasks[id].target;
-      return targets.includes(target) && !excluded.has(project);
-    }).length,
-  };
 }

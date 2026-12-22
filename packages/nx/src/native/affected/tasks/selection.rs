@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use tracing::{debug, trace};
 
+use super::candidates::Candidates;
 use super::changed_contents::{ChangedContents, ChangedFileStatus, FileRevisions};
 use super::dependency_closure::dependency_closure;
 use super::dependent_outputs::compute_dependent_output_edges;
@@ -42,6 +43,9 @@ pub struct AffectedTasksOptions {
     /// The targets the command asked for. The graph also holds what they depend
     /// on, which carries a change but is only ever run as a dependency.
     pub targets: Vec<String>,
+    /// Whether a requested `nx:noop` task gives way to its dependencies, which
+    /// are then selected by their own inputs. Off when dependencies do not run.
+    pub expand_noops: bool,
     /// Where a field-filtered JSON input's file is read at both ends of the diff.
     /// Unset, as for `--files`, such a file counts as changed whole.
     pub revisions: Option<FileRevisions>,
@@ -61,6 +65,11 @@ pub struct AffectedTasksOptions {
 pub struct AffectedTaskSelection {
     /// Every affected task, sorted.
     pub affected: Vec<String>,
+    /// The requested tasks `affected` came from, sorted. Differs from it only
+    /// where an `nx:noop` gave way to its dependencies.
+    pub requested: Vec<String>,
+    /// How many tasks `affected` was chosen from.
+    pub candidate_count: u32,
     /// `affected` plus everything it depends on, sorted: what a run keeps.
     pub required: Vec<String>,
     /// Why the change reached each task. Only when `explain` was asked for.
@@ -178,14 +187,23 @@ pub(crate) fn compute_affected_task_selection(
         .iter()
         .map(String::as_str)
         .collect();
+    let requested: HashSet<&str> = task_graph
+        .tasks
+        .iter()
+        .filter(|(_, task)| {
+            options.targets.contains(&task.target.target)
+                && !excluded.contains(task.target.project.as_str())
+        })
+        .map(|(id, _)| id.as_str())
+        .collect();
+    let candidates = if options.expand_noops {
+        Candidates::through_noops(graph, task_graph, requested)
+    } else {
+        Candidates::as_requested(requested)
+    };
     let affected: Vec<String> = reached
         .into_iter()
-        .filter(|id| {
-            task_graph.tasks.get(id).is_some_and(|task| {
-                options.targets.contains(&task.target.target)
-                    && !excluded.contains(task.target.project.as_str())
-            })
-        })
+        .filter(|id| candidates.contains(id))
         .collect();
 
     let closure_start = Instant::now();
@@ -203,6 +221,8 @@ pub(crate) fn compute_affected_task_selection(
         closure_duration
     );
     Ok(AffectedTaskSelection {
+        requested: candidates.requested_for(&affected),
+        candidate_count: candidates.len() as u32,
         affected,
         required,
         explanation,
@@ -392,6 +412,7 @@ mod tests {
             changed_external_types: vec![],
             excluded_projects: vec![],
             targets: strings(&["build", "serve", "e2e"]),
+            expand_noops: true,
             revisions: None,
             selectively_hash_ts_config: false,
             explain: true,
@@ -1179,5 +1200,173 @@ mod tests {
         assert_eq!(e.input_matches.len(), 1);
         assert_eq!(e.task_input_matches["a:build"], vec![0]);
         assert_eq!(e.task_input_matches["b:build"], vec![0]);
+    }
+
+    // --- nx:noop tasks ----------------------------------------------------------
+
+    /// `noops` as `project:target` ids; every other target has no executor.
+    fn select_e2e(
+        noops: &[&str],
+        tg: &TaskGraph,
+        p: &HashPlans,
+        options: AffectedTasksOptions,
+    ) -> AffectedTaskSelection {
+        use crate::native::project_graph::types::Target;
+
+        let mut g = graph(&[("app", "apps/app"), ("lib", "libs/lib")]);
+        for id in noops {
+            let (project, target) = id.split_once(':').unwrap();
+            g.nodes.get_mut(project).unwrap().targets.insert(
+                target.to_string(),
+                Target {
+                    executor: Some("nx:noop".into()),
+                    ..Default::default()
+                },
+            );
+        }
+        let options = AffectedTasksOptions {
+            targets: strings(&["e2e"]),
+            ..options
+        };
+        compute_affected_task_selection(&g, p, tg, &strings(&["x.txt"]), None, &options).unwrap()
+    }
+
+    fn atomized() -> TaskGraph {
+        task_graph(
+            &[("app:e2e", &[]), ("app:e2e--a", &[]), ("app:e2e--b", &[])],
+            &[("app:e2e", &["app:e2e--a", "app:e2e--b"])],
+        )
+    }
+
+    #[test]
+    fn a_requested_noop_gives_way_to_its_affected_dependencies() {
+        let p = hash_plans(&[
+            ("app:e2e", vec![reads_x()]),
+            ("app:e2e--a", vec![reads_x()]),
+        ]);
+
+        let s = select_e2e(&["app:e2e"], &atomized(), &p, options(&[]));
+
+        assert_eq!(s.affected, strings(&["app:e2e--a"]));
+        assert_eq!(s.required, strings(&["app:e2e--a"]));
+        assert_eq!(s.requested, strings(&["app:e2e"]));
+        assert_eq!(s.candidate_count, 2);
+    }
+
+    #[test]
+    fn a_requested_noop_needs_no_inputs_of_its_own() {
+        let p = hash_plans(&[("app:e2e--b", vec![reads_x()])]);
+
+        let s = select_e2e(&["app:e2e"], &atomized(), &p, options(&[]));
+
+        assert_eq!(s.affected, strings(&["app:e2e--b"]));
+        assert_eq!(s.requested, strings(&["app:e2e"]));
+    }
+
+    #[test]
+    fn a_noop_whose_dependencies_are_unaffected_selects_nothing() {
+        let p = hash_plans(&[("app:e2e", vec![reads_x()])]);
+
+        let s = select_e2e(&["app:e2e"], &atomized(), &p, options(&[]));
+
+        assert!(s.affected.is_empty());
+        assert!(s.required.is_empty());
+        assert!(s.requested.is_empty());
+    }
+
+    #[test]
+    fn a_requested_task_that_does_work_keeps_all_its_dependencies() {
+        let p = hash_plans(&[("app:e2e", vec![reads_x()])]);
+
+        let s = select_e2e(&[], &atomized(), &p, options(&[]));
+
+        assert_eq!(s.affected, strings(&["app:e2e"]));
+        assert_eq!(
+            s.required,
+            strings(&["app:e2e", "app:e2e--a", "app:e2e--b"])
+        );
+    }
+
+    #[test]
+    fn noops_are_followed_through_noops_and_cycles() {
+        let p = hash_plans(&[("lib:e2e--a", vec![reads_x()])]);
+        let tg = task_graph(
+            &[("app:e2e", &[]), ("lib:group", &[]), ("lib:e2e--a", &[])],
+            &[
+                ("app:e2e", &["lib:group"]),
+                ("lib:group", &["lib:e2e--a", "app:e2e"]),
+            ],
+        );
+
+        let s = select_e2e(&["app:e2e", "lib:group"], &tg, &p, options(&[]));
+
+        assert_eq!(s.affected, strings(&["lib:e2e--a"]));
+        assert_eq!(s.requested, strings(&["app:e2e"]));
+    }
+
+    #[test]
+    fn a_noop_gives_way_to_its_continuous_dependencies() {
+        let p = hash_plans(&[("app:serve", vec![reads_x()])]);
+        let mut tg = task_graph(&[("app:e2e", &[]), ("app:serve", &[])], &[]);
+        tg.continuous_dependencies
+            .insert("app:e2e".into(), edges_to(&["app:serve"]));
+
+        let s = select_e2e(&["app:e2e"], &tg, &p, options(&[]));
+
+        assert_eq!(s.affected, strings(&["app:serve"]));
+    }
+
+    #[test]
+    fn a_noop_without_dependencies_is_selected_by_its_own_inputs() {
+        let p = hash_plans(&[("app:e2e", vec![reads_x()])]);
+        let tg = task_graph(&[("app:e2e", &[])], &[]);
+
+        let s = select_e2e(&["app:e2e"], &tg, &p, options(&[]));
+
+        assert_eq!(s.affected, strings(&["app:e2e"]));
+    }
+
+    #[test]
+    fn a_noop_stays_when_noops_are_not_expanded() {
+        let p = hash_plans(&[
+            ("app:e2e", vec![reads_x()]),
+            ("app:e2e--a", vec![reads_x()]),
+        ]);
+        let options = AffectedTasksOptions {
+            expand_noops: false,
+            ..options(&[])
+        };
+
+        let s = select_e2e(&["app:e2e"], &atomized(), &p, options);
+
+        assert_eq!(s.affected, strings(&["app:e2e"]));
+    }
+
+    /// A kept task that depends on a noop still orders after everything behind it.
+    #[test]
+    fn a_noop_that_a_selected_task_depends_on_still_runs() {
+        let p = hash_plans(&[("lib:e2e", vec![reads_x()])]);
+        let tg = task_graph(
+            &[("lib:e2e", &[]), ("app:e2e", &[]), ("app:e2e--a", &[])],
+            &[("lib:e2e", &["app:e2e"]), ("app:e2e", &["app:e2e--a"])],
+        );
+
+        let s = select_e2e(&["app:e2e"], &tg, &p, options(&[]));
+
+        assert_eq!(s.affected, strings(&["lib:e2e"]));
+        assert_eq!(s.required, strings(&["app:e2e", "app:e2e--a", "lib:e2e"]));
+    }
+
+    #[test]
+    fn an_excluded_noop_is_not_expanded() {
+        let p = hash_plans(&[("app:e2e--a", vec![reads_x()])]);
+        let options = AffectedTasksOptions {
+            excluded_projects: strings(&["app"]),
+            ..options(&[])
+        };
+
+        let s = select_e2e(&["app:e2e"], &atomized(), &p, options);
+
+        assert!(s.affected.is_empty());
     }
 }
