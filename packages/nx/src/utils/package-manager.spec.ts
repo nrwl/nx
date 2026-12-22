@@ -68,7 +68,6 @@ import {
   clearPackageManagerVersionCache,
   detectPackageManager,
   getPackageManagerCommand,
-  getScriptRunner,
   getPackageManagerVersion,
   getPackageWorkspaces,
   getWorkspaceRegistryUrlForDisplay,
@@ -1103,8 +1102,43 @@ describe('package-manager', () => {
       '@org:registry',
       'latest',
     ];
+    beforeEach(() => {
+      clearPackageManagerVersionCache();
+    });
+
     afterEach(() => {
       vi.restoreAllMocks();
+    });
+
+    it.each(['yarn', 'pnpm'] as const)(
+      'should check the %s version once per root',
+      (pm) => {
+        const execSync = vi
+          .spyOn(childProcess, 'execSync')
+          .mockReturnValue('10.5.0' as any);
+        vi.spyOn(fileUtils, 'readJsonFile').mockReturnValue({});
+        execSync.mockClear();
+
+        getPackageManagerCommand(pm, '/a');
+        getPackageManagerCommand(pm, '/a');
+        expect(execSync).toHaveBeenCalledTimes(1);
+
+        getPackageManagerCommand(pm, '/b');
+        expect(execSync).toHaveBeenCalledTimes(2);
+      }
+    );
+
+    it('should assume a modern package manager when its version is unknown', () => {
+      vi.spyOn(childProcess, 'execSync').mockImplementation(() => {
+        throw new Error('command not found');
+      });
+      vi.spyOn(fileUtils, 'readJsonFile').mockReturnValue({});
+
+      expect(getPackageManagerCommand('yarn')).toMatchObject({
+        preInstall: 'yarn set version latest',
+        dlx: 'yarn dlx',
+      });
+      expect(getPackageManagerCommand('pnpm').exec).toBe('pnpm exec');
     });
 
     it.each([
@@ -1114,7 +1148,6 @@ describe('package-manager', () => {
       ['bun', 'bun run build'],
     ] as const)('should run a %s script without args', (pm, expected) => {
       expect(getPackageManagerCommand(pm).run('build')).toBe(expected);
-      expect(getScriptRunner(pm).run('build')).toBe(expected);
     });
 
     it('should run a bun script without a separator when the args are empty', () => {

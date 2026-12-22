@@ -1,6 +1,6 @@
 import '../../internal-testing-utils/mock-fs';
 
-const execSync = vi.hoisted(() => vi.fn());
+const execSync = vi.hoisted(() => vi.fn(() => '10.5.0'));
 vi.mock('child_process', async (importOriginal) => ({
   ...(await importOriginal<typeof import('child_process')>()),
   execSync,
@@ -8,6 +8,7 @@ vi.mock('child_process', async (importOriginal) => ({
 
 import { join } from 'node:path';
 import { vol } from 'memfs';
+import { clearPackageManagerVersionCache } from '../../utils/package-manager';
 import { createNodeFromPackageJson, createNodes } from './create-nodes';
 import { workspaceDataDirectory } from '../../utils/cache-directory';
 import { PluginCache } from '../../utils/plugin-cache-utils';
@@ -36,12 +37,13 @@ describe('nx package.json workspaces plugin', () => {
   });
 
   it.each([
-    ['pnpm-lock.yaml', 'pnpm run build'],
-    ['yarn.lock', 'yarn build'],
-    ['bun.lock', 'bun run build'],
+    ['pnpm-lock.yaml', 'pnpm run build', 1],
+    ['yarn.lock', 'yarn build', 1],
+    ['bun.lock', 'bun run build', 0],
   ])(
-    'infers scripts without starting the package manager for %s',
-    async (lockFile, runCommand) => {
+    'infers scripts for %s with at most one version check across graph builds',
+    async (lockFile, runCommand, versionChecks) => {
+      clearPackageManagerVersionCache();
       vol.reset();
       vol.fromJSON(
         {
@@ -57,16 +59,17 @@ describe('nx package.json workspaces plugin', () => {
       );
       execSync.mockClear();
 
-      const [[, result]] = await createNodes[1](
-        ['packages/a/package.json'],
-        undefined,
-        context
-      );
-
-      expect(
-        result.projects['packages/a'].targets.build.metadata.runCommand
-      ).toBe(runCommand);
-      expect(execSync).not.toHaveBeenCalled();
+      for (let build = 0; build < 2; build++) {
+        const [[, result]] = await createNodes[1](
+          ['packages/a/package.json'],
+          undefined,
+          context
+        );
+        expect(
+          result.projects['packages/a'].targets.build.metadata.runCommand
+        ).toBe(runCommand);
+      }
+      expect(execSync).toHaveBeenCalledTimes(versionChecks);
     }
   );
 

@@ -603,7 +603,7 @@ const JS_PLUGIN = join(__dirname, '../../plugins/js');
  * The js plugin blocks its process while it resolves imports, and keeps caches
  * that only its worker's exit clears. The daemon runs the others in its own
  * process, where its PATH can lack a client's Yarn Berry bin folders, so they
- * must not run package manager commands or change process-wide state.
+ * must not depend on those folders or change process-wide state.
  */
 function isIsolatedDefaultPlugin(plugin: PluginConfiguration): boolean {
   return plugin === JS_PLUGIN;

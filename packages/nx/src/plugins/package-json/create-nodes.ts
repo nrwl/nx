@@ -17,8 +17,8 @@ import {
 } from '../../utils/package-json';
 import {
   detectPackageManager,
-  getScriptRunner,
-  ScriptRunner,
+  getPackageManagerCommand,
+  PackageManagerCommands,
 } from '../../utils/package-manager';
 import { joinPathFragments } from '../../utils/path';
 import { nxVersion } from '../../utils/versions';
@@ -57,8 +57,9 @@ export const createNodes: CreateNodes = [
       return projectJsonRoots.has(dirname(packageJsonPath));
     };
 
-    const packageManagerCommand = getScriptRunner(
-      detectPackageManager(context.workspaceRoot)
+    const packageManagerCommand = getPackageManagerCommand(
+      detectPackageManager(context.workspaceRoot),
+      context.workspaceRoot
     );
 
     return createNodesFromFiles(
@@ -180,7 +181,7 @@ export function createNodeFromPackageJson(
   workspaceRoot: string,
   cache: PackageJsonConfigurationCache | undefined,
   isInPackageManagerWorkspaces: boolean,
-  packageManagerCommand: ScriptRunner,
+  packageManagerCommand: PackageManagerCommands,
   nxJson?: NxJsonConfiguration
 ) {
   const json: PackageJson = readJsonFile(join(workspaceRoot, pkgJsonPath));
@@ -230,7 +231,7 @@ export function buildProjectConfigurationFromPackageJson(
   packageJsonPath: string,
   nxJson: NxJsonConfiguration,
   isInPackageManagerWorkspaces: boolean,
-  packageManagerCommand: ScriptRunner
+  packageManagerCommand: PackageManagerCommands
 ): ProjectConfiguration & { name: string } {
   const normalizedPath = packageJsonPath.split('\\').join('/');
   const projectRoot = dirname(normalizedPath);

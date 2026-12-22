@@ -12,7 +12,7 @@ import { readJsonFile } from '../src/utils/fileutils';
 import { PluginCache } from '../src/utils/plugin-cache-utils';
 import {
   detectPackageManager,
-  getScriptRunner,
+  getPackageManagerCommand,
 } from '../src/utils/package-manager';
 
 export type PackageJsonConfigurationCache = PluginCache<ProjectConfiguration>;
@@ -45,8 +45,9 @@ const plugin: NxPlugin = {
       const isInPackageJsonWorkspaces =
         buildPackageJsonWorkspacesMatcher(patterns);
 
-      const packageManagerCommand = getScriptRunner(
-        detectPackageManager(context.workspaceRoot)
+      const packageManagerCommand = getPackageManagerCommand(
+        detectPackageManager(context.workspaceRoot),
+        context.workspaceRoot
       );
 
       const result = createNodesFromFiles(

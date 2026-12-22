@@ -269,25 +269,6 @@ function publishCommandFromArgv({
   return [command, ...args].map(quoteShellArg).join(' ');
 }
 
-const runCommands: Record<PackageManager, PackageManagerCommands['run']> = {
-  yarn: (script, args) => `yarn ${script}${args ? ` ${args}` : ''}`,
-  pnpm: (script, args) => `pnpm run ${script}${args ? ` ${args}` : ''}`,
-  npm: (script, args) => `npm run ${script}${args ? ' -- ' + args : ''}`,
-  bun: (script, args) => `bun run ${script}${args ? ` -- ${args}` : ''}`,
-};
-
-export interface ScriptRunner {
-  run: (script: string) => string;
-}
-
-/**
- * `getPackageManagerCommand` can start a process to read the package manager's
- * version. Running a script without args never depends on it.
- */
-export function getScriptRunner(packageManager: PackageManager): ScriptRunner {
-  return { run: (script) => runCommands[packageManager](script) };
-}
-
 /**
  * Returns commands for the package manager used in the workspace.
  * By default, the package manager is derived based on the lock file,
@@ -310,7 +291,8 @@ export function getPackageManagerCommand(
     yarn: () => {
       let yarnVersion: string, useBerry: boolean;
       try {
-        yarnVersion = getPackageManagerVersion('yarn', root);
+        // An unknown version is invalid semver, so `gte` throws.
+        yarnVersion = getPackageManagerVersionSafe('yarn', root) ?? '';
         useBerry = gte(yarnVersion, '2.0.0');
       } catch {
         yarnVersion = 'latest';
@@ -348,7 +330,8 @@ export function getPackageManagerCommand(
         rm: 'yarn remove',
         exec: 'yarn',
         dlx: useBerry ? 'yarn dlx' : 'npx',
-        run: runCommands.yarn,
+        run: (script: string, args?: string) =>
+          `yarn ${script}${args ? ` ${args}` : ''}`,
         list: useBerry ? 'yarn info --name-only' : 'yarn list',
         why: 'yarn why',
         getRegistryUrl: useBerry
@@ -365,7 +348,8 @@ export function getPackageManagerCommand(
         configForm: boolean,
         scopedForm: boolean;
       try {
-        const pnpmVersion = getPackageManagerVersion('pnpm', root);
+        // An unknown version is invalid semver, so `gte` throws.
+        const pnpmVersion = getPackageManagerVersionSafe('pnpm', root) ?? '';
         modernPnpm = gte(pnpmVersion, '6.13.0');
         includeDoubleDashBeforeArgs = lt(pnpmVersion, '7.0.0');
         configForm = gte(pnpmVersion, '11.0.0');
@@ -426,10 +410,13 @@ export function getPackageManagerCommand(
         exec: modernPnpm ? 'pnpm exec' : 'pnpx',
         dlx: modernPnpm ? 'pnpm dlx' : 'pnpx',
         run: (script: string, args?: string) =>
-          runCommands.pnpm(
-            script,
-            args && includeDoubleDashBeforeArgs ? `-- ${args}` : args
-          ),
+          `pnpm run ${script}${
+            args
+              ? includeDoubleDashBeforeArgs
+                ? ' -- ' + args
+                : ` ${args}`
+              : ''
+          }`,
         list: 'pnpm ls --depth 100',
         why: 'pnpm why',
         getRegistryUrl: 'pnpm config get registry',
@@ -464,7 +451,8 @@ export function getPackageManagerCommand(
         rm: 'npm rm',
         exec: 'npx',
         dlx: 'npx',
-        run: runCommands.npm,
+        run: (script: string, args?: string) =>
+          `npm run ${script}${args ? ' -- ' + args : ''}`,
         list: 'npm ls',
         why: 'npm explain',
         getRegistryUrl: 'npm config get registry',
@@ -499,7 +487,8 @@ export function getPackageManagerCommand(
         rm: 'bun rm',
         exec: 'bun',
         dlx: 'bunx',
-        run: runCommands.bun,
+        run: (script: string, args?: string) =>
+          `bun run ${script}${args ? ` -- ${args}` : ''}`,
         list: 'bun pm ls',
         why: 'bun why',
         // Unlike npm, bun publish does not support a custom registryConfigKey option
@@ -1401,12 +1390,13 @@ export async function packageRegistryPack(
   }
 }
 
-// The version probe shells out when the packageManager field is absent, and
-// packageRegistryView/packageRegistryPack run in tight resolution loops.
+// The version probe shells out when the packageManager field is absent.
+// packageRegistryView/packageRegistryPack run in tight resolution loops, and
+// the daemon calls getPackageManagerCommand on every graph build.
 const packageManagerVersionCache = new Map<string, string | null>();
 /**
  * A null version is tolerated per package manager: pnpm and yarn skip bridging,
- * bun assumes a current version.
+ * bun assumes a current version. getPackageManagerCommand has its own defaults.
  */
 function getPackageManagerVersionSafe(
   packageManager: PackageManager,
