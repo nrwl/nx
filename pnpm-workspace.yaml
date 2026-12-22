@@ -15,6 +15,7 @@ packages:
 # preinstall/postinstall included - when it thinks node_modules drifted. Nx runs
 # script targets through `pnpm run`, so that lands inside unrelated tasks.
 verifyDepsBeforeRun: warn
+virtualStoreType: global
 minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
   - 'nx'
