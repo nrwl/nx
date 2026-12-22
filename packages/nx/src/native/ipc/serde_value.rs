@@ -8,7 +8,7 @@ use std::fmt;
 
 use super::decode::Sink;
 use super::js::SinkSerializer;
-use super::value::DaemonValue;
+use super::value::{DaemonValue, bigint_bytes};
 
 #[derive(Debug)]
 pub struct ValueError(String);
@@ -107,13 +107,9 @@ impl<'de> de::Deserializer<'de> for ValueDeserializer<'de> {
                     visitor.visit_f64(*n)
                 }
             }
-            DaemonValue::BigInt { negative, words } => match (negative, words.as_slice()) {
-                (false, [word]) => visitor.visit_u64(*word),
-                (true, [word]) if *word <= i64::MAX as u64 + 1 => {
-                    visitor.visit_i64((*word as i64).wrapping_neg())
-                }
-                _ => Err(ValueError("a BigInt does not fit in 64 bits".into())),
-            },
+            DaemonValue::BigInt { negative, words } => visitor.visit_newtype_struct(
+                de::value::BytesDeserializer::new(&bigint_bytes(*negative, words)),
+            ),
             DaemonValue::String(s) => visitor.visit_borrowed_str(s),
             DaemonValue::Array(items) => visitor.visit_seq(de::value::SeqDeserializer::new(
                 items.iter().map(ValueDeserializer),
