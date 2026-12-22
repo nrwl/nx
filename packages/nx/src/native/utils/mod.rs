@@ -13,7 +13,7 @@ pub mod time;
 pub use find_matching_projects::*;
 pub use get_mod_time::*;
 #[cfg(target_arch = "wasm32")]
-pub use host::process_is_alive;
+pub use host::{host_name, process_is_alive};
 pub use host::{os_temp_dir, process_id};
 pub use normalize_trait::Normalize;
 

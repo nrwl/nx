@@ -8,6 +8,8 @@ static PROCESS_ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
 #[cfg(target_arch = "wasm32")]
 static TEMP_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 #[cfg(target_arch = "wasm32")]
+static HOST_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+#[cfg(target_arch = "wasm32")]
 thread_local! {
     /// Node's check for whether a pid is running. A JS function can only be
     /// called on the thread that loaded the binding. Never dropped, since a
@@ -36,10 +38,11 @@ fn read_host(env: &napi::Env) -> napi::Result<()> {
     let _ = PROCESS_ID.set(process.get_named_property("pid")?);
     let get_builtin_module: Function<&str, Object> =
         process.get_named_property("getBuiltinModule")?;
-    let tmpdir: Function<(), String> = get_builtin_module
-        .call("os")?
-        .get_named_property("tmpdir")?;
+    let os = get_builtin_module.call("os")?;
+    let tmpdir: Function<(), String> = os.get_named_property("tmpdir")?;
     let _ = TEMP_DIR.set(PathBuf::from(tmpdir.call(())?));
+    let hostname: Function<(), String> = os.get_named_property("hostname")?;
+    let _ = HOST_NAME.set(hostname.call(())?);
     // EPERM means the process exists but belongs to another user.
     let is_process_alive: Function<u32, bool> = env.run_script(
         "(pid) => { try { return process.kill(pid, 0) } catch (e) { return e.code === 'EPERM' } }",
@@ -73,6 +76,12 @@ pub fn process_is_alive(pid: u32) -> Option<bool> {
         let env = napi::Env::from_raw(*env);
         is_process_alive.borrow_back(&env).ok()?.call(pid).ok()
     })
+}
+
+/// Node's `os.hostname()`, which WASI can't ask for.
+#[cfg(target_arch = "wasm32")]
+pub fn host_name() -> Option<&'static str> {
+    HOST_NAME.get().map(String::as_str)
 }
 
 /// The OS temp directory. On WASM, Node's `os.tmpdir()`, or else `$TMPDIR`,
