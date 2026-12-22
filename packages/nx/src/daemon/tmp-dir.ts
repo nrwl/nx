@@ -11,8 +11,14 @@
  * Daemon logs are not here — they live in the workspace data dir alongside the
  * `disabled` marker, which is why that path survives a socket-root change.
  */
-import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'path';
+import {
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { basename, dirname, join, relative, sep } from 'path';
 import { workspaceDataDirectory } from '../utils/cache-directory';
 import {
   IS_WASM,
@@ -22,12 +28,18 @@ import {
   resolvePluginSocketPath,
   type SocketDirDetails,
 } from '../native';
-import { NX_HOME_TMP_DIR, NX_TMP_DIR } from '../utils/nx-tmp-dir';
+import {
+  homeDirIsDistinctFromSharedTmp,
+  NX_HOME_TMP_DIR,
+  NX_TMP_DIR,
+} from '../utils/nx-tmp-dir';
 import { isSandbox } from '../utils/is-sandbox';
 import {
   describeRefusal,
   ensureOwnedPrivateDir,
   ensureSafeAncestry,
+  ensureSafeSharedRoot,
+  type GuardResult,
 } from '../utils/owned-private-dir';
 import { workspaceRoot } from '../utils/workspace-root';
 
@@ -329,55 +341,125 @@ function adoptWorkerSocket(
 }
 
 /**
- * WASI reports no file owner or mode, so the WASM binding's own directory
- * checks always pass. Node can see both.
+ * WASI reports no file owner or mode, so the WASM binding's own checks of them
+ * always pass. Node can see both. Falls back in the order that
+ * `native/utils/socket_path.rs` does.
  */
 function lockDownSocketDir(details: SocketDirDetails): SocketDirDetails {
   if (details.invalidReason) {
     return details;
   }
-  const refusal = refusalOf(details.dir);
-  if (!refusal) {
-    return details;
+
+  const refusals: string[] = [];
+  const isUsable = (...guards: Guard[]) => {
+    const refusal = firstRefusal(guards);
+    if (refusal) {
+      refusals.push(refusal);
+    }
+    return !refusal;
+  };
+  const moveTo = (dir: string, why: Partial<SocketDirDetails>) => {
+    const path = join(dir, basename(details.path));
+    return {
+      path,
+      dir,
+      // The same limit as MAX_SOCKET_PATH in native/utils/socket_path.rs.
+      tooLong: Buffer.byteLength(path) > 95,
+      usedWorkspaceFallback: false,
+      remedies: [],
+      ...why,
+    };
+  };
+
+  const configured = !!(
+    process.env.NX_SOCKET_DIR || process.env.NX_DAEMON_SOCKET_DIR
+  );
+  if (!details.usedWorkspaceFallback) {
+    const guards = configured
+      ? configuredDirGuards(details.dir)
+      : sharedTmpGuards(details.dir);
+    if (isUsable(...guards)) {
+      return details;
+    }
+
+    if (!configured && NX_HOME_TMP_DIR && homeDirIsDistinctFromSharedTmp()) {
+      const dir = join(NX_HOME_TMP_DIR, 'sockets', basename(details.dir));
+      if (isUsable(...homeGuards(dirname(NX_HOME_TMP_DIR), dir))) {
+        return moveTo(dir, {
+          demotedFrom: details.dir,
+          refusalDetails: refusals[0],
+        });
+      }
+    }
   }
 
-  const dir = NX_HOME_TMP_DIR && join(NX_HOME_TMP_DIR, 'sockets');
-  const homeRefusal = dir ? refusalOf(dir) : 'There is no home directory.';
-  if (!dir || homeRefusal) {
+  const workspaceDir = details.usedWorkspaceFallback
+    ? details.dir
+    : DAEMON_DIR_FOR_CURRENT_WORKSPACE;
+  if (!isUsable(...workspaceGuards(workspaceDir))) {
     throw new Error(
       [
         'Nx could not find a socket directory that other users cannot write to.',
-        refusal,
-        homeRefusal,
+        ...refusals,
         'Set NX_SOCKET_DIR to a directory that only your user can access.',
       ].join('\n')
     );
   }
-
-  const path = join(dir, basename(details.path));
-  const configured =
-    process.env.NX_SOCKET_DIR || process.env.NX_DAEMON_SOCKET_DIR;
-  return {
-    path,
-    dir,
-    // The same limit as MAX_SOCKET_PATH in native/utils/socket_path.rs.
-    tooLong: Buffer.byteLength(path) > 95,
-    usedWorkspaceFallback: false,
-    remedies: [],
+  if (details.usedWorkspaceFallback) {
+    return details;
+  }
+  return moveTo(workspaceDir, {
+    usedWorkspaceFallback: true,
     ...(configured
-      ? { refusedConfiguredDir: details.dir, refusalError: refusal }
-      : { demotedFrom: details.dir, refusalDetails: refusal }),
-  };
+      ? { refusedConfiguredDir: details.dir, refusalError: refusals[0] }
+      : { attemptedDir: details.dir, refusalDetails: refusals.join('; ') }),
+  });
 }
 
-/** Why `dir` cannot hold sockets, or `undefined` once it is locked down. */
-function refusalOf(dir: string): string | undefined {
-  const ancestry = ensureSafeAncestry(dirname(dir));
-  const verdict =
-    ancestry.status === 'refused' ? ancestry : ensureOwnedPrivateDir(dir);
-  return verdict.status === 'refused'
-    ? describeRefusal(verdict.refusal)
-    : undefined;
+type Guard = () => GuardResult<string>;
+
+function firstRefusal(guards: Guard[]): string | undefined {
+  for (const guard of guards) {
+    const verdict = guard();
+    if (verdict.status === 'refused') {
+      return describeRefusal(verdict.refusal);
+    }
+  }
+  return undefined;
+}
+
+const configuredDirGuards = (dir: string): Guard[] => [
+  () => ensureSafeAncestry(dirname(dir)),
+  () => ensureOwnedPrivateDir(dir),
+];
+
+const sharedTmpGuards = (dir: string): Guard[] => [
+  () => ensureSafeAncestry(dirname(NX_TMP_DIR)),
+  () => ensureSafeSharedRoot(NX_TMP_DIR),
+  ...privateLevels(NX_TMP_DIR, dir),
+];
+
+const homeGuards = (home: string, dir: string): Guard[] => [
+  () => ensureSafeAncestry(home),
+  ...privateLevels(home, dir),
+];
+
+/** The levels of a checkout are the user's to arrange, so only `dir` is judged. */
+function workspaceGuards(dir: string): Guard[] {
+  const parent = dirname(dir);
+  if (relative(workspaceRoot, parent).split(sep)[0] === '..') {
+    return configuredDirGuards(dir);
+  }
+  mkdirSync(parent, { recursive: true });
+  return [() => ensureOwnedPrivateDir(dir)];
+}
+
+/** One guard for each directory below `root`, down to `dir`. */
+function privateLevels(root: string, dir: string): Guard[] {
+  const names = relative(root, dir).split(sep);
+  return names.map(
+    (_, i) => () => ensureOwnedPrivateDir(join(root, ...names.slice(0, i + 1)))
+  );
 }
 
 /**

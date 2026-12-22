@@ -1,22 +1,25 @@
-import {
-  chmodSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  statSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Mock } from 'vitest';
-import { resolvePluginSocketPath } from '../native';
+import { resolvePluginSocketPath, type SocketDirDetails } from '../native';
 import {
   getForkedProcessSocketPath,
   getPluginSocketPath,
   resetSocketDirWarningsForTesting,
 } from './tmp-dir';
 
-const { homeDir } = vi.hoisted(() => ({ homeDir: { current: '' } }));
+const { root, dirs } = vi.hoisted(() => {
+  const fs = require('node:fs') as typeof import('node:fs');
+  const os = require('node:os') as typeof import('node:os');
+  const root = fs.mkdtempSync(`${fs.realpathSync(os.tmpdir())}/nx-s-`);
+  return {
+    root,
+    dirs: {
+      shared: `${root}/t`,
+      home: undefined as string | undefined,
+      workspaceData: `${root}/w/d`,
+    },
+  };
+});
 
 vi.mock('../native', async () => ({
   ...(await vi.importActual('../native')),
@@ -26,33 +29,46 @@ vi.mock('../native', async () => ({
 
 vi.mock('../utils/nx-tmp-dir', async () => ({
   ...(await vi.importActual('../utils/nx-tmp-dir')),
+  NX_TMP_DIR: dirs.shared,
   get NX_HOME_TMP_DIR() {
-    return homeDir.current;
+    return dirs.home;
   },
+  homeDirIsDistinctFromSharedTmp: () => !!dirs.home,
+}));
+
+vi.mock('../utils/cache-directory', async () => ({
+  ...(await vi.importActual('../utils/cache-directory')),
+  workspaceDataDirectory: dirs.workspaceData,
+}));
+
+vi.mock('../utils/workspace-root', async () => ({
+  ...(await vi.importActual('../utils/workspace-root')),
+  workspaceRoot: `${root}/w`,
 }));
 
 const onPlatform = (platform: NodeJS.Platform) =>
   vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
 
 describe('worker sockets on the WASM binding', () => {
-  let root: string;
-
-  const stage = (dir: string) => {
+  const stage = (dir: string, details: Partial<SocketDirDetails> = {}) => {
     mkdirSync(dir, { recursive: true });
-    (resolvePluginSocketPath as Mock).mockReturnValue({
+    vi.mocked(resolvePluginSocketPath).mockReturnValue({
       path: join(dir, 'p1.sock'),
       dir,
       tooLong: false,
       usedWorkspaceFallback: false,
       remedies: [],
+      ...details,
     });
   };
+
+  const modeOf = (dir: string) => statSync(dir).mode & 0o777;
 
   beforeEach(() => {
     vi.stubEnv('NX_SOCKET_DIR', undefined);
     vi.stubEnv('NX_DAEMON_SOCKET_DIR', undefined);
-    root = mkdtempSync(join(realpathSync(tmpdir()), 'nx-s-'));
-    homeDir.current = join(root, 'home');
+    mkdirSync(root, { recursive: true });
+    dirs.home = join(root, 'h');
   });
 
   afterEach(() => {
@@ -70,59 +86,82 @@ describe('worker sockets on the WASM binding', () => {
     expect(resolvePluginSocketPath).not.toHaveBeenCalled();
   });
 
-  it.skipIf(process.platform === 'win32')(
-    'should lock the resolved directory down to its owner',
-    () => {
-      const dir = join(root, 'sockets');
+  describe.skipIf(process.platform === 'win32')('outside Windows', () => {
+    it('should lock every level below the shared directory down to its owner', () => {
+      const user = join(dirs.shared, 'me');
+      const sockets = join(user, 'sockets');
+      const dir = join(sockets, 'hash');
       stage(dir);
-      chmodSync(dir, 0o755);
+      [user, sockets, dir].forEach((level) => chmodSync(level, 0o775));
 
       expect(getPluginSocketPath('1')).toBe(join(dir, 'p1.sock'));
-      expect(statSync(dir).mode & 0o777).toBe(0o700);
-    }
-  );
+      expect([user, sockets, dir].map(modeOf)).toEqual([0o700, 0o700, 0o700]);
+    });
 
-  it.skipIf(process.platform === 'win32')(
-    'should move to the home directory when other users can replace the resolved one',
-    () => {
-      const shared = join(root, 'shared');
-      stage(join(shared, 'sockets'));
-      chmodSync(shared, 0o777);
+    it('should move to the home directory when other users can write to the shared one', () => {
+      stage(join(dirs.shared, 'me', 'sockets', 'hash'));
+      chmodSync(dirs.shared, 0o777);
+      mkdirSync(dirs.home);
+      chmodSync(dirs.home, 0o775);
+
+      const sockets = join(dirs.home, 'sockets');
+      expect(getPluginSocketPath('1')).toBe(join(sockets, 'hash', 'p1.sock'));
+      expect([dirs.home, sockets, join(sockets, 'hash')].map(modeOf)).toEqual([
+        0o700, 0o700, 0o700,
+      ]);
+    });
+
+    it('should move to the workspace when there is no home directory', () => {
+      stage(join(dirs.shared, 'me', 'sockets', 'hash'));
+      chmodSync(dirs.shared, 0o777);
+      dirs.home = undefined;
 
       expect(getPluginSocketPath('1')).toBe(
-        join(homeDir.current, 'sockets', 'p1.sock')
+        join(dirs.workspaceData, 'd', 'p1.sock')
       );
-      expect(statSync(join(homeDir.current, 'sockets')).mode & 0o777).toBe(
-        0o700
-      );
-    }
-  );
+    });
 
-  it.skipIf(process.platform === 'win32')(
-    'should warn when it moves out of a configured directory',
-    () => {
-      const shared = join(root, 'shared');
-      const configured = join(shared, 'sockets');
+    it('should warn and move to the workspace when it refuses a configured directory', () => {
+      const open = join(root, 'open');
+      const configured = join(open, 'sockets');
       stage(configured);
-      chmodSync(shared, 0o777);
+      chmodSync(open, 0o777);
       vi.stubEnv('NX_SOCKET_DIR', configured);
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-      getPluginSocketPath('1');
-
+      expect(getPluginSocketPath('1')).toBe(
+        join(dirs.workspaceData, 'd', 'p1.sock')
+      );
       expect(warn).toHaveBeenCalledWith(expect.stringContaining(configured));
-    }
-  );
+    });
 
-  it.skipIf(process.platform === 'win32')(
-    'should refuse to run a worker when no directory is safe',
-    () => {
-      const shared = join(root, 'shared');
-      stage(join(shared, 'sockets'));
-      chmodSync(shared, 0o777);
-      homeDir.current = join(shared, 'home');
+    it('should keep the workspace fallback of a checkout other users can write to', () => {
+      const dir = join(dirs.workspaceData, 'd');
+      stage(dir, {
+        usedWorkspaceFallback: true,
+        refusedConfiguredDir: '/dev/null/x',
+        refusalError: 'the original reason',
+      });
+      chmodSync(join(root, 'w'), 0o777);
+      dirs.home = undefined;
+      vi.stubEnv('NX_SOCKET_DIR', '/dev/null/x');
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      expect(getPluginSocketPath('1')).toBe(join(dir, 'p1.sock'));
+      expect(modeOf(dir)).toBe(0o700);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('/dev/null/x: the original reason')
+      );
+    });
+
+    it('should refuse to run a worker when no directory is safe', () => {
+      stage(join(dirs.shared, 'me', 'sockets', 'hash'));
+      chmodSync(dirs.shared, 0o777);
+      dirs.home = undefined;
+      mkdirSync(dirs.workspaceData, { recursive: true });
+      writeFileSync(join(dirs.workspaceData, 'd'), '');
 
       expect(() => getPluginSocketPath('1')).toThrow(/NX_SOCKET_DIR/);
-    }
-  );
+    });
+  });
 });
