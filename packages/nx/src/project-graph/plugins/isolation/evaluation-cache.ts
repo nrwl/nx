@@ -633,7 +633,8 @@ function identityOf(
   return [
     nxVersion,
     process.platform,
-    portable(name),
+    // A plugin module can export a name of any type.
+    portable(String(name)),
     String(index ?? ''),
     JSON.stringify([
       config?.plugin && portable(config.plugin),
