@@ -6,9 +6,12 @@
 //! `$NX_SOCKET_DIR`, then `/tmp/.nx/<uid>/sockets`, then `~/.nx/sockets`, then
 //! the workspace data dir. Each tier establishes its own containment before it
 //! can be used, so the winning root is chosen at runtime and a second
-//! derivation cannot track it — which is why this module is the only place that
-//! answers the question, and `daemon/tmp-dir.ts` calls in rather than
-//! recomputing.
+//! derivation cannot track it — which is why this module answers the question,
+//! and `daemon/tmp-dir.ts` calls in rather than recomputing.
+//!
+//! The WASM binding is the exception, since WASI hides the host OS and who owns
+//! a file. There `tmp-dir.ts` names the Windows pipes of workers and re-checks
+//! their directories against the same tiers, so change both together.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;

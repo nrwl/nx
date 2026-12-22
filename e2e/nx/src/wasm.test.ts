@@ -207,11 +207,16 @@ module.exports = {
       JSON.stringify({ ...nxJson, plugins: ['./tools/plugin.js'] })
     );
 
-    const { tags } = JSON.parse(
-      runOnWasm('show project probe --json', { NX_ISOLATE_PLUGINS: undefined })
-    );
-    updateFile('nx.json', JSON.stringify(nxJson));
+    let output: string;
+    try {
+      output = runOnWasm('show project probe --json', {
+        NX_ISOLATE_PLUGINS: undefined,
+      });
+    } finally {
+      updateFile('nx.json', JSON.stringify(nxJson));
+    }
 
+    const { tags } = JSON.parse(output);
     expect(tags).toEqual(['worker:true', 'wasm:true']);
   });
 
