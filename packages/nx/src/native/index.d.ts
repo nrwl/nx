@@ -669,7 +669,8 @@ export declare class WorkspaceContext {
    * Recover from dropped watch events: re-walk, and report what changed
    * against the files this context was holding. The fresh files are
    * adopted, so the caller only has to feed the returned changes through
-   * its normal recomputation path; `onChanges` does not see them.
+   * its normal recomputation path. `onChanges` gets them with its next
+   * batch, unless `takeAppliedChanges` takes them first.
    */
   rescanAndDiff(): ChangeBatch
   /**

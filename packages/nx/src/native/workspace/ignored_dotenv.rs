@@ -54,8 +54,13 @@ pub(super) fn hash_dotenv_file(path: &Path) -> Option<String> {
 }
 
 /// The dotenv files in every directory that holds one of `files`, less
-/// `files` themselves, with their hashes.
-pub(super) fn find_ignored_dotenv_files(workspace_root: &Path, files: &Files) -> Files {
+/// `files` themselves, with their hashes. The watch also reports dotenv files
+/// this does not search for, so those of `known` still on disk are kept.
+pub(super) fn find_ignored_dotenv_files(
+    workspace_root: &Path,
+    files: &Files,
+    known: Vec<PathBuf>,
+) -> Files {
     let mut dirs = HashSet::from([Path::new("")]);
     for path in files.keys() {
         for dir in path.ancestors().skip(1) {
@@ -64,8 +69,13 @@ pub(super) fn find_ignored_dotenv_files(workspace_root: &Path, files: &Files) ->
             }
         }
     }
-    dirs.into_par_iter()
+    let paths: HashSet<PathBuf> = dirs
+        .into_par_iter()
         .flat_map_iter(|dir| dotenv_files_in(workspace_root, dir))
+        .chain(known)
+        .collect();
+    paths
+        .into_par_iter()
         .filter(|path| !files.contains_key(path))
         .filter_map(|path| {
             let hash = hash_dotenv_file(&workspace_root.join(&path))?;
@@ -155,7 +165,7 @@ mod tests {
             .map(|path| (PathBuf::from(path), String::new()))
             .collect();
 
-        let found = find_ignored_dotenv_files(temp.path(), &files);
+        let found = find_ignored_dotenv_files(temp.path(), &files, vec![]);
 
         let expected: Vec<PathBuf> = [
             ".env",
@@ -201,7 +211,7 @@ mod tests {
 
         let (sender, receiver) = std::sync::mpsc::channel();
         let root = temp.path().to_owned();
-        std::thread::spawn(move || sender.send(find_ignored_dotenv_files(&root, &files)));
+        std::thread::spawn(move || sender.send(find_ignored_dotenv_files(&root, &files, vec![])));
         let found = receiver
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("the scan should not wait for a writer");

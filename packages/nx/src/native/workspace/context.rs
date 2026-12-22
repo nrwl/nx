@@ -732,8 +732,8 @@ impl FileState {
     /// during the walk applied on top. A queued change that needs a walk walks
     /// again: the events a rescan stands for may have been lost after the walk
     /// passed their directories, and the walk may have read an ignore file
-    /// before its edit. Wakes every waiting reader once current, then reports
-    /// the gitignored dotenv files it found changed as watch events.
+    /// before its edit. Once current, reports the gitignored dotenv files it
+    /// found changed as watch events, then wakes every waiting reader.
     fn finish_walk(
         &self,
         workspace_root: &Path,
@@ -773,7 +773,11 @@ impl FileState {
                 ignored.reseed(workspace_root);
             }
             let dotenv = if self.watching() {
-                find_ignored_dotenv_files(workspace_root, &fresh.files)
+                let known: Vec<PathBuf> = {
+                    let state = lock.lock().expect("Should be able to lock files");
+                    state.dotenv.keys().cloned().collect()
+                };
+                find_ignored_dotenv_files(workspace_root, &fresh.files, known)
             } else {
                 Files::new()
             };
@@ -1896,7 +1900,8 @@ impl WorkspaceContext {
     /// Recover from dropped watch events: re-walk, and report what changed
     /// against the files this context was holding. The fresh files are
     /// adopted, so the caller only has to feed the returned changes through
-    /// its normal recomputation path; `onChanges` does not see them.
+    /// its normal recomputation path. `onChanges` gets them with its next
+    /// batch, unless `takeAppliedChanges` takes them first.
     #[napi]
     pub fn rescan_and_diff(&self) -> ChangeBatch {
         self.files.ingest(
@@ -3771,6 +3776,13 @@ mod tests {
         }));
         let write = |path: &str, content: &str| temp.child(path).write_str(content).unwrap();
 
+        // Deeper than a walk searches, so only the watch's report finds them.
+        let deep = |name: &str| format!("libs/foo/.next/standalone/libs/foo/.env{name}");
+        for name in ["", ".edited", ".deleted"] {
+            write(&deep(name), "1");
+            ctx.incremental_update(vec![deep(name)], vec![]);
+        }
+
         write("dist/out.js", "1");
         write("libs/foo/.env.same", "1");
         assert!(ctx.rescan_and_diff().is_empty());
@@ -3784,6 +3796,8 @@ mod tests {
         write("libs/foo/.env.ci/smoke", "1");
         write("libs/foo/.ci/smoke.env", "1");
         std::fs::remove_file(temp.child("libs/foo/.env.deleted").path()).unwrap();
+        write(&deep(".edited"), "2");
+        std::fs::remove_file(temp.child(deep(".deleted")).path()).unwrap();
 
         assert!(ctx.rescan_and_diff().is_empty(), "none join the files");
         let expected = [
@@ -3792,10 +3806,37 @@ mod tests {
             "delete libs/foo/.env.deleted",
             "update libs/foo/.env.edited",
             "update libs/foo/.env.reverted",
+            "delete libs/foo/.next/standalone/libs/foo/.env.deleted",
+            "update libs/foo/.next/standalone/libs/foo/.env.edited",
         ];
         assert_eq!(*seen.lock(), expected);
 
         ctx.rescan_and_diff();
         assert_eq!(seen.lock().len(), expected.len(), "reported once");
+    }
+
+    // Reading the pipe would block for good, so this runs on its own thread.
+    #[cfg(unix)]
+    #[test]
+    fn a_reported_dotenv_pipe_is_not_read() {
+        use nix::sys::stat::Mode;
+
+        let temp = workspace_with(&["libs/foo/a.ts"]);
+        temp.child(".gitignore").write_str(".env*\n").unwrap();
+        let cache = TempDir::new().unwrap();
+        let ctx = watching_context(&temp, &cache);
+        ctx.all_file_data();
+        *ctx.watch.lock() = None;
+        let pipe = "libs/foo/.env.local";
+        nix::unistd::mkfifo(temp.child(pipe).path(), Mode::S_IRUSR | Mode::S_IWUSR).unwrap();
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            sender.send(ctx.incremental_update(vec![pipe.into()], vec![]).is_empty())
+        });
+        let unchanged = receiver
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the update should not wait for a writer");
+        assert!(unchanged);
     }
 }
