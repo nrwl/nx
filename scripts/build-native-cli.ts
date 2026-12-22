@@ -1,10 +1,9 @@
-//@ts-check
 // Builds the `nx` binary (packages/nx/cli) and copies it beside the napi
 // binding, where the native daemon client looks for it.
-const { spawnSync } = require('child_process');
-const { copyFileSync, chmodSync } = require('fs');
-const { join } = require('path');
-const { parseArgs } = require('util');
+import { spawnSync } from 'node:child_process';
+import { chmodSync, copyFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
 
 const { values } = parseArgs({
   options: { debug: { type: 'boolean' }, target: { type: 'string' } },
