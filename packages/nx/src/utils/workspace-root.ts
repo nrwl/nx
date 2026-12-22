@@ -1,3 +1,4 @@
+// `packages/nx/cli/src/local_nx.rs` follows the same rules.
 import * as path from 'path';
 import { fileExists } from './fileutils';
 import { isTrustedAncestorEntry } from './owned-private-dir';
