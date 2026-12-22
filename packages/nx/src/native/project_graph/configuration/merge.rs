@@ -54,6 +54,7 @@ impl From<&TargetMergingError> for MergeCause {
             TargetMergingError::ExecutorAndCommand(_)
             | TargetMergingError::MisplacedWorkspaceRoot(_) => ("Error", true),
             TargetMergingError::TypeError(_) => ("TypeError", false),
+            TargetMergingError::InvalidReadyWhen(_) => ("Error", false),
         };
         Self {
             name: name.into(),

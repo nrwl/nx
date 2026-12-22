@@ -404,18 +404,29 @@ pub struct TargetUltracacheSettings {
     pub rest: IndexMap<String, DaemonValue>,
 }
 
+/// A `readyWhen` object with `"...": true`, in authored key order. A key's
+/// position relative to `"..."` decides which side of a merge wins it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct ReadyWhenSpread(pub IndexMap<String, DaemonValue>);
+
+impl<'de> Deserialize<'de> for ReadyWhenSpread {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let object = IndexMap::<String, DaemonValue>::deserialize(deserializer)?;
+        match object.get(Spread::KEY) {
+            Some(DaemonValue::Bool(true)) => Ok(Self(object)),
+            _ => Err(serde::de::Error::custom(r#"expected "...": true"#)),
+        }
+    }
+}
+
 /// `ReadyWhen` in config/workspace-json-project-json.ts, with `ReadyWhenOptions` inlined.
 #[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
 pub enum ReadyWhen {
     /// Merges with the inherited check, so what it sets can be any part of one.
-    Spread {
-        #[serde(rename = "...")]
-        spread: True,
-        #[serde(flatten)]
-        rest: IndexMap<String, DaemonValue>,
-    },
+    Spread(ReadyWhenSpread),
     Url {
         url: String,
         timeout: Option<f64>,
@@ -838,5 +849,8 @@ mod tests {
     fn ready_when_spreads_over_an_inherited_check() {
         let _: ReadyWhen = round_trip(json!({ "...": true, "timeout": 1200000 }));
         let _: ReadyWhen = round_trip(json!({ "...": true, "port": 4200 }));
+        assert!(
+            serde_json::from_value::<ReadyWhen>(json!({ "...": false, "timeout": 5 })).is_err()
+        );
     }
 }

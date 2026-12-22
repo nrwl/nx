@@ -22,7 +22,7 @@ use crate::native::config::project::{
     Spread, TargetConfiguration, TargetDependency, TargetMetadata, TargetMetadataHelp,
     TargetUltracacheSettings,
 };
-use crate::native::ipc::serde_value::to_value;
+use crate::native::ipc::serde_value::{from_value, to_value};
 
 /// The TS messages of `ExecutorAndCommand` and `MisplacedWorkspaceRoot`
 /// start with `NX_PREFIX` and a space; the caller adds the prefix, since its
@@ -38,6 +38,8 @@ pub enum TargetMergingError {
     /// A JS `TypeError` the TS would throw, with V8's message.
     #[error("{0}")]
     TypeError(String),
+    #[error("A readyWhen that spreads over its inherited check merged into an invalid check: {0}")]
+    InvalidReadyWhen(String),
 }
 
 type Result<T> = std::result::Result<T, TargetMergingError>;
@@ -1097,13 +1099,33 @@ impl TargetValue for Option<ReadyWhen> {
         base: Option<&Self>,
         new: &Self,
         mut ctx: Option<SourceMapContext<'_>>,
-        _: bool,
+        defer_spreads_without_base: bool,
     ) -> Result<Self> {
         match new {
             None => record_replaced_primitive(ctx, base == Some(&None)),
+            Some(ReadyWhen::Spread(_)) => {
+                let merged = get_merge_value_result(
+                    base.map(js_object).as_ref(),
+                    Some(&js_object(new)),
+                    ctx,
+                    defer_spreads_without_base,
+                )?;
+                return from_value(&merged.unwrap_or(Value::Null))
+                    .map_err(|e| TargetMergingError::InvalidReadyWhen(e.to_string()));
+            }
             Some(_) => write_top_level_source_map(ctx.as_mut()),
         }
         Ok(new.clone())
+    }
+
+    fn assert_no_integer_like_spread_key(&self, error_context: &str) -> Result<()> {
+        if !matches!(self, Some(ReadyWhen::Spread(_))) {
+            return Ok(());
+        }
+        Ok(assert_no_integer_like_spread_key(
+            Some(&js_object(self)),
+            error_context,
+        )?)
     }
 }
 
@@ -2931,5 +2953,75 @@ mod tests {
             js_replace_all("a{x}b", "{x}", "$$-$&-$`-$'-$1"),
             "a$-{x}-a-b-$1b"
         );
+    }
+
+    fn ready_when(target: &TargetConfiguration) -> Value {
+        to_value(&target.ready_when).unwrap()
+    }
+
+    #[test]
+    fn spreads_a_ready_when_over_the_inherited_check() {
+        let merged = merge(
+            r#"{"executor":"e","readyWhen":{"...":true,"timeout":5000}}"#,
+            Some(r#"{"executor":"e","readyWhen":{"port":4200,"timeout":1000}}"#),
+        );
+        assert_eq!(ready_when(&merged), v(r#"{"port":4200,"timeout":5000}"#));
+    }
+
+    #[test]
+    fn lets_the_inherited_check_win_a_key_authored_before_the_spread() {
+        let merged = merge(
+            r#"{"executor":"e","readyWhen":{"timeout":5000,"...":true,"interval":50}}"#,
+            Some(r#"{"executor":"e","readyWhen":{"port":4200,"timeout":1000}}"#),
+        );
+        assert_eq!(
+            ready_when(&merged),
+            v(r#"{"timeout":1000,"port":4200,"interval":50}"#)
+        );
+    }
+
+    #[test]
+    fn keeps_a_ready_when_spread_with_no_base_for_a_later_layer() {
+        let merged = merge(
+            r#"{"executor":"e","readyWhen":{"timeout":5000,"...":true}}"#,
+            None,
+        );
+        assert_eq!(
+            keys(ready_when(&merged).as_object().unwrap()),
+            ["timeout", "..."]
+        );
+    }
+
+    #[test]
+    fn replaces_the_inherited_check_with_one_that_does_not_spread() {
+        let merged = merge(
+            r#"{"executor":"e","readyWhen":{"url":"http://localhost"}}"#,
+            Some(r#"{"executor":"e","readyWhen":{"port":4200,"timeout":1000}}"#),
+        );
+        assert_eq!(ready_when(&merged), v(r#"{"url":"http://localhost"}"#));
+    }
+
+    #[test]
+    fn refuses_a_ready_when_spread_that_merges_into_no_check() {
+        let mut base = t(r#"{"executor":"e","readyWhen":null}"#);
+        let error = merge_target_configurations(
+            &t(r#"{"executor":"e","readyWhen":{"...":true,"timeout":5000}}"#),
+            Some(&mut base),
+            None,
+            None,
+            None,
+            false,
+        )
+        .unwrap_err();
+        assert!(matches!(error, TargetMergingError::InvalidReadyWhen(_)));
+    }
+
+    #[test]
+    fn refuses_an_integer_like_key_in_a_ready_when_spread_the_base_wins() {
+        let error = merge_err(
+            r#"{"executor":"e","readyWhen":{"1":1,"...":true},"...":true}"#,
+            Some(r#"{"executor":"e","readyWhen":{"port":4200}}"#),
+        );
+        assert!(error.contains("integer-like"), "{error}");
     }
 }

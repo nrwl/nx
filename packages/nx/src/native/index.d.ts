@@ -1042,13 +1042,14 @@ export interface CreateNodesPayload {
   context: import('../project-graph/plugins/public-api').CreateNodesContext
 }
 
-/** The renderer a run's output style needs */
-export declare function createOutput(settings: OutputSettings): TerminalOutput | DynamicOutput | TuiSummary
 /**
  * A core plugin's createNodes, for JS callers. Unknown plugins answer
  * nothing.
  */
 export declare function createNodesWithNativeCorePlugin(plugin: string, configFiles: Array<string>, workspaceRoot: string, nxJson: import('../config/nx-json').NxJsonConfiguration, packageJson: import('../project-graph/plugins/native-core-plugins').PackageJsonEnvironment): NativeCorePluginOutcome
+
+/** The renderer a run's output style needs */
+export declare function createOutput(settings: OutputSettings): TerminalOutput | DynamicOutput | TuiSummary
 
 /** `daemon_env` over `process.env`. */
 export declare function daemonEnv(env: NodeJS.ProcessEnv): Record<string, string>
@@ -1776,6 +1777,25 @@ export interface NativeIsolatedPluginClientOptions {
   worker: PluginWorkerTemplate
 }
 
+export interface NativeProjectGraphBuild {
+  projectGraph: import('../config/project-graph').ProjectGraph
+  /**
+   * The source maps and serialized graph, for `readNativeSourceMaps`,
+   * `serializeNativeGraph` and `writeNativeGraphCache`.
+   */
+  output: ExternalObject<NativeGraphOutput>
+  fileReferences: NxWorkspaceFilesExternals
+  /** The file map cache to persist; only a build without errors has one. */
+  fileMapCache?: ExternalObject<NativeFileMapCache>
+  configurationErrors: Array<import('../project-graph/build-project-graph-native').NativeConfigurationError>
+  errors: Array<import('../project-graph/build-project-graph-native').NativeProjectGraphError>
+}
+
+export interface NativeSerializedGraph {
+  projectGraph: string
+  sourceMaps: string
+}
+
 export interface NewPluginCacheEntry {
   id: string
   slot: string
@@ -1796,24 +1816,6 @@ export declare function noteTerminalLineStart(atLineStart: boolean): void
 export declare function notifyTaskInputs(taskId: string, inputs: HashInputs): void
 
 export declare function notifyTaskOutputs(taskId: string, outputs: Array<string>): void
-export interface NativeProjectGraphBuild {
-  projectGraph: import('../config/project-graph').ProjectGraph
-  /**
-   * The source maps and serialized graph, for `readNativeSourceMaps`,
-   * `serializeNativeGraph` and `writeNativeGraphCache`.
-   */
-  output: ExternalObject<NativeGraphOutput>
-  fileReferences: NxWorkspaceFilesExternals
-  /** The file map cache to persist; only a build without errors has one. */
-  fileMapCache?: ExternalObject<NativeFileMapCache>
-  configurationErrors: Array<import('../project-graph/build-project-graph-native').NativeConfigurationError>
-  errors: Array<import('../project-graph/build-project-graph-native').NativeProjectGraphError>
-}
-
-export interface NativeSerializedGraph {
-  projectGraph: string
-  sourceMaps: string
-}
 
 export interface NxConsoleStatusResponse {
   shouldPrompt: boolean
@@ -2239,15 +2241,16 @@ export declare function readNativeSourceMaps(output: ExternalObject<NativeGraphO
  */
 export declare function readShebangHeaders(workspaceRoot: string, files: Array<string>): Array<ShebangFile>
 
-/** A batch whose tasks share one worker */
-export declare function registerBatch(batchId: string, taskIds: Array<string>, pid: number): void
-
-export declare function registerDaemonProcess(pid: number): void
 /**
  * The JS file map of a workspace context's files, for callers that still
  * read `getFileMap().fileMap`. Its files carry no `deps`.
  */
 export declare function readWorkspaceFileMap(projectFiles: ExternalObject<Record<string, Array<FileData>>>, globalFiles: ExternalObject<Array<FileData>>): import('../config/project-graph').FileMap
+
+/** A batch whose tasks share one worker */
+export declare function registerBatch(batchId: string, taskIds: Array<string>, pid: number): void
+
+export declare function registerDaemonProcess(pid: number): void
 
 export interface RegisteredSyncGenerators {
   globalGenerators: Array<string>
@@ -2425,6 +2428,13 @@ export interface SocketDirDetails {
   refusalDetails?: string
 }
 
+/** A plugin worker a host started. */
+export interface SpawnedPluginWorker {
+  pid: number
+  name: string
+  index?: number
+}
+
 /** The parts of a `Task` `registerTaskProcessStart` reads */
 export interface StartedTask {
   id: string
@@ -2441,12 +2451,6 @@ export declare function startProcessMetricsCollection(): void
 
 /** Returns false if collection was not running */
 export declare function stopProcessMetricsCollection(): boolean
-/** A plugin worker a host started. */
-export interface SpawnedPluginWorker {
-  pid: number
-  name: string
-  index?: number
-}
 
 /** A stored key, which is `null` for a workspace with no identity. */
 export interface StoredRepoKey {
@@ -2913,8 +2917,6 @@ export declare const enum WorkspaceErrors {
   Generic = 'Generic',
 }
 
-/** Queues JS's write to stdout or stderr, while the native orchestrator owns them */
-export declare function writeTerminal(chunk: string | Buffer, stderr: boolean): void
 export declare function writeNativeFileMapCache(cache: ExternalObject<NativeFileMapCache>, path: string): void
 
 /**
@@ -2922,3 +2924,6 @@ export declare function writeNativeFileMapCache(cache: ExternalObject<NativeFile
  * thread. The file map is written only when a cache is given.
  */
 export declare function writeNativeGraphCache(output: ExternalObject<NativeGraphOutput>, fileMapCache: ExternalObject<NativeFileMapCache> | null, paths: NativeGraphCachePaths, computedAt: number): Promise<void>
+
+/** Queues JS's write to stdout or stderr, while the native orchestrator owns them */
+export declare function writeTerminal(chunk: string | Buffer, stderr: boolean): void
