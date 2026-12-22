@@ -166,6 +166,50 @@ describe('worker sockets on the WASM binding', () => {
       }
     );
 
+    it.each([
+      { home: 'inside the shared one', distinct: false, reasons: [] },
+      {
+        home: 'other users can write to',
+        distinct: true,
+        reasons: ['writable by other users'],
+      },
+    ])(
+      'should keep why the binding skipped the shared directory when it refuses a home $home',
+      ({ distinct, reasons }) => {
+        const skipped = join(dirs.shared, 'me', 'sockets');
+        stage(join(dirs.home, 'sockets', 'hash'), {
+          demotedFrom: skipped,
+          refusalDetails: 'the original reason',
+        });
+        chmodSync(root, 0o777);
+        dirs.homeIsDistinct = distinct;
+        vi.stubEnv('NX_VERBOSE_LOGGING', 'true');
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+        getPluginSocketPath('1');
+
+        const output = warn.mock.calls.flat().map(String).join('\n');
+        for (const text of [
+          `default socket directory ${skipped}.`,
+          'the original reason',
+          ...reasons,
+        ]) {
+          expect(output).toContain(text);
+        }
+      }
+    );
+
+    it('should give every reason when no directory is safe', () => {
+      stage(join(dirs.home, 'sockets', 'hash'), {
+        demotedFrom: join(dirs.shared, 'me', 'sockets'),
+        refusalDetails: 'the original reason',
+      });
+      dirs.homeIsDistinct = false;
+      writeFileSync(join(root, 'w'), '');
+
+      expect(() => getPluginSocketPath('1')).toThrow('the original reason');
+    });
+
     it('should move to the workspace when there is no home directory', () => {
       stage(join(dirs.shared, 'me', 'sockets', 'hash'));
       chmodSync(dirs.shared, 0o777);

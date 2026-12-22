@@ -353,7 +353,9 @@ function lockDownSocketDir(details: SocketDirDetails): SocketDirDetails {
     return details;
   }
 
-  const refusals: string[] = [];
+  const refusals = [details.refusalError, details.refusalDetails].filter(
+    (reason) => !!reason
+  );
   const isUsable = (...guards: Guard[]) => {
     const refusal = firstRefusal(guards);
     if (refusal) {
@@ -423,7 +425,10 @@ function lockDownSocketDir(details: SocketDirDetails): SocketDirDetails {
     usedWorkspaceFallback: true,
     ...(configured
       ? { refusedConfiguredDir: details.dir, refusalError: refusals[0] }
-      : { attemptedDir: details.dir, refusalDetails: refusals.join('; ') }),
+      : {
+          attemptedDir: details.demotedFrom ?? details.dir,
+          refusalDetails: refusals.join('; '),
+        }),
   });
 }
 
