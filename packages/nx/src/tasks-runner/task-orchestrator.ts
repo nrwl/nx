@@ -409,9 +409,6 @@ export class TaskOrchestrator {
     );
     if (!this.stopRequested) {
       this.cache.removeOldCacheRecords();
-      // Free function, not a cache method: `BatchProcess` writes these logs
-      // whichever cache implementation is active. It no-ops under WASM, where
-      // the native half does not exist.
       sweepBatchOutputs();
     }
     await this.cleanup();

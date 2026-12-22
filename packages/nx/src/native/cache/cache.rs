@@ -85,10 +85,6 @@ pub(crate) fn batch_outputs_path(cache_path: &Path) -> PathBuf {
     cache_path.join("batchOutputs")
 }
 
-/// A free function, not a method: batches write these logs whichever
-/// cache implementation is active, so the sweep must not be reachable only
-/// through the DB-backed one.
-///
 /// Deletes batch logs by age, then oldest-first while the directory is over
 /// budget.
 ///
