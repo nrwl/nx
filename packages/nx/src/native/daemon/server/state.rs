@@ -10,10 +10,10 @@ use parking_lot::Mutex;
 use tokio::sync::{mpsc, watch};
 
 use crate::db::connection::NxDbConnection;
-use crate::ipc::value::DaemonValue;
 use crate::tasks::task_history::NxTaskHistory;
 use crate::watch::types::WatchEvent;
 use crate::workspace::context::{ChangeBatch, WorkspaceContext};
+use nx_ipc::value::DaemonValue;
 
 use super::ServerOptions;
 use super::host::{HostLauncher, HostLink};

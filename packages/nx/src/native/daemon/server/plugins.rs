@@ -7,13 +7,13 @@ use std::sync::Arc;
 use futures::future::try_join_all;
 use serde::Serialize;
 
-use crate::ipc::serde_value::from_value;
-use crate::ipc::value::DaemonValue;
 use crate::plugins::isolation::client::IsolatedPluginClient;
 use crate::plugins::isolation::error::Failure;
 use crate::plugins::isolation::messages::{EnvMutations, MaybeStubbedPostTasksExecutionContext};
 use crate::plugins::public_api::PreTasksExecutionContext;
 use crate::project_graph::engine::registry::{LoadedPlugins, PluginSource, RegisteredPlugin};
+use nx_ipc::serde_value::from_value;
+use nx_ipc::value::DaemonValue;
 
 use super::reply;
 use super::state::State;

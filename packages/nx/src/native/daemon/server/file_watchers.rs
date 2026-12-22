@@ -10,10 +10,10 @@ use serde::Serialize;
 
 use crate::daemon::messages::{FileWatcherConfig, WatchProjects};
 use crate::glob::glob_transform::convert_glob;
-use crate::ipc::value::DaemonValue;
-use crate::project_graph::{ProjectGraph, ProjectGraphProjectNode};
 use crate::utils::{MatchRules, MatchableProjects, find_matching_projects};
 use crate::workspace::context::ChangeBatch;
+use nx_ipc::value::DaemonValue;
+use nx_project_graph::{ProjectGraph, ProjectGraphProjectNode};
 
 use super::reply;
 use super::state::{ClientOut, State};

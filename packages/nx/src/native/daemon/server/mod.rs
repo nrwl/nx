@@ -33,11 +33,9 @@ use interprocess::local_socket::{GenericFilePath, ListenerOptions, ToFsName};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 
-use crate::ipc::framing::{
-    Format, FrameError, deserialize, format_of, max_message_size, read_frame,
-};
 use crate::utils::socket_path::{SocketKind, socket_dir_details};
 use crate::workspace::context::{WorkspaceContext, WorkspaceContextOptions};
+use nx_ipc::framing::{Format, FrameError, deserialize, format_of, max_message_size, read_frame};
 
 use envelope::Envelope;
 use handlers::{After, RustRequest};

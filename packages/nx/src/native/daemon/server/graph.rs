@@ -12,13 +12,9 @@ use futures::FutureExt;
 use indexmap::IndexMap;
 use serde::Serialize;
 
-use crate::config::project::ProjectConfiguration;
-use crate::ipc::serde_value::{from_value, to_value};
-use crate::ipc::value::DaemonValue;
 use crate::plugins::isolation::client::{IsolatedPluginClientHooks, OutputStream};
 use crate::plugins::isolation::launcher::{SocketPathSource, socket_id};
 use crate::plugins::isolation::spawn::ClientLimits;
-use crate::project_graph::ProjectGraph;
 use crate::project_graph::assemble::built::{
     BuiltGraph, ConfigurationErrorOutput, ErrorOutput, ExecutorLookup, NativeGraphInput,
 };
@@ -30,6 +26,10 @@ use crate::project_graph::engine::registry::{
     PluginRegistry, PluginResolution, ResolvePlugins, ResolvedPlugin,
 };
 use crate::utils::socket_path::PluginSocketDir;
+use nx_ipc::serde_value::{from_value, to_value};
+use nx_ipc::value::DaemonValue;
+use nx_project_graph::ProjectGraph;
+use nx_project_graph::config::project::ProjectConfiguration;
 
 use super::host_protocol::{Frame, FrameKind};
 use super::state::{ClientOut, State};
@@ -447,7 +447,7 @@ async fn error_served(state: &Arc<State>, revision: Option<u32>) -> Served {
 }
 
 fn graph_revision_frame(revision: GraphRevision<'_>) -> Option<Frame> {
-    crate::ipc::message_pack::encode(&revision)
+    nx_ipc::message_pack::encode(&revision)
         .ok()
         .map(|body| Frame::new(FrameKind::Control, 0, body))
 }

@@ -6,10 +6,10 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ipc::message_pack;
 use crate::types::FileData;
 use crate::watch::types::WatchEvent;
 use crate::workspace::context::ChangeBatch;
+use nx_ipc::message_pack;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -109,7 +109,7 @@ pub enum DaemonToHost {
     Call {
         id: u64,
         method: String,
-        args: crate::ipc::value::DaemonValue,
+        args: nx_ipc::value::DaemonValue,
     },
 }
 
@@ -131,7 +131,7 @@ pub enum HostToDaemon {
     Reply {
         id: u64,
         #[serde(default)]
-        value: Option<crate::ipc::value::DaemonValue>,
+        value: Option<nx_ipc::value::DaemonValue>,
         #[serde(default)]
         error: Option<String>,
     },
@@ -182,8 +182,8 @@ mod tests {
             },
         )
         .unwrap();
-        let value: crate::ipc::value::DaemonValue =
-            crate::ipc::framing::deserialize(&frame.body, None).unwrap();
+        let value: nx_ipc::value::DaemonValue =
+            nx_ipc::framing::deserialize(&frame.body, None).unwrap();
         assert_eq!(
             serde_json::to_value(&value).unwrap(),
             serde_json::json!({"type": "SHUTDOWN", "reason": "done"})

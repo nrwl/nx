@@ -9,7 +9,7 @@ use interprocess::local_socket::{GenericFilePath, ListenerOptions, ToFsName};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::ipc::framing::{read_frame, write_frame};
+use nx_ipc::framing::{read_frame, write_frame};
 
 use super::host_protocol::{Frame, FrameKind, HostToDaemon};
 use super::log;
@@ -205,8 +205,7 @@ async fn serve(
                 }
                 FrameKind::ClientEnd => state.write_to_client(frame.connection, ClientOut::Close),
                 FrameKind::Control => {
-                    let message: HostToDaemon =
-                        crate::ipc::framing::deserialize(&frame.body, None)?;
+                    let message: HostToDaemon = nx_ipc::framing::deserialize(&frame.body, None)?;
                     match message {
                         HostToDaemon::HostReady => log("The JS host is ready"),
                         HostToDaemon::InvalidateGraph => {
@@ -220,7 +219,7 @@ async fn serve(
                             id,
                             match error {
                                 Some(error) => Err(error),
-                                None => Ok(value.unwrap_or(crate::ipc::value::DaemonValue::Null)),
+                                None => Ok(value.unwrap_or(nx_ipc::value::DaemonValue::Null)),
                             },
                         ),
                     }

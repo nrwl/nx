@@ -227,7 +227,7 @@ mod erased {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ipc::framing::deserialize;
+    use nx_ipc::framing::deserialize;
 
     #[test]
     fn every_listed_type_deserializes_and_no_other_does() {
