@@ -5,14 +5,13 @@
 use std::sync::Arc;
 
 use futures::future::try_join_all;
-use indexmap::IndexMap;
 use serde::Serialize;
 
 use crate::ipc::serde_value::from_value;
 use crate::ipc::value::DaemonValue;
 use crate::plugins::isolation::client::IsolatedPluginClient;
 use crate::plugins::isolation::error::Failure;
-use crate::plugins::isolation::messages::MaybeStubbedPostTasksExecutionContext;
+use crate::plugins::isolation::messages::{EnvMutations, MaybeStubbedPostTasksExecutionContext};
 use crate::plugins::public_api::PreTasksExecutionContext;
 use crate::project_graph::engine::registry::{LoadedPlugins, PluginSource, RegisteredPlugin};
 
@@ -87,7 +86,7 @@ pub async fn handle(
                 .map(|host| host.pre_tasks_execution(context.clone()));
             match try_join_all(runs).await {
                 Ok(envs) => {
-                    let envs: Vec<IndexMap<String, String>> =
+                    let envs: Vec<EnvMutations> =
                         envs.into_iter().map(Option::unwrap_or_default).collect();
                     Handled::Reply(reply::encode(&envs)?)
                 }
