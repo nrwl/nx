@@ -24,15 +24,11 @@ use serde::Deserialize;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::config::nx_json::NxJsonConfiguration;
-use crate::config::project::ProjectConfiguration;
 use crate::plugins::public_api::{
     CreateDependenciesContext, CreateMetadataContext, ProjectsMetadata, RawProjectGraphDependency,
 };
 use crate::project_graph::configuration::source_maps::SourceMap;
 use crate::project_graph::configuration::target_merging::merge_metadata;
-use crate::project_graph::file_map::{FileData, FileMap};
-use crate::project_graph::{ProjectGraph, ProjectGraphExternalNode};
 use crate::types::FileData as WorkspaceFileData;
 use crate::workspace::types::ProjectFiles;
 use builder::{GraphBuilder, restore_cached_deps};
@@ -43,6 +39,10 @@ use cache::{
 use normalize::{Projects, normalize_project_nodes, workspace_validity_error};
 use nx_ipc::relayed::Relayed;
 use nx_ipc::value::DaemonValue;
+use nx_project_graph::config::nx_json::NxJsonConfiguration;
+use nx_project_graph::config::project::ProjectConfiguration;
+use nx_project_graph::file_map::{FileData, FileMap};
+use nx_project_graph::{ProjectGraph, ProjectGraphExternalNode};
 
 /// A source-map key a `createMetadata` merge attributed to a plugin.
 pub type SourceMapKey = String;

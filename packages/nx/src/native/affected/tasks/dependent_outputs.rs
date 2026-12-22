@@ -553,10 +553,10 @@ mod tests {
     /// instead of silently unlinking every producer.
     #[test]
     fn a_planned_task_output_still_names_its_producer() {
-        use crate::config::project::{InputDefinition, InputEntry};
         use crate::project_graph::hashing::{HashingProjectGraph, Project, Target};
         use crate::tasks::hashing::hash_planner::HashPlanner;
         use crate::types::NxJson;
+        use nx_project_graph::config::project::{InputDefinition, InputEntry};
 
         let target = |reads_outputs: bool| Target {
             executor: None,

@@ -1,5 +1,5 @@
-use crate::config::project::InputEntries;
 use crate::tasks::types::Task;
+use nx_project_graph::config::project::InputEntries;
 use std::collections::HashMap;
 
 pub struct ExternalNode {

@@ -5,11 +5,11 @@ use std::collections::HashMap;
 use indexmap::IndexMap;
 use thiserror::Error;
 
-use crate::config::project::{
+use nx_ipc::serde_value::{from_value, to_value};
+use nx_project_graph::config::project::{
     InputDefinition, InputEntry, ProjectConfiguration, TargetConfiguration, TargetDependency,
 };
-use crate::config::ts_types::StringOrStrings;
-use nx_ipc::serde_value::{from_value, to_value};
+use nx_project_graph::config::ts_types::StringOrStrings;
 
 const NAME_REF_PREFIX: &str = "\0nxNameRef:";
 

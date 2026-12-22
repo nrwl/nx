@@ -2627,6 +2627,7 @@ dependencies = [
  "nx_core",
  "nx_ipc",
  "nx_js_value",
+ "nx_project_graph",
  "serde",
  "serde_json",
  "static_vcruntime",
@@ -2704,6 +2705,7 @@ dependencies = [
  "nx_ipc",
  "nx_js_value",
  "nx_json_schema",
+ "nx_project_graph",
  "once_cell",
  "parking_lot",
  "petgraph",
@@ -2719,7 +2721,6 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
- "serde_with",
  "sha2",
  "static_assertions",
  "strum 0.28.0",
@@ -2794,6 +2795,17 @@ version = "0.1.0"
 dependencies = [
  "nx_js_value",
  "regress",
+]
+
+[[package]]
+name = "nx_project_graph"
+version = "0.1.0"
+dependencies = [
+ "indexmap",
+ "nx_ipc",
+ "serde",
+ "serde_json",
+ "serde_with",
 ]
 
 [[package]]

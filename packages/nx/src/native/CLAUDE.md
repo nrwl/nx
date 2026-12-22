@@ -12,6 +12,8 @@ The Rust code is three crates in the root Cargo workspace:
 | `nx`      | `packages/nx/napi`       | The `.node` binding, built by napi-rs |
 | `nx_cli`  | `packages/nx/cli`        | The `nx` binary                       |
 
+`nx_core` builds on smaller crates in `src/native/crates`, such as `nx_ipc` (the socket message format) and `nx_project_graph` (the project graph and the `nx.json` and project configuration it is built from).
+
 Core never depends on napi. Everything JS sees (`#[napi]` functions, classes and objects, `External<T>`, threadsafe functions) lives in `packages/nx/napi`, mirroring the core module it wraps, and converts to and from core types. Its doc comments generate `index.d.ts`.
 
 ## Building the Native Module

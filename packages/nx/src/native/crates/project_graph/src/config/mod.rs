@@ -1,5 +1,3 @@
-pub(crate) mod dir;
-
 pub mod nx_json;
 pub mod project;
 #[cfg(test)]

@@ -12,8 +12,8 @@ use super::tolerant::{
     list_from_authored, place, spread_object, tolerant_deserialize, tolerant_object,
 };
 use super::ts_types::{MaybeAbsent, StringOrNumber, StringOrStrings, True, TrueOr};
-use crate::project_graph::configuration::utils::{is_truthy, js_to_string};
-use crate::project_graph::configuration::value::js_insert;
+use crate::value::js_insert;
+use crate::value::{is_truthy, js_to_string};
 use nx_ipc::serde_value::to_value;
 use nx_ipc::value::DaemonValue;
 

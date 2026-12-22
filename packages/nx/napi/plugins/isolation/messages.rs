@@ -1,10 +1,10 @@
-use nx_core::config::nx_json::PluginConfiguration;
 use nx_core::plugins::isolation::messages::MaybeStubbedPostTasksExecutionContext;
 use nx_core::plugins::public_api::{
     CreateDependenciesContext, CreateMetadataContext, CreateNodesContext, PreTasksExecutionContext,
 };
-use nx_core::project_graph::ProjectGraph;
 use nx_ipc::relayed::Relayed;
+use nx_project_graph::ProjectGraph;
+use nx_project_graph::config::nx_json::PluginConfiguration;
 use std::collections::HashMap;
 use std::sync::Arc;
 

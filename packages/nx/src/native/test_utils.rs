@@ -3,11 +3,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::config::project::TaskUltracacheSettings;
 use crate::project_graph::hashing::{HashingProjectGraph, Project};
 use crate::tasks::types::{
     HashInstruction, HashPlans, InstructionPool, Task, TaskGraph, TaskGraphEdge, TaskTarget,
 };
+use nx_project_graph::config::project::TaskUltracacheSettings;
 
 pub(crate) fn project(root: &str) -> Project {
     Project {

@@ -1,7 +1,7 @@
-use crate::config::project::{InputEntries, InputEntry};
 use crate::project_graph::hashing::{HashingProjectGraph, Project};
 use crate::tasks::types::Task;
 use crate::types::{Input, NxJson};
+use nx_project_graph::config::project::{InputEntries, InputEntry};
 use std::collections::HashMap;
 
 #[derive(Debug)]

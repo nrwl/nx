@@ -17,9 +17,9 @@ use super::target_normalization::{
     MultipleProjectsWithSameNameError, ProjectConfigurationError, ProjectsWithNoNameError,
     ValidateProjectError, analyze_worktree_conflicts,
 };
-use super::utils::is_truthy;
-use super::value::{Object, Value, js_insert, spread_entries};
-use crate::config::project::{OptionalRootProjectConfiguration, ProjectConfiguration};
+use nx_project_graph::config::project::{OptionalRootProjectConfiguration, ProjectConfiguration};
+use nx_project_graph::value::is_truthy;
+use nx_project_graph::value::{Object, Value, js_insert, spread_entries};
 
 pub use super::target_normalization::validate_project;
 

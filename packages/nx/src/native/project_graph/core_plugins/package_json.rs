@@ -5,15 +5,15 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use super::{CoreContext, CoreOutcome, dirname, read_json, to_value, typed};
-use crate::config::project::{ProjectMetadata, TargetConfiguration};
 use crate::project_graph::configuration::target_defaults::{
     TargetDefaultsLookup, read_target_defaults_for_target,
 };
 use crate::project_graph::configuration::target_merging::{
     merge_metadata, merge_target_configurations,
 };
-use crate::project_graph::configuration::utils::is_truthy;
-use crate::project_graph::configuration::value::{Object, Value, js_insert};
+use nx_project_graph::config::project::{ProjectMetadata, TargetConfiguration};
+use nx_project_graph::value::is_truthy;
+use nx_project_graph::value::{Object, Value, js_insert};
 
 pub const NAME: &str = "nx/core/package-json";
 

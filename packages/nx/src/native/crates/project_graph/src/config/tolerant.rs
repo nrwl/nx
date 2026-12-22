@@ -5,9 +5,9 @@
 use indexmap::IndexMap;
 use serde::de::DeserializeOwned;
 
-use crate::native::ipc::serde_value::from_value;
-use crate::native::ipc::value::DaemonValue;
-use crate::native::project_graph::configuration::value::spread_entries;
+use crate::value::spread_entries;
+use nx_ipc::serde_value::from_value;
+use nx_ipc::value::DaemonValue;
 
 pub type Object = IndexMap<String, DaemonValue>;
 

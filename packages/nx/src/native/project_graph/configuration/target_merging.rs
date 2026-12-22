@@ -13,17 +13,19 @@ use super::source_maps::{
 use super::utils::{
     IntegerLikeSpreadKeyError, NX_SPREAD_TOKEN, SourceMapContext, SpreadToken,
     assert_no_integer_like_spread_key, first_js_key, get_merge_value_result, get_property,
-    is_truthy, js_to_string, matches_integer_like_key_pattern, merge_array_value, own_keys,
-    record_replaced_primitive, unique_keys_in_objects, write_top_level_source_map,
+    matches_integer_like_key_pattern, merge_array_value, own_keys, record_replaced_primitive,
+    unique_keys_in_objects, write_top_level_source_map,
 };
-use super::value::{Object, Value, is_typeof_object, js_insert};
-use crate::config::project::{
+use nx_ipc::serde_value::to_value;
+use nx_project_graph::config::project::{
     InputEntry, ProjectConfiguration, ProjectMetadata, ProjectMetadataJs, Spread,
     TargetConfiguration, TargetDependency, TargetMetadata, TargetMetadataHelp,
     TargetUltracacheSettings,
 };
-use crate::config::tolerant::{TolerantObject, spread_object};
-use nx_ipc::serde_value::to_value;
+use nx_project_graph::config::tolerant::{TolerantObject, spread_object};
+use nx_project_graph::value::{
+    Object, Value, is_truthy, is_typeof_object, js_insert, js_to_string,
+};
 
 /// The TS messages of `ExecutorAndCommand` and `MisplacedWorkspaceRoot`
 /// start with `NX_PREFIX` and a space; the caller adds the prefix, since its

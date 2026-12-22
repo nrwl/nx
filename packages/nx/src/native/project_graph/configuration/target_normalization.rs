@@ -12,12 +12,13 @@ use super::source_maps::ConfigurationSourceMaps;
 use super::target_merging::{
     TargetMergingError, names_runner, resolve_command_syntactic_sugar, resolve_nx_tokens_in_options,
 };
-use super::utils::{NX_SPREAD_TOKEN, is_truthy};
-use super::value::{Object, Value, is_typeof_object, js_insert};
-use crate::config::project::{
+use super::utils::NX_SPREAD_TOKEN;
+use nx_project_graph::config::project::{
     ProjectConfiguration, TargetConfiguration, TargetUltracacheSettings, project_name,
 };
-use crate::config::tolerant::TolerantObject;
+use nx_project_graph::config::tolerant::TolerantObject;
+use nx_project_graph::value::is_truthy;
+use nx_project_graph::value::{Object, Value, is_typeof_object, js_insert};
 
 pub use git_worktrees::{WorktreeConflictAdvice, analyze_worktree_conflicts};
 

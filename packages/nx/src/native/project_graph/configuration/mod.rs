@@ -11,7 +11,6 @@ pub mod target_defaults;
 pub mod target_merging;
 pub mod target_normalization;
 pub mod utils;
-pub mod value;
 
 #[cfg(test)]
 mod merge_tests;

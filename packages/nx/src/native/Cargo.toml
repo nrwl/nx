@@ -7,6 +7,7 @@ edition = '2024'
 nx_child_process = { path = "crates/child_process" }
 nx_dotenv = { path = "crates/dotenv" }
 nx_ipc = { path = "crates/ipc" }
+nx_project_graph = { path = "crates/project_graph" }
 nx_js_value = { path = "crates/js_value" }
 nx_json_schema = { path = "crates/json_schema" }
 tokio = { version = "1.44.0", features = [
@@ -66,7 +67,6 @@ serde_json = { version = "1.0.140", features = [
   "float_roundtrip",
   "raw_value",
 ] }
-serde_with = { version = "3", default-features = false, features = ["macros"] }
 strum = { version = "0.28", features = ["derive"] }
 static_assertions = "1.1"
 wrap-ansi = "0.1"

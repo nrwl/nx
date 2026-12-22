@@ -3,7 +3,7 @@ use std::ptr;
 
 use napi::bindgen_prelude::{Array, FromNapiValue, Result, TypeName, ValidateNapiValue, ValueType};
 use napi::{check_status, sys};
-use nx_core::config::project::{InputEntries, InputEntry};
+use nx_project_graph::config::project::{InputEntries, InputEntry};
 
 use crate::ipc::js;
 use crate::ipc::value::{JsReader, type_of};

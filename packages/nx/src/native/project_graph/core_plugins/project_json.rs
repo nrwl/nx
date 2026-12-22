@@ -4,7 +4,7 @@ use std::path::Path;
 
 use super::{dirname, read_json, typed};
 use crate::plugins::public_api::CreateNodesResult;
-use crate::project_graph::configuration::value::{Object, Value, js_insert};
+use nx_project_graph::value::{Object, Value, js_insert};
 
 pub const NAME: &str = "nx/core/project-json";
 

@@ -8,8 +8,8 @@ use super::tolerant::{Object, TolerantObject, place_by_serde, spread_object, tol
 use super::ts_types::{
     BooleanOr, False, MaybeAbsent, StringOrFalse, StringOrNumber, StringOrStrings, TrueOr,
 };
-use crate::project_graph::configuration::utils::{is_truthy, js_to_string};
-use crate::project_graph::configuration::value::spread_entries;
+use crate::value::spread_entries;
+use crate::value::{is_truthy, js_to_string};
 use nx_ipc::serde_value::from_value;
 use nx_ipc::value::DaemonValue;
 

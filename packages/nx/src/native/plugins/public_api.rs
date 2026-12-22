@@ -4,13 +4,13 @@ use serde::{Deserialize, Serialize};
 use nx_ipc::relayed::Relayed;
 use nx_ipc::value::DaemonValue;
 
-use crate::config::nx_json::NxJsonConfiguration;
-use crate::config::project::{
+use crate::tasks::types::TaskResult;
+use nx_project_graph::ProjectGraphExternalNode;
+use nx_project_graph::config::nx_json::NxJsonConfiguration;
+use nx_project_graph::config::project::{
     OptionalRootProjectConfiguration, ProjectConfiguration, ProjectMetadata,
 };
-use crate::project_graph::ProjectGraphExternalNode;
-use crate::project_graph::file_map::FileMap;
-use crate::tasks::types::TaskResult;
+use nx_project_graph::file_map::FileMap;
 
 /// `CreateNodesContext` in project-graph/plugins/public-api.ts.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]

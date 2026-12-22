@@ -172,11 +172,6 @@
       }
     },
     "test-native": {
-      "inputs": [
-        "...",
-        "{workspaceRoot}/nx.json",
-        "{workspaceRoot}/**/project.json"
-      ],
       "options": {
         "package": ["nx", "nx_core", "nx_cli"]
       }

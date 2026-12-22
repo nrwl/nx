@@ -273,14 +273,14 @@ pub(super) fn retained_inputs<'a>(inputs: &[Input<'a>]) -> Vec<Input<'a>> {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod always_tests {
     use super::*;
-    use crate::config::project::{InputDefinition, InputEntry};
-    use crate::config::ts_types::StringOrStrings;
     use crate::project_graph::hashing::{HashingProjectGraph, Project, Target};
     use crate::test_utils::{
         UltracacheImport, excluding_unstable_files, including_unstable_files, task_graph,
         ultracache_configurations, ultracache_configurations_imported,
     };
     use crate::types::NxJson;
+    use nx_project_graph::config::project::{InputDefinition, InputEntry};
+    use nx_project_graph::config::ts_types::StringOrStrings;
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -543,7 +543,7 @@ mod always_tests {
         let configurations = configurations.with_folder_state(true);
         let mut graph = task_graph(&[("e2e:e2e", &[]), ("e2e:lint", &[])], &[]);
         graph.tasks.get_mut("e2e:lint").unwrap().ultracache =
-            Some(crate::config::project::TaskUltracacheSettings {
+            Some(nx_project_graph::config::project::TaskUltracacheSettings {
                 exclude_folder_state_hash: Some(true),
                 ..Default::default()
             });

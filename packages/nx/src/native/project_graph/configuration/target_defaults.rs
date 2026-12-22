@@ -12,16 +12,16 @@ use super::target_merging::{
     resolve_command_syntactic_sugar,
 };
 use super::utils::{NX_SPREAD_TOKEN, get_property, own_keys};
-use super::value::{Object, Value, js_insert};
-use crate::config::nx_json::{
-    TargetDefaultArrayEntry, TargetDefaultFilter, TargetDefaultValue, TargetDefaults,
-};
-use crate::config::project::{
-    OptionalRootProjectConfiguration, ProjectConfiguration, TargetConfiguration,
-};
 use crate::plugins::public_api::{CreateNodesResult, CreateNodesResultArray};
 use crate::utils::{MatchRules, MatchableProjects, find_matching_projects};
 use nx_ipc::relayed::Relayed;
+use nx_project_graph::config::nx_json::{
+    TargetDefaultArrayEntry, TargetDefaultFilter, TargetDefaultValue, TargetDefaults,
+};
+use nx_project_graph::config::project::{
+    OptionalRootProjectConfiguration, ProjectConfiguration, TargetConfiguration,
+};
+use nx_project_graph::value::{Object, Value, js_insert};
 
 #[derive(Debug, thiserror::Error)]
 pub enum TargetDefaultsError {
