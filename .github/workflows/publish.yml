@@ -591,8 +591,9 @@ jobs:
             ulimit -c 0
 
             # The @nx/vitest plugin loads vite, whose rolldown binding needs FreeBSD 15 libc.
-            # This job only builds native bindings, so the vitest targets aren't needed.
-            node -e "const fs=require('fs');const c=JSON.parse(fs.readFileSync('nx.json','utf8'));c.plugins=c.plugins.filter(p=>(p.plugin??p)!=='@nx/vitest');fs.writeFileSync('nx.json',JSON.stringify(c,null,2))"
+            # The @nx/eslint plugin loads tools/eslint-rules through @swc/core, which has no FreeBSD binding.
+            # This job only builds native bindings, so the vitest and lint targets aren't needed.
+            node -e "const fs=require('fs');const c=JSON.parse(fs.readFileSync('nx.json','utf8'));c.plugins=c.plugins.filter(p=>!['@nx/vitest','@nx/eslint/plugin'].includes(p.plugin??p));fs.writeFileSync('nx.json',JSON.stringify(c,null,2))"
 
             echo "Building FreeBSD bindings"
             BUILD_EXIT=0
