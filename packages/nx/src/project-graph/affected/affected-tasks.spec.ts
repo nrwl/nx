@@ -932,6 +932,7 @@ describe('a requested nx:noop task', () => {
   function atomizedGraph(): ProjectGraph {
     const atom = (file: string) => ({
       executor: 'nx:run-commands',
+      cache: true,
       inputs: [`{projectRoot}/src/${file}`],
     });
     return {
@@ -944,6 +945,7 @@ describe('a requested nx:noop task', () => {
             targets: {
               'e2e-ci': {
                 executor: 'nx:noop',
+                cache: true,
                 inputs: ['{projectRoot}/**/*'],
                 dependsOn: [
                   { target: 'e2e-ci--a', params: 'forward' },
@@ -1000,6 +1002,24 @@ describe('a requested nx:noop task', () => {
     expect(taskSelection.initiatingTaskIds).toEqual(['web-e2e:e2e-ci--a']);
     expect(taskSelection.requestedTasks.map((t) => t.id)).toEqual([
       'web-e2e:e2e-ci',
+    ]);
+  });
+
+  it('is not reported as skipped when a dependency runs in its place', async () => {
+    const { taskSelection } = await select('packages/js/src/a.ts', ['all']);
+
+    expect(taskSelection.skippedTasks.map((t) => t.id)).toEqual([
+      'web-e2e:e2e-ci--b',
+    ]);
+  });
+
+  it('is reported as skipped when none of its dependencies run', async () => {
+    const { taskSelection } = await select('packages/js/README.md', ['e2e-ci']);
+
+    expect(taskSelection.skippedTasks.map((t) => t.id).sort()).toEqual([
+      'web-e2e:e2e-ci',
+      'web-e2e:e2e-ci--a',
+      'web-e2e:e2e-ci--b',
     ]);
   });
 

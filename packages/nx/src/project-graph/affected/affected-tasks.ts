@@ -423,8 +423,12 @@ async function matchAffectedTasks(
     }
   }
   const kept = new Set(keep);
+  const replacedNoops = new Set(selection.replacedNoops);
   const skippedTasks = [...runnable]
-    .filter((id) => !kept.has(id) && taskGraph.tasks[id].cache)
+    .filter(
+      (id) =>
+        !kept.has(id) && !replacedNoops.has(id) && taskGraph.tasks[id].cache
+    )
     .map((id) => {
       const { project, target } = taskGraph.tasks[id].target;
       return { id, project, target };
