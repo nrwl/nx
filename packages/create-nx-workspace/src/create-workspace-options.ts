@@ -54,7 +54,7 @@ export interface CreateWorkspaceOptions {
   cliName?: string; // Name of the CLI, used when displaying outputs. e.g. nx, Nx
   aiAgents?: Agent[]; // List of AI agents to configure
   /**
-   * @description Skip cloud connection (deferred - show banner but don't write nxCloudId)
+   * @description Don't open the Nx Cloud setup URL in the browser
    * @default false
    */
   skipCloudConnect?: boolean;

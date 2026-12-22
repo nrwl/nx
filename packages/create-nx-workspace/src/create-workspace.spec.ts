@@ -4,12 +4,7 @@ import {
   resolveTemplateShorthand,
 } from './create-workspace';
 import { downloadTemplate } from './utils/template/download-template';
-import {
-  connectToNxCloudForTemplate,
-  createNxCloudOnboardingUrl,
-  openCloudSetupUrl,
-  readNxCloudToken,
-} from './utils/nx/nx-cloud';
+import { createNxCloudOnboardingUrl } from './utils/nx/nx-cloud';
 import { execAndWait } from './utils/child-process-utils';
 import {
   initializeGitRepo,
@@ -50,8 +45,6 @@ vi.mock('./utils/ai/ai-output', () => ({
 
 vi.mock('./utils/nx/nx-cloud', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./utils/nx/nx-cloud')>()),
-  connectToNxCloudForTemplate: vi.fn(),
-  readNxCloudToken: vi.fn(),
   createNxCloudOnboardingUrl: vi.fn(),
   openCloudSetupUrl: vi.fn(),
 }));
@@ -141,70 +134,6 @@ describe('createWorkspace - template flow', () => {
   });
 });
 
-describe('createWorkspace - template flow when Nx Cloud requires a login', () => {
-  const originalNxCloudApi = process.env.NX_CLOUD_API;
-  const originalNrwlApi = process.env.NRWL_API;
-  let root: string;
-
-  beforeEach(() => {
-    delete process.env.NX_CLOUD_API;
-    delete process.env.NRWL_API;
-    vi.clearAllMocks();
-    root = realpathSync(mkdtempSync(join(tmpdir(), 'cnw-login-')));
-    mockTemplateWithCloudMarkers();
-  });
-
-  afterEach(() => {
-    restoreEnv('NX_CLOUD_API', originalNxCloudApi);
-    restoreEnv('NRWL_API', originalNrwlApi);
-    rmSync(root, { recursive: true, force: true });
-  });
-
-  it('should finish with login steps when the connect fails with NX_CLOUD_LOGIN_REQUIRED', async () => {
-    (connectToNxCloudForTemplate as Mock).mockRejectedValue(
-      Object.assign(new Error('x'), {
-        code: 'NX_CLOUD_LOGIN_REQUIRED',
-        nxCloudUrl: 'https://eu.nx.app',
-      })
-    );
-
-    expectLoginRequired(await createTemplateWorkspace(root));
-  });
-
-  it('should finish with login steps when the connect fails with a 401', async () => {
-    (connectToNxCloudForTemplate as Mock).mockRejectedValue(
-      Object.assign(new Error('Unauthorized'), { status: 401 })
-    );
-
-    expectLoginRequired(await createTemplateWorkspace(root));
-  });
-
-  it('should rethrow other connect errors', async () => {
-    const error = new Error('boom');
-    (connectToNxCloudForTemplate as Mock).mockRejectedValue(error);
-
-    await expect(createTemplateWorkspace(root)).rejects.toBe(error);
-  });
-
-  it('should commit the README without its markers and push nothing more after the first push', async () => {
-    (connectToNxCloudForTemplate as Mock).mockRejectedValue(
-      Object.assign(new Error('Unauthorized'), { status: 401 })
-    );
-    const readmeAtFirstCommit = recordReadmeAtFirstCommit();
-
-    const result = await createTemplateWorkspace(root, {
-      skipGit: false,
-      commit: gitCommit,
-    });
-
-    expectLoginRequired(result);
-    expect(result.pushedToVcs).toBe(VcsPushStatus.PushedToVcs);
-    expect(readmeAtFirstCommit()).toBe('# workspace\nCloud section\n');
-    expect(pushToGitHub).toHaveBeenCalledTimes(1);
-    expect(gitCommands()).toEqual([]);
-  });
-});
-
 describe('createWorkspace - template README with git', () => {
   let root: string;
 
@@ -233,7 +162,6 @@ describe('createWorkspace - template README with git', () => {
   });
 
   it('should add the connect link in a new pushed commit when the repo was pushed', async () => {
-    (connectToNxCloudForTemplate as Mock).mockResolvedValue(undefined);
     (createNxCloudOnboardingUrl as Mock).mockResolvedValue(
       'https://cloud.nx.app/connect/abc'
     );
@@ -455,30 +383,6 @@ function gitCommands(): string[] {
   return (execAndWait as Mock).mock.calls
     .map(([command]) => command as string)
     .filter((command) => command.startsWith('git '));
-}
-
-function expectLoginRequired(
-  result: Awaited<ReturnType<typeof createWorkspace>>
-): void {
-  expect(result.nxCloudLoginRequired).toBe(true);
-  const readme = readFileSync(join(result.directory, 'README.md'), 'utf-8');
-  expect(readme).toContain('Cloud section');
-  expect(readme).not.toContain('nx-cloud -->');
-  expect(result.nxCloudInfo).toContain('npx nx@latest login https://eu.nx.app');
-  expect(result.nxCloudError).toContain(
-    'npx nx@latest login https://eu.nx.app'
-  );
-  expect(readNxCloudToken).not.toHaveBeenCalled();
-  expect(createNxCloudOnboardingUrl).not.toHaveBeenCalled();
-  expect(openCloudSetupUrl).not.toHaveBeenCalled();
-}
-
-function restoreEnv(key: string, value: string | undefined): void {
-  if (value === undefined) {
-    delete process.env[key];
-  } else {
-    process.env[key] = value;
-  }
 }
 
 function writeTemplateFile(path: string, contents: string): void {

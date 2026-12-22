@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join, relative } from 'path';
+import { join } from 'path';
 import { createEmptyWorkspace } from './create-empty-workspace';
 import { createPreset } from './create-preset';
 import { createSandbox } from './create-sandbox';
@@ -13,16 +13,10 @@ import {
   VcsPushStatus,
 } from './utils/git/git';
 import {
-  connectToNxCloudForTemplate,
   createNxCloudOnboardingUrl,
   getNxCloudInfo,
-  getNxCloudLoginRequired,
-  getNxCloudLoginRequiredInfo,
-  getNxCloudLoginRequiredMessage,
   getSkippedNxCloudInfo,
-  NxCloudLoginRequired,
   openCloudSetupUrl,
-  readNxCloudToken,
 } from './utils/nx/nx-cloud';
 import { output } from './utils/output';
 import { getPackageNameFromThirdPartyPreset } from './utils/preset/get-third-party-preset';
@@ -87,7 +81,6 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
   process.env.NX_SKIP_FORMAT = 'true';
 
   let directory: string;
-  let nxCloudLoginRequired: NxCloudLoginRequired | null = null;
 
   if (options.template) {
     // Resolve shorthand template names to full GitHub org/repo format
@@ -184,22 +177,6 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
       }
       throw e;
     }
-
-    // Connect to Nx Cloud for template flow
-    if (nxCloud !== 'skip' && !options.skipCloudConnect) {
-      try {
-        await connectToNxCloudForTemplate(
-          directory,
-          'create-nx-workspace',
-          useGitHub
-        );
-      } catch (e) {
-        nxCloudLoginRequired = getNxCloudLoginRequired(e, directory);
-        if (!nxCloudLoginRequired) {
-          throw e;
-        }
-      }
-    }
   } else {
     // Preset flow - existing behavior
     if (!preset) {
@@ -278,9 +255,7 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
     delete process.env.NX_SKIP_FORMAT;
   }
 
-  const templateGetsNoConnectLink =
-    isTemplate && (!!nxCloudLoginRequired || nxCloud === 'skip');
-  if (templateGetsNoConnectLink) {
+  if (isTemplate && nxCloud === 'skip') {
     stripNxCloudMarkersFromReadme(directory);
   }
 
@@ -381,33 +356,14 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
   let connectUrl: string | undefined;
   let nxCloudInfo: string | undefined;
 
-  let nxCloudError: string | undefined;
-  if (nxCloudLoginRequired) {
-    const workspacePath = relative(process.cwd(), directory);
-    nxCloudInfo = getNxCloudLoginRequiredInfo(
-      nxCloudLoginRequired,
-      workspacePath
-    );
-    const { title, bodyLines } = getNxCloudLoginRequiredMessage(
-      nxCloudLoginRequired,
-      workspacePath
-    );
-    nxCloudError = [title, ...bodyLines].join('\n');
-  } else if (nxCloud !== 'skip') {
+  if (nxCloud !== 'skip') {
     // "Yes" or "Maybe later" — generate URL, update README, show banner
     const aiModeForCloud = isAiAgent();
     if (aiModeForCloud) {
       logProgress('configuring', 'Configuring Nx Cloud...');
     }
-    // skipCloudConnect=true (Maybe later): Skip readNxCloudToken() since no token exists
-    // skipCloudConnect=false (Yes): Read the token as before (cloud was connected)
-    const token = options.skipCloudConnect
-      ? undefined
-      : readNxCloudToken(directory);
-
     connectUrl = await createNxCloudOnboardingUrl(
       nxCloud,
-      token,
       directory,
       useGitHub
     );
@@ -446,8 +402,6 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
     pushedToVcs,
     pushFailReason,
     connectUrl,
-    nxCloudLoginRequired: !!nxCloudLoginRequired,
-    nxCloudError,
   };
 }
 
