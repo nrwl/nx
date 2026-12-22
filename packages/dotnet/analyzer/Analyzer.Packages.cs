@@ -39,8 +39,14 @@ public static partial class Analyzer
             long? modified = assets.Exists
                 ? new DateTimeOffset(assets.LastWriteTimeUtc).ToUnixTimeMilliseconds()
                 : null;
+            // The outer build of a multi-targeted project has no TargetFramework, so conditions
+            // on it admit packages that no framework references.
+            var frameworkNodes = pair.Value
+                .Where(node => !string.IsNullOrEmpty(node.ProjectInstance.GetPropertyValue("TargetFramework")))
+                .ToList();
             var packages = ResolvePackages(
-                pair.Value.SelectMany(node => CollectPackageReferences(node.ProjectInstance)),
+                (frameworkNodes.Count > 0 ? frameworkNodes : pair.Value)
+                    .SelectMany(node => CollectPackageReferences(node.ProjectInstance)),
                 assets.Exists ? ReadRestoredPackages(assets.FullName) : []);
             return (Packages: packages, ExtensionsDirectory: extensionsDirectory, AssetsFile: assets.FullName, Modified: modified);
         });

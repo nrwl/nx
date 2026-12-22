@@ -828,8 +828,8 @@ export const createNodes: CreateNodes<DotNetPluginOptions> = [
         const externals = index === 0 && externalNodes ? { externalNodes } : {};
         const mergedNode = mergedNodes.get(configFile);
         if (!mergedNode) {
-          // Directory.Build.* / Directory.Solution.* files contribute no projects of
-          // their own; returning an empty config is the conventional "skip" response.
+          // Directory.* files contribute no projects of their own, but the first
+          // result still carries the external nodes.
           return [configFile, externals];
         }
 

@@ -178,4 +178,24 @@ public class ExternalDependenciesTests : IDisposable
             Assert.Equal(new[] { "nuget:New", "nuget:Old" }, Externals(result, "App", target));
         }
     }
+
+    [Fact]
+    public void MultiTargetedProject_IgnoresPackagesOnlyTheOuterBuildReferences()
+    {
+        WriteProject("App", """
+            <PackageReference Include="PerFramework" Version="$(PerFrameworkVersion)" />
+            <PackageReference Include="Neither" Version="1.0.0" Condition="'$(TargetFramework)' != 'net8.0' and '$(TargetFramework)' != 'net9.0'" />
+            """, """
+            <TargetFrameworks>net8.0;net9.0</TargetFrameworks>
+            <PerFrameworkVersion Condition="'$(TargetFramework)' == 'net8.0'">8.0.0</PerFrameworkVersion>
+            <PerFrameworkVersion Condition="'$(TargetFramework)' == 'net9.0'">9.0.0</PerFrameworkVersion>
+            """);
+
+        var result = Analyze("App");
+
+        var expected = new[] { "nuget:PerFramework@8.0.0", "nuget:PerFramework@9.0.0" };
+        Assert.Equal(expected, result.ExternalNodes.Keys);
+        Assert.Equal(expected, result.ReferencesByRoot["App"].Packages);
+        Assert.Equal(expected, Externals(result, "App", "build"));
+    }
 }
