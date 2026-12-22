@@ -45,8 +45,9 @@ export function getDbConnection(
  * Use this for data that is inherently local to a worktree, such as
  * running task tracking, where sharing across worktrees would cause
  * false conflicts. It can be restored on another machine, so whatever is only
- * true on the one that wrote it, such as a pid, must be checked when read, and
- * nothing that is only trusted there may be stored.
+ * true on the one that wrote it, such as a pid, must be checked when read. On
+ * CI it also holds plugin results, which Nx accepts from any machine (see
+ * kb/cache-security).
  */
 export function getLocalDbConnection() {
   const directory = workspaceDataDirectoryForWorkspace(workspaceRoot);
