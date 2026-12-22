@@ -19,10 +19,20 @@ async function main() {
     process.exit(1);
   }
 
-  const child = spawn(nxBinaryPath, process.argv.slice(2), {
+  const args = process.argv.slice(2);
+  const env = { ...process.env, NX_NATIVE_EXPERIMENT: 'true' };
+  try {
+    // The binary takes over this process, so signals go straight to it.
+    process.execve?.(nxBinaryPath, [nxBinaryPath, ...args], env);
+  } catch {
+    // Spawning it below reports why it cannot run.
+  }
+
+  // Windows, Bun and older Node versions have no `execve`.
+  const child = spawn(nxBinaryPath, args, {
     stdio: 'inherit',
     windowsHide: true,
-    env: { ...process.env, NX_NATIVE_EXPERIMENT: 'true' },
+    env,
   });
   child.on('error', (error) => {
     output.error({

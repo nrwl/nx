@@ -14,13 +14,19 @@ import { join } from 'node:path';
 const native = join(__dirname, '../src/native');
 const binding = readdirSync(native).find((file) => file.endsWith('.node'));
 
-describe.skipIf(process.platform === 'win32')('nxrs', () => {
+describe.skipIf(process.platform === 'win32').each([
+  { mode: 'execve', hasExecve: true },
+  { mode: 'spawn', hasExecve: false },
+])('nxrs through $mode', ({ hasExecve }) => {
   let packageDirectory: string;
+  let withoutExecve: string;
 
   // Stands in for the installed `@nx/nx-<platform>` package.
   beforeAll(() => {
     packageDirectory = realpathSync(mkdtempSync(join(tmpdir(), 'nxrs-')));
     copyFileSync(join(native, binding), join(packageDirectory, binding));
+    withoutExecve = join(packageDirectory, 'without-execve.cjs');
+    writeFileSync(withoutExecve, 'process.execve = undefined;');
   });
 
   afterEach(() => rmSync(join(packageDirectory, 'nx'), { force: true }));
@@ -39,10 +45,13 @@ describe.skipIf(process.platform === 'win32')('nxrs', () => {
         '--conditions=@nx/nx-source',
         '--require',
         'ts-node/register',
+        ...(hasExecve ? [] : ['--require', withoutExecve]),
         join(__dirname, 'nxrs.ts'),
         ...args,
       ],
       {
+        // Its own process group, like a command started from a shell.
+        detached: true,
         env: {
           ...process.env,
           NX_NATIVE_EXPERIMENT: 'false',
@@ -93,9 +102,43 @@ describe.skipIf(process.platform === 'win32')('nxrs', () => {
     expect(code).toBe(9);
   });
 
+  it('passes Ctrl+C to the binary once', async () => {
+    addBinary(
+      "trap 'echo interrupted' INT; echo ready; for i in 1 2 3 4 5; do sleep 0.1; done; exit 9"
+    );
+    let signalled = false;
+    const { code, text } = await nxrs([], (pid) => {
+      if (!signalled) process.kill(-pid, 'SIGINT');
+      signalled = true;
+    });
+    expect(text.match(/interrupted/g)).toHaveLength(1);
+    expect(code).toBe(9);
+  });
+
+  it.runIf(hasExecve)('stops on a SIGINT sent to it alone', async () => {
+    addBinary(
+      "trap 'echo stopped; exit 9' INT; echo ready; for i in 1 2 3 4 5 6 7 8 9; do sleep 0.1; done"
+    );
+    let signalled = false;
+    const { code, text } = await nxrs([], (pid) => {
+      if (!signalled) process.kill(pid, 'SIGINT');
+      signalled = true;
+    });
+    expect(text).toContain('stopped');
+    expect(code).toBe(9);
+  });
+
   it('ends with the signal that ended the binary', async () => {
     addBinary('kill -TERM $$');
     expect((await nxrs()).signal).toBe('SIGTERM');
+  });
+
+  it('says when the binary cannot run', async () => {
+    addBinary('exit 0');
+    chmodSync(join(packageDirectory, 'nx'), 0o644);
+    const { code, text } = await nxrs();
+    expect(text).toContain('Could not start the native Nx CLI');
+    expect(code).toBe(1);
   });
 
   it('says when there is no binary', async () => {
