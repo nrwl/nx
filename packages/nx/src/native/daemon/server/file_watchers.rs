@@ -10,7 +10,8 @@ use serde::Serialize;
 
 use crate::daemon::messages::{FileWatcherConfig, WatchProjects};
 use crate::glob::glob_transform::convert_glob;
-use crate::project_graph::ProjectGraph;
+use crate::ipc::value::DaemonValue;
+use crate::project_graph::{ProjectGraph, ProjectGraphProjectNode};
 use crate::utils::{MatchRules, MatchableProjects, find_matching_projects};
 use crate::workspace::context::ChangeBatch;
 
@@ -107,6 +108,7 @@ pub fn notify(state: &State, batch: &ChangeBatch) {
     let build = state.latest_build.lock().clone();
     let graph: Option<&ProjectGraph> = build.as_ref().map(|(_, build)| build.graph().as_ref());
     let (projects, global_files) = by_project(changed, graph);
+    let mut matchable: Option<GraphProjects> = None;
 
     for (id, watcher) in watchers.iter_mut() {
         let mut selected = Selected::default();
@@ -117,8 +119,10 @@ pub fn notify(state: &State, batch: &ChangeBatch) {
                     log("A file watcher was skipped: the project graph has not been computed");
                     continue;
                 };
+                let matchable = matchable.get_or_insert_with(|| GraphProjects::new(graph));
                 let watched = watched_projects(
                     graph,
+                    matchable,
                     patterns,
                     watcher.config.include_dependencies == Some(true),
                 );
@@ -211,7 +215,7 @@ fn by_project(
             graph
                 .nodes
                 .iter()
-                .map(|(name, node)| (normalize_root(&node.data.root), name.as_str()))
+                .map(|(name, node)| (normalize_root(node_root(node)), name.as_str()))
                 .collect()
         })
         .unwrap_or_default();
@@ -267,12 +271,13 @@ fn js_key_order(projects: &IndexMap<String, Vec<ChangedFile>>) -> Vec<(&str, &[C
 /// The matched projects in match order, then each one's dependencies.
 fn watched_projects<'a>(
     graph: &'a ProjectGraph,
+    matchable: &GraphProjects,
     patterns: &[String],
     include_dependencies: bool,
 ) -> IndexSet<&'a str> {
     let patterns: Vec<&str> = patterns.iter().map(String::as_str).collect();
     let mut watched: IndexSet<&str> =
-        find_matching_projects(&patterns, &GraphProjects(graph), MatchRules::TypeScript)
+        find_matching_projects(&patterns, matchable, MatchRules::TypeScript)
             .unwrap_or_default()
             .into_iter()
             .filter_map(|name| graph.nodes.get_key_value(name).map(|(k, _)| k.as_str()))
@@ -316,26 +321,57 @@ fn collect_dependencies<'a>(graph: &'a ProjectGraph, project: &str, found: &mut 
     visit(graph, project, &externals, found);
 }
 
-struct GraphProjects<'a>(&'a ProjectGraph);
+fn node_root(node: &ProjectGraphProjectNode) -> &str {
+    node.data
+        .raw()
+        .get("root")
+        .and_then(DaemonValue::as_str)
+        .unwrap_or_default()
+}
+
+/// What pattern matching reads of each project in the graph.
+struct GraphProjects<'a>(IndexMap<&'a str, (&'a str, Vec<String>)>);
+
+impl<'a> GraphProjects<'a> {
+    fn new(graph: &'a ProjectGraph) -> Self {
+        let tags = |node: &ProjectGraphProjectNode| {
+            node.data
+                .raw()
+                .get("tags")
+                .and_then(DaemonValue::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(DaemonValue::as_str)
+                .map(str::to_owned)
+                .collect()
+        };
+        Self(
+            graph
+                .nodes
+                .iter()
+                .map(|(name, node)| (name.as_str(), (node_root(node), tags(node))))
+                .collect(),
+        )
+    }
+}
 
 impl MatchableProjects for GraphProjects<'_> {
     fn names(&self) -> Vec<&str> {
-        self.0.nodes.keys().map(String::as_str).collect()
+        self.0.keys().copied().collect()
     }
 
     fn key(&self, name: &str) -> Option<&str> {
-        self.0.nodes.get_key_value(name).map(|(k, _)| k.as_str())
+        self.0.get_key_value(name).map(|(k, _)| *k)
     }
 
     fn root(&self, name: &str) -> Option<&str> {
-        self.0.nodes.get(name).map(|node| node.data.root.as_str())
+        self.0.get(name).map(|(root, _)| *root)
     }
 
     fn tags(&self, name: &str) -> &[String] {
         self.0
-            .nodes
             .get(name)
-            .and_then(|node| node.data.tags.as_deref())
+            .map(|(_, tags)| tags.as_slice())
             .unwrap_or_default()
     }
 }
@@ -503,5 +539,30 @@ mod tests {
             .map(|(n, _)| n)
             .collect();
         assert_eq!(order, ["7", "2024", "b", "a", "007"]);
+    }
+
+    #[test]
+    fn reads_roots_and_tags_from_the_graph() {
+        let graph: ProjectGraph = serde_json::from_value(serde_json::json!({
+            "nodes": {
+                "a": { "type": "lib", "name": "a", "data": { "root": "libs/a", "tags": ["scope:x"] } },
+                "b": { "type": "lib", "name": "b", "data": { "root": "libs/b" } }
+            },
+            "dependencies": {}
+        }))
+        .unwrap();
+        let changed = ["libs/a/x.ts", "libs/b/y.ts", "package.json"].map(|path| ChangedFile {
+            path: path.to_owned(),
+            kind: "update",
+        });
+        let (projects, global) = by_project(changed.into_iter(), Some(&graph));
+        assert_eq!(projects.keys().collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(global.len(), 1);
+
+        let matchable = GraphProjects::new(&graph);
+        let watched = watched_projects(&graph, &matchable, &["tag:scope:x".into()], false);
+        assert_eq!(watched.into_iter().collect::<Vec<_>>(), ["a"]);
+        let watched = watched_projects(&graph, &matchable, &["libs/b".into()], false);
+        assert_eq!(watched.into_iter().collect::<Vec<_>>(), ["b"]);
     }
 }
