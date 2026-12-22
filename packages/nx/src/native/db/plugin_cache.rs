@@ -1,5 +1,4 @@
-use crate::native::db::connection::NxDbConnection;
-use napi::bindgen_prelude::External;
+use crate::db::connection::NxDbConnection;
 use rusqlite::{Row, params};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -45,14 +44,12 @@ const MAX_UNUSED_SECS: i64 = 7 * 24 * 60 * 60;
 const USED_AT_PRECISION_SECS: i64 = 60 * 60;
 
 /// What decides whether an entry is worth checking against the disk.
-#[napi(object)]
 pub struct PluginCacheCandidate {
     pub id: String,
     pub key: String,
     pub header: String,
 }
 
-#[napi(object)]
 pub struct PluginCacheRecord {
     pub record: String,
     /// The stats `workspace_root` saw, or `null` when it never used the entry.
@@ -60,7 +57,6 @@ pub struct PluginCacheRecord {
 }
 
 /// The entry a checkout's plugin cache files were last left by.
-#[napi(object)]
 pub struct PluginCacheBaseline {
     pub id: String,
     pub key: String,
@@ -70,7 +66,6 @@ pub struct PluginCacheBaseline {
     pub plugin_caches: String,
 }
 
-#[napi(object)]
 pub struct NewPluginCacheEntry {
     pub id: String,
     pub slot: String,
@@ -85,19 +80,12 @@ pub struct NewPluginCacheEntry {
     pub plugin_caches: String,
 }
 
-#[napi]
 pub struct PluginCache {
     db: Arc<Mutex<NxDbConnection>>,
 }
 
-#[napi]
 impl PluginCache {
-    #[napi(constructor)]
-    pub fn new(
-        #[napi(ts_arg_type = "ExternalObject<NxDbConnection>")] db: &External<
-            Arc<Mutex<NxDbConnection>>,
-        >,
-    ) -> anyhow::Result<Self> {
+    pub fn new(db: &Arc<Mutex<NxDbConnection>>) -> anyhow::Result<Self> {
         let connection = db.lock().unwrap();
         connection.pragma_update(None, "foreign_keys", "ON")?;
         connection.execute_batch(SCHEMA)?;
@@ -107,7 +95,6 @@ impl PluginCache {
 
     /// The slot's entries `workspace_root` may use: those it has used first,
     /// then the most recently used.
-    #[napi]
     pub fn candidates(
         &self,
         slot: String,
@@ -129,7 +116,6 @@ impl PluginCache {
         )
     }
 
-    #[napi]
     pub fn record(
         &self,
         id: String,
@@ -149,7 +135,6 @@ impl PluginCache {
         )
     }
 
-    #[napi]
     pub fn result(&self, id: String) -> anyhow::Result<Option<String>> {
         self.db.lock().unwrap().query_row(
             "SELECT result FROM plugin_cache_entries WHERE id = ?1",
@@ -159,7 +144,6 @@ impl PluginCache {
     }
 
     /// Notes that `workspace_root` used the entry, with the stats it took on.
-    #[napi]
     pub fn mark_used(
         &self,
         id: String,
@@ -169,7 +153,6 @@ impl PluginCache {
         self.mark_used_at(&id, &workspace_root, stats.as_deref(), now())
     }
 
-    #[napi]
     pub fn baseline(
         &self,
         slot: String,
@@ -196,13 +179,11 @@ impl PluginCache {
     }
 
     /// Stores an entry and makes it the checkout's baseline.
-    #[napi]
     pub fn store(&self, entry: NewPluginCacheEntry) -> anyhow::Result<()> {
         self.store_at(&entry, now())
     }
 
     /// Drops the checkout's baseline. The slot's entries still hold.
-    #[napi]
     pub fn forget_baseline(&self, slot: String, workspace_root: String) -> anyhow::Result<()> {
         self.db.lock().unwrap().execute(
             "DELETE FROM plugin_cache_baselines WHERE slot = ?1 AND workspace_root = ?2",
@@ -302,9 +283,9 @@ mod tests {
     use rusqlite::Connection;
 
     fn cache() -> PluginCache {
-        let db = External::new(Arc::new(Mutex::new(NxDbConnection::new(
+        let db = Arc::new(Mutex::new(NxDbConnection::new(
             Connection::open_in_memory().unwrap(),
-        ))));
+        )));
         PluginCache::new(&db).unwrap()
     }
 

@@ -223,8 +223,7 @@ pub(crate) mod tests {
                 .unwrap();
         }
 
-        let external = External::new(Arc::clone(&db));
-        let root = TaskInvocationTracker::new(&external, own_pid, vec![]).unwrap();
+        let root = TaskInvocationTracker::new(&db, own_pid, vec![]).unwrap();
         assert!(root.invocations_for_root().unwrap().is_empty());
         assert_eq!(
             tracker(&db, vec![]).invocations_for_root().unwrap().len(),
@@ -234,7 +233,7 @@ pub(crate) mod tests {
         // A second orchestrator in this process must keep the first one's rows.
         root.register_task(own_pid, "app:build".into(), NO_OVERRIDES.into())
             .unwrap();
-        TaskInvocationTracker::new(&external, own_pid, vec![]).unwrap();
+        TaskInvocationTracker::new(&db, own_pid, vec![]).unwrap();
         assert_eq!(root.invocations_for_root().unwrap().len(), 1);
     }
 

@@ -1,3 +1,5 @@
+pub mod plugin_cache;
+
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
