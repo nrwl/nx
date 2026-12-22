@@ -67,7 +67,7 @@ tail -f <daemon-log-path>
 
 When the log grows past 10 MB, the daemon moves the most recent 10 MB to `daemon.log.old` in the same
 directory and empties `daemon.log`.
-Each rotation replaces the previous `daemon.log.old`.
+Each rotation replaces the previous `daemon.log.old`, so older entries are discarded.
 
 ## Change the socket directory
 

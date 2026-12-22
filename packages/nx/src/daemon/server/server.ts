@@ -6,7 +6,11 @@ import { join } from 'path';
 import { startAnalytics } from '../../analytics';
 import { coerceToError } from '../../project-graph/error-types';
 import { hashArray } from '../../hasher/file-hasher';
-import { hashFile, nativeExperimentEnabled } from '../../native';
+import {
+  hashFile,
+  nativeExperimentEnabled,
+  startDaemonLogRotation,
+} from '../../native';
 import { fileSignature } from '../../utils/file-signature';
 import {
   consumeMessagesFromSocket,
@@ -21,6 +25,7 @@ import { getDaemonProcessIdSync, writeDaemonJsonProcessCache } from '../cache';
 import { isNxVersionMismatch } from '../is-nx-version-mismatch';
 import { getInstalledNxVersion } from '../../utils/installed-nx-version';
 import { serverLogger } from '../logger';
+import { DAEMON_OUTPUT_LOG_FILE } from '../tmp-dir';
 import {
   assertNotForeignWorkspaceMessage,
   isDaemonMessage,
@@ -54,7 +59,6 @@ import { handleFlushSyncGeneratorChangesToDisk } from './handle-flush-sync-gener
 import { handleForceShutdown } from './handle-force-shutdown';
 import { handleClientEnv } from './handle-client-env';
 import { recordClientFormat } from './client-socket-context';
-import { startDaemonLogRotation } from './daemon-log-rotation';
 import type { HandlerResult, RequestResult } from './handler-result';
 import type { SerializationFormat } from '../is-binary-serializer-enabled';
 import { handleGetFilesInDirectory } from './handle-get-files-in-directory';
@@ -774,7 +778,7 @@ function tryParsePayload(data: Buffer) {
 }
 
 export async function startServer(): Promise<Server> {
-  startDaemonLogRotation();
+  startDaemonLogRotation(DAEMON_OUTPUT_LOG_FILE);
 
   // The workspace context owns the daemon's one watch and starts it before
   // it scans, so a file written during boot is visible to one or the other.
