@@ -270,7 +270,8 @@ fn servers_with_no_commands_or_a_plan_that_throws_stay_here() {
     let host = run_handled_server(host, async |_, _, _| {});
     let [exit] = handle_exits(&host).try_into().unwrap();
     assert_eq!(exit["code"], 1);
-    assert!(output_chunks(&host).is_empty());
+    let error = exit["terminalOutput"].as_str().unwrap().to_string();
+    assert_eq!(output_chunks(&host), [(error, false)]);
 }
 
 #[test]

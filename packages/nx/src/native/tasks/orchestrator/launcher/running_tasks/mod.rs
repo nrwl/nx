@@ -104,7 +104,10 @@ impl TaskLauncher {
             }
             TaskPlan::Fork(plan) => self.run_fork(task, plan, &handle).await,
             TaskPlan::Noop => Ok(TaskLauncher::run_noop()),
-            TaskPlan::Thrown { error, cause, .. } => Ok(self.run_thrown(error, cause.as_ref())),
+            TaskPlan::Thrown { error, cause, .. } => {
+                handle.forward(&error.message, false);
+                Ok(self.run_thrown(error, cause.as_ref()))
+            }
         }
     }
 }

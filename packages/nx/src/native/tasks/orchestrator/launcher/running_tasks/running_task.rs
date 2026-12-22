@@ -188,7 +188,7 @@ impl RunningTask {
         Some((chunks, drained_tx))
     }
 
-    fn forward(&self, text: &str, header: bool) {
+    pub(super) fn forward(&self, text: &str, header: bool) {
         if !self.output_wanted.get() {
             return;
         }
