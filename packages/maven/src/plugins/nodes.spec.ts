@@ -1,8 +1,7 @@
 import type { Mock } from 'vitest';
 import { readJsonFile, writeJsonFile } from '@nx/devkit';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
-import { hashObject } from '@nx/devkit/internal';
-import { resetWorkspaceContext } from 'nx/src/utils/workspace-context';
+import { hashObject, resetWorkspaceContext } from '@nx/devkit/internal';
 import { getCachePath } from './maven-data-cache';
 import { runMavenAnalysis } from './maven-analyzer';
 import { createNodes } from './nodes';
