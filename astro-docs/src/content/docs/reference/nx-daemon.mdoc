@@ -65,6 +65,10 @@ nx daemon
 tail -f <daemon-log-path>
 ```
 
+When the log grows past 10 MB, the daemon moves the most recent 10 MB to `daemon.log.old` in the same
+directory and empties `daemon.log`.
+Each rotation replaces the previous `daemon.log.old`.
+
 ## Change the socket directory
 
 On macOS and Linux, Nx tries three locations for the daemon socket and for the forked process and

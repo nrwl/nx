@@ -54,6 +54,7 @@ import { handleFlushSyncGeneratorChangesToDisk } from './handle-flush-sync-gener
 import { handleForceShutdown } from './handle-force-shutdown';
 import { handleClientEnv } from './handle-client-env';
 import { recordClientFormat } from './client-socket-context';
+import { startDaemonLogRotation } from './daemon-log-rotation';
 import type { HandlerResult, RequestResult } from './handler-result';
 import type { SerializationFormat } from '../is-binary-serializer-enabled';
 import { handleGetFilesInDirectory } from './handle-get-files-in-directory';
@@ -773,6 +774,8 @@ function tryParsePayload(data: Buffer) {
 }
 
 export async function startServer(): Promise<Server> {
+  startDaemonLogRotation();
+
   // The workspace context owns the daemon's one watch and starts it before
   // it scans, so a file written during boot is visible to one or the other.
   if (!isWatchingWorkspaceContext()) {
