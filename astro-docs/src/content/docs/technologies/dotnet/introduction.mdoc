@@ -144,6 +144,7 @@ The plugin automatically detects .NET projects by scanning for the following pro
 The plugin analyzes your MSBuild project files to determine:
 
 - Project dependencies (via `<ProjectReference>` elements)
+- NuGet package dependencies (via `<PackageReference>` elements)
 - Available build targets (build, test, clean, etc.)
 - Project outputs and configuration
 
@@ -191,19 +192,46 @@ To have Nx wrap it anyway, opt the target in:
 
 ### NuGet packages
 
-Each NuGet package your projects reference is an external node in the project graph named
-`nuget:<id>`, such as `nuget:Newtonsoft.Json`.
+The project graph represents each NuGet package your projects reference as an external node, which
+is a package from outside the workspace.
+The node is named `nuget:<id>`, such as `nuget:Newtonsoft.Json`.
 When projects resolve different versions of a package, each version gets its own node, such as
 `nuget:Newtonsoft.Json@13.0.3`.
 
-Cacheable targets list their packages under `externalDependencies`, so updating a package in the
+Cacheable targets list their packages under
+[`externalDependencies`](/docs/reference/inputs#external-dependencies), so updating a package in the
 root `package.json` doesn't invalidate them.
+If an MSBuild step runs an npm package, such as a frontend build, add that package to the target's
+inputs.
+Otherwise Nx can restore stale output after you update it:
+
+```json
+// nx.json
+{
+  "targetDefaults": {
+    "build": [
+      {
+        "filter": { "plugin": "@nx/dotnet" },
+        "inputs": ["...", { "externalDependencies": ["vite"] }]
+      }
+    ]
+  }
+}
+```
+
+Add the same entry for each target that runs the step, such as `build:release` or `publish`.
+
 The list includes transitive packages once the project has been restored, and only direct
 references before that.
-Restore writes under `obj`, which Nx doesn't watch, so run `nx reset` after a restore to pick up
-the transitive packages.
+Versions also come from the last restore, so a version bump shows up after you restore again.
+Restore writes under `obj`, which Nx doesn't watch, so run `nx reset` after every restore.
 
-`Directory.Packages.props` is still an input of every project below it.
+Restore before running Nx on every machine that shares a cache, because the package list is part of
+the task hash.
+This also applies to tasks outside .NET that run a command and don't declare `externalDependencies`.
+Those tasks hash every external node in the workspace, including NuGet packages.
+
+`Directory.Packages.props` is still an input of every project that uses it.
 Changing one version there invalidates all of those projects, including the ones that don't use
 the package.
 
