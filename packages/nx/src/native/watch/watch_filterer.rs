@@ -1,3 +1,4 @@
+use globset::GlobSet;
 use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder, gitconfig_excludes_path};
 use notify::EventKind;
@@ -5,20 +6,27 @@ use notify::event::{CreateKind, ModifyKind, RemoveKind};
 use std::path::PathBuf;
 use tracing::trace;
 
+use crate::native::utils::Normalize;
 use crate::native::walker::HARDCODED_IGNORE_PATTERNS;
+use crate::native::walker::unignored::{Place, negation_parents, verdict};
 use crate::native::watch::types::RawWatchEvent;
+
+const NXIGNORE_RANK: u8 = 2;
 
 #[derive(Debug)]
 pub struct WatchFilterer {
     origin: PathBuf,
-    /// Per-directory ignore matchers, consulted first-match-wins. Each entry is
-    /// (directory the matcher applies in, class rank, compiled matcher), sorted
+    /// Per-directory ignore matchers, first-match-wins at each path level.
+    /// Each entry is (directory the matcher applies in, class rank, compiled matcher), sorted
     /// by rank then depth so the higher class wins at any depth and the deepest
     /// file wins within a class: .nxignore > .gitignore > .git-exclude/global.
     /// That is how the ignore crate resolves a path, so the watcher and
     /// `create_walker` agree. The root `.nxignore` is an ordinary entry at the
     /// .nxignore rank, so a nested one beats it.
     git_ignores: Vec<(PathBuf, u8, Gitignore)>,
+    /// The directories above each path a `.nxignore` negates. The walk enters
+    /// no other ignored directory.
+    negation_parents: Option<GlobSet>,
     /// node_modules/.git/.nx/cache/.nx/workspace-data/.yarn/cache. A hard veto
     /// that no user .gitignore or .nxignore negation can beat, mirroring
     /// `create_walker`'s filter_entry so the watcher and the walk agree.
@@ -78,28 +86,40 @@ impl WatchFilterer {
     }
 
     fn brought_in_allows(&self, path: &std::path::Path, is_dir: bool) -> bool {
-        // Ranked highest class first, deepest file first within a class; the
-        // first non-None match wins. Each matcher is only consulted for paths
-        // under its own directory — gitignore-style matchers are scoped to
-        // where the ignore file lives.
-        let git_match = self
-            .git_ignores
-            .iter()
-            .filter(|(dir, _, _)| path.starts_with(dir))
-            .map(|(_, _, ig)| ig.matched_path_or_any_parents(path, is_dir))
-            .find(|m| !matches!(m, Match::None));
-
-        match git_match {
-            Some(Match::Ignore(_)) => {
+        let Ok(relative) = path.strip_prefix(&self.origin) else {
+            return false;
+        };
+        // Judged one level at a time from the root, as the walk goes.
+        let mut place = Place::Walked;
+        let mut current = self.origin.clone();
+        let mut parts = relative.components().peekable();
+        while let Some(part) = parts.next() {
+            current.push(part);
+            let is_last = parts.peek().is_none();
+            // Each matcher only covers paths under the directory of its file.
+            let rules = self
+                .git_ignores
+                .iter()
+                .filter(|(dir, _, _)| current != *dir && current.starts_with(dir))
+                .map(|(_, rank, rule)| (*rank == NXIGNORE_RANK, rule));
+            let Some(next) = place.of_child(verdict(rules, &current, is_dir || !is_last)) else {
+                trace!(?path, "ignored by .nxignore - blocked");
+                return false;
+            };
+            place = next;
+            if place == Place::Ignored && (is_last || !self.leads_to_negation(&current)) {
                 trace!(?path, "ignore file match - blocked");
-                false
+                return false;
             }
-            Some(Match::Whitelist(_)) => {
-                trace!(?path, "ignore file whitelist match - allowed");
-                true
-            }
-            _ => true,
         }
+        true
+    }
+
+    fn leads_to_negation(&self, dir: &std::path::Path) -> bool {
+        self.negation_parents.as_ref().is_some_and(|parents| {
+            dir.strip_prefix(&self.origin)
+                .is_ok_and(|relative| parents.is_match(relative))
+        })
     }
 
     /// Check whether a watch event should be passed through.
@@ -180,7 +200,11 @@ pub(crate) fn create_filter(
     // watcher admits but the rescan walk drops is reported deleted.
     if let Some(paths) = ignore_files {
         for path in paths {
-            let rank = if path.ends_with(".nxignore") { 2 } else { 1 };
+            let rank = if path.ends_with(".nxignore") {
+                NXIGNORE_RANK
+            } else {
+                1
+            };
             let (gitignore, err) = Gitignore::new(&path);
             if let Some(err) = err {
                 trace!(
@@ -197,7 +221,7 @@ pub(crate) fn create_filter(
         // homes for local, uncommittable exclusions (scratch, secrets). Both
         // are gitignore-format and apply workspace-wide, so they are rooted at
         // origin (not at their own parent dir, which would break the prefix
-        // strip in matched_path_or_any_parents) and take the lowest rank, below
+        // strip in Gitignore::matched) and take the lowest rank, below
         // any per-directory rule.
         let mut workspace_wide = GitignoreBuilder::new(origin);
         let git_exclude = PathBuf::from(origin)
@@ -251,8 +275,19 @@ pub(crate) fn create_filter(
     }
     let hardcoded = hardcoded_builder.build()?;
 
+    let nxignore_dirs: Vec<String> = git_ignores
+        .iter()
+        .filter(|(_, rank, _)| *rank == NXIGNORE_RANK)
+        .filter_map(|(dir, _, _)| dir.strip_prefix(origin).ok())
+        .map(|dir| dir.to_normalized_string())
+        .collect();
+
     Ok(WatchFilterer {
         origin: PathBuf::from(origin),
+        negation_parents: negation_parents(
+            std::path::Path::new(origin),
+            nxignore_dirs.iter().map(String::as_str),
+        ),
         git_ignores,
         hardcoded,
         additional_globs,

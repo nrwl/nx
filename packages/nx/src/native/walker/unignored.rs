@@ -1,6 +1,7 @@
 //! The ignore crate never enters an ignored directory, so a `.nxignore`
 //! negation below one, such as `!dist/keep` under a gitignored `dist`, has no
-//! effect on its walk. This finds the files such negations bring back.
+//! effect on its walk. This finds the files such negations bring back, and
+//! holds the rules the watcher shares to admit the same ones.
 
 use std::fs::{DirEntry, read_dir, read_to_string};
 use std::path::{Path, PathBuf};
@@ -23,7 +24,7 @@ const NXIGNORE: &str = IGNORE_FILE_NAMES[1];
 #[derive(Default)]
 pub(super) struct Unignored {
     pub(super) files: Vec<NxFile>,
-    /// The ignore files applied below the ignored directories, relative to the root.
+    /// The ignore files of the directories brought back, relative to the root.
     pub(super) ignore_files: Vec<PathBuf>,
 }
 
@@ -39,20 +40,24 @@ pub(super) fn find_unignored(root: &Path, walked: &[NxFile]) -> Unignored {
     let Some(parents) = negation_parents(root, std::iter::once("").chain(nested)) else {
         return found;
     };
+    let mut rules = Rules::above(root);
+    rules.parents.push(parents);
     let finder = Finder {
         root,
-        parents,
         hardcoded: build_glob_set(HARDCODED_IGNORE_PATTERNS)
             .expect("These static ignores always build"),
     };
-    finder.visit(root, Place::Walked, &mut Rules::above(root), &mut found);
+    finder.visit(root, Place::Walked, &mut rules, &mut found);
     found
 }
 
 /// Matches the directories above each path negated by the `.nxignore` of one
 /// of `dirs`. `None` when no negation names a parent directory. A negation is
 /// followed only as far as its first `**`, which could lead anywhere.
-fn negation_parents<'a>(root: &Path, dirs: impl Iterator<Item = &'a str>) -> Option<GlobSet> {
+pub(crate) fn negation_parents<'a>(
+    root: &Path,
+    dirs: impl Iterator<Item = &'a str>,
+) -> Option<GlobSet> {
     let mut parents = GlobSetBuilder::new();
     let mut any = false;
     for dir in dirs {
@@ -88,9 +93,9 @@ fn negation_parents<'a>(root: &Path, dirs: impl Iterator<Item = &'a str>) -> Opt
     any.then(|| parents.build().ok()).flatten()
 }
 
-/// How a directory being visited relates to the ignore rules.
+/// How a path relates to the ignore rules.
 #[derive(Clone, Copy, PartialEq)]
-enum Place {
+pub(crate) enum Place {
     /// Not ignored, so the ignore crate's walk already covers its files.
     Walked,
     Ignored,
@@ -98,9 +103,21 @@ enum Place {
     Unignored,
 }
 
+impl Place {
+    /// The place of an entry in a directory at this place. `None` when
+    /// `.nxignore` ignores it, which nothing below it can undo.
+    pub(crate) fn of_child(self, verdict: Verdict) -> Option<Place> {
+        match (verdict, self) {
+            (Verdict::NxIgnored, _) => None,
+            (Verdict::GitIgnored, _) => Some(Place::Ignored),
+            (Verdict::NxUnignored, Place::Ignored) => Some(Place::Unignored),
+            (Verdict::NxUnignored | Verdict::None, _) => Some(self),
+        }
+    }
+}
+
 struct Finder<'a> {
     root: &'a Path,
-    parents: GlobSet,
     hardcoded: std::sync::Arc<NxGlobSet>,
 }
 
@@ -109,8 +126,12 @@ impl Finder<'_> {
         let Ok(entries) = read_dir(dir) else {
             return;
         };
-        let depth = rules.enter(dir);
-        if place != Place::Walked
+        let depth = rules.depth();
+        // As in git, the ignore files inside an ignored directory don't count.
+        if place != Place::Ignored {
+            rules.enter(dir);
+        }
+        if place == Place::Unignored
             && let Ok(relative) = dir.strip_prefix(self.root)
         {
             let applied = IGNORE_FILE_NAMES
@@ -118,6 +139,11 @@ impl Finder<'_> {
                 .filter(|name| dir.join(name).is_file())
                 .map(|name| relative.join(name));
             found.ignore_files.extend(applied);
+            let nested = relative.to_normalized_string();
+            rules.parents.extend(negation_parents(
+                self.root,
+                std::iter::once(nested.as_str()),
+            ));
         }
         for entry in entries.flatten() {
             self.visit_entry(&entry, place, rules, found);
@@ -143,14 +169,11 @@ impl Finder<'_> {
             return;
         }
         let is_dir = file_type.is_dir();
-        let place = match (rules.verdict(&path, is_dir), parent) {
-            (Verdict::NxIgnored, _) => return,
-            (Verdict::GitIgnored, _) => Place::Ignored,
-            (Verdict::NxUnignored, Place::Ignored) => Place::Unignored,
-            (Verdict::NxUnignored | Verdict::None, _) => parent,
+        let Some(place) = parent.of_child(rules.verdict(&path, is_dir)) else {
+            return;
         };
         if is_dir {
-            if place == Place::Unignored || self.parents.is_match(relative) {
+            if place == Place::Unignored || rules.leads_to_negation(relative) {
                 self.visit(&path, place, rules, found);
             }
         } else if place == Place::Unignored
@@ -167,15 +190,36 @@ impl Finder<'_> {
     }
 }
 
-enum Verdict {
+pub(crate) enum Verdict {
     NxIgnored,
     NxUnignored,
     GitIgnored,
     None,
 }
 
+/// What `rules`, the highest-ranked first, say of `path` itself, whatever they
+/// say of its parents. The flag marks a rule that comes from a `.nxignore`.
+pub(crate) fn verdict<'a>(
+    rules: impl Iterator<Item = (bool, &'a Gitignore)>,
+    path: &Path,
+    is_dir: bool,
+) -> Verdict {
+    for (is_nx, rule) in rules {
+        return match (rule.matched(path, is_dir), is_nx) {
+            (Match::None, _) => continue,
+            (Match::Ignore(_), true) => Verdict::NxIgnored,
+            (Match::Whitelist(_), true) => Verdict::NxUnignored,
+            (Match::Ignore(_), false) => Verdict::GitIgnored,
+            (Match::Whitelist(_), false) => Verdict::None,
+        };
+    }
+    Verdict::None
+}
+
 /// The ignore files in effect for a directory, the deepest last.
 struct Rules {
+    /// The directories above the paths that the `.nxignore` files negate.
+    parents: Vec<GlobSet>,
     nx: Vec<Gitignore>,
     git: Vec<Gitignore>,
 }
@@ -186,6 +230,7 @@ impl Rules {
         let mut exclude = GitignoreBuilder::new(root);
         exclude.add(root.join(".git/info/exclude"));
         let mut rules = Rules {
+            parents: vec![],
             nx: vec![],
             git: vec![GitignoreBuilder::new(root).build_global().0],
         };
@@ -205,42 +250,34 @@ impl Rules {
         rules
     }
 
-    /// Applies the ignore files of `dir`, and returns what `leave` needs to
-    /// drop them again.
-    fn enter(&mut self, dir: &Path) -> (usize, usize) {
-        let depth = (self.nx.len(), self.git.len());
+    fn enter(&mut self, dir: &Path) {
         for (name, rules) in [(NXIGNORE, &mut self.nx), (GITIGNORE, &mut self.git)] {
             let file = dir.join(name);
             if file.is_file() {
                 rules.push(Gitignore::new(file).0);
             }
         }
-        depth
     }
 
-    fn leave(&mut self, (nx, git): (usize, usize)) {
+    fn depth(&self) -> [usize; 3] {
+        [self.parents.len(), self.nx.len(), self.git.len()]
+    }
+
+    /// Drops what was added since `depth` was taken.
+    fn leave(&mut self, [parents, nx, git]: [usize; 3]) {
+        self.parents.truncate(parents);
         self.nx.truncate(nx);
         self.git.truncate(git);
     }
 
-    /// What the rules say of `path` itself, whatever they say of its parents.
+    fn leads_to_negation(&self, relative: &Path) -> bool {
+        self.parents.iter().any(|set| set.is_match(relative))
+    }
+
     /// Any `.nxignore` outranks every `.gitignore`, as in the ignore crate.
     fn verdict(&self, path: &Path, is_dir: bool) -> Verdict {
-        let last_match = |rules: &[Gitignore]| {
-            rules
-                .iter()
-                .rev()
-                .map(|rule| rule.matched(path, is_dir).map(|_| ()))
-                .find(|found| !found.is_none())
-                .unwrap_or(Match::None)
-        };
-        match last_match(&self.nx) {
-            Match::Ignore(()) => Verdict::NxIgnored,
-            Match::Whitelist(()) => Verdict::NxUnignored,
-            Match::None => match last_match(&self.git) {
-                Match::Ignore(()) => Verdict::GitIgnored,
-                _ => Verdict::None,
-            },
-        }
+        let nx = self.nx.iter().rev().map(|rule| (true, rule));
+        let git = self.git.iter().rev().map(|rule| (false, rule));
+        verdict(nx.chain(git), path, is_dir)
     }
 }

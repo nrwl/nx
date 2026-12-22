@@ -234,7 +234,8 @@ export type TreeIgnoreChecker = {
 };
 
 /**
- * What git ignores, which is also what the native walker ignores.
+ * What git ignores, which is also what the native walker ignores, except that
+ * the walker follows a `.nxignore` negation into a gitignored directory.
  *
  * `.nxignore` outranks `.gitignore` - `walker.rs` registers it with
  * `add_custom_ignore_filename` - which a merge with `.nxignore` last reproduces.

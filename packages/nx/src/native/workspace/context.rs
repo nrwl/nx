@@ -3355,6 +3355,62 @@ mod tests {
 
     #[test]
     #[cfg(not(target_arch = "wasm32"))]
+    fn the_watch_admits_what_the_walk_lists_around_an_unignored_directory() {
+        let temp = workspace_with(&[
+            "a.ts",
+            "dist/keep.js",
+            "dist/evil/no.js",
+            "dist/gen/a.js",
+            "dist/gen/no.log",
+            "dist/gen/tmp/no.js",
+            "dist/gen/tmp/keep/b.js",
+            "libs/a/no.log",
+            "libs/a/dist/a/deep/no.js",
+        ]);
+        for (path, content) in [
+            (".gitignore", "dist\n*.log\n"),
+            (".nxignore", "!dist/gen\n!libs/a\n!deep\n"),
+            ("dist/.gitignore", "*\n!keep.js\n"),
+            ("dist/.nxignore", "!evil\n"),
+            ("dist/gen/.gitignore", "tmp\n"),
+            ("dist/gen/.nxignore", "!tmp/keep\n"),
+        ] {
+            temp.child(path).write_str(content).unwrap();
+        }
+        let cache = TempDir::new().unwrap();
+
+        let ctx = watching_context(&temp, &cache);
+        let walked = names_of(&ctx);
+        assert_eq!(
+            walked,
+            vec![
+                ".gitignore",
+                ".nxignore",
+                "a.ts",
+                "dist/gen/.gitignore",
+                "dist/gen/.nxignore",
+                "dist/gen/a.js",
+                "dist/gen/tmp/keep/b.js",
+            ]
+        );
+        for path in [
+            "dist/keep.js",
+            "dist/evil/no.js",
+            "dist/gen/a.js",
+            "dist/gen/no.log",
+            "dist/gen/tmp/no.js",
+            "dist/gen/tmp/keep/b.js",
+            "libs/a/no.log",
+            "libs/a/dist/a/deep/no.js",
+        ] {
+            temp.child(path).write_str("edited").unwrap();
+            ctx.incremental_update(vec![path.into()], vec![]);
+        }
+        assert_eq!(names_of(&ctx), walked);
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
     fn only_a_watching_context_reports_watching() {
         let temp = workspace_with(&["a.ts"]);
 

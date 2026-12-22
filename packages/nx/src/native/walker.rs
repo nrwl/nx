@@ -13,7 +13,7 @@ use crate::native::utils::{
 };
 use walkdir::WalkDir;
 
-mod unignored;
+pub(crate) mod unignored;
 
 #[derive(PartialEq, Debug, Ord, PartialOrd, Eq, Clone)]
 pub struct NxFile {
@@ -1024,6 +1024,27 @@ nested/child-two/
             ],
         );
         assert_eq!(walked_names(&temp), vec!["libs/a/dist/gen/a.txt"]);
+    }
+
+    #[test]
+    fn ignore_files_inside_an_ignored_directory_do_not_count() {
+        let temp = TempDir::new().unwrap();
+        write_files(
+            &temp,
+            &[
+                (".git/HEAD", ""),
+                (".gitignore", "dist\n"),
+                (".nxignore", "!dist/generated\n"),
+                ("dist/.gitignore", "*\n"),
+                ("dist/.nxignore", "!evil\n"),
+                ("dist/evil/project.json", ""),
+                ("dist/generated/a.txt", ""),
+            ],
+        );
+        assert_eq!(walked_names(&temp), vec!["dist/generated/a.txt"]);
+
+        let (_, ignore_files) = nx_walker_with_ignore_files(temp.path());
+        assert!(!ignore_files.iter().any(|file| file.starts_with("dist")));
     }
 
     #[test]

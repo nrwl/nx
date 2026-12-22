@@ -17,7 +17,10 @@ a [`.gitignore` file](https://git-scm.com/book/en/v2/Git-Basics-Recording-Change
 
 ## Include files that `.gitignore` excludes
 
-Start a pattern with `!` to make Nx track files that `.gitignore` excludes. The path can be inside an excluded directory. For example, if `.gitignore` contains `dist`, this `.nxignore` file tracks `dist/generated` and leaves the rest of `dist` out:
+Start a pattern with `!` to make Nx track files that `.gitignore` excludes.
+The path can be inside an excluded directory.
+For example, if `.gitignore` contains `dist`, this `.nxignore` file tracks `dist/generated` and
+leaves the rest of `dist` out:
 
 ```text
 // .nxignore
@@ -25,5 +28,10 @@ Start a pattern with `!` to make Nx track files that `.gitignore` excludes. The 
 ```
 
 Other ignore patterns still apply to the files inside `dist/generated`.
+You can't bring back `node_modules`, `.git`, `.nx/cache`, `.nx/workspace-data`, or `.yarn/cache`.
 
-To reach inside an excluded directory, write the path from the directory that contains the `.nxignore` file. You can use `*` for a directory name, as in `!packages/*/dist/generated`. Nx doesn't search excluded directories for patterns without a parent directory, such as `!generated`, or for the part of a pattern after `**`.
+To reach inside an excluded directory, write the path from the directory that contains the
+`.nxignore` file.
+You can use `*` for a directory name, as in `!packages/*/dist/generated`.
+Nx doesn't search excluded directories for patterns without a parent directory, such as
+`!generated`, or for the part of a pattern after `**`.
