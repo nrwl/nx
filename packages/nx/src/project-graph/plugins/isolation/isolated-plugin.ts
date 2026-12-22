@@ -177,12 +177,12 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   private workerEnvGeneration = 0;
   /**
    * The createNodes call that started last, whether or not a worker ran it.
-   * `failed` once its caller got an error.
+   * `failure` once it failed, saying whether a worker was still running then.
    */
   private latestCreateNodes: {
     configFiles: string[];
     context: CreateNodesContext;
-    failed: boolean;
+    failure?: 'error' | 'worker-stopped';
   } | null = null;
   /**
    * The createNodes call that the current worker, or `inProcess`, ran last. A
@@ -733,7 +733,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
         configFiles: string[],
         ctx: CreateNodesContext
       ) => {
-        this.latestCreateNodes = { configFiles, context: ctx, failed: false };
+        this.latestCreateNodes = { configFiles, context: ctx };
         nodesCache.startCall(ctx);
         if (configFiles.length === 0 && isReadTracingEnabled()) {
           // Nothing matched, so there is nothing to start a worker for.
@@ -764,7 +764,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
               : createNodes(configFiles, ctx));
           } catch (e) {
             if (this.latestCreateNodes?.context === ctx) {
-              this.latestCreateNodes.failed = true;
+              this.latestCreateNodes.failure = this.createNodesFailure();
             }
             throw e;
           }
@@ -1072,9 +1072,8 @@ export class IsolatedPlugin implements LoadedNxPlugin {
 
   /**
    * Runs the latest createNodes again unless it is the last one that ran, then
-   * `next`, in the same tick so no other call runs in between. A failed call
-   * runs again only to replace an older call's state, since it may be what
-   * stopped the worker.
+   * `next`, in the same tick so no other call runs in between. A call that may
+   * have stopped its worker runs again only to replace an older call's state.
    */
   private async afterLatestCreateNodes<T>(
     replay: (
@@ -1086,7 +1085,10 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     while (
       this.latestCreateNodes &&
       this.latestCreateNodes.context !== this.lastRun.context &&
-      !(this.latestCreateNodes.failed && !this.lastRun.context)
+      !(
+        this.latestCreateNodes.failure === 'worker-stopped' &&
+        !this.lastRun.context
+      )
     ) {
       const latest = this.latestCreateNodes;
       const lastRun = this.lastRun;
@@ -1094,8 +1096,8 @@ export class IsolatedPlugin implements LoadedNxPlugin {
         await replay(latest.configFiles, latest.context);
       } catch (e) {
         // A call that failed already reported it, and later hooks still run.
-        if (!latest.failed) throw e;
-        // It can have stopped the worker again.
+        if (!latest.failure) throw e;
+        latest.failure = this.createNodesFailure();
         if (!this.inProcess) await this.ensureAlive();
       }
       // Otherwise another call ran meanwhile, and may have replaced the state.
@@ -1104,6 +1106,10 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       }
     }
     return next();
+  }
+
+  private createNodesFailure(): 'error' | 'worker-stopped' {
+    return this._alive ? 'error' : 'worker-stopped';
   }
 
   /** Calls `send` once the worker has the latest createNodes state. */

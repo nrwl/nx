@@ -833,6 +833,7 @@ describe('IsolatedPlugin caches', () => {
       it('runs createDependencies in a new worker when the replay stops the worker', async () => {
         const newer = ['newer/config.js'];
         const { plugin, sent, finishOlder } = await waitForWorker(false, newer);
+        (plugin as any)._alive = true;
         failFor(plugin, newer);
         await expect(plugin.createNodes![1](newer, ctx())).rejects.toBe(broken);
         await finishOlder();
@@ -840,10 +841,16 @@ describe('IsolatedPlugin caches', () => {
           .spyOn(plugin as any, 'ensureAlive')
           .mockClear()
           .mockImplementation(async () => {
-            if (sent.at(-1)![1] === newer) {
+            if (!(plugin as any)._alive) {
+              (plugin as any)._alive = true;
               (plugin as any).lastRun = { context: null };
             }
           });
+        const send = (plugin as any).sendRequest;
+        (plugin as any).sendRequest = async (type: string, payload: any) => {
+          (plugin as any)._alive = payload.configFiles !== newer;
+          return send(type, payload);
+        };
 
         await plugin.createDependencies!(ctx());
 
@@ -1019,6 +1026,38 @@ describe('IsolatedPlugin caches', () => {
         ['a/config.js'],
         ctx
       );
+    });
+
+    it('still runs createDependencies here when the newer createNodes fails', async () => {
+      const older = ['older/config.js'];
+      const newer = ['newer/config.js'];
+      const broken = new Error('broken config');
+      let answerLookup: (hit: null) => void;
+      vi.spyOn(CreateNodesCache.prototype, 'lookup').mockImplementation(
+        (files) =>
+          files === older
+            ? new Promise((r) => (answerLookup = r))
+            : Promise.resolve(null)
+      );
+      inProcess.createNodes[1].mockImplementation(async (files) => {
+        if (files === newer) throw broken;
+        return ['nodes'];
+      });
+      const plugin = await loadRefused(async () => inProcess as any);
+
+      const olderCall = plugin.createNodes![1](older, { ...ctx });
+      await expect(plugin.createNodes![1](newer, { ...ctx })).rejects.toBe(
+        broken
+      );
+      answerLookup!(null);
+      await olderCall;
+
+      expect(await plugin.createDependencies!(ctx)).toEqual(['dependency']);
+      expect(inProcess.createNodes[1].mock.calls.map(([f]) => f)).toEqual([
+        newer,
+        older,
+        newer,
+      ]);
     });
 
     it('gives createDependencies the newer state when an older createNodes runs here last', async () => {

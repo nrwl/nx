@@ -680,7 +680,6 @@ describe('IsolatedPlugin', () => {
       plugin.latestCreateNodes = {
         configFiles: ['build.gradle'],
         context: {},
-        failed: false,
       };
       plugin.workerHooks = new Set(['createDependencies']);
 

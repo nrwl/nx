@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { IsolatedPlugin } from './isolated-plugin';
 
-describe('a plugin whose createNodes kills its worker', () => {
+describe('a plugin whose createNodes fails in its worker', () => {
   let root: string;
   let plugin: IsolatedPlugin;
   const calls = () =>
@@ -18,12 +18,15 @@ describe('a plugin whose createNodes kills its worker', () => {
       `const { appendFileSync } = require('fs');
       const log = (call) => appendFileSync(__dirname + '/calls', call + '\\n');
       exports.name = 'crash';
-      exports.createNodes = ['**/*.conf', () => {
+      let state = 'no state';
+      exports.createNodes = ['**/*.conf', ([configFile]) => {
         log('createNodes');
-        process.exit(3);
+        if (configFile === 'crash.conf') process.exit(3);
+        state = configFile;
+        throw new Error('broken config');
       }];
       exports.createDependencies = () => {
-        log('createDependencies');
+        log('createDependencies with ' + state);
         return [];
       };`
     );
@@ -31,23 +34,45 @@ describe('a plugin whose createNodes kills its worker', () => {
   });
   afterEach(() => {
     plugin.shutdown();
-    rmSync(root, { recursive: true, force: true });
+    // Windows cannot delete the worker's working directory until it exits.
+    rmSync(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 200,
+    });
   });
 
+  const createNodes = (configFile: string) =>
+    plugin.createNodes![1]([configFile], {
+      nxJsonConfiguration: {},
+      workspaceRoot: root,
+    });
   const crash = () =>
-    expect(
-      plugin.createNodes![1](['a.conf'], {
-        nxJsonConfiguration: {},
-        workspaceRoot: root,
-      })
-    ).rejects.toThrow('exited unexpectedly');
+    expect(createNodes('crash.conf')).rejects.toThrow('exited unexpectedly');
 
-  it('runs createDependencies in a new worker without running createNodes again', async () => {
+  it('runs createDependencies in a new worker without repeating a createNodes that killed the last one', async () => {
     await crash();
 
     expect(await plugin.createDependencies!({} as any)).toEqual([]);
 
-    expect(calls()).toEqual(['createNodes', 'createDependencies']);
+    expect(calls()).toEqual([
+      'createNodes',
+      'createDependencies with no state',
+    ]);
+  });
+
+  it('repeats a createNodes that only threw when Nx replaces the worker', async () => {
+    await expect(createNodes('broken.conf')).rejects.toThrow();
+    await (plugin as any).restartWorker();
+
+    expect(await plugin.createDependencies!({} as any)).toEqual([]);
+
+    expect(calls()).toEqual([
+      'createNodes',
+      'createNodes',
+      'createDependencies with broken.conf',
+    ]);
   });
 
   it('fails a request at once while no worker is running', async () => {
