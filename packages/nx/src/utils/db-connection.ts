@@ -44,8 +44,9 @@ export function getDbConnection(
  * Returns a DB connection scoped to the local worktree (not shared).
  * Use this for data that is inherently local to a worktree, such as
  * running task tracking, where sharing across worktrees would cause
- * false conflicts. It can be restored on another machine, so it must hold
- * nothing that is only true or only trusted on the one that wrote it.
+ * false conflicts. It can be restored on another machine, so whatever is only
+ * true on the one that wrote it, such as a pid, must be checked when read, and
+ * nothing that is only trusted there may be stored.
  */
 export function getLocalDbConnection() {
   const directory = workspaceDataDirectoryForWorkspace(workspaceRoot);
