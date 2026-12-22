@@ -9,6 +9,7 @@ import {
   type NativeDaemonSubscription,
   type NativeDaemonSubscriptionEvent,
   type NativeHashTasksRequest,
+  nxBinaryPath,
   type NxWorkspaceFiles,
   type PluginGlobs,
   type TaskOutputs,
@@ -62,7 +63,6 @@ import {
   VersionMismatchError,
 } from './daemon-socket-messenger';
 import { DaemonEnablement } from './enablement';
-import { findNxBinary } from './nx-binary';
 import {
   asProjectGraphError,
   hashTasksPayload,
@@ -81,8 +81,7 @@ interface GraphSubscription {
  * TS server.
  */
 function nativeDaemonLaunch(): NativeDaemonLaunch | undefined {
-  const binary = findNxBinary();
-  if (!binary) {
+  if (!nxBinaryPath) {
     return undefined;
   }
   let installedNxPackageJson: string | undefined;
@@ -92,7 +91,7 @@ function nativeDaemonLaunch(): NativeDaemonLaunch | undefined {
     });
   } catch {}
   return {
-    binary,
+    binary: nxBinaryPath,
     copyBinaryTo: binaryCopyDirectory(),
     jsHostScript: join(__dirname, '../server/js-host/start.js'),
     workspaceDataDirectory: workspaceDataDirectoryForWorkspace(workspaceRoot),
@@ -102,7 +101,7 @@ function nativeDaemonLaunch(): NativeDaemonLaunch | undefined {
   };
 }
 
-/** Only Windows locks an executable while it runs. */
+/** Only Windows refuses to delete a running executable. */
 function binaryCopyDirectory(): string | undefined {
   return process.platform === 'win32' &&
     process.env.NX_SKIP_NATIVE_FILE_CACHE !== 'true'
