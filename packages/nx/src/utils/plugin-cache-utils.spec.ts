@@ -313,6 +313,13 @@ describe('plugin-cache-utils', () => {
       expect(Object.keys(read().entries).sort()).toEqual(expected.sort());
     });
 
+    it('should trim an oversized cache even when no entry was used', () => {
+      const keys = seed(25);
+      new PluginCache<string>(cachePath).writeToDisk();
+
+      expect(read().accessOrder).toEqual(keys.slice(5));
+    });
+
     it('should keep every entry that was used, even above 20', () => {
       const keys = seed(40);
       const cache = new PluginCache<string>(cachePath);

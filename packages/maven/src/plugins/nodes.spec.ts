@@ -6,22 +6,26 @@ import { getCachePath } from './maven-data-cache';
 import { runMavenAnalysis } from './maven-analyzer';
 import { createNodes } from './nodes';
 
+const versions = vi.hoisted(() => ({ nxVersion: '1.0.0' }));
+
 vi.mock('./maven-analyzer', () => ({ runMavenAnalysis: vi.fn() }));
+vi.mock('../utils/versions', () => versions);
 
 describe('@nx/maven createNodes', () => {
   let tempFs: TempFs;
   let cachePath: string;
 
-  function run() {
+  function run(options = {}) {
     // Without a daemon nothing watches the files, so index them again.
     resetWorkspaceContext();
-    return createNodes[1](['pom.xml', 'lib/pom.xml'], {}, {
+    return createNodes[1](['pom.xml', 'lib/pom.xml'], options, {
       workspaceRoot: tempFs.tempDir,
       nxJsonConfiguration: {},
     } as any);
   }
 
   beforeEach(async () => {
+    versions.nxVersion = '1.0.0';
     vi.stubEnv('NX_DAEMON', 'false');
     vi.stubEnv('NX_CACHE_PROJECT_GRAPH', 'true');
     vi.stubEnv('NX_VERBOSE_LOGGING', 'false');
@@ -64,6 +68,21 @@ describe('@nx/maven createNodes', () => {
   ])('should rerun the analysis when %s changes', async (file) => {
     await run();
     await tempFs.createFiles({ [file]: 'changed' });
+    await run();
+
+    expect(runMavenAnalysis).toHaveBeenCalledTimes(2);
+  });
+
+  it('should rerun the analysis when the options change', async () => {
+    await run();
+    await run({ targetNamePrefix: 'mvn:' });
+
+    expect(runMavenAnalysis).toHaveBeenCalledTimes(2);
+  });
+
+  it('should rerun the analysis when the Nx version changes', async () => {
+    await run();
+    versions.nxVersion = '2.0.0';
     await run();
 
     expect(runMavenAnalysis).toHaveBeenCalledTimes(2);
