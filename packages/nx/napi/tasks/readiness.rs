@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use nx_core::tasks::readiness as core;
+use nx_core::tasks::orchestrator as core;
 
 /// Exactly one of `url`, `port` or `command` is set.
 #[napi(object)]

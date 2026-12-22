@@ -1,9 +1,25 @@
 //! What JS passes the orchestrator, and the graph Rust builds from it
 
-use super::*;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
-#[napi(object)]
-pub struct TaskStatic {
+use indexmap::IndexMap;
+use nx_js_value::JsValue;
+
+use super::ReadyWhenInputs;
+use super::launcher::readiness::ready_when::{self, ReadyWhen, ReadyWhenConfig};
+use super::tui::TuiOptions;
+use crate::daemon::messages::UltracacheConfigurationVersion;
+use crate::ipc::value::DaemonValue;
+use crate::project_graph::hashing::HashingProjectGraph;
+use crate::tasks::graph::IndexedTaskGraph;
+use crate::tasks::life_cycles::LifeCyclesOptions;
+use crate::tasks::types::{Task, TaskGraph, TaskGraphEdge};
+
+#[cfg(test)]
+mod tests;
+
+pub struct TaskStaticOptions {
     pub has_batch_implementation: bool,
     pub prefer_batch: bool,
     pub batch_info_error: Option<String>,
@@ -17,23 +33,18 @@ pub struct TaskStatic {
 }
 
 /// A batch `nextBatch` hands JS, its edges keyed by task in batch order
-#[napi(object)]
 pub struct ScheduledBatch {
     pub id: String,
     pub executor_name: String,
-    pub dependencies: IndexMap<String, Vec<crate::tasks::types::TaskGraphEdge>>,
-    pub continuous_dependencies: IndexMap<String, Vec<crate::tasks::types::TaskGraphEdge>>,
+    pub dependencies: IndexMap<String, Vec<TaskGraphEdge>>,
+    pub continuous_dependencies: IndexMap<String, Vec<TaskGraphEdge>>,
     pub roots: Vec<String>,
 }
 
 /// The run's options, of which only these are read
-#[napi(object)]
 pub struct RunOptions {
-    /// `--parallel` and `--maxParallel` as given, which `getThreadPoolSize` reads
-    #[napi(ts_type = "number | boolean | string")]
-    pub parallel: Option<Either3<f64, bool, String>>,
-    #[napi(ts_type = "number | string")]
-    pub max_parallel: Option<Either<f64, String>>,
+    /// The discrete slots `getThreadPoolSize` gives
+    pub parallel: usize,
     pub skip_nx_cache: Option<bool>,
     pub capture_stderr: Option<bool>,
     pub batch: Option<bool>,
@@ -41,17 +52,13 @@ pub struct RunOptions {
 }
 
 /// What every daemon hashing request sends, as `DaemonBasedTaskHasher` would
-#[napi(object, object_to_js = false)]
 pub struct DaemonHashing {
-    #[napi(ts_type = "any")]
     pub runner_options: DaemonValue,
     /// `pruneTaskGraph(fullTaskGraph)`
-    #[napi(ts_type = "TaskGraph")]
     pub task_graph: DaemonValue,
     pub ultracache_configurations_version: Option<UltracacheConfigurationVersion>,
 }
 
-#[napi(object, object_to_js = false)]
 pub struct OrchestratorOptions {
     pub options: RunOptions,
     /// The resolved output style
@@ -97,11 +104,11 @@ pub struct OrchestratorOptions {
     /// Each run task's hash, if hashed before the run
     pub hashes: Vec<Option<String>>,
     /// What JS reads of each producer outside the run that a task here waits on
-    pub producer_statics: HashMap<String, TaskStatic>,
+    pub producer_statics: HashMap<String, TaskStaticOptions>,
     /// The executor schemas tasks name by index
     pub executor_schemas: Vec<String>,
     /// Where the run shows a TUI, which the orchestrator makes and drives
-    pub tui: Option<super::super::tui::TuiOptions>,
+    pub tui: Option<TuiOptions>,
 }
 
 /// Who waits on whose readiness, from the full graph's continuous edges

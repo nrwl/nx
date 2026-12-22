@@ -6,8 +6,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::pseudo_terminal::process_killer::ProcessSignal;
 use futures::future::LocalBoxFuture;
-use napi::Either;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::super::log_matcher::LogMatcher;
@@ -219,13 +219,13 @@ impl RunningTask {
     /// Records a kill, `signal ?? 'SIGTERM'` as JS keeps it; the signal to send
     pub(in crate::tasks::orchestrator) fn mark_killed(
         &self,
-        signal: Option<&Either<String, i32>>,
+        signal: Option<&ProcessSignal>,
     ) -> &'static str {
         let sent = normalize_signal(signal).unwrap_or("SIGTERM");
         let code = match signal {
             None => signal_code("SIGTERM"),
-            Some(Either::A(name)) => signal_code(name),
-            Some(Either::B(_)) => 128,
+            Some(ProcessSignal::Name(name)) => signal_code(name),
+            Some(ProcessSignal::Number(_)) => 128,
         };
         self.kill.set(Some((sent, code)));
         sent
@@ -275,7 +275,7 @@ impl RunningTask {
     }
 
     /// `RunningNodeProcess.kill`: `signal` to the tree, then wait briefly for the end
-    pub(in crate::tasks::orchestrator) async fn kill(&self, signal: Option<&Either<String, i32>>) {
+    pub(in crate::tasks::orchestrator) async fn kill(&self, signal: Option<&ProcessSignal>) {
         let signal = self.mark_killed(signal);
         let running: Vec<u32> = self.pids.borrow().keys().copied().collect();
         let pids = match self.resignals.get() {
@@ -283,7 +283,7 @@ impl RunningTask {
             false => self.first_signals(running),
         };
         futures::future::join_all(pids.into_iter().map(|pid| {
-            kill_process_tree_graceful(pid as i32, Some(Either::A(signal.into())), None)
+            kill_process_tree_graceful(pid as i32, Some(ProcessSignal::Name(signal.into())), None)
         }))
         .await;
         let mut done = self.done.subscribe();
@@ -298,8 +298,8 @@ impl RunningTask {
 #[cfg(test)]
 mod tests {
     use super::RunningTask;
+    use crate::pseudo_terminal::process_killer::ProcessSignal;
     use crate::tasks::orchestrator::command_planning::TaskPlan;
-    use napi::Either;
 
     fn handle() -> RunningTask {
         RunningTask::new(TaskPlan::Noop, |_, _| unreachable!())
@@ -308,7 +308,7 @@ mod tests {
     #[test]
     fn a_kill_keeps_the_code_js_gives_its_signal() {
         let handle = handle();
-        let name = |s: &str| Some(Either::A(s.to_string()));
+        let name = |s: &str| Some(ProcessSignal::Name(s.to_string()));
         for (signal, sent, code) in [
             (None, "SIGTERM", 143),
             (name("SIGHUP"), "SIGHUP", 129),
@@ -316,7 +316,7 @@ mod tests {
             (name("SIGQUIT"), "SIGQUIT", 131),
             (name("SIGTERM"), "SIGTERM", 143),
             (name("SIGKILL"), "SIGKILL", 128),
-            (Some(Either::B(2)), "SIGINT", 128),
+            (Some(ProcessSignal::Number(2)), "SIGINT", 128),
         ] {
             assert_eq!(handle.mark_killed(signal.as_ref()), sent);
             assert_eq!(handle.killed_code(), Some(code), "{signal:?}");

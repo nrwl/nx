@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use indexmap::IndexMap;
 use nx_core::config::project as config;
 use nx_core::tasks::types as core;
 
@@ -140,7 +141,7 @@ pub struct TaskGraph {
     /// IDs of Tasks which do not have any dependencies and are thus ready to execute immediately
     pub roots: Vec<String>,
     /// Map of Task IDs to Tasks
-    pub tasks: HashMap<String, Task>,
+    pub tasks: IndexMap<String, Task>,
     /// Map of Task IDs to the edges to tasks which the task depends on
     pub dependencies: HashMap<String, Vec<TaskGraphEdge>>,
     pub continuous_dependencies: HashMap<String, Vec<TaskGraphEdge>>,

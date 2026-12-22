@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use nx_core::tasks::ultracache_eligibility as core;
+use nx_core::tasks::hashing::ultracache_eligibility as core;
 
 use crate::tasks::types::{TaskGraph, TaskUltracacheSettings};
 use crate::ultracache::{UltracacheConfigurationResolution, UltracacheConfigurations};

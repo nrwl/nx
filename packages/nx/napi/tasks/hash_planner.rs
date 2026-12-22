@@ -3,17 +3,18 @@ use std::sync::Arc;
 
 use napi::bindgen_prelude::{ClassInstance, External};
 use nx_core::project_graph::hashing::HashingProjectGraph;
-use nx_core::tasks::hash_planner as core;
-use nx_core::tasks::types::HashPlans;
+use nx_core::tasks::hashing::hash_planner as core;
+use nx_core::tasks::types::{HashPlans, TaskGraph as CoreTaskGraph};
 
 use crate::tasks::types::TaskGraph;
 use crate::tasks::ultracache_eligibility::UltracacheEligibilityOptions;
 use crate::types::NxJson;
 use crate::ultracache::UltracacheConfigurations;
 
+/// Shares its state, memos included, with clones such as the native orchestrator's
 #[napi]
 pub struct HashPlanner {
-    inner: core::HashPlanner,
+    pub(super) inner: core::HashPlanner,
 }
 
 #[napi]
@@ -60,24 +61,51 @@ impl HashPlanner {
             .collect())
     }
 
+    /// `task_graph` is a `taskGraphReference`, so a graph planned against many
+    /// times crosses N-API once
     #[napi(ts_return_type = "ExternalObject<Record<string, Array<HashInstruction>>>")]
     pub fn get_plans_reference(
         &self,
         task_ids: Vec<String>,
-        task_graph: TaskGraph,
+        #[napi(ts_arg_type = "ExternalObject<TaskGraph>")] task_graph: &External<CoreTaskGraph>,
         configurations: Option<ClassInstance<'_, UltracacheConfigurations>>,
         options: Option<UltracacheEligibilityOptions>,
     ) -> anyhow::Result<External<HashPlans>> {
         let task_ids: Vec<&str> = task_ids.iter().map(|s| s.as_str()).collect();
-        let custom_hasher_task_ids = custom_hasher_task_ids(options);
         let plans = self.inner.get_plans_internal(
             task_ids,
-            task_graph.into(),
+            task_graph,
             configurations.as_deref().map(|c| &c.inner),
-            &custom_hasher_task_ids,
+            &custom_hasher_task_ids(options),
         )?;
         Ok(External::new(plans))
     }
+
+    /// `getPlansReference`, with each task that fails to plan kept for
+    /// `hashPlansSettled` to report instead of failing the rest
+    #[napi(ts_return_type = "ExternalObject<Record<string, Array<HashInstruction>>>")]
+    pub fn get_plans_reference_settled(
+        &self,
+        task_ids: Vec<String>,
+        #[napi(ts_arg_type = "ExternalObject<TaskGraph>")] task_graph: &External<CoreTaskGraph>,
+        configurations: Option<ClassInstance<'_, UltracacheConfigurations>>,
+        options: Option<UltracacheEligibilityOptions>,
+    ) -> External<HashPlans> {
+        let task_ids: Vec<&str> = task_ids.iter().map(|s| s.as_str()).collect();
+        External::new(self.inner.get_plans_settled(
+            task_ids,
+            task_graph,
+            configurations.as_deref().map(|c| &c.inner),
+            &custom_hasher_task_ids(options),
+        ))
+    }
+}
+
+/// A graph converted once, for `getPlansReference`. Its structure must not
+/// change afterwards, as `pruneTaskGraph` already assumes.
+#[napi(ts_return_type = "ExternalObject<TaskGraph>")]
+pub fn task_graph_reference(task_graph: TaskGraph) -> External<CoreTaskGraph> {
+    External::new(task_graph.into())
 }
 
 fn custom_hasher_task_ids(options: Option<UltracacheEligibilityOptions>) -> Vec<String> {

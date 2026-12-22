@@ -4,7 +4,7 @@ use std::sync::Arc;
 use napi::bindgen_prelude::{Buffer, Env, External, Object, ToNapiValue};
 use napi::sys;
 use nx_core::project_graph::hashing::HashingProjectGraph;
-use nx_core::tasks::task_hasher as core;
+use nx_core::tasks::hashing::task_hasher as core;
 use nx_core::tasks::types::HashPlans;
 use nx_core::types::FileData;
 use nx_core::workspace::ignored_index::IgnoredIndexReader;
@@ -14,6 +14,7 @@ use crate::types::{SharedStrMap, install_handle_cache};
 
 /// NAPI-compatible struct for returning hash inputs to JavaScript
 #[napi(object)]
+#[derive(Clone, Debug)]
 pub struct HashInputs {
     /// Expanded file paths that were used as inputs
     pub files: Vec<String>,
@@ -87,9 +88,28 @@ impl ToNapiValue for TaskHashes {
     }
 }
 
+/// Return type of `hash_plans_settled`
+pub struct SettledHashes(core::SettledHashes);
+
+impl ToNapiValue for SettledHashes {
+    unsafe fn to_napi_value(env: sys::napi_env, val: Self) -> napi::Result<sys::napi_value> {
+        let mut object = Object::new(&Env::from(env))?;
+        object.set("hashes", TaskHashes(val.0.hashes))?;
+        let errors: HashMap<String, String> = val
+            .0
+            .failed
+            .into_iter()
+            .map(|(id, e)| (id, format!("{e:#}")))
+            .collect();
+        object.set("errors", errors)?;
+        unsafe { Object::to_napi_value(env, object) }
+    }
+}
+
+/// Shares its state, caches included, with clones such as the native orchestrator's
 #[napi]
 pub struct TaskHasher {
-    inner: core::TaskHasher,
+    pub(super) inner: core::TaskHasher,
 }
 
 #[napi]
@@ -191,5 +211,30 @@ impl TaskHasher {
                 collect_task_inputs,
             )
             .map(TaskHashes)
+    }
+
+    /// `hashPlansFor`, with each task that failed to plan or hash in `errors`
+    /// instead of failing the rest
+    #[napi(
+        ts_return_type = "{ hashes: Record<string, HashDetails>, errors: Record<string, string> }"
+    )]
+    pub fn hash_plans_settled(
+        &self,
+        #[napi(ts_arg_type = "ExternalObject<Record<string, Array<HashInstruction>>>")]
+        hash_plans: &External<HashPlans>,
+        task_ids: Vec<String>,
+        per_task_envs: HashMap<String, HashMap<String, String>>,
+        cwd: String,
+        collect_task_inputs: Option<bool>,
+    ) -> anyhow::Result<SettledHashes> {
+        self.inner
+            .hash_plans_settled(
+                hash_plans,
+                task_ids,
+                per_task_envs,
+                cwd,
+                collect_task_inputs,
+            )
+            .map(SettledHashes)
     }
 }

@@ -2,8 +2,8 @@
 
 use std::rc::Rc;
 
+use crate::pseudo_terminal::process_killer::ProcessSignal;
 use futures::future::LocalBoxFuture;
-use napi::Either;
 
 use super::{Forwarded, RunningTask};
 use crate::tasks::graph::TaskIdx;
@@ -56,7 +56,7 @@ impl Orchestrator {
     pub async fn kill_continuous_task(
         self: &Rc<Self>,
         task: TaskIdx,
-        signal: Option<&Either<String, i32>>,
+        signal: Option<&ProcessSignal>,
     ) {
         self.kill(task, signal).await;
     }

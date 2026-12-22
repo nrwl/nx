@@ -18,6 +18,7 @@ fn signal_number_to_name(num: i32) -> &'static str {
     }
 }
 
+#[derive(Debug, Clone)]
 pub enum ProcessSignal {
     Name(String),
     Number(i32),

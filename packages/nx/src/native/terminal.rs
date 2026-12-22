@@ -13,9 +13,6 @@ use std::time::Duration;
 
 use tokio::sync::oneshot;
 
-use napi::Either;
-use napi::bindgen_prelude::Buffer;
-
 /// A file copied to the terminal a chunk at a time, as `copyFileToStream` does
 pub struct OpenFile(pub std::fs::File);
 
@@ -173,7 +170,7 @@ pub fn flush() {
 }
 
 /// `flush` for JS, which awaits it as `output.drain()`
-async fn flushed() {
+pub async fn flushed() {
     let (done, written) = oneshot::channel();
     if after_written(move || {
         let _ = done.send(());
@@ -184,7 +181,7 @@ async fn flushed() {
 
 /// `flush` as nx exits mid-run: a POSIX pipe whose reader takes nothing for
 /// `STALL` loses the rest, as Node's exit loses what it has not written
-fn flush_at_exit() {
+pub fn flush_at_exit() {
     // A reader that stalled one flush, and has taken nothing since, stalls the next
     static STALLED_AT: AtomicUsize = AtomicUsize::new(usize::MAX);
     if WRITTEN.load(Ordering::Relaxed) == STALLED_AT.load(Ordering::Relaxed)
@@ -401,24 +398,17 @@ impl Stream {
     }
 }
 
-/// Queues JS's write to stdout or stderr, while the native orchestrator owns them
-#[napi]
-pub fn write_terminal(chunk: Either<String, Buffer>, stderr: bool) {
-    let text = match chunk {
-        Either::A(text) => text.into_bytes(),
-        Either::B(bytes) => bytes.to_vec(),
-    };
+/// Queues a write to stdout or stderr, for JS while the native orchestrator owns them
+pub fn write_terminal(text: Vec<u8>, stderr: bool) {
     send(vec![Piece::Text { text, stderr }]);
 }
 
 /// `output`'s `ensureLineStart`, decided where the queue is written
-#[napi]
 pub fn ensure_terminal_line_start() {
     send(vec![Piece::FreshLine]);
 }
 
 /// Starts the queue's cursor where JS's `output` left it, as the queue takes over
-#[napi]
 pub fn note_terminal_line_start(at_line_start: bool) {
     send(vec![Piece::External {
         ends_line: at_line_start,
@@ -426,29 +416,14 @@ pub fn note_terminal_line_start(at_line_start: bool) {
 }
 
 /// Whether the cursor is at a line's start once everything queued is written
-#[napi]
 pub async fn terminal_at_line_start() -> bool {
     flushed().await;
     AT_LINE_START.load(Ordering::Relaxed)
 }
 
 /// Drops what is queued for the terminal from now on
-#[napi]
 pub fn silence_terminal() {
     send(vec![Piece::Silence]);
-}
-
-/// Resolves once everything queued for the terminal is written
-#[napi]
-pub async fn flush_terminal() {
-    flushed().await
-}
-
-/// Returns once everything queued for the terminal is written, or once its
-/// reader stalls
-#[napi]
-pub fn flush_terminal_at_exit() {
-    flush_at_exit();
 }
 
 #[cfg(test)]

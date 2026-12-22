@@ -2,7 +2,6 @@ use vte::{Parser, Perform};
 
 /// Done once every pattern has appeared in the fed output, in any order, even
 /// split across chunks or interleaved with terminal control sequences.
-#[napi]
 pub struct LogMatcher {
     pending: Vec<String>,
     parser: Parser,
@@ -24,9 +23,7 @@ impl Perform for Visible {
     }
 }
 
-#[napi]
 impl LogMatcher {
-    #[napi(constructor)]
     pub fn new(patterns: Vec<String>) -> Self {
         Self {
             pending: patterns,
@@ -35,7 +32,6 @@ impl LogMatcher {
         }
     }
 
-    #[napi]
     pub fn feed(&mut self, chunk: String) -> bool {
         self.parser.advance(&mut self.visible, chunk.as_bytes());
         let tail = &mut self.visible.0;

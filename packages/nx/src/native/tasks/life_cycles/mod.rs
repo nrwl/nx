@@ -11,9 +11,6 @@ mod timings;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use napi::bindgen_prelude::External;
-use napi_derive::napi;
-
 use super::task_status::TaskStatus;
 use crate::db::connection::NxDbConnection;
 use crate::tasks::graph::IndexedTaskGraph;
@@ -33,7 +30,6 @@ pub struct EndedTask<'a> {
 }
 
 /// Text for JS to write, in order
-#[napi(object)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct LifeCycleWrite {
     pub text: String,
@@ -41,7 +37,6 @@ pub struct LifeCycleWrite {
 }
 
 /// What `TaskTelemetryLifeCycle` counts, for JS's `task-execution` measure
-#[napi(object)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct TaskCounts {
     pub task_count: u32,
@@ -53,7 +48,6 @@ pub struct TaskCounts {
 }
 
 /// What the life cycles' `endCommand` wrote and found
-#[napi(object)]
 #[derive(Default)]
 pub struct CommandEnd {
     pub writes: Vec<LifeCycleWrite>,
@@ -88,7 +82,6 @@ trait LifeCycle: Send {
     }
 }
 
-#[napi(object)]
 pub struct LifeCyclesOptions {
     /// The command `run.json` records
     pub command: String,
@@ -170,9 +163,7 @@ impl LifeCycleSet {
         }
         set.push(Box::new(performance::Performance::default()));
         set.push(Box::new(telemetry::Telemetry::default()));
-        if let Some(history) =
-            history_db.and_then(|db| NxTaskHistory::new(&External::new(Arc::clone(db))).ok())
-        {
+        if let Some(history) = history_db.and_then(|db| NxTaskHistory::new(db).ok()) {
             set.push(Box::new(history::History::new(history)));
         }
         Self(Arc::new(Mutex::new(set)))

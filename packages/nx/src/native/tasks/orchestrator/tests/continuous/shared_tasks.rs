@@ -127,7 +127,7 @@ fn a_server_another_process_runs_is_still_heard_ending_after_dispose() {
         };
         let served = tokio::time::timeout(
             Duration::from_secs(5),
-            crate::tasks::orchestrator::napi::serve_jobs(Rc::clone(&o), rx),
+            crate::tasks::orchestrator::jobs::serve_jobs(Rc::clone(&o), rx),
         );
         let (served, ()) = tokio::join!(served, gone);
         served.expect("the thread outlived the watch");
@@ -270,12 +270,8 @@ fn a_handle_to_a_server_elsewhere_is_watched_here_until_it_detaches() {
 fn a_server_holds_its_row_until_it_stops() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("rows.db");
-    let open = || {
-        RunningTasksService::new(&External::new(Arc::new(Mutex::new(
-            initialize_db(&path).unwrap(),
-        ))))
-        .unwrap()
-    };
+    let open =
+        || RunningTasksService::new(&Arc::new(Mutex::new(initialize_db(&path).unwrap()))).unwrap();
     let elsewhere = open();
     let id = "serve-ready-on-start".to_string();
     let host = FakeHost {

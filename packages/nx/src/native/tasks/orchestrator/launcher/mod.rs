@@ -29,7 +29,7 @@ use crate::project_graph::hashing::HashingProjectGraph;
 use crate::tasks::graph::{IndexedTaskGraph, PerTask, TaskIdx};
 use nx_dotenv::DotEnvFiles;
 
-mod log_matcher;
+pub(in crate::tasks::orchestrator) mod log_matcher;
 mod planning;
 pub(in crate::tasks::orchestrator) mod readiness;
 mod running_tasks;
@@ -39,8 +39,8 @@ pub(in crate::tasks::orchestrator) use planning::UNPARSED_NOT_SPREAD;
 pub(in crate::tasks::orchestrator) use planning::{
     PlanSources, cannot_run_message, logged_command, printable_command,
 };
-pub use running_tasks::{BatchWorker, RunningTasksTable};
-pub(in crate::tasks::orchestrator) use running_tasks::{JsHandle, RunningTask};
+pub(in crate::tasks::orchestrator) use running_tasks::RunningTask;
+pub use running_tasks::{BatchWorker, JsHandle, RunningTasksTable};
 
 /// As `whenStdioClosed`: a descendant can hold the pipes open
 pub(in crate::tasks::orchestrator) const DRAIN_AFTER_EXIT: Duration = Duration::from_secs(1);

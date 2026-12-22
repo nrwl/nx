@@ -16,7 +16,7 @@ use crate::tasks::graph::TaskIdx;
 use crate::tasks::orchestrator::caching::logger_warn;
 use crate::tasks::orchestrator::task_env::read_env;
 use nx_js_value::JsValue;
-use probes::ReadinessProbe;
+pub use probes::{ReadinessProbe, ReadinessProbeConfig};
 use ready_signal::{ReadySignal, ReadySignalServer};
 use ready_when::{
     DEFAULT_READY_TIMEOUT, NormalizeError, NormalizedReadyWhen, ReadyCheck, ReadyWhenConfig,

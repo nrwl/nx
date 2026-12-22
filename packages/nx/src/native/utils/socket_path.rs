@@ -789,12 +789,8 @@ pub(crate) fn forked_process_socket_path(
     workspace_root: &str,
     id: String,
 ) -> Result<String, String> {
-    let d = into_details(resolve_socket_path(
-        SocketKind::ForkedProcess(id),
-        workspace_root,
-        None,
-    ))
-    .map_err(|e| e.reason)?;
+    let d = socket_dir_details(SocketKind::ForkedProcess(id), workspace_root, None)
+        .map_err(|e| e.to_string())?;
     if let Some(reason) = &d.invalid_reason {
         let dir = &d.path;
         return Err(match reason.as_str() {

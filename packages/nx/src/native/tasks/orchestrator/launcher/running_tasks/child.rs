@@ -8,8 +8,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::pseudo_terminal::process_killer::ProcessSignal;
 use futures::FutureExt;
-use napi::Either;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::oneshot;
 
@@ -144,7 +144,7 @@ impl TaskLauncher {
         {
             tokio::task::spawn_local(kill_process_tree_graceful(
                 pid as i32,
-                Some(Either::A(signal.into())),
+                Some(ProcessSignal::Name(signal.into())),
                 None,
             ));
         }

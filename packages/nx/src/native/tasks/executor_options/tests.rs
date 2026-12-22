@@ -173,7 +173,7 @@ fn matches_combine_options_for_executor_for_any_schema() {
     let path = std::env::var("EXECUTOR_OPTIONS_CORPUS").unwrap_or_else(|_| {
         concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/src/native/tasks/executor_options/fixtures/schemas-corpus.json"
+            "/tasks/executor_options/fixtures/schemas-corpus.json"
         )
         .into()
     });

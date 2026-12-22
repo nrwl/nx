@@ -2,21 +2,20 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use futures::FutureExt;
-use napi_derive::napi;
 
 use super::host::{Host, HostCalls, StatusUpdate};
 use super::life_cycle::{Hook, LifeCycle, Printed, TasksEnded, heard};
 use crate::tasks::running_tasks_service::TaskReadiness;
 use crate::tasks::types::{Task, TaskGraph, TaskResult as LifeCycleTaskResult};
-use crate::tui::lifecycle::{AppLifeCycle, RunMode, TuiCliArgs, TuiConfig};
+use crate::tui::config::TuiConfig;
+use crate::tui::lifecycle::{AppLifeCycle, RunMode};
 
 /// What the native orchestrator needs to make the run's TUI
-#[napi(object)]
 pub struct TuiOptions {
     pub project_names: Vec<String>,
-    /// `nxArgs`
-    pub cli_args: TuiCliArgs,
-    /// nx.json's `tui`
+    /// `nxArgs.targets`
+    pub targets: Vec<String>,
+    /// nx.json's `tui`, with `nxArgs` applied
     pub config: TuiConfig,
     /// `isNxCloudUsed(nxJson)`
     pub cloud: bool,
@@ -31,13 +30,12 @@ pub(super) fn create(
     ready_dependencies: HashMap<String, Vec<String>>,
     workspace_root: String,
 ) -> AppLifeCycle {
-    let targets = options.cli_args.targets.clone().unwrap_or_default();
     let (pinned, title) = header(
         &graph,
         &initiating_task_ids,
         run_one,
         &options.project_names,
-        &targets,
+        &options.targets,
     );
     AppLifeCycle::new(
         graph.tasks.values().cloned().collect(),
@@ -48,7 +46,6 @@ pub(super) fn create(
             RunMode::RunMany
         },
         pinned,
-        options.cli_args,
         options.config,
         title,
         workspace_root,

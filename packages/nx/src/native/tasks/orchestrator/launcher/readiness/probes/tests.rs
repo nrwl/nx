@@ -516,7 +516,7 @@ fn url_trusts_the_roots_node_extra_ca_certs_adds() {
     let proxy = connect_proxy(tls_server(served.clone()));
     let ca = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/src/native/tasks/orchestrator/launcher/readiness/fixtures/ca.pem"
+        "/tasks/orchestrator/launcher/readiness/fixtures/ca.pem"
     );
     for trusted in [false, true] {
         let before = served.load(Ordering::SeqCst);

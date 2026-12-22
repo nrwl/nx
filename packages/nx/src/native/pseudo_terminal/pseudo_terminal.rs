@@ -217,7 +217,7 @@ impl PseudoTerminal {
         quiet: bool,
         label: String,
         fd3: std::os::fd::BorrowedFd,
-    ) -> napi::Result<ChildProcess> {
+    ) -> anyhow::Result<ChildProcess> {
         let cmd = Self::argv_command(argv, cwd, env)?;
         self.run(cmd, label, quiet, Some(true), |open, cmd| {
             spawn_child_with_fd3(open, cmd, fd3)
@@ -233,7 +233,7 @@ impl PseudoTerminal {
         env: HashMap<String, String>,
         quiet: bool,
         label: String,
-    ) -> napi::Result<ChildProcess> {
+    ) -> anyhow::Result<ChildProcess> {
         let cmd = Self::argv_command(argv, cwd, env)?;
         self.run(cmd, label, quiet, Some(true), spawn_child)
     }
@@ -243,7 +243,7 @@ impl PseudoTerminal {
         argv: &[String],
         cwd: String,
         env: HashMap<String, String>,
-    ) -> napi::Result<CommandBuilder> {
+    ) -> anyhow::Result<CommandBuilder> {
         let mut cmd = CommandBuilder::from_argv(argv.iter().map(Into::into).collect());
         cmd.cwd(get_directory(Some(cwd))?);
         for (key, value) in env {
@@ -259,7 +259,7 @@ impl PseudoTerminal {
         quiet: bool,
         tty: Option<bool>,
         spawn: impl FnOnce(&OpenPty, CommandBuilder) -> anyhow::Result<PtyChild>,
-    ) -> napi::Result<ChildProcess> {
+    ) -> anyhow::Result<ChildProcess> {
         self.quiet.store(quiet, Ordering::Relaxed);
 
         let (exit_to_process_tx, exit_to_process_rx) = bounded(1);

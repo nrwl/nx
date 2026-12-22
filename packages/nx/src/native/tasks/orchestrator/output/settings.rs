@@ -1,9 +1,10 @@
 //! The renderer a run's output goes through
 
-use super::*;
+use super::dynamic::{DynamicOutput, DynamicOutputOptions, DynamicTask};
+use super::static_output::{TerminalOutput, TerminalOutputOptions, TerminalTask};
+use super::tui_summary::{TuiSummary, TuiSummaryOptions};
 
 /// What JS knows of a run that its renderer needs
-#[napi(object)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct OutputSettings {
     /// `runOne`, `runMany`, `summary` or `invokeRunner` for static output,
@@ -37,21 +38,22 @@ pub struct OutputSettings {
 }
 
 /// The renderer a run's output style needs
-#[napi(ts_return_type = "TerminalOutput | DynamicOutput | TuiSummary")]
-pub fn create_output(
-    settings: OutputSettings,
-) -> napi::Result<Either3<TerminalOutput, DynamicOutput, TuiSummary>> {
+pub enum RunOutput {
+    Static(TerminalOutput),
+    Dynamic(DynamicOutput),
+    Tui(TuiSummary),
+}
+
+/// Makes the renderer, and has colors follow its settings
+pub fn create_output(settings: OutputSettings) -> anyhow::Result<RunOutput> {
     colored::control::set_override(settings.colors);
     build_output(settings, log_grouping_enabled())
 }
 
 /// `createOutput`, with `isLogGroupingEnabled()`
-pub(in crate::tasks::orchestrator) fn build_output(
-    settings: OutputSettings,
-    grouping: bool,
-) -> napi::Result<Either3<TerminalOutput, DynamicOutput, TuiSummary>> {
+pub(super) fn build_output(settings: OutputSettings, grouping: bool) -> anyhow::Result<RunOutput> {
     Ok(match settings.kind.as_str() {
-        "dynamic" => Either3::B(DynamicOutput::new(DynamicOutputOptions {
+        "dynamic" => RunOutput::Dynamic(DynamicOutput::new(DynamicOutputOptions {
             run_one: settings.run_one,
             tasks: settings
                 .tasks
@@ -73,7 +75,7 @@ pub(in crate::tasks::orchestrator) fn build_output(
             colors: settings.colors,
             columns: settings.columns,
         })),
-        "tui" => Either3::C(TuiSummary::new(TuiSummaryOptions {
+        "tui" => RunOutput::Tui(TuiSummary::new(TuiSummaryOptions {
             task_count: settings.tasks.len() as u32,
             run_one: settings.run_one,
             initiating_project: settings.initiating_project,
@@ -84,7 +86,7 @@ pub(in crate::tasks::orchestrator) fn build_output(
             grouping,
             colors: settings.colors,
         })),
-        _ => Either3::A(TerminalOutput::new(TerminalOutputOptions {
+        _ => RunOutput::Static(TerminalOutput::new(TerminalOutputOptions {
             style: settings.kind,
             tasks: settings.tasks,
             project_names: settings.project_names,
@@ -100,7 +102,7 @@ pub(in crate::tasks::orchestrator) fn build_output(
 }
 
 /// `isLogGroupingEnabled()`
-pub(super) fn log_grouping_enabled() -> bool {
+pub(in crate::tasks::orchestrator) fn log_grouping_enabled() -> bool {
     std::env::var("NX_SKIP_LOG_GROUPING").as_deref() != Ok("true")
         && std::env::var_os("GITHUB_ACTIONS").is_some_and(|v| !v.is_empty())
 }
