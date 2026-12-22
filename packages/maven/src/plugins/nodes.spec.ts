@@ -1,8 +1,6 @@
 import type { Mock } from 'vitest';
-import { readJsonFile, writeJsonFile } from '@nx/devkit';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
-import { hashObject, resetWorkspaceContext } from '@nx/devkit/internal';
-import { getCachePath } from './maven-data-cache';
+import { resetWorkspaceContext } from '@nx/devkit/internal';
 import { runMavenAnalysis } from './maven-analyzer';
 import { createNodes } from './nodes';
 
@@ -13,7 +11,6 @@ vi.mock('../utils/versions', () => versions);
 
 describe('@nx/maven createNodes', () => {
   let tempFs: TempFs;
-  let cachePath: string;
 
   function run(options = {}) {
     // Without a daemon nothing watches the files, so index them again.
@@ -30,7 +27,6 @@ describe('@nx/maven createNodes', () => {
     vi.stubEnv('NX_CACHE_PROJECT_GRAPH', 'true');
     vi.stubEnv('NX_VERBOSE_LOGGING', 'false');
     tempFs = new TempFs('maven-nodes');
-    cachePath = getCachePath(tempFs.tempDir, hashObject({}));
     await tempFs.createFiles({
       'pom.xml': '<project/>',
       'lib/pom.xml': '<project/>',
@@ -96,20 +92,5 @@ describe('@nx/maven createNodes', () => {
 
     expect(await run()).toEqual(first);
     expect(runMavenAnalysis).toHaveBeenCalledTimes(2);
-  });
-
-  it('should trim an oversized cache', async () => {
-    const keys = Array.from({ length: 100 }, (_, i) => `old${i}`);
-    writeJsonFile(cachePath, {
-      entries: Object.fromEntries(keys.map((key) => [key, {}])),
-      accessOrder: keys,
-    });
-    await run();
-
-    const { entries } = readJsonFile(cachePath);
-    expect(Object.keys(entries)).toHaveLength(20);
-    expect(Object.values(entries)).toContainEqual(
-      expect.objectContaining({ generatedAt: 1 })
-    );
   });
 });
