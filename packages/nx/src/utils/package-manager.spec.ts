@@ -1117,6 +1117,12 @@ describe('package-manager', () => {
       expect(getScriptRunner(pm).run('build')).toBe(expected);
     });
 
+    it('should run a bun script without a separator when the args are empty', () => {
+      expect(getPackageManagerCommand('bun').run('build', '')).toBe(
+        'bun run build'
+      );
+    });
+
     it('should pass script args for bun', () => {
       expect(getPackageManagerCommand('bun').run('build', '--watch')).toBe(
         'bun run build -- --watch'
