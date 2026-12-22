@@ -161,6 +161,7 @@ and the files MSBuild read from outside the project directory while evaluating i
   `Content` item linked in from another directory.
 - The `NUGET_PACKAGES` environment variable, because the restore output records the packages folder
   by absolute path.
+- The [NuGet packages](#nuget-packages) the project uses, at their resolved versions.
 
 Editing any of these files updates the project graph without an `nx reset`.
 
@@ -187,6 +188,24 @@ To have Nx wrap it anyway, opt the target in:
   ]
 }
 ```
+
+### NuGet packages
+
+Each NuGet package your projects reference is an external node in the project graph named
+`nuget:<id>`, such as `nuget:Newtonsoft.Json`.
+When projects resolve different versions of a package, each version gets its own node, such as
+`nuget:Newtonsoft.Json@13.0.3`.
+
+Cacheable targets list their packages under `externalDependencies`, so updating a package in the
+root `package.json` doesn't invalidate them.
+The list includes transitive packages once the project has been restored, and only direct
+references before that.
+Restore writes under `obj`, which Nx doesn't watch, so run `nx reset` after a restore to pick up
+the transitive packages.
+
+`Directory.Packages.props` is still an input of every project below it.
+Changing one version there invalidates all of those projects, including the ones that don't use
+the package.
 
 ### Target individual frameworks
 
