@@ -32,9 +32,8 @@ macro_rules! retry_db_operation_when_busy {
                         trace!("Database busy. Retrying {} of {}", i, MAX_RETRIES);
                         #[cfg(target_arch = "wasm32")]
                         if let Some(db_path) = $conn.path() {
-                            super::wasm_lock::remove_stale_sqlite_lock(
+                            super::wasm_lock::remove_stale_sqlite_lock_when_busy(
                                 std::path::Path::new(db_path),
-                                crate::native::utils::process_is_alive,
                             );
                         }
                         let sleep = Duration::from_millis(RETRY_DELAY * 2_u64.pow(i));

@@ -102,7 +102,11 @@ fn open_nx_db(
         let lock_file = initialize::create_lock_file(&db_path)?;
 
         #[cfg(target_arch = "wasm32")]
-        wasm_lock::remove_stale_sqlite_lock(&db_path, crate::native::utils::process_is_alive);
+        wasm_lock::remove_stale_sqlite_lock(
+            &db_path,
+            lock_owner::holds_a_lock(),
+            crate::native::utils::process_is_alive,
+        );
         let c = initialize::initialize_db(&db_path)
             .inspect_err(|_| initialize::unlock_file(&lock_file))?;
 

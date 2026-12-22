@@ -15,8 +15,14 @@ const UNNAMED_LOCK_STALE_AFTER: Duration = Duration::from_secs(10);
 const LOCK_STALE_WHILE_OWNER_RUNS: Duration = Duration::from_secs(10 * 60);
 
 /// Removes SQLite's lock on `db_path` when the process that took it is gone.
-/// `is_alive` is `None` when it can't tell, which counts as running.
-pub(super) fn remove_stale_sqlite_lock(db_path: &Path, is_alive: impl Fn(u32) -> Option<bool>) {
+/// A lock named by this process's pid is its own only if `holds_a_lock`; else an
+/// earlier process with the same pid left it. `is_alive` is `None` when it can't
+/// tell, which counts as running.
+pub(super) fn remove_stale_sqlite_lock(
+    db_path: &Path,
+    holds_a_lock: bool,
+    is_alive: impl Fn(u32) -> Option<bool>,
+) {
     let lock_dir = lock_dir(db_path);
     let Ok(entries) = fs::read_dir(&lock_dir) else {
         return;
@@ -28,10 +34,13 @@ pub(super) fn remove_stale_sqlite_lock(db_path: &Path, is_alive: impl Fn(u32) ->
         .collect();
     let stale_after = if pids.is_empty() {
         Some(UNNAMED_LOCK_STALE_AFTER)
-    } else if pids
-        .iter()
-        .any(|&pid| pid == process_id() || is_alive(pid) != Some(false))
-    {
+    } else if pids.iter().any(|&pid| {
+        if pid == process_id() {
+            holds_a_lock
+        } else {
+            is_alive(pid) != Some(false)
+        }
+    }) {
         Some(LOCK_STALE_WHILE_OWNER_RUNS)
     } else {
         None
@@ -54,8 +63,37 @@ pub(super) fn remove_stale_sqlite_lock(db_path: &Path, is_alive: impl Fn(u32) ->
     }
 }
 
-/// Removes `lock_dir` if it was taken before `cutoff`.
+/// Recovers under the setup lock, so two processes never clear the same lock at
+/// once: one could remove the lock the other just took, before it is named.
 #[cfg(target_arch = "wasm32")]
+pub(super) fn remove_stale_sqlite_lock_when_busy(db_path: &Path) {
+    use super::initialize::{create_lock_file, holds_setup_lock, unlock_file};
+    let setup_lock = if holds_setup_lock() {
+        None
+    } else {
+        match create_lock_file(db_path) {
+            Ok(setup_lock) => Some(setup_lock),
+            Err(e) => {
+                debug!(
+                    "Unable to take the setup lock to recover the database lock: {}",
+                    e
+                );
+                return;
+            }
+        }
+    };
+    remove_stale_sqlite_lock(
+        db_path,
+        super::lock_owner::holds_a_lock(),
+        crate::native::utils::process_is_alive,
+    );
+    if let Some(setup_lock) = setup_lock {
+        unlock_file(&setup_lock);
+    }
+}
+
+/// Removes `lock_dir` if it was taken before `cutoff`.
+#[cfg(any(target_arch = "wasm32", test))]
 pub(super) fn remove_stale_lock_dir(lock_dir: &Path, cutoff: SystemTime) -> io::Result<bool> {
     if taken_before(lock_dir, cutoff) {
         remove_lock_dir(lock_dir)
@@ -106,7 +144,15 @@ mod tests {
     }
 
     fn removed(lock: &Lock, is_alive: impl Fn(u32) -> Option<bool>) -> bool {
-        remove_stale_sqlite_lock(&lock.db, is_alive);
+        removed_holding(lock, false, is_alive)
+    }
+
+    fn removed_holding(
+        lock: &Lock,
+        holds_a_lock: bool,
+        is_alive: impl Fn(u32) -> Option<bool>,
+    ) -> bool {
+        remove_stale_sqlite_lock(&lock.db, holds_a_lock, is_alive);
         !lock_dir(&lock.db).exists()
     }
 
@@ -135,8 +181,15 @@ mod tests {
     }
 
     #[test]
-    fn counts_this_process_as_running() {
-        assert!(!removed(&lock_named(&[process_id().to_string()]), EXITED));
+    fn counts_this_process_as_running_while_it_holds_a_lock() {
+        let lock = lock_named(&[process_id().to_string()]);
+        assert!(!removed_holding(&lock, true, EXITED));
+    }
+
+    #[test]
+    fn removes_a_lock_named_by_this_pid_that_this_process_does_not_hold() {
+        let lock = lock_named(&[process_id().to_string()]);
+        assert!(removed_holding(&lock, false, RUNNING));
     }
 
     #[test]
@@ -156,6 +209,6 @@ mod tests {
     #[test]
     fn ignores_a_missing_lock() {
         let dir = TempDir::new().unwrap();
-        remove_stale_sqlite_lock(&dir.path().join("test.db"), EXITED);
+        remove_stale_sqlite_lock(&dir.path().join("test.db"), false, EXITED);
     }
 }

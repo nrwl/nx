@@ -8,6 +8,7 @@ use rusqlite::ffi;
 use std::ffi::{CStr, OsString, c_int};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{fs, mem, ptr};
 
 pub(super) const VFS_NAME: &CStr = c"nx-unix-dotfile";
@@ -17,6 +18,15 @@ pub(super) fn lock_dir(db_path: &Path) -> PathBuf {
     let mut path = OsString::from(db_path);
     path.push(".lock");
     PathBuf::from(path)
+}
+
+/// Counted, not tracked by path: SQLite resolves symlinks in the path it locks.
+/// Counted before a lock is named and after its name is removed.
+static HELD: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether this process holds any SQLite lock.
+pub(super) fn holds_a_lock() -> bool {
+    HELD.load(Ordering::SeqCst) > 0
 }
 
 type Lock = unsafe extern "C" fn(*mut ffi::sqlite3_file, c_int) -> c_int;
@@ -146,8 +156,10 @@ unsafe extern "C" fn lock(file: *mut ffi::sqlite3_file, level: c_int) -> c_int {
     let (methods, owner) = unsafe { wrapped(file) };
     let rc = unsafe { (methods.lock)(file, level) };
     if rc == ffi::SQLITE_OK && !owner.locked {
+        HELD.fetch_add(1, Ordering::SeqCst);
         // An unnamed lock would be taken for a crashed one.
         if fs::write(&owner.path, []).is_err() {
+            HELD.fetch_sub(1, Ordering::SeqCst);
             unsafe { (methods.unlock)(file, ffi::SQLITE_LOCK_NONE) };
             return ffi::SQLITE_IOERR_LOCK;
         }
@@ -162,6 +174,7 @@ unsafe extern "C" fn unlock(file: *mut ffi::sqlite3_file, level: c_int) -> c_int
     if level == ffi::SQLITE_LOCK_NONE && owner.locked {
         fs::remove_file(&owner.path).ok();
         owner.locked = false;
+        HELD.fetch_sub(1, Ordering::SeqCst);
     }
     unsafe { (methods.unlock)(file, level) }
 }
@@ -170,6 +183,7 @@ unsafe extern "C" fn close(file: *mut ffi::sqlite3_file) -> c_int {
     let (methods, owner) = unsafe { wrapped(file) };
     if owner.locked {
         fs::remove_file(&owner.path).ok();
+        HELD.fetch_sub(1, Ordering::SeqCst);
     }
     unsafe {
         ptr::drop_in_place(owner);
@@ -181,7 +195,14 @@ unsafe extern "C" fn close(file: *mut ffi::sqlite3_file) -> c_int {
 mod tests {
     use super::*;
     use rusqlite::{Connection, OpenFlags};
+    use std::sync::{Mutex, MutexGuard};
     use tempfile::TempDir;
+
+    /// `HELD` counts every test's locks.
+    fn serial() -> MutexGuard<'static, ()> {
+        static SERIAL: Mutex<()> = Mutex::new(());
+        SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+    }
 
     fn connect(db: &Path) -> Connection {
         assert!(register(false));
@@ -190,6 +211,7 @@ mod tests {
 
     #[test]
     fn names_the_lock_while_it_is_held() {
+        let _serial = serial();
         let dir = TempDir::new().unwrap();
         let db = dir.path().join("test.db");
         let lock = lock_dir(&db);
@@ -209,6 +231,7 @@ mod tests {
 
     #[test]
     fn keeps_other_connections_out_while_the_lock_is_held() {
+        let _serial = serial();
         let dir = TempDir::new().unwrap();
         let db = dir.path().join("test.db");
         let first = connect(&db);
@@ -235,6 +258,7 @@ mod tests {
 
     #[test]
     fn releases_the_lock_when_a_connection_closes_mid_transaction() {
+        let _serial = serial();
         let dir = TempDir::new().unwrap();
         let db = dir.path().join("test.db");
         let conn = connect(&db);
@@ -243,5 +267,23 @@ mod tests {
         drop(conn);
 
         assert!(!lock_dir(&db).exists());
+    }
+
+    #[test]
+    fn counts_the_locks_it_holds() {
+        let _serial = serial();
+        let dir = TempDir::new().unwrap();
+        let conn = connect(&dir.path().join("test.db"));
+        assert!(!holds_a_lock());
+
+        conn.execute_batch("BEGIN; CREATE TABLE t(x);").unwrap();
+        assert!(holds_a_lock());
+        conn.execute_batch("COMMIT").unwrap();
+        assert!(!holds_a_lock());
+
+        conn.execute_batch("BEGIN; INSERT INTO t VALUES (1);")
+            .unwrap();
+        drop(conn);
+        assert!(!holds_a_lock());
     }
 }
