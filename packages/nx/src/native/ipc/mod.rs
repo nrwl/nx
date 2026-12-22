@@ -6,5 +6,6 @@ pub mod decode;
 pub mod framing;
 pub mod js;
 pub mod message_pack;
+pub mod relayed;
 pub mod to_js;
 pub mod value;

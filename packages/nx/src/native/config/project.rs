@@ -3,7 +3,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use super::nx_json::{
     CurrentVersionResolver, FallbackCurrentVersionResolver, ManifestRootToUpdate,
-    NxReleaseDockerConfiguration, StringOrStrings, True, TrueOr, VersionPrefix,
+    NxReleaseDockerConfiguration, StringOrNumber, StringOrStrings, True, TrueOr, VersionPrefix,
 };
 use crate::native::ipc::value::DaemonValue;
 
@@ -284,18 +284,17 @@ pub struct TargetUltracacheSettings {
     pub rest: IndexMap<String, DaemonValue>,
 }
 
-/// `ReadyWhen['port']` in config/workspace-json-project-json.ts.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum ReadyWhenPort {
-    Number(f64),
-    String(String),
-}
-
 /// `ReadyWhen` in config/workspace-json-project-json.ts, with `ReadyWhenOptions` inlined.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
 pub enum ReadyWhen {
+    /// Merges with the inherited check, so what it sets can be any part of one.
+    Spread {
+        #[serde(rename = "...")]
+        spread: True,
+        #[serde(flatten)]
+        rest: IndexMap<String, DaemonValue>,
+    },
     Url {
         url: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -304,7 +303,7 @@ pub enum ReadyWhen {
         interval: Option<f64>,
     },
     Port {
-        port: ReadyWhenPort,
+        port: StringOrNumber,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         host: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -647,5 +646,11 @@ mod tests {
         assert!(serde_json::from_value::<ReadyWhen>(json!({ "signal": false })).is_err());
         let _: ReadyWhen = round_trip(json!({ "signal": true, "timeout": 5.0 }));
         let _: ReadyWhen = round_trip(json!({ "logMatches": ["ready", "listening"] }));
+    }
+
+    #[test]
+    fn ready_when_spreads_over_an_inherited_check() {
+        let _: ReadyWhen = round_trip(json!({ "...": true, "timeout": 1200000 }));
+        let _: ReadyWhen = round_trip(json!({ "...": true, "port": 4200 }));
     }
 }

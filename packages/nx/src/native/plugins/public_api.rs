@@ -1,6 +1,7 @@
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
+use crate::native::ipc::relayed::Relayed;
 use crate::native::ipc::value::DaemonValue;
 
 use crate::native::config::nx_json::NxJsonConfiguration;
@@ -15,7 +16,7 @@ use crate::native::tasks::types::TaskResult;
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateNodesContext {
-    pub nx_json_configuration: NxJsonConfiguration,
+    pub nx_json_configuration: Relayed<NxJsonConfiguration>,
     pub workspace_root: String,
 }
 
@@ -24,9 +25,9 @@ pub struct CreateNodesContext {
 #[serde(rename_all = "camelCase")]
 pub struct CreateNodesResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub projects: Option<IndexMap<String, OptionalRootProjectConfiguration>>,
+    pub projects: Option<IndexMap<String, Relayed<OptionalRootProjectConfiguration>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub external_nodes: Option<IndexMap<String, ProjectGraphExternalNode>>,
+    pub external_nodes: Option<IndexMap<String, Relayed<ProjectGraphExternalNode>>>,
     /// Keys a plugin wrote that the TS type does not declare.
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
@@ -41,9 +42,9 @@ pub type CreateNodesResultArray = Vec<(String, CreateNodesResult)>;
 #[serde(rename_all = "camelCase")]
 pub struct CreateDependenciesContext {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub external_nodes: Option<IndexMap<String, ProjectGraphExternalNode>>,
-    pub projects: IndexMap<String, ProjectConfiguration>,
-    pub nx_json_configuration: NxJsonConfiguration,
+    pub external_nodes: Option<IndexMap<String, Relayed<ProjectGraphExternalNode>>>,
+    pub projects: IndexMap<String, Relayed<ProjectConfiguration>>,
+    pub nx_json_configuration: Relayed<NxJsonConfiguration>,
     pub file_map: FileMap,
     pub files_to_process: FileMap,
     pub workspace_root: String,
@@ -53,7 +54,7 @@ pub struct CreateDependenciesContext {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateMetadataContext {
-    pub nx_json_configuration: NxJsonConfiguration,
+    pub nx_json_configuration: Relayed<NxJsonConfiguration>,
     pub workspace_root: String,
 }
 
@@ -68,7 +69,7 @@ pub struct ProjectMetadataEntry {
 }
 
 /// `ProjectsMetadata` in project-graph/plugins/public-api.ts.
-pub type ProjectsMetadata = IndexMap<String, ProjectMetadataEntry>;
+pub type ProjectsMetadata = IndexMap<String, Relayed<ProjectMetadataEntry>>;
 
 /// `PreTasksExecutionContext` in project-graph/plugins/public-api.ts.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -76,7 +77,7 @@ pub type ProjectsMetadata = IndexMap<String, ProjectMetadataEntry>;
 pub struct PreTasksExecutionContext {
     pub id: String,
     pub workspace_root: String,
-    pub nx_json_configuration: NxJsonConfiguration,
+    pub nx_json_configuration: Relayed<NxJsonConfiguration>,
     pub argv: Vec<String>,
 }
 
@@ -86,8 +87,8 @@ pub struct PreTasksExecutionContext {
 pub struct PostTasksExecutionContext {
     pub id: String,
     pub workspace_root: String,
-    pub nx_json_configuration: NxJsonConfiguration,
-    pub task_results: IndexMap<String, TaskResult>,
+    pub nx_json_configuration: Relayed<NxJsonConfiguration>,
+    pub task_results: IndexMap<String, Relayed<TaskResult>>,
     pub argv: Vec<String>,
     pub start_time: f64,
     pub end_time: f64,

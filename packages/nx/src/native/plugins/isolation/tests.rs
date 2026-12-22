@@ -250,7 +250,7 @@ async fn loads_the_plugin_and_answers_its_hooks() {
     assert_eq!(results[0].0, "my-plugin");
     assert_eq!(results[0].1, "a/project.json");
     let projects = results[0].2.projects.as_ref().unwrap();
-    assert_eq!(projects["a"].name.as_deref(), Some("a"));
+    assert_eq!(projects["a"].read().unwrap().name.as_deref(), Some("a"));
     assert_eq!(pre_tasks(&client).await.unwrap().unwrap()["A"], "1");
 
     let requests = fake.requests();

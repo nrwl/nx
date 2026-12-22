@@ -7,6 +7,7 @@ import {
   type PluginWorkerLog,
   type PluginWorkerOutput,
 } from '../../../native';
+import type { NxJsonConfiguration } from '../../../config/nx-json';
 import type { IsolatedNxPlugin } from './isolated-nx-plugin';
 import { IsolatedPlugin } from './isolated-plugin';
 import { NativeIsolatedPlugin } from './native-isolated-plugin';
@@ -181,8 +182,26 @@ describe('NativeIsolatedPlugin', () => {
       const { writeFileSync } = require('fs');
       module.exports = {
         name: 'post-tasks-plugin',
-        postTasksExecution: (options) =>
-          writeFileSync(options.out, process.env.NX_PARITY_LATE ?? 'unset'),
+        postTasksExecution: (options, context) => {
+          writeFileSync(options.out, process.env.NX_PARITY_LATE ?? 'unset');
+          writeFileSync(
+            options.out + '.codes',
+            JSON.stringify(Object.values(context.taskResults).map((r) => r.code))
+          );
+        },
+      };
+      `
+    );
+    writeFileSync(
+      join(root, 'config-plugin.js'),
+      `
+      module.exports = {
+        name: 'config-plugin',
+        createNodes: ['**/project.json', (files, options, { nxJsonConfiguration }) =>
+          files.map((file) => [file, { projects: { a: {
+            targets: options.targets,
+            metadata: { nxJsonConfiguration },
+          } } }])],
       };
       `
     );
@@ -264,6 +283,79 @@ describe('NativeIsolatedPlugin', () => {
     ]);
     expect(native.mutations).toEqual({ PARITY: '1' });
     expect(native.failure.message).toBe('dependencies failed');
+  }, 60_000);
+
+  it('passes config on as it was written', async () => {
+    const targets = {
+      overridesInherited: { '...': true, cache: false },
+      defersToInherited: { cache: false, '...': true },
+      ultracache: { ultracache: { '...': true, mode: 'off' } },
+      moreTime: { readyWhen: { '...': true, timeout: 1200000 } },
+      port: { readyWhen: { '...': true, port: 4200 } },
+      inputs: { inputs: [{ fileset: '{projectRoot}/a', note: 1 }] },
+    };
+    const nxJsonConfiguration = {
+      targetDefaults: { serve: { readyWhen: { '...': true, timeout: 5 } } },
+      maxCacheSize: 0,
+    } as unknown as NxJsonConfiguration;
+
+    const [ts, native] = await Promise.all(
+      [IsolatedPlugin, NativeIsolatedPlugin].map(async (implementation) => {
+        const plugin = await implementation.load(
+          { plugin: './config-plugin.js', options: { targets } },
+          root,
+          0
+        );
+        plugins.push(plugin);
+        // `toEqual` ignores key order, which decides how a spread merges.
+        return JSON.stringify(
+          await plugin.createNodes![1](['a/project.json'], {
+            nxJsonConfiguration,
+            workspaceRoot: root,
+          })
+        );
+      })
+    );
+
+    expect(native).toBe(ts);
+    expect(JSON.parse(native)[0][2].projects.a).toEqual({
+      targets,
+      metadata: { nxJsonConfiguration },
+    });
+  }, 60_000);
+
+  it('passes on the exit code of a task that crashed on Windows', async () => {
+    const out = join(root, 'crash.out');
+    const plugin = await NativeIsolatedPlugin.load(
+      { plugin: './post-tasks-plugin.js', options: { out } },
+      root,
+      0
+    );
+    plugins.push(plugin);
+
+    await plugin.postTasksExecution!({
+      id: 'run',
+      workspaceRoot: root,
+      nxJsonConfiguration: {},
+      taskResults: {
+        'a:build': {
+          task: {
+            id: 'a:build',
+            target: { project: 'a', target: 'build' },
+            overrides: {},
+            outputs: [],
+            cache: false,
+          },
+          status: 'failure',
+          code: 0xc0000005,
+        },
+      },
+      argv: [],
+      startTime: 0,
+      endTime: 1,
+    });
+
+    expect(readFileSync(`${out}.codes`, 'utf8')).toBe('[3221225477]');
   }, 60_000);
 
   // Without the daemon, preTasksExecution's env lands in process.env after a
