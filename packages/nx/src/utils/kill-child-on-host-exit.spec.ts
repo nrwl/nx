@@ -1,9 +1,9 @@
 import type { Mock } from 'vitest';
-vi.mock('../native', () => ({ killProcessTree: vi.fn() }));
+vi.mock('./kill-process-tree', () => ({ killProcessTree: vi.fn() }));
 
 import { EventEmitter } from 'node:events';
 import type { ChildProcess } from 'node:child_process';
-import { killProcessTree } from '../native';
+import { killProcessTree } from './kill-process-tree';
 import {
   killChildOnHostExit,
   killTrackedChildren,

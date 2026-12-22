@@ -58,6 +58,11 @@ overrides:
   'undici@>=6.0.0 <6.29.1': '^6.29.1'
   'undici@>=7.0.0 <7.30.1': '^7.30.1'
   'undici@>=8.0.0 <8.12.2': '^8.12.2'
+  # Vite 5 has no fix for GHSA-p4f5-76q4-ffq7. Remix 2's vanilla-extract
+  # compiler asks for Vite 5, but nothing in this repo runs it.
+  '@remix-run/dev>vite': '^6.4.6'
+  '@vanilla-extract/integration>vite': '^6.4.6'
+  'vite-node@1>vite': '^6.4.6'
   '@jest/diff-sequences@30.0.1': 30.3.0
   '@xmldom/xmldom@>=0.8.0 <0.8.15': 0.8.15
   '@xmldom/xmldom@>=0.9.0 <0.9.12': 0.9.12

@@ -708,11 +708,17 @@ fn distinct_artifacts_intern_shared_page_strings_on_disk_and_in_the_worker() {
         manifest["tasks"][format!("p{i}")] = task(&logical);
     }
     let imported = import_files(&db, &dir, &manifest).unwrap();
-    let counts: (usize,usize) = db.db.lock().unwrap().query_row(
+    let counts: (i64, i64) = db.db.lock().unwrap().query_row(
         "SELECT (SELECT COUNT(*) FROM io_snapshot_compact_globs), SUM(length(inputs)) FROM io_snapshot_compact_artifacts",
         [], |row| Ok((row.get(0)?, row.get(1)?)),
     ).unwrap().unwrap();
-    assert_eq!(counts, (SHARED + ARTIFACTS, 4 * (SHARED + 1) * ARTIFACTS));
+    assert_eq!(
+        counts,
+        (
+            (SHARED + ARTIFACTS) as i64,
+            (4 * (SHARED + 1) * ARTIFACTS) as i64
+        )
+    );
     let reopened = store(&dir)
         .get_version("head".into(), imported.resolution().fetched_at)
         .unwrap();
