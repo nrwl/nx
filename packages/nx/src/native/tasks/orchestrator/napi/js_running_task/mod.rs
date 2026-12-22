@@ -137,8 +137,10 @@ impl<C> Handle<C> {
 enum Kind {
     /// The orchestrator thread runs it
     Running,
-    /// Another Nx process runs it, and the orchestrator thread watches it
-    Shared,
+    /// Another Nx process runs it, and the orchestrator thread watches it.
+    /// Holds the jobs open until it exits or is killed, so a kill after
+    /// `dispose` still detaches it.
+    Shared(Rc<RefCell<Option<mpsc::UnboundedSender<Job>>>>),
     /// It did not start, for the reason in this output
     NotStarted(String),
 }
@@ -180,7 +182,9 @@ impl JsRunningTask {
             move |env, outcome| {
                 let kind = match outcome.map_err(|e| rejection(env, e))? {
                     super::super::StartOutcome::Started => Kind::Running,
-                    super::super::StartOutcome::Shared => Kind::Shared,
+                    super::super::StartOutcome::Shared => Kind::Shared(Rc::new(RefCell::new(
+                        weak.as_ref().and_then(WeakUnboundedSender::upgrade),
+                    ))),
                     super::super::StartOutcome::Noop(output) => Kind::NotStarted(output),
                 };
                 let task = JsRunningTask {
@@ -209,10 +213,14 @@ impl JsRunningTask {
                     Ok(())
                 })
             }
-            Kind::Shared => {
+            Kind::Shared(jobs) => {
                 handle.hold_no_output();
+                let jobs = Rc::clone(jobs);
                 // The thread runs until it stops watching, so a call it drops ended too
-                self.when_exit_handled(env, move |env| handle.exited(env, 0, ""))
+                self.when_exit_handled(env, move |env| {
+                    jobs.take();
+                    handle.exited(env, 0, "")
+                })
             }
             Kind::NotStarted(output) => {
                 handle.hold_no_output();
@@ -253,7 +261,7 @@ impl JsRunningTask {
 impl JsRunningTask {
     #[napi(ts_return_type = "Promise<{ code: number; terminalOutput: string }>")]
     pub fn get_results<'env>(&self, env: &'env Env) -> Result<Unknown<'env>> {
-        if let Kind::Shared = self.kind {
+        if self.shared() {
             let error = Error::from_reason("Results cannot be retrieved from a shared task");
             return PromiseRaw::<()>::reject(env, error)?.into_unknown(env);
         }
@@ -309,7 +317,7 @@ impl JsRunningTask {
                 return Ok(());
             }
             // Its output prints in the process that runs it
-            Kind::Shared => return Ok(()),
+            Kind::Shared(_) => return Ok(()),
             Kind::Running => {}
         }
         let cb = cb.create_ref()?;
@@ -338,13 +346,15 @@ impl JsRunningTask {
             }
             .boxed_local()
         };
-        match self.kind {
+        match &self.kind {
             Kind::NotStarted(_) => PromiseRaw::resolve(env, ()),
             // The owner keeps running it: detached, it has exited for this handle
-            Kind::Shared if self.handle.has_exited() => PromiseRaw::resolve(env, ()),
-            Kind::Shared => {
+            Kind::Shared(_) if self.handle.has_exited() => PromiseRaw::resolve(env, ()),
+            Kind::Shared(jobs) => {
+                // Before the exit callbacks, as one that throws ends this call
+                let detached = queue_job(jobs.take().as_ref(), env, kill, |_, _| Ok(()))?;
                 self.handle.exited(env, 0, "")?;
-                queue_job(self.jobs().as_ref(), env, kill, |_, _| Ok(()))
+                Ok(detached)
             }
             Kind::Running => {
                 let handle = Rc::clone(&self.handle);
@@ -359,10 +369,10 @@ impl JsRunningTask {
         }
     }
 
-    /// Another Nx process runs it, so nothing here waits for its exit
+    /// Another Nx process runs it, so disposal does not wait for its exit
     #[napi(getter)]
     pub fn shared(&self) -> bool {
-        matches!(self.kind, Kind::Shared)
+        matches!(self.kind, Kind::Shared(_))
     }
 }
 

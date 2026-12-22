@@ -361,7 +361,7 @@ export declare class RunningTask {
   onExit(cb: (code: number, terminalOutput: string) => void): void
   onOutput(cb: (output: string, isCommandHeader?: boolean) => void): void
   kill(signal?: NodeJS.Signals | number): Promise<undefined>
-  /** Another Nx process runs it, so nothing here waits for its exit */
+  /** Another Nx process runs it, so disposal does not wait for its exit */
   get shared(): boolean
 }
 export type JsRunningTask = RunningTask
