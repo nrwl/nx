@@ -1,13 +1,21 @@
 //! The JS thread's calls into the orchestrator thread, each as a job
 
-use super::*;
+use std::rc::Rc;
 
-pub(in crate::tasks::orchestrator) type Job =
-    Box<dyn FnOnce(Rc<Orchestrator>) -> LocalBoxFuture<'static, ()> + Send>;
+use futures::FutureExt;
+use futures::future::{BoxFuture, LocalBoxFuture};
+use tokio::sync::{mpsc, oneshot};
+
+use super::{Orchestrator, panic_message};
+
+pub type Job = Box<dyn FnOnce(Rc<Orchestrator>) -> LocalBoxFuture<'static, ()> + Send>;
+
+/// A queued job's result, which any thread may await
+pub type Queued<T> = BoxFuture<'static, anyhow::Result<T>>;
 
 /// The orchestrator thread's work: each job, then, once `dispose()` drops the
 /// sender, the shared tasks it still watches and the children it still reads
-pub(in crate::tasks::orchestrator) async fn serve_jobs(
+pub(super) async fn serve_jobs(
     orchestrator: Rc<Orchestrator>,
     mut jobs: mpsc::UnboundedReceiver<Job>,
 ) {
@@ -18,14 +26,12 @@ pub(in crate::tasks::orchestrator) async fn serve_jobs(
     orchestrator.launcher.readers_ended().await;
 }
 
-/// Queues the job now, on the JS thread, so jobs run in the order JS calls
-/// them. `then` gets its result on the JS thread, and makes the promise's.
-pub(super) fn queue_job<'env, T: Send + 'static, V: ToNapiValue>(
+/// Queues the job now, so jobs run in the order their caller makes them; the
+/// future resolves with its result
+pub(super) fn queue_job<T: Send + 'static>(
     jobs: Option<&mpsc::UnboundedSender<Job>>,
-    env: &'env Env,
     f: impl FnOnce(Rc<Orchestrator>) -> LocalBoxFuture<'static, anyhow::Result<T>> + Send + 'static,
-    then: impl FnOnce(&'env Env, anyhow::Result<T>) -> Result<V> + 'static,
-) -> Result<PromiseRaw<'env, V>> {
+) -> Queued<T> {
     let (tx, rx) = oneshot::channel();
     let job: Job = Box::new(move |o| {
         async move {
@@ -34,7 +40,7 @@ pub(super) fn queue_job<'env, T: Send + 'static, V: ToNapiValue>(
                 .await
                 .unwrap_or_else(|e| {
                     let message = match e.try_into_panic() {
-                        Ok(payload) => super::super::panic_message(&*payload),
+                        Ok(payload) => panic_message(&*payload),
                         Err(e) => e.to_string(),
                     };
                     let message = o.background.job_panicked(message);
@@ -44,49 +50,34 @@ pub(super) fn queue_job<'env, T: Send + 'static, V: ToNapiValue>(
         }
         .boxed_local()
     });
-    // Rejects rather than throws, so `.catch()` on the call sees it
     let sent = match jobs {
         None => Err(anyhow::anyhow!("The task orchestrator was disposed")),
         Some(jobs) => jobs
             .send(job)
             .map_err(|_| anyhow::anyhow!("The task orchestrator has stopped")),
     };
-    env.spawn_future_with_callback(
-        async move {
-            Ok(match sent {
-                Err(e) => Err(e),
-                Ok(()) => rx
-                    .await
-                    .unwrap_or_else(|_| Err(anyhow::anyhow!("The task orchestrator has stopped"))),
-            })
-        },
-        then,
-    )
-}
-
-/// The error a failed job rejects with
-pub(super) fn rejection(env: &Env, e: anyhow::Error) -> Error {
-    match e.downcast::<DaemonClientError>() {
-        // As the daemon client's own calls reject, for JS to rebuild its error
-        Ok(daemon) => daemon_rejection(env, daemon),
-        Err(e) => Error::from_reason(format!("{:#}", e)),
+    async move {
+        sent?;
+        rx.await
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("The task orchestrator has stopped")))
     }
+    .boxed()
 }
 
-/// For calls JS makes synchronously. Only for jobs that never call the
-/// host: the JS thread is blocked until the job finishes.
+/// Blocks the caller until the job finishes, so only for jobs that never call
+/// the host
 pub(super) fn queue_job_blocking<T: Send + 'static>(
     jobs: Option<&mpsc::UnboundedSender<Job>>,
     f: impl FnOnce(Rc<Orchestrator>) -> T + Send + 'static,
-) -> Result<T> {
+) -> anyhow::Result<T> {
     let (tx, rx) = oneshot::channel();
     let job: Job = Box::new(move |o| {
         let _ = tx.send(f(o));
         async {}.boxed_local()
     });
-    jobs.ok_or_else(|| Error::from_reason("The task orchestrator was disposed"))?
+    jobs.ok_or_else(|| anyhow::anyhow!("The task orchestrator was disposed"))?
         .send(job)
-        .map_err(|_| Error::from_reason("The task orchestrator has stopped"))?;
+        .map_err(|_| anyhow::anyhow!("The task orchestrator has stopped"))?;
     rx.blocking_recv()
-        .map_err(|_| Error::from_reason("The task orchestrator has stopped"))
+        .map_err(|_| anyhow::anyhow!("The task orchestrator has stopped"))
 }

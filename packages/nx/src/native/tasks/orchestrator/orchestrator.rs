@@ -686,7 +686,7 @@ impl Orchestrator {
     pub(super) async fn kill(
         self: &Rc<Self>,
         task: TaskIdx,
-        signal: Option<&::napi::Either<String, i32>>,
+        signal: Option<&crate::pseudo_terminal::process_killer::ProcessSignal>,
     ) {
         match self.runs.running_task(task) {
             Some(running) => running.kill(signal).await,

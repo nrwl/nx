@@ -1937,11 +1937,12 @@ async fn the_task_orchestrator_hashes_through_the_daemon_as_daemon_based_task_ha
     let graph = json!({ "tasks": { "a": { "id": "a" }, "b": { "id": "b" } }, "roots": [] });
     let hasher = DaemonHasher {
         client: fake.client(),
+        runtime: tokio::runtime::Handle::current(),
         runner_options: serde_json::from_value(json!({ "cacheDirectory": "c" })).unwrap(),
         task_graph: serde_json::from_value(graph.clone()).unwrap(),
         cwd: "/cwd".into(),
         ultracache_configurations_version: None,
-        details: TaskDetails::new(&napi::bindgen_prelude::External::new(db)).unwrap(),
+        details: TaskDetails::new(&db).unwrap(),
     };
     let envs = HashMap::from([(
         "a".to_string(),

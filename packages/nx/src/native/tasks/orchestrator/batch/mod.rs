@@ -82,7 +82,7 @@ impl Orchestrator {
                 executor_name: batch.executor_name.clone(),
                 task_ids,
             };
-            tui.register_running_batch(batch.id.clone(), info)?;
+            tui.register_running_batch(batch.id.clone(), info);
         }
 
         // Each wave restores or runs what it can; what is held back goes again
@@ -129,7 +129,7 @@ impl Orchestrator {
                 true => BatchStatus::Failure,
                 false => BatchStatus::Success,
             };
-            tui.set_batch_status(batch.id.clone(), status)?;
+            tui.set_batch_status(batch.id.clone(), status);
         }
         Ok(results)
     }

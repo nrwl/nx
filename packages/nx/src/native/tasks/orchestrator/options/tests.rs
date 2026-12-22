@@ -1,6 +1,7 @@
 use super::*;
 use crate::project_graph::hashing::{Project, Target};
 use crate::tasks::types::TaskTarget;
+use serde_json::Value;
 
 fn task(id: &str, continuous: bool) -> Task {
     let (project, target) = id.split_once(':').unwrap();
@@ -302,21 +303,4 @@ fn reads_readiness_from_the_full_graph() {
     // `readyWhen` counts only on a continuous task
     assert!(r.ready_when(&task("app:signal", false)).is_none());
     assert!(r.ready_when(&task("app:signal", true)).is_some());
-}
-
-#[test]
-fn resolves_parallel_as_get_thread_pool_size_does() {
-    let text = |t: &str| Some(Either3::C(t.to_string()));
-    assert_eq!(discrete_parallel(Some(Either3::A(5.0)), None), 5);
-    assert_eq!(discrete_parallel(Some(Either3::B(false)), None), 1);
-    assert_eq!(discrete_parallel(text("false"), None), 1);
-    assert_eq!(discrete_parallel(None, None), 3);
-    assert_eq!(discrete_parallel(Some(Either3::B(true)), None), 3);
-    assert_eq!(discrete_parallel(text(""), Some(Either::A(7.0))), 7);
-    assert_eq!(
-        discrete_parallel(text("true"), Some(Either::B("4".into()))),
-        4
-    );
-    assert_eq!(discrete_parallel(None, Some(Either::A(0.0))), 3);
-    assert_eq!(discrete_parallel(text("6"), None), 6);
 }

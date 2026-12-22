@@ -22,6 +22,7 @@ use crate::cache::cache::{CacheRestore, CachedOutputs, CachedResult};
 use crate::config::project::{TaskUltracacheSettings, UltracacheMode};
 use crate::db::initialize::initialize_db;
 use crate::project_graph::hashing::{HashingProjectGraph, Target};
+use crate::pseudo_terminal::process_killer::ProcessSignal;
 use crate::tasks::graph::IndexedTaskGraph;
 use crate::tasks::graph::{PerTask, TaskIdx};
 use crate::tasks::hashing::task_hashing::{DetailsRow, PartialHash, SettledHashes, TaskHashing};
@@ -33,8 +34,6 @@ use crate::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate};
 use crate::tasks::types::Task;
 use crate::tasks::types::{TaskGraphEdge, TaskTarget};
 use crate::workspace::outputs_tracking::{OutputFile, TaskOutputs};
-use napi::Either;
-use napi::bindgen_prelude::External;
 use nx_js_value::JsValue;
 
 /// Holds `hits` by hash, `(code, terminal output)`, and records each write
@@ -173,7 +172,8 @@ struct FakeHashing {
 struct FakeRemote {
     hits: HashMap<String, (i16, String)>,
     /// Every retrieve fails with this status
-    retrieve_failure: Option<napi::Status>,
+    /// Whether the failure is fatal
+    retrieve_failure: Option<bool>,
     retrieves: RefCell<Vec<String>>,
     /// Each attempt
     stores: RefCell<Vec<String>>,

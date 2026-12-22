@@ -91,6 +91,8 @@ impl TaskHashing for NativeHasher {
 /// `DaemonBasedTaskHasher.hashTasks` through the native daemon client
 pub struct DaemonHasher {
     pub client: DaemonClient,
+    /// The multi-thread runtime the client's connection belongs to
+    pub runtime: tokio::runtime::Handle,
     pub runner_options: DaemonValue,
     /// `pruneTaskGraph(fullTaskGraph)`, which every request sends
     pub task_graph: DaemonValue,
@@ -158,10 +160,10 @@ impl TaskHashing for DaemonHasher {
             collect_inputs: Some(collect_inputs),
             ultracache_configurations_version: self.ultracache_configurations_version.clone(),
         };
-        // The client's socket belongs to napi's runtime
+        // The client's socket belongs to that runtime
         let client = self.client.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
-        napi::bindgen_prelude::spawn(async move {
+        self.runtime.spawn(async move {
             let _ = tx.send(
                 client
                     .request::<Vec<DaemonSettledHash>>(request, None)

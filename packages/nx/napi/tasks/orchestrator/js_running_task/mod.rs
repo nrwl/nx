@@ -2,11 +2,16 @@
 //! `startContinuousTask` resolves to. It lives on the JS thread, and hears its
 //! task's output and exit from the orchestrator thread.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
-use tokio::sync::mpsc::WeakUnboundedSender;
+use napi::bindgen_prelude::*;
+use nx_core::tasks::orchestrator::StartOutcome;
+use nx_core::tasks::orchestrator::task_orchestrator::{ContinuousTask, JobsOpen};
 
-use super::*;
+use super::host::{ContinuousEvent, ContinuousEventFn, ContinuousExit, TsfnJsHandle};
+use super::rejection;
+use crate::pseudo_terminal::process_killer::to_process_signal;
 
 #[cfg(test)]
 mod tests;
@@ -140,16 +145,14 @@ enum Kind {
     /// Another Nx process runs it, and the orchestrator thread watches it.
     /// Holds the jobs open until it exits or is killed, so a kill after
     /// `dispose` still detaches it.
-    Shared(Rc<RefCell<Option<mpsc::UnboundedSender<Job>>>>),
+    Shared(Rc<RefCell<Option<JobsOpen>>>),
     /// It did not start, for the reason in this output
     NotStarted(String),
 }
 
 #[napi(js_name = "RunningTask")]
 pub struct JsRunningTask {
-    task_id: String,
-    /// Weak, so a handle JS keeps does not keep the orchestrator thread alive
-    jobs: Option<WeakUnboundedSender<Job>>,
+    task: ContinuousTask,
     kind: Kind,
     handle: Rc<Handle<Env>>,
 }
@@ -157,46 +160,25 @@ pub struct JsRunningTask {
 impl JsRunningTask {
     /// Starts the task, and resolves to its handle
     pub(super) fn start<'env>(
-        jobs: Option<&mpsc::UnboundedSender<Job>>,
         env: &'env Env,
-        task_id: String,
+        task: ContinuousTask,
         group_id: u32,
     ) -> Result<PromiseRaw<'env, JsRunningTask>> {
-        let weak = jobs.map(mpsc::UnboundedSender::downgrade);
+        let watched = task.clone();
         // Before the start: its output and exit can come before the start resolves
-        let handle = Rc::new(Handle::new(watcher(weak.clone(), task_id.clone())));
+        let handle = Rc::new(Handle::new(move |watch| watched.want_output(watch)));
         let on_event = events(env, &handle)?;
-        let id = task_id.clone();
-        queue_job(
-            jobs,
-            env,
-            move |o| {
-                async move {
-                    let idx = o.task_idx(&id)?;
-                    let js_handle = Rc::new(TsfnJsHandle(on_event));
-                    o.start_continuous_task(idx, group_id as usize, Some(js_handle))
-                        .await
-                }
-                .boxed_local()
-            },
-            move |env, outcome| {
-                let kind = match outcome.map_err(|e| rejection(env, e))? {
-                    super::super::StartOutcome::Started => Kind::Running,
-                    super::super::StartOutcome::Shared => Kind::Shared(Rc::new(RefCell::new(
-                        weak.as_ref().and_then(WeakUnboundedSender::upgrade),
-                    ))),
-                    super::super::StartOutcome::Noop(output) => Kind::NotStarted(output),
-                };
-                let task = JsRunningTask {
-                    task_id,
-                    jobs: weak,
-                    kind,
-                    handle,
-                };
-                task.returned(env)?;
-                Ok(task)
-            },
-        )
+        let started = task.start(group_id, TsfnJsHandle(on_event));
+        env.spawn_future_with_callback(async move { Ok(started.await) }, move |env, outcome| {
+            let kind = match outcome.map_err(|e| rejection(env, e))? {
+                StartOutcome::Started => Kind::Running,
+                StartOutcome::Shared => Kind::Shared(Rc::new(RefCell::new(task.keep_jobs_open()))),
+                StartOutcome::Noop(output) => Kind::NotStarted(output),
+            };
+            let task = JsRunningTask { task, kind, handle };
+            task.returned(env)?;
+            Ok(task)
+        })
     }
 
     fn returned(&self, env: &Env) -> Result<()> {
@@ -235,25 +217,9 @@ impl JsRunningTask {
         env: &Env,
         then: impl FnOnce(&Env) -> Result<()> + 'static,
     ) -> Result<()> {
-        let id = self.task_id.clone();
-        queue_job(
-            self.jobs().as_ref(),
-            env,
-            move |o| {
-                async move {
-                    let idx = o.task_idx(&id)?;
-                    o.continuous_task_exit_handled(idx).await;
-                    Ok(())
-                }
-                .boxed_local()
-            },
-            move |env, _| then(env),
-        )?;
+        let handled = self.task.exit_handled();
+        env.spawn_future_with_callback(async move { Ok(handled.await) }, move |env, _| then(env))?;
         Ok(())
-    }
-
-    fn jobs(&self) -> Option<mpsc::UnboundedSender<Job>> {
-        self.jobs.as_ref().and_then(WeakUnboundedSender::upgrade)
     }
 }
 
@@ -337,34 +303,34 @@ impl JsRunningTask {
         env: &'env Env,
         signal: Option<Either<String, i32>>,
     ) -> Result<PromiseRaw<'env, ()>> {
-        let id = self.task_id.clone();
-        let kill = move |o: Rc<Orchestrator>| {
-            async move {
-                let idx = o.task_idx(&id)?;
-                o.kill_continuous_task(idx, signal.as_ref()).await;
-                Ok(())
-            }
-            .boxed_local()
-        };
+        let signal = signal.map(to_process_signal);
         match &self.kind {
             Kind::NotStarted(_) => PromiseRaw::resolve(env, ()),
             // The owner keeps running it: detached, it has exited for this handle
             Kind::Shared(_) if self.handle.has_exited() => PromiseRaw::resolve(env, ()),
             Kind::Shared(jobs) => {
                 // Before the exit callbacks, as one that throws ends this call
-                let detached = queue_job(jobs.take().as_ref(), env, kill, |_, _| Ok(()))?;
+                let open = jobs.take();
+                let killed = self.task.kill(signal);
+                drop(open);
+                let detached =
+                    env.spawn_future_with_callback(async move { Ok(killed.await) }, |_, _| Ok(()))?;
                 self.handle.exited(env, 0, "")?;
                 Ok(detached)
             }
             Kind::Running => {
                 let handle = Rc::clone(&self.handle);
-                queue_job(self.jobs().as_ref(), env, kill, move |env, killed| {
-                    match killed {
-                        // Once its exit is handled the run may stop, rejecting this call
-                        Err(_) if handle.has_exited() => Ok(()),
-                        killed => killed.map_err(|e| rejection(env, e)),
-                    }
-                })
+                let killed = self.task.kill(signal);
+                env.spawn_future_with_callback(
+                    async move { Ok(killed.await) },
+                    move |env, killed| {
+                        match killed {
+                            // Once its exit is handled the run may stop, rejecting this call
+                            Err(_) if handle.has_exited() => Ok(()),
+                            killed => killed.map_err(|e| rejection(env, e)),
+                        }
+                    },
+                )
             }
         }
     }
@@ -394,21 +360,6 @@ fn events(env: &Env, handle: &Rc<Handle<Env>>) -> Result<ContinuousEventFn> {
     .callee_handled::<false>()
     .weak::<true>()
     .build()
-}
-
-/// Tells the orchestrator thread whether the handle reads its task's output;
-/// blocking, so a subscribe misses nothing printed after it
-fn watcher(jobs: Option<WeakUnboundedSender<Job>>, task_id: String) -> impl Fn(bool) {
-    move |watch| {
-        let id = task_id.clone();
-        let jobs = jobs.as_ref().and_then(WeakUnboundedSender::upgrade);
-        // Disposed: the task was killed and its output is gone
-        let _ = queue_job_blocking(jobs.as_ref(), move |o| {
-            if let Ok(idx) = o.task_idx(&id) {
-                o.want_continuous_output(idx, watch);
-            }
-        });
-    }
 }
 
 /// Calls `f` in the next turn of the event loop, as `setImmediate` does

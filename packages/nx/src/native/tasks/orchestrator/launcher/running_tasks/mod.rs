@@ -22,7 +22,7 @@ mod pty;
 mod running_task;
 mod serial_tasks;
 mod shared_task;
-pub(in crate::tasks::orchestrator) use native_task::JsHandle;
+pub use native_task::JsHandle;
 pub(in crate::tasks::orchestrator) use running_task::RunningTask;
 use running_task::{Ended, Forwarded};
 pub use shared_task::RunningTasksTable;

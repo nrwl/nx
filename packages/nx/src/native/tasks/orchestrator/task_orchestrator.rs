@@ -1,88 +1,61 @@
-use crate::metrics::collector::process_metrics;
+//! The native task orchestrator as the JS thread holds it: it makes the
+//! orchestrator's thread and queues work there
+
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures::FutureExt;
 use futures::future::LocalBoxFuture;
-use indexmap::IndexMap;
-use napi::bindgen_prelude::*;
-use napi::threadsafe_function::ThreadsafeFunction;
-use serde_json::Value;
-use tokio::sync::{mpsc, oneshot};
-
-use crate::cache::cache::NxCache;
-use crate::cache::http_remote_cache::HttpRemoteCache;
-use crate::daemon::error::DaemonClientError;
-use crate::daemon::messages::UltracacheConfigurationVersion;
-use crate::daemon::napi::{NativeDaemonClient, rejection as daemon_rejection};
-use crate::db::connection::NxDbConnection;
-use crate::ipc::value::DaemonValue;
-use crate::project_graph::hashing::HashingProjectGraph;
-use crate::tasks::details::TaskDetails;
-use crate::tasks::hashing::hash_planner::HashPlanner;
-use crate::tasks::hashing::task_hasher::TaskHasher;
-use crate::tasks::task_invocation_tracker::TaskInvocationTracker;
-use crate::tasks::task_io::{
-    self, TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate, ThreadedSubscribers,
-    threaded_subscribers,
-};
-use crate::tasks::types::{Task, TaskGraph, TaskGraphEdge};
-use crate::ultracache::UltracacheConfigurations;
-use crate::utils::socket_path::forked_process_socket_path;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-use super::host::{Host, OrchestratorTaskResult, StatusUpdate};
-use super::launcher::JsHandle;
-use super::launcher::readiness::ready_when::{self, ReadyWhen, ReadyWhenConfig};
-use super::life_cycle::{HostLifeCycle, LifeCycle};
-use super::output::dynamic::{DynamicOutput, DynamicOutputOptions, DynamicTask};
-use super::output::static_output::{TerminalOutput, TerminalOutputOptions, TerminalTask};
-use super::output::tui_summary::{SummaryStatuses, TuiSummary, TuiSummaryOptions};
-use super::output::{self, Entry};
-use super::task_reads::{self, TaskReads};
-use super::{
-    BatchGraph, LivePids, Orchestrator, OrchestratorConfig, OutputsDaemon, ProcessEnv,
-    ReadyWhenInputs, RemoteCache, RemoteCacheSource, RunningTasksTable, kill_live_pids,
-};
-use crate::tasks::graph::{IndexedTaskGraph, PerTask};
-use crate::tasks::hashing::task_hashing::{DaemonHasher, NativeHasher, TaskHashing};
-use crate::tasks::life_cycles::{
-    CommandEnd, LifeCycleSet, LifeCyclesOptions, PerformanceEnv, PerformanceSummary,
-};
-use crate::tasks::running_tasks_service::RunningTasksService;
-use crate::tasks::task_history::NxTaskHistory;
-use crate::terminal;
-use crate::tui::lifecycle::{AppLifeCycle, PerformanceSummaryPayload};
 use nx_child_process::node_fork;
 use nx_js_value::JsValue;
+use tokio::runtime::Handle;
+use tokio::sync::mpsc::{self, WeakUnboundedSender};
 
-mod host;
-mod jobs;
-mod js_running_task;
-mod options;
-mod output_settings;
-#[cfg(test)]
-mod tests;
-use host::*;
-#[cfg(test)]
-pub(super) use jobs::serve_jobs;
-use jobs::*;
-pub use js_running_task::JsRunningTask;
-use options::*;
-#[cfg(test)]
-pub(super) use output_settings::build_output;
-use output_settings::*;
+use super::host::{Host, TaskResult};
+use super::jobs::{Job, Queued, queue_job, queue_job_blocking, serve_jobs};
+use super::launcher::readiness::ready_when;
+use super::life_cycle::{HostLifeCycle, LifeCycle};
+use super::options::*;
+use super::output::settings::log_grouping_enabled;
+use super::output::tui_summary::SummaryStatuses;
+use super::task_reads::{self, TaskReads};
+use super::{
+    BatchGraph, JsHandle, LivePids, OnRuntime, Orchestrator, OrchestratorConfig, OutputsDaemon,
+    ProcessEnv, RemoteCache, RemoteCacheSource, RunningTasksTable, StartOutcome, kill_live_pids,
+};
+use crate::cache::cache::NxCache;
+use crate::cache::http_remote_cache::HttpRemoteCache;
+use crate::daemon::client::DaemonClient;
+use crate::db::connection::NxDbConnection;
+use crate::metrics::collector::process_metrics;
+use crate::project_graph::hashing::HashingProjectGraph;
+use crate::pseudo_terminal::process_killer::ProcessSignal;
+use crate::tasks::details::TaskDetails;
+use crate::tasks::graph::{IndexedTaskGraph, PerTask};
+use crate::tasks::hashing::hash_planner::HashPlanner;
+use crate::tasks::hashing::task_hasher::TaskHasher;
+use crate::tasks::hashing::task_hashing::{DaemonHasher, NativeHasher, TaskHashing};
+use crate::tasks::life_cycles::{CommandEnd, LifeCycleSet, PerformanceEnv, PerformanceSummary};
+use crate::tasks::running_tasks_service::RunningTasksService;
+use crate::tasks::task_history::NxTaskHistory;
+use crate::tasks::task_invocation_tracker::TaskInvocationTracker;
+use crate::tasks::task_status::TaskStatus;
+use crate::tasks::types::{Task, TaskGraph};
+use crate::terminal;
+use crate::tui::lifecycle::{AppLifeCycle, PerformanceSummaryPayload};
+use crate::ultracache::UltracacheConfigurations;
+use crate::utils::socket_path::forked_process_socket_path;
 
 /// The connection `getDbConnection` gives JS
 fn db_connection(
     directory: PathBuf,
     db_name: Option<String>,
-) -> Result<Arc<Mutex<NxDbConnection>>> {
+) -> anyhow::Result<Arc<Mutex<NxDbConnection>>> {
     crate::db::shared_db_connection(directory, db_name)
-        .map_err(|e| Error::from_reason(e.to_string()))
 }
 
 /// `getInvocationAncestorPids`
@@ -95,31 +68,35 @@ fn invocation_ancestor_pids() -> Vec<u32> {
         .collect()
 }
 
-#[napi(object)]
-pub struct TaskStatusEntry {
-    pub task_id: String,
-    #[napi(ts_type = "string")]
-    pub status: String,
-}
-
 /// What `run()` resolves to
-#[napi(object)]
-pub struct RunOutcome {
-    pub statuses: Vec<TaskStatusEntry>,
+pub struct RunResult {
+    pub statuses: Vec<(String, TaskStatus)>,
     /// Milliseconds since the loops started and since they finished, on a
     /// monotonic clock, for JS's `task-execution` measure
-    pub execution: Option<ExecutionTimes>,
+    pub execution: Option<(f64, f64)>,
     /// What the Rust life cycles' `endCommand` left for JS
     pub command_end: Option<CommandEnd>,
 }
 
-#[napi(object)]
-pub struct ExecutionTimes {
-    pub since_start: f64,
-    pub since_end: f64,
+/// What hashes the tasks no custom hasher does
+pub enum Hashing<'a> {
+    /// The in-process hasher
+    InProcess {
+        hasher: &'a TaskHasher,
+        planner: &'a HashPlanner,
+        /// The run's, which the hasher plans from
+        ultracache_configurations: Option<&'a UltracacheConfigurations>,
+    },
+    /// The run's daemon client
+    Daemon(DaemonHashing),
 }
 
-#[napi]
+/// What of `task_io` something on the JS thread hears
+pub struct TaskIoSubscribers {
+    pub pids: bool,
+    pub inputs: bool,
+}
+
 pub struct TaskOrchestrator {
     jobs: Option<mpsc::UnboundedSender<Job>>,
     /// For the JS thread's own reads and releases of the checkout's rows
@@ -135,66 +112,33 @@ pub struct TaskOrchestrator {
 }
 
 impl TaskOrchestrator {
-    /// Queues the job now, on the JS thread, so jobs run in the order JS
-    /// calls them; the promise resolves with its result
-    fn run_job<'env, T: ToNapiValue + Send + 'static>(
-        &self,
-        env: &'env Env,
-        f: impl FnOnce(Rc<Orchestrator>) -> LocalBoxFuture<'static, anyhow::Result<T>> + Send + 'static,
-    ) -> Result<PromiseRaw<'env, T>> {
-        queue_job(self.jobs.as_ref(), env, f, |env, result| {
-            result.map_err(|e| rejection(env, e))
-        })
-    }
-
-    /// For calls JS makes synchronously. Only for jobs that never call the
-    /// host: the JS thread is blocked until the job finishes.
-    fn run_job_blocking<T: Send + 'static>(
-        &self,
-        f: impl FnOnce(Rc<Orchestrator>) -> T + Send + 'static,
-    ) -> Result<T> {
-        queue_job_blocking(self.jobs.as_ref(), f)
-    }
-}
-
-#[napi]
-impl TaskOrchestrator {
-    #[napi(constructor)]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         // `nativeTaskGraph` of the full task graph, where hashing or readiness
         // reads it, else of the run's
-        #[napi(ts_arg_type = "ExternalObject<TaskGraph>")] graph: &External<TaskGraph>,
-        #[napi(ts_arg_type = "ExternalObject<HashingProjectGraph>")] project_graph: &External<
-            Arc<HashingProjectGraph>,
-        >,
-        statics: Vec<TaskStatic>,
+        full_graph: &TaskGraph,
+        project_graph: Arc<HashingProjectGraph>,
+        statics: Vec<TaskStaticOptions>,
         options: OrchestratorOptions,
-        // The in-process hasher's, so tasks without a custom hasher hash here
-        hasher: Option<&TaskHasher>,
-        planner: Option<&HashPlanner>,
-        // The run's, which the in-process hasher plans from
-        ultracache_configurations: Option<&UltracacheConfigurations>,
-        // The daemon, where it is on: it checks and records outputs, and
-        // hashes where `daemon_hashing` says how
-        daemon: Option<&NativeDaemonClient>,
-        daemon_hashing: Option<DaemonHashing>,
-        #[napi(ts_arg_type = "(call: HostCall) => Promise<any>")] host: HostFn,
-        tui_summary: Option<&TuiSummary>,
+        hashing: Option<Hashing<'_>>,
+        // The daemon, where it is on: it checks and records outputs
+        daemon: Option<DaemonClient>,
+        // A multi-thread runtime that outlives the run, for the daemon and the
+        // remote cache
+        runtime: Handle,
+        host: impl Host + Send + 'static,
+        subscribers: TaskIoSubscribers,
+        summary: Option<SummaryStatuses>,
         // Called once the TUI has closed
-        #[napi(ts_arg_type = "() => void")] tui_done: Option<
-            ThreadsafeFunction<(), Unknown<'static>, (), Status, false>,
-        >,
-    ) -> Result<Self> {
-        let summary = tui_summary.map(TuiSummary::marks);
+        tui_done: Option<Box<dyn Fn() + Send + Sync>>,
+    ) -> anyhow::Result<Self> {
         let cwd = std::env::current_dir()?;
         // The checkout's own, as `getLocalDbConnection`, and the shared one, as `getDbConnection`
         let db = db_connection(
             options.workspace_data_directory.into(),
             Some(options.local_db_name),
         )?;
-        let js_running_tasks = RunningTasksService::new(&External::new(Arc::clone(&db)))
-            .map_err(|e| Error::from_reason(e.to_string()))?;
+        let js_running_tasks = RunningTasksService::new(&db)?;
         let history_db = db_connection(options.shared_workspace_data_directory.into(), None)?;
         let profile_file = std::env::var("NX_PROFILE")
             .ok()
@@ -212,23 +156,16 @@ impl TaskOrchestrator {
             profile_file,
             Some(&history_db),
         );
-        let project_graph = Arc::clone(project_graph);
-        let full_graph: &TaskGraph = graph;
-        let graph = run_graph(full_graph, options.run_tasks, options.hashes)
-            .map_err(|e| Error::from_reason(e.to_string()))?;
+        let graph = run_graph(full_graph, options.run_tasks, options.hashes)?;
         let tui_graph = options.tui.is_some().then(|| graph.clone());
-        let graph = IndexedTaskGraph::new(graph)
-            .map(Arc::new)
-            .map_err(|e| Error::from_reason(e.to_string()))?;
+        let graph = Arc::new(IndexedTaskGraph::new(graph)?);
         let continuous_ids = graph
             .tasks()
             .filter(|t| t.is_continuous())
             .map(|t| t.id.clone())
             .collect();
         if statics.len() != graph.len() {
-            return Err(Error::from_reason(
-                "Task statics are not aligned with the task graph",
-            ));
+            anyhow::bail!("Task statics are not aligned with the task graph");
         }
         let schemas: Vec<Option<Arc<JsValue>>> = options
             .executor_schemas
@@ -371,8 +308,8 @@ impl TaskOrchestrator {
         });
         let config = OrchestratorConfig {
             task_processes: (!forked_executor).then(|| process_metrics().task_process_registrar()),
-            notify_task_pids: !forked_executor && task_io::has_task_pid_subscribers(),
-            parallel: discrete_parallel(run.parallel, run.max_parallel),
+            notify_task_pids: !forked_executor && subscribers.pids,
+            parallel: run.parallel,
             bail: options.bail,
             do_not_skip_cache: run.skip_nx_cache != Some(true),
             capture_stderr: run.capture_stderr == Some(true),
@@ -391,7 +328,7 @@ impl TaskOrchestrator {
             fork_cwd: cwd.to_string_lossy().into_owned(),
             batch_worker,
             process_env,
-            collect_task_inputs: task_io::has_task_input_subscribers(),
+            collect_task_inputs: subscribers.inputs,
             cache_failures: std::env::var("NX_CACHE_FAILURES").as_deref() == Ok("true"),
             batch_option: run.batch,
             initiating_task_ids,
@@ -415,22 +352,26 @@ impl TaskOrchestrator {
         let max_cache_size = crate::cache::cache::resolve_max_cache_size(
             options.nx_json.max_cache_size.as_ref(),
             &options.cache_directory,
-        )?;
-        let cache = Arc::new(
-            NxCache::new(
-                config.workspace_root.clone(),
-                options.cache_directory.into(),
-                &External::new(Arc::clone(&history_db)),
-                None,
-                Some(max_cache_size),
-            )
-            .map_err(|e| Error::from_reason(e.to_string()))?,
-        );
-        let details = TaskDetails::new(&External::new(Arc::clone(&history_db)))?;
-        let task_history = NxTaskHistory::new(&External::new(history_db))?;
-        let daemon = daemon.map(NativeDaemonClient::client);
-        let hashing = match (hasher, planner, &daemon, daemon_hashing) {
-            (Some(hasher), Some(planner), ..) => Some(Arc::new(NativeHasher {
+        )
+        .map_err(anyhow::Error::msg)?;
+        let cache = Arc::new(NxCache::new(
+            config.workspace_root.clone(),
+            options.cache_directory.into(),
+            Arc::clone(&history_db),
+            None,
+            Some(max_cache_size),
+        )?);
+        let details = TaskDetails::new(&history_db)?;
+        let task_history = NxTaskHistory::new(&history_db)?;
+        let hashing: Option<Arc<dyn TaskHashing>> = match (hashing, &daemon) {
+            (
+                Some(Hashing::InProcess {
+                    hasher,
+                    planner,
+                    ultracache_configurations,
+                }),
+                _,
+            ) => Some(Arc::new(NativeHasher {
                 hasher: hasher.clone(),
                 planner: planner.clone(),
                 graph: full_graph.clone(),
@@ -439,15 +380,16 @@ impl TaskOrchestrator {
                     .map(UltracacheConfigurations::reopened),
                 custom_hasher_task_ids: options.custom_hasher_task_ids.unwrap_or_default(),
                 details,
-            }) as Arc<dyn TaskHashing>),
-            (_, _, Some(daemon), Some(request)) => Some(Arc::new(DaemonHasher {
+            })),
+            (Some(Hashing::Daemon(request)), Some(daemon)) => Some(Arc::new(DaemonHasher {
                 client: daemon.clone(),
+                runtime: runtime.clone(),
                 runner_options: request.runner_options,
                 task_graph: request.task_graph,
                 cwd: cwd.to_string_lossy().into_owned(),
                 ultracache_configurations_version: request.ultracache_configurations_version,
                 details,
-            }) as Arc<dyn TaskHashing>),
+            })),
             _ => None,
         };
         let invocation_ancestor_pids = invocation_ancestor_pids();
@@ -457,13 +399,11 @@ impl TaskOrchestrator {
             .copied()
             .unwrap_or_else(std::process::id);
 
-        let task_io = threaded_subscribers();
         let (jobs_tx, jobs_rx) = mpsc::unbounded_channel::<Job>();
         // Weak, so the TUI does not keep the orchestrator's thread alive
-        #[cfg(not(test))]
         if let Some(tui) = &config.tui {
             let jobs = jobs_tx.downgrade();
-            tui.on_forced_shutdown(move || {
+            tui.register_forced_shutdown_callback(Arc::new(move || {
                 let Some(jobs) = jobs.upgrade() else {
                     return;
                 };
@@ -478,18 +418,14 @@ impl TaskOrchestrator {
                     .boxed_local()
                 });
                 let _ = jobs.send(stop);
-            });
-            tui.start(Box::new(move || {
+            }));
+            tui.init(Arc::new(move || {
                 if let Some(done) = &tui_done {
-                    done.call(
-                        (),
-                        napi::threadsafe_function::ThreadsafeFunctionCallMode::Blocking,
-                    );
+                    done();
                 }
-            }))?;
+            }))
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
         }
-        #[cfg(test)]
-        let _ = tui_done;
         let terminal = terminal::Owner::new(config.tui.is_some());
         let rust_life_cycles = life_cycles.clone();
         // As `getCache` calls it
@@ -497,31 +433,28 @@ impl TaskOrchestrator {
         std::thread::Builder::new()
             .name("nx-task-orchestrator".into())
             .spawn(move || {
-                let runtime = tokio::runtime::Builder::new_current_thread()
+                let own_runtime = tokio::runtime::Builder::new_current_thread()
                     .enable_time()
                     .enable_io()
                     .build()
                     .expect("the task orchestrator runtime");
                 let local = tokio::task::LocalSet::new();
-                local.block_on(&runtime, async move {
+                local.block_on(&own_runtime, async move {
                     let tracker = TaskInvocationTracker::new(
-                        &External::new(Arc::clone(&db)),
+                        &db,
                         invocation_root_pid,
                         invocation_ancestor_pids,
                     )
                     .ok();
-                    let running_tasks =
-                        RunningTasksService::new(&External::new(db))
-                            .ok()
-                            .map(|running_tasks| {
-                                Box::new(RefCell::new(running_tasks)) as Box<dyn RunningTasksTable>
-                            });
-                    let host: Rc<dyn Host> = Rc::new(TsfnHost {
-                        call: host,
-                        colors: config.color_supported,
-                        tui: config.tui.is_some(),
-                        task_io,
-                        summary,
+                    let running_tasks = RunningTasksService::new(&db).ok().map(|running_tasks| {
+                        Box::new(RefCell::new(running_tasks)) as Box<dyn RunningTasksTable>
+                    });
+                    let host: Rc<dyn Host> = Rc::new(host);
+                    let outputs_daemon = daemon.map(|inner| {
+                        Rc::new(OnRuntime {
+                            inner,
+                            runtime: runtime.clone(),
+                        }) as Rc<dyn OutputsDaemon>
                     });
                     let mut members: Vec<Box<dyn LifeCycle>> = vec![];
                     if let Some(app) = config.tui.clone() {
@@ -542,17 +475,19 @@ impl TaskOrchestrator {
                         running_tasks,
                         task_history,
                         cache,
-                        Some(Box::new(|| {
-                            Rc::new(Arc::new(HttpRemoteCache::new())) as Rc<dyn RemoteCache>
+                        Some(Box::new(move || {
+                            Rc::new(OnRuntime {
+                                inner: Arc::new(HttpRemoteCache::new()),
+                                runtime: runtime.clone(),
+                            }) as Rc<dyn RemoteCache>
                         }) as RemoteCacheSource),
                         hashing,
-                        daemon.map(|daemon| Rc::new(daemon) as Rc<dyn OutputsDaemon>),
+                        outputs_daemon,
                         members,
                     );
                     serve_jobs(orchestrator, jobs_rx).await;
                 });
-            })
-            .map_err(|e| Error::from_reason(e.to_string()))?;
+            })?;
 
         Ok(Self {
             jobs: Some(jobs_tx),
@@ -567,15 +502,13 @@ impl TaskOrchestrator {
     }
 
     /// Nx Cloud's latest message, for the TUI to show
-    #[napi]
     pub fn set_cloud_message(&self, message: String) {
         if let Some(tui) = &self.tui {
-            tui.__set_cloud_message(message);
+            tui.set_cloud_message(message);
         }
     }
 
     /// Starts and ends the TUI's command, for a run that failed before it started one
-    #[napi]
     pub fn end_tui(&self, thread_count: u32, summary: Option<PerformanceSummaryPayload>) {
         if let Some(tui) = &self.tui {
             tui.start_command(Some(thread_count));
@@ -583,35 +516,28 @@ impl TaskOrchestrator {
         }
     }
 
-    #[napi]
-    pub fn init<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
-        self.run_job(env, |o| async move { o.init().await }.boxed_local())
+    /// Queues the job now, on the JS thread, so jobs run in the order JS
+    /// calls them; the future resolves with its result
+    fn run_job<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(Rc<Orchestrator>) -> LocalBoxFuture<'static, anyhow::Result<T>> + Send + 'static,
+    ) -> Queued<T> {
+        queue_job(self.jobs.as_ref(), f)
+    }
+
+    pub fn init(&self) -> Queued<()> {
+        self.run_job(|o| async move { o.init().await }.boxed_local())
     }
 
     /// `run()` between JS's `startCommand` and `endCommand`, after which the
     /// Rust life cycles end
-    #[napi]
-    pub fn run<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, RunOutcome>> {
-        self.run_job(env, move |o| {
+    pub fn run(&self) -> Queued<RunResult> {
+        self.run_job(move |o| {
             async move {
                 let command_end = o.run().await?;
-                let statuses = o
-                    .completed_tasks()
-                    .into_iter()
-                    .map(|(task_id, status)| TaskStatusEntry {
-                        task_id,
-                        status: status.as_str().into(),
-                    })
-                    .collect();
-                let execution =
-                    o.execution_times()
-                        .map(|(since_start, since_end)| ExecutionTimes {
-                            since_start,
-                            since_end,
-                        });
-                Ok(RunOutcome {
-                    statuses,
-                    execution,
+                Ok(RunResult {
+                    statuses: o.completed_tasks(),
+                    execution: o.execution_times(),
                     command_end,
                 })
             }
@@ -620,15 +546,13 @@ impl TaskOrchestrator {
     }
 
     /// `PerformanceAnalysis.summary()` from the Rust life cycles
-    #[napi]
     pub fn performance_summary(&self, env: PerformanceEnv) -> Option<PerformanceSummary> {
         self.life_cycles.performance_summary(&env)
     }
 
     /// Stops the run; resolves once cleanup has run
-    #[napi]
-    pub fn stop<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
-        self.run_job(env, |o| {
+    pub fn stop(&self) -> Queued<()> {
+        self.run_job(|o| {
             async move {
                 if o.request_stop() {
                     o.cleanup().await?;
@@ -639,13 +563,8 @@ impl TaskOrchestrator {
         })
     }
 
-    #[napi]
-    pub fn process_tasks<'env>(
-        &self,
-        env: &'env Env,
-        task_ids: Vec<String>,
-    ) -> Result<PromiseRaw<'env, ()>> {
-        self.run_job(env, move |o| {
+    pub fn process_tasks(&self, task_ids: Vec<String>) -> Queued<()> {
+        self.run_job(move |o| {
             async move {
                 let idxs = task_ids
                     .iter()
@@ -658,119 +577,84 @@ impl TaskOrchestrator {
         })
     }
 
-    #[napi]
-    pub fn resolve_cached_tasks<'env>(
+    pub fn resolve_cached_tasks(
         &self,
-        env: &'env Env,
         do_not_skip_cache: bool,
         task_ids: Vec<String>,
         group_id: u32,
-    ) -> Result<PromiseRaw<'env, Vec<OrchestratorTaskResult>>> {
-        self.run_job(env, move |o| {
+    ) -> Queued<Vec<TaskResult>> {
+        self.run_job(move |o| {
             async move {
                 let idxs = task_ids
                     .iter()
                     .map(|id| o.task_idx(id))
                     .collect::<anyhow::Result<Vec<_>>>()?;
-                let results = o
-                    .resolve_cached_tasks(do_not_skip_cache, &idxs, group_id as usize)
-                    .await?;
-                Ok(results.into_iter().map(Into::into).collect())
+                o.resolve_cached_tasks(do_not_skip_cache, &idxs, group_id as usize)
+                    .await
             }
             .boxed_local()
         })
     }
 
-    #[napi]
-    pub fn run_task_directly<'env>(
+    pub fn run_task_directly(
         &self,
-        env: &'env Env,
         do_not_skip_cache: bool,
         task_id: String,
         group_id: u32,
-    ) -> Result<PromiseRaw<'env, OrchestratorTaskResult>> {
-        self.run_job(env, move |o| {
+    ) -> Queued<TaskResult> {
+        self.run_job(move |o| {
             async move {
                 let idx = o.task_idx(&task_id)?;
                 let is_last_task = o.is_last_task();
-                let result = o
-                    .run_task_directly(do_not_skip_cache, idx, group_id as usize, is_last_task)
-                    .await?;
-                Ok(result.into())
+                o.run_task_directly(do_not_skip_cache, idx, group_id as usize, is_last_task)
+                    .await
             }
             .boxed_local()
         })
     }
 
     /// The next batch the schedule holds, if any
-    #[napi]
-    pub fn next_batch(&self) -> Result<Option<ScheduledBatch>> {
-        let Some((batch, native)) = self.run_job_blocking(|o| {
+    pub fn next_batch(&self) -> anyhow::Result<Option<ScheduledBatch>> {
+        let next = queue_job_blocking(self.jobs.as_ref(), |o| {
             o.next_batch().map(|b| {
-                let native = native_batch(&o, &b);
-                (b, native)
+                let scheduled = scheduled_batch(&o, &b);
+                (b, scheduled)
             })
-        })?
-        else {
+        })?;
+        let Some((batch, scheduled)) = next else {
             return Ok(None);
         };
         self.batches.borrow_mut().insert(batch.id.clone(), batch);
-        Ok(Some(native))
+        Ok(Some(scheduled))
     }
 
-    #[napi]
-    pub fn apply_from_cache_or_run_batch<'env>(
+    pub fn apply_from_cache_or_run_batch(
         &self,
-        env: &'env Env,
         do_not_skip_cache: bool,
         batch_id: String,
         group_id: u32,
-    ) -> Result<PromiseRaw<'env, Vec<OrchestratorTaskResult>>> {
+    ) -> Queued<Vec<TaskResult>> {
         let batch = self.batches.borrow_mut().remove(&batch_id);
-        self.run_job(env, move |o| {
+        self.run_job(move |o| {
             async move {
                 let batch =
                     batch.ok_or_else(|| anyhow::anyhow!("No batch {batch_id} was handed out"))?;
-                let results = o
-                    .apply_from_cache_or_run_batch(do_not_skip_cache, batch, group_id as usize)
-                    .await?;
-                Ok(results.into_iter().map(Into::into).collect())
+                o.apply_from_cache_or_run_batch(do_not_skip_cache, batch, group_id as usize)
+                    .await
             }
             .boxed_local()
         })
     }
 
-    /// Resolves to the task's `RunningTask` once it started, or did not
-    #[napi(ts_return_type = "Promise<RunningTask>")]
-    pub fn start_continuous_task<'env>(
-        &self,
-        env: &'env Env,
-        task_id: String,
-        group_id: u32,
-    ) -> Result<PromiseRaw<'env, JsRunningTask>> {
-        JsRunningTask::start(self.jobs.as_ref(), env, task_id, group_id)
-    }
-
-    /// Resolves once the exit of a continuous task this thread started or
-    /// watches is handled, and no command it left runs
-    #[napi]
-    pub fn continuous_task_exit_handled<'env>(
-        &self,
-        env: &'env Env,
-        task_id: String,
-    ) -> Result<PromiseRaw<'env, ()>> {
-        self.run_job(env, move |o| {
-            async move {
-                let idx = o.task_idx(&task_id)?;
-                o.continuous_task_exit_handled(idx).await;
-                Ok(())
-            }
-            .boxed_local()
-        })
+    /// The run's continuous task, to start, watch and kill
+    pub fn continuous_task(&self, task_id: String) -> ContinuousTask {
+        ContinuousTask {
+            task_id,
+            jobs: self.jobs.as_ref().map(mpsc::UnboundedSender::downgrade),
+        }
     }
 
     /// Removes this process's claims on the run's continuous tasks' rows
-    #[napi]
     pub fn release_continuous_rows(&self) -> anyhow::Result<()> {
         for id in &self.continuous_ids {
             self.running_tasks.remove_running_task(id.clone())?;
@@ -779,7 +663,6 @@ impl TaskOrchestrator {
     }
 
     /// Kills the children this orchestrator spawned, for a process exit hook
-    #[napi]
     pub fn kill_spawned_processes(&self) {
         kill_live_pids(&self.live_pids, false);
     }
@@ -787,7 +670,6 @@ impl TaskOrchestrator {
     /// Kills the forks and batch workers still running, as JS's `dispose`
     /// does, and ends the orchestrator thread once no shared task is watched
     /// and no child is read; calls still in flight then are cancelled and reject
-    #[napi]
     pub fn dispose(&mut self) {
         kill_live_pids(&self.live_pids, true);
         let mut left = LEFT_RUNNING.lock().unwrap();
@@ -799,38 +681,90 @@ impl TaskOrchestrator {
     }
 }
 
+/// A continuous task on the orchestrator thread. Weak, so one JS keeps does
+/// not keep that thread alive.
+#[derive(Clone)]
+pub struct ContinuousTask {
+    task_id: String,
+    jobs: Option<WeakUnboundedSender<Job>>,
+}
+
+/// Keeps the orchestrator thread serving jobs until it is dropped
+pub struct JobsOpen(#[allow(dead_code)] mpsc::UnboundedSender<Job>);
+
+impl ContinuousTask {
+    fn jobs(&self) -> Option<mpsc::UnboundedSender<Job>> {
+        self.jobs.as_ref().and_then(WeakUnboundedSender::upgrade)
+    }
+
+    pub fn keep_jobs_open(&self) -> Option<JobsOpen> {
+        self.jobs().map(JobsOpen)
+    }
+
+    /// Resolves once it started, or did not; `js_handle` hears its output and exit
+    pub fn start(
+        &self,
+        group_id: u32,
+        js_handle: impl JsHandle + Send + 'static,
+    ) -> Queued<StartOutcome> {
+        let id = self.task_id.clone();
+        queue_job(self.jobs().as_ref(), move |o| {
+            async move {
+                let idx = o.task_idx(&id)?;
+                o.start_continuous_task(idx, group_id as usize, Some(Rc::new(js_handle)))
+                    .await
+            }
+            .boxed_local()
+        })
+    }
+
+    /// Resolves once the exit of a continuous task this thread started or
+    /// watches is handled, and no command it left runs
+    pub fn exit_handled(&self) -> Queued<()> {
+        let id = self.task_id.clone();
+        queue_job(self.jobs().as_ref(), move |o| {
+            async move {
+                let idx = o.task_idx(&id)?;
+                o.continuous_task_exit_handled(idx).await;
+                Ok(())
+            }
+            .boxed_local()
+        })
+    }
+
+    pub fn kill(&self, signal: Option<ProcessSignal>) -> Queued<()> {
+        let id = self.task_id.clone();
+        queue_job(self.jobs().as_ref(), move |o| {
+            async move {
+                let idx = o.task_idx(&id)?;
+                o.kill_continuous_task(idx, signal.as_ref()).await;
+                Ok(())
+            }
+            .boxed_local()
+        })
+    }
+
+    /// Tells the orchestrator thread whether the handle reads its task's
+    /// output; blocking, so a subscribe misses nothing printed after it
+    pub fn want_output(&self, watch: bool) {
+        let id = self.task_id.clone();
+        // Disposed: the task was killed and its output is gone
+        let _ = queue_job_blocking(self.jobs().as_ref(), move |o| {
+            if let Ok(idx) = o.task_idx(&id) {
+                o.want_continuous_output(idx, watch);
+            }
+        });
+    }
+}
+
 /// The children disposed orchestrators left running, such as a server a
 /// `readyWhen` left, which nx kills as it exits, as run-commands does its own
 static LEFT_RUNNING: Mutex<Vec<LivePids>> = Mutex::new(Vec::new());
 
-#[napi]
 pub fn kill_processes_left_running() {
     for live in LEFT_RUNNING.lock().unwrap().iter() {
         kill_live_pids(live, false);
     }
-}
-
-/// `getThreadPoolSize`'s `--parallel`: false is 1, and true, empty or unset is
-/// `maxParallel`, or 3. A value that is not a number counts as 3
-fn discrete_parallel(
-    parallel: Option<Either3<f64, bool, String>>,
-    max_parallel: Option<Either<f64, String>>,
-) -> usize {
-    let number = |text: &str| text.trim().parse::<f64>().ok().filter(|n| !n.is_nan());
-    let max = || match max_parallel {
-        Some(Either::A(n)) if n != 0.0 && !n.is_nan() => n,
-        Some(Either::B(text)) if !text.is_empty() => number(&text).unwrap_or(3.0),
-        _ => 3.0,
-    };
-    let parallel = match parallel {
-        Some(Either3::B(false)) => 1.0,
-        Some(Either3::C(text)) if text == "false" => 1.0,
-        None | Some(Either3::B(true)) => max(),
-        Some(Either3::C(text)) if text.is_empty() || text == "true" => max(),
-        Some(Either3::A(n)) => n,
-        Some(Either3::C(text)) => number(&text).unwrap_or(3.0),
-    };
-    parallel as usize
 }
 
 /// `PseudoTerminal.isSupported()` and `NX_NATIVE_COMMAND_RUNNER`, read on the
@@ -843,7 +777,7 @@ fn pty_supported() -> bool {
         && !env_is("NX_NATIVE_COMMAND_RUNNER", "false")
 }
 
-fn native_batch(o: &Orchestrator, batch: &BatchGraph) -> ScheduledBatch {
+fn scheduled_batch(o: &Orchestrator, batch: &BatchGraph) -> ScheduledBatch {
     let by_task = |edges: &[Vec<_>]| {
         let ids = batch.tasks.iter().map(|&i| o.id(i));
         ids.zip(edges.iter().cloned()).collect()

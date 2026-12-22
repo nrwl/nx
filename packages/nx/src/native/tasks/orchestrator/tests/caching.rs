@@ -367,7 +367,7 @@ fn http_cache_misses_are_fetched_and_stored_without_the_host() {
 #[test]
 fn http_cache_read_failures_warn_and_run_the_task() {
     let remote = Rc::new(FakeRemote {
-        retrieve_failure: Some(napi::Status::GenericFailure),
+        retrieve_failure: Some(false),
         ..Default::default()
     });
     let host = FakeHost {
@@ -390,7 +390,7 @@ fn http_cache_read_failures_warn_and_run_the_task() {
 fn a_fatal_http_cache_error_stops_the_run() {
     let host = FakeHost {
         http: Some(Rc::new(FakeRemote {
-            retrieve_failure: Some(napi::Status::InvalidArg),
+            retrieve_failure: Some(true),
             ..Default::default()
         })),
         ..Default::default()

@@ -24,9 +24,17 @@ pub struct Target {
     pub outputs: Option<Vec<String>>,
     pub options: Option<String>,
     pub configurations: Option<String>,
+    pub default_configuration: Option<String>,
     pub parallelism: Option<bool>,
     /// The workspace project a local `@nx/*` executor loads from.
     pub executor_project: Option<String>,
+    /// As written, for the task orchestrator's readiness checks
+    #[napi(
+        ts_type = "{ url: string; timeout?: number; interval?: number } | { port: number | string; host?: string; timeout?: number; interval?: number } | { command: string; timeout?: number; interval?: number } | { logMatches: string | Array<string>; timeout?: number; interval?: number } | { signal: true; timeout?: number } | null"
+    )]
+    pub ready_when: Option<serde_json::Value>,
+    /// `metadata.nonAtomizedTarget`, for the task orchestrator
+    pub non_atomized_target: Option<String>,
 }
 
 #[napi(object, object_to_js = false)]
@@ -38,6 +46,8 @@ pub struct Project {
     pub named_inputs: Option<HashMap<String, Vec<JsInputEntry>>>,
     pub tags: Option<Vec<String>>,
     pub targets: HashMap<String, Target>,
+    /// `metadata.targetGroups`' values, for the task orchestrator
+    pub target_groups: Option<Vec<Vec<String>>>,
 }
 
 #[napi(object, object_to_js = false)]
@@ -66,8 +76,11 @@ impl From<Target> for core::Target {
             outputs: target.outputs,
             options: target.options,
             configurations: target.configurations,
+            default_configuration: target.default_configuration,
             parallelism: target.parallelism,
             executor_project: target.executor_project,
+            ready_when: target.ready_when,
+            non_atomized_target: target.non_atomized_target,
         }
     }
 }
@@ -83,6 +96,7 @@ impl From<Project> for core::Project {
                 .into_iter()
                 .map(|(name, target)| (name, target.into()))
                 .collect(),
+            target_groups: project.target_groups,
         }
     }
 }

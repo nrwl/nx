@@ -145,8 +145,6 @@ impl History {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use napi::bindgen_prelude::External;
-
     use super::super::run_information::tests::task;
     use super::*;
     use crate::db::connection::NxDbConnection;
@@ -163,7 +161,7 @@ mod tests {
         )
         .unwrap();
         let db = Arc::new(Mutex::new(NxDbConnection::new(conn)));
-        let history = NxTaskHistory::new(&External::new(Arc::clone(&db))).unwrap();
+        let history = NxTaskHistory::new(&db).unwrap();
         (History::new(history), db)
     }
 

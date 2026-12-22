@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use napi::Either;
+use crate::pseudo_terminal::process_killer::ProcessSignal;
 use tokio::sync::mpsc;
 
 use super::super::log_matcher::LogMatcher;
@@ -360,7 +360,12 @@ impl TaskLauncher {
     /// SIGTERM, not awaited, as `terminateRemainingProcesses` sends it
     fn kill_command(&self, pid: u32) {
         self.spawn_task(async move {
-            kill_process_tree_graceful(pid as i32, Some(Either::A("SIGTERM".into())), None).await;
+            kill_process_tree_graceful(
+                pid as i32,
+                Some(ProcessSignal::Name("SIGTERM".into())),
+                None,
+            )
+            .await;
         });
     }
 

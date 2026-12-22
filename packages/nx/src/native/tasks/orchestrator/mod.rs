@@ -11,9 +11,10 @@ mod discrete;
 mod groups;
 mod hash_tasks;
 pub mod host;
+mod jobs;
 mod launcher;
 mod life_cycle;
-mod napi;
+pub mod options;
 #[allow(clippy::module_inception)]
 mod orchestrator;
 pub mod output;
@@ -25,10 +26,11 @@ mod schedule_oracle;
 mod state;
 mod task_env;
 mod task_loop_detector;
+pub mod task_orchestrator;
 mod task_reads;
 #[cfg(all(test, unix))]
 mod tests;
-mod tui;
+pub mod tui;
 mod workers;
 
 use super::graph::{EdgeKind, IndexedTaskGraph, PerTask, TaskIdx};
@@ -40,7 +42,6 @@ use crate::cache::cache::{
 };
 use crate::cache::http_remote_cache::HttpRemoteCache;
 use crate::daemon::client::DaemonClient;
-use crate::daemon::error::DaemonClientError;
 use crate::daemon::messages::DaemonRequest;
 use crate::hasher::hash_array;
 use crate::metrics::collector::TaskProcessRegistrar;
@@ -58,7 +59,8 @@ use background::{AWAITED_PANIC, BackgroundJobs, panic_message};
 use batch::Batches;
 use caching::*;
 pub use caching::{
-    LocalCache, OutputsDaemon, RemoteCache, RemoteCacheSource, db_cache_enabled, logger_warn,
+    LocalCache, OnRuntime, OutputsDaemon, RemoteCache, RemoteCacheError, RemoteCacheSource,
+    db_cache_enabled, logger_warn,
 };
 pub use continuous::StartOutcome;
 use continuous::{ContinuousTasks, gate};
@@ -70,11 +72,12 @@ use host::{
     CachedTask, HashedTask, Host, HostCalls, PostRun, PrintedTask, RemoteCacheKind, StatusUpdate,
     TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,
 };
+pub use launcher::log_matcher::LogMatcher;
 pub use launcher::readiness::{
-    LaunchCheck, ProbeVerdict, ProducerReadyWhen, ProducerWait, ReadyWait, ReadyWhenInputs,
-    SharedCheck,
+    LaunchCheck, ProbeVerdict, ProducerReadyWhen, ProducerWait, ReadinessProbe,
+    ReadinessProbeConfig, ReadyWait, ReadyWhenInputs, SharedCheck,
 };
-pub use launcher::{BatchWorker, LivePids, RunningTasksTable, kill_live_pids};
+pub use launcher::{BatchWorker, JsHandle, LivePids, RunningTasksTable, kill_live_pids};
 use launcher::{LaunchConfig, PlanSources, TaskLauncher, printable_command};
 use life_cycle::{CompositeLifeCycle, JsEnd, LifeCycle, Printed, TasksEnded};
 pub use orchestrator::*;

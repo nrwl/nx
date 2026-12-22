@@ -2,7 +2,6 @@
 //! `output` formats it, for `crate::terminal` to write
 
 use colored::Colorize;
-use napi_derive::napi;
 
 use crate::terminal::{EOL, OpenFile, Piece};
 
@@ -12,11 +11,11 @@ use crate::tasks::task_status::TaskStatus;
 mod corpus;
 pub mod dynamic;
 pub(super) mod output_style;
+pub mod settings;
 pub mod static_output;
 pub mod tui_summary;
 
 /// The fields of a JS `Task` the renderers read
-#[napi(object)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct OutputTask {
     pub id: String,
@@ -24,7 +23,6 @@ pub struct OutputTask {
 }
 
 /// The fields of a JS `TaskResult` the renderers read
-#[napi(object)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct OutputResult {
     pub task: OutputTask,

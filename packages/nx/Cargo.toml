@@ -12,6 +12,7 @@ opt-level = "z"
 strip = "none"
 
 [dependencies]
+nx_child_process = { path = "src/native/crates/child_process" }
 anyhow = "1.0.71"
 futures = "0.3.28"
 hashbrown = "0.14.5"
@@ -27,6 +28,7 @@ napi = { version = "3.16.3", default-features = false, features = [
 ] }
 napi-derive = '3.7.2'
 nx_core = { path = "src/native" }
+nx_js_value = { path = "src/native/crates/js_value" }
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = "1.0.140"
 tokio = { version = "1.44.0", features = ["rt"] }

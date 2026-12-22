@@ -622,12 +622,12 @@ impl Orchestrator {
     /// Returned from a read it stops the run; from a write it fails the task.
     pub(super) async fn remote_cache_failed(
         &self,
-        e: ::napi::Error,
+        e: RemoteCacheError,
         operation: &str,
         task_id: &str,
     ) -> anyhow::Result<()> {
-        if e.status == ::napi::Status::InvalidArg {
-            return Err(anyhow!(e.reason.clone()));
+        if e.fatal {
+            return Err(anyhow!(e.message));
         }
         let consequence = if operation == "read from" {
             "The task will be run locally instead."
@@ -636,7 +636,7 @@ impl Orchestrator {
         };
         tracing::warn!(
             "Failed to {operation} the remote cache for {task_id}\n\n{}\n\n{consequence}",
-            e.reason
+            e.message
         );
         Ok(())
     }

@@ -43,7 +43,7 @@ pub struct TuiConfig {
     pub suppress_hints: Option<bool>,
 }
 
-fn to_rust_tui_config(
+pub(crate) fn to_rust_tui_config(
     js_tui_config: TuiConfig,
     rust_tui_cli_args: &RustTuiCliArgs,
 ) -> RustTuiConfig {

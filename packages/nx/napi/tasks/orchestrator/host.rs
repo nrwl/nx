@@ -1,6 +1,19 @@
 //! The JS functions Rust calls: host calls, and a continuous task's handle
 
-use super::*;
+use futures::FutureExt;
+use futures::future::LocalBoxFuture;
+use napi::Status;
+use napi::bindgen_prelude::Promise;
+use napi::threadsafe_function::ThreadsafeFunction;
+use nx_core::tasks::orchestrator::JsHandle;
+use nx_core::tasks::orchestrator::host::{Host, StatusUpdate};
+use nx_core::tasks::orchestrator::output::tui_summary::SummaryStatuses;
+use nx_core::tasks::orchestrator::output::{self, Entry};
+use nx_core::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate};
+use nx_core::{profiler, terminal};
+use serde_json::Value;
+
+use crate::tasks::task_io::ThreadedSubscribers;
 
 #[napi(object)]
 pub struct HostCall {
@@ -77,7 +90,7 @@ impl Host for TsfnHost {
         payload: Value,
     ) -> LocalBoxFuture<'_, anyhow::Result<Value>> {
         async move {
-            let start = crate::profiler::start();
+            let start = profiler::start();
             let promise = self
                 .call
                 .call_async(HostCall {
@@ -88,7 +101,7 @@ impl Host for TsfnHost {
                 .map_err(|e| anyhow::anyhow!("{}", e.reason))?;
             let result = promise.await.map_err(|e| anyhow::anyhow!("{}", e.reason));
             if start.is_some() {
-                crate::profiler::record(&format!("orchestrator:host:{kind}"), start);
+                profiler::record(&format!("orchestrator:host:{kind}"), start);
             }
             result
         }
@@ -105,15 +118,15 @@ impl Host for TsfnHost {
         &self,
         update: TaskPidUpdate,
     ) -> LocalBoxFuture<'_, anyhow::Result<()>> {
-        self.task_io.pid(update).boxed_local()
+        self.task_io.pid(update.into()).boxed_local()
     }
 
     fn task_inputs(&self, info: TaskInputInfo) -> LocalBoxFuture<'_, anyhow::Result<()>> {
-        self.task_io.inputs(info).boxed_local()
+        self.task_io.inputs(info.into()).boxed_local()
     }
 
     fn task_outputs(&self, update: TaskOutputsUpdate) -> LocalBoxFuture<'_, anyhow::Result<()>> {
-        self.task_io.outputs(update).boxed_local()
+        self.task_io.outputs(update.into()).boxed_local()
     }
 
     fn summary_statuses<'a>(

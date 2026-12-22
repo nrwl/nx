@@ -175,20 +175,6 @@ impl SettledHashes {
     }
 }
 
-impl ToNapiValue for SettledHashes {
-    unsafe fn to_napi_value(env: sys::napi_env, val: Self) -> napi::Result<sys::napi_value> {
-        let mut object = napi::bindgen_prelude::Object::new(&napi::Env::from(env))?;
-        object.set("hashes", val.hashes)?;
-        let errors: HashMap<String, String> = val
-            .failed
-            .into_iter()
-            .map(|(id, e)| (id, format!("{e:#}")))
-            .collect();
-        object.set("errors", errors)?;
-        unsafe { napi::bindgen_prelude::Object::to_napi_value(env, object) }
-    }
-}
-
 /// Each pooled key's position in the existing UTF-8 hash order, so per-task
 /// ordering compares integers instead of strings. Equal display keys share a
 /// rank, even when their instruction ids differ.
@@ -765,15 +751,11 @@ impl TaskHasher {
         .all()
     }
 
-    /// `hashPlansFor`, with each task that failed to plan or hash in `errors`
+    /// `hash_plans_for`, with each task that failed to plan or hash kept apart
     /// instead of failing the rest
-    #[napi(
-        ts_return_type = "{ hashes: Record<string, HashDetails>, errors: Record<string, string> }"
-    )]
     pub fn hash_plans_settled(
         &self,
-        #[napi(ts_arg_type = "ExternalObject<Record<string, Array<HashInstruction>>>")]
-        hash_plans: &External<HashPlans>,
+        hash_plans: &HashPlans,
         task_ids: Vec<String>,
         per_task_envs: HashMap<String, HashMap<String, String>>,
         cwd: String,

@@ -3,9 +3,7 @@ use crate::tasks::hashing::dep_outputs::collect_continuous_dependencies;
 use crate::tasks::hashing::hashers::OnceCache;
 use crate::tasks::hashing::inputs::get_inputs;
 use crate::tasks::hashing::plan_memo::PlanMemo;
-use crate::tasks::hashing::ultracache_eligibility::{
-    self, EligibilityInputs, UltracacheEligibilityOptions,
-};
+use crate::tasks::hashing::ultracache_eligibility::{self, EligibilityInputs};
 use crate::tasks::types::{
     ALWAYS_ON_WORKSPACE_FILES, HashInstruction, HashPlans, InstructionPool, TaskGraph,
 };
