@@ -72,6 +72,37 @@ Agents that discover skills over HTTP can read the same set from [https://nx.dev
 
 Watch [our Youtube video](https://youtu.be/8gdvIz2r_QM) for a full walkthrough.
 
+### Connect to a single-tenant Nx Cloud instance
+
+The `nx-cloud` plugin connects to `https://cloud.nx.app/nx-cloud/mcp` by default.
+If `nxCloudUrl` in `nx.json` points to your own Nx Cloud host and that host serves MCP,
+run `npx nx-cloud agents` from the workspace root to configure Claude Code and Codex.
+Leave `NX_CLOUD_API` unset so the CLI writes the workspace settings.
+
+To configure your team manually, replace `<your-company>.nx.app` with your Nx Cloud host
+and commit the settings for the agents you use.
+
+For Claude Code, set `NX_CLOUD_MCP_URL` in `.claude/settings.json`.
+
+```json
+{
+  "env": {
+    "NX_CLOUD_MCP_URL": "https://<your-company>.nx.app/nx-cloud/mcp"
+  }
+}
+```
+
+OpenCode reads the same variable from the shell that starts it.
+
+Codex doesn't read `NX_CLOUD_MCP_URL`.
+Add the server to `.codex/config.toml` in your workspace.
+Codex uses this URL once you trust the workspace.
+
+```toml
+[mcp_servers.nx-cloud]
+url = "https://<your-company>.nx.app/nx-cloud/mcp"
+```
+
 ### What this integration enables
 
 The Nx AI integration provides your coding assistant with powerful capabilities:
