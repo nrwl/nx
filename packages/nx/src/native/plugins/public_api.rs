@@ -1,8 +1,8 @@
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use crate::ipc::relayed::Relayed;
-use crate::ipc::value::DaemonValue;
+use nx_ipc::relayed::Relayed;
+use nx_ipc::value::DaemonValue;
 
 use crate::config::nx_json::NxJsonConfiguration;
 use crate::config::project::{
@@ -188,5 +188,22 @@ mod tests {
             "app": { "metadata": { "technologies": ["react"], "custom": { "a": 1 } } },
             "lib": {}
         }));
+    }
+
+    #[test]
+    fn relays_a_create_nodes_result_as_message_pack_would() {
+        use nx_ipc::message_pack::{deserialize, encode};
+        use nx_ipc::relayed::Relayed;
+        use nx_ipc::value::DaemonValue;
+
+        let relayed: Relayed<CreateNodesResult> = serde_json::from_value(json!({
+            "projects": { "a": { "root": "a", "targets": { "t": { "executor": "x" } } } },
+            "externalNodes": { "npm:x": { "type": "npm", "name": "npm:x", "data": { "version": "1", "packageName": "x" } } }
+        }))
+        .unwrap();
+        let typed: CreateNodesResult = deserialize(&encode(relayed.raw()).unwrap(), None).unwrap();
+        assert_eq!(relayed.read().unwrap(), typed);
+        let encoded: DaemonValue = deserialize(&encode(&typed).unwrap(), None).unwrap();
+        assert_eq!(*Relayed::of(&typed).unwrap().raw(), encoded);
     }
 }

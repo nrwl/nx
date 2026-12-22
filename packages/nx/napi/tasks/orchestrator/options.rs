@@ -4,9 +4,9 @@ use std::collections::HashMap;
 
 use indexmap::IndexMap;
 use napi::bindgen_prelude::{Either, Either3};
-use nx_core::ipc::value::DaemonValue;
 use nx_core::tasks::orchestrator::{options as core, tui};
 use nx_core::tasks::types::TaskGraphEdge as CoreTaskGraphEdge;
+use nx_ipc::value::DaemonValue;
 
 use crate::daemon::messages::UltracacheConfigurationVersion;
 use crate::ipc::js::Js;

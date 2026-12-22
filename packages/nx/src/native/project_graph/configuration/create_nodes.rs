@@ -8,10 +8,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::value::{Object, Value};
-use crate::ipc::message_pack;
 use crate::plugins::isolation::messages::CreateNodesResults;
 use crate::plugins::public_api::CreateNodesResult;
 use crate::project_graph::assemble::{GraphHook, OnHookSettled, PluginFailure};
+use nx_ipc::message_pack;
 
 /// `CreateNodesResultEntry`: `[plugin, file, result, pluginIndex?]`.
 #[derive(Debug, Clone)]

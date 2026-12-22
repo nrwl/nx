@@ -25,11 +25,11 @@ use nx_core::daemon::launcher::DaemonLauncher;
 use nx_core::daemon::messages::DaemonRequest;
 use nx_core::daemon::subscription::{SubscriptionCallback, SubscriptionEvent, SubscriptionHandle};
 use nx_core::daemon_environment::{daemon_env, daemon_spawn_env};
-use nx_core::ipc::framing::{describe_tail, deserialize, max_message_size};
-use nx_core::ipc::value::DaemonValue;
 use nx_core::project_graph::hashing::HashingProjectGraph;
 use nx_core::utils::native_experiment::native_experiment_enabled;
 use nx_core::utils::socket_path::workspace_data_directory;
+use nx_ipc::framing::{describe_tail, deserialize, max_message_size};
+use nx_ipc::value::DaemonValue;
 
 use crate::ipc::js::Js;
 use crate::ipc::to_js::payload_to_js;

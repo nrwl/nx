@@ -6,11 +6,11 @@ use std::collections::{HashMap, HashSet};
 
 use crate::project_graph::file_map::{DependencyType, FileData, FileDataDependency, FileMap};
 
-use crate::ipc::relayed::Relayed;
 use crate::plugins::public_api::RawProjectGraphDependency;
 use crate::project_graph::{
     ProjectGraph, ProjectGraphDependency, ProjectGraphExternalNode, ProjectGraphProjectNode,
 };
+use nx_ipc::relayed::Relayed;
 
 pub struct GraphBuilder {
     graph: ProjectGraph,

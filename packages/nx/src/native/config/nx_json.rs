@@ -6,7 +6,7 @@ use super::project::{InputEntry, TargetConfiguration};
 use super::ts_types::{
     BooleanOr, False, MaybeAbsent, StringOrFalse, StringOrNumber, StringOrStrings, TrueOr,
 };
-use crate::ipc::value::DaemonValue;
+use nx_ipc::value::DaemonValue;
 
 /// The `'*'` literal in `ImplicitDependencyEntry` in config/nx-json.ts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

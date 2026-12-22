@@ -9,7 +9,7 @@ use crate::config::project::{
     InputDefinition, InputEntry, ProjectConfiguration, TargetConfiguration, TargetDependency,
 };
 use crate::config::ts_types::StringOrStrings;
-use crate::ipc::serde_value::{from_value, to_value};
+use nx_ipc::serde_value::{from_value, to_value};
 
 const NAME_REF_PREFIX: &str = "\0nxNameRef:";
 

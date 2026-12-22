@@ -5,8 +5,8 @@
 use std::collections::HashMap;
 
 use crate::config::project::InputEntry;
-use crate::ipc::value::DaemonValue;
 use crate::project_graph::hashing::{ExternalNode, HashingProjectGraph, Project, Target};
+use nx_ipc::value::DaemonValue;
 
 type Result<T> = std::result::Result<T, String>;
 

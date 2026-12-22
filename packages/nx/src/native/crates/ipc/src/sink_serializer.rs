@@ -515,7 +515,7 @@ impl<S: Sink> ser::Serializer for KeySerializer<'_, S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ipc::value::DaemonValue;
+    use crate::value::DaemonValue;
     use indexmap::IndexMap;
     use serde::{Deserialize, Serialize};
 

@@ -6,6 +6,7 @@ edition = '2024'
 [dependencies]
 nx_child_process = { path = "crates/child_process" }
 nx_dotenv = { path = "crates/dotenv" }
+nx_ipc = { path = "crates/ipc" }
 nx_js_value = { path = "crates/js_value" }
 nx_json_schema = { path = "crates/json_schema" }
 tokio = { version = "1.44.0", features = [

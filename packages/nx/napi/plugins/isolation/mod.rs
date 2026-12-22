@@ -11,8 +11,6 @@ use std::sync::Arc;
 
 use error::IsolatedPluginClientErrorCode;
 use nx_core::config::nx_json::PluginConfiguration;
-use nx_core::ipc::relayed::Relayed;
-use nx_core::ipc::value::DaemonValue;
 use nx_core::plugins::isolation::client::{
     IsolatedPluginClient, IsolatedPluginClientHooks, LogHandler, OutputHandler, OutputStream,
     SpawnedHandler,
@@ -30,6 +28,8 @@ use nx_core::plugins::public_api::{
 };
 use nx_core::project_graph::ProjectGraph;
 use nx_core::utils::socket_path::PluginSocketDir;
+use nx_ipc::relayed::Relayed;
+use nx_ipc::value::DaemonValue;
 
 use crate::daemon::messages::EmitLog;
 use crate::ipc::js::Js;

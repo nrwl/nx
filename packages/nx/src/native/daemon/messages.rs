@@ -4,9 +4,9 @@
 //! MessagePack. Fields that carry a TS domain object (a project graph, a task
 //! graph, a plugin context) stay untyped.
 
-use crate::ipc::value::DaemonValue;
 use crate::tasks::types::TaskTarget;
 use crate::workspace::outputs_tracking::TaskOutputs;
+use nx_ipc::value::DaemonValue;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 

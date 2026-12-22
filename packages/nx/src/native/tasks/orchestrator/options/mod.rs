@@ -10,11 +10,11 @@ use super::ReadyWhenInputs;
 use super::launcher::readiness::ready_when::{self, ReadyWhen, ReadyWhenConfig};
 use super::tui::TuiOptions;
 use crate::daemon::messages::UltracacheConfigurationVersion;
-use crate::ipc::value::DaemonValue;
 use crate::project_graph::hashing::HashingProjectGraph;
 use crate::tasks::graph::IndexedTaskGraph;
 use crate::tasks::life_cycles::LifeCyclesOptions;
 use crate::tasks::types::{Task, TaskGraph, TaskGraphEdge};
+use nx_ipc::value::DaemonValue;
 
 #[cfg(test)]
 mod tests;

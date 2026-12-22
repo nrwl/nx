@@ -26,8 +26,6 @@ use std::time::{Duration, Instant};
 
 use crate::config::nx_json::NxJsonConfiguration;
 use crate::config::project::ProjectConfiguration;
-use crate::ipc::relayed::Relayed;
-use crate::ipc::value::DaemonValue;
 use crate::plugins::public_api::{
     CreateDependenciesContext, CreateMetadataContext, ProjectsMetadata, RawProjectGraphDependency,
 };
@@ -43,6 +41,8 @@ use cache::{
     hash_external_nodes, should_recompute_whole_graph,
 };
 use normalize::{Projects, normalize_project_nodes, workspace_validity_error};
+use nx_ipc::relayed::Relayed;
+use nx_ipc::value::DaemonValue;
 
 /// A source-map key a `createMetadata` merge attributed to a plugin.
 pub type SourceMapKey = String;

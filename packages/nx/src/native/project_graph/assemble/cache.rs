@@ -10,9 +10,9 @@ use std::path::Path;
 use crate::config::nx_json::{NxJsonConfiguration, PluginConfiguration};
 use crate::config::project::ProjectConfiguration;
 use crate::hasher::hash_array;
-use crate::ipc::value::DaemonValue;
 use crate::project_graph::ProjectGraphExternalNode;
 use crate::project_graph::file_map::{FileData, FileMap};
+use nx_ipc::value::DaemonValue;
 
 pub const FILE_MAP_CACHE_VERSION: &str = "6.0";
 

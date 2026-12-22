@@ -4,7 +4,7 @@
 
 use napi::bindgen_prelude::*;
 use napi::sys;
-use nx_core::ipc::value::DaemonValue;
+use nx_ipc::value::DaemonValue;
 use std::borrow::Cow;
 use std::ptr;
 

@@ -14,8 +14,6 @@ use std::sync::{Arc, Mutex, RwLock};
 use crate::config::nx_json::{NxJsonConfiguration, PluginConfiguration};
 use crate::config::project::ProjectConfiguration;
 use crate::glob::plugin_globs::PluginGlobs;
-use crate::ipc::relayed::Relayed;
-use crate::ipc::value::DaemonValue;
 use crate::plugins::isolation::client::{IsolatedPluginClient, IsolatedPluginClientHooks};
 use crate::plugins::isolation::error::Failure;
 use crate::plugins::isolation::launcher::SocketPathSource;
@@ -23,6 +21,8 @@ use crate::plugins::isolation::spawn::{ClientLimits, PluginSpec, client_from_spe
 use crate::plugins::public_api::CreateNodesContext;
 use crate::project_graph::assemble::prefetch;
 use crate::project_graph::core_plugins::CorePlugin;
+use nx_ipc::relayed::Relayed;
+use nx_ipc::value::DaemonValue;
 
 /// What JS needs to resolve the configured plugins: the entries from
 /// nx.json, and the projects the default plugins find, which locate local
@@ -311,7 +311,7 @@ impl PluginRegistry {
                         failure,
                     }
                 })?;
-                let typed = |message: crate::ipc::message_pack::Error| {
+                let typed = |message: nx_ipc::message_pack::Error| {
                     host.dispose();
                     RegistryError::LoadReply {
                         plugin: name.clone(),

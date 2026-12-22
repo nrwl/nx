@@ -8,12 +8,10 @@ use super::lifecycle::PluginHook;
 use super::messages::{EMIT_LOG, HookOutcome, PluginWorkerLoadResult, ResultFrame, is_result_type};
 use super::worker::Answer;
 use crate::daemon::messages::EmitLog;
-use crate::ipc::framing::{
-    FrameError, describe_head, deserialize, deserialize_seed, foreign_format,
-};
-use crate::ipc::message_pack;
-use crate::ipc::relayed::Relayed;
-use crate::ipc::value::DaemonValue;
+use nx_ipc::framing::{FrameError, describe_head, deserialize, deserialize_seed, foreign_format};
+use nx_ipc::message_pack;
+use nx_ipc::relayed::Relayed;
+use nx_ipc::value::DaemonValue;
 
 /// A frame from the worker, as the client acts on it.
 pub(super) enum Incoming {

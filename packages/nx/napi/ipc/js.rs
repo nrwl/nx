@@ -18,8 +18,8 @@ use std::sync::{OnceLock, mpsc};
 
 use super::to_js::JsSink;
 use super::value::{JsReader, Key, read_bigint};
-use nx_core::ipc::sink_serializer::SinkSerializer;
-use nx_core::ipc::value::{DaemonValue, MAX_DEPTH, bigint_bytes};
+use nx_ipc::sink_serializer::SinkSerializer;
+use nx_ipc::value::{DaemonValue, MAX_DEPTH, bigint_bytes};
 
 type JsResult<T> = std::result::Result<T, JsError>;
 

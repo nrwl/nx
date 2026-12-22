@@ -483,7 +483,7 @@ impl ProjectNodesManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ipc::value::DaemonValue as Value;
+    use nx_ipc::value::DaemonValue as Value;
 
     fn value(json: &str) -> Value {
         serde_json::from_str(json).unwrap()

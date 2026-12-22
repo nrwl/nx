@@ -4,7 +4,7 @@
 //! `nx_core` counterparts.
 
 use nx_core::daemon::messages as core;
-use nx_core::ipc::value::DaemonValue;
+use nx_ipc::value::DaemonValue;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 

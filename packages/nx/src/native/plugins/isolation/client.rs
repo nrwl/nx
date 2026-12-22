@@ -36,16 +36,16 @@ use super::shutdown::ShutdownTimer;
 use super::turns::{Turn, Turns};
 use super::worker::{Answer, LiveWorker, Reply, Worker, WorkerSlot, lock};
 pub use crate::daemon::client::LogHandler;
-use crate::ipc::connection::{Connection, DialError};
-use crate::ipc::framing::{FrameError, deserialize, read_frame};
-use crate::ipc::message_pack;
-use crate::ipc::relayed::Relayed;
-use crate::ipc::value::DaemonValue;
 use crate::plugins::public_api::{
     CreateDependenciesContext, CreateMetadataContext, CreateNodesContext, PreTasksExecutionContext,
     ProjectsMetadata, RawProjectGraphDependency,
 };
 use crate::project_graph::ProjectGraph;
+use nx_ipc::connection::{Connection, DialError};
+use nx_ipc::framing::{FrameError, deserialize, read_frame};
+use nx_ipc::message_pack;
+use nx_ipc::relayed::Relayed;
+use nx_ipc::value::DaemonValue;
 
 const TIMEOUT_MINUTES: u64 = 10;
 pub const MESSAGE_TIMEOUT: Duration = Duration::from_secs(60 * TIMEOUT_MINUTES);

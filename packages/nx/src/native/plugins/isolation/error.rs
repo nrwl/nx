@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::ipc::value::DaemonValue;
+use nx_ipc::value::DaemonValue;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IsolatedPluginClientErrorCode {
