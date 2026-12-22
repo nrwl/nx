@@ -117,7 +117,10 @@ export function resetIsolationFallbackForTesting() {
 
 let daemonHostsPlugins = false;
 
-/** Whether this daemon has loaded a plugin into its own process. */
+/**
+ * Whether this daemon runs a plugin that may need a client's Yarn Berry bin
+ * folders on its PATH. The default config plugins never set this.
+ */
 export function daemonHostsPluginsInProcess(): boolean {
   return daemonHostsPlugins;
 }
@@ -599,8 +602,8 @@ const JS_PLUGIN = join(__dirname, '../../plugins/js');
 /**
  * The js plugin blocks its process while it resolves imports, and keeps caches
  * that only its worker's exit clears. The daemon runs the others in its own
- * process without Yarn Berry's bin folders on its PATH, so they must not run
- * package manager commands or change process-wide state.
+ * process, where its PATH can lack a client's Yarn Berry bin folders, so they
+ * must not run package manager commands or change process-wide state.
  */
 function isIsolatedDefaultPlugin(plugin: PluginConfiguration): boolean {
   return plugin === JS_PLUGIN;
