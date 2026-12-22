@@ -302,10 +302,15 @@ impl JsRunningTask {
         env: &Env,
         cb: Function<FnArgs<(String, bool)>, Unknown<'static>>,
     ) -> Result<()> {
-        // As `NoopChildProcess`: its output, at once
-        if let Kind::NotStarted(output) = &self.kind {
-            cb.call((output.clone(), false).into())?;
-            return Ok(());
+        match &self.kind {
+            // As `NoopChildProcess`: its output, at once
+            Kind::NotStarted(output) => {
+                cb.call((output.clone(), false).into())?;
+                return Ok(());
+            }
+            // Its output prints in the process that runs it
+            Kind::Shared => return Ok(()),
+            Kind::Running => {}
         }
         let cb = cb.create_ref()?;
         self.handle.on_output(
