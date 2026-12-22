@@ -207,6 +207,18 @@ describe('NativeIsolatedPlugin', () => {
       `
     );
     writeFileSync(
+      join(root, 'odd-results-plugin.js'),
+      `
+      module.exports = {
+        name: 'odd-results-plugin',
+        createNodes: ['**/project.json', () => [[null, { projects: {} }]]],
+        createDependencies: () => '',
+        createMetadata: (graph, { answer }) => answer,
+        postTasksExecution: () => 5,
+      };
+      `
+    );
+    writeFileSync(
       join(root, 'loose-plugin.js'),
       `
       module.exports = {
@@ -405,6 +417,59 @@ describe('NativeIsolatedPlugin', () => {
       LOOSE_BOOLEAN: true,
       LOOSE_NULL: null,
     });
+  }, 60_000);
+
+  // A plugin with nothing to add returns `enabled && {...}` or `[]`.
+  it('passes on a whole result outside its declared type', async () => {
+    const metadata = [false, [], '', 0];
+    const context = { nxJsonConfiguration: {}, workspaceRoot: root };
+
+    const [ts, native] = await Promise.all(
+      [IsolatedPlugin, NativeIsolatedPlugin].map((implementation) =>
+        Promise.all(
+          metadata.map(async (answer) => {
+            const plugin = await implementation.load(
+              { plugin: './odd-results-plugin.js', options: { answer } },
+              root,
+              0
+            );
+            plugins.push(plugin);
+            return [
+              await plugin.createNodes![1](['a/project.json'], context),
+              await plugin.createDependencies!({
+                ...context,
+                externalNodes: {},
+                projects: {},
+                fileMap: { projectFileMap: {}, nonProjectFiles: [] },
+                filesToProcess: { projectFileMap: {}, nonProjectFiles: [] },
+              }),
+              await plugin.createMetadata!(
+                { nodes: {}, dependencies: {} },
+                context
+              ),
+              await plugin.postTasksExecution!({
+                ...context,
+                id: 'run',
+                argv: [],
+                taskResults: {},
+                startTime: 0,
+                endTime: 1,
+              }),
+            ];
+          })
+        )
+      )
+    );
+
+    expect(native).toEqual(ts);
+    expect(native).toEqual(
+      metadata.map((answer) => [
+        [['odd-results-plugin', null, { projects: {} }]],
+        '',
+        answer,
+        undefined,
+      ])
+    );
   }, 60_000);
 
   it('passes on the exit code of a task that crashed on Windows', async () => {

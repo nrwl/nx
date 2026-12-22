@@ -224,7 +224,7 @@ impl NativeIsolatedPluginClient {
             ts_arg_type = "import('../project-graph/plugins/public-api').CreateDependenciesContext"
         )]
         context: Js<CreateDependenciesContext>,
-    ) -> Result<HookPromise<'env, Vec<Relayed<RawProjectGraphDependency>>>> {
+    ) -> Result<HookPromise<'env, Relayed<Vec<RawProjectGraphDependency>>>> {
         let result = self.client.create_dependencies(Arc::new(context.0));
         env.spawn_future(async move { Ok(Reply(result.await.map(|r| r.map(Js)))) })
     }
@@ -242,7 +242,7 @@ impl NativeIsolatedPluginClient {
             ts_arg_type = "import('../project-graph/plugins/public-api').CreateMetadataContext"
         )]
         context: Js<CreateMetadataContext>,
-    ) -> Result<HookPromise<'env, ProjectsMetadata>> {
+    ) -> Result<HookPromise<'env, Relayed<ProjectsMetadata>>> {
         let result = self.client.create_metadata(Arc::new(graph.0), context.0);
         env.spawn_future(async move { Ok(Reply(result.await.map(|r| r.map(Js)))) })
     }

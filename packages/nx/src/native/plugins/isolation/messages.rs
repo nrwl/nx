@@ -128,12 +128,13 @@ pub struct MaybeStubbedPostTasksExecutionContext {
 
 /// What a worker's `createNodes` answers: each config file with the plugin
 /// that read it and what it produced.
-pub type CreateNodesResults = Vec<(String, String, Relayed<CreateNodesResult>)>;
+pub type CreateNodesResults = Vec<(String, Relayed<String>, Relayed<CreateNodesResult>)>;
 
 /// What `preTasksExecution` set on `process.env`, which takes any value.
 pub type EnvMutations = IndexMap<String, DaemonValue>;
 
-/// A hook's result payload. Only the field its hook answers with is set.
+/// A hook's result payload. Only the field its hook answers with is set. What
+/// the worker builds is typed; what the plugin returned is relayed.
 #[derive(Debug, Default, Deserialize)]
 pub struct HookOutcome {
     /// Absent reads as success, as the TS client's `success === false` does.
@@ -144,9 +145,9 @@ pub struct HookOutcome {
     #[serde(default)]
     pub result: Option<CreateNodesResults>,
     #[serde(default)]
-    pub dependencies: Option<Vec<Relayed<RawProjectGraphDependency>>>,
+    pub dependencies: Option<Relayed<Vec<RawProjectGraphDependency>>>,
     #[serde(default)]
-    pub metadata: Option<ProjectsMetadata>,
+    pub metadata: Option<Relayed<ProjectsMetadata>>,
     #[serde(default)]
     pub mutations: Option<EnvMutations>,
 }
