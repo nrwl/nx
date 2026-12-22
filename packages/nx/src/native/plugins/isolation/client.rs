@@ -659,7 +659,7 @@ impl IsolatedPluginClient {
         );
         self.inner.worker.mark_unusable(worker);
         worker.disconnect();
-        if worker.fail_pending(IsolatedPluginClientError::Framing(message.clone()).into()) == 0 {
+        if worker.fail(IsolatedPluginClientError::Framing(message.clone()).into()) == 0 {
             self.print_error(message);
         }
     }
@@ -679,11 +679,11 @@ impl IsolatedPluginClient {
             if worker.is_closed() {
                 // It may have answered before it exited.
                 let _ = reading.await;
-                worker.fail_pending(IsolatedPluginClientError::NotConnected.into());
+                worker.fail(IsolatedPluginClientError::NotConnected.into());
                 return;
             }
             client.inner.worker.mark_unusable(&worker);
-            worker.fail_pending(
+            worker.fail(
                 IsolatedPluginClientError::Exited {
                     name: client.name(),
                     exit: exit.expect("waited for an exit"),
@@ -760,7 +760,7 @@ impl IsolatedPluginClient {
     fn abandon(&self, worker: &Arc<Worker>, cause: Failure) -> Failure {
         self.inner.worker.mark_unusable(worker);
         worker.close();
-        worker.fail_pending(cause.clone());
+        worker.fail(cause.clone());
         cause
     }
 

@@ -22,13 +22,19 @@ pub(super) enum Answer {
     Hook(Box<HookOutcome>),
 }
 
+#[derive(Default)]
+struct Responses {
+    waiting: HashMap<String, oneshot::Sender<Reply>>,
+    failed: Option<Failure>,
+}
+
 pub(super) struct Worker {
     pub pid: Option<u32>,
     /// Dropped to end the connection. Writes take `write_lock` so frames
     /// never interleave.
     writer: Mutex<Option<Arc<SendHalf>>>,
     write_lock: tokio::sync::Mutex<()>,
-    responses: Mutex<HashMap<String, oneshot::Sender<Reply>>>,
+    responses: Mutex<Responses>,
     forwarding: AtomicBool,
     /// Shut down on purpose: its exit is expected.
     closed: AtomicBool,
@@ -41,7 +47,7 @@ impl Worker {
             pid,
             writer: Mutex::new(None),
             write_lock: tokio::sync::Mutex::new(()),
-            responses: Mutex::new(HashMap::new()),
+            responses: Mutex::default(),
             forwarding: AtomicBool::new(true),
             closed: AtomicBool::new(false),
             reader: Mutex::new(None),
@@ -89,24 +95,35 @@ impl Worker {
 
     pub fn expect(&self, tx: String) -> oneshot::Receiver<Reply> {
         let (sender, receiver) = oneshot::channel();
-        lock(&self.responses).insert(tx, sender);
+        let mut responses = lock(&self.responses);
+        if let Some(failure) = &responses.failed {
+            let _ = sender.send(Err(failure.clone()));
+        } else {
+            responses.waiting.insert(tx, sender);
+        }
         receiver
     }
 
     pub fn forget(&self, tx: &str) {
-        lock(&self.responses).remove(tx);
+        lock(&self.responses).waiting.remove(tx);
     }
 
     pub fn answer(&self, tx: &str, reply: Reply) {
-        if let Some(sender) = lock(&self.responses).remove(tx) {
+        if let Some(sender) = lock(&self.responses).waiting.remove(tx) {
             let _ = sender.send(reply);
         }
     }
 
-    pub fn fail_pending(&self, failure: Failure) -> usize {
-        let pending: Vec<_> = lock(&self.responses).drain().collect();
-        let count = pending.len();
-        for (_, sender) in pending {
+    /// Fails every request waiting on this worker, and any made later: one
+    /// may still be encoding. Returns how many were waiting.
+    pub fn fail(&self, failure: Failure) -> usize {
+        let waiting = {
+            let mut responses = lock(&self.responses);
+            responses.failed.get_or_insert_with(|| failure.clone());
+            std::mem::take(&mut responses.waiting)
+        };
+        let count = waiting.len();
+        for (_, sender) in waiting {
             let _ = sender.send(Err(failure.clone()));
         }
         count
@@ -236,6 +253,19 @@ mod tests {
 
     fn start(_: u64) -> Connecting {
         futures::future::pending().boxed().shared()
+    }
+
+    #[test]
+    fn a_request_made_as_its_worker_fails_gets_the_failure() {
+        let worker = Worker::new(None);
+        let failure = IsolatedPluginClientError::Timeout("the first cause".into());
+        assert_eq!(worker.fail(failure.into()), 0);
+        worker.fail(IsolatedPluginClientError::NotConnected.into());
+
+        let Ok(Err(failure)) = worker.expect("late".into()).try_recv() else {
+            panic!("the request was left waiting");
+        };
+        assert_eq!(failure.client().unwrap().to_string(), "the first cause");
     }
 
     #[test]
