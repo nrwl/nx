@@ -20,6 +20,7 @@ import type { NxPluginCapabilities } from '../../project-graph/plugins/nx-plugin
 import type { PreTasksExecutionContext } from '../../project-graph/plugins/public-api';
 import type { MaybeStubbedPostTasksExecutionContext } from '../../project-graph/plugins/task-results-stub';
 import { getPluginResolveConditionNodeArgs } from '../../plugins/js/utils/typescript';
+import { ensureSecureNativeFileCacheLocation } from '../../native/native-file-cache-location';
 import { adoptDaemonProjectGraph } from '../../native/transform-objects';
 import { preventRecursionInGraphConstruction } from '../../project-graph/prevent-recursion';
 import type { ConfigurationSourceMaps } from '../../project-graph/utils/project-configuration/source-maps';
@@ -92,12 +93,21 @@ function nativeDaemonLaunch(): NativeDaemonLaunch | undefined {
   } catch {}
   return {
     binary,
+    copyBinaryTo: binaryCopyDirectory(),
     jsHostScript: join(__dirname, '../server/js-host/start.js'),
     workspaceDataDirectory: workspaceDataDirectoryForWorkspace(workspaceRoot),
     dbDirectory: sharedWorkspaceDataDirectory(workspaceRoot),
     cacheDirectory: cacheDirectoryForWorkspace(workspaceRoot),
     installedNxPackageJson,
   };
+}
+
+/** Only Windows locks an executable while it runs. */
+function binaryCopyDirectory(): string | undefined {
+  return process.platform === 'win32' &&
+    process.env.NX_SKIP_NATIVE_FILE_CACHE !== 'true'
+    ? (ensureSecureNativeFileCacheLocation() ?? undefined)
+    : undefined;
 }
 
 /**

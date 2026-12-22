@@ -1745,6 +1745,8 @@ export interface NativeDaemonClientOptions {
 export interface NativeDaemonLaunch {
   /** The `nx` binary. */
   binary: string
+  /** The directory to run a copy of `binary` from. */
+  copyBinaryTo?: string
   /** The script Node runs to host what only JS can answer. */
   jsHostScript: string
   workspaceDataDirectory: string
