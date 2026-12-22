@@ -1,8 +1,7 @@
-//@ts-check
 // Copies each platform's `nx` binary from the publish workflow's artifacts into
 // the native package that ships its binding.
-const { chmodSync, copyFileSync, existsSync, readdirSync } = require('fs');
-const { join } = require('path');
+import { chmodSync, copyFileSync, existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 
 const artifacts = readdirSync('artifacts', { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
