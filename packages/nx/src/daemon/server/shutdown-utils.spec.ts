@@ -1,9 +1,14 @@
 import type { Mock, MockInstance } from 'vitest';
 import { mkdirSync, existsSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { dirSync } from 'tmp';
 
+const spawn = vi.hoisted(() => vi.fn());
+vi.mock('child_process', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('child_process')>()),
+  spawn,
+}));
 vi.mock('../logger', () => ({
   serverLogger: {
     log: vi.fn(),
@@ -52,6 +57,7 @@ function createFakeInstallDir(): string {
 
 describe('shutdown-utils', () => {
   let handleServerProcessTermination: typeof import('./shutdown-utils').handleServerProcessTermination;
+  let handleServerProcessTerminationWithRestart: typeof import('./shutdown-utils').handleServerProcessTerminationWithRestart;
   let respondWithErrorAndExit: typeof import('./shutdown-utils').respondWithErrorAndExit;
   let exitSpy: MockInstance;
   let tempDir: string;
@@ -78,8 +84,11 @@ describe('shutdown-utils', () => {
     });
 
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    ({ handleServerProcessTermination, respondWithErrorAndExit } =
-      await import('./shutdown-utils'));
+    ({
+      handleServerProcessTermination,
+      handleServerProcessTerminationWithRestart,
+      respondWithErrorAndExit,
+    } = await import('./shutdown-utils'));
   });
 
   afterEach(async () => {
@@ -117,6 +126,34 @@ describe('shutdown-utils', () => {
 
     expect(exitSpy).toHaveBeenCalledWith(0);
     expect(existedAtFirstExit()).toBe(false);
+  });
+
+  it('restarts without the bin folders of a connected Yarn Berry client on the PATH', async () => {
+    spyOnExit();
+    spawn.mockReturnValue({ unref: vi.fn() });
+    const socket = { destroy: vi.fn() } as any;
+    vi.stubEnv(
+      'PATH',
+      ['/tmp/xfs-0a1b2c3d', '/usr/local/bin', '/usr/bin'].join(delimiter)
+    );
+
+    try {
+      await handleServerProcessTerminationWithRestart({
+        server,
+        reason: 'LOCK_FILES_CHANGED',
+        sockets: [socket],
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(spawn.mock.calls[0][2].env.PATH).toBe(
+      ['/usr/local/bin', '/usr/bin'].join(delimiter)
+    );
+    expect(spawn.mock.invocationCallOrder[0]).toBeLessThan(
+      socket.destroy.mock.invocationCallOrder[0]
+    );
   });
 
   it('does not exit while a concurrent shutdown is still cleaning up', async () => {

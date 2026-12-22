@@ -8,6 +8,7 @@ import {
   DaemonProjectGraphError,
   ProjectGraphError,
 } from '../../project-graph/error-types';
+import { withoutBerryBinFoldersOnPath } from '../client/daemon-environment';
 import { cleanupPlugins } from '../../project-graph/plugins/get-plugins';
 import { writeMessage } from '../../utils/consume-messages-from-socket';
 import { cleanupLatestNx } from './latest-nx';
@@ -59,9 +60,11 @@ async function startNewDaemonInBackground() {
     detached: true,
     windowsHide: true,
     shell: false,
-    env: process.env,
+    // Clients are still connected here, so their bin folders can be on the PATH.
+    env: withoutBerryBinFoldersOnPath(process.env),
   });
   backgroundProcess.unref();
+  await Promise.all([out.close(), err.close()]);
 
   serverLogger.log('Started new daemon process in background');
 }
