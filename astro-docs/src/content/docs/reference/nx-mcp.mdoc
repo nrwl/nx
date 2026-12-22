@@ -246,8 +246,9 @@ When the Nx Console extension manages the MCP server in VS Code or Cursor, it au
 ### Task monitoring tools
 
 These tools read task data from Nx Console, so the server only lists them when the workspace is open
-in VS Code or Cursor with the [Nx Console extension](/docs/getting-started/editor-setup).
-The server checks for the editor once, at startup, so restart it if you open the editor later.
+in VS Code or Cursor with the Nx Console extension.
+Nx Console for JetBrains IDEs doesn't provide this data.
+`nx mcp` checks for the editor once, at startup, so restart it if you open the editor later.
 `--no-minimal` and `--tools` don't change this requirement.
 
 | Tool                               | Description                                                      |
