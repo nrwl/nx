@@ -650,6 +650,26 @@ describe('IsolatedPlugin', () => {
       expect(sendRequest).not.toHaveBeenCalled();
     });
 
+    it('sends a hook as soon as it finds the createNodes state current', async () => {
+      const { plugin } = createTestPlugin(
+        createLoadResult({
+          createNodesPattern: '**/build.gradle',
+          hasCreateDependencies: true,
+        })
+      );
+      plugin.workerHooks = new Set(['createNodes', 'createDependencies']);
+      const send = vi.fn().mockResolvedValue('sent');
+
+      // Not awaited first: an older createNodes could be sent meanwhile.
+      const sent = plugin.sendAfterCreateNodes(
+        { bypassPluginCaches: false },
+        send
+      );
+
+      expect(send).toHaveBeenCalledTimes(1);
+      await sent;
+    });
+
     it('does not replay createNodes into a worker that no longer offers it', async () => {
       const { plugin, sendRequest } = createTestPlugin(
         createLoadResult({
@@ -664,8 +684,11 @@ describe('IsolatedPlugin', () => {
       };
       plugin.workerHooks = new Set(['createDependencies']);
 
-      await plugin.replayCreateNodes({ bypassPluginCaches: false });
+      const send = vi.fn().mockResolvedValue('sent');
 
+      expect(
+        await plugin.sendAfterCreateNodes({ bypassPluginCaches: false }, send)
+      ).toBe('sent');
       expect(sendRequest).not.toHaveBeenCalled();
     });
   });

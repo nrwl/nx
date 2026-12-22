@@ -830,6 +830,42 @@ describe('IsolatedPlugin caches', () => {
         ]);
       });
 
+      it('runs createDependencies in a new worker when the replay stops the worker', async () => {
+        const newer = ['newer/config.js'];
+        const { plugin, sent, finishOlder } = await waitForWorker(false, newer);
+        failFor(plugin, newer);
+        await expect(plugin.createNodes![1](newer, ctx())).rejects.toBe(broken);
+        await finishOlder();
+        const startWorkerAgain = vi
+          .spyOn(plugin as any, 'ensureAlive')
+          .mockClear()
+          .mockImplementation(async () => {
+            if (sent.at(-1)![1] === newer) {
+              (plugin as any).lastRun = { context: null };
+            }
+          });
+
+        await plugin.createDependencies!(ctx());
+
+        expect(startWorkerAgain).toHaveBeenCalledTimes(2);
+        expect(sent.slice(-3)).toEqual([
+          ['createNodes', older],
+          ['createNodes', newer],
+          ['createDependencies', undefined],
+        ]);
+      });
+
+      it('does not take the failure of an older one for its own', async () => {
+        const newer = ['newer/config.js'];
+        const { plugin, finishOlder } = await waitForWorker(true, newer);
+        failFor(plugin, older);
+        await plugin.createNodes![1](newer, ctx());
+        await expect(finishOlder()).rejects.toBe(broken);
+        failFor(plugin, newer);
+
+        await expect(plugin.createDependencies!(ctx())).rejects.toBe(broken);
+      });
+
       it('fails createDependencies when only the replay of a cached one fails', async () => {
         const newer = ['newer/config.js'];
         const { plugin, sent, finishOlder } = await waitForWorker(true, newer);

@@ -669,9 +669,6 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       const readsCreateNodesState =
         (hook === 'createDependencies' && !loadResult.standaloneDependencies) ||
         (hook === 'createMetadata' && !loadResult.standaloneMetadata);
-      if (readsCreateNodesState && createNodes) {
-        await this.replayLatestCreateNodes(createNodes);
-      }
       const run = (hook === 'createNodes' ? createNodes : plugin[hook]) as
         | ((...args: TArgs) => Promise<TReturn>)
         | undefined;
@@ -681,7 +678,9 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       if (hook === 'createNodes') {
         this.lastRun = { context: args[1] as CreateNodesContext };
       }
-      return run(...args);
+      return readsCreateNodesState && createNodes
+        ? this.afterLatestCreateNodes(createNodes, () => run(...args))
+        : run(...args);
     };
 
     // Each cache is looked up and stored only while the cache is enabled, which
@@ -792,19 +791,21 @@ export class IsolatedPlugin implements LoadedNxPlugin {
           const result = await this.callTraced(
             'createDependencies',
             depsCache,
-            async (trace) => {
+            (trace) => {
+              const send = () => {
+                // A trace id means the result will be stored.
+                if (trace.traceId) {
+                  depsCache.pinFileMap(ctx);
+                }
+                return this.sendRequest('createDependencies', {
+                  context: ctx,
+                  ...trace,
+                });
+              };
               // Inside the traced call, so its file reads count toward the entry.
-              if (depsFromCreateNodes) {
-                await this.replayCreateNodes(trace);
-              }
-              // A trace id means the result will be stored.
-              if (trace.traceId) {
-                depsCache.pinFileMap(ctx);
-              }
-              return this.sendRequest('createDependencies', {
-                context: ctx,
-                ...trace,
-              });
+              return depsFromCreateNodes
+                ? this.sendAfterCreateNodes(trace, send)
+                : send();
             },
             stamp === undefined
               ? null
@@ -847,15 +848,16 @@ export class IsolatedPlugin implements LoadedNxPlugin {
           const result = await this.callTraced(
             'createMetadata',
             metadataCache,
-            async (trace) => {
-              if (nodesCache && !loadResult.standaloneMetadata) {
-                await this.replayCreateNodes(trace);
-              }
-              return this.sendRequest('createMetadata', {
-                graph,
-                context: ctx,
-                ...trace,
-              });
+            (trace) => {
+              const send = () =>
+                this.sendRequest('createMetadata', {
+                  graph,
+                  context: ctx,
+                  ...trace,
+                });
+              return nodesCache && !loadResult.standaloneMetadata
+                ? this.sendAfterCreateNodes(trace, send)
+                : send();
             },
             cacheMetadata
               ? (result, call, startedNs, bypassed) =>
@@ -1068,16 +1070,23 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     }
   }
 
-  /** Runs the latest createNodes again unless it is the last one that ran. */
-  private async replayLatestCreateNodes(
+  /**
+   * Runs the latest createNodes again unless it is the last one that ran, then
+   * `next`, in the same tick so no other call runs in between. A failed call
+   * runs again only to replace an older call's state, since it may be what
+   * stopped the worker.
+   */
+  private async afterLatestCreateNodes<T>(
     replay: (
       configFiles: string[],
       context: CreateNodesContext
-    ) => Promise<unknown>
-  ): Promise<void> {
+    ) => Promise<unknown>,
+    next: () => Promise<T>
+  ): Promise<T> {
     while (
       this.latestCreateNodes &&
-      this.latestCreateNodes.context !== this.lastRun.context
+      this.latestCreateNodes.context !== this.lastRun.context &&
+      !(this.latestCreateNodes.failed && !this.lastRun.context)
     ) {
       const latest = this.latestCreateNodes;
       const lastRun = this.lastRun;
@@ -1086,24 +1095,27 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       } catch (e) {
         // A call that failed already reported it, and later hooks still run.
         if (!latest.failed) throw e;
+        // It can have stopped the worker again.
+        if (!this.inProcess) await this.ensureAlive();
       }
       // Otherwise another call ran meanwhile, and may have replaced the state.
       if (this.lastRun === lastRun) {
         this.lastRun = { context: latest.context };
       }
     }
+    return next();
   }
 
-  /** Gives the worker the latest createNodes state when it does not have it. */
-  private async replayCreateNodes(trace: {
-    traceId?: string;
-    bypassPluginCaches: boolean;
-  }): Promise<void> {
+  /** Calls `send` once the worker has the latest createNodes state. */
+  private sendAfterCreateNodes<T>(
+    trace: { traceId?: string; bypassPluginCaches: boolean },
+    send: () => Promise<T>
+  ): Promise<T> {
     // A worker that dropped createNodes answered it empty, leaving nothing to replay.
     if (!this.workerHooks.has('createNodes')) {
-      return;
+      return send();
     }
-    await this.replayLatestCreateNodes(async (configFiles, context) => {
+    return this.afterLatestCreateNodes(async (configFiles, context) => {
       const result = await this.sendRequest('createNodes', {
         configFiles,
         context,
@@ -1112,7 +1124,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       if (result.success === false) {
         throw result.error;
       }
-    });
+    }, send);
   }
 
   private generateTxId(type: string): string {
@@ -1123,6 +1135,12 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     type: TType,
     payload: Extract<PluginWorkerMessage, { type: TType }>['payload']
   ): Promise<MessageResult<TType>['payload']> {
+    if (!this._alive) {
+      // Nothing would answer, so the request would wait for its timeout.
+      return Promise.reject(
+        new Error(`Plugin worker "${this.name}" is not running.`)
+      );
+    }
     const tx = this.generateTxId(type);
     this.pendingCount++;
 
