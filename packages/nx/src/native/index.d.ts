@@ -539,7 +539,7 @@ export declare class TaskIOService {
 export type TaskIoService = TaskIOService
 
 export declare class TaskOrchestrator {
-  constructor(graph: ExternalObject<TaskGraph>, projectGraph: ExternalObject<ProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, ultracacheConfigurations: UltracacheConfigurations | undefined | null, daemon: NativeDaemonClient | undefined | null, daemonHashing: DaemonHashing | undefined | null, host: (call: HostCall) => Promise<any>, tuiSummary?: TuiSummary | undefined | null, tuiDone?: () => void)
+  constructor(graph: ExternalObject<TaskGraph>, projectGraph: ExternalObject<HashingProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, ultracacheConfigurations: UltracacheConfigurations | undefined | null, daemon: NativeDaemonClient | undefined | null, daemonHashing: DaemonHashing | undefined | null, host: (call: HostCall) => Promise<any>, tuiSummary?: TuiSummary | undefined | null, tuiDone?: () => void)
   /** Nx Cloud's latest message, for the TUI to show */
   setCloudMessage(message: string): void
   /** Starts and ends the TUI's command, for a run that failed before it started one */
@@ -976,14 +976,10 @@ export interface ContinuousEvent {
 export interface ContinuousExit {
   code: number
   terminalOutput: string
-export interface ContextPayload {
-  context: any
 }
 
 export declare function copy(src: string, dest: string): number
 
-/** The renderer a run's output style needs */
-export declare function createOutput(settings: OutputSettings): TerminalOutput | DynamicOutput | TuiSummary
 export interface CreateDependenciesPayload {
   context: import('../project-graph/plugins/public-api').CreateDependenciesContext
 }
@@ -997,6 +993,9 @@ export interface CreateNodesPayload {
   configFiles: Array<string>
   context: import('../project-graph/plugins/public-api').CreateNodesContext
 }
+
+/** The renderer a run's output style needs */
+export declare function createOutput(settings: OutputSettings): TerminalOutput | DynamicOutput | TuiSummary
 
 /** `daemon_env` over `process.env`. */
 export declare function daemonEnv(env: NodeJS.ProcessEnv): Record<string, string>
@@ -1735,6 +1734,17 @@ export interface NativeHashTasksRequest {
   ultracacheConfigurationsVersion?: UltracacheConfigurationVersion
 }
 
+export interface NativeIsolatedPluginClientOptions {
+  plugin: import('../config/nx-json').PluginConfiguration
+  /** The resolved plugin name, until the worker reports its own. */
+  name: string
+  root: string
+  pluginPath: string
+  shouldRegisterTSTranspiler: boolean
+  workspaceRoot: string
+  worker: PluginWorkerTemplate
+}
+
 export interface NewPluginCacheEntry {
   id: string
   slot: string
@@ -1755,17 +1765,6 @@ export declare function noteTerminalLineStart(atLineStart: boolean): void
 export declare function notifyTaskInputs(taskId: string, inputs: HashInputs): void
 
 export declare function notifyTaskOutputs(taskId: string, outputs: Array<string>): void
-export interface NativePluginWorkerHostOptions {
-export interface NativeIsolatedPluginClientOptions {
-  plugin: import('../config/nx-json').PluginConfiguration
-  /** The resolved plugin name, until the worker reports its own. */
-  name: string
-  root: string
-  pluginPath: string
-  shouldRegisterTSTranspiler: boolean
-  workspaceRoot: string
-  worker: PluginWorkerTemplate
-}
 
 export interface NxConsoleStatusResponse {
   shouldPrompt: boolean
@@ -2022,11 +2021,6 @@ export interface PluginGlobs {
   index?: number
 }
 
-/**
- * Starts building the hasher's graph off the JS thread, for
- * `project_graph_for_hashing` to take or wait on.
- */
-export declare function prepareProjectGraphForHashing(graph: ExternalObject<DaemonProjectGraph>, executorProjects: Record<string, string>): void
 export declare const enum PluginHook {
   CreateNodes = 'createNodes',
   CreateDependencies = 'createDependencies',
@@ -2104,6 +2098,12 @@ export interface PluginWorkerTemplate {
 export interface PostTasksExecutionPayload {
   context: import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext
 }
+
+/**
+ * Starts building the hasher's graph off the JS thread, for
+ * `project_graph_for_hashing` to take or wait on.
+ */
+export declare function prepareProjectGraphForHashing(graph: ExternalObject<DaemonProjectGraph>, executorProjects: Record<string, string>): void
 
 export interface PreTasksExecutionPayload {
   context: import('../project-graph/plugins/public-api').PreTasksExecutionContext

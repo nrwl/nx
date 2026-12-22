@@ -13,6 +13,7 @@ use crate::native::ipc::framing::{
     FrameError, describe_head, deserialize, deserialize_seed, foreign_format,
 };
 use crate::native::ipc::message_pack;
+use crate::native::ipc::relayed::Relayed;
 use crate::native::ipc::value::DaemonValue;
 
 /// A frame from the worker, as the client acts on it.
@@ -180,8 +181,8 @@ pub(super) fn load_result(
             payload.get("error").cloned().unwrap_or_default(),
         ));
     }
-    payload
-        .deserialize_into()
+    Relayed::from(payload)
+        .read()
         .map_err(|e| IsolatedPluginClientError::UnexpectedResult(e.to_string()).into())
 }
 
