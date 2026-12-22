@@ -70,7 +70,7 @@ impl<'de> Deserialize<'de> for EnvValue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ipc::framing::deserialize;
+    use nx_ipc::framing::deserialize;
 
     #[test]
     fn reads_the_envelope_and_skips_the_rest() {

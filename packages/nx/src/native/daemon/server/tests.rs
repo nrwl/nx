@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
 use crate::daemon::discovery::{process_id, server_process_json};
-use crate::ipc::framing::{read_frame, write_frame};
+use nx_ipc::framing::{read_frame, write_frame};
 
 use super::host::HostLauncher;
 use super::host_protocol::{Frame, FrameKind};
@@ -71,8 +71,8 @@ fn echo_host() -> HostLauncher {
                         }
                     }
                     FrameKind::Control => {
-                        let control: crate::ipc::value::DaemonValue =
-                            crate::ipc::framing::deserialize(&frame.body, None).unwrap();
+                        let control: nx_ipc::value::DaemonValue =
+                            nx_ipc::framing::deserialize(&frame.body, None).unwrap();
                         let control = serde_json::to_value(&control).unwrap();
                         if control["type"] == "CLIENT_ENV" {
                             env = control["env"].clone();
@@ -117,14 +117,13 @@ async fn start_daemon_with(host: HostLauncher) -> Daemon {
 }
 
 fn encode(message: &Value) -> Vec<u8> {
-    crate::ipc::message_pack::encode(message).unwrap()
+    nx_ipc::message_pack::encode(message).unwrap()
 }
 
 /// Every reply is MessagePack; the assertions compare JSON values.
 fn decode(bytes: &[u8]) -> Value {
-    assert_eq!(bytes[0], crate::ipc::message_pack::MESSAGE_PACK_MARKER);
-    let value: crate::ipc::value::DaemonValue =
-        crate::ipc::framing::deserialize(bytes, None).unwrap();
+    assert_eq!(bytes[0], nx_ipc::message_pack::MESSAGE_PACK_MARKER);
+    let value: nx_ipc::value::DaemonValue = nx_ipc::framing::deserialize(bytes, None).unwrap();
     serde_json::to_value(&value).unwrap()
 }
 
@@ -372,8 +371,8 @@ fn slow_to_stop_host(
                         write_frame(&mut writer, &data.encode()).await.unwrap();
                     }
                     FrameKind::Control => {
-                        let control: crate::ipc::value::DaemonValue =
-                            crate::ipc::framing::deserialize(&frame.body, None).unwrap();
+                        let control: nx_ipc::value::DaemonValue =
+                            nx_ipc::framing::deserialize(&frame.body, None).unwrap();
                         if serde_json::to_value(&control).unwrap()["type"] == "SHUTDOWN" {
                             tokio::time::sleep(Duration::from_millis(100)).await;
                             {
@@ -530,7 +529,7 @@ async fn refuses_a_json_message_in_message_pack() {
     let message = json!({"type": "GLOB", "globs": ["*.md"]}).to_string();
     write_frame(&mut stream, message.as_bytes()).await.unwrap();
     let reply = read_frame(&mut stream, None).await.unwrap().unwrap();
-    assert_eq!(reply[0], crate::ipc::message_pack::MESSAGE_PACK_MARKER);
+    assert_eq!(reply[0], nx_ipc::message_pack::MESSAGE_PACK_MARKER);
     let reply = decode(&reply);
     assert!(
         reply["error"]["message"]
@@ -596,8 +595,8 @@ fn graph_host(root: String, revisions: Arc<std::sync::Mutex<Vec<Vec<String>>>>) 
                 if frame.kind != FrameKind::Control {
                     continue;
                 }
-                let control: crate::ipc::value::DaemonValue =
-                    crate::ipc::framing::deserialize(&frame.body, None).unwrap();
+                let control: nx_ipc::value::DaemonValue =
+                    nx_ipc::framing::deserialize(&frame.body, None).unwrap();
                 let control = serde_json::to_value(&control).unwrap();
                 match control["type"].as_str() {
                     Some("GRAPH_REVISION") => {
@@ -663,7 +662,7 @@ fn graph_host(root: String, revisions: Arc<std::sync::Mutex<Vec<Vec<String>>>>) 
                             }),
                             _ => json!({"type": "REPLY", "id": control["id"], "value": value}),
                         };
-                        let reply = crate::ipc::message_pack::encode(&answer).unwrap();
+                        let reply = nx_ipc::message_pack::encode(&answer).unwrap();
                         let frame = Frame::new(FrameKind::Control, 0, reply);
                         write_frame(&mut writer, &frame.encode()).await.unwrap();
                     }
@@ -1159,8 +1158,8 @@ fn agents_host() -> HostLauncher {
                 if frame.kind != FrameKind::Control {
                     continue;
                 }
-                let control: crate::ipc::value::DaemonValue =
-                    crate::ipc::framing::deserialize(&frame.body, None).unwrap();
+                let control: nx_ipc::value::DaemonValue =
+                    nx_ipc::framing::deserialize(&frame.body, None).unwrap();
                 let control = serde_json::to_value(&control).unwrap();
                 if control["type"] != "CALL" || control["method"] != "AI_AGENTS_STATUS" {
                     continue;
@@ -1179,7 +1178,7 @@ fn agents_host() -> HostLauncher {
                         "nonConfiguredAgents": agents,
                     },
                 });
-                let reply = crate::ipc::message_pack::encode(&answer).unwrap();
+                let reply = nx_ipc::message_pack::encode(&answer).unwrap();
                 let frame = Frame::new(FrameKind::Control, 0, reply);
                 write_frame(&mut writer, &frame.encode()).await.unwrap();
             }

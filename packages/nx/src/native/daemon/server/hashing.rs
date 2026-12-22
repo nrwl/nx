@@ -11,14 +11,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::daemon::graph::{hashing_graph, named_inputs};
 use crate::hasher::hash_array;
-use crate::ipc::serde_value::{from_value, to_value};
-use crate::ipc::value::DaemonValue;
 use crate::project_graph::assemble::built::BuiltGraph;
 use crate::tasks::hashing::hash_planner::HashPlanner;
 use crate::tasks::hashing::task_hasher::{HashDetails, HasherOptions, SettledHashes, TaskHasher};
 use crate::tasks::types::{Task, TaskGraph};
 use crate::types::NxJson;
 use crate::ultracache::UltracacheConfigurationStore;
+use nx_ipc::serde_value::{from_value, to_value};
+use nx_ipc::value::DaemonValue;
 
 use super::reply;
 use super::state::State;

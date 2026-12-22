@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use crate::ipc::message_pack;
+use nx_ipc::message_pack;
 
 pub fn encode<T: Serialize + ?Sized>(value: &T) -> anyhow::Result<Vec<u8>> {
     message_pack::encode(value).map_err(|e| anyhow::anyhow!(e.to_string()))
@@ -40,8 +40,8 @@ pub fn error(description: &str, message: &str) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ipc::framing::{Format, deserialize, format_of};
-    use crate::ipc::value::DaemonValue;
+    use nx_ipc::framing::{Format, deserialize, format_of};
+    use nx_ipc::value::DaemonValue;
 
     #[test]
     fn an_error_reply_has_a_truthy_error_and_null_graph_fields() {

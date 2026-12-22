@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::ide::install::{can_install_nx_console, install_nx_console};
 use crate::ide::preferences::NxConsolePreferences;
-use crate::ipc::serde_value::from_value;
-use crate::ipc::value::DaemonValue;
+use nx_ipc::serde_value::from_value;
+use nx_ipc::value::DaemonValue;
 
 use super::state::State;
 use super::{log, reply};
