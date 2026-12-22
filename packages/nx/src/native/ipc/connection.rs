@@ -4,8 +4,10 @@
 use futures::FutureExt;
 use interprocess::local_socket::tokio::{RecvHalf, SendHalf, Stream, prelude::*};
 use interprocess::local_socket::{GenericFilePath, ToFsName};
+use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use super::framing::{FrameError, read_frame, write_frame};
@@ -14,6 +16,15 @@ pub struct Connection {
     reader: BufReader<RecvHalf>,
     writer: SendHalf,
     socket_path: PathBuf,
+}
+
+/// Why `Connection::dial_until` gave up.
+#[derive(Debug)]
+pub enum DialError<S> {
+    /// The operating system denied permission, which retrying cannot change.
+    Refused(io::Error),
+    Stopped(S),
+    OutOfAttempts,
 }
 
 impl Connection {
@@ -26,6 +37,32 @@ impl Connection {
             writer,
             socket_path: socket_path.to_path_buf(),
         })
+    }
+
+    /// Dials every `delay` until the socket answers, for a peer that is still
+    /// starting. Gives up early when `stopped` resolves.
+    pub async fn dial_until<S>(
+        socket_path: &Path,
+        delay: Duration,
+        attempts: u32,
+        stopped: impl Future<Output = S>,
+    ) -> Result<Self, DialError<S>> {
+        tokio::pin!(stopped);
+        for _ in 0..attempts {
+            tokio::select! {
+                biased;
+                reason = &mut stopped => return Err(DialError::Stopped(reason)),
+                _ = tokio::time::sleep(delay) => {}
+            }
+            match Self::dial(socket_path).await {
+                Ok(connection) => return Ok(connection),
+                Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                    return Err(DialError::Refused(e));
+                }
+                Err(_) => {}
+            }
+        }
+        Err(DialError::OutOfAttempts)
     }
 
     pub fn socket_path(&self) -> &Path {
@@ -77,3 +114,63 @@ fn widen_send_buffer(socket: &SendHalf) {
 
 #[cfg(not(unix))]
 fn widen_send_buffer(_: &SendHalf) {}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::future::pending;
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
+
+    const DELAY: Duration = Duration::from_millis(1);
+
+    #[tokio::test]
+    async fn dials_until_the_peer_listens() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s");
+        let (dialed, _listener) = tokio::join!(
+            Connection::dial_until(&path, DELAY, 10_000, pending::<()>()),
+            async {
+                tokio::time::sleep(DELAY * 20).await;
+                UnixListener::bind(&path).unwrap()
+            }
+        );
+        assert_eq!(dialed.unwrap().socket_path(), path);
+    }
+
+    #[tokio::test]
+    async fn stops_before_dialing_a_socket_that_would_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s");
+        let _listener = UnixListener::bind(&path).unwrap();
+        let error = Connection::dial_until(&path, Duration::ZERO, 10, async { "exited" })
+            .await
+            .unwrap_err();
+        assert!(matches!(error, DialError::Stopped("exited")), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn gives_up_after_its_attempts() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = Connection::dial_until(&dir.path().join("s"), DELAY, 3, pending::<()>())
+            .await
+            .unwrap_err();
+        assert!(matches!(error, DialError::OutOfAttempts), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn does_not_retry_a_refusal() {
+        // Root is never refused.
+        if nix::unistd::geteuid().is_root() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s");
+        let _listener = UnixListener::bind(&path).unwrap();
+        std::fs::set_permissions(&path, PermissionsExt::from_mode(0o000)).unwrap();
+        let error = Connection::dial_until(&path, DELAY, 10_000, pending::<()>())
+            .await
+            .unwrap_err();
+        assert!(matches!(error, DialError::Refused(_)), "{error:?}");
+    }
+}
