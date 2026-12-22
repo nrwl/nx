@@ -630,41 +630,21 @@ cache entries.
 The variables above aren't inputs of the inferred targets, so the hash is the same with or without
 them.
 
-`-maxcpucount:1` limits a build to one MSBuild node.
-Nx already builds each project as its own task, but MSBuild still starts extra nodes for a project
-that targets several frameworks or references several projects.
-If those nodes overload an agent, add the flag to the inferred `args`, because `dotnet build` ignores
-it in `Directory.Build.rsp`:
+If builds or restores still overload an agent, limit their parallelism in the same `env`:
 
-```json
-// nx.json
-{
-  "targetDefaults": {
-    "build": [
-      {
-        "filter": { "plugin": "@nx/dotnet" },
-        "options": { "args": ["...", "-maxcpucount:1"] }
-      }
-    ],
-    "build:release": [
-      {
-        "filter": { "plugin": "@nx/dotnet" },
-        "options": { "args": ["...", "-maxcpucount:1"] }
-      }
-    ]
-  }
-}
+```yaml
+# .nx/pipelines/ci.yaml
+launch-templates:
+  my-dotnet-template:
+    env:
+      BuildInParallel: 'false'
+      RestoreDisableParallel: 'true'
 ```
 
-The `"..."` entry keeps the inferred arguments.
-Without it, every build also restores and builds the projects it references.
-The `debug` and `release` configurations have their own `args`, so if you build with
-`--configuration`, add the same `args` under `configurations`.
-Don't set the flag in the plugin's `build` options, because the plugin then skips the
-[framework build targets](#target-individual-frameworks).
-
-`--disable-parallel` makes `dotnet restore` restore one project at a time and send one request at a
-time to your package feed.
-Consider it if restores overload an agent or the feed.
-Restores that download packages take longer with it, including those from the opt-in `restore`
-target.
+Nx already builds each project as its own task, but MSBuild still starts extra nodes for a project
+that targets several frameworks or references several projects.
+`BuildInParallel: 'false'` keeps those builds on one node, unless a project file sets the property
+itself.
+`RestoreDisableParallel: 'true'` has the same effect as `dotnet restore --disable-parallel`, which
+restores one project at a time and sends one request at a time to your package feed.
+Both settings trade speed for a lighter load on the agent.
