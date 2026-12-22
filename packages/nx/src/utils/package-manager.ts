@@ -269,6 +269,25 @@ function publishCommandFromArgv({
   return [command, ...args].map(quoteShellArg).join(' ');
 }
 
+const runCommands: Record<PackageManager, PackageManagerCommands['run']> = {
+  yarn: (script, args) => `yarn ${script}${args ? ` ${args}` : ''}`,
+  pnpm: (script, args) => `pnpm run ${script}${args ? ` ${args}` : ''}`,
+  npm: (script, args) => `npm run ${script}${args ? ' -- ' + args : ''}`,
+  bun: (script, args) => `bun run ${script} -- ${args}`,
+};
+
+export interface ScriptRunner {
+  run: (script: string) => string;
+}
+
+/**
+ * `getPackageManagerCommand` can start a process to read the package manager's
+ * version. Running a script without args never depends on it.
+ */
+export function getScriptRunner(packageManager: PackageManager): ScriptRunner {
+  return { run: (script) => runCommands[packageManager](script) };
+}
+
 /**
  * Returns commands for the package manager used in the workspace.
  * By default, the package manager is derived based on the lock file,
@@ -329,8 +348,7 @@ export function getPackageManagerCommand(
         rm: 'yarn remove',
         exec: 'yarn',
         dlx: useBerry ? 'yarn dlx' : 'npx',
-        run: (script: string, args?: string) =>
-          `yarn ${script}${args ? ` ${args}` : ''}`,
+        run: runCommands.yarn,
         list: useBerry ? 'yarn info --name-only' : 'yarn list',
         why: 'yarn why',
         getRegistryUrl: useBerry
@@ -408,13 +426,10 @@ export function getPackageManagerCommand(
         exec: modernPnpm ? 'pnpm exec' : 'pnpx',
         dlx: modernPnpm ? 'pnpm dlx' : 'pnpx',
         run: (script: string, args?: string) =>
-          `pnpm run ${script}${
-            args
-              ? includeDoubleDashBeforeArgs
-                ? ' -- ' + args
-                : ` ${args}`
-              : ''
-          }`,
+          runCommands.pnpm(
+            script,
+            args && includeDoubleDashBeforeArgs ? `-- ${args}` : args
+          ),
         list: 'pnpm ls --depth 100',
         why: 'pnpm why',
         getRegistryUrl: 'pnpm config get registry',
@@ -449,8 +464,7 @@ export function getPackageManagerCommand(
         rm: 'npm rm',
         exec: 'npx',
         dlx: 'npx',
-        run: (script: string, args?: string) =>
-          `npm run ${script}${args ? ' -- ' + args : ''}`,
+        run: runCommands.npm,
         list: 'npm ls',
         why: 'npm explain',
         getRegistryUrl: 'npm config get registry',
@@ -485,7 +499,7 @@ export function getPackageManagerCommand(
         rm: 'bun rm',
         exec: 'bun',
         dlx: 'bunx',
-        run: (script: string, args?: string) => `bun run ${script} -- ${args}`,
+        run: runCommands.bun,
         list: 'bun pm ls',
         why: 'bun why',
         // Unlike npm, bun publish does not support a custom registryConfigKey option
