@@ -1,4 +1,4 @@
-// Other methods also take plain text, such as the output `NxCache` stores.
+// The instance methods of the WASM binding that take an absolute path.
 const METHODS_TAKING_PATHS = {
   TaskHasher: ['hashPlans', 'hashPlansFor', 'hashPlansUpfront'],
 };
