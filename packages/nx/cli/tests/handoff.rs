@@ -68,9 +68,10 @@ fn says_when_node_is_missing() {
 #[cfg(unix)]
 #[test]
 fn a_signal_reaches_the_js_cli_once() {
-    use nix::sys::signal::{Signal, kill};
+    use nix::sys::signal::{Signal, killpg};
     use nix::unistd::Pid;
     use std::io::{BufRead, BufReader, Read};
+    use std::os::unix::process::CommandExt;
     use std::process::Stdio;
 
     let ws = workspace(
@@ -79,13 +80,18 @@ fn a_signal_reaches_the_js_cli_once() {
          setInterval(() => {}, 1000);
          console.log('ready');",
     );
-    let mut child = nx(ws.path()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut child = nx(ws.path())
+        .stdout(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .unwrap();
     let mut out = BufReader::new(child.stdout.take().unwrap());
     let mut ready = String::new();
     out.read_line(&mut ready).unwrap();
     assert_eq!(ready.trim(), "ready");
 
-    kill(Pid::from_raw(child.id() as i32), Signal::SIGINT).unwrap();
+    // Ctrl+C in a terminal signals the whole group.
+    killpg(Pid::from_raw(child.id() as i32), Signal::SIGINT).unwrap();
 
     let mut count = String::new();
     out.read_to_string(&mut count).unwrap();
