@@ -96,7 +96,7 @@
     "@nx/playwright": "workspace:*",
     "@nx/vitest": "workspace:*",
     "@nx/webpack": "workspace:*",
-    "next": "15.5.28",
+    "next": "15.5.31",
     "nx": "workspace:*"
   },
   "publishConfig": {
