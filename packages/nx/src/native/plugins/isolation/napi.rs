@@ -1,8 +1,8 @@
 //! `NativeIsolatedPluginClient`, the JS face of the Rust plugin client: one method
-//! per worker request. Contexts and results cross as their `native/models`
-//! types. A hook or `load` whose plugin threw rejects with the error value
-//! the worker sent; anything else the client cannot do rejects with an `Error`
-//! carrying a `IsolatedPluginClientErrorCode`.
+//! per worker request. Contexts and results cross as the types in
+//! `plugins/public_api.rs`. A hook or `load` whose plugin threw rejects with
+//! the error value the worker sent; anything else the client cannot do rejects
+//! with an `Error` carrying a `IsolatedPluginClientErrorCode`.
 
 use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
