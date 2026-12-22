@@ -26,7 +26,8 @@
   "publishConfig": {
     "access": "public",
     "executableFiles": [
-      "./nx"
+      "./nx",
+      "./fstrace-linux"
     ]
   }
 }
