@@ -4,13 +4,13 @@ use anyhow::{anyhow, bail};
 use indexmap::{IndexMap, IndexSet};
 use std::collections::{HashMap, HashSet};
 
-use crate::project_graph::file_map::{DependencyType, FileData, FileDataDependency, FileMap};
+use nx_project_graph::file_map::{DependencyType, FileData, FileDataDependency, FileMap};
 
 use crate::plugins::public_api::RawProjectGraphDependency;
-use crate::project_graph::{
+use nx_ipc::relayed::Relayed;
+use nx_project_graph::{
     ProjectGraph, ProjectGraphDependency, ProjectGraphExternalNode, ProjectGraphProjectNode,
 };
-use nx_ipc::relayed::Relayed;
 
 pub struct GraphBuilder {
     graph: ProjectGraph,
@@ -434,8 +434,8 @@ pub fn dep_type(dep: &FileDataDependency) -> DependencyType {
     }
 }
 
-fn project_type_name(kind: crate::project_graph::ProjectNodeType) -> &'static str {
-    use crate::project_graph::ProjectNodeType;
+fn project_type_name(kind: nx_project_graph::ProjectNodeType) -> &'static str {
+    use nx_project_graph::ProjectNodeType;
     match kind {
         ProjectNodeType::App => "app",
         ProjectNodeType::E2e => "e2e",

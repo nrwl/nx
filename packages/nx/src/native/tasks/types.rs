@@ -4,9 +4,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::{collections::HashMap, fmt};
 
-use crate::config::project::TaskUltracacheSettings;
 use crate::glob::partition_glob;
 use dashmap::DashMap;
+use nx_project_graph::config::project::TaskUltracacheSettings;
 
 /// A representation of the invocation of an Executor
 #[derive(Default, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]

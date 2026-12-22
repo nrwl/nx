@@ -17,11 +17,11 @@ use super::target_normalization::{
     ExecutorContinuous, ProjectConfigurationError, ValidateAndNormalizeError,
     validate_and_normalize_project_root_map,
 };
-use crate::config::nx_json::NxJsonConfiguration;
-use crate::config::project::{
+use nx_project_graph::ProjectGraphExternalNode;
+use nx_project_graph::config::nx_json::NxJsonConfiguration;
+use nx_project_graph::config::project::{
     OptionalRootProjectConfiguration, ProjectConfiguration, ProjectMetadata,
 };
-use crate::project_graph::ProjectGraphExternalNode;
 
 /// An error `ProjectConfigurationsError` carries.
 #[derive(Debug, Clone)]

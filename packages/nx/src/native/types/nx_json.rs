@@ -1,4 +1,4 @@
-use crate::config::project::InputEntry;
+use nx_project_graph::config::project::InputEntry;
 use std::collections::HashMap;
 
 /// Stripped version of the NxJson interface for use in rust

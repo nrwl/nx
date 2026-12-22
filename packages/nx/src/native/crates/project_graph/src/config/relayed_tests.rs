@@ -10,7 +10,7 @@ use serde_json::json;
 
 use super::nx_json::NxJsonConfiguration;
 use super::project::ProjectConfiguration;
-use crate::project_graph::ProjectGraph;
+use crate::ProjectGraph;
 
 fn encoded<T: Serialize>(value: &T) -> DaemonValue {
     message_pack::deserialize(&message_pack::encode(value).unwrap(), None).unwrap()

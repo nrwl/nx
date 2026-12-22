@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
-use nx_core::config::nx_json::NxJsonConfiguration;
 use nx_core::plugins::public_api::CreateNodesResult;
 use nx_core::project_graph::core_plugins::{CoreContext, CorePlugin, PackageJsonEnvironment};
+use nx_project_graph::config::nx_json::NxJsonConfiguration;
 
 use crate::ipc::js::Js;
 

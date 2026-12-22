@@ -11,8 +11,6 @@ use super::registry::{
     GlobPlugin, LoadedPlugins, PendingGlob, PluginRegistry, PluginSource, RegisteredPlugin,
     RegistryError,
 };
-use crate::config::nx_json::NxJsonConfiguration;
-use crate::config::project::ProjectConfiguration;
 use crate::glob::plugin_globs::{PluginGlobMatcher, PluginGlobs};
 use crate::plugins::public_api::CreateNodesContext;
 use crate::project_graph::assemble::built::NativeGraphInput;
@@ -31,6 +29,8 @@ use crate::project_graph::configuration::merge::merge_create_nodes_results;
 use crate::project_graph::core_plugins::{CoreContext, CoreNodesPlugin, CorePlugin};
 use crate::types::FileData;
 use nx_ipc::relayed::Relayed;
+use nx_project_graph::config::nx_json::NxJsonConfiguration;
+use nx_project_graph::config::project::ProjectConfiguration;
 
 /// Why a build could not run.
 #[derive(Debug, thiserror::Error)]

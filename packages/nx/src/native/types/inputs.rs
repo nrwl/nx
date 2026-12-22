@@ -1,5 +1,5 @@
-use crate::config::project::{InputDefinition, InputEntry};
-use crate::config::ts_types::StringOrStrings;
+use nx_project_graph::config::project::{InputDefinition, InputEntry};
+use nx_project_graph::config::ts_types::StringOrStrings;
 
 impl<'a> From<&'a InputEntry> for Input<'a> {
     fn from(value: &'a InputEntry) -> Self {

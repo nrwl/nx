@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use indexmap::IndexMap;
-use nx_core::config::project as config;
 use nx_core::tasks::types as core;
+use nx_project_graph::config::project as config;
 
 /// A representation of the invocation of an Executor
 #[napi(object)]

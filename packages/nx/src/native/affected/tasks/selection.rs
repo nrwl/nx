@@ -340,10 +340,10 @@ mod tests {
 
     #[test]
     fn a_named_input_of_only_negations_selects_the_task_and_its_dependents() {
-        use crate::config::project::InputEntry;
         use crate::project_graph::hashing::{HashingProjectGraph, Project, Target};
         use crate::tasks::hashing::hash_planner::HashPlanner;
         use crate::types::NxJson;
+        use nx_project_graph::config::project::InputEntry;
         use std::collections::HashMap;
         use std::sync::Arc;
 

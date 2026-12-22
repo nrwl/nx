@@ -11,8 +11,8 @@ use std::thread::JoinHandle;
 
 use super::cache::{FileMapCache, write_file_map_cache};
 use crate::profiler;
-use crate::project_graph::ProjectGraph;
 use crate::project_graph::configuration::source_maps::ConfigurationSourceMaps;
+use nx_project_graph::ProjectGraph;
 
 pub type NativeGraphOutput = Arc<GraphOutput>;
 

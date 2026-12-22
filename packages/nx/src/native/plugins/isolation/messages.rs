@@ -8,15 +8,15 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::config::nx_json::PluginConfiguration;
 use crate::plugins::public_api::{
     CreateDependenciesContext, CreateMetadataContext, CreateNodesContext, CreateNodesResult,
     PostTasksExecutionContext, PreTasksExecutionContext, ProjectsMetadata,
     RawProjectGraphDependency,
 };
-use crate::project_graph::ProjectGraph;
 use nx_ipc::relayed::Relayed;
 use nx_ipc::value::DaemonValue;
+use nx_project_graph::ProjectGraph;
+use nx_project_graph::config::nx_json::PluginConfiguration;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]

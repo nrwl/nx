@@ -9,16 +9,16 @@ use super::cache::CacheInputs;
 use super::output::GraphOutput;
 use super::pipeline::{GraphState, PipelineOutcome, WorkspaceFileReferences};
 use super::{GraphError, GraphHook, PluginFailure};
-use crate::config::nx_json::NxJsonConfiguration;
-use crate::config::project::ProjectConfiguration;
 use crate::profiler;
-use crate::project_graph::ProjectGraph;
 use crate::project_graph::configuration::create_nodes::CreateNodesFailure;
 use crate::project_graph::configuration::merge::{ConfigurationError, MergeCause};
 use crate::project_graph::configuration::target_normalization::ProjectConfigurationError;
 use crate::project_graph::core_plugins::PackageJsonEnvironment;
 use crate::types::FileData;
 use nx_ipc::value::DaemonValue;
+use nx_project_graph::ProjectGraph;
+use nx_project_graph::config::nx_json::NxJsonConfiguration;
+use nx_project_graph::config::project::ProjectConfiguration;
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]

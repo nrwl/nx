@@ -441,9 +441,9 @@ fn hashes_all_externals(instructions: Option<&[HashInstruction]>) -> bool {
 #[cfg(test)]
 mod plan_memo_tests {
     use super::*;
-    use crate::config::project::{InputDefinition, InputEntry};
     use crate::project_graph::hashing::{Project, Target};
     use crate::test_utils::task_graph;
+    use nx_project_graph::config::project::{InputDefinition, InputEntry};
 
     /// `app:build` reads `lib:build`'s outputs, so its plan embeds them.
     fn planner() -> HashPlanner {
@@ -570,9 +570,9 @@ mod plan_memo_tests {
 #[cfg(test)]
 mod continuous_inputs_tests {
     use super::*;
-    use crate::config::project::{InputDefinition, InputEntry};
     use crate::project_graph::hashing::{Project, Target};
     use crate::test_utils::{edges_to, task_graph};
+    use nx_project_graph::config::project::{InputDefinition, InputEntry};
 
     fn planner() -> HashPlanner {
         let project = |root: &str, target: &str, inputs| Project {

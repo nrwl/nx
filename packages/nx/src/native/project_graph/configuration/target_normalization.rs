@@ -14,7 +14,9 @@ use super::target_merging::{
 };
 use super::utils::{is_truthy, js_to_string};
 use super::value::{Object, Value, js_insert};
-use crate::config::project::{ProjectConfiguration, TargetConfiguration, TargetUltracacheSettings};
+use nx_project_graph::config::project::{
+    ProjectConfiguration, TargetConfiguration, TargetUltracacheSettings,
+};
 
 pub use git_worktrees::{WorktreeConflictAdvice, analyze_worktree_conflicts};
 

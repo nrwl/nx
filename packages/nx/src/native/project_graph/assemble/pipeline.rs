@@ -12,9 +12,6 @@ use super::{
     AssembleInput, GraphError, GraphPlugin, OnHookSettled, assemble_project_graph,
     file_map_from_workspace,
 };
-use crate::config::nx_json::NxJsonConfiguration;
-use crate::config::project::ProjectConfiguration;
-use crate::project_graph::ProjectGraph;
 use crate::project_graph::configuration::create_nodes::{
     CreateNodesResultEntry, NodesPluginRun, run_create_nodes,
 };
@@ -29,6 +26,9 @@ use crate::workspace::ignored_index::IgnoredIndexReader;
 use crate::workspace::types::ProjectFiles;
 use crate::workspace::workspace_files::get_files;
 use indexmap::IndexMap;
+use nx_project_graph::ProjectGraph;
+use nx_project_graph::config::nx_json::NxJsonConfiguration;
+use nx_project_graph::config::project::ProjectConfiguration;
 
 pub struct PipelinePlugin {
     /// Unset for a plugin with no createNodes.

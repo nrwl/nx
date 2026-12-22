@@ -1,4 +1,4 @@
-use crate::config::dir::get_user_config_dir;
+use super::config_dir::get_user_config_dir;
 use crate::utils::json::{JsonResult, read_json_file};
 use serde::{Deserialize, Serialize};
 use std::fs;

@@ -1,0 +1,16 @@
+[package]
+name = "nx_project_graph"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+indexmap = { version = "2.13.0", features = ["serde"] }
+nx_ipc = { path = "../ipc" }
+serde = { version = "1.0.219", features = ["derive"] }
+# `float_roundtrip`: options from JS parse to the doubles JS holds
+serde_json = { version = "1.0.140", features = [
+  "float_roundtrip",
+  "raw_value",
+] }
+serde_with = { version = "3", default-features = false, features = ["macros"] }

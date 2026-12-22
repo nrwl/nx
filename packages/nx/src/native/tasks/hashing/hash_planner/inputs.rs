@@ -804,8 +804,8 @@ mod tests {
 
     #[test]
     fn external_dependencies_input_hashes_every_version_without_a_bare_registry_node() {
-        use crate::config::project::{InputDefinition, InputEntry};
         use crate::test_utils::task_graph;
+        use nx_project_graph::config::project::{InputDefinition, InputEntry};
 
         for with_link in [false, true] {
             let mut nodes = vec![
@@ -876,9 +876,9 @@ mod tests {
 
     #[test]
     fn another_projects_input_carries_its_externals_env_and_runtime() {
-        use crate::config::project::{InputDefinition, InputEntry};
-        use crate::config::ts_types::StringOrStrings;
         use crate::test_utils::task_graph;
+        use nx_project_graph::config::project::{InputDefinition, InputEntry};
+        use nx_project_graph::config::ts_types::StringOrStrings;
 
         let caret = || InputEntry::Named("^probeext".to_string());
         let selected_project = || {
@@ -998,10 +998,10 @@ mod tests {
 #[cfg(test)]
 mod nested_project_tests {
     use super::*;
-    use crate::config::project::{InputDefinition, InputEntry};
     use crate::project_graph::hashing::{Project, Target};
     use crate::test_utils::{excluding_unstable_files, including_unstable_files, task_graph};
     use crate::types::NxJson;
+    use nx_project_graph::config::project::{InputDefinition, InputEntry};
 
     /// `gradle` holds `batch-runner`; only `gradle:build` declares inputs.
     fn planner() -> HashPlanner {

@@ -19,7 +19,6 @@ use super::{
     ProducerWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource, RunningTasksTable, TaskStatic,
 };
 use crate::cache::cache::{CacheRestore, CachedOutputs, CachedResult};
-use crate::config::project::{TaskUltracacheSettings, UltracacheMode};
 use crate::db::initialize::initialize_db;
 use crate::project_graph::hashing::{HashingProjectGraph, Target};
 use crate::pseudo_terminal::process_killer::ProcessSignal;
@@ -35,6 +34,7 @@ use crate::tasks::types::Task;
 use crate::tasks::types::{TaskGraphEdge, TaskTarget};
 use crate::workspace::outputs_tracking::{OutputFile, TaskOutputs};
 use nx_js_value::JsValue;
+use nx_project_graph::config::project::{TaskUltracacheSettings, UltracacheMode};
 
 /// Holds `hits` by hash, `(code, terminal output)`, and records each write
 #[derive(Default)]

@@ -12,10 +12,10 @@ use crate::plugins::public_api::{
     CreateDependenciesContext, CreateMetadataContext, CreateNodesContext, CreateNodesResult,
     ProjectsMetadata, RawProjectGraphDependency,
 };
-use crate::project_graph::ProjectGraph;
 use crate::project_graph::configuration::create_nodes::{NodesPlugin, read_results};
 use crate::project_graph::core_plugins::CorePlugin;
 use nx_ipc::relayed::Relayed;
+use nx_project_graph::ProjectGraph;
 
 pub struct HostedNodes {
     pub host: IsolatedPluginClient,

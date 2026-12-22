@@ -1,7 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::cache::expand_outputs::match_output_path_refs;
-use crate::config::project::{TaskUltracacheSettings, UltracacheMode};
 use crate::glob::expand_literal_braces;
 use crate::tasks::hashing::hash_planner::walk_root;
 use crate::tasks::hashing::hashers::{parse_group, validate_files_glob};
@@ -9,6 +8,7 @@ use crate::tasks::types::TaskGraph;
 use crate::ultracache::Entries;
 use crate::ultracache::set::SharedInputs;
 use crate::ultracache::{UltracacheConfigurationResolution, UltracacheConfigurations};
+use nx_project_graph::config::project::{TaskUltracacheSettings, UltracacheMode};
 use rayon::prelude::*;
 use std::sync::Arc;
 use xxhash_rust::xxh3::Xxh3;

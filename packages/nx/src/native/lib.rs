@@ -20,7 +20,6 @@ pub mod utils;
 pub mod walker;
 pub mod workspace;
 
-pub mod config;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod daemon;
 pub mod daemon_environment;

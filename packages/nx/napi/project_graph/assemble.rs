@@ -12,8 +12,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use indexmap::IndexMap;
-use nx_core::config::project::ProjectConfiguration;
-use nx_core::project_graph::ProjectGraph;
 use nx_core::project_graph::assemble::GraphHook;
 use nx_core::project_graph::assemble::built::{
     BuiltGraph, ConfigurationErrorOutput, ErrorOutput, ExecutorLookup, record_hook,
@@ -26,9 +24,11 @@ use nx_core::project_graph::assemble::output::{
     GraphCachePaths, NativeGraphOutput, write_graph_cache,
 };
 use nx_core::project_graph::configuration::source_maps::ConfigurationSourceMaps;
-use nx_core::project_graph::file_map::FileMap;
 use nx_core::types::FileData as WorkspaceFileData;
 use nx_core::workspace::types::ProjectFiles;
+use nx_project_graph::ProjectGraph;
+use nx_project_graph::config::project::ProjectConfiguration;
+use nx_project_graph::file_map::FileMap;
 
 use crate::ipc::js::Js;
 use crate::workspace::types::NxWorkspaceFilesExternals;

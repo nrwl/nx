@@ -652,7 +652,7 @@ mod tests {
     use crate::types::NxJson;
 
     fn mixed_cycle_planner(with_outputs: bool) -> HashPlanner {
-        use crate::config::project::{InputDefinition, InputEntry};
+        use nx_project_graph::config::project::{InputDefinition, InputEntry};
         let edges = [
             ("app", vec!["cycle-a", "cycle-b", "branch", "leaf"]),
             ("cycle-a", vec!["cycle-b", "branch"]),

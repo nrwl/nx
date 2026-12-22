@@ -3,11 +3,11 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use tracing::trace;
 
 use super::locators::all_project_names;
-use crate::config::project::{InputDefinition, InputEntry};
 use crate::glob::normalize_glob;
 use crate::project_graph::hashing::{HashingProjectGraph, Project, Target};
 use crate::tasks::hashing::hashers::FileSet;
 use crate::types::NxJson;
+use nx_project_graph::config::project::{InputDefinition, InputEntry};
 
 /// What a matched implicit pattern marks affected.
 enum Implicit<'a> {

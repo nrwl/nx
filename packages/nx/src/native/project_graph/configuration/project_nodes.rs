@@ -18,7 +18,7 @@ use super::target_normalization::{
 };
 use super::utils::is_truthy;
 use super::value::{Object, Value, js_insert, spread_entries};
-use crate::config::project::{OptionalRootProjectConfiguration, ProjectConfiguration};
+use nx_project_graph::config::project::{OptionalRootProjectConfiguration, ProjectConfiguration};
 
 pub use super::target_normalization::validate_project;
 
