@@ -57,7 +57,7 @@ describe('nx release with version plans and project filter', () => {
 
     await runCommandAsync(`git add .`);
     await runCommandAsync(`git commit -m "chore: initial setup"`);
-  }, 120000);
+  });
 
   afterAll(() => cleanupProject());
 
