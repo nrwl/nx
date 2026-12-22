@@ -3404,9 +3404,41 @@ mod tests {
             "libs/a/dist/a/deep/no.js",
         ] {
             temp.child(path).write_str("edited").unwrap();
-            ctx.incremental_update(vec![path.into()], vec![]);
+            let batch = ctx.incremental_update(vec![path.into()], vec![]);
+            let listed = walked.iter().any(|walked| walked == path);
+            assert_eq!(!batch.is_empty(), listed, "{path}");
         }
         assert_eq!(names_of(&ctx), walked);
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn the_watch_admits_edits_a_single_negation_brings_back() {
+        for (gitignore, nxignore, at, path) in [
+            ("dist\n", "!dist/gen\n", ".nxignore", "dist/gen/a.js"),
+            (
+                ".angular/cache\n",
+                "!/.angular/cache/*/angular-webpack\n",
+                ".nxignore",
+                ".angular/cache/16.2.0/angular-webpack/a.js",
+            ),
+            (
+                "dist\n.nxignore\n",
+                "!dist/gen\n",
+                "libs/a/.nxignore",
+                "libs/a/dist/gen/a.js",
+            ),
+        ] {
+            let temp = workspace_with(&["a.ts", path]);
+            temp.child(".gitignore").write_str(gitignore).unwrap();
+            temp.child(at).write_str(nxignore).unwrap();
+
+            let ctx = watching_context(&temp, &TempDir::new().unwrap());
+            assert!(names_of(&ctx).iter().any(|name| name == path), "{path}");
+            temp.child(path).write_str("edited").unwrap();
+            let batch = ctx.incremental_update(vec![path.into()], vec![]);
+            assert_eq!(batch.updated_files.len(), 1, "{path}");
+        }
     }
 
     #[test]

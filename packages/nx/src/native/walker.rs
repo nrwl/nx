@@ -153,6 +153,7 @@ where
 
     let entries = walker.build();
 
+    let mut ignore_files = Vec::new();
     let mut files: Vec<NxFile> = entries
         .filter_map(|entry| {
             let Ok(dir_entry) = entry else {
@@ -160,6 +161,9 @@ where
             };
 
             if dir_entry.file_type().is_some_and(|d| d.is_dir()) {
+                if use_ignores && let Ok(dir) = dir_entry.path().strip_prefix(&directory) {
+                    ignore_files.extend(ignore_files_in(dir_entry.path(), dir));
+                }
                 return None;
             }
 
@@ -184,7 +188,7 @@ where
         })
         .collect();
     if use_ignores {
-        files.extend(unignored::find_unignored(&directory, &files).files);
+        files.extend(unignored::find_unignored(&directory, &files, &ignore_files).files);
     }
     files.into_iter()
 }
@@ -195,7 +199,7 @@ pub fn nx_walker<P>(directory: P, use_ignores: bool) -> impl Iterator<Item = NxF
 where
     P: AsRef<Path>,
 {
-    walk_and_find_ignore_files(directory.as_ref(), use_ignores, false)
+    walk_and_find_ignore_files(directory.as_ref(), use_ignores)
         .0
         .into_iter()
 }
@@ -208,15 +212,11 @@ pub fn nx_walker_with_ignore_files<P>(directory: P) -> (Vec<NxFile>, Vec<PathBuf
 where
     P: AsRef<Path>,
 {
-    walk_and_find_ignore_files(directory.as_ref(), true, true)
+    walk_and_find_ignore_files(directory.as_ref(), true)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn walk_and_find_ignore_files(
-    directory: &Path,
-    use_ignores: bool,
-    collect_ignore_files: bool,
-) -> (Vec<NxFile>, Vec<PathBuf>) {
+fn walk_and_find_ignore_files(directory: &Path, use_ignores: bool) -> (Vec<NxFile>, Vec<PathBuf>) {
     use std::thread::available_parallelism;
 
     use crossbeam_channel::unbounded;
@@ -243,11 +243,9 @@ fn walk_and_find_ignore_files(
             };
 
             if dir_entry.file_type().is_some_and(|d| d.is_dir()) {
-                if collect_ignore_files && let Ok(dir) = dir_entry.path().strip_prefix(directory) {
-                    for name in IGNORE_FILE_NAMES {
-                        if dir_entry.path().join(name).is_file() {
-                            ignore_files.lock().push(dir.join(name));
-                        }
+                if use_ignores && let Ok(dir) = dir_entry.path().strip_prefix(directory) {
+                    for file in ignore_files_in(dir_entry.path(), dir) {
+                        ignore_files.lock().push(file);
                     }
                 }
                 return Continue;
@@ -283,11 +281,9 @@ fn walk_and_find_ignore_files(
     let mut files: Vec<NxFile> = receiver.into_iter().collect();
     let mut ignore_files = ignore_files.into_inner();
     if use_ignores {
-        let unignored = unignored::find_unignored(directory, &files);
+        let unignored = unignored::find_unignored(directory, &files, &ignore_files);
         files.extend(unignored.files);
-        if collect_ignore_files {
-            ignore_files.extend(unignored.ignore_files);
-        }
+        ignore_files.extend(unignored.ignore_files);
     }
     (files, ignore_files)
 }
@@ -337,6 +333,14 @@ pub fn get_hardcoded_ignore_patterns() -> Vec<String> {
 
 /// The per-directory files a walk reads ignore rules from.
 pub(crate) const IGNORE_FILE_NAMES: [&str; 2] = [".gitignore", ".nxignore"];
+
+/// The ignore files `dir` holds, named under `relative`.
+fn ignore_files_in(dir: &Path, relative: &Path) -> impl Iterator<Item = PathBuf> {
+    IGNORE_FILE_NAMES
+        .iter()
+        .filter(move |name| dir.join(name).is_file())
+        .map(move |name| relative.join(name))
+}
 
 pub(crate) fn create_walker<P>(directory: P, use_ignores: bool) -> WalkBuilder
 where
@@ -1045,6 +1049,40 @@ nested/child-two/
 
         let (_, ignore_files) = nx_walker_with_ignore_files(temp.path());
         assert!(!ignore_files.iter().any(|file| file.starts_with("dist")));
+    }
+
+    #[test]
+    fn a_gitignored_nested_nxignore_still_unignores() {
+        let temp = TempDir::new().unwrap();
+        write_files(
+            &temp,
+            &[
+                (".git/HEAD", ""),
+                (".gitignore", "dist\n.nxignore\n"),
+                ("libs/a/.nxignore", "!dist/gen\n"),
+                ("libs/a/dist/gen/a.txt", ""),
+                ("libs/a/dist/no.txt", ""),
+            ],
+        );
+        assert_eq!(walked_names(&temp), vec!["libs/a/dist/gen/a.txt"]);
+    }
+
+    #[test]
+    fn a_file_both_passes_reach_is_listed_once() {
+        let temp = TempDir::new().unwrap();
+        write_files(
+            &temp,
+            &[
+                (".git/HEAD", ""),
+                (".gitignore", "/ws/dist\n"),
+                ("ws/.nxignore", "!dist/gen\n"),
+                ("ws/dist/gen/a.txt", ""),
+            ],
+        );
+        let listed = nx_walker(temp.path().join("ws"), true)
+            .filter(|file| file.normalized_path == "dist/gen/a.txt")
+            .count();
+        assert_eq!(listed, 1);
     }
 
     #[test]

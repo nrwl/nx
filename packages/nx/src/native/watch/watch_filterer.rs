@@ -6,7 +6,6 @@ use notify::event::{CreateKind, ModifyKind, RemoveKind};
 use std::path::PathBuf;
 use tracing::trace;
 
-use crate::native::utils::Normalize;
 use crate::native::walker::HARDCODED_IGNORE_PATTERNS;
 use crate::native::walker::unignored::{Place, negation_parents, verdict};
 use crate::native::watch::types::RawWatchEvent;
@@ -89,6 +88,12 @@ impl WatchFilterer {
         let Ok(relative) = path.strip_prefix(&self.origin) else {
             return false;
         };
+        // Each matcher only covers paths under the directory of its file.
+        let above: Vec<_> = self
+            .git_ignores
+            .iter()
+            .filter(|(dir, _, _)| path != dir && path.starts_with(dir))
+            .collect();
         // Judged one level at a time from the root, as the walk goes.
         let mut place = Place::Walked;
         let mut current = self.origin.clone();
@@ -96,9 +101,7 @@ impl WatchFilterer {
         while let Some(part) = parts.next() {
             current.push(part);
             let is_last = parts.peek().is_none();
-            // Each matcher only covers paths under the directory of its file.
-            let rules = self
-                .git_ignores
+            let rules = above
                 .iter()
                 .filter(|(dir, _, _)| current != *dir && current.starts_with(dir))
                 .map(|(_, rank, rule)| (*rank == NXIGNORE_RANK, rule));
@@ -275,19 +278,14 @@ pub(crate) fn create_filter(
     }
     let hardcoded = hardcoded_builder.build()?;
 
-    let nxignore_dirs: Vec<String> = git_ignores
+    let nxignore_dirs = git_ignores
         .iter()
         .filter(|(_, rank, _)| *rank == NXIGNORE_RANK)
-        .filter_map(|(dir, _, _)| dir.strip_prefix(origin).ok())
-        .map(|dir| dir.to_normalized_string())
-        .collect();
+        .filter_map(|(dir, _, _)| dir.strip_prefix(origin).ok());
 
     Ok(WatchFilterer {
         origin: PathBuf::from(origin),
-        negation_parents: negation_parents(
-            std::path::Path::new(origin),
-            nxignore_dirs.iter().map(String::as_str),
-        ),
+        negation_parents: negation_parents(std::path::Path::new(origin), nxignore_dirs),
         git_ignores,
         hardcoded,
         additional_globs,

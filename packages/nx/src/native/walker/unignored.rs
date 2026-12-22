@@ -3,15 +3,17 @@
 //! effect on its walk. This finds the files such negations bring back, and
 //! holds the rules the watcher shares to admit the same ones.
 
+use std::collections::HashSet;
 use std::fs::{DirEntry, read_dir, read_to_string};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
 use super::{
-    HARDCODED_IGNORE_PATTERNS, IGNORE_FILE_NAMES, NxFile, build_glob_set, is_hashable_file,
+    HARDCODED_IGNORE_PATTERNS, IGNORE_FILE_NAMES, NxFile, build_glob_set, ignore_files_in,
+    is_hashable_file,
 };
 use crate::native::glob::NxGlobSet;
 use crate::native::utils::{
@@ -29,15 +31,16 @@ pub(super) struct Unignored {
 }
 
 /// The files under `root` that a `.nxignore` negation brings back from inside
-/// a gitignored directory. `walked` is what the ignore crate's walk found.
-pub(super) fn find_unignored(root: &Path, walked: &[NxFile]) -> Unignored {
+/// a gitignored directory. `walked` is what the ignore crate's walk found, and
+/// `applied` the ignore files of the directories it entered.
+pub(super) fn find_unignored(root: &Path, walked: &[NxFile], applied: &[PathBuf]) -> Unignored {
     let mut found = Unignored::default();
-    let nested = walked.iter().filter_map(|file| {
-        file.normalized_path
-            .strip_suffix(NXIGNORE)?
-            .strip_suffix('/')
-    });
-    let Some(parents) = negation_parents(root, std::iter::once("").chain(nested)) else {
+    let nested = applied
+        .iter()
+        .filter(|file| file.ends_with(NXIGNORE))
+        .filter_map(|file| file.parent())
+        .filter(|dir| !dir.as_os_str().is_empty());
+    let Some(parents) = negation_parents(root, std::iter::once(Path::new("")).chain(nested)) else {
         return found;
     };
     let mut rules = Rules::above(root);
@@ -48,15 +51,24 @@ pub(super) fn find_unignored(root: &Path, walked: &[NxFile]) -> Unignored {
             .expect("These static ignores always build"),
     };
     finder.visit(root, Place::Walked, &mut rules, &mut found);
+    if !found.files.is_empty() {
+        // The ignore crate misreads an anchored pattern in a `.gitignore` above
+        // `root`, so its walk can list files from a directory ignored here.
+        let walked: HashSet<&str> = walked.iter().map(|f| f.normalized_path.as_str()).collect();
+        found
+            .files
+            .retain(|file| !walked.contains(file.normalized_path.as_str()));
+    }
     found
 }
 
 /// Matches the directories above each path negated by the `.nxignore` of one
-/// of `dirs`. `None` when no negation names a parent directory. A negation is
-/// followed only as far as its first `**`, which could lead anywhere.
+/// of `dirs`, relative to `root`. `None` when no negation names a parent
+/// directory. A negation is followed only as far as its first `**`, which
+/// could lead anywhere.
 pub(crate) fn negation_parents<'a>(
     root: &Path,
-    dirs: impl Iterator<Item = &'a str>,
+    dirs: impl Iterator<Item = &'a Path>,
 ) -> Option<GlobSet> {
     let mut parents = GlobSetBuilder::new();
     let mut any = false;
@@ -65,9 +77,11 @@ pub(crate) fn negation_parents<'a>(
             continue;
         };
         let base: Vec<String> = dir
-            .split('/')
-            .filter(|part| !part.is_empty())
-            .map(globset::escape)
+            .components()
+            .filter_map(|part| match part {
+                Component::Normal(name) => Some(globset::escape(&name.to_string_lossy())),
+                _ => None,
+            })
             .collect();
         for negated in content.lines().filter_map(|line| line.strip_prefix('!')) {
             let segments: Vec<&str> = negated.trim_end().trim_matches('/').split('/').collect();
@@ -134,16 +148,10 @@ impl Finder<'_> {
         if place == Place::Unignored
             && let Ok(relative) = dir.strip_prefix(self.root)
         {
-            let applied = IGNORE_FILE_NAMES
-                .iter()
-                .filter(|name| dir.join(name).is_file())
-                .map(|name| relative.join(name));
-            found.ignore_files.extend(applied);
-            let nested = relative.to_normalized_string();
-            rules.parents.extend(negation_parents(
-                self.root,
-                std::iter::once(nested.as_str()),
-            ));
+            found.ignore_files.extend(ignore_files_in(dir, relative));
+            rules
+                .parents
+                .extend(negation_parents(self.root, std::iter::once(relative)));
         }
         for entry in entries.flatten() {
             self.visit_entry(&entry, place, rules, found);
