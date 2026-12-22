@@ -130,7 +130,15 @@ impl HostLauncher {
                         .append(true)
                         .open(log_file)
                 };
-                let mut child = tokio::process::Command::new(node)
+                let mut command = tokio::process::Command::new(node);
+                // The daemon has no console, so without this Windows gives
+                // the host a visible window of its own.
+                #[cfg(windows)]
+                {
+                    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                    command.creation_flags(CREATE_NO_WINDOW);
+                }
+                let mut child = command
                     .args(node_args)
                     .arg(script)
                     .current_dir(cwd)
