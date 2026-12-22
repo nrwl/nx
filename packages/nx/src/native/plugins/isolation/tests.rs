@@ -251,7 +251,7 @@ async fn loads_the_plugin_and_answers_its_hooks() {
     let results = create_nodes(&client).await.unwrap().unwrap();
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].0, "my-plugin");
-    assert_eq!(results[0].1, "a/project.json");
+    assert_eq!(results[0].1.read().unwrap(), "a/project.json");
     let projects = results[0].2.read().unwrap().projects.unwrap();
     assert_eq!(projects["a"].read().unwrap().name.as_deref(), Some("a"));
     let mutations = pre_tasks(&client).await.unwrap().unwrap();

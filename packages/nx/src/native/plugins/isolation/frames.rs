@@ -235,7 +235,7 @@ mod tests {
             Some(OnePassFrame::Hook { kind, tx, outcome }) => {
                 assert_eq!(kind, "createDependenciesResult");
                 assert_eq!(tx, "p:1:createDependencies:3");
-                assert_eq!(outcome.dependencies.unwrap().len(), 1);
+                assert_eq!(outcome.dependencies.unwrap().read().unwrap().len(), 1);
             }
             _ => panic!("not read in one pass"),
         }

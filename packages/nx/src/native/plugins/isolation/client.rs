@@ -41,6 +41,7 @@ use crate::native::ipc::connection::Connection;
 use crate::native::ipc::framing::{FrameError, deserialize, read_frame};
 use crate::native::ipc::message_pack;
 use crate::native::ipc::relayed::Relayed;
+use crate::native::ipc::value::DaemonValue;
 use crate::native::plugins::public_api::{
     CreateDependenciesContext, CreateMetadataContext, CreateNodesContext, PreTasksExecutionContext,
     ProjectsMetadata, RawProjectGraphDependency,
@@ -212,21 +213,27 @@ impl IsolatedPluginClient {
     pub fn create_dependencies(
         &self,
         context: Arc<CreateDependenciesContext>,
-    ) -> impl Future<Output = Result<Option<Vec<Relayed<RawProjectGraphDependency>>>, Failure>>
+    ) -> impl Future<Output = Result<Option<Relayed<Vec<RawProjectGraphDependency>>>, Failure>>
     + Send
     + use<> {
         let request = PluginWorkerRequest::CreateDependencies {
             payload: CreateDependenciesPayload { context },
         };
         let outcome = self.call_hook(PluginHook::CreateDependencies, false, request);
-        async move { Ok(outcome.await?.map(|o| o.dependencies.unwrap_or_default())) }
+        async move {
+            Ok(outcome.await?.map(|o| {
+                o.dependencies
+                    .unwrap_or_else(|| DaemonValue::Array(vec![]).into())
+            }))
+        }
     }
 
     pub fn create_metadata(
         &self,
         graph: Arc<Relayed<ProjectGraph>>,
         context: CreateMetadataContext,
-    ) -> impl Future<Output = Result<Option<ProjectsMetadata>, Failure>> + Send + use<> {
+    ) -> impl Future<Output = Result<Option<Relayed<ProjectsMetadata>>, Failure>> + Send + use<>
+    {
         let request = PluginWorkerRequest::CreateMetadata {
             payload: CreateMetadataPayload { graph, context },
         };
@@ -385,7 +392,7 @@ impl IsolatedPluginClient {
 
     /// A hook's typed result. The error a plugin threw comes back as the
     /// value the worker sent. A result without its hook's shape is refused
-    /// whole; what a plugin put in it is passed on unread.
+    /// whole; what the plugin returned is passed on unread.
     fn hook_outcome(&self, sent: &str, answer: Answer) -> Result<HookOutcome, Failure> {
         let payload = match answer {
             Answer::Hook(outcome) => *outcome,
