@@ -598,3 +598,48 @@ Set it to `false` to keep framework targets without RID targets.
 In CI, Nx runs [`nx affected`](/docs/features/ci-features/affected) to rebuild and retest only the projects a change touches, and [caches](/docs/features/cache-task-results) results to skip repeated work.
 
 For a complete pipeline, see [Set up CI](/docs/getting-started/setup-ci).
+
+### Stop MSBuild processes from outliving a task
+
+`dotnet build` leaves MSBuild nodes and a C# compiler server running so the next build starts
+faster.
+On a CI agent they hold memory after the task ends, and a node started by one task can serve the
+next.
+[Task sandboxing](/docs/kb/sandboxing) then attributes that node's file access to the wrong task.
+
+To turn them off, set these variables on the machines that run your tasks.
+With Nx Agents, that's the `env` of your
+[launch template](/docs/reference/nx-cloud/ci-config#launch-templates):
+
+```yaml
+# .nx/pipelines/ci.yaml
+launch-templates:
+  my-dotnet-template:
+    env:
+      MSBUILDDISABLENODEREUSE: '1'
+      UseSharedCompilation: 'false'
+      UseRazorBuildServer: 'false'
+      DOTNET_CLI_USE_MSBUILD_SERVER: '0'
+```
+
+`@nx/dotnet` doesn't set these for you, because local builds are faster with the compiler server
+running.
+Keep them out of target `options` and `nx.json` too.
+Target options are part of the task hash, so a CI-only option stops CI and local runs from sharing
+cache entries.
+The variables above aren't inputs of the inferred targets, so the hash is the same with or without
+them.
+
+Two related flags depend on your workspace:
+
+- `-maxcpucount:1` limits a build to one MSBuild node.
+  Nx already builds each project as its own task, so this only affects projects that build several
+  frameworks at once.
+  Consider it if those builds overload an agent.
+  Set it in the `build` target's `args` for local runs as well as CI, since `dotnet build` ignores it
+  in `Directory.Build.rsp`.
+  If you set it through the plugin's `build` options, the plugin skips the
+  [framework build targets](#target-individual-frameworks).
+- `--disable-parallel` applies to `dotnet restore`.
+  The opt-in `restore` target restores one project at a time, so the flag only matters when you
+  restore a whole solution yourself.
