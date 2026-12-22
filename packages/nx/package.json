@@ -42,7 +42,8 @@
   ],
   "bin": {
     "nx": "./dist/bin/nx.js",
-    "nx-cloud": "./dist/bin/nx-cloud.js"
+    "nx-cloud": "./dist/bin/nx-cloud.js",
+    "nxrs": "./dist/bin/nxrs.js"
   },
   "author": "Victor Savkin",
   "license": "MIT",
