@@ -302,9 +302,14 @@ async fn calls_that_share_a_restart_reach_the_worker_in_the_order_made() {
     let first = call("first");
     let second = tokio::spawn(call("second"));
     // The second call's task runs first and restarts the worker.
-    while fake.types().len() < 3 {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    let restarted = async {
+        while fake.types().len() < 3 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), restarted)
+        .await
+        .expect("the worker was not restarted");
     past_grace().await;
     assert_eq!(fake.types(), ["load", "createNodes", "load"]);
     first.await.unwrap();

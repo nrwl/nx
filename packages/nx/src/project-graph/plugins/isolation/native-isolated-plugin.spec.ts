@@ -225,7 +225,7 @@ describe('NativeIsolatedPlugin', () => {
       join(root, 'odd-load-plugin.js'),
       `
       module.exports = {
-        name: 5,
+        name: 5n,
         createNodes: [false, () => []],
         createMetadata: () => JSON.parse('{ "__proto__": { "metadata": {} } }'),
         postTasksExecution: () => ({ success: false }),
@@ -527,7 +527,7 @@ describe('NativeIsolatedPlugin', () => {
 
     expect(native).toEqual(ts);
     expect(native).toEqual({
-      name: 5,
+      name: 5n,
       include: 'a/*',
       exclude: [1],
       createNodes: undefined,
@@ -561,6 +561,7 @@ describe('NativeIsolatedPlugin', () => {
       process.env.NX_PARITY_LATE = '1';
       try {
         if (source === 'the call') {
+          // JS can see a worker as alive just after it stopped.
           vi.spyOn(client, 'alive', 'get').mockReturnValue(true);
           await plugin.postTasksExecution!(context);
         } else {
