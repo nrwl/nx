@@ -114,10 +114,13 @@ impl IsolatedPluginLauncher {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(false);
-        // Its own process group, so a Ctrl-C meant for this process does not
-        // reach it.
+        // A session of its own, as `detached: true` gives the TS client's
+        // worker. A process group alone keeps the terminal, and a command that
+        // prompts on it from the background would stop the worker.
         #[cfg(unix)]
-        command.process_group(0);
+        unsafe {
+            command.pre_exec(|| nix::unistd::setsid().map(|_| ()).map_err(Into::into));
+        }
         #[cfg(windows)]
         {
             const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
