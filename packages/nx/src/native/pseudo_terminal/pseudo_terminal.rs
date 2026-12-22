@@ -425,6 +425,7 @@ fn create_open_pty(
     let master_arc: MasterArc = Arc::new(Mutex::new(Some(master)));
     let reader_finished = spawn_output_reader(
         reader,
+        stdout(),
         writer_arc.clone(),
         is_within_nx_tui,
         parser,
@@ -509,6 +510,7 @@ fn report_cursor_position(writer: &WriterArc, parser: &ParserArc, is_within_nx_t
 
 fn spawn_output_reader(
     mut reader: impl Read + Send + 'static,
+    mut stdout: impl Write + Send + 'static,
     writer: WriterArc,
     is_within_nx_tui: bool,
     parser: ParserArc,
@@ -519,7 +521,6 @@ fn spawn_output_reader(
 ) -> Receiver<()> {
     let (done_tx, done_rx) = bounded(1);
     std::thread::spawn(move || {
-        let mut stdout = std::io::stdout();
         let mut buf = [0; 8 * 1024];
         // Local buffer for batching parser writes when inside the TUI.
         // Under firehose output, reader.read() returns a full 8KB buffer
@@ -544,6 +545,7 @@ fn spawn_output_reader(
         // terminal.
         let mut capture_filter = super::strip_queries::QueryFilter::new();
         let mut capture_decoder = super::utf8_carry::Utf8Carry::default();
+        let mut stdout_decoder = super::utf8_carry::Utf8Carry::default();
         let mut cursor_queries = CursorQueryScanner::default();
 
         'read_loop: loop {
@@ -565,6 +567,11 @@ fn spawn_output_reader(
                     held.push_str(&capture_decoder.flush());
                     if !held.is_empty() {
                         stdout_tx.send(PtyOutput::Process(held)).ok();
+                    }
+                    let held = stdout_decoder.flush();
+                    if !held.is_empty() && !quiet.load(Ordering::Relaxed) {
+                        stdout.write_all(held.as_bytes()).ok();
+                        stdout.flush().ok();
                     }
                     break;
                 }
@@ -609,7 +616,7 @@ fn spawn_output_reader(
                 if !quiet {
                     let mut logged_interrupted_error = false;
 
-                    let mut content = String::from_utf8_lossy(&buf[0..len]).to_string();
+                    let mut content = stdout_decoder.feed(&buf[..len]);
                     if content.contains("\x1B[6n") {
                         trace!("Prevented terminal escape sequence ESC[6n from being printed.");
                         content = content.replace("\x1B[6n", "");
@@ -758,6 +765,74 @@ mod cursor_query_tests {
     fn ignores_other_sequences() {
         let mut scanner = CursorQueryScanner::default();
         assert!(!scanner.feed(b"\x1b[6m\x1b[5n\x1b[?6n"));
+    }
+}
+
+#[cfg(test)]
+mod live_output_tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    struct ChunkedReader(VecDeque<Vec<u8>>);
+
+    impl Read for ChunkedReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let chunk = self.0.pop_front().unwrap_or_default();
+            buf[..chunk.len()].copy_from_slice(&chunk);
+            Ok(chunk.len())
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct SharedWriter(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for SharedWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn live_output(chunks: &[&[u8]]) -> String {
+        let stdout = SharedWriter::default();
+        let (stdout_tx, _stdout_rx) = unbounded();
+        let (printing_tx, _printing_rx) = unbounded();
+        let finished = spawn_output_reader(
+            ChunkedReader(chunks.iter().map(|chunk| chunk.to_vec()).collect()),
+            stdout.clone(),
+            Arc::new(Mutex::new(Box::new(std::io::sink()))),
+            false,
+            Arc::new(RwLock::new(TerminalParser::new(24, 80, 0))),
+            stdout_tx,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(true)),
+            printing_tx,
+        );
+        finished
+            .recv_timeout(Duration::from_secs(5))
+            .expect("reader did not finish");
+        let written = stdout.0.lock().clone();
+        String::from_utf8(written).unwrap()
+    }
+
+    #[test]
+    fn prints_a_code_point_split_across_reads() {
+        let line = "═╧═".as_bytes();
+        for split in 0..=line.len() {
+            let (head, tail) = line.split_at(split);
+            // An empty read is EOF.
+            let chunks: Vec<&[u8]> = [head, tail].into_iter().filter(|c| !c.is_empty()).collect();
+            assert_eq!(live_output(&chunks), "═╧═", "split at byte {split}");
+        }
+    }
+
+    #[test]
+    fn prints_a_replacement_for_a_code_point_cut_by_eof() {
+        assert_eq!(live_output(&[&[b'a', 0xe2, 0x95]]), "a\u{FFFD}");
     }
 }
 
