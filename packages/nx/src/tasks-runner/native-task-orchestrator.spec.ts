@@ -122,6 +122,32 @@ describe('NativeTaskOrchestrator', () => {
     });
   });
 
+  it("should handle signals only once the life cycles' start is done", async () => {
+    const before = process.listenerCount('SIGINT');
+    const added: Record<string, number> = {};
+    const count = (when: string) =>
+      (added[when] = process.listenerCount('SIGINT') - before);
+    const orchestrator = orchestratorWith({
+      hasTui: true,
+      signalHandlers: [],
+      killSpawnedOnExit: () => {},
+      options: { lifeCycle: { startCommand: async () => count('start') } },
+      native: {
+        run: async () => {
+          await orchestrator.startCommand({ total: 1, discrete: 1 });
+          count('tasks');
+          return { statuses: [] };
+        },
+        dispose: () => {},
+      },
+    });
+
+    await orchestrator.run();
+    count('end');
+
+    expect(added).toEqual({ start: 0, tasks: 1, end: 0 });
+  });
+
   it("should remove its signal handlers before the life cycles' end, as JS's dispose does", async () => {
     const handler = () => {};
     process.on('SIGINT', handler);

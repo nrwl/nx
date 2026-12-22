@@ -424,7 +424,6 @@ export class NativeTaskOrchestrator {
   }
 
   async run(): Promise<Record<string, TaskStatus>> {
-    this.setupSignalHandlers();
     await this.ownTerminal();
     this.running = true;
     try {
@@ -562,6 +561,21 @@ export class NativeTaskOrchestrator {
     };
   }
 
+  private async startCommand({
+    total,
+    discrete,
+  }: {
+    total: number;
+    discrete: number;
+  }) {
+    this.commandStarted = true;
+    await this.options.lifeCycle.startCommand?.(total, discrete);
+    performance.mark('task-execution-lifecycle:start');
+    // Not before: a stalled reader can hold up the start's output, and a
+    // handled signal waits for the run to return
+    this.setupSignalHandlers();
+  }
+
   private async endCommand({
     batchLogs,
   }: {
@@ -693,17 +707,8 @@ export class NativeTaskOrchestrator {
   }
 
   private readonly handlers = {
-    startCommand: async ({
-      total,
-      discrete,
-    }: {
-      total: number;
-      discrete: number;
-    }) => {
-      this.commandStarted = true;
-      await this.options.lifeCycle.startCommand?.(total, discrete);
-      performance.mark('task-execution-lifecycle:start');
-    },
+    startCommand: (payload: { total: number; discrete: number }) =>
+      this.startCommand(payload),
 
     endCommand: (payload: { batchLogs: { batchId: string; path: string }[] }) =>
       this.endCommand(payload),
