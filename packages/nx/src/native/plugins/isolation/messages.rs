@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::native::config::nx_json::PluginConfiguration;
+use crate::native::ipc::relayed::Relayed;
 use crate::native::ipc::value::DaemonValue;
 use crate::native::plugins::public_api::{
     CreateDependenciesContext, CreateMetadataContext, CreateNodesContext, CreateNodesResult,
@@ -85,7 +86,7 @@ pub struct CreateDependenciesPayload {
 pub struct CreateMetadataPayload {
     #[napi(ts_type = "import('../config/project-graph').ProjectGraph")]
     #[serde(serialize_with = "shared")]
-    pub graph: Arc<ProjectGraph>,
+    pub graph: Arc<Relayed<ProjectGraph>>,
     #[napi(ts_type = "import('../project-graph/plugins/public-api').CreateMetadataContext")]
     pub context: CreateMetadataContext,
 }
@@ -127,7 +128,10 @@ pub struct MaybeStubbedPostTasksExecutionContext {
 
 /// What a worker's `createNodes` answers: each config file with the plugin
 /// that read it and what it produced.
-pub type CreateNodesResults = Vec<(String, String, CreateNodesResult)>;
+pub type CreateNodesResults = Vec<(String, String, Relayed<CreateNodesResult>)>;
+
+/// What `preTasksExecution` set on `process.env`, which takes any value.
+pub type EnvMutations = IndexMap<String, DaemonValue>;
 
 /// A hook's result payload. Only the field its hook answers with is set.
 #[derive(Debug, Default, Deserialize)]
@@ -140,11 +144,11 @@ pub struct HookOutcome {
     #[serde(default)]
     pub result: Option<CreateNodesResults>,
     #[serde(default)]
-    pub dependencies: Option<Vec<RawProjectGraphDependency>>,
+    pub dependencies: Option<Vec<Relayed<RawProjectGraphDependency>>>,
     #[serde(default)]
     pub metadata: Option<ProjectsMetadata>,
     #[serde(default)]
-    pub mutations: Option<IndexMap<String, String>>,
+    pub mutations: Option<EnvMutations>,
 }
 
 /// A hook result frame, read as far as its payload.

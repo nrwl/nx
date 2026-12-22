@@ -8,6 +8,7 @@ import {
   type PluginWorkerOutput,
 } from '../../../native';
 import type { NxJsonConfiguration } from '../../../config/nx-json';
+import type { ProjectGraph } from '../../../config/project-graph';
 import type { IsolatedNxPlugin } from './isolated-nx-plugin';
 import { IsolatedPlugin } from './isolated-plugin';
 import { NativeIsolatedPlugin } from './native-isolated-plugin';
@@ -64,7 +65,7 @@ describe('native isolated plugin client binding', () => {
 
   const nxJsonConfiguration = {
     namedInputs: { default: ['{projectRoot}/**/*'] },
-    // Undeclared keys survive the typed conversion.
+    // Keys the TS type does not declare reach the plugin.
     custom: { unicode: 'café ☕', numbers: [0, -1.5, 1e21], nothing: null },
   };
 
@@ -205,6 +206,28 @@ describe('NativeIsolatedPlugin', () => {
       };
       `
     );
+    writeFileSync(
+      join(root, 'loose-plugin.js'),
+      `
+      module.exports = {
+        name: 'loose-plugin',
+        createNodes: ['**/project.json', (files) =>
+          files.map((file) => [file, { projects: null, extra: 1 }])],
+        createDependencies: (options, { fileMap }) => [
+          { source: 'a', target: 'b', type: 'custom' },
+          { target: 'b', source: 'a' },
+          { source: 'a', type: 'dynamic', target: 'b' },
+          { source: 'a', target: 'b', type: 'static', sourceFile: null, extra: fileMap.projectFileMap },
+        ],
+        createMetadata: (graph) => ({ a: { metadata: { graph } } }),
+        preTasksExecution: () => {
+          process.env.LOOSE_NUMBER = 4200;
+          process.env.LOOSE_BOOLEAN = true;
+          process.env.LOOSE_NULL = null;
+        },
+      };
+      `
+    );
   });
 
   afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -321,6 +344,66 @@ describe('NativeIsolatedPlugin', () => {
     expect(JSON.parse(native)[0][2].projects.a).toEqual({
       targets,
       metadata: { nxJsonConfiguration },
+    });
+  }, 60_000);
+
+  it('passes on values outside their declared types', async () => {
+    const fileMap = {
+      projectFileMap: {
+        a: [{ file: 'a.ts', hash: '1', deps: ['b', ['npm:x', 'custom']] }],
+      },
+      nonProjectFiles: [],
+    };
+    const graph = {
+      nodes: {
+        a: { name: 'a', extra: 1, type: 'custom', data: { root: 'a' } },
+      },
+      dependencies: {
+        a: [{ target: 'b', extra: 1, source: 'a', type: 'static' }],
+      },
+      extra: 1,
+    } as unknown as ProjectGraph;
+    const context = { nxJsonConfiguration: {}, workspaceRoot: root };
+
+    const [ts, native] = await Promise.all(
+      [IsolatedPlugin, NativeIsolatedPlugin].map(async (implementation) => {
+        const plugin = await implementation.load(
+          { plugin: './loose-plugin.js' },
+          root,
+          0
+        );
+        plugins.push(plugin);
+        const nodes = await plugin.createNodes![1](['a/project.json'], context);
+        const dependencies = await plugin.createDependencies!({
+          ...context,
+          externalNodes: {},
+          projects: {},
+          fileMap,
+          filesToProcess: fileMap,
+        });
+        const metadata = await plugin.createMetadata!(graph, context);
+        const mutations = await plugin.preTasksExecution!({
+          ...context,
+          id: 'run',
+          argv: [],
+        });
+        return JSON.stringify(
+          { nodes, dependencies, metadata, mutations },
+          null,
+          2
+        );
+      })
+    );
+
+    expect(native).toBe(ts);
+    const answers = JSON.parse(native);
+    expect(answers.dependencies[0].type).toBe('custom');
+    expect(answers.dependencies[3].extra).toEqual(fileMap.projectFileMap);
+    expect(answers.metadata.a.metadata.graph).toEqual(graph);
+    expect(answers.mutations).toEqual({
+      LOOSE_NUMBER: 4200,
+      LOOSE_BOOLEAN: true,
+      LOOSE_NULL: null,
     });
   }, 60_000);
 
