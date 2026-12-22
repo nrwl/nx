@@ -2,7 +2,10 @@ import type { ProjectGraph } from '../config/project-graph';
 
 const transfer = vi.hoisted(() => vi.fn((graph) => ({ graph })));
 vi.mock('./index', () => ({ transferProjectGraph: transfer }));
-import { transformProjectGraphForLocators } from './transform-objects';
+import {
+  toRustProjectGraph,
+  transformProjectGraphForLocators,
+} from './transform-objects';
 
 describe('transformProjectGraphForLocators', () => {
   const graph = (): ProjectGraph =>
@@ -39,6 +42,16 @@ describe('transformProjectGraphForLocators', () => {
     }) as unknown as ProjectGraph;
 
   beforeEach(() => transfer.mockClear());
+
+  it('passes test file metadata to the native hash planner', () => {
+    const input = graph();
+    input.nodes.app.data.targets!['test--one'] = {
+      metadata: { testFileDirectives: { file: 'apps/app/one.spec.ts' } },
+    };
+    const targets = toRustProjectGraph(input).nodes.app.targets;
+    expect(targets['test--one'].testFile).toBe('apps/app/one.spec.ts');
+    expect(targets.build.testFile).toBeUndefined();
+  });
 
   // The locators read roots and the filesets targets hash, nothing else.
   it('copies only project roots, named inputs and target inputs', () => {

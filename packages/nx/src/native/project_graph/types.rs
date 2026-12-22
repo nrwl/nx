@@ -25,6 +25,8 @@ pub struct Target {
     pub parallelism: Option<bool>,
     /// The workspace project a local `@nx/*` executor loads from.
     pub executor_project: Option<String>,
+    /// Test file of an atomized target, from the plugin's testFileDirectives.
+    pub test_file: Option<String>,
 }
 
 #[napi(object)]

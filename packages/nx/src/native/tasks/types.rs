@@ -244,6 +244,9 @@ pub enum HashInstruction {
         from_ultracache: bool,
     },
     ProjectConfiguration(String),
+    /// Atomized tests share the non-test configuration, then add only their own target.
+    TestProjectConfiguration(String),
+    TestTargetConfiguration(String, String),
     TsConfiguration(String),
     TaskOutput(String, Vec<String>),
     External(String),
@@ -462,6 +465,8 @@ impl HashInstruction {
             External(_) => (flag::EXTERNAL, 0),
             Cwd(CwdMode::Relative)
             | ProjectConfiguration(_)
+            | TestProjectConfiguration(_)
+            | TestTargetConfiguration(..)
             | AllExternalDependencies
             | FolderState(_) => (flag::OTHER, 0),
         };
@@ -560,6 +565,10 @@ impl fmt::Display for HashInstruction {
                 HashInstruction::ProjectConfiguration(project_name) => {
                     format!("{project_name}:ProjectConfiguration")
                 }
+                HashInstruction::TestProjectConfiguration(project) =>
+                    format!("{project}:TestProjectConfiguration"),
+                HashInstruction::TestTargetConfiguration(project, target) =>
+                    format!("{project}:{target}:TestTargetConfiguration"),
                 HashInstruction::FolderState(root) => format!("folder-state:{root}"),
                 HashInstruction::TsConfiguration(project_name) => {
                     format!("{project_name}:TsConfig")

@@ -118,6 +118,12 @@ fn target(config: &DaemonValue, executor_projects: &HashMap<String, String>) -> 
         (_, options, _) => options.cloned(),
     };
     Ok(Target {
+        test_file: string(
+            config
+                .get("metadata")
+                .and_then(|m| m.get("testFileDirectives"))
+                .and_then(|directives| directives.get("file")),
+        ),
         executor_project: executor.as_deref().and_then(|executor| {
             let local = executor.starts_with("@nx/") || executor.starts_with("@nrwl/");
             let package = executor.split(':').next()?;
@@ -251,6 +257,9 @@ mod tests {
                         "configurations": { "prod": {} },
                         "parallelism": false
                       },
+                      "test--one": {
+                        "metadata": { "testFileDirectives": { "file": "app/one.spec.ts" } }
+                      },
                       "lint": {
                         "executor": "nx:run-script",
                         "options": { "script": "lint" },
@@ -293,6 +302,11 @@ mod tests {
             Some(r#"[{"script":"lint"},"eslint ."]"#)
         );
         assert_eq!(lint.executor_project, None);
+        assert_eq!(lint.test_file, None);
+        assert_eq!(
+            app.targets["test--one"].test_file.as_deref(),
+            Some("app/one.spec.ts")
+        );
 
         assert_eq!(graph.dependencies["app"], vec!["npm:react".to_owned()]);
         assert_eq!(graph.external_nodes["npm:react"].version, "19.0.0");
