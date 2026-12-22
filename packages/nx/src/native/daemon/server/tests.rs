@@ -552,6 +552,7 @@ fn only_requests_that_read_the_graph_wait_for_the_watch_to_settle() {
     for kind in [
         "REQUEST_PROJECT_GRAPH",
         "HASH_TASKS",
+        "HASH_TASKS_SETTLED",
         "HASH_TASKS_UPFRONT",
         "SELECT_AFFECTED_TASKS",
         "GET_SYNC_GENERATOR_CHANGES",
@@ -845,10 +846,27 @@ async fn hashes_tasks_in_rust() {
 
     let upfront = request(
         &mut stream,
-        hash_request("HASH_TASKS_UPFRONT", &workspace_root, overrides),
+        hash_request("HASH_TASKS_UPFRONT", &workspace_root, overrides.clone()),
     )
     .await;
     assert_eq!(upfront["a:build"]["value"], hash["value"], "{upfront}");
+
+    let mut with_unknown = hash_request("HASH_TASKS_SETTLED", &workspace_root, overrides);
+    let unknown = json!({
+        "id": "gone:build",
+        "target": {"project": "gone", "target": "build"},
+        "overrides": {},
+        "outputs": [],
+        "cache": true,
+    });
+    with_unknown["taskEnvs"]["envIndexByTask"]["gone:build"] = json!(0);
+    with_unknown["tasks"] = json!([unknown, with_unknown["tasks"][0]]);
+    with_unknown["taskGraph"]["tasks"]["gone:build"] = unknown;
+    with_unknown["taskGraph"]["dependencies"]["gone:build"] = json!([]);
+    with_unknown["taskGraph"]["continuousDependencies"]["gone:build"] = json!([]);
+    let settled = request(&mut stream, with_unknown).await;
+    assert!(settled[0]["error"].is_string(), "{settled}");
+    assert_eq!(settled[1], *hash, "{settled}");
 
     let changed = request(
         &mut stream,

@@ -409,13 +409,17 @@ async fn handle_message(
                 }
                 return;
             }
-            "HASH_TASKS" | "HASH_TASKS_UPFRONT" => {
+            "HASH_TASKS" | "HASH_TASKS_SETTLED" | "HASH_TASKS_UPFRONT" => {
                 let request = match deserialize(&payload, max_message_size()) {
                     Ok(request) => request,
                     Err(e) => return fail(&format!("[{kind}]"), &e.to_string()),
                 };
-                let upfront = kind == "HASH_TASKS_UPFRONT";
-                return match hashing::hash_tasks(state, request, upfront).await {
+                let answer = match kind.as_str() {
+                    "HASH_TASKS_SETTLED" => hashing::Answer::Settled,
+                    "HASH_TASKS_UPFRONT" => hashing::Answer::Upfront,
+                    _ => hashing::Answer::All,
+                };
+                return match hashing::hash_tasks(state, request, answer).await {
                     Ok(reply) => send(reply),
                     Err(e) => fail(&format!("[{kind}]"), &format!("{e:#}")),
                 };

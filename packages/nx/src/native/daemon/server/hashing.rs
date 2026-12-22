@@ -1,4 +1,4 @@
-//! HASH_TASKS and HASH_TASKS_UPFRONT, answered from the graph the daemon
+//! HASH_TASKS, HASH_TASKS_SETTLED and HASH_TASKS_UPFRONT, answered from the graph the daemon
 //! built and the files that build read. The host supplies, once per graph,
 //! what only Node reads: nx.json's named inputs, the root tsconfig and the
 //! project each local executor loads from. Mirrors `InProcessTaskHasher`.
@@ -14,8 +14,8 @@ use crate::hasher::hash_array;
 use crate::ipc::serde_value::{from_value, to_value};
 use crate::ipc::value::DaemonValue;
 use crate::project_graph::assemble::built::BuiltGraph;
-use crate::tasks::hash_planner::HashPlanner;
-use crate::tasks::task_hasher::{HashDetails, HasherOptions, TaskHasher};
+use crate::tasks::hashing::hash_planner::HashPlanner;
+use crate::tasks::hashing::task_hasher::{HashDetails, HasherOptions, SettledHashes, TaskHasher};
 use crate::tasks::types::{Task, TaskGraph};
 use crate::types::NxJson;
 use crate::ultracache::UltracacheConfigurationStore;
@@ -71,6 +71,25 @@ struct UltracacheVersion {
     fetched_at: i64,
 }
 
+/// Which request asks for the hashes, and so how they are answered.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Answer {
+    /// Each task's hash, in task order; one failure fails the request.
+    All,
+    /// Each task's hash or its error, in task order.
+    Settled,
+    /// Hashes by task, without the tasks the planner defers to where they run.
+    Upfront,
+}
+
+/// One task's answer to HASH_TASKS_SETTLED.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum SettledHash {
+    Failed { error: String },
+    Hashed(Hash),
+}
+
 /// A task's hash as `createHashDetails` builds it.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -100,12 +119,11 @@ struct Inputs {
     external: Vec<String>,
 }
 
-/// Hashes the request's tasks. `upfront` leaves out the tasks the planner
-/// defers to where they run, as `hashTasksUpfront` does.
+/// Hashes the request's tasks.
 pub async fn hash_tasks(
     state: &Arc<State>,
     request: HashTasksRequest,
-    upfront: bool,
+    answer: Answer,
 ) -> anyhow::Result<Vec<u8>> {
     let graph = super::graph::current(state).await;
     let Some((revision, build)) = state.latest_build.lock().clone() else {
@@ -131,12 +149,6 @@ pub async fn hash_tasks(
 
     tokio::task::spawn_blocking(move || {
         let task_ids: Vec<&str> = request.tasks.iter().map(|t| t.id.as_str()).collect();
-        let plans = hasher.planner.get_plans_internal(
-            task_ids,
-            request.task_graph,
-            configurations.as_ref(),
-            &custom_hasher_task_ids,
-        )?;
         let envs: HashMap<String, HashMap<String, String>> = request
             .task_envs
             .env_index_by_task
@@ -145,7 +157,29 @@ pub async fn hash_tasks(
                 Some((task.clone(), request.task_envs.envs.get(*index)?.clone()))
             })
             .collect();
-        let hashes = if upfront {
+        if answer == Answer::Settled {
+            let plans = hasher.planner.get_plans_settled(
+                task_ids,
+                &request.task_graph,
+                configurations.as_ref(),
+                &custom_hasher_task_ids,
+            );
+            let settled = hasher.hasher.hash_plans_settled(
+                &plans,
+                request.tasks.iter().map(|t| t.id.clone()).collect(),
+                envs,
+                request.cwd,
+                request.collect_inputs,
+            )?;
+            return reply::encode(&settle(&request.tasks, settled));
+        }
+        let plans = hasher.planner.get_plans_internal(
+            task_ids,
+            &request.task_graph,
+            configurations.as_ref(),
+            &custom_hasher_task_ids,
+        )?;
+        let hashes = if answer == Answer::Upfront {
             hasher
                 .hasher
                 .hash_plans_upfront(&plans, envs, request.cwd, request.collect_inputs)?
@@ -155,7 +189,7 @@ pub async fn hash_tasks(
                 .hash_plans(&plans, envs, request.cwd, request.collect_inputs)?
         };
         let mut hashes: HashMap<String, HashDetails> = hashes.0.into_iter().collect();
-        if upfront {
+        if answer == Answer::Upfront {
             // In task order, as `hashTasksUpfront` builds its result.
             let by_task: IndexMap<String, Hash> = request
                 .tasks
@@ -178,6 +212,25 @@ pub async fn hash_tasks(
         }
     })
     .await?
+}
+
+fn settle(tasks: &[Task], settled: SettledHashes) -> Vec<SettledHash> {
+    let mut hashes: HashMap<String, HashDetails> = settled.hashes.0.into_iter().collect();
+    let mut failed = settled.failed;
+    tasks
+        .iter()
+        .map(
+            |task| match (failed.remove(&task.id), hashes.remove(&task.id)) {
+                (Some(e), _) => SettledHash::Failed {
+                    error: format!("{e:#}"),
+                },
+                (None, Some(details)) => SettledHash::Hashed(hash(task, details)),
+                (None, None) => SettledHash::Failed {
+                    error: format!("No hash for task {}", task.id),
+                },
+            },
+        )
+        .collect()
 }
 
 /// The hasher for this revision, built once and kept until the graph changes.
@@ -210,6 +263,7 @@ async fn hasher_for(
         );
         let nx_json = NxJson {
             named_inputs: named_inputs(&inputs.nx_json).map_err(anyhow::Error::msg)?,
+            max_cache_size: None,
         };
         let files = build.file_references();
         Ok(Hasher {
