@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use super::value::{Object, Value};
 use crate::native::ipc::message_pack;
+use crate::native::plugins::isolation::messages::CreateNodesResults;
 use crate::native::plugins::public_api::CreateNodesResult;
 use crate::native::project_graph::assemble::{GraphHook, OnHookSettled, PluginFailure};
 
@@ -24,6 +25,23 @@ pub struct CreateNodesResultEntry {
 
 /// `[plugin, file, result]` per config file.
 pub type PluginCreateNodesResults = Vec<(String, String, CreateNodesResult)>;
+
+/// Reads what a worker answered for each config file.
+pub fn read_results(
+    results: CreateNodesResults,
+) -> Result<PluginCreateNodesResults, PluginFailure> {
+    let unreadable = |e: message_pack::Error| PluginFailure::Message(e.to_string());
+    results
+        .into_iter()
+        .map(|(plugin, file, result)| {
+            Ok((
+                plugin,
+                file.read().map_err(unreadable)?,
+                result.read().map_err(unreadable)?,
+            ))
+        })
+        .collect()
+}
 
 /// A plugin as createNodes sees it.
 pub trait NodesPlugin: Send + Sync {
@@ -227,7 +245,9 @@ mod tests {
                 vec![],
             ]
         );
-        let recovered = &outcome.results[1][0].result.projects.as_ref().unwrap()["c"];
+        let recovered = outcome.results[1][0].result.projects.as_ref().unwrap()["c"]
+            .read()
+            .unwrap();
         let spread = recovered.targets.as_ref().unwrap()["build"]
             .spread
             .as_ref()

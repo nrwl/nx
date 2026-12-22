@@ -6,6 +6,7 @@ use std::path::Path;
 
 use super::builder::GraphBuilder;
 use crate::native::config::project::{ProjectConfiguration, ProjectType};
+use crate::native::ipc::relayed::Relayed;
 use crate::native::ipc::value::DaemonValue;
 use crate::native::project_graph::{ProjectGraphProjectNode, ProjectType as NodeType};
 use crate::native::utils::{MatchRules, MatchableProjects, find_matching_projects};
@@ -94,16 +95,12 @@ pub fn normalize_project_nodes(
         let kind = project_type(name, project.project_type, workspace_root, &project.root);
         let mut data = project.clone();
         data.tags.get_or_insert_with(Vec::new);
-        to_add.push(ProjectGraphProjectNode {
-            kind,
-            name: name.clone(),
-            data,
-        });
+        to_add.push((kind, name.clone(), data));
     }
 
     // Longer roots first, as the TS sort intends.
-    to_add.sort_by(|a, b| {
-        let (a, b) = (&a.data.root, &b.data.root);
+    to_add.sort_by(|(_, _, a), (_, _, b)| {
+        let (a, b) = (&a.root, &b.root);
         match (a.is_empty(), b.is_empty()) {
             (true, false) => std::cmp::Ordering::Less,
             (false, true) => std::cmp::Ordering::Greater,
@@ -111,8 +108,12 @@ pub fn normalize_project_nodes(
         }
     });
 
-    for node in to_add {
-        builder.add_node(node)?;
+    for (kind, name, data) in to_add {
+        builder.add_node(ProjectGraphProjectNode {
+            kind,
+            name,
+            data: Relayed::of(&data)?,
+        })?;
     }
     Ok(())
 }

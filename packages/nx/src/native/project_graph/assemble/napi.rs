@@ -17,6 +17,7 @@ use super::{GraphError, GraphHook, GraphPlugin, PluginFailure, file_map_from_wor
 use crate::native::config::nx_json::NxJsonConfiguration;
 use crate::native::config::project::ProjectConfiguration;
 use crate::native::ipc::js::Js;
+use crate::native::ipc::relayed::Relayed;
 use crate::native::ipc::value::DaemonValue;
 use crate::native::plugins::isolation::client::IsolatedPluginClient;
 use crate::native::plugins::isolation::error::Failure;
@@ -26,7 +27,9 @@ use crate::native::plugins::public_api::{
 use crate::native::plugins::public_api::{CreateNodesContext, CreateNodesResult};
 use crate::native::profiler;
 use crate::native::project_graph::ProjectGraph;
-use crate::native::project_graph::configuration::create_nodes::{CreateNodesFailure, NodesPlugin};
+use crate::native::project_graph::configuration::create_nodes::{
+    CreateNodesFailure, NodesPlugin, read_results,
+};
 use crate::native::project_graph::configuration::merge::{ConfigurationError, MergeCause};
 use crate::native::project_graph::configuration::target_normalization::ProjectConfigurationError;
 use crate::native::project_graph::core_plugins::{CorePlugin, PackageJsonEnvironment};
@@ -300,11 +303,12 @@ impl NodesPlugin for HostedNodes {
         let host = self.host.clone();
         let context = (*self.context).clone();
         async move {
-            Ok(host
-                .create_nodes(config_files, context, false)
-                .await
-                .map_err(failure)?
-                .unwrap_or_default())
+            read_results(
+                host.create_nodes(config_files, context, false)
+                    .await
+                    .map_err(failure)?
+                    .unwrap_or_default(),
+            )
         }
         .boxed()
     }
@@ -331,16 +335,17 @@ impl GraphPlugin for CoreGraphPlugin {
         _: Arc<CreateDependenciesContext>,
     ) -> BoxFuture<
         'static,
-        std::result::Result<Option<Vec<RawProjectGraphDependency>>, PluginFailure>,
+        std::result::Result<Option<Relayed<Vec<RawProjectGraphDependency>>>, PluginFailure>,
     > {
         async { Ok(None) }.boxed()
     }
 
     fn create_metadata(
         &self,
-        _: Arc<ProjectGraph>,
+        _: Arc<Relayed<ProjectGraph>>,
         _: CreateMetadataContext,
-    ) -> BoxFuture<'static, std::result::Result<Option<ProjectsMetadata>, PluginFailure>> {
+    ) -> BoxFuture<'static, std::result::Result<Option<Relayed<ProjectsMetadata>>, PluginFailure>>
+    {
         async { Ok(None) }.boxed()
     }
 }
@@ -370,7 +375,7 @@ impl GraphPlugin for HostedPlugin {
         context: Arc<CreateDependenciesContext>,
     ) -> BoxFuture<
         'static,
-        std::result::Result<Option<Vec<RawProjectGraphDependency>>, PluginFailure>,
+        std::result::Result<Option<Relayed<Vec<RawProjectGraphDependency>>>, PluginFailure>,
     > {
         let host = self.host.clone();
         async move { host.create_dependencies(context).await.map_err(failure) }.boxed()
@@ -378,9 +383,10 @@ impl GraphPlugin for HostedPlugin {
 
     fn create_metadata(
         &self,
-        graph: Arc<ProjectGraph>,
+        graph: Arc<Relayed<ProjectGraph>>,
         context: CreateMetadataContext,
-    ) -> BoxFuture<'static, std::result::Result<Option<ProjectsMetadata>, PluginFailure>> {
+    ) -> BoxFuture<'static, std::result::Result<Option<Relayed<ProjectsMetadata>>, PluginFailure>>
+    {
         let host = self.host.clone();
         async move { host.create_metadata(graph, context).await.map_err(failure) }.boxed()
     }

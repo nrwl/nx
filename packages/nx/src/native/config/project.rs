@@ -16,6 +16,7 @@ use super::nx_json::{
 };
 use super::ts_types::{MaybeAbsent, StringOrNumber, StringOrStrings, True, TrueOr};
 use crate::native::ipc::js::Js;
+use crate::native::ipc::serde_value::to_value;
 use crate::native::ipc::value::{DaemonValue, type_of};
 
 /// Keeps `null` apart from a missing key in `T | null` fields.
@@ -57,6 +58,36 @@ trait SpreadObject: Sized {
         deserializer: D,
     ) -> std::result::Result<Self, D::Error>;
     fn spread_mut(&mut self) -> Option<&mut Spread>;
+}
+
+/// Writes the keys a spread recorded on its sides first, so the `"..."`
+/// lands where it was authored. Other keys follow it.
+fn serialize_around_spread<S: Serializer, F: Serialize>(
+    fields: F,
+    spread: Option<&Spread>,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    let Some(spread) = spread else {
+        return fields.serialize(serializer);
+    };
+    let DaemonValue::Object(mut written) = to_value(&fields).map_err(serde::ser::Error::custom)?
+    else {
+        return fields.serialize(serializer);
+    };
+    let mut ordered = IndexMap::with_capacity(written.len());
+    let sides = spread
+        .before
+        .iter()
+        .map(String::as_str)
+        .chain([Spread::KEY])
+        .chain(spread.after.iter().map(String::as_str));
+    for key in sides {
+        if let Some(value) = written.shift_remove(key) {
+            ordered.insert(key.to_string(), value);
+        }
+    }
+    ordered.extend(written);
+    ordered.serialize(serializer)
 }
 
 fn deserialize_spread_object<'de, D: Deserializer<'de>, T: SpreadObject>(
@@ -139,11 +170,14 @@ macro_rules! spread_object_serde {
         }
 
         impl Serialize for $type {
-            fn serialize<S: Serializer>(
-                &self,
-                serializer: S,
-            ) -> std::result::Result<S::Ok, S::Error> {
-                <$type>::serialize(self, serializer)
+            fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+                struct Fields<'a>(&'a $type);
+                impl Serialize for Fields<'_> {
+                    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+                        <$type>::serialize(self.0, serializer)
+                    }
+                }
+                serialize_around_spread(Fields(self), self.spread.as_ref(), serializer)
             }
         }
 
@@ -784,6 +818,18 @@ mod tests {
         assert!(serde_json::from_value::<ReadyWhen>(json!({ "signal": false })).is_err());
         let _: ReadyWhen = round_trip(json!({ "signal": true, "timeout": 5.0 }));
         let _: ReadyWhen = round_trip(json!({ "logMatches": ["ready", "listening"] }));
+    }
+
+    #[test]
+    fn writes_a_spread_where_it_was_authored() {
+        for json in [
+            r#"{"dependsOn":["^build"],"...":true,"cache":true,"executor":"x"}"#,
+            r#"{"...":true,"executor":"x","cache":false}"#,
+            r#"{"executor":"x","cache":true,"...":true}"#,
+        ] {
+            let target: TargetConfiguration = serde_json::from_str(json).unwrap();
+            assert_eq!(serde_json::to_string(&target).unwrap(), json);
+        }
     }
 
     #[test]

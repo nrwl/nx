@@ -15,6 +15,7 @@ use tokio::sync::oneshot;
 use crate::native::config::nx_json::{NxJsonConfiguration, PluginConfiguration};
 use crate::native::config::project::ProjectConfiguration;
 use crate::native::glob::plugin_globs::PluginGlobs;
+use crate::native::ipc::relayed::Relayed;
 use crate::native::ipc::value::DaemonValue;
 use crate::native::plugins::isolation::client::{IsolatedPluginClient, IsolatedPluginClientHooks};
 use crate::native::plugins::isolation::error::Failure;
@@ -26,7 +27,9 @@ use crate::native::plugins::isolation::napi::{
 use crate::native::plugins::public_api::CreateNodesContext;
 use crate::native::project_graph::assemble::PluginFailure;
 use crate::native::project_graph::assemble::napi::failure;
-use crate::native::project_graph::configuration::create_nodes::PluginCreateNodesResults;
+use crate::native::project_graph::configuration::create_nodes::{
+    PluginCreateNodesResults, read_results,
+};
 use crate::native::project_graph::core_plugins::CorePlugin;
 
 /// What JS needs to resolve the configured plugins: the entries from
@@ -136,6 +139,8 @@ pub enum RegistryError {
     Resolve(String),
     /// A plugin's worker failed to start or load.
     Load { plugin: String, failure: Failure },
+    /// A plugin loaded, but its load reply does not have the declared types.
+    LoadReply { plugin: String, message: String },
 }
 
 impl std::fmt::Display for RegistryError {
@@ -154,6 +159,12 @@ impl std::fmt::Display for RegistryError {
                 "Could not load plugin \"{plugin}\": {}",
                 thrown_message(thrown).unwrap_or("it threw while loading")
             ),
+            Self::LoadReply { plugin, message } => {
+                write!(
+                    f,
+                    "Could not read what plugin \"{plugin}\" loaded: {message}"
+                )
+            }
         }
     }
 }
@@ -290,7 +301,8 @@ impl PluginRegistry {
             .collect();
 
         let context = Arc::new(CreateNodesContext {
-            nx_json_configuration: nx_json.clone(),
+            nx_json_configuration: Relayed::of(nx_json)
+                .map_err(|e| RegistryError::Resolve(e.to_string()))?,
             workspace_root: workspace_root.into(),
         });
         let mut specified = Vec::new();
@@ -310,17 +322,32 @@ impl PluginRegistry {
                 let load = host.load().await.map_err(|failure| {
                     host.dispose();
                     RegistryError::Load {
-                        plugin: name,
+                        plugin: name.clone(),
                         failure,
                     }
                 })?;
+                let typed = |message: crate::native::ipc::message_pack::Error| {
+                    host.dispose();
+                    RegistryError::LoadReply {
+                        plugin: name.clone(),
+                        message: message.to_string(),
+                    }
+                };
+                let loaded_name = load.name.read().map_err(typed)?;
+                let include = load.include.map(|v| v.read()).transpose().map_err(typed)?;
+                let exclude = load.exclude.map(|v| v.read()).transpose().map_err(typed)?;
+                let create_nodes_pattern = load
+                    .create_nodes_pattern
+                    .map(|v| v.read())
+                    .transpose()
+                    .map_err(typed)?;
                 let registered = Arc::new(RegisteredPlugin {
-                    name: load.name,
+                    name: loaded_name,
                     index: plugin.index,
                     is_default: plugin.is_default,
-                    include: load.include,
-                    exclude: load.exclude,
-                    create_nodes_pattern: load.create_nodes_pattern,
+                    include,
+                    exclude,
+                    create_nodes_pattern,
                     has_create_dependencies: load.has_create_dependencies,
                     has_create_metadata: load.has_create_metadata,
                     has_pre_tasks_execution: load.has_pre_tasks_execution,
@@ -424,7 +451,8 @@ fn prefetch(plugin: &Arc<RegisteredPlugin>, glob: &GlobPlugin, context: &CreateN
             .create_nodes(files, context, false)
             .await
             .map(Option::unwrap_or_default)
-            .map_err(failure);
+            .map_err(failure)
+            .and_then(read_results);
         let _ = sender.send(result);
     });
     *plugin.prefetch.lock().unwrap() = Some(Prefetch { config_files, call });
