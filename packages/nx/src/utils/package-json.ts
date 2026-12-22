@@ -25,7 +25,7 @@ import {
   getPackageManagerCommand,
   getPackageManagerVersion,
   PackageManager,
-  ScriptRunner,
+  PackageManagerCommands,
 } from './package-manager';
 import { workspaceRoot } from './workspace-root';
 
@@ -203,7 +203,7 @@ export function readNxMigrateConfig(
 export function buildTargetFromScript(
   script: string,
   scripts: Record<string, string> = {},
-  packageManagerCommand: ScriptRunner
+  packageManagerCommand: PackageManagerCommands
 ): TargetConfiguration {
   return {
     executor: 'nx:run-script',
@@ -280,7 +280,7 @@ export function readTargetsFromPackageJson(
   nxJson: NxJsonConfiguration,
   projectRoot: string,
   workspaceRoot: string,
-  packageManagerCommand: ScriptRunner
+  packageManagerCommand: PackageManagerCommands
 ) {
   const { mergeTargetConfigurations } =
     require('../project-graph/utils/project-configuration/target-merging') as typeof import('../project-graph/utils/project-configuration/target-merging');
