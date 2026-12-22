@@ -86,6 +86,40 @@ describe('ngcli-adapter', () => {
       }
     );
 
+    it.each([{ conditions: [] }, { conditions: ['custom'] }])(
+      'should preserve explicit conditions $conditions',
+      async ({ conditions }) => {
+        const context = await createDevServerContext();
+        const options = await context.validateOptions(
+          {
+            browser: 'src/main.ts',
+            tsConfig: 'tsconfig.app.json',
+            outputPath: 'dist',
+            conditions,
+          },
+          '@angular-devkit/build-angular:application'
+        );
+
+        expect(options.conditions).toEqual(conditions);
+      }
+    );
+
+    it('should keep legacy array defaults for a webpack build', async () => {
+      const context = await createDevServerContext();
+      const options = await context.validateOptions(
+        {
+          main: 'src/main.ts',
+          index: 'src/index.html',
+          tsConfig: 'tsconfig.app.json',
+          outputPath: 'dist',
+        },
+        '@angular-devkit/build-angular:browser'
+      );
+
+      expect(options.assets).toEqual([]);
+      expect(options.styles).toEqual([]);
+      expect(options.scripts).toEqual([]);
+    });
   });
 
   it('arrayBufferToString should support large buffers', () => {
