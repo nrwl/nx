@@ -114,7 +114,7 @@
     },
     "artifacts": {
       "dependsOn": ["copy-native-package-directories"],
-      "command": "cp packages/nx/src/native/nx.wasm32-wasi.wasm artifacts/ && pnpm napi artifacts --package-json-path packages/nx/package.json -d ./artifacts --npm-dir dist/packages --build-output-dir packages/nx/src/native && node scripts/copy-native-extras.mjs ./artifacts dist/packages"
+      "command": "cp packages/nx/src/native/nx.wasm32-wasi.wasm artifacts/ && pnpm napi artifacts --package-json-path packages/nx/package.json -d ./artifacts --npm-dir dist/packages --build-output-dir packages/nx/src/native && node scripts/copy-native-cli-artifacts.js && node scripts/copy-native-extras.mjs ./artifacts dist/packages"
     },
     "echo": {
       "command": "echo hi"
@@ -141,7 +141,11 @@
     },
     "build-native-cli": {
       "cache": true,
-      "inputs": ["native", "{workspaceRoot}/scripts/build-native-cli.js"],
+      "inputs": [
+        "native",
+        { "env": "CARGO_PROFILE_RELEASE_LTO" },
+        "{workspaceRoot}/scripts/build-native-cli.js"
+      ],
       "outputs": [
         "{projectRoot}/src/native/nx",
         "{projectRoot}/src/native/nx.exe"

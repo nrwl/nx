@@ -15,9 +15,13 @@
   ],
   "main": "nx.linux-arm-gnueabihf.node",
   "files": [
-    "nx.linux-arm-gnueabihf.node"
+    "nx.linux-arm-gnueabihf.node",
+    "nx"
   ],
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "executableFiles": [
+      "./nx"
+    ]
   }
 }
