@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -15,7 +16,8 @@ const native = join(__dirname, '../src/native');
 const binding = readdirSync(native).find((file) => file.endsWith('.node'));
 
 describe.skipIf(process.platform === 'win32').each([
-  { mode: 'execve', hasExecve: true },
+  // Node 20 lacks it.
+  ...(process.execve ? [{ mode: 'execve', hasExecve: true }] : []),
   { mode: 'spawn', hasExecve: false },
 ])('nxrs through $mode', ({ hasExecve }) => {
   let packageDirectory: string;
@@ -38,7 +40,11 @@ describe.skipIf(process.platform === 'win32').each([
     chmodSync(binary, 0o755);
   }
 
-  function nxrs(args: string[] = [], onOutput?: (pid: number) => void) {
+  function nxrs(
+    args: string[] = [],
+    onOutput?: (pid: number) => void,
+    preload?: string
+  ) {
     const child = spawn(
       process.execPath,
       [
@@ -46,6 +52,7 @@ describe.skipIf(process.platform === 'win32').each([
         '--require',
         'ts-node/register',
         ...(hasExecve ? [] : ['--require', withoutExecve]),
+        ...(preload ? ['--require', preload] : []),
         join(__dirname, 'nxrs.ts'),
         ...args,
       ],
@@ -103,9 +110,15 @@ describe.skipIf(process.platform === 'win32').each([
   });
 
   it('passes Ctrl+C to the binary once', async () => {
-    addBinary(
-      "trap 'echo interrupted' INT; echo ready; for i in 1 2 3 4 5; do sleep 0.1; done; exit 9"
+    // A shell trap would merge two quick signals into one.
+    const script = join(packageDirectory, 'count.cjs');
+    writeFileSync(
+      script,
+      `process.on('SIGINT', () => console.log('interrupted'));
+       console.log('ready');
+       setTimeout(() => process.exit(9), 500);`
     );
+    addBinary(`exec "${process.execPath}" "${script}"`);
     let signalled = false;
     const { code, text } = await nxrs([], (pid) => {
       if (!signalled) process.kill(-pid, 'SIGINT');
@@ -139,6 +152,19 @@ describe.skipIf(process.platform === 'win32').each([
     const { code, text } = await nxrs();
     expect(text).toContain('Could not start the native Nx CLI');
     expect(code).toBe(1);
+  });
+
+  it('starts the binary without a warning on Windows', async () => {
+    addBinary('echo started');
+    renameSync(join(packageDirectory, 'nx'), join(packageDirectory, 'nx.exe'));
+    const onWindows = join(packageDirectory, 'on-windows.cjs');
+    writeFileSync(
+      onWindows,
+      "Object.defineProperty(process, 'platform', { value: 'win32' });"
+    );
+    const { code, text } = await nxrs([], undefined, onWindows);
+    expect(text.trim()).toBe('started');
+    expect(code).toBe(0);
   });
 
   it('says when there is no binary', async () => {

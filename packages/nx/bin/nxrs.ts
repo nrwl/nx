@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { spawn } from 'child_process';
+import { accessSync, constants } from 'fs';
 import { assertSupportedPlatform } from '../src/native/assert-supported-platform';
 import { output } from '../src/utils/output';
 
@@ -21,14 +22,18 @@ async function main() {
 
   const args = process.argv.slice(2);
   const env = { ...process.env, NX_NATIVE_EXPERIMENT: 'true' };
-  try {
-    // The binary takes over this process, so signals go straight to it.
-    process.execve?.(nxBinaryPath, [nxBinaryPath, ...args], env);
-  } catch {
-    // Spawning it below reports why it cannot run.
+  // On Windows `execve` only warns and throws.
+  if (process.platform !== 'win32') {
+    try {
+      // Node 22 to 24 abort when `execve` fails.
+      accessSync(nxBinaryPath, constants.X_OK);
+      // The binary takes over this process, so signals go straight to it.
+      process.execve?.(nxBinaryPath, [nxBinaryPath, ...args], env);
+    } catch {
+      // Spawning it below reports the error.
+    }
   }
 
-  // Windows, Bun and older Node versions have no `execve`.
   const child = spawn(nxBinaryPath, args, {
     stdio: 'inherit',
     windowsHide: true,
