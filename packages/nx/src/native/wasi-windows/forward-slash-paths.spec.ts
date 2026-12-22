@@ -56,31 +56,35 @@ describe('acceptWindowsPaths', () => {
     expect(context).toBeInstanceOf(binding.WorkspaceContext);
   });
 
-  it('should rewrite the cwd that tasks are hashed with', () => {
-    class TaskHasher {
-      constructor(readonly root: string) {}
-      hashPlans(_plans: object, _envs: object, cwd: string) {
-        return [this.root, cwd];
+  it.each(['hashPlans', 'hashPlansFor', 'hashPlansUpfront'] as const)(
+    'should rewrite the cwd passed to %s',
+    (method) => {
+      const seeCwd = (_plans: object, cwd: string) => cwd;
+      class TaskHasher {}
+      Object.assign(TaskHasher.prototype, {
+        hashPlans: seeCwd,
+        hashPlansFor: seeCwd,
+        hashPlansUpfront: seeCwd,
+      });
+      const binding = { TaskHasher };
+      acceptWindowsPaths(binding);
+
+      expect(new binding.TaskHasher()[method]({}, 'C:\\repo\\libs')).toBe(
+        'C:/repo/libs'
+      );
+    }
+  );
+
+  it('should not rewrite the arguments of methods that are not listed', () => {
+    class Matcher {
+      feed(text: string) {
+        return text;
       }
     }
-    const binding = { TaskHasher };
+    const binding = { Matcher };
     acceptWindowsPaths(binding);
 
-    expect(
-      new binding.TaskHasher('C:\\repo').hashPlans({}, {}, 'C:\\repo\\libs')
-    ).toEqual(['C:/repo', 'C:/repo/libs']);
-  });
-
-  it('should leave the terminal output a cache stores alone', () => {
-    class NxCache {
-      put(_hash: string, terminalOutput: string) {
-        return terminalOutput;
-      }
-    }
-    const binding = { NxCache };
-    acceptWindowsPaths(binding);
-
-    expect(new binding.NxCache().put('1', 'C:\\repo> build')).toBe(
+    expect(new binding.Matcher().feed('C:\\repo> build')).toBe(
       'C:\\repo> build'
     );
   });
