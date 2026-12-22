@@ -52,8 +52,8 @@ pub(super) fn find_unignored(root: &Path, walked: &[NxFile], applied: &[PathBuf]
     };
     finder.visit(root, Place::Walked, &mut rules, &mut found);
     if !found.files.is_empty() {
-        // The ignore crate misreads an anchored pattern in a `.gitignore` above
-        // `root`, so its walk can list files from a directory ignored here.
+        // `create_walker` anchors a `.gitignore` above `root` at the working
+        // directory, so its walk can list files from a directory ignored here.
         let walked: HashSet<&str> = walked.iter().map(|f| f.normalized_path.as_str()).collect();
         found
             .files

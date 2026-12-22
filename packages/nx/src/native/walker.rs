@@ -1068,6 +1068,44 @@ nested/child-two/
     }
 
     #[test]
+    fn nxignore_unignores_inside_a_directory_ignored_from_outside_the_workspace_rules() {
+        for ignored_by in [".gitignore", "ws/.git/info/exclude"] {
+            let temp = TempDir::new().unwrap();
+            write_files(
+                &temp,
+                &[
+                    (".git/HEAD", ""),
+                    (ignored_by, "dist\n"),
+                    ("ws/.nxignore", "!dist/gen\n"),
+                    ("ws/dist/gen/a.txt", ""),
+                    ("ws/dist/no.txt", ""),
+                ],
+            );
+            let listed: Vec<_> = nx_walker(temp.path().join("ws"), true)
+                .map(|file| file.normalized_path)
+                .filter(|path| path.starts_with("dist"))
+                .collect();
+            assert_eq!(listed, vec!["dist/gen/a.txt"], "{ignored_by}");
+        }
+    }
+
+    #[test]
+    fn a_negation_is_not_followed_past_a_double_star() {
+        let temp = TempDir::new().unwrap();
+        write_files(
+            &temp,
+            &[
+                (".git/HEAD", ""),
+                (".gitignore", "dist\n"),
+                (".nxignore", "!libs/**/dist/gen\n"),
+                ("libs/a/a.txt", ""),
+                ("libs/a/dist/gen/no.txt", ""),
+            ],
+        );
+        assert_eq!(walked_names(&temp), vec!["libs/a/a.txt"]);
+    }
+
+    #[test]
     fn a_file_both_passes_reach_is_listed_once() {
         let temp = TempDir::new().unwrap();
         write_files(
