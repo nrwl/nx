@@ -14,6 +14,7 @@ use super::registry::{
 use crate::native::config::nx_json::NxJsonConfiguration;
 use crate::native::config::project::ProjectConfiguration;
 use crate::native::glob::plugin_globs::{PluginGlobMatcher, PluginGlobs};
+use crate::native::ipc::relayed::Relayed;
 use crate::native::plugins::public_api::CreateNodesContext;
 use crate::native::project_graph::assemble::cache::hash_lock_files;
 use crate::native::project_graph::assemble::napi::{
@@ -102,7 +103,8 @@ pub async fn build(
     let previous = previous(&files);
 
     let nodes_context = Arc::new(CreateNodesContext {
-        nx_json_configuration: input.nx_json.clone(),
+        nx_json_configuration: Relayed::of(&input.nx_json)
+            .map_err(|e| BuildError::Inputs(e.to_string()))?,
         workspace_root: input.workspace_root.clone(),
     });
     let mut pipeline_plugins = Vec::with_capacity(plugins.plugins.len());

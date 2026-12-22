@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 
 use crate::native::config::nx_json::NxJsonConfiguration;
 use crate::native::config::project::ProjectConfiguration;
+use crate::native::ipc::relayed::Relayed;
 use crate::native::ipc::value::DaemonValue;
 use crate::native::plugins::public_api::{
     CreateDependenciesContext, CreateMetadataContext, ProjectsMetadata, RawProjectGraphDependency,
@@ -79,12 +80,12 @@ pub trait GraphPlugin: Send + Sync {
     fn create_dependencies(
         &self,
         context: Arc<CreateDependenciesContext>,
-    ) -> BoxFuture<'static, Result<Option<Vec<RawProjectGraphDependency>>, PluginFailure>>;
+    ) -> BoxFuture<'static, Result<Option<Relayed<Vec<RawProjectGraphDependency>>>, PluginFailure>>;
     fn create_metadata(
         &self,
-        graph: Arc<ProjectGraph>,
+        graph: Arc<Relayed<ProjectGraph>>,
         context: CreateMetadataContext,
-    ) -> BoxFuture<'static, Result<Option<ProjectsMetadata>, PluginFailure>>;
+    ) -> BoxFuture<'static, Result<Option<Relayed<ProjectsMetadata>>, PluginFailure>>;
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -168,16 +169,22 @@ pub async fn assemble_project_graph(
 
     let mut builder = GraphBuilder::empty(file_map);
     builder.set_version(PROJECT_GRAPH_VERSION);
-    for node in external_nodes.values() {
-        builder.add_external_node(node.clone())?;
+    let mut relayed_external_nodes = IndexMap::with_capacity(external_nodes.len());
+    for (key, node) in &external_nodes {
+        let relayed = Relayed::of(node)?;
+        builder.add_external_node(&node.name, relayed.clone())?;
+        relayed_external_nodes.insert(key.clone(), relayed);
     }
     normalize_project_nodes(&mut projects, &workspace_root, &mut builder)?;
     let (init_graph, file_map) = builder.finish()?;
 
     let context = Arc::new(CreateDependenciesContext {
-        external_nodes: Some(external_nodes),
-        projects,
-        nx_json_configuration: nx_json,
+        external_nodes: Some(relayed_external_nodes),
+        projects: projects
+            .iter()
+            .map(|(name, project)| Ok((name.clone(), Relayed::of(project)?)))
+            .collect::<anyhow::Result<_>>()?,
+        nx_json_configuration: Relayed::of(&nx_json)?,
         file_map,
         files_to_process,
         workspace_root,
@@ -204,20 +211,15 @@ pub async fn assemble_project_graph(
     let span = profiler::start();
     let mut builder = GraphBuilder::new(updated_graph, file_map);
     restore_cached_deps(builder.file_map_mut(), &cached_file_data);
-    apply_implicit_dependencies(&context.projects, &mut builder)?;
+    apply_implicit_dependencies(&projects, &mut builder)?;
     let (graph, file_map) = builder.finish()?;
 
     profiler::record("projectGraph::assemble::implicitDependencies", span);
 
     let span = profiler::start();
-    let file_map_cache = errors.is_empty().then(|| {
-        create_file_map_cache(
-            &context.nx_json_configuration,
-            &cache_inputs,
-            file_map,
-            external_nodes_hash,
-        )
-    });
+    let file_map_cache = errors
+        .is_empty()
+        .then(|| create_file_map_cache(&nx_json, &cache_inputs, file_map, external_nodes_hash));
 
     profiler::record("projectGraph::assemble::fileMapCache", span);
 
@@ -257,7 +259,13 @@ async fn run_create_dependencies(
     let mut errors = Vec::new();
     for (plugin, result) in plugins.into_iter().zip(results) {
         let added = result.and_then(|dependencies| {
-            for dependency in dependencies.unwrap_or_default() {
+            let dependencies = match dependencies {
+                Some(relayed) => relayed
+                    .read()
+                    .map_err(|e| PluginFailure::Message(e.to_string()))?,
+                None => Vec::new(),
+            };
+            for dependency in dependencies {
                 builder
                     .add_dependency(&dependency)
                     .map_err(|e| PluginFailure::Message(e.to_string()))?;
@@ -288,7 +296,7 @@ async fn apply_project_metadata(
 ) -> anyhow::Result<MetadataOutcome> {
     let plugins: Vec<&Arc<dyn GraphPlugin>> =
         plugins.iter().filter(|p| p.has_create_metadata()).collect();
-    let shared = Arc::new(graph);
+    let shared = Arc::new(Relayed::of(&graph)?);
     let results = join_all(plugins.iter().map(|plugin| {
         let settled = plugin.create_metadata(Arc::clone(&shared), context.clone());
         async move {
@@ -299,13 +307,17 @@ async fn apply_project_metadata(
         }
     }))
     .await;
-    // A host that has not yet dropped a written request still holds a reference.
-    let mut graph = Arc::try_unwrap(shared).unwrap_or_else(|shared| (*shared).clone());
+    let mut graph = graph;
 
     let mut errors = Vec::new();
     let mut source_map_updates = Vec::new();
     for (plugin, result) in plugins.into_iter().zip(results) {
-        let projects_metadata = match result {
+        let projects_metadata = match result.and_then(|metadata| {
+            metadata
+                .map(|relayed| relayed.read())
+                .transpose()
+                .map_err(|e| PluginFailure::Message(e.to_string()))
+        }) {
             Ok(metadata) => metadata.unwrap_or_default(),
             Err(cause) => {
                 errors.push(GraphError::CreateMetadata {
@@ -316,19 +328,23 @@ async fn apply_project_metadata(
             }
         };
         for (project, entry) in projects_metadata {
-            let (Some(node), Some(incoming)) = (graph.nodes.get_mut(&project), entry.metadata)
-            else {
+            let Some(node) = graph.nodes.get_mut(&project) else {
                 continue;
             };
+            let Some(incoming) = entry.read()?.metadata else {
+                continue;
+            };
+            let mut data = node.data.read()?;
             let mut recorded = SourceMap::new();
             let merged = merge_metadata(
                 Some(&mut recorded),
                 Some(&(None, plugin.name().to_string())),
                 "metadata",
                 &incoming,
-                node.data.metadata.as_deref_mut(),
+                data.metadata.as_deref_mut(),
             )?;
-            node.data.metadata = Some(Box::new(merged));
+            data.metadata = Some(Box::new(merged));
+            node.data = Relayed::of(&data)?;
             source_map_updates.extend(
                 recorded
                     .into_keys()

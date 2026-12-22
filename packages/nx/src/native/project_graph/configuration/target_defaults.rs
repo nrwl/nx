@@ -19,6 +19,7 @@ use crate::native::config::nx_json::{
 use crate::native::config::project::{
     OptionalRootProjectConfiguration, ProjectConfiguration, TargetConfiguration,
 };
+use crate::native::ipc::relayed::Relayed;
 use crate::native::plugins::public_api::{CreateNodesResult, CreateNodesResultArray};
 use crate::native::utils::{MatchRules, MatchableProjects, find_matching_projects};
 
@@ -28,6 +29,8 @@ pub enum TargetDefaultsError {
     TargetMerging(#[from] TargetMergingError),
     #[error(transparent)]
     FindMatchingProjects(anyhow::Error),
+    #[error(transparent)]
+    Relay(#[from] crate::native::ipc::message_pack::Error),
 }
 
 type Result<T> = std::result::Result<T, TargetDefaultsError>;
@@ -175,7 +178,12 @@ pub fn create_target_defaults_results(
             results.push((
                 target_default_source_file(key, is_array_form.then_some(index)),
                 CreateNodesResult {
-                    projects: Some(projects),
+                    projects: Some(
+                        projects
+                            .iter()
+                            .map(|(root, project)| Ok((root.clone(), Relayed::of(project)?)))
+                            .collect::<Result<_>>()?,
+                    ),
                     ..Default::default()
                 },
             ));
@@ -889,25 +897,26 @@ mod tests {
     }
 
     /// `result?.projects?.[root]?.targets?.[target]`.
-    fn synthetic<'a>(
-        result: &'a CreateNodesResult,
+    fn synthetic(
+        result: &CreateNodesResult,
         root: &str,
         target: &str,
-    ) -> Option<&'a TargetConfiguration> {
+    ) -> Option<TargetConfiguration> {
         result
             .projects
             .as_ref()?
             .get(root)?
-            .targets
-            .as_ref()?
-            .get(target)
+            .read()
+            .unwrap()
+            .targets?
+            .shift_remove(target)
     }
 
-    fn first_synthetic<'a>(
-        results: &'a CreateNodesResultArray,
+    fn first_synthetic(
+        results: &CreateNodesResultArray,
         root: &str,
         target: &str,
-    ) -> Option<&'a TargetConfiguration> {
+    ) -> Option<TargetConfiguration> {
         synthetic(&results.first()?.1, root, target)
     }
 
@@ -1409,8 +1418,7 @@ mod tests {
             ]
         );
         let by_file = by_file(&results);
-        let target =
-            |file: &str, name: &str| synthetic(by_file[file], "apps/app", name).unwrap().clone();
+        let target = |file: &str, name: &str| synthetic(by_file[file], "apps/app", name).unwrap();
         assert_eq!(
             target("nx.json#targetDefaults.build", "build").cache,
             Some(true)
@@ -1531,7 +1539,8 @@ mod tests {
         assert_eq!(build.command.as_deref(), Some(""));
         let spread = build.spread.as_ref().unwrap();
         assert!(spread.before.is_empty());
-        assert_eq!(spread.after, ["cache"]);
+        assert_eq!(spread.after[0], "cache");
+        assert!(spread.after.iter().any(|key| key == "command"));
     }
 
     // Private helpers

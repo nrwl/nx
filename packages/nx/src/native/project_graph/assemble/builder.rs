@@ -8,6 +8,7 @@ use crate::native::project_graph::file_map::{
     DependencyType, FileData, FileDataDependency, FileMap,
 };
 
+use crate::native::ipc::relayed::Relayed;
 use crate::native::plugins::public_api::RawProjectGraphDependency;
 use crate::native::project_graph::{
     ProjectGraph, ProjectGraphDependency, ProjectGraphExternalNode, ProjectGraphProjectNode,
@@ -50,8 +51,8 @@ impl GraphBuilder {
         self.graph.version = Some(version.to_string());
     }
 
-    fn external_nodes(&self) -> &IndexMap<String, ProjectGraphExternalNode> {
-        static EMPTY: std::sync::OnceLock<IndexMap<String, ProjectGraphExternalNode>> =
+    fn external_nodes(&self) -> &IndexMap<String, Relayed<ProjectGraphExternalNode>> {
+        static EMPTY: std::sync::OnceLock<IndexMap<String, Relayed<ProjectGraphExternalNode>>> =
             std::sync::OnceLock::new();
         self.graph
             .external_nodes
@@ -74,17 +75,21 @@ impl GraphBuilder {
         Ok(())
     }
 
-    pub fn add_external_node(&mut self, node: ProjectGraphExternalNode) -> anyhow::Result<()> {
+    pub fn add_external_node(
+        &mut self,
+        name: &str,
+        node: Relayed<ProjectGraphExternalNode>,
+    ) -> anyhow::Result<()> {
         let external_nodes = self.graph.external_nodes.get_or_insert_with(IndexMap::new);
-        if let Some(existing) = external_nodes.get(&node.name) {
+        if let Some(existing) = external_nodes.get(name) {
             bail!(
                 "Multiple projects are named \"{}\". One has version \"{}\" and the other has version \"{}\". Please resolve the conflicting package names.",
-                node.name,
-                node.data.version,
-                existing.data.version
+                name,
+                node.read()?.data.version,
+                existing.read()?.data.version
             );
         }
-        external_nodes.insert(node.name.clone(), node);
+        external_nodes.insert(name.to_string(), node);
         Ok(())
     }
 
@@ -113,7 +118,7 @@ impl GraphBuilder {
     }
 
     pub fn add_dependency(&mut self, dependency: &RawProjectGraphDependency) -> anyhow::Result<()> {
-        let (source, target, kind, source_file) = parts(dependency);
+        let (source, target, kind, kind_name, source_file) = parts(dependency);
         if source == target {
             return Ok(());
         }
@@ -170,7 +175,6 @@ impl GraphBuilder {
                 }
             }
             None => {
-                let kind_name = dependency_type_name(kind);
                 let dependencies = self
                     .graph
                     .dependencies
@@ -210,7 +214,11 @@ impl GraphBuilder {
                     continue;
                 }
                 for kind in kinds {
-                    let kind_name = dependency_type_name(kind);
+                    // A graph edge's type is a string, so a file dependency
+                    // recorded without one makes no edge.
+                    let Some(kind_name) = kind.name() else {
+                        continue;
+                    };
                     let set = already_set
                         .get(&target)
                         .is_some_and(|by_type| by_type.contains_key(kind_name));
@@ -236,12 +244,15 @@ impl GraphBuilder {
                         "Cached dependencies for non project files should be a tuple of length 3."
                     );
                 }
+                let Some(kind_name) = kind.name() else {
+                    continue;
+                };
                 self.graph
                     .dependencies
                     .entry(source.clone())
                     .or_default()
                     .push(ProjectGraphDependency {
-                        kind: dependency_type_name(*kind).to_string(),
+                        kind: kind_name.to_string(),
                         target: target.clone(),
                         source: source.clone(),
                     });
@@ -254,7 +265,7 @@ impl GraphBuilder {
         &mut self,
         dependency: &RawProjectGraphDependency,
     ) -> anyhow::Result<()> {
-        let (source, target, _, source_file) = parts(dependency);
+        let (source, target, _, _, source_file) = parts(dependency);
         let source_is_external = self.external_nodes().contains_key(source);
         match dependency {
             RawProjectGraphDependency::Implicit { .. } if source_is_external => {
@@ -369,10 +380,18 @@ impl GraphBuilder {
     }
 }
 
-fn parts(dependency: &RawProjectGraphDependency) -> (&str, &str, DependencyType, Option<&str>) {
+type Parts<'a> = (
+    &'a str,
+    &'a str,
+    DependencyType,
+    &'static str,
+    Option<&'a str>,
+);
+
+fn parts(dependency: &RawProjectGraphDependency) -> Parts<'_> {
     match dependency {
         RawProjectGraphDependency::Implicit { source, target } => {
-            (source, target, DependencyType::Implicit, None)
+            (source, target, DependencyType::Implicit, "implicit", None)
         }
         RawProjectGraphDependency::Static {
             source,
@@ -382,6 +401,7 @@ fn parts(dependency: &RawProjectGraphDependency) -> (&str, &str, DependencyType,
             source,
             target,
             DependencyType::Static,
+            "static",
             source_file.as_deref().filter(|f| !f.is_empty()),
         ),
         RawProjectGraphDependency::Dynamic {
@@ -392,6 +412,7 @@ fn parts(dependency: &RawProjectGraphDependency) -> (&str, &str, DependencyType,
             source,
             target,
             DependencyType::Dynamic,
+            "dynamic",
             Some(source_file.as_str()).filter(|f| !f.is_empty()),
         ),
     }
@@ -411,15 +432,7 @@ pub fn dep_type(dep: &FileDataDependency) -> DependencyType {
     match dep {
         FileDataDependency::Target(_) => DependencyType::Static,
         FileDataDependency::TargetAndType(_, kind)
-        | FileDataDependency::SourceTargetAndType(_, _, kind) => *kind,
-    }
-}
-
-pub fn dependency_type_name(kind: DependencyType) -> &'static str {
-    match kind {
-        DependencyType::Static => "static",
-        DependencyType::Dynamic => "dynamic",
-        DependencyType::Implicit => "implicit",
+        | FileDataDependency::SourceTargetAndType(_, _, kind) => kind.clone(),
     }
 }
 
@@ -500,7 +513,7 @@ mod tests {
             "data": { "version": "1.0.0", "packageName": name }
         });
         builder
-            .add_external_node(serde_json::from_value(node).unwrap())
+            .add_external_node(name, serde_json::from_value(node).unwrap())
             .unwrap();
     }
 
@@ -563,6 +576,24 @@ mod tests {
                     edge("source", "target", "dynamic")
                 ],
                 "target": []
+            })
+        );
+    }
+
+    #[test]
+    fn makes_an_edge_for_a_file_dependency_type_it_does_not_know() {
+        let mut builder = builder_with(&["source", "target", "other"], file_map(json!([])));
+        builder.file_map_mut().project_file_map["source"][0].deps =
+            Some(serde_json::from_value(json!([["target", "custom"], ["other", null]])).unwrap());
+
+        let (graph, _) = builder.finish().unwrap();
+
+        assert_eq!(
+            dependencies(&graph),
+            json!({
+                "source": [edge("source", "target", "custom")],
+                "target": [],
+                "other": []
             })
         );
     }

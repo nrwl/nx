@@ -454,9 +454,9 @@ impl ProjectNodesManager {
     /// map entries for the roots a plugin result names. The merged entries,
     /// not the plugin results, take the markers, so later merges that re-read
     /// the results see them unchanged.
-    pub fn register_name_refs(
+    pub fn register_name_refs<V>(
         &mut self,
-        plugin_result_projects: Option<&IndexMap<String, OptionalRootProjectConfiguration>>,
+        plugin_result_projects: Option<&IndexMap<String, V>>,
     ) -> std::result::Result<(), NameSubstitutionError> {
         let Some(plugin_result_projects) = plugin_result_projects else {
             return Ok(());

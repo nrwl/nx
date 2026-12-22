@@ -120,10 +120,13 @@ pub fn merge_create_nodes_results(
         for plugin_results in default_results {
             for entry in plugin_results {
                 let source_info = source_info(entry);
-                for project in projects_of(entry) {
+                for (root, node) in entry.result.projects.iter().flatten() {
+                    let Ok(node) = node.read() else {
+                        continue;
+                    };
                     let _ = merge_project_configuration_into_root_map(
                         &mut intermediate,
-                        project,
+                        with_root(root, node),
                         None,
                         Some(&source_info),
                         false,
@@ -242,7 +245,14 @@ fn merge_from_single_plugin(
 ) {
     for entry in plugin_results {
         let source_info = source_info(entry);
-        for project in projects_of(entry) {
+        for (root, node) in entry.result.projects.iter().flatten() {
+            let project = match node.read() {
+                Ok(node) => with_root(root, node),
+                Err(error) => {
+                    errors.push(merge_error(entry, type_error(error.to_string())));
+                    continue;
+                }
+            };
             if let Err(error) = merged.manager.merge_project_node(
                 project,
                 Some(&mut merged.source_maps),
@@ -252,7 +262,12 @@ fn merge_from_single_plugin(
             }
         }
         for (name, node) in entry.result.external_nodes.iter().flatten() {
-            merged.external_nodes.insert(name.clone(), node.clone());
+            match node.read() {
+                Ok(node) => {
+                    merged.external_nodes.insert(name.clone(), node);
+                }
+                Err(error) => errors.push(merge_error(entry, type_error(error.to_string()))),
+            }
         }
     }
 
@@ -261,15 +276,16 @@ fn merge_from_single_plugin(
             .manager
             .register_name_refs(entry.result.projects.as_ref())
         {
-            errors.push(merge_error(
-                entry,
-                MergeCause {
-                    name: "TypeError".into(),
-                    message: error.to_string(),
-                    nx_prefixed: false,
-                },
-            ));
+            errors.push(merge_error(entry, type_error(error.to_string())));
         }
+    }
+}
+
+fn type_error(message: String) -> MergeCause {
+    MergeCause {
+        name: "TypeError".into(),
+        message,
+        nx_prefixed: false,
     }
 }
 
@@ -286,16 +302,7 @@ fn source_info(entry: &CreateNodesResultEntry) -> SourceInformation {
     (Some(entry.file.clone()), entry.plugin.clone())
 }
 
-/// `{ root, ...projectNodes[root] }` for each project of a result.
-fn projects_of(entry: &CreateNodesResultEntry) -> impl Iterator<Item = ProjectConfiguration> + '_ {
-    entry
-        .result
-        .projects
-        .iter()
-        .flatten()
-        .map(|(root, node)| with_root(root, node.clone()))
-}
-
+/// `{ root, ...projectNodes[root] }`.
 fn with_root(root: &str, node: OptionalRootProjectConfiguration) -> ProjectConfiguration {
     let OptionalRootProjectConfiguration {
         name,

@@ -1,16 +1,45 @@
 use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::native::ipc::relayed::Relayed;
-
-/// `DependencyType` in config/project-graph.ts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+/// `DependencyType` in config/project-graph.ts. A plugin may record any type
+/// on a file's dependency, or none, so `Other` keeps what it wrote.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub enum DependencyType {
     #[default]
     Static,
     Dynamic,
     Implicit,
+    Other(Option<String>),
+}
+
+impl DependencyType {
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            DependencyType::Static => Some("static"),
+            DependencyType::Dynamic => Some("dynamic"),
+            DependencyType::Implicit => Some("implicit"),
+            DependencyType::Other(name) => name.as_deref(),
+        }
+    }
+}
+
+impl Serialize for DependencyType {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.name().serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for DependencyType {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(
+            match Option::<String>::deserialize(deserializer)?.as_deref() {
+                Some("static") => DependencyType::Static,
+                Some("dynamic") => DependencyType::Dynamic,
+                Some("implicit") => DependencyType::Implicit,
+                other => DependencyType::Other(other.map(String::from)),
+            },
+        )
+    }
 }
 
 /// `FileDataDependency` in config/project-graph.ts.
@@ -29,7 +58,7 @@ pub struct FileData {
     pub file: String,
     pub hash: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deps: Option<Vec<Relayed<FileDataDependency>>>,
+    pub deps: Option<Vec<FileDataDependency>>,
 }
 
 /// `ProjectFileMap` in config/project-graph.ts.
@@ -65,5 +94,21 @@ mod tests {
                 }]
             }
         }));
+    }
+
+    #[test]
+    fn keeps_a_dependency_type_it_does_not_know() {
+        round_trip::<FileData>(json!({
+            "file": "a.ts",
+            "hash": "1",
+            "deps": [["lib", "custom"], ["app", "lib", "custom"], ["lib", null], ["app", "lib", null]]
+        }));
+        let data: FileData =
+            serde_json::from_value(json!({ "file": "a.ts", "hash": "1", "deps": [["lib", null]] }))
+                .unwrap();
+        assert_eq!(
+            data.deps.unwrap()[0],
+            FileDataDependency::TargetAndType("lib".into(), DependencyType::Other(None))
+        );
     }
 }

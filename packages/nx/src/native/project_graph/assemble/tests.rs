@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use super::cache::FileMapCache;
 use super::*;
+use crate::native::ipc::relayed::Relayed;
 use crate::native::ipc::value::DaemonValue;
 
 type DepsFn = dyn Fn(&CreateDependenciesContext) -> Result<Vec<RawProjectGraphDependency>, PluginFailure>
@@ -70,21 +71,24 @@ impl GraphPlugin for FakePlugin {
     fn create_dependencies(
         &self,
         context: Arc<CreateDependenciesContext>,
-    ) -> BoxFuture<'static, Result<Option<Vec<RawProjectGraphDependency>>, PluginFailure>> {
+    ) -> BoxFuture<'static, Result<Option<Relayed<Vec<RawProjectGraphDependency>>>, PluginFailure>>
+    {
         self.seen_files_to_process
             .lock()
             .unwrap()
             .push(context.files_to_process.clone());
-        let result = (self.deps.as_ref().unwrap())(&context).map(Some);
+        let result =
+            (self.deps.as_ref().unwrap())(&context).map(|deps| Some(Relayed::of(&deps).unwrap()));
         async move { result }.boxed()
     }
 
     fn create_metadata(
         &self,
-        graph: Arc<ProjectGraph>,
+        graph: Arc<Relayed<ProjectGraph>>,
         _context: CreateMetadataContext,
-    ) -> BoxFuture<'static, Result<Option<ProjectsMetadata>, PluginFailure>> {
-        let result = (self.metadata.as_ref().unwrap())(&graph).map(Some);
+    ) -> BoxFuture<'static, Result<Option<Relayed<ProjectsMetadata>>, PluginFailure>> {
+        let result = (self.metadata.as_ref().unwrap())(&graph.read().unwrap())
+            .map(|metadata| Some(Relayed::of(&metadata).unwrap()));
         async move { result }.boxed()
     }
 }
@@ -291,7 +295,11 @@ async fn expands_implicit_dependencies_and_lets_a_negation_remove_a_plugin_edge(
     let assembled = assemble(assembled_input, None, &plugins).await.unwrap();
 
     assert_eq!(
-        assembled.graph.nodes["app"].data.implicit_dependencies,
+        assembled.graph.nodes["app"]
+            .data
+            .read()
+            .unwrap()
+            .implicit_dependencies,
         Some(vec!["a".into(), "b".into(), "!lib".into()])
     );
     assert_eq!(
@@ -345,7 +353,7 @@ async fn merges_metadata_and_reports_the_source_map_keys_it_owns() {
     let assembled = assemble(assembled_input, None, &plugins).await.unwrap();
 
     assert_eq!(
-        serde_json::to_value(&assembled.graph.nodes["app"].data.metadata).unwrap(),
+        serde_json::to_value(&assembled.graph.nodes["app"].data.read().unwrap().metadata).unwrap(),
         json!({ "technologies": ["react", "vite"], "owner": { "team": "a" } })
     );
     let keys: Vec<&str> = assembled

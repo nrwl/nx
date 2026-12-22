@@ -19,6 +19,7 @@ use super::target_normalization::ProjectConfigurationError;
 use super::value::Value;
 use crate::native::config::nx_json::NxJsonConfiguration;
 use crate::native::config::project::{ProjectConfiguration, TargetConfiguration};
+use crate::native::ipc::relayed::Relayed;
 use crate::native::plugins::public_api::CreateNodesResult;
 
 const FIXTURE: &str =
@@ -438,7 +439,10 @@ mod merge_create_nodes_results {
      {
         let mut result: CreateNodesResult =
             typed(r#"{"projects":{"app-1":{"name":"app-1","root":"app-1"}}}"#);
-        result.projects.as_mut().unwrap()["app-1"].targets = Some(package_json_build_targets());
+        let project = &mut result.projects.as_mut().unwrap()["app-1"];
+        let mut node = project.read().unwrap();
+        node.targets = Some(package_json_build_targets());
+        *project = Relayed::of(&node).unwrap();
 
         let default = vec![vec![CreateNodesResultEntry {
             plugin: "nx/core/package-json-workspaces".into(),
@@ -1791,12 +1795,23 @@ mod ultracache_validation_through_the_real_merge_pipeline {
         ))
     }
 
-    /// The TS collects `ultracache: false` as a configuration error; the typed
-    /// model rejects it when the plugin result deserializes.
+    /// The TS collects `ultracache: false` as a configuration error. The typed
+    /// model cannot read that project, so the merge reports it for its file
+    /// and keeps going.
     #[test]
     fn collects_ultracache_false_authored_on_a_project_instead_of_throwing() {
-        let result = r#"{"projects":{"libs/a/ui":{"name":"a-ui","root":"libs/a/ui","targets":{"build":{"executor":"nx:run-commands","ultracache":false}}}}}"#;
-        assert!(serde_json::from_str::<CreateNodesResult>(result).is_err());
+        let (merged, errors) = run(
+            &results_for("false"),
+            &[],
+            &NxJsonConfiguration::default(),
+            "/root",
+        );
+        assert!(merged.is_ok());
+        assert!(matches!(
+            errors.as_slice(),
+            [ConfigurationError::MergeNodes { file, cause, .. }]
+                if file == "libs/a/ui/project.json" && cause.name == "TypeError"
+        ));
     }
 
     #[test]
