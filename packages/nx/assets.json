@@ -12,6 +12,7 @@
     { "glob": "src/native/index.js" },
     { "glob": "src/native/index.d.ts" },
     { "glob": "src/native/native-bindings.js" },
+    { "glob": "src/native/wasi-windows/*.{js,mjs}" },
     {
       "glob": "src/native/{nx.wasi-browser.js,nx.wasi.cjs,wasi-worker-browser.mjs,wasi-worker.mjs}",
       "includeIgnoredFiles": true
