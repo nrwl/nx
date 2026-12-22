@@ -702,6 +702,130 @@ describe('IsolatedPlugin caches', () => {
         ['createDependencies', undefined],
       ]);
     });
+
+    describe('and the older createNodes waits for a new worker', () => {
+      const older = ['older/config.js'];
+
+      async function waitForWorker(newerIsCached: boolean, newer: string[]) {
+        vi.spyOn(CreateNodesCache.prototype, 'lookup').mockImplementation(
+          async (files) => (newerIsCached && files === newer ? [] : null)
+        );
+        const plugin = await loadPlugin({ hasCreateDependencies: true });
+        const { sent, release } = holdCreateNodes(plugin);
+        await plugin.createNodes![1](['first/config.js'], ctx());
+        sent.length = 0;
+        let started: () => void;
+        const restart = vi
+          .spyOn(plugin as any, 'restartWorker')
+          .mockReturnValue(new Promise<void>((r) => (started = r)));
+        mocks.carry = false;
+        const olderCall = plugin.createNodes![1](older, ctx());
+        await vi.waitFor(() => expect(restart).toHaveBeenCalled());
+        const finishOlder = async () => {
+          started();
+          await olderCall;
+        };
+        return { plugin, sent, release, finishOlder };
+      }
+
+      it.each([true, false])(
+        'gives createDependencies the newer state, with the newer one cached: %s',
+        async (cached) => {
+          const newer = ['newer/config.js'];
+          const { plugin, sent, finishOlder } = await waitForWorker(
+            cached,
+            newer
+          );
+
+          await plugin.createNodes![1](newer, ctx());
+          await finishOlder();
+          await plugin.createDependencies!(ctx());
+
+          expect(sent.slice(-3)).toEqual([
+            ['createNodes', older],
+            ['createNodes', newer],
+            ['createDependencies', undefined],
+          ]);
+        }
+      );
+
+      it('replays the newer one again when the older one ran during its replay', async () => {
+        const newer = ['held'];
+        const { plugin, sent, release, finishOlder } = await waitForWorker(
+          true,
+          newer
+        );
+
+        await plugin.createNodes![1](newer, ctx());
+        const dependencies = plugin.createDependencies!(ctx());
+        await vi.waitFor(() => expect(sent).toHaveLength(1));
+        await finishOlder();
+        release();
+        await vi.waitFor(() => expect(sent).toHaveLength(3));
+        release();
+        await dependencies;
+
+        expect(sent).toEqual([
+          ['createNodes', newer],
+          ['createNodes', older],
+          ['createNodes', newer],
+          ['createDependencies', undefined],
+        ]);
+      });
+    });
+
+    it('does not store dependencies when a newer createNodes is answered from cache meanwhile', async () => {
+      vi.spyOn(CreateNodesCache.prototype, 'lookup').mockImplementation(
+        async function (this: CreateNodesCache, files) {
+          this.stamp = files[0];
+          return [];
+        }
+      );
+      mocks.depsLookup.mockResolvedValue(null);
+      mocks.depsStore.mockResolvedValue(true);
+      const plugin = await loadPlugin({ hasCreateDependencies: true });
+      holdCreateNodes(plugin);
+      await plugin.createNodes![1](['older/config.js'], ctx());
+      await plugin.createDependencies!(ctx());
+      expect(mocks.depsStore).toHaveBeenCalledTimes(1);
+
+      (plugin as any).workerRanUntraced = true;
+      const restart = vi
+        .spyOn(plugin as any, 'restartWorker')
+        .mockImplementation(async () => {
+          await plugin.createNodes![1](['newer/config.js'], ctx());
+        });
+      await plugin.createDependencies!(ctx());
+
+      expect(restart).toHaveBeenCalledTimes(1);
+      expect(mocks.depsStore).toHaveBeenCalledTimes(1);
+    });
+
+    it('reruns createNodes in a worker that replaced the one that ran it', async () => {
+      startWorker();
+      vi.spyOn(
+        IsolatedPlugin.prototype as any,
+        'sendLoadMessage'
+      ).mockResolvedValue({
+        name: 'test-plugin',
+        createNodesPattern: '**/config.js',
+        hasCreateDependencies: true,
+        envReads: noEnv,
+      });
+      const plugin = await IsolatedPlugin.load('test-plugin', '/root');
+      vi.spyOn(plugin as any, 'ensureAlive').mockResolvedValue(undefined);
+      const { sent } = holdCreateNodes(plugin);
+
+      await plugin.createNodes![1](['a/config.js'], ctx());
+      await (plugin as any).spawnAndConnect();
+      await plugin.createDependencies!(ctx());
+
+      expect(sent).toEqual([
+        ['createNodes', ['a/config.js']],
+        ['createNodes', ['a/config.js']],
+        ['createDependencies', undefined],
+      ]);
+    });
   });
 
   describe('a plugin set up without a worker that is then refused', () => {
@@ -790,6 +914,28 @@ describe('IsolatedPlugin caches', () => {
         ['a/config.js'],
         ctx
       );
+    });
+
+    it('gives createDependencies the newer state when an older createNodes runs here last', async () => {
+      const newer = ['newer/config.js'];
+      vi.spyOn(CreateNodesCache.prototype, 'lookup').mockImplementation(
+        async (files) => (files === newer ? [] : null)
+      );
+      let loaded: (plugin: any) => void;
+      const fallBack = vi.fn(() => new Promise<any>((r) => (loaded = r)));
+      const plugin = await loadRefused(fallBack);
+
+      const older = plugin.createNodes![1](['older/config.js'], { ...ctx });
+      await vi.waitFor(() => expect(fallBack).toHaveBeenCalled());
+      await plugin.createNodes![1](newer, { ...ctx });
+      loaded!(inProcess);
+      await older;
+      await plugin.createDependencies!(ctx);
+
+      expect(inProcess.createNodes[1].mock.calls.map(([f]) => f)).toEqual([
+        ['older/config.js'],
+        newer,
+      ]);
     });
 
     it('leaves a cached createNodes alone before a standalone hook', async () => {

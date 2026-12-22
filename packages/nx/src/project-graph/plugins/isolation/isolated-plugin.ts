@@ -176,9 +176,9 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   /** The daemon client env generation the worker's env matches. */
   private workerEnvGeneration = 0;
   /**
-   * The createNodes call that was answered from cache, or by a worker that is
-   * gone, so its state is not in the current worker, or in `inProcess`. A later
-   * hook that reads that state needs the call replayed first.
+   * The latest createNodes call, when its state is not in the current worker,
+   * or in `inProcess`: it was answered from cache or by a worker that is gone, or
+   * an older call ran after it. A hook that reads that state replays it first.
    */
   private createNodesToReplay: [string[], CreateNodesContext] | null = null;
   /** Answers the hooks once the plugin's worker was refused. */
@@ -661,10 +661,8 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       const readsCreateNodesState =
         (hook === 'createDependencies' && !loadResult.standaloneDependencies) ||
         (hook === 'createMetadata' && !loadResult.standaloneMetadata);
-      const toReplay = this.createNodesToReplay;
-      if (readsCreateNodesState && createNodes && toReplay) {
-        await createNodes(...toReplay);
-        this.createNodesReplayed(toReplay);
+      if (readsCreateNodesState && createNodes) {
+        await this.replayUntilCurrent((toReplay) => createNodes(...toReplay));
       }
       const run = (hook === 'createNodes' ? createNodes : plugin[hook]) as
         | ((...args: TArgs) => Promise<TReturn>)
@@ -673,7 +671,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
         return withdrawn();
       }
       if (hook === 'createNodes') {
-        this.createNodesToReplay = null;
+        this.createNodesRuns(args[1] as CreateNodesContext);
       }
       return run(...args);
     };
@@ -706,7 +704,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
           nodesCache,
           (trace) => {
             // Even if it fails: replaying a failed createNodes adds nothing.
-            this.createNodesToReplay = null;
+            this.createNodesRuns(ctx);
             return this.sendRequest('createNodes', {
               configFiles,
               context: ctx,
@@ -960,6 +958,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     // With no inputs to carry forward, the call must read everything, which
     // only a worker that has answered no other call does. Any call must run
     // alone, or it could use what another one loaded and not read it.
+    const latestCreateNodes = this.lastCreateNodesArgs;
     const traceable =
       !!store &&
       isReadTracingEnabled() &&
@@ -992,8 +991,12 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       }
       const ok = result as Extract<R, { success: true }>;
       const envHeld = this.envHeldSince(envGeneration);
-      // A call that started meanwhile can have replaced state this one used.
-      const overlapped = this.startedCalls !== startedCalls;
+      // A call that started meanwhile can have replaced state this one used. A
+      // createNodes answered from cache does so when a later hook replays it.
+      const overlapped =
+        this.startedCalls !== startedCalls ||
+        (hook !== 'createNodes' &&
+          this.lastCreateNodesArgs !== latestCreateNodes);
       if (!envHeld && store && readTrace) {
         logger.verbose(
           `[isolated-plugin] not caching ${hook} results for "${this.name}": the environment changed while it ran`
@@ -1058,10 +1061,24 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     }
   }
 
-  /** Leaves a createNodes call that was answered since then to be replayed. */
-  private createNodesReplayed(args: [string[], CreateNodesContext]): void {
-    if (this.createNodesToReplay === args) {
-      this.createNodesToReplay = null;
+  /** Notes that the createNodes call with `context` is about to run. */
+  private createNodesRuns(context: CreateNodesContext): void {
+    const latest = this.lastCreateNodesArgs;
+    // A copy, so a replay of the latest call already under way does not count.
+    this.createNodesToReplay =
+      latest && latest[1] !== context ? [...latest] : null;
+  }
+
+  /** Replays createNodes until the latest call is the last one that ran. */
+  private async replayUntilCurrent(
+    replay: (args: [string[], CreateNodesContext]) => Promise<unknown>
+  ): Promise<void> {
+    while (this.createNodesToReplay) {
+      const toReplay = this.createNodesToReplay;
+      await replay(toReplay);
+      if (this.createNodesToReplay === toReplay) {
+        this.createNodesToReplay = null;
+      }
     }
   }
 
@@ -1074,20 +1091,19 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     bypassPluginCaches: boolean;
   }): Promise<void> {
     // A worker that dropped createNodes answered it empty, leaving nothing to replay.
-    const toReplay = this.createNodesToReplay;
-    if (!toReplay || !this.workerHooks.has('createNodes')) {
+    if (!this.workerHooks.has('createNodes')) {
       return;
     }
-    const [configFiles, context] = toReplay;
-    const result = await this.sendRequest('createNodes', {
-      configFiles,
-      context,
-      ...trace,
+    await this.replayUntilCurrent(async ([configFiles, context]) => {
+      const result = await this.sendRequest('createNodes', {
+        configFiles,
+        context,
+        ...trace,
+      });
+      if (result.success === false) {
+        throw result.error;
+      }
     });
-    if (result.success === false) {
-      throw result.error;
-    }
-    this.createNodesReplayed(toReplay);
   }
 
   private generateTxId(type: string): string {
