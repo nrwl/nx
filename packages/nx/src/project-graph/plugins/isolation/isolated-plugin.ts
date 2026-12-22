@@ -177,7 +177,8 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   private workerEnvGeneration = 0;
   /**
    * The createNodes call that started last, whether or not a worker ran it.
-   * `failure` once it failed, saying whether a worker was still running then.
+   * `failure` once it failed. 'worker-stopped' means no worker was running by
+   * then, even when Nx shut down the worker of a released plugin.
    */
   private latestCreateNodes: {
     configFiles: string[];
