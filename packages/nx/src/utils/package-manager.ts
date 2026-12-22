@@ -273,7 +273,7 @@ const runCommands: Record<PackageManager, PackageManagerCommands['run']> = {
   yarn: (script, args) => `yarn ${script}${args ? ` ${args}` : ''}`,
   pnpm: (script, args) => `pnpm run ${script}${args ? ` ${args}` : ''}`,
   npm: (script, args) => `npm run ${script}${args ? ' -- ' + args : ''}`,
-  bun: (script, args) => `bun run ${script} -- ${args}`,
+  bun: (script, args) => `bun run ${script}${args ? ` -- ${args}` : ''}`,
 };
 
 export interface ScriptRunner {

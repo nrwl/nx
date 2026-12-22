@@ -1107,14 +1107,21 @@ describe('package-manager', () => {
       vi.restoreAllMocks();
     });
 
-    it.each(['npm', 'yarn', 'pnpm', 'bun'] as const)(
-      'should run a %s script the way getScriptRunner does',
-      (pm) => {
-        expect(getPackageManagerCommand(pm).run('build')).toBe(
-          getScriptRunner(pm).run('build')
-        );
-      }
-    );
+    it.each([
+      ['npm', 'npm run build'],
+      ['yarn', 'yarn build'],
+      ['pnpm', 'pnpm run build'],
+      ['bun', 'bun run build'],
+    ] as const)('should run a %s script without args', (pm, expected) => {
+      expect(getPackageManagerCommand(pm).run('build')).toBe(expected);
+      expect(getScriptRunner(pm).run('build')).toBe(expected);
+    });
+
+    it('should pass script args for bun', () => {
+      expect(getPackageManagerCommand('bun').run('build', '--watch')).toBe(
+        'bun run build -- --watch'
+      );
+    });
 
     it.each([
       ['6.35.1', 'pnpm run build -- --watch'],
