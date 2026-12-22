@@ -700,6 +700,16 @@ async fn a_worker_that_dies_while_it_is_written_to_says_how_it_exited() {
 }
 
 #[tokio::test]
+async fn a_worker_runs_in_a_session_of_its_own() {
+    let fake = Fake::new(loads(json!({ "createNodesPattern": "**/x" })));
+    let client = fake.client();
+    client.load().await.unwrap();
+
+    let pid = nix::unistd::Pid::from_raw(client.pid().unwrap() as i32);
+    assert_eq!(nix::unistd::getsid(Some(pid)), Ok(pid));
+}
+
+#[tokio::test]
 async fn forwards_the_workers_logs_and_output() {
     let fake = Fake::new(|request| {
         let mut out = vec![Out::Message(json!({
