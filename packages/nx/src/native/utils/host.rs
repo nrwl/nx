@@ -4,7 +4,15 @@
 
 #[cfg(target_arch = "wasm32")]
 use napi::bindgen_prelude::FnArgs;
+#[cfg(target_arch = "wasm32")]
+use nx_child_process::{Command, Output};
+#[cfg(target_arch = "wasm32")]
+use std::collections::HashMap;
+#[cfg(target_arch = "wasm32")]
+use std::io;
 use std::path::PathBuf;
+#[cfg(target_arch = "wasm32")]
+use std::sync::{Mutex, PoisonError, mpsc};
 
 #[cfg(target_arch = "wasm32")]
 static PROCESS_ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
@@ -21,6 +29,15 @@ type NodeFunction<Args, Return> = std::cell::OnceCell<(
     napi::sys::napi_env,
     std::mem::ManuallyDrop<napi::bindgen_prelude::FunctionRef<Args, Return>>,
 )>;
+/// `[file, args, shell, cwd, env]`
+#[cfg(target_arch = "wasm32")]
+type SpawnArgs = FnArgs<(
+    String,
+    Vec<String>,
+    bool,
+    Option<String>,
+    HashMap<String, String>,
+)>;
 #[cfg(target_arch = "wasm32")]
 type SpawnResult = (
     Option<String>,
@@ -33,8 +50,18 @@ thread_local! {
     /// Node's check for whether a pid is running.
     static IS_PROCESS_ALIVE: NodeFunction<u32, bool> = const { std::cell::OnceCell::new() };
     /// Node's `spawnSync`, returning `[error, code, stdout, stderr]`.
-    static SPAWN_SYNC: NodeFunction<FnArgs<(String, Vec<String>)>, SpawnResult> = const { std::cell::OnceCell::new() };
+    static SPAWN_SYNC: NodeFunction<SpawnArgs, SpawnResult> = const { std::cell::OnceCell::new() };
 }
+
+#[cfg(target_arch = "wasm32")]
+struct CommandRequest {
+    command: Command,
+    reply: mpsc::Sender<io::Result<Output>>,
+}
+
+/// Where other threads send their commands while the JS thread serves them
+#[cfg(target_arch = "wasm32")]
+static COMMAND_REQUESTS: Mutex<Option<mpsc::Sender<CommandRequest>>> = Mutex::new(None);
 
 #[cfg(target_arch = "wasm32")]
 #[napi(module_exports)]
@@ -68,12 +95,15 @@ fn read_host(env: &napi::Env) -> napi::Result<()> {
     IS_PROCESS_ALIVE.with(|cell| {
         let _ = cell.set((env.raw(), is_process_alive));
     });
-    let spawn_sync: Function<FnArgs<(String, Vec<String>)>, SpawnResult> = env.run_script(
-        r#"(file, args) => {
+    let spawn_sync: Function<SpawnArgs, SpawnResult> = env.run_script(
+        r#"(file, args, shell, cwd, env) => {
           try {
             const r = process.getBuiltinModule('child_process').spawnSync(file, args, {
               stdio: ['ignore', 'pipe', 'pipe'],
               windowsHide: true,
+              shell,
+              cwd: cwd ?? undefined,
+              env: { ...process.env, ...env },
             });
             if (r.error) throw r.error;
             return [null, r.status, r.stdout, r.stderr];
@@ -90,30 +120,102 @@ fn read_host(env: &napi::Env) -> napi::Result<()> {
     Ok(())
 }
 
+/// Runs `command` through Node on the JS thread: right here when this is that
+/// thread, else by asking it while it serves in [`serve_commands_while`].
 #[cfg(target_arch = "wasm32")]
-fn spawn_through_node(program: &str, args: &[String]) -> std::io::Result<nx_child_process::Output> {
-    use std::io::{Error, ErrorKind};
-    SPAWN_SYNC.with(|cell| {
-        let (env, spawn_sync) = cell.get().ok_or_else(|| {
-            Error::new(
-                ErrorKind::Unsupported,
-                "Only the JS thread that loaded the binding can start processes",
+fn spawn_through_node(command: &Command) -> io::Result<Output> {
+    if let Some(output) = spawn_sync_here(command) {
+        return output;
+    }
+    let requests = COMMAND_REQUESTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Only the JS thread can start processes, and it isn't serving other threads now",
             )
         })?;
-        let env = napi::Env::from_raw(*env);
-        let (error, code, stdout, stderr) = spawn_sync
-            .borrow_back(&env)
-            .and_then(|f| f.call((program.to_string(), args.to_vec()).into()))
-            .map_err(Error::other)?;
-        if let Some(error) = error {
-            return Err(Error::other(error));
-        }
-        Ok(nx_child_process::Output {
-            code,
-            stdout: stdout.map(Vec::from).unwrap_or_default(),
-            stderr: stderr.map(Vec::from).unwrap_or_default(),
+    let (reply, answer) = mpsc::channel();
+    let stopped = || io::Error::other("The JS thread stopped serving commands");
+    requests
+        .send(CommandRequest {
+            command: command.clone(),
+            reply,
         })
+        .map_err(|_| stopped())?;
+    drop(requests);
+    answer.recv().map_err(|_| stopped())?
+}
+
+/// `None` off the JS thread that loaded the binding
+#[cfg(target_arch = "wasm32")]
+fn spawn_sync_here(command: &Command) -> Option<io::Result<Output>> {
+    SPAWN_SYNC.with(|cell| {
+        let (env, spawn_sync) = cell.get()?;
+        let env = napi::Env::from_raw(*env);
+        let args = (
+            command.get_program().to_string(),
+            command.get_args().to_vec(),
+            command.is_shell(),
+            command
+                .get_current_dir()
+                .map(|dir| dir.to_string_lossy().into_owned()),
+            command.get_envs().iter().cloned().collect(),
+        );
+        let result = spawn_sync
+            .borrow_back(&env)
+            .and_then(|f| f.call(args.into()))
+            .map_err(io::Error::other);
+        Some(
+            result.and_then(|(error, code, stdout, stderr)| match error {
+                Some(error) => Err(io::Error::other(error)),
+                None => Ok(Output {
+                    code,
+                    stdout: stdout.map(Vec::from).unwrap_or_default(),
+                    stderr: stderr.map(Vec::from).unwrap_or_default(),
+                }),
+            }),
+        )
     })
+}
+
+/// Runs `work` in the thread pool while this thread, the JS thread, runs the
+/// commands the pool asks for. The pool can't call Node itself, and a queued
+/// call would wait for the event loop, which can't run until this napi call returns.
+#[cfg(target_arch = "wasm32")]
+pub fn serve_commands_while<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+    struct StopServing;
+    impl Drop for StopServing {
+        fn drop(&mut self) {
+            COMMAND_REQUESTS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+        }
+    }
+    let (sender, requests) = mpsc::channel::<CommandRequest>();
+    *COMMAND_REQUESTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(sender);
+    let mut result = None;
+    rayon::in_place_scope(|scope| {
+        scope.spawn(|_| {
+            let _stop = StopServing;
+            result = Some(work());
+        });
+        // Ends once `work` is done and no thread still holds a sender.
+        for request in requests {
+            let output = spawn_sync_here(&request.command).unwrap_or_else(|| {
+                Err(io::Error::other(
+                    "Commands can only be served on the JS thread",
+                ))
+            });
+            let _ = request.reply.send(output);
+        }
+    });
+    result.expect("in_place_scope waits for the work")
 }
 
 /// This process's id. On WASM, the pid Node reported, or else a random id that

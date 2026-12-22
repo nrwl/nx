@@ -1,10 +1,7 @@
 use crate::native::hasher::hash;
-use crate::native::utils::command::create_shell_command;
 use dashmap::DashMap;
+use nx_child_process::Command;
 use std::collections::HashMap;
-#[cfg(target_os = "windows")]
-use std::os::windows::process::CommandExt;
-use std::process::Command;
 use tracing::trace;
 
 pub fn hash_runtime(
@@ -19,10 +16,7 @@ pub fn hash_runtime(
         return Ok(cache_results.clone());
     }
 
-    let mut command_builder = create_shell_command();
-
-    append_shell_command(&mut command_builder, command);
-
+    let mut command_builder = Command::shell(command);
     command_builder.current_dir(workspace_root);
     env.iter().for_each(|(key, value)| {
         command_builder.env(key, value);
@@ -40,24 +34,6 @@ pub fn hash_runtime(
     cache.insert(cache_key, hash_result.clone());
 
     Ok(hash_result)
-}
-
-// Rust escapes inner quotes as \" when it quotes an argument, and `cmd /C`
-// keeps that escape, so any quoted token inside the command reaches its
-// program mangled. Hand cmd the raw line wrapped in one outer quote pair
-// instead, which it strips as documented for /C.
-#[cfg(target_os = "windows")]
-fn append_shell_command(command_builder: &mut Command, command: &str) {
-    if command.contains('"') {
-        command_builder.raw_arg(format!("\"{command}\""));
-    } else {
-        command_builder.arg(command);
-    }
-}
-
-#[cfg(not(target_os = "windows"))]
-fn append_shell_command(command_builder: &mut Command, command: &str) {
-    command_builder.arg(command);
 }
 
 fn runtime_cache_key(command: &str, env: &HashMap<String, String>) -> String {

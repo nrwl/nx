@@ -84,6 +84,41 @@ writeFileSync('dist/' + project + '/out.txt', project);`
     checkFilesExist('dist/a/out.txt', 'dist/b/out.txt');
   });
 
+  it('should hash runtime inputs', () => {
+    updateFile(
+      'tools/runtime.js',
+      `process.stdout.write(require('fs').readFileSync('runtime.txt', 'utf8'));`
+    );
+    updateFile(
+      'tools/count-run.js',
+      `require('fs').appendFileSync('runtime-runs.log', 'run\\n');`
+    );
+    updateFile(
+      'libs/runtime/project.json',
+      JSON.stringify({
+        name: 'runtime',
+        targets: {
+          build: {
+            command: 'node tools/count-run.js',
+            cache: true,
+            inputs: [{ runtime: 'node tools/runtime.js' }],
+          },
+        },
+      })
+    );
+    const runtimeRuns = () =>
+      readFile('runtime-runs.log').split('\n').filter(Boolean).length;
+
+    updateFile('runtime.txt', 'one');
+    runOnWasm('build runtime');
+    runOnWasm('build runtime');
+    expect(runtimeRuns()).toBe(1);
+
+    updateFile('runtime.txt', 'two');
+    runOnWasm('build runtime');
+    expect(runtimeRuns()).toBe(2);
+  });
+
   describe('with a database lock in the way', () => {
     let lock: string;
 
