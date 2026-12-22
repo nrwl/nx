@@ -62,6 +62,13 @@ describe('waitForNuxtDevServer', () => {
 
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'nx-nuxt-ready-'));
+    // @nuxt/kit loads @nuxt/schema through the project's nuxt, which these fixtures fake
+    mkdirSync(join(dir, 'node_modules/@nuxt'), { recursive: true });
+    symlinkSync(
+      dirname(require.resolve('@nuxt/schema/package.json')),
+      join(dir, 'node_modules/@nuxt/schema'),
+      'junction'
+    );
     listeners = [];
     vi.mocked(waitUntilServing).mockClear();
     port = await getFreePort();
