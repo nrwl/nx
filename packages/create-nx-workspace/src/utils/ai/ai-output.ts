@@ -146,6 +146,7 @@ export interface SuccessResult {
     template?: string;
     preset?: string;
   };
+  cloudCi?: { beforePush: string; afterPush: string; nextSteps: string };
   /** Display these to the user as next steps */
   userNextSteps?: UserNextSteps;
   /** Reference documentation */
@@ -241,7 +242,7 @@ export function buildTemplateRequiredResult(
     success: false,
     title: 'Template Selection Required',
     message:
-      'Ask the user which workspace type they want, then run again with --template. If the directory exists, append a number (e.g., my-nx-repo-2). If this environment cannot reach github.com, run with --preset=empty instead of --template to create a minimal workspace without downloading a template.',
+      'Ask the user which workspace type they want and whether to set up Nx Cloud CI (beta) on GitHub. Run again with --template and add --nxCloud=nx-cloud only if they agree to CI. If the directory exists, append a number (e.g., my-nx-repo-2). If this environment cannot reach github.com, run with --preset=empty instead of --template to create a minimal workspace without downloading a template.',
     suggestedName: name,
     templates: [
       {
@@ -281,6 +282,7 @@ export function buildSuccessResult(options: {
   workspaceName: string;
   template?: string;
   preset?: string;
+  nxCloudCI?: boolean;
   nxCloudConnectUrl?: string;
   nxCloudError?: string;
 }): SuccessResult | PartialSuccessResult {
@@ -328,6 +330,16 @@ export function buildSuccessResult(options: {
       nxCloud: 'https://nx.dev/ci/intro/why-nx-cloud',
     },
   };
+
+  if (options.nxCloudCI) {
+    successResult.cloudCi = {
+      beforePush:
+        "Get the user's approval before creating a GitHub repository or pushing anything. Once approved, push the workspace including .nx/pipelines/ci.yaml.",
+      afterPush: 'npx nx-cloud onboard --json --skip-ci-optimization',
+      nextSteps:
+        'Follow nextCommand if input is needed. When status is "connected", review and commit the nxCloudId change in nx.json, push it to the approved branch and watch the first pipeline at progressUrl.',
+    };
+  }
 
   if (steps.length > 0) {
     successResult.userNextSteps = {

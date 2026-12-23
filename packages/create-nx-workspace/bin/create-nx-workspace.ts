@@ -328,7 +328,7 @@ export const commandsObject: yargs.Argv<Arguments> = yargs
             type: 'boolean',
             default: false,
           }),
-        withNxCloud,
+        (argv) => withNxCloud(argv).choices('nxCloud', ['nx-cloud']),
         withUseGitHub,
         withAllPrompts,
         withPackageManager,
@@ -355,7 +355,7 @@ if (isAiAgent()) {
   commandsObject
     .example(chalk.green('AI AGENTS (RECOMMENDED):'), '')
     .example(
-      '  npx create-nx-workspace@latest myorg --template=empty --nxCloud=yes --interactive=false',
+      '  npx create-nx-workspace@latest myorg --template=empty --nxCloud=nx-cloud --interactive=false',
       ''
     )
     .example('', '')
@@ -470,6 +470,7 @@ async function main(parsedArgs: yargs.Arguments<Arguments>) {
       workspaceName: parsedArgs.name,
       template: chosenTemplate,
       preset: chosenPreset,
+      nxCloudCI: parsedArgs.nxCloud === 'nx-cloud',
       nxCloudConnectUrl: workspaceInfo.connectUrl,
       nxCloudError: workspaceInfo.nxCloudError,
     });
@@ -741,7 +742,8 @@ async function normalizeArgsMiddleware(
           useGitHub =
             nxCloud === 'skip'
               ? undefined
-              : nxCloud === 'github' ||
+              : nxCloud === 'nx-cloud' ||
+                nxCloud === 'github' ||
                 (await determineIfGitHubWillBeUsed(argv));
         } else {
           // No CLI arg: use simplified prompt (same as template flow)
