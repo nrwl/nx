@@ -41,6 +41,54 @@ describe('hydrateFileMap', () => {
 });
 
 describe('buildProjectGraphUsingProjectFileMap', () => {
+  it('gives a plugin the same files however late it reads them', async () => {
+    const projects: Record<string, ProjectConfiguration> = {
+      a: { name: 'a', root: 'a' },
+      b: { name: 'b', root: 'b' },
+    };
+    let seen: unknown;
+    const plugins = [
+      new LoadedNxPlugin(
+        {
+          name: 'fast',
+          createDependencies: () => [
+            { source: 'a', target: 'b', type: 'static', sourceFile: 'a/x.ts' },
+          ],
+        },
+        'fast'
+      ),
+      new LoadedNxPlugin(
+        {
+          name: 'slow',
+          createDependencies: async (_, { fileMap }) => {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            seen = structuredClone(fileMap.projectFileMap);
+            return [];
+          },
+        },
+        'slow'
+      ),
+    ];
+
+    const { projectGraph } = await buildProjectGraphUsingProjectFileMap(
+      projects,
+      {},
+      {
+        nonProjectFiles: [],
+        projectFileMap: { a: [{ file: 'a/x.ts', hash: 'x' }], b: [] },
+      },
+      {} as NxWorkspaceFilesExternals,
+      null,
+      plugins,
+      {}
+    );
+
+    expect(seen).toEqual({ a: [{ file: 'a/x.ts', hash: 'x' }], b: [] });
+    expect(projectGraph.dependencies.a).toEqual([
+      { source: 'a', target: 'b', type: 'static' },
+    ]);
+  });
+
   it('recomputes cached dependencies when a catalog value changes', async () => {
     const tempFs = new TempFs('build-project-graph-catalogs');
     try {
