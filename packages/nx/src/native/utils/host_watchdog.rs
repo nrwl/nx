@@ -239,20 +239,28 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn sees_a_zombie_host_exit_on_linux() {
+        if matches!(
+            pidfd::open(std::process::id() as i32),
+            pidfd::Host::Unwatchable
+        ) {
+            eprintln!("skipped: pidfd_open is unavailable here");
+            return;
+        }
         let mut host = start_host();
         let wait = wait_for_exit(host.id()).unwrap();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let _ = tx.send(wait());
         });
-        // Killed but not reaped until the end of the test.
+        // Killed but not reaped until the wait has answered.
         nix::sys::signal::kill(
             nix::unistd::Pid::from_raw(host.id() as i32),
             nix::sys::signal::Signal::SIGKILL,
         )
         .unwrap();
 
-        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).ok(), Some(true));
+        let seen = rx.recv_timeout(Duration::from_secs(5)).ok();
         host.wait().unwrap();
+        assert_eq!(seen, Some(true));
     }
 }

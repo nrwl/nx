@@ -281,7 +281,11 @@ describe('IsolatedPlugin', () => {
         .spyOn(console, 'error')
         .mockImplementation(() => {});
 
-      plugin.handleFramingFailure(socket, new Error('stream is out of sync'));
+      plugin.handleFramingFailure(
+        socket,
+        new Error('stream is out of sync'),
+        plugin.worker
+      );
 
       expect(socket.destroy).toHaveBeenCalled();
       expect(consoleError).toHaveBeenCalledWith(
@@ -297,7 +301,11 @@ describe('IsolatedPlugin', () => {
         .spyOn(console, 'error')
         .mockImplementation(() => {});
 
-      plugin.handleFramingFailure(socket, new Error('stream is out of sync'));
+      plugin.handleFramingFailure(
+        socket,
+        new Error('stream is out of sync'),
+        plugin.worker
+      );
 
       expect(errors.map((error) => error.message)).toEqual([
         'Plugin worker "test-plugin" sent a message the host could not read, so its connection was dropped. stream is out of sync',
