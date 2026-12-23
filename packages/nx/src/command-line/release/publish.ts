@@ -37,7 +37,6 @@ import {
 } from './config/config';
 import { deepMergeJson } from './config/deep-merge-json';
 import type { ReleaseGroupWithName } from './config/filter-release-groups';
-import { getReleaseGroupFilteredProjects } from './utils/shared';
 import { printConfigAndExit } from './utils/print-config';
 import { createReleaseGraph, type ReleaseGraph } from './utils/release-graph';
 
@@ -197,19 +196,16 @@ function getProjectsToPublish(
   const projectNames =
     isFilteredByProjects ||
     (isAddedForDependents && releaseGroup.projectsRelationship !== 'fixed')
-      ? Array.from(
-          getReleaseGroupFilteredProjects(
-            releaseGraph.releaseGroupToFilteredProjects,
-            releaseGroup
-          )
+      ? releaseGroup.projects.filter((projectName) =>
+          releaseGraph.isProjectToProcess(projectName)
         )
       : releaseGroup.projects;
-  if (!isAddedForDependents) {
-    return projectNames;
-  }
-  // The user did not select this group, so private dependents in it are expected, not a misconfiguration
-  return projectNames.filter((projectName) =>
-    projectHasTarget(projectGraph.nodes[projectName], 'nx-release-publish')
+  // The user did not select the dependents, so private ones are expected, not a misconfiguration
+  const selectedProjects = releaseGraph.getOriginallyFilteredProjects();
+  return projectNames.filter(
+    (projectName) =>
+      selectedProjects.has(projectName) ||
+      projectHasTarget(projectGraph.nodes[projectName], 'nx-release-publish')
   );
 }
 
