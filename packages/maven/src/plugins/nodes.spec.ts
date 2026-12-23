@@ -1,6 +1,6 @@
 import type { Mock } from 'vitest';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
-import { resetWorkspaceContext } from '@nx/devkit/internal';
+import { PluginCache, resetWorkspaceContext } from '@nx/devkit/internal';
 import { runMavenAnalysis } from './maven-analyzer';
 import { createNodes } from './nodes';
 
@@ -43,6 +43,7 @@ describe('@nx/maven createNodes', () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.restoreAllMocks();
     tempFs.cleanup();
   });
 
@@ -82,6 +83,19 @@ describe('@nx/maven createNodes', () => {
     await run();
 
     expect(runMavenAnalysis).toHaveBeenCalledTimes(2);
+  });
+
+  it('should not cache the workspace path', async () => {
+    (runMavenAnalysis as Mock).mockResolvedValue({
+      createNodesResults: [],
+      createDependenciesResults: [],
+      workspaceRoot: tempFs.tempDir,
+    });
+    const set = vi.spyOn(PluginCache.prototype, 'set');
+    await run();
+
+    expect(set).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(set.mock.calls[0])).not.toContain(tempFs.tempDir);
   });
 
   it('should reuse an earlier analysis after switching back', async () => {

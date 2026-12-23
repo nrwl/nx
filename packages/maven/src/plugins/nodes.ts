@@ -81,7 +81,7 @@ export const createNodes: CreateNodes<MavenPluginOptions> = [
           throw e;
         }
         // Cache the results with the hash
-        mavenCache.set(hash, mavenData);
+        mavenCache.set(hash, { ...mavenData, workspaceRoot: undefined });
       }
 
       // Store in module-level variable for createDependencies to use
