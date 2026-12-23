@@ -167,18 +167,25 @@ async function hashTasksUpfrontInRustThroughDaemon(
   const tasks = subset ?? Object.values(taskGraph.tasks);
   const projects =
     readProjectsConfigurationFromProjectGraph(projectGraph).projects;
+  // TODO(v25): remove custom hasher support (NXC-5052).
+  const customHasherTaskIds = tasks
+    .filter((task) => getCustomHasher(task, projects))
+    .map((task) => task.id);
+  const nativeGraph = nativeTaskGraphWithoutOverrides(taskGraph);
+  // Last, for `prepareProjectGraphForRust` to finish while the rest is made
+  const planner = new HashPlanner(
+    nxJson,
+    transformProjectGraphForRust(projectGraph)
+  );
   let upfront: UpfrontHashes;
   try {
     upfront = await hashTasksUpfrontThroughDaemon(
       client,
-      new HashPlanner(nxJson, transformProjectGraphForRust(projectGraph)),
-      nativeTaskGraphWithoutOverrides(taskGraph),
+      planner,
+      nativeGraph,
       {
         taskIds: subset?.map((task) => task.id),
-        // TODO(v25): remove custom hasher support (NXC-5052).
-        customHasherTaskIds: tasks
-          .filter((task) => getCustomHasher(task, projects))
-          .map((task) => task.id),
+        customHasherTaskIds,
         env: process.env as Record<string, string>,
         cwd: process.cwd(),
         workspaceRoot,

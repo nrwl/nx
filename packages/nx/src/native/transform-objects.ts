@@ -38,13 +38,16 @@ export function adoptDaemonProjectGraph(
   fromDaemon.set(graph, handle);
 }
 
+const preparing = new WeakSet<ProjectGraph>();
+
 /**
  * Starts building the daemon's graph in Rust off the JS thread, so a later
  * `transformProjectGraphForRust` finds it built.
  */
 export function prepareProjectGraphForRust(graph: ProjectGraph): void {
   const handle = fromDaemon.get(graph);
-  if (handle && !transferred.has(graph)) {
+  if (handle && !transferred.has(graph) && !preparing.has(graph)) {
+    preparing.add(graph);
     prepareProjectGraphForHashing(handle, executorProjects(graph));
   }
 }
