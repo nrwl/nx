@@ -68,6 +68,8 @@ const EXCLUSIONS: &[&str] = &[
     // replaces it, so reflecting a client's value would only contradict that
     // record. Pinned at spawn instead.
     "NX_NATIVE_EXPERIMENT",
+    // Picks the Node that runs the CLI. Daemon clients pass the daemon theirs.
+    "NX_NODE_BIN",
     // Nx UI/logging vars (don't affect graph structure)
     "NX_TUI",
     "NX_TUI_AUTO_EXIT",

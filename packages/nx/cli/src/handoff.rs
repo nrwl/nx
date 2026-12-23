@@ -1,4 +1,4 @@
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::Path;
 use std::process::Command;
@@ -18,31 +18,38 @@ pub fn run(args: Vec<OsString>) -> String {
         Err(missing) => return missing.to_string(),
     };
 
-    let error = become_node(&bin, args);
-    if error.kind() == io::ErrorKind::NotFound {
-        "This command needs Node.js, and no `node` was found on the PATH.".to_string()
-    } else {
-        format!("Could not start Node.js: {error}")
+    let configured = std::env::var_os("NX_NODE_BIN").filter(|node| !node.is_empty());
+    let node = configured.as_deref().unwrap_or("node".as_ref());
+    let error = become_node(node, &bin, args);
+    match configured {
+        Some(node) => format!(
+            "Could not start \"{}\", which NX_NODE_BIN names: {error}",
+            node.display()
+        ),
+        None if error.kind() == io::ErrorKind::NotFound => {
+            "This command needs Node.js, and no `node` was found on the PATH. Set NX_NODE_BIN to use one from elsewhere.".to_string()
+        }
+        None => format!("Could not start Node.js: {error}"),
     }
 }
 
 /// Node replaces this process, so its exit code and signals need no forwarding.
 #[cfg(unix)]
-fn become_node(bin: &Path, args: Vec<OsString>) -> io::Error {
+fn become_node(node: &OsStr, bin: &Path, args: Vec<OsString>) -> io::Error {
     use std::os::unix::process::CommandExt;
 
-    Command::new("node").arg(bin).args(args).exec()
+    Command::new(node).arg(bin).args(args).exec()
 }
 
 #[cfg(windows)]
-fn become_node(bin: &Path, args: Vec<OsString>) -> io::Error {
+fn become_node(node: &OsStr, bin: &Path, args: Vec<OsString>) -> io::Error {
     use winapi::um::consoleapi::SetConsoleCtrlHandler;
 
     // The console sends Ctrl+C to node as well, which decides when to exit. A
     // null handler would be inherited by node and make it ignore Ctrl+C.
     unsafe { SetConsoleCtrlHandler(Some(ignore_ctrl_c), 1) };
 
-    let mut child = match Command::new("node").arg(bin).args(args).spawn() {
+    let mut child = match Command::new(node).arg(bin).args(args).spawn() {
         Ok(child) => child,
         Err(e) => return e,
     };

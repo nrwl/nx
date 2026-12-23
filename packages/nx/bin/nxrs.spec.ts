@@ -47,7 +47,8 @@ describe.skipIf(process.platform === 'win32').each([
   function nxrs(
     args: string[] = [],
     onOutput?: (pid: number) => void,
-    preload?: string
+    preload?: string,
+    nodeBin = ''
   ) {
     const child = spawn(
       process.execPath,
@@ -66,6 +67,7 @@ describe.skipIf(process.platform === 'win32').each([
         env: {
           ...process.env,
           NX_NATIVE_EXPERIMENT: 'false',
+          NX_NODE_BIN: nodeBin,
           NAPI_RS_NATIVE_LIBRARY_PATH: join(packageDirectory, binding),
           NX_NATIVE_FILE_CACHE_DIRECTORY: join(packageDirectory, 'cache'),
           TS_NODE_SKIP_PROJECT: 'true',
@@ -98,6 +100,15 @@ describe.skipIf(process.platform === 'win32').each([
     const { code, text } = await nxrs(['show', 'a b']);
     expect(text.trim()).toBe(`${join(packageDirectory, 'nx')}|true|2|a b`);
     expect(code).toBe(7);
+  });
+
+  it.each([
+    { from: 'its own Node', nodeBin: '', expected: process.execPath },
+    { from: 'the one the user set', nodeBin: '/my/node', expected: '/my/node' },
+  ])('hands the binary $from', async ({ nodeBin, expected }) => {
+    addBinary('echo "$NX_NODE_BIN"');
+    const { text } = await nxrs([], undefined, undefined, nodeBin);
+    expect(text.trim()).toBe(expected);
   });
 
   it('passes SIGTERM to the binary and ends with it', async () => {

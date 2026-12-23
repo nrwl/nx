@@ -18,6 +18,7 @@ fn nx(cwd: &Path) -> Command {
     command
         .current_dir(cwd)
         .env_remove("NX_WORKSPACE_ROOT_PATH")
+        .env_remove("NX_NODE_BIN")
         .env_remove("NODE_OPTIONS");
     command
 }
@@ -63,6 +64,46 @@ fn says_when_node_is_missing() {
 
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("needs Node.js"));
+}
+
+#[cfg(unix)]
+#[test]
+fn runs_the_node_that_nx_node_bin_names() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let ws = workspace("console.log('from the PATH')");
+    let node = ws.path().join("my-node");
+    fs::write(&node, "#!/bin/sh\necho \"my-node $2\"\n").unwrap();
+    fs::set_permissions(&node, fs::Permissions::from_mode(0o755)).unwrap();
+
+    for (value, expected) in [
+        (node.as_os_str(), "my-node show"),
+        ("".as_ref(), "from the PATH"),
+    ] {
+        let output = nx(ws.path())
+            .arg("show")
+            .env("NX_NODE_BIN", value)
+            .output()
+            .unwrap();
+        assert_eq!(stdout(&output).trim(), expected);
+    }
+}
+
+#[test]
+fn names_nx_node_bin_when_it_cannot_start() {
+    let ws = workspace("");
+
+    let output = nx(ws.path())
+        .env("NX_NODE_BIN", ws.path().join("missing"))
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("missing\", which NX_NODE_BIN names"),
+        "{stderr}"
+    );
 }
 
 #[cfg(unix)]
