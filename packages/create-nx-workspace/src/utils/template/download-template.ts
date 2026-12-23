@@ -1,6 +1,13 @@
-import { createWriteStream, existsSync, mkdirSync, rmSync } from 'node:fs';
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { Readable } from 'node:stream';
+import { text } from 'node:stream/consumers';
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import { pipeline } from 'node:stream/promises';
 import { createGunzip } from 'node:zlib';
@@ -20,10 +27,12 @@ const DEFAULT_BRANCHES = ['main', 'master'];
  *
  * @param template GitHub repo slug, e.g. `nrwl/react-template`.
  * @param directory Absolute path to extract into.
+ * @param skipTemplateCI Omit the starter's GitHub and CI monitor setup.
  */
 export async function downloadTemplate(
   template: string,
-  directory: string
+  directory: string,
+  skipTemplateCI = false
 ): Promise<void> {
   let body: ReadableStream<Uint8Array> | undefined;
   const attempts: string[] = [];
@@ -67,7 +76,7 @@ export async function downloadTemplate(
   mkdirSync(directory, { recursive: true });
 
   try {
-    await extractTarball(body, directory);
+    await extractTarball(body, directory, skipTemplateCI);
   } catch (e) {
     if (!dirPreexisted) {
       rmSync(directory, { recursive: true, force: true });
@@ -82,7 +91,8 @@ export async function downloadTemplate(
 
 async function extractTarball(
   body: ReadableStream<Uint8Array>,
-  directory: string
+  directory: string,
+  skipTemplateCI: boolean
 ): Promise<void> {
   const extract = tar.extract();
 
@@ -98,11 +108,14 @@ async function extractTarball(
       // Strip that first segment so files land directly in `directory`.
       const relativePath = header.name.split('/').slice(1).join('/');
 
-      // Top-level dir entry or unsupported type (symlink, pax header).
-      if (
-        !relativePath ||
-        (header.type !== 'file' && header.type !== 'directory')
-      ) {
+      // Create parents only for files we keep. An archive directory entry
+      // otherwise leaves an empty .github/workflows even without a workflow.
+      if (!relativePath || header.type !== 'file') {
+        return skip();
+      }
+
+      // Filter the archive, never remove files from an existing checkout.
+      if (skipTemplateCI && isTemplateCIFile(relativePath)) {
         return skip();
       }
 
@@ -115,12 +128,17 @@ async function extractTarball(
         return skip();
       }
 
-      if (header.type === 'directory') {
-        mkdirSync(destPath, { recursive: true });
-        return skip();
-      }
-
       mkdirSync(dirname(destPath), { recursive: true });
+      const edit = skipTemplateCI && templateCIEdits.get(relativePath);
+      if (edit) {
+        text(stream)
+          .then((content) => {
+            writeFileSync(destPath, edit(content), { mode: header.mode });
+            next();
+          })
+          .catch((error) => extract.destroy(error));
+        return;
+      }
       const writeStream = createWriteStream(destPath, { mode: header.mode });
       // Surface a write failure to the pipeline below so it rejects and tears
       // down every stream.
@@ -145,3 +163,42 @@ async function extractTarball(
     extract
   );
 }
+
+function isTemplateCIFile(path: string): boolean {
+  return (
+    path.startsWith('.github/') ||
+    /^\.[^/]+\/(agents\/ci-monitor-subagent\.|commands\/monitor-ci\.|skills\/monitor-ci\/)/.test(
+      path
+    )
+  );
+}
+
+// These starter files also contain non-CI settings and instructions.
+const templateCIEdits = new Map<string, (content: string) => string>([
+  [
+    '.codex/config.toml',
+    (content) =>
+      content.replace(
+        /^\[agents\.ci-monitor-subagent\]\r?\n(?:[^\[\r\n].*(?:\r?\n|$))*/m,
+        ''
+      ),
+  ],
+  [
+    'README.md',
+    (content) =>
+      content
+        .replace(/^## Nx Cloud\r?\n[\s\S]*?(?=^## )/m, '')
+        .replace(
+          /^### [^\n]*Self-Healing CI\r?\n[\s\S]*?(?=^##[# ]|^---)/m,
+          ''
+        ),
+  ],
+  [
+    'apps/shop-e2e/playwright.config.ts',
+    (content) =>
+      content.replace(
+        'update `.github/workflows/ci.yml`',
+        'update your CI workflow'
+      ),
+  ],
+]);

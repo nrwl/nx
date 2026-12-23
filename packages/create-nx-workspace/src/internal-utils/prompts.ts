@@ -42,8 +42,8 @@ export async function determineNxCloud(
 
 export async function determineNxCloudV2(
   parsedArgs: yargs.Arguments<{ nxCloud?: string; interactive?: boolean }>
-): Promise<'yes' | 'skip'> {
-  // Provided via flag
+): Promise<NxCloud> {
+  // Keep explicit flags on the existing connection flow, including in CI.
   if (parsedArgs.nxCloud) {
     return parsedArgs.nxCloud === 'skip' ? 'skip' : 'yes';
   }
@@ -53,8 +53,7 @@ export async function determineNxCloudV2(
     return 'skip';
   }
 
-  const result = await nxCloudPrompt('setupNxCloudV2');
-  return result === 'skip' ? 'skip' : 'yes';
+  return nxCloudPrompt('setupNxCloudV2');
 }
 
 export async function determineIfGitHubWillBeUsed(

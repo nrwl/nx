@@ -392,7 +392,7 @@ process.on('SIGINT', async () => {
     },
   });
 
-  const { directory, connectUrl } = getInterruptedWorkspaceState();
+  const { directory, connectUrl, nxCloudCI } = getInterruptedWorkspaceState();
 
   if (directory) {
     const path = require('path');
@@ -409,9 +409,11 @@ process.on('SIGINT', async () => {
         '',
         'To complete the setup:',
         `  1. Ensure your repo is pushed (e.g. ${githubUrl})`,
-        connectUrl
-          ? `  2. Connect to Nx Cloud: ${connectUrl}`
-          : '  2. Connect to Nx Cloud: Run "nx connect"',
+        nxCloudCI
+          ? '  2. Run "npx nx-cloud onboard --skip-ci-optimization" inside the workspace, then commit and push nx.json'
+          : connectUrl
+            ? `  2. Connect to Nx Cloud: ${connectUrl}`
+            : '  2. Connect to Nx Cloud: Run "nx connect"',
       ],
     });
   }
