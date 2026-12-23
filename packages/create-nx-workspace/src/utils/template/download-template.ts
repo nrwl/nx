@@ -23,7 +23,8 @@ const DEFAULT_BRANCHES = ['main', 'master'];
  */
 export async function downloadTemplate(
   template: string,
-  directory: string
+  directory: string,
+  skipGitHubWorkflow = false
 ): Promise<void> {
   let body: ReadableStream<Uint8Array> | undefined;
   const attempts: string[] = [];
@@ -67,7 +68,7 @@ export async function downloadTemplate(
   mkdirSync(directory, { recursive: true });
 
   try {
-    await extractTarball(body, directory);
+    await extractTarball(body, directory, skipGitHubWorkflow);
   } catch (e) {
     if (!dirPreexisted) {
       rmSync(directory, { recursive: true, force: true });
@@ -82,7 +83,8 @@ export async function downloadTemplate(
 
 async function extractTarball(
   body: ReadableStream<Uint8Array>,
-  directory: string
+  directory: string,
+  skipGitHubWorkflow: boolean
 ): Promise<void> {
   const extract = tar.extract();
 
@@ -101,6 +103,7 @@ async function extractTarball(
       // Top-level dir entry or unsupported type (symlink, pax header).
       if (
         !relativePath ||
+        (skipGitHubWorkflow && relativePath === '.github/workflows/ci.yml') ||
         (header.type !== 'file' && header.type !== 'directory')
       ) {
         return skip();

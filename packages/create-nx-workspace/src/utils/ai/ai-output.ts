@@ -148,6 +148,11 @@ export interface SuccessResult {
   };
   /** Display these to the user as next steps */
   userNextSteps?: UserNextSteps;
+  cloudCi?: {
+    status: 'github_repo_required';
+    instructions: string;
+    afterPush: string;
+  };
   /** Reference documentation */
   docs: {
     gettingStarted: string;
@@ -241,7 +246,7 @@ export function buildTemplateRequiredResult(
     success: false,
     title: 'Template Selection Required',
     message:
-      'Ask the user which workspace type they want, then run again with --template. If the directory exists, append a number (e.g., my-nx-repo-2). If this environment cannot reach github.com, run with --preset=empty instead of --template to create a minimal workspace without downloading a template.',
+      'Ask the user which workspace type they want, and whether to set up Nx Cloud CI (beta, GitHub.com only). Run again with --template and add --nxCloud=nx-cloud-ci if requested. If the directory exists, append a number (e.g., my-nx-repo-2). If this environment cannot reach github.com, run with --preset=empty instead of --template to create a minimal workspace without downloading a template.',
     suggestedName: name,
     templates: [
       {
@@ -281,6 +286,7 @@ export function buildSuccessResult(options: {
   workspaceName: string;
   template?: string;
   preset?: string;
+  cloudCi?: boolean;
   nxCloudConnectUrl?: string;
   nxCloudError?: string;
 }): SuccessResult | PartialSuccessResult {
@@ -328,6 +334,15 @@ export function buildSuccessResult(options: {
       nxCloud: 'https://nx.dev/ci/intro/why-nx-cloud',
     },
   };
+
+  if (options.cloudCi) {
+    successResult.cloudCi = {
+      status: 'github_repo_required',
+      instructions:
+        'Get explicit user approval before creating a repository or pushing anything. If approved, push the initial commit to GitHub.com with origin configured. Run afterPush in the workspace and follow each nextCommand. Review the pipeline and nx.json, open a pull request and watch CI. Leave merging to the user.',
+      afterPush: 'npx nx-cloud onboard --json',
+    };
+  }
 
   if (steps.length > 0) {
     successResult.userNextSteps = {

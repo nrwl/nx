@@ -4,6 +4,8 @@ import { createEmptyWorkspace } from './create-empty-workspace';
 import { createPreset } from './create-preset';
 import { createSandbox } from './create-sandbox';
 import { CreateWorkspaceOptions } from './create-workspace-options';
+import { writeCloudPipeline, onboardCloudCi } from './utils/ci/cloud-ci';
+import { isCI } from './utils/ci/is-ci';
 import { setupCI } from './utils/ci/setup-ci';
 import { mapErrorToBodyLines, CnwError } from './utils/error-utils';
 import {
@@ -49,12 +51,18 @@ import { confirmThirdPartyPreset } from './internal-utils/prompts';
 // State for SIGINT handler - only set after workspace is fully installed
 let workspaceDirectory: string | undefined;
 let cloudConnectUrl: string | undefined;
+let cloudCiRequested = false;
 
 export function getInterruptedWorkspaceState(): {
   directory: string | undefined;
   connectUrl: string | undefined;
+  cloudCiRequested: boolean;
 } {
-  return { directory: workspaceDirectory, connectUrl: cloudConnectUrl };
+  return {
+    directory: workspaceDirectory,
+    connectUrl: cloudConnectUrl,
+    cloudCiRequested,
+  };
 }
 
 export async function createWorkspace<T extends CreateWorkspaceOptions>(
@@ -75,6 +83,8 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
     verbose = false,
   } = options;
 
+  const cloudCi = nxCloud === 'nx-cloud-ci';
+  cloudCiRequested = cloudCi;
   if (cliName) {
     output.setCliName(cliName ?? 'NX');
   }
@@ -128,7 +138,11 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
     }
 
     try {
-      await downloadTemplate(options.template, directory);
+      await downloadTemplate(
+        options.template,
+        directory,
+        cloudCi && Object.values(templateShorthands).includes(options.template)
+      );
 
       // Remove npm lockfile from template since we'll generate the correct one
       const npmLockPath = join(directory, 'package-lock.json');
@@ -186,7 +200,7 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
     }
 
     // Connect to Nx Cloud for template flow
-    if (nxCloud !== 'skip' && !options.skipCloudConnect) {
+    if (!cloudCi && nxCloud !== 'skip' && !options.skipCloudConnect) {
       try {
         await connectToNxCloudForTemplate(
           directory,
@@ -237,6 +251,8 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
       // We want new workspaces to have a short URL to finish Cloud onboarding, but not have nxCloudId set up since it will be handled as part of the onboarding flow.
       // This is skipping nxCloudId for the "custom" flow.
       nxCloud: 'skip',
+      // yargs also populates --ci. Only CNW understands the beta value.
+      ...(cloudCi && { ci: undefined }),
     });
 
     // Mark workspace as ready for SIGINT handler
@@ -263,9 +279,10 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
     setAnalyticsPreference(directory, options.analytics);
   }
 
-  // Generate CI for preset flow (not template)
-  // When nxCloud === 'yes' (from simplified prompt), use GitHub as the CI provider
-  if (nxCloud !== 'skip' && !isTemplate) {
+  // Templates already ship a provider workflow. The beta uses the same starter for both paths.
+  if (cloudCi) {
+    writeCloudPipeline(directory, defaultBase, packageManager);
+  } else if (nxCloud !== 'skip' && !isTemplate) {
     const ciProvider = nxCloud === 'yes' ? 'github' : nxCloud;
     await setupCI(directory, ciProvider, packageManager);
   }
@@ -279,7 +296,7 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
   }
 
   const templateGetsNoConnectLink =
-    isTemplate && (!!nxCloudLoginRequired || nxCloud === 'skip');
+    isTemplate && (cloudCi || !!nxCloudLoginRequired || nxCloud === 'skip');
   if (templateGetsNoConnectLink) {
     stripNxCloudMarkersFromReadme(directory);
   }
@@ -332,13 +349,13 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
     try {
       await initializeGitRepo(directory, { defaultBase, commit });
 
-      // Push to GitHub if commit was made, GitHub push is not skipped, and:
-      // - CI provider is GitHub (preset flow with CLI arg), OR
-      // - Nx Cloud enabled via simplified prompt (nxCloud === 'yes')
+      // A beta opt-in is separate from permission to publish the repository.
       if (
         commit &&
         !skipGitHubPush &&
-        (nxCloud === 'github' || nxCloud === 'yes')
+        (nxCloud === 'github' ||
+          nxCloud === 'yes' ||
+          (cloudCi && !aiMode && options.interactive && !isCI()))
       ) {
         pushedToVcs = await pushToGitHub(directory, {
           skipGitHubPush,
@@ -382,7 +399,12 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
   let nxCloudInfo: string | undefined;
 
   let nxCloudError: string | undefined;
-  if (nxCloudLoginRequired) {
+  if (cloudCi) {
+    nxCloudInfo = await onboardCloudCi(
+      directory,
+      pushedToVcs === VcsPushStatus.PushedToVcs
+    );
+  } else if (nxCloudLoginRequired) {
     const workspacePath = relative(process.cwd(), directory);
     nxCloudInfo = getNxCloudLoginRequiredInfo(
       nxCloudLoginRequired,

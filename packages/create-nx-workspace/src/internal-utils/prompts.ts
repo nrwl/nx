@@ -42,9 +42,10 @@ export async function determineNxCloud(
 
 export async function determineNxCloudV2(
   parsedArgs: yargs.Arguments<{ nxCloud?: string; interactive?: boolean }>
-): Promise<'yes' | 'skip'> {
+): Promise<'yes' | 'skip' | 'nx-cloud-ci'> {
   // Provided via flag
   if (parsedArgs.nxCloud) {
+    if (parsedArgs.nxCloud === 'nx-cloud-ci') return 'nx-cloud-ci';
     return parsedArgs.nxCloud === 'skip' ? 'skip' : 'yes';
   }
 
@@ -54,7 +55,7 @@ export async function determineNxCloudV2(
   }
 
   const result = await nxCloudPrompt('setupNxCloudV2');
-  return result === 'skip' ? 'skip' : 'yes';
+  return result === 'nx-cloud-ci' ? 'nx-cloud-ci' : 'skip';
 }
 
 export async function determineIfGitHubWillBeUsed(

@@ -176,6 +176,7 @@ export function getBannerVariant(cloudUrl?: string): BannerVariant {
 }
 
 export const NxCloudChoices = [
+  'nx-cloud-ci',
   'github',
   'gitlab',
   'azure',
@@ -232,14 +233,14 @@ const messageOptions: Record<string, MessageData[]> = {
    */
   setupNxCloudV2: [
     {
-      code: 'cloud-ci-providers-speed',
-      message: 'Speed up GitHub Actions, GitLab CI, and more with Nx Cloud?',
+      code: 'cloud-ci-beta-github',
+      message: 'Would you like to set up Nx Cloud CI (beta)?',
       initial: 0,
       choices: [
-        { value: 'yes', name: 'Yes' },
+        { value: 'nx-cloud-ci', name: 'Yes' },
         { value: 'skip', name: 'Skip for now' },
       ],
-      footer: `\nFree for small teams. Remote caching and task distribution. 2-minute setup: ${NX_CLOUD_HYPERLINK}\nSee it in action: ${NX_CLOUD_DEMO_HYPERLINK}`,
+      footer: `\nRequires GitHub.com and the Nx Cloud GitHub App. You choose whether to push. ${NX_CLOUD_HYPERLINK}\nSee it in action: ${NX_CLOUD_DEMO_HYPERLINK}`,
       fallback: undefined,
       completionMessage: 'platform-setup',
     },

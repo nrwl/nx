@@ -1,3 +1,7 @@
+import { isAiAgent } from './utils/ai/ai-output';
+import { createSandbox } from './create-sandbox';
+import { createEmptyWorkspace } from './create-empty-workspace';
+import { setupCI } from './utils/ci/setup-ci';
 import {
   createWorkspace,
   extractConnectUrl,
@@ -10,7 +14,7 @@ import {
   openCloudSetupUrl,
   readNxCloudToken,
 } from './utils/nx/nx-cloud';
-import { execAndWait } from './utils/child-process-utils';
+import { execAndWait, spawnAndWait } from './utils/child-process-utils';
 import {
   initializeGitRepo,
   pushToGitHub,
@@ -29,12 +33,17 @@ import {
 import { join } from 'path';
 import { tmpdir } from 'os';
 
+vi.mock('./create-sandbox', () => ({ createSandbox: vi.fn() }));
+vi.mock('./create-empty-workspace', () => ({ createEmptyWorkspace: vi.fn() }));
+vi.mock('./utils/ci/setup-ci', () => ({ setupCI: vi.fn() }));
+
 vi.mock('./utils/template/download-template', () => ({
   downloadTemplate: vi.fn(),
 }));
 
 vi.mock('./utils/child-process-utils', () => ({
   execAndWait: vi.fn(async () => undefined),
+  spawnAndWait: vi.fn(),
 }));
 
 vi.mock('./utils/git/git', async (importOriginal) => ({
@@ -44,7 +53,7 @@ vi.mock('./utils/git/git', async (importOriginal) => ({
 }));
 
 vi.mock('./utils/ai/ai-output', () => ({
-  isAiAgent: () => true,
+  isAiAgent: vi.fn(() => true),
   logProgress: () => undefined,
 }));
 
@@ -485,3 +494,98 @@ function writeTemplateFile(path: string, contents: string): void {
   mkdirSync(join(path, '..'), { recursive: true });
   writeFileSync(path, contents);
 }
+
+describe('Nx Cloud CI beta', () => {
+  let root: string;
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubEnv('CI', 'false');
+    vi.stubEnv('GITHUB_ACTIONS', 'false');
+    vi.stubEnv('BUILDKITE', 'false');
+    root = mkdtempSync(join(tmpdir(), 'cnw-beta-'));
+    mockTemplateWithCloudMarkers();
+    (isAiAgent as Mock).mockReturnValue(false);
+    (initializeGitRepo as Mock).mockResolvedValue(undefined);
+    (pushToGitHub as Mock)
+      .mockReset()
+      .mockResolvedValue(VcsPushStatus.PushedToVcs);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    (isAiAgent as Mock).mockReturnValue(true);
+    rmSync(root, { recursive: true, force: true });
+  });
+  const beta = {
+    nxCloud: 'nx-cloud-ci',
+    skipGit: false,
+    interactive: true,
+    commit: gitCommit,
+  };
+  it('prepares the starter before pushing and only then starts onboarding', async () => {
+    const directory = join(root, 'example');
+    (pushToGitHub as Mock).mockImplementationOnce(async () => {
+      expect(
+        readFileSync(join(directory, '.nx/pipelines/ci.yaml'), 'utf8')
+      ).toContain('npx nx affected -t lint test build');
+      expect(readFileSync(join(directory, 'README.md'), 'utf8')).not.toContain(
+        'nx-cloud'
+      );
+      return VcsPushStatus.PushedToVcs;
+    });
+    await createTemplateWorkspace(root, beta);
+    expect(downloadTemplate).toHaveBeenCalledWith(
+      'nrwl/empty-template',
+      directory,
+      true
+    );
+    expect(connectToNxCloudForTemplate).not.toHaveBeenCalled();
+    expect(createNxCloudOnboardingUrl).not.toHaveBeenCalled();
+    expect(pushToGitHub).toHaveBeenCalledBefore(spawnAndWait as Mock);
+    expect(spawnAndWait).toHaveBeenCalledWith(
+      'npx',
+      ['nx-cloud', 'onboard'],
+      directory
+    );
+  });
+  it('keeps the workspace usable if onboarding exits unsuccessfully', async () => {
+    (spawnAndWait as Mock).mockRejectedValueOnce(new Error('offline'));
+    const result = await createTemplateWorkspace(root, beta);
+    expect(result.nxCloudInfo).toContain('resume');
+  });
+  it.each([true, false])(
+    'defers onboarding without publishing (agent %s)',
+    async (agent) => {
+      (isAiAgent as Mock).mockReturnValue(agent);
+      (pushToGitHub as Mock).mockResolvedValueOnce(
+        VcsPushStatus.OptedOutOfPushingToVcs
+      );
+      const result = await createTemplateWorkspace(root, beta);
+      if (agent) expect(pushToGitHub).not.toHaveBeenCalled();
+      expect(spawnAndWait).not.toHaveBeenCalled();
+      expect(result.nxCloudInfo).toContain('push the initial commit');
+    }
+  );
+  it('uses the preset branch and bypasses the provider generator', async () => {
+    (createSandbox as Mock).mockResolvedValue(root);
+    (createEmptyWorkspace as Mock).mockResolvedValue(root);
+    await createWorkspace('apps', {
+      ...beta,
+      name: 'example',
+      packageManager: 'npm',
+      ci: 'nx-cloud-ci',
+      defaultBase: 'trunk',
+      skipGitHubPush: true,
+    } as any);
+    expect(createEmptyWorkspace).toHaveBeenCalledWith(
+      root,
+      'example',
+      'npm',
+      expect.objectContaining({ nxCloud: 'skip', ci: undefined })
+    );
+    expect(setupCI).not.toHaveBeenCalled();
+    const pipeline = readFileSync(join(root, '.nx/pipelines/ci.yaml'), 'utf8');
+    expect(pipeline.match(/"trunk"/g)).toHaveLength(4);
+    expect(pipeline).toContain('nx-cloud/install-node-modules@v6.2');
+    expect(spawnAndWait).not.toHaveBeenCalled();
+  });
+});

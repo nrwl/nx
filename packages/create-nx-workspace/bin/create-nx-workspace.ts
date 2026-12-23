@@ -355,7 +355,7 @@ if (isAiAgent()) {
   commandsObject
     .example(chalk.green('AI AGENTS (RECOMMENDED):'), '')
     .example(
-      '  npx create-nx-workspace@latest myorg --template=empty --nxCloud=yes --interactive=false',
+      '  npx create-nx-workspace@latest myorg --template=empty --nxCloud=nx-cloud-ci --interactive=false',
       ''
     )
     .example('', '')
@@ -392,7 +392,8 @@ process.on('SIGINT', async () => {
     },
   });
 
-  const { directory, connectUrl } = getInterruptedWorkspaceState();
+  const { directory, connectUrl, cloudCiRequested } =
+    getInterruptedWorkspaceState();
 
   if (directory) {
     const path = require('path');
@@ -409,9 +410,11 @@ process.on('SIGINT', async () => {
         '',
         'To complete the setup:',
         `  1. Ensure your repo is pushed (e.g. ${githubUrl})`,
-        connectUrl
-          ? `  2. Connect to Nx Cloud: ${connectUrl}`
-          : '  2. Connect to Nx Cloud: Run "nx connect"',
+        cloudCiRequested
+          ? '  2. Run "npx nx-cloud onboard" inside the workspace.'
+          : connectUrl
+            ? `  2. Connect to Nx Cloud: ${connectUrl}`
+            : '  2. Connect to Nx Cloud: Run "nx connect"',
       ],
     });
   }
@@ -470,6 +473,7 @@ async function main(parsedArgs: yargs.Arguments<Arguments>) {
       preset: chosenPreset,
       nxCloudConnectUrl: workspaceInfo.connectUrl,
       nxCloudError: workspaceInfo.nxCloudError,
+      cloudCi: parsedArgs.nxCloud === 'nx-cloud-ci',
     });
     writeAiOutput(successResult);
   } else if (parsedArgs.nxCloud && workspaceInfo.nxCloudInfo) {
@@ -739,7 +743,8 @@ async function normalizeArgsMiddleware(
           useGitHub =
             nxCloud === 'skip'
               ? undefined
-              : nxCloud === 'github' ||
+              : nxCloud === 'nx-cloud-ci' ||
+                nxCloud === 'github' ||
                 (await determineIfGitHubWillBeUsed(argv));
         } else {
           // No CLI arg: use simplified prompt (same as template flow)

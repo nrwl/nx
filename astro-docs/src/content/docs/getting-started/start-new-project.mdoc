@@ -11,8 +11,10 @@ filter: 'type:Guides'
 Help me create a new Nx workspace.
 
 1. Ask me for the workspace name and the stack I want, then pick a template from [/docs/templates](/docs/templates). Each template page shows the exact command.
-2. Run `npx create-nx-workspace@latest <name> --template=<template>` yourself from the directory the workspace should live in, passing any other answers as flags (see `--help`). Do not hand the command back to me.
-3. `cd` into the new directory. Run `npx nx run-many -t build` to confirm the workspace works, then `npx nx graph` to show me the project graph.
+2. Ask whether I want Nx Cloud CI (beta) on GitHub.com. If I do, add `--nxCloud=nx-cloud-ci` to the command below.
+3. Run `npx create-nx-workspace@latest <name> --template=<template>` yourself from the directory the workspace should live in, passing any other answers as flags (see `--help`). Do not hand the command back to me.
+4. `cd` into the new directory. Run `npx nx run-many -t build` to confirm the workspace works, then `npx nx graph` to show me the project graph.
+5. If I chose Nx Cloud CI, ask for my approval before creating a repository or pushing anything. With my approval, push the initial commit to GitHub.com and run `npx nx-cloud onboard --json` in the workspace. Follow the returned instructions and leave merging to me.
 
 Do not add plugins or projects I did not ask for. Summarize what was generated before moving on.
 
@@ -29,6 +31,10 @@ $ npx create-nx-workspace@latest
 ```
 
 The command prompts for a **workspace name**, which becomes the root directory, and a **starter template**, which decides what the workspace starts with.
+
+To try Nx Cloud CI (beta) on GitHub.com, choose **Yes** when prompted.
+You can decide separately whether to push the workspace.
+Choose **Skip for now** to work locally or use another CI provider.
 
 ## Pick a starter template
 

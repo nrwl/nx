@@ -41,6 +41,15 @@ describe('success output', () => {
     vi.restoreAllMocks();
   });
 
+  it('gives agents a command to run after an approved push without a display block', () => {
+    const result = buildSuccessResult({ ...options, cloudCi: true });
+    expect(result.cloudCi?.afterPush).toBe('npx nx-cloud onboard --json');
+    expect(result.cloudCi?.instructions).toContain(
+      'Get explicit user approval before creating a repository or pushing anything'
+    );
+    expect(result.userNextSteps).toBeUndefined();
+  });
+
   it('omits next steps and the display block without a Cloud connect URL', () => {
     const write = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
     const result = buildSuccessResult(options);

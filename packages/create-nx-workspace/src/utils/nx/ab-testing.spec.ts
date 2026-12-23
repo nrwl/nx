@@ -126,7 +126,7 @@ describe('ab-testing', () => {
           await import('./ab-testing');
         const pm = new FreshPromptMessages();
         expect(pm.getPrompt('setupNxCloudV2').code).toBe(
-          'cloud-ci-providers-speed'
+          'cloud-ci-beta-github'
         );
       }
     );
@@ -136,9 +136,7 @@ describe('ab-testing', () => {
       const { PromptMessages: FreshPromptMessages } =
         await import('./ab-testing');
       const pm = new FreshPromptMessages();
-      expect(pm.getPrompt('setupNxCloudV2').code).toBe(
-        'cloud-ci-providers-speed'
-      );
+      expect(pm.getPrompt('setupNxCloudV2').code).toBe('cloud-ci-beta-github');
     });
   });
 });

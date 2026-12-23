@@ -63,9 +63,15 @@ Or start fresh with a new repo:
 npx create-nx-workspace@latest
 ```
 
+Choose **Yes** to set up Nx Cloud CI (beta).
+Nx adds `.nx/pipelines/ci.yaml` and asks whether to push to GitHub if the GitHub CLI is available and signed in.
+After the push, follow the prompts to connect your workspace.
+If you push manually, run `npx nx-cloud onboard` from the workspace afterward.
+Once connected, [run CI with Nx](#run-ci-with-nx).
+
 ## Connect to Nx Cloud
 
-Push your workspace to GitHub, then sign in to Nx Cloud and connect it through the [GitHub App](/docs/kb/github-integration):
+For an existing workspace, push your changes to GitHub, then sign in to Nx Cloud and connect it through the [GitHub App](/docs/kb/github-integration):
 
 {% call_to_action variant="default" title="Connect your workspace" url="https://cloud.nx.app/get-started?plan=nx-cloud-ci&utm_source=nx-docs&utm_medium=website&utm_campaign=nx-cloud-signup&utm_content=ci-setup" description="Setup takes less than 5 minutes" /%}
 
@@ -76,7 +82,11 @@ Because Nx Cloud CI runs tasks on Nx Cloud workers, [Ultracache](/docs/features/
 
 ## Run CI with Nx
 
-Commit a pipeline file on a branch and open a pull request into `main`:
+If you chose **Yes** during workspace creation, review the generated pipeline and commit the
+changes to `nx.json` on a new branch.
+Open a pull request against your default branch to start the first pipeline.
+
+If you don't have a pipeline yet, commit a pipeline file on a branch and open a pull request into `main`:
 
 ```yaml
 # .nx/pipelines/ci.yaml
