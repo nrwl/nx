@@ -7,7 +7,8 @@ use super::plan::Plan;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
 
-use crate::native::tasks::types::{TaskGraph, TaskGraphEdge, TaskTarget, TaskUltracacheSettings};
+use crate::native::config::project::TaskUltracacheSettings;
+use crate::native::tasks::types::{TaskGraph, TaskGraphEdge, TaskTarget};
 
 #[derive(Default)]
 pub(super) struct PlanMemo {

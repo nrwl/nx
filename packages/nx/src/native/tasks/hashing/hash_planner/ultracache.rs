@@ -539,7 +539,7 @@ mod always_tests {
         let configurations = configurations.with_folder_state(true);
         let mut graph = task_graph(&[("e2e:e2e", &[]), ("e2e:lint", &[])], &[]);
         graph.tasks.get_mut("e2e:lint").unwrap().ultracache =
-            Some(crate::native::tasks::types::TaskUltracacheSettings {
+            Some(crate::native::config::project::TaskUltracacheSettings {
                 exclude_folder_state_hash: Some(true),
                 ..Default::default()
             });
