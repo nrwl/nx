@@ -872,6 +872,7 @@ module.exports.UltracacheConfigurationStore = nativeBinding.UltracacheConfigurat
 module.exports.WorkspaceContext = nativeBinding.WorkspaceContext
 module.exports.affectedTasks = nativeBinding.affectedTasks
 module.exports.BatchStatus = nativeBinding.BatchStatus
+module.exports.buildTaskGraph = nativeBinding.buildTaskGraph
 module.exports.canInstallNxConsole = nativeBinding.canInstallNxConsole
 module.exports.canInstallNxConsoleForEditor = nativeBinding.canInstallNxConsoleForEditor
 module.exports.ChangedFileStatus = nativeBinding.ChangedFileStatus
