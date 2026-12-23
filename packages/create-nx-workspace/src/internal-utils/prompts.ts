@@ -43,7 +43,9 @@ export async function determineNxCloud(
 export async function determineNxCloudV2(
   parsedArgs: yargs.Arguments<{ nxCloud?: string; interactive?: boolean }>
 ): Promise<NxCloud> {
-  // Keep explicit flags on the existing connection flow, including in CI.
+  if (parsedArgs.nxCloud === 'nx-cloud') return 'nx-cloud';
+
+  // Keep explicit provider flags on the existing connection flow, including in CI.
   if (parsedArgs.nxCloud) {
     return parsedArgs.nxCloud === 'skip' ? 'skip' : 'yes';
   }

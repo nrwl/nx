@@ -233,6 +233,7 @@ describe('determineNxCloudV2', () => {
   });
 
   it.each([
+    ['nx-cloud', 'nx-cloud'],
     ['yes', 'yes'],
     ['github', 'yes'],
     ['skip', 'skip'],

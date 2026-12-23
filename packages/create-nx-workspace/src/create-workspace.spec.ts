@@ -42,6 +42,7 @@ vi.mock('./utils/child-process-utils', () => ({
   spawnAndWait: vi.fn(),
 }));
 
+vi.mock('./utils/ci/is-ci', () => ({ isCI: () => false }));
 vi.mock('./utils/ci/setup-ci', () => ({ setupCI: vi.fn() }));
 vi.mock('./create-empty-workspace', () => ({ createEmptyWorkspace: vi.fn() }));
 vi.mock('./create-sandbox', () => ({ createSandbox: vi.fn() }));
@@ -261,6 +262,21 @@ describe('createWorkspace - Nx Cloud CI', () => {
     expect(spawnAndWait).toHaveBeenCalledBefore(pushNxCloudId);
     expect(createNxCloudOnboardingUrl).not.toHaveBeenCalled();
   });
+
+  it.each([true, false])(
+    'defers publishing and onboarding without prompts (remote: %s)',
+    async (remote) => {
+      vi.mocked(hasGitRemote).mockResolvedValue(remote);
+      const result = await createTemplateWorkspace(root, {
+        ...options,
+        interactive: false,
+      });
+      expect(setupCI).toHaveBeenCalledWith(directory, 'nx-cloud', 'npm');
+      expect(pushToGitHub).not.toHaveBeenCalled();
+      expect(spawnAndWait).not.toHaveBeenCalled();
+      expect(result.nxCloudInfo).toContain('--skip-ci-optimization');
+    }
+  );
 
   it('uses an existing remote without offering to create another repo', async () => {
     vi.mocked(hasGitRemote).mockResolvedValue(true);

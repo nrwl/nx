@@ -328,7 +328,7 @@ export const commandsObject: yargs.Argv<Arguments> = yargs
             type: 'boolean',
             default: false,
           }),
-        withNxCloud,
+        (argv) => withNxCloud(argv).choices('nxCloud', ['nx-cloud']),
         withUseGitHub,
         withAllPrompts,
         withPackageManager,
@@ -545,6 +545,13 @@ async function normalizeArgsMiddleware(
   try {
     rawArgs = { ...argv };
 
+    // Normalize both spellings before the template and custom preset paths split.
+    // Consume the --ci alias here so it can't override --nxCloud=skip in nx new.
+    if (argv.nxCloud === 'yes' || argv.nxCloud === 'nx-cloud') {
+      argv.nxCloud = 'nx-cloud';
+      delete argv.ci;
+    }
+
     // AI Agent Detection: When an AI agent is detected, switch to AI-optimized mode
     const aiMode = isAiAgent();
 
@@ -741,7 +748,8 @@ async function normalizeArgsMiddleware(
           useGitHub =
             nxCloud === 'skip'
               ? undefined
-              : nxCloud === 'github' ||
+              : nxCloud === 'nx-cloud' ||
+                nxCloud === 'github' ||
                 (await determineIfGitHubWillBeUsed(argv));
         } else {
           // No CLI arg: use simplified prompt (same as template flow)

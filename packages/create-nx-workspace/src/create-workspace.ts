@@ -4,6 +4,7 @@ import { createEmptyWorkspace } from './create-empty-workspace';
 import { createPreset } from './create-preset';
 import { createSandbox } from './create-sandbox';
 import { CreateWorkspaceOptions } from './create-workspace-options';
+import { isCI } from './utils/ci/is-ci';
 import { setupCI } from './utils/ci/setup-ci';
 import { mapErrorToBodyLines, CnwError } from './utils/error-utils';
 import {
@@ -87,6 +88,8 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
 
   const nxCloudCI = nxCloud === 'nx-cloud';
   usingNxCloudCI = nxCloudCI;
+  const deferOnboarding =
+    nxCloudCI && (options.interactive === false || isCI());
 
   if (cliName) {
     output.setCliName(cliName ?? 'NX');
@@ -355,10 +358,12 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
       await initializeGitRepo(directory, { defaultBase, commit });
 
       // A workspace scaffolded in place may already have its own remote.
-      existingRemote = nxCloudCI && (await hasGitRemote(directory));
+      existingRemote =
+        nxCloudCI && !deferOnboarding && (await hasGitRemote(directory));
       if (
         commit &&
         !skipGitHubPush &&
+        !deferOnboarding &&
         (nxCloud === 'github' ||
           nxCloud === 'yes' ||
           (nxCloudCI && !existingRemote && existsSync(join(directory, '.git'))))
