@@ -57,6 +57,7 @@ mod tests {
     use crate::native::config::project::{InputDefinition, InputEntry};
     use crate::native::project_graph::hashing::{Project, Target};
     use crate::native::test_utils::{strings, task_graph};
+    use indexmap::IndexMap;
     use std::collections::HashMap;
 
     fn target(inputs: Vec<InputEntry>) -> Target {
@@ -78,7 +79,7 @@ mod tests {
     fn project_graph() -> HashingProjectGraph {
         let app = Project {
             root: "apps/app".into(),
-            targets: HashMap::from([
+            targets: IndexMap::from([
                 ("build".into(), target(vec![])),
                 ("custom".into(), target(vec![])),
                 ("typecheck".into(), target(vec![outputs_of_dependencies()])),
@@ -91,7 +92,7 @@ mod tests {
             ..Default::default()
         };
         HashingProjectGraph {
-            nodes: HashMap::from([("app".into(), app)]),
+            nodes: IndexMap::from([("app".into(), app)]),
             dependencies: HashMap::new(),
             external_nodes: HashMap::new(),
         }

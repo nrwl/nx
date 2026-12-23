@@ -698,6 +698,7 @@ mod tests {
     use crate::native::project_graph::hashing::{ExternalNode, Project, Target};
     use crate::native::tasks::hashing::hashers::FileSet;
     use crate::native::types::NxJson;
+    use indexmap::IndexMap;
     use napi::bindgen_prelude::External;
 
     #[test]
@@ -743,7 +744,7 @@ mod tests {
 
     fn graph_with_external_nodes(nodes: &[(&str, &str)]) -> HashingProjectGraph {
         HashingProjectGraph {
-            nodes: HashMap::new(),
+            nodes: IndexMap::new(),
             dependencies: HashMap::new(),
             external_nodes: nodes
                 .iter()
@@ -832,7 +833,7 @@ mod tests {
                 "c".into(),
                 Project {
                     root: "packages/c".into(),
-                    targets: HashMap::from([(
+                    targets: IndexMap::from([(
                         "check".into(),
                         Target {
                             executor: Some("nx:run-commands".into()),
@@ -911,7 +912,7 @@ mod tests {
         for (case, app_input, lib_dependencies, lib_extra_input) in cases {
             let mut graph = graph_with_external_nodes(&[("npm:probe-pkg", "probe-pkg")]);
             let build = |inputs| {
-                HashMap::from([(
+                IndexMap::from([(
                     "build".to_string(),
                     Target {
                         executor: Some("nx:run-commands".into()),
@@ -1004,13 +1005,14 @@ mod nested_project_tests {
         excluding_unstable_files, including_unstable_files, task_graph,
     };
     use crate::native::types::NxJson;
+    use indexmap::IndexMap;
     use napi::bindgen_prelude::External;
 
     /// `gradle` holds `batch-runner`; only `gradle:build` declares inputs.
     fn planner() -> HashPlanner {
         let project = |root: &str, inputs: Option<Vec<_>>| Project {
             root: root.into(),
-            targets: HashMap::from([(
+            targets: IndexMap::from([(
                 "build".into(),
                 Target {
                     inputs: inputs.map(Into::into),
@@ -1028,7 +1030,7 @@ mod nested_project_tests {
             })
         };
         let graph = HashingProjectGraph {
-            nodes: HashMap::from([
+            nodes: IndexMap::from([
                 (
                     "gradle".into(),
                     project(

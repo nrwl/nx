@@ -1,8 +1,7 @@
 use crate::native::glob::{NxGlobSet, build_glob_set};
 use crate::native::project_graph::hashing::{HashingProjectGraph, Project};
-use hashbrown::HashSet;
+use indexmap::{IndexMap, IndexSet};
 use napi::bindgen_prelude::External;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 struct ProjectPattern<'a> {
@@ -33,11 +32,35 @@ pub fn find_matching_projects<'a>(
     patterns: &[&'a str],
     project_graph: &'a HashingProjectGraph,
 ) -> anyhow::Result<Vec<&'a str>> {
-    if patterns.is_empty() {
+    matching_projects(patterns, project_graph, false)
+}
+
+/// All of `findMatchingProjects`: a leading exclude starts from every project,
+/// and a name that is no glob matches as a whole word of a project's name.
+pub fn find_matching_projects_like_js<'a>(
+    patterns: &[&'a str],
+    project_graph: &'a HashingProjectGraph,
+) -> anyhow::Result<Vec<&'a str>> {
+    matching_projects(patterns, project_graph, true)
+}
+
+fn matching_projects<'a>(
+    patterns: &[&'a str],
+    project_graph: &'a HashingProjectGraph,
+    like_js: bool,
+) -> anyhow::Result<Vec<&'a str>> {
+    if patterns.is_empty() || (like_js && patterns.iter().all(|p| p.is_empty())) {
         return Ok(vec![]);
     }
+    let leading_exclude = like_js && patterns[0].starts_with('!');
+    let patterns = leading_exclude
+        .then_some("*")
+        .into_iter()
+        .chain(patterns.iter().copied())
+        .filter(|p| !like_js || !(p.is_empty() || p.starts_with("nx-cloud:")));
 
-    let mut matched_projects: HashSet<&str> = HashSet::new();
+    // Ordered as JS's `Set`, so the matches come out in the order JS gives
+    let mut matched_projects: IndexSet<&str> = IndexSet::new();
 
     let project_names = project_graph
         .nodes
@@ -50,7 +73,7 @@ pub fn find_matching_projects<'a>(
         if pattern.value == "*" {
             for project_name in &project_names {
                 if pattern.exclude {
-                    matched_projects.remove(project_name);
+                    matched_projects.shift_remove(project_name);
                 } else {
                     matched_projects.insert(project_name);
                 }
@@ -64,6 +87,7 @@ pub fn find_matching_projects<'a>(
                 projects,
                 &pattern,
                 &mut matched_projects,
+                like_js,
             )?,
             ProjectPatternType::Tag => add_matching_projects_by_tag(
                 &project_names,
@@ -89,6 +113,7 @@ pub fn find_matching_projects<'a>(
                     projects,
                     &pattern,
                     &mut matched_projects,
+                    like_js,
                 )?;
                 if matched_projects.len() != original_size {
                     // There was some match by name, don't check other types
@@ -143,7 +168,7 @@ pub fn unmatched_project_patterns(
 
 fn parse_string_pattern<'a>(
     pattern: &'a str,
-    projects: &HashMap<String, Project>,
+    projects: &IndexMap<String, Project>,
 ) -> ProjectPattern<'a> {
     let is_exclude = pattern.starts_with('!');
     let pattern = if is_exclude { &pattern[1..] } else { pattern };
@@ -183,18 +208,33 @@ fn parse_string_pattern<'a>(
 
 fn add_matching_projects_by_name<'a>(
     project_names: &[&'a str],
-    projects: &'a HashMap<String, Project>,
+    projects: &'a IndexMap<String, Project>,
     pattern: &ProjectPattern,
-    matched_projects: &mut HashSet<&'a str>,
+    matched_projects: &mut IndexSet<&'a str>,
+    like_js: bool,
 ) -> anyhow::Result<()> {
     if let Some(project_name) = projects
         .get_key_value(pattern.value)
         .map(|(k, _)| k.as_str())
     {
         if pattern.exclude {
-            matched_projects.remove(pattern.value);
+            matched_projects.shift_remove(pattern.value);
         } else {
             matched_projects.insert(project_name);
+        }
+        return Ok(());
+    }
+
+    if like_js && !is_glob_pattern(pattern.value) {
+        for name in project_names {
+            if !contains_word(name, pattern.value) {
+                continue;
+            }
+            if pattern.exclude {
+                matched_projects.shift_remove(name);
+            } else {
+                matched_projects.insert(name);
+            }
         }
         return Ok(());
     }
@@ -204,7 +244,7 @@ fn add_matching_projects_by_name<'a>(
         .iter()
         .for_each(|item| {
             if pattern.exclude {
-                matched_projects.remove(item);
+                matched_projects.shift_remove(item);
             } else {
                 matched_projects.insert(item);
             }
@@ -214,9 +254,9 @@ fn add_matching_projects_by_name<'a>(
 }
 fn add_matching_projects_by_directory<'a>(
     project_names: &[&'a str],
-    projects: &HashMap<String, Project>,
+    projects: &IndexMap<String, Project>,
     pattern: &ProjectPattern,
-    matched_projects: &mut HashSet<&'a str>,
+    matched_projects: &mut IndexSet<&'a str>,
 ) -> anyhow::Result<()> {
     let glob = pattern_glob(pattern.value);
     for project_name in project_names {
@@ -226,7 +266,7 @@ fn add_matching_projects_by_directory<'a>(
 
         if !get_matching_strings(pattern.value, glob.as_deref(), &[root]).is_empty() {
             if pattern.exclude {
-                matched_projects.remove(project_name);
+                matched_projects.shift_remove(project_name);
             } else {
                 matched_projects.insert(project_name);
             }
@@ -238,9 +278,9 @@ fn add_matching_projects_by_directory<'a>(
 
 fn add_matching_projects_by_tag<'a>(
     project_names: &[&'a str],
-    projects: &HashMap<String, Project>,
+    projects: &IndexMap<String, Project>,
     pattern: &ProjectPattern,
-    matched_projects: &mut HashSet<&'a str>,
+    matched_projects: &mut IndexSet<&'a str>,
 ) -> anyhow::Result<()> {
     let glob = pattern_glob(pattern.value);
     for project_name in project_names {
@@ -254,7 +294,7 @@ fn add_matching_projects_by_tag<'a>(
 
         if tags.contains(&pattern.value) {
             if pattern.exclude {
-                matched_projects.remove(project_name);
+                matched_projects.shift_remove(project_name);
             } else {
                 matched_projects.insert(project_name);
             }
@@ -263,7 +303,7 @@ fn add_matching_projects_by_tag<'a>(
 
         if !get_matching_strings(pattern.value, glob.as_deref(), &tags).is_empty() {
             if pattern.exclude {
-                matched_projects.remove(project_name);
+                matched_projects.shift_remove(project_name);
             } else {
                 matched_projects.insert(project_name);
             }
@@ -271,6 +311,41 @@ fn add_matching_projects_by_tag<'a>(
     }
 
     Ok(())
+}
+
+/// `isGlobPattern`
+pub fn is_glob_pattern(pattern: &str) -> bool {
+    pattern
+        .chars()
+        .any(|c| matches!(c, '*' | '|' | '{' | '}' | '(' | ')' | '['))
+}
+
+/// Whether `word` is in `name`, ignoring case, with no `[@a-zA-Z0-9-]` on
+/// either side: `ui` is a word of `@acme/ui`, not of `ui-kit`.
+fn contains_word(name: &str, word: &str) -> bool {
+    let part_of_word = |c: char| c.is_ascii_alphanumeric() || c == '@' || c == '-';
+    let name: Vec<char> = name.chars().collect();
+    let word: Vec<char> = word.chars().collect();
+    (0..=name.len().saturating_sub(word.len())).any(|start| {
+        let end = start + word.len();
+        end <= name.len()
+            && name[start..end]
+                .iter()
+                .zip(&word)
+                .all(|(a, b)| a == b || regex_fold(*a) == regex_fold(*b))
+            && !(start > 0 && part_of_word(name[start - 1]))
+            && !(end < name.len() && part_of_word(name[end]))
+    })
+}
+
+/// A regex's `i` flag without `u`: upper case, unless that is several
+/// characters or turns a non-ASCII character into an ASCII one
+fn regex_fold(c: char) -> char {
+    let mut upper = c.to_uppercase();
+    match (upper.next(), upper.next()) {
+        (Some(u), None) if c.is_ascii() || !u.is_ascii() => u,
+        _ => c,
+    }
 }
 
 /// A pattern that is not a valid glob (`tag:wip(`) still matches exactly.
@@ -293,17 +368,19 @@ fn get_matching_strings<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
 
     fn graph(projects: &[(&str, &str, &[&str])]) -> HashingProjectGraph {
         let nodes = projects
             .iter()
             .map(|(name, root, tags)| {
                 let project = Project {
+                    name: None,
                     target_groups: None,
                     root: root.to_string(),
                     named_inputs: None,
                     tags: Some(tags.iter().map(|tag| tag.to_string()).collect()),
-                    targets: HashMap::new(),
+                    targets: IndexMap::new(),
                 };
                 (name.to_string(), project)
             })

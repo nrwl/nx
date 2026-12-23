@@ -281,6 +281,7 @@ mod always_tests {
         ultracache_configurations, ultracache_configurations_imported,
     };
     use crate::native::types::NxJson;
+    use indexmap::IndexMap;
     use napi::bindgen_prelude::External;
     use std::collections::HashMap;
     use std::sync::Arc;
@@ -353,7 +354,7 @@ mod always_tests {
     /// `targets` maps a task id to its inputs; every project lives at
     /// `libs/<name>`.
     fn planner(targets: Vec<(&str, Vec<InputEntry>)>, edges: &[(&str, &[&str])]) -> HashPlanner {
-        let mut nodes: HashMap<String, Project> = HashMap::new();
+        let mut nodes: IndexMap<String, Project> = IndexMap::new();
         for name in ["e2e", "e2e-plain", "app", "feature", "feature2"] {
             nodes.insert(
                 name.into(),

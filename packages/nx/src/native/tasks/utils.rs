@@ -45,3 +45,31 @@ fn collect_dependent_project_node_names<'a>(
         );
     }
 }
+
+/// `path.posix.normalize`
+pub(super) fn posix_normalize(path: &str) -> String {
+    if path.is_empty() {
+        return ".".into();
+    }
+    let absolute = path.starts_with('/');
+    let mut segments: Vec<&str> = vec![];
+    for segment in path.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." if segments.last().is_some_and(|s| *s != "..") => {
+                segments.pop();
+            }
+            ".." if !absolute => segments.push(".."),
+            ".." => {}
+            segment => segments.push(segment),
+        }
+    }
+    let mut out = segments.join("/");
+    if out.is_empty() && !absolute {
+        out = ".".into();
+    }
+    if !out.is_empty() && path.ends_with('/') {
+        out.push('/');
+    }
+    if absolute { format!("/{out}") } else { out }
+}

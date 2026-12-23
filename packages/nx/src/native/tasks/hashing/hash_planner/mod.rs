@@ -539,12 +539,13 @@ mod plan_memo_tests {
     use crate::native::config::project::{InputDefinition, InputEntry};
     use crate::native::project_graph::hashing::{Project, Target};
     use crate::native::test_utils::task_graph;
+    use indexmap::IndexMap;
 
     /// `app:build` reads `lib:build`'s outputs, so its plan embeds them.
     fn planner() -> HashPlanner {
         let project = |root: &str, inputs| Project {
             root: root.into(),
-            targets: HashMap::from([(
+            targets: IndexMap::from([(
                 "build".into(),
                 Target {
                     inputs: Some(inputs),
@@ -554,7 +555,7 @@ mod plan_memo_tests {
             ..Default::default()
         };
         let graph = HashingProjectGraph {
-            nodes: HashMap::from([
+            nodes: IndexMap::from([
                 (
                     "lib".into(),
                     project(
@@ -668,11 +669,12 @@ mod continuous_inputs_tests {
     use crate::native::config::project::{InputDefinition, InputEntry};
     use crate::native::project_graph::hashing::{Project, Target};
     use crate::native::test_utils::{edges_to, task_graph};
+    use indexmap::IndexMap;
 
     fn planner() -> HashPlanner {
         let project = |root: &str, target: &str, inputs| Project {
             root: root.into(),
-            targets: HashMap::from([(
+            targets: IndexMap::from([(
                 target.into(),
                 Target {
                     inputs: Some(inputs),
@@ -683,7 +685,7 @@ mod continuous_inputs_tests {
         };
         let files = || InputEntry::Named("{projectRoot}/**/*".into());
         let graph = HashingProjectGraph {
-            nodes: HashMap::from([
+            nodes: IndexMap::from([
                 (
                     "e2e".into(),
                     project("apps/e2e", "e2e", vec![files()].into()),

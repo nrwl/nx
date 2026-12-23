@@ -264,6 +264,7 @@ mod tests {
     use super::*;
     use crate::native::tasks::types::Task;
     use crate::native::test_utils::{edges_to, hash_plans, strings, task_graph};
+    use indexmap::IndexMap;
     use std::sync::Arc;
 
     fn edges(
@@ -573,14 +574,15 @@ mod tests {
             ..Default::default()
         };
         let project = |root: &str, reads_outputs: bool| Project {
+            name: None,
             target_groups: None,
             root: root.into(),
             named_inputs: None,
             tags: None,
-            targets: HashMap::from([("build".to_string(), target(reads_outputs))]),
+            targets: IndexMap::from([("build".to_string(), target(reads_outputs))]),
         };
         let graph = HashingProjectGraph {
-            nodes: HashMap::from([
+            nodes: IndexMap::from([
                 ("app".to_string(), project("apps/app", true)),
                 ("ui".to_string(), project("libs/ui", false)),
             ]),

@@ -1486,6 +1486,7 @@ export interface HasherOptions {
 export declare function hashFile(file: string): string | null
 
 export interface HashingProjectGraph {
+  /** In the graph's order, which orders the task graph */
   nodes: Record<string, Project>
   dependencies: Record<string, Array<string>>
   externalNodes: Record<string, ExternalNode>
@@ -2134,9 +2135,12 @@ export interface ProcessMetrics {
 }
 
 export interface Project {
+  /** `name` in the project's configuration, which `{projectName}` reads in a task's overrides */
+  name?: string
   root: string
   namedInputs?: Record<string, Array<import('../config/workspace-json-project-json').InputDefinition | string>>
   tags?: Array<string>
+  /** In the order the project lists them, which orders the task graph */
   targets: Record<string, Target>
   /** `metadata.targetGroups`' values, for the task orchestrator */
   targetGroups?: Array<Array<string>>
@@ -2429,6 +2433,12 @@ export interface Target {
   readyWhen?: { url: string; timeout?: number; interval?: number } | { port: number | string; host?: string; timeout?: number; interval?: number } | { command: string; timeout?: number; interval?: number } | { logMatches: string | Array<string>; timeout?: number; interval?: number } | { signal: true; timeout?: number } | null
   /** `metadata.nonAtomizedTarget`, for the task orchestrator */
   nonAtomizedTarget?: string
+  /** `dependsOn` as JSON, for the task graph */
+  dependsOn?: string
+  cache?: boolean
+  continuous?: boolean
+  /** `ultracache` as JSON, for the task graph */
+  ultracache?: string
 }
 
 /** A representation of the invocation of an Executor */

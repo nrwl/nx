@@ -1610,6 +1610,7 @@ mod tests {
     use super::*;
     use crate::native::types::NxJson;
     use crate::native::workspace::ignored_index::IgnoredIndex;
+    use indexmap::IndexMap;
 
     fn hasher(workspace_root: &Path, ignored_index: IgnoredIndexReader) -> TaskHasher {
         hasher_tracking(workspace_root, ignored_index, &[])
@@ -1942,7 +1943,7 @@ mod tests {
         );
         let reader = Arc::new(IgnoredIndexReader::new(Arc::clone(&index), Arc::new(|| {})));
         let project_graph = Arc::new(HashingProjectGraph {
-            nodes: HashMap::new(),
+            nodes: IndexMap::new(),
             dependencies: HashMap::new(),
             external_nodes: HashMap::new(),
         });

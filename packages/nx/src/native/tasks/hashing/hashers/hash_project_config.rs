@@ -1,6 +1,5 @@
-use std::collections::HashMap;
-
 use anyhow::*;
+use indexmap::IndexMap;
 use itertools::Itertools;
 
 use crate::native::hasher::hash;
@@ -9,7 +8,7 @@ use crate::native::types::Input;
 
 pub fn hash_project_config(
     project_name: &str,
-    projects: &HashMap<String, Project>,
+    projects: &IndexMap<String, Project>,
 ) -> Result<String> {
     let project = projects
         .get(project_name)
@@ -69,14 +68,14 @@ pub fn hash_project_config(
 mod tests {
     use super::*;
     use crate::native::project_graph::hashing::Target;
-    use std::collections::HashMap;
 
     #[test]
     fn test_hash_project_config_with_data() {
-        let projects = HashMap::from([
+        let projects = IndexMap::from([
             (
                 "nx".into(),
                 Project {
+                    name: None,
                     target_groups: None,
                     root: "".into(),
                     named_inputs: None,
@@ -87,11 +86,12 @@ mod tests {
             (
                 "js".into(),
                 Project {
+                    name: None,
                     target_groups: None,
                     root: "libs/js".into(),
                     named_inputs: None,
                     tags: Some(vec!["type:lib".into(), "scope:js".into()]),
-                    targets: HashMap::from([
+                    targets: IndexMap::from([
                         (
                             "build".into(),
                             Target {
@@ -116,11 +116,12 @@ mod tests {
             (
                 "js-unsorted".into(),
                 Project {
+                    name: None,
                     target_groups: None,
                     root: "libs/js".into(),
                     named_inputs: None,
                     tags: Some(vec!["type:lib".into(), "scope:js".into()]),
-                    targets: HashMap::from([
+                    targets: IndexMap::from([
                         (
                             "test".into(),
                             Target {
@@ -156,7 +157,7 @@ mod tests {
 
     #[test]
     fn test_hash_project_config_with_no_project() {
-        let projects = HashMap::<String, Project>::new();
+        let projects = IndexMap::<String, Project>::new();
 
         let result = hash_project_config("nx", &projects);
 
