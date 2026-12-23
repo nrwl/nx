@@ -31,7 +31,11 @@ describe.skipIf(process.platform === 'win32').each([
     writeFileSync(withoutExecve, 'process.execve = undefined;');
   });
 
-  afterEach(() => rmSync(join(packageDirectory, 'nx'), { force: true }));
+  afterEach(() => {
+    for (const binary of ['nx', 'nx.exe']) {
+      rmSync(join(packageDirectory, binary), { force: true });
+    }
+  });
   afterAll(() => rmSync(packageDirectory, { recursive: true, force: true }));
 
   function addBinary(script: string) {
