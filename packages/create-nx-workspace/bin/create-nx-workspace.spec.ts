@@ -63,23 +63,30 @@ describe('workspace CI options', () => {
     expect(options).not.toHaveProperty('ci');
   });
 
-  it.each([
-    'github',
-    'gitlab',
-    'azure',
-    'bitbucket-pipelines',
-    'circleci',
-    'skip',
-  ])('keeps --ci=%s for custom presets', async (provider) => {
-    vi.mocked(createWorkspace).mockClear();
-    await commandsObject.parseAsync([
-      'myorg',
-      '--preset=empty',
-      '--no-interactive',
-      '--useGitHub',
-      `--ci=${provider}`,
-    ]);
-    expect(vi.mocked(createWorkspace).mock.calls[0][1].nxCloud).toBe(provider);
+  describe.each(['--template=empty', '--preset=empty'])('%s', (source) => {
+    it.each([
+      'github',
+      'gitlab',
+      'azure',
+      'bitbucket-pipelines',
+      'circleci',
+      'skip',
+    ])('honors --ci=%s without prompting', async (provider) => {
+      vi.mocked(createWorkspace).mockClear();
+      vi.mocked(clack.autocomplete).mockClear();
+      await commandsObject.parseAsync([
+        'myorg',
+        source,
+        '--no-interactive',
+        '--defaultBase=trunk',
+        `--ci=${provider}`,
+      ]);
+      expect(clack.autocomplete).not.toHaveBeenCalled();
+      expect(vi.mocked(createWorkspace).mock.calls[0][1]).toMatchObject({
+        nxCloud: provider,
+        defaultBase: 'trunk',
+      });
+    });
   });
 });
 

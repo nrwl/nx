@@ -87,6 +87,8 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
   } = options;
 
   const nxCloudCI = nxCloud === 'nx-cloud';
+  // Legacy programmatic callers can still request the starter's own workflow.
+  const useStarterWorkflow = !!options.template && nxCloud === 'yes';
   usingNxCloudCI = nxCloudCI;
   const deferOnboarding =
     nxCloudCI && (options.interactive === false || isCI());
@@ -144,12 +146,7 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
     }
 
     try {
-      // Neither answer to the Nx Cloud CI prompt uses the starter's GitHub workflow.
-      await downloadTemplate(
-        options.template,
-        directory,
-        nxCloudCI || nxCloud === 'skip'
-      );
+      await downloadTemplate(options.template, directory, !useStarterWorkflow);
 
       // Remove npm lockfile from template since we'll generate the correct one
       const npmLockPath = join(directory, 'package-lock.json');
@@ -278,19 +275,21 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
 
   const isTemplate = !!options.template;
 
-  // For template flow, save analytics preference directly to nx.json.
-  // For preset flow, this is handled by the workspace generator via createNxJson.
-  if (isTemplate && typeof options.analytics === 'boolean') {
-    setAnalyticsPreference(directory, options.analytics);
+  // For presets, the workspace generator writes these settings.
+  if (
+    isTemplate &&
+    (typeof options.analytics === 'boolean' || defaultBase !== 'main')
+  ) {
+    updateTemplateNxJson(directory, options.analytics, defaultBase);
   }
 
-  // Both starters and presets need the pipeline in the initial commit.
-  if (nxCloudCI) {
-    await setupCI(directory, nxCloud, packageManager);
-    if (isTemplate) addNxCloudCIToReadme(directory);
-  } else if (nxCloud !== 'skip' && !isTemplate) {
-    const ciProvider = nxCloud === 'yes' ? 'github' : nxCloud;
-    await setupCI(directory, ciProvider, packageManager);
+  if (nxCloud !== 'skip' && !useStarterWorkflow) {
+    await setupCI(
+      directory,
+      nxCloud === 'yes' ? 'github' : nxCloud,
+      defaultBase
+    );
+    if (isTemplate && nxCloudCI) addNxCloudCIToReadme(directory);
   }
 
   // Only now are dependencies on disk: the passes inside `@nx/workspace:new`
@@ -468,7 +467,7 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
       connectUrl,
       pushedToVcs,
       options.completionMessageKey,
-      name
+      useGitHub === false ? undefined : name
     );
 
     // Auto-open the Cloud setup URL in the browser when user selected 'yes'
@@ -494,10 +493,15 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
   };
 }
 
-function setAnalyticsPreference(directory: string, enabled: boolean): void {
+function updateTemplateNxJson(
+  directory: string,
+  analytics: boolean | undefined,
+  defaultBase: string
+): void {
   const nxJsonPath = join(directory, 'nx.json');
   const nxJson = JSON.parse(readFileSync(nxJsonPath, 'utf-8'));
-  nxJson.analytics = enabled;
+  if (typeof analytics === 'boolean') nxJson.analytics = analytics;
+  if (defaultBase !== 'main') nxJson.defaultBase = defaultBase;
   writeFileSync(nxJsonPath, JSON.stringify(nxJson, null, 2) + '\n');
 }
 

@@ -5,26 +5,17 @@ import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import ora from 'ora';
 
-import { execAndWait } from '../child-process-utils';
 import { CnwError } from '../error-utils';
-import { getPackageManagerCommand, PackageManager } from '../package-manager';
+import type { NxCloud } from '../nx/nx-cloud';
 
 export async function setupCI(
   directory: string,
-  ci: string,
-  packageManager: PackageManager
+  ci: Exclude<NxCloud, 'skip' | 'yes'>,
+  defaultBase: string
 ) {
   const ciSpinner = ora(`Generating CI workflow`).start();
   try {
-    if (ci === 'nx-cloud') {
-      await generateNxCloudCI(directory);
-    } else {
-      const pmc = getPackageManagerCommand(packageManager);
-      await execAndWait(
-        `${pmc.exec} nx g @nx/workspace:ci-workflow --ci=${ci} --useRunMany=true`,
-        directory
-      );
-    }
+    await generateCIWorkflow(directory, ci, defaultBase);
     ciSpinner.succeed('CI workflow has been generated successfully');
   } catch (e) {
     ciSpinner.fail();
@@ -38,7 +29,11 @@ export async function setupCI(
   }
 }
 
-async function generateNxCloudCI(directory: string) {
+async function generateCIWorkflow(
+  directory: string,
+  ci: string,
+  defaultBase: string
+) {
   const fromWorkspace = createRequire(resolve(directory, 'package.json'));
   let collection: string;
   try {
@@ -50,18 +45,32 @@ async function generateNxCloudCI(directory: string) {
     collection = fromJs.resolve('@nx/workspace/generators.json');
   }
 
-  // Pass the absolute path as a single argument, including in paths with spaces.
+  // Published generators read init.defaultBranch before git init runs.
+  // Append a process-local override without replacing the caller's Git config.
+  const index = Number(process.env.GIT_CONFIG_COUNT ?? 0);
   await promisify(execFile)(
     process.execPath,
     [
       fromWorkspace.resolve('nx/bin/nx.js'),
       'generate',
       `${collection}:ci-workflow`,
-      '--ci=nx-cloud',
+      `--ci=${ci}`,
+      ...(ci === 'nx-cloud' ? [] : ['--useRunMany=true']),
       '--no-interactive',
     ],
-    { cwd: directory, env: { ...process.env, NX_DAEMON: 'false' } }
+    {
+      cwd: directory,
+      env: {
+        ...process.env,
+        NX_DAEMON: 'false',
+        GIT_CONFIG_COUNT: String(index + 1),
+        [`GIT_CONFIG_KEY_${index}`]: 'init.defaultBranch',
+        [`GIT_CONFIG_VALUE_${index}`]: defaultBase,
+      },
+    }
   );
+
+  if (ci !== 'nx-cloud') return;
 
   // Published starters can pin an older @nx/workspace generator that adds
   // three extra workers. Only strip its default from the generated pipeline.

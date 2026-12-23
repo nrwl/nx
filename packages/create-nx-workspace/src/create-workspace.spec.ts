@@ -193,7 +193,7 @@ describe('createWorkspace - Nx Cloud CI', () => {
       directory,
       true
     );
-    expect(setupCI).toHaveBeenCalledWith(directory, 'nx-cloud', 'npm');
+    expect(setupCI).toHaveBeenCalledWith(directory, 'nx-cloud', 'main');
     expect(setupCI).toHaveBeenCalledBefore(initializeGitRepo);
     expect(pushToGitHub).toHaveBeenCalledBefore(spawnAndWait);
     expect(spawnAndWait).toHaveBeenCalledWith(
@@ -241,6 +241,40 @@ describe('createWorkspace - Nx Cloud CI', () => {
     );
   });
 
+  it.each(['github', 'gitlab', 'azure', 'circleci', 'bitbucket-pipelines'])(
+    'replaces the starter workflow with the requested %s workflow',
+    async (provider) => {
+      vi.mocked(connectToNxCloudForTemplate).mockResolvedValueOnce(null);
+      vi.mocked(createNxCloudOnboardingUrl).mockResolvedValueOnce(
+        'https://example.org/connect/example'
+      );
+      const result = await createTemplateWorkspace(root, {
+        nxCloud: provider,
+        useGitHub: provider === 'github',
+        defaultBase: 'trunk',
+        skipGit: false,
+        skipGitHubPush: true,
+        interactive: false,
+      });
+      expect(downloadTemplate).toHaveBeenCalledWith(
+        'nrwl/empty-template',
+        directory,
+        true
+      );
+      expect(setupCI).toHaveBeenCalledExactlyOnceWith(
+        directory,
+        provider,
+        'trunk'
+      );
+      expect(setupCI).toHaveBeenCalledBefore(initializeGitRepo);
+      expect(result.nxCloudInfo?.includes('github.com/new')).toBe(
+        provider === 'github'
+      );
+      expect(pushToGitHub).not.toHaveBeenCalled();
+      expect(spawnAndWait).not.toHaveBeenCalled();
+    }
+  );
+
   it('uses the same pipeline and onboarding for a custom preset', async () => {
     mkdirSync(directory);
     vi.mocked(createEmptyWorkspace).mockResolvedValue(directory);
@@ -252,7 +286,7 @@ describe('createWorkspace - Nx Cloud CI', () => {
     expect(setupCI).toHaveBeenCalledExactlyOnceWith(
       directory,
       'nx-cloud',
-      'npm'
+      'main'
     );
     expect(spawnAndWait).toHaveBeenCalledWith(
       'npx',
@@ -271,7 +305,7 @@ describe('createWorkspace - Nx Cloud CI', () => {
         ...options,
         interactive: false,
       });
-      expect(setupCI).toHaveBeenCalledWith(directory, 'nx-cloud', 'npm');
+      expect(setupCI).toHaveBeenCalledWith(directory, 'nx-cloud', 'main');
       expect(pushToGitHub).not.toHaveBeenCalled();
       expect(spawnAndWait).not.toHaveBeenCalled();
       expect(result.nxCloudInfo).toContain('--skip-ci-optimization');
