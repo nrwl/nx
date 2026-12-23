@@ -129,52 +129,6 @@ pub struct ProjectConfiguration<R = String> {
 /// `Optional<ProjectConfiguration, 'root'>`, as plugins return it.
 pub type OptionalRootProjectConfiguration = ProjectConfiguration<Option<String>>;
 
-/// Source location of an owner entry in `ProjectMetadata['owners']`.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OwnedFilesLocation {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub start_line: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub end_line: Option<f64>,
-    #[serde(flatten)]
-    pub rest: IndexMap<String, DaemonValue>,
-}
-
-/// `fromConfig` of an owner entry in `ProjectMetadata['owners']`.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OwnedFilesSource {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub file_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub location: Option<OwnedFilesLocation>,
-    #[serde(flatten)]
-    pub rest: IndexMap<String, DaemonValue>,
-}
-
-/// An entry of `ownedFiles` in `ProjectMetadata['owners']`.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OwnedFiles {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub files: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub from_config: Option<OwnedFilesSource>,
-    #[serde(flatten)]
-    pub rest: IndexMap<String, DaemonValue>,
-}
-
-/// A value of `ProjectMetadata['owners']` in config/workspace-json-project-json.ts.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProjectOwner {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub owned_files: Option<Vec<OwnedFiles>>,
-    #[serde(flatten)]
-    pub rest: IndexMap<String, DaemonValue>,
-}
-
 /// `ProjectMetadata['js']` in config/workspace-json-project-json.ts.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -204,8 +158,6 @@ pub struct ProjectMetadata {
     pub technologies: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_groups: Option<IndexMap<String, Vec<String>>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub owners: Option<IndexMap<String, ProjectOwner>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub js: Option<ProjectMetadataJs>,
     #[serde(flatten)]
