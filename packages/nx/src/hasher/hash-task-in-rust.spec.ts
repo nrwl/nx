@@ -10,6 +10,7 @@ import { expandTaskEnvs } from '../daemon/message-types/task-envs';
 import { serializeWithFallback } from '../daemon/socket-utils';
 import { TempFs } from '../internal-testing-utils/temp-fs';
 import {
+  IS_WASM,
   type NxWorkspaceFilesExternals,
   NxTaskHistory,
   TaskDetails,
@@ -44,6 +45,8 @@ vi.mock('../native', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../native')>();
   return {
     ...actual,
+    // The WASM binding reads the env once, as it loads
+    nativeExperimentEnabled: () => process.env.NX_NATIVE_EXPERIMENT === 'true',
     hashTasksUpfrontInProcess: (
       ...args: Parameters<typeof actual.hashTasksUpfrontInProcess>
     ) => {
@@ -62,6 +65,8 @@ vi.mock('../native', async (importOriginal) => {
 type Driver = 'js' | 'rust';
 /** Where the hasher runs: in this process, or in a daemon the test fakes */
 type Hashing = 'in-process' | 'daemon';
+// The WASM binding has no daemon client
+const hashings: Hashing[] = IS_WASM ? ['in-process'] : ['in-process', 'daemon'];
 type GraphArgs = {
   targets: string[];
   configuration?: string;
@@ -92,7 +97,7 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
   let daemon: Server;
   let daemonSockets: Socket[];
   let daemonClient: NativeDaemonClient;
-  let daemonRequests: any[];
+  let daemonRequests: any[] = [];
   /** What the daemon answers instead of hashing */
   let daemonReply: unknown;
 
@@ -249,7 +254,9 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
       })
     ).rustReferences;
     getTaskIOService().subscribeToTaskInputs((info) => inputsSeen.push(info));
-    await startDaemon();
+    if (hashings.includes('daemon')) {
+      await startDaemon();
+    }
   });
 
   beforeEach(() => {
@@ -257,10 +264,12 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
   });
 
   afterAll(async () => {
-    daemonClient.reset();
-    daemonSockets.forEach((socket) => socket.destroy());
-    await new Promise((resolve) => daemon.close(resolve));
-    rmSync(daemonDir, { recursive: true, force: true });
+    if (daemon) {
+      daemonClient.reset();
+      daemonSockets.forEach((socket) => socket.destroy());
+      await new Promise((resolve) => daemon.close(resolve));
+      rmSync(daemonDir, { recursive: true, force: true });
+    }
     for (const [name, value] of Object.entries(savedEnv)) {
       if (value === undefined) {
         delete process.env[name];
@@ -387,7 +396,7 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
     };
   }
 
-  describe.each<Hashing>(['in-process', 'daemon'])('%s hasher', (hashing) => {
+  describe.each(hashings)('%s hasher', (hashing) => {
     async function hashBothWays(
       args: GraphArgs,
       subset?: (taskGraph: TaskGraph) => Task[]
@@ -505,14 +514,17 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
     });
   });
 
-  it("should fail with the daemon's error as the JS driver does", async () => {
-    daemonReply = { error: { name: 'SomeError', message: 'boom' } };
-    const failure = (driver: Driver) =>
-      hash(driver, 'daemon', { targets: ['build'] }).catch((e) => e);
+  it.runIf(hashings.includes('daemon'))(
+    "should fail with the daemon's error as the JS driver does",
+    async () => {
+      daemonReply = { error: { name: 'SomeError', message: 'boom' } };
+      const failure = (driver: Driver) =>
+        hash(driver, 'daemon', { targets: ['build'] }).catch((e) => e);
 
-    const js = await failure('js');
+      const js = await failure('js');
 
-    expect(js).toEqual({ name: 'SomeError', message: 'boom' });
-    expect(await failure('rust')).toEqual(js);
-  });
+      expect(js).toEqual({ name: 'SomeError', message: 'boom' });
+      expect(await failure('rust')).toEqual(js);
+    }
+  );
 });

@@ -119,6 +119,43 @@ writeFileSync('dist/' + project + '/out.txt', project);`
     expect(runtimeRuns()).toBe(2);
   });
 
+  it('should hash a task up front in Rust as JS does', () => {
+    updateFile(
+      'tools/count-upfront.js',
+      `require('fs').appendFileSync('upfront-runs.log', process.env.FROM_ENV_FILE + '\\n');`
+    );
+    updateFile(
+      'libs/upfront/project.json',
+      JSON.stringify({
+        name: 'upfront',
+        targets: {
+          build: {
+            command: 'node tools/count-upfront.js',
+            cache: true,
+            inputs: [{ env: 'FROM_ENV_FILE' }],
+          },
+        },
+      })
+    );
+    const upfrontRuns = () =>
+      readFile('upfront-runs.log').split('\n').filter(Boolean);
+    const inRust = {
+      NX_NATIVE_EXPERIMENT: 'true',
+      NX_NATIVE_LOGGING: 'nx::native::tasks::hashing::upfront=trace',
+    };
+    const hashedInRust = '1 of 1 tasks are candidates to hash up front';
+
+    updateFile('libs/upfront/.env', 'FROM_ENV_FILE=one');
+    expect(runOnWasm('build upfront --flag')).not.toContain(hashedInRust);
+    expect(runOnWasm('build upfront --flag', inRust)).toContain(hashedInRust);
+    expect(upfrontRuns()).toEqual(['one']);
+
+    updateFile('libs/upfront/.env', 'FROM_ENV_FILE=two');
+    runOnWasm('build upfront --flag', inRust);
+    runOnWasm('build upfront --flag');
+    expect(upfrontRuns()).toEqual(['one', 'two']);
+  });
+
   it('should warn about a task that failed and then passed', () => {
     updateFile(
       'tools/flaky.js',
