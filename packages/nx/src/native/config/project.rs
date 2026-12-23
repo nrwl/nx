@@ -1,18 +1,22 @@
 use indexmap::IndexMap;
+use napi::bindgen_prelude::{FromNapiValue, Result, TypeName, ValidateNapiValue, ValueType};
+use napi::sys;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_with::skip_serializing_none;
+use std::ptr;
 
 use super::nx_json::{
     CurrentVersionResolver, FallbackCurrentVersionResolver, ManifestRootToUpdate,
     NxReleaseDockerConfiguration, VersionPrefix,
 };
 use super::ts_types::{StringOrNumber, StringOrStrings, True, TrueOr};
-use crate::native::ipc::value::DaemonValue;
+use crate::native::ipc::js::Js;
+use crate::native::ipc::value::{DaemonValue, type_of};
 
 /// Keeps `null` apart from a missing key in `T | null` fields.
 fn nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
-) -> Result<Option<Option<T>>, D::Error> {
+) -> std::result::Result<Option<Option<T>>, D::Error> {
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
@@ -286,48 +290,29 @@ pub enum TargetDependency {
     Config(TargetDependencyConfig),
 }
 
-/// `workingDirectory` input values in config/workspace-json-project-json.ts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum WorkingDirectory {
-    #[serde(rename = "relative")]
-    Relative,
-    #[serde(rename = "absolute")]
-    Absolute,
-}
-
-/// `InputDefinition` in config/workspace-json-project-json.ts.
+/// `InputDefinition` in config/workspace-json-project-json.ts. An object with
+/// the keys of several variants reads as the first of them.
 #[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
 pub enum InputDefinition {
-    ProjectsInput {
-        input: String,
-        projects: StringOrStrings,
-        dependencies: Option<bool>,
-        always: Option<bool>,
-    },
-    DependenciesInput {
-        input: String,
-        dependencies: True,
-        always: Option<bool>,
-    },
     Input {
         input: String,
-        always: Option<bool>,
-    },
-    DependenciesFileset {
-        fileset: String,
-        dependencies: True,
-        include_ignored: Option<bool>,
+        projects: Option<StringOrStrings>,
+        dependencies: Option<bool>,
         always: Option<bool>,
     },
     Fileset {
         fileset: String,
+        dependencies: Option<bool>,
         include_ignored: Option<bool>,
         always: Option<bool>,
     },
     Runtime {
         runtime: String,
+    },
+    Env {
+        env: String,
     },
     ExternalDependencies {
         external_dependencies: Vec<String>,
@@ -336,11 +321,8 @@ pub enum InputDefinition {
         dependent_tasks_output_files: String,
         transitive: Option<bool>,
     },
-    Env {
-        env: String,
-    },
     WorkingDirectory {
-        working_directory: WorkingDirectory,
+        working_directory: String,
     },
     Json {
         json: String,
@@ -356,6 +338,33 @@ pub enum InputDefinition {
 pub enum InputEntry {
     Named(String),
     Definition(InputDefinition),
+}
+
+impl TypeName for InputEntry {
+    fn type_name() -> &'static str {
+        "InputEntry"
+    }
+
+    fn value_type() -> ValueType {
+        ValueType::Unknown
+    }
+}
+
+impl ValidateNapiValue for InputEntry {
+    unsafe fn validate(_env: sys::napi_env, _value: sys::napi_value) -> Result<sys::napi_value> {
+        Ok(ptr::null_mut())
+    }
+}
+
+impl FromNapiValue for InputEntry {
+    unsafe fn from_napi_value(env: sys::napi_env, value: sys::napi_value) -> Result<Self> {
+        // Most inputs are strings, which need no serde reader.
+        if unsafe { type_of(env, value)? } == sys::ValueType::napi_string {
+            return unsafe { String::from_napi_value(env, value) }.map(InputEntry::Named);
+        }
+        unsafe { Js::from_napi_value(env, value) }
+            .map(|Js(definition)| Self::Definition(definition))
+    }
 }
 
 /// `TargetConfiguration` in config/workspace-json-project-json.ts.
@@ -497,7 +506,10 @@ mod tests {
         assert!(build.options.as_ref().unwrap().get("extra").is_some());
         assert!(matches!(
             build.inputs.as_ref().unwrap()[2],
-            InputEntry::Definition(InputDefinition::DependenciesInput { .. })
+            InputEntry::Definition(InputDefinition::Input {
+                dependencies: Some(true),
+                ..
+            })
         ));
         assert!(matches!(
             targets["serve"].ready_when,
@@ -505,6 +517,25 @@ mod tests {
         ));
         assert_eq!(targets["preview"].ready_when, Some(None));
         assert_eq!(targets["build"].ready_when, None);
+    }
+
+    #[test]
+    fn round_trips_every_input() {
+        for input in [
+            json!("^production"),
+            json!({ "input": "default", "projects": "app", "dependencies": false }),
+            json!({ "input": "default", "projects": ["app", "lib"], "always": true }),
+            json!({ "fileset": "{projectRoot}/**", "dependencies": true, "includeIgnored": true }),
+            json!({ "runtime": "node -v" }),
+            json!({ "env": "CI" }),
+            json!({ "externalDependencies": ["vite"] }),
+            json!({ "dependentTasksOutputFiles": "**/*.d.ts", "transitive": false }),
+            json!({ "workingDirectory": "absolute" }),
+            json!({ "json": "package.json", "fields": ["name"], "excludeFields": ["version"] }),
+        ] {
+            round_trip::<InputEntry>(input);
+        }
+        assert!(serde_json::from_value::<InputEntry>(json!({ "projects": ["app"] })).is_err());
     }
 
     #[test]
