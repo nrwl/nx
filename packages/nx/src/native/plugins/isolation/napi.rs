@@ -273,11 +273,16 @@ impl NativeIsolatedPluginClient {
         env.spawn_future(async move { Ok(Reply(result.await)) })
     }
 
-    /// Sends `env` to a running worker. Resolves without sending when no
+    /// Sends `workerEnv` to a running worker. Resolves without sending when no
     /// worker is running.
     #[napi(ts_return_type = "Promise<void>")]
-    pub async fn set_worker_env(&self, env: HashMap<String, String>) -> Result<Reply<()>> {
-        Ok(Reply(self.client.set_worker_env(env).await))
+    pub fn set_worker_env<'env>(
+        &self,
+        env: &'env Env,
+        worker_env: HashMap<String, String>,
+    ) -> Result<PromiseRaw<'env, Reply<()>>> {
+        let result = self.client.set_worker_env(worker_env);
+        env.spawn_future(async move { Ok(Reply(result.await)) })
     }
 
     /// The environment the next worker starts with. Its socket directory is

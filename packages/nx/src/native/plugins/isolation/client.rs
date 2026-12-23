@@ -365,21 +365,30 @@ impl IsolatedPluginClient {
     }
 
     /// Forwards `env` to a running worker. A worker still starting gets it
-    /// once it loads.
-    pub async fn set_worker_env(&self, env: HashMap<String, String>) -> Result<(), Failure> {
-        if let Some(connecting) = self.inner.worker.starting() {
-            connecting.await?;
+    /// once it loads. Hooks called later reach the worker after it.
+    pub fn set_worker_env(
+        &self,
+        env: HashMap<String, String>,
+    ) -> impl Future<Output = Result<(), Failure>> + Send + use<> {
+        let client = self.clone();
+        let mut turn = self.inner.turns.take();
+        async move {
+            if let Some(connecting) = client.inner.worker.starting() {
+                connecting.await?;
+            }
+            let pending = client.hold_worker();
+            let Some(worker) = client.inner.worker.live() else {
+                drop(pending);
+                turn.wait().await;
+                return Ok(());
+            };
+            let request = PluginWorkerRequest::SetWorkerEnv {
+                payload: with_message_pack_env(env),
+            };
+            let (kind, answer) = client.send_request(&worker, request, Some(turn)).await?;
+            expect_result("setWorkerEnv", &kind)?;
+            client.hook_outcome("setWorkerEnv", answer).map(drop)
         }
-        let _pending = self.hold_worker();
-        let Some(worker) = self.inner.worker.live() else {
-            return Ok(());
-        };
-        let request = PluginWorkerRequest::SetWorkerEnv {
-            payload: with_message_pack_env(env),
-        };
-        let (kind, answer) = self.send_request(&worker, request, None).await?;
-        expect_result("setWorkerEnv", &kind)?;
-        self.hook_outcome("setWorkerEnv", answer).map(drop)
     }
 
     /// A hook's typed result. The error a plugin threw comes back as the
@@ -422,8 +431,8 @@ impl IsolatedPluginClient {
     }
 
     /// Ends the connection, which the worker exits on, and stops forwarding
-    /// its output. Requests in flight still take a reply that arrives. A
-    /// worker still starting is left to the hook call waiting for it.
+    /// its output. A worker still starting is left to the hook call waiting for
+    /// it.
     pub fn shutdown(&self) {
         self.inner.shutdown_timer.cancel();
         if let Some(worker) = self.inner.worker.take_if(|| true) {

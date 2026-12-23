@@ -50,6 +50,8 @@ struct Fake {
     socket_path: PathBuf,
     requests: Arc<Mutex<Vec<Value>>>,
     connections: Arc<Mutex<usize>>,
+    /// Connections the client has ended, which is what stops a real worker.
+    disconnects: Arc<Mutex<usize>>,
 }
 
 impl Fake {
@@ -61,6 +63,7 @@ impl Fake {
             socket_path,
             requests: Arc::default(),
             connections: Arc::default(),
+            disconnects: Arc::default(),
         };
         fake.listen(Arc::new(behavior));
         fake
@@ -70,12 +73,14 @@ impl Fake {
         let listener = UnixListener::bind(&self.socket_path).unwrap();
         let requests = self.requests.clone();
         let connections = self.connections.clone();
+        let disconnects = self.disconnects.clone();
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 *connections.lock().unwrap() += 1;
                 let (mut reader, mut writer) = stream.into_split();
                 let behavior = behavior.clone();
                 let requests = requests.clone();
+                let disconnects = disconnects.clone();
                 tokio::spawn(async move {
                     while let Ok(Some(frame)) = read_frame(&mut reader, None).await {
                         let request: Value = message_pack::deserialize(&frame, None).unwrap();
@@ -99,6 +104,7 @@ impl Fake {
                             write_frame(&mut writer, &bytes).await.unwrap();
                         }
                     }
+                    *disconnects.lock().unwrap() += 1;
                 });
             }
         });
@@ -134,6 +140,20 @@ impl Fake {
 
     fn client(&self) -> IsolatedPluginClient {
         IsolatedPluginClient::new(self.worker(), IsolatedPluginClientHooks::default())
+    }
+
+    /// Waits until the client has ended `count` connections, for less time than
+    /// `worker` runs: its exit ends the connection too.
+    async fn disconnected(&self, count: usize) {
+        let ended = async {
+            while *self.disconnects.lock().unwrap() < count {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), ended)
+            .await
+            .expect("the client left the connection open");
+        assert_eq!(*self.disconnects.lock().unwrap(), count);
     }
 
     fn requests(&self) -> Vec<Value> {
@@ -277,6 +297,7 @@ async fn a_graph_only_plugin_shuts_down_after_the_graph_and_restarts_when_called
     assert!(client.alive());
     past_grace().await;
     assert!(!client.alive());
+    fake.disconnected(1).await;
 
     create_nodes(&client).await.unwrap().unwrap();
     assert_eq!(fake.types(), ["load", "createNodes", "load", "createNodes"]);
@@ -397,6 +418,7 @@ async fn a_restart_that_fails_to_load_stops_its_worker() {
 
     create_nodes(&client).await.unwrap_err();
     assert!(client.pid().is_none());
+    fake.disconnected(2).await;
 }
 
 #[tokio::test]
@@ -438,6 +460,7 @@ async fn a_failed_load_rejects_with_the_plugins_error_and_stops_the_worker() {
         other => panic!("{other:?}"),
     }
     assert!(client.pid().is_none());
+    fake.disconnected(1).await;
 }
 
 #[tokio::test]
@@ -758,6 +781,39 @@ async fn env_reaches_only_a_running_worker() {
 }
 
 #[tokio::test]
+async fn env_set_during_a_restart_reaches_the_worker_before_a_later_hook() {
+    let fake = Fake::new(loads(json!({ "createNodesPattern": "**/x" })));
+    let client = fake.client();
+    client.load().await.unwrap();
+    client.shutdown();
+
+    let env = HashMap::from([("A".to_string(), "1".to_string())]);
+    let update = client.set_worker_env(env);
+    let context = CreateNodesContext {
+        workspace_root: "/repo".into(),
+        ..Default::default()
+    };
+    let nodes = tokio::spawn(client.create_nodes(vec!["a".into()], context, false));
+    // The later hook's task runs first and restarts the worker.
+    let restarted = async {
+        while !client.alive() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), restarted)
+        .await
+        .expect("the worker was not restarted");
+    past_grace().await;
+
+    update.await.unwrap();
+    nodes.await.unwrap().unwrap();
+    assert_eq!(
+        fake.types(),
+        ["load", "load", "setWorkerEnv", "createNodes"]
+    );
+}
+
+#[tokio::test]
 async fn a_worker_starts_asking_for_message_pack() {
     let fake = Fake::new(loads(json!({ "createNodesPattern": "**/x" })));
     let (hooks, output) = stdout();
@@ -849,9 +905,11 @@ async fn a_disposed_plugin_answers_then_stops_again() {
     let client = fake.client();
     client.load().await.unwrap();
     client.dispose();
+    fake.disconnected(1).await;
 
     create_nodes(&client).await.unwrap().unwrap();
     assert!(!client.alive());
+    fake.disconnected(2).await;
 }
 
 #[tokio::test]
