@@ -10,11 +10,17 @@ import {
 import { dirname, isAbsolute, join, relative, resolve } from 'path';
 import type { NxJsonConfiguration } from '../config/nx-json';
 import { readNxJson } from '../config/nx-json';
-import { homeDirIsDistinctFromSharedTmp, NX_HOME_TMP_DIR } from './nx-tmp-dir';
+import {
+  homeDirIsDistinctFromSharedTmp,
+  isOutsideSharedTmp,
+  NX_HOME_TMP_DIR,
+} from './nx-tmp-dir';
 import {
   canonicalDir,
   type DirRefusal,
+  describeRefusal,
   ensureOwnedPrivateDir,
+  ensureSafeAncestry,
 } from './owned-private-dir';
 import {
   recordSharedDataRoot,
@@ -213,12 +219,86 @@ const SHARED_DATA_KINDS = Object.keys(SHARED_SEGMENT) as SharedDataKind[];
 /** Memoizes the verdict below, per repository. */
 const sharedRootUsable = new Map<string, SharedDataLocation>();
 
+type SharedDataHome = { dir: string; configured: boolean };
+
+/** `null` once resolved to no usable home. */
+let resolvedSharedDataHome: SharedDataHome | null | undefined;
+
 /** The establish verdict is cached per process; tests need it cleared. */
 export function resetSharedRootCacheForTesting() {
   sharedRootUsable.clear();
   trustedConfiguredDirs.clear();
   workspaceIds.clear();
   resolvedLocations.clear();
+  resolvedSharedDataHome = undefined;
+}
+
+/**
+ * The directory that holds every workspace's shared data: `NX_HOME` when set,
+ * otherwise `~/.nx`. Read once per process, like the home directory.
+ *
+ * An unusable `NX_HOME` is not replaced by `~/.nx`: it was set to keep the
+ * data out of the home directory.
+ */
+export function sharedDataHome(): string | undefined {
+  return sharedDataHomeEntry()?.dir;
+}
+
+function sharedDataHomeEntry(): SharedDataHome | undefined {
+  if (resolvedSharedDataHome === undefined) {
+    resolvedSharedDataHome = resolveSharedDataHome() ?? null;
+  }
+  return resolvedSharedDataHome ?? undefined;
+}
+
+function resolveSharedDataHome(): SharedDataHome | undefined {
+  const configured = process.env.NX_HOME;
+  if (!configured) {
+    return NX_HOME_TMP_DIR && homeDirIsDistinctFromSharedTmp()
+      ? { dir: NX_HOME_TMP_DIR, configured: false }
+      : undefined;
+  }
+  const reason = configuredHomeRefusal(configured);
+  if (reason) {
+    warnUnusableHome(configured, reason);
+    return undefined;
+  }
+  return { dir: resolve(configured), configured: true };
+}
+
+function configuredHomeRefusal(configured: string): string | undefined {
+  // `\nx` is absolute on Windows but takes its drive from the cwd.
+  if (
+    !isAbsolute(configured) ||
+    (process.platform === 'win32' && /^[\\/](?![\\/])/.test(configured))
+  ) {
+    return 'it is not an absolute path with a drive or root';
+  }
+  const dir = resolve(configured);
+  if (dirname(dir) === dir) {
+    return 'it is a filesystem root';
+  }
+  if (!isOutsideSharedTmp(dir)) {
+    return 'it is inside the shared temp directory';
+  }
+  // `nx reset` sweeps `~/.nx/tmp` and the Nx Cloud client folder by age.
+  if (
+    NX_HOME_TMP_DIR &&
+    dir !== NX_HOME_TMP_DIR &&
+    isWithin(dir, NX_HOME_TMP_DIR)
+  ) {
+    return `it is inside ${NX_HOME_TMP_DIR}`;
+  }
+  // The user picked this directory, so it is checked like the levels above a
+  // configured directory rather than made owner-only.
+  const levels = ensureSafeAncestry(dir);
+  return levels.status === 'ok' ? undefined : describeRefusal(levels.refusal);
+}
+
+function warnUnusableHome(dir: string, reason: string) {
+  console.warn(
+    `Nx could not use the NX_HOME directory ${dir} (${reason}). Each checkout keeps its own .nx directories instead.`
+  );
 }
 
 /**
@@ -229,13 +309,14 @@ export function resetSharedRootCacheForTesting() {
  * it never wrote. One answer serves both.
  */
 function establishUserRoot(dirName: string): DirRefusal | undefined {
-  if (!NX_HOME_TMP_DIR || !homeDirIsDistinctFromSharedTmp()) {
+  const home = sharedDataHomeEntry();
+  if (!home) {
     return { kind: 'not-a-directory', dir: NX_HOME_TMP_DIR ?? '~/.nx' };
   }
 
-  const repoRoot = join(NX_HOME_TMP_DIR, dirName);
+  const repoRoot = join(home.dir, dirName);
   const required = [
-    NX_HOME_TMP_DIR,
+    ...(home.configured ? [] : [home.dir]),
     repoRoot,
     ...SHARED_DATA_KINDS.map((kind) => join(repoRoot, SHARED_SEGMENT[kind])),
   ];
@@ -301,7 +382,12 @@ function shareableLocation(workspaceId: string): SharedDataLocation {
   }
 
   const dirName = sharedDirName(workspaceId);
-  const location: SharedDataLocation = establishUserRoot(dirName)
+  const refusal = establishUserRoot(dirName);
+  const home = sharedDataHomeEntry();
+  if (refusal && home?.configured) {
+    warnUnusableHome(home.dir, describeRefusal(refusal));
+  }
+  const location: SharedDataLocation = refusal
     ? { share: 'none' }
     : { share: 'user', dirName };
 
@@ -311,7 +397,7 @@ function shareableLocation(workspaceId: string): SharedDataLocation {
 
 /**
  * The outer segment, with the kind beneath it, so one workspace's shared data
- * is a single directory: `~/.nx/<id>/{cache,databases}`.
+ * is a single directory: `~/.nx/<id>/{cache,databases}`, or under `NX_HOME`.
  *
  * Hashed rather than used raw. `generateWorkspaceId` returns the Nx Cloud
  * access token when that is the only identity available, and a token has no
@@ -433,10 +519,11 @@ export function resolveSharedDataLocation(root: string): SharedDataLocation {
   if (location === undefined) {
     location = computeSharedDataLocation(root);
     resolvedLocations.set(root, location);
-    if (location.share === 'user' && NX_HOME_TMP_DIR) {
+    const home = sharedDataHome();
+    if (location.share === 'user' && home) {
       const { dirName } = location;
       recordSharedDataRoot(
-        NX_HOME_TMP_DIR,
+        home,
         dirName,
         root,
         () => !establishUserRoot(dirName)
@@ -479,12 +566,13 @@ export function sharedUserDataDir(
   dirName: string,
   kind: SharedDataKind
 ): string {
-  if (!NX_HOME_TMP_DIR) {
+  const home = sharedDataHome();
+  if (!home) {
     throw new Error(
-      'Cannot resolve the shared data directory without a home directory.'
+      'Cannot resolve the shared data directory without a home directory or a usable NX_HOME.'
     );
   }
-  return join(NX_HOME_TMP_DIR, dirName, SHARED_SEGMENT[kind]);
+  return join(home, dirName, SHARED_SEGMENT[kind]);
 }
 
 /**

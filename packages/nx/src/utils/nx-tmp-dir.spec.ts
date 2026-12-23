@@ -77,3 +77,16 @@ describe.skipIf(process.platform === 'win32')(
     });
   }
 );
+
+describe.skipIf(process.platform === 'win32')('isOutsideSharedTmp', () => {
+  it.each([
+    ['/tmp', false],
+    ['/tmp/nx-home-spec-absent/nx', false],
+    [process.cwd(), true],
+  ])('reports %s as outside: %s', async (dir, outside) => {
+    vi.resetModules();
+    const { isOutsideSharedTmp } = await import('./nx-tmp-dir');
+
+    expect(isOutsideSharedTmp(dir)).toBe(outside);
+  });
+});
