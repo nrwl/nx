@@ -35,7 +35,6 @@ use super::messages::{
 use super::shutdown::ShutdownTimer;
 use super::turns::{Turn, Turns};
 use super::worker::{Answer, LiveWorker, Reply, Worker, WorkerSlot, lock};
-use crate::native::config::nx_json::PluginConfiguration;
 pub use crate::native::daemon::client::LogHandler;
 use crate::native::ipc::connection::{Connection, DialError};
 use crate::native::ipc::framing::{FrameError, deserialize, read_frame};
@@ -61,13 +60,9 @@ const CONNECT_DELAY: Duration = Duration::from_millis(10);
 const CONNECT_ATTEMPTS: u32 = 10_000;
 
 pub struct IsolatedPluginClientOptions {
-    /// The resolved plugin name, replaced by the one the worker loads.
-    pub name: String,
-    /// The plugin's `nx.json` entry.
-    pub plugin: Relayed<PluginConfiguration>,
-    pub root: String,
-    pub plugin_path: String,
-    pub should_register_ts_transpiler: bool,
+    /// What a worker's first load asks for. Later loads name the plugin as the
+    /// last worker did.
+    pub load: PluginWorkerLoadPayload,
     /// Stamped on every message; the worker drops messages from another root.
     pub workspace_root: String,
     pub message_timeout: Duration,
@@ -130,7 +125,7 @@ impl IsolatedPluginClient {
     pub fn new(options: IsolatedPluginClientOptions, hooks: IsolatedPluginClientHooks) -> Self {
         Self {
             inner: Arc::new(Inner {
-                name: RwLock::new(options.name.clone()),
+                name: RwLock::new(options.load.name.clone()),
                 options,
                 hooks,
                 worker: WorkerSlot::default(),
@@ -536,11 +531,8 @@ impl IsolatedPluginClient {
     ) -> Result<PluginWorkerLoadResult, Failure> {
         let request = PluginWorkerRequest::Load {
             payload: PluginWorkerLoadPayload {
-                plugin: self.inner.options.plugin.clone(),
-                root: self.inner.options.root.clone(),
                 name,
-                plugin_path: self.inner.options.plugin_path.clone(),
-                should_register_ts_transpiler: self.inner.options.should_register_ts_transpiler,
+                ..self.inner.options.load.clone()
             },
         };
         let (kind, answer) = self.send_request(worker, request, None).await?;
@@ -785,7 +777,7 @@ impl IsolatedPluginClient {
     fn timeout_message(&self, kind: &str, name: &str) -> String {
         match kind {
             "load" => {
-                let plugin = self.inner.options.plugin.raw();
+                let plugin = self.inner.options.load.plugin.raw();
                 let module = as_text(plugin.get("plugin").unwrap_or(plugin));
                 format!(
                     "Loading \"{module}\" timed out after {TIMEOUT_MINUTES} minutes. {TIMEOUT_HINT}"

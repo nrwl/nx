@@ -9,32 +9,16 @@ use super::nx_json::{
     CurrentVersionResolver, FallbackCurrentVersionResolver, ManifestRootToUpdate,
     NxReleaseDockerConfiguration, VersionPrefix,
 };
-use super::ts_types::{StringOrNumber, StringOrStrings, True, TrueOr};
+use super::ts_types::{MaybeAbsent, StringOrNumber, StringOrStrings, True, TrueOr};
 use crate::native::ipc::js::Js;
 use crate::native::ipc::value::{DaemonValue, type_of};
+use crate::native::tasks::types::TaskUltracacheSettings;
 
 /// Keeps `null` apart from a missing key in `T | null` fields.
 fn nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> std::result::Result<Option<Option<T>>, D::Error> {
     Option::<T>::deserialize(deserializer).map(Some)
-}
-
-/// The type of `ProjectConfiguration['root']`, required or optional.
-pub trait ProjectRoot {
-    fn is_absent(&self) -> bool;
-}
-
-impl ProjectRoot for String {
-    fn is_absent(&self) -> bool {
-        false
-    }
-}
-
-impl ProjectRoot for Option<String> {
-    fn is_absent(&self) -> bool {
-        self.is_none()
-    }
 }
 
 /// `ProjectsConfigurations` in config/workspace-json-project-json.ts.
@@ -90,14 +74,14 @@ pub struct ProjectReleaseConfiguration {
 #[serde(
     rename_all = "camelCase",
     bound(
-        serialize = "R: Serialize + ProjectRoot",
+        serialize = "R: Serialize + MaybeAbsent",
         deserialize = "R: Deserialize<'de>"
     )
 )]
 pub struct ProjectConfiguration<R = String> {
     pub name: Option<String>,
     pub targets: Option<IndexMap<String, TargetConfiguration>>,
-    #[serde(skip_serializing_if = "ProjectRoot::is_absent")]
+    #[serde(skip_serializing_if = "MaybeAbsent::is_absent")]
     pub root: R,
     pub source_root: Option<String>,
     pub project_type: Option<ProjectType>,
@@ -180,29 +164,13 @@ pub struct TargetMetadata {
     pub rest: IndexMap<String, DaemonValue>,
 }
 
-/// `TaskUltracacheSettings['mode']` in native/tasks/types.rs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum UltracacheMode {
-    #[serde(rename = "on")]
-    On,
-    #[serde(rename = "warn")]
-    Warn,
-    #[serde(rename = "error")]
-    Error,
-    #[serde(rename = "off")]
-    Off,
-}
-
 /// `TargetUltracacheSettings` in config/workspace-json-project-json.ts.
 #[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TargetUltracacheSettings {
-    pub mode: Option<UltracacheMode>,
-    pub collect_stats: Option<bool>,
-    pub ignore_reads: Option<Vec<String>>,
-    pub ignore_writes: Option<Vec<String>>,
-    pub include_unstable_files: Option<bool>,
+    #[serde(flatten)]
+    pub settings: TaskUltracacheSettings,
     #[serde(rename = "...")]
     pub spread: Option<True>,
     #[serde(flatten)]
@@ -465,7 +433,7 @@ mod tests {
                     "options": { "outputPath": "dist/apps/my-app", "extra": { "deep": true } },
                     "configurations": { "production": { "mode": "production" } },
                     "defaultConfiguration": "production",
-                    "ultracache": { "mode": "warn", "...": true },
+                    "ultracache": { "mode": "warn", "excludeFolderStateHash": true, "...": true },
                     "metadata": {
                         "technologies": ["vite"],
                         "help": { "command": "vite --help", "example": { "args": ["--mode"] } },
@@ -515,6 +483,9 @@ mod tests {
             targets["serve"].ready_when,
             Some(Some(ReadyWhen::Port { .. }))
         ));
+        let ultracache = build.ultracache.as_ref().unwrap();
+        assert_eq!(ultracache.settings.exclude_folder_state_hash, Some(true));
+        assert!(ultracache.rest.is_empty());
         assert_eq!(targets["preview"].ready_when, Some(None));
         assert_eq!(targets["build"].ready_when, None);
     }

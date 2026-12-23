@@ -8,9 +8,12 @@
 //! graph, a task graph, a plugin context) stay untyped and are named by their
 //! TS type.
 
+use crate::native::ipc::js::Js;
 use crate::native::ipc::value::DaemonValue;
 use crate::native::tasks::types::TaskTarget;
 use crate::native::workspace::outputs_tracking::TaskOutputs;
+use napi::bindgen_prelude::{Result, ToNapiValue};
+use napi::sys;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -289,6 +292,23 @@ pub enum EmitLogLevel {
     Log,
     Warn,
     Error,
+}
+
+impl ToNapiValue for EmitLogLevel {
+    unsafe fn to_napi_value(env: sys::napi_env, level: Self) -> Result<sys::napi_value> {
+        unsafe { Js::to_napi_value(env, Js(level)) }
+    }
+}
+
+/// A log line that the daemon or a plugin worker sent this process to print.
+#[napi(object, object_from_js = false)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct EmitLog {
+    #[napi(ts_type = "'log' | 'warn' | 'error'")]
+    #[serde(default)]
+    pub level: EmitLogLevel,
+    #[serde(default)]
+    pub message: String,
 }
 
 /// What a file watcher registration receives when files change.

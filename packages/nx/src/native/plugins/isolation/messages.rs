@@ -205,15 +205,6 @@ pub struct ResultFrame {
     pub payload: DaemonValue,
 }
 
-/// A log line plugin code in the worker emits.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct EmitLog {
-    #[serde(default)]
-    pub level: crate::native::daemon::messages::EmitLogLevel,
-    #[serde(default)]
-    pub message: String,
-}
-
 pub const EMIT_LOG: &str = "emitLog";
 
 pub fn is_result_type(kind: &str) -> bool {

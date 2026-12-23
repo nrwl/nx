@@ -208,7 +208,7 @@ export declare class NativeDaemonClient {
    * describes this client to the daemon on its first message, so later
    * changes in this process do not need to reach it.
    */
-  constructor(options: NativeDaemonClientOptions, onConnected?: (pid: number | null) => void, onLog?: (log: NativeDaemonLog) => void)
+  constructor(options: NativeDaemonClientOptions, onConnected?: (pid: number | null) => void, onLog?: (log: EmitLog) => void)
   requestShutdown(): Promise<void>
   /** `handle` keeps the graph in Rust for `projectGraphForHashing`. */
   getProjectGraphAndSourceMaps(onProgress?: (message: string) => void): Promise<{ projectGraph: import('../config/project-graph').ProjectGraph; sourceMaps: import('../project-graph/utils/project-configuration/source-maps').ConfigurationSourceMaps; handle: ExternalObject<DaemonProjectGraph> }>
@@ -261,7 +261,7 @@ export declare class NativeIsolatedPluginClient {
    * Only this and `setSpawnEnv` read the environment. Both run on the JS
    * thread, where no write to `process.env` can race the read.
    */
-  constructor(options: NativeIsolatedPluginClientOptions, onLog?: (log: PluginWorkerLog) => void, onOutput?: (output: PluginWorkerOutput) => void, onSpawned?: (pid: number) => void)
+  constructor(options: NativeIsolatedPluginClientOptions, onLog?: (log: EmitLog) => void, onOutput?: (output: PluginWorkerOutput) => void, onSpawned?: (pid: number) => void)
   /** Whether a worker is up. A hook call on a client that is not up starts one. */
   get alive(): boolean
   get pid(): number | null
@@ -1182,6 +1182,12 @@ export declare function diffJson(lhs: string, rhs: string): Array<JsonChange> | 
  */
 export declare function directlyTouchedProjects(projectGraph: ExternalObject<HashingProjectGraph>, touchedFiles: Array<string>): Array<string>
 
+/** A log line that the daemon or a plugin worker sent this process to print. */
+export interface EmitLog {
+  level: 'log' | 'warn' | 'error'
+  message: string
+}
+
 /** `output`'s `ensureLineStart`, decided where the queue is written */
 export declare function ensureTerminalLineStart(): void
 
@@ -1648,12 +1654,6 @@ export interface NativeDaemonClientOptions {
   nodeArgs: Array<string>
 }
 
-/** A log line the daemon pushed while a request was in flight. */
-export interface NativeDaemonLog {
-  level: 'log' | 'warn' | 'error'
-  message: string
-}
-
 export interface NativeDaemonSubscriptionEvent {
   /** `data`, `error`, `watcherFailed`, `reconnecting`, `reconnected` or `closed`. */
   kind: string
@@ -2005,12 +2005,6 @@ export interface PluginWorkerLoadResult {
   hasCreateMetadata: boolean
   hasPreTasksExecution: boolean
   hasPostTasksExecution: boolean
-}
-
-export interface PluginWorkerLog {
-  /** `log`, `warn` or `error`. */
-  level: string
-  message: string
 }
 
 export interface PluginWorkerOutput {
