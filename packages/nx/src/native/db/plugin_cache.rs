@@ -36,11 +36,20 @@ CREATE TABLE IF NOT EXISTS plugin_cache_baselines (
     PRIMARY KEY (slot, workspace_root)
 );
 CREATE INDEX IF NOT EXISTS plugin_cache_baselines_entry ON plugin_cache_baselines (entry_id);
+CREATE TABLE IF NOT EXISTS plugin_cache_failures (
+    slot TEXT NOT NULL,
+    workspace_root TEXT NOT NULL,
+    failures INTEGER NOT NULL,
+    failed_at INTEGER NOT NULL,
+    PRIMARY KEY (slot, workspace_root)
+);
 ";
 
 /// Entries kept per slot, so checkouts on different branches keep theirs.
 const MAX_ENTRIES_PER_SLOT: i64 = 32;
 const MAX_UNUSED_SECS: i64 = 7 * 24 * 60 * 60;
+/// How long failures to store count, after which one more attempt is made.
+const FAILURES_HOLD_SECS: i64 = 24 * 60 * 60;
 /// How stale `used_at` may get, so most hits write nothing.
 const USED_AT_PRECISION_SECS: i64 = 60 * 60;
 
@@ -201,6 +210,18 @@ impl PluginCache {
         self.store_at(&entry, now())
     }
 
+    /// How many attempts in a row could not be stored in this checkout.
+    #[napi]
+    pub fn failures(&self, slot: String, workspace_root: String) -> anyhow::Result<u32> {
+        self.failures_at(&slot, &workspace_root, now())
+    }
+
+    /// Notes an attempt that could not be stored. Storing an entry clears them.
+    #[napi]
+    pub fn record_failure(&self, slot: String, workspace_root: String) -> anyhow::Result<()> {
+        self.record_failure_at(&slot, &workspace_root, now())
+    }
+
     /// Drops the checkout's baseline. The slot's entries still hold.
     #[napi]
     pub fn forget_baseline(&self, slot: String, workspace_root: String) -> anyhow::Result<()> {
@@ -213,6 +234,32 @@ impl PluginCache {
 }
 
 impl PluginCache {
+    fn failures_at(&self, slot: &str, workspace_root: &str, now: i64) -> anyhow::Result<u32> {
+        let failures = self.db.lock().unwrap().query_row(
+            "SELECT failures FROM plugin_cache_failures
+             WHERE slot = ?1 AND workspace_root = ?2 AND failed_at > ?3",
+            params![slot, workspace_root, now - FAILURES_HOLD_SECS],
+            |row| row.get(0),
+        )?;
+        Ok(failures.unwrap_or(0))
+    }
+
+    fn record_failure_at(&self, slot: &str, workspace_root: &str, now: i64) -> anyhow::Result<()> {
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "DELETE FROM plugin_cache_failures WHERE failed_at < ?1",
+            params![now - MAX_UNUSED_SECS],
+        )?;
+        db.execute(
+            "INSERT INTO plugin_cache_failures (slot, workspace_root, failures, failed_at)
+             VALUES (?1, ?2, 1, ?3)
+             ON CONFLICT (slot, workspace_root) DO UPDATE
+               SET failures = failures + 1, failed_at = excluded.failed_at",
+            params![slot, workspace_root, now],
+        )?;
+        Ok(())
+    }
+
     fn mark_used_at(
         &self,
         id: &str,
@@ -274,6 +321,10 @@ impl PluginCache {
                 "INSERT OR REPLACE INTO plugin_cache_baselines (slot, workspace_root, entry_id, plugin_caches)
                  VALUES (?1, ?2, ?3, ?4)",
                 params![entry.slot, entry.workspace_root, entry.id, entry.plugin_caches],
+            )?;
+            tx.execute(
+                "DELETE FROM plugin_cache_failures WHERE slot = ?1 AND workspace_root = ?2",
+                params![entry.slot, entry.workspace_root],
             )?;
             tx.execute(
                 "DELETE FROM plugin_cache_entries WHERE used_at < ?1",
@@ -433,6 +484,32 @@ mod tests {
             .unwrap();
 
         assert!(ids(&cache, "/a").is_empty());
+    }
+
+    #[test]
+    fn counts_failures_per_checkout_until_an_entry_is_stored() {
+        let cache = cache();
+        let failures = |root: &str| cache.failures("slot".into(), root.into()).unwrap();
+        for root in ["/a", "/a", "/b"] {
+            cache.record_failure("slot".into(), root.into()).unwrap();
+        }
+        assert_eq!((failures("/a"), failures("/b"), failures("/c")), (2, 1, 0));
+
+        cache.store(entry("one", "/a")).unwrap();
+        assert_eq!((failures("/a"), failures("/b")), (0, 1));
+    }
+
+    #[test]
+    fn makes_one_more_attempt_once_failures_are_old() {
+        let cache = cache();
+        cache.record_failure_at("slot", "/a", 0).unwrap();
+        cache.record_failure_at("slot", "/a", 0).unwrap();
+        let later = FAILURES_HOLD_SECS;
+        assert_eq!(cache.failures_at("slot", "/a", later - 1).unwrap(), 2);
+        assert_eq!(cache.failures_at("slot", "/a", later).unwrap(), 0);
+
+        cache.record_failure_at("slot", "/a", later).unwrap();
+        assert_eq!(cache.failures_at("slot", "/a", later).unwrap(), 3);
     }
 
     #[test]
