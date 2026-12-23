@@ -44,7 +44,8 @@ Nx then uses `$NX_HOME/<id>` where it would use `~/.nx/<id>`, and every checkout
 Data already in `~/.nx` stays there. Delete it by hand.
 
 Nx creates the directory and any missing directories above it.
-The directory and every directory above it must belong to you or root, and must not be writable by other users unless the sticky bit is set.
+On Linux and macOS, the directory and every directory above it must belong to you or root, and must not be writable by other users unless the sticky bit is set.
+On Windows, Nx does not check them, so set the access control list of the directory yourself.
 A drive that ignores `chmod` on Linux or macOS, such as an exFAT or NTFS drive, cannot hold it.
 
 Nx doesn't use an `NX_HOME` that is relative, is a filesystem root, or sits inside the system temp directory or `~/.nx`.
