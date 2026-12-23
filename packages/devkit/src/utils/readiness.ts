@@ -2,7 +2,7 @@ import { createConnection, type AddressInfo } from 'net';
 import {
   interpolateArgsIntoCommand,
   normalizeRunCommandsArgs,
-} from 'nx/src/devkit-internals';
+} from '../nx/devkit-internals/run-commands-executor';
 import { resolve } from 'path';
 import { splitShellArgs } from './split-shell-args';
 

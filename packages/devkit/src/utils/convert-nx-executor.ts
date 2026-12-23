@@ -6,12 +6,12 @@ import type {
 } from 'nx/src/devkit-exports';
 
 import { NX_VERSION } from './nx-version';
-import { lt } from 'semver';
+import lt = require('semver/functions/lt');
+import { readNxJsonFromDisk } from '../nx/devkit-internals/nx-json';
 import {
-  readNxJsonFromDisk,
   readProjectConfigurationsFromRootMap,
   retrieveProjectConfigurationsWithAngularProjects,
-} from 'nx/src/devkit-internals';
+} from '../nx/devkit-internals/workspace-files';
 
 interface AngularBuilderContext {
   workspaceRoot: string;
