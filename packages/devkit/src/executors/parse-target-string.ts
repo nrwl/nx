@@ -1,10 +1,13 @@
-import {
+import type {
   ExecutorContext,
   ProjectGraph,
-  readCachedProjectGraph,
   Target,
 } from 'nx/src/devkit-exports';
-import { splitByColons, splitTarget } from 'nx/src/devkit-internals';
+import { readCachedProjectGraph } from '../nx/devkit-internals/project-graph';
+import {
+  splitByColons,
+  splitTarget,
+} from '../nx/devkit-internals/split-target';
 
 /**
  * Parses a target string into {project, target, configuration}
