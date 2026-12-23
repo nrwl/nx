@@ -34,6 +34,12 @@ async function main() {
     }
   }
 
+  // The terminal sends Ctrl+C to the child too, which decides when to exit.
+  process.on('SIGINT', () => {});
+  // Registered before the spawn, so no signal can end this process alone.
+  for (const signal of ['SIGTERM', 'SIGHUP'] as const) {
+    process.on(signal, () => child.kill(signal));
+  }
   const child = spawn(nxBinaryPath, args, {
     stdio: 'inherit',
     windowsHide: true,
@@ -46,12 +52,6 @@ async function main() {
     });
     process.exit(1);
   });
-
-  // The terminal sends Ctrl+C to the child too, which decides when to exit.
-  process.on('SIGINT', () => {});
-  for (const signal of ['SIGTERM', 'SIGHUP'] as const) {
-    process.on(signal, () => child.kill(signal));
-  }
   child.on('exit', (code, signal) => {
     if (signal) {
       process.removeAllListeners(signal);
