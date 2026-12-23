@@ -171,11 +171,7 @@
         "parallel": false
       }
     },
-    "test-native": {
-      "options": {
-        "package": ["nx", "nx_core"]
-      }
-    },
+    "test-native": {},
     "format-native": {
       "command": "cargo fmt",
       "cache": true,

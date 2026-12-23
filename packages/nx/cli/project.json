@@ -3,13 +3,7 @@
   "$schema": "../../../node_modules/nx/schemas/project-schema.json",
   "targets": {
     "build-native": {
-      "inputs": [
-        "...",
-        "{workspaceRoot}/packages/nx/**/*.rs",
-        "{workspaceRoot}/packages/nx/**/Cargo.toml",
-        "{workspaceRoot}/packages/nx/src/executors/run-commands/schema.json",
-        "{workspaceRoot}/scripts/build-native-cli.ts"
-      ],
+      "inputs": ["...", "{workspaceRoot}/scripts/build-native-cli.ts"],
       "outputs": [
         "{workspaceRoot}/packages/nx/src/native-bindings/nx",
         "{workspaceRoot}/packages/nx/src/native-bindings/nx.exe"
@@ -21,13 +15,6 @@
         }
       }
     },
-    "test-native": {
-      "inputs": [
-        "...",
-        "{workspaceRoot}/packages/nx/**/*.rs",
-        "{workspaceRoot}/packages/nx/**/Cargo.toml",
-        "{workspaceRoot}/packages/nx/src/executors/run-commands/schema.json"
-      ]
-    }
+    "test-native": {}
   }
 }
