@@ -23,8 +23,8 @@ const ABSENT_ON_OLDER_NX = [
   'createPrettierIgnoreChecker',
 ] as const;
 
-vi.mock('nx/src/devkit-internals', async () => {
-  const actual = await vi.importActual<any>('nx/src/devkit-internals');
+vi.mock('nx/src/devkit-internals/ignore', async () => {
+  const actual = await vi.importActual<any>('nx/src/devkit-internals/ignore');
   const olderNx = { ...actual };
   for (const name of [
     'createGitIgnoreChecker',
@@ -47,15 +47,13 @@ describe('ignore checkers against an nx without them', () => {
   });
 
   it('guards the simulation itself', async () => {
-    const actual = await vi.importActual<any>('nx/src/devkit-internals');
-    const mocked: any = await import('nx/src/devkit-internals');
+    const actual = await vi.importActual<any>('nx/src/devkit-internals/ignore');
+    const mocked: any = await import('../nx/devkit-internals/ignore');
 
     const stripped = Object.keys(actual)
       .filter((name) => mocked[name] === undefined)
       .sort();
     expect(stripped).toEqual([...ABSENT_ON_OLDER_NX].sort());
-    // Something must survive, or the mock is testing an empty module.
-    expect(mocked.isUsingPrettierInTree).toBeDefined();
   });
 
   // The two callers degrade in opposite directions on purpose.

@@ -25,17 +25,6 @@ export {
   readTargetDefaultsForTarget,
   resolveApplicableTargetDefaults,
 } from './project-graph/utils/project-configuration/target-defaults';
-// Only the tree-bound checkers and their type cross the boundary. The
-// primitives they are built from carry preconditions a caller can violate - a
-// chain must be resolved from the file's own directory, and the array it
-// returns is the memo cache itself - and nothing outside this package needs
-// them.
-export {
-  createGitIgnoreChecker,
-  createOxfmtIgnoreChecker,
-  createPrettierIgnoreChecker,
-  type TreeIgnoreChecker,
-} from './utils/ignore';
 export {
   selectPrompt,
   multiselectPrompt,
@@ -43,22 +32,11 @@ export {
   confirmationPrompt,
   type Choice as PromptChoice,
 } from './utils/prompt-helpers';
-export { sortObjectByKeys } from './utils/object-sort';
 export { LoadedNxPlugin } from './project-graph/plugins/loaded-nx-plugin';
 export * from './project-graph/error-types';
 export { interpolate } from './tasks-runner/utils';
 export { createCliOptions } from './utils/create-cli-options';
 export { createOverrides } from './utils/command-line-utils';
-export {
-  isUsingPrettierInTree,
-  prettierConfigFiles,
-} from './utils/formatters/prettier';
-export { detectFormatter, detectFormatterInTree } from './utils/formatters';
-export type { FormatterType } from './utils/formatters';
-export {
-  formatFilesWithOxfmt,
-  oxfmtConfigFiles,
-} from './utils/formatters/oxfmt';
 export { globalSpinner } from './utils/spinner';
 export { handleErrors } from './utils/handle-errors';
 export {
@@ -85,10 +63,6 @@ export {
   checkFilesAreInputs,
   checkFilesAreOutputs,
 } from './hasher/check-task-files';
-export {
-  acknowledgeBuildScripts,
-  acknowledgeDeclaredBuildScripts,
-} from './utils/acknowledge-build-scripts';
 
 // Exposed for first-party plugins in this repo (imported via @nx/devkit/internal).
 // NOTE: distinct from @nx/devkit's TaskResult (tasks-runner/life-cycle) —
@@ -232,18 +206,22 @@ export { resolveStartupHost } from './tasks-runner/readiness/startup-host';
 export * from './devkit-internals/catalog';
 export * from './devkit-internals/child-process';
 export * from './devkit-internals/create-nodes';
+export * from './devkit-internals/dependencies';
 export * from './devkit-internals/environment';
 export * from './devkit-internals/executors';
 export * from './devkit-internals/file-map';
+export * from './devkit-internals/formatters';
 export * from './devkit-internals/git';
 export * from './devkit-internals/globs';
 export * from './devkit-internals/hash';
+export * from './devkit-internals/ignore';
 export * from './devkit-internals/installed-packages';
 export * from './devkit-internals/json';
 export * from './devkit-internals/lock-file';
 export * from './devkit-internals/lock-file-name';
 export * from './devkit-internals/logger';
 export * from './devkit-internals/nx-json';
+export * from './devkit-internals/object';
 export * from './devkit-internals/package-json';
 export * from './devkit-internals/package-manager';
 export * from './devkit-internals/plugin-cache';

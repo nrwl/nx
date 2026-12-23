@@ -14,41 +14,7 @@ export type {
 /**
  * @category Workspace
  */
-export type {
-  Generator,
-  GeneratorCallback,
-  GeneratorsJson,
-  Migration,
-  MigrationReturnObject,
-  MigrationsJson,
-} from './config/misc-interfaces';
-
-export { workspaceLayout } from './config/configuration';
-
 export type { Optional } from './project-graph/plugins/public-api';
-
-/**
- * @category Package Manager
- */
-export { acknowledgeBuildScripts } from './utils/acknowledge-build-scripts';
-
-/**
- * @category Generators
- */
-export { glob, globAsync } from './generators/utils/glob';
-
-/**
- * @category Generators
- */
-export {
-  addProjectConfiguration,
-  getProjects,
-  readNxJson,
-  readProjectConfiguration,
-  removeProjectConfiguration,
-  updateNxJson,
-  updateProjectConfiguration,
-} from './generators/utils/project-configuration';
 
 /**
  * @category Utils
@@ -84,3 +50,4 @@ export * from './devkit-exports/common';
 export * from './devkit-exports/create-dependencies';
 export * from './devkit-exports/create-nodes';
 export * from './devkit-exports/executors';
+export * from './devkit-exports/generators';
