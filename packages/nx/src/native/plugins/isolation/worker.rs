@@ -85,13 +85,14 @@ impl Worker {
         self.closed.load(Ordering::SeqCst)
     }
 
-    /// Ends the connection, which the worker exits on. Requests in flight
-    /// still take a reply that arrives.
+    /// Ends the connection, which the worker exits on. On Unix, requests in
+    /// flight still take a reply that arrives.
     pub fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
         self.stop_forwarding();
         lock(&self.writer).take();
-        // A named pipe stays open until both halves are gone.
+        // A named pipe stays open until both halves are gone, so this stops
+        // reading replies too.
         #[cfg(windows)]
         self.disconnect();
     }
