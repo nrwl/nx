@@ -4,10 +4,11 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use tracing::trace;
 
 use super::locators::all_project_names;
+use crate::native::config::project::{InputDefinition, InputEntry};
 use crate::native::glob::normalize_glob;
 use crate::native::project_graph::hashing::{HashingProjectGraph, Project, Target};
 use crate::native::tasks::hashing::hashers::FileSet;
-use crate::native::types::{JsInputs, NxJson};
+use crate::native::types::NxJson;
 
 /// What a matched implicit pattern marks affected.
 enum Implicit<'a> {
@@ -84,7 +85,7 @@ fn is_under(file: &str, folder: &str) -> bool {
         .is_some_and(|rest| rest.starts_with('/'))
 }
 
-type NamedInputs<'a> = HashMap<&'a str, &'a Vec<JsInputs>>;
+type NamedInputs<'a> = HashMap<&'a str, &'a Vec<InputEntry>>;
 
 fn nx_json_named_inputs(nx_json: &NxJson) -> NamedInputs<'_> {
     nx_json
@@ -127,7 +128,7 @@ fn workspace_root_filesets<'a>(
 const WORKSPACE_ROOT: &str = "{workspaceRoot}/";
 
 fn collect_filesets<'a>(
-    inputs: &'a [JsInputs],
+    inputs: &'a [InputEntry],
     named_inputs: &NamedInputs<'a>,
     // Guards a named input that references itself.
     visiting: &mut HashSet<&'a str>,
@@ -135,7 +136,7 @@ fn collect_filesets<'a>(
 ) {
     for input in inputs {
         match input {
-            Either9::B(value) => {
+            InputEntry::Named(value) => {
                 if let Some(referenced) = named_inputs.get(value.as_str()) {
                     if visiting.insert(value.as_str()) {
                         collect_filesets(referenced, named_inputs, visiting, out);
@@ -145,8 +146,8 @@ fn collect_filesets<'a>(
                     out.push(rest);
                 }
             }
-            Either9::C(file_set) => {
-                if let Some(rest) = file_set.fileset.strip_prefix(WORKSPACE_ROOT) {
+            InputEntry::Definition(InputDefinition::Fileset { fileset, .. }) => {
+                if let Some(rest) = fileset.strip_prefix(WORKSPACE_ROOT) {
                     out.push(rest);
                 }
             }
@@ -160,16 +161,18 @@ mod tests {
     use super::*;
     use crate::native::test_utils::{files, graph, project};
 
-    fn string_inputs(values: &[&str]) -> Vec<JsInputs> {
-        values.iter().map(|v| Either9::B(v.to_string())).collect()
+    fn string_inputs(values: &[&str]) -> Vec<InputEntry> {
+        values
+            .iter()
+            .map(|v| InputEntry::Named(v.to_string()))
+            .collect()
     }
 
-    fn fileset_inputs(values: &[(&str, bool)]) -> Vec<JsInputs> {
-        use crate::native::types::FileSetInput;
+    fn fileset_inputs(values: &[(&str, bool)]) -> Vec<InputEntry> {
         values
             .iter()
             .map(|(fileset, include_ignored)| {
-                Either9::C(FileSetInput {
+                InputEntry::Definition(InputDefinition::Fileset {
                     fileset: (*fileset).to_string(),
                     dependencies: None,
                     include_ignored: Some(*include_ignored),

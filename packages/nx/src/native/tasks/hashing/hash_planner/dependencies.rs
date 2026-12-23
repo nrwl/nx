@@ -655,8 +655,7 @@ mod tests {
     use napi::bindgen_prelude::External;
 
     fn mixed_cycle_planner(with_outputs: bool) -> HashPlanner {
-        use crate::native::types::{DepsOutputsInput, JsInputs};
-        use napi::bindgen_prelude::Either9;
+        use crate::native::config::project::{InputDefinition, InputEntry};
         let edges = [
             ("app", vec!["cycle-a", "cycle-b", "branch", "leaf"]),
             ("cycle-a", vec!["cycle-b", "branch"]),
@@ -669,12 +668,15 @@ mod tests {
         let nodes = edges
             .iter()
             .map(|(name, _)| {
-                let mut prod: Vec<JsInputs> = vec![Either9::B("{projectRoot}/prod".into())];
+                let mut prod: Vec<InputEntry> =
+                    vec![InputEntry::Named("{projectRoot}/prod".into())];
                 if with_outputs && *name == "leaf" {
-                    prod.push(Either9::G(DepsOutputsInput {
-                        dependent_tasks_output_files: "**/*.js".into(),
-                        transitive: Some(true),
-                    }));
+                    prod.push(InputEntry::Definition(
+                        InputDefinition::DependentTasksOutputFiles {
+                            dependent_tasks_output_files: "**/*.js".into(),
+                            transitive: Some(true),
+                        },
+                    ));
                 }
                 (
                     name.to_string(),
@@ -682,15 +684,18 @@ mod tests {
                         root: name.to_string(),
                         named_inputs: Some(HashMap::from([
                             ("prod".into(), prod),
-                            ("spec".into(), vec![Either9::B("{projectRoot}/spec".into())]),
+                            (
+                                "spec".into(),
+                                vec![InputEntry::Named("{projectRoot}/spec".into())],
+                            ),
                         ])),
                         targets: HashMap::from([(
                             "build".into(),
                             Target {
                                 inputs: Some(vec![
-                                    Either9::B("default".into()),
-                                    Either9::B("^prod".into()),
-                                    Either9::B("^spec".into()),
+                                    InputEntry::Named("default".into()),
+                                    InputEntry::Named("^prod".into()),
+                                    InputEntry::Named("^spec".into()),
                                 ]),
                                 ..Default::default()
                             },

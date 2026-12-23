@@ -7,7 +7,10 @@ import { NxJsonConfiguration } from '../config/nx-json';
 import { Task, TaskGraph } from '../config/task-graph';
 import type { DaemonClient } from '../daemon/client/daemon-client';
 import { hashArray } from './file-hasher';
-import { InputDefinition } from '../config/workspace-json-project-json';
+import type {
+  InputDefinition,
+  JsonInput,
+} from '../config/workspace-json-project-json';
 import { minimatch } from 'minimatch';
 import { escapeGlob } from '../utils/globs';
 import { NativeTaskHasherImpl } from './native-task-hasher-impl';
@@ -17,7 +20,6 @@ import {
   HashInputs,
   UltracacheConfigurations,
   NxWorkspaceFilesExternals,
-  type JsonInput,
   hasTaskInputSubscribers,
 } from '../native';
 import type { UltracacheConfigurationVersion } from '../daemon/message-types/messages';

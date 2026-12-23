@@ -1,6 +1,7 @@
+use crate::native::config::project::InputEntry;
 use crate::native::project_graph::hashing::{HashingProjectGraph, Project};
 use crate::native::tasks::types::Task;
-use crate::native::types::{Input, JsInputs, NxJson};
+use crate::native::types::{Input, NxJson};
 use std::collections::HashMap;
 
 #[derive(Debug)]
@@ -367,7 +368,7 @@ pub(super) fn expand_named_input<'a>(
 /// The definition a name resolves to, so the built-in `default` fallback is
 /// expressed in one place rather than re-tested at each call site.
 enum NamedInput<'a> {
-    Configured(&'a Vec<JsInputs>),
+    Configured(&'a Vec<InputEntry>),
     BuiltInDefault,
 }
 
@@ -375,8 +376,8 @@ enum NamedInput<'a> {
 /// of rebuilding and parsing every named input on each dependency visit.
 /// An explicitly empty definition overrides both workspace and built-in values.
 pub(super) struct NamedInputs<'a> {
-    workspace: Option<&'a HashMap<String, Vec<JsInputs>>>,
-    project: Option<&'a HashMap<String, Vec<JsInputs>>>,
+    workspace: Option<&'a HashMap<String, Vec<InputEntry>>>,
+    project: Option<&'a HashMap<String, Vec<InputEntry>>>,
 }
 
 impl<'a> NamedInputs<'a> {
@@ -407,10 +408,12 @@ pub(super) fn get_named_inputs<'a>(nx_json: &'a NxJson, project: &'a Project) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use napi::bindgen_prelude::Either9;
 
-    fn strings(values: &[&str]) -> Vec<JsInputs> {
-        values.iter().map(|v| Either9::B(v.to_string())).collect()
+    fn strings(values: &[&str]) -> Vec<InputEntry> {
+        values
+            .iter()
+            .map(|v| InputEntry::Named(v.to_string()))
+            .collect()
     }
 
     #[test]

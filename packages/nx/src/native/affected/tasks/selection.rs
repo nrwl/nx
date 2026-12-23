@@ -408,10 +408,11 @@ mod tests {
 
     #[test]
     fn a_named_input_of_only_negations_selects_the_task_and_its_dependents() {
+        use crate::native::config::project::InputEntry;
         use crate::native::project_graph::hashing::{HashingProjectGraph, Project, Target};
         use crate::native::tasks::hashing::hash_planner::HashPlanner;
         use crate::native::types::NxJson;
-        use napi::bindgen_prelude::{Either9, External};
+        use napi::bindgen_prelude::External;
         use std::collections::HashMap;
         use std::sync::Arc;
 
@@ -419,14 +420,14 @@ mod tests {
             root: root.into(),
             named_inputs: Some(HashMap::from([(
                 "production".into(),
-                vec![Either9::B("!{projectRoot}/**/*.spec.ts".into())],
+                vec![InputEntry::Named("!{projectRoot}/**/*.spec.ts".into())],
             )])),
             targets: HashMap::from([(
                 "build".into(),
                 Target {
                     inputs: Some(vec![
-                        Either9::B("production".into()),
-                        Either9::B("^production".into()),
+                        InputEntry::Named("production".into()),
+                        InputEntry::Named("^production".into()),
                     ]),
                     ..Default::default()
                 },

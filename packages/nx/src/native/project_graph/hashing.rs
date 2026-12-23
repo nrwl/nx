@@ -1,5 +1,5 @@
+use crate::native::config::project::InputEntry;
 use crate::native::tasks::types::Task;
-use crate::native::types::JsInputs;
 use std::collections::HashMap;
 
 #[napi(object)]
@@ -12,14 +12,14 @@ pub struct ExternalNode {
     pub hash: Option<String>,
 }
 
-#[napi(object)]
+#[napi(object, object_to_js = false)]
 #[derive(Default)]
 pub struct Target {
     pub executor: Option<String>,
     #[napi(
-        ts_type = "Array<InputsInput | string | FileSetInput | RuntimeInput | EnvironmentInput | ExternalDependenciesInput | DepsOutputsInput | WorkingDirectoryInput | JsonInput>"
+        ts_type = "Array<import('../config/workspace-json-project-json').InputDefinition | string>"
     )]
-    pub inputs: Option<Vec<JsInputs>>,
+    pub inputs: Option<Vec<InputEntry>>,
     pub outputs: Option<Vec<String>>,
     pub options: Option<String>,
     pub configurations: Option<String>,
@@ -36,21 +36,21 @@ pub struct Target {
     pub non_atomized_target: Option<String>,
 }
 
-#[napi(object)]
+#[napi(object, object_to_js = false)]
 #[derive(Default)]
 pub struct Project {
     pub root: String,
     #[napi(
-        ts_type = "Record<string, Array<InputsInput | string | FileSetInput | RuntimeInput | EnvironmentInput | ExternalDependenciesInput | DepsOutputsInput | WorkingDirectoryInput | JsonInput>>"
+        ts_type = "Record<string, Array<import('../config/workspace-json-project-json').InputDefinition | string>>"
     )]
-    pub named_inputs: Option<HashMap<String, Vec<JsInputs>>>,
+    pub named_inputs: Option<HashMap<String, Vec<InputEntry>>>,
     pub tags: Option<Vec<String>>,
     pub targets: HashMap<String, Target>,
     /// `metadata.targetGroups`' values, for the task orchestrator
     pub target_groups: Option<Vec<Vec<String>>>,
 }
 
-#[napi(object)]
+#[napi(object, object_to_js = false)]
 #[derive(Default)]
 pub struct HashingProjectGraph {
     pub nodes: HashMap<String, Project>,

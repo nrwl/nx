@@ -51,7 +51,7 @@ pub struct DaemonHashing {
     pub ultracache_configurations_version: Option<UltracacheConfigurationVersion>,
 }
 
-#[napi(object)]
+#[napi(object, object_to_js = false)]
 pub struct OrchestratorOptions {
     pub options: RunOptions,
     /// The resolved output style

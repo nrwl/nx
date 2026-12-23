@@ -1163,11 +1163,6 @@ export interface DaemonResponses {
 /** `daemon_spawn_env` over `process.env`. */
 export declare function daemonSpawnEnv(env: NodeJS.ProcessEnv): Record<string, string>
 
-export interface DepsOutputsInput {
-  dependentTasksOutputFiles: string
-  transitive?: boolean
-}
-
 /**
  * Detects which AI agent is running and returns its name.
  * Returns None if no agent is detected or when running inside the Nx daemon.
@@ -1189,10 +1184,6 @@ export declare function directlyTouchedProjects(projectGraph: ExternalObject<Has
 
 /** `output`'s `ensureLineStart`, decided where the queue is written */
 export declare function ensureTerminalLineStart(): void
-
-export interface EnvironmentInput {
-  env: string
-}
 
 /**
  * Canonical event dimension and metric names for GA4.
@@ -1246,10 +1237,6 @@ export interface ExecutionTimes {
 
 export declare function expandOutputs(directory: string, entries: Array<string>): Array<string>
 
-export interface ExternalDependenciesInput {
-  externalDependencies: Array<string>
-}
-
 export interface ExternalNode {
   /**
    * The ecosystem the node belongs to, `npm` for a package the JS lock-file
@@ -1278,21 +1265,6 @@ export interface FileMap {
 export interface FileRevisions {
   base: string
   head?: string
-}
-
-export interface FileSetInput {
-  fileset: string
-  dependencies?: boolean
-  /**
-   * Hash the glob straight from disk (so gitignored/generated files count)
-   * instead of the workspace file map.
-   */
-  includeIgnored?: boolean
-  /**
-   * Keep the matched files in the hash even when the task is hashed from
-   * its ultracache recording.
-   */
-  always?: boolean
 }
 
 /** What a file watcher registration receives when files change. */
@@ -1516,21 +1488,6 @@ export interface InputMatch {
   pattern?: string
 }
 
-export interface InputsInput {
-  input: string
-  /**
-   * With `projects`: the selected projects' dependencies' `input`, as `^input`
-   * resolves for each, instead of the projects' own files.
-   */
-  dependencies?: boolean
-  projects?: string | Array<string>
-  /**
-   * Keep the files this input resolves to in the hash even when the task
-   * is hashed from its ultracache recording.
-   */
-  always?: boolean
-}
-
 export declare function installNxConsole(): Promise<boolean>
 
 export declare function installNxConsoleForEditor(editor: SupportedEditor): Promise<boolean>
@@ -1585,17 +1542,6 @@ export interface JsonChange {
 export interface JsonChangeValue {
   lhs?: any
   rhs?: any
-}
-
-export interface JsonInput {
-  json: string
-  fields?: Array<string>
-  excludeFields?: Array<string>
-  /**
-   * Keep the file in the hash even when the task is hashed from its
-   * ultracache recording.
-   */
-  always?: boolean
 }
 
 export declare function killProcessesLeftRunning(): void
@@ -1772,7 +1718,7 @@ export interface NxConsoleStatusResponse {
 
 /** Stripped version of the NxJson interface for use in rust */
 export interface NxJson {
-  namedInputs?: Record<string, Array<InputsInput | string | FileSetInput | RuntimeInput | EnvironmentInput | ExternalDependenciesInput | DepsOutputsInput | WorkingDirectoryInput | JsonInput>>
+  namedInputs?: Record<string, Array<import('../config/workspace-json-project-json').InputDefinition | string>>
   /** As written, which `resolve_max_cache_size` reads */
   maxCacheSize?: string
 }
@@ -2130,7 +2076,7 @@ export interface ProcessMetrics {
 
 export interface Project {
   root: string
-  namedInputs?: Record<string, Array<InputsInput | string | FileSetInput | RuntimeInput | EnvironmentInput | ExternalDependenciesInput | DepsOutputsInput | WorkingDirectoryInput | JsonInput>>
+  namedInputs?: Record<string, Array<import('../config/workspace-json-project-json').InputDefinition | string>>
   tags?: Array<string>
   targets: Record<string, Target>
   /** `metadata.targetGroups`' values, for the task orchestrator */
@@ -2244,10 +2190,6 @@ export interface RunOutcome {
   execution?: ExecutionTimes
   /** What the Rust life cycles' `endCommand` left for JS */
   commandEnd?: CommandEnd
-}
-
-export interface RuntimeInput {
-  runtime: string
 }
 
 /** A batch `nextBatch` hands JS, its edges keyed by task in batch order */
@@ -2398,7 +2340,7 @@ export interface SystemInfo {
 
 export interface Target {
   executor?: string
-  inputs?: Array<InputsInput | string | FileSetInput | RuntimeInput | EnvironmentInput | ExternalDependenciesInput | DepsOutputsInput | WorkingDirectoryInput | JsonInput>
+  inputs?: Array<import('../config/workspace-json-project-json').InputDefinition | string>
   outputs?: Array<string>
   options?: string
   configurations?: string
@@ -2794,10 +2736,6 @@ export declare function validateOutputs(outputs: Array<string>): void
 export interface WatchEvent {
   path: string
   type: EventType
-}
-
-export interface WorkingDirectoryInput {
-  workingDirectory: string
 }
 
 export interface WorkspaceContextOptions {

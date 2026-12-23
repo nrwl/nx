@@ -273,16 +273,15 @@ pub(super) fn retained_inputs<'a>(inputs: &[Input<'a>]) -> Vec<Input<'a>> {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod always_tests {
     use super::*;
+    use crate::native::config::project::{InputDefinition, InputEntry};
+    use crate::native::config::ts_types::StringOrStrings;
     use crate::native::project_graph::hashing::{HashingProjectGraph, Project, Target};
     use crate::native::test_utils::{
         UltracacheImport, excluding_unstable_files, including_unstable_files, task_graph,
         ultracache_configurations, ultracache_configurations_imported,
     };
-    use crate::native::types::{
-        DepsOutputsInput, FileSetInput, InputsInput, JsInputs, JsonInput, NxJson,
-    };
-    use napi::Either;
-    use napi::bindgen_prelude::{Either9, External};
+    use crate::native::types::NxJson;
+    use napi::bindgen_prelude::External;
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -302,8 +301,8 @@ mod always_tests {
         assert_eq!(&*deduped.ids(), &[declared, other]);
     }
 
-    fn named(input: &str, dependencies: bool, always: bool) -> JsInputs {
-        Either9::A(InputsInput {
+    fn named(input: &str, dependencies: bool, always: bool) -> InputEntry {
+        InputEntry::Definition(InputDefinition::Input {
             input: input.into(),
             dependencies: Some(dependencies),
             projects: None,
@@ -311,26 +310,30 @@ mod always_tests {
         })
     }
 
-    fn selected(projects: &[&str], always: bool) -> JsInputs {
-        Either9::A(InputsInput {
+    fn selected(projects: &[&str], always: bool) -> InputEntry {
+        InputEntry::Definition(InputDefinition::Input {
             input: "default".into(),
             dependencies: None,
-            projects: Some(Either::B(projects.iter().map(|p| p.to_string()).collect())),
+            projects: Some(StringOrStrings::Strings(
+                projects.iter().map(|p| p.to_string()).collect(),
+            )),
             always: Some(always),
         })
     }
 
-    fn selected_dependencies(projects: &[&str], always: bool) -> JsInputs {
-        Either9::A(InputsInput {
+    fn selected_dependencies(projects: &[&str], always: bool) -> InputEntry {
+        InputEntry::Definition(InputDefinition::Input {
             input: "default".into(),
             dependencies: Some(true),
-            projects: Some(Either::B(projects.iter().map(|p| p.to_string()).collect())),
+            projects: Some(StringOrStrings::Strings(
+                projects.iter().map(|p| p.to_string()).collect(),
+            )),
             always: Some(always),
         })
     }
 
-    fn fileset(fileset: &str, always: bool) -> JsInputs {
-        Either9::C(FileSetInput {
+    fn fileset(fileset: &str, always: bool) -> InputEntry {
+        InputEntry::Definition(InputDefinition::Fileset {
             fileset: fileset.into(),
             dependencies: None,
             include_ignored: None,
@@ -338,8 +341,8 @@ mod always_tests {
         })
     }
 
-    fn ignored_fileset(fileset: &str, dependencies: bool, always: bool) -> JsInputs {
-        Either9::C(FileSetInput {
+    fn ignored_fileset(fileset: &str, dependencies: bool, always: bool) -> InputEntry {
+        InputEntry::Definition(InputDefinition::Fileset {
             fileset: fileset.into(),
             dependencies: Some(dependencies),
             include_ignored: Some(true),
@@ -349,7 +352,7 @@ mod always_tests {
 
     /// `targets` maps a task id to its inputs; every project lives at
     /// `libs/<name>`.
-    fn planner(targets: Vec<(&str, Vec<JsInputs>)>, edges: &[(&str, &[&str])]) -> HashPlanner {
+    fn planner(targets: Vec<(&str, Vec<InputEntry>)>, edges: &[(&str, &[&str])]) -> HashPlanner {
         let mut nodes: HashMap<String, Project> = HashMap::new();
         for name in ["e2e", "e2e-plain", "app", "feature", "feature2"] {
             nodes.insert(
@@ -710,7 +713,7 @@ mod always_tests {
 
     #[test]
     fn keeps_a_marked_negation_only_where_it_selects_files() {
-        let declared = |inputs: Vec<JsInputs>| -> Vec<HashInstruction> {
+        let declared = |inputs: Vec<InputEntry>| -> Vec<HashInstruction> {
             recorded_e2e_plan(&planner(vec![("e2e:e2e", inputs)], &[]))
                 .into_iter()
                 .filter(|instruction| matches!(instruction, HashInstruction::ProjectFileSet(..)))
@@ -1004,10 +1007,12 @@ mod always_tests {
         let planner = planner(
             vec![(
                 "e2e:e2e",
-                vec![Either9::G(DepsOutputsInput {
-                    dependent_tasks_output_files: "**/*.d.ts".into(),
-                    transitive: None,
-                })],
+                vec![InputEntry::Definition(
+                    InputDefinition::DependentTasksOutputFiles {
+                        dependent_tasks_output_files: "**/*.d.ts".into(),
+                        transitive: None,
+                    },
+                )],
             )],
             &[("e2e", &["app"])],
         );
@@ -1041,7 +1046,7 @@ mod always_tests {
             "libs/app/node_modules/.gen/used.json",
             "libs/app/node_modules/foo/index.js",
         ];
-        let hashed = |inputs: Vec<JsInputs>| {
+        let hashed = |inputs: Vec<InputEntry>| {
             hashed_node_modules_reads(
                 &planner(vec![("e2e:e2e", inputs)], &[("e2e", &["app"])]),
                 including_unstable_files(task_graph(&[("e2e:e2e", &[])], &[])),
@@ -1080,7 +1085,7 @@ mod always_tests {
     fn keeps_every_form_of_always_input() {
         let own_named = |always| named("default", false, always);
         let dependency_fileset = |always| {
-            Either9::C(FileSetInput {
+            InputEntry::Definition(InputDefinition::Fileset {
                 fileset: "{projectRoot}/**/*".into(),
                 dependencies: Some(true),
                 include_ignored: None,
@@ -1088,14 +1093,14 @@ mod always_tests {
             })
         };
         let json = |always| {
-            Either9::I(JsonInput {
+            InputEntry::Definition(InputDefinition::Json {
                 json: "{projectRoot}/package.json".into(),
                 fields: None,
                 exclude_fields: None,
                 always: Some(always),
             })
         };
-        let cases: [(&dyn Fn(bool) -> JsInputs, fn(&HashInstruction) -> bool); 3] = [
+        let cases: [(&dyn Fn(bool) -> InputEntry, fn(&HashInstruction) -> bool); 3] = [
             (
                 &own_named,
                 |instruction| matches!(instruction, HashInstruction::ProjectFileSet(project, _) if project == "e2e"),
@@ -1122,7 +1127,7 @@ mod always_tests {
 
     #[test]
     fn a_declared_json_input_survives_a_recording_only_where_read() {
-        let json = Either9::I(JsonInput {
+        let json = InputEntry::Definition(InputDefinition::Json {
             json: "{projectRoot}/package.json".into(),
             fields: None,
             exclude_fields: None,
@@ -1186,7 +1191,7 @@ mod always_tests {
         let planner = planner(
             vec![
                 ("e2e:e2e", vec![selected_dependencies(&["app"], false)]),
-                ("app:build", vec![Either9::B("^default".into())]),
+                ("app:build", vec![InputEntry::Named("^default".into())]),
             ],
             &[("app", &["feature"]), ("feature", &["feature2"])],
         );
