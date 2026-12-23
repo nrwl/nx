@@ -1,24 +1,34 @@
 import { NxJsonConfiguration, readNxJson } from '../config/nx-json';
 import { ProjectGraph } from '../config/project-graph';
 import { Task, TaskGraph } from '../config/task-graph';
+import { toClientError } from '../daemon/client/native-client';
 import {
   getUltracacheDeferredTaskIds,
   type UltracacheConfigurations,
+  HashPlanner,
   TaskDetails,
   hashTasksUpfrontInProcess,
+  hashTasksUpfrontThroughDaemon,
   hasTaskInputSubscribers,
   nativeExperimentEnabled,
   notifyTaskInputs,
 } from '../native';
+import { transformProjectGraphForRust } from '../native/transform-objects';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
+import { pruneTaskGraph } from '../tasks-runner/prune-task-graph';
 import { getTaskSpecificEnv } from '../tasks-runner/task-env';
 // TODO(v25): remove custom hasher support (NXC-5052).
 import { getCustomHasher } from '../tasks-runner/utils';
 import type { CustomHasher } from '../config/misc-interfaces';
 import { ultracacheEligibilityOptions } from '../ultracache/overrides';
 import { getDbConnection } from '../utils/db-connection';
-import { nativeTaskGraph } from './native-task-hasher-impl';
+import { workspaceRoot } from '../utils/workspace-root';
 import {
+  nativeTaskGraph,
+  nativeTaskGraphWithoutOverrides,
+} from './native-task-hasher-impl';
+import {
+  daemonHashingOf,
   getInputs,
   type Hash,
   nativeHashingOf,
@@ -47,9 +57,9 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
 ): Promise<Set<string>> {
   performance.mark('hashMultipleTasks:start');
 
-  const nativeHashing = nativeExperimentEnabled()
-    ? nativeHashingOf(hasher)
-    : null;
+  const inRust = nativeExperimentEnabled();
+  const nativeHashing = inRust ? nativeHashingOf(hasher) : null;
+  const daemonHashing = inRust ? daemonHashingOf(hasher) : null;
   const deferred = nativeHashing
     ? hashTasksUpfrontInRust(
         nativeHashing,
@@ -59,15 +69,25 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
         ultracacheConfigurations,
         tasks
       )
-    : await hashTasksUpfrontInJs(
-        hasher,
-        projectGraph,
-        taskGraph,
-        nxJson,
-        tasksDetails,
-        ultracacheConfigurations,
-        tasks
-      );
+    : daemonHashing
+      ? await hashTasksUpfrontInRustThroughDaemon(
+          daemonHashing,
+          projectGraph,
+          taskGraph,
+          nxJson,
+          tasksDetails,
+          ultracacheConfigurations,
+          tasks
+        )
+      : await hashTasksUpfrontInJs(
+          hasher,
+          projectGraph,
+          taskGraph,
+          nxJson,
+          tasksDetails,
+          ultracacheConfigurations,
+          tasks
+        );
 
   performance.mark('hashMultipleTasks:end');
   performance.measure(
@@ -127,6 +147,59 @@ function hashTasksUpfrontInRust(
     hasherConfigurations,
     tasksDetails ?? undefined
   );
+  return applyUpfrontHashes(tasks, hashes);
+}
+
+/** The driver in Rust when the daemon hashes: Rust sends it the request */
+async function hashTasksUpfrontInRustThroughDaemon(
+  {
+    client,
+    runnerOptions,
+    ultracacheConfigurationsVersion,
+  }: NonNullable<ReturnType<typeof daemonHashingOf>>,
+  projectGraph: ProjectGraph,
+  taskGraph: TaskGraph,
+  nxJson: NxJsonConfiguration,
+  tasksDetails: TaskDetails | null,
+  ultracacheConfigurations: UltracacheConfigurations | undefined,
+  subset: Task[] | undefined
+): Promise<Set<string>> {
+  const tasks = subset ?? Object.values(taskGraph.tasks);
+  const projects =
+    readProjectsConfigurationFromProjectGraph(projectGraph).projects;
+  let hashes: Record<string, Hash>;
+  try {
+    hashes = await hashTasksUpfrontThroughDaemon(
+      client,
+      new HashPlanner(nxJson, transformProjectGraphForRust(projectGraph)),
+      nativeTaskGraphWithoutOverrides(taskGraph),
+      {
+        taskIds: subset?.map((task) => task.id),
+        // TODO(v25): remove custom hasher support (NXC-5052).
+        customHasherTaskIds: tasks
+          .filter((task) => getCustomHasher(task, projects))
+          .map((task) => task.id),
+        env: process.env as Record<string, string>,
+        cwd: process.cwd(),
+        workspaceRoot,
+        runnerOptions: runnerOptions ?? null,
+        taskGraph: pruneTaskGraph(taskGraph),
+        ultracacheConfigurationsVersion,
+      },
+      ultracacheConfigurations,
+      tasksDetails ?? undefined
+    );
+  } catch (e) {
+    throw toClientError(e);
+  }
+  return applyUpfrontHashes(tasks, hashes);
+}
+
+/** Puts each hash on its task, and returns the tasks left to hash at run time */
+function applyUpfrontHashes(
+  tasks: Task[],
+  hashes: Record<string, Hash>
+): Set<string> {
   const hasInputSubscribers = hasTaskInputSubscribers();
   const deferred = new Set<string>();
   for (const task of tasks) {

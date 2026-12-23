@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::native::daemon::messages::SharedTaskEnvs;
 use crate::native::project_graph::hashing::HashingProjectGraph;
 use crate::native::tasks::task_env::{DotEnvTarget, TaskEnvBuilder};
 use crate::native::tasks::types::Task;
@@ -36,6 +38,16 @@ impl CandidateEnvs {
 
     pub fn of(&self, task_id: &str) -> Option<&HashMap<String, String>> {
         self.map_of.get(task_id).map(|&index| &*self.maps[index])
+    }
+
+    /// `shareTaskEnvs`, for a request to the daemon
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn shared(&self) -> SharedTaskEnvs {
+        let index_of = |(id, &index): (&String, &usize)| (id.clone(), index as u32);
+        SharedTaskEnvs {
+            envs: self.maps.iter().map(|map| (**map).clone()).collect(),
+            env_index_by_task: self.map_of.iter().map(index_of).collect(),
+        }
     }
 }
 
