@@ -47,7 +47,7 @@ nx run IntegrationTests:"test-ci--Acme.Integration.CheckoutTests"
 ## Requirements
 
 Your test project must use MSTest on [Microsoft.Testing.Platform](https://learn.microsoft.com/dotnet/core/testing/microsoft-testing-platform-intro).
-Each task selects its tests with `--filter`, whose expression syntax MSTest contributes to the platform.
+Each task selects its tests with `--filter`, and MSTest provides that option's syntax on the platform.
 Either use the `MSTest.Sdk` project SDK, or set these properties:
 
 ```xml
@@ -76,8 +76,7 @@ A project that asks to split without meeting these requirements isn't split, and
 a message saying why.
 Its `test-ci` target runs the whole suite as one task, the same as `test`, so a pipeline that runs
 `test-ci` everywhere still runs every test that `test` runs.
-Other frameworks on the platform get the same treatment rather than tasks that would fail when their
-runner rejects the option.
+xUnit, NUnit, and other frameworks are handled the same way, because their runners reject MSTest's `--filter`.
 Discovery reads C# sources, so F# and Visual Basic test projects aren't split either.
 
 Running the whole group of a split project needs [Nx Cloud](/docs/getting-started/intro).
@@ -103,8 +102,8 @@ Switch to `method` when a single test method is expensive on its own:
 }
 ```
 
-The case this exists for is a suite where each method builds and tears down its own fixture, such
-as a distributed application, a database, or a browser.
+`method` suits a suite where each method builds and tears down its own fixture, such as a distributed
+application, a database, or a browser.
 Grouping those methods into one task saves no setup work, since the fixture cost is paid per method
 either way, and it serializes tests that could have run on separate agents.
 
@@ -165,10 +164,8 @@ Three things decide how many tests run at once, and they multiply:
 | How many tasks run at once on one agent    | `nx --parallel`, default 3                                 |
 | How many tests run at once inside one task | MSTest `[assembly: Parallelize(Workers = N, Scope = ...)]` |
 
-The plugin doesn't touch `Workers`.
-That stays your suite's lever, and it still applies to the ordinary `test` target exactly as before.
+The plugin doesn't touch `Workers`, so it still applies to the ordinary `test` target as before.
 
-What changes is how much it has to work with.
 Each split task is filtered down to one class or one method, so `Scope = ClassLevel` has nothing
 left to parallelize once the filter has picked a single class.
 `Scope = MethodLevel` still parallelizes that class's methods inside the task, which pairs well with
@@ -192,7 +189,7 @@ duplicate.
 
 For tests that must not overlap on one machine, `[DoNotParallelize]` on a class makes its task run
 on its own.
-Nx still distributes it to an agent, it just won't share that agent with another task.
+Nx still sends it to an agent, but it won't share that agent with another task.
 
 ## Test reports
 
@@ -228,8 +225,8 @@ passes nothing that interferes with it.
 </PropertyGroup>
 ```
 
-What changes is that each task covers only the tests it ran, so you get one report per task instead
-of one for the project.
+Each task covers only the tests it ran, so you get one report per task instead of one for the
+project.
 Merge them with `dotnet-coverage`, which ships from Microsoft:
 
 ```shell
