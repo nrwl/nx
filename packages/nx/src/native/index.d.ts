@@ -379,6 +379,10 @@ export declare class PluginCache {
   baseline(slot: string, workspaceRoot: string): PluginCacheBaseline | null
   /** Stores an entry and makes it the checkout's baseline. */
   store(entry: NewPluginCacheEntry): void
+  /** How many attempts in a row could not be stored in this checkout. */
+  failures(slot: string, workspaceRoot: string): number
+  /** Notes an attempt that could not be stored. Storing an entry clears them. */
+  recordFailure(slot: string, workspaceRoot: string): void
   /** Drops the checkout's baseline. The slot's entries still hold. */
   forgetBaseline(slot: string, workspaceRoot: string): void
 }
@@ -1400,6 +1404,13 @@ export interface HasherOptions {
 
 export declare function hashFile(file: string): string | null
 
+/**
+ * Hashes the paths and content hashes an archive records, or `null` when it is
+ * not a readable archive. When it was gathered and the metadata keys are left
+ * out, since they change without any file's contents changing.
+ */
+export declare function hashFilesArchive(path: string): string | null
+
 export interface HashingProjectGraph {
   nodes: Record<string, Project>
   dependencies: Record<string, Array<string>>
@@ -1833,6 +1844,14 @@ export interface OutputTask {
 export declare function parseMaxCacheSize(maxCacheSize: number | string): number
 
 export declare function parseTaskStatus(stringStatus: string): TaskStatus
+
+/**
+ * What each path is, as `stat` reports it: `f`ile, `d`irectory, `o`ther or `-`
+ * for absent, followed by its permission bits, since `access` checks those. A
+ * symlink adds its target, because resolving it, as `require` does, reads the
+ * link rather than checking it.
+ */
+export declare function pathKinds(paths: Array<string>): Array<string>
 
 /** What JS knows of the run's environment, which the summary reads */
 export interface PerformanceEnv {

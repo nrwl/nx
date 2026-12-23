@@ -6,6 +6,7 @@ use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use crate::native::hasher::hash;
 use tracing::trace;
 
 // v3 keys each entry on `get_metadata_key` where v2 keyed it on the mtime
@@ -139,6 +140,14 @@ impl FilesArchive {
     }
 }
 
+fn read_archive(path: &Path) -> anyhow::Result<FilesArchive> {
+    let mut bytes = AlignedVec::new();
+    bytes.extend_from_reader(&mut std::fs::File::open(path)?)?;
+    rkyv::check_archived_root::<NxFileHashes>(&bytes)
+        .map_err(|_| anyhow!("invalid archive file"))?;
+    Ok(FilesArchive { bytes })
+}
+
 pub fn read_files_archive<P: AsRef<Path>>(cache_dir: P) -> Option<FilesArchive> {
     let now = std::time::Instant::now();
     let archive_path = archive_path(cache_dir);
@@ -146,17 +155,7 @@ pub fn read_files_archive<P: AsRef<Path>>(cache_dir: P) -> Option<FilesArchive> 
         return None;
     }
 
-    let result = std::fs::File::open(&archive_path)
-        .map_err(anyhow::Error::from)
-        .and_then(|mut file| {
-            let mut bytes = AlignedVec::new();
-            bytes.extend_from_reader(&mut file)?;
-            rkyv::check_archived_root::<NxFileHashes>(&bytes)
-                .map_err(|_| anyhow!("invalid archive file"))?;
-            Ok(FilesArchive { bytes })
-        });
-
-    match result {
+    match read_archive(&archive_path) {
         Ok(archive) => {
             trace!("read archive in {:?}", now.elapsed());
             Some(archive)
@@ -166,6 +165,22 @@ pub fn read_files_archive<P: AsRef<Path>>(cache_dir: P) -> Option<FilesArchive> 
             None
         }
     }
+}
+
+/// Hashes the paths and content hashes an archive records, or `null` when it is
+/// not a readable archive. When it was gathered and the metadata keys are left
+/// out, since they change without any file's contents changing.
+#[napi]
+pub fn hash_files_archive(path: String) -> Option<String> {
+    let archive = read_archive(Path::new(&path)).ok()?;
+    let mut files: Vec<_> = archive.iter().map(|(path, hash, _)| (path, hash)).collect();
+    files.sort_unstable();
+    let mut content = Vec::new();
+    for part in files.iter().flat_map(|(path, hash)| [path, hash]) {
+        content.extend_from_slice(part.as_bytes());
+        content.push(0);
+    }
+    Some(hash(&content))
 }
 
 /// A staging file older than this was left by a writer that died between
@@ -390,6 +405,26 @@ mod tests {
             read_files_archive(dir.path()).is_none(),
             "an archive keyed on mtimes must not be read as one keyed on metadata keys"
         );
+    }
+
+    #[test]
+    fn an_archive_hash_follows_its_files_and_not_when_they_were_gathered() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let hash_of = |files: &[(&str, &str, u64)], gathered_at: i64| {
+            let hashes = files
+                .iter()
+                .map(|(path, hash, key)| (path.to_string(), NxFileHashed(hash.to_string(), *key)))
+                .collect::<NxFileHashes>()
+                .with_gathered_at(gathered_at);
+            write_files_archive(dir.path(), &hashes);
+            hash_files_archive(archive_path(dir.path()).to_string_lossy().into_owned())
+                .expect("a readable archive")
+        };
+        let hash = hash_of(&[("a.ts", "1", 1), ("b.ts", "2", 1)], 1);
+        assert_eq!(hash, hash_of(&[("b.ts", "2", 9), ("a.ts", "1", 9)], 9));
+        assert_ne!(hash, hash_of(&[("a.ts", "1", 1), ("b.ts", "3", 1)], 1));
+        assert_ne!(hash, hash_of(&[("a.ts", "1", 1)], 1));
+        assert_ne!(hash, hash_of(&[("a.ts", "1", 1), ("c.ts", "2", 1)], 1));
     }
 
     #[test]
