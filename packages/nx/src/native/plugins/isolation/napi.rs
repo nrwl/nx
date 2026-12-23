@@ -18,9 +18,11 @@ use super::error::{Failure, IsolatedPluginClientError, IsolatedPluginClientError
 use super::launcher::{IsolatedPluginLauncher, SocketPathSource, socket_id};
 use super::lifecycle::{PluginHook, PluginPhase};
 use super::messages::{
-    CreateNodesResults, EnvMutations, MaybeStubbedPostTasksExecutionContext, PluginWorkerLoadResult,
+    CreateNodesResults, EnvMutations, MaybeStubbedPostTasksExecutionContext,
+    PluginWorkerLoadPayload, PluginWorkerLoadResult,
 };
 use crate::native::config::nx_json::PluginConfiguration;
+use crate::native::daemon::messages::EmitLog;
 use crate::native::ipc::framing::max_message_size;
 use crate::native::ipc::js::Js;
 use crate::native::ipc::relayed::Relayed;
@@ -70,13 +72,6 @@ pub struct PluginWorkerTemplate {
 }
 
 #[napi(object, object_from_js = false)]
-pub struct PluginWorkerLog {
-    /// `log`, `warn` or `error`.
-    pub level: String,
-    pub message: String,
-}
-
-#[napi(object, object_from_js = false)]
 pub struct PluginWorkerOutput {
     /// `stdout` or `stderr`.
     pub stream: String,
@@ -102,9 +97,7 @@ impl NativeIsolatedPluginClient {
     #[napi(constructor)]
     pub fn new(
         options: NativeIsolatedPluginClientOptions,
-        #[napi(ts_arg_type = "(log: PluginWorkerLog) => void")] on_log: Option<
-            Weak<PluginWorkerLog>,
-        >,
+        #[napi(ts_arg_type = "(log: EmitLog) => void")] on_log: Option<Weak<EmitLog>>,
         #[napi(ts_arg_type = "(output: PluginWorkerOutput) => void")] on_output: Option<
             Weak<PluginWorkerOutput>,
         >,
@@ -114,16 +107,8 @@ impl NativeIsolatedPluginClient {
         let hooks = IsolatedPluginClientHooks {
             on_log: on_log.map(|callback| {
                 Arc::new(move |level, message| {
-                    let level: &str = match level {
-                        crate::native::daemon::messages::EmitLogLevel::Log => "log",
-                        crate::native::daemon::messages::EmitLogLevel::Warn => "warn",
-                        crate::native::daemon::messages::EmitLogLevel::Error => "error",
-                    };
                     callback.call(
-                        PluginWorkerLog {
-                            level: level.into(),
-                            message,
-                        },
+                        EmitLog { level, message },
                         ThreadsafeFunctionCallMode::NonBlocking,
                     );
                 }) as LogHandler
@@ -159,11 +144,13 @@ impl NativeIsolatedPluginClient {
             options.worker.env,
         );
         let options = IsolatedPluginClientOptions {
-            name: options.name,
-            plugin: options.plugin.0,
-            root: options.root,
-            plugin_path: options.plugin_path,
-            should_register_ts_transpiler: options.should_register_ts_transpiler,
+            load: PluginWorkerLoadPayload {
+                name: options.name,
+                plugin: options.plugin.0,
+                root: options.root,
+                plugin_path: options.plugin_path,
+                should_register_ts_transpiler: options.should_register_ts_transpiler,
+            },
             workspace_root: options.workspace_root,
             message_timeout: if no_timeouts {
                 NO_TIMEOUT

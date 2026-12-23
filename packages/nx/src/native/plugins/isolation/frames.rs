@@ -5,10 +5,9 @@ use serde::de::IgnoredAny;
 
 use super::error::{Failure, IsolatedPluginClientError};
 use super::lifecycle::PluginHook;
-use super::messages::{
-    EMIT_LOG, EmitLog, HookOutcome, PluginWorkerLoadResult, ResultFrame, is_result_type,
-};
+use super::messages::{EMIT_LOG, HookOutcome, PluginWorkerLoadResult, ResultFrame, is_result_type};
 use super::worker::Answer;
+use crate::native::daemon::messages::EmitLog;
 use crate::native::ipc::framing::{
     FrameError, describe_head, deserialize, deserialize_seed, foreign_format,
 };

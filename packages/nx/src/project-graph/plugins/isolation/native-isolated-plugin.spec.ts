@@ -4,7 +4,7 @@ import { join } from 'path';
 import {
   NativeIsolatedPluginClient,
   IsolatedPluginClientErrorCode,
-  type PluginWorkerLog,
+  type EmitLog,
   type PluginWorkerOutput,
 } from '../../../native';
 import type {
@@ -36,7 +36,7 @@ describe('native isolated plugin client binding', () => {
   });
 
   function client(
-    onLog?: (log: PluginWorkerLog) => void,
+    onLog?: (log: EmitLog) => void,
     onOutput?: (output: PluginWorkerOutput) => void,
     args = ['--require', swcRegister, fakeWorker]
   ) {
@@ -115,7 +115,7 @@ describe('native isolated plugin client binding', () => {
   });
 
   it("forwards the worker's logs and output", async () => {
-    const logs: PluginWorkerLog[] = [];
+    const logs: EmitLog[] = [];
     const output: string[] = [];
     const native = client(
       (log) => logs.push(log),

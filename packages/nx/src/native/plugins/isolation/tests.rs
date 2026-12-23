@@ -25,6 +25,7 @@ use super::client::{
 use super::error::{Failure, IsolatedPluginClientError};
 use super::launcher::IsolatedPluginLauncher;
 use super::lifecycle::{PluginHook, PluginPhase};
+use super::messages::PluginWorkerLoadPayload;
 use super::messages::{CreateNodesResults, EnvMutations, MaybeStubbedPostTasksExecutionContext};
 use crate::native::daemon::messages::EmitLogLevel;
 use crate::native::ipc::framing::{read_frame, write_frame};
@@ -114,11 +115,13 @@ impl Fake {
     fn options(&self, script: &str) -> IsolatedPluginClientOptions {
         let socket_path = self.socket_path.clone();
         IsolatedPluginClientOptions {
-            name: "resolved-plugin".into(),
-            plugin: DaemonValue::String("my-plugin".into()).into(),
-            root: "/repo".into(),
-            plugin_path: "/repo/plugin.js".into(),
-            should_register_ts_transpiler: false,
+            load: PluginWorkerLoadPayload {
+                name: "resolved-plugin".into(),
+                plugin: DaemonValue::String("my-plugin".into()).into(),
+                root: "/repo".into(),
+                plugin_path: "/repo/plugin.js".into(),
+                should_register_ts_transpiler: false,
+            },
             workspace_root: "/repo".into(),
             message_timeout: MESSAGE_TIMEOUT,
             max_message_size: None,

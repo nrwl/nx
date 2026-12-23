@@ -6,7 +6,7 @@ use crate::native::ipc::relayed::Relayed;
 /// The `type` of a `ProjectGraphProjectNode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum ProjectType {
+pub enum ProjectNodeType {
     App,
     E2e,
     #[default]
@@ -17,7 +17,7 @@ pub enum ProjectType {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct ProjectGraphProjectNode {
     #[serde(rename = "type")]
-    pub kind: ProjectType,
+    pub kind: ProjectNodeType,
     pub name: String,
     pub data: Relayed<ProjectNodeData>,
 }

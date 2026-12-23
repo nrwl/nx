@@ -3,12 +3,14 @@ use serde::{Deserialize, Serialize};
 use serde_with::skip_serializing_none;
 
 use super::project::{InputEntry, TargetConfiguration};
-use super::ts_types::{BooleanOr, False, StringOrFalse, StringOrNumber, StringOrStrings, TrueOr};
+use super::ts_types::{
+    BooleanOr, False, MaybeAbsent, StringOrFalse, StringOrNumber, StringOrStrings, TrueOr,
+};
 use crate::native::ipc::value::DaemonValue;
 
 /// The `'*'` literal in `ImplicitDependencyEntry` in config/nx-json.ts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum AllProjects {
+pub enum AllProjectsGlob {
     #[serde(rename = "*")]
     All,
 }
@@ -23,7 +25,7 @@ pub type ImplicitJsonSubsetDependency = IndexMap<String, ImplicitDependencyValue
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ImplicitDependencyValue {
-    All(AllProjects),
+    All(AllProjectsGlob),
     Projects(Vec<String>),
     Subset(ImplicitJsonSubsetDependency),
 }
@@ -169,7 +171,7 @@ pub enum UpdateDependents {
 
 /// Dependency field names in `preserveMatchingDependencyRanges` in config/nx-json.ts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum DependencyType {
+pub enum DependencyField {
     #[serde(rename = "dependencies")]
     Dependencies,
     #[serde(rename = "devDependencies")]
@@ -200,7 +202,7 @@ pub struct NxReleaseVersionConfiguration {
     pub version_actions: Option<String>,
     pub version_actions_options: Option<IndexMap<String, DaemonValue>>,
     pub preserve_local_dependency_protocols: Option<bool>,
-    pub preserve_matching_dependency_ranges: Option<BooleanOr<Vec<DependencyType>>>,
+    pub preserve_matching_dependency_ranges: Option<BooleanOr<Vec<DependencyField>>>,
     pub adjust_semver_bumps_for_zero_major_version: Option<bool>,
     pub apply_preid_to_dependents: Option<bool>,
     #[serde(flatten)]
@@ -509,6 +511,8 @@ pub enum NxOwners {
     Owners(Vec<String>),
 }
 
+impl MaybeAbsent for NxOwners {}
+
 /// `NxOwnersPatternTarget` in config/nx-json.ts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -528,9 +532,16 @@ pub enum NxOwnersPatternTarget {
 /// `NxOwnersPattern` in config/nx-json.ts.
 #[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct NxOwnersPattern {
-    pub owners: NxOwners,
+#[serde(
+    rename_all = "camelCase",
+    bound(
+        serialize = "O: Serialize + MaybeAbsent",
+        deserialize = "O: Deserialize<'de>"
+    )
+)]
+pub struct NxOwnersPattern<O = NxOwners> {
+    #[serde(skip_serializing_if = "MaybeAbsent::is_absent")]
+    pub owners: O,
     pub description: Option<String>,
     pub apply_prefix: Option<bool>,
     pub prefix: Option<String>,
@@ -541,19 +552,7 @@ pub struct NxOwnersPattern {
 }
 
 /// `NxOwnersSectionPattern` in config/nx-json.ts.
-#[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct NxOwnersSectionPattern {
-    pub owners: Option<NxOwners>,
-    pub description: Option<String>,
-    pub apply_prefix: Option<bool>,
-    pub prefix: Option<String>,
-    #[serde(flatten)]
-    pub target: NxOwnersPatternTarget,
-    #[serde(flatten)]
-    pub rest: IndexMap<String, DaemonValue>,
-}
+pub type NxOwnersSectionPattern = NxOwnersPattern<Option<NxOwners>>;
 
 /// An entry of `NxOwnersConfiguration['sections']` in config/nx-json.ts.
 #[skip_serializing_none]
@@ -794,6 +793,18 @@ mod tests {
         let parsed: NxJsonConfiguration = serde_json::from_value(json.clone()).unwrap();
         assert_eq!(serde_json::to_value(&parsed).unwrap(), json);
         parsed
+    }
+
+    #[test]
+    fn only_a_section_pattern_may_leave_out_its_owners() {
+        let unowned = json!([{ "files": ["docs/**"] }]);
+        round_trip(json!({
+            "owners": {
+                "patterns": [{ "owners": ["@org/a"], "projects": ["a"] }],
+                "sections": [{ "name": "Docs", "patterns": unowned }]
+            }
+        }));
+        assert!(serde_json::from_value::<Vec<NxOwnersPattern>>(unowned).is_err());
     }
 
     #[test]

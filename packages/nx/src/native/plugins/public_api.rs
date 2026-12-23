@@ -51,12 +51,7 @@ pub struct CreateDependenciesContext {
 }
 
 /// `CreateMetadataContext` in project-graph/plugins/public-api.ts.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreateMetadataContext {
-    pub nx_json_configuration: Relayed<NxJsonConfiguration>,
-    pub workspace_root: String,
-}
+pub type CreateMetadataContext = CreateNodesContext;
 
 /// An entry of `ProjectsMetadata`: `Pick<ProjectConfiguration, 'metadata'>`.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]

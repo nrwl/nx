@@ -30,6 +30,21 @@ impl<'de, const V: bool> Deserialize<'de> for BoolLiteral<V> {
     }
 }
 
+/// A field that one form of a type requires and another makes optional.
+pub trait MaybeAbsent {
+    fn is_absent(&self) -> bool {
+        false
+    }
+}
+
+impl MaybeAbsent for String {}
+
+impl<T> MaybeAbsent for Option<T> {
+    fn is_absent(&self) -> bool {
+        self.is_none()
+    }
+}
+
 /// `string | string[]`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
