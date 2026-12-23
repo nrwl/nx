@@ -1,4 +1,4 @@
-import { VcsPushStatus } from '../git/git';
+import { pushNxCloudId, VcsPushStatus } from '../git/git';
 import { isCI } from '../ci/is-ci';
 import { CLIOutput } from '../output';
 import {
@@ -10,9 +10,12 @@ import { getBannerVariant, getFlowVariant } from './ab-testing';
 import { nxVersion } from './nx-version';
 import ora from 'ora';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
+import { spawnAndWait } from '../child-process-utils';
+import type { PackageManager } from '../package-manager';
 
 export type NxCloud =
+  | 'nx-cloud'
   | 'yes'
   | 'github'
   | 'gitlab'
@@ -20,6 +23,81 @@ export type NxCloud =
   | 'bitbucket-pipelines'
   | 'circleci'
   | 'skip';
+
+export async function onboardNxCloudCI(
+  directory: string,
+  remote: 'created' | 'existing' | 'none',
+  defaultBase: string,
+  formatWith?: PackageManager
+) {
+  const out = new CLIOutput(false);
+  const args = ['nx-cloud', 'onboard', '--skip-ci-optimization'];
+  const command = `npx ${args.join(' ')}`;
+  if (remote === 'none') {
+    out.log({
+      title: 'Your Nx Cloud CI pipeline is ready in .nx/pipelines/ci.yaml.',
+      bodyLines: [
+        `Push this workspace to GitHub, then run "${command}" in the workspace.`,
+        'Commit and push the updated nx.json to finish setup.',
+      ],
+    });
+    return out.getOutput();
+  }
+  try {
+    // Onboarding owns the terminal for sign-in and organization selection.
+    if (process.env.NX_CLOUD_CLIENT_BUNDLE_PATH) {
+      // Only the nx-cloud package loads the local bundle. It runs from
+      // npx's cache, so let it resolve Nx from this workspace.
+      const nodePath = [join(directory, 'node_modules'), process.env.NODE_PATH]
+        .filter(Boolean)
+        .join(delimiter);
+      await spawnAndWait(
+        'npx',
+        ['--yes', '--package=nx-cloud', ...args],
+        directory,
+        {
+          env: { NODE_PATH: nodePath },
+        }
+      );
+    } else {
+      await spawnAndWait('npx', args, directory);
+    }
+  } catch {
+    out.warn({
+      title: 'The workspace was created, but Nx Cloud CI setup did not finish.',
+      bodyLines: [
+        `Run "${command}" in the workspace to try again, then commit and push nx.json.`,
+      ],
+    });
+    return out.getOutput();
+  }
+
+  // Only publish to a repository the user just asked us to create and push.
+  if (remote === 'existing') {
+    out.log({
+      title:
+        'Commit and push the workspace, including .nx/pipelines/ci.yaml and nx.json.',
+      bodyLines: [
+        `If this is the repository's first push, run "${command}" again after you push.`,
+      ],
+    });
+    return out.getOutput();
+  }
+  try {
+    await pushNxCloudId(directory, defaultBase, formatWith);
+  } catch (error) {
+    out.warn({
+      title: `Could not publish nxCloudId to ${defaultBase}.`,
+      bodyLines: [
+        error instanceof Error
+          ? error.message
+          : 'Check git status in the workspace.',
+        `If nxCloudId is missing, run "${command}". Commit any pending nx.json change and push it to GitHub.`,
+      ],
+    });
+    return out.getOutput();
+  }
+}
 
 export async function connectToNxCloudForTemplate(
   directory: string,

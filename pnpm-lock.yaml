@@ -2394,6 +2394,9 @@ importers:
       tslib:
         specifier: catalog:typescript
         version: 2.9.1
+      yaml:
+        specifier: 'catalog:'
+        version: 2.9.0
       yargs:
         specifier: 'catalog:'
         version: 17.7.2

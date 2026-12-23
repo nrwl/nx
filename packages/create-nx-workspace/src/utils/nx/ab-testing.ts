@@ -228,18 +228,18 @@ const messageOptions: Record<string, MessageData[]> = {
     },
   ],
   /**
-   * Simplified Cloud prompt for template flow.
+   * Interactive create-nx-workspace prompt for templates and presets.
    */
   setupNxCloudV2: [
     {
-      code: 'cloud-ci-providers-speed',
-      message: 'Speed up GitHub Actions, GitLab CI, and more with Nx Cloud?',
+      code: 'nx-cloud-ci-beta',
+      message: 'Would you like to set up Nx Cloud CI (beta)?',
       initial: 0,
       choices: [
-        { value: 'yes', name: 'Yes' },
-        { value: 'skip', name: 'Skip for now' },
+        { value: 'nx-cloud', name: 'Yes' },
+        { value: 'skip', name: 'No' },
       ],
-      footer: `\nFree for small teams. Remote caching and task distribution. 2-minute setup: ${NX_CLOUD_HYPERLINK}\nSee it in action: ${NX_CLOUD_DEMO_HYPERLINK}`,
+      footer: 'Requires a repository on github.com.',
       fallback: undefined,
       completionMessage: 'platform-setup',
     },
