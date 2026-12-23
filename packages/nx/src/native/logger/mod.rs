@@ -15,6 +15,7 @@ use tracing_subscriber::{EnvFilter, Layer};
 use tui_logger::TuiTracingSubscriberLayer;
 
 struct NxLogFormatter {
+    colors: bool,
     stdout_is_terminal: bool,
 }
 impl<S, N> FormatEvent<S, N> for NxLogFormatter
@@ -31,11 +32,7 @@ where
         // Format values from the event's's metadata:
         let metadata = event.metadata();
         let level = *metadata.level();
-        let ansi = log_ansi(
-            writer.has_ansi_escapes(),
-            self.stdout_is_terminal,
-            terminal_owned(),
-        );
+        let ansi = log_ansi(self.colors, self.stdout_is_terminal, terminal_owned());
         let paint = |text: &str, style: fn(&str) -> ColoredString| {
             if ansi {
                 style(text).to_string()
@@ -157,12 +154,9 @@ fn initialize_logger() {
         &env::args_os().collect::<Vec<_>>(),
         stdout_is_terminal,
     );
-    // `colored` decides on its own otherwise; each layer's ansi flag still gates it
+    // `colored` decides on its own otherwise; `NxLogFormatter` still gates it
     colored::control::set_override(colors);
-    let stdout_layer = tracing_subscriber::fmt::layer()
-        .with_ansi(colors)
-        .with_writer(LogWriter)
-        .event_format(NxLogFormatter { stdout_is_terminal })
+    let stdout_layer = stdout_layer(colors, stdout_is_terminal, LogWriter)
         .with_filter(stdout_filter(env::var("NX_NATIVE_LOGGING").ok()));
 
     // The task runner cannot use the TUI without a terminal on stderr,
@@ -200,6 +194,7 @@ fn initialize_logger() {
     let file_layer = tracing_subscriber::fmt::layer()
         .with_writer(file_appender)
         .event_format(NxLogFormatter {
+            colors: false,
             stdout_is_terminal: false,
         })
         .with_ansi(false)
@@ -209,6 +204,25 @@ fn initialize_logger() {
         );
 
     registry.with(file_layer).try_init().ok();
+}
+
+fn stdout_layer<S, W>(
+    colors: bool,
+    stdout_is_terminal: bool,
+    writer: W,
+) -> tracing_subscriber::fmt::Layer<S, format::DefaultFields, NxLogFormatter, W>
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+    W: for<'a> MakeWriter<'a> + 'static,
+{
+    tracing_subscriber::fmt::layer()
+        // Styles the fields, which `log_ansi` does not reach
+        .with_ansi(colors && stdout_is_terminal)
+        .with_writer(writer)
+        .event_format(NxLogFormatter {
+            colors,
+            stdout_is_terminal,
+        })
 }
 
 /// `NX_NATIVE_LOGGING`, but the orchestrator's info and above always pass:
@@ -372,12 +386,7 @@ mod tests {
         let logged = |tui: bool| {
             capture::sent(|| {
                 let _owner = Owner::new(tui);
-                let layer = tracing_subscriber::fmt::layer()
-                    .with_writer(LogWriter)
-                    .with_ansi(false)
-                    .event_format(NxLogFormatter {
-                        stdout_is_terminal: false,
-                    });
+                let layer = stdout_layer(false, false, LogWriter);
                 tracing::subscriber::with_default(
                     tracing_subscriber::registry().with(layer),
                     || {
@@ -418,6 +427,25 @@ mod tests {
         assert!(!log_ansi(false, true, true));
     }
 
+    #[test]
+    fn native_logs_style_their_fields_only_on_a_terminal() {
+        let logged = |stdout_is_terminal: bool| {
+            let file = tempfile::NamedTempFile::new().unwrap();
+            let writer = std::sync::Mutex::new(file.reopen().unwrap());
+            let layer = stdout_layer(true, stdout_is_terminal, writer);
+            tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
+                let _span = tracing::error_span!("request", id = 1).entered();
+                tracing::error!(origin = "here", "failed");
+            });
+            std::fs::read_to_string(file.path()).unwrap()
+        };
+        // Such as the daemon's, with `CI` set
+        let log = logged(false);
+        assert!(log.contains("id=1"), "{log:?}");
+        assert!(log.contains("failed origin=\"here\""), "{log:?}");
+        assert!(!logged(true).contains("origin=\"here\""));
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn nx_native_logging_does_not_silence_the_orchestrator_s_messages() {
@@ -425,12 +453,7 @@ mod tests {
         let _lock = OWNER.lock();
         let sent = capture::sent(|| {
             let _owner = Owner::new(false);
-            let layer = tracing_subscriber::fmt::layer()
-                .with_writer(LogWriter)
-                .with_ansi(false)
-                .event_format(NxLogFormatter {
-                    stdout_is_terminal: false,
-                })
+            let layer = stdout_layer(false, false, LogWriter)
                 .with_filter(stdout_filter(Some("false".into())));
             tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
                 const ORCHESTRATOR: &str = "nx::native::tasks::orchestrator";
