@@ -19,6 +19,7 @@ use super::{
     ProducerWait, ReadyWhenInputs, RemoteCache, RemoteCacheSource, RunningTasksTable, TaskStatic,
 };
 use crate::native::cache::cache::{CacheRestore, CachedOutputs, CachedResult};
+use crate::native::config::project::{TaskUltracacheSettings, UltracacheMode};
 use crate::native::db::initialize::initialize_db;
 use crate::native::project_graph::hashing::{HashingProjectGraph, Target};
 use crate::native::tasks::graph::IndexedTaskGraph;
@@ -32,9 +33,7 @@ use crate::native::tasks::task_history::test_history;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate};
 use crate::native::tasks::types::Task;
-use crate::native::tasks::types::{
-    TaskGraphEdge, TaskTarget, TaskUltracacheSettings, UltracacheMode,
-};
+use crate::native::tasks::types::{TaskGraphEdge, TaskTarget};
 use crate::native::workspace::outputs_tracking::{OutputFile, TaskOutputs};
 use napi::Either;
 use napi::bindgen_prelude::External;

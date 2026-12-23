@@ -12,7 +12,6 @@ use super::nx_json::{
 use super::ts_types::{MaybeAbsent, StringOrNumber, StringOrStrings, True, TrueOr};
 use crate::native::ipc::js::Js;
 use crate::native::ipc::value::{DaemonValue, type_of};
-use crate::native::tasks::types::TaskUltracacheSettings;
 
 /// Keeps `null` apart from a missing key in `T | null` fields.
 fn nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
@@ -162,6 +161,60 @@ pub struct TargetMetadata {
     pub help: Option<TargetMetadataHelp>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
+}
+
+/// How a target's tasks participate in Ultracache. Nx Cloud only: nothing in
+/// the OSS runner records or applies IO, so every mode behaves as `Off` without
+/// it.
+#[napi(string_enum = "lowercase")]
+#[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UltracacheMode {
+    /// Record IO and let the recording stand in for the target's declared
+    /// inputs and outputs. The default.
+    #[default]
+    On,
+    /// Record IO and report undeclared reads and writes, but hash and cache
+    /// from what the target declared.
+    Warn,
+    /// Reserved for failing the task on an undeclared read or write. Nothing
+    /// enforces that per target yet, so it behaves as `Warn` today.
+    Error,
+    /// Record nothing, so no report is produced and nothing is applied.
+    Off,
+}
+
+/// Ultracache settings of a task's target
+#[napi(object)]
+#[skip_serializing_none]
+#[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskUltracacheSettings {
+    /// How this target's tasks participate. Defaults to `on`.
+    #[napi(ts_type = "'on' | 'warn' | 'error' | 'off'")]
+    pub mode: Option<UltracacheMode>,
+    /// Collect successful stat metadata accesses as inputs. Defaults to `false`.
+    /// Missing-path probes are tracked independently of this setting.
+    pub collect_stats: Option<bool>,
+    /// Workspace-relative glob patterns for reads that should be excluded
+    /// from ultracache reports. The first path segment cannot contain `*`,
+    /// and `?`, `!`, `[`, `]` and extglobs are not supported; anchor the
+    /// pattern to a directory instead of leading with `**`.
+    pub ignore_reads: Option<Vec<String>>,
+    /// Workspace-relative glob patterns for writes that should be excluded
+    /// from ultracache reports. The first path segment cannot contain `*`,
+    /// and `?`, `!`, `[`, `]` and extglobs are not supported; anchor the
+    /// pattern to a directory instead of leading with `**`.
+    pub ignore_writes: Option<Vec<String>>,
+    /// Hash recorded reads of unstable files too: those `.gitignore` or
+    /// `.nxignore` exclude, such as dependency outputs. Defaults to the
+    /// recording's setting, or `true` when the recording omits it.
+    pub include_unstable_files: Option<bool>,
+    /// Never hash the folder state of the task's project beside its
+    /// Ultracache configuration, even when Nx Cloud asks for it. For projects
+    /// where files come and go without changing what the task does. Defaults
+    /// to `false`.
+    pub exclude_folder_state_hash: Option<bool>,
 }
 
 /// `TargetUltracacheSettings` in config/workspace-json-project-json.ts.
