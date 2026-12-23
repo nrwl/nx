@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 
+use tracing::trace;
+
 use crate::native::tasks::hashing::hash_planner::HashPlanner;
 use crate::native::tasks::hashing::ultracache_eligibility::ultracache_deferred_task_ids;
 use crate::native::tasks::types::{Task, TaskGraph};
@@ -21,7 +23,7 @@ pub(super) fn candidates<'g>(
         .unwrap_or_default()
         .into_iter()
         .collect();
-    tasks
+    let candidates: Vec<&Task> = tasks
         .iter()
         .copied()
         .filter(|task| {
@@ -29,7 +31,13 @@ pub(super) fn candidates<'g>(
                 && !deferred.contains(&task.id)
                 && !reads_dependency_outputs(task, task_graph, planner)
         })
-        .collect()
+        .collect();
+    trace!(
+        "{} of {} tasks are candidates to hash up front",
+        candidates.len(),
+        tasks.len()
+    );
+    candidates
 }
 
 fn reads_dependency_outputs(task: &Task, task_graph: &TaskGraph, planner: &HashPlanner) -> bool {
