@@ -3,9 +3,14 @@
 //! yields, so this waits on a native thread of its own.
 
 use std::thread;
+use std::time::Duration;
 
-/// Once the process `host_pid` has exited, removes `socket_path` and kills this
-/// process.
+/// Lets a worker that is not blocked exit by itself, so its exit handlers stop
+/// the build tools it started. Matches `WORKER_EXIT_GRACE_MS` on the host.
+const EXIT_GRACE: Duration = Duration::from_secs(5);
+
+/// Once the process `host_pid` has exited, gives this process 5 seconds to exit
+/// by itself, then removes `socket_path` and kills it.
 #[napi]
 pub fn exit_when_host_exits(host_pid: u32, socket_path: String) -> napi::Result<()> {
     if host_pid == 0 {
@@ -17,6 +22,7 @@ pub fn exit_when_host_exits(host_pid: u32, socket_path: String) -> napi::Result<
         .stack_size(64 * 1024)
         .spawn(move || {
             if wait_for_host() {
+                thread::sleep(EXIT_GRACE);
                 let _ = std::fs::remove_file(&socket_path);
                 kill_self();
             }
@@ -26,10 +32,9 @@ pub fn exit_when_host_exits(host_pid: u32, socket_path: String) -> napi::Result<
 }
 
 #[cfg(unix)]
-const CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+const CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
-/// Returns a wait that is true once the host has exited, and false if it can
-/// no longer tell.
+/// Returns a wait that ends, with true, once the host has exited.
 #[cfg(unix)]
 fn wait_for_exit(host_pid: u32) -> napi::Result<impl FnOnce() -> bool + Send> {
     use nix::unistd::{Pid, getppid};
@@ -164,7 +169,6 @@ mod tests {
     use super::*;
     use std::process::{Child, Command};
     use std::sync::mpsc;
-    use std::time::Duration;
 
     fn start_host() -> Child {
         #[cfg(unix)]

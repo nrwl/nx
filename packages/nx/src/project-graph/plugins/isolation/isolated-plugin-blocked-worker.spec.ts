@@ -13,17 +13,22 @@ import { getPluginWorkerSocketId, IsolatedPlugin } from './isolated-plugin';
 
 // Files in the workspace root make the worker block its main thread: `import-ms`
 // while importing the plugin, `call-ms` in each createNodes call. `big` makes
-// createNodes answer with a large result. Every blocked import and every call
+// createNodes answer with a large result, and `mark-exit` makes the worker leave
+// `exited` behind from an exit handler. Every blocked import and every call
 // publishes the worker's pid.
 const pluginSource = `
   const fs = require('fs');
   const at = (file) => __dirname + '/' + file;
   const ms = (file) => (fs.existsSync(at(file)) ? Number(fs.readFileSync(at(file), 'utf8')) : 0);
   const markStarted = () => {
-    fs.writeFileSync(at('worker.pid.tmp'), String(process.pid));
-    fs.renameSync(at('worker.pid.tmp'), at('worker.pid'));
+    const tmp = at('worker.pid.' + process.pid);
+    fs.writeFileSync(tmp, String(process.pid));
+    fs.renameSync(tmp, at('worker.pid'));
   };
   const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  if (fs.existsSync(at('mark-exit'))) {
+    process.once('exit', () => fs.writeFileSync(at('exited'), ''));
+  }
   const importMs = ms('import-ms');
   if (importMs) {
     markStarted();
@@ -39,7 +44,7 @@ const pluginSource = `
   exports.createDependencies = () => [];
 `;
 
-// Longer than the host waits before killing a worker it shut down.
+// Longer than a worker has to exit once it is shut down or its host is gone.
 const PAST_GRACE_MS = 7_000;
 
 // The host's request and load timeouts, with and without NX_PLUGIN_NO_TIMEOUTS.
@@ -107,6 +112,7 @@ describe('a plugin worker whose main thread is blocked', () => {
       socketPath: string | null;
       pendingCount: number;
       activeCalls: number;
+      startingCalls: number;
       responseHandlers: Map<string, unknown>;
       _alive: boolean;
       _connectPromise: Promise<unknown> | null;
@@ -151,6 +157,7 @@ describe('a plugin worker whose main thread is blocked', () => {
   const expectNothingPending = () => {
     expect(internals().pendingCount).toBe(0);
     expect(internals().activeCalls).toBe(0);
+    expect(internals().startingCalls).toBe(0);
     expect(internals().responseHandlers.size).toBe(0);
   };
   const loadPluginWithoutWorker = async () => {
@@ -158,6 +165,63 @@ describe('a plugin worker whose main thread is blocked', () => {
     const first = internals().worker!;
     plugin.shutdown();
     await exited(first);
+  };
+  const expectConnecting = () => {
+    expect(internals()._connectPromise).not.toBeNull();
+    expect(internals().worker).toBeNull();
+  };
+  /**
+   * Starts a worker the way the host does, from a process that connects to it
+   * and then waits to be killed.
+   */
+  const startHostWithWorker = async () => {
+    const socketPath = getPluginOsSocketPath(getPluginWorkerSocketId());
+    const workerArgs = [
+      '--require',
+      require.resolve('@swc-node/register'),
+      join(__dirname, 'plugin-worker.ts'),
+      socketPath,
+      'blocked',
+      root,
+      join(root, 'plugin.js'),
+      '0',
+    ];
+    const host = spawn(
+      process.execPath,
+      [
+        '-e',
+        `const [socketPath, workerArgs] = JSON.parse(process.env.HOST_ARGS);
+        const worker = require('child_process').spawn(
+          process.execPath,
+          [...workerArgs, String(process.pid)],
+          { detached: true, stdio: 'ignore' }
+        );
+        worker.unref();
+        const connect = () =>
+          require('net')
+            .connect(socketPath)
+            .once('connect', () => process.stdout.write(String(worker.pid)))
+            .once('error', () => setTimeout(connect, 50));
+        connect();
+        setInterval(() => {}, 1000);`,
+      ],
+      {
+        cwd: root,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: {
+          ...process.env,
+          HOST_ARGS: JSON.stringify([socketPath, workerArgs]),
+        },
+      }
+    );
+    hosts.push(host);
+    const spawnedPid = await new Promise<number>((resolve) =>
+      host.stdout!.once('data', (data) => resolve(Number(String(data))))
+    );
+    workerPids.add(spawnedPid);
+    const pid = await startedWorkerPid();
+    expect(pid).toBe(spawnedPid);
+    return { host, pid, socketPath };
   };
 
   beforeEach(async () => {
@@ -168,6 +232,7 @@ describe('a plugin worker whose main thread is blocked', () => {
   });
   afterEach(async () => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     if (maxMessageSize === undefined) delete process.env.NX_MAX_MESSAGE_SIZE;
     else process.env.NX_MAX_MESSAGE_SIZE = maxMessageSize;
     plugin?.shutdown();
@@ -228,6 +293,104 @@ describe('a plugin worker whose main thread is blocked', () => {
     expect(await envUpdate).toMatchObject({ ok: true });
     expect(await waitFor(() => hasExited(worker), 5_000)).toBe(true);
     expect(worker.signalCode).toBeNull();
+    expectNothingPending();
+  }, 30_000);
+
+  it('answers a call whose worker is still connecting when its plugin is released', async () => {
+    await loadPluginWithoutWorker();
+    const call = settle(createNodes());
+    expectConnecting();
+
+    plugin!.dispose();
+
+    expect(await call).toMatchObject({ ok: true });
+    expect(await waitFor(() => internals().worker === null, 5_000)).toBe(true);
+    expectNothingPending();
+  }, 30_000);
+
+  it('answers a call whose worker is still loading when its plugin is released', async () => {
+    await loadPluginWithoutWorker();
+    write('import-ms', '1500');
+    const call = settle(createNodes());
+    await startedWorkerPid();
+    const { worker } = await connectedWorker();
+
+    plugin!.dispose();
+
+    expect(await call).toMatchObject({ ok: true });
+    await exited(worker);
+    expect(worker.signalCode).toBeNull();
+    expect(internals().worker).toBeNull();
+    expectNothingPending();
+  }, 30_000);
+
+  it('stops the worker of a released plugin that fails to load', async () => {
+    await loadPluginWithoutWorker();
+    write('plugin.js', `${pluginSource}\nthrow new Error('broken plugin');`);
+    write('import-ms', '1500');
+    const calls = [settle(createNodes()), settle(createNodes('b.conf'))];
+    await startedWorkerPid();
+    const { worker } = await connectedWorker();
+
+    plugin!.dispose();
+
+    for (const call of calls) {
+      const result = await call;
+      expect(result).toMatchObject({ ok: false });
+      expect((result as { error: Error }).error.message).toContain(
+        'broken plugin'
+      );
+    }
+    expect(internals().worker).toBeNull();
+    await exited(worker);
+    expectNothingPending();
+  }, 30_000);
+
+  it('retires a worker that connects after the host shut it down', async () => {
+    await loadPluginWithoutWorker();
+    // Published at startup, as the worker can exit before it imports the plugin.
+    write(
+      'publish-pid.js',
+      `require('fs').writeFileSync(__dirname + '/worker.pid', String(process.pid));`
+    );
+    vi.stubEnv(
+      'NODE_OPTIONS',
+      `--require ${JSON.stringify(join(root, 'publish-pid.js'))}`
+    );
+    const call = settle(createNodes());
+    expectConnecting();
+
+    plugin!.shutdown();
+
+    const pid = await startedWorkerPid();
+    const result = await call;
+    expect(result).toMatchObject({ ok: false });
+    expect((result as { error: Error }).error.message).toContain(
+      'was shut down before it loaded'
+    );
+    expect(internals().worker).toBeNull();
+    expect(await waitFor(() => !isAlive(pid), 5_000)).toBe(true);
+    expectNothingPending();
+  }, 30_000);
+
+  it('keeps the replacement when the connect it abandoned fails', async () => {
+    await loadPluginWithoutWorker();
+    write('import-ms', '3000');
+    const workersBefore = global.nxPluginWorkerCount;
+    const abandoned = settle(createNodes());
+    expectConnecting();
+    plugin!.shutdown();
+    const second = settle(createNodes('b.conf'));
+    const replacement = internals()._connectPromise;
+
+    expect(await abandoned).toMatchObject({ ok: false });
+    expect(internals()._connectPromise).toBe(replacement);
+    expect(internals()._alive).toBe(false);
+    const third = settle(createNodes('c.conf'));
+
+    expect(await second).toMatchObject({ ok: true });
+    expect(await third).toMatchObject({ ok: true });
+    expect(global.nxPluginWorkerCount - workersBefore).toBe(2);
     expectNothingPending();
   }, 30_000);
 
@@ -387,50 +550,31 @@ describe('a plugin worker whose main thread is blocked', () => {
     expect(await settle(createNodes())).toMatchObject({ ok: true });
   }, 30_000);
 
-  it('exits once its host is killed', async () => {
+  it('is killed once its host is killed, and its socket removed', async () => {
     write('import-ms', '60000');
-    const workerArgs = [
-      '--require',
-      require.resolve('@swc-node/register'),
-      join(__dirname, 'plugin-worker.ts'),
-      getPluginOsSocketPath(getPluginWorkerSocketId()),
-      'blocked',
-      root,
-      // Imported eagerly, so the worker blocks before any host connects.
-      join(root, 'plugin.js'),
-      '0',
-    ];
-    // Starts a worker the way the host does, reports its pid, then waits to be killed.
-    const host = spawn(
-      process.execPath,
-      [
-        '-e',
-        `const worker = require('child_process').spawn(
-          process.execPath,
-          [...JSON.parse(process.env.WORKER_ARGS), String(process.pid)],
-          { detached: true, stdio: 'ignore' }
-        );
-        worker.unref();
-        process.stdout.write(String(worker.pid));
-        setInterval(() => {}, 1000);`,
-      ],
-      {
-        cwd: root,
-        stdio: ['ignore', 'pipe', 'ignore'],
-        env: { ...process.env, WORKER_ARGS: JSON.stringify(workerArgs) },
-      }
-    );
-    hosts.push(host);
-    const spawnedPid = await new Promise<number>((resolve) =>
-      host.stdout!.once('data', (data) => resolve(Number(String(data))))
-    );
-    workerPids.add(spawnedPid);
-    const pid = await startedWorkerPid();
-    expect(pid).toBe(spawnedPid);
+    const { host, pid, socketPath } = await startHostWithWorker();
+    if (process.platform !== 'win32') {
+      expect(existsSync(socketPath)).toBe(true);
+    }
 
     host.kill('SIGKILL');
     await exited(host);
 
-    expect(await waitFor(() => !isAlive(pid), 5_000)).toBe(true);
-  }, 40_000);
+    expect(await waitFor(() => !isAlive(pid), 15_000)).toBe(true);
+    if (process.platform !== 'win32') {
+      expect(existsSync(socketPath)).toBe(false);
+    }
+  }, 50_000);
+
+  it('runs its exit handlers when it unblocks soon after its host is killed', async () => {
+    write('mark-exit');
+    write('import-ms', '2500');
+    const { host, pid } = await startHostWithWorker();
+
+    host.kill('SIGKILL');
+    await exited(host);
+
+    expect(await waitFor(() => !isAlive(pid), 15_000)).toBe(true);
+    expect(existsSync(join(root, 'exited'))).toBe(true);
+  }, 50_000);
 });

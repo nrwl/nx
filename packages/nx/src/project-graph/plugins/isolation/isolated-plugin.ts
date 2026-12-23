@@ -215,6 +215,8 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   /** Hook calls a worker is answering, and how many have started so far. */
   private activeCalls = 0;
   private startedCalls = 0;
+  /** Hook calls waiting for their worker to start, which `activeCalls` leaves out. */
+  private startingCalls = 0;
   /**
    * How many first entries in a row each hook failed to store from a fresh
    * worker. A plugin that reads its own cache with plugin caches off never
@@ -279,7 +281,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       instance.setupHooks(await instance.spawnAndConnect());
       return instance;
     } catch (e) {
-      // A timed-out worker is still running, and the caller is about to drop this instance.
+      // A worker that failed to load is still running, and the caller is about to drop this instance.
       instance.shutdown();
       throw e;
     }
@@ -688,9 +690,16 @@ export class IsolatedPlugin implements LoadedNxPlugin {
           }
           this.cancelScheduledShutdown();
           if (!this.inProcess) {
+            this.startingCalls++;
             try {
               await this.ensureAlive();
+              this.startingCalls--;
             } catch (e) {
+              this.startingCalls--;
+              // A worker that failed to load is still running.
+              if (this._released) {
+                shutdown(hook);
+              }
               if (!this.fallBack) throw e;
               if (!this.inProcess) {
                 this.lastRun = { context: null };
@@ -1286,9 +1295,9 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   }
 
   private shutdownIfInactive(hookName: Hook | 'setWorkerEnv'): void {
-    if (this.pendingCount > 0) {
+    if (this.pendingCount > 0 || this.startingCalls > 0) {
       logger.verbose(
-        `[isolated-plugin] worker for "${this.name}" has ${this.pendingCount} pending request(s), not shutting down yet`
+        `[isolated-plugin] worker for "${this.name}" has ${this.pendingCount} pending request(s) and ${this.startingCalls} call(s) waiting for it to start, not shutting down yet`
       );
       return;
     }
@@ -1348,8 +1357,8 @@ export class IsolatedPlugin implements LoadedNxPlugin {
    */
   dispose(): void {
     this._released = true;
-    // A hook call that is running shuts the worker down once it answers.
-    if (this.activeCalls === 0) {
+    // A hook call that is starting or running shuts the worker down once it settles.
+    if (this.activeCalls === 0 && this.startingCalls === 0) {
       this.shutdown();
     }
   }
