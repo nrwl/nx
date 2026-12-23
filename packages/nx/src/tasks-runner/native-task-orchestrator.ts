@@ -7,7 +7,12 @@ import type { ProjectGraph } from '../config/project-graph';
 import type { Task, TaskGraph } from '../config/task-graph';
 import type { DaemonClient } from '../daemon/client/daemon-client';
 import { toClientError } from '../daemon/client/native-client';
-import { getTaskDetails, hashTasks } from '../hasher/hash-task';
+import {
+  getTaskDetails,
+  hashTasks,
+  upfrontHashesOf,
+  type UpfrontHashes,
+} from '../hasher/hash-task';
 import {
   nativeTaskGraph,
   nativeTaskGraphWithoutOverrides,
@@ -157,6 +162,16 @@ function toBatch(
   return { id, executorName, taskGraph };
 }
 
+/** The tasks whose `hash` is no longer the one the up-front hashing gave them */
+export function hashesChangedSince(
+  { hashes }: UpfrontHashes,
+  tasks: Task[]
+): Array<{ taskId: string; hash?: string }> {
+  return tasks
+    .filter((task) => task.hash !== hashes[task.id]?.value)
+    .map((task) => ({ taskId: task.id, hash: task.hash }));
+}
+
 // Rust reads overrides from each fork message, so values N-API cannot
 // convert never reach it
 function forRust(task: Task): Task {
@@ -256,6 +271,7 @@ export class NativeTaskOrchestrator {
     private readonly hashingDeferredTaskIds?: ReadonlySet<string>
   ) {
     const nativeHashing = nativeHashingOf(hasher);
+    const upfront = upfrontHashesOf(hashingDeferredTaskIds);
     // Rust calls the daemon itself, through the client it is handed
     const nativeDaemon =
       (daemon?.enabled() && daemon.nativeBinding?.()) || null;
@@ -328,7 +344,8 @@ export class NativeTaskOrchestrator {
             .customHasherTaskIds,
         runTasks: runsOnFullGraph ? tasks.map(forRust) : undefined,
         // Hashed before the run, as `hashTasksThatDoNotDependOnOutputsOfOtherTasks` does
-        hashes: tasks.map((t) => t.hash ?? null),
+        hashes: upfront ? undefined : tasks.map((t) => t.hash ?? null),
+        changedHashes: upfront && hashesChangedSince(upfront, tasks),
         producerStatics,
         executorSchemas: this.executorSchemas,
       },
@@ -342,6 +359,7 @@ export class NativeTaskOrchestrator {
         ultracacheConfigurationsVersion:
           daemonHashing.ultracacheConfigurationsVersion,
       },
+      upfront?.handle,
       (call) => this.host(call),
       findLifeCycle(this.options.lifeCycle, TuiSummary),
       tui ? () => tui.resolve() : undefined

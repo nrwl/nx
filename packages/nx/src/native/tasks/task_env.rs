@@ -50,6 +50,16 @@ impl std::fmt::Debug for ProcessEnv {
     }
 }
 
+/// Task envs read before the run, by task id
+#[derive(Clone, Default)]
+pub struct EnvsReadUpfront(pub Arc<HashMap<String, Arc<TaskEnv>>>);
+
+impl std::fmt::Debug for EnvsReadUpfront {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "EnvsReadUpfront({} tasks)", self.0.len())
+    }
+}
+
 /// A task's env: what every task starts from, and what its dotenv files set
 pub struct TaskEnv {
     base: Arc<HashMap<String, String>>,

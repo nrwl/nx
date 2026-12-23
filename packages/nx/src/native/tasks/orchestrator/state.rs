@@ -51,6 +51,8 @@ pub struct OrchestratorConfig {
     pub color_supported: bool,
     pub workspace_root: std::path::PathBuf,
     pub process_env: ProcessEnv,
+    /// The envs the up-front hashing read, which their tasks run with
+    pub envs_read_upfront: EnvsReadUpfront,
     /// Something subscribes to task hash inputs, in `task_io`
     pub collect_task_inputs: bool,
     pub cache_failures: bool,

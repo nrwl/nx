@@ -1,6 +1,7 @@
 //! Task envs: dotenv files, vaults, and envs that never settle
 
 use super::*;
+use crate::native::tasks::task_env::{DotEnvTarget, EnvsReadUpfront, TaskEnvBuilder};
 
 #[test]
 fn a_task_whose_dotenv_vault_rust_cannot_decrypt_fails_before_it_starts() {
@@ -71,6 +72,49 @@ fn an_atomized_task_loads_its_target_groups_env_files() {
         hashing.envs.lock().unwrap()["unhashed"],
         vars(&[("GROUP", "g"), ("NX_LOAD_DOT_ENV_FILES", "true")])
     );
+}
+
+#[test]
+fn a_task_keeps_the_env_the_up_front_hashing_read() {
+    let workspace = tempfile::tempdir().unwrap();
+    std::fs::write(workspace.path().join(".env.t"), "FROM=the-run").unwrap();
+    let host = FakeHost {
+        workspace: Some(workspace.path().into()),
+        process_env: vars(&[("NX_LOAD_DOT_ENV_FILES", "true")]),
+        hashing: Some(Arc::default()),
+        ..Default::default()
+    };
+    let hashing = host.hashing.clone().unwrap();
+    let read_upfront = TaskEnvBuilder::new(
+        workspace.path().into(),
+        ProcessEnv(Arc::new(vars(&[("FROM", "up-front")]))),
+    )
+    .task_env(&DotEnvTarget {
+        project_root: None,
+        target: "t".into(),
+        non_atomized_target: None,
+        configuration: None,
+    })
+    .unwrap();
+    let read_upfront = HashMap::from([("unhashed".to_string(), Arc::new(read_upfront))]);
+    let (_host, o) = orchestrator_with(
+        host,
+        Arc::default(),
+        true,
+        false,
+        &[("unhashed", NONE), ("unhashed-too", NONE)],
+        1,
+        false,
+        |config, _| config.envs_read_upfront = EnvsReadUpfront(Arc::new(read_upfront)),
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        o.run_loops(1, 0).await.unwrap();
+    });
+
+    let envs = hashing.envs.lock().unwrap();
+    assert_eq!(envs["unhashed"], vars(&[("FROM", "up-front")]));
+    assert_eq!(envs["unhashed-too"]["FROM"], "the-run");
 }
 
 #[test]

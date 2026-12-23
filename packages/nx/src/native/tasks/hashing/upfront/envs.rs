@@ -4,11 +4,13 @@ use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::native::daemon::messages::SharedTaskEnvs;
 use crate::native::project_graph::hashing::HashingProjectGraph;
-use crate::native::tasks::task_env::{DotEnvTarget, TaskEnvBuilder};
+use crate::native::tasks::task_env::{DotEnvTarget, EnvsReadUpfront, TaskEnv, TaskEnvBuilder};
 use crate::native::tasks::types::Task;
 
 /// `getTaskSpecificEnv` of each candidate, with equal envs held as one map
 pub(super) struct CandidateEnvs {
+    envs: Vec<Arc<TaskEnv>>,
+    /// Each of `envs` as one map, which hashing reads
     maps: Vec<Arc<HashMap<String, String>>>,
     map_of: HashMap<String, usize>,
 }
@@ -19,7 +21,7 @@ impl CandidateEnvs {
         project_graph: &HashingProjectGraph,
         builder: &TaskEnvBuilder,
     ) -> anyhow::Result<Self> {
-        let mut maps = vec![];
+        let (mut envs, mut maps) = (vec![], vec![]);
         let mut map_of = HashMap::with_capacity(candidates.len());
         let mut seen = HashMap::new();
         for task in candidates {
@@ -29,11 +31,18 @@ impl CandidateEnvs {
             let env = builder.task_env(&DotEnvTarget::new(task, owner.as_ref()))?;
             let index = *seen.entry(env.identity()).or_insert_with(|| {
                 maps.push(env.shared_map());
+                envs.push(Arc::new(env));
                 maps.len() - 1
             });
             map_of.insert(task.id.clone(), index);
         }
-        Ok(Self { maps, map_of })
+        Ok(Self { envs, maps, map_of })
+    }
+
+    /// Each candidate's env, for the run to start its task with
+    pub fn by_task(&self) -> EnvsReadUpfront {
+        let env_of = |(id, &index): (&String, &usize)| (id.clone(), Arc::clone(&self.envs[index]));
+        EnvsReadUpfront(Arc::new(self.map_of.iter().map(env_of).collect()))
     }
 
     pub fn of(&self, task_id: &str) -> Option<&HashMap<String, String>> {
@@ -56,6 +65,7 @@ mod tests {
     use super::*;
     use crate::native::tasks::task_env::ProcessEnv;
     use crate::native::test_utils::{graph_of_roots, task_graph};
+    use nx_dotenv::EnvVars;
 
     #[test]
     fn tasks_with_the_same_env_share_one_map() {
@@ -88,5 +98,10 @@ mod tests {
         assert_eq!(envs.of("app:build").unwrap()["HOST"], "1");
         assert!(!envs.of("app:test").unwrap().contains_key("ONLY_BUILD"));
         assert!(envs.of("gone:test").is_none());
+
+        let by_task = envs.by_task().0;
+        assert_eq!(by_task.len(), 3);
+        assert_eq!(by_task["app:build"].var("ONLY_BUILD"), Some("1"));
+        assert!(Arc::ptr_eq(&by_task["app:test"], &by_task["lib:test"]));
     }
 }

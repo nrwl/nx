@@ -583,10 +583,16 @@ impl<T> Reply<T> {
     }
 }
 
-impl Reply<Payload> {
-    /// A response's bytes as `request_raw` returns them, or its failure
-    pub(crate) fn of(response: std::result::Result<Vec<u8>, DaemonClientError>) -> Self {
-        Reply(response.map(Payload))
+impl<T> Reply<T> {
+    pub(crate) fn of(result: std::result::Result<T, DaemonClientError>) -> Self {
+        Reply(result)
+    }
+}
+
+impl From<Vec<u8>> for Payload {
+    /// A response's bytes, as `request_raw` returns them
+    fn from(response: Vec<u8>) -> Self {
+        Payload(response)
     }
 }
 

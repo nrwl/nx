@@ -58,6 +58,7 @@ const attachAndKill = async (nativePath: string, dir: string) => {
     null,
     null,
     null,
+    null,
     async () => null
   );
   const running = await orchestrator.startContinuousTask(task.id, 0);

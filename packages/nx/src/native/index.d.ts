@@ -29,6 +29,10 @@ interface DaemonProjectGraph {
   readonly __brand: unique symbol;
 }
 
+interface UpfrontHashing {
+  readonly __brand: unique symbol;
+}
+
 /**
  * @deprecated Use `expandFilesInputUsingContext` from
  * `nx/src/utils/workspace-context` instead. This will be removed in Nx 25.
@@ -499,7 +503,7 @@ export declare class TaskIOService {
 export type TaskIoService = TaskIOService
 
 export declare class TaskOrchestrator {
-  constructor(graph: ExternalObject<TaskGraph>, projectGraph: ExternalObject<HashingProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, ultracacheConfigurations: UltracacheConfigurations | undefined | null, daemon: NativeDaemonClient | undefined | null, daemonHashing: DaemonHashing | undefined | null, host: (call: HostCall) => Promise<any>, tuiSummary?: TuiSummary | undefined | null, tuiDone?: () => void)
+  constructor(graph: ExternalObject<TaskGraph>, projectGraph: ExternalObject<HashingProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, ultracacheConfigurations: UltracacheConfigurations | undefined | null, daemon: NativeDaemonClient | undefined | null, daemonHashing: DaemonHashing | undefined | null, upfront: ExternalObject<UpfrontHashing> | undefined | null, host: (call: HostCall) => Promise<any>, tuiSummary?: TuiSummary | undefined | null, tuiDone?: () => void)
   /** Nx Cloud's latest message, for the TUI to show */
   setCloudMessage(message: string): void
   /** Starts and ends the TUI's command, for a run that failed before it started one */
@@ -901,6 +905,13 @@ export declare const enum ChangedFileStatus {
   Added = 'added',
   Modified = 'modified',
   Deleted = 'deleted',
+}
+
+/** A run task whose `hash` JS changed after the up-front hashing */
+export interface ChangedHash {
+  taskId: string
+  /** Absent where JS cleared it */
+  hash?: string
 }
 
 export declare function closeDbConnection(connection: ExternalObject<NxDbConnection>): void
@@ -1439,15 +1450,15 @@ export interface HashInputs {
 
 /**
  * Hashes the tasks that need no other task's outputs and records their
- * details. A task left out of the result hashes at run time.
+ * details. A task left out of `hashes` hashes at run time.
  */
-export declare function hashTasksUpfrontInProcess(hasher: TaskHasher, planner: HashPlanner, taskGraph: ExternalObject<TaskGraph>, options: UpfrontHashingOptions, deferralConfigurations?: UltracacheConfigurations | undefined | null, planConfigurations?: UltracacheConfigurations | undefined | null, taskDetails?: TaskDetails | undefined | null): Record<string, import('../hasher/task-hasher').Hash>
+export declare function hashTasksUpfrontInProcess(hasher: TaskHasher, planner: HashPlanner, taskGraph: ExternalObject<TaskGraph>, options: UpfrontHashingOptions, deferralConfigurations?: UltracacheConfigurations | undefined | null, planConfigurations?: UltracacheConfigurations | undefined | null, taskDetails?: TaskDetails | undefined | null): { hashes: Record<string, import('../hasher/task-hasher').Hash>; handle: ExternalObject<UpfrontHashing> }
 
 /**
  * Has the daemon hash the tasks that need no other task's outputs, and
- * records their details. A task left out of the result hashes at run time.
+ * records their details. A task left out of `hashes` hashes at run time.
  */
-export declare function hashTasksUpfrontThroughDaemon(client: NativeDaemonClient, planner: HashPlanner, taskGraph: ExternalObject<TaskGraph>, options: DaemonUpfrontHashingOptions, deferralConfigurations?: UltracacheConfigurations | undefined | null, taskDetails?: TaskDetails | undefined | null): Promise<Record<string, import('../hasher/task-hasher').Hash>>
+export declare function hashTasksUpfrontThroughDaemon(client: NativeDaemonClient, planner: HashPlanner, taskGraph: ExternalObject<TaskGraph>, options: DaemonUpfrontHashingOptions, deferralConfigurations?: UltracacheConfigurations | undefined | null, taskDetails?: TaskDetails | undefined | null): Promise<{ hashes: Record<string, import('../hasher/task-hasher').Hash>; handle: ExternalObject<UpfrontHashing> }>
 
 /** Lets the hasher skip collecting inputs nobody reads */
 export declare function hasTaskInputSubscribers(): boolean
@@ -1779,8 +1790,13 @@ export interface OrchestratorOptions {
   customHasherTaskIds?: Array<string>
   /** The run's own tasks, where `graph` is the full task graph of an agent */
   runTasks?: Array<Task>
-  /** Each run task's hash, if hashed before the run */
-  hashes: Array<string | undefined | null>
+  /**
+   * Each run task's hash, if hashed before the run. Left out with the
+   * up-front hashing's handle, which holds them.
+   */
+  hashes?: Array<string | undefined | null>
+  /** With the handle: the run tasks whose hash is no longer the one it holds */
+  changedHashes?: Array<ChangedHash>
   /** What JS reads of each producer outside the run that a task here waits on */
   producerStatics: Record<string, TaskStatic>
   /** The executor schemas tasks name by index */
