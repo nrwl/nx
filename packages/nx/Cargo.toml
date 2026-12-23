@@ -83,6 +83,7 @@ serde_json = { version = "1.0.140", features = [
   "float_roundtrip",
   "raw_value",
 ] }
+serde_with = { version = "3", default-features = false, features = ["macros"] }
 strum = { version = "0.28", features = ["derive"] }
 static_assertions = "1.1"
 wrap-ansi = "0.1"

@@ -1,5 +1,6 @@
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
+use serde_with::skip_serializing_none;
 
 use super::project::{InputEntry, TargetConfiguration};
 use super::ts_types::{BooleanOr, False, StringOrFalse, StringOrNumber, StringOrStrings, TrueOr};
@@ -28,36 +29,33 @@ pub enum ImplicitDependencyValue {
 }
 
 /// `NxAffectedConfig` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxAffectedConfig {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_base: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legacy: Option<bool>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
 
 /// `TargetDefaultFilter` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TargetDefaultFilter {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub projects: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub executor: Option<String>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
 
 /// `TargetDefaultArrayEntry` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TargetDefaultArrayEntry {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter: Option<TargetDefaultFilter>,
     #[serde(flatten)]
     pub config: TargetConfiguration,
@@ -77,11 +75,11 @@ pub enum TargetDefaultValue {
 pub type TargetDefaults = IndexMap<String, TargetDefaultValue>;
 
 /// `NxInstallationConfiguration` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxInstallationConfiguration {
     pub version: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugins: Option<IndexMap<String, String>>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
@@ -99,18 +97,14 @@ pub enum ManifestRootToUpdate {
 }
 
 /// `NxReleaseDockerConfiguration` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxReleaseDockerConfiguration {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pre_version_command: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skip_version_actions: Option<BooleanOr<Vec<String>>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version_schemes: Option<IndexMap<String, String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registry_url: Option<String>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
@@ -187,44 +181,27 @@ pub enum DependencyType {
 }
 
 /// `NxReleaseVersionConfiguration` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxReleaseVersionConfiguration {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conventional_commits: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pre_version_command: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub specifier_source: Option<SpecifierSource>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manifest_roots_to_update: Option<Vec<ManifestRootToUpdate>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_version_resolver: Option<CurrentVersionResolver>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_version_resolver_metadata: Option<IndexMap<String, DaemonValue>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback_current_version_resolver: Option<FallbackCurrentVersionResolver>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_release: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version_prefix: Option<VersionPrefix>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delete_version_plans: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update_dependents: Option<UpdateDependents>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_unchanged_projects: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version_actions: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version_actions_options: Option<IndexMap<String, DaemonValue>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preserve_local_dependency_protocols: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preserve_matching_dependency_ranges: Option<BooleanOr<Vec<DependencyType>>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adjust_semver_bumps_for_zero_major_version: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apply_preid_to_dependents: Option<bool>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
@@ -249,6 +226,7 @@ pub enum CreateReleaseServerProvider {
 }
 
 /// `NxReleaseChangelogConfiguration['createRelease']` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
 pub enum CreateRelease {
@@ -257,51 +235,38 @@ pub enum CreateRelease {
     Server {
         provider: CreateReleaseServerProvider,
         hostname: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         api_base_url: Option<String>,
     },
 }
 
 /// `NxReleaseChangelogConfiguration` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxReleaseChangelogConfiguration {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub create_release: Option<CreateRelease>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry_when_no_changes: Option<StringOrFalse>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<StringOrFalse>,
     /// A path; the `typeof ChangelogRenderer` form exists only in the programmatic API.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub renderer: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub render_options: Option<IndexMap<String, DaemonValue>>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
 
 /// `NxReleaseGitConfiguration` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxReleaseGitConfiguration {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit_message: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit_args: Option<StringOrStrings>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage_changes: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag_message: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag_args: Option<StringOrStrings>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push_args: Option<StringOrStrings>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
@@ -321,46 +286,43 @@ pub enum SemverBump {
 }
 
 /// Object form of a conventional commit type's `changelog` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConventionalCommitChangelog {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden: Option<bool>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
 
 /// Object form of a conventional commit `types` value in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConventionalCommitType {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub semver_bump: Option<SemverBump>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changelog: Option<BooleanOr<ConventionalCommitChangelog>>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
 
 /// `NxReleaseConventionalCommitsConfiguration` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxReleaseConventionalCommitsConfiguration {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub use_commit_scope: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub types: Option<IndexMap<String, BooleanOr<ConventionalCommitType>>>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
 
 /// `NxReleaseVersionPlansConfiguration` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxReleaseVersionPlansConfiguration {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignore_patterns_for_plan_check: Option<Vec<String>>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
@@ -383,79 +345,67 @@ pub enum PreferDockerVersionBoth {
 }
 
 /// `releaseTag` of `NxReleaseConfiguration` and its groups in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxReleaseTagConfiguration {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pattern: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check_all_branches_when: Option<BooleanOr<Vec<String>>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub require_semver: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefer_docker_version: Option<BooleanOr<PreferDockerVersionBoth>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strict_preid: Option<bool>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
 
 /// Group `docker` object of `NxReleaseConfiguration['groups']` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxReleaseGroupDockerConfiguration {
     #[serde(flatten)]
     pub docker: NxReleaseDockerConfiguration,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_pre_version_command: Option<String>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
 
 /// Group `version` of `NxReleaseConfiguration['groups']` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxReleaseGroupVersionConfiguration {
     #[serde(flatten)]
     pub version: NxReleaseVersionConfiguration,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_pre_version_command: Option<String>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
 
 /// A value of `NxReleaseConfiguration['groups']` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxReleaseGroup {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub projects_relationship: Option<ProjectsRelationship>,
     pub projects: StringOrStrings,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docker: Option<TrueOr<NxReleaseGroupDockerConfiguration>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<NxReleaseGroupVersionConfiguration>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changelog: Option<BooleanOr<NxReleaseChangelogConfiguration>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_tag: Option<NxReleaseTagConfiguration>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version_plans: Option<BooleanOr<NxReleaseVersionPlansConfiguration>>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
 
 /// `NxReleaseConfiguration['changelog']` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxReleaseChangelogSettings {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git: Option<NxReleaseGitConfiguration>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_changelog: Option<BooleanOr<NxReleaseChangelogConfiguration>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_changelogs: Option<BooleanOr<NxReleaseChangelogConfiguration>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automatic_from_ref: Option<bool>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
@@ -473,42 +423,32 @@ pub enum ReleaseBoundaryCheck {
 }
 
 /// `NxReleaseConfiguration['version']` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxReleaseRootVersionConfiguration {
     #[serde(flatten)]
     pub version: NxReleaseVersionConfiguration,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git: Option<NxReleaseGitConfiguration>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_boundary_check: Option<ReleaseBoundaryCheck>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
 
 /// `NxReleaseConfiguration` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxReleaseConfiguration {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub projects: Option<StringOrStrings>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docker: Option<TrueOr<NxReleaseDockerConfiguration>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub groups: Option<IndexMap<String, NxReleaseGroup>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub projects_relationship: Option<ProjectsRelationship>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changelog: Option<NxReleaseChangelogSettings>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<NxReleaseRootVersionConfiguration>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_tag: Option<NxReleaseTagConfiguration>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git: Option<NxReleaseGitConfiguration>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conventional_commits: Option<NxReleaseConventionalCommitsConfiguration>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version_plans: Option<BooleanOr<NxReleaseVersionPlansConfiguration>>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
@@ -537,27 +477,24 @@ pub enum ConformanceRuleStatus {
 }
 
 /// An entry of `NxConformanceConfiguration['rules']` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxConformanceRule {
     pub rule: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<IndexMap<String, DaemonValue>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub projects: Option<Vec<ConformanceProjectMatcher>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub explanation: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<ConformanceRuleStatus>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
 
 /// `NxConformanceConfiguration` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxConformanceConfiguration {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_path: Option<StringOrFalse>,
     pub rules: Vec<NxConformanceRule>,
     #[serde(flatten)]
@@ -589,15 +526,13 @@ pub enum NxOwnersPatternTarget {
 }
 
 /// `NxOwnersPattern` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxOwnersPattern {
     pub owners: NxOwners,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apply_prefix: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefix: Option<String>,
     #[serde(flatten)]
     pub target: NxOwnersPatternTarget,
@@ -606,16 +541,13 @@ pub struct NxOwnersPattern {
 }
 
 /// `NxOwnersSectionPattern` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxOwnersSectionPattern {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owners: Option<NxOwners>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apply_prefix: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefix: Option<String>,
     #[serde(flatten)]
     pub target: NxOwnersPatternTarget,
@@ -624,16 +556,14 @@ pub struct NxOwnersSectionPattern {
 }
 
 /// An entry of `NxOwnersConfiguration['sections']` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxOwnersSection {
     pub name: String,
     pub patterns: Vec<NxOwnersSectionPattern>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_owners: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number_of_required_approvals: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub optional: Option<bool>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
@@ -651,34 +581,27 @@ pub enum NxOwnersFormat {
 }
 
 /// `NxOwnersConfiguration` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxOwnersConfiguration {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<NxOwnersFormat>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefix: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub patterns: Option<Vec<NxOwnersPattern>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sections: Option<Vec<NxOwnersSection>>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
 
 /// `NxSyncConfiguration` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxSyncConfiguration {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub global_generators: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generator_options: Option<IndexMap<String, IndexMap<String, DaemonValue>>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apply_changes: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled_task_sync_generators: Option<Vec<String>>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
@@ -722,48 +645,39 @@ pub enum AgentId {
 }
 
 /// `NxMigrateConfiguration` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxMigrateConfiguration {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub create_commits: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit_prefix: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub include: Option<MigrateInclude>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multi_major_mode: Option<MultiMajorMode>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub use_registry_resolution: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agentic: Option<BooleanOr<AgentId>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub validate: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub final_validation: Option<bool>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
 
 /// `NxJsonConfiguration['workspaceLayout']` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxWorkspaceLayout {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub libs_dir: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apps_dir: Option<String>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
 
 /// A value of `NxJsonConfiguration['tasksRunnerOptions']` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TasksRunnerConfiguration {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runner: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<DaemonValue>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
@@ -783,41 +697,36 @@ pub enum PackageManager {
 }
 
 /// `NxJsonConfiguration['cli']` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxCliConfiguration {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package_manager: Option<PackageManager>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_project_name: Option<String>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
 
 /// `NxJsonConfiguration['tui']` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxTuiConfiguration {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_exit: Option<BooleanOr<f64>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suppress_hints: Option<bool>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
 
 /// `ExpandedPluginConfiguration` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExpandedPluginConfiguration {
     pub plugin: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<DaemonValue>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub include: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exclude: Option<Vec<String>>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
@@ -832,73 +741,43 @@ pub enum PluginConfiguration {
 }
 
 /// `NxJsonConfiguration` in config/nx-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxJsonConfiguration {
-    #[serde(rename = "$schema", default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "$schema")]
     pub schema: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extends: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub implicit_dependencies: Option<ImplicitDependencyEntry>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub named_inputs: Option<IndexMap<String, Vec<InputEntry>>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_defaults: Option<TargetDefaults>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub affected: Option<NxAffectedConfig>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_base: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_layout: Option<NxWorkspaceLayout>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tasks_runner_options: Option<IndexMap<String, TasksRunnerConfiguration>>,
     /// Typed per collection in TS but never checked, so any value passes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generators: Option<IndexMap<String, DaemonValue>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli: Option<NxCliConfiguration>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugins: Option<Vec<PluginConfiguration>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugins_config: Option<IndexMap<String, IndexMap<String, DaemonValue>>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_project: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installation: Option<NxInstallationConfiguration>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<NxReleaseConfiguration>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nx_cloud_access_token: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nx_cloud_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nx_cloud_url: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nx_cloud_encryption_key: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parallel: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_directory: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub use_daemon_process: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub use_inference_plugins: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub never_connect_to_cloud: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub analytics: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync: Option<NxSyncConfiguration>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub migrate: Option<NxMigrateConfiguration>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conformance: Option<NxConformanceConfiguration>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owners: Option<BooleanOr<NxOwnersConfiguration>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_cache_size: Option<StringOrNumber>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tui: Option<NxTuiConfiguration>,
     /// Keys nx.json files carry that the TS type does not declare.
     #[serde(flatten)]
