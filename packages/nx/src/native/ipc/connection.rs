@@ -120,7 +120,7 @@ mod tests {
     use super::*;
     use std::future::pending;
     use std::os::unix::fs::PermissionsExt;
-    use std::os::unix::net::UnixListener;
+    use std::os::unix::net::{UnixListener, UnixStream};
 
     const DELAY: Duration = Duration::from_millis(1);
 
@@ -160,14 +160,14 @@ mod tests {
 
     #[tokio::test]
     async fn does_not_retry_a_refusal() {
-        // Root is never refused.
-        if nix::unistd::geteuid().is_root() {
-            return;
-        }
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("s");
         let _listener = UnixListener::bind(&path).unwrap();
         std::fs::set_permissions(&path, PermissionsExt::from_mode(0o000)).unwrap();
+        // Some users bypass file modes, such as root with CAP_DAC_OVERRIDE.
+        if UnixStream::connect(&path).is_ok() {
+            return;
+        }
         let error = Connection::dial_until(&path, DELAY, 10_000, pending::<()>())
             .await
             .unwrap_err();
