@@ -3,7 +3,7 @@
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "sourceRoot": "packages/nx",
   "projectType": "library",
-  "implicitDependencies": ["graph-client"],
+  "implicitDependencies": ["graph-client", "nx_cli"],
   "release": {
     "version": {
       "generator": "@nx/js:release-version"
@@ -139,26 +139,8 @@
         "mode": "off"
       }
     },
-    "build-native-cli": {
-      "cache": true,
-      "inputs": [
-        "native",
-        { "env": "CARGO_PROFILE_RELEASE_LTO" },
-        "{workspaceRoot}/scripts/build-native-cli.ts"
-      ],
-      "outputs": [
-        "{projectRoot}/src/native/nx",
-        "{projectRoot}/src/native/nx.exe"
-      ],
-      "command": "tsx scripts/build-native-cli.ts",
-      "configurations": {
-        "local": {
-          "args": ["--debug"]
-        }
-      }
-    },
     "copy-assets": {
-      "dependsOn": ["build-native", "build-native-cli", "^build-client"]
+      "dependsOn": ["build-native", "^build-native", "^build-client"]
     },
     "build": {
       "dependsOn": ["build-base"],
@@ -191,7 +173,7 @@
     },
     "test-native": {
       "options": {
-        "package": ["nx", "nx_core", "nx_cli"]
+        "package": ["nx", "nx_core"]
       }
     },
     "format-native": {
