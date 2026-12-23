@@ -1,3 +1,4 @@
+mod canary;
 pub(crate) mod types;
 mod utils;
 mod watch_filterer;
