@@ -1,4 +1,5 @@
 pub mod hashing;
+pub mod task_env;
 pub mod task_io;
 pub mod types;
 mod utils;
