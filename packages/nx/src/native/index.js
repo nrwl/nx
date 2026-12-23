@@ -118,10 +118,10 @@ Module._load = function (request, parent, isMain) {
     basename(parent?.filename ?? '') === 'nx.wasi.cjs'
   ) {
     if (request === 'node:wasi') {
-      return require('./wasi-windows/wasi.js');
+      return require('./wasi-windows/wasi');
     }
     if (request === 'node:worker_threads') {
-      return require('./wasi-windows/worker-threads.js');
+      return require('./wasi-windows/worker-threads');
     }
   }
   const modulePath = request;
@@ -271,7 +271,7 @@ if (require.cache) {
 // importers see the named exports. Assigning via a variable hides them.
 module.exports = require('./native-bindings.js');
 if (process.platform === 'win32' && module.exports.IS_WASM) {
-  require('./wasi-windows/forward-slash-paths.js').acceptWindowsPaths(
+  require('./wasi-windows/forward-slash-paths').acceptWindowsPaths(
     module.exports
   );
 }

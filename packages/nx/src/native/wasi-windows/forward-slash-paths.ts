@@ -1,10 +1,12 @@
+type Fn = (...args: unknown[]) => unknown;
+
 // The instance methods of the WASM binding that take an absolute path.
-const METHODS_TAKING_PATHS = {
+const METHODS_TAKING_PATHS: Record<string, string[]> = {
   TaskHasher: ['hashPlans', 'hashPlansFor', 'hashPlansUpfront'],
 };
 
 // `\\server\share` has to keep its backslashes for the host to find the share.
-const toForwardSlashes = (arg) =>
+const toForwardSlashes = (arg: unknown) =>
   typeof arg === 'string'
     ? arg.replace(
         /^(\\\\[^\\]+\\[^\\]+|(?:[a-z]:)?(?=\\))(.*)$/is,
@@ -12,8 +14,8 @@ const toForwardSlashes = (arg) =>
       )
     : arg;
 
-function withForwardSlashes(fn) {
-  return function (...args) {
+function withForwardSlashes(fn: Fn): Fn {
+  return function (this: unknown, ...args: unknown[]) {
     const converted = args.map(toForwardSlashes);
     return new.target
       ? Reflect.construct(fn, converted)
@@ -27,12 +29,12 @@ function withForwardSlashes(fn) {
  * static methods and `METHODS_TAKING_PATHS`, but not those inside an object or
  * array.
  */
-exports.acceptWindowsPaths = (binding) => {
+export function acceptWindowsPaths(binding: Record<string, any>): void {
   for (const [name, value] of Object.entries(binding)) {
     if (typeof value !== 'function') {
       continue;
     }
-    const wrapped = withForwardSlashes(value);
+    const wrapped: any = withForwardSlashes(value);
     wrapped.prototype = value.prototype;
     for (const key of Object.getOwnPropertyNames(value)) {
       if (typeof value[key] === 'function') {
@@ -44,4 +46,4 @@ exports.acceptWindowsPaths = (binding) => {
     }
     binding[name] = wrapped;
   }
-};
+}
