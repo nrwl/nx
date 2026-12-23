@@ -39,7 +39,7 @@ pub fn get_machine_id() -> String {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    return machine_uid::get().unwrap_or(String::from("machine"));
+    return id_or_hostname(machine_uid::get().ok(), sysinfo::System::host_name);
 
     #[cfg(target_arch = "wasm32")]
     {
@@ -50,16 +50,26 @@ pub fn get_machine_id() -> String {
         static MACHINE_ID: OnceLock<String> = OnceLock::new();
         MACHINE_ID
             .get_or_init(|| {
-                read_to_string("/var/lib/dbus/machine-id")
-                    .or_else(|_| read_to_string("/etc/machine-id"))
-                    .map(|id| id.trim().to_string())
-                    .ok()
-                    .or_else(machine_id_from_command)
-                    .or_else(|| crate::native::utils::host_name().map(String::from))
-                    .unwrap_or(String::from("machine"))
+                id_or_hostname(
+                    read_to_string("/var/lib/dbus/machine-id")
+                        .or_else(|_| read_to_string("/etc/machine-id"))
+                        .map(|id| id.trim().to_string())
+                        .ok()
+                        .filter(|id| !id.is_empty())
+                        .or_else(machine_id_from_command),
+                    || crate::native::utils::host_name().map(String::from),
+                )
             })
             .clone()
     }
+}
+
+/// Falls back to the hostname rather than one shared name, so containers
+/// without a machine ID each get their own database.
+fn id_or_hostname(id: Option<String>, hostname: impl FnOnce() -> Option<String>) -> String {
+    id.filter(|id| !id.is_empty())
+        .or_else(|| hostname().filter(|name| !name.is_empty()))
+        .unwrap_or_else(|| String::from("machine"))
 }
 
 /// What native nx reads with `gethostuuid` on macOS and the registry API on
@@ -117,6 +127,30 @@ fn reg_machine_guid(stdout: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uses_the_machine_id_when_there_is_one() {
+        let id = id_or_hostname(Some("abc".into()), || panic!("read the hostname"));
+        assert_eq!(id, "abc");
+    }
+
+    #[test]
+    fn falls_back_to_the_hostname_without_a_machine_id() {
+        assert_eq!(id_or_hostname(None, || Some("host".into())), "host");
+        assert_eq!(
+            id_or_hostname(Some("".into()), || Some("host".into())),
+            "host"
+        );
+    }
+
+    #[test]
+    fn falls_back_to_machine_without_an_id_or_hostname() {
+        assert_eq!(id_or_hostname(None, || None), "machine");
+        assert_eq!(
+            id_or_hostname(Some("".into()), || Some("".into())),
+            "machine"
+        );
+    }
 
     #[test]
     fn reads_the_uuid_from_ioreg() {
