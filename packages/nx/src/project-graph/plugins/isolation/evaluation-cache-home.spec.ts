@@ -1,0 +1,100 @@
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const { dataDir, home } = vi.hoisted(() => {
+  const { mkdtempSync, realpathSync } = require('node:fs');
+  const { tmpdir } = require('node:os');
+  const { join } = require('node:path');
+  const make = (prefix: string): string =>
+    realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  return { dataDir: make('evaluation-cache-data-'), home: make('home-') };
+});
+vi.mock('node:os', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:os')>()),
+  homedir: () => home,
+}));
+vi.mock('../../../utils/cache-directory', () => ({
+  workspaceDataDirectory: dataDir,
+  workspaceDataDirectoryForWorkspace: () => dataDir,
+  cacheDirectoryForWorkspace: () => dataDir,
+  LOCAL_DB_NAME: 'workspace',
+  sharedDataDirectory: () => dataDir,
+}));
+
+import { removeDbConnections } from '../../../utils/db-connection';
+import { CreateNodesCache, startStamp } from './evaluation-cache';
+
+describe('a call that probed the home directory', () => {
+  const context = { nxJsonConfiguration: {}, workspaceRoot: '/ws' };
+  const missing = join(home, '.node_libraries', 'typescript');
+
+  afterAll(() => {
+    removeDbConnections();
+    for (const dir of [dataDir, home]) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  const store = (probe: string, startedNs: bigint) =>
+    new CreateNodesCache(
+      `plugin-${Math.random()}`,
+      0,
+      'plugin',
+      'plugin.js'
+    ).store(
+      ['a/config.js'],
+      context,
+      [],
+      {
+        reads: [],
+        listings: [],
+        probes: [probe],
+        writes: [],
+        spawned: false,
+        loaded: [],
+        env: { names: [], all: false },
+      },
+      startedNs,
+      true
+    );
+
+  it('should be stored when another program wrote there meanwhile', async () => {
+    const started = startStamp()!;
+    writeFileSync(join(home, '.other-program.json'), '');
+
+    expect(await store(missing, started)).toBe(true);
+  });
+
+  it('should not be stored when the path was added meanwhile', async () => {
+    const started = startStamp()!;
+    mkdirSync(join(home, '.node_libraries'));
+
+    expect(await store(missing, started)).toBe(false);
+  });
+
+  it('should not be stored when the path was removed meanwhile', async () => {
+    const rc = join(home, '.toolrc');
+    writeFileSync(rc, '');
+    const started = startStamp()!;
+    rmSync(rc);
+
+    expect(await store(rc, started)).toBe(false);
+  });
+
+  it('should not be stored when the path was replaced meanwhile', async () => {
+    const tool = join(home, '.tool');
+    mkdirSync(tool);
+    const started = startStamp()!;
+    rmSync(tool, { recursive: true });
+    mkdirSync(tool);
+
+    expect(await store(tool, started)).toBe(false);
+  });
+
+  it('should not be stored when it started before the first listing', async () => {
+    writeFileSync(join(home, '.other-program.json'), 'again');
+    writeFileSync(join(home, '.another.json'), '');
+
+    expect(await store(join(home, '.absent'), 1n)).toBe(false);
+  });
+});

@@ -206,13 +206,6 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   /** Hook calls a worker is answering, and how many have started so far. */
   private activeCalls = 0;
   private startedCalls = 0;
-  /**
-   * How many first entries in a row each hook failed to store from a fresh
-   * worker. A plugin that reads its own cache with plugin caches off never
-   * stores, so after two it runs untraced instead of restarting the worker on
-   * every call. One failure can be a file edited during the call.
-   */
-  private readonly unstoredFirstEntries = new Map<CachedHook, number>();
   private loadCache: LoadResultCache<LoadResultPayload> | null = null;
   /** The hooks this instance was set up with before its worker started. */
   private expectedHooks: { hooks: string; declared: boolean } | null = null;
@@ -951,7 +944,12 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       | { success: false; error: Error },
   >(
     hook: CachedHook,
-    cache: { canCarryForward(): boolean; forget(): void },
+    cache: {
+      canCarryForward(): boolean;
+      forget(): void;
+      isUnstorable(): boolean;
+      recordUnstored(): void;
+    },
     send: (trace: {
       traceId?: string;
       bypassPluginCaches: boolean;
@@ -970,9 +968,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     // only a worker that has answered no other call does. Any call must run
     // alone, or it could use what another one loaded and not read it.
     const traceable =
-      !!store &&
-      isReadTracingEnabled() &&
-      (this.unstoredFirstEntries.get(hook) ?? 0) < 2;
+      !!store && isReadTracingEnabled() && !cache.isUnstorable();
     const firstEntry =
       traceable &&
       !!this.readTrace &&
@@ -1049,12 +1045,9 @@ export class IsolatedPlugin implements LoadedNxPlugin {
             `[isolated-plugin] could not cache ${hook} results for "${this.name}": ${e}`
           );
         }
-        if (bypassPluginCaches) {
-          const unstored = stored
-            ? 0
-            : (this.unstoredFirstEntries.get(hook) ?? 0) + 1;
-          this.unstoredFirstEntries.set(hook, unstored);
-          if (unstored === 2) {
+        if (bypassPluginCaches && !stored) {
+          cache.recordUnstored();
+          if (cache.isUnstorable()) {
             logger.verbose(
               `[isolated-plugin] not caching ${hook} for "${this.name}" again: it could not be cached from a fresh worker twice`
             );

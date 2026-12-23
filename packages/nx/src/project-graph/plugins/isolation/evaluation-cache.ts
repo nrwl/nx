@@ -7,12 +7,11 @@ import {
   openSync,
   readdirSync,
   readSync,
-  readlinkSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import {
   basename,
   dirname,
@@ -29,7 +28,11 @@ import {
 } from '../../../daemon/client/daemon-environment';
 import { isOnDaemon } from '../../../daemon/is-on-daemon';
 import { hashArray, hashFile, hashObject } from '../../../hasher/file-hasher';
-import { isReflectedDaemonEnvVar } from '../../../native';
+import {
+  hashFilesArchive,
+  isReflectedDaemonEnvVar,
+  pathKinds,
+} from '../../../native';
 import { workspaceDataDirectory } from '../../../utils/cache-directory';
 import { logger } from '../../../utils/logger';
 import { NX_TMP_DIR } from '../../../utils/nx-tmp-dir';
@@ -149,13 +152,67 @@ export function startStamp(): bigint | null {
   try {
     mkdirSync(READ_LOG_DIR, { recursive: true });
     writeFileSync(path, '');
-    return statSync(path, { bigint: true }).mtimeNs;
+    const now = statSync(path, { bigint: true }).mtimeNs;
+    listHome(now);
+    return now;
   } catch {
     return null;
   } finally {
     rmSync(path, { force: true });
   }
 }
+
+const home = homedir();
+/** The names in the home directory as last listed, and when that was. */
+let homeListing: { names: Set<string>; firstNs: bigint; ns: bigint } | null =
+  null;
+/** When a name in the home directory was last found added or removed. */
+const homeChanges = new Map<string, bigint>();
+
+function listHome(now: bigint): void {
+  try {
+    // A change in the tick of the last listing may have followed it.
+    if (
+      homeListing &&
+      statSync(home, { bigint: true }).mtimeNs < homeListing.ns
+    ) {
+      return;
+    }
+    const names = new Set(readdirSync(home));
+    if (homeListing) {
+      for (const name of names) {
+        if (!homeListing.names.has(name)) homeChanges.set(name, now);
+      }
+      for (const name of homeListing.names) {
+        if (!names.has(name)) homeChanges.set(name, now);
+      }
+    }
+    homeListing = { names, firstNs: homeListing?.firstNs ?? now, ns: now };
+  } catch {
+    homeListing = null;
+  }
+}
+
+/**
+ * Whether `path`'s entry in the home directory was added, removed or replaced
+ * at or after `startedNs`. Other programs write to the home directory all the
+ * time, so its own time says nothing about one entry. An entry both added and
+ * removed between two listings goes unnoticed.
+ */
+function homeEntryChangedSince(path: string, startedNs: bigint): boolean {
+  const now = startStamp();
+  if (now === null || !homeListing || homeListing.firstNs > startedNs) {
+    return true;
+  }
+  const name = relative(home, path).split(sep)[0];
+  if ((homeChanges.get(name) ?? -1n) >= startedNs) return true;
+  const entry = lstatSync(join(home, name), {
+    bigint: true,
+    throwIfNoEntry: false,
+  });
+  return !!entry && entry.ctimeNs >= startedNs;
+}
+
 const caseInsensitive = process.platform === 'win32';
 
 function samePath(a: string, b: string): boolean {
@@ -195,8 +252,6 @@ function recordedStat(s: BigIntStats): string {
   return now - s.mtimeNs < RACY_NS ? 'racy' : describe(s);
 }
 
-const home = homedir();
-
 /**
  * How a path is stored: relative to the workspace, or to the home directory as
  * `~/...`, so an entry restored on another machine names the same files.
@@ -218,6 +273,11 @@ function fromStored(path: string): string {
 
 /** What identifies a file's contents on any machine. */
 function portableFingerprint(path: string): string {
+  if (isWorkspaceIndex(path)) {
+    // Rewritten by every walk with a new time, so its bytes always differ.
+    const files = hashFilesArchive(path);
+    if (files !== null) return `files:${files}`;
+  }
   return `hash:${hashFile(path) ?? '-'}`;
 }
 
@@ -255,31 +315,6 @@ function inputHolds(
 }
 
 /**
- * What the path is, as `stat` reports it: `f`ile, `d`irectory, `o`ther or `-`
- * for absent, followed by its permission bits, since `access` checks those. A
- * symlink adds its target, because resolving it, as `require` does, reads the
- * link rather than checking it.
- */
-function existence(path: string): string {
-  let kind: string;
-  try {
-    const s = statSync(path);
-    kind =
-      (s.isFile() ? 'f' : s.isDirectory() ? 'd' : 'o') +
-      (s.mode & 0o777).toString(8);
-  } catch {
-    kind = '-';
-  }
-  try {
-    return lstatSync(path).isSymbolicLink()
-      ? `${kind}>${readlinkSync(path)}`
-      : kind;
-  } catch {
-    return kind;
-  }
-}
-
-/**
  * The directory's entries, each as its kind (`f`ile, `d`irectory, `l`ink or
  * `o`ther) followed by its name, or `-` when it cannot be listed. A listing
  * with file types reports the kinds without checking the entries.
@@ -305,15 +340,22 @@ function listingFingerprint(dir: string): string {
   }
 }
 
+// Compiled code keyed by the source it came from, which is read either way.
+const compileCache = join(
+  tmpdir(),
+  process.getuid ? `v8-compile-cache-${process.getuid()}` : 'v8-compile-cache'
+);
+
 // nx's own state: the temp root (node's compile cache, native binding copies,
 // re-signed binaries), ~/.nx (its database), the daemon's directory and the
-// worker read logs. Derived from inputs already recorded, and rewritten as nx
-// runs.
+// worker read logs; and the compile cache ts-node keeps. Derived from inputs
+// already recorded, and rewritten as nx runs.
 const derivedDirs = [
   NX_TMP_DIR,
   join(homedir(), '.nx'),
   join(workspaceDataDirectory, 'd'),
   READ_LOG_DIR,
+  compileCache,
 ].flatMap((dir) => [dir, canonicalDir(dir)]);
 
 /** The workspace context's file index, which nx keeps, not the plugin. */
@@ -354,17 +396,30 @@ function unrecordedPluginCache(
   const written = new Set(call.writes);
   const unknown = (path: string) => isPluginCache(path) && !known.has(path);
   return (
-    call.reads.find((path) => unknown(path) && existence(path)[0] !== 'd') ??
+    call.reads.find(
+      (path) => unknown(path) && pathKinds([path])[0][0] !== 'd'
+    ) ??
     call.probes.find(
       (path) =>
-        unknown(path) && !written.has(path) && existence(path)[0] === 'f'
+        unknown(path) && !written.has(path) && pathKinds([path])[0][0] === 'f'
     )
   );
 }
 
+/**
+ * macOS's certificate stores and system preferences. Any process with an HTTPS
+ * client reads them, as nx's own does in each worker, and other programs write
+ * to them all the time.
+ */
+const macosSystemState =
+  /^(\/private\/var\/db\/mds|(\/System|\/Users\/[^/]+)?\/Library\/(Keychains|Security|Preferences\/([^/]+\/)?com\.apple\.[^/]+))(\/|$)/;
+
 /** Files that change for reasons unrelated to what a plugin computes. */
 function isNoise(path: string): boolean {
   if (derivedDirs.some((dir) => isUnder(path, dir))) {
+    return true;
+  }
+  if (process.platform === 'darwin' && macosSystemState.test(path)) {
     return true;
   }
   return (
@@ -535,7 +590,7 @@ class TraceLog {
   }
 
   private parse(line: string): void {
-    if (!line) return;
+    if (!line || line.startsWith('!calls: ')) return;
     if (line.startsWith('!begin ')) {
       // Reads before any call marker are the worker loading the plugin.
       this.loadDone = true;
@@ -790,15 +845,15 @@ function unchanged(
       return null;
     }
   }
-  for (const [path, kind] of probes) {
-    if (existence(fromStored(path)) !== kind) {
-      if (log) {
-        logger.verbose(
-          `[plugin-evaluation-cache] ${plugin}: ${path} was added, removed, replaced or changed permissions`
-        );
-      }
-      return null;
+  const kinds = pathKinds(probes.map(([path]) => fromStored(path)));
+  const changed = probes.find(([, kind], i) => kinds[i] !== kind);
+  if (changed) {
+    if (log) {
+      logger.verbose(
+        `[plugin-evaluation-cache] ${plugin}: ${changed[0]} was added, removed, replaced or changed permissions`
+      );
     }
+    return null;
   }
   return holding;
 }
@@ -842,7 +897,10 @@ function fingerprintTrace(
   const addedOrRemovedDuringCall = (path: string): boolean => {
     for (let dir = dirname(path); ; dir = dirname(dir)) {
       try {
-        return changedDuringCall(path, statSync(dir, { bigint: true }));
+        if (!changedDuringCall(path, statSync(dir, { bigint: true }))) {
+          return false;
+        }
+        return dir !== home || homeEntryChangedSince(path, startedOf(path));
       } catch {
         if (dirname(dir) === dir) return false;
       }
@@ -907,12 +965,13 @@ function fingerprintTrace(
   }
 
   const probes: Fingerprints['probes'] = [];
-  for (const path of [...probed].sort()) {
-    // Before the check, so a path created in between moves the parent's mtime.
-    const kind = existence(path);
+  const probedPaths = [...probed];
+  // Before the checks, so a path created in between moves the parent's mtime.
+  const kinds = pathKinds(probedPaths);
+  for (const [i, path] of probedPaths.entries()) {
     if (!written.has(path) && addedOrRemovedDuringCall(path))
       return changed(path);
-    probes.push([toStored(path), kind]);
+    probes.push([toStored(path), kinds[i]]);
   }
   // Stored paths sort the same in every checkout, so equal content is one entry.
   for (const entries of [inputs, listings, probes]) {
@@ -1149,6 +1208,21 @@ class EntryStore<T, Extra extends object = object> {
     }, false);
   }
 
+  /**
+   * How many first entries in a row this checkout failed to store. Without a
+   * database nothing is ever stored.
+   */
+  failures(): number {
+    return withPluginCache(
+      (db) => db.failures(this.slot, workspaceRoot),
+      Infinity
+    );
+  }
+
+  recordFailure(): void {
+    withPluginCache((db) => db.recordFailure(this.slot, workspaceRoot), null);
+  }
+
   forgetBaseline(): void {
     withPluginCache((db) => db.forgetBaseline(this.slot, workspaceRoot), null);
   }
@@ -1278,6 +1352,20 @@ class HookCache<T, Extra extends object = object> {
    */
   forget(): void {
     this.entries.forgetBaseline();
+  }
+
+  /**
+   * Whether recent calls from a fresh worker could not be stored, as for a
+   * plugin that reads its own cache with plugin caches off. Such a call costs
+   * the plugin its caches, so it is not made again for a day. One failure can
+   * be a file edited during the call.
+   */
+  isUnstorable(): boolean {
+    return this.entries.failures() >= 2;
+  }
+
+  recordUnstored(): void {
+    this.entries.recordFailure();
   }
 
   /** Names what one stored entry holds, so a result derived from it can key on it. */

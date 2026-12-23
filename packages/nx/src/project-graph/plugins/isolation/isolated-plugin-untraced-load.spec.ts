@@ -10,7 +10,13 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('./plugin-cache-db', () => ({
-  withPluginCache: (_use: unknown, fallback: unknown) => fallback,
+  withPluginCache: (use: (db: object) => unknown, fallback: unknown) => {
+    try {
+      return use({ failures: () => 0 });
+    } catch {
+      return fallback;
+    }
+  },
 }));
 
 vi.mock('child_process', async (importOriginal) => ({

@@ -24,6 +24,7 @@ import { readNxJson } from '../../../config/nx-json';
 import { isAnalyticsEnabled } from '../../../utils/analytics-enabled';
 import { hostValue, PACKAGE_MANAGER_ENV } from '../../../utils/host-value';
 import { logger } from '../../../utils/logger';
+import { TRACE_LOG_HEADER } from './traced-call';
 import {
   detectPackageManager,
   getPackageManagerVersion,
@@ -250,7 +251,7 @@ export function traceWorkerCommand(
     mkdirSync(READ_LOG_DIR, { recursive: true });
     removeStaleReadLogs();
     // The Linux and macOS tracers append to the log and never create it.
-    writeFileSync(logPath, '');
+    writeFileSync(logPath, TRACE_LOG_HEADER);
   } catch (e) {
     logger.verbose(
       `[read-tracing] not tracing the plugin worker: could not create ${logPath}: ${e}`

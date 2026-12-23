@@ -65,7 +65,7 @@ vi.mock('../../../utils/workspace-context', () => ({
 }));
 
 import { hashFile } from '../../../hasher/file-hasher';
-import { PluginCache } from '../../../native';
+import { PluginCache, WorkspaceContext } from '../../../native';
 import { removeDbConnections } from '../../../utils/db-connection';
 import { globWithWorkspaceContext } from '../../../utils/workspace-context';
 import {
@@ -120,6 +120,34 @@ describe('readCallTrace', () => {
       [workerScript, '/ws/libs/a/config.js', '/ws/tools/plugin.js']
         .map((p) => resolve(p))
         .sort()
+    );
+  });
+
+  it.runIf(process.platform === 'darwin')(
+    'should leave out the certificates and preferences macOS reads for a process',
+    () => {
+      write(
+        workerScript,
+        '/Users/me/Library/Keychains/login.keychain-db',
+        '!probe /Users/me/Library/Preferences/com.apple.security.plist',
+        '!probe /Library/Preferences/com.apple.security-common.plist',
+        '/Library/Preferences/Logging/com.apple.diagnosticd.filter.plist',
+        '/System/Library/Keychains/SystemTrustSettings.plist',
+        '/Users/me/Library/Preferences/pnpm/rc',
+        '!begin a',
+        '!end a'
+      );
+      expect(readCallTrace(markers(), 'a')).toMatchObject({
+        reads: [workerScript, '/Users/me/Library/Preferences/pnpm/rc'],
+        probes: [],
+      });
+    }
+  );
+
+  it('should not take the call count for a path', () => {
+    write('!calls: 00000001', workerScript, '!begin a', '/ws/a.js', '!end a');
+    expect(readCallTrace(markers(), 'a')?.reads).toEqual(
+      [workerScript, '/ws/a.js'].map((p) => resolve(p))
     );
   });
 
@@ -810,6 +838,81 @@ describe('CreateNodesCache', () => {
     );
     process.env.EVAL_CACHE_UNREAD = 'changed';
     expect(await cache.lookup(configFiles, context)).toBeNull();
+  });
+
+  describe('that read the workspace file index', () => {
+    let workspace: string;
+    let index: string;
+    const gather = async () => {
+      const files = new WorkspaceContext(workspace, dataDir);
+      await files.ready();
+    };
+    const store = async () =>
+      cache.store(
+        configFiles,
+        context,
+        [...results],
+        t([index]),
+        later(),
+        true
+      );
+
+    beforeEach(async () => {
+      workspace = join(dir, 'workspace');
+      mkdirSync(workspace);
+      writeFileSync(join(workspace, 'a.txt'), 'a');
+      await gather();
+      index = join(
+        dataDir,
+        readdirSync(dataDir).find((f) => f.endsWith('.nxt'))!
+      );
+    });
+    afterEach(() => rmSync(index, { force: true }));
+
+    it('should hit once the index is rewritten with the same files', async () => {
+      expect(await store()).toBe(true);
+      const before = readFileSync(index);
+      utimesSync(join(workspace, 'a.txt'), 1, 1);
+      await gather();
+
+      expect(readFileSync(index).equals(before)).toBe(false);
+      expect(await cache.lookup(configFiles, context)).toEqual(results);
+    });
+
+    it('should miss once a file in the index changes', async () => {
+      expect(await store()).toBe(true);
+      writeFileSync(join(workspace, 'a.txt'), 'changed');
+      await gather();
+
+      expect(await cache.lookup(configFiles, context)).toBeNull();
+    });
+  });
+
+  describe('that could not be stored', () => {
+    const same = () =>
+      new CreateNodesCache('unstorable-plugin', 0, 'plugin', 'plugin.js');
+
+    it('should be given up on after two failures, also by a later process', async () => {
+      same().recordUnstored();
+      expect(same().isUnstorable()).toBe(false);
+      same().recordUnstored();
+      expect(same().isUnstorable()).toBe(true);
+    });
+
+    it('should be tried again once an entry is stored', async () => {
+      const store = same();
+      store.recordUnstored();
+      store.recordUnstored();
+      await store.store(
+        configFiles,
+        context,
+        [...results],
+        t([a]),
+        later(),
+        true
+      );
+      expect(same().isUnstorable()).toBe(false);
+    });
   });
 
   describe('on the daemon', () => {
