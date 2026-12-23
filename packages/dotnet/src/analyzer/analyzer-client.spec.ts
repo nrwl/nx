@@ -1,5 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { workspaceRoot } from '@nx/devkit';
 import { PluginCache } from '@nx/devkit/internal';
 import {
   ANALYZER_CANCELLED_MESSAGE,
@@ -339,7 +341,7 @@ describe('analyzeProjects', () => {
     });
 
     describe('restore markers', () => {
-      const assets = '/ws/a/obj/project.assets.json';
+      const assets = join(workspaceRoot, 'a/obj/project.assets.json');
       let restoredOnDisk: boolean;
       const analysis = (restoredWhenEvaluated: boolean) => ({
         nodesByFile: {},
@@ -377,6 +379,15 @@ describe('analyzeProjects', () => {
         await runAnalyzer(analysis(true));
         await analyzeProjects(['a/a.csproj']);
         expect(mocks.safeSpawn).toHaveBeenCalledTimes(2);
+      });
+
+      it('should keep the workspace path out of the result', async () => {
+        const result = await runAnalyzer(analysis(true));
+        expect(result).toMatchObject({
+          restoreMarkers: [
+            { path: join('a', 'obj', 'project.assets.json'), restored: true },
+          ],
+        });
       });
 
       it('should rerun the analyzer when restore finished after the project was evaluated', async () => {

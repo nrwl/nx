@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import {
   logger,
   parseJson,
@@ -79,7 +79,7 @@ export interface AnalysisSuccessResult {
   // Arbitrary imports are only known after evaluating, so the cache key is
   // completed from the previous result rather than from the glob.
   evaluationInputs?: string[];
-  // Each project's absolute project.assets.json, and whether its evaluation imported
+  // Each project's workspace-relative project.assets.json, and whether its evaluation imported
   // restore output. Restore output is gitignored, so the workspace context cannot hash
   // it, yet restoring changes what evaluation reports.
   restoreMarkers?: RestoreMarker[];
@@ -175,7 +175,8 @@ async function calculateEvaluationInputsHash(
 }
 
 const restoredWhenEvaluated = (marker: RestoreMarker) => marker.restored;
-const restoredNow = (marker: RestoreMarker) => existsSync(marker.path);
+const restoredNow = (marker: RestoreMarker) =>
+  existsSync(resolve(workspaceRoot, marker.path));
 
 async function isStillValid(
   entry: { result: AnalysisSuccessResult; inputsHash: string } | undefined
@@ -347,7 +348,12 @@ async function runAnalyzer(
   try {
     // parseJson over JSON.parse: on malformed output it reports line:column with
     // a code frame, where JSON.parse gives only a character offset.
-    return parseJson<AnalysisSuccessResult>(stdout);
+    const result = parseJson<AnalysisSuccessResult>(stdout);
+    // The analyzer reports absolute paths, which only hold in this checkout.
+    for (const marker of result.restoreMarkers ?? []) {
+      marker.path = relative(workspaceRoot, marker.path);
+    }
+    return result;
   } catch (error) {
     throw new Error(
       `Failed to parse msbuild-analyzer output: ${(error as Error).message}`
