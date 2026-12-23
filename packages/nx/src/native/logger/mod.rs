@@ -360,10 +360,15 @@ fn tui_logging_layer(
 mod tests {
     use super::*;
 
+    /// `Owner` counts are the process's: a TUI one hides other tests' logs
+    #[cfg(not(target_arch = "wasm32"))]
+    static OWNER: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_native_orchestrator_s_logs_join_the_terminal_queue_or_the_tui_s_alone() {
         use crate::native::terminal::{Owner, Piece, capture};
+        let _lock = OWNER.lock();
         let logged = |tui: bool| {
             capture::sent(|| {
                 let _owner = Owner::new(tui);
@@ -417,6 +422,7 @@ mod tests {
     #[test]
     fn nx_native_logging_does_not_silence_the_orchestrator_s_messages() {
         use crate::native::terminal::{Owner, capture};
+        let _lock = OWNER.lock();
         let sent = capture::sent(|| {
             let _owner = Owner::new(false);
             let layer = tracing_subscriber::fmt::layer()
