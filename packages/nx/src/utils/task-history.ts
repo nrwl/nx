@@ -1,6 +1,6 @@
 import { daemonClient } from '../daemon/client';
 import { isOnDaemon } from '../daemon/is-on-daemon';
-import { IS_WASM, NxTaskHistory, TaskRun, TaskTarget } from '../native';
+import { NxTaskHistory, TaskRun, TaskTarget } from '../native';
 import { getDbConnection } from './db-connection';
 
 export class TaskHistory {
@@ -39,13 +39,8 @@ let taskHistory: TaskHistory;
 
 /**
  * This function returns the singleton instance of TaskHistory
- * @returns singleton instance of TaskHistory, null if database is disabled or WASM is enabled
  */
 export function getTaskHistory(): TaskHistory | null {
-  if (IS_WASM) {
-    return null;
-  }
-
   if (!taskHistory) {
     taskHistory = new TaskHistory();
   }

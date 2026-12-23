@@ -119,6 +119,40 @@ writeFileSync('dist/' + project + '/out.txt', project);`
     expect(runtimeRuns()).toBe(2);
   });
 
+  it('should warn about a task that failed and then passed', () => {
+    updateFile(
+      'tools/flaky.js',
+      `const { appendFileSync, existsSync } = require('fs');
+const ranBefore = existsSync('flaky-runs.log');
+appendFileSync('flaky-runs.log', 'run\\n');
+process.exit(ranBefore ? 0 : 1);`
+    );
+    updateFile(
+      'libs/flaky/project.json',
+      JSON.stringify({
+        name: 'flaky',
+        targets: {
+          test: {
+            command: 'node tools/flaky.js',
+            cache: true,
+            inputs: ['{projectRoot}/**/*'],
+          },
+        },
+      })
+    );
+
+    const onWasm = { daemon: false, env: { NAPI_RS_FORCE_WASI: 'error' } };
+    runCLI('test flaky', { ...onWasm, silenceError: true });
+    expect(runCLI.lastExitCode).toBe(1);
+
+    // Nx prints warnings to stderr.
+    expect(runCLI('test flaky', { ...onWasm, redirectStderr: true })).toContain(
+      'Nx detected a flaky task'
+    );
+    const csvHistory = tmpProjPath('.nx/workspace-data/task-history.csv');
+    expect(existsSync(csvHistory)).toBe(false);
+  });
+
   describe('with a database lock in the way', () => {
     let lock: string;
 
