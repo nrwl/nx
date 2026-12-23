@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use nx_dotenv::is_dotenv_name;
 use rayon::prelude::*;
 use walkdir::WalkDir;
 
@@ -21,7 +22,7 @@ const MAX_SUFFIXED_DIRS: usize = 3;
 /// `.<id>.env`. An id can hold `/`, which nests the file under a directory
 /// named `.env.<id>` or `.<id>`. As in `classifyDotEnvChanges`, only names
 /// below the workspace root nest.
-pub(super) fn is_dotenv_path(path: &Path) -> bool {
+pub(in crate::native) fn is_dotenv_path(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
         return false;
     };
@@ -36,12 +37,6 @@ pub(super) fn is_dotenv_path(path: &Path) -> bool {
                 dir.starts_with(".env.")
                     || (depth < MAX_SUFFIXED_DIRS && dir.starts_with('.') && name.ends_with(".env"))
             })
-}
-
-fn is_dotenv_name(name: &str) -> bool {
-    name == ".env"
-        || name.starts_with(".env.")
-        || (name.len() > ".env".len() + 1 && name.starts_with('.') && name.ends_with(".env"))
 }
 
 /// Hashes a dotenv file, or `None` when it is not a regular file. Reading a

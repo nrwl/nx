@@ -9,7 +9,7 @@ mod errors;
 mod files_archive;
 mod files_hashing;
 mod glob_hashing;
-mod ignored_dotenv;
+pub(in crate::native) mod ignored_dotenv;
 pub mod ignored_index;
 pub mod outputs_tracking;
 pub mod shebang;

@@ -155,6 +155,17 @@ fn loads_files_with_the_first_and_the_env_winning() {
 }
 
 #[test]
+fn recognizes_dotenv_names() {
+    let names = [".env.e2e", ".env.e2e.local", ".e2e.env", ".e2e.local.env"];
+    for name in ROOT_DOT_ENV_FILES.into_iter().chain(names) {
+        assert!(is_dotenv_name(name), "{name}");
+    }
+    for name in ["env", ".envrc", "..env", "e2e.env", ".e2e", ".env-e2e"] {
+        assert!(!is_dotenv_name(name), "{name}");
+    }
+}
+
+#[test]
 fn reads_a_file_again_once_it_changes() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join(".env");

@@ -373,6 +373,7 @@ impl TaskEnvs {
 mod tests {
     use super::*;
     use crate::native::tasks::types::TaskTarget;
+    use crate::native::workspace::ignored_dotenv::is_dotenv_path;
 
     fn target(
         project_root: Option<&str>,
@@ -504,6 +505,18 @@ mod tests {
                 ".env",
             ]
         );
+    }
+
+    #[test]
+    fn the_watch_recognizes_every_env_file() {
+        let paths = env_paths(&target(Some("apps/web"), Some("e2e"), Some("ci")));
+        // Only names below the workspace root nest
+        let nested = env_paths(&target(Some("apps/web"), Some("e2e"), Some("ci/smoke")))
+            .into_iter()
+            .filter(|path| path.starts_with("apps/web/"));
+        for path in paths.into_iter().chain(nested) {
+            assert!(is_dotenv_path(std::path::Path::new(&path)), "{path}");
+        }
     }
 
     fn envs(root: &std::path::Path, vars: &[(&str, &str)]) -> TaskEnvs {
