@@ -233,6 +233,23 @@ mod tests {
     }
 
     #[test]
+    fn gives_sqlite_its_random_bytes() {
+        assert!(register(false));
+        let vfs = unsafe { &*ffi::sqlite3_vfs_find(VFS_NAME.as_ptr()) };
+        assert_eq!(
+            vfs.xRandomness.map(|fill| fill as usize),
+            Some(randomness as usize)
+        );
+
+        let mut bytes = [0 as c_char; 32];
+        assert_eq!(
+            unsafe { randomness(ptr::null_mut(), 32, bytes.as_mut_ptr()) },
+            32
+        );
+        assert!(bytes.iter().any(|&byte| byte != 0));
+    }
+
+    #[test]
     fn names_the_lock_while_it_is_held() {
         let _serial = serial();
         let dir = TempDir::new().unwrap();
