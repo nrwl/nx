@@ -5,8 +5,8 @@ vi.mock('./isolation/enabled', async () => ({
 vi.mock('./isolation', async () => ({ loadIsolatedNxPlugin: vi.fn() }));
 vi.mock('./in-process-loader', async () => ({ loadNxPlugin: vi.fn() }));
 vi.mock('../../utils/is-sandbox', async () => ({ isSandbox: vi.fn() }));
-vi.mock('../../native', async () => ({
-  ...(await vi.importActual('../../native')),
+vi.mock('../../native-bindings', async () => ({
+  ...(await vi.importActual('../../native-bindings')),
   isAiAgent: vi.fn(() => false),
 }));
 vi.mock('../../daemon/sandbox-socket-hint', async () => ({
@@ -16,7 +16,7 @@ vi.mock('../../daemon/sandbox-socket-hint', async () => ({
 import { loadIsolatedNxPlugin } from './isolation';
 import { loadNxPlugin } from './in-process-loader';
 import { isSandbox } from '../../utils/is-sandbox';
-import { isAiAgent } from '../../native';
+import { isAiAgent } from '../../native-bindings';
 import { sandboxSocketHint } from '../../daemon/sandbox-socket-hint';
 import { output } from '../../utils/output';
 import { loadingMethod, resetIsolationFallbackForTesting } from './get-plugins';

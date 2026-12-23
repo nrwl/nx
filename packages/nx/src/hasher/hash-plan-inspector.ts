@@ -12,8 +12,8 @@ import {
   HashPlanner,
   HashPlanInspector as NativeHashPlanInspector,
   HashingProjectGraph,
-} from '../native';
-import { transformProjectGraphForRust } from '../native/transform-objects';
+} from '../native-bindings';
+import { transformProjectGraphForRust } from '../native-bindings/transform-objects';
 import { nativeTaskGraph } from './native-task-hasher-impl';
 import { createProjectRootMappings } from '../project-graph/utils/find-project-for-path';
 import { createTaskGraph } from '../tasks-runner/create-task-graph';

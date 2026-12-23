@@ -15,14 +15,14 @@ import {
   type TaskOutputs,
   type TaskRun,
   type TaskTarget,
-} from '../../native';
+} from '../../native-bindings';
 import type { AffectedTasksRequest } from '../../project-graph/affected/affected-tasks';
 import type { NxPluginCapabilities } from '../../project-graph/plugins/nx-plugin-capabilities';
 import type { PreTasksExecutionContext } from '../../project-graph/plugins/public-api';
 import type { MaybeStubbedPostTasksExecutionContext } from '../../project-graph/plugins/task-results-stub';
 import { getPluginResolveConditionNodeArgs } from '../../plugins/js/utils/typescript';
-import { ensureSecureNativeFileCacheLocation } from '../../native/native-file-cache-location';
-import { adoptDaemonProjectGraph } from '../../native/transform-objects';
+import { ensureSecureNativeFileCacheLocation } from '../../native-bindings/native-file-cache-location';
+import { adoptDaemonProjectGraph } from '../../native-bindings/transform-objects';
 import { preventRecursionInGraphConstruction } from '../../project-graph/prevent-recursion';
 import type { ConfigurationSourceMaps } from '../../project-graph/utils/project-configuration/source-maps';
 import { sharedWorkspaceDataDirectory } from '../../utils/db-connection';

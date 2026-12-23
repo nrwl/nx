@@ -1,8 +1,8 @@
-import { RunningTasksService } from '../index';
+import { RunningTasksService } from '../native-bindings/index';
 import { join } from 'path';
-import { TempFs } from '../../internal-testing-utils/temp-fs';
+import { TempFs } from '../internal-testing-utils/temp-fs';
 import { rmSync } from 'fs';
-import { getDbConnection } from '../../utils/db-connection';
+import { getDbConnection } from '../utils/db-connection';
 import { randomBytes } from 'crypto';
 
 const dbOutputFolder = 'temp-db-task';

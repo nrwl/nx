@@ -1,4 +1,4 @@
-import type { TaskUltracacheSettings } from '../native';
+import type { TaskUltracacheSettings } from '../native-bindings';
 import type { PackageJson } from '../utils/package-json';
 import type {
   NxJsonConfiguration,

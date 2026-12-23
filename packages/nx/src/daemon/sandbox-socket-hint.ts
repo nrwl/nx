@@ -1,4 +1,4 @@
-import { detectAiAgent } from '../native';
+import { detectAiAgent } from '../native-bindings';
 import { isSandbox } from '../utils/is-sandbox';
 import { NX_HOME_TMP_DIR, NX_TMP_DIR } from '../utils/nx-tmp-dir';
 

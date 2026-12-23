@@ -31,12 +31,15 @@ vi.mock('../../project-graph/prevent-recursion', () => ({
   },
 }));
 const nxBinary = vi.hoisted(() => ({ path: undefined as string | undefined }));
-vi.mock('../../native/native-file-cache-location', async (original) => ({
-  ...(await original<object>()),
-  ensureSecureNativeFileCacheLocation: () => '/native-cache',
-}));
-vi.mock('../../native', async () => ({
-  ...(await vi.importActual('../../native')),
+vi.mock(
+  '../../native-bindings/native-file-cache-location',
+  async (original) => ({
+    ...(await original<object>()),
+    ensureSecureNativeFileCacheLocation: () => '/native-cache',
+  })
+);
+vi.mock('../../native-bindings', async () => ({
+  ...(await vi.importActual('../../native-bindings')),
   nativeExperimentEnabled: () => true,
   get nxBinaryPath() {
     return nxBinary.path;

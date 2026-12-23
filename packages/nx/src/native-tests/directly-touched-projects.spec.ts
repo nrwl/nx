@@ -1,6 +1,6 @@
-import type { ProjectGraph } from '../../config/project-graph';
-import { directlyTouchedProjects } from '../index';
-import { transformProjectGraphForLocators } from '../transform-objects';
+import type { ProjectGraph } from '../config/project-graph';
+import { directlyTouchedProjects } from '../native-bindings/index';
+import { transformProjectGraphForLocators } from '../native-bindings/transform-objects';
 
 describe('directlyTouchedProjects', () => {
   const graph = {

@@ -16,7 +16,7 @@ const nativeFiles = glob.globSync(`packages/${p}/**/*.{node,wasm,js,mjs,cjs}`, {
 console.log({ nativeFiles });
 
 nativeFiles.forEach((file) => {
-  // Transform: packages/nx/src/native/file.js -> packages/nx/dist/src/native/file.js
+  // Transform: packages/nx/src/native-bindings/file.js -> packages/nx/dist/src/native-bindings/file.js
   const parts = file.split('/');
   // Insert 'dist' after the package name (index 2)
   parts.splice(2, 0, 'dist');

@@ -11,7 +11,7 @@ import {
   mergeProjectConfigurationIntoRootMap,
   readProjectConfigurationsFromRootMap,
 } from '../../project-graph/utils/project-configuration/project-nodes-manager';
-import { matchGlobPaths } from '../../native';
+import { matchGlobPaths } from '../../native-bindings';
 import { globWithWorkspaceContextSync } from '../../utils/workspace-context';
 import { output } from '../../utils/output';
 import { PackageJson } from '../../utils/package-json';

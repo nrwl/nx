@@ -1,5 +1,5 @@
 import { CommandModule } from 'yargs';
-import { isAiAgent } from '../../native';
+import { isAiAgent } from '../../native-bindings';
 import { handleErrors } from '../../utils/handle-errors';
 import { writeAiOutput } from '../ai/ai-output';
 import {

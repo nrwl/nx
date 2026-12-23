@@ -73,7 +73,7 @@ export async function buildExplicitTypeScriptDependencies(
     }
   }
 
-  const { findImports } = require('../../../../native');
+  const { findImports } = require('../../../../native-bindings');
   const imports = findImports(filesToProcess);
 
   // Imports whose TypeScript lookups resolve together after this walk, with

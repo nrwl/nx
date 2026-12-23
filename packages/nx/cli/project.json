@@ -11,8 +11,8 @@
         "{workspaceRoot}/scripts/build-native-cli.ts"
       ],
       "outputs": [
-        "{workspaceRoot}/packages/nx/src/native/nx",
-        "{workspaceRoot}/packages/nx/src/native/nx.exe"
+        "{workspaceRoot}/packages/nx/src/native-bindings/nx",
+        "{workspaceRoot}/packages/nx/src/native-bindings/nx.exe"
       ],
       "command": "tsx scripts/build-native-cli.ts",
       "configurations": {

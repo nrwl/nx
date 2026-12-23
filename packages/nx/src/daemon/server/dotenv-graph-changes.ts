@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '../../config/project-graph';
-import { EventType, hashFile, type WatchEvent } from '../../native';
+import { EventType, hashFile, type WatchEvent } from '../../native-bindings';
 import { fileExists } from '../../utils/fileutils';
 import { workspaceRoot } from '../../utils/workspace-root';
 

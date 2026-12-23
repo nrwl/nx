@@ -9,7 +9,7 @@ import {
   type FileData,
   type FileRevisions,
   type UltracacheConfigurations,
-} from '../../native';
+} from '../../native-bindings';
 import {
   buildUltracacheOverrides,
   ultracacheEligibilityOptions,

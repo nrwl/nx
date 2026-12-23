@@ -8,24 +8,32 @@
     { "glob": "src/utils/perf-hooks.d.ts" },
     { "glob": "src/utils/yarn-syml/syml-grammar.js" },
     { "glob": "src/command-line/completion/scripts/*" },
-    { "glob": "src/native/browser.js" },
-    { "glob": "src/native/index.js" },
-    { "glob": "src/native/index.d.ts" },
-    { "glob": "src/native/native-bindings.js" },
+    { "glob": "src/native-bindings/browser.js" },
+    { "glob": "src/native-bindings/index.js" },
+    { "glob": "src/native-bindings/index.d.ts" },
+    { "glob": "src/native-bindings/native-bindings.js" },
     {
-      "glob": "src/native/{nx.wasi-browser.js,nx.wasi.cjs,wasi-worker-browser.mjs,wasi-worker.mjs}",
+      "glob": "src/native-bindings/{nx.wasi-browser.js,nx.wasi.cjs,wasi-worker-browser.mjs,wasi-worker.mjs}",
       "includeIgnoredFiles": true
     },
-    { "glob": "src/native/*.{node,wasm}", "includeIgnoredFiles": true },
     {
-      "glob": "src/native/{fstrace.darwin.dylib,fstrace.linux.so,fstrace-linux,fstrace-*.dll,fstrace-*.exe}",
+      "glob": "src/native-bindings/*.{node,wasm}",
       "includeIgnoredFiles": true
     },
-    { "glob": "src/native/{nx,nx.exe}", "includeIgnoredFiles": true },
+    {
+      "glob": "src/native-bindings/{fstrace.darwin.dylib,fstrace.linux.so,fstrace-linux,fstrace-*.dll,fstrace-*.exe}",
+      "includeIgnoredFiles": true
+    },
+    { "glob": "src/native-bindings/{nx,nx.exe}", "includeIgnoredFiles": true },
     { "glob": "native-packages/*/package.json" },
     {
       "glob": "index.d.ts",
-      "input": "packages/nx/src/native",
+      "input": "packages/nx/src/native-bindings",
+      "output": "/src/native-bindings"
+    },
+    {
+      "glob": "index.js",
+      "input": "packages/nx/src/native-bindings/legacy-path",
       "output": "/src/native"
     },
     {

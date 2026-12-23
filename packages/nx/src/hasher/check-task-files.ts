@@ -6,8 +6,12 @@ import type {
 } from '../config/project-graph';
 import type { Task, TaskGraph } from '../config/task-graph';
 import type { TargetConfiguration } from '../config/workspace-json-project-json';
-import type { HashInputs } from '../native';
-import { expandOutputs, matchGlobPaths, matchOutputPaths } from '../native';
+import type { HashInputs } from '../native-bindings';
+import {
+  expandOutputs,
+  matchGlobPaths,
+  matchOutputPaths,
+} from '../native-bindings';
 import { createProjectGraphAsync } from '../project-graph/project-graph';
 import { createTaskGraph } from '../tasks-runner/create-task-graph';
 import {

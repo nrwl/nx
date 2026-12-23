@@ -16,7 +16,7 @@ import {
   closeDbConnection,
   connectToNxDb,
   UltracacheConfigurationStore,
-} from '../native';
+} from '../native-bindings';
 // getRunner loads the runner with a bare require, so compare against the
 // instance from the same channel rather than the vite-imported copy.
 const {

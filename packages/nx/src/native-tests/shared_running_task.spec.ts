@@ -2,7 +2,11 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { closeDbConnections, getDbConnection, RunningTasksService } from '..';
+import {
+  closeDbConnections,
+  getDbConnection,
+  RunningTasksService,
+} from '../native-bindings';
 
 // Runs in its own process, as what fails here is that process's exit
 const attachAndKill = async (nativePath: string, dir: string) => {
@@ -85,9 +89,10 @@ describe('a RunningTask another process runs', () => {
     const owner = new RunningTasksService(getDbConnection(dir, 'workspace'));
     owner.addRunningTask('app:serve');
 
-    const args = [join(__dirname, '../native-bindings.js'), dir].map((arg) =>
-      JSON.stringify(arg)
-    );
+    const args = [
+      join(__dirname, '../native-bindings/native-bindings.js'),
+      dir,
+    ].map((arg) => JSON.stringify(arg));
     const { status, signal, stdout, stderr } = spawnSync(
       process.execPath,
       ['-e', `(${attachAndKill})(${args})`],

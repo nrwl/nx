@@ -8,7 +8,7 @@ import {
 } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { FileLock } from '../../../native';
+import { FileLock } from '../../../native-bindings';
 import {
   CURRENT_RUN_STATE_FORMAT_VERSION,
   NewerRunStateFormatError,

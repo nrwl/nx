@@ -8,7 +8,7 @@ import {
 } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { WorkspaceContext } from '../index';
+import { WorkspaceContext } from '../native-bindings/index';
 
 // What a watching context holds after a change, with the ignore rules a walk
 // applies: the watch sees more than the files should, and the rules decide
@@ -45,7 +45,7 @@ describe('WorkspaceContext ignore rules under its watcher', () => {
 
   function write(file: string, content: string) {
     const path = join(workspace, file);
-    mkdirSync(join(path, '..'), { recursive: true });
+    mkdirSync(join(path, '../native-bindings'), { recursive: true });
     writeFileSync(path, content);
   }
 

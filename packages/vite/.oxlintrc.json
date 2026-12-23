@@ -25,7 +25,11 @@
             "message": "Imports from 'nx/src/plugins/js' are not allowed. Use '@nx/js' instead"
           },
           {
-            "group": ["**/native-bindings", "**/native-bindings.js"],
+            "group": [
+              "**/native/native-bindings",
+              "**/native-bindings/native-bindings",
+              "**/native-bindings.js"
+            ],
             "message": "Direct imports from native-bindings.js are not allowed. Import from index.js instead."
           },
           {

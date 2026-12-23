@@ -33,7 +33,7 @@
     "native": [
       "{projectRoot}/**/*.rs",
       "{projectRoot}/**/Cargo.*",
-      "{projectRoot}/src/native/dts-header.d.ts",
+      "{projectRoot}/src/native-bindings/dts-header.d.ts",
       "{projectRoot}/src/executors/run-commands/schema.json",
       "{workspaceRoot}/Cargo.toml",
       "{workspaceRoot}/Cargo.lock",
@@ -179,14 +179,14 @@
         "inputs": [
           "...",
           {
-            "fileset": "{workspaceRoot}/packages/nx/src/native/*.node",
+            "fileset": "{workspaceRoot}/packages/nx/src/native-bindings/*.node",
             "includeIgnored": true,
             "always": true
           }
         ],
         "ultracache": {
           "...": true,
-          "ignoreReads": ["packages/nx/src/native/*.node"]
+          "ignoreReads": ["packages/nx/src/native-bindings/*.node"]
         }
       },
       {

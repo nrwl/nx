@@ -32,7 +32,11 @@
             "message": "Do not import from devkit-exports from the nx package"
           },
           {
-            "group": ["**/native-bindings", "**/native-bindings.js"],
+            "group": [
+              "**/native/native-bindings",
+              "**/native-bindings/native-bindings",
+              "**/native-bindings.js"
+            ],
             "message": "Direct imports from native-bindings.js are not allowed. Import from index.js instead."
           }
         ]
@@ -84,7 +88,11 @@
                 "message": "Circular import in 'nx' found. Use relative path."
               },
               {
-                "group": ["**/native-bindings", "**/native-bindings.js"],
+                "group": [
+                  "**/native/native-bindings",
+                  "**/native-bindings/native-bindings",
+                  "**/native-bindings.js"
+                ],
                 "message": "Direct imports from native-bindings.js are not allowed. Import from index.js instead."
               }
             ]
@@ -137,7 +145,11 @@
                 "message": "Do not import from devkit-exports from the nx package"
               },
               {
-                "group": ["**/native-bindings", "**/native-bindings.js"],
+                "group": [
+                  "**/native/native-bindings",
+                  "**/native-bindings/native-bindings",
+                  "**/native-bindings.js"
+                ],
                 "message": "Direct imports from native-bindings.js are not allowed. Import from index.js instead."
               }
             ]
@@ -191,7 +203,11 @@
                 "message": "Circular import in 'nx' found. Use relative path."
               },
               {
-                "group": ["**/native-bindings", "**/native-bindings.js"],
+                "group": [
+                  "**/native/native-bindings",
+                  "**/native-bindings/native-bindings",
+                  "**/native-bindings.js"
+                ],
                 "message": "Direct imports from native-bindings.js are not allowed. Import from index.js instead."
               },
               {
@@ -259,7 +275,11 @@
                 "message": "Circular import in 'nx' found. Use relative path."
               },
               {
-                "group": ["**/native-bindings", "**/native-bindings.js"],
+                "group": [
+                  "**/native/native-bindings",
+                  "**/native-bindings/native-bindings",
+                  "**/native-bindings.js"
+                ],
                 "message": "Direct imports from native-bindings.js are not allowed. Import from index.js instead."
               },
               {
@@ -318,7 +338,11 @@
                 "message": "Circular import in 'nx' found. Use relative path."
               },
               {
-                "group": ["**/native-bindings", "**/native-bindings.js"],
+                "group": [
+                  "**/native/native-bindings",
+                  "**/native-bindings/native-bindings",
+                  "**/native-bindings.js"
+                ],
                 "message": "Direct imports from native-bindings.js are not allowed. Import from index.js instead."
               },
               {
@@ -386,7 +410,11 @@
                 "message": "Circular import in 'nx' found. Use relative path."
               },
               {
-                "group": ["**/native-bindings", "**/native-bindings.js"],
+                "group": [
+                  "**/native/native-bindings",
+                  "**/native-bindings/native-bindings",
+                  "**/native-bindings.js"
+                ],
                 "message": "Direct imports from native-bindings.js are not allowed. Import from index.js instead."
               },
               {
@@ -436,7 +464,11 @@
                 "message": "Do not import from devkit-exports from the nx package"
               },
               {
-                "group": ["**/native-bindings", "**/native-bindings.js"],
+                "group": [
+                  "**/native/native-bindings",
+                  "**/native-bindings/native-bindings",
+                  "**/native-bindings.js"
+                ],
                 "message": "Direct imports from native-bindings.js are not allowed. Import from index.js instead."
               }
             ]

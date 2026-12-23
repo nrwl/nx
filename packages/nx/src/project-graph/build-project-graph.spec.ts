@@ -1,6 +1,6 @@
 import type { ProjectConfiguration } from '../config/workspace-json-project-json';
 import { TempFs } from '../internal-testing-utils/temp-fs';
-import type { NxWorkspaceFilesExternals } from '../native';
+import type { NxWorkspaceFilesExternals } from '../native-bindings';
 import { buildExplicitDependencies } from '../plugins/js/project-graph/build-dependencies/build-dependencies';
 import {
   buildProjectGraphUsingProjectFileMap,

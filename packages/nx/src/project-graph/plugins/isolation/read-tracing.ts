@@ -57,7 +57,7 @@ export interface TracedWorkerCommand extends WorkerCommand {
   logPath: string;
 }
 
-const nativeDir = join(__dirname, '../../../native');
+const nativeDir = join(__dirname, '../../../native-bindings');
 const LINUX_LAUNCHER = 'fstrace-linux';
 
 /** Directory the worker logs live in. */

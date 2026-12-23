@@ -1,5 +1,5 @@
 import { workspaceRoot } from '../../utils/workspace-root';
-import type { PluginGlobs } from '../../native';
+import type { PluginGlobs } from '../../native-bindings';
 import {
   globPluginFilesWithWorkspaceContext,
   globWithWorkspaceContext,

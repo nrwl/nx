@@ -23,7 +23,7 @@ const lock = vi.hoisted(() => ({
   wait: vi.fn(async () => {}),
   unlock: vi.fn(),
 }));
-vi.mock('../native', () => ({
+vi.mock('../native-bindings', () => ({
   UltracacheConfigurationStore,
   IS_WASM: false,
   FileLock: vi.fn(function () {

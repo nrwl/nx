@@ -101,8 +101,8 @@ function findNativeBindings(): string {
   let dir = process.cwd();
   while (true) {
     for (const rel of [
-      'src/native/native-bindings.js',
-      'packages/nx/src/native/native-bindings.js',
+      'src/native-bindings/native-bindings.js',
+      'packages/nx/src/native-bindings/native-bindings.js',
     ]) {
       const candidate = join(dir, rel);
       if (existsSync(candidate)) return candidate;
@@ -312,7 +312,7 @@ describe('update-manager bundle download', () => {
     vi.resetModules();
     // Unmocked in the finally below: if this test fails before unmocking, the
     // stub FileLock leaks into every later lock test and they all fail with it.
-    vi.doMock('../native', () => ({
+    vi.doMock('../native-bindings', () => ({
       IS_WASM: true,
       FileLock: class {
         locked = false;
@@ -357,7 +357,7 @@ describe('update-manager bundle download', () => {
         true
       );
     } finally {
-      vi.doUnmock('../native');
+      vi.doUnmock('../native-bindings');
       vi.resetModules();
     }
   });

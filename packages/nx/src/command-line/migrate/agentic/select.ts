@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { applyEdits, modify } from 'jsonc-parser';
 import { join } from 'path';
-import { IS_WASM } from '../../../native';
+import { IS_WASM } from '../../../native-bindings';
 import { output } from '../../../utils/output';
 import { workspaceRoot } from '../../../utils/workspace-root';
 import {

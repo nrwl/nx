@@ -4,7 +4,7 @@ import {
   noteTerminalLineStart,
   terminalAtLineStart,
   writeTerminal,
-} from '../native';
+} from '../native-bindings';
 import { output } from '../utils/output';
 
 // Process-wide, as the writes it swaps are: an agent's runs overlap

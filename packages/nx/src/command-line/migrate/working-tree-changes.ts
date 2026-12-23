@@ -2,7 +2,7 @@ import { execFileSync } from 'child_process';
 import { lstatSync, readlinkSync } from 'fs';
 import { isAbsolute, join, posix, relative, sep } from 'path';
 import type { FileChange } from '../../generators/tree';
-import { hashFile } from '../../native';
+import { hashFile } from '../../native-bindings';
 import { cacheDir, workspaceDataDirectory } from '../../utils/cache-directory';
 import { getGitRootRelativePath } from '../../utils/git-utils';
 import { migrateCommitExcludes } from './migrate-commits';

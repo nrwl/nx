@@ -34,7 +34,7 @@ import { extractFileFromTarball } from '../../utils/tar';
 import { writeFormattedJsonFile } from '../../utils/write-formatted-json-file';
 import { quoteShellArg } from '../../utils/shell-quoting';
 import { logger } from '../../utils/logger';
-import { IS_WASM } from '../../native';
+import { IS_WASM } from '../../native-bindings';
 import {
   getUncommittedChangesSnapshot,
   isGitRepository,

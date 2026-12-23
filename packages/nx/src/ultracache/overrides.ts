@@ -6,7 +6,7 @@ import {
   type UltracacheReport,
   type UltracacheConfigurations,
   type TaskUltracacheSettings,
-} from '../native';
+} from '../native-bindings';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
 import { getExecutorForTask } from '../tasks-runner/utils';
 

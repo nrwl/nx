@@ -1,6 +1,6 @@
 import { CommandModule, showHelp } from 'yargs';
 import type { ProjectGraphProjectNode } from '../../config/project-graph';
-import { isAiAgent } from '../../native';
+import { isAiAgent } from '../../native-bindings';
 import { handleErrors } from '../../utils/handle-errors';
 import {
   parseCSV,

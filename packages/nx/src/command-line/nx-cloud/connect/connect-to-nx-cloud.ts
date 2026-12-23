@@ -21,7 +21,7 @@ import {
 } from '../../../utils/ab-testing';
 import { nxVersion } from '../../../utils/versions';
 import { isCI } from '../../../utils/is-ci';
-import { isAiAgent, openUrl } from '../../../native';
+import { isAiAgent, openUrl } from '../../../native-bindings';
 import { detectPackageManager } from '../../../utils/package-manager';
 import { workspaceRoot } from '../../../utils/workspace-root';
 import { getVcsRemoteInfo } from '../../../utils/git-utils';

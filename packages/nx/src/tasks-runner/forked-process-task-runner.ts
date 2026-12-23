@@ -9,7 +9,7 @@ import { pruneTaskGraph } from './prune-task-graph';
 import { stripIndents } from '../utils/strip-indents';
 import { BatchMessageType } from './batch/batch-messages';
 import { DefaultTasksRunnerOptions } from './default-tasks-runner';
-import { registerTaskProcessStart } from '../native';
+import { registerTaskProcessStart } from '../native-bindings';
 import { getProcessMetricsService } from './process-metrics-service';
 import {
   createPseudoTerminal as createPseudoTerminalWithShutdown,

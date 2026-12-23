@@ -41,7 +41,7 @@ vi.mock('../../daemon/client', () => ({
 vi.mock('../../daemon/tmp-dir', () => ({
   DAEMON_DIR_FOR_CURRENT_WORKSPACE: dirs.root,
 }));
-vi.mock('../../native/native-file-cache-location', () => ({
+vi.mock('../../native-bindings/native-file-cache-location', () => ({
   getNativeFileCacheLocationToDelete: () => null,
 }));
 vi.mock('../../utils/workspace-root', () => ({ workspaceRoot: dirs.root }));

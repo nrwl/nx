@@ -11,7 +11,7 @@ import { ProjectConfiguration } from '../config/workspace-json-project-json';
 import { findAllProjectNodeDependencies } from '../utils/project-graph-utils';
 import { reverse } from '../project-graph/operators';
 import { TaskHistory, getTaskHistory } from '../utils/task-history';
-import { TaskReadiness } from '../native';
+import { TaskReadiness } from '../native-bindings';
 import {
   getReadyDependencies,
   getReadyWhenConfig,

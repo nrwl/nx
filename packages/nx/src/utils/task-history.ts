@@ -1,6 +1,6 @@
 import { daemonClient } from '../daemon/client';
 import { isOnDaemon } from '../daemon/is-on-daemon';
-import { NxTaskHistory, TaskRun, TaskTarget } from '../native';
+import { NxTaskHistory, TaskRun, TaskTarget } from '../native-bindings';
 import { getDbConnection } from './db-connection';
 
 export class TaskHistory {

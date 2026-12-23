@@ -1,5 +1,5 @@
 import type { NxJsonConfiguration } from '../config/nx-json';
-import { IS_WASM, isAiAgent } from '../native';
+import { IS_WASM, isAiAgent } from '../native-bindings';
 import { NxArgs } from '../utils/command-line-utils';
 import { isCI } from '../utils/is-ci';
 import { logger } from '../utils/logger';

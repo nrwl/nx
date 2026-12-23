@@ -1,5 +1,5 @@
 import { Task } from '../../config/task-graph';
-import { flushTerminal, type TuiSummary } from '../../native';
+import { flushTerminal, type TuiSummary } from '../../native-bindings';
 import { CompositeLifeCycle } from '../life-cycle';
 import { formatTargetsAndProjects } from './formatting-utils';
 import { printNativeFlakyTasksMessage } from './task-history-life-cycle';

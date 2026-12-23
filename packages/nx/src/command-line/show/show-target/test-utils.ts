@@ -3,7 +3,7 @@ import type {
   ProjectGraphProjectNode,
 } from '../../../config/project-graph';
 import type { ProjectConfiguration } from '../../../config/workspace-json-project-json';
-import type { HashInputs } from '../../../native';
+import type { HashInputs } from '../../../native-bindings';
 import { _resetContextForTesting } from '../../../hasher/check-task-files';
 
 export let graph: ProjectGraph = {
@@ -71,8 +71,8 @@ vi.mock('../../../config/configuration', () => ({
   readNxJson: vi.fn().mockImplementation(() => mockNxJson),
 }));
 
-vi.mock('../../../native', async () => {
-  const actual = await vi.importActual('../../../native');
+vi.mock('../../../native-bindings', async () => {
+  const actual = await vi.importActual('../../../native-bindings');
   return {
     ...actual,
     expandOutputs: vi

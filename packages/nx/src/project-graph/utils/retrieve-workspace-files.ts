@@ -14,7 +14,7 @@ import type {
   LoadedNxPlugin,
   LoadedNxPluginWith,
 } from '../plugins/loaded-nx-plugin';
-import type { PluginGlobs } from '../../native';
+import type { PluginGlobs } from '../../native-bindings';
 import type { HookCallOptions } from '../plugins/isolation/plugin-lifecycle-manager';
 import {
   getNxWorkspaceFilesFromContext,

@@ -5,7 +5,7 @@ import {
   NativeIsolatedPluginClient,
   IsolatedPluginClientErrorCode,
   type PluginWorkerLoadResult,
-} from '../../../native';
+} from '../../../native-bindings';
 import { getNxRequirePaths } from '../../../utils/installation-directory';
 import { isSandbox } from '../../../utils/is-sandbox';
 import { SOCKET_REFUSED_EXIT_CODE } from '../../../utils/socket-refused-exit-code';

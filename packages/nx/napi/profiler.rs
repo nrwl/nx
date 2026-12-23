@@ -8,7 +8,7 @@
 ///
 /// ```js
 /// // TypeScript
-/// import { getNativeTimings } from './native';
+/// import { getNativeTimings } from './native-bindings';
 /// const raw = getNativeTimings();
 /// const entries = raw ? JSON.parse(raw) : [];
 /// ```

@@ -26,7 +26,8 @@ describe('native core plugins', () => {
         )
       )
     );
-    const { createNodesWithNativeCorePlugin } = await import('../../native');
+    const { createNodesWithNativeCorePlugin } =
+      await import('../../native-bindings');
     const { readPackageJsonEnvironment } =
       await import('./native-core-plugins');
     const ts =

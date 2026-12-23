@@ -18,7 +18,7 @@ import {
   TaskOutputs,
   TaskRun,
   TaskTarget,
-} from '../../native';
+} from '../../native-bindings';
 import { coerceToError } from '../../project-graph/error-types';
 import { PreTasksExecutionContext } from '../../project-graph/plugins/public-api';
 import type { MaybeStubbedPostTasksExecutionContext } from '../../project-graph/plugins/task-results-stub';

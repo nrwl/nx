@@ -1,4 +1,4 @@
-import { nativeExperimentEnabled } from '../native';
+import { nativeExperimentEnabled } from '../native-bindings';
 import { logger } from '../utils/logger';
 
 export type BinaryFormat = 'v8' | 'msgpack';

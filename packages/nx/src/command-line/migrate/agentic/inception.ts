@@ -1,4 +1,4 @@
-import { isAiAgent } from '../../../native';
+import { isAiAgent } from '../../../native-bindings';
 
 /**
  * Returns true when `nx migrate` is itself being run from inside another AI

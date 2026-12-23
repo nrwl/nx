@@ -4,4 +4,4 @@ export {
   type TaskInputInfo,
   type TaskOutputsUpdate,
   type TaskPidUpdate,
-} from '../native';
+} from '../native-bindings';

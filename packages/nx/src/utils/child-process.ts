@@ -19,7 +19,7 @@ import {
   workspaceRoot,
   workspaceRootInner,
 } from './workspace-root';
-import { ChildProcess } from '../native';
+import { ChildProcess } from '../native-bindings';
 import { messageToCode } from './exit-codes';
 import { readJsonFile } from './fileutils';
 import { quoteShellArg } from './shell-quoting';

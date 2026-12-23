@@ -6,7 +6,7 @@ import {
   daemonEnv,
   daemonSpawnEnv,
   isReflectedDaemonEnvVar,
-} from '../../native';
+} from '../../native-bindings';
 
 /**
  * Digest of the client-controlled portion of the daemon env: the vars

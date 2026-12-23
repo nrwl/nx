@@ -1,4 +1,4 @@
-import { IS_WASM, LogMatcher, ReadinessProbe } from '../../native';
+import { IS_WASM, LogMatcher, ReadinessProbe } from '../../native-bindings';
 import type { RunningTask } from '../running-tasks/running-task';
 import type { ReadySignalServer } from './ready-signal-server';
 import { resolveStartupHost } from './startup-host';

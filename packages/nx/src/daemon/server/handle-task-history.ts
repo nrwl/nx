@@ -1,5 +1,5 @@
 import { getTaskHistory } from '../../utils/task-history';
-import type { TaskRun, TaskTarget } from '../../native';
+import type { TaskRun, TaskTarget } from '../../native-bindings';
 import { EMPTY_RESPONSE, type HandlerResult } from './handler-result';
 import type { DaemonResponseOf } from '../message-types/messages';
 

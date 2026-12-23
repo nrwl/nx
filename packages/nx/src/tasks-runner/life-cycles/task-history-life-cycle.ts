@@ -1,6 +1,6 @@
 import { readNxJson } from '../../config/nx-json';
 import { Task } from '../../config/task-graph';
-import { type TaskRun as NativeTaskRun } from '../../native';
+import { type TaskRun as NativeTaskRun } from '../../native-bindings';
 import { isNxCloudUsed } from '../../utils/nx-cloud-utils';
 import { output } from '../../utils/output';
 import { serializeTarget } from '../../utils/serialize-target';

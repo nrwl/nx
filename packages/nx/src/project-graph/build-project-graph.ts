@@ -11,7 +11,10 @@ import {
 } from '../config/project-graph';
 import { ProjectConfiguration } from '../config/workspace-json-project-json';
 import { hashFile, hashObject } from '../hasher/file-hasher';
-import { NxWorkspaceFilesExternals, readWorkspaceFileMap } from '../native';
+import {
+  NxWorkspaceFilesExternals,
+  readWorkspaceFileMap,
+} from '../native-bindings';
 import { LOCKFILES } from '../plugins/js/lock-file/lock-file-names';
 import {
   getRootTsConfigPath,

@@ -20,7 +20,7 @@ import {
   getTaskDetails,
   hashTasksThatDoNotDependOnOutputsOfOtherTasks,
 } from '../hasher/hash-task';
-import type { UltracacheConfigurations } from '../native';
+import type { UltracacheConfigurations } from '../native-bindings';
 import type { ProjectGraph } from '../config/project-graph';
 import { daemonClient } from '../daemon/client';
 import { RunningTask } from './running-tasks/running-task';

@@ -21,7 +21,7 @@ export default defineConfig({
     execArgv: ['--conditions=@nx/nx-source'],
     server: {
       deps: {
-        external: [/src\/native\/native-bindings\.js/, /\.node$/],
+        external: [/src\/native-bindings\/native-bindings\.js/, /\.node$/],
       },
     },
   },

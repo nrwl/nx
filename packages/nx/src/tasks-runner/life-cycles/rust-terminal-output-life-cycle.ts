@@ -1,4 +1,4 @@
-import { flushTerminal, type TerminalOutput } from '../../native';
+import { flushTerminal, type TerminalOutput } from '../../native-bindings';
 import { output } from '../../utils/output';
 import { CompositeLifeCycle, type LifeCycle } from '../life-cycle';
 import { shareTerminal, unshareTerminal } from '../native-terminal';

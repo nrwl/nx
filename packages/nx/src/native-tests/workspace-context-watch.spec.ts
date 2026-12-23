@@ -7,7 +7,11 @@ import {
 } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { ChangeBatch, WatchEvent, WorkspaceContext } from '../index';
+import {
+  ChangeBatch,
+  WatchEvent,
+  WorkspaceContext,
+} from '../native-bindings/index';
 
 // A context built with `watch: true` keeps its own files current: nothing
 // tells it about writes, it hears them from the watcher it owns and applies

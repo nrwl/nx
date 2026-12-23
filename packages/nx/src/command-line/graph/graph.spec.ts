@@ -2,7 +2,7 @@ import type { Mock } from 'vitest';
 import * as http from 'node:http';
 import type { Server } from 'node:net';
 import type { FileData } from '../../config/project-graph';
-import { HashPlanner } from '../../native';
+import { HashPlanner } from '../../native-bindings';
 import {
   createProjectGraphAndSourceMapsAsync,
   createProjectGraphAsync,
@@ -20,7 +20,7 @@ import {
 } from './graph';
 import type { TaskGraph } from '../../config/task-graph';
 
-vi.mock('../../native', async (importOriginal) => ({
+vi.mock('../../native-bindings', async (importOriginal) => ({
   ...(await importOriginal<any>()),
   HashPlanner: vi.fn(),
   transferProjectGraph: vi.fn((g) => g),
@@ -31,7 +31,7 @@ vi.mock('../../utils/workspace-context', async () => ({
     globs.filter((g) => !g.startsWith('!'))
   ),
 }));
-vi.mock('../../native/transform-objects', () => ({
+vi.mock('../../native-bindings/transform-objects', () => ({
   transformProjectGraphForRust: vi.fn((g) => g),
   transformProjectGraphForLocators: vi.fn((g) => g),
 }));

@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const native = join(__dirname, '../src/native');
+const native = join(__dirname, '../src/native-bindings');
 const binding = readdirSync(native).find((file) => file.endsWith('.node'));
 
 describe.skipIf(process.platform === 'win32').each([

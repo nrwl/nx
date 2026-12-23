@@ -3,7 +3,7 @@ import {
   TaskReadiness,
   type BatchInfo,
   type PerformanceSummaryPayload,
-} from '../../native';
+} from '../../native-bindings';
 import { TaskGraph } from '../../config/task-graph';
 import {
   buildExitSummaryPayload,
