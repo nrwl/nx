@@ -20,7 +20,7 @@ import {
   resolveNxConsoleSocketPath,
   resolvePluginSocketPath,
   type SocketDirDetails,
-} from '../native';
+} from '../native-bindings';
 import { NX_HOME_TMP_DIR, NX_TMP_DIR } from '../utils/nx-tmp-dir';
 import { isSandbox } from '../utils/is-sandbox';
 import { workspaceRoot } from '../utils/workspace-root';

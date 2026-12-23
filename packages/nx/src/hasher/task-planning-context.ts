@@ -1,7 +1,11 @@
 import { NxJsonConfiguration } from '../config/nx-json';
 import { ProjectGraph } from '../config/project-graph';
-import { ExternalObject, HashPlanner, HashingProjectGraph } from '../native';
-import { transformProjectGraphForRust } from '../native/transform-objects';
+import {
+  ExternalObject,
+  HashPlanner,
+  HashingProjectGraph,
+} from '../native-bindings';
+import { transformProjectGraphForRust } from '../native-bindings/transform-objects';
 
 /**
  * The graph copied into Rust and the planner built over it, shared by selection

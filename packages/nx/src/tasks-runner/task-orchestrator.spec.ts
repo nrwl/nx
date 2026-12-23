@@ -13,7 +13,10 @@ import { Task, TaskGraph } from '../config/task-graph';
 import { PseudoIPCClient } from './pseudo-ipc';
 import type { RunningTask } from './running-tasks/running-task';
 import { TaskOrchestrator } from './task-orchestrator';
-import { BatchStatus, TaskStatus as NativeTaskStatus } from '../native';
+import {
+  BatchStatus,
+  TaskStatus as NativeTaskStatus,
+} from '../native-bindings';
 import type { TaskResult } from './life-cycle';
 import { getExecutorForTask } from './utils';
 

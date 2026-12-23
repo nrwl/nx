@@ -25,7 +25,7 @@ vi.mock('../utils/handle-import', () => ({
 
 // analytics.ts reads the binding through `require`, which vi.mock does not
 // intercept, so patch the loaded module before analytics.ts captures it.
-const native = require('../native');
+const native = require('../native-bindings');
 const initializeTelemetry = vi.fn(() => 'session');
 native.initializeTelemetry = initializeTelemetry;
 

@@ -15,7 +15,7 @@ import {
   type TokenScope,
 } from '../tokens';
 import { getExecutorForTask } from '../utils';
-import { formatDuration } from '../../native';
+import { formatDuration } from '../../native-bindings';
 import {
   getReadyWhenShapeErrors,
   isPositiveInteger,

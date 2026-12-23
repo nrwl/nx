@@ -151,7 +151,7 @@ import {
   writeFileSync,
 } from 'fs';
 import { tmpdir } from 'os';
-import { FileLock } from '../../../native';
+import { FileLock } from '../../../native-bindings';
 import { join } from 'path';
 import { logger } from '../../../utils/logger';
 import { output } from '../../../utils/output';

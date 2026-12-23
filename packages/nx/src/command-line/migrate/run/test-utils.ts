@@ -1,6 +1,6 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { FileLock } from '../../../native';
+import { FileLock } from '../../../native-bindings';
 import { brokerDir, MigrateCommitBroker } from './broker';
 import type { MigrateRunPolicy } from './run-state';
 

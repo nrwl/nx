@@ -36,8 +36,9 @@ vi.mock('../../../utils/git-utils', async (importOriginal) => ({
 }));
 
 const mockLockCtor = vi.fn();
-vi.mock('../../../native', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../native')>();
+vi.mock('../../../native-bindings', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../../native-bindings')>();
   // A seam before the native constructor runs; the instances stay real.
   function FileLock(path: string) {
     mockLockCtor(path);
@@ -61,7 +62,7 @@ import {
 import { tmpdir } from 'os';
 import { join } from 'path';
 import * as pc from 'picocolors';
-import { FileLock } from '../../../native';
+import { FileLock } from '../../../native-bindings';
 import { logger } from '../../../utils/logger';
 import { output } from '../../../utils/output';
 import type { MigrateOutputSink } from '../deferred-output';

@@ -1,12 +1,12 @@
 import type { Task } from '../config/task-graph';
-import type { TaskPidUpdate } from '../native';
+import type { TaskPidUpdate } from '../native-bindings';
 import { getTaskIOService } from './task-io-service';
 import {
   hasTaskInputSubscribers,
   notifyTaskInputs,
   notifyTaskOutputs,
   registerTaskProcessStart,
-} from '../native';
+} from '../native-bindings';
 
 describe('registerTaskProcessStart', () => {
   // Subscribers have no unsubscribe, so one subscription for the file

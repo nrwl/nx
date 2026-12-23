@@ -527,9 +527,9 @@ export function findInstalledPackagesWeCareAbout() {
   }));
 }
 
-function isNativeAvailable(): typeof import('../../native') | false {
+function isNativeAvailable(): typeof import('../../native-bindings') | false {
   try {
-    return require('../../native');
+    return require('../../native-bindings');
   } catch {
     return false;
   }

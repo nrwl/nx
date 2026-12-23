@@ -1,4 +1,4 @@
-import { detectAiAgent as nativeDetectAiAgent } from '../native';
+import { detectAiAgent as nativeDetectAiAgent } from '../native-bindings';
 import { Agent, supportedAgents } from './utils';
 
 export function detectAiAgent(): Agent | null {

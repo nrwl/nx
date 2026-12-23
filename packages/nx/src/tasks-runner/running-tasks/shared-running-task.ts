@@ -1,5 +1,5 @@
 import { RunningTask } from './running-task';
-import { RunningTasksService } from '../../native';
+import { RunningTasksService } from '../../native-bindings';
 
 export class SharedRunningTask implements RunningTask {
   private exitCallbacks: ((code: number) => void)[] = [];

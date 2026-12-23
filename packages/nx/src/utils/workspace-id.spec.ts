@@ -303,7 +303,7 @@ describe('deriveRepoKey', () => {
 
     it('should find what it stored in the native store', async () => {
       const { connectToNxDb, closeDbConnection, RepoKeys } =
-        await import('../native');
+        await import('../native-bindings');
       const dbDir = mkdtempSync(join(tmpdir(), 'nx-repo-key-db-'));
       let recorded = 0;
       const openNative = (): RepoKeyStore => {

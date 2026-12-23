@@ -3,7 +3,7 @@ import { workspaceRoot } from '../src/utils/workspace-root';
 import { fileExists } from '../src/utils/fileutils';
 import { join } from 'path';
 import { daemonClient } from '../src/daemon/client';
-import { assertSupportedPlatform } from '../src/native/assert-supported-platform';
+import { assertSupportedPlatform } from '../src/native-bindings/assert-supported-platform';
 import { verifyOrUpdateNxCloudClient } from '../src/nx-cloud/update-manager';
 import { getCloudOptions } from '../src/nx-cloud/utilities/get-cloud-options';
 import { isNxCloudUsed } from '../src/utils/nx-cloud-utils';

@@ -1,6 +1,6 @@
 import type { Mock } from 'vitest';
 import { readNxJson } from '../config/nx-json';
-import type { WorkspaceContext } from '../native';
+import type { WorkspaceContext } from '../native-bindings';
 import { getWorkspaceContext } from '../utils/workspace-context';
 import { watchProjectGraphWithEngine } from './native-project-graph-engine';
 

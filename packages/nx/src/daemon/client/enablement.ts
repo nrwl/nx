@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import { readNxJson } from '../../config/configuration';
 import { hasNxJson, type NxJsonConfiguration } from '../../config/nx-json';
-import { IS_WASM } from '../../native';
+import { IS_WASM } from '../../native-bindings';
 import { isCI } from '../../utils/is-ci';
 import { output } from '../../utils/output';
 import { workspaceRoot } from '../../utils/workspace-root';

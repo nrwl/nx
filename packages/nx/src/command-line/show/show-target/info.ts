@@ -12,7 +12,7 @@ import {
   getDependencyConfigs,
 } from '../../../tasks-runner/utils';
 import { DEFAULT_READY_TIMEOUT } from '../../../tasks-runner/readiness/ready-when';
-import { formatDuration } from '../../../native';
+import { formatDuration } from '../../../native-bindings';
 import {
   hasAlwaysInput,
   isUltracacheOnInCI,

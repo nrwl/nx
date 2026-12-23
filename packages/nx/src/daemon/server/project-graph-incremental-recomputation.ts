@@ -4,12 +4,12 @@ import { readNxJson } from '../../config/nx-json';
 import { FileData, FileMap, ProjectGraph } from '../../config/project-graph';
 import { ProjectConfiguration } from '../../config/workspace-json-project-json';
 import { hashArray, hashObject } from '../../hasher/file-hasher';
-import { NxWorkspaceFilesExternals } from '../../native';
+import { NxWorkspaceFilesExternals } from '../../native-bindings';
 import type {
   ChangeBatch,
   ProjectGraphStatus,
   WorkspaceContext,
-} from '../../native';
+} from '../../native-bindings';
 import { buildProjectGraphUsingProjectFileMap as buildProjectGraphUsingFileMap } from '../../project-graph/build-project-graph';
 import {
   type NativeConfigurationError,
@@ -46,7 +46,7 @@ import {
   writeNativeCache,
   nxFileMap,
 } from '../../project-graph/nx-deps-cache';
-import { serializeNativeGraph } from '../../native';
+import { serializeNativeGraph } from '../../native-bindings';
 import {
   getPlugins,
   getPluginsSeparated,

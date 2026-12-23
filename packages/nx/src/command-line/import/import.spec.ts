@@ -30,8 +30,8 @@ vi.mock('../../utils/workspace-root', () => ({
     return state.workspaceRoot;
   },
 }));
-vi.mock('../../native', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../native')>()),
+vi.mock('../../native-bindings', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../native-bindings')>()),
   isAiAgent: () => state.aiAgent,
 }));
 vi.mock('../../utils/output', async (importOriginal) => {

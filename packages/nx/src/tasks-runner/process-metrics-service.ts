@@ -15,7 +15,7 @@ import {
   stopProcessMetricsCollection,
   subscribeToProcessMetrics,
   SystemInfo,
-} from '../native';
+} from '../native-bindings';
 
 export type {
   GroupInfo,

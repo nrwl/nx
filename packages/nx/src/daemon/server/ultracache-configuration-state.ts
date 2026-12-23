@@ -1,4 +1,4 @@
-import type { UltracacheConfigurations } from '../../native';
+import type { UltracacheConfigurations } from '../../native-bindings';
 import { getUltracacheConfigurationStore } from '../../ultracache/store';
 import type { UltracacheConfigurationVersion } from '../message-types/messages';
 

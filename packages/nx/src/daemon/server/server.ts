@@ -6,7 +6,7 @@ import { join } from 'path';
 import { startAnalytics } from '../../analytics';
 import { coerceToError } from '../../project-graph/error-types';
 import { hashArray } from '../../hasher/file-hasher';
-import { hashFile, nativeExperimentEnabled } from '../../native';
+import { hashFile, nativeExperimentEnabled } from '../../native-bindings';
 import { fileSignature } from '../../utils/file-signature';
 import {
   consumeMessagesFromSocket,

@@ -12,8 +12,8 @@ vi.mock('child_process', async () => ({
   },
 }));
 const mockKillProcessTreeGraceful = vi.hoisted(() => vi.fn(async () => {}));
-vi.mock('../../native', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../native')>()),
+vi.mock('../../native-bindings', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../native-bindings')>()),
   killProcessTreeGraceful: mockKillProcessTreeGraceful,
 }));
 // The real one can run the package manager to read its version.

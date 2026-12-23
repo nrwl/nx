@@ -10,7 +10,7 @@ import {
   type ProjectGraphStatus,
   type ResolvedPlugin,
   type WorkspaceContext,
-} from '../native';
+} from '../native-bindings';
 import { getNxRequirePaths } from '../utils/installation-directory';
 import { getWorkspaceContext } from '../utils/workspace-context';
 import { workspaceRoot } from '../utils/workspace-root';

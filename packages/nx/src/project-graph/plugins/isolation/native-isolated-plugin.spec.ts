@@ -6,7 +6,7 @@ import {
   IsolatedPluginClientErrorCode,
   type EmitLog,
   type PluginWorkerOutput,
-} from '../../../native';
+} from '../../../native-bindings';
 import type {
   NxJsonConfiguration,
   PluginConfiguration,

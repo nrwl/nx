@@ -12,7 +12,7 @@ import {
   type NativeProjectGraphBuild,
   type NxWorkspaceFilesExternals,
   readNativeSourceMaps,
-} from '../native';
+} from '../native-bindings';
 import { LOCKFILES } from '../plugins/js/lock-file/lock-file-names';
 import { isTypeScriptResolvable } from '../plugins/js/utils/typescript';
 import { DelayedSpinner } from '../utils/delayed-spinner';

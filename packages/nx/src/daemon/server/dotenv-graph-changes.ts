@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import type { ProjectGraph } from '../../config/project-graph';
-import { EventType, hashFile, type WatchEvent } from '../../native';
+import { EventType, hashFile, type WatchEvent } from '../../native-bindings';
 import { workspaceRoot } from '../../utils/workspace-root';
 
 // Last-seen content hash per dotenv file, so a byte-identical rewrite (an editor

@@ -3,7 +3,7 @@ import {
   canInstallNxConsole,
   installNxConsole,
   NxConsolePreferences,
-} from '../../native';
+} from '../../native-bindings';
 import { serverLogger } from '../logger';
 import { getLatestNxTmpPath } from './latest-nx';
 import { handleImport } from '../../utils/handle-import';

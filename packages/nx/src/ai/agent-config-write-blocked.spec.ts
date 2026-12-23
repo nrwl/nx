@@ -1,12 +1,12 @@
 import type { MockedFunction } from 'vitest';
 
-vi.mock('../native', async () => ({
-  ...(await vi.importActual('../native')),
+vi.mock('../native-bindings', async () => ({
+  ...(await vi.importActual('../native-bindings')),
   isAiAgent: vi.fn(() => false),
 }));
 vi.mock('../utils/is-sandbox', () => ({ isSandbox: vi.fn(() => false) }));
 
-import { isAiAgent } from '../native';
+import { isAiAgent } from '../native-bindings';
 import { isSandbox } from '../utils/is-sandbox';
 import { agentConfigWriteBlockedLines } from './utils';
 

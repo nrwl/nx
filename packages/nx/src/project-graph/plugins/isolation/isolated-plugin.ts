@@ -6,7 +6,7 @@ import path = require('path');
 
 import type { PluginConfiguration } from '../../../config/nx-json';
 import type { ProjectGraph } from '../../../config/project-graph';
-import type { PluginWorkerTemplate } from '../../../native';
+import type { PluginWorkerTemplate } from '../../../native-bindings';
 import {
   getDaemonClientEnvGeneration,
   getLiveClientBerryEnv,

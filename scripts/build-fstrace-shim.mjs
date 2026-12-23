@@ -1,4 +1,4 @@
-// Builds the file-read tracer for this host's platform into packages/nx/src/native.
+// Builds the file-read tracer for this host's platform into packages/nx/src/native-bindings.
 // `--target=<rust triple>` is forwarded from build-native and selects the Linux target.
 //
 // macOS: one dylib with every slice a traced process tree can need, because an inserted
@@ -15,8 +15,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const nativeDir = join(root, 'packages/nx/src/native');
-const sources = join(nativeDir, 'fstrace');
+const outputDir = join(root, 'packages/nx/src/native-bindings');
+const sources = join(root, 'packages/nx/src/native/fstrace');
 const target = process.argv
   .find((a) => a.startsWith('--target='))
   ?.slice('--target='.length);
@@ -45,7 +45,7 @@ function buildMacos() {
       ...['arm64', 'arm64e', 'x86_64'].flatMap((a) => ['-arch', a]),
       '-dynamiclib',
       '-o',
-      join(nativeDir, 'fstrace.darwin.dylib'),
+      join(outputDir, 'fstrace.darwin.dylib'),
       join(sources, 'macos.c'),
     ],
     { stdio: 'inherit' }
@@ -87,8 +87,8 @@ function buildLinux() {
   if (!so || !launcher) {
     throw new Error('cargo did not report the fstrace shim and launcher');
   }
-  copyFileSync(so, join(nativeDir, 'fstrace.linux.so'));
-  copyFileSync(launcher, join(nativeDir, 'fstrace-linux'));
+  copyFileSync(so, join(outputDir, 'fstrace.linux.so'));
+  copyFileSync(launcher, join(outputDir, 'fstrace-linux'));
 }
 
 function buildWindows() {
@@ -123,11 +123,11 @@ function buildWindows() {
           cl(
             'fstrace',
             '/LD',
-            `/link /OUT:"${join(nativeDir, `fstrace-${arch}.dll`)}" /IMPLIB:"${obj}\\fstrace.lib"`
+            `/link /OUT:"${join(outputDir, `fstrace-${arch}.dll`)}" /IMPLIB:"${obj}\\fstrace.lib"`
           ),
           cl(
             'tracer',
-            `/link /OUT:"${join(nativeDir, `fstrace-${arch}.exe`)}"`
+            `/link /OUT:"${join(outputDir, `fstrace-${arch}.exe`)}"`
           ),
         ].join('\r\n')
       );

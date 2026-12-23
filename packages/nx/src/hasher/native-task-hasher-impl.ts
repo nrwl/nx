@@ -13,9 +13,9 @@ import {
   TaskHasher,
   taskGraphReference,
   hasTaskInputSubscribers,
-} from '../native';
-import type { IgnoredIndexReader } from '../native';
-import { transformProjectGraphForRust } from '../native/transform-objects';
+} from '../native-bindings';
+import type { IgnoredIndexReader } from '../native-bindings';
+import { transformProjectGraphForRust } from '../native-bindings/transform-objects';
 import type { TaskPlanningContext } from './task-planning-context';
 import { getRootTsConfigPath } from '../plugins/js/utils/typescript';
 import { pruneTaskGraph } from '../tasks-runner/prune-task-graph';

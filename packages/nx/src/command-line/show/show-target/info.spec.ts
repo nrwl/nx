@@ -1,7 +1,7 @@
 import type { Mock } from 'vitest';
 import type { TargetConfiguration } from '../../../config/workspace-json-project-json';
 import { DEFAULT_READY_TIMEOUT } from '../../../tasks-runner/readiness/ready-when';
-import { formatDuration } from '../../../native';
+import { formatDuration } from '../../../native-bindings';
 import {
   GraphBuilder,
   setupBeforeEach,

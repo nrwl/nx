@@ -13,7 +13,7 @@ import type { NxArgs } from '../utils/command-line-utils';
 import { readJsonFile } from '../utils/fileutils';
 import { assertValidGitRevision } from '../utils/git-revision';
 import { getIgnoreObject } from '../utils/ignore';
-import { diffJson } from '../native';
+import { diffJson } from '../native-bindings';
 import { jsonDiff, type JsonChange } from '../utils/json-diff';
 import { workspaceRoot } from '../utils/workspace-root';
 

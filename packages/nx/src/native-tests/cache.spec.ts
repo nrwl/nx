@@ -1,8 +1,12 @@
-import { TaskDetails, NxCache, getFilesForOutputsBatch } from '../index';
+import {
+  TaskDetails,
+  NxCache,
+  getFilesForOutputsBatch,
+} from '../native-bindings/index';
 import { join } from 'path';
-import { TempFs } from '../../internal-testing-utils/temp-fs';
+import { TempFs } from '../internal-testing-utils/temp-fs';
 import { rmSync, statSync, symlinkSync } from 'fs';
-import { getDbConnection } from '../../utils/db-connection';
+import { getDbConnection } from '../utils/db-connection';
 import { randomBytes } from 'crypto';
 
 describe('Cache', () => {

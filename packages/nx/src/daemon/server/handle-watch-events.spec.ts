@@ -1,5 +1,5 @@
 import type { Mock, MockInstance } from 'vitest';
-import { EventType, type WatchEvent } from '../../native';
+import { EventType, type WatchEvent } from '../../native-bindings';
 
 vi.mock('../logger', () => ({
   serverLogger: { watcherLog: vi.fn() },

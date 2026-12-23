@@ -7,7 +7,7 @@ import {
   RustPseudoTerminal,
   killProcessTree,
   killProcessTreeGraceful,
-} from '../native';
+} from '../native-bindings';
 import { output } from '../utils/output';
 import { PseudoIPCServer } from './pseudo-ipc';
 import { RunningTask } from './running-tasks/running-task';

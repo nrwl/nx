@@ -2,7 +2,7 @@ import { inspect } from 'node:util';
 import * as pc from 'picocolors';
 import { selectPrompt } from '../../../../utils/prompt-helpers';
 import { execSync } from 'node:child_process';
-import { openUrl } from '../../../../native';
+import { openUrl } from '../../../../native-bindings';
 import { orange, output } from '../../../../utils/output';
 import { redactUrlCredentials } from '../../../../utils/redact-url-credentials';
 import type { PostGitTask } from '../../changelog';

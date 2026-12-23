@@ -8,7 +8,7 @@ import * as nxJsonUtils from '../config/nx-json';
 import * as executorUtils from '../command-line/run/executor-utils';
 import * as taskHistoryUtils from '../utils/task-history';
 import type { LifeCycle } from './life-cycle';
-import { TaskReadiness } from '../native';
+import { TaskReadiness } from '../native-bindings';
 
 function createMockTask(
   id: string,

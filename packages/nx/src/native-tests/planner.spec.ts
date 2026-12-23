@@ -1,5 +1,5 @@
-import { TempFs } from '../../internal-testing-utils/temp-fs';
-import { nativeTaskGraph } from '../../hasher/native-task-hasher-impl';
+import { TempFs } from '../internal-testing-utils/temp-fs';
+import { nativeTaskGraph } from '../hasher/native-task-hasher-impl';
 import { rmSync, writeFileSync } from 'fs';
 import { createHash } from 'crypto';
 import { join } from 'path';
@@ -14,13 +14,13 @@ import {
   TaskHasher,
   testOnlyTransferFileMap,
   transferProjectGraph,
-} from '../index';
-import { withEnvironmentVariables } from '../../internal-testing-utils/with-environment';
-import { ProjectGraphBuilder } from '../../project-graph/project-graph-builder';
-import { createTaskGraph } from '../../tasks-runner/create-task-graph';
-import { toRustProjectGraph } from '../transform-objects';
-import { getUltracacheSettings } from '../../ultracache/overrides';
-import { DependencyType } from '../../config/project-graph';
+} from '../native-bindings/index';
+import { withEnvironmentVariables } from '../internal-testing-utils/with-environment';
+import { ProjectGraphBuilder } from '../project-graph/project-graph-builder';
+import { createTaskGraph } from '../tasks-runner/create-task-graph';
+import { toRustProjectGraph } from '../native-bindings/transform-objects';
+import { getUltracacheSettings } from '../ultracache/overrides';
+import { DependencyType } from '../config/project-graph';
 
 let tempFs = new TempFs('task-planner');
 

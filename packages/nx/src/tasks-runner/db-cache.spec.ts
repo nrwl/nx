@@ -12,8 +12,8 @@ const nativeCache = vi.hoisted(() => ({
   unpin: vi.fn(),
 }));
 
-vi.mock('../native', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../native')>()),
+vi.mock('../native-bindings', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../native-bindings')>()),
   NxCache: class {
     constructor() {
       return nativeCache;

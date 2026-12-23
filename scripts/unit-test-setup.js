@@ -233,7 +233,7 @@ module.exports = () => {
    * `nx_walker(realWorkspaceRoot)` and surfaces as the same cross-project
    * violation set.
    */
-  const nativePath = nxSrcPath('native');
+  const nativePath = nxSrcPath('native-bindings');
   jest.doMock(nativePath, () => {
     const actual = jest.requireActual(nativePath);
     const RealWorkspaceContext = actual.WorkspaceContext;

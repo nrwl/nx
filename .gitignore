@@ -58,11 +58,11 @@ out
 .bashrc
 
 *.node
-packages/nx/src/native/fstrace.darwin.dylib
-packages/nx/src/native/fstrace.linux.so
-packages/nx/src/native/fstrace-linux
-packages/nx/src/native/fstrace-*.dll
-packages/nx/src/native/fstrace-*.exe
+packages/nx/src/native-bindings/fstrace.darwin.dylib
+packages/nx/src/native-bindings/fstrace.linux.so
+packages/nx/src/native-bindings/fstrace-linux
+packages/nx/src/native-bindings/fstrace-*.dll
+packages/nx/src/native-bindings/fstrace-*.exe
 
 # Fix for issue when working on the repo in a dev container
 .pnpm-store
@@ -80,10 +80,10 @@ target
 dependency-reduced-pom.xml
 *.wasm
 /wasi-sdk*
-packages/nx/src/native/nx.wasi*
-packages/nx/src/native/nx
-packages/nx/src/native/nx.exe
-packages/nx/src/native/wasi-worker*.mjs
+packages/nx/src/native-bindings/nx.wasi*
+packages/nx/src/native-bindings/nx
+packages/nx/src/native-bindings/nx.exe
+packages/nx/src/native-bindings/wasi-worker*.mjs
 # napi-rs build staging dirs
 .*.napi-stage-*/
 

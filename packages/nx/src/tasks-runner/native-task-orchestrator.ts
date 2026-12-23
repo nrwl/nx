@@ -9,7 +9,7 @@ import type { DaemonClient } from '../daemon/client/daemon-client';
 import { toClientError } from '../daemon/client/native-client';
 import { getTaskDetails, hashTasks } from '../hasher/hash-task';
 import { nativeTaskGraph } from '../hasher/native-task-hasher-impl';
-import { transformProjectGraphForRust } from '../native/transform-objects';
+import { transformProjectGraphForRust } from '../native-bindings/transform-objects';
 import {
   hashTaskCommand,
   daemonHashingOf,
@@ -32,7 +32,7 @@ import {
   taskGraphReference,
   TuiSummary,
   type TuiOptions,
-} from '../native';
+} from '../native-bindings';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
 import { ultracacheEligibilityOptions } from '../ultracache/overrides';
 import type { NxArgs } from '../utils/command-line-utils';

@@ -9,7 +9,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { FileLock } from '../native';
+import { FileLock } from '../native-bindings';
 import { openUserLock } from './user-lock';
 
 // Stand-ins for /tmp/.nx, its folder for this user, and ~/.nx.

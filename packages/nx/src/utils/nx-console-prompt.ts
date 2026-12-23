@@ -5,7 +5,7 @@ import {
   installNxConsole,
   canInstallNxConsole,
   NxConsolePreferences,
-} from '../native';
+} from '../native-bindings';
 import { isCI } from './is-ci';
 
 export async function ensureNxConsoleInstalled() {

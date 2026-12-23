@@ -1,5 +1,5 @@
 import { formatUltracacheSummary } from './report';
-import type { UltracacheReport } from '../native';
+import type { UltracacheReport } from '../native-bindings';
 
 const resolution = {
   requestedCommit: 'abc123',

@@ -1,4 +1,4 @@
-import { diffJson } from '../native';
+import { diffJson } from '../native-bindings';
 import { Change } from '../project-graph/file-utils';
 
 export enum JsonDiffType {

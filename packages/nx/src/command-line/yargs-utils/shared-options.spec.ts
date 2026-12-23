@@ -2,8 +2,8 @@ import type { Mock } from 'vitest';
 import * as stream from 'node:stream';
 import * as yargs from 'yargs';
 
-vi.mock('../../native', async () => ({
-  ...(await vi.importActual('../../native')),
+vi.mock('../../native-bindings', async () => ({
+  ...(await vi.importActual('../../native-bindings')),
   isAiAgent: vi.fn(() => false),
   IS_WASM: false,
 }));
@@ -18,7 +18,7 @@ import {
   withTuiOptions,
 } from './shared-options';
 import { withEnvironmentVariables } from '../../internal-testing-utils/with-environment';
-import { isAiAgent } from '../../native';
+import { isAiAgent } from '../../native-bindings';
 
 const argv = yargs.default([]);
 

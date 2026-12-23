@@ -1,7 +1,7 @@
 import {
   killProcessesLeftRunning,
   TaskStatus as NativeTaskStatus,
-} from '../native';
+} from '../native-bindings';
 import { SchemaError } from '../utils/params';
 import {
   forkedNodeArgv,

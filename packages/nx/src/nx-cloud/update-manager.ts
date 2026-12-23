@@ -33,7 +33,7 @@ import {
 } from '../utils/owned-private-dir';
 import { isCI } from '../utils/is-ci';
 import { createHash, randomUUID } from 'crypto';
-import { FileLock, IS_WASM } from '../native';
+import { FileLock, IS_WASM } from '../native-bindings';
 import { TasksRunner } from '../tasks-runner/tasks-runner';
 import { RemoteCacheV2 } from '../tasks-runner/default-tasks-runner';
 import { workspaceRoot } from '../utils/workspace-root';

@@ -1,6 +1,6 @@
 //! The hasher's project graph, built from the graph the daemon sent so the
 //! native client's graph is not copied back from JS. Mirrors
-//! `toRustProjectGraph` in `native/transform-objects.ts`.
+//! `toRustProjectGraph` in `native-bindings/transform-objects.ts`.
 
 use std::collections::HashMap;
 

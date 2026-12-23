@@ -16,7 +16,7 @@ const state = vi.hoisted(() => ({
   holdersStoppedWithoutWriting: 0,
 }));
 
-vi.mock('../native', () => ({
+vi.mock('../native-bindings', () => ({
   IS_WASM: false,
   nativeExperimentEnabled: () => false,
   FileLock: class {

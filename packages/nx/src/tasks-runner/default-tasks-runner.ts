@@ -22,7 +22,7 @@ import {
   readdir,
 } from 'fs/promises';
 import { join } from 'path';
-import { CachedResult } from '../native';
+import { CachedResult } from '../native-bindings';
 
 export interface RemoteCache {
   retrieve: (hash: string, cacheDirectory: string) => Promise<boolean>;

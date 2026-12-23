@@ -1,4 +1,4 @@
-import type { TaskOutputs } from '../../native';
+import type { TaskOutputs } from '../../native-bindings';
 import {
   outputsUnchangedInContext,
   recordOutputsInContext,

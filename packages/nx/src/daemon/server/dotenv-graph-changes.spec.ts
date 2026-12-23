@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { ProjectGraph } from '../../config/project-graph';
-import { EventType } from '../../native';
+import { EventType } from '../../native-bindings';
 import { setWorkspaceRoot, workspaceRoot } from '../../utils/workspace-root';
 import {
   clearDotEnvFileHashes,

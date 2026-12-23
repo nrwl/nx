@@ -1,7 +1,7 @@
 import {
   closeDbConnections,
   getDbConnection as getNativeDbConnection,
-} from '../native';
+} from '../native-bindings';
 import {
   LOCAL_DB_NAME,
   sharedDataDirectory,

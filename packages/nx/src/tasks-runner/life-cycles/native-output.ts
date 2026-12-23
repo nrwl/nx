@@ -6,7 +6,7 @@ import {
   type DynamicOutput,
   type TerminalOutput,
   type TuiSummary,
-} from '../../native';
+} from '../../native-bindings';
 import { cacheDir } from '../../utils/cache-directory';
 import { isNxCloudUsed } from '../../utils/nx-cloud-utils';
 import { printsFullTaskOutput } from '../../utils/output';

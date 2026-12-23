@@ -29,8 +29,8 @@ vi.mock('../../utils/output', () => ({
 // Everything below is only needed to drive `initHandler` through the non-AI
 // path. The pieces that touch the file system, the network or a package
 // manager are stubbed out.
-vi.mock('../../native', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../native')>()),
+vi.mock('../../native-bindings', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../native-bindings')>()),
   isAiAgent: vi.fn(() => false),
 }));
 

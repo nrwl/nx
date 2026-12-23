@@ -1,6 +1,6 @@
 import { join } from 'path';
 import { performance } from 'perf_hooks';
-import { TaskReadiness } from '../../native';
+import { TaskReadiness } from '../../native-bindings';
 import type { TaskGraph } from '../../config/task-graph';
 import { performanceEnv } from './performance-analysis';
 import { PerformanceLifeCycle } from './performance-life-cycle';

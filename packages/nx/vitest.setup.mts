@@ -193,7 +193,7 @@ vi.doMock(workspaceContextPath, async () => {
   };
 });
 
-const nativePath = nxSrcPath('native');
+const nativePath = nxSrcPath('native-bindings');
 vi.doMock(nativePath, async () => {
   const actual = await vi.importActual<any>(nativePath);
   const RealWorkspaceContext = actual.WorkspaceContext;

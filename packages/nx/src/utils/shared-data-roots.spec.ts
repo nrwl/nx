@@ -3,8 +3,8 @@ const lockState = vi.hoisted(() => ({
   onLock: undefined as (() => void) | undefined,
 }));
 
-vi.mock('../native', async () => ({
-  ...(await vi.importActual('../native')),
+vi.mock('../native-bindings', async () => ({
+  ...(await vi.importActual('../native-bindings')),
   // Stands in for another process: `onLock` runs where a real lock would wait.
   FileLock: class {
     lock() {
