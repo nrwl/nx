@@ -5,7 +5,9 @@ import {
   getUltracacheDeferredTaskIds,
   type UltracacheConfigurations,
   TaskDetails,
+  hashTasksUpfrontInProcess,
   hasTaskInputSubscribers,
+  nativeExperimentEnabled,
   notifyTaskInputs,
 } from '../native';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
@@ -13,8 +15,16 @@ import { getTaskSpecificEnv } from '../tasks-runner/task-env';
 // TODO(v25): remove custom hasher support (NXC-5052).
 import { getCustomHasher } from '../tasks-runner/utils';
 import type { CustomHasher } from '../config/misc-interfaces';
+import { ultracacheEligibilityOptions } from '../ultracache/overrides';
 import { getDbConnection } from '../utils/db-connection';
-import { getInputs, TaskHasher } from './task-hasher';
+import { nativeTaskGraph } from './native-task-hasher-impl';
+import {
+  getInputs,
+  type Hash,
+  nativeHashingOf,
+  sortedOverridesJson,
+  TaskHasher,
+} from './task-hasher';
 
 let taskDetails: TaskDetails;
 
@@ -33,10 +43,116 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
   tasksDetails: TaskDetails | null,
   ultracacheConfigurations?: UltracacheConfigurations,
   /** The tasks to hash; an agent runs a few tasks of a larger task graph. */
-  tasks: Task[] = Object.values(taskGraph.tasks)
+  tasks?: Task[]
 ): Promise<Set<string>> {
   performance.mark('hashMultipleTasks:start');
 
+  const nativeHashing = nativeExperimentEnabled()
+    ? nativeHashingOf(hasher)
+    : null;
+  const deferred = nativeHashing
+    ? hashTasksUpfrontInRust(
+        nativeHashing,
+        projectGraph,
+        taskGraph,
+        tasksDetails,
+        ultracacheConfigurations,
+        tasks
+      )
+    : await hashTasksUpfrontInJs(
+        hasher,
+        projectGraph,
+        taskGraph,
+        nxJson,
+        tasksDetails,
+        ultracacheConfigurations,
+        tasks
+      );
+
+  performance.mark('hashMultipleTasks:end');
+  performance.measure(
+    'hashMultipleTasks',
+    'hashMultipleTasks:start',
+    'hashMultipleTasks:end'
+  );
+
+  return deferred;
+}
+
+/** The driver in Rust: JS hands over only what Rust cannot read itself */
+function hashTasksUpfrontInRust(
+  {
+    hasher,
+    planner,
+    ultracacheConfigurations: hasherConfigurations,
+  }: NonNullable<ReturnType<typeof nativeHashingOf>>,
+  projectGraph: ProjectGraph,
+  taskGraph: TaskGraph,
+  tasksDetails: TaskDetails | null,
+  ultracacheConfigurations: UltracacheConfigurations | undefined,
+  subset: Task[] | undefined
+): Set<string> {
+  const tasks = subset ?? Object.values(taskGraph.tasks);
+  const projects =
+    readProjectsConfigurationFromProjectGraph(projectGraph).projects;
+  const customHasherTaskIds: string[] = [];
+  const overrides: Record<string, string> = {};
+  for (const task of tasks) {
+    // TODO(v25): remove custom hasher support (NXC-5052).
+    if (getCustomHasher(task, projects)) {
+      customHasherTaskIds.push(task.id);
+      continue;
+    }
+    const json = sortedOverridesJson(task);
+    if (json !== '{}') {
+      overrides[task.id] = json;
+    }
+  }
+  const hashes: Record<string, Hash> = hashTasksUpfrontInProcess(
+    hasher,
+    planner,
+    nativeTaskGraph(taskGraph),
+    {
+      taskIds: subset?.map((task) => task.id),
+      customHasherTaskIds,
+      planCustomHasherTaskIds: hasherConfigurations
+        ? ultracacheEligibilityOptions(projectGraph, taskGraph)
+            .customHasherTaskIds
+        : undefined,
+      overrides,
+      env: process.env as Record<string, string>,
+      cwd: process.cwd(),
+    },
+    ultracacheConfigurations,
+    hasherConfigurations,
+    tasksDetails ?? undefined
+  );
+  const hasInputSubscribers = hasTaskInputSubscribers();
+  const deferred = new Set<string>();
+  for (const task of tasks) {
+    const hash = hashes[task.id];
+    if (!hash) {
+      deferred.add(task.id);
+      continue;
+    }
+    task.hash = hash.value;
+    task.hashDetails = hash.details;
+    if (hasInputSubscribers && hash.inputs) {
+      notifyTaskInputs(task.id, hash.inputs);
+    }
+  }
+  return deferred;
+}
+
+async function hashTasksUpfrontInJs(
+  hasher: TaskHasher,
+  projectGraph: ProjectGraph,
+  taskGraph: TaskGraph,
+  nxJson: NxJsonConfiguration,
+  tasksDetails: TaskDetails | null,
+  ultracacheConfigurations: UltracacheConfigurations | undefined,
+  tasks: Task[] = Object.values(taskGraph.tasks)
+): Promise<Set<string>> {
   const projects =
     readProjectsConfigurationFromProjectGraph(projectGraph).projects;
   // An Ultracache configuration can make a task depend on producer outputs its declared
@@ -96,13 +212,6 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
       }))
     );
   }
-
-  performance.mark('hashMultipleTasks:end');
-  performance.measure(
-    'hashMultipleTasks',
-    'hashMultipleTasks:start',
-    'hashMultipleTasks:end'
-  );
 
   return new Set(tasks.filter((t) => !(t.id in hashes)).map((t) => t.id));
 }

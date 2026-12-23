@@ -7,7 +7,7 @@ use crate::native::tasks::hashing::ultracache_eligibility::{
     self, EligibilityInputs, UltracacheEligibilityOptions,
 };
 use crate::native::tasks::types::{
-    ALWAYS_ON_WORKSPACE_FILES, HashInstruction, HashPlans, InstructionPool, TaskGraph,
+    ALWAYS_ON_WORKSPACE_FILES, HashInstruction, HashPlans, InstructionPool, Task, TaskGraph,
 };
 use crate::native::types::NxJson;
 use crate::native::ultracache::UltracacheConfigurations;
@@ -130,6 +130,17 @@ impl HashPlanner {
     fn project_roots(&self) -> &BTreeSet<String> {
         self.project_roots
             .get_or_init(|| self.project_by_root().keys().cloned().collect())
+    }
+
+    pub(crate) fn project_graph(&self) -> &HashingProjectGraph {
+        &self.project_graph
+    }
+
+    /// Whether the task's own inputs read a dependency's outputs. One whose
+    /// inputs do not expand is left to planning, which reports why.
+    pub(crate) fn has_deps_outputs(&self, task: &Task) -> bool {
+        get_inputs(task, &self.project_graph, &self.nx_json)
+            .is_ok_and(|inputs| !inputs.deps_outputs.is_empty())
     }
 
     pub fn get_plans_internal(

@@ -1,0 +1,80 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use crate::native::project_graph::hashing::HashingProjectGraph;
+use crate::native::tasks::task_env::{DotEnvTarget, TaskEnvBuilder};
+use crate::native::tasks::types::Task;
+
+/// `getTaskSpecificEnv` of each candidate, with equal envs held as one map
+pub(super) struct CandidateEnvs {
+    maps: Vec<Arc<HashMap<String, String>>>,
+    map_of: HashMap<String, usize>,
+}
+
+impl CandidateEnvs {
+    pub fn build(
+        candidates: &[&Task],
+        project_graph: &HashingProjectGraph,
+        builder: &TaskEnvBuilder,
+    ) -> anyhow::Result<Self> {
+        let mut maps = vec![];
+        let mut map_of = HashMap::with_capacity(candidates.len());
+        let mut seen = HashMap::new();
+        for task in candidates {
+            let owner = project_graph
+                .env_owner_target(task)
+                .map(|(target, non_atomized)| (target, Some(non_atomized)));
+            let env = builder.task_env(&DotEnvTarget::new(task, owner.as_ref()))?;
+            let index = *seen.entry(env.identity()).or_insert_with(|| {
+                maps.push(env.shared_map());
+                maps.len() - 1
+            });
+            map_of.insert(task.id.clone(), index);
+        }
+        Ok(Self { maps, map_of })
+    }
+
+    pub fn of(&self, task_id: &str) -> Option<&HashMap<String, String>> {
+        self.map_of.get(task_id).map(|&index| &*self.maps[index])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native::tasks::task_env::ProcessEnv;
+    use crate::native::test_utils::{graph_of_roots, task_graph};
+
+    #[test]
+    fn tasks_with_the_same_env_share_one_map() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("apps/app")).unwrap();
+        std::fs::write(root.path().join("apps/app/.env.build"), "ONLY_BUILD=1").unwrap();
+        let mut graph = task_graph(
+            &[("app:build", &[]), ("app:test", &[]), ("lib:test", &[])],
+            &[],
+        );
+        for task in graph.tasks.values_mut() {
+            let project = &task.target.project;
+            task.project_root = Some(format!("{}s/{project}", &project[..3]));
+        }
+        let host = HashMap::from([
+            ("NX_LOAD_DOT_ENV_FILES".to_string(), "true".to_string()),
+            ("HOST".to_string(), "1".to_string()),
+        ]);
+        let builder = TaskEnvBuilder::new(root.path().into(), ProcessEnv(Arc::new(host)));
+        let tasks: Vec<&Task> = graph.tasks.values().collect();
+        let projects = graph_of_roots(&[("app", "apps/app"), ("lib", "libs/lib")]);
+        let envs = CandidateEnvs::build(&tasks, &projects, &builder).unwrap();
+
+        assert_eq!(envs.maps.len(), 2);
+        assert!(std::ptr::eq(
+            envs.of("app:test").unwrap(),
+            envs.of("lib:test").unwrap()
+        ));
+        assert_eq!(envs.of("app:build").unwrap()["ONLY_BUILD"], "1");
+        assert_eq!(envs.of("app:build").unwrap()["HOST"], "1");
+        assert!(!envs.of("app:test").unwrap().contains_key("ONLY_BUILD"));
+        assert!(envs.of("gone:test").is_none());
+    }
+}

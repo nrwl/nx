@@ -472,6 +472,14 @@ pub fn get_ultracache_deferred_task_ids(
     configurations: &UltracacheConfigurations,
     task_graph: TaskGraph,
 ) -> Vec<String> {
+    ultracache_deferred_task_ids(configurations, &task_graph)
+}
+
+/// `get_ultracache_deferred_task_ids` for a graph held in Rust
+pub(crate) fn ultracache_deferred_task_ids(
+    configurations: &UltracacheConfigurations,
+    task_graph: &TaskGraph,
+) -> Vec<String> {
     if task_graph
         .tasks
         .values()
@@ -491,7 +499,7 @@ pub fn get_ultracache_deferred_task_ids(
             include_unstable_files(
                 task_graph.tasks[id].ultracache.as_ref(),
                 stored.include_unstable_files,
-            ) && reads_dependency_outputs(id, &stored.inputs, &globs, &task_graph)
+            ) && reads_dependency_outputs(id, &stored.inputs, &globs, task_graph)
         })
         .map(|(id, _)| id)
         .collect();

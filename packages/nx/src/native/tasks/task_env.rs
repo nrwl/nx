@@ -75,6 +75,47 @@ impl TaskEnv {
         env.extend(self.set.iter().map(|(k, v)| (k.clone(), v.clone())));
         env
     }
+
+    /// `to_map`, without a copy when the dotenv files set nothing
+    pub fn shared_map(&self) -> Arc<HashMap<String, String>> {
+        if self.set.is_empty() {
+            Arc::clone(&self.base)
+        } else {
+            Arc::new(self.to_map())
+        }
+    }
+
+    pub fn identity(&self) -> TaskEnvIdentity {
+        let mut set: Vec<_> = (self.set.iter())
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        set.sort();
+        TaskEnvIdentity {
+            base: Arc::clone(&self.base),
+            set,
+        }
+    }
+}
+
+/// Equal only for envs that hold the same variables. It keeps the base
+/// alive, so a later base cannot take its address.
+#[derive(Eq)]
+pub struct TaskEnvIdentity {
+    base: Arc<HashMap<String, String>>,
+    set: Vec<(String, String)>,
+}
+
+impl PartialEq for TaskEnvIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.base, &other.base) && self.set == other.set
+    }
+}
+
+impl std::hash::Hash for TaskEnvIdentity {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        Arc::as_ptr(&self.base).hash(state);
+        self.set.hash(state);
+    }
 }
 
 /// What picks a task's dotenv files
