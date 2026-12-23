@@ -171,7 +171,13 @@
         "parallel": false
       }
     },
-    "test-native": {},
+    "test-native": {
+      "inputs": [
+        "...",
+        "{workspaceRoot}/nx.json",
+        "{workspaceRoot}/**/project.json"
+      ]
+    },
     "format-native": {
       "command": "cargo fmt",
       "cache": true,
