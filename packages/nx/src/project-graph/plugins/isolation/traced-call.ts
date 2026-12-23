@@ -1,5 +1,32 @@
-import { appendFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  closeSync,
+  constants,
+  openSync,
+  writeSync,
+} from 'node:fs';
 import { type EnvReads, recordEnvReads } from './env-reads';
+
+const CALLS_LABEL = '!calls: ';
+const callCount = (calls: number) => String(calls).padStart(8, '0');
+
+/**
+ * The first line of a trace log. The tracers log a path once per process while
+ * its count stands, so `traced` moves it for each call to have every read of
+ * that call logged again.
+ */
+export const TRACE_LOG_HEADER = `${CALLS_LABEL}${callCount(0)}\n`;
+
+let calls = 0;
+
+function countCall(logPath: string): void {
+  const fd = openSync(logPath, constants.O_WRONLY);
+  try {
+    writeSync(fd, callCount(++calls), CALLS_LABEL.length);
+  } finally {
+    closeSync(fd);
+  }
+}
 
 /**
  * Appends a call marker to the trace log, or reports that it could not. The
@@ -13,6 +40,8 @@ function markTrace(
   if (!traceId || !process.env.FSTRACE_OUT) return true;
   try {
     appendFileSync(process.env.FSTRACE_OUT, `!${kind} ${traceId}\n`);
+    // After the marker, so nothing counted under this call precedes it.
+    if (kind === 'begin') countCall(process.env.FSTRACE_OUT);
     return true;
   } catch {
     return false;

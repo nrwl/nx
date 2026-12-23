@@ -59,6 +59,22 @@ vi.mock('./evaluation-cache', async (importOriginal) => {
     spawned: false,
     loaded: [],
   };
+  class UnstoredCounter {
+    private unstored = 0;
+    isUnstorable() {
+      return this.unstored >= 2;
+    }
+    recordUnstored() {
+      this.unstored++;
+    }
+    protected counting(store: (...args: unknown[]) => unknown) {
+      return async (...args: unknown[]) => {
+        const stored = await store(...args);
+        if (stored) this.unstored = 0;
+        return stored;
+      };
+    }
+  }
   return {
     ...(await importOriginal<typeof import('./evaluation-cache')>()),
     startStamp: () => ++mocks.stamp,
@@ -70,7 +86,7 @@ vi.mock('./evaluation-cache', async (importOriginal) => {
       }
       store = mocks.loadStore;
     },
-    CreateNodesCache: class {
+    CreateNodesCache: class extends UnstoredCounter {
       stamp = null;
       startCall() {}
       canCarryForward() {
@@ -79,10 +95,10 @@ vi.mock('./evaluation-cache', async (importOriginal) => {
       async lookup() {
         return null;
       }
-      store = mocks.evaluationStore;
+      store = this.counting(mocks.evaluationStore);
       forget = mocks.forget;
     },
-    CreateDependenciesCache: class {
+    CreateDependenciesCache: class extends UnstoredCounter {
       canCarryForward() {
         return true;
       }
@@ -90,16 +106,16 @@ vi.mock('./evaluation-cache', async (importOriginal) => {
         return false;
       }
       lookup = mocks.depsLookup;
-      store = mocks.depsStore;
+      store = this.counting(mocks.depsStore);
       pinFileMap = mocks.depsPin;
       forget = mocks.forget;
     },
-    CreateMetadataCache: class {
+    CreateMetadataCache: class extends UnstoredCounter {
       canCarryForward() {
         return true;
       }
       lookup = mocks.metadataLookup;
-      store = mocks.metadataStore;
+      store = this.counting(mocks.metadataStore);
       forget = mocks.forget;
     },
   };
