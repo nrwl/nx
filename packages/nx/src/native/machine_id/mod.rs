@@ -43,7 +43,6 @@ pub fn get_machine_id() -> String {
 
     #[cfg(target_arch = "wasm32")]
     {
-        use crate::native::hasher::hash;
         use std::fs::read_to_string;
         use std::sync::OnceLock;
 
@@ -51,15 +50,13 @@ pub fn get_machine_id() -> String {
         static MACHINE_ID: OnceLock<String> = OnceLock::new();
         MACHINE_ID
             .get_or_init(|| {
-                hash(
-                    read_to_string("/var/lib/dbus/machine-id")
-                        .or_else(|_| read_to_string("/etc/machine-id"))
-                        .ok()
-                        .or_else(machine_id_from_command)
-                        .or_else(|| crate::native::utils::host_name().map(String::from))
-                        .unwrap_or(String::from("machine"))
-                        .as_bytes(),
-                )
+                read_to_string("/var/lib/dbus/machine-id")
+                    .or_else(|_| read_to_string("/etc/machine-id"))
+                    .map(|id| id.trim().to_string())
+                    .ok()
+                    .or_else(machine_id_from_command)
+                    .or_else(|| crate::native::utils::host_name().map(String::from))
+                    .unwrap_or(String::from("machine"))
             })
             .clone()
     }
