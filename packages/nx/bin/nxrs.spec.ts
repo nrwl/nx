@@ -98,7 +98,7 @@ describe.skipIf(process.platform === 'win32').each([
 
   it('passes SIGTERM to the binary and ends with it', async () => {
     addBinary(
-      "trap 'echo stopped; exit 9' TERM; echo ready; while :; do sleep 0.1; done"
+      "trap 'echo stopped; exit 9' TERM; echo ready; for i in 1 2 3 4 5 6 7 8 9; do sleep 0.1; done"
     );
     let signalled = false;
     const { code, text } = await nxrs([], (pid) => {
@@ -108,6 +108,37 @@ describe.skipIf(process.platform === 'win32').each([
     expect(text).toContain('stopped');
     expect(code).toBe(9);
   });
+
+  it.runIf(!hasExecve)(
+    'passes on a SIGTERM sent during the spawn',
+    async () => {
+      addBinary(
+        "trap 'echo stopped; exit 9' TERM; echo ready; for i in 1 2 3 4 5 6 7 8 9; do sleep 0.1; done"
+      );
+      const slowSpawn = join(packageDirectory, 'slow-spawn.cjs');
+      writeFileSync(
+        slowSpawn,
+        `const childProcess = require('child_process');
+       const { spawn } = childProcess;
+       childProcess.spawn = (...args) => {
+         const child = spawn(...args);
+         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+         return child;
+       };`
+      );
+      let signalled = false;
+      const { code, text } = await nxrs(
+        [],
+        (pid) => {
+          if (!signalled) process.kill(pid, 'SIGTERM');
+          signalled = true;
+        },
+        slowSpawn
+      );
+      expect(text).toContain('stopped');
+      expect(code).toBe(9);
+    }
+  );
 
   it('passes Ctrl+C to the binary once', async () => {
     // A shell trap would merge two quick signals into one.
