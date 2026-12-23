@@ -24,6 +24,7 @@ use crate::native::project_graph::hashing::HashingProjectGraph;
 use crate::native::tasks::details::TaskDetails;
 use crate::native::tasks::hashing::hash_planner::HashPlanner;
 use crate::native::tasks::hashing::task_hasher::TaskHasher;
+use crate::native::tasks::hashing::upfront::UpfrontHashing;
 use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::task_io::{
     self, TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate, ThreadedSubscribers,
@@ -179,6 +180,10 @@ impl TaskOrchestrator {
         // hashes where `daemon_hashing` says how
         daemon: Option<&NativeDaemonClient>,
         daemon_hashing: Option<DaemonHashing>,
+        // What `hashTasksThatDoNotDependOnOutputsOfOtherTasks` left, where Rust drove it
+        #[napi(ts_arg_type = "ExternalObject<UpfrontHashing> | undefined | null")] upfront: Option<
+            &External<UpfrontHashing>,
+        >,
         #[napi(ts_arg_type = "(call: HostCall) => Promise<any>")] host: HostFn,
         tui_summary: Option<&TuiSummary>,
         // Called once the TUI has closed
@@ -214,7 +219,15 @@ impl TaskOrchestrator {
         );
         let project_graph = Arc::clone(project_graph);
         let full_graph: &TaskGraph = graph;
-        let graph = run_graph(full_graph, options.run_tasks, options.hashes)
+        let upfront = upfront.map(|upfront| &**upfront);
+        let hashes = run_hashes(
+            full_graph,
+            options.run_tasks.as_deref(),
+            options.hashes,
+            upfront,
+            options.changed_hashes.unwrap_or_default(),
+        );
+        let graph = run_graph(full_graph, options.run_tasks, hashes)
             .map_err(|e| Error::from_reason(e.to_string()))?;
         let tui_graph = options.tui.is_some().then(|| graph.clone());
         let graph = IndexedTaskGraph::new(graph)
@@ -391,6 +404,7 @@ impl TaskOrchestrator {
             fork_cwd: cwd.to_string_lossy().into_owned(),
             batch_worker,
             process_env,
+            envs_read_upfront: upfront.map(|u| u.envs.clone()).unwrap_or_default(),
             collect_task_inputs: task_io::has_task_input_subscribers(),
             cache_failures: std::env::var("NX_CACHE_FAILURES").as_deref() == Ok("true"),
             batch_option: run.batch,

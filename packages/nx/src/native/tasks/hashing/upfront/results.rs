@@ -17,6 +17,12 @@ pub struct UpfrontHash {
     pub inputs: Option<HashInputs>,
 }
 
+impl UpfrontHash {
+    pub fn value(&self) -> String {
+        self.value.clone()
+    }
+}
+
 impl ToNapiValue for UpfrontHash {
     unsafe fn to_napi_value(env: sys::napi_env, val: Self) -> napi::Result<sys::napi_value> {
         let napi_env = Env::from(env);

@@ -3,6 +3,7 @@
 
 mod candidates;
 mod envs;
+mod handoff;
 mod in_process;
 mod results;
 #[cfg(not(target_arch = "wasm32"))]
@@ -23,8 +24,10 @@ use crate::native::tasks::types::{Task, TaskGraph};
 use crate::native::ultracache::UltracacheConfigurations;
 use candidates::candidates;
 use envs::CandidateEnvs;
+use handoff::Upfront;
+pub use handoff::UpfrontHashing;
 use in_process::InProcess;
-use results::{UpfrontHashes, details_row};
+use results::{UpfrontHash, UpfrontHashes, details_row};
 
 /// What only JS knows of the tasks to hash
 #[napi(object)]
@@ -44,8 +47,10 @@ pub struct UpfrontHashingOptions {
 }
 
 /// Hashes the tasks that need no other task's outputs and records their
-/// details. A task left out of the result hashes at run time.
-#[napi(ts_return_type = "Record<string, import('../hasher/task-hasher').Hash>")]
+/// details. A task left out of `hashes` hashes at run time.
+#[napi(
+    ts_return_type = "{ hashes: Record<string, import('../hasher/task-hasher').Hash>; handle: ExternalObject<UpfrontHashing> }"
+)]
 pub fn hash_tasks_upfront_in_process(
     hasher: &TaskHasher,
     planner: &HashPlanner,
@@ -56,7 +61,7 @@ pub fn hash_tasks_upfront_in_process(
     // The hasher's, which it plans from
     plan_configurations: Option<ClassInstance<'_, UltracacheConfigurations>>,
     task_details: Option<ClassInstance<'_, TaskDetails>>,
-) -> anyhow::Result<UpfrontHashes> {
+) -> anyhow::Result<Upfront<UpfrontHashes>> {
     let tasks = requested(task_graph, options.task_ids.as_deref())?;
     let candidates = candidates(
         &tasks,
@@ -86,10 +91,18 @@ pub fn hash_tasks_upfront_in_process(
         let rows = hashes.iter().map(|(task, hash)| details_row(task, hash));
         details.record_task_details(rows.collect())?;
     }
+    let value = |(task, hash): &(&Task, _)| (task.id.clone(), UpfrontHash::value(hash));
+    let handle = UpfrontHashing {
+        envs: envs.by_task(),
+        hashes: hashes.iter().map(value).collect(),
+    };
     let hashes = hashes
         .into_iter()
         .map(|(task, hash)| (task.id.clone(), hash));
-    Ok(UpfrontHashes(hashes.collect()))
+    Ok(Upfront {
+        hashes: UpfrontHashes(hashes.collect()),
+        handle,
+    })
 }
 
 /// The tasks to hash, in the order JS lists them

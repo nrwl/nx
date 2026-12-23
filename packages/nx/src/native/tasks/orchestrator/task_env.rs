@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use crate::native::tasks::graph::TaskIdx;
 use crate::native::tasks::task_env::TaskEnvBuilder;
 pub(in crate::native::tasks::orchestrator) use crate::native::tasks::task_env::read_env;
-pub use crate::native::tasks::task_env::{DotEnvTarget, ProcessEnv, TaskEnv};
+pub use crate::native::tasks::task_env::{DotEnvTarget, EnvsReadUpfront, ProcessEnv, TaskEnv};
 use crate::native::tasks::types::Task;
 
 /// Where a fork under `NX_NATIVE_COMMAND_RUNNER=false` writes its own output
@@ -156,6 +156,14 @@ impl TaskEnvs {
         }
     }
 
+    /// Starts from envs read before the run, which `load` leaves as they are
+    pub fn with(self, read: impl IntoIterator<Item = (TaskIdx, Arc<TaskEnv>)>) -> Self {
+        for (task, env) in read {
+            self.record(task, Ok(env));
+        }
+        self
+    }
+
     pub fn task_env(&self, task: &DotEnvTarget) -> anyhow::Result<TaskEnv> {
         self.builder.task_env(task)
     }
@@ -197,6 +205,7 @@ impl TaskEnvs {
 mod tests {
     use super::*;
     use crate::native::tasks::types::TaskTarget;
+    use nx_dotenv::EnvVars;
 
     fn target(
         project_root: Option<&str>,
@@ -261,6 +270,34 @@ mod tests {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         TaskEnvs::new(root.to_path_buf(), ProcessEnv(Arc::new(env)))
+    }
+
+    #[test]
+    fn keeps_an_env_read_before_the_run_over_the_one_it_would_read() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".env.e2e--a"), "FROM=the-run").unwrap();
+        let vars = [("NX_LOAD_DOT_ENV_FILES", "true")];
+        let read_before = envs(dir.path(), &[("FROM", "before-the-run")])
+            .task_env(&target(None, None, None))
+            .unwrap();
+        let (kept, read) = (TaskIdx::new(0), TaskIdx::new(1));
+
+        let envs = envs(dir.path(), &vars).with([(kept, Arc::new(read_before))]);
+        assert_eq!(envs.missing(&[kept, read]), [read]);
+        envs.load(vec![
+            (kept, target(None, None, None)),
+            (read, target(None, None, None)),
+        ]);
+
+        let from = |task| {
+            envs.get(task)
+                .unwrap()
+                .unwrap()
+                .var("FROM")
+                .map(str::to_string)
+        };
+        assert_eq!(from(kept).as_deref(), Some("before-the-run"));
+        assert_eq!(from(read).as_deref(), Some("the-run"));
     }
 
     // What `getEnvVariablesForTask` gives a task with no output path

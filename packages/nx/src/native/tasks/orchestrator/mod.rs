@@ -90,7 +90,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 use task_env::{DotEnvTarget, TaskEnvs};
-pub use task_env::{ProcessEnv, batch_env};
+pub use task_env::{EnvsReadUpfront, ProcessEnv, batch_env};
 use task_loop_detector::TaskLoopDetector;
 use tokio::sync::Notify;
 use workers::Workers;

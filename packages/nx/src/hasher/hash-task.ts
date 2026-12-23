@@ -128,7 +128,7 @@ function hashTasksUpfrontInRust(
       overrides[task.id] = json;
     }
   }
-  const hashes: Record<string, Hash> = hashTasksUpfrontInProcess(
+  const upfront = hashTasksUpfrontInProcess(
     hasher,
     planner,
     nativeTaskGraph(taskGraph),
@@ -147,7 +147,7 @@ function hashTasksUpfrontInRust(
     hasherConfigurations,
     tasksDetails ?? undefined
   );
-  return applyUpfrontHashes(tasks, hashes);
+  return applyUpfrontHashes(tasks, upfront);
 }
 
 /** The driver in Rust when the daemon hashes: Rust sends it the request */
@@ -167,9 +167,9 @@ async function hashTasksUpfrontInRustThroughDaemon(
   const tasks = subset ?? Object.values(taskGraph.tasks);
   const projects =
     readProjectsConfigurationFromProjectGraph(projectGraph).projects;
-  let hashes: Record<string, Hash>;
+  let upfront: UpfrontHashes;
   try {
-    hashes = await hashTasksUpfrontThroughDaemon(
+    upfront = await hashTasksUpfrontThroughDaemon(
       client,
       new HashPlanner(nxJson, transformProjectGraphForRust(projectGraph)),
       nativeTaskGraphWithoutOverrides(taskGraph),
@@ -192,14 +192,36 @@ async function hashTasksUpfrontInRustThroughDaemon(
   } catch (e) {
     throw toClientError(e);
   }
-  return applyUpfrontHashes(tasks, hashes);
+  return applyUpfrontHashes(tasks, upfront);
+}
+
+/** What a Rust driver returns: each hashed task's hash, and its handle in Rust */
+export type UpfrontHashes = ReturnType<typeof hashTasksUpfrontInProcess>;
+
+const upfrontHashesOfDeferred = new WeakMap<
+  ReadonlySet<string>,
+  UpfrontHashes
+>();
+
+/**
+ * What the Rust driver that returned `hashingDeferredTaskIds` hashed, for the
+ * native orchestrator to take over.
+ */
+export function upfrontHashesOf(
+  hashingDeferredTaskIds: ReadonlySet<string> | undefined
+): UpfrontHashes | undefined {
+  return (
+    hashingDeferredTaskIds &&
+    upfrontHashesOfDeferred.get(hashingDeferredTaskIds)
+  );
 }
 
 /** Puts each hash on its task, and returns the tasks left to hash at run time */
 function applyUpfrontHashes(
   tasks: Task[],
-  hashes: Record<string, Hash>
+  upfront: UpfrontHashes
 ): Set<string> {
+  const { hashes } = upfront;
   const hasInputSubscribers = hasTaskInputSubscribers();
   const deferred = new Set<string>();
   for (const task of tasks) {
@@ -214,6 +236,7 @@ function applyUpfrontHashes(
       notifyTaskInputs(task.id, hash.inputs);
     }
   }
+  upfrontHashesOfDeferred.set(deferred, upfront);
   return deferred;
 }
 

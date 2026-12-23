@@ -27,7 +27,10 @@ import {
 } from '../utils/consume-messages-from-socket';
 import { getDbConnection } from '../utils/db-connection';
 import { nxVersion } from '../utils/versions';
-import { hashTasksThatDoNotDependOnOutputsOfOtherTasks } from './hash-task';
+import {
+  hashTasksThatDoNotDependOnOutputsOfOtherTasks,
+  upfrontHashesOf,
+} from './hash-task';
 import { DaemonBasedTaskHasher, InProcessTaskHasher } from './task-hasher';
 
 vi.mock('../tasks-runner/utils', async (importOriginal) => ({
@@ -329,6 +332,14 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
 
     const tasks = Object.values(taskGraph.tasks);
     const hashed = tasks.filter((task) => task.hash);
+    // Only a Rust driver leaves the native orchestrator what it hashed
+    const upfront = upfrontHashesOf(deferred);
+    expect(!!upfront?.handle).toBe(driver === 'rust');
+    if (upfront) {
+      expect(
+        Object.entries(upfront.hashes).map(([id, hash]) => [id, hash.value])
+      ).toEqual(hashed.map((task) => [task.id, task.hash]));
+    }
     // A run is only timed under the target its hash was recorded with
     const history = new NxTaskHistory(db);
     history.recordTaskRuns(

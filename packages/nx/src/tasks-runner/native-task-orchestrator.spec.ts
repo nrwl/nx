@@ -5,6 +5,7 @@ import {
 import { SchemaError } from '../utils/params';
 import {
   forkedNodeArgv,
+  hashesChangedSince,
   NativeTaskOrchestrator,
   nxJsonForRust,
   outputNames,
@@ -36,6 +37,28 @@ describe('NativeTaskOrchestrator', () => {
 
     expect(error).toBeInstanceOf(Error);
     expect(String(error)).toBe(message);
+  });
+
+  it('tells Rust only the hashes that changed since it hashed up front', () => {
+    const upfront = {
+      hashes: { 'a:kept': { value: 'h1' }, 'a:reset': { value: 'h2' } },
+    } as never;
+    const task = (id: string, hash?: string) => ({ id, hash }) as never;
+
+    expect(
+      hashesChangedSince(upfront, [
+        task('a:kept', 'h1'),
+        task('a:deferred'),
+        task('a:reset', 'other'),
+        task('a:hashed-in-js', 'h3'),
+      ])
+    ).toEqual([
+      { taskId: 'a:reset', hash: 'other' },
+      { taskId: 'a:hashed-in-js', hash: 'h3' },
+    ]);
+    expect(
+      hashesChangedSince(upfront, [task('a:kept'), task('a:reset', 'h2')])
+    ).toEqual([{ taskId: 'a:kept', hash: undefined }]);
   });
 
   it("sends the overrides and each executor's schema once", () => {

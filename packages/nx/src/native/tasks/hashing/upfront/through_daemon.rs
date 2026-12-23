@@ -11,6 +11,7 @@ use serde::Deserialize;
 
 use super::candidates::candidates;
 use super::envs::CandidateEnvs;
+use super::handoff::{Upfront, UpfrontHashing};
 use super::requested;
 use crate::native::daemon::messages::{DaemonRequest, UltracacheConfigurationVersion};
 use crate::native::daemon::napi::{NativeDaemonClient, Payload, Reply};
@@ -44,8 +45,10 @@ pub struct DaemonUpfrontHashingOptions {
 }
 
 /// Has the daemon hash the tasks that need no other task's outputs, and
-/// records their details. A task left out of the result hashes at run time.
-#[napi(ts_return_type = "Promise<Record<string, import('../hasher/task-hasher').Hash>>")]
+/// records their details. A task left out of `hashes` hashes at run time.
+#[napi(
+    ts_return_type = "Promise<{ hashes: Record<string, import('../hasher/task-hasher').Hash>; handle: ExternalObject<UpfrontHashing> }>"
+)]
 pub fn hash_tasks_upfront_through_daemon<'env>(
     env: &'env Env,
     client: &NativeDaemonClient,
@@ -55,7 +58,7 @@ pub fn hash_tasks_upfront_through_daemon<'env>(
     // The run's, which decide the tasks that wait for their producers
     deferral_configurations: Option<ClassInstance<'_, UltracacheConfigurations>>,
     task_details: Option<ClassInstance<'_, TaskDetails>>,
-) -> napi::Result<PromiseRaw<'env, Reply<Payload>>> {
+) -> napi::Result<PromiseRaw<'env, Reply<Upfront<Payload>>>> {
     let tasks = requested(task_graph, options.task_ids.as_deref())?;
     let candidates = candidates(
         &tasks,
@@ -78,6 +81,7 @@ pub fn hash_tasks_upfront_through_daemon<'env>(
     }
     .of(&candidates, &envs)?;
     let hashable = candidates.iter().map(|&task| task.into()).collect();
+    let envs = envs.by_task();
     let client = client.client();
     let details = task_details.as_deref().map(TaskDetails::share);
     // Read on the JS thread: Node may write the environment while another reads it
@@ -87,16 +91,20 @@ pub fn hash_tasks_upfront_through_daemon<'env>(
             Ok(response) => response,
             Err(e) => return Ok(Reply::of(Err(e))),
         };
+        let hashes = match hash_values(&response, max_message_size) {
+            Ok(hashes) => hashes,
+            Err(e) => return Ok(Reply::of(Err(e.into()))),
+        };
         if let Some(details) = details {
-            let rows = match details_rows(&response, max_message_size, hashable) {
-                Ok(rows) => rows,
-                Err(e) => return Ok(Reply::of(Err(e.into()))),
-            };
+            let rows = details_rows(&hashes, hashable);
             tokio::task::spawn_blocking(move || details.record_task_details(rows))
                 .await
                 .map_err(|e| napi::Error::from_reason(e.to_string()))??;
         }
-        Ok(Reply::of(Ok(response)))
+        Ok(Reply::of(Ok(Upfront {
+            hashes: Payload::from(response),
+            handle: UpfrontHashing { envs, hashes },
+        })))
     })
 }
 
@@ -151,24 +159,30 @@ struct Hashed {
     value: String,
 }
 
-/// The rows `TaskDetails.recordTaskDetails` keeps for the tasks the daemon hashed
-fn details_rows(
+/// The hash of each task in the daemon's answer
+fn hash_values(
     response: &[u8],
     max_message_size: Option<u64>,
-    candidates: Vec<Candidate>,
-) -> framing::Result<Vec<HashedTask>> {
-    let mut hashed: HashMap<String, Hashed> = deserialize(response, max_message_size)?;
+) -> framing::Result<HashMap<String, String>> {
+    let hashed: HashMap<String, Hashed> = deserialize(response, max_message_size)?;
+    Ok((hashed.into_iter())
+        .map(|(id, hash)| (id, hash.value))
+        .collect())
+}
+
+/// The rows `TaskDetails.recordTaskDetails` keeps for the tasks the daemon hashed
+fn details_rows(hashes: &HashMap<String, String>, candidates: Vec<Candidate>) -> Vec<HashedTask> {
     let rows = candidates
         .into_iter()
         .filter_map(|Candidate { id, target }| {
             Some(HashedTask {
-                hash: hashed.remove(&id)?.value,
+                hash: hashes.get(&id)?.clone(),
                 project: target.project,
                 target: target.target,
                 configuration: target.configuration,
             })
         });
-    Ok(rows.collect())
+    rows.collect()
 }
 
 #[cfg(test)]
@@ -247,8 +261,10 @@ mod tests {
         });
         let response = message_pack::encode(&response).unwrap();
 
-        let rows = details_rows(&response, None, candidates).unwrap();
+        let hashes = hash_values(&response, None).unwrap();
+        let rows = details_rows(&hashes, candidates);
 
+        assert_eq!(hashes["app:build:production"], "abc");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].hash, "abc");
         assert_eq!(rows[0].project, "app");
