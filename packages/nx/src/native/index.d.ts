@@ -272,10 +272,10 @@ export declare class NativeIsolatedPluginClient {
   preTasksExecution(context: import('../project-graph/plugins/public-api').PreTasksExecutionContext): Promise<Record<string, string> | null>
   postTasksExecution(context: import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext): Promise<void>
   /**
-   * Sends `env` to a running worker. Resolves without sending when no
+   * Sends `workerEnv` to a running worker. Resolves without sending when no
    * worker is running.
    */
-  setWorkerEnv(env: Record<string, string>): Promise<void>
+  setWorkerEnv(workerEnv: Record<string, string>): Promise<void>
   /**
    * The environment the next worker starts with. Its socket directory is
    * resolved again too, from this process's environment.
