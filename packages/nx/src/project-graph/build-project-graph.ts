@@ -52,7 +52,10 @@ import type {
   LoadedNxPlugin,
   LoadedNxPluginWith,
 } from './plugins/loaded-nx-plugin';
-import { ProjectGraphBuilder } from './project-graph-builder';
+import {
+  ProjectGraphBuilder,
+  RawProjectGraphDependency,
+} from './project-graph-builder';
 import { applyImplicitDependencies } from './utils/implicit-project-dependencies';
 import { normalizeProjectNodes } from './utils/normalize-project-nodes';
 import type { ConfigurationSourceMaps } from './utils/project-configuration/source-maps';
@@ -366,11 +369,14 @@ async function updateProjectGraphWithPlugins(
     progressTopic: ProgressTopics.GraphConstruction,
   });
 
-  await Promise.all(
+  // Added once every plugin has answered: adding one to `context.fileMap` would
+  // change what a plugin that is sent it later sees.
+  const results = await Promise.all(
     createDependencyPlugins.map(async (plugin) => {
+      let dependencies: RawProjectGraphDependency[] = [];
       performance.mark(`${plugin.name}:createDependencies - start`);
       try {
-        const dependencies = await plugin
+        dependencies = await plugin
           .createDependencies({
             ...context,
           })
@@ -378,15 +384,6 @@ async function updateProjectGraphWithPlugins(
             inProgressPlugins.delete(plugin.name);
             spinner.setMessage(getSpinnerText());
           });
-
-        for (const dep of dependencies) {
-          builder.addDependency(
-            dep.source,
-            dep.target,
-            dep.type,
-            'sourceFile' in dep ? dep.sourceFile : undefined
-          );
-        }
       } catch (cause) {
         errors.push(
           new ProcessDependenciesError(plugin.name, {
@@ -406,8 +403,27 @@ async function updateProjectGraphWithPlugins(
           }),
         },
       });
+      return { plugin, dependencies };
     })
   );
+  for (const { plugin, dependencies } of results) {
+    try {
+      for (const dep of dependencies) {
+        builder.addDependency(
+          dep.source,
+          dep.target,
+          dep.type,
+          'sourceFile' in dep ? dep.sourceFile : undefined
+        );
+      }
+    } catch (cause) {
+      errors.push(
+        new ProcessDependenciesError(plugin.name, {
+          cause: coerceToError(cause),
+        })
+      );
+    }
+  }
   performance.mark('createDependencies:end');
   performance.measure(
     `createDependencies`,
