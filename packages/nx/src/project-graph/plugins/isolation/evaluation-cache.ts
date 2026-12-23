@@ -653,7 +653,7 @@ function identityOf(
  */
 const SESSION_VARS = new Set([
   'NX_ANALYTICS_SESSION_ID',
-  'NX_INVOCATION_ANCESTOR_PIDS',
+  'NX_INVOCATION_ANCESTORS',
 ]);
 
 /** The commits CI compares, which a plugin that reads them is keyed on by name. */

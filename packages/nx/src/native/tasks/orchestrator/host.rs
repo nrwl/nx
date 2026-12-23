@@ -9,6 +9,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::invocation_ancestors::InvocationLoop;
 use super::life_cycle::Printed;
 use super::output::Entry;
 use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate};
@@ -447,13 +448,21 @@ impl HostCalls<'_> {
     /// Prints the invocation loop and exits the process
     pub async fn report_invocation_loop(
         &self,
-        chain: &[String],
+        invocation_loop: &InvocationLoop,
         task: &Task,
     ) -> anyhow::Result<()> {
         let (id, project, target) = (&task.id, &task.target.project, &task.target.target);
+        let why = match invocation_loop.in_batch {
+            true => format!(
+                "Task \"{id}\" was started from inside a batch that was already running it.\nAny task of that batch may have started it."
+            ),
+            false => {
+                format!("Task \"{id}\" was already invoked by a parent Nx process in this chain.")
+            }
+        };
         tracing::error!(
-            "Recursive task invocation detected\n\nNx detected a recursive loop of task invocations:\n\n  {} -> {id}\n\nTask \"{id}\" was already invoked by a parent Nx process in this chain.\nThis typically happens when a task's command (e.g., \"nx {target} {project}\")\ntriggers a chain of tasks that eventually re-invokes itself.\n\nTo fix this, review the command configuration for the tasks in the chain above.",
-            chain.join(" -> ")
+            "Recursive task invocation detected\n\nNx detected a recursive loop of task invocations:\n\n  {} -> {id}\n\n{why}\nThis typically happens when a task's command (e.g., \"nx {target} {project}\")\ntriggers a chain of tasks that eventually re-invokes itself.\n\nTo fix this, review the command configuration for the tasks in the chain above.",
+            invocation_loop.chain.join(" -> ")
         );
         self.exit_process(1).await
     }
