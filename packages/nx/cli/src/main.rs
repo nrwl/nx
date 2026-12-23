@@ -4,15 +4,15 @@ mod local_nx;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use nx_core::daemon::server::{DaemonArgs, run};
+use nx_core::daemon::server::{COMMAND, DaemonArgs, run};
 
-const USAGE: &str = "Usage: nx daemon --workspace-root <dir> --workspace-data-directory <dir> \
+const USAGE: &str = "Usage: nx _daemon --workspace-root <dir> --workspace-data-directory <dir> \
 --db-directory <dir> --nx-version <version> --node <path> --js-host <script> [--cache-directory <dir>] \
 [--installed-nx-package-json <path>] [-- <node args>...]";
 
 fn main() {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    if starts_daemon_server(&args) {
+    if args.first().is_some_and(|command| command == COMMAND) {
         let argv: Vec<String> = std::env::args().collect();
         match parse_daemon_args(&argv) {
             Ok(args) => std::process::exit(run(args)),
@@ -25,12 +25,6 @@ fn main() {
 
     eprintln!("\n NX   {}\n", handoff::run(args));
     std::process::exit(1);
-}
-
-/// `nx daemon` is also a user command, which takes no `--workspace-root`.
-fn starts_daemon_server(args: &[OsString]) -> bool {
-    args.first().is_some_and(|command| command == "daemon")
-        && args.iter().any(|arg| arg == "--workspace-root")
 }
 
 fn parse_daemon_args(argv: &[String]) -> Result<DaemonArgs, String> {
@@ -90,7 +84,7 @@ mod tests {
     use super::*;
 
     fn argv(args: &[&str]) -> Vec<String> {
-        ["nx", "daemon"]
+        ["nx", COMMAND]
             .iter()
             .chain(args)
             .map(|s| s.to_string())
@@ -124,19 +118,7 @@ mod tests {
         );
         assert_eq!(args.node_args, ["--conditions", "development"]);
         assert_eq!(args.cache_directory, None);
-        assert_eq!(args.relaunch[1], "daemon");
-    }
-
-    #[test]
-    fn only_the_daemon_client_starts_the_server() {
-        let starts = |args: &[&str]| {
-            starts_daemon_server(&args.iter().map(OsString::from).collect::<Vec<_>>())
-        };
-
-        assert!(starts(&["daemon", "--workspace-root", "/ws"]));
-        assert!(!starts(&["daemon"]));
-        assert!(!starts(&["daemon", "--stop"]));
-        assert!(!starts(&["show", "projects"]));
+        assert_eq!(args.relaunch[1], COMMAND);
     }
 
     #[test]

@@ -50,10 +50,21 @@ fn passes_argv_env_and_the_exit_code_through() {
 fn hands_over_version_and_the_daemon_command() {
     let ws = workspace("console.log(process.argv.slice(2).join(' '))");
 
-    for args in [&["--version"][..], &["daemon", "--stop"]] {
+    for args in [&["--version"][..], &["daemon", "--workspace-root", "/ws"]] {
         let output = nx(ws.path()).args(args).output().unwrap();
         assert_eq!(stdout(&output).trim(), args.join(" "));
     }
+}
+
+#[test]
+fn keeps_the_daemon_server_command() {
+    let ws = workspace("console.log('handed over')");
+
+    let output = nx(ws.path()).arg("_daemon").output().unwrap();
+
+    assert_eq!(stdout(&output), "");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--workspace-root is required"));
 }
 
 #[test]
