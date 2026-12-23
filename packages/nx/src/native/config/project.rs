@@ -1,5 +1,6 @@
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
+use serde_with::skip_serializing_none;
 
 use super::nx_json::{
     CurrentVersionResolver, FallbackCurrentVersionResolver, ManifestRootToUpdate,
@@ -52,42 +53,35 @@ pub enum ProjectType {
 }
 
 /// `ProjectConfiguration['release']['version']` in config/workspace-json-project-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectReleaseVersionConfiguration {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version_actions: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version_actions_options: Option<IndexMap<String, DaemonValue>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manifest_roots_to_update: Option<Vec<ManifestRootToUpdate>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_version_resolver: Option<CurrentVersionResolver>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_version_resolver_metadata: Option<IndexMap<String, DaemonValue>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback_current_version_resolver: Option<FallbackCurrentVersionResolver>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version_prefix: Option<VersionPrefix>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preserve_local_dependency_protocols: Option<bool>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
 
 /// `ProjectConfiguration['release']` in config/workspace-json-project-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectReleaseConfiguration {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<ProjectReleaseVersionConfiguration>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docker: Option<TrueOr<NxReleaseDockerConfiguration>>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
 
 /// `ProjectConfiguration` in config/workspace-json-project-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(
     rename_all = "camelCase",
@@ -97,28 +91,18 @@ pub struct ProjectReleaseConfiguration {
     )
 )]
 pub struct ProjectConfiguration<R = String> {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub targets: Option<IndexMap<String, TargetConfiguration>>,
     #[serde(skip_serializing_if = "ProjectRoot::is_absent")]
     pub root: R,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_root: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_type: Option<ProjectType>,
     /// Typed per collection in TS but never checked, so any value passes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generators: Option<IndexMap<String, DaemonValue>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub implicit_dependencies: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub named_inputs: Option<IndexMap<String, Vec<InputEntry>>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<Box<ProjectReleaseConfiguration>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<Box<ProjectMetadata>>,
     /// Keys project.json files carry that the TS type does not declare,
     /// such as `$schema`.
@@ -130,75 +114,63 @@ pub struct ProjectConfiguration<R = String> {
 pub type OptionalRootProjectConfiguration = ProjectConfiguration<Option<String>>;
 
 /// `ProjectMetadata['js']` in config/workspace-json-project-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectMetadataJs {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package_version: Option<String>,
     /// Untyped: real `exports` nest conditions deeper than `PackageJson['exports']` declares.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package_exports: Option<DaemonValue>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package_main: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_in_package_manager_workspaces: Option<bool>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
 
 /// `ProjectMetadata` in config/workspace-json-project-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectMetadata {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub technologies: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_groups: Option<IndexMap<String, Vec<String>>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub js: Option<ProjectMetadataJs>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
 
 /// `TargetMetadata['help']['example']` in config/workspace-json-project-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TargetMetadataHelpExample {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<IndexMap<String, DaemonValue>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub args: Option<Vec<String>>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
 
 /// `TargetMetadata['help']` in config/workspace-json-project-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TargetMetadataHelp {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub example: Option<TargetMetadataHelpExample>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
 
 /// `TargetMetadata` in config/workspace-json-project-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TargetMetadata {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub technologies: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub non_atomized_target: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub help: Option<TargetMetadataHelp>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
@@ -218,26 +190,23 @@ pub enum UltracacheMode {
 }
 
 /// `TargetUltracacheSettings` in config/workspace-json-project-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TargetUltracacheSettings {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<UltracacheMode>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collect_stats: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignore_reads: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignore_writes: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub include_unstable_files: Option<bool>,
-    #[serde(rename = "...", default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "...")]
     pub spread: Option<True>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
 
 /// `ReadyWhen` in config/workspace-json-project-json.ts, with `ReadyWhenOptions` inlined.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
 pub enum ReadyWhen {
@@ -250,37 +219,27 @@ pub enum ReadyWhen {
     },
     Url {
         url: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         timeout: Option<f64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         interval: Option<f64>,
     },
     Port {
         port: StringOrNumber,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         host: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         timeout: Option<f64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         interval: Option<f64>,
     },
     Command {
         command: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         timeout: Option<f64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         interval: Option<f64>,
     },
     LogMatches {
         log_matches: StringOrStrings,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         timeout: Option<f64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         interval: Option<f64>,
     },
     Signal {
         signal: True,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         timeout: Option<f64>,
     },
 }
@@ -304,21 +263,16 @@ pub enum WaitFor {
 }
 
 /// `TargetDependencyConfig` in config/workspace-json-project-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TargetDependencyConfig {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub projects: Option<StringOrStrings>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dependencies: Option<bool>,
     pub target: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub params: Option<ForwardMode>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<ForwardMode>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inputs: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_for: Option<WaitFor>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
@@ -342,41 +296,34 @@ pub enum WorkingDirectory {
 }
 
 /// `InputDefinition` in config/workspace-json-project-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
 pub enum InputDefinition {
     ProjectsInput {
         input: String,
         projects: StringOrStrings,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         dependencies: Option<bool>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         always: Option<bool>,
     },
     DependenciesInput {
         input: String,
         dependencies: True,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         always: Option<bool>,
     },
     Input {
         input: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         always: Option<bool>,
     },
     DependenciesFileset {
         fileset: String,
         dependencies: True,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         include_ignored: Option<bool>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         always: Option<bool>,
     },
     Fileset {
         fileset: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         include_ignored: Option<bool>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         always: Option<bool>,
     },
     Runtime {
@@ -387,7 +334,6 @@ pub enum InputDefinition {
     },
     DependentTasksOutputFiles {
         dependent_tasks_output_files: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         transitive: Option<bool>,
     },
     Env {
@@ -398,11 +344,8 @@ pub enum InputDefinition {
     },
     Json {
         json: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         fields: Option<Vec<String>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         exclude_fields: Option<Vec<String>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         always: Option<bool>,
     },
 }
@@ -416,45 +359,28 @@ pub enum InputEntry {
 }
 
 /// `TargetConfiguration` in config/workspace-json-project-json.ts.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TargetConfiguration {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub executor: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outputs: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub depends_on: Option<Vec<TargetDependency>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inputs: Option<Vec<InputEntry>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<DaemonValue>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub configurations: Option<IndexMap<String, DaemonValue>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_configuration: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ultracache: Option<Box<TargetUltracacheSettings>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<Box<TargetMetadata>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parallelism: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continuous: Option<bool>,
     /// `Some(None)` is an explicit `null`, which turns off an inherited check.
-    #[serde(
-        default,
-        deserialize_with = "nullable",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "nullable")]
     pub ready_when: Option<Option<ReadyWhen>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync_generators: Option<Vec<String>>,
-    #[serde(rename = "...", default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "...")]
     pub spread: Option<True>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
