@@ -97,6 +97,7 @@ winapi = { version = "0.3", features = [
   "processthreadsapi",
   "synchapi",
   "winbase",
+  "winerror",
   "winnt",
 ] }
 

@@ -130,6 +130,7 @@ describe('IsolatedPlugin', () => {
     plugin.pluginPath = 'plugin.js';
     plugin._alive = true;
     plugin.pendingCount = 0;
+    plugin.activeCalls = 0;
     plugin.spawnAndConnectCount = 0;
     plugin.unstoredFirstEntries = new Map();
     plugin.lastRun = { context: null };
