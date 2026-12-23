@@ -21,7 +21,11 @@ async function main() {
   }
 
   const args = process.argv.slice(2);
-  const env = { ...process.env, NX_NATIVE_EXPERIMENT: 'true' };
+  const env = {
+    ...process.env,
+    NX_NATIVE_EXPERIMENT: 'true',
+    NX_NODE_BIN: process.env.NX_NODE_BIN || process.execPath,
+  };
   // On Windows `execve` only warns and throws.
   if (process.platform !== 'win32') {
     try {
