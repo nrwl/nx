@@ -281,6 +281,29 @@ export function nativeTaskGraph(taskGraph: TaskGraph) {
   return ref;
 }
 
+const nativeTaskGraphsWithoutOverrides = new WeakMap<
+  TaskGraph,
+  ReturnType<typeof taskGraphReference>
+>();
+
+/**
+ * `nativeTaskGraph` for a reader of everything but the overrides, which can
+ * hold values N-API cannot convert.
+ */
+export function nativeTaskGraphWithoutOverrides(taskGraph: TaskGraph) {
+  const pruned = pruneTaskGraph(taskGraph);
+  let ref = nativeTaskGraphsWithoutOverrides.get(pruned);
+  if (!ref) {
+    const tasks: TaskGraph['tasks'] = {};
+    for (const id in pruned.tasks) {
+      tasks[id] = { ...pruned.tasks[id], overrides: {} };
+    }
+    ref = taskGraphReference({ ...pruned, tasks });
+    nativeTaskGraphsWithoutOverrides.set(pruned, ref);
+  }
+  return ref;
+}
+
 /**
  * Everything the planner reads from a task graph: each task's target and
  * outputs, and the graph's edges, plus the Ultracache overrides and configurations

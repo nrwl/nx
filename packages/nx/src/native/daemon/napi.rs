@@ -583,6 +583,13 @@ impl<T> Reply<T> {
     }
 }
 
+impl Reply<Payload> {
+    /// A response's bytes as `request_raw` returns them, or its failure
+    pub(crate) fn of(response: std::result::Result<Vec<u8>, DaemonClientError>) -> Self {
+        Reply(response.map(Payload))
+    }
+}
+
 /// A value, or `None` for `undefined`, which JSON leaves out of a request
 /// where napi's `Option` would also take `null`.
 pub struct Omittable(Option<DaemonValue>);

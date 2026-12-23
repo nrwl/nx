@@ -8,7 +8,10 @@ import type { Task, TaskGraph } from '../config/task-graph';
 import type { DaemonClient } from '../daemon/client/daemon-client';
 import { toClientError } from '../daemon/client/native-client';
 import { getTaskDetails, hashTasks } from '../hasher/hash-task';
-import { nativeTaskGraph } from '../hasher/native-task-hasher-impl';
+import {
+  nativeTaskGraph,
+  nativeTaskGraphWithoutOverrides,
+} from '../hasher/native-task-hasher-impl';
 import { transformProjectGraphForRust } from '../native/transform-objects';
 import {
   hashTaskCommand,
@@ -29,7 +32,6 @@ import {
   type ScheduledBatch,
   killProcessesLeftRunning,
   silenceTerminal,
-  taskGraphReference,
   TuiSummary,
   type TuiOptions,
 } from '../native';
@@ -292,12 +294,7 @@ export class NativeTaskOrchestrator {
       // The hasher's, when it hashes here
       nativeHashing
         ? nativeTaskGraph(graph)
-        : taskGraphReference({
-            ...graph,
-            tasks: Object.fromEntries(
-              Object.entries(graph.tasks).map(([id, t]) => [id, forRust(t)])
-            ),
-          }),
+        : nativeTaskGraphWithoutOverrides(graph),
       transformProjectGraphForRust(projectGraph),
       statics,
       {
