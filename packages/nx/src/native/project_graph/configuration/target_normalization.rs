@@ -238,24 +238,9 @@ pub fn normalize_target(
     Ok(target)
 }
 
-/// The one ultracache option the model leaves in `rest`.
-const EXCLUDE_FOLDER_STATE_HASH: &str = "excludeFolderStateHash";
-
-fn describe_ultracache_value(value: &Value) -> &'static str {
-    match value {
-        Value::Array(_) => "an array",
-        Value::Null => "null",
-        Value::Bool(_) => "a boolean",
-        Value::Number(_) => "a number",
-        Value::BigInt { .. } => "a bigint",
-        Value::String(_) => "a string",
-        Value::Object(_) => "a object",
-    }
-}
-
-/// The checks of the TS `validateTargetUltracache` that a deserialized
-/// ultracache can still fail: the model rejects a wrongly typed declared
-/// option, so only the keys in `rest` remain to check.
+/// The check of the TS `validateTargetUltracache` that a deserialized
+/// ultracache can still fail. The model rejects a wrongly typed option, so
+/// only the keys in `rest` remain to check.
 fn validate_target_ultracache(
     ultracache: Option<&TargetUltracacheSettings>,
     project_name: &str,
@@ -278,26 +263,13 @@ fn validate_target_ultracache(
     };
     let place = format!("\"{target_name}\" in project \"{project_name}\"{origin}");
 
-    let mut errors = Vec::new();
-
-    for key in ultracache.rest.keys() {
-        if key != EXCLUDE_FOLDER_STATE_HASH {
-            errors.push(format!(
-                "\"ultracache.{key}\" for target {place} is not an ultracache option. Supported options are \"mode\", \"collectStats\", \"ignoreReads\", \"ignoreWrites\", \"includeUnstableFiles\" and \"excludeFolderStateHash\"."
-            ));
-        }
-    }
-
-    if let Some(value) = ultracache.rest.get(EXCLUDE_FOLDER_STATE_HASH)
-        && !matches!(value, Value::Bool(_))
-    {
-        errors.push(format!(
-            "\"ultracache.{EXCLUDE_FOLDER_STATE_HASH}\" for target {place} must be a boolean, but it is {}.",
-            describe_ultracache_value(value)
-        ));
-    }
-
-    errors
+    ultracache
+        .rest
+        .keys()
+        .map(|key| format!(
+            "\"ultracache.{key}\" for target {place} is not an ultracache option. Supported options are \"mode\", \"collectStats\", \"ignoreReads\", \"ignoreWrites\", \"includeUnstableFiles\" and \"excludeFolderStateHash\"."
+        ))
+        .collect()
 }
 
 enum NormalizeTargetsError {
@@ -1295,7 +1267,7 @@ mod tests {
                 &[r#""true""#, r#""false""#, "0", "1", "null", "[]", "{}"],
             ),
             ("includeUnstableFiles", &[r#""true""#, "0", "null", "[]"]),
-            ("excludeFolderStateHash", &[r#""true""#]),
+            ("excludeFolderStateHash", &[r#""true""#, "0", "null"]),
         ];
         for (key, rejected) in cases {
             for accepted in ["true", "false"] {
@@ -1304,14 +1276,7 @@ mod tests {
             assert!(ultracache_errors(Some("{}")).is_empty());
             for bad in rejected {
                 let ultracache = format!(r#"{{"{key}":{bad}}}"#);
-                if key == EXCLUDE_FOLDER_STATE_HASH {
-                    assert_one_error_containing(
-                        &ultracache,
-                        &[&format!(
-                            "\"ultracache.{key}\" for target \"build\" in project \"a-ui\" must be a boolean"
-                        )],
-                    );
-                } else if *bad == "null" {
+                if *bad == "null" {
                     // The model reads a declared option set to `null` as absent.
                     assert!(ultracache_errors(Some(&ultracache)).is_empty());
                 } else {
@@ -1339,14 +1304,13 @@ mod tests {
     #[test]
     fn reports_every_malformed_key_in_one_error() {
         assert_rejected_by_the_model(
-            r#"{"mode":"enabled","ignoredReads":["tmp/**"],"ignoreReads":"tmp/**","ignoreWrites":["ok/**",7]}"#,
+            r#"{"mode":"enabled","ignoredReads":["tmp/**"],"ignoreReads":"tmp/**","ignoreWrites":["ok/**",7],"excludeFolderStateHash":"yes"}"#,
         );
         assert_one_error_containing(
-            r#"{"ignoredReads":["tmp/**"],"excludeFolderStateHash":"yes","bogus":1}"#,
+            r#"{"ignoredReads":["tmp/**"],"bogus":1}"#,
             &[
                 "\"ultracache.ignoredReads\" for target \"build\" in project \"a-ui\" is not an ultracache option",
                 "\"ultracache.bogus\"",
-                "\"ultracache.excludeFolderStateHash\"",
             ],
         );
     }

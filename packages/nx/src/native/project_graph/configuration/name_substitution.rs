@@ -5,10 +5,11 @@ use std::collections::HashMap;
 use indexmap::IndexMap;
 use thiserror::Error;
 
-use crate::native::config::nx_json::StringOrStrings;
 use crate::native::config::project::{
     InputDefinition, InputEntry, ProjectConfiguration, TargetConfiguration, TargetDependency,
 };
+use crate::native::config::ts_types::StringOrStrings;
+use crate::native::ipc::serde_value::{from_value, to_value};
 
 const NAME_REF_PREFIX: &str = "\0nxNameRef:";
 
@@ -130,9 +131,9 @@ impl ProjectNameInNodePropsManager {
 
     fn process_inputs(&mut self, inputs: &mut [InputEntry], name_map: &IndexMap<String, String>) {
         for entry in inputs {
-            if let InputEntry::Definition(InputDefinition::ProjectsInput { projects, .. }) = entry {
-                self.process_projects(projects, &["self", "dependencies"], name_map);
-            }
+            with_input_projects(entry, |projects| {
+                self.process_projects(projects, &["self", "dependencies"], name_map)
+            });
         }
     }
 
@@ -290,12 +291,7 @@ impl ProjectNameInNodePropsManager {
             };
             for target in targets.values_mut() {
                 for entry in target.inputs.iter_mut().flatten() {
-                    if let InputEntry::Definition(InputDefinition::ProjectsInput {
-                        projects, ..
-                    }) = entry
-                    {
-                        resolver.substitute_projects(projects);
-                    }
+                    with_input_projects(entry, |projects| resolver.substitute_projects(projects));
                 }
                 for dep in target.depends_on.iter_mut().flatten() {
                     match dep {
@@ -625,6 +621,39 @@ fn utf16_len(s: &str) -> usize {
     s.encode_utf16().count()
 }
 
+/// Hands `f` the `projects` of an input object, declared or kept among its
+/// undeclared keys, since TS resolves `projects` on any input object.
+fn with_input_projects(entry: &mut InputEntry, f: impl FnOnce(&mut StringOrStrings)) {
+    let InputEntry::Definition(definition) = entry else {
+        return;
+    };
+    let rest = match definition {
+        InputDefinition::Input {
+            projects: Some(projects),
+            ..
+        }
+        | InputDefinition::Projects { projects, .. } => return f(projects),
+        InputDefinition::Input { rest, .. }
+        | InputDefinition::Fileset { rest, .. }
+        | InputDefinition::Runtime { rest, .. }
+        | InputDefinition::Env { rest, .. }
+        | InputDefinition::ExternalDependencies { rest, .. }
+        | InputDefinition::DependentTasksOutputFiles { rest, .. }
+        | InputDefinition::WorkingDirectory { rest, .. }
+        | InputDefinition::Json { rest, .. } => rest,
+    };
+    let Some(value) = rest.get_mut("projects") else {
+        return;
+    };
+    let Ok(mut projects) = from_value::<StringOrStrings>(value) else {
+        return;
+    };
+    f(&mut projects);
+    if let Ok(substituted) = to_value(&projects) {
+        *value = substituted;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -816,6 +845,28 @@ mod tests {
         h.rename("libs/c", "new-c");
         h.apply();
         assert_eq!(h.at("libs/a", INPUT_PATH), value(r#"["new-b","new-c"]"#));
+    }
+
+    #[test]
+    fn substitutes_projects_on_any_input_object() {
+        for input in [
+            r#"{"projects":"project-b"}"#,
+            r#"{"fileset":"{projectRoot}/**/*","projects":"project-b"}"#,
+            r#"{"env":"CI","projects":"project-b"}"#,
+        ] {
+            let mut h = Harness::default();
+            h.merge_and_register(&format!(
+                r#"[{{"name":"project-a","root":"libs/a","targets":{{"build":{{"inputs":[{input}]}}}}}},
+                    {{"name":"project-b","root":"libs/b"}}]"#
+            ));
+            h.rename("libs/b", "project-b-renamed");
+            h.apply();
+            assert_eq!(
+                h.at("libs/a", INPUT_PATH),
+                s("project-b-renamed"),
+                "{input}"
+            );
+        }
     }
 
     #[test]

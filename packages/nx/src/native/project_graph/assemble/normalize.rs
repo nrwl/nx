@@ -8,7 +8,7 @@ use super::builder::GraphBuilder;
 use crate::native::config::project::{ProjectConfiguration, ProjectType};
 use crate::native::ipc::relayed::Relayed;
 use crate::native::ipc::value::DaemonValue;
-use crate::native::project_graph::{ProjectGraphProjectNode, ProjectType as NodeType};
+use crate::native::project_graph::{ProjectGraphProjectNode, ProjectNodeType as NodeType};
 use crate::native::utils::{MatchRules, MatchableProjects, find_matching_projects};
 
 pub type Projects = IndexMap<String, ProjectConfiguration>;

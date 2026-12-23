@@ -14,11 +14,11 @@ use super::registry::{
     OnSpawned, PluginEnvFailure, PluginRegistry, PluginResolution, RegisteredPlugin, RegistryError,
     ResolvedPlugin,
 };
+use crate::native::daemon::messages::EmitLog;
 use crate::native::ipc::js::Js;
 use crate::native::plugins::isolation::error::{Failure, IsolatedPluginClientError};
 use crate::native::plugins::isolation::napi::{
-    ClientLimits, PluginWorkerLog, PluginWorkerOutput, Weak, client_error, client_hooks,
-    plugin_sockets,
+    ClientLimits, PluginWorkerOutput, Weak, client_error, client_hooks, plugin_sockets,
 };
 use crate::native::project_graph::assemble::cache::read_file_map_cache;
 use crate::native::project_graph::assemble::napi::{
@@ -393,9 +393,7 @@ impl WorkspaceContext {
             ts_arg_type = "(lookup: { executors: string[]; projects: Record<string, import('../config/workspace-json-project-json').ProjectConfiguration> }) => Promise<Record<string, boolean>>"
         )]
         resolve_executors: ResolveExecutorsCallback,
-        #[napi(ts_arg_type = "(log: PluginWorkerLog) => void")] on_log: Option<
-            Weak<PluginWorkerLog>,
-        >,
+        #[napi(ts_arg_type = "(log: EmitLog) => void")] on_log: Option<Weak<EmitLog>>,
         #[napi(ts_arg_type = "(output: PluginWorkerOutput) => void")] on_output: Option<
             Weak<PluginWorkerOutput>,
         >,
