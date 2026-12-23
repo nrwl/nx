@@ -1,15 +1,17 @@
 //! Names the owner of SQLite's WASI lock. SQLite's `unix-dotfile` VFS locks a
 //! database by creating `<db>.lock`, a directory that outlives a killed process.
 //! This VFS wraps it to keep an empty file named by this process's pid inside
-//! while the lock is held.
+//! while the lock is held. It also gives SQLite its random bytes.
 
 use crate::native::utils::process_id;
+use rand::TryRngCore;
+use rand::rngs::OsRng;
 use rusqlite::ffi;
-use std::ffi::{CStr, OsString, c_int};
+use std::ffi::{CStr, OsString, c_char, c_int};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::{fs, mem, ptr};
+use std::{fs, mem, ptr, slice};
 
 pub(super) const VFS_NAME: &CStr = c"nx-unix-dotfile";
 
@@ -78,6 +80,7 @@ pub(super) fn register(as_default: bool) -> bool {
             pNext: ptr::null_mut(),
             zName: VFS_NAME.as_ptr(),
             xOpen: Some(open),
+            xRandomness: Some(randomness),
             ..*vfs
         }));
         ffi::sqlite3_vfs_register(wrapper, as_default.into()) == ffi::SQLITE_OK
@@ -188,6 +191,26 @@ unsafe extern "C" fn close(file: *mut ffi::sqlite3_file) -> c_int {
     unsafe {
         ptr::drop_in_place(owner);
         (methods.close)(file)
+    }
+}
+
+/// Not from `/dev/urandom` like the dot-file VFS: WebContainers' WASI throws on
+/// reading it, which unwinds through SQLite and leaves its locks held.
+unsafe extern "C" fn randomness(
+    _vfs: *mut ffi::sqlite3_vfs,
+    len: c_int,
+    out: *mut c_char,
+) -> c_int {
+    let bytes = unsafe { slice::from_raw_parts_mut(out.cast::<u8>(), len.max(0) as usize) };
+    if OsRng.try_fill_bytes(bytes).is_ok() {
+        return len;
+    }
+    let Some(dotfile) = DOTFILE.get() else {
+        return 0;
+    };
+    match unsafe { (*dotfile.vfs).xRandomness } {
+        Some(fill) => unsafe { fill(dotfile.vfs, len, out) },
+        None => 0,
     }
 }
 

@@ -84,6 +84,43 @@ writeFileSync('dist/' + project + '/out.txt', project);`
     checkFilesExist('dist/a/out.txt', 'dist/b/out.txt');
   });
 
+  // WebContainers' WASI throws on reading /dev/urandom.
+  it('should open the database without reading /dev/urandom', () => {
+    updateFile(
+      'tools/watch-wasi.js',
+      `const wasi = require('node:wasi');
+const { WASI } = wasi;
+wasi.WASI = class extends WASI {
+  constructor(options) {
+    super(options);
+    let memory;
+    const initialize = this.initialize.bind(this);
+    this.initialize = (instance) => {
+      memory = instance.exports.memory;
+      return initialize(instance);
+    };
+    const pathOpen = this.wasiImport.path_open;
+    this.wasiImport.path_open = (fd, flags, path, length, ...rest) => {
+      const name = Buffer.from(new Uint8Array(memory.buffer, path, length)).toString();
+      if (/urandom|\\.db$/.test(name)) process.stderr.write('WASI opened ' + name + '\\n');
+      return pathOpen(fd, flags, path, length, ...rest);
+    };
+  }
+};`
+    );
+
+    const output = runCLI('run-many -t build --projects=a,b', {
+      daemon: false,
+      redirectStderr: true,
+      env: {
+        NAPI_RS_FORCE_WASI: 'error',
+        NODE_OPTIONS: `--require ${tmpProjPath('tools/watch-wasi.js')}`,
+      },
+    });
+    expect(output).toMatch(/WASI opened .*-wasm-v\d+\.db/);
+    expect(output).not.toContain('urandom');
+  });
+
   it('should hash runtime inputs', () => {
     updateFile(
       'tools/runtime.js',
