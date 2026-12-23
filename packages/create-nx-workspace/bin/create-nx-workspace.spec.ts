@@ -45,6 +45,7 @@ vi.mock('../src/utils/git/git', () => ({ isGhCliAvailable: () => false }));
 describe('workspace CI options', () => {
   it.each([
     ['--template=empty', '--nxCloud=yes'],
+    ['--template=empty', '--nxCloud=nx-cloud'],
     ['--template=empty', '--ci=nx-cloud'],
     ['--preset=empty', '--nxCloud=yes'],
     ['--preset=empty', '--ci=nx-cloud'],

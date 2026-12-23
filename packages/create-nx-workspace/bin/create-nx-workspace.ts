@@ -355,7 +355,7 @@ if (isAiAgent()) {
   commandsObject
     .example(chalk.green('AI AGENTS (RECOMMENDED):'), '')
     .example(
-      '  npx create-nx-workspace@latest myorg --template=empty --nxCloud=yes --interactive=false',
+      '  npx create-nx-workspace@latest myorg --template=empty --ci=nx-cloud --interactive=false',
       ''
     )
     .example('', '')
@@ -470,6 +470,7 @@ async function main(parsedArgs: yargs.Arguments<Arguments>) {
       workspaceName: parsedArgs.name,
       template: chosenTemplate,
       preset: chosenPreset,
+      nxCloudCI: parsedArgs.nxCloud === 'nx-cloud',
       nxCloudConnectUrl: workspaceInfo.connectUrl,
       nxCloudError: workspaceInfo.nxCloudError,
     });

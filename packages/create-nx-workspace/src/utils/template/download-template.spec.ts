@@ -28,7 +28,7 @@ describe('downloadTemplate', () => {
   });
 
   it.each([false, true])(
-    'omits the starter GitHub and CI monitor files (existing workflow: %s)',
+    'omits starter workflows and CI monitors but keeps Nx skills (existing workflow: %s)',
     async (existing) => {
       const archive = pack();
       for (const path of [
@@ -43,6 +43,7 @@ describe('downloadTemplate', () => {
         '.github/workflows/ci.yml',
         '.github/agents/ci-monitor-subagent.agent.md',
         '.github/prompts/monitor-ci.prompt.md',
+        '.github/skills/monitor-ci/SKILL.md',
         '.codex/agents/ci-monitor-subagent.toml',
         '.cursor/agents/ci-monitor-subagent.md',
         '.gemini/commands/monitor-ci.toml',
@@ -56,10 +57,14 @@ describe('downloadTemplate', () => {
         { name: 'starter-main/.codex/config.toml' },
         '[agents.ci-monitor-subagent]\nconfig_file = "agents/ci-monitor-subagent.toml"\n\n[mcp_servers.nx]\ncommand = "npx"\n'
       );
-      archive.entry(
-        { name: 'starter-main/.agents/skills/nx-generate/SKILL.md' },
-        'keep'
-      );
+      const skills = [
+        '.agents/skills/nx-generate/SKILL.md',
+        '.github/skills/nx-generate/SKILL.md',
+        '.github/skills/nx-workspace/SKILL.md',
+      ];
+      for (const path of skills) {
+        archive.entry({ name: 'starter-main/' + path }, 'keep');
+      }
       archive.finalize();
       const contents = gzipSync(await buffer(archive));
       globalThis.fetch = vi.fn(async () => new Response(contents));
@@ -70,7 +75,6 @@ describe('downloadTemplate', () => {
         writeFileSync(ci, 'original');
       }
       await downloadTemplate('nrwl/empty-template', tmpDir, true);
-      expect(existsSync(join(tmpDir, '.github'))).toBe(existing);
       expect(existsSync(workflows)).toBe(existing);
       expect(existsSync(ci)).toBe(existing);
       if (existing) expect(readFileSync(ci, 'utf8')).toBe('original');
@@ -80,12 +84,9 @@ describe('downloadTemplate', () => {
       const config = readFileSync(join(tmpDir, '.codex/config.toml'), 'utf8');
       expect(config).not.toContain('ci-monitor');
       expect(config).toContain('[mcp_servers.nx]');
-      expect(
-        readFileSync(
-          join(tmpDir, '.agents/skills/nx-generate/SKILL.md'),
-          'utf8'
-        )
-      ).toBe('keep');
+      for (const path of skills) {
+        expect(readFileSync(join(tmpDir, path), 'utf8')).toBe('keep');
+      }
     }
   );
 

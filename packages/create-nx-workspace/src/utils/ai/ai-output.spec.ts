@@ -1,6 +1,7 @@
 import {
   buildErrorResult,
   buildSuccessResult,
+  buildTemplateRequiredResult,
   writeAiOutput,
 } from './ai-output';
 
@@ -25,6 +26,13 @@ describe('buildErrorResult hints', () => {
   });
 });
 
+it('asks about CI without opting in by default', () => {
+  const result = buildTemplateRequiredResult();
+  expect(result.message).toContain('Nx Cloud CI (beta)');
+  expect(result.message).toContain('--ci=nx-cloud');
+  expect(result.exampleCommand).not.toMatch(/--(ci|nxCloud)\b/);
+});
+
 describe('success output', () => {
   const options = {
     workspacePath: '/workspaces/my-nx-repo',
@@ -41,9 +49,24 @@ describe('success output', () => {
     vi.restoreAllMocks();
   });
 
+  it('requires approval before publishing and gives the agent the onboarding command', () => {
+    const result = buildSuccessResult({ ...options, nxCloudCI: true });
+    expect(result.cloudCi).toEqual({
+      beforePush: expect.stringContaining(
+        'approval before creating a GitHub repository or pushing'
+      ),
+      afterPush: 'npx nx-cloud onboard --json --skip-ci-optimization',
+      nextSteps: expect.stringMatching(
+        /commit .*nx.json.*push.*watch the first pipeline/
+      ),
+    });
+    expect(result.userNextSteps).toBeUndefined();
+  });
+
   it('omits next steps and the display block without a Cloud connect URL', () => {
     const write = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
     const result = buildSuccessResult(options);
+    expect(result.cloudCi).toBeUndefined();
 
     expect(result).toEqual({
       stage: 'complete',

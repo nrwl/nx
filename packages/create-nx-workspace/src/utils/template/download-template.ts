@@ -27,7 +27,7 @@ const DEFAULT_BRANCHES = ['main', 'master'];
  *
  * @param template GitHub repo slug, e.g. `nrwl/react-template`.
  * @param directory Absolute path to extract into.
- * @param skipTemplateCI Omit the starter's GitHub and CI monitor setup.
+ * @param skipTemplateCI Omit the starter's GitHub Actions workflows and CI monitor files.
  */
 export async function downloadTemplate(
   template: string,
@@ -166,8 +166,8 @@ async function extractTarball(
 
 function isTemplateCIFile(path: string): boolean {
   return (
-    path.startsWith('.github/') ||
-    /^\.[^/]+\/(agents\/ci-monitor-subagent\.|commands\/monitor-ci\.|skills\/monitor-ci\/)/.test(
+    path.startsWith('.github/workflows/') ||
+    /^\.[^/]+\/(agents\/ci-monitor-subagent\.|(?:commands|prompts)\/monitor-ci\.|skills\/monitor-ci\/)/.test(
       path
     )
   );

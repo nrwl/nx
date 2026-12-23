@@ -280,10 +280,16 @@ describe('createWorkspace - Nx Cloud CI', () => {
 
   it('uses an existing remote without offering to create another repo', async () => {
     vi.mocked(hasGitRemote).mockResolvedValue(true);
-    await createTemplateWorkspace(root, options);
+    const result = await createTemplateWorkspace(root, options);
     expect(pushToGitHub).not.toHaveBeenCalled();
     expect(spawnAndWait).toHaveBeenCalledTimes(1);
     expect(pushNxCloudId).not.toHaveBeenCalled();
+    expect(result.nxCloudInfo).toContain(
+      'Commit and push the workspace, including .nx/pipelines/ci.yaml and nx.json'
+    );
+    expect(result.nxCloudInfo).toContain(
+      'first push, run "npx nx-cloud onboard --skip-ci-optimization" again'
+    );
   });
 
   it('keeps the pipeline and explains how to finish without a push', async () => {

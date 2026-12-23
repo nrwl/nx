@@ -74,7 +74,13 @@ export async function onboardNxCloudCI(
 
   // Only publish to a repository the user just asked us to create and push.
   if (remote === 'existing') {
-    out.log({ title: 'Commit and push the updated nx.json to finish setup.' });
+    out.log({
+      title:
+        'Commit and push the workspace, including .nx/pipelines/ci.yaml and nx.json.',
+      bodyLines: [
+        `If this is the repository's first push, run "${command}" again after you push.`,
+      ],
+    });
     return out.getOutput();
   }
   try {
