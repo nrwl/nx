@@ -27,7 +27,7 @@ vi.mock('../../utils/command-line-utils', async (importOriginal) => ({
 const runCommand = vi.hoisted(() => vi.fn());
 vi.mock('../../tasks-runner/run-command', () => ({
   runCommand,
-  runnerInputsForSelection: async () => ({}),
+  runnerInputsForSelection: () => ({}),
   selectTasksForProjects: vi.fn(() => ({})),
 }));
 const tasks = vi.hoisted(() => ({
