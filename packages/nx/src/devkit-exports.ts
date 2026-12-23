@@ -15,20 +15,12 @@ export type {
  * @category Workspace
  */
 export type {
-  AsyncIteratorExecutor,
-  CustomHasher,
-  Executor,
-  ExecutorContext,
-  ExecutorsJson,
   Generator,
   GeneratorCallback,
   GeneratorsJson,
-  HasherContext,
   Migration,
   MigrationReturnObject,
   MigrationsJson,
-  PromiseExecutor,
-  TaskGraphExecutor,
 } from './config/misc-interfaces';
 
 export { workspaceLayout } from './config/configuration';
@@ -39,15 +31,6 @@ export type { Optional } from './project-graph/plugins/public-api';
  * @category Package Manager
  */
 export { acknowledgeBuildScripts } from './utils/acknowledge-build-scripts';
-
-/**
- * @category Commands
- */
-export type { Target } from './command-line/run/run';
-/**
- * @category Commands
- */
-export { runExecutor } from './command-line/run/run';
 
 /**
  * @category Generators
@@ -96,16 +79,8 @@ export {
   DefaultTasksRunnerOptions,
   RemoteCache,
 } from './tasks-runner/default-tasks-runner';
-export { Hash, Hasher, TaskHasher } from './hasher/task-hasher';
-
-/**
- * @category Utils
- */
-export {
-  getReadyUrl,
-  emitReadySignal,
-} from './tasks-runner/readiness/ready-signal';
 
 export * from './devkit-exports/common';
 export * from './devkit-exports/create-dependencies';
 export * from './devkit-exports/create-nodes';
+export * from './devkit-exports/executors';
