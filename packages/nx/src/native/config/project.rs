@@ -170,10 +170,16 @@ macro_rules! spread_object_serde {
         }
 
         impl Serialize for $type {
-            fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+            fn serialize<S: Serializer>(
+                &self,
+                serializer: S,
+            ) -> std::result::Result<S::Ok, S::Error> {
                 struct Fields<'a>(&'a $type);
                 impl Serialize for Fields<'_> {
-                    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+                    fn serialize<S: Serializer>(
+                        &self,
+                        serializer: S,
+                    ) -> std::result::Result<S::Ok, S::Error> {
                         <$type>::serialize(self.0, serializer)
                     }
                 }
@@ -411,7 +417,7 @@ pub struct TargetUltracacheSettings {
 pub struct ReadyWhenSpread(pub IndexMap<String, DaemonValue>);
 
 impl<'de> Deserialize<'de> for ReadyWhenSpread {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
         let object = IndexMap::<String, DaemonValue>::deserialize(deserializer)?;
         match object.get(Spread::KEY) {
             Some(DaemonValue::Bool(true)) => Ok(Self(object)),

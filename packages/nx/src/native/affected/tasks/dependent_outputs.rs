@@ -566,6 +566,7 @@ mod tests {
                     InputDefinition::DependentTasksOutputFiles {
                         dependent_tasks_output_files: "**/*.js".into(),
                         transitive: Some(false),
+                        rest: Default::default(),
                     },
                 )]
             }),

@@ -436,12 +436,12 @@ pub fn dep_type(dep: &FileDataDependency) -> DependencyType {
     }
 }
 
-fn project_type_name(kind: crate::native::project_graph::ProjectType) -> &'static str {
-    use crate::native::project_graph::ProjectType;
+fn project_type_name(kind: crate::native::project_graph::ProjectNodeType) -> &'static str {
+    use crate::native::project_graph::ProjectNodeType;
     match kind {
-        ProjectType::App => "app",
-        ProjectType::E2e => "e2e",
-        ProjectType::Lib => "lib",
+        ProjectNodeType::App => "app",
+        ProjectNodeType::E2e => "e2e",
+        ProjectNodeType::Lib => "lib",
     }
 }
 

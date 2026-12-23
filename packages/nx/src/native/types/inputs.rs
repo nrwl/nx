@@ -40,6 +40,7 @@ impl<'a> From<&'a InputDefinition> for Input<'a> {
                 projects: Some(projects),
                 dependencies,
                 always,
+                ..
             } => Input::Projects {
                 input,
                 projects: match projects {
@@ -56,6 +57,7 @@ impl<'a> From<&'a InputDefinition> for Input<'a> {
                 projects: None,
                 dependencies,
                 always,
+                ..
             } => Input::Inputs {
                 input,
                 dependencies: dependencies.unwrap_or(false),
@@ -66,38 +68,43 @@ impl<'a> From<&'a InputDefinition> for Input<'a> {
                 dependencies,
                 include_ignored,
                 always,
+                ..
             } => Input::FileSet {
                 fileset,
                 dependencies: dependencies.unwrap_or(false),
                 include_ignored: include_ignored.unwrap_or(false),
                 always: always.unwrap_or(false),
             },
-            InputDefinition::Runtime { runtime } => Input::Runtime(runtime),
-            InputDefinition::Env { env } => Input::Environment(env),
+            InputDefinition::Runtime { runtime, .. } => Input::Runtime(runtime),
+            InputDefinition::Env { env, .. } => Input::Environment(env),
             InputDefinition::ExternalDependencies {
                 external_dependencies,
+                ..
             } => Input::ExternalDependency(external_dependencies),
             InputDefinition::DependentTasksOutputFiles {
                 dependent_tasks_output_files,
                 transitive,
+                ..
             } => Input::DepsOutputs {
                 dependent_tasks_output_files,
                 transitive: transitive.unwrap_or(false),
             },
-            InputDefinition::WorkingDirectory { working_directory } => {
-                Input::WorkingDirectory(working_directory)
-            }
+            InputDefinition::WorkingDirectory {
+                working_directory, ..
+            } => Input::WorkingDirectory(working_directory),
             InputDefinition::Json {
                 json,
                 fields,
                 exclude_fields,
                 always,
+                ..
             } => Input::Json {
                 json,
                 fields: fields.as_deref(),
                 exclude_fields: exclude_fields.as_deref(),
                 always: always.unwrap_or(false),
             },
+            InputDefinition::Projects { .. } => Input::ProjectsOnly,
         }
     }
 }
@@ -131,6 +138,9 @@ pub(crate) enum Input<'a> {
         always: bool,
     },
     WorkingDirectory(&'a str),
+    /// An input object with `projects` and no `input`, which hashing
+    /// rejects as TS does.
+    ProjectsOnly,
     Json {
         json: &'a str,
         fields: Option<&'a [String]>,

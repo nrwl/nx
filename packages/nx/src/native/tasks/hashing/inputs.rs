@@ -205,6 +205,7 @@ fn split_inputs_into_self_and_deps<'a>(
                 | Input::DepsOutputs { .. }
                 | Input::ExternalDependency(_)
                 | Input::WorkingDirectory(_)
+                | Input::ProjectsOnly
                 | Input::Json { .. } => {
                     acc.1.push(input);
                 }
@@ -310,6 +311,7 @@ pub(super) fn expand_single_project_inputs<'a>(
                 });
             }
             Input::Projects { .. }
+            | Input::ProjectsOnly
             | Input::Inputs {
                 dependencies: true, ..
             }
@@ -522,6 +524,22 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .starts_with("\"src/file.ts\" is an invalid fileset.")
+        );
+    }
+
+    #[test]
+    fn rejects_an_input_object_with_projects_and_no_input() {
+        let entry: InputEntry = serde_json::from_str(r#"{"projects":["app"]}"#).unwrap();
+        let nx_json = NxJson {
+            named_inputs: None,
+            max_cache_size: None,
+        };
+        let project = Project::default();
+        let named = get_named_inputs(&nx_json, &project);
+        let error = expand_single_project_inputs([Input::from(&entry)], &named).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "namedInputs definitions can only refer to other namedInputs definitions within the same project."
         );
     }
 }

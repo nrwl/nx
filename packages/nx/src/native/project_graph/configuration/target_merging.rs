@@ -18,8 +18,8 @@ use super::utils::{
 };
 use super::value::{Object, Value, is_typeof_object, js_insert};
 use crate::native::config::project::{
-    InputEntry, ProjectConfiguration, ProjectMetadata, ProjectMetadataJs, ProjectOwner, ReadyWhen,
-    Spread, TargetConfiguration, TargetDependency, TargetMetadata, TargetMetadataHelp,
+    InputEntry, ProjectConfiguration, ProjectMetadata, ProjectMetadataJs, ReadyWhen, Spread,
+    TargetConfiguration, TargetDependency, TargetMetadata, TargetMetadataHelp,
     TargetUltracacheSettings,
 };
 use crate::native::ipc::serde_value::{from_value, to_value};
@@ -163,12 +163,6 @@ impl MergeableMetadata for ProjectMetadata {
                 &mut base.target_groups,
                 metadata.target_groups.as_ref(),
                 &format!("{path}.targetGroups"),
-                recorder,
-            )?,
-            owners: merge_object_entry(
-                &mut base.owners,
-                metadata.owners.as_ref(),
-                &format!("{path}.owners"),
                 recorder,
             )?,
             js: merge_object_entry(
@@ -324,19 +318,6 @@ impl MetadataObject for IndexMap<String, Vec<String>> {
                     recorder.key(path);
                 }
             }
-        }
-    }
-}
-
-impl MetadataObject for IndexMap<String, ProjectOwner> {
-    fn entry_shapes(&self) -> Vec<(String, Option<usize>)> {
-        self.keys().map(|k| (k.clone(), None)).collect()
-    }
-
-    fn merge_into(&self, base: &mut Self, path: &str, recorder: &mut MetadataRecorder) {
-        for (key, value) in self {
-            base.insert(key.clone(), value.clone());
-            recorder.key(path);
         }
     }
 }
@@ -600,22 +581,25 @@ fn merge_configuration_value(
     Ok(Value::Object(merged))
 }
 
-const ULTRACACHE_FIELDS: [&str; 5] = [
+const ULTRACACHE_FIELDS: [&str; 6] = [
     "mode",
     "collectStats",
     "ignoreReads",
     "ignoreWrites",
     "includeUnstableFiles",
+    "excludeFolderStateHash",
 ];
 
 /// `Object.keys` of an ultracache object.
 fn ultracache_keys(ultracache: &TargetUltracacheSettings) -> Vec<String> {
+    let settings = &ultracache.settings;
     let declared = [
-        ultracache.mode.is_some(),
-        ultracache.collect_stats.is_some(),
-        ultracache.ignore_reads.is_some(),
-        ultracache.ignore_writes.is_some(),
-        ultracache.include_unstable_files.is_some(),
+        settings.mode.is_some(),
+        settings.collect_stats.is_some(),
+        settings.ignore_reads.is_some(),
+        settings.ignore_writes.is_some(),
+        settings.include_unstable_files.is_some(),
+        settings.exclude_folder_state_hash.is_some(),
     ];
     let present = ULTRACACHE_FIELDS
         .iter()
@@ -629,11 +613,12 @@ fn ultracache_keys(ultracache: &TargetUltracacheSettings) -> Vec<String> {
 
 fn ultracache_has(ultracache: &TargetUltracacheSettings, key: &str) -> bool {
     match key {
-        "mode" => ultracache.mode.is_some(),
-        "collectStats" => ultracache.collect_stats.is_some(),
-        "ignoreReads" => ultracache.ignore_reads.is_some(),
-        "ignoreWrites" => ultracache.ignore_writes.is_some(),
-        "includeUnstableFiles" => ultracache.include_unstable_files.is_some(),
+        "mode" => ultracache.settings.mode.is_some(),
+        "collectStats" => ultracache.settings.collect_stats.is_some(),
+        "ignoreReads" => ultracache.settings.ignore_reads.is_some(),
+        "ignoreWrites" => ultracache.settings.ignore_writes.is_some(),
+        "includeUnstableFiles" => ultracache.settings.include_unstable_files.is_some(),
+        "excludeFolderStateHash" => ultracache.settings.exclude_folder_state_hash.is_some(),
         NX_SPREAD_TOKEN => ultracache.spread.is_some(),
         key => ultracache.rest.contains_key(key),
     }
@@ -642,11 +627,22 @@ fn ultracache_has(ultracache: &TargetUltracacheSettings, key: &str) -> bool {
 /// `to[key] = from[key]` for a key `from` has.
 fn ultracache_copy(to: &mut TargetUltracacheSettings, from: &TargetUltracacheSettings, key: &str) {
     match key {
-        "mode" => to.mode = from.mode,
-        "collectStats" => to.collect_stats = from.collect_stats,
-        "ignoreReads" => to.ignore_reads.clone_from(&from.ignore_reads),
-        "ignoreWrites" => to.ignore_writes.clone_from(&from.ignore_writes),
-        "includeUnstableFiles" => to.include_unstable_files = from.include_unstable_files,
+        "mode" => to.settings.mode.clone_from(&from.settings.mode),
+        "collectStats" => to.settings.collect_stats = from.settings.collect_stats,
+        "ignoreReads" => to
+            .settings
+            .ignore_reads
+            .clone_from(&from.settings.ignore_reads),
+        "ignoreWrites" => to
+            .settings
+            .ignore_writes
+            .clone_from(&from.settings.ignore_writes),
+        "includeUnstableFiles" => {
+            to.settings.include_unstable_files = from.settings.include_unstable_files
+        }
+        "excludeFolderStateHash" => {
+            to.settings.exclude_folder_state_hash = from.settings.exclude_folder_state_hash
+        }
         NX_SPREAD_TOKEN => to.spread.clone_from(&from.spread),
         key => {
             if let Some(value) = from.rest.get(key) {
@@ -772,15 +768,15 @@ fn merge_ultracache(
     for (name, authored, inherited, resolved_globs) in [
         (
             "ignoreReads",
-            new_ultracache.ignore_reads.as_ref(),
-            base_ultracache.and_then(|b| b.ignore_reads.as_ref()),
-            &mut resolved.ignore_reads,
+            new_ultracache.settings.ignore_reads.as_ref(),
+            base_ultracache.and_then(|b| b.settings.ignore_reads.as_ref()),
+            &mut resolved.settings.ignore_reads,
         ),
         (
             "ignoreWrites",
-            new_ultracache.ignore_writes.as_ref(),
-            base_ultracache.and_then(|b| b.ignore_writes.as_ref()),
-            &mut resolved.ignore_writes,
+            new_ultracache.settings.ignore_writes.as_ref(),
+            base_ultracache.and_then(|b| b.settings.ignore_writes.as_ref()),
+            &mut resolved.settings.ignore_writes,
         ),
     ] {
         let Some(authored) = authored else { continue };
@@ -2168,7 +2164,7 @@ mod tests {
                 )),
             );
             assert_eq!(
-                merged.ultracache.unwrap().collect_stats,
+                merged.ultracache.unwrap().settings.collect_stats,
                 expected,
                 "{ultracache:?} over {base}"
             );
