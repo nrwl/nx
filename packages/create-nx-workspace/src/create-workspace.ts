@@ -4,10 +4,12 @@ import { createEmptyWorkspace } from './create-empty-workspace';
 import { createPreset } from './create-preset';
 import { createSandbox } from './create-sandbox';
 import { CreateWorkspaceOptions } from './create-workspace-options';
+import { isCI } from './utils/ci/is-ci';
 import { setupCI } from './utils/ci/setup-ci';
 import { mapErrorToBodyLines, CnwError } from './utils/error-utils';
 import {
   GitHubPushError,
+  hasGitRemote,
   initializeGitRepo,
   pushToGitHub,
   VcsPushStatus,
@@ -21,6 +23,7 @@ import {
   getNxCloudLoginRequiredMessage,
   getSkippedNxCloudInfo,
   NxCloudLoginRequired,
+  onboardNxCloudCI,
   openCloudSetupUrl,
   readNxCloudToken,
 } from './utils/nx/nx-cloud';
@@ -34,7 +37,9 @@ import {
 } from './utils/template/remove-template-ai-agents';
 import {
   addConnectUrlToReadme,
+  addNxCloudCIToReadme,
   amendOrCommitReadme,
+  removeNxCloudSetupFromReadme,
   stripNxCloudMarkersFromReadme,
 } from './utils/template/update-readme';
 import { execAndWait } from './utils/child-process-utils';
@@ -49,12 +54,18 @@ import { confirmThirdPartyPreset } from './internal-utils/prompts';
 // State for SIGINT handler - only set after workspace is fully installed
 let workspaceDirectory: string | undefined;
 let cloudConnectUrl: string | undefined;
+let usingNxCloudCI = false;
 
 export function getInterruptedWorkspaceState(): {
   directory: string | undefined;
   connectUrl: string | undefined;
+  nxCloudCI: boolean;
 } {
-  return { directory: workspaceDirectory, connectUrl: cloudConnectUrl };
+  return {
+    directory: workspaceDirectory,
+    connectUrl: cloudConnectUrl,
+    nxCloudCI: usingNxCloudCI,
+  };
 }
 
 export async function createWorkspace<T extends CreateWorkspaceOptions>(
@@ -74,6 +85,11 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
     skipGitHubPush = false,
     verbose = false,
   } = options;
+
+  const nxCloudCI = nxCloud === 'nx-cloud';
+  usingNxCloudCI = nxCloudCI;
+  const deferOnboarding =
+    nxCloudCI && (options.interactive === false || isCI());
 
   if (cliName) {
     output.setCliName(cliName ?? 'NX');
@@ -128,7 +144,12 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
     }
 
     try {
-      await downloadTemplate(options.template, directory);
+      // Neither answer to the Nx Cloud CI prompt uses the starter's GitHub workflow.
+      await downloadTemplate(
+        options.template,
+        directory,
+        nxCloudCI || nxCloud === 'skip'
+      );
 
       // Remove npm lockfile from template since we'll generate the correct one
       const npmLockPath = join(directory, 'package-lock.json');
@@ -186,7 +207,7 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
     }
 
     // Connect to Nx Cloud for template flow
-    if (nxCloud !== 'skip' && !options.skipCloudConnect) {
+    if (!nxCloudCI && nxCloud !== 'skip' && !options.skipCloudConnect) {
       try {
         await connectToNxCloudForTemplate(
           directory,
@@ -263,9 +284,11 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
     setAnalyticsPreference(directory, options.analytics);
   }
 
-  // Generate CI for preset flow (not template)
-  // When nxCloud === 'yes' (from simplified prompt), use GitHub as the CI provider
-  if (nxCloud !== 'skip' && !isTemplate) {
+  // Both starters and presets need the pipeline in the initial commit.
+  if (nxCloudCI) {
+    await setupCI(directory, nxCloud, packageManager);
+    if (isTemplate) addNxCloudCIToReadme(directory);
+  } else if (nxCloud !== 'skip' && !isTemplate) {
     const ciProvider = nxCloud === 'yes' ? 'github' : nxCloud;
     await setupCI(directory, ciProvider, packageManager);
   }
@@ -278,13 +301,14 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
     delete process.env.NX_SKIP_FORMAT;
   }
 
-  const templateGetsNoConnectLink =
-    isTemplate && (!!nxCloudLoginRequired || nxCloud === 'skip');
-  if (templateGetsNoConnectLink) {
+  if (isTemplate && nxCloud === 'skip') {
+    removeNxCloudSetupFromReadme(directory);
+  } else if (isTemplate && nxCloudLoginRequired) {
     stripNxCloudMarkersFromReadme(directory);
   }
 
-  if (!skipFormatRequested && workspaceHasFormatter(directory)) {
+  const shouldFormat = !skipFormatRequested && workspaceHasFormatter(directory);
+  if (shouldFormat) {
     try {
       const pmc = getPackageManagerCommand(packageManager);
       // `--all` because git is not initialised yet, so there is nothing to diff
@@ -322,6 +346,7 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
 
   let pushedToVcs = VcsPushStatus.SkippedGit;
   let pushFailReason: string | undefined;
+  let existingRemote = false;
 
   if (!skipGit) {
     const aiMode = isAiAgent();
@@ -332,13 +357,16 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
     try {
       await initializeGitRepo(directory, { defaultBase, commit });
 
-      // Push to GitHub if commit was made, GitHub push is not skipped, and:
-      // - CI provider is GitHub (preset flow with CLI arg), OR
-      // - Nx Cloud enabled via simplified prompt (nxCloud === 'yes')
+      // A workspace scaffolded in place may already have its own remote.
+      existingRemote =
+        nxCloudCI && !deferOnboarding && (await hasGitRemote(directory));
       if (
         commit &&
         !skipGitHubPush &&
-        (nxCloud === 'github' || nxCloud === 'yes')
+        !deferOnboarding &&
+        (nxCloud === 'github' ||
+          nxCloud === 'yes' ||
+          (nxCloudCI && !existingRemote && existsSync(join(directory, '.git'))))
       ) {
         pushedToVcs = await pushToGitHub(directory, {
           skipGitHubPush,
@@ -377,12 +405,23 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
     }
   }
 
-  // Create onboarding URL AFTER git operations so getVcsRemoteInfo() can detect the repo
+  // Both onboarding paths need the remote created by the GitHub push.
   let connectUrl: string | undefined;
   let nxCloudInfo: string | undefined;
 
   let nxCloudError: string | undefined;
-  if (nxCloudLoginRequired) {
+  if (nxCloudCI) {
+    nxCloudInfo = await onboardNxCloudCI(
+      directory,
+      existingRemote
+        ? 'existing'
+        : pushedToVcs === VcsPushStatus.PushedToVcs
+          ? 'created'
+          : 'none',
+      defaultBase,
+      shouldFormat ? packageManager : undefined
+    );
+  } else if (nxCloudLoginRequired) {
     const workspacePath = relative(process.cwd(), directory);
     nxCloudInfo = getNxCloudLoginRequiredInfo(
       nxCloudLoginRequired,
@@ -436,7 +475,11 @@ export async function createWorkspace<T extends CreateWorkspaceOptions>(
     if (!options.skipCloudConnect) {
       openCloudSetupUrl({ connectUrl, workspaceDirectory: directory });
     }
-  } else if (isTemplate && nxCloud === 'skip') {
+  } else if (
+    isTemplate &&
+    (!options.interactive || rawArgs?.nxCloud !== undefined)
+  ) {
+    // Don't follow an interactive No with another invitation to connect.
     nxCloudInfo = getSkippedNxCloudInfo();
   }
 
