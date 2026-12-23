@@ -2216,10 +2216,6 @@ export declare const enum SupportedEditor {
 }
 
 /**
- * A free function, not a method: batches write these logs whichever
- * cache implementation is active, so the sweep must not be reachable only
- * through the DB-backed one.
- *
  * Deletes batch logs by age, then oldest-first while the directory is over
  * budget.
  *

@@ -874,6 +874,32 @@ impl TaskHasher {
     where
         F: Fn(&str) -> &'a HashMap<String, String> + Sync,
     {
+        // Runtime inputs start processes, which only the JS thread can on WASM.
+        #[cfg(target_arch = "wasm32")]
+        return crate::native::utils::serve_commands_while(|| {
+            self.hash_plans_in_pool(
+                hash_plans,
+                cwd,
+                collect_task_inputs,
+                run_stage,
+                &resolve_env,
+            )
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        self.hash_plans_in_pool(hash_plans, cwd, collect_task_inputs, run_stage, resolve_env)
+    }
+
+    fn hash_plans_in_pool<'a, F>(
+        &self,
+        hash_plans: &HashPlans,
+        cwd: String,
+        collect_task_inputs: Option<bool>,
+        run_stage: RunStage,
+        resolve_env: F,
+    ) -> anyhow::Result<SettledHashes>
+    where
+        F: Fn(&str) -> &'a HashMap<String, String> + Sync,
+    {
         // Per-invocation: these read live disk/exec state (task outputs, shell commands,
         // json file contents) that can change mid-run, so they must not persist.
         let runtime_cache: DashMap<String, String> = DashMap::new();

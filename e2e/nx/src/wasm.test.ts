@@ -2,14 +2,26 @@ import { workspaceRoot } from '@nx/devkit';
 import {
   checkFilesExist,
   cleanupProject,
+  listFiles,
   newProject,
   readFile,
   removeFile,
   runCLI,
+  runCommandUntil,
   tmpProjPath,
   updateFile,
 } from '@nx/e2e-utils';
-import { copyFileSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -70,6 +82,95 @@ writeFileSync('dist/' + project + '/out.txt', project);`
     runOnWasm('run-many -t build --projects=a,b');
     expect(runs()).toEqual(['a', 'b']);
     checkFilesExist('dist/a/out.txt', 'dist/b/out.txt');
+  });
+
+  it('should hash runtime inputs', () => {
+    updateFile(
+      'tools/runtime.js',
+      `process.stdout.write(require('fs').readFileSync('runtime.txt', 'utf8'));`
+    );
+    updateFile(
+      'tools/count-run.js',
+      `require('fs').appendFileSync('runtime-runs.log', 'run\\n');`
+    );
+    updateFile(
+      'libs/runtime/project.json',
+      JSON.stringify({
+        name: 'runtime',
+        targets: {
+          build: {
+            command: 'node tools/count-run.js',
+            cache: true,
+            inputs: [{ runtime: 'node tools/runtime.js' }],
+          },
+        },
+      })
+    );
+    const runtimeRuns = () =>
+      readFile('runtime-runs.log').split('\n').filter(Boolean).length;
+
+    updateFile('runtime.txt', 'one');
+    runOnWasm('build runtime');
+    runOnWasm('build runtime');
+    expect(runtimeRuns()).toBe(1);
+
+    updateFile('runtime.txt', 'two');
+    runOnWasm('build runtime');
+    expect(runtimeRuns()).toBe(2);
+  });
+
+  describe('with a database lock in the way', () => {
+    let lock: string;
+
+    beforeAll(() => {
+      const db = listFiles('.nx/workspace-data').find((file) =>
+        /-wasm-v\d+\.db$/.test(file)
+      );
+      expect(db).toBeDefined();
+      // SQLite's WASI build locks with a directory, which outlives a killed process.
+      lock = tmpProjPath(`.nx/workspace-data/${db}.lock`);
+    });
+
+    it('should remove it at once when the process that took it has exited', () => {
+      const exited = spawnSync(process.execPath, ['-e', '']).pid;
+      mkdirSync(lock);
+      writeFileSync(join(lock, `${exited}`), '');
+
+      runOnWasm('run-many -t build --projects=a,b');
+      expect(existsSync(lock)).toBe(false);
+    });
+
+    it('should wait for it while the process that took it runs', async () => {
+      const owner = spawn(process.execPath, [
+        '-e',
+        'setInterval(() => {}, 1000)',
+      ]);
+      mkdirSync(lock);
+      writeFileSync(join(lock, `${owner.pid}`), '');
+      try {
+        const run = await runCommandUntil(
+          'run-many -t build --projects=a,b',
+          (output) => output.includes('Database busy'),
+          {
+            env: {
+              NX_DAEMON: 'false',
+              NAPI_RS_FORCE_WASI: 'error',
+              NX_NATIVE_LOGGING: 'nx::native::db=trace',
+            },
+            timeout: 120_000,
+          }
+        );
+        const exitCode = new Promise((resolve) => run.on('close', resolve));
+        expect(existsSync(lock)).toBe(true);
+
+        const elevenMinutesAgo = new Date(Date.now() - 11 * 60_000);
+        utimesSync(lock, elevenMinutesAgo, elevenMinutesAgo);
+        expect(await exitCode).toBe(0);
+        expect(existsSync(lock)).toBe(false);
+      } finally {
+        owner.kill();
+      }
+    });
   });
 
   it('should release a task waiting on a ready signal', () => {
