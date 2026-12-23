@@ -22,6 +22,7 @@
 #include <stdatomic.h>
 #include <stdint.h>
 #include <sys/attr.h>
+#include <sys/mman.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,6 +52,51 @@ static const char *g_sip_dir;
 // ---------------------------------------------------------------------------------------
 // Event log
 
+// The log starts with `!calls: <8 digits>`, which the worker rewrites once a call's `!begin`
+// is in the log. NULL when the log has no such line, and then every event is logged.
+static const char CALLS_LABEL[] = "!calls: ";
+#define CALLS_LABEL_LEN (sizeof CALLS_LABEL - 1)
+static const _Atomic uint64_t *g_calls;
+
+// Hashes of the lines this process logged. The host credits a line to the calls open when it
+// was written, so a line is skipped only while the call count it was logged under stands.
+#define SEEN_SLOTS (1 << 15)
+#define SEEN_PROBES 8
+static _Atomic uint64_t g_seen[SEEN_SLOTS];
+
+static void map_calls(void) {
+  char label[CALLS_LABEL_LEN];
+  struct stat st;
+  if (fstat(g_log, &st) != 0 || st.st_size < 16) return;
+  if (pread(g_log, label, sizeof label, 0) != sizeof label || memcmp(label, CALLS_LABEL, sizeof label) != 0) return;
+  void *page = mmap(NULL, 16, PROT_READ, MAP_SHARED, g_log, 0);
+  if (page != MAP_FAILED) g_calls = (const _Atomic uint64_t *)page + 1;
+}
+
+// Appends a complete line unless this process already logged it during the current call. The
+// line is remembered only once written, so racing threads can repeat it but not lose it.
+static void write_once(const char *line, size_t n) {
+  if (!g_calls) {
+    write(g_log, line, n);
+    return;
+  }
+  uint64_t key = 0xcbf29ce484222325u ^ atomic_load_explicit(g_calls, memory_order_relaxed);
+  for (size_t i = 0; i < n; i++) key = (key ^ (uint8_t)line[i]) * 0x100000001b3u;
+  key ^= key >> 32;
+  if (!key) key = 1;
+  _Atomic uint64_t *slot = &g_seen[key % SEEN_SLOTS];
+  for (size_t i = 0; i < SEEN_PROBES; i++) {
+    _Atomic uint64_t *at = &g_seen[(key + i) % SEEN_SLOTS];
+    uint64_t seen = atomic_load_explicit(at, memory_order_relaxed);
+    if (seen == key) return;
+    if (!seen) {
+      slot = at;
+      break;
+    }
+  }
+  if (write(g_log, line, n) == (ssize_t)n) atomic_store_explicit(slot, key, memory_order_relaxed);
+}
+
 static const char UNRECORDABLE[] = "!untraced a path the log cannot hold\n";
 
 // Nx removes the log when the worker exits. A process that outlives it, such as a build
@@ -75,9 +121,9 @@ static void write_line(const char *prefix, const char *path) {
   char buf[PATH_MAX * 2 + 32];
   int n = snprintf(buf, sizeof buf, "%s%s\n", prefix, path);
   if (n <= 0 || (size_t)n >= sizeof buf || strpbrk(path, "\r\n"))
-    write(g_log, UNRECORDABLE, sizeof UNRECORDABLE - 1);
+    write_once(UNRECORDABLE, sizeof UNRECORDABLE - 1);
   else
-    write(g_log, buf, (size_t)n);
+    write_once(buf, (size_t)n);
 }
 
 static void record_as(const char *prefix, int dirfd, const char *path) {
@@ -95,7 +141,7 @@ static void record_as(const char *prefix, int dirfd, const char *path) {
     if (n > 0 && (size_t)n < sizeof full)
       write_line(prefix, full);
     else
-      write(g_log, UNRECORDABLE, sizeof UNRECORDABLE - 1);
+      write_once(UNRECORDABLE, sizeof UNRECORDABLE - 1);
   }
   errno = saved;
 }
@@ -124,7 +170,7 @@ static void record_listing(int fd) {
   if (fcntl(fd, F_GETPATH, dir) == 0)
     write_line("!list ", dir);
   else
-    write(g_log, UNRECORDABLE, sizeof UNRECORDABLE - 1);
+    write_once(UNRECORDABLE, sizeof UNRECORDABLE - 1);
   errno = saved;
 }
 
@@ -686,7 +732,7 @@ __attribute__((constructor)) static void init(void) {
   }
   const char *out = getenv("FSTRACE_OUT");
   if (out) {
-    int fd = open(out, O_WRONLY | O_APPEND | O_CLOEXEC);
+    int fd = open(out, O_RDWR | O_APPEND | O_CLOEXEC);
     if (fd >= 0) {
       int high = fcntl(fd, F_DUPFD_CLOEXEC, 1000);
       if (high >= 0) {
@@ -694,6 +740,7 @@ __attribute__((constructor)) static void init(void) {
         fd = high;
       }
       g_log = fd;
+      map_calls();
     }
   }
   g_sip_dir = validated_sip_dir(getenv("FSTRACE_SIP_DIR"));
