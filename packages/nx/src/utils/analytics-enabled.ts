@@ -8,5 +8,8 @@ import type { NxJsonConfiguration } from '../config/nx-json';
 export function isAnalyticsEnabled(
   nxJson: NxJsonConfiguration | null
 ): boolean {
+  if (process.env.DO_NOT_TRACK === '1') {
+    return false;
+  }
   return nxJson?.analytics === true;
 }

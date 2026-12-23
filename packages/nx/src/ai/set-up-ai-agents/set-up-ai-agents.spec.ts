@@ -42,6 +42,7 @@ function connectToNxCloud(tree: Tree) {
 describe('setup-ai-agents generator', () => {
   let tree: Tree;
   let getInstalledNxVersionSpy: MockInstance;
+  let originalDoNotTrack: string | undefined;
 
   beforeEach(() => {
     // No formatter: these assertions compare against the exact string the
@@ -49,6 +50,8 @@ describe('setup-ai-agents generator', () => {
     tree = createTreeWithEmptyWorkspace({ formatter: 'none' });
     // Use local implementation instead of fetching from latest
     process.env.NX_AI_FILES_USE_LOCAL = 'true';
+    originalDoNotTrack = process.env.DO_NOT_TRACK;
+    delete process.env.DO_NOT_TRACK;
 
     // Mock getInstalledNxVersion to return Nx 22+ by default
     // This ensures existing tests pass by defaulting to the new format
@@ -59,6 +62,11 @@ describe('setup-ai-agents generator', () => {
 
   afterEach(() => {
     delete process.env.NX_AI_FILES_USE_LOCAL;
+    if (originalDoNotTrack === undefined) {
+      delete process.env.DO_NOT_TRACK;
+    } else {
+      process.env.DO_NOT_TRACK = originalDoNotTrack;
+    }
     if (getInstalledNxVersionSpy) {
       getInstalledNxVersionSpy.mockRestore();
     }
