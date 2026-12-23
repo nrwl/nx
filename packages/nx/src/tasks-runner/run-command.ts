@@ -671,6 +671,10 @@ export async function runCommand(
   const status = await handleErrors(
     process.env.NX_VERBOSE_LOGGING === 'true',
     async () => {
+      if (nativeOrchestratorEnabled()) {
+        // This early, the up-front hashing finds it built
+        prepareProjectGraphForRust(currentProjectGraph);
+      }
       const id = hashArray([...process.argv, Date.now().toString()]);
       await runPreTasksExecution({
         id,
@@ -1202,7 +1206,7 @@ export async function invokeTasksRunner({
   );
 
   if (nativeOrchestratorEnabled()) {
-    // Built while the tasks hash, for the native orchestrator
+    // For a graph `runCommand` did not start on, as when a sync generator replaced it
     prepareProjectGraphForRust(projectGraph);
   }
 
