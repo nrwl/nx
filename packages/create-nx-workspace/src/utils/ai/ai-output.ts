@@ -352,8 +352,12 @@ export function buildSuccessResult(options: {
       beforePush:
         "Get the user's approval before creating a GitHub repository or pushing anything. Once approved, push the workspace including .nx/pipelines/ci.yaml.",
       afterPush: 'npx nx-cloud onboard --json --skip-ci-optimization',
-      nextSteps:
-        'Follow nextCommand if input is needed. When status is "connected", review and commit the nxCloudId change in nx.json, push it to the approved branch and watch the first pipeline at progressUrl.',
+      nextSteps: [
+        'If actionRequired is "github_app_install", print the installation URL from verificationUri in chat. Do not open a browser or install the app yourself.',
+        'Ask the user to grant the Nx Cloud GitHub App access to the repository. Wait for their confirmation before running nextCommand.',
+        'For other input requests, follow the onboarding instructions.',
+        'When status is "connected", review and commit the nxCloudId change in nx.json, push it to the approved branch and watch the first pipeline at progressUrl.',
+      ].join(' '),
     };
   }
 

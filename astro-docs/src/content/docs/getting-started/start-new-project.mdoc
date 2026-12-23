@@ -14,6 +14,7 @@ Help me create a new Nx workspace.
 2. Wait for my answer. From the parent directory, run `npx create-nx-workspace@latest <name> --template=<template> --ci=<choice>` yourself. Use `nx-cloud` for yes or `skip` for no.
 3. `cd` into the new directory. Run `npx nx run-many -t build` to confirm the workspace works, then `npx nx graph` to show me the project graph.
 4. If I chose Nx Cloud CI, follow the CLI's `cloudCi` instructions. Ask for my approval before creating a repository or pushing any commits.
+5. If the Nx Cloud GitHub App needs access, print the installation URL (`verificationUri`) in chat. Don't open a browser or install the app yourself. Wait for me to confirm access before you continue.
 
 Do not add plugins or projects I did not ask for. Summarize what was generated before moving on.
 

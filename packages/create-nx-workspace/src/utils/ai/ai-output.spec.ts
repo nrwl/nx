@@ -96,6 +96,20 @@ describe('success output', () => {
     expect(result.userNextSteps).toBeUndefined();
   });
 
+  it('leaves GitHub App installation to the user and waits for confirmation', () => {
+    const result = buildSuccessResult({ ...options, nxCloudCI: true });
+    const instructions = result.cloudCi?.nextSteps;
+    expect(instructions).toMatch(
+      /github_app_install.*print .*verificationUri in chat/
+    );
+    expect(instructions).toContain(
+      'Do not open a browser or install the app yourself'
+    );
+    expect(instructions).toContain(
+      'Wait for their confirmation before running nextCommand'
+    );
+  });
+
   it('omits next steps and the display block without a Cloud connect URL', () => {
     const write = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
     const result = buildSuccessResult(options);
