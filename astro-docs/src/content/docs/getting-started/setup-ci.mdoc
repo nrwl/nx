@@ -8,36 +8,29 @@ filter: 'type:Guides'
 ---
 
 {% llm_copy_prompt title="Let an AI agent set it up for you" %}
-Help me set up CI for my Nx workspace on Nx Cloud CI.
+Set up Nx Cloud CI for my workspace.
 
-Before touching anything, verify the workspace state:
+Check for `nx.json` and a local Nx installation.
+Ask me before running `npx nx@latest init` if Nx is missing.
+Check `git remote -v` for a github.com remote.
+If none exists, stop.
+Point me to https://nx.dev/docs/kb/bring-your-own-ci.
+If the GitHub repository is empty, ask my permission to push the default branch first.
 
-**A. Is Nx installed?**
+Check `.nx/pipelines/`, `.nx/ci-config.yaml`, and existing CI workflows.
+Ask before changing an existing Nx Cloud CI setup.
+Tell me which other workflows would run alongside it.
 
-- Check for `nx.json` and `nx` in `package.json` devDeps.
-- Confirm `node_modules` exists. If not, install deps using the package manager that matches my lockfile (`pnpm install`, `npm install`, or `yarn`).
-- If `nx.json` is missing entirely, ask me before running `npx nx@latest init`.
+Run `npx nx-cloud onboard --json` from the workspace root.
+Read the last JSON line after each command.
+Follow `message` and `hint`, show me any links and codes, and ask me for any decisions or approvals.
+Run `nextCommand` as directed, using my answers.
+If a step fails or repeats, tell me what's blocking it instead of retrying blindly.
 
-**B. Where is the repository hosted?**
-
-- Check `git remote -v`. Nx Cloud CI needs a github.com repository. If it's anywhere else, stop and point me to /docs/kb/bring-your-own-ci.
-
-**C. Is there an existing CI setup?**
-
-- If `.nx/pipelines/ci.yaml` has `on` and `jobs`, Nx Cloud CI is already set up. Confirm with me before changing anything.
-- If `.nx/ci-config.yaml` exists, tell me it's deprecated and point me to /docs/kb/migrate-from-ci-config.
-- If there's a provider workflow (for example `.github/workflows/*.yml`), tell me Nx Cloud CI runs alongside it until I remove it, and point me to /docs/kb/migrate-from-github-actions to convert it.
-
-Then set up Nx Cloud CI:
-
-1. Point me to https://cloud.nx.app/get-started?plan=nx-cloud-ci to sign in and pick Nx Cloud CI. Stop until I confirm.
-2. Run `npx nx-cloud onboard connect-workspace` and parse the JSON. If the response includes an `actionRequired` payload (typically GitHub authorization), surface the message and any URLs to me and stop. Do not retry blindly.
-3. Confirm `nxCloudId` is written to `nx.json`. If it is not, surface the JSON error to me instead of retrying.
-4. Create `.nx/pipelines/ci.yaml` from the complete example on {pageUrl}. Replace `lint test build` with the targets my workspace has.
-
-Stage the generated or edited files but do not commit on my behalf. For deeper coverage link to {pageUrl} and to [/docs/features/ci-features](/docs/features/ci-features).
-
-Page: {pageUrl}
+Follow the final `message` to set up CI with the `ci-optimization` skill.
+Read it at `ciSetup.skillUrl` if provided.
+Work on a branch and open a pull request, or update the setup pull request if one already exists.
+Watch the pipeline until it passes and leave merging to me.
 {% /llm_copy_prompt %}
 
 Run your whole pipeline on Nx Cloud CI from one file in your repository.
