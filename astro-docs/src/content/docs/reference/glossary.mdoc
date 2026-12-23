@@ -269,7 +269,7 @@ A task is avoided when it was skipped or was a cache hit. All cacheable tasks ar
 - Cached time covers [cache hits](#cache-hit): tasks whose result was replayed from the [cache](#cache).
 - Executed time is how long the cacheable tasks that missed the cache took to run.
 
-Skipped and cached tasks did not run, so each counts for how long that task last took to run in CI. A task that has not run yet has no duration and is left out. Nx Cloud shows no number when too few of a workspace's tasks have one.
+Skipped and cached tasks did not run, so each counts for how long that task last took to run in CI. A task that has not run yet has no duration and is left out, so the number can read lower than the true one.
 
 For example, a pipeline has 80 cacheable tasks:
 
