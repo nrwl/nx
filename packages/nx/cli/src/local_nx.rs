@@ -1,11 +1,11 @@
-//! Finds the nx install that serves the workspace around the cwd. Same rules as
-//! `src/utils/workspace-root.ts` and `src/utils/installation-directory.ts`, but
-//! Yarn PnP installs are reported as unsupported.
+//! Finds the nx install that serves a workspace. Same rules as
+//! `src/utils/installation-directory.ts`, but Yarn PnP installs are reported as
+//! unsupported.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use nx_core::utils::owned_dir::is_trusted_ancestor_entry;
+use nx_core::utils::workspace_root::{UNTRUSTED_REASON, UseAnyway, WorkspaceRoot};
 
 /// Yarn 3 and later, then Yarn 1 and 2.
 const PNP_MANIFESTS: [&str; 2] = [".pnp.cjs", ".pnp.js"];
@@ -15,7 +15,6 @@ const NX_BINS: [&str; 2] = ["nx/dist/bin/nx.js", "nx/bin/nx.js"];
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Missing {
-    Workspace { refused: Vec<PathBuf> },
     Nx { root: PathBuf },
     PnpSupport { root: PathBuf },
     TrustedNx { entry: PathBuf, root: PathBuf },
@@ -23,19 +22,7 @@ pub enum Missing {
 
 impl fmt::Display for Missing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const REASON: &str =
-            "is in a world-writable directory and may have been placed there by another user";
         match self {
-            Missing::Workspace { refused } => {
-                write!(f, "The current directory isn't part of an Nx workspace.")?;
-                for entry in refused {
-                    write!(f, "\nIgnored {} because it {REASON}.", entry.display())?;
-                    if let Some(dir) = entry.parent() {
-                        write!(f, " {}", UseAnyway(dir))?;
-                    }
-                }
-                Ok(())
-            }
             Missing::Nx { root } => write!(
                 f,
                 "Could not find Nx modules at \"{}\". Have you installed the workspace's dependencies?",
@@ -49,7 +36,7 @@ impl fmt::Display for Missing {
             Missing::TrustedNx { entry, root } => {
                 write!(
                     f,
-                    "Refusing to run the installed nx because {} {REASON}. ",
+                    "Refusing to run the installed nx because {} {UNTRUSTED_REASON}. ",
                     entry.display()
                 )?;
                 if entry.starts_with(root) {
@@ -62,32 +49,15 @@ impl fmt::Display for Missing {
     }
 }
 
-struct UseAnyway<'a>(&'a Path);
-
-impl fmt::Display for UseAnyway<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "Set NX_WORKSPACE_ROOT_PATH={} to use it anyway.",
-            self.0.display()
-        )
-    }
-}
-
-/// The JS CLI to run from `cwd`. `explicit_root` is `NX_WORKSPACE_ROOT_PATH`.
-pub fn find(cwd: &Path, explicit_root: Option<&Path>) -> Result<PathBuf, Missing> {
-    let root = match explicit_root {
-        Some(root) => root.to_path_buf(),
-        None => find_workspace_root(cwd)?,
-    };
-
-    let dot_nx = root.join(".nx");
+/// The JS CLI of the workspace at `root`.
+pub fn find(root: &WorkspaceRoot) -> Result<PathBuf, Missing> {
+    let dot_nx = root.path.join(".nx");
     let installation = dot_nx.join("installation");
     let mut refusal = None;
     if installation.exists() {
-        match resolve_bin(&installation, &root, explicit_root) {
+        match resolve_bin(&installation, root) {
             Ok(bin) if bin.starts_with(&installation) => {
-                return wrapper_or(bin, &dot_nx, &root, explicit_root);
+                return wrapper_or(bin, &dot_nx, root);
             }
             Ok(bin) => return Ok(bin),
             Err(Missing::TrustedNx { entry, root }) => {
@@ -97,7 +67,7 @@ pub fn find(cwd: &Path, explicit_root: Option<&Path>) -> Result<PathBuf, Missing
         }
     }
 
-    resolve_bin(&root, &root, explicit_root).map_err(|missing| match missing {
+    resolve_bin(&root.path, root).map_err(|missing| match missing {
         Missing::Nx { root } => refusal.unwrap_or_else(|| {
             if PNP_MANIFESTS.iter().any(|name| root.join(name).is_file()) {
                 Missing::PnpSupport { root }
@@ -110,55 +80,22 @@ pub fn find(cwd: &Path, explicit_root: Option<&Path>) -> Result<PathBuf, Missing
 }
 
 /// `.nx/nxw.js` updates `.nx/installation` to match nx.json, then runs its nx.
-fn wrapper_or(
-    bin: PathBuf,
-    dot_nx: &Path,
-    root: &Path,
-    explicit_root: Option<&Path>,
-) -> Result<PathBuf, Missing> {
+fn wrapper_or(bin: PathBuf, dot_nx: &Path, root: &WorkspaceRoot) -> Result<PathBuf, Missing> {
     let wrapper = dot_nx.join("nxw.js");
     if !wrapper.is_file() {
         return Ok(bin);
     }
-    match untrusted_entry(&wrapper, root, explicit_root) {
+    match root.untrusted_entry(&wrapper) {
         None => Ok(wrapper),
         Some(entry) => Err(Missing::TrustedNx {
             entry,
-            root: root.to_path_buf(),
+            root: root.path.clone(),
         }),
     }
 }
 
-fn find_workspace_root(cwd: &Path) -> Result<PathBuf, Missing> {
-    let mut candidate = None;
-    let mut refused = Vec::new();
-
-    for dir in cwd.ancestors().filter(|dir| dir.parent().is_some()) {
-        for marker in ["nx.json", "nx", "nx.bat"] {
-            if !dir.join(marker).is_file() {
-                continue;
-            }
-            if is_trusted_ancestor_entry(dir, marker.as_ref()) {
-                return Ok(dir.to_path_buf());
-            }
-            refused.push(dir.join(marker));
-        }
-
-        // A project can have nx in its own node_modules, so the outermost wins.
-        let node_modules = dir.join("node_modules");
-        if node_modules.join("nx").join("package.json").is_file() {
-            match untrusted_entry(&node_modules, dir, None) {
-                None => candidate = Some(dir.to_path_buf()),
-                Some(entry) => refused.push(entry),
-            }
-        }
-    }
-
-    candidate.ok_or(Missing::Workspace { refused })
-}
-
 /// Searches the `node_modules` directories Node would from `dir`.
-fn resolve_bin(dir: &Path, root: &Path, explicit_root: Option<&Path>) -> Result<PathBuf, Missing> {
+fn resolve_bin(dir: &Path, root: &WorkspaceRoot) -> Result<PathBuf, Missing> {
     for ancestor in dir.ancestors() {
         if ancestor.ends_with("node_modules") {
             continue;
@@ -171,37 +108,17 @@ fn resolve_bin(dir: &Path, root: &Path, explicit_root: Option<&Path>) -> Result<
         else {
             continue;
         };
-        return match untrusted_entry(&node_modules, root, explicit_root) {
+        return match root.untrusted_entry(&node_modules) {
             None => Ok(bin),
             Some(entry) => Err(Missing::TrustedNx {
                 entry,
-                root: root.to_path_buf(),
+                root: root.path.clone(),
             }),
         };
     }
     Err(Missing::Nx {
-        root: root.to_path_buf(),
+        root: root.path.clone(),
     })
-}
-
-/// The first entry from `path` up to `root` that another user could have placed.
-/// Only `path` is judged when it sits above `root`. `explicit_root` vouches for
-/// everything inside it.
-fn untrusted_entry(path: &Path, root: &Path, explicit_root: Option<&Path>) -> Option<PathBuf> {
-    let mut entry = path;
-    loop {
-        let (Some(dir), Some(name)) = (entry.parent(), entry.file_name()) else {
-            return Some(entry.to_path_buf());
-        };
-        let vouched_for = explicit_root.is_some_and(|explicit| dir.starts_with(explicit));
-        if !vouched_for && !is_trusted_ancestor_entry(dir, name) {
-            return Some(entry.to_path_buf());
-        }
-        entry = dir;
-        if root.starts_with(entry) {
-            return None;
-        }
-    }
 }
 
 #[cfg(test)]
@@ -222,6 +139,10 @@ mod tests {
         write(dir, "node_modules/nx/dist/bin/nx.js")
     }
 
+    fn find_from(cwd: &Path, explicit_root: Option<&Path>) -> Result<PathBuf, Missing> {
+        find(&WorkspaceRoot::find(cwd, explicit_root.map(Path::to_path_buf)).unwrap())
+    }
+
     #[test]
     fn finds_the_root_install_from_a_nested_directory() {
         let temp = TempDir::new().unwrap();
@@ -230,7 +151,7 @@ mod tests {
         let bin = install_nx(ws);
         fs::create_dir_all(ws.join("libs/a")).unwrap();
 
-        assert_eq!(find(&ws.join("libs/a"), None), Ok(bin));
+        assert_eq!(find_from(&ws.join("libs/a"), None), Ok(bin));
     }
 
     #[test]
@@ -241,7 +162,7 @@ mod tests {
         install_nx(ws);
         let bin = install_nx(&ws.join(".nx/installation"));
 
-        assert_eq!(find(ws, None), Ok(bin));
+        assert_eq!(find_from(ws, None), Ok(bin));
     }
 
     #[test]
@@ -252,10 +173,10 @@ mod tests {
         let wrapper = write(ws, ".nx/nxw.js");
         let root_bin = install_nx(ws);
         fs::create_dir_all(ws.join(".nx/installation")).unwrap();
-        assert_eq!(find(ws, None), Ok(root_bin));
+        assert_eq!(find_from(ws, None), Ok(root_bin));
 
         install_nx(&ws.join(".nx/installation"));
-        assert_eq!(find(ws, None), Ok(wrapper));
+        assert_eq!(find_from(ws, None), Ok(wrapper));
     }
 
     #[test]
@@ -266,7 +187,7 @@ mod tests {
             write(ws, "nx.json");
             write(ws, manifest);
 
-            let missing = find(ws, None).unwrap_err();
+            let missing = find_from(ws, None).unwrap_err();
             assert_eq!(
                 missing,
                 Missing::PnpSupport {
@@ -285,7 +206,7 @@ mod tests {
         fs::create_dir_all(ws.join(".nx/installation")).unwrap();
         let bin = install_nx(ws);
 
-        assert_eq!(find(ws, None), Ok(bin));
+        assert_eq!(find_from(ws, None), Ok(bin));
     }
 
     #[test]
@@ -295,28 +216,7 @@ mod tests {
         write(ws, "nx.json");
         let bin = write(ws, "node_modules/nx/bin/nx.js");
 
-        assert_eq!(find(ws, None), Ok(bin));
-    }
-
-    #[test]
-    fn a_project_with_its_own_nx_is_not_the_workspace() {
-        let temp = TempDir::new().unwrap();
-        let ws = temp.path();
-        let bin = install_nx(ws);
-        install_nx(&ws.join("packages/a"));
-
-        assert_eq!(find(&ws.join("packages/a"), None), Ok(bin));
-    }
-
-    #[test]
-    fn the_explicit_root_wins_over_the_cwd() {
-        let temp = TempDir::new().unwrap();
-        let (cwd, other) = (temp.path().join("cwd"), temp.path().join("other"));
-        write(&cwd, "nx.json");
-        install_nx(&cwd);
-        let bin = install_nx(&other);
-
-        assert_eq!(find(&cwd, Some(&other)), Ok(bin));
+        assert_eq!(find_from(ws, None), Ok(bin));
     }
 
     #[test]
@@ -326,7 +226,7 @@ mod tests {
         write(ws, "nx.json");
 
         assert_eq!(
-            find(ws, None),
+            find_from(ws, None),
             Err(Missing::Nx {
                 root: ws.to_path_buf()
             })
@@ -341,25 +241,6 @@ mod tests {
 
         fn chmod(dir: &Path, mode: u32) {
             fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
-        }
-
-        #[test]
-        fn ignores_a_workspace_marker_it_cannot_trust() {
-            let temp = TempDir::new().unwrap();
-            let shared = temp.path().join("shared");
-            let source = write(temp.path(), "source.json");
-            let cwd = shared.join("cwd");
-            fs::create_dir_all(&cwd).unwrap();
-            fs::hard_link(source, shared.join("nx.json")).unwrap();
-            chmod(&shared, 0o755);
-            assert_eq!(find_workspace_root(&cwd), Ok(shared.clone()));
-
-            chmod(&shared, 0o1777);
-
-            let Err(Missing::Workspace { refused }) = find_workspace_root(&cwd) else {
-                panic!("the marker was trusted");
-            };
-            assert_eq!(refused, [shared.join("nx.json")]);
         }
 
         /// Puts `.nx/installation` behind a link that cannot be trusted.
@@ -383,7 +264,7 @@ mod tests {
             let temp = TempDir::new().unwrap();
             let (ws, installation) = untrusted_installation(&temp);
 
-            let missing = find(&ws, None).unwrap_err();
+            let missing = find_from(&ws, None).unwrap_err();
             assert_eq!(
                 missing,
                 Missing::TrustedNx {
@@ -396,7 +277,7 @@ mod tests {
             assert!(message.contains(&format!("NX_WORKSPACE_ROOT_PATH={} ", ws.display())));
 
             assert_eq!(
-                find(&ws, Some(&ws)),
+                find_from(&ws, Some(&ws)),
                 Ok(installation.join("node_modules/nx/dist/bin/nx.js"))
             );
         }
@@ -407,7 +288,7 @@ mod tests {
             let (ws, _) = untrusted_installation(&temp);
             let bin = install_nx(&ws);
 
-            assert_eq!(find(&ws, None), Ok(bin));
+            assert_eq!(find_from(&ws, None), Ok(bin));
         }
 
         #[test]
@@ -421,7 +302,7 @@ mod tests {
             chmod(&ws.join(".nx"), 0o777);
 
             assert_eq!(
-                find(&ws, None),
+                find_from(&ws, None),
                 Err(Missing::TrustedNx {
                     entry: wrapper,
                     root: ws
@@ -437,7 +318,7 @@ mod tests {
             let bin = install_nx(&shared);
             chmod(&shared, 0o1777);
 
-            assert_eq!(find(&shared, None), Ok(bin));
+            assert_eq!(find_from(&shared, None), Ok(bin));
         }
     }
 }

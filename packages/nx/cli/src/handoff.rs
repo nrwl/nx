@@ -1,21 +1,19 @@
 use std::ffi::OsString;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
+
+use nx_core::utils::workspace_root::workspace_root;
 
 use crate::local_nx;
 
 /// Runs the workspace's JS CLI with `args`. Returns only when it did not start.
 pub fn run(args: Vec<OsString>) -> String {
-    let cwd = match std::env::current_dir() {
-        Ok(cwd) => cwd,
-        Err(e) => return format!("Could not read the current directory: {e}"),
+    let root = match workspace_root() {
+        Ok(root) => root,
+        Err(missing) => return missing.to_string(),
     };
-    let explicit_root = std::env::var_os("NX_WORKSPACE_ROOT_PATH")
-        .filter(|root| !root.is_empty())
-        .map(PathBuf::from);
-
-    let bin = match local_nx::find(&cwd, explicit_root.as_deref()) {
+    let bin = match local_nx::find(root) {
         Ok(bin) => bin,
         Err(missing) => return missing.to_string(),
     };
