@@ -1,15 +1,17 @@
 //! Names the owner of SQLite's WASI lock. SQLite's `unix-dotfile` VFS locks a
 //! database by creating `<db>.lock`, a directory that outlives a killed process.
 //! This VFS wraps it to keep an empty file named by this process's pid inside
-//! while the lock is held.
+//! while the lock is held. It also gives SQLite its random bytes.
 
 use crate::native::utils::process_id;
+use rand::TryRngCore;
+use rand::rngs::OsRng;
 use rusqlite::ffi;
-use std::ffi::{CStr, OsString, c_int};
+use std::ffi::{CStr, OsString, c_char, c_int};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::{fs, mem, ptr};
+use std::{fs, mem, ptr, slice};
 
 pub(super) const VFS_NAME: &CStr = c"nx-unix-dotfile";
 
@@ -78,6 +80,7 @@ pub(super) fn register(as_default: bool) -> bool {
             pNext: ptr::null_mut(),
             zName: VFS_NAME.as_ptr(),
             xOpen: Some(open),
+            xRandomness: Some(randomness),
             ..*vfs
         }));
         ffi::sqlite3_vfs_register(wrapper, as_default.into()) == ffi::SQLITE_OK
@@ -191,6 +194,26 @@ unsafe extern "C" fn close(file: *mut ffi::sqlite3_file) -> c_int {
     }
 }
 
+/// Not from `/dev/urandom` like the dot-file VFS: WebContainers' WASI throws on
+/// reading it, which unwinds through SQLite and leaves its locks held.
+unsafe extern "C" fn randomness(
+    _vfs: *mut ffi::sqlite3_vfs,
+    len: c_int,
+    out: *mut c_char,
+) -> c_int {
+    let bytes = unsafe { slice::from_raw_parts_mut(out.cast::<u8>(), len.max(0) as usize) };
+    if OsRng.try_fill_bytes(bytes).is_ok() {
+        return len;
+    }
+    let Some(dotfile) = DOTFILE.get() else {
+        return 0;
+    };
+    match unsafe { (*dotfile.vfs).xRandomness } {
+        Some(fill) => unsafe { fill(dotfile.vfs, len, out) },
+        None => 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,6 +230,23 @@ mod tests {
     fn connect(db: &Path) -> Connection {
         assert!(register(false));
         Connection::open_with_flags_and_vfs(db, OpenFlags::default(), VFS_NAME).unwrap()
+    }
+
+    #[test]
+    fn gives_sqlite_its_random_bytes() {
+        assert!(register(false));
+        let vfs = unsafe { &*ffi::sqlite3_vfs_find(VFS_NAME.as_ptr()) };
+        assert_eq!(
+            vfs.xRandomness.map(|fill| fill as usize),
+            Some(randomness as usize)
+        );
+
+        let mut bytes = [0 as c_char; 32];
+        assert_eq!(
+            unsafe { randomness(ptr::null_mut(), 32, bytes.as_mut_ptr()) },
+            32
+        );
+        assert!(bytes.iter().any(|&byte| byte != 0));
     }
 
     #[test]
