@@ -63,8 +63,12 @@ fn keeps_the_daemon_server_command() {
     let output = nx(ws.path()).arg("_daemon").output().unwrap();
 
     assert_eq!(stdout(&output), "");
-    assert_eq!(output.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("--workspace-root is required"));
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Usage: nx _daemon --workspace-root <DIR>"),
+        "{stderr}"
+    );
 }
 
 #[test]
