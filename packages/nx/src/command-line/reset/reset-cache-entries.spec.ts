@@ -146,6 +146,11 @@ function populate(dir: string) {
   writeFileSync(join(dir, `${db}.db-shm`), 'shm');
   writeFileSync(join(dir, `${db}.db-journal`), 'journal');
   writeFileSync(join(dir, `${db}.lock`), 'lock');
+  const wasmDb = '550e8400-e29b-41d4-a716-446655440000-wasm-v6';
+  writeFileSync(join(dir, `${wasmDb}.db`), 'db');
+  mkdirSync(join(dir, `${wasmDb}.db.lock`));
+  writeFileSync(join(dir, `${wasmDb}.db.lock`, '123'), '');
+  mkdirSync(join(dir, `${wasmDb}.lock.d`));
   writeFileSync(join(dir, '.nx-write-probe-abcdef0123456789'), '');
 
   writeFileSync(join(dir, 'NOTES.md'), 'keep');

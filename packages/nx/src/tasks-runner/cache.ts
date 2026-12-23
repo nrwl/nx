@@ -1,9 +1,4 @@
-import { spawn } from 'child_process';
-import { existsSync, mkdirSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'path';
-import { performance } from 'perf_hooks';
-import { getCurrentMachineId } from '../utils/machine-id-cache';
 import { NxJsonConfiguration, readNxJson } from '../config/nx-json';
 import { Task } from '../config/task-graph';
 import {
@@ -45,13 +40,8 @@ export type CachedResult = {
 };
 export type TaskWithCachedResult = { task: Task; cachedResult: CachedResult };
 
-// This function is called once during tasks runner initialization. It checks if the db cache is enabled and logs a warning if it is not.
+// nx cloud calls this to check that the db cache is available, so keep its name and its `true` return.
 export function dbCacheEnabled() {
-  // ...but if on wasm and the the db cache isnt supported we shouldn't warn
-  if (IS_WASM) {
-    return false;
-  }
-  // Below this point we are using the db cache.
   if (
     // The NX_REJECT_UNKNOWN_LOCAL_CACHE env var is not supported with the db cache.
     // If the user has tried to use it, we can point them to powerpack as it
@@ -67,32 +57,19 @@ export function dbCacheEnabled() {
 }
 
 // Do not change the order of these arguments as this function is used by nx cloud
-export function getCache(options: DefaultTasksRunnerOptions): DbCache | Cache {
+export function getCache(options: DefaultTasksRunnerOptions): DbCache {
   const nxJson = readNxJson();
-  return dbCacheEnabled()
-    ? new DbCache({
-        // Remove this in Nx 21
-        nxCloudRemoteCache: isNxCloudUsed(nxJson) ? options.remoteCache : null,
-        skipRemoteCache: options.skipRemoteCache,
-        parallel: options.parallel,
-      })
-    : new Cache(options);
+  dbCacheEnabled();
+  return new DbCache({
+    // Remove this in Nx 21
+    nxCloudRemoteCache: isNxCloudUsed(nxJson) ? options.remoteCache : null,
+    skipRemoteCache: options.skipRemoteCache,
+    parallel: options.parallel,
+  });
 }
 
-/**
- * Collects the batch worker logs written by `batchOutputPathForKey`.
- *
- * Guarded rather than called straight through: `cache.rs` is
- * `#[cfg(not(target_arch = "wasm32"))]`, so this export does not exist in the
- * WASM binding and calling it there is a `TypeError`. Every other native cache
- * entry point is kept off that path by `dbCacheEnabled()`; this one is a free
- * function, so it needs its own guard. The logs are collected on the next
- * non-WASM run.
- */
+/** Collects the batch worker logs written by `batchOutputPathForKey`. */
 export function sweepBatchOutputs(): void {
-  if (IS_WASM) {
-    return;
-  }
   nativeSweepBatchOutputs(cacheDir);
 }
 
@@ -529,307 +506,6 @@ function resolvePackage(pkg: string) {
     workspaceRoot,
     __dirname,
   ]);
-}
-
-/**
- * @deprecated Use the {@link DbCache} class instead. This will be removed in Nx 21.
- */
-export class Cache {
-  root = workspaceRoot;
-  cachePath = this.createCacheDir();
-  terminalOutputsDir = this.createTerminalOutputsDir();
-
-  constructor(private readonly options: DefaultTasksRunnerOptions) {
-    if (this.options.skipRemoteCache) {
-      output.warn({
-        title: 'Remote Cache Disabled',
-        bodyLines: [
-          'Nx will continue running, but nothing will be written or read from the remote cache.',
-        ],
-      });
-    }
-  }
-
-  removeOldCacheRecords() {
-    /**
-     * Even though spawning a process is fast, we don't want to do it every time
-     * the user runs a command. Instead, we want to do it once in a while.
-     */
-    const shouldSpawnProcess = Math.floor(Math.random() * 50) === 1;
-    if (shouldSpawnProcess) {
-      const scriptPath = require.resolve('./remove-old-cache-records.js');
-      try {
-        const p = spawn('node', [scriptPath, `${this.cachePath}`], {
-          stdio: 'ignore',
-          detached: true,
-          shell: false,
-          windowsHide: true,
-        });
-        p.unref();
-      } catch (e) {
-        console.log(`Unable to start remove-old-cache-records script:`);
-        console.log(e instanceof Error ? e.message : e);
-      }
-    }
-  }
-
-  async get(task: Task): Promise<CachedResult | null> {
-    const res = await this.getFromLocalDir(task);
-
-    if (res) {
-      await this.assertLocalCacheValidity(task);
-      return { ...res, remote: false };
-    } else if (this.options.remoteCache && !this.options.skipRemoteCache) {
-      // didn't find it locally but we have a remote cache
-      // attempt remote cache
-      try {
-        await this.options.remoteCache.retrieve(
-          getTaskHash(task),
-          this.cachePath
-        );
-      } catch (e) {
-        handleRemoteCacheError(e, 'read from', task);
-        return null;
-      }
-      // try again from local cache
-      const res2 = await this.getFromLocalDir(task);
-      return res2 ? { ...res2, remote: true } : null;
-    } else {
-      return null;
-    }
-  }
-
-  async getBatch(
-    tasks: Task[]
-  ): Promise<Map<string, CachedResult & { remote: boolean }>> {
-    // Legacy file-based cache has no native batch support — loop in parallel.
-    const results = new Map<string, CachedResult & { remote: boolean }>();
-    const entries = await Promise.all(
-      tasks.map(async (t) => ({ task: t, res: await this.get(t) }))
-    );
-    for (const { task, res } of entries) {
-      if (res) results.set(getTaskHash(task), res);
-    }
-    return results;
-  }
-
-  async put(
-    task: Task,
-    terminalOutput: string | null,
-    outputs: string[],
-    code: number
-  ) {
-    await tryAndRetry(async () => {
-      /**
-       * This is the directory with the cached artifacts
-       */
-      const hash = getTaskHash(task);
-      const td = join(this.cachePath, hash);
-      const tdCommit = join(this.cachePath, `${hash}.commit`);
-
-      // might be left overs from partially-completed cache invocations
-      await this.remove(tdCommit);
-      await this.remove(td);
-
-      await mkdir(td, { recursive: true });
-      await writeFile(
-        join(td, 'terminalOutput'),
-        terminalOutput ?? 'no terminal output'
-      );
-
-      await mkdir(join(td, 'outputs'));
-      const expandedOutputs = await this.expandOutputsInWorkspace(outputs);
-
-      await Promise.all(
-        expandedOutputs.map(async (f) => {
-          const src = join(this.root, f);
-          if (existsSync(src)) {
-            const cached = join(td, 'outputs', f);
-            await this.copy(src, cached);
-          }
-        })
-      );
-      // we need this file to account for partial writes to the cache folder.
-      // creating this file is atomic, whereas creating a folder is not.
-      // so if the process gets terminated while we are copying stuff into cache,
-      // the cache entry won't be used.
-      await writeFile(join(td, 'code'), code.toString());
-      await writeFile(join(td, 'source'), await getCurrentMachineId());
-      await writeFile(tdCommit, 'true');
-
-      if (terminalOutput) {
-        const outputPath = this.temporaryOutputPath(task);
-        await writeFile(outputPath, terminalOutput);
-      }
-    });
-
-    const remoteCache = this.options.remoteCache;
-    if (!remoteCache || this.options.skipRemoteCache) {
-      return;
-    }
-
-    // Kept out of the tryAndRetry above so a failing cache server no longer
-    // re-copies every output into the local cache on each attempt, and so the
-    // catch can degrade the final rejection to a skipped upload.
-    try {
-      await tryAndRetry(async () =>
-        remoteCache.store(getTaskHash(task), this.cachePath)
-      );
-    } catch (e) {
-      handleRemoteCacheError(e, 'write to', task);
-    }
-  }
-
-  async copyFilesFromCache(
-    hash: string,
-    cachedResult: CachedResult,
-    outputs: string[]
-  ) {
-    return tryAndRetry(async () => {
-      const expandedOutputs = await this.expandOutputsInCache(
-        outputs,
-        cachedResult
-      );
-      await Promise.all(
-        expandedOutputs.map(async (f) => {
-          const cached = join(cachedResult.outputsPath, f);
-          if (existsSync(cached)) {
-            const src = join(this.root, f);
-            await this.remove(src);
-            await this.copy(cached, src);
-          }
-        })
-      );
-    });
-  }
-
-  temporaryOutputPath(task: Task) {
-    return join(this.terminalOutputsDir, getTaskHash(task));
-  }
-
-  /**
-   * No-op: the legacy cache has no database to record against, and its
-   * collection is directory-based rather than driven by cache records.
-   */
-  recordTerminalOutputs(_records: { hash: string; size: number }[]) {}
-
-  private async expandOutputsInWorkspace(outputs: string[]) {
-    return this._expandOutputs(outputs, workspaceRoot);
-  }
-
-  private async expandOutputsInCache(
-    outputs: string[],
-    cachedResult: CachedResult
-  ) {
-    return this._expandOutputs(outputs, cachedResult.outputsPath);
-  }
-
-  private async _expandOutputs(
-    outputs: string[],
-    cwd: string
-  ): Promise<string[]> {
-    const { expandOutputs } = require('../native');
-    performance.mark('expandOutputs:start');
-    const results = expandOutputs(cwd, outputs);
-    performance.mark('expandOutputs:end');
-    performance.measure(
-      'expandOutputs',
-      'expandOutputs:start',
-      'expandOutputs:end'
-    );
-
-    return results;
-  }
-
-  private async copy(src: string, destination: string): Promise<void> {
-    const { copy } = require('../native');
-    // 'cp -a /path/dir/ dest/' operates differently to 'cp -a /path/dir dest/'
-    // --> which means actual build works but subsequent populate from cache (using cp -a) does not
-    // --> the fix is to remove trailing slashes to ensure consistent & expected behaviour
-    src = src.replace(/[\/\\]$/, '');
-
-    return new Promise((res, rej) => {
-      try {
-        copy(src, destination);
-        res();
-      } catch (e) {
-        rej(e);
-      }
-    });
-  }
-
-  private async remove(path: string): Promise<void> {
-    const { remove } = require('../native');
-    return new Promise((res, rej) => {
-      try {
-        remove(path);
-        res();
-      } catch (e) {
-        rej(e);
-      }
-    });
-  }
-
-  private async getFromLocalDir(task: Task) {
-    const hash = getTaskHash(task);
-    const tdCommit = join(this.cachePath, `${hash}.commit`);
-    const td = join(this.cachePath, hash);
-
-    if (existsSync(tdCommit)) {
-      const terminalOutput = await readFile(
-        join(td, 'terminalOutput'),
-        'utf-8'
-      );
-      let code = 0;
-      try {
-        code = Number(await readFile(join(td, 'code'), 'utf-8'));
-      } catch {}
-
-      return {
-        terminalOutput,
-        outputsPath: join(td, 'outputs'),
-        code,
-      };
-    } else {
-      return null;
-    }
-  }
-
-  private async assertLocalCacheValidity(task: Task) {
-    const td = join(this.cachePath, getTaskHash(task));
-    let sourceMachineId = null;
-    try {
-      sourceMachineId = await readFile(join(td, 'source'), 'utf-8');
-    } catch {}
-
-    if (sourceMachineId && sourceMachineId != (await getCurrentMachineId())) {
-      if (
-        process.env.NX_REJECT_UNKNOWN_LOCAL_CACHE != '0' &&
-        process.env.NX_REJECT_UNKNOWN_LOCAL_CACHE != 'false'
-      ) {
-        const error = [
-          `Invalid Cache Directory for Task "${task.id}"`,
-          `The local cache artifact in "${td}" was not generated on this machine.`,
-          `As a result, the cache's content integrity cannot be confirmed, which may make cache restoration potentially unsafe.`,
-          `If your machine ID has changed since the artifact was cached, run "nx reset" to fix this issue.`,
-          `Read about the error and how to address it here: https://nx.dev/troubleshooting/unknown-local-cache`,
-          ``,
-        ].join('\n');
-        throw new Error(error);
-      }
-    }
-  }
-
-  private createCacheDir() {
-    mkdirSync(cacheDir, { recursive: true });
-    return cacheDir;
-  }
-
-  private createTerminalOutputsDir() {
-    const path = join(this.cachePath, 'terminalOutputs');
-    mkdirSync(path, { recursive: true });
-    return path;
-  }
 }
 
 /**

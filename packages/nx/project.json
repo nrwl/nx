@@ -20,7 +20,8 @@
       "inputs": [
         "native",
         "^native",
-        "{workspaceRoot}/scripts/check-wasm-target.sh"
+        "{workspaceRoot}/scripts/check-wasm-target.sh",
+        "{workspaceRoot}/scripts/with-wasi-sdk.sh"
       ],
       "outputs": [],
       "parallelism": false,
@@ -29,14 +30,23 @@
     "build-native-wasm-e2e": {
       "cache": true,
       "dependsOn": ["install-wasm-target"],
-      "inputs": ["native", "^native"],
+      "inputs": [
+        "native",
+        "^native",
+        "{workspaceRoot}/scripts/with-wasi-sdk.sh"
+      ],
       "outputs": ["{workspaceRoot}/dist/nx-wasm-e2e"],
-      "command": "napi build --platform --target wasm32-wasip1-threads --manifest-path packages/nx/Cargo.toml --package-json-path packages/nx/package.json --output-dir dist/nx-wasm-e2e --js native-bindings.js"
+      "command": "./scripts/with-wasi-sdk.sh napi build --platform --target wasm32-wasip1-threads --manifest-path packages/nx/Cargo.toml --package-json-path packages/nx/package.json --output-dir dist/nx-wasm-e2e --js native-bindings.js"
     },
     "build-native-wasm": {
       "cache": true,
       "dependsOn": ["install-wasm-target"],
-      "inputs": ["native", "^native", { "env": "CARGO_PROFILE_RELEASE_LTO" }],
+      "inputs": [
+        "native",
+        "^native",
+        "{workspaceRoot}/scripts/with-wasi-sdk.sh",
+        { "env": "CARGO_PROFILE_RELEASE_LTO" }
+      ],
       "outputs": [
         "{projectRoot}/src/native/*.wasm",
         "{projectRoot}/src/native/!(index|browser).js",
@@ -53,7 +63,31 @@
         "release": true
       }
     },
+    "build-fstrace-shim": {
+      "cache": true,
+      "inputs": [
+        "{projectRoot}/src/native/fstrace/**",
+        "{workspaceRoot}/scripts/build-fstrace-shim.mjs",
+        "{workspaceRoot}/Cargo.lock",
+        {
+          "runtime": "node -p '`${process.platform}_${process.arch}`'"
+        }
+      ],
+      "outputs": [
+        "{projectRoot}/src/native/fstrace.darwin.dylib",
+        "{projectRoot}/src/native/fstrace.linux.so",
+        "{projectRoot}/src/native/fstrace-linux",
+        "{projectRoot}/src/native/fstrace-*.{dll,exe}"
+      ],
+      "command": "node scripts/build-fstrace-shim.mjs"
+    },
     "build-native": {
+      "dependsOn": [
+        {
+          "target": "build-fstrace-shim",
+          "params": "forward"
+        }
+      ],
       "outputs": [
         "{projectRoot}/src/native/*.node",
         "{projectRoot}/src/native/*.wasm",
@@ -80,7 +114,7 @@
     },
     "artifacts": {
       "dependsOn": ["copy-native-package-directories"],
-      "command": "cp packages/nx/src/native/nx.wasm32-wasi.wasm artifacts/ && pnpm napi artifacts --package-json-path packages/nx/package.json -d ./artifacts --npm-dir dist/packages --build-output-dir packages/nx/src/native"
+      "command": "cp packages/nx/src/native/nx.wasm32-wasi.wasm artifacts/ && pnpm napi artifacts --package-json-path packages/nx/package.json -d ./artifacts --npm-dir dist/packages --build-output-dir packages/nx/src/native && node scripts/copy-native-extras.mjs ./artifacts dist/packages"
     },
     "echo": {
       "command": "echo hi"

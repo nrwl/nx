@@ -610,6 +610,11 @@
     "url": "https://github.com/codeware-sthlm/cdwr/tree/main/packages/nx-payload"
   },
   {
+    "name": "@paymos/nx",
+    "description": "Nx plugin for Paymos crypto payment integrations: workspace init and webhook-handler generators plus offline constant-time X-Webhook-Signature verification and /v1/time check executors.",
+    "url": "https://paymos.io/docs/server-sdks"
+  },
+  {
     "name": "@telperion/nx-utils",
     "description": "Build and publish TypeScript libraries: inferred publish targets, a correct exports map, and checks that catch broken packages before they reach npm.",
     "url": "https://github.com/telperiontech/telperion/tree/main/libs/nx-utils"

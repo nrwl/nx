@@ -260,6 +260,46 @@ describe('agent entry points', () => {
     }
   });
 
+  it('claims a server the Rust orchestrator runs where other processes look for it', async () => {
+    vi.stubEnv('NX_NATIVE_EXPERIMENT', 'true');
+    hashTasks.mockImplementationOnce((tasks: Task[]) =>
+      Promise.all(tasks.map((task) => hashTask(task)))
+    );
+    const tasks = [createTask('rust:serve', { continuous: true })];
+    const { projectGraph, fullTaskGraph, batch } = createGraphs(
+      {
+        rust: {
+          executor: 'nx:run-commands',
+          continuous: true,
+          options: { command: 'node -e "setInterval(() => {}, 1000)"' },
+        },
+      },
+      tasks
+    );
+    try {
+      const running = await runContinuousTasks(
+        batch,
+        projectGraph,
+        fullTaskGraph,
+        {},
+        {} as LifeCycle
+      );
+      const server = await running['rust:serve'];
+
+      try {
+        expect(
+          new RunningTasksService(getLocalDbConnection()).getRunningTasks([
+            'rust:serve',
+          ])
+        ).toEqual(['rust:serve']);
+      } finally {
+        await server.kill();
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('hashes and runs every task of a batch with a task that is not parallel', async () => {
     const tasks = [
       createTask('a:build', { cache: true, parallelism: false }),

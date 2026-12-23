@@ -13,9 +13,10 @@ Log in so Nx Cloud knows you're a member of the workspace and gives you the
 CI runs use [CI access tokens](/docs/kb/access-tokens) instead.
 
 {% aside type="caution" title="Workspaces that use `nxCloudAccessToken`" %}
-`nx login` doesn't run while `nx.json` has `nxCloudAccessToken`.
-Run [`npx nx-cloud convert-to-nx-cloud-id`](/docs/reference/nx-cloud-cli#nx-cloud-convert-to-nx-cloud-id)
-first to switch the workspace to `nxCloudId`.
+You can log in while `nx.json` has `nxCloudAccessToken`, but the workspace's runs keep using that token.
+To switch the workspace to `nxCloudId`, run
+[`npx nx-cloud convert-to-nx-cloud-id`](/docs/reference/nx-cloud-cli#nx-cloud-convert-to-nx-cloud-id).
+`nx login` doesn't run while `nx.json` has both `nxCloudAccessToken` and `nxCloudId`.
 {% /aside %}
 
 ## Log in

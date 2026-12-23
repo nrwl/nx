@@ -2669,6 +2669,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nx-fstrace-shim"
+version = "0.0.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "nx_child_process"
 version = "0.1.0"
 dependencies = [

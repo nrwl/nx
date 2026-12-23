@@ -5,7 +5,6 @@ mod utils;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod batch_graph;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod details;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod executor_options;
@@ -15,13 +14,10 @@ pub mod graph;
 pub mod life_cycles;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod orchestrator;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod running_tasks_service;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod schedule;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod task_history;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod task_invocation_tracker;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod task_status;

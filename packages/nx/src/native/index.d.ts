@@ -335,6 +335,24 @@ export declare class NxTaskHistory {
   getEstimatedTaskTimings(targets: Array<TaskTarget>): Record<string, number>
 }
 
+export declare class PluginCache {
+  constructor(db: ExternalObject<NxDbConnection>)
+  /**
+   * The slot's entries `workspace_root` may use: those it has used first,
+   * then the most recently used.
+   */
+  candidates(slot: string, workspaceRoot: string): Array<PluginCacheCandidate>
+  record(id: string, workspaceRoot: string): PluginCacheRecord | null
+  result(id: string): string | null
+  /** Notes that `workspace_root` used the entry, with the stats it took on. */
+  markUsed(id: string, workspaceRoot: string, stats?: string | undefined | null): void
+  baseline(slot: string, workspaceRoot: string): PluginCacheBaseline | null
+  /** Stores an entry and makes it the checkout's baseline. */
+  store(entry: NewPluginCacheEntry): void
+  /** Drops the checkout's baseline. The slot's entries still hold. */
+  forgetBaseline(slot: string, workspaceRoot: string): void
+}
+
 /**
  * Retries a probe until it passes, the timeout elapses or `cancel` is called.
  * A failing attempt is never an error.
@@ -1649,6 +1667,20 @@ export interface NativeHashTasksRequest {
   ultracacheConfigurationsVersion?: UltracacheConfigurationVersion
 }
 
+export interface NewPluginCacheEntry {
+  id: string
+  slot: string
+  key: string
+  /** The only checkout the result holds in, when it names that checkout. */
+  onlyRoot?: string
+  header: string
+  record: string
+  result: string
+  workspaceRoot: string
+  stats: string
+  pluginCaches: string
+}
+
 /** Starts the queue's cursor where JS's `output` left it, as the queue takes over */
 export declare function noteTerminalLineStart(atLineStart: boolean): void
 
@@ -1701,6 +1733,8 @@ export interface OrchestratorOptions {
   workspaceRoot: string
   /** `workspaceDataDirectory`, the checkout's own */
   workspaceDataDirectory: string
+  /** `LOCAL_DB_NAME`, the checkout's own database in it */
+  localDbName: string
   /** `sharedWorkspaceDataDirectory(workspaceRoot)`, where task history and the cache index live */
   sharedWorkspaceDataDirectory: string
   /** `cacheDir` */
@@ -1872,6 +1906,29 @@ export interface PerformanceSummaryPayload {
    * remote-cache CTA); empty when none apply.
    */
   links: Array<Link>
+}
+
+/** The entry a checkout's plugin cache files were last left by. */
+export interface PluginCacheBaseline {
+  id: string
+  key: string
+  header: string
+  record: string
+  stats?: string
+  pluginCaches: string
+}
+
+/** What decides whether an entry is worth checking against the disk. */
+export interface PluginCacheCandidate {
+  id: string
+  key: string
+  header: string
+}
+
+export interface PluginCacheRecord {
+  record: string
+  /** The stats `workspace_root` saw, or `null` when it never used the entry. */
+  stats?: string
 }
 
 /** The globs that decide which files a plugin's `createNodes` receives. */
@@ -2159,10 +2216,6 @@ export declare const enum SupportedEditor {
 }
 
 /**
- * A free function, not a method: batches write these logs whichever
- * cache implementation is active, so the sweep must not be reachable only
- * through the DB-backed one.
- *
  * Deletes batch logs by age, then oldest-first while the directory is over
  * budget.
  *

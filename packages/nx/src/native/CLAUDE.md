@@ -48,7 +48,7 @@ Integration tests that verify the TypeScript/Rust boundary should be written in 
 
 To change a table, column or index, edit its `SCHEMA` constant and bump `DB_VERSION` in `db/initialize.rs`. Don't write code that upgrades an existing database.
 
-- The bump gives Nx a new `<machine id>-v<DB_VERSION>.db`, created with the new schema.
+- The bump gives Nx new database files, created with the new schema. The task cache's is `<machine id>-v<DB_VERSION>.db`, and the checkout's own in `.nx/workspace-data` is `workspace-v<DB_VERSION>.db`.
 - An older Nx keeps its own file, which is deleted after 7 days without use.
 - The new file starts empty, so task history and the local cache index start over once.
 

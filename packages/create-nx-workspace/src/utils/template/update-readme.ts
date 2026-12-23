@@ -5,6 +5,9 @@ import { execAndWait } from '../child-process-utils';
 const BEGIN_MARKER = '<!-- BEGIN: nx-cloud -->';
 const END_MARKER = '<!-- END: nx-cloud -->';
 
+const NX_CLOUD_CI_SECTION =
+  '\n[Nx Cloud CI](https://nx.dev/docs/getting-started/setup-ci) uses the pipeline in [`.nx/pipelines/ci.yaml`](.nx/pipelines/ci.yaml).\n\n';
+
 const CLOUD_SETUP_SECTION = `## Finish your Nx platform setup
 
 🚀 [Finish setting up your workspace]({{CONNECT_URL}}) to get faster builds with remote caching and distributed task execution. [Learn more about Nx Cloud](https://nx.dev/ci/intro/why-nx-cloud).
@@ -25,6 +28,15 @@ export function updateReadmeContent(
   readmeContent: string,
   connectUrl: string | undefined
 ): string {
+  return replaceCloudSection(
+    readmeContent,
+    connectUrl
+      ? CLOUD_SETUP_SECTION.replace('{{CONNECT_URL}}', connectUrl)
+      : undefined
+  );
+}
+
+function replaceCloudSection(readmeContent: string, section?: string): string {
   const beginIndex = readmeContent.indexOf(BEGIN_MARKER);
   const endIndex = readmeContent.indexOf(END_MARKER);
 
@@ -32,8 +44,8 @@ export function updateReadmeContent(
     return readmeContent;
   }
 
-  // If no connect URL, keep the content between markers but strip the marker comments
-  if (!connectUrl) {
+  // Without a replacement, keep the text between the markers.
+  if (section === undefined) {
     // Extract content between markers (after BEGIN marker + newline, before END marker)
     const contentStart = beginIndex + BEGIN_MARKER.length;
     const contentStartSkipNewline =
@@ -51,8 +63,6 @@ export function updateReadmeContent(
       readmeContent.slice(skipTrailing)
     );
   }
-
-  const section = CLOUD_SETUP_SECTION.replace('{{CONNECT_URL}}', connectUrl);
 
   // Strip the markers - only include the section content
   // Also skip one trailing newline after END marker since section already has one
@@ -79,13 +89,28 @@ export function addConnectUrlToReadme(
   directory: string,
   connectUrl: string | undefined
 ): boolean {
+  return updateReadme(directory, (content) =>
+    updateReadmeContent(content, connectUrl)
+  );
+}
+
+export function addNxCloudCIToReadme(directory: string): boolean {
+  return updateReadme(directory, (content) =>
+    replaceCloudSection(content, NX_CLOUD_CI_SECTION)
+  );
+}
+
+function updateReadme(
+  directory: string,
+  update: (content: string) => string
+): boolean {
   const readmePath = join(directory, 'README.md');
   if (!existsSync(readmePath)) {
     return false;
   }
 
   const content = readFileSync(readmePath, 'utf-8');
-  const updated = updateReadmeContent(content, connectUrl);
+  const updated = update(content);
 
   if (updated !== content) {
     writeFileSync(readmePath, updated);
@@ -97,6 +122,12 @@ export function addConnectUrlToReadme(
 
 export function stripNxCloudMarkersFromReadme(directory: string): boolean {
   return addConnectUrlToReadme(directory, undefined);
+}
+
+export function removeNxCloudSetupFromReadme(directory: string): boolean {
+  return updateReadme(directory, (content) =>
+    replaceCloudSection(content, '\n')
+  );
 }
 
 /**
