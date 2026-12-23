@@ -611,6 +611,40 @@ describe('@nx/playwright/plugin', () => {
     expect(targets['e2e-ci--not-tests/run-me.spec.ts']).not.toBeDefined();
   });
 
+  it('should not put the workspace path in atomized tasks', async () => {
+    const output = (path: string) => join(tempFs.tempDir, 'dist', path);
+    await mockPlaywrightConfig(tempFs, {
+      testDir: 'tests',
+      outputDir: output('results'),
+      reporter: [
+        ['html', { outputFolder: output('html') }],
+        ['junit', { outputFile: output('report.xml') }],
+        ['json', { outputFile: '/elsewhere/report.json' }],
+      ],
+    });
+    await tempFs.createFiles({ 'tests/run-me.spec.ts': '' });
+
+    const results = await createNodesFunction(
+      ['playwright.config.js'],
+      { targetName: 'e2e', ciTargetName: 'e2e-ci' },
+      context
+    );
+
+    expect(JSON.stringify(results)).not.toContain(tempFs.tempDir);
+    const target =
+      results[0][1].projects!['.'].targets!['e2e-ci--tests/run-me.spec.ts'];
+    expect(target.command).toBe(
+      'playwright test tests/run-me.spec.ts --output=dist/results/tests-run-me-spec-ts'
+    );
+    expect(target.options.env).toEqual({
+      PLAYWRIGHT_HTML_OUTPUT_DIR: 'dist/html/tests-run-me-spec-ts',
+      PLAYWRIGHT_HTML_REPORT: 'dist/html/tests-run-me-spec-ts',
+      PLAYWRIGHT_JUNIT_OUTPUT_FILE: 'dist/tests-run-me-spec-ts/report.xml',
+      PLAYWRIGHT_JSON_OUTPUT_FILE:
+        '/elsewhere/tests-run-me-spec-ts/report.json',
+    });
+  });
+
   it('should create nodes for distributed CI and merge reports', async () => {
     await mockPlaywrightConfig(
       tempFs,

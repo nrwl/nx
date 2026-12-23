@@ -35,7 +35,15 @@ import { walkTsconfigExtendsChain } from '@nx/js/internal';
 import type { PlaywrightTestConfig } from '@playwright/test';
 import { minimatch } from 'minimatch';
 import { existsSync, readdirSync } from 'node:fs';
-import { dirname, join, parse, relative, resolve, sep } from 'node:path';
+import {
+  dirname,
+  isAbsolute,
+  join,
+  parse,
+  relative,
+  resolve,
+  sep,
+} from 'node:path';
 import type { Schema as WaitForWebserverSchema } from '../executors/wait-for-webserver/schema';
 import { installedPlaywrightVersion } from '../utils/installed-playwright';
 import { installedPlaywrightReadsNpmConfigProxy } from '../utils/npm-config-proxy';
@@ -370,6 +378,9 @@ async function buildPlaywrightTargets(
   // See: https://github.com/microsoft/playwright/pull/11218/files
   delete (process as any)['__pw_initiator__'];
 
+  const toProjectPath = (path: string) =>
+    relativeToProject(path, context.workspaceRoot, projectRoot);
+
   // The reads happen inside the consume callback, before the load's env
   // writes are restored: the config object can expose getters that read env
   // it set while loading, so it must not escape the protected scope.
@@ -387,8 +398,10 @@ async function buildPlaywrightTargets(
   } = await loadConfigWithProbeEnv(
     join(context.workspaceRoot, configFilePath),
     (config: PlaywrightTestConfig) => ({
-      testOutput: getTestOutput(config),
-      reporterOutputs: getReporterOutputs(config),
+      testOutput: toProjectPath(getTestOutput(config)),
+      reporterOutputs: getReporterOutputs(config).map<ReporterOutput>(
+        ([reporter, output]) => [reporter, output && toProjectPath(output)]
+      ),
       ambientWebServers: normalizeWebServers(config.webServer),
       testDir: config.testDir,
       // Playwright defaults to the following pattern.
@@ -876,6 +889,21 @@ function getTestOutput(playwrightConfig: PlaywrightTestConfig): string {
   } else {
     return './test-results';
   }
+}
+
+/**
+ * Configs often build absolute output paths, which only hold in this checkout.
+ * Playwright resolves relative ones against its cwd, the project root.
+ */
+function relativeToProject(
+  path: string,
+  workspaceRoot: string,
+  projectRoot: string
+): string {
+  if (!isAbsolute(path)) return path;
+  const fromRoot = relative(workspaceRoot, path);
+  if (isAbsolute(fromRoot) || fromRoot.split(sep)[0] === '..') return path;
+  return normalizePath(relative(join(workspaceRoot, projectRoot), path)) || '.';
 }
 
 function getTargetOutputs(
