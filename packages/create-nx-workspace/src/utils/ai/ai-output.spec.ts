@@ -1,7 +1,7 @@
 import {
   buildErrorResult,
   buildSuccessResult,
-  buildTemplateRequiredResult,
+  getRequiredInput,
   writeAiOutput,
 } from './ai-output';
 
@@ -26,11 +26,44 @@ describe('buildErrorResult hints', () => {
   });
 });
 
-it('asks about CI without opting in by default', () => {
-  const result = buildTemplateRequiredResult();
-  expect(result.message).toContain('Nx Cloud CI (beta)');
-  expect(result.message).toContain('--ci=nx-cloud');
-  expect(result.exampleCommand).not.toMatch(/--(ci|nxCloud)\b/);
+describe('agent workspace choices', () => {
+  it('asks for both missing choices without suggesting a CI default', () => {
+    const result = getRequiredInput({});
+    expect(result?.stage).toBe('needs_input');
+    expect(result?.message).toContain('which workspace type');
+    expect(result?.message).toContain('Nx Cloud CI (beta)');
+    expect(result?.exampleCommand).toContain('--ci=<choice>');
+  });
+
+  it.each([{ template: 'react' }, { preset: 'empty' }, { preset: 'react' }])(
+    'requires a CI choice even with %o',
+    (source) => {
+      const result = getRequiredInput(source);
+      expect(result).toMatchObject({
+        stage: 'needs_input',
+        success: false,
+        title: 'CI Selection Required',
+      });
+      expect(result?.message).toContain(
+        'Would you like to set up Nx Cloud CI (beta)?'
+      );
+      expect(result?.message).toContain(
+        '--ci=nx-cloud for Yes or --ci=skip for No'
+      );
+      expect(result?.templates).toBeUndefined();
+    }
+  );
+
+  it.each(['nx-cloud', 'skip', 'github', 'gitlab'] as const)(
+    'preserves the explicit %s choice and only asks for missing input',
+    (nxCloud) => {
+      const result = getRequiredInput({ nxCloud });
+      expect(result?.message).not.toContain('Would you like');
+      expect(result?.exampleCommand).toContain(`--ci=${nxCloud}`);
+      expect(getRequiredInput({ template: 'react', nxCloud })).toBeUndefined();
+      expect(getRequiredInput({ preset: 'empty', nxCloud })).toBeUndefined();
+    }
+  );
 });
 
 describe('success output', () => {

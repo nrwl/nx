@@ -11,7 +11,7 @@ filter: 'type:Guides'
 Help me create a new Nx workspace.
 
 1. Ask me for the workspace name, the stack I want, and whether to set up Nx Cloud CI (beta) for a repository on github.com. Pick a template from [/docs/templates](/docs/templates).
-2. Run `npx create-nx-workspace@latest <name> --template=<template>` yourself from the directory the workspace should live in, passing any other answers as flags (see `--help`). Do not hand the command back to me.
+2. Wait for my answer. From the parent directory, run `npx create-nx-workspace@latest <name> --template=<template> --ci=<choice>` yourself. Use `nx-cloud` for yes or `skip` for no.
 3. `cd` into the new directory. Run `npx nx run-many -t build` to confirm the workspace works, then `npx nx graph` to show me the project graph.
 4. If I chose Nx Cloud CI, follow the CLI's `cloudCi` instructions. Ask for my approval before creating a repository or pushing any commits.
 

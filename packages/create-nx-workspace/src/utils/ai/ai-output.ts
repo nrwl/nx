@@ -10,6 +10,7 @@
  */
 
 import { CnwErrorCode } from '../error-utils';
+import type { NxCloud } from '../nx/nx-cloud';
 
 let _isAiAgent: boolean | null = null;
 export function isAiAgent(): boolean {
@@ -111,16 +112,16 @@ export interface TemplateOption {
   description: string;
 }
 
-export interface TemplateRequiredResult {
+export interface InputRequiredResult {
   stage: 'needs_input';
   success: false;
   title: string;
   message: string;
-  suggestedName: string;
-  templates: TemplateOption[];
-  recommendedTemplate: string;
-  exampleCommand: string;
-  docsGettingStarted: string;
+  suggestedName?: string;
+  templates?: TemplateOption[];
+  recommendedTemplate?: string;
+  exampleCommand?: string;
+  docsGettingStarted?: string;
 }
 
 export interface NextStep {
@@ -173,7 +174,7 @@ export interface PartialSuccessResult extends SuccessResult {
 
 export type AiOutputMessage =
   | ProgressMessage
-  | TemplateRequiredResult
+  | InputRequiredResult
   | SuccessResult
   | ErrorResult;
 
@@ -227,22 +228,37 @@ export function logProgress(stage: ProgressStage, message: string): void {
   writeAiOutput({ stage, message });
 }
 
-/**
- * Build template required result for AI agents
- * This tells the AI which templates are available and how to proceed
- */
-export function buildTemplateRequiredResult(
-  workspaceName?: string
-): TemplateRequiredResult {
-  // Use provided name or suggest default
-  const name = workspaceName || SUGGESTED_WORKSPACE_NAME;
+export const AGENT_CI_PROMPT =
+  'Ask the user "Would you like to set up Nx Cloud CI (beta)?" Explain that it requires a repository on github.com. Wait for their answer. Pass --ci=nx-cloud for Yes or --ci=skip for No.';
 
+/** Ask only for the choices the agent has not already supplied. */
+export function getRequiredInput(options: {
+  workspaceName?: string;
+  template?: string;
+  preset?: string;
+  nxCloud?: NxCloud;
+}): InputRequiredResult | undefined {
+  const { template, preset, nxCloud } = options;
+  if (template || preset) {
+    if (nxCloud) return;
+    return {
+      stage: 'needs_input',
+      success: false,
+      title: 'CI Selection Required',
+      message: `${AGENT_CI_PROMPT} Rerun the same command with their choice.`,
+    };
+  }
+
+  const name = options.workspaceName || SUGGESTED_WORKSPACE_NAME;
   return {
     stage: 'needs_input',
     success: false,
     title: 'Template Selection Required',
-    message:
-      'Ask the user which workspace type they want and whether to set up Nx Cloud CI (beta) on GitHub. Run again with --template and add --ci=nx-cloud only if they agree to CI. If the directory exists, append a number (e.g., my-nx-repo-2). If this environment cannot reach github.com, run with --preset=empty instead of --template to create a minimal workspace without downloading a template.',
+    message: [
+      'Ask the user which workspace type they want.',
+      nxCloud ? `Keep --ci=${nxCloud}.` : AGENT_CI_PROMPT,
+      'Run again with --template and the CI choice. If the directory exists, append a number (e.g., my-nx-repo-2). If this environment cannot reach github.com, run with --preset=empty instead of --template to create a minimal workspace without downloading a template.',
+    ].join(' '),
     suggestedName: name,
     templates: [
       {
@@ -269,7 +285,7 @@ export function buildTemplateRequiredResult(
       },
     ],
     recommendedTemplate: 'nrwl/empty-template',
-    exampleCommand: `npx create-nx-workspace@latest ${name} --template=nrwl/empty-template`,
+    exampleCommand: `npx create-nx-workspace@latest ${name} --template=nrwl/empty-template --ci=${nxCloud ?? '<choice>'}`,
     docsGettingStarted: 'https://nx.dev/getting-started/intro',
   };
 }

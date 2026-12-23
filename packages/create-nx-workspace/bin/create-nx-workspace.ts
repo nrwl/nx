@@ -69,7 +69,8 @@ import {
   writeAiOutput,
   buildSuccessResult,
   buildErrorResult,
-  buildTemplateRequiredResult,
+  AGENT_CI_PROMPT,
+  getRequiredInput,
   SUGGESTED_WORKSPACE_NAME,
 } from '../src/utils/ai/ai-output';
 
@@ -353,9 +354,9 @@ export const commandsObject: yargs.Argv<Arguments> = yargs
 // This keeps --help clean for human users
 if (isAiAgent()) {
   commandsObject
-    .example(chalk.green('AI AGENTS (RECOMMENDED):'), '')
+    .example(chalk.green('AI AGENTS'), AGENT_CI_PROMPT)
     .example(
-      '  npx create-nx-workspace@latest myorg --template=empty --ci=nx-cloud --interactive=false',
+      '  npx create-nx-workspace@latest myorg --template=empty --ci=<choice>',
       ''
     )
     .example('', '')
@@ -560,6 +561,27 @@ async function normalizeArgsMiddleware(
       // Force non-interactive mode for AI agents
       argv.interactive = false;
 
+      const requiredInput = getRequiredInput({
+        workspaceName: argv.name || (argv._[0] as string),
+        template: argv.template,
+        preset: argv.preset,
+        nxCloud: argv.nxCloud,
+      });
+      if (requiredInput) {
+        writeAiOutput(requiredInput);
+        await recordStat({
+          nxVersion,
+          command: 'create-nx-workspace',
+          useCloud: false,
+          meta: {
+            type: 'cancel',
+            flowVariant: getFlowVariant(),
+            aiAgent: true,
+          },
+        });
+        process.exit(0); // The agent reads needs_input from the JSON result.
+      }
+
       // Map legacy presets to templates for AI agents
       // Many AI models were trained on old preset syntax, so we convert them.
       // Never add `empty` here - it must stay npm-only as the escape hatch
@@ -591,29 +613,6 @@ async function normalizeArgsMiddleware(
         }
       }
 
-      // Check if --template or --preset was EXPLICITLY provided via CLI
-      const templateProvided = Boolean(rawArgs.template);
-      const presetProvided = Boolean(rawArgs.preset);
-
-      // If no template/preset provided, output help and exit
-      // AI agent must explicitly choose a template after asking the user
-      if (!templateProvided && !presetProvided) {
-        const workspaceName = (argv.name as string) || (argv._[0] as string);
-        writeAiOutput(buildTemplateRequiredResult(workspaceName));
-        await recordStat({
-          nxVersion,
-          command: 'create-nx-workspace',
-          useCloud: false,
-          meta: {
-            type: 'cancel',
-            flowVariant: getFlowVariant(),
-            aiAgent: true,
-          },
-        });
-        process.exit(0); // Exit 0 - JSON output has success: false, AI parses that
-      }
-
-      // Log starting progress (only if we have a template)
       logProgress('starting', `Creating Nx workspace v${nxVersion}...`);
 
       // Use suggested workspace name if not provided
