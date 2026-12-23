@@ -1,6 +1,6 @@
-import { execSync } from 'child_process';
+import { execFile, execSync } from 'child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { isDeepStrictEqual } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import {
   getPackageManagerCommand,
   type PackageManager,
@@ -203,11 +203,13 @@ export async function initializeGitRepo(
   const defaultBase = options.defaultBase || deduceDefaultBase();
   const [gitMajor, gitMinor] = gitVersion.split('.');
 
+  // Pass the selected branch to Git verbatim, including shell metacharacters.
+  const runGit = promisify(execFile);
   if (+gitMajor > 2 || (+gitMajor === 2 && +gitMinor >= 28)) {
-    await execAndWait(`git init -b ${defaultBase}`, directory);
+    await runGit('git', ['init', '-b', defaultBase], { cwd: directory });
   } else {
-    await execAndWait('git init', directory);
-    await execAndWait(`git checkout -b ${defaultBase}`, directory); // Git < 2.28 doesn't support -b on git init.
+    await runGit('git', ['init'], { cwd: directory });
+    await runGit('git', ['checkout', '-b', defaultBase], { cwd: directory });
   }
   await execAndWait('git add .', directory);
   if (options.commit) {

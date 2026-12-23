@@ -23,7 +23,6 @@ import {
   determineDefaultBase,
   determineIfGitHubWillBeUsed,
   determineLinterOptions,
-  determineNxCloud,
   determineNxCloudV2,
   determinePackageManager,
   determineFormatterOptions,
@@ -422,6 +421,26 @@ process.on('SIGINT', async () => {
 });
 
 let rawArgs: Arguments;
+
+async function determineCIOptions(argv: yargs.Arguments<Arguments>) {
+  const nxCloud = argv.skipGit ? 'skip' : await determineNxCloudV2(argv);
+  const useGitHub =
+    nxCloud === 'skip'
+      ? undefined
+      : nxCloud === 'nx-cloud' ||
+        nxCloud === 'github' ||
+        (await determineIfGitHubWillBeUsed(argv));
+  return {
+    nxCloud,
+    useGitHub,
+    skipCloudConnect: false,
+    completionMessageKey:
+      !argv.skipGit && argv.nxCloud === undefined
+        ? getCompletionMessageKeyForVariant()
+        : undefined,
+  };
+}
+
 async function main(parsedArgs: yargs.Arguments<Arguments>) {
   const aiMode = isAiAgent();
 
@@ -546,12 +565,11 @@ async function normalizeArgsMiddleware(
   try {
     rawArgs = { ...argv };
 
-    // Normalize both spellings before the template and custom preset paths split.
-    // Consume the --ci alias here so it can't override --nxCloud=skip in nx new.
-    if (argv.nxCloud === 'yes' || argv.nxCloud === 'nx-cloud') {
+    if (argv.nxCloud === 'yes') {
       argv.nxCloud = 'nx-cloud';
-      delete argv.ci;
     }
+    // Consume the --ci alias here so it can't override --nxCloud=skip in nx new.
+    delete argv.ci;
 
     // AI Agent Detection: When an AI agent is detected, switch to AI-optimized mode
     const aiMode = isAiAgent();
@@ -668,28 +686,15 @@ async function normalizeArgsMiddleware(
         // Track GH CLI availability for telemetry
         const ghAvailable = isGhCliAvailable();
 
-        let nxCloud: string;
-        let completionMessageKey: string | undefined;
-        let skipCloudConnect = false;
-
-        if (argv.skipGit === true) {
-          nxCloud = 'skip';
-          completionMessageKey = undefined;
-        } else {
-          nxCloud = await determineNxCloudV2(argv);
-          completionMessageKey = getCompletionMessageKeyForVariant();
-        }
+        const ciOptions = await determineCIOptions(argv);
 
         analyticsPrompt = await determineAnalytics(argv);
         const analytics = analyticsPrompt === 'yes';
         packageManager = argv.packageManager ?? detectInvokedPackageManager();
         Object.assign(argv, {
-          nxCloud,
-          useGitHub: nxCloud !== 'skip',
-          skipCloudConnect,
-          completionMessageKey,
+          ...ciOptions,
           packageManager,
-          defaultBase: 'main',
+          defaultBase: argv.defaultBase || 'main',
           aiAgents,
           ghAvailable,
           analytics,
@@ -732,41 +737,13 @@ async function normalizeArgsMiddleware(
         const aiAgents = await determineAiAgents(argv);
         const defaultBase = await determineDefaultBase(argv);
 
-        // Check if CLI arg was provided (use rawArgs to check original input)
-        const cliNxCloudArgProvided = rawArgs.nxCloud !== undefined;
-
-        let nxCloud: string;
-        let useGitHub: boolean | undefined;
-        let completionMessageKey: string | undefined;
-        let skipCloudConnect = false;
-
-        if (argv.skipGit === true) {
-          nxCloud = 'skip';
-          useGitHub = undefined;
-        } else if (cliNxCloudArgProvided) {
-          // CLI arg provided: use existing flow (CI provider selection if needed)
-          nxCloud = await determineNxCloud(argv);
-          useGitHub =
-            nxCloud === 'skip'
-              ? undefined
-              : nxCloud === 'nx-cloud' ||
-                nxCloud === 'github' ||
-                (await determineIfGitHubWillBeUsed(argv));
-        } else {
-          // No CLI arg: use simplified prompt (same as template flow)
-          nxCloud = await determineNxCloudV2(argv);
-          useGitHub = nxCloud !== 'skip' ? true : undefined;
-          completionMessageKey = getCompletionMessageKeyForVariant();
-        }
+        const ciOptions = await determineCIOptions(argv);
 
         analyticsPrompt = await determineAnalytics(argv);
         const analytics = analyticsPrompt === 'yes';
 
         Object.assign(argv, {
-          nxCloud,
-          useGitHub,
-          skipCloudConnect,
-          completionMessageKey,
+          ...ciOptions,
           packageManager,
           defaultBase,
           aiAgents,

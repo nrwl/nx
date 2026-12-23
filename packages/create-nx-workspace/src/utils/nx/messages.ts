@@ -44,10 +44,6 @@ function getSetupMessage(
   pushedToVcs: VcsPushStatus,
   workspaceName?: string
 ): string {
-  const githubUrl = workspaceName
-    ? `https://github.com/new?name=${encodeURIComponent(workspaceName)}`
-    : 'https://github.com/new';
-
   if (pushedToVcs === VcsPushStatus.PushedToVcs) {
     return url
       ? `Go to Nx Cloud and finish the setup: ${url}`
@@ -55,9 +51,12 @@ function getSetupMessage(
   }
 
   // User needs to push first
+  const githubLink = workspaceName
+    ? ` (https://github.com/new?name=${encodeURIComponent(workspaceName)})`
+    : '';
   const action = url ? 'go' : 'return';
   const urlSuffix = url ? `: ${url}` : '.';
-  return `Push your repo (${githubUrl}), then ${action} to Nx Cloud and finish the setup${urlSuffix}`;
+  return `Push your repo${githubLink}, then ${action} to Nx Cloud and finish the setup${urlSuffix}`;
 }
 
 /**

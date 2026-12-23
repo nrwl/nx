@@ -103,7 +103,7 @@ describe('Nx Cloud Messages', () => {
       `);
     });
 
-    it('should use generic GitHub URL when workspaceName is not provided', () => {
+    it('omits the GitHub link when no GitHub repository is suggested', () => {
       const message = getCompletionMessage(
         'ci-setup',
         'https://nx.app/setup/123',
@@ -112,7 +112,7 @@ describe('Nx Cloud Messages', () => {
       expect(message).toMatchInlineSnapshot(`
         {
           "bodyLines": [
-            "Push your repo (https://github.com/new), then go to Nx Cloud and finish the setup: https://nx.app/setup/123",
+            "Push your repo, then go to Nx Cloud and finish the setup: https://nx.app/setup/123",
           ],
           "title": "Your CI setup is almost complete.",
         }

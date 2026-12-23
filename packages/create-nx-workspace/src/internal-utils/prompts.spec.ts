@@ -3,6 +3,7 @@ import {
   confirmThirdPartyPreset,
   determineAiAgents,
   determineFormatterOptions,
+  determineIfGitHubWillBeUsed,
   determineLinterOptions,
   determineNxCloudV2,
   determineTemplate,
@@ -189,6 +190,40 @@ describe('determineLinterOptions', () => {
   });
 });
 
+describe('CircleCI hosting choice', () => {
+  it.each([
+    { interactive: false, ci: false, useGitHub: false },
+    { interactive: true, ci: true, useGitHub: false },
+    { interactive: false, ci: false, useGitHub: true },
+  ])('skips the prompt for %o', async ({ interactive, ci, useGitHub }) => {
+    vi.mocked(clack.autocomplete).mockClear();
+    vi.mocked(isCI).mockReturnValue(ci);
+    await expect(
+      determineIfGitHubWillBeUsed({
+        _: [],
+        $0: '',
+        nxCloud: 'circleci',
+        interactive,
+        useGitHub,
+      })
+    ).resolves.toBe(useGitHub);
+    expect(clack.autocomplete).not.toHaveBeenCalled();
+  });
+
+  it('still asks interactive users where they host the repository', async () => {
+    vi.mocked(isCI).mockReturnValue(false);
+    vi.mocked(clack.autocomplete).mockResolvedValueOnce('Yes');
+    await expect(
+      determineIfGitHubWillBeUsed({
+        _: [],
+        $0: '',
+        nxCloud: 'circleci',
+        interactive: true,
+      })
+    ).resolves.toBe(true);
+  });
+});
+
 describe('determineNxCloudV2', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -235,11 +270,12 @@ describe('determineNxCloudV2', () => {
   it.each([
     ['nx-cloud', 'nx-cloud'],
     ['yes', 'yes'],
-    ['github', 'yes'],
+    ['github', 'github'],
+    ['gitlab', 'gitlab'],
     ['skip', 'skip'],
     [undefined, 'skip'],
-  ])(
-    'keeps noninteractive --nxCloud=%s on the existing path',
+  ] as const)(
+    'resolves noninteractive --nxCloud=%s to %s',
     async (nxCloud, result) => {
       await expect(
         determineNxCloudV2({ _: [], $0: '', interactive: false, nxCloud })

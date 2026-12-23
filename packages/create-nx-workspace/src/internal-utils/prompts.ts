@@ -41,14 +41,9 @@ export async function determineNxCloud(
 }
 
 export async function determineNxCloudV2(
-  parsedArgs: yargs.Arguments<{ nxCloud?: string; interactive?: boolean }>
+  parsedArgs: yargs.Arguments<{ nxCloud?: NxCloud; interactive?: boolean }>
 ): Promise<NxCloud> {
-  if (parsedArgs.nxCloud === 'nx-cloud') return 'nx-cloud';
-
-  // Keep explicit provider flags on the existing connection flow, including in CI.
-  if (parsedArgs.nxCloud) {
-    return parsedArgs.nxCloud === 'skip' ? 'skip' : 'yes';
-  }
+  if (parsedArgs.nxCloud) return parsedArgs.nxCloud;
 
   // Non-interactive mode
   if (!parsedArgs.interactive || isCI()) {
@@ -59,10 +54,15 @@ export async function determineNxCloudV2(
 }
 
 export async function determineIfGitHubWillBeUsed(
-  parsedArgs: yargs.Arguments<{ nxCloud: NxCloud; useGitHub?: boolean }>
+  parsedArgs: yargs.Arguments<{
+    nxCloud: NxCloud;
+    useGitHub?: boolean;
+    interactive?: boolean;
+  }>
 ): Promise<boolean> {
   if (parsedArgs.nxCloud === 'yes' || parsedArgs.nxCloud === 'circleci') {
-    if (parsedArgs?.useGitHub) return true;
+    if (parsedArgs.useGitHub) return true;
+    if (!parsedArgs.interactive || isCI()) return false;
     return confirmationPrompt({
       message: 'Will you be using GitHub as your git hosting provider?',
     });
