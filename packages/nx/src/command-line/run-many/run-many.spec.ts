@@ -117,6 +117,42 @@ describe('run-many', () => {
       expect(projects).toContain('proj1');
     });
 
+    it('should throw for patterns that match no project', () => {
+      expect(() =>
+        projectsToRun(
+          {
+            targets: ['test'],
+            projects: ['proj3', 'proj1', 'nomatch*', 'tag:nomatch'],
+          },
+          projectGraph
+        )
+      ).toThrow(
+        'The following --projects patterns did not match any projects in the workspace:\n- proj3\n- nomatch*\n- tag:nomatch'
+      );
+    });
+
+    it('should not throw for a project without the target', () => {
+      const projects = projectsToRun(
+        {
+          targets: ['build'],
+          projects: ['proj2'],
+        },
+        projectGraph
+      );
+      expect(projects).toEqual([]);
+    });
+
+    it('should not throw for exclusions and empty patterns', () => {
+      const projects = projectsToRun(
+        {
+          targets: ['test'],
+          projects: ['!proj*', 'proj1', ''],
+        },
+        projectGraph
+      ).map(({ name }) => name);
+      expect(projects).toEqual(['proj1']);
+    });
+
     it('should exclude projects', () => {
       const projects = projectsToRun(
         {

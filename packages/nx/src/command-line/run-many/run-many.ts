@@ -115,6 +115,20 @@ export function projectsToRun(
       selectedProjects[projectName] = projectGraph.nodes[projectName];
     }
   } else {
+    const unmatchedPatterns = (nxArgs.projects ?? []).filter(
+      (pattern) =>
+        pattern.length > 0 &&
+        !pattern.startsWith('!') &&
+        findMatchingProjects([pattern], projectGraph.nodes).length === 0
+    );
+    if (unmatchedPatterns.length > 0) {
+      throw new Error(
+        `The following --projects patterns did not match any projects in the workspace:\n${unmatchedPatterns
+          .map((pattern) => `- ${pattern}`)
+          .join('\n')}`
+      );
+    }
+
     const matchingProjects = findMatchingProjects(
       nxArgs.projects,
       projectGraph.nodes
