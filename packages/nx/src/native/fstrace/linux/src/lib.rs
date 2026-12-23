@@ -11,6 +11,7 @@
     allow(dead_code, unused_imports)
 )]
 
+mod calls;
 mod magic;
 
 use libc::{c_char, c_int, c_void};
@@ -71,7 +72,7 @@ unsafe fn log_fd() -> c_int {
     let out = libc::getenv(c"FSTRACE_OUT".as_ptr());
     let mut new = DISABLED;
     if !out.is_null() {
-        let raw = real::open(out, libc::O_WRONLY | libc::O_APPEND | libc::O_CLOEXEC, 0);
+        let raw = real::open(out, libc::O_RDWR | libc::O_APPEND | libc::O_CLOEXEC, 0);
         if raw >= 0 {
             // Park it high so programs that juggle low fds are unlikely to stomp on it.
             let high = libc::fcntl(raw, libc::F_DUPFD_CLOEXEC, 1000);
@@ -81,6 +82,7 @@ unsafe fn log_fd() -> c_int {
             } else {
                 new = raw;
             }
+            calls::map(new);
         }
     }
     match LOG_FD.compare_exchange(UNINIT, new, Ordering::Relaxed, Ordering::Relaxed) {
@@ -133,9 +135,8 @@ const FAILED: &[u8] = b"!failed ";
 
 const UNRECORDABLE: &[u8] = b"!untraced a path the log cannot hold\n";
 
-/// One write(2) per event: O_APPEND keeps concurrent writers from interleaving. A path that
-/// cannot be written exactly on one line is reported untraced, so it is never fingerprinted
-/// under the wrong name.
+/// A path that cannot be written exactly on one line is reported untraced, so it is never
+/// fingerprinted under the wrong name.
 unsafe fn record(prefix: &[u8], dirfd: c_int, path: *const c_char) {
     let saved_errno = *errno_location();
     let fd = log_fd();
@@ -150,7 +151,7 @@ unsafe fn record(prefix: &[u8], dirfd: c_int, path: *const c_char) {
     // The longest prefix, a 4096-byte base, `/`, a 4096-byte path and `\n`.
     let mut buf = [0u8; BUF + FAILED.len()];
     let line = assemble(&mut buf, prefix, dirfd, path).unwrap_or(UNRECORDABLE);
-    libc::write(fd, line.as_ptr() as *const c_void, line.len());
+    calls::write_once(fd, line);
     *errno_location() = saved_errno;
 }
 

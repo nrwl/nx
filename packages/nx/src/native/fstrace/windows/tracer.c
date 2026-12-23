@@ -28,7 +28,7 @@ int wmain(int argc, wchar_t **argv) {
   WCHAR self[MAX_PATH];
   GetModuleFileNameW(NULL, self, MAX_PATH);
   if (trace) {
-    CloseHandle(CreateFileW(argv[2], GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_ALWAYS, 0, NULL));
+    CloseHandle(CreateFileW(argv[2], GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, 0, NULL));
     SetEnvironmentVariableW(L"FSTRACE_OUT", argv[2]);
   }
 

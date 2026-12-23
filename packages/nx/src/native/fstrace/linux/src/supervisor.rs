@@ -7,6 +7,7 @@
 //! report POLLHUP once no process uses the filter. Elsewhere the program runs with only the
 //! shim, and the log says it is untraced.
 
+use crate::calls;
 use crate::magic::{AT_PROBES, MAGIC, PATH_PROBES};
 use libc::{c_int, c_long, c_void, sock_filter};
 use std::ffi::{CString, OsString};
@@ -92,15 +93,14 @@ pub fn main() {
 fn open_log(path: &OsString) -> c_int {
     let c = CString::new(path.clone().into_vec()).expect("log path contains NUL");
     unsafe {
-        libc::open(
-            c.as_ptr(),
-            libc::O_WRONLY | libc::O_APPEND | libc::O_CLOEXEC,
-        )
+        let fd = libc::open(c.as_ptr(), libc::O_RDWR | libc::O_APPEND | libc::O_CLOEXEC);
+        calls::map(fd);
+        fd
     }
 }
 
-/// One write(2) per line, so lines from concurrent writers never interleave. A line break in
-/// `body` would split it into records it does not mean, so it is reported untraced instead.
+/// A line break in `body` would split it into records it does not mean, so it is reported
+/// untraced instead.
 fn write_line(log: c_int, prefix: &[u8], body: &[u8]) {
     if log < 0 {
         return;
@@ -112,7 +112,7 @@ fn write_line(log: c_int, prefix: &[u8], body: &[u8]) {
     line.extend_from_slice(prefix);
     line.extend_from_slice(body);
     line.push(b'\n');
-    unsafe { libc::write(log, line.as_ptr().cast(), line.len()) };
+    unsafe { calls::write_once(log, &line) };
 }
 
 fn untraced(log: c_int, reason: &[u8]) {
