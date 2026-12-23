@@ -305,7 +305,9 @@ function createTreeIgnoreChecker(
   { filenames, cascade, merge }: IgnoreCheckerOptions
 ): TreeIgnoreChecker {
   const resolve = createIgnoreChainResolver(
-    (path) => tree.read(path, 'utf-8'),
+    // Most directories have no ignore file, and a verbose tree logs every
+    // failed read, so check first rather than letting the read fail.
+    (path) => (tree.exists(path) ? tree.read(path, 'utf-8') : null),
     filenames,
     merge
   );
