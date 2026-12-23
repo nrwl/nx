@@ -909,6 +909,7 @@ module.exports.getUltracacheReport = nativeBinding.getUltracacheReport
 module.exports.GroupType = nativeBinding.GroupType
 module.exports.hashArray = nativeBinding.hashArray
 module.exports.hashFile = nativeBinding.hashFile
+module.exports.hashTasksUpfrontInProcess = nativeBinding.hashTasksUpfrontInProcess
 module.exports.hasTaskInputSubscribers = nativeBinding.hasTaskInputSubscribers
 module.exports.hasTaskPidSubscribers = nativeBinding.hasTaskPidSubscribers
 module.exports.initializeTelemetry = nativeBinding.initializeTelemetry

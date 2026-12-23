@@ -448,19 +448,23 @@ export class InProcessTaskHasher implements TaskHasher {
 
 /** The part of a task's hash that `createHashDetails` adds to the planned hash */
 export function hashTaskCommand(task: Task): string {
+  return hashArray([
+    task.target.project ?? '',
+    task.target.target ?? '',
+    task.target.configuration ?? '',
+    sortedOverridesJson(task),
+  ]);
+}
+
+/** A task's overrides as `hashTaskCommand` hashes them */
+export function sortedOverridesJson(task: Task): string {
   const overrides = { ...task.overrides };
   delete overrides['__overrides_unparsed__'];
   const sortedOverrides: Record<string, unknown> = {};
   for (let k of Object.keys(overrides).sort()) {
     sortedOverrides[k] = overrides[k];
   }
-
-  return hashArray([
-    task.target.project ?? '',
-    task.target.target ?? '',
-    task.target.configuration ?? '',
-    JSON.stringify(sortedOverrides),
-  ]);
+  return JSON.stringify(sortedOverrides);
 }
 
 export type ExpandedSelfInput =

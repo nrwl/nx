@@ -694,6 +694,10 @@ impl TaskHasher {
             .all()
     }
 
+    pub(crate) fn workspace_root(&self) -> &str {
+        &self.workspace_root
+    }
+
     /// `hash_plans` for plans held in Rust, as the native orchestrator's are
     pub(crate) fn hash_planned(
         &self,
@@ -736,6 +740,22 @@ impl TaskHasher {
         cwd: String,
         collect_task_inputs: Option<bool>,
     ) -> anyhow::Result<TaskHashes> {
+        self.hash_upfront(
+            hash_plans,
+            |task_id| per_task_envs.get(task_id),
+            cwd,
+            collect_task_inputs,
+        )
+    }
+
+    /// `hash_plans_upfront` for plans and envs held in Rust
+    pub(crate) fn hash_upfront<'a>(
+        &self,
+        hash_plans: &HashPlans,
+        env_of: impl Fn(&str) -> Option<&'a HashMap<String, String>> + Sync,
+        cwd: String,
+        collect_task_inputs: Option<bool>,
+    ) -> anyhow::Result<TaskHashes> {
         let function_start = std::time::Instant::now();
         let pool = &hash_plans.pool;
         let plans: HashMap<String, Plan> = hash_plans
@@ -754,7 +774,7 @@ impl TaskHasher {
             partition_duration
         );
         for task_id in plans.keys() {
-            if !per_task_envs.contains_key(task_id) {
+            if env_of(task_id).is_none() {
                 anyhow::bail!("hash_plans_upfront: missing env entry for task {}", task_id);
             }
         }
@@ -773,11 +793,7 @@ impl TaskHasher {
                 cwd,
                 collect_task_inputs,
                 RunStage::NothingRan,
-                |task_id| {
-                    per_task_envs
-                        .get(task_id)
-                        .expect("per-task env presence verified above")
-                },
+                |task_id| env_of(task_id).expect("per-task env presence verified above"),
             )?
             .all()?;
         debug!(

@@ -1420,6 +1420,12 @@ export interface HashInputs {
   external: Array<string>
 }
 
+/**
+ * Hashes the tasks that need no other task's outputs and records their
+ * details. A task left out of the result hashes at run time.
+ */
+export declare function hashTasksUpfrontInProcess(hasher: TaskHasher, planner: HashPlanner, taskGraph: ExternalObject<TaskGraph>, options: UpfrontHashingOptions, deferralConfigurations?: UltracacheConfigurations | undefined | null, planConfigurations?: UltracacheConfigurations | undefined | null, taskDetails?: TaskDetails | undefined | null): Record<string, import('../hasher/task-hasher').Hash>
+
 /** Lets the hasher skip collecting inputs nobody reads */
 export declare function hasTaskInputSubscribers(): boolean
 
@@ -2687,6 +2693,22 @@ export declare function unmatchedProjectPatterns(projectGraph: ExternalObject<Ha
 export interface UpdatedWorkspaceFiles {
   fileMap: FileMap
   externalReferences: NxWorkspaceFilesExternals
+}
+
+/** What only JS knows of the tasks to hash */
+export interface UpfrontHashingOptions {
+  /** The tasks to hash when not the whole graph: an agent runs a few of them */
+  taskIds?: Array<string>
+  /** Tasks whose executor has a custom hasher, which hash at run time */
+  customHasherTaskIds: Array<string>
+  /** `ultracacheEligibilityOptions`' `customHasherTaskIds`, when the hasher has configurations */
+  planCustomHasherTaskIds?: Array<string>
+  /** `JSON.stringify` of the sorted overrides of each task that has any */
+  overrides: Record<string, string>
+  /** `process.env` */
+  env: Record<string, string>
+  /** `process.cwd()` */
+  cwd: string
 }
 
 export declare function validateOutputs(outputs: Array<string>): void
