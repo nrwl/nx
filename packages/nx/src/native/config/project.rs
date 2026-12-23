@@ -3,8 +3,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use super::nx_json::{
     CurrentVersionResolver, FallbackCurrentVersionResolver, ManifestRootToUpdate,
-    NxReleaseDockerConfiguration, StringOrNumber, StringOrStrings, True, TrueOr, VersionPrefix,
+    NxReleaseDockerConfiguration, VersionPrefix,
 };
+use super::ts_types::{StringOrNumber, StringOrStrings, True, TrueOr};
 use crate::native::ipc::value::DaemonValue;
 
 /// Keeps `null` apart from a missing key in `T | null` fields.
