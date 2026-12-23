@@ -311,10 +311,7 @@
     "./tools/workspace-plugin/src/plugins/examples-plugin.ts",
     {
       "plugin": "@monodon/rust",
-      "exclude": [
-        "packages/nx/src/native/Cargo.toml",
-        "packages/nx/cli/Cargo.toml"
-      ]
+      "exclude": ["packages/nx/src/native/Cargo.toml"]
     },
     {
       "plugin": "@nx/vite/plugin",
