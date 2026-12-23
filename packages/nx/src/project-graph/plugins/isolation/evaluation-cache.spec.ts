@@ -65,8 +65,9 @@ vi.mock('../../../utils/workspace-context', () => ({
 }));
 
 import { hashFile } from '../../../hasher/file-hasher';
-import { PluginCache } from '../../../native';
+import { PLUGIN_CACHE_DB_NAME, PluginEvaluationCache } from '../../../native';
 import { removeDbConnections } from '../../../utils/db-connection';
+import { PluginCache } from '../../../utils/plugin-cache-utils';
 import { globWithWorkspaceContext } from '../../../utils/workspace-context';
 import {
   CreateDependenciesCache,
@@ -190,6 +191,27 @@ describe('readCallTrace', () => {
     const own = join(dataDir, 'plugin-reads', 'worker.log');
     write(workerScript, '!begin a', `!write ${own}`, '!end a');
     expect(readCallTrace(markers(), 'a')?.writes).toEqual([]);
+  });
+
+  it('should report the caches in the plugin cache database, not its files', () => {
+    const db = join(dataDir, `${PLUGIN_CACHE_DB_NAME}-v1.db`);
+    const used = join(dataDir, PLUGIN_CACHE_DB_NAME, 'vite.hash');
+    write(
+      workerScript,
+      '!begin a',
+      db,
+      `!write ${db}-wal`,
+      `!probe ${db}-journal`,
+      dataDir,
+      used,
+      `!write ${used}`,
+      '!end a'
+    );
+    expect(readCallTrace(markers(), 'a')).toMatchObject({
+      reads: [workerScript, used],
+      probes: [],
+      writes: [used],
+    });
   });
 
   it('should distrust a trace whose paths are not UTF-8', () => {
@@ -519,7 +541,7 @@ describe('LoadResultCache', () => {
     cache.store(result, reads([pluginFile]), later());
     utimesSync(pluginFile, new Date(0), new Date(0));
     const markUsed = vi
-      .spyOn(PluginCache.prototype, 'markUsed')
+      .spyOn(PluginEvaluationCache.prototype, 'markUsed')
       .mockImplementation(() => {
         throw new Error('database is locked');
       });
@@ -1313,6 +1335,45 @@ describe('CreateNodesCache', () => {
     expect(await cache.lookup(configFiles, context)).toEqual(results);
   });
 
+  describe('plugin caches in the database', () => {
+    const save = (name: string, value: number) => {
+      const saved = new PluginCache<number>(join(dataDir, name));
+      saved.set('key', value);
+      saved.writeToDisk();
+    };
+    const logged = (name: string) => join(dataDir, PLUGIN_CACHE_DB_NAME, name);
+    const store = (trace: ReturnType<typeof t>, bypassed: boolean) =>
+      cache.store(configFiles, context, [...results], trace, later(), bypassed);
+
+    it('should carry forward until the cache is saved again', async () => {
+      save('vite.hash', 1);
+      expect(await store(t([a], [], [logged('vite.hash')]), true)).toBe(true);
+      expect(cache.canCarryForward()).toBe(true);
+      expect(await store(t([a, logged('vite.hash')]), false)).toBe(true);
+
+      save('jest.hash', 1);
+      expect(cache.canCarryForward()).toBe(true);
+
+      save('vite.hash', 1);
+      expect(cache.canCarryForward()).toBe(false);
+      expect(await cache.lookup(configFiles, context)).toEqual(results);
+    });
+
+    it('should not store a call that used a cache no recorded call saved', async () => {
+      save('vite.hash', 1);
+      save('other.hash', 1);
+      expect(await store(t([a], [], [logged('vite.hash')]), true)).toBe(true);
+
+      expect(await store(t([a, logged('other.hash')]), false)).toBe(false);
+    });
+
+    it('should not carry forward a cache whose database cannot be read', async () => {
+      const missing = join(a, PLUGIN_CACHE_DB_NAME, 'vite.hash');
+      expect(await store(t([a], [], [missing]), true)).toBe(true);
+      expect(cache.canCarryForward()).toBe(false);
+    });
+  });
+
   it('should not store a plugin that reads its own cache with caches off', async () => {
     const pluginCache = join(dataDir, 'gradle.json');
     writeFileSync(pluginCache, '{}');
@@ -1919,7 +1980,7 @@ describe('stored results', () => {
 
   it('should miss when an entry is evicted as it is read', async () => {
     expect(await store()).toBe(true);
-    vi.spyOn(PluginCache.prototype, 'result').mockReturnValue(null);
+    vi.spyOn(PluginEvaluationCache.prototype, 'result').mockReturnValue(null);
 
     expect(await cache.lookup(['a/config.js'], context)).toBeNull();
   });
@@ -1935,7 +1996,9 @@ describe('stored results', () => {
       'store',
       'forgetBaseline',
     ] as const) {
-      vi.spyOn(PluginCache.prototype, method).mockImplementation(fail);
+      vi.spyOn(PluginEvaluationCache.prototype, method).mockImplementation(
+        fail
+      );
     }
 
     expect(await cache.lookup(['a/config.js'], context)).toBeNull();
@@ -2364,7 +2427,9 @@ describe('CreateDependenciesCache', () => {
         ['filesToProcess']
       );
       // The result was evicted after the baseline was read.
-      vi.spyOn(PluginCache.prototype, 'result').mockReturnValueOnce(null);
+      vi.spyOn(PluginEvaluationCache.prototype, 'result').mockReturnValueOnce(
+        null
+      );
       writeFileSync(a.path, 'import "d";');
       const editedA = { file: 'a/index.ts', hash: hashFile(a.path)! };
 
@@ -2414,7 +2479,7 @@ describe('CreateDependenciesCache', () => {
     });
 
     it('should keep what it processed out of the record', async () => {
-      const store = vi.spyOn(PluginCache.prototype, 'store');
+      const store = vi.spyOn(PluginEvaluationCache.prototype, 'store');
       const a = write('a/index.ts', 'import "b";');
       await cache.store(
         contextOf([a.data], [a.data]),
@@ -2797,7 +2862,7 @@ describe('portable entries', () => {
   it('should store workspace paths relative to the workspace', async () => {
     root.current = dir;
     writeFileSync(join(dir, 'config.js'), 'one');
-    const store = vi.spyOn(PluginCache.prototype, 'store');
+    const store = vi.spyOn(PluginEvaluationCache.prototype, 'store');
     const name = `plugin-${Math.random()}`;
     await new CreateNodesCache(name, 0, 'plugin', 'plugin.js').store(
       ['config.js'],
@@ -3028,7 +3093,7 @@ describe('checkouts of one workspace', () => {
   it('should record inputs in one order, wherever the checkout is', async () => {
     const outside = join(dir, 'p-outside.js');
     writeFileSync(outside, '');
-    const stored = vi.spyOn(PluginCache.prototype, 'store');
+    const stored = vi.spyOn(PluginEvaluationCache.prototype, 'store');
     // One sorts before the outside file by absolute path and one after it.
     for (const checkout of ['one', 'two']) {
       const config = join(dir, checkout, 'config.js');

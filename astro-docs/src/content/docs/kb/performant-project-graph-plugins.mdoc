@@ -64,7 +64,7 @@ import { dirname, join } from 'node:path';
 export const createNodes: CreateNodes<MyPluginOptions> = [
   configGlob,
   async (configFiles, options, context) => {
-    // One cache file per unique set of options so different plugin
+    // One cache per unique set of options so different plugin
     // configurations don't collide.
     const optionsHash = hashObject(options);
     const cachePath = join(
@@ -111,6 +111,8 @@ export const createNodes: CreateNodes<MyPluginOptions> = [
   },
 ];
 ```
+
+`PluginCache` keeps its entries in a database in the directory of `cachePath`, and the file name identifies the cache. It stores each value as JSON, and deletes entries that no graph computation has used for 7 days.
 
 A few things to get right:
 

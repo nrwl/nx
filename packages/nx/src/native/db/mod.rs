@@ -2,7 +2,7 @@ pub mod connection;
 pub(crate) mod initialize;
 #[cfg(any(target_arch = "wasm32", all(test, unix)))]
 mod lock_owner;
-pub mod plugin_cache;
+pub mod plugin_evaluation_cache;
 pub mod repo_keys;
 #[cfg(any(target_arch = "wasm32", all(test, unix)))]
 mod wasm_lock;
@@ -36,6 +36,32 @@ pub fn shared_db_connection(
     Ok(connection)
 }
 
+/// Like `shared_db_connection`, but opens the database again once its file was
+/// deleted or replaced
+pub fn live_db_connection(
+    directory: PathBuf,
+    db_name: Option<String>,
+) -> anyhow::Result<Arc<Mutex<NxDbConnection>>> {
+    let connection = shared_db_connection(directory.clone(), db_name.clone())?;
+    let has_moved = connection
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .has_moved();
+    if !has_moved {
+        return Ok(connection);
+    }
+    let key = (directory, db_name);
+    let mut connections = CONNECTIONS.lock().unwrap_or_else(|e| e.into_inner());
+    if connections
+        .get(&key)
+        .is_some_and(|current| Arc::ptr_eq(current, &connection))
+    {
+        connections.remove(&key);
+    }
+    drop(connections);
+    shared_db_connection(key.0, key.1)
+}
+
 #[napi]
 pub fn get_db_connection(
     directory: String,
@@ -66,6 +92,16 @@ pub fn connect_to_nx_db(
     Ok(External::new(open_nx_db(&cache_dir, db_name)?))
 }
 
+pub(crate) fn db_path(directory: &Path, db_name: &str) -> PathBuf {
+    // WASI SQLite locks with dotfiles, which native SQLite's fcntl locks don't see.
+    let binding = if cfg!(target_arch = "wasm32") {
+        "-wasm"
+    } else {
+        ""
+    };
+    directory.join(format!("{db_name}{binding}-v{}.db", initialize::DB_VERSION))
+}
+
 fn open_nx_db(
     cache_dir: &Path,
     db_name: Option<String>,
@@ -77,11 +113,7 @@ fn open_nx_db(
         db_file_name = hash(b"machine");
     }
 
-    // WASI SQLite locks with dotfiles, which native SQLite's fcntl locks don't see.
-    #[cfg(target_arch = "wasm32")]
-    db_file_name.push_str("-wasm");
-
-    let db_path = cache_dir.join(format!("{}-v{}.db", db_file_name, initialize::DB_VERSION));
+    let db_path = db_path(cache_dir, &db_file_name);
     create_dir_all(cache_dir)?;
 
     // rusqlite skips its check for single-threaded SQLite on wasm32.

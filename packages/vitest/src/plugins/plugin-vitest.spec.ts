@@ -119,6 +119,15 @@ describe('@nx/vitest', () => {
   let createNodesFunction = createNodesV2[1];
   let context: CreateNodesContext;
 
+  // The mocked hashes are the same in every test.
+  beforeEach(() => {
+    vi.stubEnv('NX_CACHE_PROJECT_GRAPH', 'false');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   describe('root project', () => {
     beforeEach(async () => {
       context = {

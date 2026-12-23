@@ -1,4 +1,4 @@
-import { PluginCache } from '../../../native';
+import { PluginEvaluationCache } from '../../../native';
 import {
   getDbConnection,
   getLocalDbConnection,
@@ -13,21 +13,21 @@ import { logger } from '../../../utils/logger';
  */
 const SHARED_DB_NAME = 'plugin-cache';
 
-let cache: PluginCache | null | undefined;
+let cache: PluginEvaluationCache | null | undefined;
 
 /**
  * Runs `use` on the plugin cache database, or answers `fallback` when the
  * database cannot be opened or read. Plugins run without a cache then.
  */
 export function withPluginCache<T, F>(
-  use: (cache: PluginCache) => T,
+  use: (cache: PluginEvaluationCache) => T,
   fallback: F
 ): T | F {
   try {
     if (cache === undefined) {
       // Set first, so a database that cannot be opened is tried only once.
       cache = null;
-      cache = new PluginCache(
+      cache = new PluginEvaluationCache(
         // CI saves and restores the workspace, not the home directory.
         isCI()
           ? getLocalDbConnection()

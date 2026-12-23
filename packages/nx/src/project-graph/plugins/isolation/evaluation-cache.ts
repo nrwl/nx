@@ -12,6 +12,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import {
   basename,
@@ -29,7 +30,11 @@ import {
 } from '../../../daemon/client/daemon-environment';
 import { isOnDaemon } from '../../../daemon/is-on-daemon';
 import { hashArray, hashFile, hashObject } from '../../../hasher/file-hasher';
-import { isReflectedDaemonEnvVar } from '../../../native';
+import {
+  isReflectedDaemonEnvVar,
+  PLUGIN_CACHE_DB_NAME,
+  pluginCacheStamp,
+} from '../../../native';
 import { workspaceDataDirectory } from '../../../utils/cache-directory';
 import { logger } from '../../../utils/logger';
 import { NX_TMP_DIR } from '../../../utils/nx-tmp-dir';
@@ -316,6 +321,19 @@ const derivedDirs = [
   READ_LOG_DIR,
 ].flatMap((dir) => [dir, canonicalDir(dir)]);
 
+/**
+ * The database plugins keep their caches in. All of them write to it, so each
+ * cache a call used is logged as a path under the database's name instead, and
+ * that path is what counts as the plugin cache.
+ */
+function isPluginCacheDb(path: string): boolean {
+  return basename(path).startsWith(`${PLUGIN_CACHE_DB_NAME}-`);
+}
+
+function isCacheInDb(path: string): boolean {
+  return basename(dirname(path)) === PLUGIN_CACHE_DB_NAME;
+}
+
 /** The workspace context's file index, which nx keeps, not the plugin. */
 function isWorkspaceIndex(path: string): boolean {
   return (
@@ -325,11 +343,23 @@ function isWorkspaceIndex(path: string): boolean {
 }
 
 function isPluginCache(path: string): boolean {
-  return isUnder(path, workspaceDataDirectory) && !isWorkspaceIndex(path);
+  return (
+    isCacheInDb(path) ||
+    (isUnder(path, workspaceDataDirectory) && !isWorkspaceIndex(path))
+  );
 }
 
 /** A plugin cache file's fingerprint, or `null` for a directory, which every write to it touches. */
 function cacheFingerprint(path: string): string | null {
+  if (isCacheInDb(path)) {
+    try {
+      const cachePath = join(dirname(dirname(path)), basename(path));
+      return pluginCacheStamp(cachePath) ?? '-';
+    } catch {
+      // Matches nothing, so the next call runs with plugin caches off.
+      return `unreadable:${randomUUID()}`;
+    }
+  }
   try {
     const s = statSync(path, { bigint: true });
     return s.isDirectory() ? null : describe(s);
@@ -364,7 +394,12 @@ function unrecordedPluginCache(
 
 /** Files that change for reasons unrelated to what a plugin computes. */
 function isNoise(path: string): boolean {
-  if (derivedDirs.some((dir) => isUnder(path, dir))) {
+  if (
+    derivedDirs.some((dir) => isUnder(path, dir)) ||
+    isPluginCacheDb(path) ||
+    // SQLite opens the directory to sync it.
+    samePath(path, workspaceDataDirectory)
+  ) {
     return true;
   }
   return (

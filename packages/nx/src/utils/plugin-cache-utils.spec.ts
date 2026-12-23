@@ -3,10 +3,14 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pluginCacheStamp } from '../native';
+import { removeDbConnections } from './db-connection';
 import { PluginCache, safeWriteFileCache } from './plugin-cache-utils';
 
 describe('plugin-cache-utils', () => {
@@ -14,321 +18,149 @@ describe('plugin-cache-utils', () => {
   let cachePath: string;
 
   beforeEach(() => {
+    vi.stubEnv('NX_CACHE_PROJECT_GRAPH', 'true');
     tempDir = mkdtempSync(join(tmpdir(), 'nx-cache-utils-test-'));
-    cachePath = join(tempDir, 'plugin-cache.json');
+    cachePath = join(tempDir, 'plugin.hash');
   });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    removeDbConnections();
+    rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  function save(entries: Record<string, unknown>, path = cachePath) {
+    const cache = new PluginCache<unknown>(path);
+    for (const [key, value] of Object.entries(entries)) {
+      cache.set(key, value);
+    }
+    cache.writeToDisk();
+    return cache;
+  }
 
   describe('PluginCache', () => {
-    it('should track access in session log on get', () => {
-      const cache = new PluginCache<string>(
-        cachePath,
-        { a: '1', b: '2', c: '3' },
-        ['a', 'b', 'c']
-      );
+    it('should give a new instance what an earlier one saved', () => {
+      const value = { b: [1, null, 'é\u2028'], a: { nested: true } };
+      save({ key: value });
 
-      cache.get('a'); // access 'a', moves to end
-
-      const serialized = cache.toSerializable();
-      expect(serialized.accessOrder).toEqual(['b', 'c', 'a']);
+      const cache = new PluginCache<typeof value>(cachePath);
+      expect(cache.has('key')).toBe(true);
+      expect(cache.get('key')).toEqual(value);
+      expect(Object.keys(cache.get('key')!)).toEqual(['b', 'a']);
     });
 
-    it('should track access in session log on set', () => {
-      const cache = new PluginCache<string>(cachePath, {}, []);
-      cache.set('x', 'hello');
-      cache.set('y', 'world');
+    it('should tell a stored null from a missing entry', () => {
+      save({ key: null });
 
-      const serialized = cache.toSerializable();
-      expect(serialized.entries['x']).toBe('hello');
-      expect(serialized.entries['y']).toBe('world');
-      expect(serialized.accessOrder).toEqual(['x', 'y']);
+      const cache = new PluginCache<null>(cachePath);
+      expect(cache.has('key')).toBe(true);
+      expect(cache.get('key')).toBeNull();
+      expect(cache.has('other')).toBe(false);
+      expect(cache.get('other')).toBeUndefined();
     });
 
-    it('should move existing key to end on set', () => {
-      const cache = new PluginCache<string>(cachePath, { a: '1', b: '2' }, [
-        'a',
-        'b',
-      ]);
-      cache.set('a', 'updated'); // re-set 'a', moves to end
-
-      const serialized = cache.toSerializable();
-      expect(serialized.accessOrder).toEqual(['b', 'a']);
-    });
-
-    it('should NOT track access on has()', () => {
-      const cache = new PluginCache<string>(cachePath, { a: '1', b: '2' }, [
-        'a',
-        'b',
-      ]);
-      expect(cache.has('a')).toBe(true);
-      expect(cache.has('c')).toBe(false);
-
-      // No access tracked, so order should be unchanged
-      const serialized = cache.toSerializable();
-      expect(serialized.accessOrder).toEqual(['a', 'b']);
-    });
-
-    it('should return undefined for missing keys on get', () => {
-      const cache = new PluginCache<string>(cachePath, { a: '1' }, ['a']);
-      expect(cache.get('missing')).toBeUndefined();
-
-      // Missing key should not appear in session log
-      const serialized = cache.toSerializable();
-      expect(serialized.accessOrder).toEqual(['a']);
-    });
-
-    it('should dedup session log at serialization: access a→b→a expects [b, a]', () => {
-      const cache = new PluginCache<string>(
-        cachePath,
-        { a: '1', b: '2', c: '3' },
-        ['a', 'b', 'c']
-      );
-
-      cache.get('a');
-      cache.get('b');
-      cache.get('a'); // duplicate access
-
-      const serialized = cache.toSerializable();
-      // c was unaccessed → stays at front
-      // b then a based on last access
-      expect(serialized.accessOrder).toEqual(['c', 'b', 'a']);
-    });
-
-    it('should place new keys (from set) after unaccessed but before accessed', () => {
-      const cache = new PluginCache<string>(cachePath, { a: '1' }, ['a']);
-
-      cache.set('new1', 'v1');
-      cache.get('a');
-
-      const serialized = cache.toSerializable();
-      // 'new1' is a new key not in original accessOrder → placed after unaccessed
-      // 'a' was accessed → placed at end
-      expect(serialized.accessOrder).toEqual(['new1', 'a']);
-    });
-  });
-
-  describe('PluginCache constructor reading from disk', () => {
-    it('should read current format with entries and accessOrder', () => {
-      writeFileSync(
-        cachePath,
-        JSON.stringify({
-          entries: { a: '1', b: '2' },
-          accessOrder: ['b', 'a'],
-        })
-      );
-
-      const cache = new PluginCache<string>(cachePath);
-      expect(cache.get('a')).toBe('1');
-      expect(cache.toSerializable().accessOrder).toContain('a');
-      expect(cache.toSerializable().accessOrder).toContain('b');
-    });
-
-    it('should return empty cache for unrecognized format', () => {
-      writeFileSync(cachePath, JSON.stringify({ a: '1', b: '2' }));
-
-      const cache = new PluginCache<string>(cachePath);
-      expect(cache.has('a')).toBe(false);
-    });
-
-    it('should return empty cache if file does not exist', () => {
-      const cache = new PluginCache<string>(join(tempDir, 'nope.json'));
-      expect(cache.has('anything')).toBe(false);
-    });
-
-    it('should return empty cache if file is corrupted', () => {
-      writeFileSync(cachePath, 'not json!!!');
-
-      const cache = new PluginCache<string>(cachePath);
-      expect(cache.has('anything')).toBe(false);
-    });
-
-    it('should not read from disk when entries are provided', () => {
-      writeFileSync(
-        cachePath,
-        JSON.stringify({
-          entries: { stale: 'on-disk' },
-          accessOrder: ['stale'],
-        })
-      );
-
-      const cache = new PluginCache<string>(cachePath, { fresh: 'in-memory' }, [
-        'fresh',
-      ]);
-      expect(cache.has('stale')).toBe(false);
-      expect(cache.get('fresh')).toBe('in-memory');
-    });
-  });
-
-  describe('writeToDisk', () => {
-    it('should write cache with entries and accessOrder', () => {
-      const cache = new PluginCache<string>(cachePath, { a: '1' }, ['a']);
-
+    it('should return the value that was set, before and after saving', () => {
+      const cache = new PluginCache<object>(cachePath);
+      const value = {};
+      cache.set('key', value);
+      expect(cache.get('key')).toBe(value);
       cache.writeToDisk();
-
-      const written = JSON.parse(readFileSync(cachePath, 'utf-8'));
-      expect(written.entries).toEqual({ a: '1' });
-      expect(written.accessOrder).toEqual(['a']);
+      expect(cache.get('key')).toBe(value);
     });
 
-    it('should write to the path passed at construction', () => {
-      const cache = new PluginCache<string>(cachePath);
-      cache.set('a', '1');
+    it('should keep caches in the same directory apart', () => {
+      save({ key: 1 });
+      save({ key: 2 }, join(tempDir, 'other.hash'));
 
-      cache.writeToDisk();
-
-      const written = JSON.parse(readFileSync(cachePath, 'utf-8'));
-      expect(written.entries).toEqual({ a: '1' });
-      expect(written.accessOrder).toEqual(['a']);
+      expect(new PluginCache(cachePath).get('key')).toBe(1);
     });
 
-    it('should evict oldest 50% when RangeError and retry', () => {
-      const entries: Record<string, any> = {};
-      const accessOrder: string[] = [];
-      for (let i = 0; i < 10; i++) {
-        entries[`key${i}`] = `value${i}`;
-        accessOrder.push(`key${i}`);
+    // Windows cannot delete an open file.
+    it.skipIf(process.platform === 'win32')(
+      'should start over once the database is deleted',
+      () => {
+        save({ key: 1 });
+        const stamp = pluginCacheStamp(cachePath);
+        expect(stamp).not.toBeNull();
+
+        rmSync(tempDir, { recursive: true });
+        expect(pluginCacheStamp(cachePath)).toBeNull();
+        expect(new PluginCache(cachePath).has('key')).toBe(false);
+        save({ key: 1 });
+        expect(pluginCacheStamp(cachePath)).not.toBe(stamp);
       }
-      // Value whose toJSON throws RangeError to simulate "string too large"
-      entries['key0'] = {
-        toJSON() {
-          throw new RangeError('Invalid string length');
-        },
-      };
+    );
 
-      const cache = new PluginCache(cachePath, entries, accessOrder);
-      cache.writeToDisk();
+    it('should keep what another instance saved', () => {
+      const first = new PluginCache<number>(cachePath);
+      const second = new PluginCache<number>(cachePath);
+      first.set('a', 1);
+      second.set('b', 2);
+      first.writeToDisk();
+      second.writeToDisk();
 
-      // key0-key4 evicted (front of queue), key5-key9 remain
-      const written = JSON.parse(readFileSync(cachePath, 'utf-8'));
-      expect(Object.keys(written.entries).length).toBe(5);
-      expect(written.entries['key5']).toBe('value5');
-      expect(written.entries['key9']).toBe('value9');
-      expect(written.entries['key0']).toBeUndefined();
-      expect(written.accessOrder).toEqual([
-        'key5',
-        'key6',
-        'key7',
-        'key8',
-        'key9',
-      ]);
+      const cache = new PluginCache<number>(cachePath);
+      expect([cache.get('a'), cache.get('b')]).toEqual([1, 2]);
     });
 
-    it('should write empty cache when circular ref (TypeError) is encountered', () => {
-      const circular: any = { self: null };
+    it('should not write when nothing was set', () => {
+      save({ key: 1 });
+      const stamp = pluginCacheStamp(cachePath);
+
+      const cache = new PluginCache(cachePath);
+      cache.get('key');
+      cache.writeToDisk();
+      expect(pluginCacheStamp(cachePath)).toBe(stamp);
+
+      cache.set('key', 2);
+      cache.writeToDisk();
+      expect(pluginCacheStamp(cachePath)).not.toBe(stamp);
+    });
+
+    it('should skip an entry JSON cannot hold and save the others', () => {
+      const circular: Record<string, unknown> = {};
       circular.self = circular;
+      const cache = save({ circular, key: 1 });
+      expect(cache.get('circular')).toBe(circular);
 
-      const cache = new PluginCache(cachePath, { a: circular }, ['a']);
-      cache.writeToDisk();
+      const loaded = new PluginCache(cachePath);
+      expect(loaded.has('circular')).toBe(false);
+      expect(loaded.get('key')).toBe(1);
+    });
 
-      // Circular refs are a hard error — skips eviction, writes empty cache
+    it('should ignore stored entries while the project graph is not cached', () => {
+      save({ key: 1 });
+      const loaded = new PluginCache<number>(cachePath);
+      expect(loaded.get('key')).toBe(1);
+
+      vi.stubEnv('NX_CACHE_PROJECT_GRAPH', 'false');
+      expect(loaded.get('key')).toBeUndefined();
+      expect(new PluginCache(cachePath).has('key')).toBe(false);
+
+      loaded.set('other', 2);
+      expect(loaded.get('other')).toBe(2);
+    });
+
+    it('should act as an empty cache when its database cannot be opened', () => {
+      const file = join(tempDir, 'file');
+      writeFileSync(file, '');
+      const cache = new PluginCache<number>(join(file, 'plugin.hash'));
+
+      expect(cache.get('key')).toBeUndefined();
+      cache.set('key', 1);
+      expect(() => cache.writeToDisk()).not.toThrow();
+      expect(cache.get('key')).toBe(1);
+    });
+
+    it('should remove an old JSON cache, and leave a recent one', () => {
+      writeFileSync(cachePath, '{}');
+      save({ key: 1 });
       expect(existsSync(cachePath)).toBe(true);
-      const written = JSON.parse(readFileSync(cachePath, 'utf-8'));
-      expect(written.entries).toEqual({});
-      expect(written.accessOrder).toEqual([]);
-    });
 
-    it('should write empty cache when RangeError persists after eviction', () => {
-      const entries: Record<string, any> = {};
-      const accessOrder: string[] = [];
-      for (let i = 0; i < 4; i++) {
-        entries[`key${i}`] = {
-          toJSON() {
-            throw new RangeError('Invalid string length');
-          },
-        };
-        accessOrder.push(`key${i}`);
-      }
-
-      const cache = new PluginCache(cachePath, entries, accessOrder);
-      cache.writeToDisk();
-
-      // Should write an empty cache (not delete the file)
-      expect(existsSync(cachePath)).toBe(true);
-      const written = JSON.parse(readFileSync(cachePath, 'utf-8'));
-      expect(written.entries).toEqual({});
-      expect(written.accessOrder).toEqual([]);
-    });
-
-    it('should evict based on LRU order when accessed keys exist', () => {
-      const entries: Record<string, any> = {};
-      const accessOrder: string[] = [];
-      for (let i = 0; i < 10; i++) {
-        entries[`key${i}`] = `value${i}`;
-        accessOrder.push(`key${i}`);
-      }
-      // Put a RangeError-throwing value in key5 (survives eviction position)
-      // to verify eviction is based on access order
-      entries['key5'] = {
-        toJSON() {
-          throw new RangeError('Invalid string length');
-        },
-      };
-
-      const cache = new PluginCache(cachePath, entries, accessOrder);
-
-      // Access key0 to move it to the end (most recently used)
-      cache.get('key0');
-
-      cache.writeToDisk();
-
-      // After access, order is: [key1..key9, key0]
-      // Evict first 5: [key1, key2, key3, key4, key5]
-      // Remaining: [key6, key7, key8, key9, key0]
-      // key5 (with RangeError) was evicted, so serialization succeeds
-      const written = JSON.parse(readFileSync(cachePath, 'utf-8'));
-      expect(written.entries['key0']).toBe('value0');
-      expect(written.entries['key5']).toBeUndefined();
-      expect(written.accessOrder).toEqual([
-        'key6',
-        'key7',
-        'key8',
-        'key9',
-        'key0',
-      ]);
-    });
-  });
-
-  describe('skipping unchanged writes', () => {
-    const content = JSON.stringify(
-      { entries: { a: '1', b: '2' }, accessOrder: ['a', 'b'] },
-      null,
-      2
-    );
-    const read = () => readFileSync(cachePath, 'utf-8');
-
-    beforeEach(() => writeFileSync(cachePath, content));
-
-    it.each([[['b']], [['a', 'b']]])(
-      'should not write when reading %j leaves the order unchanged',
-      (keys) => {
-        const cache = new PluginCache<string>(cachePath);
-        keys.forEach((key) => cache.get(key));
-        cache.writeToDisk();
-
-        expect(read()).toBe(content);
-      }
-    );
-
-    it('should write when the access order changed', () => {
-      const cache = new PluginCache<string>(cachePath);
-      cache.get('a');
-      cache.writeToDisk();
-
-      expect(JSON.parse(read()).accessOrder).toEqual(['b', 'a']);
-    });
-
-    it('should write when an existing entry is replaced in place', () => {
-      const cache = new PluginCache<string>(cachePath);
-      cache.set('b', 'updated');
-      cache.writeToDisk();
-
-      expect(JSON.parse(read()).entries.b).toBe('updated');
-    });
-
-    it('should replace a corrupted file', () => {
-      writeFileSync(cachePath, 'not json');
-      new PluginCache<string>(cachePath).writeToDisk();
-
-      expect(JSON.parse(read())).toEqual({ entries: {}, accessOrder: [] });
+      const eightDaysAgo = Date.now() / 1000 - 8 * 24 * 60 * 60;
+      utimesSync(cachePath, eightDaysAgo, eightDaysAgo);
+      save({ key: 2 });
+      expect(existsSync(cachePath)).toBe(false);
     });
   });
 

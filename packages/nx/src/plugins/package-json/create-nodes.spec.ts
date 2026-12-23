@@ -1150,7 +1150,7 @@ describe('nx package.json workspaces plugin', () => {
     const result = createNodeFromPackageJson(
       'package.json',
       '/root',
-      new PluginCache(),
+      new PluginCache(packageJsonCachePath),
       false,
       packageManagerCommand
     );
@@ -1181,7 +1181,7 @@ describe('nx package.json workspaces plugin', () => {
     const result = createNodeFromPackageJson(
       'package.json',
       '/root',
-      new PluginCache(),
+      new PluginCache(packageJsonCachePath),
       false,
       packageManagerCommand
     );

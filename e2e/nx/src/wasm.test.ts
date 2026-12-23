@@ -10,6 +10,7 @@ import {
   runCommandUntil,
   tmpProjPath,
   updateFile,
+  updateJson,
 } from '@nx/e2e-utils';
 import { spawn, spawnSync } from 'node:child_process';
 import {
@@ -238,6 +239,46 @@ setInterval(() => {}, 1000);`
     rmSync(socketDir, { recursive: true, force: true });
     expect(output).toContain('SIGNALLED=true');
     expect(output).toContain('CHECK_RAN');
+  });
+
+  it('should keep plugin cache entries between graph builds', () => {
+    updateFile(
+      'tools/plugin.js',
+      `const { appendFileSync, readFileSync } = require('fs');
+const { dirname, join } = require('path');
+const { PluginCache } = require('nx/src/devkit-internals');
+const { workspaceDataDirectory } = require('nx/src/utils/cache-directory');
+exports.createNodes = ['libs/*/cached.json', (files) => {
+  const cache = new PluginCache(join(workspaceDataDirectory, 'cached-plugin.hash'));
+  const nodes = files.map((file) => {
+    const key = readFileSync(file, 'utf8');
+    if (!cache.has(key)) {
+      appendFileSync('plugin-misses.log', key + '\\n');
+      cache.set(key, { metadata: { description: key } });
+    }
+    const root = dirname(file);
+    return [file, { projects: { [root]: { name: 'cached', root, ...cache.get(key) } } }];
+  });
+  cache.writeToDisk();
+  return nodes;
+}];`
+    );
+    updateJson('nx.json', (nxJson) => ({
+      ...nxJson,
+      plugins: [...(nxJson.plugins ?? []), './tools/plugin.js'],
+    }));
+    const description = () =>
+      JSON.parse(runOnWasm('show project cached --json')).metadata.description;
+
+    updateFile('libs/cached/cached.json', 'one');
+    expect(description()).toBe('one');
+    updateFile('libs/cached/cached.json', 'two');
+    expect(description()).toBe('two');
+    updateFile('libs/cached/cached.json', 'one');
+    expect(description()).toBe('one');
+
+    const misses = readFile('plugin-misses.log').split('\n').filter(Boolean);
+    expect(misses).toEqual(['one', 'two']);
   });
 });
 

@@ -335,7 +335,27 @@ export declare class NxTaskHistory {
   getEstimatedTaskTimings(targets: Array<TaskTarget>): Record<string, number>
 }
 
+/**
+ * A plugin's results, kept between graph builds.
+ *
+ * A database that cannot be used reads as an empty cache, so it never fails
+ * the graph.
+ */
 export declare class PluginCache {
+  /** `cachePath` names the cache. Its directory holds the database. */
+  constructor(cachePath: string)
+  get<T>(key: string): T | undefined
+  /** Does not count as using the entry. */
+  has(key: string): boolean
+  set(key: string, value: unknown): void
+  /**
+   * Saves what was set, and what was used so it is kept. Entries no build
+   * used for a week are deleted.
+   */
+  writeToDisk(): void
+}
+
+export declare class PluginEvaluationCache {
   constructor(db: ExternalObject<NxDbConnection>)
   /**
    * The slot's entries `workspace_root` may use: those it has used first,
@@ -1908,6 +1928,12 @@ export interface PerformanceSummaryPayload {
   links: Array<Link>
 }
 
+/**
+ * The database's name, and the directory its caches are named under in a
+ * worker's read log.
+ */
+export declare const PLUGIN_CACHE_DB_NAME: string
+
 /** The entry a checkout's plugin cache files were last left by. */
 export interface PluginCacheBaseline {
   id: string
@@ -1930,6 +1956,12 @@ export interface PluginCacheRecord {
   /** The stats `workspace_root` saw, or `null` when it never used the entry. */
   stats?: string
 }
+
+/**
+ * Changes with every save to the cache that `cachePath` names. `null` when it
+ * was never saved.
+ */
+export declare function pluginCacheStamp(cachePath: string): string | null
 
 /** The globs that decide which files a plugin's `createNodes` receives. */
 export interface PluginGlobs {

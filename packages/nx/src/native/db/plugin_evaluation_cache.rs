@@ -86,12 +86,12 @@ pub struct NewPluginCacheEntry {
 }
 
 #[napi]
-pub struct PluginCache {
+pub struct PluginEvaluationCache {
     db: Arc<Mutex<NxDbConnection>>,
 }
 
 #[napi]
-impl PluginCache {
+impl PluginEvaluationCache {
     #[napi(constructor)]
     pub fn new(
         #[napi(ts_arg_type = "ExternalObject<NxDbConnection>")] db: &External<
@@ -212,7 +212,7 @@ impl PluginCache {
     }
 }
 
-impl PluginCache {
+impl PluginEvaluationCache {
     fn mark_used_at(
         &self,
         id: &str,
@@ -301,11 +301,11 @@ mod tests {
     use super::*;
     use rusqlite::Connection;
 
-    fn cache() -> PluginCache {
+    fn cache() -> PluginEvaluationCache {
         let db = External::new(Arc::new(Mutex::new(NxDbConnection::new(
             Connection::open_in_memory().unwrap(),
         ))));
-        PluginCache::new(&db).unwrap()
+        PluginEvaluationCache::new(&db).unwrap()
     }
 
     fn entry(id: &str, workspace_root: &str) -> NewPluginCacheEntry {
@@ -323,7 +323,7 @@ mod tests {
         }
     }
 
-    fn ids(cache: &PluginCache, workspace_root: &str) -> Vec<String> {
+    fn ids(cache: &PluginEvaluationCache, workspace_root: &str) -> Vec<String> {
         cache
             .candidates("slot".into(), workspace_root.into())
             .unwrap()
@@ -332,7 +332,7 @@ mod tests {
             .collect()
     }
 
-    fn baseline(cache: &PluginCache, workspace_root: &str) -> Option<String> {
+    fn baseline(cache: &PluginEvaluationCache, workspace_root: &str) -> Option<String> {
         cache
             .baseline("slot".into(), workspace_root.into())
             .unwrap()

@@ -3,9 +3,7 @@ import { isUsingTsSolutionSetup } from '@nx/js/internal';
 import type { NextConfig } from 'next';
 import type { Mock } from 'vitest';
 
-import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { workspaceDataDirectory } from '@nx/devkit/internal';
 import { createNodesV2 } from './plugin';
 import {
   mockCjsModule,
@@ -114,13 +112,7 @@ describe('@nx/next/plugin', () => {
     let tempFs: TempFs;
 
     beforeEach(() => {
-      if (existsSync(workspaceDataDirectory)) {
-        for (const file of readdirSync(workspaceDataDirectory)) {
-          if (file.startsWith('next-')) {
-            rmSync(join(workspaceDataDirectory, file), { force: true });
-          }
-        }
-      }
+      vi.stubEnv('NX_CACHE_PROJECT_GRAPH', 'false');
       tempFs = new TempFs('next-ts-solution');
       context = {
         nxJsonConfiguration: {},
@@ -136,6 +128,7 @@ describe('@nx/next/plugin', () => {
     });
 
     afterEach(() => {
+      vi.unstubAllEnvs();
       vi.resetModules();
       resetCjsMocks();
       tempFs.cleanup();

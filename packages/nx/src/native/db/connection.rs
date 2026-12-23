@@ -64,6 +64,25 @@ impl NxDbConnection {
         }
     }
 
+    /// Whether the database's file was deleted or replaced since it was opened.
+    /// Always `false` on Windows, where an open file cannot be deleted.
+    pub fn has_moved(&self) -> bool {
+        let Some(conn) = &self.conn else {
+            return false;
+        };
+        let mut moved: std::ffi::c_int = 0;
+        // SAFETY: the handle outlives the call, which writes one int to `moved`.
+        unsafe {
+            rusqlite::ffi::sqlite3_file_control(
+                conn.handle(),
+                std::ptr::null(),
+                rusqlite::ffi::SQLITE_FCNTL_HAS_MOVED,
+                (&raw mut moved).cast(),
+            );
+        }
+        moved != 0
+    }
+
     pub fn execute<P: Params + Clone>(&self, sql: &str, params: P) -> Result<usize> {
         if let Some(conn) = &self.conn {
             retry_db_operation_when_busy!(conn, conn.execute(sql, params.clone()))
