@@ -93,6 +93,9 @@ const MINUTES = 10;
 // command, e.g. resolving a local plugin and then building the graph.
 const SHUTDOWN_GRACE_MS = 1000;
 
+// A worker answers a closed socket at once unless its main thread is blocked.
+const WORKER_EXIT_GRACE_MS = 5000;
+
 const MAX_MESSAGE_WAIT =
   process.env.NX_PLUGIN_NO_TIMEOUTS === 'true'
     ? // Registering a timeout prevents the process from exiting
@@ -458,6 +461,16 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     }
   }
 
+  /** Stops `worker` if it still serves this plugin; the next call respawns it. */
+  private stopUnresponsiveWorker(
+    worker: ChildProcess | null,
+    error: Error
+  ): void {
+    if (!worker || worker !== this.worker) return;
+    this.failPendingRequests(error);
+    this.shutdown();
+  }
+
   private failPendingRequests(error: Error): void {
     for (const { onError } of this.responseHandlers.values()) {
       onError(error);
@@ -540,16 +553,17 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   private sendLoadMessage(): Promise<LoadResultPayload> {
     return new Promise((resolve, reject) => {
       const tx = this.generateTxId('load');
+      const worker = this.worker;
 
       const timeout = setTimeout(() => {
         this.responseHandlers.delete(tx);
-        reject(
-          new Error(
-            `Loading "${
-              typeof this.plugin === 'string' ? this.plugin : this.plugin.plugin
-            }" timed out after ${MINUTES} minutes. ${PLUGIN_TIMEOUT_HINT_TEXT}`
-          )
+        const error = new Error(
+          `Loading "${
+            typeof this.plugin === 'string' ? this.plugin : this.plugin.plugin
+          }" timed out after ${MINUTES} minutes. ${PLUGIN_TIMEOUT_HINT_TEXT}`
         );
+        reject(error);
+        this.stopUnresponsiveWorker(worker, error);
       }, MAX_MESSAGE_WAIT);
 
       this.responseHandlers.set(tx, {
@@ -1149,6 +1163,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       );
     }
     const tx = this.generateTxId(type);
+    const worker = this.worker;
     this.pendingCount++;
 
     return new Promise<MessageResult<TType>['payload']>((resolve, reject) => {
@@ -1157,11 +1172,11 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       const timeout = setTimeout(() => {
         this.responseHandlers.delete(tx);
         this.pendingCount--;
-        reject(
-          new Error(
-            `${this.name} timed out after ${MINUTES} minutes during ${type}. ${PLUGIN_TIMEOUT_HINT_TEXT}`
-          )
+        const error = new Error(
+          `${this.name} timed out after ${MINUTES} minutes during ${type}. ${PLUGIN_TIMEOUT_HINT_TEXT}`
         );
+        reject(error);
+        this.stopUnresponsiveWorker(worker, error);
       }, MAX_MESSAGE_WAIT);
 
       this.responseHandlers.set(tx, {
@@ -1294,6 +1309,9 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     if (this.socket) {
       this.socket.end();
     }
+    if (this.worker) {
+      killUnlessExited(this.worker, WORKER_EXIT_GRACE_MS);
+    }
 
     this.worker = null;
     this.socket = null;
@@ -1324,6 +1342,12 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       }
     })();
   }
+}
+
+function killUnlessExited(worker: ChildProcess, graceMs: number): void {
+  if (worker.exitCode !== null || worker.signalCode !== null) return;
+  const timer = setTimeout(() => worker.kill('SIGKILL'), graceMs).unref();
+  worker.once('exit', () => clearTimeout(timer));
 }
 
 // --- Worker Spawning Utilities ---
@@ -1411,6 +1435,7 @@ async function startPluginWorker(
       // socket, in the `load` message.
       pluginPath,
       shouldRegisterTSTranspiler ? '1' : '0',
+      String(process.pid),
     ],
     env,
   };

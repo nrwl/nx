@@ -34,6 +34,7 @@ import { SOCKET_REFUSED_EXIT_CODE } from '../../../utils/socket-refused-exit-cod
 import { isSandbox } from '../../../utils/is-sandbox';
 import { ANALYTICS_INPUTS_ENV } from '../../../analytics/analytics-inputs';
 import { recordFieldReads } from './field-reads';
+import { exitWhenHostExits } from '../../../native';
 import { traced } from './traced-call';
 import { REPO_KEY_ENV } from '../../../utils/workspace-id';
 import { PACKAGE_MANAGER_ENV } from '../../../utils/host-value';
@@ -136,6 +137,17 @@ if (!socketPath || !expectedPluginName || !hostWorkspaceRoot) {
 // loading runs in the correct directory without a process.chdir.
 const eagerPluginPath: string | undefined = process.argv[5];
 const eagerShouldRegisterTSTranspiler = process.argv[6] === '1';
+const hostPid = Number(process.argv[7]);
+
+// The other exits below run on this thread, which a plugin stuck in synchronous
+// work never yields.
+try {
+  exitWhenHostExits(hostPid, socketPath);
+} catch (e) {
+  logger.verbose(
+    `[plugin-worker] "${expectedPluginName}" (pid: ${process.pid}) cannot exit with its host: ${e}`
+  );
+}
 
 // Resolves to the imported plugin module (not a LoadedNxPlugin — binding the
 // module to its configuration needs the `load` message). Populated after
