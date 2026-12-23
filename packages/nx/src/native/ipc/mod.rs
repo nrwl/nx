@@ -1,6 +1,7 @@
 //! The socket message format Nx processes share: `NX_MSG_` framing around a
 //! JSON or MessagePack payload, and its conversion to and from JS values.
 
+#[cfg(not(target_arch = "wasm32"))]
 pub mod connection;
 pub mod decode;
 pub mod framing;
