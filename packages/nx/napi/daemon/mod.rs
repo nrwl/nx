@@ -891,7 +891,7 @@ fn client_options(options: NativeDaemonClientOptions) -> Result<DaemonClientOpti
         Some(native) => {
             copy_to = native.copy_binary_to.map(PathBuf::from);
             let mut args = vec![
-                "daemon".to_string(),
+                nx_core::daemon::server::COMMAND.to_string(),
                 "--workspace-root".into(),
                 options.workspace_root.clone(),
                 "--workspace-data-directory".into(),
@@ -1040,7 +1040,7 @@ mod tests {
         assert_eq!(
             launcher.args,
             [
-                "daemon",
+                "_daemon",
                 "--workspace-root",
                 "/repo",
                 "--workspace-data-directory",
