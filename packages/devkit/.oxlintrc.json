@@ -22,7 +22,7 @@
         "patterns": [
           {
             // devkit is the one package allowed to reach into nx, but only
-            // through the two devkit barrels.
+            // through the two devkit barrels or the src/nx shims.
             "group": [
               "nx/bin/*",
               "nx/bin/*/**",
@@ -34,7 +34,7 @@
               "!nx/src/devkit-exports"
             ],
             "allowTypeImports": true,
-            "message": "Only import from the src/nx shims, nx/src/devkit-internals or nx/src/devkit-exports. Files the goldens/ entries load must use the shims (see CLAUDE.md)."
+            "message": "Only import from the src/nx shims, nx/src/devkit-internals or nx/src/devkit-exports. Files that a goldens/ entry or a graph plugin's internals/ entry loads must use the shims (see CLAUDE.md)."
           },
           {
             "group": ["@nx/devkit/**/*"],
