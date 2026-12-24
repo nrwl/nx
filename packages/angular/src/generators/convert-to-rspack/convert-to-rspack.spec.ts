@@ -8,10 +8,20 @@ import {
   readProjectConfiguration,
   updateJson,
   writeJson,
+  type NxJsonConfiguration,
+  type Tree,
 } from '@nx/devkit';
 import * as _configUtils from '@nx/devkit/internal';
 import { mkdirSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
+
+function readTargets(tree: Tree, projectName: string) {
+  const { targets } = readProjectConfiguration(tree, projectName);
+  if (!targets) {
+    throw new Error(`Project "${projectName}" has no targets.`);
+  }
+  return targets;
+}
 
 vi.mock('@nx/devkit/internal', async () => ({
   ...(await vi.importActual<any>('@nx/devkit/internal')),
@@ -25,11 +35,11 @@ vi.mock('@nx/devkit/internal', async () => ({
 describe('convert-to-rspack', () => {
   // The generator keeps a polyfill that resolves from the workspace's
   // node_modules. Unit tests run against an empty scratch workspace root.
-  const tslib = join(
-    process.env.NX_WORKSPACE_ROOT_PATH,
-    'node_modules',
-    'tslib'
-  );
+  const workspaceRootPath = process.env.NX_WORKSPACE_ROOT_PATH;
+  if (!workspaceRootPath) {
+    throw new Error('NX_WORKSPACE_ROOT_PATH is not set');
+  }
+  const tslib = join(workspaceRootPath, 'node_modules', 'tslib');
   beforeAll(() => {
     mkdirSync(tslib, { recursive: true });
     writeFileSync(
@@ -71,8 +81,6 @@ describe('convert-to-rspack', () => {
     expect(pnpmWorkspace).toMatch(/['"]?msgpackr-extract['"]?: false/);
     expect(pnpmWorkspace).toMatch(/['"]@parcel\/watcher['"]: false/);
     expect(pnpmWorkspace).toMatch(/['"]?core-js['"]?: false/);
-    // Patches `@angular/build` below 20.2.0, so it has to run.
-    expect(pnpmWorkspace).toMatch(/['"]@nx\/angular-rspack-compiler['"]: true/);
   });
 
   it('should convert a basic angular webpack application to rspack', async () => {
@@ -114,7 +122,7 @@ describe('convert-to-rspack', () => {
     await convertToRspack(tree, { project: 'app' });
 
     // ASSERT
-    const updatedProject = readProjectConfiguration(tree, 'app');
+    const updatedTargets = readTargets(tree, 'app');
     const pkgJson = readJson(tree, 'package.json');
     const nxJson = readNxJson(tree);
     expect(tree.read('apps/app/rspack.config.ts', 'utf-8'))
@@ -148,13 +156,13 @@ describe('convert-to-rspack', () => {
     `);
     expect(pkgJson.devDependencies['@nx/angular-rspack']).toBeDefined();
     expect(
-      nxJson.plugins.find((p) =>
+      nxJson?.plugins?.find((p) =>
         typeof p === 'string' ? false : p.plugin === '@nx/rspack/plugin'
       )
     ).toBeDefined();
     expect(pkgJson.scripts?.build).toBeUndefined();
-    expect(updatedProject.targets.build).not.toBeDefined();
-    expect(updatedProject.targets.serve).not.toBeDefined();
+    expect(updatedTargets.build).not.toBeDefined();
+    expect(updatedTargets.serve).not.toBeDefined();
   });
 
   it('should convert a ssr angular webpack application to rspack', async () => {
@@ -189,6 +197,19 @@ describe('convert-to-rspack', () => {
             main: 'apps/app/src/server.ts',
           },
         },
+        'serve-ssr': {
+          executor: '@angular-devkit/build-angular:ssr-dev-server',
+          configurations: {
+            development: {
+              browserTarget: 'app:build:development',
+              serverTarget: 'app:server:development',
+            },
+            production: {
+              browserTarget: 'app:build:production',
+              serverTarget: 'app:server:production',
+            },
+          },
+        },
       },
     });
 
@@ -203,7 +224,7 @@ describe('convert-to-rspack', () => {
     await convertToRspack(tree, { project: 'app' });
 
     // ASSERT
-    const updatedProject = readProjectConfiguration(tree, 'app');
+    const updatedTargets = readTargets(tree, 'app');
     const pkgJson = readJson(tree, 'package.json');
     const nxJson = readNxJson(tree);
     expect(tree.read('apps/app/rspack.config.ts', 'utf-8'))
@@ -241,14 +262,322 @@ describe('convert-to-rspack', () => {
     `);
     expect(pkgJson.devDependencies['@nx/angular-rspack']).toBeDefined();
     expect(
-      nxJson.plugins.find((p) =>
+      nxJson?.plugins?.find((p) =>
         typeof p === 'string' ? false : p.plugin === '@nx/rspack/plugin'
       )
     ).toBeDefined();
     expect(pkgJson.scripts?.build).toBeUndefined();
-    expect(updatedProject.targets.build).not.toBeDefined();
-    expect(updatedProject.targets.serve).not.toBeDefined();
+    expect(updatedTargets.build).not.toBeDefined();
+    expect(updatedTargets.serve).not.toBeDefined();
+    expect(updatedTargets['serve-ssr']).not.toBeDefined();
   });
+
+  const externalConfiguration = {
+    external: { browserTarget: 'other:build', serverTarget: 'other:server' },
+  };
+  it.each<
+    [
+      string,
+      {
+        configurations?: Record<string, Record<string, string>>;
+        targetDefaults?: NxJsonConfiguration['targetDefaults'];
+        packageJsonTargets?: Record<string, unknown>;
+      },
+    ]
+  >([
+    [
+      'a configuration whose server target survives the conversion',
+      { configurations: externalConfiguration },
+    ],
+    [
+      'a configuration from a targetDefaults target name key',
+      {
+        targetDefaults: {
+          'serve-ssr': { configurations: externalConfiguration },
+        },
+      },
+    ],
+    [
+      'a configuration from a targetDefaults executor key',
+      {
+        targetDefaults: {
+          '@angular-devkit/build-angular:ssr-dev-server': {
+            configurations: externalConfiguration,
+          },
+        },
+      },
+    ],
+    [
+      'a configuration from a targetDefaults glob key',
+      {
+        targetDefaults: {
+          'serve-*': { configurations: externalConfiguration },
+        },
+      },
+    ],
+    [
+      'a targetDefaults configuration followed by an entry with another executor',
+      {
+        targetDefaults: {
+          'serve-ssr': [
+            { configurations: externalConfiguration },
+            { executor: 'nx:run-commands', options: { command: 'echo' } },
+          ],
+        },
+      },
+    ],
+    [
+      'a configuration from a targetDefaults entry filtered to the project',
+      {
+        targetDefaults: {
+          'serve-ssr': [
+            {
+              filter: { projects: ['app'] },
+              configurations: externalConfiguration,
+            },
+          ],
+        },
+      },
+    ],
+    [
+      'a configuration from the project package.json',
+      {
+        packageJsonTargets: {
+          'serve-ssr': { configurations: externalConfiguration },
+        },
+      },
+    ],
+  ])('should keep an ssr-dev-server target with %s', async (_, options) => {
+    const tree = createTreeWithEmptyWorkspace();
+    const serveSsr = {
+      executor: '@angular-devkit/build-angular:ssr-dev-server',
+      configurations: {
+        development: {
+          browserTarget: 'app:build:development',
+          serverTarget: 'app:server:development',
+        },
+        ...options.configurations,
+      },
+    };
+    if (options.targetDefaults) {
+      updateJson<NxJsonConfiguration>(tree, 'nx.json', (nxJson) => {
+        nxJson.targetDefaults = {
+          ...nxJson.targetDefaults,
+          ...options.targetDefaults,
+        };
+        return nxJson;
+      });
+    }
+    addProjectConfiguration(tree, 'app', {
+      root: 'apps/app',
+      sourceRoot: 'apps/app/src',
+      projectType: 'application',
+      targets: {
+        build: {
+          executor: '@angular-devkit/build-angular:browser',
+          options: {
+            outputPath: 'dist/apps/app/browser',
+            index: 'apps/app/src/index.html',
+            main: 'apps/app/src/main.ts',
+            tsConfig: 'apps/app/tsconfig.app.json',
+          },
+        },
+        server: {
+          executor: '@angular-devkit/build-angular:server',
+          options: { main: 'apps/app/src/server.ts' },
+        },
+        'serve-ssr': serveSsr,
+      },
+    });
+    writeJson(tree, 'apps/app/tsconfig.json', {});
+    if (options.packageJsonTargets) {
+      writeJson(tree, 'apps/app/package.json', {
+        name: 'app',
+        nx: { targets: options.packageJsonTargets },
+      });
+    }
+
+    await convertToRspack(tree, { project: 'app' });
+
+    expect(
+      readProjectConfiguration(tree, 'app').targets?.['serve-ssr']
+    ).toEqual(serveSsr);
+  });
+
+  it('should remove an ssr-dev-server target from a package.json-based project and keep its serve port', async () => {
+    const tree = createTreeWithEmptyWorkspace();
+    updateJson(tree, 'package.json', (json) => ({
+      ...json,
+      workspaces: ['apps/*'],
+    }));
+    writeJson(tree, 'apps/app/package.json', {
+      name: 'app',
+      nx: {
+        sourceRoot: 'apps/app/src',
+        projectType: 'application',
+        targets: {
+          build: {
+            executor: '@angular-devkit/build-angular:browser',
+            options: {
+              outputPath: 'dist/apps/app/browser',
+              index: 'apps/app/src/index.html',
+              main: 'apps/app/src/main.ts',
+              tsConfig: 'apps/app/tsconfig.app.json',
+            },
+          },
+          server: {
+            executor: '@angular-devkit/build-angular:server',
+            options: { main: 'apps/app/src/server.ts' },
+          },
+          'serve-ssr': {
+            executor: '@angular-devkit/build-angular:ssr-dev-server',
+            configurations: {
+              development: {
+                browserTarget: 'app:build:development',
+                serverTarget: 'app:server:development',
+              },
+            },
+          },
+          serve: {
+            executor: '@angular-devkit/build-angular:dev-server',
+            options: { port: 4300 },
+          },
+        },
+      },
+    });
+    writeJson(tree, 'apps/app/tsconfig.json', {});
+
+    await convertToRspack(tree, { project: 'app' });
+
+    const { targets } = readJson(tree, 'apps/app/package.json').nx;
+    expect(targets['serve-ssr']).toBeUndefined();
+    expect(targets.serve).toEqual({ options: { port: 4300 } });
+  });
+
+  const nodeHandlerImport = `import { createNodeRequestHandler } from '@angular/ssr/node';\n`;
+
+  it.each([
+    [
+      'a web request handler',
+      `import { createRequestHandler } from '@angular/ssr';\nexport const reqHandler = createRequestHandler(handle);`,
+      true,
+    ],
+    [
+      'an aliased import',
+      `import { createNodeRequestHandler as create } from '@angular/ssr/node';\nexport const reqHandler = create(app);`,
+      true,
+    ],
+    [
+      'a namespace import',
+      `import * as ssr from '@angular/ssr/node';\nexport const reqHandler = ssr.createNodeRequestHandler(app);`,
+      true,
+    ],
+    [
+      'an export list',
+      `${nodeHandlerImport}const handler = createNodeRequestHandler(app);\nexport { handler as reqHandler };`,
+      true,
+    ],
+    [
+      'a type assertion',
+      `${nodeHandlerImport}export const reqHandler = createNodeRequestHandler(app) as Handler;`,
+      true,
+    ],
+    [
+      'a CommonEngine server',
+      `import { CommonEngine } from '@angular/ssr/node';\nexport function app() {}\nexport default bootstrap;`,
+      false,
+    ],
+    [
+      'a same-name function from another module',
+      `import { createNodeRequestHandler } from './ssr';\nexport const reqHandler = createNodeRequestHandler(app);`,
+      false,
+    ],
+    [
+      'a handler that another call wraps',
+      `${nodeHandlerImport}export const reqHandler = withLogging(createNodeRequestHandler(app));`,
+      false,
+    ],
+    [
+      'a reassignable export',
+      `${nodeHandlerImport}export let reqHandler = createNodeRequestHandler(app);`,
+      false,
+    ],
+    [
+      'a handler replaced by a CommonEngine server',
+      `${nodeHandlerImport}export const reqHandler = createNodeRequestHandler(app);`,
+      false,
+      `import { CommonEngine } from '@angular/ssr/node';\nexport function app() {}\nexport default bootstrap;`,
+    ],
+    [
+      'a handler replaced by another handler',
+      `${nodeHandlerImport}export const reqHandler = createNodeRequestHandler(app);`,
+      true,
+      `${nodeHandlerImport}export const reqHandler = createNodeRequestHandler(devApp);`,
+    ],
+    [
+      'a handler replaced through another spelling of its path',
+      `${nodeHandlerImport}export const reqHandler = createNodeRequestHandler(app);`,
+      false,
+      `import { CommonEngine } from '@angular/ssr/node';\nexport function app() {}\nexport default bootstrap;`,
+      'apps/app/src/./server.ts',
+    ],
+  ])(
+    'should serve SSR from the dev server only for an Angular request handler: %s',
+    async (
+      _,
+      serverFile,
+      servesFromDevServer,
+      replacementFile?: string,
+      replacedPath = 'apps/app/src/server.ts'
+    ) => {
+      const tree = createTreeWithEmptyWorkspace();
+      addProjectConfiguration(tree, 'app', {
+        root: 'apps/app',
+        sourceRoot: 'apps/app/src',
+        projectType: 'application',
+        targets: {
+          build: {
+            executor: '@angular-devkit/build-angular:browser',
+            options: {
+              outputPath: 'dist/apps/app/browser',
+              index: 'apps/app/src/index.html',
+              main: 'apps/app/src/main.ts',
+              tsConfig: 'apps/app/tsconfig.app.json',
+            },
+            ...(replacementFile && {
+              configurations: {
+                development: {
+                  fileReplacements: [
+                    {
+                      replace: replacedPath,
+                      with: 'apps/app/src/server.dev.ts',
+                    },
+                  ],
+                },
+              },
+            }),
+          },
+          server: {
+            executor: '@angular-devkit/build-angular:server',
+            options: { main: 'apps/app/src/server.ts' },
+          },
+        },
+      });
+      writeJson(tree, 'apps/app/tsconfig.json', {});
+      tree.write('apps/app/src/server.ts', serverFile);
+      if (replacementFile) {
+        tree.write('apps/app/src/server.dev.ts', replacementFile);
+      }
+
+      await convertToRspack(tree, { project: 'app' });
+
+      const config = tree.read('apps/app/rspack.config.ts', 'utf-8');
+      expect(config).toContain(`entry: './src/server.ts'`);
+      expect(config?.includes('serveFromDevServer: true')).toBe(
+        servesFromDevServer
+      );
+    }
+  );
 
   it('should fold the server tsconfig into the build tsconfig', async () => {
     // ARRANGE
@@ -812,7 +1141,7 @@ describe('convert-to-rspack', () => {
     await convertToRspack(tree, { project: 'app' });
 
     // ASSERT
-    const updatedProject = readProjectConfiguration(tree, 'app');
+    const updatedTargets = readTargets(tree, 'app');
     const pkgJson = readJson(tree, 'package.json');
     const nxJson = readNxJson(tree);
     expect(tree.read('apps/app/rspack.config.ts', 'utf-8'))
@@ -839,13 +1168,13 @@ describe('convert-to-rspack', () => {
     `);
     expect(pkgJson.devDependencies['@nx/angular-rspack']).toBeDefined();
     expect(
-      nxJson.plugins.find((p) =>
+      nxJson?.plugins?.find((p) =>
         typeof p === 'string' ? false : p.plugin === '@nx/rspack/plugin'
       )
     ).toBeDefined();
     expect(pkgJson.scripts?.build).toBeUndefined();
-    expect(updatedProject.targets.build).not.toBeDefined();
-    expect(updatedProject.targets.serve).not.toBeDefined();
+    expect(updatedTargets.build).not.toBeDefined();
+    expect(updatedTargets.serve).not.toBeDefined();
   });
 
   it('should convert a basic angular webpack application with configurations to rspack', async () => {
@@ -890,7 +1219,7 @@ describe('convert-to-rspack', () => {
     await convertToRspack(tree, { project: 'app' });
 
     // ASSERT
-    const updatedProject = readProjectConfiguration(tree, 'app');
+    const updatedTargets = readTargets(tree, 'app');
     const pkgJson = readJson(tree, 'package.json');
     const nxJson = readNxJson(tree);
     expect(tree.read('apps/app/rspack.config.ts', 'utf-8'))
@@ -938,12 +1267,12 @@ describe('convert-to-rspack', () => {
     `);
     expect(pkgJson.devDependencies['@nx/angular-rspack']).toBeDefined();
     expect(
-      nxJson.plugins.find((p) =>
+      nxJson?.plugins?.find((p) =>
         typeof p === 'string' ? false : p.plugin === '@nx/rspack/plugin'
       )
     ).toBeDefined();
-    expect(updatedProject.targets.build).not.toBeDefined();
-    expect(updatedProject.targets.serve).not.toBeDefined();
+    expect(updatedTargets.build).not.toBeDefined();
+    expect(updatedTargets.serve).not.toBeDefined();
   });
 
   it('should refuse a project using a module federation executor', async () => {
@@ -1076,7 +1405,6 @@ module.exports = withModuleFederation(config, { dts: false });
     await convertToRspack(tree, { project: 'app' });
 
     // ASSERT
-    const updatedProject = readProjectConfiguration(tree, 'app');
     expect(tree.read('apps/app/rspack.config.ts', 'utf-8'))
       .toMatchInlineSnapshot(`
       "import { createConfig } from '@nx/angular-rspack';
@@ -1297,8 +1625,8 @@ module.exports = withModuleFederation(config, { dts: false });
 
         await convertToRspack(tree, { project: 'app' });
 
-        const updatedProject = readProjectConfiguration(tree, 'app');
-        expect(updatedProject.targets.build).not.toBeDefined();
+        const updatedTargets = readTargets(tree, 'app');
+        expect(updatedTargets.build).not.toBeDefined();
       });
 
       it('should remove the target when all the top-level options match what would be inferred', async () => {
@@ -1338,8 +1666,8 @@ module.exports = withModuleFederation(config, { dts: false });
 
         await convertToRspack(tree, { project: 'app' });
 
-        const updatedProject = readProjectConfiguration(tree, 'app');
-        expect(updatedProject.targets.build).not.toBeDefined();
+        const updatedTargets = readTargets(tree, 'app');
+        expect(updatedTargets.build).not.toBeDefined();
       });
 
       it('should remove the target when the normalized output matches what would be inferred', async () => {
@@ -1365,8 +1693,8 @@ module.exports = withModuleFederation(config, { dts: false });
 
         await convertToRspack(tree, { project: 'app' });
 
-        const updatedProject = readProjectConfiguration(tree, 'app');
-        expect(updatedProject.targets.build).not.toBeDefined();
+        const updatedTargets = readTargets(tree, 'app');
+        expect(updatedTargets.build).not.toBeDefined();
       });
 
       it('should remove the target when the transformed output matches what would be inferred', async () => {
@@ -1392,8 +1720,8 @@ module.exports = withModuleFederation(config, { dts: false });
 
         await convertToRspack(tree, { project: 'app' });
 
-        const updatedProject = readProjectConfiguration(tree, 'app');
-        expect(updatedProject.targets.build).not.toBeDefined();
+        const updatedTargets = readTargets(tree, 'app');
+        expect(updatedTargets.build).not.toBeDefined();
       });
 
       it('should keep the target with updated outputs when they would not match what would be inferred', async () => {
@@ -1425,7 +1753,7 @@ module.exports = withModuleFederation(config, { dts: false });
         await convertToRspack(tree, { project: 'app' });
 
         const updatedProject = readProjectConfiguration(tree, 'app');
-        expect(updatedProject.targets.build).toStrictEqual({
+        expect(updatedProject.targets?.build).toStrictEqual({
           outputs: [
             '{workspaceRoot}/dist/apps/app',
             '{workspaceRoot}/some-other-output',
@@ -1456,8 +1784,8 @@ module.exports = withModuleFederation(config, { dts: false });
 
         await convertToRspack(tree, { project: 'app' });
 
-        const updatedProject = readProjectConfiguration(tree, 'app');
-        expect(updatedProject.targets.build).not.toBeDefined();
+        const updatedTargets = readTargets(tree, 'app');
+        expect(updatedTargets.build).not.toBeDefined();
       });
 
       it('should keep the target with dependsOn when they would not match what would be inferred', async () => {
@@ -1484,7 +1812,7 @@ module.exports = withModuleFederation(config, { dts: false });
         await convertToRspack(tree, { project: 'app' });
 
         const updatedProject = readProjectConfiguration(tree, 'app');
-        expect(updatedProject.targets.build).toStrictEqual({
+        expect(updatedProject.targets?.build).toStrictEqual({
           dependsOn: ['pre-build', '^build'],
         });
       });
@@ -1512,8 +1840,8 @@ module.exports = withModuleFederation(config, { dts: false });
 
         await convertToRspack(tree, { project: 'app' });
 
-        const updatedProject = readProjectConfiguration(tree, 'app');
-        expect(updatedProject.targets.build).not.toBeDefined();
+        const updatedTargets = readTargets(tree, 'app');
+        expect(updatedTargets.build).not.toBeDefined();
       });
 
       it('should keep the target with syncGenerators when they would not match what would be inferred', async () => {
@@ -1540,7 +1868,7 @@ module.exports = withModuleFederation(config, { dts: false });
         await convertToRspack(tree, { project: 'app' });
 
         const updatedProject = readProjectConfiguration(tree, 'app');
-        expect(updatedProject.targets.build).toStrictEqual({
+        expect(updatedProject.targets?.build).toStrictEqual({
           syncGenerators: ['@foo/bar:baz', '@nx/js:typescript-sync'],
         });
       });
@@ -1569,7 +1897,7 @@ module.exports = withModuleFederation(config, { dts: false });
         await convertToRspack(tree, { project: 'app' });
 
         const updatedProject = readProjectConfiguration(tree, 'app');
-        expect(updatedProject.targets.build).toStrictEqual({
+        expect(updatedProject.targets?.build).toStrictEqual({
           parallelism: false,
         });
       });
@@ -1602,8 +1930,8 @@ module.exports = withModuleFederation(config, { dts: false });
 
         await convertToRspack(tree, { project: 'app' });
 
-        const updatedProject = readProjectConfiguration(tree, 'app');
-        expect(updatedProject.targets.serve).not.toBeDefined();
+        const updatedTargets = readTargets(tree, 'app');
+        expect(updatedTargets.serve).not.toBeDefined();
       });
 
       it('should remove the target when all the top-level options match what would be inferred', async () => {
@@ -1635,8 +1963,8 @@ module.exports = withModuleFederation(config, { dts: false });
 
         await convertToRspack(tree, { project: 'app' });
 
-        const updatedProject = readProjectConfiguration(tree, 'app');
-        expect(updatedProject.targets.serve).not.toBeDefined();
+        const updatedTargets = readTargets(tree, 'app');
+        expect(updatedTargets.serve).not.toBeDefined();
       });
 
       it('should remove the target when the syncGenerators option matches what would be inferred', async () => {
@@ -1666,8 +1994,8 @@ module.exports = withModuleFederation(config, { dts: false });
 
         await convertToRspack(tree, { project: 'app' });
 
-        const updatedProject = readProjectConfiguration(tree, 'app');
-        expect(updatedProject.targets.serve).not.toBeDefined();
+        const updatedTargets = readTargets(tree, 'app');
+        expect(updatedTargets.serve).not.toBeDefined();
       });
 
       it('should keep the target with syncGenerators when they would not match what would be inferred', async () => {
@@ -1698,7 +2026,7 @@ module.exports = withModuleFederation(config, { dts: false });
         await convertToRspack(tree, { project: 'app' });
 
         const updatedProject = readProjectConfiguration(tree, 'app');
-        expect(updatedProject.targets.serve).toStrictEqual({
+        expect(updatedProject.targets?.serve).toStrictEqual({
           syncGenerators: ['@foo/bar:baz', '@nx/js:typescript-sync'],
         });
       });
@@ -1732,7 +2060,7 @@ module.exports = withModuleFederation(config, { dts: false });
         await convertToRspack(tree, { project: 'app' });
 
         const updatedProject = readProjectConfiguration(tree, 'app');
-        expect(updatedProject.targets.serve).toStrictEqual({
+        expect(updatedProject.targets?.serve).toStrictEqual({
           parallelism: false,
           readyWhen: { signal: true, timeout: 120000 },
         });
@@ -1767,7 +2095,7 @@ module.exports = withModuleFederation(config, { dts: false });
         await convertToRspack(tree, { project: 'app' });
 
         const updatedProject = readProjectConfiguration(tree, 'app');
-        expect(updatedProject.targets.serve).toStrictEqual({
+        expect(updatedProject.targets?.serve).toStrictEqual({
           options: {
             port: 4300,
           },
@@ -1806,7 +2134,7 @@ module.exports = withModuleFederation(config, { dts: false });
         await convertToRspack(tree, { project: 'app' });
 
         const updatedProject = readProjectConfiguration(tree, 'app');
-        expect(updatedProject.targets.serve).toStrictEqual({
+        expect(updatedProject.targets?.serve).toStrictEqual({
           configurations: {
             production: {
               port: 4500,
@@ -1850,7 +2178,7 @@ module.exports = withModuleFederation(config, { dts: false });
         await convertToRspack(tree, { project: 'app' });
 
         const updatedProject = readProjectConfiguration(tree, 'app');
-        expect(updatedProject.targets.serve).toStrictEqual({
+        expect(updatedProject.targets?.serve).toStrictEqual({
           configurations: {
             production: {
               port: 4500,
@@ -1896,7 +2224,7 @@ module.exports = withModuleFederation(config, { dts: false });
         await convertToRspack(tree, { project: 'app' });
 
         const updatedProject = readProjectConfiguration(tree, 'app');
-        expect(updatedProject.targets.serve).toStrictEqual({
+        expect(updatedProject.targets?.serve).toStrictEqual({
           options: {
             port: 4300,
           },

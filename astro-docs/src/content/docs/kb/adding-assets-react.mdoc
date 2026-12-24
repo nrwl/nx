@@ -47,7 +47,7 @@ export default Header;
 This method of import allow you to work with the SVG the same way you would with any other React component. You can style it using CSS, [styled-components](https://styled-components.com/), [TailwindCSS](https://tailwindcss.com/), etc. The SVG component accepts a `title` prop, as well as any other props that the `svg` element accepts.
 
 {% aside type="caution" title="Manual Configuration Required" %}
-As of Nx 22, SVGR is removed for Webpack and Next.js, and deprecated for Rspack (will be removed in Nx 23). Manual configuration is required—see the sections below.
+As of Nx 22, SVGR is removed for Webpack and Next.js. Nx 23 removed it for Rspack, and its migration adds a `withSvgr` helper to Rspack configs that used the `svgr` option. Manual configuration is required. See the sections below.
 {% /aside %}
 
 ### SVGR for Webpack and Rspack

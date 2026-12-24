@@ -87,7 +87,7 @@ export function commitChangesNonProjectFiles(
 export function createFileToProjectMap(
   projectFileMap: ProjectFileMap
 ): Record<string, string> {
-  const fileToProjectMap = {};
+  const fileToProjectMap: Record<string, string> = {};
   for (const [projectName, projectFiles] of Object.entries(projectFileMap)) {
     for (const file of projectFiles) {
       fileToProjectMap[file.file] = projectName;
@@ -115,7 +115,7 @@ export function getNonReleasableDependencies(
   const queue = [projectName];
   const visited = new Set<string>(queue);
   while (queue.length) {
-    const current = queue.shift();
+    const current = queue.shift()!;
     for (const dependency of projectGraph.dependencies[current] ?? []) {
       const target = dependency.target;
       if (visited.has(target)) {

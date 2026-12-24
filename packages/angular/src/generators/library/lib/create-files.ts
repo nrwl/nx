@@ -8,10 +8,9 @@ import {
 } from '@nx/devkit';
 import { getRootTsConfigFileName } from '@nx/js';
 import { getProjectSourceRoot } from '@nx/js/internal';
-import { parse } from 'semver';
 import { UnitTestRunner } from '../../../utils/test-runners';
 import type { AngularProjectConfiguration } from '../../../utils/types';
-import { getInstalledAngularVersion } from '../../utils/version-utils';
+import { getAngularPeerDependencyRange } from '../../utils/version-utils';
 import type { NormalizedSchema } from './normalized-schema';
 
 export function createFiles(
@@ -28,8 +27,7 @@ export function createFiles(
         options.libraryOptions.fileName
       );
 
-  const version = getInstalledAngularVersion(tree);
-  const { major, minor } = parse(version);
+  const angularPeerDepVersion = getAngularPeerDependencyRange(tree);
 
   const componentType = options.componentOptions.type
     ? names(options.componentOptions.type).className
@@ -38,20 +36,26 @@ export function createFiles(
     ? `.${options.componentOptions.type}`
     : '';
 
+  const rootTsConfigFileName = getRootTsConfigFileName(tree);
+  if (!rootTsConfigFileName) {
+    throw new Error('Cannot find the root tsconfig file.');
+  }
+
   const substitutions = {
     libName: options.libraryOptions.name,
     libFileName: options.libraryOptions.fileName,
     libClassName: libNames.className,
     libPropertyName: libNames.propertyName,
     unitTesting: options.libraryOptions.unitTestRunner !== UnitTestRunner.None,
-    rootTsConfig: joinPathFragments(rootOffset, getRootTsConfigFileName(tree)),
+    rootTsConfig: joinPathFragments(rootOffset, rootTsConfigFileName),
     skipModule: options.libraryOptions.skipModule,
+    standalone: options.libraryOptions.standalone,
     projectRoot: options.libraryOptions.projectRoot,
     routing: options.libraryOptions.routing,
     pathToComponent,
     importPath: options.libraryOptions.importPath,
     rootOffset,
-    angularPeerDepVersion: `^${major}.${minor}.0`,
+    angularPeerDepVersion,
     componentType,
     componentFileSuffix,
     moduleTypeSeparator: options.libraryOptions.moduleTypeSeparator,
@@ -70,6 +74,30 @@ export function createFiles(
       tree,
       joinPathFragments(options.libraryOptions.projectRoot, 'package.json'),
       (json) => ({ ...json, private: true })
+    );
+  }
+
+  if (options.libraryOptions.useLibraryBuilder) {
+    const { projectRoot } = options.libraryOptions;
+    tree.delete(joinPathFragments(projectRoot, 'ng-package.json'));
+    tree.delete(joinPathFragments(projectRoot, 'tsconfig.lib.prod.json'));
+    updateJson(
+      tree,
+      joinPathFragments(projectRoot, 'package.json'),
+      (json) => ({
+        ...json,
+        exports: { '.': './src/index.ts' },
+      })
+    );
+    // The development configuration enables declaration maps. Production
+    // follows the workspace tsconfig.
+    updateJson(
+      tree,
+      joinPathFragments(projectRoot, 'tsconfig.lib.json'),
+      (json) => {
+        delete json.compilerOptions.declarationMap;
+        return json;
+      }
     );
   }
 

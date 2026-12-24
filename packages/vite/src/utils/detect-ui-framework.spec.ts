@@ -28,6 +28,13 @@ describe(detectUiFramework.name, () => {
       expect(await detectUiFramework('my-project')).toBe(framework);
     }
   );
+
+  it('should detect react when the react node carries a version', async () => {
+    const { projectGraphFake } = setUp();
+    await projectGraphFake.addNpmDependency('my-project', 'react', '18.2.0');
+
+    expect(await detectUiFramework('my-project')).toBe('react');
+  });
 });
 
 function setUp() {
@@ -56,12 +63,29 @@ class ProjectGraphFake {
     return this._graph;
   }
 
-  async addNpmDependency(project: string, dependency: string) {
+  // A version names the node `npm:<name>@<version>`, as a package with
+  // several versions gets when the root doesn't declare it.
+  async addNpmDependency(
+    project: string,
+    dependency: string,
+    version?: string
+  ) {
+    const target = version
+      ? (`npm:${dependency}@${version}` as const)
+      : (`npm:${dependency}` as const);
+    if (version) {
+      this._graph.externalNodes ??= {};
+      this._graph.externalNodes[target] = {
+        type: 'npm',
+        name: target,
+        data: { version, packageName: dependency, hash: '' },
+      };
+    }
     this._graph.dependencies[project] ??= [];
     this._graph.dependencies[project].push({
       source: project,
       type: 'static',
-      target: `npm:${dependency}`,
+      target,
     });
   }
 }

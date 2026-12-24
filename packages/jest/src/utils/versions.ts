@@ -8,15 +8,10 @@ const nxVersion = require(join('@nx/jest', 'package.json')).version;
 export const minSupportedJestVersion = '29.0.0';
 export const minSupportedTsJestVersion = '29.0.0';
 
-// Jest is pinned to 30.3.x because jest-runtime@30.4.0 added a call to
-// `_moduleMocker.clearMocksOnScope()`, which doesn't exist on the
-// jest-mock@29 ModuleMocker that React Native's preset still feeds in
-// (via `@react-native/jest-preset`'s pinned `jest-environment-node@^29.7.0`).
-// Lift this once Meta ships a Jest-30-aware preset on react-native.
 export const latestVersions = {
   nxVersion,
-  jestVersion: '~30.3.0',
-  babelJestVersion: '~30.3.0',
+  jestVersion: '^30.5.0',
+  babelJestVersion: '^30.5.0',
   jestTypesVersion: '~30.0.0',
   // ts-jest has not shipped a v30 — 29.x is its latest line and its peers
   // already span jest 29 and 30 (`jest: '^29.0.0 || ^30.0.0'`), so a jest-30
@@ -44,7 +39,7 @@ export const versionMap: VersionMap = {
     tsJestVersion: '^29.4.7',
     tslibVersion: '^2.3.0',
     swcJestVersion: '~0.2.36',
-    typesNodeVersion: '18.16.9',
+    typesNodeVersion: '^22.0.0',
     tsNodeVersion: '10.9.1',
   },
   30: latestVersions,

@@ -2,7 +2,6 @@ import { join } from 'node:path/posix';
 import {
   getProjects,
   readJson,
-  readNxJson,
   serializeJson,
   updateNxJson,
   writeJson,
@@ -36,7 +35,6 @@ import {
   packageJsonAuthorsTargetIdentity,
   removeDeadExecutorTargetDefault,
   removeHoistedTargetDefault,
-  stableStringify,
   subtractCommon,
   type HarvestedConfigurationError,
   type ResidualEntry,
@@ -48,9 +46,16 @@ import {
   type MissingPair,
   retainedResidualsWarning,
   revertedTargetsWarning,
+  unexpressibleTargetDefaultsWarning,
   unverifiedPairsWarning,
   verificationErrorsWarning,
 } from './conversion-warnings';
+import { readRequiredNxJson, stableStringify } from './plugin-migration-utils';
+import {
+  correctTargetDefaultsShift,
+  withCorrection,
+  type ShiftPair,
+} from './target-defaults-shift';
 
 type Logger = typeof devkitLogger;
 
@@ -127,7 +132,7 @@ async function runFinalize(
     return;
   }
 
-  const nxJson = readNxJson(tree);
+  const nxJson = readRequiredNxJson(tree);
   const finalPlugins = nxJson.plugins ?? [];
 
   // Classify every final registration: a registration of a plan's plugin is
@@ -196,7 +201,7 @@ async function runFinalize(
     // and the combined verification see them.
     proposedNxJson.targetDefaults ??= {};
     for (const targetName of [...state.targets.keys()].sort()) {
-      const targetPlan = state.targets.get(targetName);
+      const targetPlan = getTargetPlan(state, targetName);
       if (Object.keys(targetPlan.common).length === 0) {
         continue;
       }
@@ -219,6 +224,9 @@ async function runFinalize(
       return;
     }
     const plan = plans.find((p) => p.pluginPath === pluginPath);
+    if (!plan) {
+      return;
+    }
     specifiedPlugins.push(
       new LoadedNxPlugin(
         {
@@ -278,6 +286,10 @@ async function runFinalize(
 
   planDeadExecutorCleanup(tree, records, plans, planStates, proposedNxJson);
 
+  for (const state of planStates) {
+    keepTargetDefaultsStable(state, proposedNxJson, deviationsByProject);
+  }
+
   applyWriteSet(tree, proposedNxJson, deviationsByProject);
 }
 
@@ -288,29 +300,41 @@ async function runFinalize(
  * children in the batch may have edited package.json files after this plan was
  * staged.
  */
+function getTargetPlan(state: PlanState, targetName: string): TargetPlan {
+  const targetPlan = state.targets.get(targetName);
+  if (!targetPlan) {
+    throw new Error(`Could not find the plan for target "${targetName}".`);
+  }
+  return targetPlan;
+}
+
 function planTargets(tree: Tree, state: PlanState): void {
   const { plan } = state;
   for (const [projectName, targetMap] of plan.residualByProject) {
     const root = plan.rootByProject.get(projectName);
+    if (root === undefined) {
+      throw new Error(`Could not find the root of project "${projectName}".`);
+    }
     for (const [targetName, entry] of targetMap) {
-      if (!state.targets.has(targetName)) {
-        state.targets.set(targetName, {
+      let targetPlan = state.targets.get(targetName);
+      if (!targetPlan) {
+        targetPlan = {
           pairs: [],
           excludedProjects: new Set(),
           migratedRoots: new Set(),
           common: {},
           hoistedEntry: undefined,
           rejected: false,
-        });
+        };
+        state.targets.set(targetName, targetPlan);
       }
-      const targetPlan = state.targets.get(targetName);
       targetPlan.pairs.push({ projectName, root, entry });
       targetPlan.migratedRoots.add(root);
     }
   }
 
   for (const targetName of [...state.targets.keys()].sort()) {
-    const targetPlan = state.targets.get(targetName);
+    const targetPlan = getTargetPlan(state, targetName);
     const eligibleResiduals: TargetConfiguration[] = [];
     for (const pair of targetPlan.pairs) {
       const packageJsonAuthored = packageJsonAuthorsTargetIdentity(
@@ -409,7 +433,7 @@ function applyPlanGates(
   const { plan } = state;
   const retainResiduals = (targetNames: string[], reason: string) => {
     for (const targetName of targetNames) {
-      state.targets.get(targetName).common = {};
+      getTargetPlan(state, targetName).common = {};
     }
     state.log.warn(retainedResidualsWarning(targetNames, reason));
   };
@@ -448,7 +472,7 @@ function applyPlanGates(
       nonExactNameTargets.push(targetName);
       continue;
     }
-    const targetPlan = state.targets.get(targetName);
+    const targetPlan = getTargetPlan(state, targetName);
     const eligiblePairs = targetPlan.pairs
       .filter((pair) => !targetPlan.excludedProjects.has(pair.projectName))
       .map((pair) => ({
@@ -697,15 +721,12 @@ function verifyPairs(
       }
 
       if (hoisted) {
-        if (!deviationsByProject.has(pair.projectName)) {
-          deviationsByProject.set(pair.projectName, {
-            root: pair.root,
-            targets: new Map(),
-          });
+        let deviations = deviationsByProject.get(pair.projectName);
+        if (!deviations) {
+          deviations = { root: pair.root, targets: new Map() };
+          deviationsByProject.set(pair.projectName, deviations);
         }
-        deviationsByProject
-          .get(pair.projectName)
-          .targets.set(targetName, plannedWrite);
+        deviations.targets.set(targetName, plannedWrite);
       }
     }
   }
@@ -800,10 +821,9 @@ function planDeadExecutorCleanup(
   const statesByExecutor = new Map<string, PlanState[]>();
   for (const state of planStates) {
     for (const executor of state.plan.migratedExecutors) {
-      if (!statesByExecutor.has(executor)) {
-        statesByExecutor.set(executor, []);
-      }
-      statesByExecutor.get(executor).push(state);
+      const executorStates = statesByExecutor.get(executor) ?? [];
+      statesByExecutor.set(executor, executorStates);
+      executorStates.push(state);
     }
   }
   for (const [executor, states] of statesByExecutor) {
@@ -814,6 +834,83 @@ function planDeadExecutorCleanup(
     if (removalSafe && !liveExecutors.has(executor)) {
       removeDeadExecutorTargetDefault(proposedNxJson, executor);
     }
+  }
+}
+
+/**
+ * Batch counterpart of the inline targetDefaults correction, against the
+ * proposed nx.json once nothing else will change it. A correction that has to
+ * live in the project config joins the write-set.
+ */
+function keepTargetDefaultsStable(
+  state: PlanState,
+  proposedNxJson: NxJsonConfiguration,
+  deviationsByProject: Map<
+    string,
+    { root: string; targets: Map<string, TargetConfiguration> }
+  >
+): void {
+  const { plan } = state;
+  const restored = new Set(
+    state.restoredPairs.map(
+      ({ projectName, targetName }) => `${projectName}\t${targetName}`
+    )
+  );
+  const written = (
+    projectName: string,
+    targetName: string,
+    entry: ResidualEntry
+  ) =>
+    deviationsByProject.get(projectName)?.targets.get(targetName) ??
+    entry.residual;
+
+  const pairs: ShiftPair[] = [];
+  for (const [projectName, targetMap] of plan.residualByProject) {
+    for (const [targetName, entry] of targetMap) {
+      if (
+        entry.keptPreMigration ||
+        restored.has(`${projectName}\t${targetName}`)
+      ) {
+        continue;
+      }
+      pairs.push({
+        projectName,
+        targetName,
+        projectNode: plan.graphNodeByProject.get(projectName),
+        inputs: entry.targetDefaultsShift,
+        written: written(projectName, targetName, entry),
+      });
+    }
+  }
+
+  const { projectCorrections, unexpressible } = correctTargetDefaultsShift(
+    proposedNxJson,
+    plan.pluginPath,
+    pairs
+  );
+  for (const { projectName, targetName, correction } of projectCorrections) {
+    const entry = plan.residualByProject.get(projectName)?.get(targetName);
+    if (!entry) {
+      throw new Error(
+        `Could not find the residual for "${projectName}:${targetName}".`
+      );
+    }
+    let deviations = deviationsByProject.get(projectName);
+    if (!deviations) {
+      const root = plan.rootByProject.get(projectName);
+      if (root === undefined) {
+        throw new Error(`Could not find the root of project "${projectName}".`);
+      }
+      deviations = { root, targets: new Map() };
+      deviationsByProject.set(projectName, deviations);
+    }
+    deviations.targets.set(
+      targetName,
+      withCorrection(written(projectName, targetName, entry), correction)
+    );
+  }
+  if (unexpressible.size > 0) {
+    state.log.warn(unexpressibleTargetDefaultsWarning(unexpressible));
   }
 }
 
@@ -930,7 +1027,7 @@ function applyWriteSet(
     let restoreNote: string;
     try {
       for (const snapshot of snapshots) {
-        if (snapshot.exists) {
+        if (snapshot.content !== null) {
           tree.write(snapshot.path, snapshot.content);
           if (snapshot.options?.mode !== undefined) {
             // Restoring bytes identical to disk removes the recorded change
@@ -947,7 +1044,7 @@ function applyWriteSet(
       const unrestored = snapshots.filter(
         (snapshot) =>
           tree.exists(snapshot.path) !== snapshot.exists ||
-          (snapshot.exists &&
+          (snapshot.content !== null &&
             !tree.read(snapshot.path)?.equals(snapshot.content)) ||
           restoredChangeByPath.get(snapshot.path)?.options?.mode !==
             snapshot.options?.mode

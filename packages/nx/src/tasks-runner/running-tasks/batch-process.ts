@@ -3,9 +3,10 @@ import type { Readable } from 'stream';
 import { createWriteStream, mkdirSync, rmSync, type WriteStream } from 'fs';
 import { randomBytes } from 'crypto';
 import { dirname } from 'path';
-import { killProcessTreeGraceful } from '../../native';
+import { killProcessTreeGraceful } from '../../utils/kill-process-tree';
 import type { TaskResult } from '../../config/misc-interfaces';
 import { batchOutputPathForKey } from '../cache';
+import { whenStdioClosed } from '../../utils/child-process';
 import { signalToCode } from '../../utils/exit-codes';
 import { output, shouldGroupBatchOutput } from '../../utils/output';
 import {
@@ -13,6 +14,25 @@ import {
   BatchMessageType,
   BatchResults,
 } from '../batch/batch-messages';
+
+let captureSeq = 0;
+
+/**
+ * A new path for a batch worker's captured output. `batchId` names the file
+ * for a human reading the directory. The sequence separates batches within
+ * this process: `TasksSchedule.batchCounters` is per instance, so a second
+ * orchestrator in the same process (`runDiscreteTasks` and
+ * `runContinuousTasks`, not the CLI) re-mints `<executor> 1`. The nonce
+ * separates processes: these files outlive their batch and `cacheDir` can be
+ * shared across checkouts, so a recycled pid would otherwise truncate a log an
+ * earlier run's summary still points at.
+ */
+export function mintBatchCapturePath(batchId: string): string {
+  const nonce = randomBytes(4).toString('hex');
+  return batchOutputPathForKey(
+    `${batchId.replace(/[^a-zA-Z0-9]+/g, '-')}-${process.pid}-${++captureSeq}-${nonce}`
+  );
+}
 
 export class BatchProcess {
   private exitCallbacks: Array<(code: number) => void> = [];
@@ -57,25 +77,9 @@ export class BatchProcess {
   private capturedOutputWarned = false;
   /** Set before `end()`: a write after it would destroy the unflushed tail. */
   private capturedOutputClosing = false;
-  private static captureSeq = 0;
   /** Turns `flushCapturedOutput` waits for a resumed source to empty. */
   private static readonly MAX_DRAIN_TURNS = 100;
-  /**
-   * Makes the capture file unique across every batch in the process, which
-   * `batchId` alone does not: `TasksSchedule.batchCounters` is per instance, so
-   * a second orchestrator in the same process - `runDiscreteTasks` and
-   * `runContinuousTasks`, not the CLI - re-mints `<executor> 1`, and the pid
-   * cannot separate them.
-   */
-  private readonly captureSeq = ++BatchProcess.captureSeq;
-  /**
-   * Separates this capture from one minted by a DIFFERENT process, which
-   * `captureSeq` cannot: it is a per-process static that restarts at 1. These
-   * files now outlive their batch and `cacheDir` can be shared across checkouts
-   * of a repo, so without this a recycled pid truncates a log an earlier run's
-   * summary is still pointing at.
-   */
-  private readonly captureNonce = randomBytes(4).toString('hex');
+  private readonly stdioClosed: Promise<void>;
 
   constructor(
     private childProcess: ChildProcess,
@@ -95,6 +99,7 @@ export class BatchProcess {
     /** Labels the capture file so it is identifiable in `batchOutputs/`. */
     private readonly batchId: string = executorName
   ) {
+    this.stdioClosed = whenStdioClosed(this.childProcess);
     this.childProcess.on('message', (message: BatchMessage) => {
       switch (message.type) {
         case BatchMessageType.CompleteTask: {
@@ -276,13 +281,7 @@ export class BatchProcess {
       return this.capturedOutputStream;
     }
     try {
-      // `batchId` names the file for a human reading the directory;
-      // `captureSeq` separates batches within this process and `captureNonce`
-      // separates it from every other process - see both fields.
-      const key = `${this.batchId.replace(/[^a-zA-Z0-9]+/g, '-')}-${
-        process.pid
-      }-${this.captureSeq}-${this.captureNonce}`;
-      const path = batchOutputPathForKey(key);
+      const path = mintBatchCapturePath(this.batchId);
       mkdirSync(dirname(path), { recursive: true });
       const stream = createWriteStream(path);
       // Mandatory, not defensive: a write error reaches a stream as an 'error'
@@ -302,7 +301,7 @@ export class BatchProcess {
       // mkdir is the only synchronous throw here; the stream reports its own
       // failures through the handler above.
       this.capturedOutputFailed = true;
-      this.warnCaptureFailed(e.message);
+      this.warnCaptureFailed(e instanceof Error ? e.message : String(e));
     }
     return this.capturedOutputStream;
   }
@@ -345,8 +344,8 @@ export class BatchProcess {
    * batch as one fold, so output no task claimed is not lost.
    *
    * Not valid to read before `flushCapturedOutput`; that flush ends the stream,
-   * so a chunk arriving afterwards - a worker's stdout can deliver past the
-   * exit event `getResults()` settles on - is dropped rather than appended.
+   * so a chunk arriving afterwards - a worker can still write after the
+   * results message `getResults()` settles on - is dropped rather than appended.
    */
   getCapturedOutputPath(): string | undefined {
     return this.capturedOutputPath;
@@ -395,9 +394,13 @@ export class BatchProcess {
       new Promise((_, rej) => {
         this.onExit((code) => {
           if (code !== 0) {
-            rej(
-              new Error(
-                `"${this.executorName}" exited unexpectedly with code: ${code}`
+            // A rejection makes the caller flush the capture, which drops
+            // whatever the crashed worker wrote that has not been read yet.
+            this.stdioClosed.then(() =>
+              rej(
+                new Error(
+                  `"${this.executorName}" exited unexpectedly with code: ${code}`
+                )
               )
             );
           }

@@ -32,6 +32,8 @@ jest.debug.config.js
 # Banner JSON files are generated during static builds
 /nx-dev/nx-dev/lib/banner.json
 /astro-docs/src/content/banner.json
+# Written by astro-docs:prebuild-nx-cloud-cli from reference/_nx-cloud-cli.mdoc
+/astro-docs/src/content/docs/reference/nx-cloud-cli.mdoc
 **/tests/temp-db*
 
 # Issues scraper creates these files, stored by github's cache
@@ -56,6 +58,11 @@ out
 .bashrc
 
 *.node
+packages/nx/src/native/fstrace.darwin.dylib
+packages/nx/src/native/fstrace.linux.so
+packages/nx/src/native/fstrace-linux
+packages/nx/src/native/fstrace-*.dll
+packages/nx/src/native/fstrace-*.exe
 
 # Fix for issue when working on the repo in a dev container
 .pnpm-store
@@ -73,6 +80,10 @@ target
 dependency-reduced-pom.xml
 *.wasm
 /wasi-sdk*
+packages/nx/src/native/nx.wasi*
+packages/nx/src/native/wasi-worker*.mjs
+# napi-rs build staging dirs
+.*.napi-stage-*/
 
 *.config.timestamp*
 
@@ -158,6 +169,8 @@ packages/webpack/README.md
 packages/rolldown/README.md
 packages/rollup/README.md
 packages/docker/README.md
+packages/conformance/README.md
+packages/owners/README.md
 packages/gradle/README.md
 packages/rsbuild/README.md
 packages/web/README.md
@@ -198,9 +211,15 @@ test-results
 
 .nx/self-healing
 e2e/**/*.d.ts
+!e2e/utils/untyped-modules.d.ts
 e2e/**/*.d.ts.map
 
 .nx/migrate-runs
 
 # Generated on Netlify builds by astro-docs/scripts/sync-agent-skills.mjs
 astro-docs/public/.well-known/agent-skills
+
+# Staged issue-triage records (.claude/tools/triage)
+.nx-issue-triage
+
+/profile-out

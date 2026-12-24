@@ -3,13 +3,10 @@ import {
   joinPathFragments,
   logger,
   offsetFromRoot,
-  readJson,
   readNxJson,
   updateNxJson,
   readProjectConfiguration,
-  TargetConfiguration,
   Tree,
-  writeJson,
 } from '@nx/devkit';
 import { isUsingTsSolutionSetup } from '@nx/js/internal';
 import type { VitestPluginOptions } from '../plugins/plugin';
@@ -39,7 +36,7 @@ export function addOrChangeTestTarget(
   options: VitestGeneratorSchema,
   hasPlugin: boolean
 ) {
-  const nxJson = readNxJson(tree);
+  const nxJson = readNxJson(tree) ?? {};
   const target = options.testTarget ?? 'test';
 
   // The plugin only infers the target names it is registered for, so any other
@@ -329,8 +326,6 @@ ${resolveEntries.join('\n')}
       testOption,
       reportsDirectory,
       cacheDir,
-      projectRoot,
-      offsetFromRoot(projectRoot),
       extraOptions.projectAlreadyHasViteTargets,
       resolveTsconfigPaths
     );
@@ -394,8 +389,6 @@ function handleViteConfigFileExists(
   testOption: string,
   reportsDirectory: string,
   cacheDir: string,
-  projectRoot: string,
-  offsetFromRoot: string,
   projectAlreadyHasViteTargets?: TargetFlags,
   resolveTsconfigPaths?: boolean
 ) {

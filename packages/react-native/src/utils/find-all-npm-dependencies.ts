@@ -12,16 +12,16 @@ export function findAllNpmDependencies(
   }
   seen.add(projectName);
 
-  const node = graph.externalNodes[projectName];
+  const node = graph.externalNodes?.[projectName];
 
   // Don't want to include '@nx/react-native' and '@nx/expo' because React Native
   // autolink will warn that the package has no podspec file for iOS.
   if (node) {
     if (
-      node.name !== `npm:@nx/react-native` &&
-      node.name !== `npm:@nrwl/react-native` &&
-      node.name !== `npm:@nx/expo` &&
-      node.name !== `npm:@nrwl/expo`
+      node.data.packageName !== '@nx/react-native' &&
+      node.data.packageName !== '@nrwl/react-native' &&
+      node.data.packageName !== '@nx/expo' &&
+      node.data.packageName !== '@nrwl/expo'
     ) {
       list.push(node.data.packageName);
     }

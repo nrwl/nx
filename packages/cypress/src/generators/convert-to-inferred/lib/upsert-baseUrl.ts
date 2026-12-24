@@ -1,6 +1,6 @@
 import type { Tree } from '@nx/devkit';
 
-import { query } from '@phenomnomnominal/tsquery';
+import { tsquery } from '@nx/devkit/internal';
 import { parseSourceFile } from '../../../utils/migrations';
 
 export function upsertBaseUrl(
@@ -9,12 +9,15 @@ export function upsertBaseUrl(
   baseUrlValueInProject: string
 ) {
   const configFileContents = tree.read(configFilePath, 'utf-8');
+  if (configFileContents === null) {
+    throw new Error(`Cannot read ${configFilePath}.`);
+  }
 
   const sourceFile = parseSourceFile(configFilePath, configFileContents);
   const BASE_URL_SELECTOR =
     'PropertyAssignment:has(Identifier[name=e2e]) PropertyAssignment:has(Identifier[name="baseUrl"])';
 
-  const baseUrlNodes = query(sourceFile, BASE_URL_SELECTOR);
+  const baseUrlNodes = tsquery.query(sourceFile, BASE_URL_SELECTOR);
   if (baseUrlNodes.length !== 0) {
     // The property exists in the config
     const baseUrlValueNode = baseUrlNodes[0].getChildAt(2);
@@ -37,7 +40,7 @@ export function upsertBaseUrl(
     const E2E_OBJECT_SELECTOR =
       'PropertyAssignment:has(Identifier[name=e2e]) ObjectLiteralExpression';
 
-    const e2eConfigNodes = query(sourceFile, E2E_OBJECT_SELECTOR);
+    const e2eConfigNodes = tsquery.query(sourceFile, E2E_OBJECT_SELECTOR);
     if (e2eConfigNodes.length !== 0) {
       const e2eConfigNode = e2eConfigNodes[0];
       tree.write(

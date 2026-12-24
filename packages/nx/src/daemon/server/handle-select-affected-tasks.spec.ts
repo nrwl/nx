@@ -1,5 +1,9 @@
 const state = vi.hoisted(() => ({
-  graph: { error: null as unknown, projectGraph: { nodes: {} } as any },
+  graph: {
+    error: null as unknown,
+    projectGraph: { nodes: {} } as any,
+    rustReferences: { projectFiles: {} } as any,
+  } as { error: unknown; projectGraph: any; rustReferences?: any },
   selection: {
     affectedTaskIds: new Set(['app:build']),
     taskGraph: {
@@ -98,7 +102,17 @@ describe('handleSelectAffectedTasks', () => {
     expect(getUltracacheConfigurationsForVersion).toHaveBeenCalledWith(version);
     expect(selectAffectedTasks.mock.calls[0][4]).toEqual({
       ultracacheConfigurations: configurations,
+      projectFiles: state.graph.rustReferences.projectFiles,
     });
+  });
+
+  // `nx affected` reads folder contents from the file map the hash uses.
+  it('passes the file map of the graph it selected against', async () => {
+    await handleSelectAffectedTasks(request, socket);
+
+    expect(selectAffectedTasks.mock.calls[0][4].projectFiles).toBe(
+      state.graph.rustReferences.projectFiles
+    );
   });
 
   // The client's spinner shows graph construction, then selection.

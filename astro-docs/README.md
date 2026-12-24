@@ -121,6 +121,13 @@ Fetch or parse errors fail the sync instead of publishing stale documentation.
 The build uses `scripts/hash-openapi-spec.mjs` as a runtime input.
 Specification changes invalidate the Nx cache without a repository change.
 
+### Nx Cloud CLI reference
+
+`/docs/reference/nx-cloud-cli` is generated before `astro build` and `astro dev` by the `prebuild-nx-cloud-cli` target.
+It runs `nx-cloud cli-reference` against cloud.nx.app and fills the placeholders in `src/content/docs/reference/_nx-cloud-cli.mdoc`.
+Edit the prose around the commands in that template, and the command text in the nx-cloud CLI.
+The generated `nx-cloud-cli.mdoc` is gitignored. When the CLI can't be reached, the target fails instead of publishing a stale page.
+
 ## Content Management
 
 ### Content Types
@@ -198,6 +205,24 @@ npx astro dev
 # Custom ports (useful for AI agents with git worktrees)
 npx astro dev --port 3000
 ```
+
+### Running browser tests
+
+Run `pnpm nx pw-e2e astro-docs` to test the development server. Run
+`pnpm nx e2e-ci astro-docs` to test the built site with the preview server.
+Both servers use a two-minute readiness timeout for `/docs`. The check follows
+redirects and requires a final 2xx response. It verifies the URL's response and
+does not identify the process serving it.
+
+For direct Playwright invocation, start the local server first, then run
+`pnpm exec playwright test --config astro-docs/playwright.config.ts`.
+Global setup retains the same two-minute readiness check for this workflow.
+Each HTTP request has a five-second deadline.
+
+`BASE_URL` changes the browser destination only. Both Nx and direct Playwright
+invocations still require `http://localhost:4321/docs`, including when
+`BASE_URL` points to a deployment. Start the local server on port 4321 for
+these tests.
 
 ### Adding New Content
 

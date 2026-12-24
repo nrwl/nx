@@ -515,13 +515,6 @@ class NxTargetFactory(
     return targetGroupsJson
   }
 
-  private fun createNoopPhaseTarget(
-    phase: String
-  ): NxTarget {
-    log.info("Creating noop target for phase '$phase' (no goals)")
-    return NxTarget("nx:noop", null, cache = true, continuous = false)
-  }
-
   private fun createSkippedPhaseTarget(
     project: MavenProject,
     phase: String,
@@ -598,13 +591,12 @@ class NxTargetFactory(
     val targets = mutableMapOf<String, NxTarget>()
 
     val testClasses = testClassDiscovery.discoverTestClasses(project)
-    val testCiTargetGroup = mutableListOf<String>()
 
     val analysis = mojoAnalyzer.analyzeMojo(goalDescriptor.pluginDescriptor, goalDescriptor.goal, project)
       ?: return emptyMap()
 
     testClasses.forEach { testClass ->
-      val targetName = applyPrefix("${goalDescriptor.goalSpecifier}--${testClass.packagePath}.${testClass.className}")
+      val targetName = applyPrefix("${goalDescriptor.goalSpecifier}--${testClass.packagePath}")
 
       log.info("Generating target for test class: $targetName'")
 
@@ -617,7 +609,7 @@ class NxTargetFactory(
 
       // Add test class filtering arguments
       val argsArray = JsonArray()
-      argsArray.add("-Dtest=${testClass.packagePath}.${testClass.className}")
+      argsArray.add("-Dtest=${testClass.packagePath}")
       argsArray.add("-Dsurefire.failIfNoSpecifiedTests=false")
       options.add("args", argsArray)
 
@@ -643,7 +635,6 @@ class NxTargetFactory(
       if (dependsOnOwnModule) addOwnBuildStateInput(project, target)
 
       targets[targetName] = target
-      testCiTargetGroup.add(targetName)
 
       val dependsOnNode = JsonObject()
       dependsOnNode.addProperty("target", targetName)

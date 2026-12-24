@@ -1,15 +1,33 @@
-import { detectPackageManager, type CreateNodesContext } from '@nx/devkit';
+import {
+  detectPackageManager,
+  type CreateNodesContext,
+  type TargetConfiguration,
+} from '@nx/devkit';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import picomatch = require('picomatch');
-import { mkdirSync, rmSync } from 'node:fs';
-import { getLockFileName, setupWorkspaceContext } from '@nx/devkit/internal';
+import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import Module = require('node:module');
+import { join } from 'node:path';
+import {
+  emitPluginWorkerLog,
+  getLockFileName,
+  matchGlobPaths,
+  setupWorkspaceContext,
+} from '@nx/devkit/internal';
 import type { Mock } from 'vitest';
 import { isUsingTsSolutionSetup } from '../../utils/typescript/ts-solution-setup';
 import { PLUGIN_NAME, createNodesV2, type TscPluginOptions } from './plugin';
 
+type TargetInput = NonNullable<TargetConfiguration['inputs']>[number];
+
 vi.mock('../../utils/typescript/ts-solution-setup', async () => ({
   ...(await vi.importActual<any>('../../utils/typescript/ts-solution-setup')),
   isUsingTsSolutionSetup: vi.fn(),
+}));
+
+vi.mock('@nx/devkit/internal', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internal')),
+  emitPluginWorkerLog: vi.fn(),
 }));
 
 vi.mock('nx/src/utils/cache-directory', async () => ({
@@ -42,21 +60,21 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     originalCacheProjectGraph = process.env.NX_CACHE_PROJECT_GRAPH;
     process.env.NX_CACHE_PROJECT_GRAPH = 'false';
     lockFileName = getLockFileName(detectPackageManager(context.workspaceRoot));
-    await applyFilesToTempFsAndContext(tempFs, context, {
+    await applyFilesToTempFsAndContext(tempFs, {
       [lockFileName]: '',
     });
   });
 
   afterEach(() => {
     vi.resetModules();
-    tempFs.cleanup();
     process.chdir(cwd);
+    tempFs.cleanup();
     process.env.NX_CACHE_PROJECT_GRAPH = originalCacheProjectGraph;
     rmSync('tmp/project-graph-cache', { recursive: true, force: true });
   });
 
   it('should handle missing lock file', async () => {
-    configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+    configFiles = await applyFilesToTempFsAndContext(tempFs, {
       'libs/my-lib/tsconfig.json': JSON.stringify({ files: [] }),
       'libs/my-lib/package.json': `{}`,
     });
@@ -68,7 +86,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
   });
 
   it('should not create nodes for root tsconfig.json files', async () => {
-    configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+    configFiles = await applyFilesToTempFsAndContext(tempFs, {
       'package.json': `{}`,
       'project.json': `{}`,
       'tsconfig.json': `{}`,
@@ -85,7 +103,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
   describe('typecheck target', () => {
     it('should create a node with a typecheck target for a project level tsconfig.json file by default (when there is a sibling package.json or project.json)', async () => {
       // Sibling package.json
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': JSON.stringify({ files: [] }),
         'libs/my-lib/package.json': `{}`,
       });
@@ -143,7 +161,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       `);
 
       // Sibling project.json
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': JSON.stringify({ files: [] }),
         'libs/my-lib/project.json': `{}`,
       });
@@ -201,7 +219,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       `);
 
       // Other tsconfigs present
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': JSON.stringify({ files: [] }),
         'libs/my-lib/tsconfig.lib.json': `{}`,
         'libs/my-lib/tsconfig.build.json': `{}`,
@@ -264,7 +282,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
 
     it('should create a node with a typecheck target with "--verbose" flag when the "verboseOutput" plugin option is true', async () => {
       // Sibling package.json
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': JSON.stringify({ files: [] }),
         'libs/my-lib/package.json': `{}`,
       });
@@ -325,7 +343,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       `);
 
       // Sibling project.json
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': JSON.stringify({ files: [] }),
         'libs/my-lib/project.json': `{}`,
       });
@@ -386,7 +404,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       `);
 
       // Other tsconfigs present
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': JSON.stringify({ files: [] }),
         'libs/my-lib/tsconfig.lib.json': `{}`,
         'libs/my-lib/tsconfig.build.json': `{}`,
@@ -463,7 +481,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     ])(
       'should reject %j, which would go into a shell command',
       async (options, option) => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({ files: [] }),
           'libs/my-lib/package.json': `{}`,
         });
@@ -479,7 +497,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     );
 
     it('should create a typecheck target with custom compiler option (tsgo)', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': JSON.stringify({ files: [] }),
         'libs/my-lib/package.json': `{}`,
       });
@@ -541,7 +559,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should create a typecheck target with custom compiler option (tsgo) and verboseOutput', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': JSON.stringify({ files: [] }),
         'libs/my-lib/package.json': `{}`,
       });
@@ -603,8 +621,27 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       `);
     });
 
+    it('should warn that the tsgo compiler is deprecated', async () => {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
+        'libs/my-lib/tsconfig.json': JSON.stringify({ files: [] }),
+        'libs/my-lib/package.json': `{}`,
+      });
+      vi.mocked(emitPluginWorkerLog).mockClear();
+
+      await createNodesV2[1](configFiles, { compiler: 'tsc' }, context);
+      expect(emitPluginWorkerLog).not.toHaveBeenCalled();
+
+      await createNodesV2[1](configFiles, { compiler: 'tsgo' }, context);
+      expect(emitPluginWorkerLog).toHaveBeenCalledWith(
+        'warn',
+        expect.stringContaining(
+          'The "tsgo" compiler of @nx/js/typescript is deprecated and will be removed in Nx 25.'
+        )
+      );
+    });
+
     it('should create a typecheck target with custom compiler option (tsgo) and custom targetName', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': JSON.stringify({ files: [] }),
         'libs/my-lib/package.json': `{}`,
       });
@@ -669,7 +706,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should create a typecheck target with explicit tsc compiler option', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': JSON.stringify({ files: [] }),
         'libs/my-lib/package.json': `{}`,
       });
@@ -730,8 +767,31 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       `);
     });
 
+    it('should infer tsrs commands for a solution build and typecheck', async () => {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
+        'libs/my-lib/tsconfig.json': JSON.stringify({ files: [] }),
+        'libs/my-lib/tsconfig.lib.json': JSON.stringify({
+          compilerOptions: { outDir: 'dist' },
+        }),
+        'libs/my-lib/package.json': JSON.stringify({ main: 'dist/index.js' }),
+      });
+      const { projects } = await invokeCreateNodesOnMatchingFiles(
+        configFiles,
+        context,
+        {
+          compiler: 'tsrs',
+          build: true,
+          verboseOutput: true,
+        }
+      );
+      expect(projects['libs/my-lib'].targets).toMatchObject({
+        build: { command: 'tsrs --build tsconfig.lib.json --verbose' },
+        typecheck: { command: 'tsrs --build --emitDeclarationOnly --verbose' },
+      });
+    });
+
     it('should create both typecheck and build targets with custom compiler option (tsgo)', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': JSON.stringify({ files: [] }),
         'libs/my-lib/tsconfig.lib.json': `{"compilerOptions": {"outDir": "dist"}}`,
         'libs/my-lib/package.json': `{ "main": "dist/index.js" }`,
@@ -841,7 +901,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
 
     it('should not create typecheck target for a project level tsconfig.json file if set to false in plugin options', async () => {
       // Sibling package.json
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': `{}`,
         'libs/my-lib/package.json': `{}`,
       });
@@ -860,7 +920,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       `);
 
       // Sibling project.json
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': `{}`,
         'libs/my-lib/project.json': `{}`,
       });
@@ -881,7 +941,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
 
     it('should not invoke `tsc --build` when `noEmit` is set in the tsconfig.json file', async () => {
       // set directly in tsconfig.json file
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': JSON.stringify({
           compilerOptions: { noEmit: true },
           files: [],
@@ -942,7 +1002,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       `);
 
       // set in extended tsconfig file
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'tsconfig.base.json': JSON.stringify({
           compilerOptions: { noEmit: true },
         }),
@@ -1007,7 +1067,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should not invoke `tsc --build` when `noEmit` is set in any of the referenced tsconfig.json files', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': JSON.stringify({
           files: [],
           references: [{ path: './tsconfig.lib.json' }],
@@ -1074,7 +1134,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should handle ts project references pointing to non-existing files and not throw', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': JSON.stringify({
           references: [{ path: '../my-lib-2' }],
         }),
@@ -1087,7 +1147,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should not infer typecheck target when nx.addTypecheckTarget is false in tsconfig.json', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': JSON.stringify({
           nx: { addTypecheckTarget: false },
         }),
@@ -1160,7 +1220,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
 
     describe('inputs', () => {
       it('should add the config file and the `include` and `exclude` patterns', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             include: ['src/**/*.ts'],
             exclude: ['src/**/foo.ts'],
@@ -1228,7 +1288,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should add the config file and the `include` and `exclude` patterns using the "${configDir}" template', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             include: ['${configDir}/src/**/*.ts'],
             exclude: ['${configDir}/src/**/foo.ts'],
@@ -1296,7 +1356,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should normalize and add directories in `include` with the ts extensions', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             include: ['src'],
             // set this to keep outputs smaller
@@ -1369,7 +1429,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should normalize and expand "." in `include` with the ts extensions', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             include: ['.'],
             // set this to keep outputs smaller
@@ -1442,7 +1502,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should normalize and expand ".." in `include` with the ts extensions', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             include: ['..'],
             // set this to keep outputs smaller
@@ -1481,7 +1541,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should not expand "." in `include` when the project directory name contains a dot, matching TypeScript', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my.lib/tsconfig.json': JSON.stringify({
             include: ['.'],
             // set this to keep outputs smaller
@@ -1514,7 +1574,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should not add exclude paths that are covered by non-glob include paths of other tsconfig files', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             include: ['.'],
             references: [{ path: './tsconfig.lib.json' }],
@@ -1564,7 +1624,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should expand directory paths in `exclude` to cover their whole subtree', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             include: ['src'],
             exclude: ['tools'],
@@ -1605,7 +1665,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should normalize and add directories in `include` with the ts and js extensions when `allowJs` is true', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             include: ['src'],
             // set this to keep outputs smaller
@@ -1682,7 +1742,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should normalize and add directories in `include` with the ts and json extensions when `resolveJsonModule` is true', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             include: ['src'],
             // set this to keep outputs smaller
@@ -1759,7 +1819,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should normalize and add directories in `include` with the ts, js and json extensions when `allowJs` and `resolveJsonModule` are true', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             include: ['src'],
             // set this to keep outputs smaller
@@ -1841,7 +1901,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should add extended config files', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'tsconfig.base.json': JSON.stringify({
             exclude: ['node_modules', 'tmp'],
           }),
@@ -1918,7 +1978,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should add extended config files when there are multiple extended config files', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'tsconfig.base.json': JSON.stringify({
             exclude: ['node_modules', 'tmp'],
           }),
@@ -1998,7 +2058,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should add extended config files supporting node.js style resolution and local workspace packages', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'tsconfig.base.json': JSON.stringify({
             extends: '@tsconfig/strictest/tsconfig.json', // should be resolved and the package name should be included in inputs as an external dependency
             exclude: ['node_modules', 'tmp'],
@@ -2090,8 +2150,54 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
         `);
       });
 
+      it('should not add extended config files resolved to windows-style node_modules paths as inputs', async () => {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
+          'libs/my-lib/tsconfig.json': JSON.stringify({
+            extends: '@tsconfig/strictest/tsconfig.json',
+            include: ['src/**/*.ts'],
+          }),
+          'libs/my-lib/package.json': `{}`,
+        });
+        const originalResolveFilename = (Module as any)._resolveFilename;
+        const resolveSpy = vi
+          .spyOn(Module as any, '_resolveFilename')
+          .mockImplementation(function (this: unknown, ...args: unknown[]) {
+            const [request] = args;
+            if (request === '@tsconfig/strictest/tsconfig.json') {
+              return 'C:\\store\\node_modules\\@tsconfig\\strictest\\tsconfig.json';
+            }
+            return originalResolveFilename.call(this, ...args);
+          });
+
+        try {
+          const result = await invokeCreateNodesOnMatchingFiles(
+            configFiles,
+            context,
+            {}
+          );
+
+          expect(
+            result.projects['libs/my-lib'].targets.typecheck.inputs
+          ).toEqual([
+            '{projectRoot}/package.json',
+            '{projectRoot}/tsconfig.json',
+            '{projectRoot}/src/**/*.ts',
+            {
+              dependentTasksOutputFiles: '**/*.{d.ts,d.cts,d.mts,tsbuildinfo}',
+              transitive: true,
+            },
+            {
+              dependencies: true,
+              fileset: '{projectRoot}/**/*.{d.ts,d.cts,d.mts}',
+            },
+          ]);
+        } finally {
+          resolveSpy.mockRestore();
+        }
+      });
+
       it('should add files from internal project references', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             include: ['src/**/*.ts'],
             exclude: ['src/**/*.spec.ts'], // should be ignored because a referenced internal project includes this same pattern
@@ -2166,6 +2272,36 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
                         "fileset": "{projectRoot}/**/*.{d.ts,d.cts,d.mts}",
                       },
                       "^{projectRoot}/tsconfig.json",
+                      {
+                        "always": true,
+                        "fields": [
+                          "name",
+                          "type",
+                          "exports",
+                          "imports",
+                          "main",
+                          "module",
+                          "types",
+                          "typings",
+                          "typesVersions",
+                        ],
+                        "json": "{workspaceRoot}/libs/my-lib/nested-project/package.json",
+                      },
+                      {
+                        "always": true,
+                        "fields": [
+                          "name",
+                          "type",
+                          "exports",
+                          "imports",
+                          "main",
+                          "module",
+                          "types",
+                          "typings",
+                          "typesVersions",
+                        ],
+                        "json": "{workspaceRoot}/libs/other-lib/package.json",
+                      },
                     ],
                     "metadata": {
                       "description": "Runs type-checking for the project.",
@@ -2251,8 +2387,48 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
         `);
       });
 
+      it('should match include specs of internal references under directories with glob characters literally', async () => {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
+          'libs/my-lib/tsconfig.json': JSON.stringify({
+            files: [],
+            references: [{ path: './configs/(group)/tsconfig.json' }],
+          }),
+          'libs/my-lib/configs/(group)/tsconfig.json': JSON.stringify({
+            include: ['src/**/*.ts', '[id].ts'],
+            compilerOptions: { outDir: 'dist' },
+          }),
+          'libs/my-lib/package.json': `{}`,
+        });
+
+        const result = await invokeCreateNodesOnMatchingFiles(
+          configFiles,
+          context,
+          {}
+        );
+        const inputs = result.projects['libs/my-lib'].targets.typecheck
+          .inputs as string[];
+        const includeInputs = inputs.filter(
+          (i) => typeof i === 'string' && i.includes('configs/')
+        );
+        expect(includeInputs).toEqual([
+          '{projectRoot}/configs/\\(group\\)/tsconfig.json',
+          '{projectRoot}/configs/\\(group\\)/src/**/*.ts',
+          '{projectRoot}/configs/\\(group\\)/\\[id\\].ts',
+        ]);
+
+        const globs = includeInputs.map((i) => i.replace('{projectRoot}/', ''));
+        expect(
+          matchGlobPaths(globs, [
+            'configs/(group)/src/a.ts',
+            'configs/group/src/a.ts',
+            'configs/(group)/[id].ts',
+            'configs/(group)/i.ts',
+          ])
+        ).toEqual([true, false, true, false]);
+      });
+
       it('should collect distinct tsconfig patterns from file-specific external project references', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             include: ['src/**/*.ts'],
             references: [
@@ -2310,7 +2486,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should use relative paths for nested tsconfig references in external deps', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             include: ['src/**/*.ts'],
             references: [
@@ -2359,7 +2535,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should collect tsconfig paths from `extends` chains in external project references', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             include: ['src/**/*.ts'],
             references: [
@@ -2404,7 +2580,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should preserve shared external reference subtrees with cycles and missing configs', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'tsconfig.base.json': JSON.stringify({
             compilerOptions: { strict: true },
           }),
@@ -2450,7 +2626,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
         for (const projectRoot of ['apps/app-one', 'apps/app-two']) {
           expect(
             result.projects[projectRoot].targets.typecheck.inputs.filter(
-              (input) =>
+              (input: unknown) =>
                 typeof input === 'string' && input.startsWith('^{projectRoot}/')
             )
           ).toEqual(expectedPatterns);
@@ -2458,7 +2634,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should not reuse reference expansions across invocations', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'apps/my-app/tsconfig.json': JSON.stringify({
             references: [{ path: '../../libs/shared' }],
             compilerOptions: { outDir: 'dist' },
@@ -2506,7 +2682,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should normalize and add directories in `include` from internal project references', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             files: [],
             include: [],
@@ -2608,7 +2784,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
 
       it('should only add exclude paths that are not part of other tsconfig files include paths', async () => {
         // exact match
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             references: [
               { path: './tsconfig.lib.json' },
@@ -2652,7 +2828,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
         `);
 
         // other file include pattern is a subset of exclude pattern
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             references: [
               { path: './tsconfig.lib.json' },
@@ -2695,7 +2871,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
         `);
 
         // exclude pattern is a subset of other file include pattern
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             references: [
               { path: './tsconfig.lib.json' },
@@ -2738,7 +2914,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
         `);
 
         // handles mismatches with leading `./`
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             references: [
               { path: './tsconfig.lib.json' },
@@ -2781,7 +2957,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
         `);
 
         // no matching pattern in the exclude list
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             references: [
               { path: './tsconfig.lib.json' },
@@ -2829,7 +3005,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should fall back to named inputs when not using include', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({ files: ['main.ts'] }),
           'libs/my-lib/package.json': `{}`,
         });
@@ -2902,7 +3078,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
 
     describe('outputs', () => {
       it('should add the `outFile`', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             compilerOptions: { outFile: '../../dist/libs/my-lib/index.js' },
             files: ['main.ts'],
@@ -2968,7 +3144,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should add the `outDir`', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             compilerOptions: { outDir: '../../dist/libs/my-lib' },
             files: ['main.ts'],
@@ -3031,7 +3207,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should include tsbuildinfo file when outDir and rootDir at both set', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             files: [],
             references: [{ path: './tsconfig.lib.json' }],
@@ -3151,7 +3327,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
         // tsc resolves the config path (sans extension) relative to rootDir
         // against outDir. With rootDir 'src' the config sits one level above
         // it, so the tsbuildinfo lands at the project root, not inside outDir.
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             files: [],
             references: [{ path: './tsconfig.lib.json' }],
@@ -3178,8 +3354,56 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
         `);
       });
 
+      it('should infer the same tsbuildinfo file from the persisted tsconfig cache when rootDir is the workspace root', async () => {
+        process.env.NX_CACHE_PROJECT_GRAPH = 'true';
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
+          'tsconfig.base.json': JSON.stringify({
+            compilerOptions: { rootDir: '.' },
+          }),
+          'libs/my-lib/tsconfig.json': JSON.stringify({
+            extends: '../../tsconfig.base.json',
+            files: [],
+            references: [{ path: './tsconfig.lib.json' }],
+          }),
+          'libs/my-lib/tsconfig.lib.json': JSON.stringify({
+            extends: './tsconfig.json',
+            compilerOptions: { outDir: 'out-tsc/lib' },
+            include: ['src/**/*.ts'],
+          }),
+          'libs/my-lib/package.json': `{}`,
+        });
+
+        const fromParsedTsconfigs = await invokeCreateNodesOnMatchingFiles(
+          configFiles,
+          context,
+          {}
+        );
+        // keep the persisted tsconfig cache but drop the computed targets
+        const cacheDir = 'tmp/project-graph-cache';
+        expect(existsSync(join(cacheDir, 'tsconfig-files.hash'))).toBe(true);
+        for (const file of readdirSync(cacheDir)) {
+          if (file.startsWith('tsc-')) {
+            rmSync(join(cacheDir, file));
+          }
+        }
+        const fromTsconfigCache = await invokeCreateNodesOnMatchingFiles(
+          configFiles,
+          context,
+          {}
+        );
+
+        const outputs =
+          fromParsedTsconfigs.projects['libs/my-lib'].targets.typecheck.outputs;
+        expect(outputs).toContain(
+          '{projectRoot}/out-tsc/lib/libs/my-lib/tsconfig.lib.tsbuildinfo'
+        );
+        expect(
+          fromTsconfigCache.projects['libs/my-lib'].targets.typecheck.outputs
+        ).toEqual(outputs);
+      });
+
       it('should add the inline output files when `outDir` is not defined', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             files: ['main.ts'],
           }),
@@ -3252,7 +3476,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should collect outputs from all internal project references', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             files: [],
             references: [
@@ -3319,6 +3543,36 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
                         "fileset": "{projectRoot}/**/*.{d.ts,d.cts,d.mts}",
                       },
                       "^{projectRoot}/tsconfig.json",
+                      {
+                        "always": true,
+                        "fields": [
+                          "name",
+                          "type",
+                          "exports",
+                          "imports",
+                          "main",
+                          "module",
+                          "types",
+                          "typings",
+                          "typesVersions",
+                        ],
+                        "json": "{workspaceRoot}/libs/my-lib/nested-project/package.json",
+                      },
+                      {
+                        "always": true,
+                        "fields": [
+                          "name",
+                          "type",
+                          "exports",
+                          "imports",
+                          "main",
+                          "module",
+                          "types",
+                          "typings",
+                          "typesVersions",
+                        ],
+                        "json": "{workspaceRoot}/libs/other-lib/package.json",
+                      },
                     ],
                     "metadata": {
                       "description": "Runs type-checking for the project.",
@@ -3408,7 +3662,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
 
       it('should respect the "tsBuildInfoFile" option', async () => {
         // outFile
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             compilerOptions: {
               outFile: '../../dist/libs/my-lib/index.js',
@@ -3476,7 +3730,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
         `);
 
         // no outFile & no outDir
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             compilerOptions: {
               tsBuildInfoFile: '../../dist/libs/my-lib/my-lib.tsbuildinfo',
@@ -3552,7 +3806,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should set the "tsBuildInfoFile" option when outside of the "outDir"', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             compilerOptions: {
               outDir: 'dist',
@@ -3619,7 +3873,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should not set the "tsBuildInfoFile" option when contained in the "outDir"', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             compilerOptions: {
               outDir: 'dist',
@@ -3686,7 +3940,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should support the "${configDir}" template', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': JSON.stringify({
             compilerOptions: { outDir: '${configDir}/dist' },
             files: ['main.ts'],
@@ -3756,7 +4010,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should check the app tsconfig without emitting', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'apps/my-app/tsconfig.json': JSON.stringify({
           files: [],
           references: [
@@ -3792,39 +4046,183 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       ]);
     });
 
-    it('should fall back to the lib and then the root tsconfig', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
-        'libs/my-lib/tsconfig.json': JSON.stringify({
-          files: [],
-          references: [{ path: './tsconfig.lib.json' }],
+    it('should add the root package.json aliases of typescript that the lockfile installs to the inputs', async () => {
+      process.env.NX_CACHE_PROJECT_GRAPH = 'true';
+      // Generated by a real pnpm 12.4.2 install. pnpm installs the root's own
+      // peers, so `typescript-peer` has a graph node. An override removes the
+      // `constructor` alias, which shares its name with an Object.prototype key.
+      const lockFileWithNativeAlias = `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+catalogs:
+  default:
+    typescript-latest:
+      specifier: npm:typescript@6.0.3
+      version: 6.0.3
+
+overrides:
+  constructor: '-'
+
+importers:
+
+  .:
+    dependencies:
+      typescript-latest:
+        specifier: 'catalog:'
+        version: typescript@6.0.3
+      typescript-peer:
+        specifier: npm:typescript@6.0.3
+        version: typescript@6.0.3
+    devDependencies:
+      '@typescript/native':
+        specifier: npm:typescript@6.0.3
+        version: typescript@6.0.3
+      typescript:
+        specifier: 6.0.2
+        version: 6.0.2
+      typescript-memoize-alias:
+        specifier: npm:typescript-memoize@1.1.1
+        version: typescript-memoize@1.1.1
+
+packages:
+
+  typescript-memoize@1.1.1:
+    resolution: {integrity: sha512-GQ90TcKpIH4XxYTI2F98yEQYZgjNMOGPpOgdjIBhaLaWji5HPWlRnZ4AeA1hfBxtY7bCGDJsqDDHk/KaHOl5bA==}
+
+  typescript@6.0.2:
+    resolution: {integrity: sha512-bGdAIrZ0wiGDo5l8c++HWtbaNCWTS4UTv7RaTH/ThVIgjkveJt83m74bBHMJkuCbslY8ixgLBVZJIOiQlQTjfQ==}
+    engines: {node: '>=14.17'}
+    hasBin: true
+
+  typescript@6.0.3:
+    resolution: {integrity: sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==}
+    engines: {node: '>=14.17'}
+    hasBin: true
+
+snapshots:
+
+  typescript-memoize@1.1.1: {}
+
+  typescript@6.0.2: {}
+
+  typescript@6.0.3: {}
+`;
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
+        'pnpm-lock.yaml': lockFileWithNativeAlias,
+        'node_modules/.modules.yaml': '{}',
+        'pnpm-workspace.yaml': `catalog:\n  typescript-latest: npm:typescript@6.0.3\noverrides:\n  constructor: '-'\n`,
+        'package.json': JSON.stringify({
+          dependencies: { 'typescript-latest': 'catalog:' },
+          devDependencies: {
+            typescript: '6.0.2',
+            '@typescript/native': 'npm:typescript@6.0.3',
+            constructor: 'npm:typescript@6.0.3',
+            'typescript-memoize-alias': 'npm:typescript-memoize@1.1.1',
+          },
+          peerDependencies: { 'typescript-peer': 'npm:typescript@6.0.3' },
         }),
-        'libs/my-lib/tsconfig.lib.json': JSON.stringify({
+        'apps/my-app/tsconfig.json': JSON.stringify({
           include: ['src/**/*.ts'],
         }),
-        'libs/my-lib/project.json': `{}`,
-        'libs/other-lib/tsconfig.json': JSON.stringify({
-          include: ['src/**/*.ts'],
-        }),
-        'libs/other-lib/project.json': `{}`,
+        'apps/my-app/project.json': `{}`,
       });
 
-      const { projects } = await invokeCreateNodesOnMatchingFiles(
+      const withNativeAlias = await invokeCreateNodesOnMatchingFiles(
         configFiles,
         context,
-        { compiler: 'tsgo' }
+        {}
       );
 
-      expect(projects['libs/my-lib'].targets.typecheck.command).toBe(
-        'tsgo -p tsconfig.lib.json --noEmit'
+      expect(
+        withNativeAlias.projects['apps/my-app'].targets.typecheck.inputs
+      ).toEqual([
+        'production',
+        '^production',
+        {
+          externalDependencies: [
+            'typescript',
+            '@typescript/native',
+            'typescript-latest',
+          ],
+        },
+      ]);
+
+      // The same install with `overrides: { '@typescript/native': '-' }`,
+      // which leaves the alias out of the lockfile and node_modules
+      await applyFilesToTempFsAndContext(tempFs, {
+        'pnpm-lock.yaml': lockFileWithNativeAlias
+          .replace(
+            `  constructor: '-'\n`,
+            `  constructor: '-'\n  '@typescript/native': '-'\n`
+          )
+          .replace(
+            `      '@typescript/native':\n        specifier: npm:typescript@6.0.3\n        version: typescript@6.0.3\n`,
+            ''
+          ),
+        'pnpm-workspace.yaml': `catalog:\n  typescript-latest: npm:typescript@6.0.3\noverrides:\n  constructor: '-'\n  '@typescript/native': '-'\n`,
+      });
+
+      const withoutNativeAlias = await invokeCreateNodesOnMatchingFiles(
+        configFiles,
+        context,
+        {}
       );
-      expect(projects['libs/other-lib'].targets.typecheck.command).toBe(
-        'tsgo --noEmit'
-      );
+
+      expect(
+        withoutNativeAlias.projects['apps/my-app'].targets.typecheck.inputs
+      ).toEqual([
+        'production',
+        '^production',
+        { externalDependencies: ['typescript', 'typescript-latest'] },
+      ]);
     });
+
+    it.each(['tsgo', 'tsrs'] as const)(
+      'should fall back to the lib and then the root tsconfig with %s',
+      async (compiler) => {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
+          'libs/my-lib/tsconfig.json': JSON.stringify({
+            files: [],
+            references: [{ path: './tsconfig.lib.json' }],
+          }),
+          'libs/my-lib/tsconfig.lib.json': JSON.stringify({
+            include: ['src/**/*.ts'],
+          }),
+          'libs/my-lib/project.json': `{}`,
+          'libs/other-lib/tsconfig.json': JSON.stringify({
+            include: ['src/**/*.ts'],
+          }),
+          'libs/other-lib/project.json': `{}`,
+        });
+
+        const { projects } = await invokeCreateNodesOnMatchingFiles(
+          configFiles,
+          context,
+          { compiler }
+        );
+
+        expect(projects['libs/my-lib'].targets.typecheck.command).toBe(
+          `${compiler} -p tsconfig.lib.json --noEmit`
+        );
+        expect(projects['libs/my-lib'].targets.typecheck.inputs).toContainEqual(
+          {
+            externalDependencies: [
+              compiler === 'tsrs' ? 'tsrs' : '@typescript/native-preview',
+            ],
+          }
+        );
+        expect(projects['libs/other-lib'].targets.typecheck.command).toBe(
+          `${compiler} --noEmit`
+        );
+      }
+    );
 
     it('should skip projects whose build already type-checks', async () => {
       const tsconfig = JSON.stringify({ include: ['src/**/*.ts'] });
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/tsc-lib/tsconfig.json': tsconfig,
         'libs/tsc-lib/project.json': JSON.stringify({
           targets: { build: { executor: '@nx/js:tsc' } },
@@ -3865,7 +4263,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should not fail when an extended tsconfig is missing', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'tsconfig.base.json': JSON.stringify({ compilerOptions: {} }),
         'libs/my-lib/tsconfig.json': JSON.stringify({
           extends: '../../tsconfig.base.json',
@@ -3889,7 +4287,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should respect addTypecheckTarget: false', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': JSON.stringify({
           include: ['src/**/*.ts'],
           nx: { addTypecheckTarget: false },
@@ -3910,7 +4308,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
   describe('build target', () => {
     it('should not create a node with a build target for a project level tsconfig files by default', async () => {
       // Sibling package.json
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': `{}`,
         'libs/my-lib/tsconfig.lib.json': `{"compilerOptions": {"outDir": "dist"}}`,
         'libs/my-lib/tsconfig.build.json': `{}`,
@@ -3932,7 +4330,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       `);
 
       // Sibling project.json
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': `{}`,
         'libs/my-lib/tsconfig.lib.json': `{}`,
         'libs/my-lib/tsconfig.build.json': `{}`,
@@ -3956,7 +4354,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
 
     it('should not create build target for a project level tsconfig.json file if set to false in plugin options', async () => {
       // Sibling package.json
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': `{}`,
         'libs/my-lib/tsconfig.lib.json': `{"compilerOptions": {"outDir": "dist"}}`,
         'libs/my-lib/tsconfig.build.json': `{}`,
@@ -3979,7 +4377,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       `);
 
       // Sibling project.json
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': `{}`,
         'libs/my-lib/tsconfig.lib.json': `{}`,
         'libs/my-lib/tsconfig.build.json': `{}`,
@@ -4004,7 +4402,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
 
     it('should not create build target when the entry points point to source files', async () => {
       // Sibling package.json
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': `{}`,
         'libs/my-lib/tsconfig.lib.json': `{"compilerOptions": {"outDir": "dist"}}`,
         'libs/my-lib/package.json': JSON.stringify({
@@ -4034,7 +4432,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
 
     it('should create build target when the entry points point to dist files', async () => {
       // Sibling package.json
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': `{}`,
         'libs/my-lib/tsconfig.lib.json': `{"compilerOptions": {"outDir": "dist"}}`,
         'libs/my-lib/package.json': JSON.stringify({
@@ -4110,7 +4508,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
 
     it('should create a node with a build target when enabled, for a project level tsconfig.lib.json build file by default', async () => {
       // Sibling package.json
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': `{}`,
         'libs/my-lib/tsconfig.lib.json': `{"compilerOptions": {"outDir": "dist"}}`,
         'libs/my-lib/tsconfig.build.json': `{}`,
@@ -4200,7 +4598,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       `);
 
       // Sibling project.json
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': `{}`,
         'libs/my-lib/tsconfig.lib.json': `{"compilerOptions": {"outDir": "dist"}}`,
         'libs/my-lib/tsconfig.build.json': `{}`,
@@ -4280,7 +4678,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
 
     it('should create a node with a build target with "--verbose" flag when the "verboseOutput" plugin option is true', async () => {
       // Sibling package.json
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': `{}`,
         'libs/my-lib/tsconfig.lib.json': `{"compilerOptions": {"outDir": "dist"}}`,
         'libs/my-lib/tsconfig.build.json': `{}`,
@@ -4371,7 +4769,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       `);
 
       // Sibling project.json
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': `{}`,
         'libs/my-lib/tsconfig.lib.json': `{"compilerOptions": {"outDir": "dist"}}`,
         'libs/my-lib/tsconfig.build.json': `{}`,
@@ -4452,7 +4850,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
 
     it('should create a node with a build target when enabled, using a custom configured target name', async () => {
       // Sibling package.json
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': `{}`,
         'libs/my-lib/tsconfig.lib.json': `{"compilerOptions": {"outDir": "dist"}}`,
         'libs/my-lib/tsconfig.build.json': `{}`,
@@ -4521,7 +4919,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should create a build target with custom compiler option (tsgo)', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': `{}`,
         'libs/my-lib/tsconfig.lib.json': `{"compilerOptions": {"outDir": "dist"}}`,
         'libs/my-lib/package.json': `{ "main": "dist/index.js" }`,
@@ -4590,7 +4988,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
 
     it('should create a node with a build target when enabled, using a custom configured tsconfig file', async () => {
       // Sibling project.json
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': `{}`,
         'libs/my-lib/tsconfig.lib.json': `{}`,
         'libs/my-lib/tsconfig.build.json': `{"compilerOptions": {"outDir": "dist"}}`,
@@ -4659,7 +5057,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should handle ts project references pointing to non-existing files and not throw', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': JSON.stringify({
           references: [{ path: '../my-lib-2' }],
         }),
@@ -4677,7 +5075,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
 
     describe('inputs', () => {
       it('should add the config file and the `include` and `exclude` patterns', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             compilerOptions: {
               outDir: 'dist',
@@ -4751,7 +5149,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should add the config file and the `include` and `exclude` patterns using the "${configDir}" template', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             compilerOptions: {
               outDir: 'dist',
@@ -4825,7 +5223,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should normalize and add directories in `include` with the ts extensions', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             compilerOptions: { outDir: 'dist' },
             include: ['src'],
@@ -4902,7 +5300,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should normalize and expand "." in `include` with the ts extensions', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             compilerOptions: { outDir: 'dist' },
             include: ['.'],
@@ -4979,7 +5377,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should normalize and add directories in `include` with the ts and js extensions when `allowJs` is true', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             compilerOptions: { outDir: 'dist', allowJs: true },
             include: ['src'],
@@ -5060,7 +5458,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should normalize and add directories in `include` with the ts and json extensions when `resolveJsonModule` is true', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             compilerOptions: { outDir: 'dist', resolveJsonModule: true },
             include: ['src'],
@@ -5138,7 +5536,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should normalize and add directories in `include` with the ts, js and json extensions when `allowJs` and `resolveJsonModule` are true', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             compilerOptions: {
               outDir: 'dist',
@@ -5224,7 +5622,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should be able to extended config files', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'tsconfig.base.json': JSON.stringify({
             exclude: ['node_modules', 'tmp'],
           }),
@@ -5307,7 +5705,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should add extended config files when there are multiple extended config files', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'tsconfig.base.json': JSON.stringify({
             exclude: ['node_modules', 'tmp'],
           }),
@@ -5391,7 +5789,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should add extended config files supporting node.js style resolution and local workspace packages', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'tsconfig.base.json': JSON.stringify({
             extends: '@tsconfig/strictest/tsconfig.json', // should be resolved and the package name should be included in inputs as an external dependency
             exclude: ['node_modules', 'tmp'],
@@ -5490,7 +5888,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should add files from internal project references', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': '{}',
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             compilerOptions: { outDir: 'dist' },
@@ -5507,7 +5905,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
             compilerOptions: { outDir: 'dist' },
           }),
           'libs/other-lib/tsconfig.json': JSON.stringify({
-            include: ['**/*.ts'], // different pattern that should not be included because it's an external project
+            include: ['**/*.ts'], // has no build target, so `tsc --build` compiles it from these sources
           }),
           'libs/my-lib/package.json': `{"main": "dist/index.js"}`, // Should be defined so that the project is considered buildable
         });
@@ -5543,6 +5941,25 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
                         "fileset": "{projectRoot}/**/*.{d.ts,d.cts,d.mts}",
                       },
                       "^{projectRoot}/tsconfig.json",
+                      {
+                        "always": true,
+                        "fields": [
+                          "name",
+                          "type",
+                          "exports",
+                          "imports",
+                          "main",
+                          "module",
+                          "types",
+                          "typings",
+                          "typesVersions",
+                        ],
+                        "json": "{workspaceRoot}/libs/other-lib/package.json",
+                      },
+                      {
+                        "always": true,
+                        "fileset": "{workspaceRoot}/libs/other-lib/**/*.ts",
+                      },
                     ],
                     "metadata": {
                       "description": "Builds the project with \`tsc\`.",
@@ -5577,8 +5994,629 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
         `);
       });
 
+      it('should add the sources of referenced projects that have no build target', async () => {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
+          'libs/my-lib/tsconfig.json': '{}',
+          'libs/my-lib/tsconfig.lib.json': JSON.stringify({
+            compilerOptions: { outDir: 'dist' },
+            include: ['src/**/*.ts'],
+            references: [
+              { path: '../built-lib/tsconfig.lib.json' },
+              { path: '../source-lib/tsconfig.lib.json' },
+            ],
+          }),
+          'libs/my-lib/package.json': `{"main": "dist/index.js"}`,
+          // built by its own task, so its declarations come from that task
+          'libs/built-lib/tsconfig.json': '{}',
+          'libs/built-lib/tsconfig.lib.json': JSON.stringify({
+            compilerOptions: { outDir: 'dist' },
+            include: ['src/**/*.ts'],
+          }),
+          'libs/built-lib/package.json': `{"main": "dist/index.js"}`,
+          // consumed from source: its package.json points at the sources
+          'libs/source-lib/tsconfig.json': '{}',
+          'libs/source-lib/tsconfig.lib.json': JSON.stringify({
+            compilerOptions: { outDir: 'dist' },
+            include: ['src'],
+            exclude: ['src/**/*.spec.ts', 'fixtures'],
+            references: [{ path: '../nested-source-lib' }],
+          }),
+          'libs/source-lib/package.json': `{"main": "src/index.ts"}`,
+          // reached only through source-lib, with the default include
+          'libs/nested-source-lib/tsconfig.json': JSON.stringify({
+            compilerOptions: { outDir: 'dist' },
+          }),
+          'libs/nested-source-lib/package.json': `{"main": "src/index.ts"}`,
+        });
+        const result = await invokeCreateNodesOnMatchingFiles(
+          configFiles,
+          context,
+          { typecheck: false, build: true }
+        );
+
+        expect(result.projects['libs/built-lib'].targets.build).toBeDefined();
+        expect(
+          result.projects['libs/source-lib'].targets?.build
+        ).toBeUndefined();
+        expect(
+          result.projects['libs/nested-source-lib'].targets?.build
+        ).toBeUndefined();
+        expect(result.projects['libs/my-lib'].targets.build.inputs)
+          .toMatchInlineSnapshot(`
+            [
+              "{projectRoot}/package.json",
+              "{projectRoot}/tsconfig.lib.json",
+              "{projectRoot}/src/**/*.ts",
+              {
+                "dependentTasksOutputFiles": "**/*.{d.ts,d.cts,d.mts,tsbuildinfo}",
+                "transitive": true,
+              },
+              {
+                "dependencies": true,
+                "fileset": "{projectRoot}/**/*.{d.ts,d.cts,d.mts}",
+              },
+              "^{projectRoot}/tsconfig.lib.json",
+              {
+                "always": true,
+                "fields": [
+                  "name",
+                  "type",
+                  "exports",
+                  "imports",
+                  "main",
+                  "module",
+                  "types",
+                  "typings",
+                  "typesVersions",
+                ],
+                "json": "{workspaceRoot}/libs/built-lib/package.json",
+              },
+              {
+                "always": true,
+                "fields": [
+                  "name",
+                  "type",
+                  "exports",
+                  "imports",
+                  "main",
+                  "module",
+                  "types",
+                  "typings",
+                  "typesVersions",
+                ],
+                "json": "{workspaceRoot}/libs/source-lib/package.json",
+              },
+              {
+                "always": true,
+                "fields": [
+                  "name",
+                  "type",
+                  "exports",
+                  "imports",
+                  "main",
+                  "module",
+                  "types",
+                  "typings",
+                  "typesVersions",
+                ],
+                "json": "{workspaceRoot}/libs/nested-source-lib/package.json",
+              },
+              {
+                "always": true,
+                "input": "@nx/js/typescript:tsconfig.lib.json",
+                "projects": "directory:libs/source-lib",
+              },
+              {
+                "always": true,
+                "input": "@nx/js/typescript:tsconfig.json",
+                "projects": "directory:libs/nested-source-lib",
+              },
+            ]
+          `);
+        // The built project's sources reach the hash through its build task.
+        expect(
+          result.projects['libs/my-lib'].targets.build.inputs.filter(
+            (input: TargetInput) =>
+              typeof input !== 'string' &&
+              'fileset' in input &&
+              input.fileset.includes('libs/built-lib')
+          )
+        ).toEqual([]);
+        expect(result.projects['libs/source-lib'].namedInputs).toEqual({
+          '@nx/js/typescript:tsconfig.lib.json': [
+            '{workspaceRoot}/libs/source-lib/src/**/*.{ts,tsx,cts,mts}',
+            '!{workspaceRoot}/libs/source-lib/src/**/*.spec.ts',
+            '!{workspaceRoot}/libs/source-lib/fixtures/**/*',
+          ],
+        });
+      });
+
+      it("should not let an unbuilt reference's excludes remove inputs other configs need", async () => {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
+          'libs/a/tsconfig.json': '{}',
+          'libs/a/tsconfig.lib.json': JSON.stringify({
+            extends: '../b/tsconfig.shared.json',
+            compilerOptions: { outDir: 'dist' },
+            include: ['src/**/*.ts'],
+            references: [
+              { path: '../b/tsconfig.lib.json' },
+              { path: '../c/tsconfig.lib.json' },
+              { path: '../d/tsconfig.lib.json' },
+            ],
+          }),
+          'libs/a/package.json': `{"main": "dist/index.js"}`,
+          // a extends b's shared config, which b's own config excludes
+          'libs/b/tsconfig.json': '{}',
+          'libs/b/tsconfig.shared.json': JSON.stringify({
+            compilerOptions: { strict: true },
+          }),
+          'libs/b/tsconfig.lib.json': JSON.stringify({
+            compilerOptions: { outDir: 'dist' },
+            include: ['src'],
+            exclude: ['tsconfig.shared.json', 'src/**/*.spec.ts'],
+          }),
+          'libs/b/package.json': `{"main": "src/index.ts"}`,
+          // c excludes a file that d includes
+          'libs/c/tsconfig.json': '{}',
+          'libs/c/tsconfig.lib.json': JSON.stringify({
+            compilerOptions: { outDir: 'dist' },
+            include: ['src'],
+            exclude: ['../d/src/generated.ts'],
+          }),
+          'libs/c/package.json': `{"main": "src/index.ts"}`,
+          'libs/d/tsconfig.json': '{}',
+          'libs/d/tsconfig.lib.json': JSON.stringify({
+            compilerOptions: { outDir: 'dist' },
+            include: ['src'],
+          }),
+          'libs/d/package.json': `{"main": "src/index.ts"}`,
+        });
+        const result = await invokeCreateNodesOnMatchingFiles(
+          configFiles,
+          context,
+          { typecheck: false, build: true }
+        );
+
+        for (const project of ['libs/b', 'libs/c', 'libs/d']) {
+          expect(result.projects[project].targets?.build).toBeUndefined();
+        }
+        const filesets = result.projects['libs/a'].targets.build.inputs.map(
+          (input: TargetInput) =>
+            typeof input === 'string'
+              ? input
+              : 'fileset' in input
+                ? input.fileset
+                : undefined
+        );
+        expect(filesets).toContain(
+          '{workspaceRoot}/libs/b/tsconfig.shared.json'
+        );
+        expect(filesets).not.toContain(
+          '!{workspaceRoot}/libs/b/tsconfig.shared.json'
+        );
+        expect(filesets).not.toContain(
+          '!{workspaceRoot}/libs/d/src/generated.ts'
+        );
+        // b's excludes stay in its own input, which is hashed as its own group.
+        expect(result.projects['libs/b'].namedInputs).toEqual({
+          '@nx/js/typescript:tsconfig.lib.json': [
+            '{workspaceRoot}/libs/b/src/**/*.{ts,tsx,cts,mts}',
+            '!{workspaceRoot}/libs/b/tsconfig.shared.json',
+            '!{workspaceRoot}/libs/b/src/**/*.spec.ts',
+          ],
+        });
+      });
+
+      it('should escape the glob characters in the paths of a reference', async () => {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
+          'libs/a/tsconfig.json': '{}',
+          'libs/a/tsconfig.lib.json': JSON.stringify({
+            compilerOptions: { outDir: 'dist' },
+            include: ['src/**/*.ts'],
+            references: [{ path: '../b(1)/tsconfig.lib.json' }],
+          }),
+          'libs/a/package.json': `{"main": "dist/index.js"}`,
+          'libs/b(1)/tsconfig.json': '{}',
+          'libs/b(1)/tsconfig.lib.json': JSON.stringify({
+            compilerOptions: { outDir: 'dist' },
+            files: ['src/[id].ts'],
+          }),
+          'libs/b(1)/package.json': `{"main": "src/[id].ts"}`,
+        });
+        const result = await invokeCreateNodesOnMatchingFiles(
+          configFiles,
+          context,
+          { typecheck: false, build: true }
+        );
+
+        const inputs = result.projects['libs/a'].targets.build.inputs;
+        expect(inputs).toContainEqual(
+          expect.objectContaining({
+            json: '{workspaceRoot}/libs/b\\(1\\)/package.json',
+          })
+        );
+        expect(inputs).toContainEqual({
+          input: '@nx/js/typescript:tsconfig.lib.json:files',
+          projects: 'directory:libs/b\\(1\\)',
+          always: true,
+        });
+        expect(result.projects['libs/b(1)'].namedInputs).toEqual({
+          '@nx/js/typescript:tsconfig.lib.json:files': [
+            '{workspaceRoot}/libs/b\\(1\\)/src/\\[id\\].ts',
+          ],
+        });
+      });
+
+      it('should infer the inputs again when a project deeper in the reference chain stops being built', async () => {
+        process.env.NX_CACHE_PROJECT_GRAPH = 'true';
+        const lib = (references: string[], main: string) => ({
+          tsconfig: JSON.stringify({
+            compilerOptions: { outDir: 'dist' },
+            include: ['src/**/*.ts'],
+            references: references.map((path) => ({ path })),
+          }),
+          packageJson: JSON.stringify({ main }),
+        });
+        const a = lib(['../b/tsconfig.lib.json'], 'dist/index.js');
+        const b = lib(['../c/tsconfig.lib.json'], 'src/index.ts');
+        const c = lib([], 'dist/index.js');
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
+          'libs/a/tsconfig.json': '{}',
+          'libs/a/tsconfig.lib.json': a.tsconfig,
+          'libs/a/package.json': a.packageJson,
+          'libs/b/tsconfig.json': '{}',
+          'libs/b/tsconfig.lib.json': b.tsconfig,
+          'libs/b/package.json': b.packageJson,
+          'libs/c/tsconfig.json': '{}',
+          'libs/c/tsconfig.lib.json': c.tsconfig,
+          'libs/c/package.json': c.packageJson,
+        });
+        const sourcesOf = async (project: string) => {
+          const result = await invokeCreateNodesOnMatchingFiles(
+            configFiles,
+            context,
+            { typecheck: false, build: true }
+          );
+          return result.projects['libs/a'].targets.build.inputs.filter(
+            (input: TargetInput) =>
+              typeof input !== 'string' &&
+              'projects' in input &&
+              input.projects === `directory:libs/${project}`
+          );
+        };
+
+        expect(await sourcesOf('b')).not.toEqual([]);
+        expect(await sourcesOf('c')).toEqual([]);
+
+        // `c` now points at its sources, so it no longer gets a build target.
+        await tempFs.createFiles({
+          'libs/c/package.json': JSON.stringify({ main: 'src/index.ts' }),
+        });
+        expect(await sourcesOf('c')).toEqual([
+          {
+            input: '@nx/js/typescript:tsconfig.lib.json',
+            projects: 'directory:libs/c',
+            always: true,
+          },
+        ]);
+      });
+
+      it('should infer the inputs again when a config a reference extends changes its options', async () => {
+        process.env.NX_CACHE_PROJECT_GRAPH = 'true';
+        const files = (bOptions: object) => ({
+          'libs/a/tsconfig.json': '{}',
+          'libs/a/tsconfig.lib.json': JSON.stringify({
+            compilerOptions: { outDir: 'dist' },
+            include: ['src/**/*.ts'],
+            references: [{ path: '../b/tsconfig.lib.json' }],
+          }),
+          'libs/a/package.json': `{"main": "dist/index.js"}`,
+          'libs/b/tsconfig.json': JSON.stringify({ compilerOptions: bOptions }),
+          'libs/b/tsconfig.lib.json': JSON.stringify({
+            extends: './tsconfig.json',
+            compilerOptions: { outDir: 'dist' },
+            include: ['src'],
+          }),
+          'libs/b/package.json': `{"main": "src/index.ts"}`,
+        });
+        const sourcesOfB = async () => {
+          const result = await invokeCreateNodesOnMatchingFiles(
+            configFiles,
+            context,
+            { typecheck: false, build: true }
+          );
+          return result.projects['libs/b'].namedInputs[
+            '@nx/js/typescript:tsconfig.lib.json'
+          ];
+        };
+
+        configFiles = await applyFilesToTempFsAndContext(tempFs, files({}));
+        expect(await sourcesOfB()).toEqual([
+          '{workspaceRoot}/libs/b/src/**/*.{ts,tsx,cts,mts}',
+          '!{workspaceRoot}/libs/b/dist/**/*',
+        ]);
+
+        configFiles = await applyFilesToTempFsAndContext(
+          tempFs,
+          files({ allowJs: true })
+        );
+        expect(await sourcesOfB()).toEqual([
+          '{workspaceRoot}/libs/b/src/**/*.{ts,tsx,js,jsx,cts,cjs,mts,mjs}',
+          '!{workspaceRoot}/libs/b/dist/**/*',
+        ]);
+      });
+
+      it('should add the sources of unbuilt projects that reference each other', async () => {
+        const lib = (reference: string) => ({
+          tsconfig: JSON.stringify({
+            compilerOptions: { outDir: 'dist' },
+            include: ['src/**/*.ts'],
+            references: [{ path: reference }],
+          }),
+        });
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
+          'libs/a/tsconfig.json': '{}',
+          'libs/a/tsconfig.lib.json': lib('../b/tsconfig.lib.json').tsconfig,
+          'libs/a/package.json': `{"main": "dist/index.js"}`,
+          'libs/b/tsconfig.json': '{}',
+          'libs/b/tsconfig.lib.json': lib('../c/tsconfig.lib.json').tsconfig,
+          'libs/b/package.json': `{"main": "src/index.ts"}`,
+          'libs/c/tsconfig.json': '{}',
+          'libs/c/tsconfig.lib.json': lib('../b/tsconfig.lib.json').tsconfig,
+          'libs/c/package.json': `{"main": "src/index.ts"}`,
+        });
+        const result = await invokeCreateNodesOnMatchingFiles(
+          configFiles,
+          context,
+          { typecheck: false, build: true }
+        );
+
+        expect(
+          result.projects['libs/a'].targets.build.inputs.filter(
+            (input: TargetInput) =>
+              typeof input !== 'string' && 'always' in input
+          )
+        ).toEqual([
+          expect.objectContaining({
+            json: '{workspaceRoot}/libs/b/package.json',
+          }),
+          expect.objectContaining({
+            json: '{workspaceRoot}/libs/c/package.json',
+          }),
+          {
+            input: '@nx/js/typescript:tsconfig.lib.json',
+            projects: 'directory:libs/b',
+            always: true,
+          },
+          {
+            input: '@nx/js/typescript:tsconfig.lib.json',
+            projects: 'directory:libs/c',
+            always: true,
+          },
+        ]);
+        for (const project of ['libs/b', 'libs/c']) {
+          expect(
+            result.projects[project].namedInputs[
+              '@nx/js/typescript:tsconfig.lib.json'
+            ]
+          ).toEqual([
+            `{workspaceRoot}/${project}/src/**/*.ts`,
+            `!{workspaceRoot}/${project}/dist/**/*`,
+          ]);
+        }
+      });
+
+      it('should read the sources from the workspace once the plugin stops creating the referenced project', async () => {
+        process.env.NX_CACHE_PROJECT_GRAPH = 'true';
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
+          'libs/a/tsconfig.json': '{}',
+          'libs/a/tsconfig.lib.json': JSON.stringify({
+            compilerOptions: { outDir: 'dist' },
+            include: ['src/**/*.ts'],
+            references: [{ path: '../b/tsconfig.lib.json' }],
+          }),
+          'libs/a/package.json': `{"main": "dist/index.js"}`,
+          'libs/b/tsconfig.json': '{}',
+          'libs/b/tsconfig.lib.json': JSON.stringify({
+            compilerOptions: { outDir: 'dist' },
+            include: ['src/**/*.ts'],
+          }),
+          'libs/b/package.json': `{"main": "src/index.ts"}`,
+        });
+        const sourcesOfB = async () => {
+          const result = await invokeCreateNodesOnMatchingFiles(
+            configFiles,
+            context,
+            { typecheck: false, build: true }
+          );
+          return result.projects['libs/a'].targets.build.inputs.filter(
+            (input: TargetInput) =>
+              typeof input !== 'string' &&
+              (('projects' in input && input.projects === 'directory:libs/b') ||
+                ('fileset' in input && input.fileset.includes('libs/b/')))
+          );
+        };
+
+        expect(await sourcesOfB()).toEqual([
+          {
+            input: '@nx/js/typescript:tsconfig.lib.json',
+            projects: 'directory:libs/b',
+            always: true,
+          },
+        ]);
+
+        // Without a sibling tsconfig.json, the plugin creates no project there.
+        tempFs.removeFileSync('libs/b/tsconfig.json');
+        configFiles = configFiles.filter(
+          (file) => file !== 'libs/b/tsconfig.json'
+        );
+        expect(await sourcesOfB()).toEqual([
+          { fileset: '{workspaceRoot}/libs/b/src/**/*.ts', always: true },
+        ]);
+      });
+
+      it('should read the sources of a reference this plugin entry does not match', async () => {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
+          'libs/a/tsconfig.json': '{}',
+          'libs/a/tsconfig.lib.json': JSON.stringify({
+            compilerOptions: { outDir: 'dist' },
+            include: ['src/**/*.ts'],
+            references: [{ path: '../b/tsconfig.lib.json' }],
+          }),
+          'libs/a/package.json': `{"main": "dist/index.js"}`,
+          'libs/b/tsconfig.json': '{}',
+          'libs/b/tsconfig.lib.json': JSON.stringify({
+            compilerOptions: { outDir: 'dist' },
+            include: ['src/**/*.ts'],
+            references: [{ path: '../c/tsconfig.lib.json' }],
+          }),
+          'libs/b/package.json': `{"main": "src/index.ts"}`,
+          'libs/c/tsconfig.json': '{}',
+          'libs/c/tsconfig.lib.json': JSON.stringify({
+            compilerOptions: { outDir: 'dist' },
+            include: ['src/**/*.ts'],
+          }),
+          'libs/c/package.json': `{"main": "src/index.ts"}`,
+        });
+        // What an `exclude` on the plugin entry leaves out.
+        const result = await invokeCreateNodesOnMatchingFiles(
+          configFiles.filter((file) => file.startsWith('libs/a/')),
+          context,
+          { typecheck: false, build: true }
+        );
+
+        expect(result.projects['libs/a'].targets.build.inputs).toEqual(
+          expect.arrayContaining([
+            { fileset: '{workspaceRoot}/libs/b/src/**/*.ts', always: true },
+            { fileset: '{workspaceRoot}/libs/c/src/**/*.ts', always: true },
+          ])
+        );
+      });
+
+      it("should read a reference's files entries without its excludes", async () => {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
+          'libs/a/tsconfig.json': '{}',
+          'libs/a/tsconfig.lib.json': JSON.stringify({
+            compilerOptions: { outDir: 'dist' },
+            include: ['src/**/*.ts'],
+            exclude: ['../b/src/**/*.ts'],
+            references: [{ path: '../b/tsconfig.lib.json' }],
+          }),
+          'libs/a/package.json': `{"main": "dist/index.js"}`,
+          'libs/b/tsconfig.json': '{}',
+          'libs/b/tsconfig.lib.json': JSON.stringify({
+            compilerOptions: { outDir: 'dist' },
+            files: ['src/index.ts'],
+            include: ['src/**/*.ts'],
+            exclude: ['src/**/*.ts'],
+          }),
+          'libs/b/package.json': `{"main": "src/index.ts"}`,
+        });
+        const result = await invokeCreateNodesOnMatchingFiles(
+          configFiles,
+          context,
+          { typecheck: false, build: true }
+        );
+
+        expect(result.projects['libs/a'].targets.build.inputs).toContainEqual({
+          input: '@nx/js/typescript:tsconfig.lib.json:files',
+          projects: 'directory:libs/b',
+          always: true,
+        });
+        expect(result.projects['libs/b'].namedInputs).toEqual({
+          '@nx/js/typescript:tsconfig.lib.json': [
+            '{workspaceRoot}/libs/b/src/**/*.ts',
+            '!{workspaceRoot}/libs/b/src/**/*.ts',
+          ],
+          '@nx/js/typescript:tsconfig.lib.json:files': [
+            '{workspaceRoot}/libs/b/src/index.ts',
+          ],
+        });
+      });
+
+      it('should apply the excludes of a reference to its includes outside its root', async () => {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
+          'libs/a/tsconfig.json': '{}',
+          'libs/a/tsconfig.lib.json': JSON.stringify({
+            compilerOptions: { outDir: 'dist' },
+            include: ['src/**/*.ts'],
+            references: [{ path: '../b/tsconfig.lib.json' }],
+          }),
+          'libs/a/package.json': `{"main": "dist/index.js"}`,
+          'libs/b/tsconfig.json': '{}',
+          'libs/b/tsconfig.lib.json': JSON.stringify({
+            compilerOptions: { outDir: 'dist' },
+            include: ['src/**/*.ts', '../shared/**/*.ts'],
+            exclude: ['**/*.spec.ts', '../shared/**/*.spec.ts'],
+          }),
+          'libs/b/package.json': `{"main": "src/index.ts"}`,
+        });
+        const result = await invokeCreateNodesOnMatchingFiles(
+          configFiles,
+          context,
+          { typecheck: false, build: true }
+        );
+
+        const inputs = result.projects['libs/a'].targets.build.inputs;
+        expect(inputs).toContainEqual({
+          input: '@nx/js/typescript:tsconfig.lib.json',
+          projects: 'directory:libs/b',
+          always: true,
+        });
+        expect(inputs).not.toContainEqual(
+          expect.objectContaining({
+            fileset: expect.stringContaining('libs/shared'),
+          })
+        );
+        expect(
+          result.projects['libs/b'].namedInputs[
+            '@nx/js/typescript:tsconfig.lib.json'
+          ]
+        ).toEqual([
+          '{workspaceRoot}/libs/b/src/**/*.ts',
+          '{workspaceRoot}/libs/shared/**/*.ts',
+          '!{workspaceRoot}/libs/b/**/*.spec.ts',
+          '!{workspaceRoot}/libs/shared/**/*.spec.ts',
+        ]);
+      });
+
+      it("should widen a reference's `?` wildcards, which Nx matches per byte", async () => {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
+          'libs/a/tsconfig.json': '{}',
+          'libs/a/tsconfig.lib.json': JSON.stringify({
+            compilerOptions: { outDir: 'dist' },
+            include: ['src/**/*.ts'],
+            references: [{ path: '../b/tsconfig.lib.json' }],
+          }),
+          'libs/a/package.json': `{"main": "dist/index.js"}`,
+          'libs/b/tsconfig.json': '{}',
+          'libs/b/tsconfig.lib.json': JSON.stringify({
+            compilerOptions: { outDir: 'dist' },
+            include: ['src/a?.ts', 'src/??/index.ts', 'src/**/*.ts'],
+            exclude: ['src/??.ts', 'src/**/*.spec.ts'],
+          }),
+          'libs/b/package.json': `{"main": "src/index.ts"}`,
+        });
+        const result = await invokeCreateNodesOnMatchingFiles(
+          configFiles,
+          context,
+          { typecheck: false, build: true }
+        );
+
+        expect(
+          result.projects['libs/b'].namedInputs[
+            '@nx/js/typescript:tsconfig.lib.json'
+          ]
+        ).toEqual([
+          '{workspaceRoot}/libs/b/src/a*.ts',
+          '{workspaceRoot}/libs/b/src/*/index.ts',
+          '{workspaceRoot}/libs/b/src/**/*.ts',
+          '!{workspaceRoot}/libs/b/src/**/*.spec.ts',
+        ]);
+      });
+
       it('should only collect tsconfig patterns from the build reference chain', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': '{}',
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             include: ['src/**/*.ts'],
@@ -5620,7 +6658,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should normalize and add directories in `include` from internal project references', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': '{}',
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             compilerOptions: { outDir: 'dist' },
@@ -5713,7 +6751,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
 
       it('should only add exclude paths that are not part of other tsconfig files include paths', async () => {
         // exact match
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': '{}',
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             compilerOptions: { outDir: 'dist' }, // outDir is required to determine if the project is buildable
@@ -5756,7 +6794,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
         `);
 
         // other file include pattern is a subset of exclude pattern
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': '{}',
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             compilerOptions: { outDir: 'dist' },
@@ -5794,7 +6832,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
         `);
 
         // exclude pattern is a subset of other file include pattern
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': '{}',
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             compilerOptions: { outDir: 'dist' }, // outDir is required to determine if the project is buildable
@@ -5832,7 +6870,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
         `);
 
         // handles mismatches with leading `./`
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': '{}',
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             compilerOptions: { outDir: 'dist' },
@@ -5870,7 +6908,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
         `);
 
         // no matching pattern in the exclude list
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': '{}',
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             compilerOptions: { outDir: 'dist' },
@@ -5913,7 +6951,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should fall back to named inputs when not using include', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             compilerOptions: { outDir: 'dist' },
             files: ['main.ts'],
@@ -5983,7 +7021,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
 
     describe('outputs', () => {
       it('should add the `outFile`', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             compilerOptions: {
               outFile: '../../dist/libs/my-lib/index.js',
@@ -6056,7 +7094,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should add the `outDir`', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             compilerOptions: {
               outDir: '../../dist/libs/my-lib',
@@ -6126,7 +7164,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should add the inline output files when `outDir` is not defined', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             files: ['main.ts'],
           }),
@@ -6204,7 +7242,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should collect outputs from all internal project references', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': '{}',
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             compilerOptions: {
@@ -6290,7 +7328,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
 
       it('should respect the "tsBuildInfoFile" option', async () => {
         // outFile
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': '{}',
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             compilerOptions: {
@@ -6363,7 +7401,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
         `);
 
         // no outFile & no outDir
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.json': '{}',
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             compilerOptions: {
@@ -6444,7 +7482,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should set the "tsBuildInfoFile" option when outside of the "outDir"', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             compilerOptions: {
               outDir: 'dist',
@@ -6516,7 +7554,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should not set the "tsBuildInfoFile" option when contained in the "outDir"', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             compilerOptions: {
               outDir: 'dist',
@@ -6588,7 +7626,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
       });
 
       it('should support the "${configDir}" template', async () => {
-        configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+        configFiles = await applyFilesToTempFsAndContext(tempFs, {
           'libs/my-lib/tsconfig.lib.json': JSON.stringify({
             compilerOptions: {
               outDir: '${configDir}/dist',
@@ -6661,7 +7699,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
 
   describe('isValidPackageJsonBuildConfig', () => {
     it('should consider a package buildable when main points to transpiled output outside source folder', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': '{}',
         'libs/my-lib/tsconfig.lib.json': JSON.stringify({
           compilerOptions: { outDir: 'src' },
@@ -6735,7 +7773,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should consider a package buildable when main points to transpiled output with include patterns', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': '{}',
         'libs/my-lib/tsconfig.lib.json': JSON.stringify({
           compilerOptions: { outDir: 'lib' },
@@ -6809,7 +7847,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should not consider a package buildable when main points to source file', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': '{}',
         'libs/my-lib/tsconfig.lib.json': JSON.stringify({
           compilerOptions: { outDir: 'dist' },
@@ -6838,7 +7876,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should consider a package buildable when main points to source file when skipBuildCheck is true', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': '{}',
         'libs/my-lib/tsconfig.lib.json': JSON.stringify({
           compilerOptions: { outDir: 'dist' },
@@ -6914,7 +7952,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should handle relative paths correctly when main points to transpiled output', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': '{}',
         'libs/my-lib/tsconfig.lib.json': JSON.stringify({
           compilerOptions: { outDir: '../build/my-lib' },
@@ -6988,7 +8026,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should handle absolute paths correctly when main points to transpiled output', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': '{}',
         'libs/my-lib/tsconfig.lib.json': JSON.stringify({
           compilerOptions: { outDir: 'dist' },
@@ -7062,7 +8100,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should not consider package buildable when absolute path points to source file', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': '{}',
         'libs/my-lib/tsconfig.lib.json': JSON.stringify({
           compilerOptions: { outDir: 'dist' },
@@ -7091,7 +8129,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should handle glob patterns with ** and single *', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': '{}',
         'libs/my-lib/tsconfig.lib.json': JSON.stringify({
           compilerOptions: { outDir: 'compiled' },
@@ -7167,7 +8205,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should consider package buildable when outDir is outside project and main export points to outDir', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': '{}',
         'libs/my-lib/tsconfig.lib.json': JSON.stringify({
           compilerOptions: { outDir: '../../../external-build' },
@@ -7241,7 +8279,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should consider package buildable when outDir is within project and main points to file inside outDir', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': '{}',
         'libs/my-lib/tsconfig.lib.json': JSON.stringify({
           compilerOptions: { outDir: 'dist' },
@@ -7315,7 +8353,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should not consider package buildable when outDir is within project but main points to source file', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': '{}',
         'libs/my-lib/tsconfig.lib.json': JSON.stringify({
           compilerOptions: { outDir: 'dist' },
@@ -7344,7 +8382,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should consider package buildable when main points to JS build output', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': '{}',
         'libs/my-lib/tsconfig.lib.json': JSON.stringify({
           compilerOptions: { outDir: 'build' },
@@ -7416,7 +8454,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should not consider package buildable when main points to TS source file', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': '{}',
         'libs/my-lib/tsconfig.lib.json': JSON.stringify({
           compilerOptions: { outDir: 'build' },
@@ -7444,7 +8482,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should consider package buildable when main points to build output even with TS extension', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': '{}',
         'libs/my-lib/tsconfig.lib.json': JSON.stringify({
           compilerOptions: { outDir: 'build' },
@@ -7516,7 +8554,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should not consider package buildable when main matches include pattern', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': '{}',
         'libs/my-lib/tsconfig.lib.json': JSON.stringify({
           compilerOptions: {},
@@ -7545,7 +8583,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
     });
 
     it('should consider package buildable when main does not match include pattern', async () => {
-      configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+      configFiles = await applyFilesToTempFsAndContext(tempFs, {
         'libs/my-lib/tsconfig.json': '{}',
         'libs/my-lib/tsconfig.lib.json': JSON.stringify({
           compilerOptions: {},
@@ -7632,7 +8670,7 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
   });
 
   it('should handle concurrent invocations without crashing', async () => {
-    configFiles = await applyFilesToTempFsAndContext(tempFs, context, {
+    configFiles = await applyFilesToTempFsAndContext(tempFs, {
       'libs/my-lib/tsconfig.json': JSON.stringify({
         compilerOptions: { outDir: '../../dist/libs/my-lib' },
         files: [],
@@ -7661,7 +8699,6 @@ describe(`Plugin: ${PLUGIN_NAME}`, () => {
 
 async function applyFilesToTempFsAndContext(
   tempFs: TempFs,
-  context: CreateNodesContext,
   fileSys: Record<string, string>
 ): Promise<string[]> {
   await tempFs.createFiles(fileSys);
@@ -7686,6 +8723,12 @@ async function invokeCreateNodesOnMatchingFiles(
           ...aggregateProjects[projectName].targets,
           ...project.targets,
         };
+        if (project.namedInputs) {
+          aggregateProjects[projectName].namedInputs = {
+            ...aggregateProjects[projectName].namedInputs,
+            ...project.namedInputs,
+          };
+        }
       } else {
         aggregateProjects[projectName] = project;
       }

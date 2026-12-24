@@ -9,10 +9,21 @@ topics:
 ---
 
 Custom ESLint rules allow you to enforce team-specific conventions, project architectural patterns, and codebase-specific best practices that aren't covered by existing ESLint plugins. Nx provides two main approaches for creating and using custom ESLint rules in your workspace.
+The `@nx/eslint:workspace-rule` generator sets up a third option, rules in `tools/eslint-rules` that `@nx/eslint-plugin` loads for you.
 
 {% youtube src="https://youtu.be/LM0pJVRGtYI" title="Create custom workspace lint rules with your AI agent" /%}
 
-<!-- TODO: Add "Quick Start with the Generator" section once @nx/eslint:workspace-rule supports ESLint v9 -->
+## Quick start with the generator
+
+The `@nx/eslint:workspace-rule` generator creates a rule in `tools/eslint-rules` and registers it for you.
+Use it when you want rules in your workspace without setting up a plugin package or calling `loadWorkspaceRules`.
+It requires ESLint v9 or later:
+
+```shell
+nx g @nx/eslint:workspace-rule no-foo-const
+```
+
+For the generated files and how to enable the rule, see [Use the workspace rule generator](#use-the-workspace-rule-generator).
 
 ## Understanding the two approaches
 
@@ -24,12 +35,13 @@ There are two main approaches for custom ESLint rules in Nx workspaces:
 
 Choose the approach that fits your workspace setup:
 
-| Scenario                             | Recommended Approach       |
-| ------------------------------------ | -------------------------- |
-| Using npm/yarn/pnpm/bun workspaces   | Package Manager Workspaces |
-| Not using package manager workspaces | `loadWorkspaceRules`       |
-| Want rules as a publishable package  | Package Manager Workspaces |
-| TypeScript rules with minimal config | `loadWorkspaceRules`       |
+| Scenario                                          | Recommended Approach                  |
+| ------------------------------------------------- | ------------------------------------- |
+| Using npm/yarn/pnpm/bun workspaces                | Package Manager Workspaces            |
+| Not using package manager workspaces              | `loadWorkspaceRules`                  |
+| Rules in `tools/eslint-rules` with no extra setup | `@nx/eslint:workspace-rule` generator |
+| Want rules as a publishable package               | Package Manager Workspaces            |
+| TypeScript rules with minimal config              | `loadWorkspaceRules`                  |
 
 ## Approach 1: package manager workspaces
 
@@ -271,7 +283,34 @@ export default [
 ];
 ```
 
-<!-- TODO: Add section for @nx/eslint:workspace-rule once it supports ESLint v9 -->
+## Use the workspace rule generator
+
+The first run of `@nx/eslint:workspace-rule` creates an `eslint-rules` project at `tools/eslint-rules` with an `index.ts`, TypeScript configs, and a Jest setup.
+Each run then generates:
+
+- `tools/eslint-rules/rules/no-foo-const.ts`: the rule, built with `ESLintUtils.RuleCreator` from `@typescript-eslint/utils`
+- `tools/eslint-rules/rules/no-foo-const.spec.ts`: a test that uses `@typescript-eslint/rule-tester`
+
+The generator also registers the rule in `tools/eslint-rules/index.ts`.
+Use `--directory` to change the `rules` subfolder.
+
+`@nx/eslint-plugin` loads rules from `tools/eslint-rules` and prefixes them with `workspace-`.
+Enable the rule in a config that includes the `@nx` plugin, such as `nx.configs['flat/base']`:
+
+```javascript
+// eslint.config.mjs
+import nx from '@nx/eslint-plugin';
+
+export default [
+  ...nx.configs['flat/base'],
+  {
+    files: ['**/*.ts'],
+    rules: {
+      '@nx/workspace-no-foo-const': 'error',
+    },
+  },
+];
+```
 
 ## Related resources
 

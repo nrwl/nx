@@ -39,7 +39,7 @@ export async function deriveSpecifierFromConventionalCommits(
   // In this case, use the first commit that touched this project rather than the repo's first commit,
   // to avoid scanning the entire git history for projects that were added after the repo was created.
   const previousVersionRef = latestMatchingGitTag
-    ? latestMatchingGitTag.tag
+    ? `refs/tags/${latestMatchingGitTag.tag}`
     : fallbackCurrentVersionResolver === 'disk'
       ? await getFirstProjectCommit(projectGraphNode.data.root)
       : undefined;
@@ -67,10 +67,10 @@ export async function deriveSpecifierFromConventionalCommits(
     );
 
   const getHighestSemverChange = (
-    semverSpecifiersItr: MapIterator<SemverSpecifier>
+    semverSpecifiersItr: MapIterator<SemverSpecifier | null>
   ) => {
     const semverSpecifiers = Array.from(semverSpecifiersItr);
-    return semverSpecifiers.sort((a, b) => b - a)[0];
+    return semverSpecifiers.sort((a, b) => (b ?? 0) - (a ?? 0))[0];
   };
 
   const semverSpecifier =
@@ -79,7 +79,7 @@ export async function deriveSpecifierFromConventionalCommits(
       : getHighestSemverChange(projectToSpecifiers.values());
 
   let specifier =
-    semverSpecifier === null ? null : SemverSpecifierType[semverSpecifier];
+    semverSpecifier == null ? null : SemverSpecifierType[semverSpecifier];
 
   if (!specifier) {
     projectLogger.buffer(

@@ -150,8 +150,6 @@ export default defineConfig({
     testTimeout: 35000, // matches jest.preset.js
     pool: 'forks', // ONLY if native .node bindings are loaded;
     // they are not thread-safe across workers
-    teardownTimeout: 60_000, // specs holding native contexts exit slowly;
-    // the jest setup hid this behind --forceExit
     execArgv: ['--conditions=@nx/nx-source'],
     server: { deps: { external: [/\.node$/] } },
   },

@@ -1,10 +1,6 @@
 import type { Tree } from '@nx/devkit';
 import { addBuildTargetDefaults } from '@nx/devkit/internal';
-import {
-  addProjectConfiguration,
-  joinPathFragments,
-  readJson,
-} from '@nx/devkit';
+import { addProjectConfiguration, joinPathFragments } from '@nx/devkit';
 import { addReleaseConfigForNonTsSolution } from '@nx/js/internal';
 import type { AngularProjectConfiguration } from '../../../utils/types';
 import type { NormalizedSchema } from './normalized-schema';
@@ -13,7 +9,9 @@ export async function addProject(
   tree: Tree,
   libraryOptions: NormalizedSchema['libraryOptions']
 ) {
-  const project: AngularProjectConfiguration = {
+  const project: AngularProjectConfiguration & {
+    targets: NonNullable<AngularProjectConfiguration['targets']>;
+  } = {
     name: libraryOptions.name,
     root: libraryOptions.projectRoot,
     sourceRoot: joinPathFragments(libraryOptions.projectRoot, 'src'),
@@ -23,7 +21,24 @@ export async function addProject(
     targets: {},
   };
 
-  if (libraryOptions.buildable || libraryOptions.publishable) {
+  if (libraryOptions.useLibraryBuilder) {
+    addBuildTargetDefaults(tree, '@nx/angular:library');
+
+    project.targets.build = {
+      executor: '@nx/angular:library',
+      outputs: ['{options.outputPath}'],
+      options: {
+        tsConfig: `${libraryOptions.projectRoot}/tsconfig.lib.json`,
+        outputPath: joinPathFragments('dist', libraryOptions.projectRoot),
+        compilationMode: libraryOptions.compilationMode,
+      },
+      configurations: {
+        production: {},
+        development: { compilationMode: 'full', declarationMap: true },
+      },
+      defaultConfiguration: 'production',
+    };
+  } else if (libraryOptions.buildable || libraryOptions.publishable) {
     const executor = libraryOptions.publishable
       ? '@nx/angular:package'
       : '@nx/angular:ng-packagr-lite';
@@ -45,15 +60,10 @@ export async function addProject(
       },
       defaultConfiguration: 'production',
     };
+  }
 
-    if (libraryOptions.publishable) {
-      const nxJson = readJson(tree, 'nx.json');
-      await addReleaseConfigForNonTsSolution(
-        tree,
-        libraryOptions.name,
-        project
-      );
-    }
+  if (libraryOptions.publishable) {
+    await addReleaseConfigForNonTsSolution(tree, libraryOptions.name, project);
   }
 
   addProjectConfiguration(tree, libraryOptions.name, project);

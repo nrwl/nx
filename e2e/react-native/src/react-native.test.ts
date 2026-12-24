@@ -11,6 +11,7 @@ import {
   reservePort,
   updateFile,
   readJson,
+  cypressTaskEnv,
   shouldRunCypressTests,
   shouldRunPlaywrightTests,
 } from '@nx/e2e-utils';
@@ -92,7 +93,7 @@ describe('@nx/react-native', () => {
   }, 200_000);
 
   it('should start the app', async () => {
-    let childProcess: ChildProcess;
+    let childProcess: ChildProcess | undefined;
     const port = await reservePort();
 
     try {
@@ -121,7 +122,7 @@ describe('@nx/react-native', () => {
   });
 
   it('should serve', async () => {
-    let childProcess: ChildProcess;
+    let childProcess: ChildProcess | undefined;
     const port = await reservePort();
 
     try {
@@ -147,10 +148,14 @@ describe('@nx/react-native', () => {
 
   it('should run e2e for cypress', async () => {
     if (await shouldRunCypressTests()) {
-      expect(() => runCLI(`e2e ${appName}-e2e`)).not.toThrow();
+      expect(() =>
+        runCLI(`e2e ${appName}-e2e`, { env: cypressTaskEnv() })
+      ).not.toThrow();
 
       expect(() =>
-        runCLI(`e2e ${appName}-e2e --configuration=ci`)
+        runCLI(`e2e ${appName}-e2e --configuration=ci`, {
+          env: cypressTaskEnv(),
+        })
       ).not.toThrow();
 
       // port and process cleanup

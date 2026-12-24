@@ -5,9 +5,9 @@ describe('@nx/storybook generators enforce supported version floor', () => {
   assertGeneratorsEnforceVersionFloor({
     packageRoot: join(__dirname, '..', '..'),
     packageName: 'storybook',
-    subFloorVersion: '~7.6.0',
-    // `migrate-8` lifts sub-floor workspaces (v6/v7) onto the v8 floor;
+    subFloorVersion: '~8.6.0',
+    // `migrate-9` lifts sub-floor workspaces (v8) onto the v9 floor;
     // gating it on the current floor would block its only use case.
-    excludeGenerators: ['migrate-8'],
+    excludeGenerators: ['migrate-9'],
   });
 });

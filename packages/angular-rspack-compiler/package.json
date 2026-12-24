@@ -23,17 +23,13 @@
     "rsbuild",
     "compiler"
   ],
-  "scripts": {
-    "postinstall": "node ./patch/patch-angular-build.js"
-  },
   "type": "commonjs",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "module": "./dist/index.js",
   "files": [
     "dist",
-    "!dist/tsconfig.lib.tsbuildinfo",
-    "patch"
+    "!dist/tsconfig.lib.tsbuildinfo"
   ],
   "exports": {
     ".": {

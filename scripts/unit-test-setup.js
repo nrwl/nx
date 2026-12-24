@@ -167,7 +167,7 @@ module.exports = () => {
     const guarded =
       (name, fallback) =>
       (root, ...rest) => {
-        if (root === realWorkspaceRoot) return fallback();
+        if (root === realWorkspaceRoot) return fallback(...rest);
         return jest.requireActual(workspaceContextPath)[name](root, ...rest);
       };
     return {
@@ -198,6 +198,10 @@ module.exports = () => {
         'multiGlobWithWorkspaceContext',
         () => Promise.resolve([])
       ),
+      globPluginFilesWithWorkspaceContext: guarded(
+        'globPluginFilesWithWorkspaceContext',
+        (plugins) => Promise.resolve(plugins.map(() => []))
+      ),
       hashWithWorkspaceContext: guarded('hashWithWorkspaceContext', () =>
         Promise.resolve('0')
       ),
@@ -224,9 +228,8 @@ module.exports = () => {
    * Backstop: short-circuit native rust functions that recursively walk a
    * directory when they're handed the real workspace root. The
    * `workspace-context` mock above catches the high-level callers, but
-   * `expandOutputs` / `getFilesForOutputsBatch` are called directly from
-   * `tasks-runner/cache.ts` (`_expandOutputs(outputs, workspaceRoot)`) and
-   * miss that net — they construct nothing, but `expand_outputs` drives
+   * `expandOutputs` / `getFilesForOutputsBatch` can be called directly, as
+   * `hasher/check-task-files.ts` does, and miss that net — they construct nothing, but `expand_outputs` drives
    * `nx_walker(realWorkspaceRoot)` and surfaces as the same cross-project
    * violation set.
    */

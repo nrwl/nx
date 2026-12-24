@@ -1,0 +1,12 @@
+{
+  "plugins": {
+    "./router-plugin": {
+      "name": "@nx/react/router-plugin",
+      "hooks": {
+        "createNodes": {
+          "pattern": "**/react-router.config.{ts,js,cjs,cts,mjs,mts}"
+        }
+      }
+    }
+  }
+}

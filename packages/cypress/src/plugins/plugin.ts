@@ -19,7 +19,6 @@ import {
   getPackageManagerCommand,
   joinPathFragments,
   normalizePath,
-  type NxJsonConfiguration,
   type ProjectConfiguration,
   type TargetConfiguration,
 } from '@nx/devkit';
@@ -43,7 +42,38 @@ export interface CypressPluginOptions {
    * the only behavior in Nx 25. This option will be removed in Nx 25.
    */
   waitForServerReady?: boolean;
+  /**
+   * Whether to infer a target on the workspace root that installs the Cypress
+   * binary, which the targets that run Cypress depend on. Defaults to true. Set
+   * it to `false` to not infer the target, or to an object to configure it.
+   */
+  installBinary?: boolean | InstallBinaryOptions;
 }
+
+interface InstallBinaryOptions {
+  /** Defaults to `cypress-install`. */
+  targetName?: string;
+}
+
+interface NormalizedInstallBinaryOptions extends InstallBinaryOptions {
+  targetName: string;
+}
+
+type NormalizedCypressPluginOptions = Omit<
+  CypressPluginOptions,
+  'installBinary'
+> &
+  Required<
+    Pick<
+      CypressPluginOptions,
+      | 'targetName'
+      | 'openTargetName'
+      | 'componentTestingTargetName'
+      | 'ciTargetName'
+    >
+  > & {
+    installBinary: NormalizedInstallBinaryOptions | false;
+  };
 
 const cypressConfigGlob = '**/cypress.config.{js,ts,mjs,cjs}';
 const defaultPatterns = {
@@ -114,6 +144,24 @@ export const createNodes: CreateNodes<CypressPluginOptions> = [
         }
       }
 
+      if (normalizedOptions.installBinary && results.length > 0) {
+        results = [
+          ...results,
+          [
+            results[0][0],
+            {
+              projects: {
+                '.': {
+                  targets: buildInstallBinaryTargets(
+                    normalizedOptions.installBinary
+                  ),
+                },
+              },
+            },
+          ],
+        ];
+      }
+
       const allErrors = [...preErrors, ...nodeErrors];
       if (allErrors.length > 0) {
         throw new AggregateCreateNodesError(allErrors, results);
@@ -136,7 +184,7 @@ export const createNodesV2 = createNodes;
 
 async function createNodesInternal(
   configFilePath: string,
-  options: CypressPluginOptions,
+  options: NormalizedCypressPluginOptions,
   context: CreateNodesContext,
   pluginCache: PluginCache<CypressTargets>,
   pmc: ReturnType<typeof getPackageManagerCommand>,
@@ -145,19 +193,18 @@ async function createNodesInternal(
   const projectRoot = dirname(configFilePath);
   const hash = projectHash + configFilePath;
 
-  if (!pluginCache.has(hash)) {
-    pluginCache.set(
-      hash,
-      await buildCypressTargets(
-        configFilePath,
-        projectRoot,
-        options,
-        context,
-        pmc
-      )
+  let cypressTargets = pluginCache.get(hash);
+  if (!cypressTargets) {
+    cypressTargets = await buildCypressTargets(
+      configFilePath,
+      projectRoot,
+      options,
+      context,
+      pmc
     );
+    pluginCache.set(hash, cypressTargets);
   }
-  const { targets, metadata } = pluginCache.get(hash);
+  const { targets, metadata } = cypressTargets;
 
   const project: Omit<ProjectConfiguration, 'root'> = {
     projectType: 'application',
@@ -210,15 +257,21 @@ function getTargetConfig(
   outputSubfolder: string,
   ciBaseUrl?: string
 ): string {
-  const config = {};
+  const config: {
+    baseUrl?: string;
+    videosFolder?: string;
+    screenshotsFolder?: string;
+    e2e?: { videosFolder?: string; screenshotsFolder?: string };
+    component?: { videosFolder?: string; screenshotsFolder?: string };
+  } = {};
   if (ciBaseUrl) {
-    config['baseUrl'] = ciBaseUrl;
+    config.baseUrl = ciBaseUrl;
   }
 
   const { screenshotsFolder, videosFolder, e2e, component } = cypressConfig;
 
   if (videosFolder) {
-    config['videosFolder'] = serializeConfigPath(
+    config.videosFolder = serializeConfigPath(
       videosFolder,
       projectRoot,
       workspaceRoot,
@@ -227,7 +280,7 @@ function getTargetConfig(
   }
 
   if (screenshotsFolder) {
-    config['screenshotsFolder'] = serializeConfigPath(
+    config.screenshotsFolder = serializeConfigPath(
       screenshotsFolder,
       projectRoot,
       workspaceRoot,
@@ -236,9 +289,10 @@ function getTargetConfig(
   }
 
   if (e2e) {
-    config['e2e'] = {};
+    const e2eConfig: { videosFolder?: string; screenshotsFolder?: string } = {};
+    config.e2e = e2eConfig;
     if (e2e.videosFolder) {
-      config['e2e']['videosFolder'] = serializeConfigPath(
+      e2eConfig.videosFolder = serializeConfigPath(
         e2e.videosFolder,
         projectRoot,
         workspaceRoot,
@@ -246,7 +300,7 @@ function getTargetConfig(
       );
     }
     if (e2e.screenshotsFolder) {
-      config['e2e']['screenshotsFolder'] = serializeConfigPath(
+      e2eConfig.screenshotsFolder = serializeConfigPath(
         e2e.screenshotsFolder,
         projectRoot,
         workspaceRoot,
@@ -256,9 +310,13 @@ function getTargetConfig(
   }
 
   if (component) {
-    config['component'] = {};
+    const componentConfig: {
+      videosFolder?: string;
+      screenshotsFolder?: string;
+    } = {};
+    config.component = componentConfig;
     if (component.videosFolder) {
-      config['component']['videosFolder'] = serializeConfigPath(
+      componentConfig.videosFolder = serializeConfigPath(
         component.videosFolder,
         projectRoot,
         workspaceRoot,
@@ -266,7 +324,7 @@ function getTargetConfig(
       );
     }
     if (component.screenshotsFolder) {
-      config['component']['screenshotsFolder'] = serializeConfigPath(
+      componentConfig.screenshotsFolder = serializeConfigPath(
         component.screenshotsFolder,
         projectRoot,
         workspaceRoot,
@@ -340,7 +398,7 @@ type CypressTargets = Pick<ProjectConfiguration, 'targets' | 'metadata'>;
 async function buildCypressTargets(
   configFilePath: string,
   projectRoot: string,
-  options: CypressPluginOptions,
+  options: NormalizedCypressPluginOptions,
   context: CreateNodesContext,
   pmc: ReturnType<typeof getPackageManagerCommand>
 ): Promise<CypressTargets> {
@@ -420,13 +478,15 @@ async function buildCypressTargets(
     } else {
       targets[options.targetName].parallelism = false;
     }
+    dependOnInstallTarget(targets[options.targetName], options.installBinary);
 
     if (Object.keys(webServerCommands ?? {}).length > 0) {
-      targets[options.targetName].configurations ??= {};
+      const configurations = (targets[options.targetName].configurations ??=
+        {});
       for (const [configuration, webServerCommand] of Object.entries(
         webServerCommands ?? {}
       )) {
-        targets[options.targetName].configurations[configuration] = {
+        configurations[configuration] = {
           command: `cypress run --env webServerCommand="${webServerCommand}"`,
         };
       }
@@ -454,8 +514,8 @@ async function buildCypressTargets(
       const inputs = getInputs(namedInputs);
 
       const groupName = 'E2E (CI)';
-      metadata = { targetGroups: { [groupName]: [] } };
-      const ciTargetGroup = metadata.targetGroups[groupName];
+      const ciTargetGroup: string[] = [];
+      metadata = { targetGroups: { [groupName]: ciTargetGroup } };
       const ciWebServerCommandTask = shouldReuseExistingServer
         ? parseTaskFromCommand(ciWebServerCommand)
         : null;
@@ -537,6 +597,8 @@ async function buildCypressTargets(
           file,
           { ignoreServerInputs: true }
         );
+        // After the directives, which mark dependencies naming projects as servers
+        dependOnInstallTarget(targets[targetName], options.installBinary);
       }
 
       targets[options.ciTargetName] = {
@@ -576,26 +638,32 @@ async function buildCypressTargets(
     );
 
     // This will not override the e2e target if it is the same
-    targets[options.componentTestingTargetName] ??= {
-      command: `cypress run --component`,
-      options: {
-        cwd: projectRoot,
-        env: { TS_NODE_COMPILER_OPTIONS: tsNodeCompilerOptions },
-      },
-      cache: true,
-      inputs,
-      outputs,
-      metadata: {
-        technologies: ['cypress'],
-        description: 'Runs Cypress Component Tests',
-        help: {
-          command: `${pmc.exec} cypress run --help`,
-          example: {
-            args: ['--dev', '--headed'],
+    if (!targets[options.componentTestingTargetName]) {
+      targets[options.componentTestingTargetName] = {
+        command: `cypress run --component`,
+        options: {
+          cwd: projectRoot,
+          env: { TS_NODE_COMPILER_OPTIONS: tsNodeCompilerOptions },
+        },
+        cache: true,
+        inputs,
+        outputs,
+        metadata: {
+          technologies: ['cypress'],
+          description: 'Runs Cypress Component Tests',
+          help: {
+            command: `${pmc.exec} cypress run --help`,
+            example: {
+              args: ['--dev', '--headed'],
+            },
           },
         },
-      },
-    };
+      };
+      dependOnInstallTarget(
+        targets[options.componentTestingTargetName],
+        options.installBinary
+      );
+    }
 
     if (options.ciComponentTestingTargetName) {
       const { specFiles, specPatterns, excludeSpecPatterns } =
@@ -610,8 +678,7 @@ async function buildCypressTargets(
       const groupName = 'Component Testing (CI)';
       metadata ??= {};
       metadata.targetGroups ??= {};
-      metadata.targetGroups[groupName] ??= [];
-      const ctCiTargetGroup = metadata.targetGroups[groupName];
+      const ctCiTargetGroup = (metadata.targetGroups[groupName] ??= []);
 
       for (const file of specFiles) {
         const relativeSpecFilePath = normalizePath(relative(projectRoot, file));
@@ -670,6 +737,7 @@ async function buildCypressTargets(
             },
           },
         };
+        dependOnInstallTarget(targets[targetName], options.installBinary);
         dependsOn.push({
           target: targetName,
           params: 'forward',
@@ -717,11 +785,14 @@ async function buildCypressTargets(
       },
     },
   };
+  dependOnInstallTarget(targets[options.openTargetName], options.installBinary);
 
   return { targets, metadata };
 }
 
-function normalizeOptions(options: CypressPluginOptions): CypressPluginOptions {
+function normalizeOptions(
+  options: CypressPluginOptions | undefined
+): NormalizedCypressPluginOptions {
   options ??= {};
   options.targetName ??= 'e2e';
   options.openTargetName ??= 'open-cypress';
@@ -729,12 +800,62 @@ function normalizeOptions(options: CypressPluginOptions): CypressPluginOptions {
   options.ciTargetName ??= 'e2e-ci';
   // must be explicitly provided to opt-in to atomized component testing
   options.ciComponentTestingTargetName;
-  return options;
+  return {
+    ...options,
+    targetName: options.targetName,
+    openTargetName: options.openTargetName,
+    componentTestingTargetName: options.componentTestingTargetName,
+    ciTargetName: options.ciTargetName,
+    installBinary: normalizeInstallBinaryOptions(options.installBinary),
+  };
+}
+
+function normalizeInstallBinaryOptions(
+  option: CypressPluginOptions['installBinary']
+): NormalizedInstallBinaryOptions | false {
+  if (option === false) {
+    return false;
+  }
+  const configured =
+    typeof option === 'object' && option !== null ? option : {};
+  return {
+    ...configured,
+    targetName: configured.targetName ?? 'cypress-install',
+  };
+}
+
+function buildInstallBinaryTargets({
+  targetName,
+}: NormalizedInstallBinaryOptions): Record<string, TargetConfiguration> {
+  return {
+    [targetName]: {
+      executor: '@nx/cypress:install-binary',
+      cache: false,
+      options: {},
+      metadata: {
+        technologies: ['cypress'],
+        description: 'Installs the Cypress binary the Cypress tests use.',
+      },
+    },
+  };
+}
+
+function dependOnInstallTarget(
+  targetConfig: TargetConfiguration,
+  installBinary: NormalizedCypressPluginOptions['installBinary']
+): void {
+  if (installBinary) {
+    targetConfig.dependsOn = [
+      ...(targetConfig.dependsOn ?? []),
+      // Nx names the root project later, so only its directory is known here
+      { projects: ['directory:.'], target: installBinary.targetName },
+    ];
+  }
 }
 
 function getInputs(
-  namedInputs: NxJsonConfiguration['namedInputs']
-): TargetConfiguration['inputs'] {
+  namedInputs: ReturnType<typeof getNamedInputs>
+): NonNullable<TargetConfiguration['inputs']> {
   return [
     ...('production' in namedInputs
       ? ['default', '^production']

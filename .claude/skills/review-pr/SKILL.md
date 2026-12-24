@@ -7,7 +7,7 @@ description: >-
   A reproduce-verifier executes a runnable repro only when verification identifies one. The skill
   saves a GitHub-flavored draft to ~/.nx-pr-reviews/<NUMBER>.md and never posts it. Claude
   reads/executes PR code only through the sandbox CLI; credentials never enter the sandbox.
-allowed-tools: Bash(gh pr view *), Bash(gh pr list *), Bash(gh pr diff *), Bash(gh issue view *), Bash(gh api repos/nrwl/nx/compare/*), Bash(gh auth status*), Bash(polygraph whoami *), Bash(polygraph session search *), Bash(polygraph session show *), Bash(tools/review-sandbox/sandbox *), Bash(bash tools/review-sandbox/*), Bash(git -C *), Bash(git rev-parse *), Bash(mkdir -p *), Bash(rm -f /tmp/pr-*), Bash(rm -f /tmp/repro-*), Bash(mv /tmp/*), Bash(xargs *), Bash(ls *), Bash(printf *), Bash(date *), Bash(cd *), Bash(test *), Bash(echo *), Bash(head *), Bash(tail *), Bash(cat *), Bash(jq *), Bash(grep *), Bash(wc *), Bash(sed *), Bash(awk *), Write(~/.nx-pr-reviews/**), Write(/tmp/**), Edit(~/.nx-pr-reviews/**), Edit(/tmp/**), mcp__plugin_linear_linear__get_issue, mcp__plugin_linear_linear__list_comments, Read, Grep, Glob, Skill, Agent
+allowed-tools: Bash(gh pr view *), Bash(gh pr list *), Bash(gh pr diff *), Bash(gh issue view *), Bash(gh api repos/nrwl/nx/compare/*), Bash(gh auth status*), Bash(tools/review-sandbox/sandbox *), Bash(bash tools/review-sandbox/*), Bash(git -C *), Bash(git rev-parse *), Bash(mkdir -p *), Bash(rm -f /tmp/pr-*), Bash(rm -f /tmp/repro-*), Bash(mv /tmp/*), Bash(xargs *), Bash(ls *), Bash(printf *), Bash(date *), Bash(cd *), Bash(test *), Bash(echo *), Bash(head *), Bash(tail *), Bash(cat *), Bash(jq *), Bash(grep *), Bash(wc *), Bash(sed *), Bash(awk *), Write(~/.nx-pr-reviews/**), Write(/tmp/**), Edit(~/.nx-pr-reviews/**), Edit(/tmp/**), mcp__plugin_linear_linear__get_issue, mcp__plugin_linear_linear__list_comments, Read, Grep, Glob, Skill, Agent
 argument-hint: '<PR_NUMBER> [--verify-repros]'
 ---
 
@@ -61,11 +61,11 @@ tools/review-sandbox/sandbox doctor
 # Observed: an image predating the pnpm-store warming went unnoticed for two weeks and cost
 # ~25 min of package downloads on every review.
 #
-# Just build. Docker's layer cache makes this the right default rather than an expensive one:
-#   - nothing changed        -> ~0.6 s, every layer cached (measured)
+# Just run it. The script builds from master, whichever worktree you are in, and decides:
+#   - nothing due            -> returns at once
 #   - Dockerfile/mise.toml   -> rebuilds from the changed instruction
-#   - pnpm-lock.yaml moved   -> re-runs `pnpm fetch`, which is the point: it keeps the warm
-#                               store matching the lockfile reviews actually install from
+#   - pnpm-lock.yaml moved   -> re-runs `pnpm fetch` once master is a week past the image,
+#                               keeping the warm store close to what reviews install from
 # Concurrent runs are safe with no lock of our own — review-prs drives up to five parallel
 # `/review-pr` panes, and BuildKit deduplicates identical concurrent builds (measured: a 20 s
 # step ran ONCE across 5 simultaneous builds, all finishing in ~21 s rather than 100 s).
@@ -91,7 +91,7 @@ Parse out:
 
 - `title`, `author.login`, `headRefOid` (the head SHA), `headRefName`, `baseRefName`, `url`
 - **Local dedup:** if `$TRIAGE_DIR/<NUMBER>.md` exists, its frontmatter `head_sha` equals `headRefOid`, its `pipeline_version` equals the current `PIPELINE_VERSION` (see below), and its `verdict` is not `failed`, this PR was already reviewed at this commit — exit with no draft change; log "ALREADY_REVIEWED". A `failed` draft never blocks a retry. To deliberately re-review an unchanged PR, delete the draft file or just say so in the session.
-- **`PIPELINE_VERSION: 9`** — the current review-criteria generation. A draft whose frontmatter has an older `pipeline_version` (or none) was produced by a weaker pipeline: re-review even at an unchanged `head_sha`, treating the old draft as a prior review (Step 4). Bump this constant whenever the review criteria change materially (new agents, new calibrations, new required sections) so stale drafts age out instead of being pinned forever by the SHA dedup.
+- **`PIPELINE_VERSION: 10`** — the current review-criteria generation. A draft whose frontmatter has an older `pipeline_version` (or none) was produced by a weaker pipeline: re-review even at an unchanged `head_sha`, treating the old draft as a prior review (Step 4). Bump this constant whenever the review criteria change materially (new agents, new calibrations, new required sections) so stale drafts age out instead of being pinned forever by the SHA dedup.
 
 ### Fetch the tracking ticket
 
@@ -125,8 +125,8 @@ open, and the verifier otherwise spends its opening tool calls rediscovering the
 
 **Two boundaries, both load-bearing:**
 
-- **Internal content never reaches `$REVIEW_BODY`.** `nrwl/nx` is public and tickets routinely carry customer names, embargoed detail, and internal planning. The ticket informs _what you check_; anything in the posted draft must stand on public evidence — the diff, the PR body, a linked GitHub issue, the repo's docs, or something this review executed. Same rule Step 5c applies to Polygraph sessions, and for the same reason.
-- **Carry the problem, not the verdict.** The bug report and its reproduction are grounding, and every agent may have them. A maintainer's comment concluding _"the right fix is X"_ is a rationale, and it belongs with the Polygraph session in Step 5c — handing it to `alternative-approach` up front is what destroys that agent's independence.
+- **Internal content never reaches `$REVIEW_BODY`.** `nrwl/nx` is public and tickets routinely carry customer names, embargoed detail, and internal planning. The ticket informs _what you check_; anything in the posted draft must stand on public evidence — the diff, the PR body, a linked GitHub issue, the repo's docs, or something this review executed.
+- **Carry the problem, not the verdict.** The bug report and its reproduction are grounding, and every agent may have them. A maintainer's comment concluding _"the right fix is X"_ is a rationale. Keep it out of the charter and every dispatch prompt — handing it to `alternative-approach` is what destroys that agent's independence.
 
 ## Step 3: Check the PR out inside the sandbox
 
@@ -139,13 +139,9 @@ Start a long-lived, locked-down sandbox and check the PR out **inside it** — t
 # in the sandbox and its result attributed to this review.
 # NOTE: /tmp/pr-<NUMBER>.json is deliberately NOT cleared here — Step 2 wrote it
 # one step ago and Step 8 still needs it for the draft frontmatter.
-# /tmp/pr-<NUMBER>.session.json IS cleared: Step 5c writes it later in this run, so
-# anything present now is a previous run's session record for this PR — and a stale
-# one would be read as this run's, downgrading findings against an outdated record.
 rm -f /tmp/pr-<NUMBER>.diff /tmp/pr-<NUMBER>.diff.tmp /tmp/pr-<NUMBER>.files \
       /tmp/pr-<NUMBER>.review-charter.md /tmp/pr-<NUMBER>.review-context.md \
-      /tmp/pr-<NUMBER>-incremental.diff /tmp/pr-<NUMBER>.evidence /tmp/repro-<NUMBER>.cmd \
-      /tmp/pr-<NUMBER>.session.json
+      /tmp/pr-<NUMBER>-incremental.diff /tmp/pr-<NUMBER>.evidence /tmp/repro-<NUMBER>.cmd
 
 # One call: starts a locked-down sandbox (caps dropped, no privilege escalation,
 # bounded memory/cpu/pids, correct isolation runtime — chosen by the CLI, which
@@ -649,8 +645,7 @@ Add an `## Established measurements` section (see the Step 5 template). Frame ev
 That phrasing is load-bearing. "Here is the answer" makes agents incurious; "here is my
 measurement, break it if you can" keeps the adversarial value at a fraction of the cost. The
 independence that matters — `alternative-approach` arriving uninformed about the _author's reasoning_ — is untouched, because a mechanical measurement
-is not a rationale. Keep giving them the measurement; keep withholding the Polygraph session until
-Step 5c.
+is not a rationale. Keep giving them the measurement; keep withholding the rationale.
 
 **Record what you tested and found clean, not only what you found.** A negative result is as
 suppressive as a positive one and costs an extra line. If your matrix covered a case that looks like
@@ -904,7 +899,7 @@ Substitute the real PR number for **every** `<NUMBER>` in the template. The one 
 
 Also resolve the `<IF …>` / `<OMIT …>` / `<For each …>` placeholders in the template — the toolchain-unavailable branch, the `## Orientation` body, and the `## Established measurements` body. A charter shipped with an unresolved angle-bracket instruction tells every dispatched agent to follow an instruction meant for you.
 
-**Fill in `## Orientation` on every review, and treat it as the cheapest thing in this step.** Unlike Step 4.7, it is not gated on the diff making a claim — every diff has surrounding code, and on a first review that surrounding code is what each agent otherwise spends its opening tool calls reconstructing, arriving at the same answer separately. You are already reading most of it to write the charter and to pick a REVIEW TARGET. The rule that keeps it honest is the one in the template: **call sites and base behavior in, rationale and conclusions out.** A brief that says "`foo()` is called from these five places and previously returned `null` here" orients every dimension without touching what any of them is supposed to judge; a brief that says "the author chose X because Y" is the Polygraph session arriving early, and Step 5c exists precisely to keep that until last.
+**Fill in `## Orientation` on every review, and treat it as the cheapest thing in this step.** Unlike Step 4.7, it is not gated on the diff making a claim — every diff has surrounding code, and on a first review that surrounding code is what each agent otherwise spends its opening tool calls reconstructing, arriving at the same answer separately. You are already reading most of it to write the charter and to pick a REVIEW TARGET. The rule that keeps it honest is the one in the template: **call sites and base behavior in, rationale and conclusions out.** A brief that says "`foo()` is called from these five places and previously returned `null` here" orients every dimension without touching what any of them is supposed to judge; a brief that says "the author chose X because Y" hands every agent the author's rationale, which is what costs `alternative-approach` its independence.
 
 **`<EVIDENCE_FILE>` is the one token that stays literal in the charter.** It differs per agent (the reproduce-verifier keeps the full diff while the others may get the incremental one), so the charter deliberately defers it — "named in your dispatch prompt" — and each _dispatch prompt_ resolves it to a real path. Substituting a single path into the charter would silently point some agents at a file they were never given.
 
@@ -1082,6 +1077,8 @@ Aggregate the surviving agents' output into Critical / Important / Strengths you
 
 Agents that emit a `TIERS` line carry a `preexisting=<n>` count; reconcile the section against it exactly as you do `findings=<n>`, and record any shortfall in `## Failures`. The count is the only mechanical check that a pre-existing item survived the trim.
 
+**Persona flags get their own section whenever a docs page changed.** Copy `verification-reviewer`'s `**Persona check:**` block, and `docs-reviewer`'s if you dispatched it, into a `### Persona check` section, deduped by `file:line`, every flag intact and outside the Suggestions cap. Keep the section when there are no flags, so the reader can see the check ran. It never influences the verdict, because a page can have a good reason to break a persona rule. If `astro-docs/src/content/` is in the changed files and the block is missing, say so in the section and in `## Failures`. Omit the section when no docs page changed.
+
 "Keep in full" is the load-bearing half of that paragraph, and it is the half this step actually fails. Four rules make it enforceable:
 
 - **Enforce the admission test first.** Before anything else, check every Critical/Important finding for its `NET-NEW` and `TRIGGER` lines. Missing either, or a `NET-NEW` that asserts novelty without quoting base evidence ⇒ demote and record one line in `## Failures` naming the agent and the finding. **Demote by reason, not to one bucket:** a finding whose `NET-NEW` shows the defect reproduces at base goes to `### Pre-existing` (it is a real defect, just not this PR's — the maintainer still wants it); one whose `TRIGGER` names an unreachable path, or which is missing either line outright, goes to Suggestions. Dropping a demoted-as-pre-existing finding on the floor is the failure mode here, not mis-tiering it. Do not repair it for them by reading `--ref base` yourself — an agent that filed a finding without checking the base did not establish the defect is the PR's, and confirming it here converts your read into their evidence. The one exception: a `widens` or `claimed-fix` NET-NEW that names the base line but reads thin — verify that one in the sandbox and keep it if it holds. This gate is what stops pre-existing and unreachable findings from reaching the maintainer, and it is the only downgrade you perform without a numbered calibration. Separately, check every surviving Critical/Important finding for its `FIX:` line. A missing one never demotes — repair is not admission, and a real defect does not lose weight for lacking a prescription — but record it in `## Failures` naming the agent and finding. Do not write a prescription on the agent's behalf: the agent proved the trigger and knows the fix's shape; you would be guessing.
@@ -1111,8 +1108,8 @@ These standing maintainer calibrations encode this repo's review culture. The ch
 1. **Coverage gaps are advisory.** Missing branches, fixtures, and a missing regression test for the changed behavior itself are all Suggestions — they never block. False coverage — a wrong assertion, or a test that cannot fail — is Critical.
 2. Do not demand tests for deprecation warnings, legacy paths, telemetry wiring, or never-throw wrappers; testable logic inside them remains in scope.
 3. Migration silence and retained dependencies are intentional. Flag only silent correctness failures; users may still import a dependency.
-4. `migrations.json` is already inside the migration trust boundary. Flag it only when data crosses a new boundary (for example HTTP or runtime input).
-5. `nx migrate` and `nx release` temp directories are intentional post-mortem artifacts, not leaks.
+4. Migrations the user approved run as trusted code. Publisher input nx reads before that approval (registry metadata, `packageJsonUpdates`, migration and prompt paths) is not covered by this calibration.
+5. `nx migrate` and `nx release` temp directories are intentional post-mortem artifacts, so leaving them behind is not a leak. Where they are created, and who owns them, is still in scope.
 6. Critical/Important findings must pass the charter's **admission test** — a NET-NEW line with base evidence and a TRIGGER line naming a reachable path. Pre-existing behavior the diff merely touches goes to `### Pre-existing` — reported for follow-up, never blocking. Paths no supported workflow reaches are Suggestions at most. Deliberate behavior backed by tests and documentation is a callout, not a blocker.
 7. Do not demand scattered defensive guards when the invariant can be fixed at its source.
 8. Comment-volume asks are Suggestions. Inaccurate/stale comments and required `@deprecated` / `TODO(vNN)` markers remain blocking.
@@ -1359,75 +1356,15 @@ If this is the first review (no triage file existed), skip this step entirely �
 
 The reconciled (or fresh) text becomes `$REVIEW_BODY`.
 
-## Step 5c: Verify findings against the Polygraph session (optional, read-only)
-
-Most `nrwl/nx` work is driven from a Polygraph session whose description is the author's own running record — stated goal, what they tried, the caveats they wrote down, what they deliberately deferred. That record is not in the diff and cannot be inferred from it.
-
-**Its only job here is to verify findings that already exist.** Every finding is complete before this step runs. The session never generates a finding, never redirects the review, and never reaches the agents.
-
-**Run it only if the review has a finding whose correctness turns on _why_ the author did something.** Concretely: a finding that hinges on whether a behavior was intentional, whether an apparent omission was scoped out, or whether an alternative was already considered and rejected. If every surviving finding is a plain defect — a null deref is a null deref regardless of motivation — skip this step. Skip it too when the PR body and linked issue already explain the why. **No finding of that shape ⇒ do not open the session.**
-
-### Why after, never before
-
-The `alternative-approach` reviewer is valuable precisely because it arrives uninformed. Reading the author's rationale first would bias its independent design critique, so the record stays sealed until there is nothing left for it to bias.
-
-It is the exam-marking order: sit the paper, then open the answer key. Opening it first tells you nothing about what the candidate knew.
-
-### Lookup
-
-```bash
-PRURL="https://github.com/nrwl/nx/pull/<NUMBER>"
-polygraph whoami --json >/dev/null 2>&1 || echo "POLYGRAPH_UNAVAILABLE"
-for sid in $(polygraph session search --query "<NUMBER>" --limit 10 --json 2>/dev/null | jq -r '.[]?.sessionId'); do
-  polygraph session show "$sid" --json 2>/dev/null | jq -c --arg u "$PRURL" '
-    select(any(.pullRequests[]?; .url == $u))
-    | {sessionId, title, author: .author.name, status,
-       prs: [.pullRequests[] | {url, branch, baseBranch, status}],
-       refs: [.linkedReferences[]? | {type, url}],
-       description}'
-done | jq -s 'if length == 0 then "NO_SESSION" else . end' > /tmp/pr-<NUMBER>.session.json
-```
-
-**Match on the PR URL, never on the search ranking.** Free-text search is fuzzy — querying a PR number routinely returns the right session third, behind sessions that merely mention it. `select(any(.pullRequests[]?; .url == $u))` is what makes the result trustworthy; the search is only a candidate generator. Filtering in `jq` also keeps every non-matching session out of context.
-
-**Expect zero, one, or several.** A PR can belong to more than one session (a build session and a later review-fixup session). Read all matches as one combined record.
-
-**Fails open, silently.** `POLYGRAPH_UNAVAILABLE` (no CLI, not logged in — headless and cron runs often have neither) or `NO_SESSION` means `$REVIEW_BODY` stands exactly as Step 5b left it. Never block, never warn in the draft, never treat a missing session as a finding.
-
-**Read-only — never resume, never write.** `session search` and `session show` only. Not `session resume`, `session review`, `session update`, `session logs`, or any `agent` subcommand, and never post back. The skill observes the record; it does not join the work. (`allowed-tools` grants only those two read subcommands, so this holds even if a future edit forgets it.)
-
-### What it can do to a finding
-
-Take each finding that motivated opening the session and check it against the record. Only three outcomes are permitted:
-
-1. **Downgrade.** The session shows the behavior was deliberate, or the "omission" was explicitly deferred or split into a sibling PR. Reduce it to a one-line advisory note, or move it under `### Maintainer calls`. This is the most common outcome and the main reason the step exists.
-2. **Convert to a question.** The session's stated understanding and the observed behavior do not line up. Two shapes recur: a remedy the session records as working which this review executed and found does not; and a cost used to justify a decision that turns out to be mis-stated — cheaper, dearer, or structurally impossible rather than merely awkward. A deferred decision resting on a wrong cost is worth reopening.
-3. **Leave it exactly as it is.** The default. Where the session's reasoning matches what the agents found, that is confirmation for you, not content for the draft — do not add a line congratulating it.
-
-**It can never promote or add a finding.** A concern that only becomes visible once you have read the session is out of scope for this review; the agents did not find it, and this step has no license to introduce it. And **only the diff can close a finding** — "Current progress" claiming something is fixed is never evidence that it is. The description is hand-updated and trails the branch; observed in practice describing a PR as being at `bc754648d3` when the head was two commits further on. Verify in the checkout or leave the finding standing.
-
-### Questions go in `### Questions for the author` — sourced publicly
-
-Emit at most 4 bullets. Omit the section when nothing is genuinely unresolved — a question you already know the answer to is a finding and belongs in the finding sections. If a discrepancy is a defect on public evidence alone, keep it as Critical/Important **and** ask the question.
-
-`nrwl/nx` is public, and session descriptions routinely carry embargoed material — unreleased vulnerability detail, customer names, internal ticket context, other repos' plans.
-
-> **Session content MUST NOT appear in `$REVIEW_BODY`** — not quoted, not paraphrased, not attributed, not alluded to ("as discussed internally…", "your notes say…"). It decides _which_ question is worth asking. The question itself must then stand on **public evidence only**: the diff, the PR body, the linked issue, the repo's docs, or something this review actually executed.
-
-- ✅ "`packages/nx/…/tmp-dir.ts:74`'s docstring says `mkdir -m 1777 /tmp/.nx` restores sharing. Running it, a second user is still refused one level down at `sockets/` — should all three roots be pre-created, or is the docstring the thing to fix?"
-- ❌ "Your session records `mkdir -m 1777 /tmp/.nx` as the admin remedy, but…"
-
-The first is a review comment. The second leaks internal context onto a public PR and tells the author nothing they did not write themselves. When a question cannot be de-identified, drop it from the body and record it in the triage file's `## Author follow-ups (not for the PR)` section — that file stays host-side.
-
-The adjusted text becomes the final `$REVIEW_BODY`.
-
 ## Step 6: Format for GitHub
 
 `$REVIEW_BODY` is posted as-is — no header, footer, or tool attribution. It should read like a review a maintainer wrote. The review metadata (commit, date, attempt) lives in the triage file's frontmatter, not in the posted body.
 
 **Write to the author as a collaborator, not a gatekeeper.** The shared goal is merging this PR without letting bad code in, and the body should read that way: every Critical/Important finding keeps its `FIX:` line so the author sees the path to merge next to the defect, and the summary frames what stands between the PR and merge rather than delivering a verdict. Rigor is untouched — collaboration is the framing of the findings, never a reason to soften or drop one.
 
-**Section order.** Grounding first, then what blocks, then what doesn't: `### Close-without-merge check`, `### Reproduction verification`, `### Approach analysis`, `### Security review`, `### Critical`, `### Important`, `### Maintainer calls`, `### Questions for the author`, `### Suggestions`, `### Pre-existing`, `### Strengths`. `### Pre-existing` sits below everything actionable on this PR and carries a one-line preamble saying it is follow-up material that does not affect the verdict — otherwise a reader skimming headers counts it against the author.
+**Section order.** Grounding first, then what blocks, then what doesn't: `### Close-without-merge check`, `### Reproduction verification`, `### Approach analysis`, `### Security review`, `### Critical`, `### Important`, `### Maintainer calls`, `### Questions for the author`, `### Persona check`, `### Suggestions`, `### Pre-existing`, `### Strengths`. `### Pre-existing` sits below everything actionable on this PR and carries a one-line preamble saying it is follow-up material that does not affect the verdict — otherwise a reader skimming headers counts it against the author.
+
+**Questions for the author.** Emit at most 4 bullets, and omit the section when nothing is genuinely unresolved — a question you already know the answer to is a finding and belongs in the finding sections. If a discrepancy is a defect on public evidence alone, keep it as Critical/Important **and** ask the question. Each question must stand on public evidence: the diff, the PR body, the linked issue, the repo's docs, or something this review executed. When one cannot, drop it from the body and record it in the triage file's `## Author follow-ups (not for the PR)` section — that file stays host-side.
 
 ## Step 7: Determine verdict
 
@@ -1443,7 +1380,7 @@ Check in this order (first match wins):
 (For first reviews with no prior context, fall back to the Critical/Important categories.)
 
 **Only Critical blocks.** There is deliberately no count threshold: Important,
-Suggestions, and `### Pre-existing` never drive the verdict at any quantity. A long
+Suggestions, `### Persona check`, and `### Pre-existing` never drive the verdict at any quantity. A long
 `### Pre-existing` list is not evidence against the PR — it is evidence the file was
 already in poor shape, which is the author's problem only if their diff caused it. The old "3+ items" rule was a proxy
 for "lots of noise probably means something is wrong" — it was tuned against an Important
@@ -1465,7 +1402,8 @@ Write `$TRIAGE_DIR/<NUMBER>.md`. **If the file already exists** (re-review):
 2. Move the existing `## Review draft` content into a new entry at the top of `## Prior reviews`, prefixed with a header like `### attempt <N-1> — head_sha=<PRIOR_SHA> — <PRIOR_DATE>`.
 3. Preserve the `## Author follow-ups (not for the PR)`, `## Posted` and `## Failures` sections verbatim, along with every other section the file already carries. The Codex `review-pr` skill writes its own private evidence into this same file, so rewriting it from the template below would drop that evidence. One exception: move `## Grill` into the demoted `### attempt <N-1>` entry from item 2, under a `**Grill (attempt <N-1>):**` line. Left at top level it tells `/review-pending-pr-reviews` that the new draft was already grilled, and `post all` then posts its findings unevaluated.
 4. Replace `## Review draft` with the new `$REVIEW_BODY` (formatted in Step 6).
-5. Update frontmatter: `head_sha`, `last_reviewed_at`, `verdict`, `pipeline_version` (the current constant, since this re-review ran under it), increment `attempt`. Remove `reviewer` if the file carries it: an absent key means this skill wrote the draft, and `/review-pending-pr-reviews` compares `pipeline_version` against the writer's own constant. Clear `posted_at` and `posted_url`. The new draft has not been posted, and `/review-pending-pr-reviews` treats a non-empty `posted_at` as already handled, so leaving them hides this draft from the outbox. The earlier posting stays recorded under `## Posted`.
+5. Update frontmatter: `head_sha`, `last_reviewed_at`, `verdict`, `pipeline_version` (the current constant, since this re-review ran under it), increment `attempt`, and set `status: awaiting-grill`. Remove `reviewer` if the file carries it: an absent key means this skill wrote the draft, and `/review-pending-pr-reviews` compares `pipeline_version` against the writer's own constant. Clear `posted_at` and `posted_url`. The new draft has not been posted, and `/review-pending-pr-reviews` treats a non-empty `posted_at` as already handled, so leaving them hides this draft from the outbox. The earlier posting stays recorded under `## Posted`.
+   **`status:` must survive this write.** This step rewrites the whole file, and `.claude/tools/review` — which `review-many-prs` and any `review watch` read — keeps the review's lifecycle there. Dropping the key does not merely lose a field: a record with no `status:` is read as `awaiting-grill` only because a verdict is present, so an in-flight review would silently look finished.
 
 **No cap on history** — every prior review accumulates under `## Prior reviews`, oldest at the bottom, newest at the top. This file is the archive and stays uncapped; it is read only by you and by the human reviewer, never by the review agents. The trimming in Step 4 applies solely to the agents' `review-context.md`, which is a distilled carry-forward derived from this file — so keeping the archive complete is what makes trimming the derived copy safe.
 
@@ -1482,6 +1420,7 @@ last_reviewed_at: <ISO_8601>
 verdict: <lgtm|needs-changes|blocked|superseded|unnecessary|failed>
 attempt: <N>
 pipeline_version: <PIPELINE_VERSION>
+status: awaiting-grill
 posted_at:
 posted_url:
 ---
@@ -1507,8 +1446,8 @@ HEAD: `<HEAD_SHA_SHORT>` · base: `<BASE_REF>`
 
 ## Author follow-ups (not for the PR)
 
-(omit unless Step 5c matched a session and produced a question that could not be
-de-identified — this file is host-side, so embargoed context may be named here, and
+(omit unless a question for the author could not be stated from public evidence
+alone — this file is host-side, so embargoed context may be named here, and
 must not be copied into the posted body)
 
 ## Grill
@@ -1668,7 +1607,7 @@ Always stop the PR's sandbox, even on failure. It persists across the review by 
 tools/review-sandbox/sandbox stop "$SANDBOX"
 ```
 
-The sandbox is ephemeral: stopping it destroys the only copy of the PR checkout. What it does **not** destroy is the shared host container — other reviews are running in it, and its warm store is what makes the next review cheap. If a batch run leaked sandboxes from a crash, sweep them with `tools/review-sandbox/sandbox prune`, which reclaims review subtrees whose row is gone. `prune --store` and `prune --host` give the rest of the disk back, and both refuse while any sandbox row is live; neither belongs in a review.
+The sandbox is ephemeral: stopping it destroys the only copy of the PR checkout. What it does **not** destroy is the shared host container — other reviews are running in it, and its warm store is what makes the next review cheap. The exception is a host a newer image has replaced: `stop` removes it once no sandbox uses it. If a batch run leaked sandboxes from a crash, sweep them with `tools/review-sandbox/sandbox prune`, which reclaims review subtrees whose row is gone. `prune --store` and `prune --host` give the rest of the disk back, and both refuse while any sandbox row is live; neither belongs in a review.
 
 ## Step 10: Commit the draft (only for durable triage dirs)
 

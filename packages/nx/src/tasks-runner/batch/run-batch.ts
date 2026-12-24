@@ -12,6 +12,8 @@ import { ExecutorContext } from '../../config/misc-interfaces';
 import { readProjectsConfigurationFromProjectGraph } from '../../project-graph/project-graph';
 import { readNxJson } from '../../config/configuration';
 import { isAsyncIterator } from '../../utils/async-iterator';
+import { output } from '../../utils/output';
+import { isErrorLike } from '../../utils/is-error-like';
 import {
   getExecutorInformation,
   parseExecutor,
@@ -22,6 +24,15 @@ import { ProjectGraph } from '../../config/project-graph';
 // Batch workers are inside an Nx run just like task workers (see
 // bin/run-executor.ts) — mark it so nested tooling can detect Nx.
 process.env.NX_CLI_SET = 'true';
+
+function sendToParent(
+  message: CompleteTaskMessage | CompleteBatchExecutionMessage
+) {
+  if (!process.send) {
+    throw new Error('The batch worker has no IPC channel to its parent.');
+  }
+  process.send(message);
+}
 
 function getBatchExecutor(
   executorName: string,
@@ -64,10 +75,15 @@ async function runTasks(
     const projectConfiguration =
       projectsConfigurations.projects[task.target.project];
     const targetConfiguration =
-      projectConfiguration.targets[task.target.target];
+      projectConfiguration.targets?.[task.target.target];
+    if (!targetConfiguration) {
+      throw new Error(
+        `Cannot find target "${task.target.target}" for task "${task.id}".`
+      );
+    }
     input[task.id] = combineOptionsForExecutor(
       task.overrides as Options,
-      task.target.configuration,
+      task.target.configuration ?? '',
       targetConfiguration,
       batchExecutor.schema,
       null,
@@ -76,6 +92,9 @@ async function runTasks(
   }
 
   try {
+    if (!batchExecutor.batchImplementationFactory) {
+      throw new Error(`"${executorName}" does not support batch execution`);
+    }
     const results = await batchExecutor.batchImplementationFactory()(
       batchTaskGraph,
       input,
@@ -95,7 +114,7 @@ async function runTasks(
 
         if (!current.done) {
           batchResults[current.value.task] = current.value.result;
-          process.send({
+          sendToParent({
             type: BatchMessageType.CompleteTask,
             task: current.value.task,
             result: current.value.result,
@@ -111,27 +130,12 @@ async function runTasks(
     return results;
   } catch (e) {
     const isVerbose = tasks[0].overrides.verbose;
-    console.error(isVerbose ? e : e.message);
+    console.error(isVerbose || !isErrorLike(e) ? e : e.message);
     // `process.exit` does not wait for pipe writes, so the reason this worker
     // died could otherwise be the one line that never arrives.
-    await flushStdio();
+    await output.drain();
     process.exit(1);
   }
-}
-
-/**
- * Waits until everything written to stdout and stderr so far has reached the
- * pipe. Writes to a pipe are asynchronous, and the parent learns the batch is
- * over through a separate IPC channel - so without this it can be told the batch
- * finished, or see the process exit, while the end of its output is still in
- * memory here. That tail is where a tool reports what went wrong.
- */
-function flushStdio(): Promise<void> {
-  const flush = (stream: NodeJS.WriteStream) =>
-    new Promise<void>((resolve) => stream.write('', () => resolve()));
-  return Promise.all([flush(process.stdout), flush(process.stderr)]).then(
-    () => undefined
-  );
 }
 
 process.on('message', async (message: BatchMessage) => {
@@ -143,8 +147,8 @@ process.on('message', async (message: BatchMessage) => {
         message.batchTaskGraph,
         message.fullTaskGraph
       );
-      await flushStdio();
-      process.send({
+      await output.drain();
+      sendToParent({
         type: BatchMessageType.CompleteBatchExecution,
         results,
       } as CompleteBatchExecutionMessage);

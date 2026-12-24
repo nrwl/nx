@@ -4,6 +4,7 @@ import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { spawnSync } from 'child_process';
 import { readdirSync, realpathSync, symlinkSync } from 'fs';
 import { join, resolve } from 'path';
+import { minimatch } from 'minimatch';
 import { createNodesV2 } from './plugin';
 
 jest.mock('nx/src/utils/cache-directory', () => ({
@@ -64,8 +65,8 @@ describe.each([true, false])('@nx/jest/plugin', (disableJestRuntime) => {
 
   afterEach(() => {
     jest.resetModules();
-    tempFs.cleanup();
     process.chdir(cwd);
+    tempFs.cleanup();
   });
 
   it('should create nodes based on jest.config.ts', async () => {
@@ -146,7 +147,7 @@ describe.each([true, false])('@nx/jest/plugin', (disableJestRuntime) => {
       'broken/project.json': '{}',
     });
 
-    let error: AggregateCreateNodesError;
+    let error: unknown;
     try {
       await createNodesFunction(
         ['proj/jest.config.js', 'broken/jest.config.js'],
@@ -158,6 +159,9 @@ describe.each([true, false])('@nx/jest/plugin', (disableJestRuntime) => {
     }
 
     expect(error).toBeInstanceOf(AggregateCreateNodesError);
+    if (!(error instanceof AggregateCreateNodesError)) {
+      throw error;
+    }
     expect(error.errors.map(([file, e]) => [file, e.message])).toEqual([
       ['broken/jest.config.js', 'cannot load preset'],
     ]);
@@ -301,6 +305,9 @@ describe.each([true, false])('@nx/jest/plugin', (disableJestRuntime) => {
                       "technologies": [
                         "jest",
                       ],
+                      "testFileDirectives": {
+                        "file": "proj/src/unit.spec.ts",
+                      },
                     },
                     "options": {
                       "cwd": "proj",
@@ -392,6 +399,9 @@ describe.each([true, false])('@nx/jest/plugin', (disableJestRuntime) => {
       );
       const { command, options } =
         results[0][1].projects!['proj'].targets![`test-ci--${testFile}`];
+      if (command === undefined) {
+        throw new Error(`test-ci--${testFile} has no command`);
+      }
       const jestCli = `"${process.execPath}" "${require.resolve('jest/bin/jest')}"`;
       const run = spawnSync(
         `${command.replace(/^jest /, `${jestCli} `)} --listTests --no-watchman`,
@@ -807,10 +817,13 @@ describe.each([true, false])('@nx/jest/plugin', (disableJestRuntime) => {
 
     try {
       // A fresh plugin module has no cached find probe result
-      let isolatedCreateNodes: typeof createNodesFunction;
+      let isolatedCreateNodes: typeof createNodesFunction | undefined;
       jest.isolateModules(() => {
         isolatedCreateNodes = require('./plugin').createNodesV2[1];
       });
+      if (!isolatedCreateNodes) {
+        throw new Error('plugin module did not load');
+      }
       const results = await isolatedCreateNodes(
         ['proj/jest.config.js'],
         { targetName: 'test', ciTargetName: 'test-ci', disableJestRuntime },
@@ -1005,6 +1018,320 @@ describe.each([true, false])('@nx/jest/plugin', (disableJestRuntime) => {
     });
   });
 
+  describe('configFiles', () => {
+    beforeEach(async () => {
+      await tempFs.createFiles({
+        'proj/jest.config.e2e.js': `module.exports = {}`,
+      });
+      mockJestConfig({}, context);
+      mockJestConfig({}, context, 'proj/jest.config.e2e.js');
+    });
+
+    it('globs config files with a suffix after jest.config', () => {
+      expect(
+        minimatch('proj/jest.config.e2e.ts', createNodesV2[0], { dot: true })
+      ).toBe(true);
+    });
+
+    it('infers nothing from a non-default config without the option', async () => {
+      await tempFs.createFiles({
+        'e2e-only/jest.config.e2e.js': `module.exports = {}`,
+        'e2e-only/project.json': '{}',
+      });
+
+      const results = await createNodesFunction(
+        [
+          'proj/jest.config.js',
+          'proj/jest.config.e2e.js',
+          'e2e-only/jest.config.e2e.js',
+        ],
+        { targetName: 'test', disableJestRuntime },
+        context
+      );
+
+      expect(results.map(([file]) => file)).toEqual(['proj/jest.config.js']);
+    });
+
+    it('infers a target that runs the mapped config', async () => {
+      const results = await createNodesFunction(
+        ['proj/jest.config.js', 'proj/jest.config.e2e.js'],
+        {
+          targetName: 'test',
+          configFiles: { 'jest.config.e2e.js': 'e2e' },
+          disableJestRuntime,
+        },
+        context
+      );
+
+      const [[, defaultResult], [, mappedResult]] = results;
+      const { test } = defaultResult.projects['proj'].targets;
+      const { e2e, ...rest } = mappedResult.projects['proj'].targets;
+      expect(test.command).toBe('jest');
+      expect(rest).toEqual({});
+      expect(e2e).toEqual({
+        ...test,
+        command: 'jest --config jest.config.e2e.js',
+      });
+    });
+
+    it('names the atomized targets of a mapped config after its target', async () => {
+      mockJestConfig(
+        { testMatch: ['**/*.spec.ts'], testPathIgnorePatterns: ['ignore'] },
+        context,
+        'proj/jest.config.e2e.js'
+      );
+
+      const [[, result]] = await createNodesFunction(
+        ['proj/jest.config.e2e.js'],
+        {
+          targetName: 'test',
+          ciTargetName: 'test-ci',
+          ciGroupName: 'Unit (CI)',
+          configFiles: {
+            'jest.config.e2e.js': { target: 'e2e', ci: 'e2e-ci' },
+          },
+          disableJestRuntime,
+        },
+        context
+      );
+
+      const { targets, metadata } = result.projects['proj'];
+      expect(Object.keys(targets).sort()).toEqual([
+        'e2e',
+        'e2e-ci',
+        'e2e-ci--src/unit.spec.ts',
+      ]);
+      expect(targets['e2e-ci--src/unit.spec.ts'].command).toBe(
+        'jest --config jest.config.e2e.js --runTestsByPath src/unit.spec.ts'
+      );
+      expect(targets['e2e-ci'].metadata.nonAtomizedTarget).toBe('e2e');
+      expect(metadata.targetGroups).toEqual({
+        'E2E (CI)': ['e2e-ci', 'e2e-ci--src/unit.spec.ts'],
+      });
+    });
+
+    it('infers no CI target for a string entry', async () => {
+      mockJestConfig(
+        { testMatch: ['**/*.spec.ts'] },
+        context,
+        'proj/jest.config.e2e.js'
+      );
+
+      const [[, result]] = await createNodesFunction(
+        ['proj/jest.config.e2e.js'],
+        {
+          targetName: 'test',
+          ciTargetName: 'test-ci',
+          configFiles: { 'jest.config.e2e.js': 'e2e' },
+          disableJestRuntime,
+        },
+        context
+      );
+
+      const { targets, metadata } = result.projects['proj'];
+      expect(Object.keys(targets)).toEqual(['e2e']);
+      expect(metadata).toBeUndefined();
+    });
+
+    it('overrides the top-level target names for the default config', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      mockJestConfig(
+        { testMatch: ['**/*.spec.ts'], testPathIgnorePatterns: ['ignore'] },
+        context
+      );
+      const unit = `unit-${disableJestRuntime}`;
+      const options = {
+        targetName: 'test',
+        ciTargetName: 'test-ci',
+        configFiles: {
+          'jest.config.js': { target: unit, ci: `${unit}-ci` },
+        },
+        disableJestRuntime,
+      };
+
+      try {
+        await createNodesFunction(['proj/jest.config.js'], options, context);
+        const [[, result]] = await createNodesFunction(
+          ['proj/jest.config.js'],
+          options,
+          context
+        );
+
+        const { targets } = result.projects['proj'];
+        expect(Object.keys(targets).sort()).toEqual([
+          unit,
+          `${unit}-ci`,
+          `${unit}-ci--src/unit.spec.ts`,
+        ]);
+        expect(targets[unit].command).toBe('jest');
+        expect(
+          warn.mock.calls.filter(([message]) =>
+            String(message).includes(`target to "${unit}"`)
+          )
+        ).toEqual([
+          [
+            expect.stringContaining(
+              `@nx/jest/plugin: configFiles sets the "jest.config.js" target to "${unit}", overriding targetName "test".`
+            ),
+          ],
+        ]);
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining(
+            `@nx/jest/plugin: configFiles sets the "jest.config.js" ci target to "${unit}-ci", overriding ciTargetName "test-ci".`
+          )
+        );
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('does not warn when the default config entry agrees with or replaces an unset option', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      mockJestConfig(
+        { testMatch: ['**/*.spec.ts'], testPathIgnorePatterns: ['ignore'] },
+        context
+      );
+
+      try {
+        const [[, matching]] = await createNodesFunction(
+          ['proj/jest.config.js'],
+          {
+            targetName: 'unit',
+            configFiles: { 'jest.config.js': 'unit' },
+            disableJestRuntime,
+          },
+          context
+        );
+        const [[, unset]] = await createNodesFunction(
+          ['proj/jest.config.js'],
+          {
+            configFiles: {
+              'jest.config.js': { target: 'spec', ci: 'spec-ci' },
+            },
+            disableJestRuntime,
+          },
+          context
+        );
+
+        expect(Object.keys(matching.projects['proj'].targets)).toEqual([
+          'unit',
+        ]);
+        expect(Object.keys(unset.projects['proj'].targets).sort()).toEqual([
+          'spec',
+          'spec-ci',
+          'spec-ci--src/unit.spec.ts',
+        ]);
+        expect(warn).not.toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('needs a project.json or package.json beside the mapped config', async () => {
+      await tempFs.createFiles({
+        'no-project/jest.config.e2e.js': `module.exports = {}`,
+      });
+
+      const results = await createNodesFunction(
+        ['no-project/jest.config.e2e.js'],
+        {
+          targetName: 'test',
+          configFiles: { 'jest.config.e2e.js': 'e2e' },
+          disableJestRuntime,
+        },
+        context
+      );
+
+      expect(results).toEqual([]);
+    });
+
+    it('reports a mapped config that infers the same target as another config', async () => {
+      let error: AggregateCreateNodesError;
+      try {
+        await createNodesFunction(
+          ['proj/jest.config.js', 'proj/jest.config.e2e.js'],
+          {
+            targetName: 'test',
+            configFiles: { 'jest.config.e2e.js': 'test' },
+            disableJestRuntime,
+          },
+          context
+        );
+      } catch (e) {
+        error = e;
+      }
+
+      expect(error).toBeInstanceOf(AggregateCreateNodesError);
+      expect(error.errors.map(([file, e]) => [file, e.message])).toEqual([
+        [
+          'proj/jest.config.e2e.js',
+          '@nx/jest/plugin: "proj/jest.config.e2e.js" and "proj/jest.config.js" in "proj" both infer the "test" target. Give each config file its own target name.',
+        ],
+      ]);
+      expect(error.partialResults.map(([file]) => file)).toEqual([
+        'proj/jest.config.js',
+      ]);
+    });
+
+    it('reports a mapped config that infers the name of an atomized target of another config', async () => {
+      mockJestConfig(
+        { testMatch: ['**/*.spec.ts'], testPathIgnorePatterns: ['ignore'] },
+        context
+      );
+
+      let error: AggregateCreateNodesError;
+      try {
+        await createNodesFunction(
+          ['proj/jest.config.js', 'proj/jest.config.e2e.js'],
+          {
+            targetName: 'test',
+            ciTargetName: 'test-ci',
+            configFiles: { 'jest.config.e2e.js': 'test-ci--src/unit.spec.ts' },
+            disableJestRuntime,
+          },
+          context
+        );
+      } catch (e) {
+        error = e;
+      }
+
+      expect(error).toBeInstanceOf(AggregateCreateNodesError);
+      expect(error.errors.map(([file, e]) => [file, e.message])).toEqual([
+        [
+          'proj/jest.config.e2e.js',
+          '@nx/jest/plugin: "proj/jest.config.e2e.js" and "proj/jest.config.js" in "proj" both infer the "test-ci--src/unit.spec.ts" target. Give each config file its own target name.',
+        ],
+      ]);
+      expect(
+        Object.keys(error.partialResults[0][1].projects['proj'].targets).sort()
+      ).toEqual(['test', 'test-ci', 'test-ci--src/unit.spec.ts']);
+    });
+
+    it('warns once about an entry the plugin can never read', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const fileName = `jest.${disableJestRuntime}.config.js`;
+      const options = {
+        targetName: 'test',
+        configFiles: { [fileName]: 'e2e' },
+        disableJestRuntime,
+      };
+
+      try {
+        await createNodesFunction(['proj/jest.config.js'], options, context);
+        await createNodesFunction(['proj/jest.config.js'], options, context);
+
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining(
+            `@nx/jest/plugin: ignoring the "${fileName}" entry of configFiles because the plugin only reads config files named jest.config*.{cjs,mjs,js,cts,mts,ts}.`
+          )
+        );
+      } finally {
+        warn.mockRestore();
+      }
+    });
+  });
+
   describe('ciGroupName', () => {
     it('should name atomized tasks group using provided group name', async () => {
       mockJestConfig(
@@ -1141,6 +1468,9 @@ describe.each([true, false])('@nx/jest/plugin', (disableJestRuntime) => {
                         "technologies": [
                           "jest",
                         ],
+                        "testFileDirectives": {
+                          "file": "proj/src/unit.spec.ts",
+                        },
                       },
                       "options": {
                         "cwd": "proj",
@@ -1295,6 +1625,9 @@ describe.each([true, false])('@nx/jest/plugin', (disableJestRuntime) => {
                         "technologies": [
                           "jest",
                         ],
+                        "testFileDirectives": {
+                          "file": "proj/src/unit.spec.ts",
+                        },
                       },
                       "options": {
                         "cwd": "proj",
@@ -1449,6 +1782,9 @@ describe.each([true, false])('@nx/jest/plugin', (disableJestRuntime) => {
                         "technologies": [
                           "jest",
                         ],
+                        "testFileDirectives": {
+                          "file": "proj/src/unit.spec.ts",
+                        },
                       },
                       "options": {
                         "cwd": "proj",
@@ -1501,8 +1837,8 @@ describe('@nx/jest/plugin config file inputs', () => {
 
   afterEach(() => {
     jest.resetModules();
-    tempFs.cleanup();
     process.chdir(cwd);
+    tempFs.cleanup();
   });
 
   function mockConfig(config: any) {
@@ -1614,6 +1950,31 @@ describe('@nx/jest/plugin config file inputs', () => {
     const inputs = getTestInputs(results);
     expect(inputs).toContainEqual('{workspaceRoot}/scripts/global-setup.js');
     expect(inputs).toContainEqual('{workspaceRoot}/scripts/global-teardown.js');
+  });
+
+  it('should escape glob characters in resolved file input paths', async () => {
+    await tempFs.createFiles({
+      'proj/(group)/[id]/setup.js': '',
+      'scripts/(group)/[id]/setup.js': '',
+    });
+    mockConfig({
+      setupFiles: [
+        './(group)/[id]/setup.js',
+        '../scripts/(group)/[id]/setup.js',
+      ],
+    });
+    const results = await createNodesFunction(
+      ['proj/jest.config.js'],
+      { targetName: 'test', disableJestRuntime: true },
+      context
+    );
+    const inputs = getTestInputs(results);
+    expect(inputs).toContainEqual(
+      '{projectRoot}/\\(group\\)/\\[id\\]/setup.js'
+    );
+    expect(inputs).toContainEqual(
+      '{workspaceRoot}/scripts/\\(group\\)/\\[id\\]/setup.js'
+    );
   });
 
   it('should resolve moduleNameMapper file values and skip backreferences', async () => {

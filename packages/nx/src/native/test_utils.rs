@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crate::native::project_graph::types::{Project, ProjectGraph};
 use crate::native::tasks::types::{
     HashInstruction, HashPlans, InstructionPool, Task, TaskGraph, TaskGraphEdge, TaskTarget,
+    TaskUltracacheSettings,
 };
 
 pub(crate) fn project(root: &str) -> Project {
@@ -58,19 +59,40 @@ pub(crate) fn edges_to(ids: &[&str]) -> Vec<TaskGraphEdge> {
 pub(crate) fn hash_plans(entries: &[(&str, Vec<HashInstruction>)]) -> HashPlans {
     let pool = Arc::new(InstructionPool::new());
     HashPlans {
+        failed: Default::default(),
         plans: entries
             .iter()
             .map(|(task, instructions)| {
-                let ids = instructions
-                    .iter()
-                    .map(|i| pool.intern(i.clone()))
-                    .collect();
-                (task.to_string(), ids)
+                let ids = instructions.iter().map(|i| pool.intern(i.clone()));
+                (
+                    task.to_string(),
+                    crate::native::tasks::hashing::plan::Plan::from_ids(ids, &pool),
+                )
             })
             .collect(),
         pool,
         deferred: Default::default(),
     }
+}
+
+/// The graph with every target setting `ultracache.includeUnstableFiles: true`.
+pub(crate) fn including_unstable_files(graph: TaskGraph) -> TaskGraph {
+    with_include_unstable_files(graph, true)
+}
+
+/// The graph with every target setting `ultracache.includeUnstableFiles: false`.
+pub(crate) fn excluding_unstable_files(graph: TaskGraph) -> TaskGraph {
+    with_include_unstable_files(graph, false)
+}
+
+fn with_include_unstable_files(mut graph: TaskGraph, include: bool) -> TaskGraph {
+    for task in graph.tasks.values_mut() {
+        task.ultracache = Some(TaskUltracacheSettings {
+            include_unstable_files: Some(include),
+            ..Default::default()
+        });
+    }
+    graph
 }
 
 /// Tasks `project:target` with their outputs, and their `dependsOn` edges.
@@ -112,10 +134,32 @@ pub(crate) fn ultracache_configurations(
     tempfile::TempDir,
     crate::native::ultracache::UltracacheConfigurations,
 ) {
+    ultracache_configurations_imported(entries, UltracacheImport::Json(None))
+}
+
+/// Which store entry point a test imports its configurations through, and the
+/// `hashFolderState` it passes.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) enum UltracacheImport {
+    /// `UltracacheConfigurationStore.import`, as the Nx Cloud client's rehash does.
+    Json(Option<bool>),
+    /// `importFiles`, with the switch as a manifest field (omitted for `None`).
+    Files(Option<bool>),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn ultracache_configurations_imported(
+    entries: &[(&str, &[&str])],
+    import: UltracacheImport,
+) -> (
+    tempfile::TempDir,
+    crate::native::ultracache::UltracacheConfigurations,
+) {
     use crate::native::ultracache::{
         UltracacheConfigurationImportOptions, UltracacheConfigurationStore,
     };
     use napi::bindgen_prelude::External;
+    use sha2::{Digest, Sha256};
     use std::sync::Mutex;
 
     let dir = tempfile::tempdir().unwrap();
@@ -123,22 +167,50 @@ pub(crate) fn ultracache_configurations(
     let store =
         UltracacheConfigurationStore::new(&External::new(Arc::new(Mutex::new(db)))).unwrap();
     let commit = "c".repeat(40);
-    let json = serde_json::Value::Object(
-        entries
-            .iter()
-            .map(|(id, inputs)| {
-                (
-                    id.to_string(),
-                    serde_json::json!({ "commit": commit, "inputs": inputs, "outputs": [] }),
-                )
-            })
-            .collect(),
-    );
-    let configurations = store
-        .import_set(UltracacheConfigurationImportOptions {
-            requested_commit: commit,
-            configurations_json: json.to_string(),
-        })
-        .unwrap();
+    let configurations = match import {
+        UltracacheImport::Json(hash_folder_state) => {
+            let json = serde_json::Value::Object(
+                entries
+                    .iter()
+                    .map(|(id, inputs)| {
+                        (
+                            id.to_string(),
+                            serde_json::json!({ "commit": commit, "inputs": inputs, "outputs": [] }),
+                        )
+                    })
+                    .collect(),
+            );
+            store
+                .import_set(UltracacheConfigurationImportOptions {
+                    requested_commit: commit,
+                    configurations_json: json.to_string(),
+                    hash_folder_state,
+                })
+                .unwrap()
+        }
+        UltracacheImport::Files(hash_folder_state) => {
+            let mut manifest = serde_json::json!({
+                "enabled": true, "updatedAt": 1, "tasks": {}, "artifacts": {}
+            });
+            if let Some(on) = hash_folder_state {
+                manifest["hashFolderState"] = serde_json::json!(on);
+            }
+            for (id, inputs) in entries {
+                let bytes =
+                    serde_json::to_vec(&serde_json::json!({ "inputs": inputs, "outputs": [] }))
+                        .unwrap();
+                let sha = format!("{:x}", Sha256::digest(&bytes));
+                std::fs::write(dir.path().join(format!("{sha}.json")), &bytes).unwrap();
+                manifest["tasks"][*id] =
+                    serde_json::json!({ "commit": commit, "project": "p", "artifactId": sha });
+                manifest["artifacts"][&sha] = serde_json::json!({ "sizeBytes": bytes.len() });
+            }
+            let path = dir.path().join("manifest.json");
+            std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+            store
+                .import_files(commit, path, dir.path().to_path_buf())
+                .unwrap()
+        }
+    };
     (dir, configurations)
 }

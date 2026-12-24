@@ -10,12 +10,16 @@ import {
   workspaceRoot,
 } from '@nx/devkit';
 import { getRootTsConfigFileName, resolveModuleByImport } from '@nx/js';
-import { TargetProjectLocator } from '@nx/js/internal';
+import {
+  isEntryPointDirectoryExport,
+  TargetProjectLocator,
+} from '@nx/js/internal';
 import { AST_NODE_TYPES, TSESLint, TSESTree } from '@typescript-eslint/utils';
 import * as path from 'node:path';
-import { getPath, pathExists } from './graph-utils';
 import {
   findProjectForPath,
+  getPath,
+  pathExists,
   ProjectRootMappings,
   readFileIfExisting,
 } from '@nx/devkit/internal';
@@ -56,6 +60,12 @@ export function isComboDepConstraint(
   return !!(depConstraint as ComboSourceTagConstraint).allSourceTags;
 }
 
+// Results of findDependenciesWithTags per graph, keyed by target project and tags.
+const dependenciesWithTagsCache = new WeakMap<
+  ProjectGraph,
+  Map<string, ProjectGraphProjectNode[][]>
+>();
+
 /**
  * Check if any of the given tags is included in the project
  * @param proj ProjectGraphProjectNode
@@ -67,20 +77,31 @@ export function findDependenciesWithTags(
   tags: string[],
   graph: ProjectGraph
 ): ProjectGraphProjectNode[][] {
-  // find all reachable projects that have one of the tags and
-  // are reacheable from the targetProject (including self)
-  const allReachableProjects = Object.keys(graph.nodes).filter(
-    (projectName) =>
-      pathExists(graph, targetProject.name, projectName) &&
-      tags.some((tag) => hasTag(graph.nodes[projectName], tag))
-  );
+  let byTarget = dependenciesWithTagsCache.get(graph);
+  if (!byTarget) {
+    byTarget = new Map();
+    dependenciesWithTagsCache.set(graph, byTarget);
+  }
+  const key = JSON.stringify([targetProject.name, tags]);
+  let paths = byTarget.get(key);
+  if (!paths) {
+    // find all reachable projects that have one of the tags and
+    // are reacheable from the targetProject (including self)
+    const allReachableProjects = Object.keys(graph.nodes).filter(
+      (projectName) =>
+        pathExists(graph, targetProject.name, projectName) &&
+        tags.some((tag) => hasTag(graph.nodes[projectName], tag))
+    );
 
-  // return path from targetProject to reachable project
-  return allReachableProjects.map((project) =>
-    targetProject.name === project
-      ? [targetProject]
-      : getPath(graph, targetProject.name, project)
-  );
+    // return path from targetProject to reachable project
+    paths = allReachableProjects.map((project) =>
+      targetProject.name === project
+        ? [targetProject]
+        : getPath(graph, targetProject.name, project)
+    );
+    byTarget.set(key, paths);
+  }
+  return paths;
 }
 
 const regexMap = new Map<string, RegExp>();
@@ -90,10 +111,8 @@ function hasTag(proj: ProjectGraphProjectNode, tag: string): boolean {
 
   // if the tag is a regex, check if the project matches the regex
   if (tag.startsWith('/') && tag.endsWith('/')) {
-    let regex;
-    if (regexMap.has(tag)) {
-      regex = regexMap.get(tag);
-    } else {
+    let regex = regexMap.get(tag);
+    if (!regex) {
       regex = new RegExp(tag.substring(1, tag.length - 1));
       regexMap.set(tag, regex);
     }
@@ -158,10 +177,9 @@ export function findProject(
   projectGraph: ProjectGraph,
   projectRootMappings: ProjectRootMappings,
   sourceFilePath: string
-) {
-  return projectGraph.nodes[
-    findProjectForPath(sourceFilePath, projectRootMappings)
-  ];
+): ProjectGraphProjectNode | undefined {
+  const projectName = findProjectForPath(sourceFilePath, projectRootMappings);
+  return projectName ? projectGraph.nodes[projectName] : undefined;
 }
 
 export function isAbsoluteImportIntoAnotherProject(
@@ -181,8 +199,11 @@ export function findProjectUsingImport(
   targetProjectLocator: TargetProjectLocator,
   filePath: string,
   imp: string
-): ProjectGraphProjectNode | ProjectGraphExternalNode {
+): ProjectGraphProjectNode | ProjectGraphExternalNode | undefined {
   const target = targetProjectLocator.findProjectFromImport(imp, filePath);
+  if (!target) {
+    return undefined;
+  }
   return projectGraph.nodes[target] || projectGraph.externalNodes?.[target];
 }
 
@@ -218,7 +239,7 @@ export function hasStaticImportOfDynamicResource(
     return false;
   }
   return (
-    hasDynamicImport(graph, sourceProjectName, targetProjectName, []) &&
+    hasDynamicImport(graph, sourceProjectName, targetProjectName) &&
     !getSecondaryEntryPointPath(
       importExpr,
       filePath,
@@ -227,29 +248,46 @@ export function hasStaticImportOfDynamicResource(
   );
 }
 
+// Projects reachable from each source through dynamic imports only, per graph.
+const dynamicallyReachableCache = new WeakMap<
+  ProjectGraph,
+  Map<string, Set<string>>
+>();
+
 function hasDynamicImport(
   graph: ProjectGraph,
   sourceProjectName: string,
-  targetProjectName: string,
-  visited: string[]
-) {
-  if (visited.indexOf(sourceProjectName) > -1) {
-    return false;
+  targetProjectName: string
+): boolean {
+  let bySource = dynamicallyReachableCache.get(graph);
+  if (!bySource) {
+    bySource = new Map();
+    dynamicallyReachableCache.set(graph, bySource);
   }
-  return (
-    (graph.dependencies[sourceProjectName] || []).filter((d) => {
-      if (d.type !== DependencyType.dynamic) {
-        return false;
+  let reachable = bySource.get(sourceProjectName);
+  if (!reachable) {
+    reachable = new Set();
+    const expanded = new Set([sourceProjectName]);
+    const stack = [sourceProjectName];
+    for (
+      let current = stack.pop();
+      current !== undefined;
+      current = stack.pop()
+    ) {
+      for (const d of graph.dependencies[current] ?? []) {
+        if (d.type !== DependencyType.dynamic) {
+          continue;
+        }
+        reachable.add(d.target);
+        if (!expanded.has(d.target)) {
+          expanded.add(d.target);
+          stack.push(d.target);
+        }
       }
-      if (d.target === targetProjectName) {
-        return true;
-      }
-      return hasDynamicImport(graph, d.target, targetProjectName, [
-        ...visited,
-        sourceProjectName,
-      ]);
-    }).length > 0
-  );
+    }
+    bySource.set(sourceProjectName, reachable);
+  }
+  return reachable.has(targetProjectName);
 }
 
 export function getSourceFilePath(sourceFileName: string, projectPath: string) {
@@ -268,7 +306,7 @@ function isConstraintBanningProject(
   externalProject: ProjectGraphExternalNode,
   constraint: DepConstraint,
   importSpecifier: string
-): boolean {
+): boolean | undefined {
   const { allowedExternalImports, bannedExternalImports } = constraint;
   const { packageName } = externalProject.data;
 
@@ -372,19 +410,18 @@ export function hasBannedDependencies(
   externalDependencies: ProjectGraphDependency[],
   graph: ProjectGraph,
   depConstraint: DepConstraint
-):
-  | Array<[ProjectGraphExternalNode, ProjectGraphProjectNode, DepConstraint]>
-  | undefined {
+): Array<[ProjectGraphExternalNode, ProjectGraphProjectNode, DepConstraint]> {
+  const externalNodes = graph.externalNodes ?? {};
   return externalDependencies
     .filter((dependency) =>
       isConstraintBanningProject(
-        graph.externalNodes[dependency.target],
+        externalNodes[dependency.target],
         depConstraint,
-        graph.externalNodes[dependency.target].data.packageName
+        externalNodes[dependency.target].data.packageName
       )
     )
     .map((dep) => [
-      graph.externalNodes[dep.target],
+      externalNodes[dep.target],
       graph.nodes[dep.source],
       depConstraint,
     ]);
@@ -444,12 +481,11 @@ export function hasBuildExecutor(
   projectGraph: ProjectGraphProjectNode,
   buildTargets = ['build']
 ): boolean {
+  const targets = projectGraph.data.targets;
   return (
-    projectGraph.data.targets &&
+    !!targets &&
     buildTargets.some(
-      (target) =>
-        projectGraph.data.targets[target] &&
-        projectGraph.data.targets[target].executor !== ''
+      (target) => targets[target] && targets[target].executor !== ''
     )
   );
 }
@@ -513,7 +549,9 @@ export function isTerminalRun(): boolean {
 export function groupImports(
   importsToRemap: { member: string; importPath: string }[]
 ): string {
-  const importsToRemapGrouped = importsToRemap.reduce((acc, curr) => {
+  const importsToRemapGrouped = importsToRemap.reduce<
+    { member: string; importPath: string }[]
+  >((acc, curr) => {
     const existing = acc.find(
       (i) => i.importPath === curr.importPath && i.member !== curr.member
     );
@@ -559,10 +597,15 @@ export function getSecondaryEntryPointPath(
   filePath: string,
   projectRoot: string
 ): string | undefined {
+  const rootTsConfig = getRootTsConfigFileName();
+  if (!rootTsConfig) {
+    return undefined;
+  }
+
   const resolvedImportFile = resolveModuleByImport(
     importExpr,
     filePath, // not strictly necessary, but speeds up resolution
-    path.join(workspaceRoot, getRootTsConfigFileName())
+    path.join(workspaceRoot, rootTsConfig)
   );
   if (!resolvedImportFile) {
     return undefined;
@@ -571,7 +614,7 @@ export function getSecondaryEntryPointPath(
   return entryPoint;
 }
 
-function getEntryPoint(file: string, projectRoot: string): string {
+function getEntryPoint(file: string, projectRoot: string): string | undefined {
   const packageEntryPoints = getPackageEntryPoints(projectRoot);
   const fileEntryPoint = packageEntryPoints.find(
     (entry) => entry.file === file
@@ -583,7 +626,9 @@ function getEntryPoint(file: string, projectRoot: string): string {
   let parent = joinPathFragments(file, '../');
   while (parent !== `${projectRoot}/`) {
     const entryPoint = packageEntryPoints.find(
-      (entry) => entry.path === parent
+      (entry) =>
+        `${entry.path}/` === parent &&
+        isEntryPointDirectoryExport(entry.path, entry.file)
     );
     if (entryPoint) {
       return entryPoint.file;
@@ -627,7 +672,7 @@ export function parseExports(
   projectRoot: string,
   entryPaths: Array<{ path: string; file: string }>,
   basePath: string = '.'
-): Array<{ path: string; file: string }> {
+): void {
   if (exports === null) {
     return;
   }

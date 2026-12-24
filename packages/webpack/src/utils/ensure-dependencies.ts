@@ -9,10 +9,10 @@ import { acknowledgeBuildScripts } from '@nx/devkit/internal';
 import { addSwcDependencies } from '@nx/js/internal';
 import {
   reactRefreshVersion,
-  reactRefreshWebpackPluginVersion,
   svgrWebpackVersion,
   swcLoaderVersion,
   tsLibVersion,
+  versions,
 } from './versions';
 
 export type EnsureDependenciesOptions = {
@@ -44,7 +44,7 @@ export function ensureDependencies(
       'core-js-pure': false,
     });
     devDependencies['@pmmmwh/react-refresh-webpack-plugin'] =
-      reactRefreshWebpackPluginVersion;
+      versions(tree).reactRefreshWebpackPluginVersion;
     devDependencies['@svgr/webpack'] = svgrWebpackVersion;
     devDependencies['react-refresh'] = reactRefreshVersion;
   }

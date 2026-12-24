@@ -75,6 +75,9 @@ export class PseudoTerminal {
     this.childProcesses.delete(cp);
     if (this.childProcesses.size === 0) {
       activePseudoTerminals.delete(this);
+      // Defensive: the native reaper closes the pty before the exit reaches
+      // here, so this normally finds it closed already.
+      this.rustPseudoTerminal.shutdown();
       if (this.initialized) {
         this.pseudoIPC.close();
         this.initialized = false;
@@ -93,7 +96,7 @@ export class PseudoTerminal {
     }: {
       cwd?: string;
       execArgv?: string[];
-      jsEnv?: Record<string, string>;
+      jsEnv?: NodeJS.ProcessEnv;
       quiet?: boolean;
       tty?: boolean;
     } = {}
@@ -103,7 +106,7 @@ export class PseudoTerminal {
       this.rustPseudoTerminal.runCommand(
         command,
         cwd,
-        jsEnv,
+        jsEnv as Record<string, string> | undefined,
         execArgv,
         quiet,
         tty
@@ -127,8 +130,8 @@ export class PseudoTerminal {
     }: {
       cwd?: string;
       execArgv?: string[];
-      jsEnv?: Record<string, string>;
-      quiet?: boolean;
+      jsEnv?: NodeJS.ProcessEnv;
+      quiet: boolean;
       commandLabel?: string;
     }
   ) {
@@ -142,7 +145,7 @@ export class PseudoTerminal {
         script,
         this.pseudoIPCPath,
         cwd,
-        jsEnv,
+        jsEnv as Record<string, string> | undefined,
         execArgv,
         quiet,
         commandLabel
@@ -273,23 +276,23 @@ export class PseudoTtyProcessWithSend extends PseudoTtyProcess {
   }
 }
 
-function supportedPtyPlatform() {
+export function supportedPtyPlatform(
+  platform: NodeJS.Platform = process.platform,
+  release: string = os.release(),
+  env: NodeJS.ProcessEnv = process.env
+) {
   if (IS_WASM) {
     return false;
   }
-  if (process.platform !== 'win32') {
+  if (platform !== 'win32') {
     return true;
   }
 
-  // TODO: Re-enable Windows support when it's stable
-  // Currently, there's an issue with control chars.
-  // See: https://github.com/nrwl/nx/issues/22358
-  if (process.env.NX_WINDOWS_PTY_SUPPORT !== 'true') {
+  if (env.NX_WINDOWS_PTY_SUPPORT === 'false') {
     return false;
   }
 
-  let windowsVersion = os.release().split('.');
-  let windowsBuild = windowsVersion[2];
+  const windowsBuild = release.split('.')[2];
 
   if (!windowsBuild) {
     return false;
@@ -298,9 +301,5 @@ function supportedPtyPlatform() {
   // Mininum supported Windows version:
   // https://en.wikipedia.org/wiki/Windows_10,_version_1809
   // https://learn.microsoft.com/en-us/windows/console/createpseudoconsole#requirements
-  if (+windowsBuild < 17763) {
-    return false;
-  } else {
-    return true;
-  }
+  return +windowsBuild >= 17763;
 }

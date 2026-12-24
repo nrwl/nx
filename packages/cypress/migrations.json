@@ -116,6 +116,13 @@
       "implementation": "./dist/src/migrations/update-24-0-0/remove-deprecated-executors",
       "prompt": "./dist/src/migrations/update-24-0-0/finish-inferred-conversion.md",
       "documentation": "./dist/src/migrations/update-24-0-0/remove-deprecated-executors.md"
+    },
+    "update-24-2-0-turn-off-binary-install": {
+      "version": "24.2.0-beta.5",
+      "description": "Turns off the inferred Cypress binary install in `nx.json`; an AI prompt turns it back on when it can match how the workspace installs the binary today.",
+      "implementation": "./dist/src/migrations/update-24-2-0/turn-off-binary-install",
+      "prompt": "./dist/src/migrations/update-24-2-0/turn-on-binary-install-when-safe.md",
+      "documentation": "./dist/src/migrations/update-24-2-0/turn-off-binary-install.md"
     }
   },
   "packageJsonUpdates": {
@@ -212,6 +219,18 @@
       "packages": {
         "cypress": {
           "version": "^15.20.1",
+          "alwaysAddToPackageJson": false
+        }
+      }
+    },
+    "24.2.0-cypress-16.4": {
+      "version": "24.2.0-beta.0",
+      "requires": {
+        "cypress": ">=16.0.0 <16.4.0"
+      },
+      "packages": {
+        "cypress": {
+          "version": "^16.4.0",
           "alwaysAddToPackageJson": false
         }
       }

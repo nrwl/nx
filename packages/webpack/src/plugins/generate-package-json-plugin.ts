@@ -1,4 +1,3 @@
-import * as fs from 'fs';
 import type { Compiler, WebpackPluginInstance } from 'webpack';
 import {
   createPackageJson,
@@ -10,9 +9,10 @@ import {
 import {
   detectPackageManager,
   type ProjectGraph,
-  readJsonFile,
   serializeJson,
 } from '@nx/devkit';
+import { readRuntimeDependencies } from '@nx/js/internal';
+import { resolve } from 'path';
 
 const pluginName = 'GeneratePackageJsonPlugin';
 
@@ -20,7 +20,7 @@ export class GeneratePackageJsonPlugin implements WebpackPluginInstance {
   constructor(
     private readonly options: {
       skipPackageManager?: boolean;
-      tsConfig: string;
+      tsConfig: string | null;
       outputFileName: string;
       root: string;
       projectName: string;
@@ -29,19 +29,6 @@ export class GeneratePackageJsonPlugin implements WebpackPluginInstance {
       runtimeDependencies?: string[];
     }
   ) {}
-
-  private resolveRuntimeDependencies(): Record<string, string> {
-    const runtimeDependencies: Record<string, string> = {};
-    if (this.options.runtimeDependencies) {
-      for (const dep of this.options.runtimeDependencies) {
-        const depPkgJson = require.resolve(`${dep}/package.json`);
-        if (!fs.existsSync(depPkgJson)) continue;
-        const { name, version } = readJsonFile(depPkgJson);
-        runtimeDependencies[name] = version;
-      }
-    }
-    return runtimeDependencies;
-  }
 
   apply(compiler: Compiler): void {
     const { sources } = require('webpack') as typeof import('webpack');
@@ -59,8 +46,10 @@ export class GeneratePackageJsonPlugin implements WebpackPluginInstance {
             this.options.projectGraph
           );
 
-          const importHelpers = !!readTsConfig(this.options.tsConfig).options
-            .importHelpers;
+          const importHelpers =
+            this.options.tsConfig !== null &&
+            !!readTsConfig(resolve(this.options.root, this.options.tsConfig))
+              .options.importHelpers;
           const shouldAddHelperDependency =
             importHelpers &&
             helperDependencies.every(
@@ -74,7 +63,10 @@ export class GeneratePackageJsonPlugin implements WebpackPluginInstance {
               target: HelperDependency.tsc,
             });
           }
-          const runtimeDependencies = this.resolveRuntimeDependencies();
+          const runtimeDependencies = readRuntimeDependencies(
+            this.options.runtimeDependencies ?? [],
+            [__dirname, this.options.root]
+          );
 
           const packageJson = createPackageJson(
             this.options.projectName,

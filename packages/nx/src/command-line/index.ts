@@ -11,7 +11,6 @@ export * from './init/command-object';
 export * from './list/command-object';
 export * from './migrate/command-object';
 export * from './new/command-object';
-export * from './register/command-object';
 export * from './release/command-object';
 export * from './repair/command-object';
 export * from './report/command-object';

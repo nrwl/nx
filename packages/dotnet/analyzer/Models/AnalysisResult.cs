@@ -22,6 +22,20 @@ public record AnalysisResult
     /// discovered by evaluating.
     /// </summary>
     public List<string> EvaluationInputs { get; init; } = new();
+
+    /// <summary>
+    /// Each project's absolute <c>project.assets.json</c> path, and whether the evaluation
+    /// imported restore output. Restoring changes evaluated properties such as
+    /// <c>OutputType</c>, so the plugin treats a cached analysis as stale once a marker's
+    /// existence no longer matches what the evaluation saw.
+    /// </summary>
+    public List<RestoreMarker> RestoreMarkers { get; init; } = new();
+}
+
+public record RestoreMarker
+{
+    public string Path { get; init; } = "";
+    public bool Restored { get; init; }
 }
 
 public record ReferencesInfo

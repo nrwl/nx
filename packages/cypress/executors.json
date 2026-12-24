@@ -1,3 +1,10 @@
 {
-  "executors": {}
+  "executors": {
+    "install-binary": {
+      "implementation": "./dist/src/executors/install-binary/install-binary.impl",
+      "schema": "./dist/src/executors/install-binary/schema.json",
+      "description": "Install the Cypress binary.",
+      "hidden": true
+    }
+  }
 }

@@ -71,12 +71,24 @@ from = "/docs/getting-started/tutorials/react-monorepo-tutorial"
 to = "/docs/getting-started/tutorials/crafting-your-workspace"
 
 [[redirects]]
+from = "/docs/getting-started/tutorials/react-monorepo-tutorial.md"
+to = "/docs/getting-started/tutorials/crafting-your-workspace.md"
+
+[[redirects]]
 from = "/docs/getting-started/tutorials/angular-monorepo-tutorial"
 to = "/docs/getting-started/tutorials/crafting-your-workspace"
 
 [[redirects]]
+from = "/docs/getting-started/tutorials/angular-monorepo-tutorial.md"
+to = "/docs/getting-started/tutorials/crafting-your-workspace.md"
+
+[[redirects]]
 from = "/docs/getting-started/tutorials/typescript-packages-tutorial"
 to = "/docs/getting-started/tutorials/crafting-your-workspace"
+
+[[redirects]]
+from = "/docs/getting-started/tutorials/typescript-packages-tutorial.md"
+to = "/docs/getting-started/tutorials/crafting-your-workspace.md"
 
 # DOC-452: Learn Nx URLs redirect to Tutorials (in case any were indexed)
 [[redirects]]
@@ -97,6 +109,11 @@ to = "/docs/guides/nx-cloud/bring-your-own-compute"
 [[redirects]]
 from = "/docs/guides/nx-cloud/source-control-integration/github"
 to = "/docs/kb/github-integration"
+
+# DOC-802: .nx/ci-config.yaml deprecated, migration guide replaced
+[[redirects]]
+from = "/docs/kb/migrate-to-ci-config"
+to = "/docs/kb/migrate-from-ci-config"
 
 # DOC-549: decisions overview renamed to monorepo-vs-polyrepo
 [[redirects]]
@@ -679,7 +696,7 @@ to = "/docs/kb/create-config"
 
 [[redirects]]
 from = "/docs/technologies/angular/angular-rspack/create-server"
-to = "/docs/kb/create-server"
+to = "/docs/technologies/angular/angular-rspack/introduction"
 
 [[redirects]]
 from = "/docs/technologies/angular/angular-rspack/guides/getting-started"
@@ -839,7 +856,7 @@ to = "/docs/kb/deploying-node-projects"
 
 [[redirects]]
 from = "/docs/technologies/node/guides/node-aws-lambda"
-to = "/docs/kb/node-aws-lambda"
+to = "/docs/kb/bundling-node-projects"
 
 [[redirects]]
 from = "/docs/technologies/node/guides/node-server-fly-io"
@@ -847,7 +864,7 @@ to = "/docs/kb/node-server-fly-io"
 
 [[redirects]]
 from = "/docs/technologies/node/guides/node-serverless-functions-netlify"
-to = "/docs/kb/node-serverless-functions-netlify"
+to = "/docs/kb/bundling-node-projects"
 
 [[redirects]]
 from = "/docs/technologies/node/guides/wait-for-tasks"
@@ -956,6 +973,30 @@ to = "/docs/kb/migrate-from-nx-module-federation"
 [[redirects]]
 from = "/docs/kb/faster-builds-with-module-federation"
 to = "/docs/technologies/module-federation/introduction"
+
+[[redirects]]
+from = "/docs/kb/create-server"
+to = "/docs/technologies/angular/angular-rspack/introduction"
+
+[[redirects]]
+from = "/docs/kb/create-server.md"
+to = "/docs/technologies/angular/angular-rspack/introduction.md"
+
+[[redirects]]
+from = "/docs/kb/node-aws-lambda"
+to = "/docs/kb/bundling-node-projects"
+
+[[redirects]]
+from = "/docs/kb/node-aws-lambda.md"
+to = "/docs/kb/bundling-node-projects.md"
+
+[[redirects]]
+from = "/docs/kb/node-serverless-functions-netlify"
+to = "/docs/kb/bundling-node-projects"
+
+[[redirects]]
+from = "/docs/kb/node-serverless-functions-netlify.md"
+to = "/docs/kb/bundling-node-projects.md"
 
 [[redirects]]
 from = "/docs/kb/overview-react"
@@ -1288,6 +1329,10 @@ from = "/docs/features/ci-features/npm-read-through-cache"
 to = "/docs/kb/npm-read-through-cache"
 
 [[redirects]]
+from = "/docs/kb/npm-proxy-cache-setup-for-nx-agents"
+to = "/docs/kb/npm-read-through-cache"
+
+[[redirects]]
 from = "/docs/guides/nx-cloud/optimize-your-ttg"
 to = "/docs/kb/optimize-your-ttg"
 
@@ -1396,6 +1441,19 @@ to = "/docs/enterprise/single-tenant/overview"
 [[redirects]]
 from = "/docs/platform-features/enterprise/conformance-reference"
 to = "/docs/reference/conformance/overview"
+
+# Conformance and owners left Enterprise when they became free (Nx 24.1).
+[[redirects]]
+from = "/docs/enterprise/conformance"
+to = "/docs/features/conformance"
+
+[[redirects]]
+from = "/docs/enterprise/owners"
+to = "/docs/features/owners"
+
+[[redirects]]
+from = "/docs/core-features/enterprise/conformance-reference"
+to = "/docs/core-features/code-organization/conformance"
 
 [[redirects]]
 from = "/docs/kb/setup-ci"

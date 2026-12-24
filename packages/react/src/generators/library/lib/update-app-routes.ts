@@ -17,8 +17,9 @@ import {
 import { maybeJs } from '../../../utils/maybe-js';
 import { reactRouterDomVersion } from '../../../utils/versions';
 import { ensureTypescript } from '@nx/js/internal';
+import type { TypescriptAst } from '@nx/devkit/internal';
 
-let tsModule: typeof import('typescript');
+let tsModule: TypescriptAst;
 
 export function updateAppRoutes(host: Tree, options: NormalizedSchema) {
   if (!options.appMain || !options.appSourceRoot) {
@@ -96,14 +97,13 @@ function readComponent(
   host: Tree,
   path: string
 ): { content: string; source: ts.SourceFile } {
-  if (!host.exists(path)) {
+  const content = host.read(path, 'utf-8');
+  if (content === null) {
     throw new Error(`Cannot find ${path}`);
   }
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
-
-  const content = host.read(path, 'utf-8');
 
   const source = tsModule.createSourceFile(
     path,

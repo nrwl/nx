@@ -1,17 +1,12 @@
 import {
-  addDependenciesToPackageJson,
-  ensurePackage,
   formatFiles,
-  GeneratorCallback,
   getProjects,
   joinPathFragments,
   ProjectConfiguration,
-  runTasksInSerial,
   Tree,
   visitNotIgnoredFiles,
 } from '@nx/devkit';
 import { basename, join } from 'path';
-import { nxVersion } from '../../utils/versions';
 import { assertSupportedVueVersion } from '../../utils/assert-supported-vue-version';
 import { createComponentStories } from './lib/component-story';
 import picomatch = require('picomatch');
@@ -28,11 +23,14 @@ export async function createAllStories(
   tree: Tree,
   projectName: string,
   interactionTests: boolean,
-  js: boolean,
+  js: boolean | undefined,
   projectConfiguration: ProjectConfiguration,
   ignorePaths?: string[]
 ) {
   const { sourceRoot } = projectConfiguration;
+  if (!sourceRoot) {
+    throw new Error(`Project "${projectName}" has no sourceRoot`);
+  }
   let componentPaths: string[] = [];
   const pathsToCheck = [
     joinPathFragments(sourceRoot, 'app'), // Default component folder for apps
@@ -82,6 +80,9 @@ export async function storiesGenerator(
 
   const projects = getProjects(host);
   const projectConfiguration = projects.get(schema.project);
+  if (!projectConfiguration) {
+    throw new Error(`Cannot find project "${schema.project}"`);
+  }
   schema.interactionTests = schema.interactionTests ?? true;
   await createAllStories(
     host,

@@ -4,10 +4,10 @@
   "private": true,
   "scripts": {},
   "dependencies": {
-    "@angular/common": "~22.0.0",
-    "@angular/core": "~22.0.0",
-    "@angular/platform-browser": "~22.0.0",
-    "@angular/router": "~22.0.0",
+    "@angular/common": "~22.3.0",
+    "@angular/core": "~22.3.0",
+    "@angular/platform-browser": "~22.3.0",
+    "@angular/router": "~22.3.0",
     "@module-federation/enhanced": "^2.3.3",
     "rxjs": "^7.8.0",
     "zone.js": "~0.16.2"

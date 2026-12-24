@@ -6,15 +6,15 @@ import {
   type Tree,
 } from '@nx/devkit';
 import { nxVersion } from '../../utils/versions';
-import { getInstalledAngularVersionInfo, versions } from './version-utils';
+import { versions } from './version-utils';
 
 export type AddJestOptions = {
   name: string;
   projectRoot: string;
-  skipPackageJson: boolean;
-  strict: boolean;
+  skipPackageJson?: boolean;
+  strict?: boolean;
   runtimeTsconfigFileName: 'tsconfig.app.json' | 'tsconfig.lib.json';
-  zoneless: boolean;
+  zoneless?: boolean;
 };
 
 export async function addJest(
@@ -26,12 +26,6 @@ export async function addJest(
     const devDependencies: Record<string, string> = {
       'jest-preset-angular': pkgVersions.jestPresetAngularVersion,
     };
-    const { major: angularMajorVersion } = getInstalledAngularVersionInfo(tree);
-
-    if (angularMajorVersion < 21) {
-      // force jest v29.7.0
-      devDependencies.jest = '^29.7.0';
-    }
 
     addDependenciesToPackageJson(
       tree,
@@ -91,14 +85,14 @@ const strictTestEnvOptions = `{
   errorOnUnknownProperties: true
 }`;
 
-function getZonelessSetupFile(strict: boolean): string {
+function getZonelessSetupFile(strict: boolean | undefined): string {
   return `import { setupZonelessTestEnv } from 'jest-preset-angular/setup-env/zoneless';
 
 setupZonelessTestEnv(${strict ? strictTestEnvOptions : ''});
 `;
 }
 
-function getZoneSetupFile(strict: boolean): string {
+function getZoneSetupFile(strict: boolean | undefined): string {
   return `import { setupZoneTestEnv } from 'jest-preset-angular/setup-env/zone';
 
 setupZoneTestEnv(${strict ? strictTestEnvOptions : ''});

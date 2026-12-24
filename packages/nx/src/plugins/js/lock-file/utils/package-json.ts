@@ -5,7 +5,9 @@ import { readJsonFile } from '../../../../utils/fileutils';
 /**
  * Get version of hoisted package if available
  */
-export function getHoistedPackageVersion(packageName: string): string {
+export function getHoistedPackageVersion(
+  packageName: string
+): string | undefined {
   const fullPath = `${workspaceRoot}/node_modules/${packageName}/package.json`;
 
   try {
@@ -14,6 +16,13 @@ export function getHoistedPackageVersion(packageName: string): string {
     return;
   }
 }
+
+export const yarnRootDependencyFields = [
+  'dependencies',
+  'devDependencies',
+  'peerDependencies',
+  'optionalDependencies',
+] as const;
 
 export type NormalizedPackageJson = Pick<
   PackageJson,
@@ -29,6 +38,7 @@ export type NormalizedPackageJson = Pick<
   | 'resolutions'
   | 'overrides'
   | 'pnpm'
+  | 'trustedDependencies'
 >;
 
 /**
@@ -50,6 +60,7 @@ export function normalizePackageJson(
     resolutions,
     overrides,
     pnpm,
+    trustedDependencies,
   } = packageJson;
 
   return {
@@ -65,5 +76,6 @@ export function normalizePackageJson(
     resolutions,
     overrides,
     pnpm,
+    trustedDependencies,
   };
 }

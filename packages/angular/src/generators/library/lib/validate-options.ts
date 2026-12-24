@@ -1,9 +1,7 @@
-import type { Tree } from '@nx/devkit';
 import { UnitTestRunner } from '../../../utils/test-runners';
-import { getInstalledAngularVersionInfo } from '../../utils/version-utils';
 import type { Schema } from '../schema';
 
-export function validateOptions(tree: Tree, options: Schema): void {
+export function validateOptions(options: Schema): void {
   if (!options.routing && options.lazy) {
     throw new Error(`To use "--lazy" option, "--routing" must also be set.`);
   }
@@ -15,16 +13,6 @@ export function validateOptions(tree: Tree, options: Schema): void {
   }
 
   if (options.unitTestRunner === UnitTestRunner.VitestAngular) {
-    const { major: angularMajorVersion, version: angularVersion } =
-      getInstalledAngularVersionInfo(tree);
-
-    if (angularMajorVersion < 21) {
-      throw new Error(
-        `The "vitest-angular" unit test runner requires Angular v21 or higher. ` +
-          `Detected Angular v${angularVersion}. Use "vitest-analog" or "jest" instead.`
-      );
-    }
-
     if (!options.buildable && !options.publishable) {
       throw new Error(
         `The "vitest-angular" unit test runner requires the library to be buildable or publishable. ` +

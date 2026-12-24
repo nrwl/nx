@@ -12,15 +12,11 @@ import type {
   getEventDimensions as GetEventDimensionsType,
   EventDimensions,
 } from '../native';
-import {
-  getPackageManagerVersion,
-  detectPackageManager,
-} from '../utils/package-manager';
-import { parse } from 'semver';
+import parse = require('semver/functions/parse');
 import * as os from 'os';
 import { createHash } from 'crypto';
-import { getCurrentMachineId } from '../utils/machine-id-cache';
 import { isCI } from '../utils/is-ci';
+import { analyticsInputs } from './analytics-inputs';
 import { generateWorkspaceId } from '../utils/workspace-id';
 import { getDbConnection } from '../utils/db-connection';
 
@@ -31,7 +27,7 @@ let flushTelemetry: typeof FlushTelemetryType;
 let trackEventNative: typeof TrackEventType;
 let trackPageViewNative: typeof TrackPageViewType;
 
-let getEventDimensions: typeof GetEventDimensionsType;
+let getEventDimensions: typeof GetEventDimensionsType | undefined;
 
 if (!IS_WASM) {
   const nativeModule = require('../native');
@@ -77,17 +73,29 @@ export async function startAnalytics() {
       return;
     }
 
-    const workspaceId = generateWorkspaceId(workspaceRoot, nxJson);
-    if (!workspaceId) {
+    const rawWorkspaceId = generateWorkspaceId(workspaceRoot, nxJson);
+    if (!rawWorkspaceId) {
       // Not a git repo — no telemetry
       return;
     }
+    const inputs = await analyticsInputs();
+    if (!inputs) {
+      return;
+    }
     const isNxCloud = !!(nxJson?.nxCloudId ?? nxJson?.nxCloudAccessToken);
+    // The Nx Cloud id or access token is a credential; the repo key is
+    // already a digest.
+    const workspaceId = isNxCloud
+      ? createHash('sha256').update(rawWorkspaceId).digest('hex')
+      : rawWorkspaceId;
     // A CI fleet is not a user: shared images bake in /etc/machine-id, so a
     // uid would collapse whole fleets into one GA "user" (and trip per-user
     // collection caps). GA falls back to cid = workspace for CI traffic.
-    const userId = isCI() ? undefined : await getTelemetryUserId(workspaceId);
-    const packageManagerInfo = getPackageManagerInfo();
+    const userId =
+      inputs.machineId === undefined
+        ? undefined
+        : getTelemetryUserId(inputs.machineId, workspaceId);
+    const packageManagerInfo = inputs.packageManager;
 
     const nodeVersion = parse(process.version);
     const nodeVersionString = nodeVersion
@@ -112,7 +120,11 @@ export async function startAnalytics() {
 
     if (sessionId) {
       // Plugin worker path — reuse session ID from parent, no DB needed
-      initializeTelemetryWithSessionId(sessionId, ...commonArgs);
+      initializeTelemetryWithSessionId(
+        sessionId,
+        ...commonArgs,
+        PERF_SPAN_SAMPLE_RATE
+      );
     } else {
       // CLI/daemon path — get session from DB, set env var for children
       const dbConnection = getDbConnection();
@@ -140,6 +152,9 @@ export async function startAnalytics() {
 }
 
 export function reportNxAddCommand(packageName: string, version: string) {
+  if (!customDimensions) {
+    return;
+  }
   reportCommandRunEvent('add', {
     [customDimensions.packageName]: packageName,
     [customDimensions.packageVersion]: version,
@@ -147,6 +162,9 @@ export function reportNxAddCommand(packageName: string, version: string) {
 }
 
 export function reportNxGenerateCommand(generator: string) {
+  if (!customDimensions) {
+    return;
+  }
   reportCommandRunEvent('generate', {
     [customDimensions.generatorName]: generator,
   });
@@ -208,10 +226,7 @@ export function argsToQueryString(args: Record<string, any>): string {
   return params.toString();
 }
 
-function trackEvent(
-  eventName: string,
-  parameters?: Record<string, string | number | boolean>
-) {
+function trackEvent(eventName: string, parameters?: EventParameters) {
   if (_telemetryInitialized) {
     // Convert parameters to string map for Rust
     const stringParams: Record<string, string> = {};
@@ -264,24 +279,17 @@ export function flushAnalytics() {
     } catch (error) {
       // Failure to report analytics shouldn't crash the CLI
       if (process.env.NX_VERBOSE_LOGGING === 'true') {
-        console.log(`Failed to flush telemetry: ${error.message}`);
+        console.log(
+          `Failed to flush telemetry: ${error instanceof Error ? error.message : error}`
+        );
       }
     }
   }
 }
 
-function getPackageManagerInfo() {
-  const pm = detectPackageManager();
-  return {
-    name: pm,
-    version: getPackageManagerVersion(pm),
-  };
-}
-
 // Mix workspace id in: shared Docker images (Gitpod, Cypress, etc.) bake
 // in /etc/machine-id, so machine-id alone collapses many users into one.
-async function getTelemetryUserId(workspaceId: string): Promise<string> {
-  const machineId = await getCurrentMachineId();
+function getTelemetryUserId(machineId: string, workspaceId: string): string {
   return createHash('sha256')
     .update(`${machineId}|${workspaceId}`)
     .digest('hex');

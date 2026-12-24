@@ -14,6 +14,7 @@ Using a custom base image for Workers is a feature of Nx Enterprise plan for Nx 
 
 Images need to have a base setup in order to run properly with Workers. There are two ways to go about setting up your base image.
 It's recommended to extend our base image. If you cannot extend our image, manually configure your image with the required steps.
+To see what the base images already contain, see [Nx Cloud CI images](/docs/kb/nx-cloud-ci-images).
 
 {% tabs %}
 {% tabitem label="Extend image (recommended)" %}
@@ -48,8 +49,8 @@ RUN chown -R 10000:10001 /home/workflows
 ENV PATH=$PATH:/home/workflows/.npm-global/bin
 
 # Docker
-COPY --from=docker:24.0.2 /usr/local/bin /usr/local/bin
-COPY --from=docker:24.0.2 /usr/local/libexec /usr/local/libexec
+COPY --from=docker:28.3.1 /usr/local/bin /usr/local/bin
+COPY --from=docker:28.3.1 /usr/local/libexec /usr/local/libexec
 
 USER workflows
 
@@ -67,4 +68,4 @@ ENTRYPOINT [ "/home/workflows/executor-binary/nx-cloud-workflow-executor" ]
    - If your image must remain behind a private registry, please contact your DPE to discuss potential solutions.
 2. `USER`, `WORKDIR` and `ENTRYPOINT` are not overridden
    - If manually setting they are correctly configured as outlined in the _Manual_ step above.
-3. Image is used in a [custom launch template](/docs/kb/launch-templates#launchtemplatestemplatenameimage) via its fully qualified path
+3. Image is used in a [custom launch template](/docs/kb/launch-templates#launch-templatestemplate-nameimage) via its fully qualified path

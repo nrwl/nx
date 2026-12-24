@@ -10,9 +10,11 @@ import {
   writeJson,
 } from '@nx/devkit';
 import {
-  addPnpmDeployOutputCacheInputs,
+  addDeployOutputCacheInputs,
+  BUN_INSTALL_SETTINGS_INPUTS,
   PNPM_INSTALL_SETTINGS_INPUTS,
   TS_SOLUTION_SETUP_TSCONFIG_INPUT,
+  type DeployOutputSettingsInput,
   type MatchedTargetRef,
 } from '@nx/js/internal';
 import { addTscAppBuildPlugin } from './add-tsc-build-plugin';
@@ -26,9 +28,11 @@ import {
 export function addProject(
   tree: Tree,
   options: NormalizedSchema,
-  frameworkDependencies: Record<string, string>
+  frameworkDependencies: Record<string, string> | undefined
 ) {
-  const project: ProjectConfiguration = {
+  const project: ProjectConfiguration & {
+    targets: Record<string, TargetConfiguration>;
+  } = {
     root: options.appProjectRoot,
     sourceRoot: joinPathFragments(options.appProjectRoot, 'src'),
     projectType: 'application',
@@ -36,19 +40,28 @@ export function addProject(
     tags: options.parsedTags,
   };
 
-  // The generated build target emits the pruned pnpm deploy output when
-  // generatePackageJson is on; the install settings it carries are hashed by
-  // no default input (see PNPM_INSTALL_SETTINGS_INPUTS).
-  const pnpmDeployInputs = tree.exists('pnpm-lock.yaml')
+  // The generated build target emits the pruned deploy output when
+  // generatePackageJson is on; the pnpm or Bun install settings it carries are
+  // hashed by no default input (see PNPM_INSTALL_SETTINGS_INPUTS and
+  // BUN_INSTALL_SETTINGS_INPUTS). The binary bun.lockb gets the Bun inputs too:
+  // the output carries the trust list once the workspace switches to bun.lock.
+  const deployInputs: readonly DeployOutputSettingsInput[] = tree.exists(
+    'pnpm-lock.yaml'
+  )
     ? PNPM_INSTALL_SETTINGS_INPUTS
-    : [];
+    : tree.exists('bun.lock') || tree.exists('bun.lockb')
+      ? BUN_INSTALL_SETTINGS_INPUTS
+      : [];
   if (options.bundler === 'esbuild') {
     addBuildTargetDefaults(tree, '@nx/esbuild:esbuild', 'build', [
       TS_SOLUTION_SETUP_TSCONFIG_INPUT,
-      ...pnpmDeployInputs,
+      // A dependency consumed as built is read from its build's outputs.
+      { dependentTasksOutputFiles: '**/*', transitive: true },
+      ...deployInputs,
     ]);
-    project.targets.build = getEsBuildConfig(tree, project, options);
-    ensurePnpmDeployInputs(tree, options, project.targets.build);
+    const buildTarget = getEsBuildConfig(tree, project, options);
+    project.targets.build = buildTarget;
+    ensureDeployInputs(tree, options, buildTarget, deployInputs);
   } else if (options.bundler === 'tsc') {
     options.buildTargetName = addTscAppBuildPlugin(
       tree,
@@ -106,18 +119,19 @@ export function addProject(
 }
 
 /**
- * Guarantees the pnpm deploy-settings inputs reach the generated build target
- * even when `addBuildTargetDefaults` skipped writing them because an
+ * Guarantees the deploy-settings inputs reach the generated build target even
+ * when `addBuildTargetDefaults` skipped writing them because an
  * executor-keyed `targetDefaults` entry already existed. Resolution and
  * placement follow nx's own targetDefaults matching (see
- * `addPnpmDeployOutputCacheInputs`).
+ * `addDeployOutputCacheInputs`).
  */
-function ensurePnpmDeployInputs(
+function ensureDeployInputs(
   tree: Tree,
   options: NormalizedSchema,
-  buildTarget: TargetConfiguration
+  buildTarget: TargetConfiguration & { executor: string },
+  deployInputs: readonly DeployOutputSettingsInput[]
 ): void {
-  if (!tree.exists('pnpm-lock.yaml')) {
+  if (deployInputs.length === 0) {
     return;
   }
   const nxJson = readNxJson(tree);
@@ -132,12 +146,13 @@ function ensurePnpmDeployInputs(
     matcherExecutor: buildTarget.executor,
     target: buildTarget,
   };
-  const changed = addPnpmDeployOutputCacheInputs(
+  const changed = addDeployOutputCacheInputs(
     ref,
     nxJson?.targetDefaults,
-    buildTarget.executor
+    buildTarget.executor,
+    deployInputs
   );
-  if (changed === 'defaults') {
+  if (changed === 'defaults' && nxJson) {
     updateNxJson(tree, nxJson);
   }
 }

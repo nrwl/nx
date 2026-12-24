@@ -3,8 +3,14 @@
  * https://github.com/unjs/changelogen
  */
 import { relative } from 'node:path';
-import { coerce as semverCoerce, gte as semverGte } from 'semver';
+import {
+  coerce as semverCoerce,
+  gte as semverGte,
+  prerelease as semverPrerelease,
+} from 'semver';
 import { interpolateReleaseConfig } from './interpolate-release-config';
+import { assertValidGitRevision } from '../../../utils/git-revision';
+import { redactUrlCredentials } from '../../../utils/redact-url-credentials';
 import { workspaceRoot } from '../../../utils/workspace-root';
 import { execCommand } from './exec-command';
 import type { CheckAllBranchesWhen, RepoGitTags } from './repository-git-tags';
@@ -20,6 +26,8 @@ export interface RawGitCommit {
   body: string;
   shortHash: string;
   author: GitCommitAuthor;
+  /** Git's --name-status output, free of commit-author text. */
+  nameStatus?: string;
 }
 
 export interface Reference {
@@ -50,7 +58,7 @@ export interface GetLatestGitTagForPatternOptions {
   strictPreid: boolean;
 }
 
-function escapeRegExp(string) {
+function escapeRegExp(string: string) {
   return string.replace(/[/\-\\^$*+?.()|[\]{}]/g, '\\$&');
 }
 
@@ -111,7 +119,11 @@ export function extractTagAndVersion(
 ): GitTagAndVersion {
   const { requireSemver } = options;
 
-  const [latestMatchingTag, ...rest] = tag.match(tagRegexp);
+  const match = tag.match(tagRegexp);
+  if (!match) {
+    throw new Error(`Tag "${tag}" does not match pattern "${tagRegexp}"`);
+  }
+  const [latestMatchingTag, ...rest] = match;
   let version = requireSemver
     ? rest.filter((r) => {
         return r.match(SEMVER_REGEX);
@@ -170,10 +182,8 @@ export async function getLatestGitTagForPattern(
     const matchingTags = tags.filter((tag) => {
       if (requireSemver) {
         // Match against Semver Regex when using semverVersioning to ensure only valid semver tags are matched
-        return (
-          !!tag.match(tagRegexp) &&
-          tag.match(tagRegexp).some((r) => r.match(SEMVER_REGEX))
-        );
+        const match = tag.match(tagRegexp);
+        return !!match && match.some((r) => r.match(SEMVER_REGEX));
       } else {
         return !!tag.match(tagRegexp);
       }
@@ -203,7 +213,10 @@ export async function getLatestGitTagForPattern(
         if (!match) return false;
 
         const version = match.find((part) => part.match(SEMVER_REGEX));
-        return version && version.includes(`-${preid}.`);
+        return (
+          version &&
+          semverPrerelease(version)?.join('.').startsWith(`${preid}.`)
+        );
       });
 
       // If both preid and stable tags exist, compare them to determine which is truly "latest"
@@ -264,6 +277,11 @@ export async function getGitDiff(
   from: string | undefined,
   to = 'HEAD'
 ): Promise<RawGitCommit[]> {
+  if (from) {
+    assertValidGitRevision(from);
+  }
+  assertValidGitRevision(to);
+
   let range = '';
   if (!from || from === to) {
     range = to;
@@ -271,15 +289,15 @@ export async function getGitDiff(
     range = `${from}..${to}`;
   }
 
-  // Use unique enough separators that we can be relatively certain will not occur within the commit message itself
-  const commitMetadataSeparator = '§§§';
-  const commitsSeparator = '|@-------@|';
+  // Git rejects NUL in commit messages, so commit text cannot forge a field boundary.
+  // Each commit prints a fixed number of fields; --name-status lands in the last one.
+  const fieldsPerCommit = 6;
   // https://git-scm.com/docs/pretty-formats
   const args = [
     '--no-pager',
     'log',
     range,
-    `--pretty="${commitsSeparator}%n%s${commitMetadataSeparator}%h${commitMetadataSeparator}%an${commitMetadataSeparator}%ae%n%b"`,
+    `--pretty="%x00%s%x00%h%x00%an%x00%ae%x00%b"%x00`,
     '--name-status',
   ];
   // Support cases where the nx workspace root is located at a nested path within the git repo
@@ -290,30 +308,32 @@ export async function getGitDiff(
 
   const r = await execCommand('git', args);
 
-  return r
-    .split(`${commitsSeparator}\n`)
-    .splice(1)
-    .map((line) => {
-      const [firstLine, ..._body] = line.split('\n');
-      const [message, shortHash, authorName, authorEmail] = firstLine.split(
-        commitMetadataSeparator
-      );
-      const r: RawGitCommit = {
-        message,
-        shortHash,
-        author: { name: authorName, email: authorEmail },
-        body: _body.join('\n'),
-      };
-      return r;
+  const fields = r.split('\0').slice(1);
+  const commits: RawGitCommit[] = [];
+  for (let i = 0; i + fieldsPerCommit <= fields.length; i += fieldsPerCommit) {
+    const [message, shortHash, authorName, authorEmail, body, nameStatus] =
+      fields.slice(i, i + fieldsPerCommit);
+    commits.push({
+      message,
+      shortHash,
+      author: { name: authorName, email: authorEmail },
+      body: body + nameStatus,
+      nameStatus,
     });
+  }
+  return commits;
 }
 
-async function getChangedTrackedFiles(cwd: string): Promise<Set<string>> {
-  const result = await execCommand('git', ['status', '--porcelain'], {
-    cwd,
-  });
-  const lines = result.split('\n').filter((l) => l.trim().length > 0);
-  return new Set(lines.map((l) => l.substring(3)));
+async function getUnstagedDeletions(
+  files: string[],
+  cwd: string
+): Promise<string[]> {
+  const result = await execCommand(
+    'git',
+    ['ls-files', '--deleted', '-z', '--', ...files],
+    { cwd }
+  );
+  return result.split('\0').filter(Boolean);
 }
 
 export async function gitAdd({
@@ -330,7 +350,7 @@ export async function gitAdd({
   verbose?: boolean;
   cwd?: string;
   logFn?: (...messages: string[]) => void;
-}): Promise<string> {
+}): Promise<string | undefined> {
   logFn = logFn || console.log;
   // Default to running git add related commands from the workspace root
   cwd = cwd || workspaceRoot;
@@ -346,17 +366,20 @@ export async function gitAdd({
     }
   }
 
-  if (deletedFiles?.length > 0) {
-    const changedTrackedFiles = await getChangedTrackedFiles(cwd);
-    for (const f of deletedFiles ?? []) {
-      const isFileIgnored = await isIgnored(f, cwd);
-      if (isFileIgnored) {
-        ignoredFiles.push(f);
-        // git add will fail if trying to add an untracked file that doesn't exist
-      } else if (changedTrackedFiles.has(f) || dryRun) {
-        filesToAdd.push(f);
-      }
+  const deletedFilesToCheck: string[] = [];
+  for (const f of deletedFiles ?? []) {
+    const isFileIgnored = await isIgnored(f, cwd);
+    if (isFileIgnored) {
+      ignoredFiles.push(f);
+    } else {
+      deletedFilesToCheck.push(f);
     }
+  }
+  if (dryRun) {
+    filesToAdd.push(...deletedFilesToCheck);
+  } else if (deletedFilesToCheck.length > 0) {
+    // git add fails on a missing path the index no longer tracks
+    filesToAdd.push(...(await getUnstagedDeletions(deletedFilesToCheck, cwd)));
   }
 
   if (verbose && ignoredFiles.length) {
@@ -412,7 +435,7 @@ export async function gitCommit({
   dryRun?: boolean;
   verbose?: boolean;
   logFn?: (message: string) => void;
-}): Promise<string> {
+}): Promise<string | undefined> {
   logFn = logFn || console.log;
 
   const commandArgs = ['commit'];
@@ -470,7 +493,7 @@ export async function gitTag({
   dryRun?: boolean;
   verbose?: boolean;
   logFn?: (message: string) => void;
-}): Promise<string> {
+}): Promise<string | undefined> {
   logFn = logFn || console.log;
 
   const commandArgs = [
@@ -543,7 +566,7 @@ export async function gitPush({
         ? `Would push the current branch to the remote with the following command, but --dry-run was set:`
         : `Pushing the current branch to the remote with the following command:`
     );
-    console.log(`git ${commandArgs.join(' ')}`);
+    console.log(redactUrlCredentials(`git ${commandArgs.join(' ')}`));
   }
 
   if (dryRun) {
@@ -553,12 +576,14 @@ export async function gitPush({
   try {
     await execCommand('git', commandArgs);
   } catch (err) {
-    throw new Error(`Unexpected git push error: ${err}`);
+    throw new Error(redactUrlCredentials(`Unexpected git push error: ${err}`));
   }
 }
 
 export function parseCommits(commits: RawGitCommit[]): GitCommit[] {
-  return commits.map((commit) => parseGitCommit(commit)).filter(Boolean);
+  return commits
+    .map((commit) => parseGitCommit(commit))
+    .filter((commit): commit is GitCommit => commit !== null);
 }
 
 export function parseConventionalCommitsMessage(message: string): {
@@ -578,10 +603,10 @@ export function parseConventionalCommitsMessage(message: string): {
   }
 
   return {
-    type: match.groups.type || '',
-    scope: match.groups.scope || '',
-    description: match.groups.description || '',
-    breaking: Boolean(match.groups.breaking),
+    type: match.groups?.type || '',
+    scope: match.groups?.scope || '',
+    description: match.groups?.description || '',
+    breaking: Boolean(match.groups?.breaking),
   };
 }
 
@@ -625,20 +650,40 @@ export function extractReferencesFromCommit(commit: RawGitCommit): Reference[] {
 function getAllAuthorsForCommit(commit: RawGitCommit): GitCommitAuthor[] {
   const authors: GitCommitAuthor[] = [commit.author];
   // Additional authors can be specified in the commit body (depending on the VCS provider)
-  for (const match of commit.body.matchAll(CoAuthoredByRegex)) {
-    authors.push({
-      name: (match.groups.name || '').trim(),
-      email: (match.groups.email || '').trim(),
-    });
+  for (const line of commit.body.split(LineTerminatorRE)) {
+    const coAuthor = parseCoAuthoredByLine(line);
+    if (coAuthor) {
+      authors.push(coAuthor);
+    }
   }
   return authors;
+}
+
+// Parsed with string scans rather than a regex to stay linear on long lines.
+function parseCoAuthoredByLine(line: string): GitCommitAuthor | null {
+  const prefix = CoAuthoredByRE.exec(line);
+  if (!prefix) {
+    return null;
+  }
+  const value = line.slice(prefix.index + prefix[0].length);
+  const emailEnd = value.lastIndexOf('>');
+  const emailStart = emailEnd < 2 ? -1 : value.lastIndexOf('<', emailEnd - 2);
+  if (emailStart < 1) {
+    return null;
+  }
+  return {
+    name: value.slice(0, emailStart).trim(),
+    email: value.slice(emailStart + 1, emailEnd).trim(),
+  };
 }
 
 // https://www.conventionalcommits.org/en/v1.0.0/
 // https://regex101.com/r/FSfNvA/1
 const ConventionalCommitRegex =
   /^(?<type>[^\s():!]+)(?:\s*\((?<scope>.+)\))?(?<breaking>!)?: (?<description>.+)$/u;
-const CoAuthoredByRegex = /co-authored-by:\s*(?<name>.+)(<(?<email>.+)>)/gim;
+const BreakingChangeTokenRE = /BREAKING[ -]CHANGE:/;
+const CoAuthoredByRE = /co-authored-by:/i;
+const LineTerminatorRE = /\r\n|[\n\r\u2028\u2029]/;
 // GitHub style PR references
 const PullRequestRE = /\([ a-z]*(#\d+)\s*\)/gm;
 // GitLab style merge request references
@@ -668,7 +713,7 @@ export function parseGitCommit(commit: RawGitCommit): GitCommit | null {
 
   const scope = parsedMessage.scope;
   const isBreaking =
-    parsedMessage.breaking || commit.body.includes('BREAKING CHANGE:');
+    parsedMessage.breaking || BreakingChangeTokenRE.test(commit.body);
   let description = parsedMessage.description;
 
   // Extract issue and PR references from the commit
@@ -679,10 +724,10 @@ export function parseGitCommit(commit: RawGitCommit): GitCommit | null {
 
   let type = parsedMessage.type;
   // Extract any reverted hashes, if applicable
-  const revertedHashes = [];
+  const revertedHashes: string[] = [];
   const matchedHashes = commit.body.matchAll(RevertHashRE);
   for (const matchedHash of matchedHashes) {
-    revertedHashes.push(matchedHash.groups.hash);
+    revertedHashes.push(matchedHash[1]);
   }
   if (revertedHashes.length) {
     type = 'revert';
@@ -692,9 +737,8 @@ export function parseGitCommit(commit: RawGitCommit): GitCommit | null {
   // Find all authors
   const authors = getAllAuthorsForCommit(commit);
 
-  // Extract file changes from commit body
   const affectedFiles = Array.from(
-    commit.body.matchAll(ChangedFileRegex)
+    (commit.nameStatus ?? '').matchAll(ChangedFileRegex)
   ).reduce(
     (prev, [, , file1, file2]: RegExpExecArray) =>
       // file2 only exists for some change types, such as renames
@@ -716,8 +760,9 @@ export function parseGitCommit(commit: RawGitCommit): GitCommit | null {
 }
 
 export async function getCommitHash(ref: string) {
+  assertValidGitRevision(ref);
   try {
-    return (await execCommand('git', ['rev-parse', ref])).trim();
+    return (await execCommand('git', ['rev-parse', '--verify', ref])).trim();
   } catch (e) {
     throw new Error(`Unknown revision: ${ref}`);
   }

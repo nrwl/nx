@@ -15,6 +15,10 @@ export async function normalizeOptions(
   options: EsBuildExecutorOptions,
   context: ExecutorContext
 ): Promise<NormalizedEsBuildExecutorOptions> {
+  const projectName = context.projectName;
+  if (!projectName) {
+    throw new Error('The esbuild executor must be run for a project.');
+  }
   const isTsSolutionSetup = isUsingTsSolutionSetup();
   if (isTsSolutionSetup && options.generatePackageJson) {
     throw new Error(
@@ -22,16 +26,19 @@ export async function normalizeOptions(
     );
   }
 
-  const tsConfig = readTsConfig(options.tsConfig);
+  // `tsConfig` is relative to the workspace root, and `readTsConfig` resolves a
+  // relative path against `process.cwd()` — so anchor it here, or running the
+  // target from anywhere but the workspace root reads a path that doesn't exist.
+  const tsConfig = readTsConfig(path.join(context.root, options.tsConfig));
 
   // If we're not generating package.json file, then copy it as-is as an asset when not using ts solution setup.
   const assets =
     options.generatePackageJson || isTsSolutionSetup
       ? (options.assets ?? [])
       : [
-          ...options.assets,
+          ...(options.assets ?? []),
           joinPathFragments(
-            context.projectGraph.nodes[context.projectName].data.root,
+            context.projectGraph.nodes[projectName].data.root,
             'package.json'
           ),
         ];
@@ -77,7 +84,7 @@ export async function normalizeOptions(
 
   const skipTypeCheck = declaration ? false : options.skipTypeCheck;
 
-  let userDefinedBuildOptions: esbuild.BuildOptions;
+  let userDefinedBuildOptions: esbuild.BuildOptions | undefined;
   if (options.esbuildConfig) {
     const userDefinedConfig = path.resolve(context.root, options.esbuildConfig);
 
@@ -97,7 +104,7 @@ export async function normalizeOptions(
     userDefinedBuildOptions = options.esbuildOptions;
   }
 
-  if (options.additionalEntryPoints?.length > 0) {
+  if ((options.additionalEntryPoints?.length ?? 0) > 0) {
     const { outputFileName, ...rest } = options;
     if (outputFileName) {
       throw new Error(

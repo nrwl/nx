@@ -10,7 +10,6 @@ import {
   Tree,
   updateJson,
 } from '@nx/devkit';
-import { gte } from 'semver';
 import { createNodesV2 } from '../../plugins/plugin';
 import { getStorybookVersionToInstall } from '../../utils/utilities';
 import { nxVersion } from '../../utils/versions';
@@ -111,7 +110,7 @@ export async function initGeneratorInternal(tree: Tree, schema: Schema) {
         'storybook-watch-deps',
       ],
     },
-    schema.updatePackageScripts
+    schema.updatePackageScripts ?? false
   );
   updateGitignore(tree);
 

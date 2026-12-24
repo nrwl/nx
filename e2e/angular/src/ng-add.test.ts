@@ -2,6 +2,7 @@ import {
   checkFilesDoNotExist,
   checkFilesExist,
   cleanupProject,
+  getPublishedVersion,
   getSelectedPackageManager,
   packageInstall,
   readJson,
@@ -12,11 +13,9 @@ import {
   uniq,
   updateFile,
 } from '@nx/e2e-utils';
-import { PackageManager } from 'nx/src/utils/package-manager';
 
 describe('convert Angular CLI workspace to an Nx workspace', () => {
   let project: string;
-  let packageManager: PackageManager;
 
   // utility to manually add protractor since it's not generated
   // in the latest Angular CLI versions, but older projects updated
@@ -54,7 +53,7 @@ describe('convert Angular CLI workspace to an Nx workspace', () => {
     runNgAdd('@cypress/schematic', '--e2e', 'latest');
     // pin latest version of Cypress that's supported by Nx to avoid flakiness
     // when a new major version is released
-    packageInstall('cypress', null, '^15.6.0');
+    packageInstall('cypress', undefined, '^15.6.0');
   }
 
   function addEsLint() {
@@ -62,12 +61,10 @@ describe('convert Angular CLI workspace to an Nx workspace', () => {
   }
 
   beforeEach(() => {
-    packageManager = getSelectedPackageManager();
-    // TODO: solve issues with pnpm and remove this fallback
-    packageManager = packageManager === 'pnpm' ? 'yarn' : packageManager;
-    project = runNgNew(packageManager);
-    packageInstall('nx', null, 'latest');
-    packageInstall('@nx/angular', null, 'latest');
+    project = runNgNew(getSelectedPackageManager(), undefined, {
+      nx: getPublishedVersion(),
+      '@nx/angular': getPublishedVersion(),
+    });
   });
 
   afterEach(() => {

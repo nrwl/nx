@@ -2,7 +2,6 @@ import { joinPathFragments, updateJson, type Tree } from '@nx/devkit';
 import { getRootTsConfigFileName } from '@nx/js';
 import { getNeededCompilerOptionOverrides } from '@nx/js/internal';
 import { getDefinedCompilerOption } from '../../utils/tsconfig-utils';
-import { getInstalledAngularVersionInfo } from '../../utils/version-utils';
 import { enableStrictTypeChecking } from './enable-strict-type-checking';
 import type { NormalizedSchema } from './normalized-schema';
 
@@ -19,8 +18,10 @@ export function updateTsconfigFiles(tree: Tree, options: NormalizedSchema) {
   };
 
   const rootTsConfigPath = getRootTsConfigFileName(tree);
+  if (!rootTsConfigPath) {
+    throw new Error('Cannot find the root tsconfig file.');
+  }
 
-  const { major: angularMajorVersion } = getInstalledAngularVersionInfo(tree);
   // Angular warns about emitDecoratorMetadata when isolatedModules is enabled,
   // so disable it if it's set in the root tsconfig.
   if (
@@ -32,9 +33,7 @@ export function updateTsconfigFiles(tree: Tree, options: NormalizedSchema) {
   ) {
     compilerOptions.emitDecoratorMetadata = false;
   }
-  if (angularMajorVersion >= 21) {
-    compilerOptions.moduleResolution = 'bundler';
-  }
+  compilerOptions.moduleResolution = 'bundler';
   compilerOptions.module = 'preserve';
 
   const tsconfigPath = joinPathFragments(
@@ -67,8 +66,8 @@ export function updateTsconfigFiles(tree: Tree, options: NormalizedSchema) {
     updateJson(tree, tsconfigSpecPath, (json) => {
       json.compilerOptions = {
         ...json.compilerOptions,
-        module: 'commonjs',
-        moduleResolution: 'node10',
+        module: compilerOptions.module,
+        moduleResolution: compilerOptions.moduleResolution,
       };
       json.compilerOptions = getNeededCompilerOptionOverrides(
         tree,

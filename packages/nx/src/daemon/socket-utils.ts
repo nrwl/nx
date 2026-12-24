@@ -1,15 +1,26 @@
 import { unlinkSync } from 'fs';
-import type { Socket } from 'net';
+import { connect, Socket } from 'net';
 import { platform } from 'os';
+import { dirname } from 'path';
 import {
   getDaemonSocketPath,
   getForkedProcessSocketPath,
   getPluginSocketPath,
 } from './tmp-dir';
 import { createSerializableError } from '../utils/serializable-error';
-import { isV8SerializerEnabled } from './is-v8-serializer-enabled';
+import {
+  binaryFormat,
+  isBinarySerializerEnabled,
+  type SerializationFormat,
+} from './is-binary-serializer-enabled';
 import { serialize as v8_serialize } from 'v8';
 import { writeMessage } from '../utils/consume-messages-from-socket';
+import { encodeMessagePack } from '../utils/message-pack';
+import {
+  describeRefusal,
+  isOwnedPrivateDir,
+  isSafeAncestry,
+} from '../utils/owned-private-dir';
 
 export const isWindows = platform() === 'win32';
 
@@ -32,6 +43,38 @@ export const getForkedProcessOsSocketPath = (id: string) =>
 
 export const getPluginOsSocketPath = (id: string) => getPluginSocketPath(id);
 
+/**
+ * Dial a recorded daemon socket only if its directory is ours and owner-only,
+ * and every level above it passes `isSafeAncestry`. Judging the directory alone
+ * lets whoever controls a level above it swap the path before the dial.
+ * A refusal fails the socket like any failed connect, with the directory's
+ * errno when it cannot be inspected and ENOENT otherwise.
+ */
+export function connectToDaemonSocket(
+  socketPath: string,
+  onConnect?: () => void
+): Socket {
+  // A named pipe has no directory to judge.
+  const verdict = isWindows ? undefined : judgeSocketDir(dirname(socketPath));
+  if (verdict?.status === 'refused') {
+    const { refusal } = verdict;
+    const code =
+      (refusal.kind === 'not-inspectable' && refusal.code) || 'ENOENT';
+    return new Socket().destroy(
+      Object.assign(
+        new Error(`connect ${code} ${socketPath}: ${describeRefusal(refusal)}`),
+        { code }
+      )
+    );
+  }
+  return connect(socketPath, onConnect);
+}
+
+function judgeSocketDir(dir: string) {
+  const ancestry = isSafeAncestry(dirname(dir));
+  return ancestry.status === 'refused' ? ancestry : isOwnedPrivateDir(dir);
+}
+
 export function killSocketOrPath(): void {
   try {
     unlinkSync(getFullOsSocketPath());
@@ -43,27 +86,46 @@ export function serializeResult(
   error: Error | null,
   serializedProjectGraph: string | null,
   serializedSourceMaps: string | null
-): string | null {
+): string {
   // We do not want to repeat work `JSON.stringify`ing an object containing the potentially large project graph so merge as strings
   return `{ "error": ${JSON.stringify(
     error ? createSerializableError(error) : error
   )}, "projectGraph": ${serializedProjectGraph}, "sourceMaps": ${serializedSourceMaps} }`;
 }
 
+/**
+ * A reply a handler serialized to JSON itself: MessagePack for a MessagePack
+ * client, which the native daemon client requires, and JSON otherwise.
+ */
+export function serializedReply(
+  json: string,
+  format: SerializationFormat
+): Buffer {
+  return format === 'msgpack'
+    ? serializeWithFallback(JSON.parse(json), format)
+    : Buffer.from(json, 'utf8');
+}
+
 function stackOf(e: unknown): string {
   return e instanceof Error ? (e.stack ?? String(e)) : String(e);
 }
 
-function serializeAs(data: any, format: 'v8' | 'json'): Buffer {
-  return format === 'v8'
-    ? v8_serialize(data)
-    : Buffer.from(JSON.stringify(data), 'utf8');
+function serializeAs(data: any, format: SerializationFormat): Buffer {
+  switch (format) {
+    case 'v8':
+      return v8_serialize(data);
+    case 'msgpack':
+      return encodeMessagePack(data);
+    case 'json':
+      return Buffer.from(JSON.stringify(data), 'utf8');
+  }
 }
 
 /**
- * Serialize using `preferred`, falling back to the other format when it throws.
- * Neither format subsumes the other: JSON cannot represent a BigInt and hits the
- * max string length far sooner, while v8 cannot clone a function.
+ * Serialize using `preferred`, falling back between JSON and the binary format
+ * when it throws. JSON cannot represent a BigInt and hits the max string length
+ * far sooner; v8 cannot clone a function. MessagePack never falls back: its
+ * clients, like the native daemon client, cannot read JSON.
  *
  * @param data Data to serialize
  * @param preferred Format to attempt first
@@ -71,12 +133,18 @@ function serializeAs(data: any, format: 'v8' | 'json'): Buffer {
  */
 export function serializeWithFallback(
   data: any,
-  preferred: 'v8' | 'json'
+  preferred: SerializationFormat
 ): Buffer {
   try {
     return serializeAs(data, preferred);
   } catch (preferredError) {
-    const fallback = preferred === 'v8' ? 'json' : 'v8';
+    if (preferred === 'msgpack') {
+      throw new Error(
+        `Data could not be serialized using msgpack serialization: ${stackOf(preferredError)}`,
+        { cause: preferredError }
+      );
+    }
+    const fallback = preferred === 'json' ? binaryFormat() : 'json';
     console.warn(
       `Data could not be serialized using ${preferred} serialization: ${preferredError}. Falling back to ${fallback} serialization.`
     );
@@ -102,7 +170,10 @@ export function serializeWithFallback(
  * @returns Serialized data as bytes ready to be framed onto a socket
  */
 export function serialize(data: any): Buffer {
-  return serializeWithFallback(data, isV8SerializerEnabled() ? 'v8' : 'json');
+  return serializeWithFallback(
+    data,
+    isBinarySerializerEnabled() ? binaryFormat() : 'json'
+  );
 }
 
 /**

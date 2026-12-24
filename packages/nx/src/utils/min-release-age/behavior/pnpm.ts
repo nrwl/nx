@@ -1,4 +1,4 @@
-import { execSync } from 'child_process';
+import { runConfigCommand } from './run-config-command';
 import {
   gte,
   maxSatisfying,
@@ -119,15 +119,12 @@ interface PnpmCooldownConfig {
 // .npmrc / env / pnpm-workspace.yaml / global config across versions. Returns
 // null if pnpm cannot be run or its output is not parseable JSON, so the caller
 // defers to a real install.
-function readPnpmConfigList(root: string): Record<string, unknown> | null {
+async function readPnpmConfigList(
+  root: string
+): Promise<Record<string, unknown> | null> {
   let raw: string;
   try {
-    raw = execSync('pnpm config list --json', {
-      cwd: root,
-      encoding: 'utf-8',
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
+    raw = await runConfigCommand('pnpm config list --json', root);
   } catch {
     return null;
   }
@@ -218,7 +215,7 @@ export async function readPnpmPolicy(
     return { outcome: 'inactive' };
   }
 
-  const config = readPnpmConfigList(root);
+  const config = await readPnpmConfigList(root);
   if (config === null) {
     // Could not read pnpm's resolved config; defer to a real install rather than
     // guess the policy.

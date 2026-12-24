@@ -43,8 +43,52 @@ describe('@nx/vitest:configuration', () => {
     });
   }
 
-  // These go through the real generator flow rather than versions() directly,
-  // so they catch the ordering the analog write depends on.
+  it.each([
+    { packageName: 'react', expectsReact: true },
+    { packageName: 'react-dom', expectsReact: false },
+  ])(
+    'should add React SWC only for a React package dependency ($packageName)',
+    async ({ packageName, expectsReact }) => {
+      const target = `npm:${packageName}@18.3.1`;
+      projectGraph.externalNodes = {
+        [target]: {
+          name: target,
+          type: 'npm',
+          data: { packageName, version: '18.3.1' },
+        },
+      };
+      projectGraph.dependencies.mylib = [
+        { source: 'mylib', target, type: 'static' },
+      ];
+
+      expect(
+        readJson(tree, 'package.json').devDependencies?.[
+          '@vitejs/plugin-react-swc'
+        ]
+      ).toBeUndefined();
+
+      await configurationGenerator(tree, {
+        project: 'mylib',
+        compiler: 'swc',
+        skipFormat: true,
+      });
+
+      const config =
+        tree.read('libs/mylib/vite.config.mts', 'utf-8') ??
+        tree.read('libs/mylib/vitest.config.mts', 'utf-8');
+      expect(
+        config.includes("import react from '@vitejs/plugin-react-swc'")
+      ).toBe(expectsReact);
+      expect(config.includes('react()')).toBe(expectsReact);
+      expect(
+        readJson(tree, 'package.json').devDependencies?.[
+          '@vitejs/plugin-react-swc'
+        ]
+      ).toEqual(expectsReact ? expect.any(String) : undefined);
+    }
+  );
+
+  // These go through the real generator flow rather than versions() directly.
   describe('dependency selection', () => {
     it('should install vitest 5 and matching companions in a fresh workspace', async () => {
       await configurationGenerator(tree, {
@@ -62,6 +106,11 @@ describe('@nx/vitest:configuration', () => {
     });
 
     it('should hold vitest, coverage and ui at 4 together for angular', async () => {
+      updateJson(tree, 'package.json', (json) => {
+        json.devDependencies['@angular/build'] = '~21.2.0';
+        return json;
+      });
+
       await configurationGenerator(tree, {
         project: 'mylib',
         uiFramework: 'angular',

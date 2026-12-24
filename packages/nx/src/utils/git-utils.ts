@@ -58,6 +58,24 @@ export async function cloneFromUpstream(
   return new GitRepository(destination);
 }
 
+/**
+ * Whether `directory` is itself a repository `git clone` accepts: a working
+ * tree root or a bare repository, but not a directory nested inside one.
+ */
+export async function isCloneableGitRepository(
+  directory: string
+): Promise<boolean> {
+  for (const gitDir of [join(directory, '.git'), directory]) {
+    try {
+      await execFileAsync('git', ['rev-parse', '--resolve-git-dir', gitDir], {
+        windowsHide: true,
+      });
+      return true;
+    } catch {}
+  }
+  return false;
+}
+
 export class GitRepository {
   public root = this.getGitRootPath(this.directory);
   constructor(private directory: string) {}
@@ -122,7 +140,7 @@ export class GitRepository {
     ]);
   }
   async fetch(remote: string, ref?: string) {
-    return await this.execGit(['fetch', remote, ...(ref ? [ref] : [])]);
+    return await this.execGit(['fetch', '--', remote, ...(ref ? [ref] : [])]);
   }
 
   async checkout(
@@ -145,7 +163,7 @@ export class GitRepository {
   }
 
   async push(ref: string, remoteName: string) {
-    return await this.execGit(['push', '-u', '-f', remoteName, ref]);
+    return await this.execGit(['push', '-u', '-f', '--', remoteName, ref]);
   }
 
   async commit(message: string) {
@@ -160,7 +178,7 @@ export class GitRepository {
   }
 
   async addGitRemote(name: string, url: string) {
-    return await this.execGit(['remote', 'add', name, url]);
+    return await this.execGit(['remote', 'add', '--no-tags', name, url]);
   }
 
   async hasFilterRepoInstalled() {
@@ -370,9 +388,14 @@ function readOwnedFileSync(path: string): string | null {
   }
 }
 
-export function locateGitDir(
-  directory: string
-): { gitRoot: string; commonDir: string } | null {
+export interface LocatedGitDir {
+  gitRoot: string;
+  /** This checkout's own git dir, which holds its `HEAD`. */
+  gitDir: string;
+  commonDir: string;
+}
+
+export function locateGitDir(directory: string): LocatedGitDir | null {
   let current = resolve(directory);
 
   // Terminates at the filesystem root, where `dirname` is a fixed point.
@@ -396,9 +419,7 @@ export function locateGitDir(
  * - `undefined` when there is no `.git` there at all, so the caller keeps
  *   walking up.
  */
-function gitDirAt(
-  directory: string
-): { gitRoot: string; commonDir: string } | null | undefined {
+function gitDirAt(directory: string): LocatedGitDir | null | undefined {
   const dotGit = join(directory, '.git');
   let entry: fs.Stats | undefined;
   try {
@@ -423,7 +444,7 @@ function gitDirAt(
     // refuses exactly that (`safe.directory`, CVE-2022-24765). `lstat`
     // inside also refuses a symlink standing in for `.git`.
     return isOwnedRealDirectory(dotGit)
-      ? { gitRoot: directory, commonDir: dotGit }
+      ? { gitRoot: directory, gitDir: dotGit, commonDir: dotGit }
       : null;
   }
 
@@ -440,11 +461,39 @@ function gitDirAt(
     // branch can be pointed anywhere; the directory checks above apply to it
     // just as much.
     return isOwnedRealDirectory(commonDir)
-      ? { gitRoot: directory, commonDir }
+      ? { gitRoot: directory, gitDir, commonDir }
       : null;
   }
 
   return undefined;
+}
+
+/**
+ * The files that record which commit `HEAD` is on, read without running git.
+ * The result changes whenever `HEAD` moves: a commit, an amend, a rebase or a
+ * checkout. A branch lives in its loose ref, in `packed-refs` or in a reftable
+ * stack, so all three are read.
+ */
+export function headCommitState(located: LocatedGitDir): unknown[] {
+  const head = readOwnedFileSync(join(located.gitDir, 'HEAD'));
+  const ref = head?.match(/^ref:\s*(refs\/\S+)/)?.[1];
+  return [
+    head,
+    ref && !ref.split('/').includes('..')
+      ? readOwnedFileSync(join(located.commonDir, ref))
+      : null,
+    statIdentity(join(located.commonDir, 'packed-refs')),
+    statIdentity(join(located.commonDir, 'reftable', 'tables.list')),
+    // A linked worktree keeps its own HEAD in its own reftable stack.
+    located.gitDir === located.commonDir
+      ? null
+      : statIdentity(join(located.gitDir, 'reftable', 'tables.list')),
+  ];
+}
+
+export function statIdentity(path: string): number[] | null {
+  const stats = fs.statSync(path, { throwIfNoEntry: false });
+  return stats ? [stats.mtimeMs, stats.size, stats.ino] : null;
 }
 
 /**
@@ -540,7 +589,9 @@ function selectRemote(
  * `git remote -v` spawns a shell and git to answer a question a file read
  * answers in microseconds.
  */
-function remoteInfoFromGitConfig(directory: string): VcsRemoteInfo | null {
+export function remoteInfoFromGitConfig(
+  directory: string
+): VcsRemoteInfo | null {
   try {
     const located = locateGitDir(directory);
     if (!located) {
@@ -633,6 +684,7 @@ export function getGitRootPath(cwd?: string): string {
   return execFileSync('git', ['rev-parse', '--show-toplevel'], {
     cwd,
     windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
   })
     .toString()
     .trim();
@@ -655,6 +707,11 @@ export function getGitRootRelativePath(directory: string): string | null {
 
 /** A shallow clone's truncated history has no stable root commit. */
 export function isShallowRepository(directory?: string): boolean {
+  // Git answers this from the `shallow` file, so there is no need to ask it.
+  const located = locateGitDir(directory ?? process.cwd());
+  if (located) {
+    return fs.existsSync(join(located.commonDir, 'shallow'));
+  }
   try {
     return (
       execFileSync('git', ['rev-parse', '--is-shallow-repository'], {
@@ -728,7 +785,11 @@ export function getGitRepositoryStatus(
   } catch (err) {
     const stderr =
       (err as { stderr?: Buffer | string })?.stderr?.toString() ?? '';
-    return /not a git repository/i.test(stderr) ? 'not-git' : 'unknown';
+    // Anchored to git's own message so a path quoted in another error, such
+    // as a broken included config file, cannot match.
+    return /^fatal: not a git repository/im.test(stderr)
+      ? 'not-git'
+      : 'unknown';
   }
 }
 
@@ -992,7 +1053,11 @@ export function commitChanges(
       logger.verbose(`Git may not be set up correctly for this new workspace.
         ${err}`);
     } else {
-      throw new Error(`Error committing changes:\n${err.stderr}`);
+      const stderr =
+        typeof err === 'object' && err !== null && 'stderr' in err
+          ? err.stderr
+          : undefined;
+      throw new Error(`Error committing changes:\n${stderr}`);
     }
   }
 

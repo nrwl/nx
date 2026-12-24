@@ -1105,7 +1105,7 @@ mod tests {
         let tasks = vec![create_test_task("app1"), create_test_task("app2")];
         let initiating_tasks = HashSet::from([String::from("app1:build")]);
         let task_graph = TaskGraph {
-            tasks: HashMap::new(),
+            tasks: indexmap::IndexMap::new(),
             dependencies: HashMap::new(),
             continuous_dependencies: HashMap::new(),
             roots: vec![],
@@ -1151,7 +1151,7 @@ mod tests {
         // Create existing state
         let existing_tasks = vec![create_test_task("existing")];
         let existing_graph = TaskGraph {
-            tasks: HashMap::new(),
+            tasks: indexmap::IndexMap::new(),
             dependencies: HashMap::new(),
             continuous_dependencies: HashMap::new(),
             roots: vec![],
@@ -1630,7 +1630,7 @@ mod tests {
         // Regression: report was lost when a run ended in inline; it must survive in
         // shared state for a full-screen switch to re-hydrate from.
         let task_graph = TaskGraph {
-            tasks: HashMap::new(),
+            tasks: indexmap::IndexMap::new(),
             dependencies: HashMap::new(),
             continuous_dependencies: HashMap::new(),
             roots: vec![],
@@ -1663,7 +1663,7 @@ mod tests {
         // Create existing state
         let tasks = vec![create_test_task("app1")];
         let task_graph = TaskGraph {
-            tasks: HashMap::new(),
+            tasks: indexmap::IndexMap::new(),
             dependencies: HashMap::new(),
             continuous_dependencies: HashMap::new(),
             roots: vec![],
@@ -1751,7 +1751,7 @@ mod integration_tests {
         let tasks = vec![create_test_task("app1"), create_test_task("app2")];
         let initiating_tasks = HashSet::from([String::from("app1:build")]);
         let task_graph = TaskGraph {
-            tasks: HashMap::new(),
+            tasks: indexmap::IndexMap::new(),
             dependencies: HashMap::new(),
             continuous_dependencies: HashMap::new(),
             roots: vec![],
@@ -1817,7 +1817,7 @@ mod integration_tests {
         // Create shared state
         let tasks = vec![create_test_task("shared")];
         let task_graph = TaskGraph {
-            tasks: HashMap::new(),
+            tasks: indexmap::IndexMap::new(),
             dependencies: HashMap::new(),
             continuous_dependencies: HashMap::new(),
             roots: vec![],

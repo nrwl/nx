@@ -560,6 +560,87 @@ describe('PluginLifecycleManager', () => {
     });
   });
 
+  describe('standalone hook calls', () => {
+    it('opens and closes a session for a hook in the middle of the phase', () => {
+      const lifecycle = new PluginLifecycleManager([
+        'createNodes',
+        'createDependencies',
+      ]);
+
+      lifecycle.enterHook('createNodes', { standalone: true });
+      expect(lifecycle.getPhaseRefCount('graph')).toBe(1);
+
+      expect(lifecycle.exitHook('createNodes', { standalone: true })).toBe(
+        true
+      );
+      expect(lifecycle.getPhaseRefCount('graph')).toBe(0);
+    });
+
+    it('opens a session for a hook that would not open one by itself', () => {
+      const lifecycle = new PluginLifecycleManager([
+        'createNodes',
+        'createDependencies',
+        'createMetadata',
+      ]);
+
+      lifecycle.enterHook('createDependencies', { standalone: true });
+      expect(lifecycle.getPhaseRefCount('graph')).toBe(1);
+
+      expect(
+        lifecycle.exitHook('createDependencies', { standalone: true })
+      ).toBe(true);
+    });
+
+    it('leaves a non-standalone session open', () => {
+      const lifecycle = new PluginLifecycleManager([
+        'createNodes',
+        'createDependencies',
+      ]);
+
+      lifecycle.enterHook('createNodes');
+      lifecycle.exitHook('createNodes');
+      lifecycle.enterHook('createNodes', { standalone: true });
+
+      expect(lifecycle.exitHook('createNodes', { standalone: true })).toBe(
+        false
+      );
+      expect(lifecycle.getPhaseRefCount('graph')).toBe(1);
+
+      lifecycle.enterHook('createDependencies');
+      expect(lifecycle.exitHook('createDependencies')).toBe(true);
+    });
+
+    it('does not shut down when a later phase is registered', () => {
+      const lifecycle = new PluginLifecycleManager([
+        'createNodes',
+        'createDependencies',
+        'postTasksExecution',
+      ]);
+
+      lifecycle.enterHook('createNodes', { standalone: true });
+
+      expect(lifecycle.exitHook('createNodes', { standalone: true })).toBe(
+        false
+      );
+      expect(lifecycle.getPhaseRefCount('graph')).toBe(0);
+    });
+
+    it('is passed through by wrapHook', async () => {
+      const lifecycle = new PluginLifecycleManager([
+        'createNodes',
+        'createDependencies',
+      ]);
+      const shutdown = vi.fn();
+
+      await lifecycle.wrapHook('createNodes', async () => [], shutdown, {
+        standalone: true,
+      })();
+
+      expect(shutdown).toHaveBeenCalledTimes(1);
+      expect(lifecycle.getPhaseRefCount('graph')).toBe(0);
+    });
+  });
+
   describe('wrapHook', () => {
     it('should call enterHook before and exitHook after the wrapped function', async () => {
       const lifecycle = new PluginLifecycleManager(['createNodes']);

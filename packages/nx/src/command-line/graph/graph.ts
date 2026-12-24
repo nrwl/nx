@@ -8,7 +8,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { VersionMismatchError } from '../../daemon/client/daemon-socket-messenger';
+import { DaemonMismatchError } from '../../daemon/client/daemon-socket-messenger';
 import * as http from 'node:http';
 import { minimatch } from 'minimatch';
 import { URL } from 'node:url';
@@ -36,7 +36,7 @@ import { output } from '../../utils/output';
 import { workspaceRoot } from '../../utils/workspace-root';
 
 import { TaskGraph } from '../../config/task-graph';
-import { daemonClient } from '../../daemon/client/client';
+import { daemonClient } from '../../daemon/client';
 import { getRootTsConfigPath } from '../../plugins/js/utils/typescript';
 import { pruneExternalNodes } from '../../project-graph/operators';
 import {
@@ -53,8 +53,9 @@ import {
 import type { NxArgs } from '../../utils/command-line-utils';
 import { runnableForTarget } from '../../utils/project-graph-utils';
 import { allFileData } from '../../utils/all-file-data';
+import { expandFilesInputUsingContext } from '../../utils/workspace-context';
 import { splitArgsIntoNxArgsAndOverrides } from '../../utils/command-line-utils';
-import { expandFilesInput, HashPlanner, openUrl } from '../../native';
+import { HashPlanner, openUrl } from '../../native';
 import { transformProjectGraphForRust } from '../../native/transform-objects';
 import { getAffectedGraphNodes } from '../affected/affected';
 import { readFileMapCache } from '../../project-graph/nx-deps-cache';
@@ -75,7 +76,7 @@ import { splitTargetFromNodes } from '../../utils/split-target';
 
 export interface GraphError {
   message: string;
-  stack: string;
+  stack?: string;
   cause: unknown;
   name: string;
   pluginName: string;
@@ -83,13 +84,13 @@ export interface GraphError {
 }
 
 export interface ProjectGraphClientResponse {
-  hash: string;
+  hash: string | null;
   projects: ProjectGraphProjectNode[];
   dependencies: Record<string, ProjectGraphDependency[]>;
   fileMap?: ProjectFileMap;
   layout: { appsDir: string; libsDir: string };
   affected: string[];
-  focus: string;
+  focus: string | null;
   groupByFolder: boolean;
   exclude: string[];
   isPartial: boolean;
@@ -104,12 +105,16 @@ export interface TaskGraphClientResponse {
   error?: string | null;
 }
 
+type TaskGraphClientResponseWithPlans = TaskGraphClientResponse & {
+  plans: Record<string, string[]>;
+};
+
 export interface ExpandedTaskInputsReponse {
   [taskId: string]: Record<string, string[]>;
 }
 
 // maps file extention to MIME types
-const mimeType = {
+const mimeType: Record<string, string> = {
   '.ico': 'image/x-icon',
   '.html': 'text/html',
   '.js': 'text/javascript',
@@ -128,12 +133,12 @@ const mimeType = {
 
 function buildEnvironmentJs(
   exclude: string[],
-  watchMode: boolean,
+  watchMode: boolean | undefined,
   localMode: 'build' | 'serve',
   depGraphClientResponse?: ProjectGraphClientResponse,
   taskGraphClientResponse?: TaskGraphClientResponse,
   expandedTaskInputsReponse?: ExpandedTaskInputsReponse,
-  sourceMapsResponse?: ConfigurationSourceMaps
+  sourceMapsResponse?: ConfigurationSourceMaps | null
 ) {
   let environmentJs = `window.exclude = ${JSON.stringify(exclude)};
   window.watch = ${!!watchMode};
@@ -211,7 +216,7 @@ function hasPath(
 
 function filterGraph(
   graph: ProjectGraph,
-  focus: string,
+  focus: string | null,
   exclude: string[]
 ): ProjectGraph {
   let projectNames = (
@@ -298,32 +303,31 @@ export async function generateGraph(
   }
 
   let rawGraph: ProjectGraph;
-  let sourceMaps: ConfigurationSourceMaps;
+  let sourceMaps: ConfigurationSourceMaps | null;
   try {
     const projectGraphAndSourceMaps =
       await createProjectGraphAndSourceMapsAsync({ exitOnError: false });
     rawGraph = projectGraphAndSourceMaps.projectGraph;
     sourceMaps = projectGraphAndSourceMaps.sourceMaps;
   } catch (e) {
-    if (e instanceof ProjectGraphError) {
-      rawGraph = e.getPartialProjectGraph();
-      sourceMaps = e.getPartialSourcemaps();
-    }
-    if (!rawGraph) {
+    const partialGraph =
+      e instanceof ProjectGraphError ? e.getPartialProjectGraph() : null;
+    if (!(e instanceof ProjectGraphError) || !partialGraph) {
       handleProjectGraphError({ exitOnError: true }, e);
-    } else {
-      const errors = e.getErrors();
-      if (errors?.length > 0) {
-        errors.forEach((e) => {
-          output.error({ title: e.message, bodyLines: [e.stack] });
-        });
-      }
-      output.warn({
-        title: `${
-          errors?.length > 1 ? `${errors.length} errors` : `An error`
-        } occurred while processing the project graph. Showing partial graph.`,
+    }
+    rawGraph = partialGraph;
+    sourceMaps = e.getPartialSourcemaps();
+    const errors = e.getErrors();
+    if (errors?.length > 0) {
+      errors.forEach((e) => {
+        output.error({ title: e.message, bodyLines: [String(e.stack)] });
       });
     }
+    output.warn({
+      title: `${
+        errors?.length > 1 ? `${errors.length} errors` : `An error`
+      } occurred while processing the project graph. Showing partial graph.`,
+    });
   }
   let prunedGraph = pruneExternalNodes(rawGraph);
 
@@ -372,7 +376,7 @@ export async function generateGraph(
           'affected',
           {
             printWarnings:
-              args.affected && !args.print && args.file !== 'stdout',
+              !!args.affected && !args.print && args.file !== 'stdout',
           },
           readNxJson()
         ).nxArgs,
@@ -408,7 +412,7 @@ export async function generateGraph(
     } catch (e) {
       output.error({
         title: `Invalid exclude pattern:`,
-        bodyLines: [e.message],
+        bodyLines: [e instanceof Error ? e.message : String(e)],
       });
       process.exit(1);
     }
@@ -538,7 +542,9 @@ export async function generateGraph(
         args.focus,
         args.groupByFolder,
         excludePatterns,
-        typeof args.taskSelection === 'object' && args.taskSelection.taskIds
+        typeof args.taskSelection === 'object' &&
+          args.taskSelection.taskIds &&
+          args.targets
           ? {
               targets: args.targets,
               configuration: args.configuration,
@@ -551,7 +557,7 @@ export async function generateGraph(
     } catch (err) {
       output.error({
         title: 'Failed to start graph server',
-        bodyLines: [err.message],
+        bodyLines: [err instanceof Error ? err.message : String(err)],
       });
       process.exit(1);
     }
@@ -647,14 +653,14 @@ function findAvailablePort(
   });
 }
 
-async function startServer(
+export async function startServer(
   html: string,
   environmentJs: string,
   host: string,
   port = 4211,
   watchForChanges = true,
   affected: string[] = [],
-  focus: string = null,
+  focus: string | null = null,
   groupByFolder: boolean = false,
   exclude: string[] = [],
   selection?: TaskSelectionForGraph
@@ -688,8 +694,22 @@ async function startServer(
 
   isFilteredGraph = !!(focus || exclude.length > 0);
 
-  const app = http.createServer(async (req, res) => {
+  const handleRequest = async (
+    req: http.IncomingMessage,
+    res: http.ServerResponse
+  ) => {
+    if (!isSameOriginLocalRequest(req, host)) {
+      res.writeHead(403, { 'Content-Type': 'text/plain' });
+      res.end('Forbidden');
+      return;
+    }
+
     // parse URL
+    if (req.url === undefined) {
+      res.writeHead(400, { 'Content-Type': 'text/plain' });
+      res.end('Bad Request');
+      return;
+    }
     const parsedUrl = new URL(req.url, `http://${host}:${port}`);
     // extract URL path
     // Avoid https://en.wikipedia.org/wiki/Directory_traversal_attack
@@ -753,7 +773,11 @@ async function startServer(
       performance.mark('task input generation:start');
 
       const taskId = parsedUrl.searchParams.get('taskId');
-      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (!taskId) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Missing taskId' }));
+        return;
+      }
       const inputs = await getExpandedTaskInputs(
         currentProjectGraphClientResponse,
         expandedTaskInputsCache,
@@ -761,6 +785,7 @@ async function startServer(
       );
       performance.mark('task input generation:end');
 
+      res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ [taskId]: inputs }));
       performance.measure(
         'task input generation',
@@ -799,7 +824,12 @@ async function startServer(
         res.end(JSON.stringify({ text, success: true }));
       } catch (err) {
         res.writeHead(200, { 'Content-Type': 'application/javascript' });
-        res.end(JSON.stringify({ text: err.message, success: false }));
+        res.end(
+          JSON.stringify({
+            text: err instanceof Error ? err.message : String(err),
+            success: false,
+          })
+        );
       }
       return;
     }
@@ -822,6 +852,19 @@ async function startServer(
       res.statusCode = 500;
       res.end(`Error getting the file: ${err}.`);
     }
+  };
+
+  const app = http.createServer((req, res) => {
+    handleRequest(req, res).catch((err) => {
+      output.error({
+        title: `Failed to handle graph request ${req.url}`,
+        bodyLines: [err?.stack ?? String(err)],
+      });
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'text/plain' });
+      }
+      res.end();
+    });
   });
 
   const handleTermination = async (exitCode: number) => {
@@ -852,6 +895,53 @@ async function startServer(
   });
 }
 
+export function isSameOriginLocalRequest(
+  req: Pick<http.IncomingMessage, 'headers'> & {
+    socket: Pick<net.Socket, 'localPort'>;
+  },
+  host: string
+): boolean {
+  const authority = parseHostHeader(req.headers.host);
+  if (
+    !authority ||
+    Number(authority.port || 80) !== req.socket.localPort ||
+    !isAllowedHostname(authority.hostname.replace(/^\[|\]$/g, ''), host)
+  ) {
+    return false;
+  }
+
+  const fetchSite = req.headers['sec-fetch-site'];
+  if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+    return false;
+  }
+
+  const origin = req.headers.origin;
+  return !origin || origin.toLowerCase() === authority.origin;
+}
+
+function parseHostHeader(hostHeader: string | undefined): URL | null {
+  if (!hostHeader || /[/\\@?#]/.test(hostHeader)) {
+    return null;
+  }
+  try {
+    return new URL(`http://${hostHeader}`);
+  } catch {
+    return null;
+  }
+}
+
+const loopbackHostnames = new Set(['localhost', '127.0.0.1', '::1']);
+
+function isAllowedHostname(hostname: string, boundHost: string): boolean {
+  const bound = boundHost.toLowerCase();
+  if (loopbackHostnames.has(hostname) || hostname === bound) {
+    return true;
+  }
+  // DNS rebinding needs a domain name, so an IP literal is safe to accept
+  // once the user binds a non-loopback interface.
+  return !loopbackHostnames.has(bound) && net.isIP(hostname) !== 0;
+}
+
 let currentProjectGraphClientResponse: ProjectGraphClientResponse = {
   hash: null,
   projects: [],
@@ -868,7 +958,7 @@ let currentProjectGraphClientResponse: ProjectGraphClientResponse = {
   isPartial: false,
   errors: [],
 };
-let currentSourceMapsClientResponse: ConfigurationSourceMaps = {};
+let currentSourceMapsClientResponse: ConfigurationSourceMaps | null = {};
 let isFilteredGraph = false;
 
 function debounce<T extends (...args: any[]) => void>(fn: T, time: number): T {
@@ -897,9 +987,9 @@ function createProjectGraphListener() {
           title: `Failed to reconnect to daemon after multiple attempts`,
         });
         process.exit(1);
-      } else if (error instanceof VersionMismatchError) {
+      } else if (error instanceof DaemonMismatchError) {
         output.error({
-          title: 'Nx version changed. Please restart your command.',
+          title: error.message,
         });
         process.exit(1);
       } else if (error) {
@@ -910,11 +1000,16 @@ function createProjectGraphListener() {
         output.note({ title: 'Project graph recomputed, updating...' });
 
         let projectGraph = data.projectGraph;
-        let sourceMaps = data.sourceMaps;
+        let sourceMaps: ConfigurationSourceMaps | null = data.sourceMaps;
         let errors: GraphError[] | undefined;
 
         if (data.error instanceof ProjectGraphError) {
-          projectGraph = data.error.getPartialProjectGraph();
+          const partialGraph = data.error.getPartialProjectGraph();
+          if (!partialGraph) {
+            output.error({ title: `Watch error: ${data.error.message}` });
+            return;
+          }
+          projectGraph = partialGraph;
           sourceMaps = data.error.getPartialSourcemaps();
           errors = data.error.getErrors().map((e) => ({
             message: e.message,
@@ -943,18 +1038,17 @@ function createProjectGraphListener() {
             currentProjectGraphClientResponse.hash &&
           sourceMapResponse
         ) {
-          if (projectGraphClientResponse.errors?.length > 0) {
-            projectGraphClientResponse.errors.forEach((e) => {
+          const errors = projectGraphClientResponse.errors;
+          if (errors && errors.length > 0) {
+            errors.forEach((e) => {
               output.error({
                 title: e.message,
-                bodyLines: [e.stack],
+                bodyLines: [String(e.stack)],
               });
             });
             output.warn({
               title: `${
-                projectGraphClientResponse.errors.length > 1
-                  ? `${projectGraphClientResponse.errors.length} errors`
-                  : `An error`
+                errors.length > 1 ? `${errors.length} errors` : `An error`
               } occurred while processing the project graph. Showing partial graph.`,
             });
           }
@@ -1009,15 +1103,15 @@ function markTargetsHashedFromUltracacheInCI(
 
 function transformProjectGraphToClientResponse(
   projectGraph: ProjectGraph,
-  sourceMaps: ConfigurationSourceMaps,
-  errors: GraphError[] | null,
+  sourceMaps: ConfigurationSourceMaps | null,
+  errors: GraphError[] | undefined,
   affected: string[] = [],
-  focus: string = null,
+  focus: string | null = null,
   exclude: string[] = [],
   ultracacheOnInCI = false
 ): {
   projectGraphClientResponse: ProjectGraphClientResponse;
-  sourceMapResponse: ConfigurationSourceMaps;
+  sourceMapResponse: ConfigurationSourceMaps | null;
 } {
   performance.mark('project graph transform:start');
 
@@ -1080,16 +1174,16 @@ function transformProjectGraphToClientResponse(
 
 async function createProjectGraphAndSourceMapClientResponse(
   affected: string[] = [],
-  focus: string = null,
+  focus: string | null = null,
   exclude: string[] = []
 ): Promise<{
   projectGraphClientResponse: ProjectGraphClientResponse;
-  sourceMapResponse: ConfigurationSourceMaps;
+  sourceMapResponse: ConfigurationSourceMaps | null;
 }> {
   performance.mark('project graph watch calculation:start');
 
   let projectGraph: ProjectGraph;
-  let sourceMaps: ConfigurationSourceMaps;
+  let sourceMaps: ConfigurationSourceMaps | null;
   let errors: GraphError[] | undefined;
   try {
     const projectGraphAndSourceMaps =
@@ -1097,23 +1191,22 @@ async function createProjectGraphAndSourceMapClientResponse(
     projectGraph = projectGraphAndSourceMaps.projectGraph;
     sourceMaps = projectGraphAndSourceMaps.sourceMaps;
   } catch (e) {
-    if (e instanceof ProjectGraphError) {
-      projectGraph = e.getPartialProjectGraph();
-      sourceMaps = e.getPartialSourcemaps();
-      errors = e.getErrors().map((e) => ({
-        message: e.message,
-        stack: e.stack,
-        cause: e.cause,
-        name: e.name,
-        pluginName: (e as any).pluginName,
-        fileName:
-          (e as any).file ?? (e.cause as any)?.errors?.[0]?.location?.file,
-      }));
-    }
-
-    if (!projectGraph) {
+    const partialGraph =
+      e instanceof ProjectGraphError ? e.getPartialProjectGraph() : null;
+    if (!(e instanceof ProjectGraphError) || !partialGraph) {
       handleProjectGraphError({ exitOnError: true }, e);
     }
+    projectGraph = partialGraph;
+    sourceMaps = e.getPartialSourcemaps();
+    errors = e.getErrors().map((e) => ({
+      message: e.message,
+      stack: e.stack,
+      cause: e.cause,
+      name: e.name,
+      pluginName: (e as any).pluginName,
+      fileName:
+        (e as any).file ?? (e.cause as any)?.errors?.[0]?.location?.file,
+    }));
   }
 
   performance.mark('project graph watch calculation:end');
@@ -1150,14 +1243,17 @@ async function createProjectGraphAndSourceMapClientResponse(
   };
 }
 
-async function createTaskGraphClientResponse(): Promise<TaskGraphClientResponse> {
+async function createTaskGraphClientResponse(): Promise<TaskGraphClientResponseWithPlans> {
   let graph: ProjectGraph;
   try {
     graph = await createProjectGraphAsync({ exitOnError: false });
   } catch (e) {
-    if (e instanceof ProjectGraphError) {
-      graph = e.getPartialProjectGraph();
+    const partialGraph =
+      e instanceof ProjectGraphError ? e.getPartialProjectGraph() : null;
+    if (!partialGraph) {
+      throw e;
     }
+    graph = partialGraph;
   }
 
   const nxJson = readNxJson();
@@ -1229,32 +1325,37 @@ async function createTaskGraphClientResponse(): Promise<TaskGraphClientResponse>
         roots: [],
       },
       plans: {},
-      error: err.message,
+      error: err instanceof Error ? err.message : String(err),
     };
   }
 }
 
 async function createExpandedTaskInputResponse(
-  taskGraphClientResponse: TaskGraphClientResponse,
+  taskGraphClientResponse: TaskGraphClientResponseWithPlans,
   depGraphClientResponse: ProjectGraphClientResponse
 ): Promise<ExpandedTaskInputsReponse> {
   performance.mark('task input static generation:start');
 
   const allWorkspaceFiles = await allFileData();
   const response: Record<string, Record<string, string[]>> = {};
+  const fileMatches: FileMatchCache = {
+    workspace: new Map(),
+    project: new Map(),
+  };
 
-  Object.entries(taskGraphClientResponse.plans).forEach(([key, inputs]) => {
+  for (const [key, inputs] of Object.entries(taskGraphClientResponse.plans)) {
     const [project] = key.split(':');
 
-    const expandedInputs = expandInputs(
+    const expandedInputs = await expandInputs(
       inputs,
       depGraphClientResponse.projects.find((p) => p.name === project),
       allWorkspaceFiles,
-      depGraphClientResponse
+      depGraphClientResponse,
+      fileMatches
     );
 
     response[key] = expandedInputs;
-  });
+  }
   performance.mark('task input static generation:end');
   performance.measure(
     'task input static generation',
@@ -1334,15 +1435,18 @@ async function createTaskGraphForTargetsAndProjects(
   selection?:
     | { taskGraph?: TaskGraph; taskIds?: string[] }
     | (() => TaskSelection)
-): Promise<TaskGraphClientResponse> {
+): Promise<TaskGraphClientResponseWithPlans> {
   // Get project graph
   let graph: ProjectGraph;
   try {
     graph = await createProjectGraphAsync({ exitOnError: false });
   } catch (e) {
-    if (e instanceof ProjectGraphError) {
-      graph = e.getPartialProjectGraph();
+    const partialGraph =
+      e instanceof ProjectGraphError ? e.getPartialProjectGraph() : null;
+    if (!partialGraph) {
+      throw e;
     }
+    graph = partialGraph;
   }
   const nxJson = readNxJson();
 
@@ -1417,7 +1521,7 @@ async function createTaskGraphForTargetsAndProjects(
         roots: [],
       },
       plans: {},
-      error: err.message,
+      error: err instanceof Error ? err.message : String(err),
     };
   }
 }
@@ -1444,19 +1548,21 @@ export async function getExpandedTaskInputs(
     projectNodes,
     { silent: true }
   );
-  const taskGraphResponse = await createTaskGraphForTargetsAndProjects(
-    [targetName],
-    [projectName],
-    configuration
-  );
+  const taskGraphResponse = targetName
+    ? await createTaskGraphForTargetsAndProjects(
+        [targetName],
+        [projectName],
+        configuration
+      )
+    : undefined;
 
   const allWorkspaceFiles = await allFileData();
 
-  const inputs = taskGraphResponse.plans?.[taskId];
+  const inputs = taskGraphResponse?.plans[taskId];
   let result: Record<string, string[]> = {};
 
   if (inputs) {
-    result = expandInputs(
+    result = await expandInputs(
       inputs,
       depGraphClientResponse.projects.find((p) => p.name === projectName),
       allWorkspaceFiles,
@@ -1495,12 +1601,35 @@ function splitGlobGroup(group: string): string[] {
   return depth === 0 ? globs : group.split(',');
 }
 
-function expandInputs(
+interface FileMatchCache {
+  workspace: Map<string, string[]>;
+  project: Map<string, string[]>;
+}
+
+function matchFiles(
+  cache: Map<string, string[]> | undefined,
+  key: string,
+  match: () => string[]
+): string[] {
+  if (!cache) {
+    return match();
+  }
+
+  let files = cache.get(key);
+  if (files === undefined) {
+    files = match();
+    cache.set(key, files);
+  }
+  return files;
+}
+
+async function expandInputs(
   inputs: string[],
-  project: ProjectGraphProjectNode,
+  project: ProjectGraphProjectNode | undefined,
   allWorkspaceFiles: FileData[],
-  depGraphClientResponse: ProjectGraphClientResponse
-): Record<string, string[]> {
+  depGraphClientResponse: ProjectGraphClientResponse,
+  fileMatches?: FileMatchCache
+): Promise<Record<string, string[]>> {
   const projectNames = depGraphClientResponse.projects.map((p) => p.name);
 
   const workspaceRootInputs: string[] = [];
@@ -1544,54 +1673,83 @@ function expandInputs(
     }
   });
 
-  const workspaceRootsExpanded: string[] = getExpandedWorkspaceRoots(
-    workspaceRootInputs,
-    allWorkspaceFiles
-  );
+  const expandWorkspaceRoots = () =>
+    getExpandedWorkspaceRoots(workspaceRootInputs, allWorkspaceFiles);
+  const workspaceRootsExpanded = fileMatches
+    ? matchFiles(
+        fileMatches.workspace,
+        JSON.stringify(workspaceRootInputs),
+        expandWorkspaceRoots
+      )
+    : expandWorkspaceRoots();
   const projectRoots = depGraphClientResponse.projects.map((p) => p.data.root);
-  const filesExpanded = filesInputs.flatMap((globs) =>
-    expandFilesInput(workspaceRoot, globs, projectRoots)
-  );
+  const filesExpanded = (
+    await Promise.all(
+      filesInputs.map((globs) =>
+        expandFilesInputUsingContext(workspaceRoot, globs, projectRoots)
+      )
+    )
+  ).flat();
 
   const otherInputsExpanded = otherInputs.map((input) => {
     if (input === 'TsConfig') {
-      return relative(workspaceRoot, getRootTsConfigPath());
+      const rootTsConfigPath = getRootTsConfigPath();
+      if (!rootTsConfigPath) {
+        throw new Error('Cannot find the root tsconfig file');
+      }
+      return relative(workspaceRoot, rootTsConfigPath);
     }
     if (input === 'ProjectConfiguration') {
-      return depGraphClientResponse.fileMap[project.name].find(
-        (file) =>
-          file.file === `${project.data.root}/project.json` ||
-          file.file === `${project.data.root}/package.json`
-      ).file;
+      const configFile =
+        project &&
+        depGraphClientResponse.fileMap?.[project.name]?.find(
+          (file) =>
+            file.file === `${project.data.root}/project.json` ||
+            file.file === `${project.data.root}/package.json`
+        );
+      if (!configFile) {
+        throw new Error(
+          `Cannot find the configuration file of project ${project?.name}`
+        );
+      }
+      return configFile.file;
     }
 
     return input;
   });
 
-  const projectRootsExpanded = projectRootInputs
-    .map((input) => {
-      const fileSetProjectName = input.split(':')[0];
+  const projectRootsExpanded = projectRootInputs.reduce<
+    Record<string, string[]>
+  >((previous, input) => {
+    const fileSetProjectName = input.split(':')[0];
+    const files = matchFiles(fileMatches?.project, input, () => {
       const fileSetProject = depGraphClientResponse.projects.find(
         (p) => p.name === fileSetProjectName
       );
       const fileSets = input.replace(`${fileSetProjectName}:`, '').split(',');
-
-      const projectInputExpanded = {
-        [fileSetProject.name]: filterUsingGlobPatterns(
-          fileSetProject.data.root,
-          depGraphClientResponse.fileMap[fileSetProject.name] || [],
-          fileSets
-        ).map((f) => f.file),
-      };
-
-      return projectInputExpanded;
-    })
-    .reduce((curr, acc) => {
-      for (let key in curr) {
-        acc[key] = curr[key];
+      const fileMap = depGraphClientResponse.fileMap;
+      if (!fileSetProject || !fileMap) {
+        throw new Error(
+          `Cannot expand inputs of project ${fileSetProjectName}`
+        );
       }
-      return acc;
-    }, {});
+      return filterUsingGlobPatterns(
+        fileSetProject.data.root,
+        fileMap[fileSetProjectName] || [],
+        fileSets
+      ).map((f) => f.file);
+    });
+
+    const expanded = { [fileSetProjectName]: files, ...previous };
+    if (files.length > 0 && Object.hasOwn(previous, fileSetProjectName)) {
+      const previousFiles = previous[fileSetProjectName];
+      expanded[fileSetProjectName] =
+        previousFiles.length > 0
+          ? Array.from(new Set(previousFiles.concat(files)))
+          : files;
+    }
+    return expanded;
+  }, {});
 
   return {
     general: [
@@ -1627,8 +1785,8 @@ function getExpandedWorkspaceRoots(
   allWorkspaceFiles: FileData[]
 ) {
   const workspaceRootsExpanded: string[] = [];
-  const negativeWRPatterns = [];
-  const positiveWRPatterns = [];
+  const negativeWRPatterns: string[] = [];
+  const positiveWRPatterns: string[] = [];
   for (const fileset of workspaceRootInputs) {
     if (fileset.startsWith('!')) {
       negativeWRPatterns.push(fileset.substring(17));
@@ -1681,18 +1839,21 @@ async function createJsonOutput(
     }
     const hashes = await hasher.hashTasks(tasks, taskGraph, perTaskEnvs);
     response.tasks = taskGraph;
-    response.taskPlans = tasks.reduce((acc, task, index) => {
-      acc[task.id] = Object.keys(hashes[index].details.nodes).sort();
-      return acc;
-    }, {});
+    response.taskPlans = tasks.reduce<Record<string, string[]>>(
+      (acc, task, index) => {
+        acc[task.id] = Object.keys(hashes[index].details.nodes).sort();
+        return acc;
+      },
+      {}
+    );
   }
 
   return response;
 }
 
 function getHelpTextFromTarget(
-  projectName: string,
-  targetName: string
+  projectName: string | null,
+  targetName: string | null
 ): string {
   if (!projectName) throw new Error(`Missing project`);
   if (!targetName) throw new Error(`Missing target`);
@@ -1702,7 +1863,7 @@ function getHelpTextFromTarget(
   );
   if (!project) throw new Error(`Cannot find project ${projectName}`);
 
-  const target = project.data.targets[targetName];
+  const target = project.data.targets?.[targetName];
   if (!target) throw new Error(`Cannot find target ${targetName}`);
 
   const command = target.metadata?.help?.command;

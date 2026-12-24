@@ -71,10 +71,31 @@ export function importUltracacheConfigurations(
   requestedCommit: string,
   configurations: ReadUltracacheConfigurationsResult['configurations']
 ): UltracacheConfigurations {
-  return getUltracacheConfigurationStore().import({
+  return getUltracacheConfigurationStore().importEntries(
     requestedCommit,
-    configurationsJson: JSON.stringify(configurations),
-  });
+    configurations
+  );
+}
+
+/** Imports the immutable manifest and objects supplied by the Nx Cloud client. */
+export function importUltracacheConfigurationFiles(
+  requestedCommit: string,
+  manifestPath: string,
+  filesDirectory: string
+): UltracacheConfigurations {
+  performance.mark('importUltracacheConfigurationFiles:start');
+  const configurations = getUltracacheConfigurationStore().importFiles(
+    requestedCommit,
+    manifestPath,
+    filesDirectory
+  );
+  performance.mark('importUltracacheConfigurationFiles:end');
+  performance.measure(
+    'importUltracacheConfigurationFiles',
+    'importUltracacheConfigurationFiles:start',
+    'importUltracacheConfigurationFiles:end'
+  );
+  return configurations;
 }
 
 /**
@@ -92,9 +113,10 @@ export function openUltracacheConfigurations(
 /**
  * This run's Ultracache configurations for HEAD, in the process that owns the
  * fetch: the newest stored set, otherwise what Nx Cloud reads, imported into
- * the store. The Nx Cloud client imports a fresh set when each CI run starts,
- * so a stored set is never older than its run. Returns `null` when Ultracache
- * is not enabled for this workspace; never throws.
+ * the store. The store stops returning a set well before it deletes it (see
+ * `RETENTION_MILLIS` in `native/ultracache/store.rs`), so the run's set
+ * outlasts the run. Returns `null` when Ultracache is not enabled for this
+ * workspace; never throws.
  */
 export async function loadUltracacheConfigurationsForRun(
   nxJson: NxJsonConfiguration,
@@ -110,6 +132,7 @@ export async function loadUltracacheConfigurationsForRun(
       skippedUltracacheOutcome('not-a-git-repo', 'Could not resolve HEAD')
     );
   }
+  performance.mark('loadUltracacheConfigurationsForRun:start');
   try {
     const store = getUltracacheConfigurationStore();
     const cached = () => {
@@ -133,10 +156,14 @@ export async function loadUltracacheConfigurationsForRun(
         const result = await fetchUltracacheConfigurations(runnerOptions);
         return reportUltracacheConfigurationResolution({
           status: 'fetched',
-          configurations: store.import({
-            requestedCommit: head,
-            configurationsJson: JSON.stringify(result.configurations),
-          }),
+          configurations:
+            'files' in result
+              ? store.importFiles(
+                  head,
+                  result.files.manifestPath,
+                  result.files.filesDirectory
+                )
+              : store.importEntries(head, result.configurations),
         });
       }))
     );
@@ -145,6 +172,13 @@ export async function loadUltracacheConfigurationsForRun(
     // recording the run could not refresh, and CI can hash natively instead.
     return reportUltracacheConfigurationResolution(
       skippedUltracacheOutcome(reasonFromError(e), errorMessage(e))
+    );
+  } finally {
+    performance.mark('loadUltracacheConfigurationsForRun:end');
+    performance.measure(
+      'loadUltracacheConfigurationsForRun',
+      'loadUltracacheConfigurationsForRun:start',
+      'loadUltracacheConfigurationsForRun:end'
     );
   }
 }

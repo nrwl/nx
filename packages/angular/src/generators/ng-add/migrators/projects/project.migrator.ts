@@ -1,6 +1,7 @@
 import type { Tree } from '@nx/devkit';
 import { joinPathFragments, normalizePath } from '@nx/devkit';
 import { relative } from 'node:path';
+import { isOutsideDirectory } from '../../../utils/path';
 import type { GeneratorOptions } from '../../schema';
 import type {
   MigrationProjectConfiguration,
@@ -15,7 +16,7 @@ import {
   Logger,
 } from '../../utilities';
 import type { BuilderMigrator, BuilderMigratorClassType } from '../builders';
-import { Migrator } from '../migrator';
+import { Migrator, replacePathPrefix } from '../migrator';
 
 export class ProjectMigrator<
   TargetType extends string = string,
@@ -42,20 +43,22 @@ export class ProjectMigrator<
     // refactor is done.
     supportedBuilderMigrators?: BuilderMigratorClassType[]
   ) {
-    super(tree, project.config, logger ?? new Logger(project.name));
-
-    this.project = {
+    const oldRoot = project.config.root ?? '';
+    const oldSourceRoot =
+      project.config.sourceRoot || joinPathFragments(oldRoot, 'src');
+    const newRoot = `${rootDir}/${project.name}`;
+    super(tree, project.config, logger ?? new Logger(project.name), {
       name: project.name,
-      oldRoot: this.projectConfig.root ?? '',
-      oldSourceRoot:
-        this.projectConfig.sourceRoot ||
-        joinPathFragments(this.projectConfig.root ?? '', 'src'),
-      newRoot: `${rootDir}/${project.name}`,
-      newSourceRoot: `${rootDir}/${project.name}/src`,
-    };
+      oldRoot,
+      oldSourceRoot,
+      newRoot,
+      newSourceRoot: getNewSourceRoot(oldRoot, oldSourceRoot, newRoot),
+    });
 
     this.collectTargetNames();
-    this.createBuilderMigrators(supportedBuilderMigrators);
+    this.builderMigrators = this.createBuilderMigrators(
+      supportedBuilderMigrators
+    );
   }
 
   getWorkspaceRootFileTypesInfo(): WorkspaceRootFileTypesInfo {
@@ -139,11 +142,12 @@ export class ProjectMigrator<
         (migrator) => migrator.possibleBuilderNames
       )
     );
-    const unsupportedBuilders: [target: string, builder: string][] = [];
+    const unsupportedBuilders: [target: string, builder: string | undefined][] =
+      [];
 
     Object.entries(this.projectConfig.targets ?? {}).forEach(
       ([targetName, target]) => {
-        if (!allSupportedBuilders.includes(target.executor)) {
+        if (!allSupportedBuilders.includes(target.executor ?? '')) {
           unsupportedBuilders.push([targetName, target.executor]);
         }
       }
@@ -174,7 +178,7 @@ export class ProjectMigrator<
     ).reduce(
       (acc, [target, { executor }]) => {
         targetTypes.forEach((targetType) => {
-          if (this.targets[targetType].builders.includes(executor)) {
+          if (this.targets[targetType].builders.includes(executor ?? '')) {
             acc[targetType].push(target);
             return acc;
           }
@@ -208,21 +212,19 @@ export class ProjectMigrator<
   }
 
   protected convertPath(originalPath: string): string {
-    if (originalPath?.startsWith(this.project.oldSourceRoot)) {
-      return joinPathFragments(
-        this.project.newSourceRoot,
-        originalPath.replace(this.project.oldSourceRoot, '')
-      );
-    }
-
-    if (originalPath?.startsWith(this.project.oldRoot)) {
-      return joinPathFragments(
-        this.project.newRoot,
-        originalPath.replace(this.project.oldRoot, '')
-      );
-    }
-
-    return originalPath;
+    return (
+      replacePathPrefix(
+        originalPath,
+        this.project.oldSourceRoot,
+        this.project.newSourceRoot
+      ) ??
+      replacePathPrefix(
+        originalPath,
+        this.project.oldRoot,
+        this.project.newRoot
+      ) ??
+      originalPath
+    );
   }
 
   protected moveDir(from: string, to: string): void {
@@ -268,14 +270,14 @@ export class ProjectMigrator<
     }
     const regex = new RegExp(`(^!?\\/?)(${from})(\\/|$)`, 'gm');
 
-    if (this.tree.exists('.gitignore')) {
-      const gitignore = this.tree.read('.gitignore', 'utf-8');
+    const gitignore = this.tree.read('.gitignore', 'utf-8');
+    if (gitignore !== null) {
       const content = gitignore.replace(regex, `$1${to}$3`);
       this.tree.write('.gitignore', content);
     }
 
-    if (this.tree.exists('.prettierignore')) {
-      const prettierIgnore = this.tree.read('.prettierignore', 'utf-8');
+    const prettierIgnore = this.tree.read('.prettierignore', 'utf-8');
+    if (prettierIgnore !== null) {
       const content = prettierIgnore.replace(regex, `$1${to}$3`);
       this.tree.write('.prettierignore', content);
     }
@@ -289,7 +291,7 @@ export class ProjectMigrator<
         targetTypes.forEach((targetType) => {
           if (
             !this.targetNames[targetType] &&
-            this.targets[targetType].builders.includes(target.executor)
+            this.targets[targetType].builders.includes(target.executor ?? '')
           ) {
             this.targetNames[targetType] = targetName;
           }
@@ -300,13 +302,12 @@ export class ProjectMigrator<
 
   private createBuilderMigrators(
     supportedBuilderMigrators?: BuilderMigratorClassType[]
-  ): void {
+  ): BuilderMigrator[] {
     if (!supportedBuilderMigrators) {
-      this.builderMigrators = [];
-      return;
+      return [];
     }
 
-    this.builderMigrators = supportedBuilderMigrators.map(
+    return supportedBuilderMigrators.map(
       (migratorClass) =>
         new migratorClass(
           this.tree,
@@ -332,4 +333,21 @@ export class ProjectMigrator<
 
     this.skipMigration.push(targetType);
   }
+}
+
+// A nested project moves as a whole, so its source root keeps its place in it.
+// A root project's source root moves to `<newRoot>/src`.
+function getNewSourceRoot(
+  oldRoot: string,
+  oldSourceRoot: string,
+  newRoot: string
+): string {
+  if (oldRoot !== '') {
+    const sourceRootInProject = normalizePath(relative(oldRoot, oldSourceRoot));
+    if (!isOutsideDirectory(sourceRootInProject)) {
+      return joinPathFragments(newRoot, sourceRootInProject);
+    }
+  }
+
+  return `${newRoot}/src`;
 }

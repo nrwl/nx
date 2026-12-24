@@ -1,5 +1,9 @@
 import { TasksRunner, TaskStatus } from './tasks-runner';
 import { getThreadPoolSize, TaskOrchestrator } from './task-orchestrator';
+import {
+  NativeTaskOrchestrator,
+  nativeOrchestratorEnabled,
+} from './native-task-orchestrator';
 import { TaskHasher } from '../hasher/task-hasher';
 import { LifeCycle } from './life-cycle';
 import { getPerformanceReport } from './life-cycles/performance-life-cycle';
@@ -7,9 +11,16 @@ import { ProjectGraph } from '../config/project-graph';
 import { NxJsonConfiguration } from '../config/nx-json';
 import { Task, TaskGraph } from '../config/task-graph';
 import { NxArgs } from '../utils/command-line-utils';
-import { DaemonClient } from '../daemon/client/client';
+import type { DaemonClient } from '../daemon/client/daemon-client';
 import { cacheDir } from '../utils/cache-directory';
-import { readFile, writeFile, mkdir, rename, readdir } from 'fs/promises';
+import {
+  lstat,
+  readFile,
+  writeFile,
+  mkdir,
+  rename,
+  readdir,
+} from 'fs/promises';
 import { join } from 'path';
 import { CachedResult } from '../native';
 
@@ -18,34 +29,45 @@ export interface RemoteCache {
   store: (hash: string, cacheDirectory: string) => Promise<boolean>;
 }
 
+async function readRegularFile(path: string): Promise<string | null> {
+  const stats = await lstat(path).catch(() => null);
+  return stats?.isFile() ? readFile(path, 'utf-8').catch(() => null) : null;
+}
+
 export abstract class RemoteCacheV2 {
   static async fromCacheV1(cache: RemoteCache): Promise<RemoteCacheV2> {
     await mkdir(join(cacheDir, 'terminalOutputs'), { recursive: true });
 
     return {
       retrieve: async (hash, cacheDirectory) => {
-        const res = await cache.retrieve(hash, cacheDirectory);
-        if (res) {
-          const [terminalOutput, oldTerminalOutput, code] = await Promise.all([
-            readFile(
-              join(cacheDirectory, hash, 'terminalOutputs'),
-              'utf-8'
-            ).catch(() => null),
-            readFile(join(cacheDir, 'terminalOutputs', hash), 'utf-8').catch(
-              () => null
-            ),
-            readFile(join(cacheDirectory, hash, 'code'), 'utf-8').then(
-              (s) => +s
-            ),
-          ]);
-          return {
-            outputsPath: join(cacheDirectory, hash, 'outputs'),
-            terminalOutput: terminalOutput ?? oldTerminalOutput,
-            code,
-          };
-        } else {
+        if (!(await cache.retrieve(hash, cacheDirectory))) {
           return null;
         }
+        const entry = join(cacheDirectory, hash);
+        const [outputs, terminalOutputs, code] = await Promise.all(
+          ['outputs', 'terminalOutputs', 'code'].map((name) =>
+            lstat(join(entry, name)).catch(() => null)
+          )
+        );
+        if (
+          (outputs && !outputs.isDirectory()) ||
+          (terminalOutputs && !terminalOutputs.isFile()) ||
+          !code?.isFile()
+        ) {
+          return null;
+        }
+        const [terminalOutput, oldTerminalOutput, exitCode] = await Promise.all(
+          [
+            readRegularFile(join(entry, 'terminalOutputs')),
+            readRegularFile(join(cacheDir, 'terminalOutputs', hash)),
+            readFile(join(entry, 'code'), 'utf-8'),
+          ]
+        );
+        return {
+          outputsPath: join(entry, 'outputs'),
+          terminalOutput: terminalOutput ?? oldTerminalOutput ?? undefined,
+          code: +exitCode,
+        };
       },
       store: async (hash, cacheDirectory, terminalOutput, code) => {
         // The new db cache places the outputs directly into the cacheDirectory + hash.
@@ -104,9 +126,7 @@ export interface DefaultTasksRunnerOptions {
   batch?: boolean;
 }
 
-export const defaultTasksRunner: TasksRunner<
-  DefaultTasksRunnerOptions
-> = async (
+export const defaultTasksRunner = (async (
   tasks: Task[],
   options: DefaultTasksRunnerOptions,
   context: {
@@ -122,21 +142,46 @@ export const defaultTasksRunner: TasksRunner<
     hashingDeferredTaskIds?: ReadonlySet<string>;
   }
 ): Promise<{ [id: string]: TaskStatus }> => {
+  // The native orchestrator starts and ends the command itself, unless it
+  // throws first
+  if (nativeOrchestratorEnabled()) {
+    let orchestrator: NativeTaskOrchestrator | undefined;
+    try {
+      orchestrator = createOrchestrator(
+        options,
+        context
+      ) as NativeTaskOrchestrator;
+      return await orchestrator.run();
+    } catch (e) {
+      if (!orchestrator?.commandStarted) {
+        const { total, discrete } = getThreadPoolSize(
+          options,
+          context.taskGraph
+        );
+        await options.lifeCycle.startCommand?.(total, discrete);
+        const report = getPerformanceReport(tasks.length);
+        // JS's life cycles leave out the TUI the orchestrator made
+        orchestrator?.endTui(total, report);
+        await options.lifeCycle.endCommand?.(report);
+      }
+      throw e;
+    }
+  }
   const { total: threadCount, discrete } = getThreadPoolSize(
     options,
     context.taskGraph
   );
   // Total thread count drives the TUI; the discrete `--parallel` feeds the perf report.
-  await options.lifeCycle.startCommand(threadCount, discrete);
+  await options.lifeCycle.startCommand?.(threadCount, discrete);
   try {
-    return await runAllTasks(options, context);
+    return await createOrchestrator(options, context).run();
   } finally {
     // Hand the TUI exit popup the perf report (multi-task TUI runs); other modes flush it.
-    await options.lifeCycle.endCommand(getPerformanceReport(tasks.length));
+    await options.lifeCycle.endCommand?.(getPerformanceReport(tasks.length));
   }
-};
+}) as TasksRunner<DefaultTasksRunnerOptions>;
 
-async function runAllTasks(
+function createOrchestrator(
   options: DefaultTasksRunnerOptions,
   context: {
     initiatingProject?: string;
@@ -149,8 +194,11 @@ async function runAllTasks(
     daemon: DaemonClient;
     hashingDeferredTaskIds?: ReadonlySet<string>;
   }
-): Promise<{ [id: string]: TaskStatus }> {
-  const orchestrator = new TaskOrchestrator(
+) {
+  const Orchestrator = nativeOrchestratorEnabled()
+    ? NativeTaskOrchestrator
+    : TaskOrchestrator;
+  return new Orchestrator(
     context.hasher,
     context.initiatingProject,
     context.initiatingTasks,
@@ -165,8 +213,6 @@ async function runAllTasks(
     context.taskGraph,
     context.hashingDeferredTaskIds
   );
-
-  return orchestrator.run();
 }
 
 export default defaultTasksRunner;

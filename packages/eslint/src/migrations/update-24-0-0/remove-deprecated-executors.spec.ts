@@ -1,16 +1,12 @@
 import {
   addProjectConfiguration as _addProjectConfiguration,
   joinPathFragments,
-  readJson,
   readNxJson,
   readProjectConfiguration,
-  updateNxJson,
   writeJson,
-  type ExpandedPluginConfiguration,
   type ProjectConfiguration,
   type ProjectGraph,
   type Tree,
-  updateProjectConfiguration,
 } from '@nx/devkit';
 import {
   mockCjsModule as mockConverterModule,
@@ -23,6 +19,9 @@ import { getRelativeProjectJsonSchemaPath } from '@nx/devkit/internal';
 let fs: TempFs;
 
 let projectGraph: ProjectGraph;
+// Covers the eslintrc path, which ESLint 10 removed.
+vi.mock('eslint', async () => vi.importActual('eslint-v9'));
+
 vi.mock('@nx/devkit', async () => ({
   ...(await vi.importActual<any>('@nx/devkit')),
   createProjectGraphAsync: vi.fn().mockImplementation(async () => {
@@ -297,6 +296,7 @@ describe('remove-deprecated-executors', () => {
     ).toMatchInlineSnapshot(`
       {
         "options": {
+          "cwd": "workspaceRoot",
           "targetName": "lint",
         },
         "plugin": "@nx/eslint/plugin",

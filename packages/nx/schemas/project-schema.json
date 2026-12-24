@@ -38,6 +38,11 @@
       "additionalProperties": {
         "type": "object",
         "properties": {
+          "...": {
+            "type": "boolean",
+            "const": true,
+            "description": "Controls merge priority against a compatible inherited target: keys before this token defer to the inherited value, and keys after it take precedence. A target with a different executor, command or script replaces the inherited target regardless. options, configurations, ultracache and metadata merge by their own rules wherever the token sits."
+          },
           "executor": {
             "description": "The function that Nx will invoke when you run this target",
             "type": "string"
@@ -173,6 +178,16 @@
                 "type": "boolean",
                 "default": false,
                 "description": "Collect successful stat metadata accesses as inputs. Missing-path probes are tracked independently of this setting."
+              },
+              "includeUnstableFiles": {
+                "type": "boolean",
+                "default": true,
+                "description": "Hash recorded reads of files that `.gitignore` or `.nxignore` exclude, such as dependency outputs. When enabled, Nx waits for dependencies whose outputs the task read before hashing it. Set this to `false` to hash only recorded reads of tracked files. If omitted, Nx uses the value in the task's Ultracache recording or `true` if the recording omits it too."
+              },
+              "excludeFolderStateHash": {
+                "type": "boolean",
+                "default": false,
+                "description": "Never hash the folder state of the task's project (which kinds of files each of its folders holds) beside its Ultracache configuration, even when Nx Cloud turns that on for the workspace. Use it for projects where files come and go without changing what the task does. Set it in `targetDefaults` or on every target of a project to opt the whole project out."
               },
               "ignoreReads": {
                 "type": "array",
