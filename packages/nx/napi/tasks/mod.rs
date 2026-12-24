@@ -1,4 +1,3 @@
-#[cfg(not(target_arch = "wasm32"))]
 pub mod details;
 pub mod hash_plan_inspector;
 pub mod hash_planner;
@@ -8,10 +7,8 @@ pub mod life_cycles;
 pub mod orchestrator;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod readiness;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod running_tasks_service;
 pub mod task_hasher;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod task_history;
 pub mod task_io;
 pub mod types;
