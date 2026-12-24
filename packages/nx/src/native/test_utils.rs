@@ -59,13 +59,14 @@ pub(crate) fn edges_to(ids: &[&str]) -> Vec<TaskGraphEdge> {
 pub(crate) fn hash_plans(entries: &[(&str, Vec<HashInstruction>)]) -> HashPlans {
     let pool = Arc::new(InstructionPool::new());
     HashPlans {
+        failed: Default::default(),
         plans: entries
             .iter()
             .map(|(task, instructions)| {
                 let ids = instructions.iter().map(|i| pool.intern(i.clone()));
                 (
                     task.to_string(),
-                    crate::native::tasks::plan::Plan::from_ids(ids, &pool),
+                    crate::native::tasks::hashing::plan::Plan::from_ids(ids, &pool),
                 )
             })
             .collect(),

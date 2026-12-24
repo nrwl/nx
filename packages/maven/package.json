@@ -27,6 +27,7 @@
     "./migrations.json": "./migrations.json"
   },
   "generators": "./generators.json",
+  "nx-plugins": "./nx-plugin.json",
   "executors": "./executors.json",
   "nx-migrations": {
     "migrations": "./migrations.json",
@@ -37,6 +38,7 @@
     "generators.json",
     "executors.json",
     "migrations.json",
+    "nx-plugin.json",
     "!dist/tsconfig.lib.tsbuildinfo"
   ],
   "keywords": [

@@ -8,7 +8,15 @@ import {
   getInstalledPackageVersionFromTree,
 } from '@nx/devkit/internal';
 import { join } from 'path';
-import { coerce, lt, major, satisfies, subset, validRange } from 'semver';
+import {
+  coerce,
+  lt,
+  major,
+  parse,
+  satisfies,
+  subset,
+  validRange,
+} from 'semver';
 import {
   backwardCompatibleVersions,
   type PackageCompatVersions,
@@ -38,6 +46,15 @@ export function getInstalledAngularMajorVersion(
   treeOrRoot: Tree | string
 ): number {
   return major(getInstalledAngularVersion(treeOrRoot));
+}
+
+export function getAngularPeerDependencyRange(tree: Tree): string {
+  const version = getInstalledAngularVersion(tree);
+  const parsedVersion = parse(version);
+  if (!parsedVersion) {
+    throw new TypeError(`Invalid Version: ${version}`);
+  }
+  return `^${parsedVersion.major}.${parsedVersion.minor}.0`;
 }
 
 export function getInstalledAngularVersionInfo(tree: Tree) {

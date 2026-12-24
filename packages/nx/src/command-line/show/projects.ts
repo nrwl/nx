@@ -84,7 +84,7 @@ export async function showProjectsHandler(
           files: nxArgs.files,
         },
         explain: isExplaining(nxArgs.explain),
-        ...(await runCommandModule().runnerInputsForSelection(nxArgs, nxJson)),
+        ...runCommandModule().runnerInputsForSelection(nxArgs, nxJson),
       });
       if (isExplaining(nxArgs.explain)) {
         if (!affectedTasks.explanation) {

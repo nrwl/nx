@@ -10,6 +10,7 @@ import {
   hashWithWorkspaceContext,
   workspaceDataDirectory,
   hashObject,
+  hashFile,
   isCI,
   killChildOnHostExit,
   killProcessTreeGraceful,
@@ -97,6 +98,8 @@ export type AnalysisResult = AnalysisSuccessResult | AnalysisErrorResult;
  * These are the target names that the analyzer will use to generate targets.
  */
 export interface DotNetAnalyzerOptions {
+  ridVariants?: boolean;
+  tfmVariants?: boolean;
   buildTargetName?: string;
   testTargetName?: string;
   cleanTargetName?: string;
@@ -354,14 +357,18 @@ async function runAnalyzer(
 
 /**
  * Get project analysis results for the given project files.
- * Results are cached based on the content hash of all project files.
- * This should be called by createNodes to populate the cache.
+ * Results are cached on the content of the glob-matched files, the analyzer binary
+ * and the options. This should be called by createNodes to populate the cache.
  */
 export async function analyzeProjects(
   files: string[],
   options?: DotNetAnalyzerOptions
 ): Promise<AnalysisResult> {
-  const filesHash = await calculateProjectFilesHash(files);
+  const filesHash = hashObject({
+    files: await calculateProjectFilesHash(files),
+    analyzer: hashFile(getAnalyzerPath()),
+    options,
+  });
 
   // Return cached results if the glob-matched files and the files the
   // previous evaluation imported are both unchanged.

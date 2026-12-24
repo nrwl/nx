@@ -25,7 +25,7 @@ jobs:
           corepack prepare --activate
 
       - name: Run a security audit
-        run: pnpm dlx audit-ci --critical --report-type summary
+        run: pnpm dlx audit-ci@^8 --config .github/audit-ci.jsonc
 
   report:
     if: ${{ always() && github.repository_owner == 'nrwl' && github.event_name != 'workflow_dispatch' }}

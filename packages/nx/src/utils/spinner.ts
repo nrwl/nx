@@ -8,9 +8,17 @@ import { isCI } from './is-ci';
 
 export const SHOULD_SHOW_SPINNERS = process.stdout.isTTY && !isCI();
 
+type Write = (...args: unknown[]) => boolean;
+
+const NEWLINE = 0x0a;
+
 /**
  * A single-line spinner on stderr. When stderr is not an interactive terminal,
  * `start`, `succeed`, and `fail` print plain lines instead.
+ *
+ * While spinning, it wraps `process.stderr.write` (and `process.stdout.write`
+ * when stdout is a TTY) so other output clears the frame first and the frame is
+ * redrawn below it.
  */
 export class Spinner {
   text: string;
@@ -19,8 +27,13 @@ export class Spinner {
   #stream = process.stderr;
   #enabled = this.#stream.isTTY && !isCI();
   #interval: NodeJS.Timeout | undefined;
+  #redraw: NodeJS.Immediate | undefined;
   #frameIndex = 0;
   #linesToClear = 0;
+  #drawing = false;
+  // Another writer left the cursor mid-line, so a frame must not be drawn yet.
+  #lineOpen = false;
+  #restoreWrites: (() => void)[] = [];
 
   constructor(text = '') {
     this.text = text;
@@ -44,8 +57,12 @@ export class Spinner {
       return this;
     }
     this.#render();
-    this.#interval = setInterval(() => this.#render(), dots.interval);
+    this.#interval = setInterval(() => {
+      this.#frameIndex = (this.#frameIndex + 1) % dots.frames.length;
+      this.#render();
+    }, dots.interval);
     this.#interval.unref();
+    this.#wrapWrites();
     return this;
   }
 
@@ -54,7 +71,15 @@ export class Spinner {
       clearInterval(this.#interval);
       this.#interval = undefined;
     }
+    if (this.#redraw) {
+      clearImmediate(this.#redraw);
+      this.#redraw = undefined;
+    }
     this.#clear();
+    this.#lineOpen = false;
+    for (const restore of this.#restoreWrites.splice(0)) {
+      restore();
+    }
     return this;
   }
 
@@ -67,8 +92,9 @@ export class Spinner {
   }
 
   #persist(symbol: string, text = this.text): this {
+    const newline = this.#lineOpen ? '\n' : '';
     this.stop();
-    this.#stream.write(`${this.#prefix()}${symbol} ${text}\n`);
+    this.#stream.write(`${newline}${this.#prefix()}${symbol} ${text}\n`);
     return this;
   }
 
@@ -77,11 +103,13 @@ export class Spinner {
   }
 
   #render() {
+    if (this.#lineOpen) {
+      return;
+    }
     this.#clear();
     const frame = dots.frames[this.#frameIndex];
-    this.#frameIndex = (this.#frameIndex + 1) % dots.frames.length;
     const line = `${this.#prefix()}${pc.cyan(frame)} ${this.text}`;
-    this.#stream.write(line);
+    this.#draw(() => this.#stream.write(line));
     this.#linesToClear = this.#countRows(line);
   }
 
@@ -89,14 +117,66 @@ export class Spinner {
     if (!this.#linesToClear) {
       return;
     }
-    cursorTo(this.#stream, 0);
-    for (let i = 0; i < this.#linesToClear; i++) {
-      if (i > 0) {
-        moveCursor(this.#stream, 0, -1);
+    this.#draw(() => {
+      cursorTo(this.#stream, 0);
+      for (let i = 0; i < this.#linesToClear; i++) {
+        if (i > 0) {
+          moveCursor(this.#stream, 0, -1);
+        }
+        clearLine(this.#stream, 1);
       }
-      clearLine(this.#stream, 1);
-    }
+    });
     this.#linesToClear = 0;
+  }
+
+  // Frames go through `stream.write` so patches layered above ours still apply.
+  #draw(write: () => void) {
+    this.#drawing = true;
+    try {
+      write();
+    } finally {
+      this.#drawing = false;
+    }
+  }
+
+  #wrapWrites() {
+    const streams = process.stdout.isTTY
+      ? [this.#stream, process.stdout]
+      : [this.#stream];
+    for (const stream of streams) {
+      const write = stream.write as Write;
+      const wrapper: Write = (...args) => {
+        const last = lastCharCode(args[0]);
+        if (this.#drawing || !this.isSpinning || last === undefined) {
+          return write.apply(stream, args);
+        }
+        this.#clear();
+        const result = write.apply(stream, args);
+        this.#lineOpen = last !== NEWLINE;
+        this.#scheduleRedraw();
+        return result;
+      };
+      stream.write = wrapper as typeof stream.write;
+      this.#restoreWrites.push(() => {
+        // Leave a patch layered on top of ours; ours passes through once stopped.
+        if (stream.write === wrapper) {
+          stream.write = write as typeof stream.write;
+        }
+      });
+    }
+  }
+
+  #scheduleRedraw() {
+    if (this.#lineOpen || this.#redraw) {
+      return;
+    }
+    this.#redraw = setImmediate(() => {
+      this.#redraw = undefined;
+      if (!this.#linesToClear) {
+        this.#render();
+      }
+    });
+    this.#redraw.unref();
   }
 
   // Long text wraps, and every wrapped row must be cleared before a redraw.
@@ -110,6 +190,16 @@ export class Spinner {
         0
       );
   }
+}
+
+function lastCharCode(chunk: unknown): number | undefined {
+  if (typeof chunk === 'string') {
+    return chunk.length ? chunk.charCodeAt(chunk.length - 1) : undefined;
+  }
+  if (chunk instanceof Uint8Array) {
+    return chunk.length ? chunk[chunk.length - 1] : undefined;
+  }
+  return undefined;
 }
 
 export interface StartSpinnerOptions {

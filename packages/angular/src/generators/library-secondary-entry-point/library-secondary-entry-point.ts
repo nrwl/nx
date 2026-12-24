@@ -1,6 +1,7 @@
 import { formatFiles, Tree } from '@nx/devkit';
 import { assertSupportedAngularVersion } from '../../utils/assert-supported-angular-version';
 import {
+  addAngularCommonPeerDependency,
   addFiles,
   addPackageExport,
   addPathMapping,
@@ -17,6 +18,10 @@ export async function librarySecondaryEntryPointGenerator(
   const options = await normalizeOptions(tree, rawOptions);
 
   addFiles(tree, options);
+  // The generated module imports CommonModule.
+  if (!options.skipModule) {
+    addAngularCommonPeerDependency(tree, options);
+  }
   if (options.usesPackageExports) {
     addPackageExport(tree, options);
   }

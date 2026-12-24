@@ -133,7 +133,7 @@ describe('nx release preserve matching dependency ranges', () => {
     await runCommandAsync(`git add .`);
     await runCommandAsync(`git commit -m "chore: initial commit"`);
     baseline = recordGitBaseline();
-  }, 200_000);
+  });
 
   beforeEach(() => {
     restoreGitBaseline(baseline);

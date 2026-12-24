@@ -37,6 +37,8 @@ env:
   # The root Cargo.toml leaves LTO off so local rebuilds stay fast. Forwarded to
   # the docker and FreeBSD builds like CARGO_INCREMENTAL.
   CARGO_PROFILE_RELEASE_LTO: fat
+  # One codegen unit makes the published binaries smaller. Forwarded like the two above.
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
   NX_RUN_GROUP: ${{ github.run_id }}-${{ github.run_attempt }}
   CYPRESS_INSTALL_BINARY: 0
   NODE_VERSION: 26.12.1
@@ -203,13 +205,15 @@ jobs:
               pnpm nx run-many --verbose --target=build-native -- --target=x86_64-unknown-linux-gnu
           - host: ubuntu-latest
             target: x86_64-unknown-linux-musl
-            docker: ghcr.io/napi-rs/napi-rs/nodejs-rust:lts-alpine
+            docker: ghcr.io/napi-rs/napi-rs/nodejs-rust:lts-alpine@sha256:caac2d1b9194eada0c69e669e72763869701351d8957ab805cc45a43999d8be2
             build: |
               bash -c "
                 set -e
                 # mise's core node/java backends don't ship musl binaries and fall back to
                 # compile-from-source on Alpine, which fails. Install via apk + tarball instead.
-                echo 'https://dl-cdn.alpinelinux.org/alpine/edge/community' >> /etc/apk/repositories
+                # The image is an old snapshot of Alpine edge that today's edge packages conflict with.
+                # Install from v3.25, which still ships the libxml2 2.13 that the image's LLVM 19 needs.
+                sed -i 's|/edge/|/v3.25/|' /etc/apk/repositories
                 apk add --no-cache curl xz openjdk21 build-base lld icu-libs libgcc libstdc++ zlib
 
                 # Java 21
@@ -217,7 +221,7 @@ jobs:
                 export PATH=\"\$JAVA_HOME/bin:\$PATH\"
                 java --version
 
-                # .NET 9 SDK (needed by @nx/dotnet plugin). Alpine edge dropped dotnet9-sdk after .NET 9 EOL.
+                # .NET 9 SDK (needed by @nx/dotnet plugin).
                 curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
                 bash /tmp/dotnet-install.sh --channel 9.0 --install-dir /usr/local/dotnet
                 export DOTNET_ROOT=/usr/local/dotnet
@@ -305,13 +309,15 @@ jobs:
           #     pnpm nx run-many --target=build-native -- --target=armv7-linux-androideabi
           - host: ubuntu-latest
             target: aarch64-unknown-linux-musl
-            docker: ghcr.io/napi-rs/napi-rs/nodejs-rust:lts-alpine
+            docker: ghcr.io/napi-rs/napi-rs/nodejs-rust:lts-alpine@sha256:caac2d1b9194eada0c69e669e72763869701351d8957ab805cc45a43999d8be2
             build: |
               bash -c "
                 set -e
                 # mise's core node/java backends don't ship musl binaries and fall back to
                 # compile-from-source on Alpine, which fails. Install via apk + tarball instead.
-                echo 'https://dl-cdn.alpinelinux.org/alpine/edge/community' >> /etc/apk/repositories
+                # The image is an old snapshot of Alpine edge that today's edge packages conflict with.
+                # Install from v3.25, which still ships the libxml2 2.13 that the image's LLVM 19 needs.
+                sed -i 's|/edge/|/v3.25/|' /etc/apk/repositories
                 apk add --no-cache curl xz openjdk21 build-base lld icu-libs libgcc libstdc++ zlib
 
                 # Java 21
@@ -319,7 +325,7 @@ jobs:
                 export PATH=\"\$JAVA_HOME/bin:\$PATH\"
                 java --version
 
-                # .NET 9 SDK (needed by @nx/dotnet plugin). Alpine edge dropped dotnet9-sdk after .NET 9 EOL.
+                # .NET 9 SDK (needed by @nx/dotnet plugin).
                 curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
                 bash /tmp/dotnet-install.sh --channel 9.0 --install-dir /usr/local/dotnet
                 export DOTNET_ROOT=/usr/local/dotnet
@@ -441,6 +447,7 @@ jobs:
             -e NX_VERBOSE_LOGGING \
             -e CARGO_INCREMENTAL \
             -e CARGO_PROFILE_RELEASE_LTO \
+            -e CARGO_PROFILE_RELEASE_CODEGEN_UNITS \
             -v ${{ github.workspace }}/.cargo-cache/git/db:/usr/local/cargo/git/db \
             -v ${{ github.workspace }}/.cargo/registry/cache:/usr/local/cargo/registry/cache \
             -v ${{ github.workspace }}/.cargo/registry/index:/usr/local/cargo/registry/index \
@@ -474,6 +481,11 @@ jobs:
           path: |
             packages/nx/src/native/*.node
             packages/nx/src/native/*.wasm
+            packages/nx/src/native/fstrace.darwin.dylib
+            packages/nx/src/native/fstrace.linux.so
+            packages/nx/src/native/fstrace-linux
+            packages/nx/src/native/fstrace-*.dll
+            packages/nx/src/native/fstrace-*.exe
           if-no-files-found: error
 
   build-freebsd:
@@ -496,6 +508,7 @@ jobs:
           RUSTUP_IO_THREADS: 1
           CARGO_INCREMENTAL: '0'
           CARGO_PROFILE_RELEASE_LTO: fat
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
           PLAYWRIGHT_BROWSERS_PATH: 0
           NODE_VERSION: 26.12.1
           NX_GRADLE_DISABLE: 'true'
@@ -506,7 +519,7 @@ jobs:
           operating_system: freebsd
           version: '14.0'
           architecture: x86-64
-          environment_variables: DEBUG RUSTUP_IO_THREADS CARGO_INCREMENTAL CARGO_PROFILE_RELEASE_LTO CI PLAYWRIGHT_BROWSERS_PATH NODE_VERSION NX_GRADLE_DISABLE NX_DOTNET_DISABLE NX_MAVEN_DISABLE NODE_OPTIONS PNPM_VERSION
+          environment_variables: DEBUG RUSTUP_IO_THREADS CARGO_INCREMENTAL CARGO_PROFILE_RELEASE_LTO CARGO_PROFILE_RELEASE_CODEGEN_UNITS CI PLAYWRIGHT_BROWSERS_PATH NODE_VERSION NX_GRADLE_DISABLE NX_DOTNET_DISABLE NX_MAVEN_DISABLE NODE_OPTIONS PNPM_VERSION
           shell: bash
           run: |
             env
@@ -633,6 +646,12 @@ jobs:
     name: Publish
     runs-on: ubuntu-latest
     environment: npm-registry
+    # A newer run in the group cancels one still waiting for approval, which
+    # GitHub would otherwise hold for 30 days. It also cancels an approved
+    # publish that is still running. Release tags never share a group.
+    concurrency:
+      group: publish-${{ github.event_name }}-${{ github.event.inputs.pr || github.ref }}
+      cancel-in-progress: true
     permissions:
       id-token: write
       contents: write
@@ -713,10 +732,7 @@ jobs:
         run: ls -R artifacts
         shell: bash
       - name: Build Wasm
-        run: |
-          wget https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-23/wasi-sdk-23.0-x86_64-linux.tar.gz
-          tar -xvf wasi-sdk-23.0-x86_64-linux.tar.gz
-          pnpm build:wasm
+        run: pnpm build:wasm
       - name: Publish
         env:
           # Not named `VERSION` to avoid MSBuild adopting it as $(Version).

@@ -10,7 +10,7 @@ public static partial class TargetBuilder
     /// <summary>
     /// Builds all applicable targets for a .NET project.
     /// </summary>
-    public static Dictionary<string, Target> BuildTargets(
+    public static BuildTargetsResult BuildTargets(
         string projectName,
         string fileName,
         bool isTest,
@@ -21,7 +21,10 @@ public static partial class TargetBuilder
         string workspaceRoot,
         PluginOptions options,
         NxJsonConfig? nxJson,
-        List<string> directoryBuildInputs)
+        List<string> directoryBuildInputs,
+        List<FrameworkVariant>? frameworkVariants = null,
+        bool referencedByVariants = false,
+        IReadOnlyList<string>? declaredFrameworks = null)
     {
         var targets = new Dictionary<string, Target>();
 
@@ -54,7 +57,23 @@ public static partial class TargetBuilder
             AddPackTarget(targets, fileName, properties, projectDirectory, workspaceRoot, options, productionInput, directoryBuildInputs);
         }
 
-        return targets;
+        // A project with one framework gets build variants only when another project's variants
+        // build against it; otherwise its variant exists to carry RID variants.
+        var multiTargeted = (declaredFrameworks?.Count ?? frameworkVariants?.Count ?? 0) > 1;
+        var groups = options.TfmVariants && frameworkVariants is { Count: > 0 } && (multiTargeted || referencedByVariants)
+            ? AddFrameworkVariantTargets(targets, projectName, isTest, fileName, frameworkVariants,
+                declaredFrameworks ?? frameworkVariants.Select(variant => variant.TargetFramework).ToArray(),
+                projectDirectory, workspaceRoot, options, buildOnly: !multiTargeted)
+            : new Dictionary<string, List<string>>();
+        if (!isTest && options.TfmVariants && options.RidVariants && frameworkVariants is not null)
+        {
+            foreach (var group in AddRidVariantTargets(targets, fileName, frameworkVariants, projectDirectory, workspaceRoot, options))
+            {
+                groups.Add(group.Key, group.Value);
+            }
+        }
+
+        return new BuildTargetsResult { Targets = targets, TargetGroups = groups.Count > 0 ? groups : null };
     }
 
     /// <summary>

@@ -172,7 +172,7 @@ export async function ciWorkflowGenerator(tree: Tree, schema: Schema) {
   }
 
   generateFiles(tree, join(__dirname, 'files', ci), '', options);
-  // Nx Cloud CI's pipeline file is also its worker config.
+  // External CI providers use a separate file to configure Nx Cloud workers.
   if (ci !== 'nx-cloud') {
     generateFiles(tree, join(__dirname, 'files', 'ci-config'), '', options);
   }

@@ -1,9 +1,22 @@
 import {
   getRunner,
+  invokeTasksRunner,
   selectTasksForProjects,
   setEnvVarsBasedOnArgs,
 } from './run-command';
 import type { NxArgs } from '../utils/command-line-utils';
+import type { Task } from '../config/task-graph';
+import type { TasksRunner } from './tasks-runner';
+import * as taskHasher from '../hasher/create-task-hasher';
+import * as hashing from '../hasher/hash-task';
+import * as store from '../ultracache/store';
+import * as taskUtils from './utils';
+import { TempFs } from '../internal-testing-utils/temp-fs';
+import {
+  closeDbConnection,
+  connectToNxDb,
+  UltracacheConfigurationStore,
+} from '../native';
 // getRunner loads the runner with a bare require, so compare against the
 // instance from the same channel rather than the vite-imported copy.
 const {
@@ -257,4 +270,112 @@ describe('selectTasksForProjects', () => {
     ]);
     expect(selection.taskIds).toBeUndefined();
   });
+
+  it.each([
+    { recorded: undefined, override: undefined, deferred: false },
+    { recorded: false, override: undefined, deferred: false },
+    { recorded: true, override: undefined, deferred: true },
+    { recorded: true, override: false, deferred: false },
+    { recorded: false, override: true, deferred: true },
+  ])(
+    'uses the recording for deferral and sends only target settings to the runner (%o)',
+    async ({ recorded, override, deferred }) => {
+      const fs = new TempFs('run-ultracache');
+      const db = connectToNxDb(fs.tempDir, 'ultracache');
+      // The runner shell loads through Node require, outside the Vitest module graph.
+      const shell =
+        require.cache[
+          require.resolve('../nx-cloud/nx-cloud-tasks-runner-shell')
+        ]!;
+      const original = shell.exports;
+      const runner = vi.fn<TasksRunner>(async () => ({}));
+      shell.exports = { nxCloudTasksRunnerShell: runner };
+      try {
+        const graph = structuredClone(projectGraph);
+        if (override !== undefined) {
+          graph.nodes.app.data.targets.build.ultracache = {
+            includeUnstableFiles: override,
+          };
+        }
+        graph.nodes.lib.data.targets.build.outputs = [
+          '{workspaceRoot}/dist/lib',
+        ];
+        const nxArgs = { targets: ['build'] };
+        const { taskGraph } = selectTasksForProjects(
+          graph,
+          ['app'],
+          nxArgs,
+          {},
+          {},
+          false
+        );
+        const commit = 'a'.repeat(40);
+        const load = vi
+          .spyOn(store, 'loadUltracacheConfigurationsForRun')
+          .mockResolvedValue(
+            recorded !== undefined
+              ? {
+                  status: 'cached',
+                  configurations: new UltracacheConfigurationStore(
+                    db
+                  ).importEntries(commit, {
+                    'app:build': {
+                      commit,
+                      inputs: ['dist/lib/index.js'],
+                      includeUnstableFiles: recorded,
+                    },
+                  }),
+                }
+              : {
+                  status: 'skipped',
+                  reason: 'no-configurations',
+                  message: 'first run',
+                }
+          );
+        vi.spyOn(hashing, 'getTaskDetails').mockReturnValue(null);
+        vi.spyOn(taskUtils, 'getCustomHasher').mockReturnValue(null);
+        const hashTasksUpfront = vi.fn(async (tasks: Task[]) =>
+          Object.fromEntries(
+            tasks.map((task) => [task.id, { value: 'hash', details: {} }])
+          )
+        );
+        vi.spyOn(taskHasher, 'createTaskHasher').mockReturnValue({
+          hashTasksUpfront,
+        } as any);
+
+        await invokeTasksRunner({
+          tasks: Object.values(taskGraph.tasks),
+          projectGraph: graph,
+          taskGraph,
+          lifeCycle: {},
+          nxJson: { nxCloudId: 'id' },
+          nxArgs,
+          initiatingProject: 'app',
+          initiatingTasks: [taskGraph.tasks['app:build']],
+        });
+
+        expect(load).toHaveBeenCalledTimes(1);
+        expect(
+          hashTasksUpfront.mock.calls[0][0].map((task) => task.id)
+        ).toEqual(deferred ? ['lib:build'] : ['app:build', 'lib:build']);
+        const [tasks, , context] = runner.mock.calls[0];
+        expect(context?.hashingDeferredTaskIds).toEqual(
+          new Set(deferred ? ['app:build'] : [])
+        );
+        for (const task of tasks) {
+          expect(task.ultracache).toEqual(
+            task.id === 'app:build' && override !== undefined
+              ? { includeUnstableFiles: override }
+              : undefined
+          );
+          expect(context?.taskGraph?.tasks[task.id]).toBe(task);
+        }
+      } finally {
+        shell.exports = original;
+        vi.restoreAllMocks();
+        closeDbConnection(db);
+        fs.cleanup();
+      }
+    }
+  );
 });

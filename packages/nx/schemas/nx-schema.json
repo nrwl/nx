@@ -1265,7 +1265,7 @@
             "includeUnstableFiles": {
               "type": "boolean",
               "default": true,
-              "description": "Also hash recorded reads of unstable files: files that `.gitignore` or `.nxignore` exclude, such as the outputs of a dependency task. If the recording read a dependency's outputs, the task is hashed only after that dependency runs. Set it to `false` to hash only reads of stable files."
+              "description": "Hash recorded reads of files that `.gitignore` or `.nxignore` exclude, such as dependency outputs. When enabled, Nx waits for dependencies whose outputs the task read before hashing it. Set this to `false` to hash only recorded reads of tracked files. If omitted, Nx uses the value in the task's Ultracache recording or `true` if the recording omits it too."
             },
             "excludeFolderStateHash": {
               "type": "boolean",

@@ -388,9 +388,14 @@ function readOwnedFileSync(path: string): string | null {
   }
 }
 
-export function locateGitDir(
-  directory: string
-): { gitRoot: string; commonDir: string } | null {
+export interface LocatedGitDir {
+  gitRoot: string;
+  /** This checkout's own git dir, which holds its `HEAD`. */
+  gitDir: string;
+  commonDir: string;
+}
+
+export function locateGitDir(directory: string): LocatedGitDir | null {
   let current = resolve(directory);
 
   // Terminates at the filesystem root, where `dirname` is a fixed point.
@@ -414,9 +419,7 @@ export function locateGitDir(
  * - `undefined` when there is no `.git` there at all, so the caller keeps
  *   walking up.
  */
-function gitDirAt(
-  directory: string
-): { gitRoot: string; commonDir: string } | null | undefined {
+function gitDirAt(directory: string): LocatedGitDir | null | undefined {
   const dotGit = join(directory, '.git');
   let entry: fs.Stats | undefined;
   try {
@@ -441,7 +444,7 @@ function gitDirAt(
     // refuses exactly that (`safe.directory`, CVE-2022-24765). `lstat`
     // inside also refuses a symlink standing in for `.git`.
     return isOwnedRealDirectory(dotGit)
-      ? { gitRoot: directory, commonDir: dotGit }
+      ? { gitRoot: directory, gitDir: dotGit, commonDir: dotGit }
       : null;
   }
 
@@ -458,11 +461,39 @@ function gitDirAt(
     // branch can be pointed anywhere; the directory checks above apply to it
     // just as much.
     return isOwnedRealDirectory(commonDir)
-      ? { gitRoot: directory, commonDir }
+      ? { gitRoot: directory, gitDir, commonDir }
       : null;
   }
 
   return undefined;
+}
+
+/**
+ * The files that record which commit `HEAD` is on, read without running git.
+ * The result changes whenever `HEAD` moves: a commit, an amend, a rebase or a
+ * checkout. A branch lives in its loose ref, in `packed-refs` or in a reftable
+ * stack, so all three are read.
+ */
+export function headCommitState(located: LocatedGitDir): unknown[] {
+  const head = readOwnedFileSync(join(located.gitDir, 'HEAD'));
+  const ref = head?.match(/^ref:\s*(refs\/\S+)/)?.[1];
+  return [
+    head,
+    ref && !ref.split('/').includes('..')
+      ? readOwnedFileSync(join(located.commonDir, ref))
+      : null,
+    statIdentity(join(located.commonDir, 'packed-refs')),
+    statIdentity(join(located.commonDir, 'reftable', 'tables.list')),
+    // A linked worktree keeps its own HEAD in its own reftable stack.
+    located.gitDir === located.commonDir
+      ? null
+      : statIdentity(join(located.gitDir, 'reftable', 'tables.list')),
+  ];
+}
+
+export function statIdentity(path: string): number[] | null {
+  const stats = fs.statSync(path, { throwIfNoEntry: false });
+  return stats ? [stats.mtimeMs, stats.size, stats.ino] : null;
 }
 
 /**
@@ -558,7 +589,9 @@ function selectRemote(
  * `git remote -v` spawns a shell and git to answer a question a file read
  * answers in microseconds.
  */
-function remoteInfoFromGitConfig(directory: string): VcsRemoteInfo | null {
+export function remoteInfoFromGitConfig(
+  directory: string
+): VcsRemoteInfo | null {
   try {
     const located = locateGitDir(directory);
     if (!located) {

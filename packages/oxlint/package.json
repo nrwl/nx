@@ -6,6 +6,7 @@
   "files": [
     "dist",
     "!dist/tsconfig.tsbuildinfo",
+    "nx-plugin.json",
     "migrations.json",
     "generators.json",
     "executors.json"
@@ -70,6 +71,7 @@
   },
   "generators": "./generators.json",
   "executors": "./executors.json",
+  "nx-plugins": "./nx-plugin.json",
   "dependencies": {
     "@nx/devkit": "workspace:*",
     "@nx/eslint-plugin": "workspace:*",

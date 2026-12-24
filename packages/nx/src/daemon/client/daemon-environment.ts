@@ -15,15 +15,43 @@ import {
  * daemon plugin worker (which has them set) or a daemonless one (which
  * typically does not).
  */
-export function hashDaemonClientEnv(): string {
+export function hashDaemonClientEnv(
+  valueOf: EnvValueReader = readEnvValue
+): string {
   const env: NodeJS.ProcessEnv = {};
   for (const key in process.env) {
-    if (isReflectedDaemonEnvVar(key)) {
-      env[key] = process.env[key];
+    // Assigning `undefined` would still count the name.
+    const value = isReflectedDaemonEnvVar(key) ? valueOf(key) : undefined;
+    if (value !== undefined) {
+      env[key] = value;
     }
   }
   env.NX_LOAD_DOT_ENV_FILES = normalizedLoadDotEnvFiles();
   return hashObject(env);
+}
+
+/**
+ * Digest of this process's whole environment, which a plugin worker started
+ * without the daemon inherits. `NX_LOAD_DOT_ENV_FILES` counts by its meaning,
+ * as in `hashDaemonClientEnv`.
+ */
+export function hashProcessEnv(valueOf: EnvValueReader = readEnvValue): string {
+  const env: NodeJS.ProcessEnv = {};
+  for (const key in process.env) {
+    const value = valueOf(key);
+    if (value !== undefined) {
+      env[key] = value;
+    }
+  }
+  env.NX_LOAD_DOT_ENV_FILES = normalizedLoadDotEnvFiles();
+  return hashObject(env);
+}
+
+/** A variable's value as a digest should count it, or `undefined` to leave it out. */
+type EnvValueReader = (name: string) => string | undefined;
+
+function readEnvValue(name: string): string | undefined {
+  return process.env[name];
 }
 
 /**

@@ -1,11 +1,27 @@
 import { createHash } from 'crypto';
+import { existsSync } from 'fs';
+import { join } from 'path';
 import type { NxJsonConfiguration } from '../config/nx-json';
 import {
   getFirstCommitSha,
   getGitRootRelativePath,
   getVcsRemoteInfo,
+  getGitRepositoryStatus,
+  headCommitState,
   isShallowRepository,
+  locateGitDir,
+  remoteInfoFromGitConfig,
+  statIdentity,
+  type LocatedGitDir,
 } from './git-utils';
+import { hostValue, hostValueFor } from './host-value';
+
+/** Keys derived earlier, by the git state they were derived from. */
+export interface RepoKeyStore {
+  get(root: string, fingerprint: string): { repoKey?: string | null } | null;
+  record(root: string, fingerprint: string, repoKey: string | null): void;
+  close(): void;
+}
 
 /**
  * The workspace's identity: the Nx Cloud id when the workspace has one (most
@@ -15,13 +31,14 @@ import {
  */
 export function generateWorkspaceId(
   root: string,
-  nxJson: NxJsonConfiguration | null
+  nxJson: NxJsonConfiguration | null,
+  openStore?: () => RepoKeyStore | null
 ): string | null {
   const nxCloudId = nxJson?.nxCloudId ?? nxJson?.nxCloudAccessToken;
   if (nxCloudId) {
     return nxCloudId;
   }
-  return deriveRepoKey(root);
+  return deriveRepoKey(root, openStore);
 }
 
 /**
@@ -35,16 +52,89 @@ export function generateWorkspaceId(
  * when no remote exists. Returns null when no identity is derivable — not
  * a git repository, or a shallow clone without a remote.
  */
-export function deriveRepoKey(directory: string): string | null {
+export function deriveRepoKey(
+  directory: string,
+  openStore?: () => RepoKeyStore | null
+): string | null {
+  const fromHost = hostValueFor<string | null>(REPO_KEY_ENV, directory);
+  if (fromHost !== undefined) {
+    return fromHost;
+  }
   if (inheritedRepoKey?.directory === directory) {
     return inheritedRepoKey.key;
   }
-  const identity = getRepoIdentity(directory);
-  const key = identity
-    ? computeRepoKey(identity, getGitRootRelativePath(directory) ?? '')
-    : null;
+  const key = remoteInfoFromGitConfig(directory)
+    ? keyFromGit(directory)
+    : storedOrDerivedKey(directory, openStore?.() ?? null);
   process.env.NX_WORKSPACE_REPO_KEY = `${key ?? ''}|${directory}`;
   return key;
+}
+
+function keyFromGit(directory: string): string | null {
+  const identity = getRepoIdentity(directory);
+  return identity
+    ? computeRepoKey(identity, getGitRootRelativePath(directory) ?? '')
+    : null;
+}
+
+/**
+ * Without a remote in the git config, deriving the key runs git, so the key is
+ * stored and reused while the git state it came from is unchanged.
+ */
+function storedOrDerivedKey(
+  directory: string,
+  store: RepoKeyStore | null
+): string | null {
+  if (!store) {
+    return keyFromGit(directory);
+  }
+  try {
+    const located = locateGitDir(directory);
+    const fingerprint = gitStateFingerprint(located);
+    const stored = store.get(directory, fingerprint);
+    if (stored) {
+      return stored.repoKey ?? null;
+    }
+    const key = keyFromGit(directory);
+    // Store only what the fingerprint can see change. A null may be a git
+    // failure, and git may find a repository the walk refused, such as a
+    // symlinked `.git`.
+    const storable = located
+      ? key !== null
+      : key === null && getGitRepositoryStatus(directory) === 'not-git';
+    if (storable) {
+      try {
+        store.record(directory, fingerprint, key);
+      } catch {}
+    }
+    return key;
+  } catch {
+    return keyFromGit(directory);
+  } finally {
+    store.close();
+  }
+}
+
+/**
+ * The git state the key is derived from: the repository the walk found, its
+ * config (where a remote is added), whether it is shallow and the commit `HEAD`
+ * is on, whose history holds the root commit. Replace refs and config included
+ * from other files are not covered.
+ */
+function gitStateFingerprint(located: LocatedGitDir | null): string {
+  const env = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR'].map(
+    (name) => process.env[name] ?? null
+  );
+  if (!located) {
+    return JSON.stringify({ git: null, env });
+  }
+  return JSON.stringify({
+    git: located,
+    config: statIdentity(join(located.commonDir, 'config')),
+    shallow: existsSync(join(located.commonDir, 'shallow')),
+    head: headCommitState(located),
+    env,
+  });
 }
 
 /**
@@ -71,6 +161,13 @@ function readInheritedRepoKey(): {
     key: inherited.slice(0, separator) || null,
     directory: inherited.slice(separator + 1),
   };
+}
+
+/** Set by the host for a traced plugin worker: deriving the key can start `git`. */
+export const REPO_KEY_ENV = 'NX_PLUGIN_WORKER_REPO_KEY';
+
+export function repoKeyForTracedWorker(directory: string): string {
+  return hostValue(directory, deriveRepoKey(directory));
 }
 
 export function computeRepoKey(identity: string, relativePath: string): string {

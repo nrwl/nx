@@ -45,6 +45,21 @@ vi.mock('../build-project-graph', async (importOriginal) => {
     }),
   };
 });
+// Builds the graph for real unless a test stands one in.
+const graphBuild = vi.hoisted(() => ({
+  next: undefined as undefined | (() => Promise<unknown>),
+}));
+vi.mock('../project-graph', async (importOriginal) => {
+  const actual = await importOriginal<any>();
+  return {
+    ...actual,
+    createProjectGraphAsync: (...args: any[]) => {
+      const next = graphBuild.next;
+      graphBuild.next = undefined;
+      return next ? next() : actual.createProjectGraphAsync(...args);
+    },
+  };
+});
 const nativeAffectedTasks = vi.hoisted(() => ({
   projectFiles: [] as unknown[],
 }));
@@ -72,8 +87,13 @@ import { ProjectGraphError } from '../error-types';
 import type { ProjectGraph } from '../../config/project-graph';
 import { createTaskGraph } from '../../tasks-runner/create-task-graph';
 import { pruneToSelectedTasks } from '../../tasks-runner/utils';
-import { connectToNxDb, UltracacheConfigurationStore } from '../../native';
-import { mkdtempSync, rmSync } from 'fs';
+import {
+  closeDbConnection,
+  connectToNxDb,
+  UltracacheConfigurationStore,
+} from '../../native';
+import { createHash } from 'crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { JsonDiffType } from '../../utils/json-diff';
@@ -94,6 +114,7 @@ function graph(): ProjectGraph {
           targets: {
             test: {
               executor: 'nx:run-commands',
+              cache: true,
               inputs: ['{projectRoot}/src/**/*'],
             },
           },
@@ -107,6 +128,7 @@ function graph(): ProjectGraph {
           targets: {
             test: {
               executor: 'nx:run-commands',
+              cache: true,
               // Narrow on purpose. A stock `default` glob-matches project.json
               // and would mask whether the config reaches the consumer.
               inputs: ['{projectRoot}/src/**/*', '^production'],
@@ -925,6 +947,73 @@ describe('selection with Ultracache configurations', () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+  it('uses a cached recording for selection without copying its default to the task', async () => {
+    const db = connectToNxDb(dir, 'ultracache');
+    try {
+      const commit = 'a'.repeat(40);
+      const store = new UltracacheConfigurationStore(db);
+      const record = (includeUnstableFiles: boolean) => {
+        const config = JSON.stringify({
+          inputs: ['packages/nx/src/index.ts'],
+          outputs: [],
+          includeUnstableFiles,
+        });
+        const artifactId = createHash('sha256').update(config).digest('hex');
+        writeFileSync(join(dir, artifactId + '.json'), config);
+        const manifest = join(dir, 'ready.json');
+        writeFileSync(
+          manifest,
+          JSON.stringify({
+            enabled: true,
+            updatedAt: 1,
+            tasks: { 'lib:test': { commit, project: 'lib', artifactId } },
+            artifacts: {
+              [artifactId]: { sizeBytes: Buffer.byteLength(config) },
+            },
+          })
+        );
+        return store.importFiles(commit, manifest, dir);
+      };
+      const projectGraph = graph();
+      // The declared includeIgnored fileset survives when recorded reads cover tracked files alone.
+      const target = projectGraph.nodes.lib.data.targets!.test;
+      target.inputs = [
+        { fileset: '{workspaceRoot}/dist/lib/**', includeIgnored: true },
+      ];
+      const select = (configurations = store.get(commit)!) =>
+        computeAffectedTasks({
+          projectGraph,
+          nxJson: { namedInputs: { production: ['{projectRoot}/src/**/*'] } },
+          targets: ['test'],
+          touchedFiles: [
+            {
+              file: 'dist/lib/index.js',
+              getChanges: () => [new WholeFileChange()],
+            },
+          ],
+          ultracacheConfigurationOutcome: Promise.resolve({
+            status: 'cached',
+            configurations,
+          }),
+        });
+
+      const first = record(false);
+      const selected = await select();
+      expect([...selected.affectedTaskIds]).toEqual(['lib:test']);
+      expect(
+        selected.taskSelection.taskGraph.tasks['lib:test'].ultracache
+      ).toBeUndefined();
+      record(true);
+      expect([...(await select()).affectedTaskIds]).toEqual([]);
+      // The daemon can still select against the exact version the caller requested.
+      const pinned = store.getVersion(commit, first.resolution.fetchedAt)!;
+      expect([...(await select(pinned)).affectedTaskIds]).toEqual(['lib:test']);
+      expect(target.ultracache).toBeUndefined();
+    } finally {
+      closeDbConnection(db);
+    }
+  });
+
   // The run hashes lib:test from what it read, so a change to a file it read
   // but never declared has to select it.
   it('selects a task through a file it read but did not declare', async () => {
@@ -947,7 +1036,9 @@ describe('selection with Ultracache configurations', () => {
         touchedFiles: [
           { file: 'docs/README.md', getChanges: () => [new WholeFileChange()] },
         ] as any,
-        ultracacheConfigurationOutcome,
+        ultracacheConfigurationOutcome: Promise.resolve(
+          ultracacheConfigurationOutcome
+        ),
       });
 
     expect([...(await select()).affectedTaskIds]).toEqual([]);
@@ -1003,10 +1094,10 @@ describe('selection with Ultracache configurations', () => {
             getChanges: () => [new WholeFileChange()],
           },
         ] as any,
-        ultracacheConfigurationOutcome: {
+        ultracacheConfigurationOutcome: Promise.resolve({
           status: 'fetched',
           configurations: new UltracacheConfigurationStore(db).get(commit),
-        } as any,
+        } as any),
       });
       expect([...result.affectedTaskIds].sort()).toEqual(expected);
     }
@@ -1047,10 +1138,10 @@ describe('selection with Ultracache configurations', () => {
         touchedFiles: [
           { file, getChanges: () => [new WholeFileChange()] },
         ] as any,
-        ultracacheConfigurationOutcome: {
+        ultracacheConfigurationOutcome: Promise.resolve({
           status: 'fetched',
           configurations: new UltracacheConfigurationStore(db).get(commit),
-        } as any,
+        } as any),
         ...opts,
       });
     };
@@ -1060,6 +1151,7 @@ describe('selection with Ultracache configurations', () => {
       const projectGraph = graph();
       projectGraph.nodes.lib.data.targets.build = {
         executor: 'nx:run-commands',
+        cache: true,
       };
       projectGraph.nodes.app.data.targets.test.dependsOn = ['^build'];
       return projectGraph;
@@ -1091,39 +1183,72 @@ describe('selection with Ultracache configurations', () => {
       );
       expect([...affectedTaskIds].sort()).toEqual(['app:test', 'lib:test']);
       expect(taskSelection.ultracacheSkippedTaskIds).toEqual([]);
+      expect(taskSelection.skippedTasks).toEqual([]);
     });
 
     it('leaves out the tasks of an excluded project and what only they depend on', async () => {
       const projectGraph = graphWithBuildDependency();
-      expect(
-        await skipped(['lib:test', 'app:test', 'lib:build'], 'docs/other.md', {
-          projectGraph,
-          exclude: ['app'],
-        })
-      ).toEqual(['lib:test']);
+      const { taskSelection } = await select(
+        ['lib:test', 'app:test', 'lib:build'],
+        'docs/other.md',
+        { projectGraph, exclude: ['app'] }
+      );
+      expect(taskSelection.ultracacheSkippedTaskIds).toEqual(['lib:test']);
+      expect(taskSelection.skippedTasks.map((t) => t.id)).toEqual(['lib:test']);
     });
 
     it('reports a dependency the skipped task would have run', async () => {
       const projectGraph = graphWithBuildDependency();
-      expect(
-        await skipped(['app:test', 'lib:build'], 'docs/other.md', {
-          projectGraph,
-        })
-      ).toEqual(['app:test', 'lib:build']);
+      const { taskSelection } = await select(
+        ['app:test', 'lib:build'],
+        'docs/other.md',
+        { projectGraph }
+      );
+      expect(taskSelection.ultracacheSkippedTaskIds).toEqual([
+        'app:test',
+        'lib:build',
+      ]);
+      expect(taskSelection.skippedTasks.map((t) => t.id).sort()).toEqual([
+        'app:test',
+        'lib:build',
+        'lib:test',
+      ]);
+    });
+
+    it('reports a non-cacheable dependency to Ultracache only', async () => {
+      const projectGraph = graphWithBuildDependency();
+      projectGraph.nodes.lib.data.targets.build.cache = false;
+      const { taskSelection } = await select(
+        ['app:test', 'lib:build'],
+        'docs/other.md',
+        { projectGraph }
+      );
+      expect(taskSelection.ultracacheSkippedTaskIds).toEqual([
+        'app:test',
+        'lib:build',
+      ]);
+      expect(taskSelection.skippedTasks.map((t) => t.id).sort()).toEqual([
+        'app:test',
+        'lib:test',
+      ]);
     });
 
     it('leaves out dependencies with --exclude-task-dependencies', async () => {
       const projectGraph = graphWithBuildDependency();
-      expect(
-        await skipped(['app:test', 'lib:build'], 'docs/other.md', {
-          projectGraph,
-          excludeTaskDependencies: true,
-        })
-      ).toEqual(['app:test']);
+      const { taskSelection } = await select(
+        ['app:test', 'lib:build'],
+        'docs/other.md',
+        { projectGraph, excludeTaskDependencies: true }
+      );
+      expect(taskSelection.ultracacheSkippedTaskIds).toEqual(['app:test']);
+      expect(taskSelection.skippedTasks.map((t) => t.id).sort()).toEqual([
+        'app:test',
+        'lib:test',
+      ]);
     });
   });
 
-  it('reports nothing skipped without configurations', async () => {
+  it('reports nothing skipped by Ultracache without configurations', async () => {
     const result = await computeAffectedTasks({
       projectGraph: graph(),
       nxJson: {
@@ -1135,6 +1260,41 @@ describe('selection with Ultracache configurations', () => {
       ] as any,
     });
     expect(result.taskSelection.ultracacheSkippedTaskIds).toEqual([]);
+    expect(result.taskSelection.skippedTasks.map((t) => t.id).sort()).toEqual([
+      'app:test',
+      'lib:test',
+    ]);
+  });
+
+  it('reports only the tasks selection dropped, without configurations', async () => {
+    const { taskSelection } = await computeAffectedTasks({
+      projectGraph: graph(),
+      nxJson: {
+        namedInputs: { production: ['{projectRoot}/src/**/*'] },
+      } as any,
+      targets: ['test'],
+      touchedFiles: [
+        {
+          file: 'packages/js/src/index.ts',
+          getChanges: () => [new WholeFileChange()],
+        },
+      ] as any,
+    });
+    expect(taskSelection.skippedTasks).toEqual([
+      { id: 'lib:test', project: 'lib', target: 'test' },
+    ]);
+  });
+
+  it('reports nothing skipped when no project has the target', async () => {
+    const { taskSelection } = await computeAffectedTasks({
+      projectGraph: graph(),
+      nxJson: {} as any,
+      targets: ['missing'],
+      touchedFiles: [
+        { file: 'docs/other.md', getChanges: () => [new WholeFileChange()] },
+      ] as any,
+    });
+    expect(taskSelection.skippedTasks).toEqual([]);
   });
 });
 
@@ -1163,6 +1323,29 @@ describe('tasks with a custom hasher', () => {
     expect(explanation.affected).toEqual({
       'lib:test': [{ kind: 'custom-hasher' }],
     });
+  });
+});
+
+describe('computeAffectedTasks loading Ultracache configurations', () => {
+  it('builds the graph while the configurations load', async () => {
+    let resolveOutcome!: (outcome: null) => void;
+    const outcome = new Promise<null>((resolve) => (resolveOutcome = resolve));
+    // The load only settles once the graph build has started.
+    graphBuild.next = async () => {
+      resolveOutcome(null);
+      return graph();
+    };
+
+    const result = await computeAffectedTasks({
+      nxJson: {
+        namedInputs: { production: ['{projectRoot}/src/**/*'] },
+      } as any,
+      targets: ['test'],
+      touchedFiles: [],
+      ultracacheConfigurationOutcome: outcome,
+    });
+
+    expect(result.taskSelection.ultracacheConfigurationOutcome).toBeNull();
   });
 });
 
@@ -1198,7 +1381,7 @@ describe('computeAffectedTasks with the daemon on', () => {
       nxJson: {} as any,
       targets: ['test'],
       touchedFiles: [],
-      ultracacheConfigurationOutcome: outcome,
+      ultracacheConfigurationOutcome: Promise.resolve(outcome),
     });
 
     const [request] = daemon.selectAffectedTasks.mock.calls[0];

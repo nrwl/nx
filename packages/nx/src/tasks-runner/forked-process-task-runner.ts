@@ -9,6 +9,7 @@ import { pruneTaskGraph } from './prune-task-graph';
 import { stripIndents } from '../utils/strip-indents';
 import { BatchMessageType } from './batch/batch-messages';
 import { DefaultTasksRunnerOptions } from './default-tasks-runner';
+import { registerTaskProcessStart } from '../native';
 import { getProcessMetricsService } from './process-metrics-service';
 import {
   createPseudoTerminal as createPseudoTerminalWithShutdown,
@@ -21,18 +22,33 @@ import {
   NodeChildProcessWithNonDirectOutput,
 } from './running-tasks/node-child-process';
 import { RunningTask } from './running-tasks/running-task';
-import { registerTaskProcessStart } from './task-io-service';
 import { Batch } from './tasks-schedule';
 import { getCliPath, getPrintableCommandArgsForTask } from './utils';
 
 const forkScript = join(__dirname, './fork.js');
 
-const workerPath = join(__dirname, './batch/run-batch.js');
+export const workerPath = join(__dirname, './batch/run-batch.js');
+
+export function logBatchStart(executorName: string, batchTaskGraph: TaskGraph) {
+  const count = Object.keys(batchTaskGraph.tasks).length;
+  if (count > 1) {
+    output.logSingleLine(
+      `Running ${output.bold(count)} ${output.bold(
+        'tasks'
+      )} with ${output.bold(executorName)}`
+    );
+  } else {
+    const args = getPrintableCommandArgsForTask(
+      Object.values(batchTaskGraph.tasks)[0]
+    );
+    output.logCommand(args.join(' '));
+  }
+}
 
 export class ForkedProcessTaskRunner {
   cliPath = getCliPath();
 
-  private readonly verbose = process.env.NX_VERBOSE_LOGGING === 'true';
+  readonly verbose = process.env.NX_VERBOSE_LOGGING === 'true';
   private processes = new Set<RunningTask | BatchProcess>();
   private processMessageHandler = (message: Serializable) => {
     this.pseudoTerminals.forEach((p) => {
@@ -69,19 +85,7 @@ export class ForkedProcessTaskRunner {
     env: NodeJS.ProcessEnv,
     printsOutput = true
   ): Promise<BatchProcess> {
-    const count = Object.keys(batchTaskGraph.tasks).length;
-    if (count > 1) {
-      output.logSingleLine(
-        `Running ${output.bold(count)} ${output.bold(
-          'tasks'
-        )} with ${output.bold(executorName)}`
-      );
-    } else {
-      const args = getPrintableCommandArgsForTask(
-        Object.values(batchTaskGraph.tasks)[0]
-      );
-      output.logCommand(args.join(' '));
-    }
+    logBatchStart(executorName, batchTaskGraph);
 
     const p = fork(workerPath, {
       windowsHide: true,

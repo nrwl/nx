@@ -1387,7 +1387,12 @@ impl WorkspaceContext {
         });
         let mut globs = default_watch_ignores();
         globs.extend(extra_globs);
-        WatchSession::start(workspace_root, &globs, callback)
+        WatchSession::start(
+            workspace_root,
+            &globs,
+            Some(Path::new(&cache_dir)),
+            callback,
+        )
     }
 
     /// Pulls what the watch pipeline holds into the files. Returns the batch
@@ -1860,7 +1865,7 @@ impl WorkspaceContext {
         globs: Vec<String>,
         project_roots: Option<Vec<String>>,
     ) -> anyhow::Result<Vec<String>> {
-        crate::native::tasks::hashers::expand_files_input(
+        crate::native::tasks::hashing::hashers::expand_files_input(
             &self.workspace_root_path,
             &globs,
             project_roots,

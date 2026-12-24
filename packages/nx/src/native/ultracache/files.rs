@@ -5,7 +5,6 @@ use std::fs::OpenOptions;
 use std::io::Read;
 use std::marker::PhantomData;
 use std::path::Path;
-use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
 use rayon::prelude::*;
@@ -13,7 +12,7 @@ use serde::de::{Error, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::set::CompactSet;
+use super::set::{CompactSet, RecordedInputs};
 
 // The bundle budget covers the manifest, objects and dictionary pages on disk.
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
@@ -99,6 +98,11 @@ struct Page {
 struct Config<T> {
     inputs: T,
     outputs: T,
+    #[serde(
+        rename = "includeUnstableFiles",
+        skip_serializing_if = "Option::is_none"
+    )]
+    include_unstable_files: Option<bool>,
 }
 
 fn check_sha(sha: &str) -> Result<()> {
@@ -153,45 +157,6 @@ fn read_object(dir: &Path, checksum: &str, size: u64, budget: &mut u64) -> Resul
     Ok(bytes)
 }
 
-/// SHA-256 of the expanded config, fed in 64 KiB chunks so it is never held whole.
-struct ChunkedHash<'a> {
-    hash: Sha256,
-    buf: &'a mut Vec<u8>,
-    remaining: usize,
-}
-
-impl<'a> ChunkedHash<'a> {
-    const CHUNK: usize = 64 * 1024;
-
-    fn new(buf: &'a mut Vec<u8>) -> Self {
-        buf.clear();
-        ChunkedHash {
-            hash: Sha256::new(),
-            buf,
-            remaining: MAX_CONFIGURATION_BYTES as usize,
-        }
-    }
-
-    fn write(&mut self, bytes: &[u8]) -> Result<()> {
-        self.remaining = self
-            .remaining
-            .checked_sub(bytes.len())
-            .context("expanded Ultracache configuration exceeds size limit")?;
-        if self.buf.len() + bytes.len() > Self::CHUNK {
-            self.hash.update(&self.buf[..]);
-            self.buf.clear();
-        }
-        self.buf.extend_from_slice(bytes);
-        Ok(())
-    }
-
-    fn finish(self) -> String {
-        let mut hash = self.hash;
-        hash.update(&self.buf[..]);
-        format!("{:x}", hash.finalize())
-    }
-}
-
 const NO_SYMBOL: u32 = u32::MAX;
 
 /// One dictionary page: wire id → interned glob. Dense when the page's ids
@@ -230,15 +195,12 @@ enum Inputs {
     Strings(Vec<String>),
 }
 
-struct Dictionaries<'a> {
+struct Dictionaries {
     pages: Vec<PageMap>,
     page_indices: HashMap<String, usize>,
-    globs: &'a [Arc<str>],
-    /// JSON encodings of the few globs that need escaping.
-    escaped: HashMap<u32, Box<[u8]>>,
 }
 
-impl Dictionaries<'_> {
+impl Dictionaries {
     fn resolve(&self, id: u32, pages: &[usize]) -> Result<u32> {
         let mut matches = pages.iter().filter_map(|&page| self.pages[page].get(id));
         let symbol = matches
@@ -251,33 +213,7 @@ impl Dictionaries<'_> {
         Ok(symbol)
     }
 
-    fn encode_list(&self, ids: &[u32], out: &mut ChunkedHash) -> Result<()> {
-        out.write(b"[")?;
-        for (i, &id) in ids.iter().enumerate() {
-            if i > 0 {
-                out.write(b",")?;
-            }
-            match self.escaped.get(&id) {
-                Some(encoded) => out.write(encoded)?,
-                None => {
-                    out.write(b"\"")?;
-                    out.write(self.globs[id as usize].as_bytes())?;
-                    out.write(b"\"")?;
-                }
-            }
-        }
-        out.write(b"]")
-    }
-
-    /// Verifies a v3 artifact by rebuilding the original config's JSON from the
-    /// dictionary and checking it against the artifact's logical checksum.
-    fn compact_inputs(
-        &self,
-        dir: &Path,
-        sha: &str,
-        artifact: &Artifact,
-        buf: &mut Vec<u8>,
-    ) -> Result<Vec<u32>> {
+    fn compact_inputs(&self, dir: &Path, artifact: &Artifact) -> Result<RecordedInputs<Inputs>> {
         let checksum = artifact
             .object_checksum
             .as_deref()
@@ -293,24 +229,17 @@ impl Dictionaries<'_> {
             .collect();
         pages.sort_unstable();
         pages.dedup();
-        for id in config.inputs.iter_mut().chain(&mut config.outputs) {
+        for id in &mut config.inputs {
             *id = self.resolve(*id, &pages)?;
         }
-        let mut out = ChunkedHash::new(buf);
-        out.write(br#"{"inputs":"#)?;
-        self.encode_list(&config.inputs, &mut out)?;
-        out.write(br#","outputs":"#)?;
-        self.encode_list(&config.outputs, &mut out)?;
-        out.write(b"}")?;
-        ensure!(
-            out.finish() == sha,
-            "Ultracache logical artifact checksum mismatch: {sha}"
-        );
-        Ok(config.inputs)
+        Ok(RecordedInputs {
+            inputs: Inputs::Symbols(config.inputs),
+            include_unstable_files: config.include_unstable_files,
+        })
     }
 }
 
-fn v2_inputs(dir: &Path, sha: &str, artifact: &Artifact) -> Result<Vec<String>> {
+fn v2_inputs(dir: &Path, sha: &str, artifact: &Artifact) -> Result<RecordedInputs<Inputs>> {
     ensure!(
         artifact.size_bytes <= MAX_CONFIGURATION_BYTES,
         "expanded Ultracache configuration exceeds size limit"
@@ -325,7 +254,10 @@ fn v2_inputs(dir: &Path, sha: &str, artifact: &Artifact) -> Result<Vec<String>> 
     );
     let bytes = read_object(dir, sha, artifact.size_bytes, &mut { artifact.size_bytes })?;
     let config: Config<Vec<String>> = serde_json::from_slice(&bytes)?;
-    Ok(config.inputs)
+    Ok(RecordedInputs {
+        inputs: Inputs::Strings(config.inputs),
+        include_unstable_files: config.include_unstable_files,
+    })
 }
 
 pub(super) struct ManifestFile {
@@ -434,43 +366,37 @@ fn read_objects(file: &ManifestFile, dir: &Path) -> Result<CompactSet> {
     let mut set = CompactSet::default();
     set.hash_folder_state = manifest.hash_folder_state;
     let mut pages = Vec::with_capacity(parsed.len());
-    let mut escaped = HashMap::new();
     for entries in parsed {
         let mut symbols = Vec::with_capacity(entries.len());
         for (glob, id) in entries {
-            let encoded = serde_json::to_vec(&glob)?;
-            let symbol = set.intern_glob(glob);
-            if encoded.len() != set.globs[symbol as usize].len() + 2 {
-                escaped.insert(symbol, encoded.into_boxed_slice());
-            }
-            symbols.push((id, symbol));
+            symbols.push((id, set.intern_glob(glob)));
         }
         pages.push(PageMap::new(&symbols));
     }
     let dictionaries = Dictionaries {
         pages,
         page_indices,
-        globs: &set.globs,
-        escaped,
     };
 
-    let verified: Vec<Inputs> = artifacts
+    let verified: Vec<_> = artifacts
         .par_iter()
-        .map_init(Vec::new, |buf, &(sha, artifact)| {
-            Ok(match artifact.storage_version {
-                2 => Inputs::Strings(v2_inputs(dir, sha, artifact)?),
-                _ => Inputs::Symbols(dictionaries.compact_inputs(dir, sha, artifact, buf)?),
-            })
+        .map(|&(sha, artifact)| match artifact.storage_version {
+            2 => v2_inputs(dir, sha, artifact),
+            _ => dictionaries.compact_inputs(dir, artifact),
         })
         .collect::<Result<_>>()?;
 
     let mut artifact_ids = HashMap::with_capacity(artifacts.len());
-    for ((sha, _), inputs) in artifacts.iter().zip(verified) {
-        let symbols = match inputs {
+    for ((sha, _), artifact) in artifacts.iter().zip(verified) {
+        let symbols = match artifact.inputs {
             Inputs::Symbols(symbols) => symbols,
             Inputs::Strings(globs) => globs.into_iter().map(|g| set.intern_glob(g)).collect(),
         };
-        artifact_ids.insert(*sha, set.intern_inputs(symbols));
+        let id = set.intern_artifact(RecordedInputs {
+            inputs: symbols,
+            include_unstable_files: artifact.include_unstable_files,
+        });
+        artifact_ids.insert(*sha, id);
     }
     for (task_id, task) in &manifest.tasks {
         set.tasks
@@ -541,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn both_storage_versions_enforce_oceans_eight_mib_limit_per_configuration() {
+    fn v2_configurations_enforce_oceans_eight_mib_limit() {
         let dir = tempfile::tempdir().unwrap();
         let dir = dir.path();
         // Each occurrence adds 1024 encoded bytes including quotes and the separator.
@@ -550,32 +476,24 @@ mod tests {
         let expanded = serde_json::to_vec(&Config {
             inputs: vec![glob.as_str(); count],
             outputs: Vec::<&str>::new(),
+            include_unstable_files: None,
         })
         .unwrap();
         assert!(expanded.len() > 8 * 1024 * 1024);
         let logical_id = write_object(dir, &expanded);
-        let page = serde_json::to_vec(&json!({&glob: 0})).unwrap();
-        let page_sha = write_object(dir, &page);
-        let compact = serde_json::to_vec(&json!({"inputs": vec![0;count], "outputs": []})).unwrap();
-        let checksum = write_object(dir, &compact);
         let path = dir.join("manifest.json");
-        for artifact in [
-            json!({"sizeBytes": expanded.len()}),
-            json!({"sizeBytes": compact.len(), "storageVersion": 3, "objectChecksum": checksum, "dictionaryPageIds": [&page_sha]}),
-        ] {
-            let manifest = json!({
-                "enabled": true, "updatedAt": 1,
-                "tasks": {"a": {"commit": "head", "project": "a", "artifactId": logical_id}},
-                "artifacts": {&logical_id: artifact}, "dictionaryPages": {&page_sha: {"sizeBytes": page.len()}}
-            });
-            fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
-            let err = read(&path, dir).err().unwrap();
-            assert!(
-                err.to_string()
-                    .contains("expanded Ultracache configuration exceeds size limit"),
-                "{err}"
-            );
-        }
+        let manifest = json!({
+            "enabled": true, "updatedAt": 1,
+            "tasks": {"a": {"commit": "head", "project": "a", "artifactId": logical_id}},
+            "artifacts": {&logical_id: {"sizeBytes": expanded.len()}}
+        });
+        fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        let err = read(&path, dir).err().unwrap();
+        assert!(
+            err.to_string()
+                .contains("expanded Ultracache configuration exceeds size limit"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -593,7 +511,7 @@ mod tests {
     }
 
     #[test]
-    fn rebuilds_the_exact_json_serde_writes_for_the_original_config() {
+    fn resolves_escaped_globs_from_the_dictionary() {
         let dir = tempfile::tempdir().unwrap();
         let dir = dir.path();
         let globs = [
@@ -606,6 +524,7 @@ mod tests {
         let expanded = serde_json::to_vec(&Config {
             inputs: globs.to_vec(),
             outputs: vec![globs[0]],
+            include_unstable_files: None,
         })
         .unwrap();
         let logical_id = format!("{:x}", Sha256::digest(&expanded));
@@ -631,7 +550,7 @@ mod tests {
         let path = dir.join("manifest.json");
         fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
         let set = read(&path, dir).unwrap();
-        let inputs = set.inputs.keys().next().unwrap();
+        let inputs = &set.artifacts.keys().next().unwrap().inputs;
         let mut read_back: Vec<&str> = inputs
             .iter()
             .map(|&id| set.globs[id as usize].as_ref())
@@ -643,7 +562,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_dictionary_that_maps_an_id_to_the_wrong_glob() {
+    fn does_not_check_the_config_against_its_artifact_id() {
         let dir = tempfile::tempdir().unwrap();
         let dir = dir.path();
         let expanded = serde_json::to_vec(&json!({"inputs": ["a", "b"], "outputs": []})).unwrap();
@@ -661,11 +580,9 @@ mod tests {
         });
         let path = dir.join("manifest.json");
         fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
-        let err = read(&path, dir).err().unwrap();
-        assert!(
-            err.to_string()
-                .contains("logical artifact checksum mismatch"),
-            "{err}"
-        );
+        let set = read(&path, dir).unwrap();
+        let mut globs: Vec<&str> = set.globs.iter().map(|g| g.as_ref()).collect();
+        globs.sort();
+        assert_eq!(globs, ["a", "c"]);
     }
 }

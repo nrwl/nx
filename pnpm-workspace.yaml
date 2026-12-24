@@ -28,7 +28,7 @@ overrides:
   'handlebars@<4.7.10': '^4.7.10'
   minimist: '^1.2.6'
   underscore: '^1.13.8'
-  brace-expansion: '^5.0.12'
+  brace-expansion: '^5.0.13'
   axios: '1.20.0'
   shell-quote: '^1.11.0'
   form-data: '^4.0.6'
@@ -58,6 +58,11 @@ overrides:
   'undici@>=6.0.0 <6.29.1': '^6.29.1'
   'undici@>=7.0.0 <7.30.1': '^7.30.1'
   'undici@>=8.0.0 <8.12.2': '^8.12.2'
+  # Vite 5 has no fix for GHSA-p4f5-76q4-ffq7. Remix 2's vanilla-extract
+  # compiler asks for Vite 5, but nothing in this repo runs it.
+  '@remix-run/dev>vite': '^6.4.6'
+  '@vanilla-extract/integration>vite': '^6.4.6'
+  'vite-node@1>vite': '^6.4.6'
   '@jest/diff-sequences@30.0.1': 30.3.0
   '@xmldom/xmldom@>=0.8.0 <0.8.15': 0.8.15
   '@xmldom/xmldom@>=0.9.0 <0.9.12': 0.9.12
@@ -66,6 +71,10 @@ overrides:
   karma-source-map-support@1.4.0>source-map-support: 0.5.21
 # Under pnpm's global virtual store, TypeScript only finds React types that are linked beside the package.
 packageExtensions:
+  # @nuxt/schema's bundle imports scule, which it only lists as a devDependency.
+  '@nuxt/schema':
+    dependencies:
+      scule: '^1.3.0'
   '@headlessui/react':
     peerDependencies:
       '@types/react': '*'
@@ -181,30 +190,30 @@ catalogs:
     '@swc/jest': '0.2.39'
     '@swc-contrib/mut-cjs-exports': '^14.3.0'
   nx:
-    '@nx/angular': '24.2.0-beta.6'
-    '@nx/cypress': '24.2.0-beta.6'
-    '@nx/devkit': '24.2.0-beta.6'
-    '@nx/dotnet': '24.2.0-beta.6'
-    '@nx/esbuild': '24.2.0-beta.6'
-    '@nx/eslint': '24.2.0-beta.6'
-    '@nx/eslint-plugin': '24.2.0-beta.6'
-    '@nx/gradle': '24.2.0-beta.6'
-    '@nx/jest': '24.2.0-beta.6'
-    '@nx/js': '24.2.0-beta.6'
-    '@nx/maven': '24.2.0-beta.6'
-    '@nx/next': '24.2.0-beta.6'
-    '@nx/oxlint': '24.2.0-beta.6'
-    '@nx/playwright': '24.2.0-beta.6'
-    '@nx/plugin': '24.2.0-beta.6'
-    '@nx/react': '24.2.0-beta.6'
-    '@nx/rsbuild': '24.2.0-beta.6'
-    '@nx/rspack': '24.2.0-beta.6'
-    '@nx/storybook': '24.2.0-beta.6'
-    '@nx/vite': '24.2.0-beta.6'
-    '@nx/vitest': '24.2.0-beta.6'
-    '@nx/web': '24.2.0-beta.6'
-    '@nx/webpack': '24.2.0-beta.6'
-    nx: '24.2.0-beta.6'
+    '@nx/angular': '24.2.0'
+    '@nx/cypress': '24.2.0'
+    '@nx/devkit': '24.2.0'
+    '@nx/dotnet': '24.2.0'
+    '@nx/esbuild': '24.2.0'
+    '@nx/eslint': '24.2.0'
+    '@nx/eslint-plugin': '24.2.0'
+    '@nx/gradle': '24.2.0'
+    '@nx/jest': '24.2.0'
+    '@nx/js': '24.2.0'
+    '@nx/maven': '24.2.0'
+    '@nx/next': '24.2.0'
+    '@nx/oxlint': '24.2.0'
+    '@nx/playwright': '24.2.0'
+    '@nx/plugin': '24.2.0'
+    '@nx/react': '24.2.0'
+    '@nx/rsbuild': '24.2.0'
+    '@nx/rspack': '24.2.0'
+    '@nx/storybook': '24.2.0'
+    '@nx/vite': '24.2.0'
+    '@nx/vitest': '24.2.0'
+    '@nx/web': '24.2.0'
+    '@nx/webpack': '24.2.0'
+    nx: '24.2.0'
   react:
     '@types/react': '18.3.1'
     '@types/react-dom': '18.3.1'

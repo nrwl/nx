@@ -434,7 +434,7 @@ export function unloadDotEnvFile(
   });
 }
 
-function getOwnerTargetForTask(
+export function getOwnerTargetForTask(
   task: Task,
   graph: ProjectGraph
 ): [string, string?] {

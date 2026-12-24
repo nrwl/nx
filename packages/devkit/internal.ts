@@ -33,6 +33,10 @@ export {
   readLockFileSnapshot,
   resolveStartupHost,
   validateOptsAgainstSchema,
+  runCommandsSchema,
+  serializeOverridesIntoCommandLine,
+  interpolateArgsIntoCommand,
+  normalizeRunCommandsArgs,
 } from 'nx/src/devkit-internals';
 
 // Formatter detection and setup. `@nx/js` needs these to write and detect a
@@ -189,7 +193,6 @@ export {
   type CLINoteMessageConfig,
   type CLISuccessMessageConfig,
   type CLIWarnMessageConfig,
-  Cache,
   type CachedResult,
   type Change,
   type ChangedFile,

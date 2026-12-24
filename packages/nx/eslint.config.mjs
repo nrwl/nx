@@ -112,6 +112,11 @@ export default [
     },
   },
   {
-    ignores: ['**/__fixtures__/**/*', 'dist', 'native-packages/**/*'],
+    ignores: [
+      '**/__fixtures__/**/*',
+      'dist',
+      'native-packages/**/*',
+      'src/native/crates/*/fixtures/**/*',
+    ],
   },
 ];

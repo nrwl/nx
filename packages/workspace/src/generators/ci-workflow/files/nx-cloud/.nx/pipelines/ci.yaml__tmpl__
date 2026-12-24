@@ -10,15 +10,8 @@ on:
     event: PUSH
     branches: [<%= mainBranch %>]
 
-worker-templates:
-  default:
-    workers: 3 linux-medium-js
-    stop-after:
-      - <% if(hasE2E){ %>e2e-ci<% } else { %>build<% } %>
-
 jobs:
   main:
     runs-on: linux-medium-js
-    workers: default
     steps:
       - run: <%= nxCloudCiCommand %>

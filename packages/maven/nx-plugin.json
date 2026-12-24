@@ -1,0 +1,15 @@
+{
+  "plugins": {
+    ".": {
+      "name": "@nx/maven",
+      "hooks": {
+        "createNodes": {
+          "pattern": "**/pom.xml"
+        },
+        "createDependencies": {
+          "standalone": false
+        }
+      }
+    }
+  }
+}

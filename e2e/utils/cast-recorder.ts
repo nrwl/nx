@@ -122,8 +122,12 @@ export function execSyncRecorded(
     if (existsSync(teeFile)) {
       for (const line of readFileSync(teeFile, 'utf-8').split('\n')) {
         if (!line) continue;
-        const [epochMs, data] = JSON.parse(line);
-        recorder.output(data, { piped: true, epochMs });
+        try {
+          const [epochMs, data] = JSON.parse(line);
+          recorder.output(data, { piped: true, epochMs });
+        } catch {
+          // Throwing here would replace the command's own error.
+        }
       }
       rmSync(teeFile, { force: true });
     }

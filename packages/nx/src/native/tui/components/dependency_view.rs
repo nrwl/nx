@@ -850,7 +850,7 @@ mod tests {
 
     fn empty_task_graph() -> TaskGraph {
         TaskGraph {
-            tasks: HashMap::new(),
+            tasks: indexmap::IndexMap::new(),
             dependencies: HashMap::new(),
             continuous_dependencies: HashMap::new(),
             roots: vec![],
@@ -1212,7 +1212,7 @@ mod tests {
         let api = crate::native::tasks::types::Task::new("api", "serve").with_continuous(true);
         let build = crate::native::tasks::types::Task::new("lib", "build");
         TaskGraph {
-            tasks: HashMap::from([
+            tasks: indexmap::IndexMap::from([
                 ("srv:serve".to_string(), serve),
                 ("api:serve".to_string(), api),
                 ("lib:build".to_string(), build),

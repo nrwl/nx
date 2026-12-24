@@ -713,7 +713,7 @@ Behind the scenes, ecosystem-specific `version` logic is powered by a `VersionAc
 For advanced use cases, the `ReleaseClient` programmatic API allows you to trigger releases from custom scripts. In Nx 22+, you can optionally ignore the `nx.json` release configuration entirely when using the API, which is useful for ad-hoc scripts that only work with a subset of the repository.
 {% /aside %}
 
-Core version options are therefore directly at the top level of the `version` property (as of Nx v21), while ecosystem-specific options are available through `versionActionsOptions`:
+Core version options are therefore directly at the top level of the `version` property, while ecosystem-specific options are available through `versionActionsOptions`:
 
 ```jsonc
 // nx.json

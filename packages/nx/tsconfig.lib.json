@@ -37,7 +37,9 @@
     "**/test-utils.ts",
     "jest.config.ts",
     "**/__fixtures__/**/*.*",
+    "**/fixtures/**/*.*",
     "./src/internal-testing-utils/**/*.ts",
+    "src/native/crates/**",
     ".eslintrc.json"
   ],
   "include": [

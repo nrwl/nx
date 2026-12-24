@@ -133,16 +133,16 @@ If you miss the notification, run the `Nx: Setup MCP Server` command from the co
 
 The `nx mcp` command (or `npx nx-mcp` for older versions) accepts the following options:
 
-| Option                  | Alias | Description                                                                                                                         |
-| ----------------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `[workspacePath]`       | `-w`  | Path to the Nx workspace root. Defaults to the current working directory if not provided.                                           |
-| `--transport <type>`    |       | Transport protocol to use: `stdio` (default), `sse`, or `http`                                                                      |
-| `--port <port>`         | `-p`  | Port to use for the HTTP/SSE server (default: 9921). Only valid with `--transport sse` or `--transport http`.                       |
-| `--tools <patterns...>` | `-t`  | Filter which tools are enabled. Accepts glob patterns including negation (e.g., `"*"`, `"!nx_docs"`, `"ci_*"`)                      |
-| `--minimal`             |       | Hide workspace analysis tools (default: `true`). Use `--no-minimal` to expose all tools. See [Minimal Mode](#minimal-mode-default). |
-| `--disableTelemetry`    |       | Disable sending of telemetry data                                                                                                   |
-| `--debugLogs`           |       | Enable debug logging                                                                                                                |
-| `--help`                |       | Display help information                                                                                                            |
+| Option                  | Alias | Description                                                                                                                    |
+| ----------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `[workspacePath]`       | `-w`  | Path to the Nx workspace root. Defaults to the current working directory if not provided.                                      |
+| `--transport <type>`    |       | Transport protocol to use: `stdio` (default), `sse`, or `http`                                                                 |
+| `--port <port>`         | `-p`  | Port to use for the HTTP/SSE server (default: 9921). Only valid with `--transport sse` or `--transport http`.                  |
+| `--tools <patterns...>` | `-t`  | Filter which tools are enabled. Accepts glob patterns including negation (e.g., `"*"`, `"!nx_docs"`, `"ci_*"`)                 |
+| `--minimal`             |       | Hide workspace analysis tools (default: `true`). Use `--no-minimal` to expose them. See [Minimal Mode](#minimal-mode-default). |
+| `--disableTelemetry`    |       | Disable sending of telemetry data                                                                                              |
+| `--debugLogs`           |       | Enable debug logging                                                                                                           |
+| `--help`                |       | Display help information                                                                                                       |
 
 ### HTTP transport
 
@@ -214,7 +214,7 @@ This is useful when you want to restrict the LLM's capabilities or reduce noise 
 
 By default, the MCP server runs in **minimal mode** (`--minimal`), which hides workspace analysis and generator tools. These capabilities are now handled more efficiently by [agent skills](/docs/features/enhance-ai), which provide domain knowledge as incrementally-loaded instructions rather than tool-call-based data dumps. This reduces token usage and keeps the tool list focused on what MCP does best: connectivity to Nx Cloud and running processes.
 
-To restore all tools (e.g., for clients that don't support skills), pass `--no-minimal`:
+To restore these tools (e.g., for clients that don't support skills), pass `--no-minimal`:
 
 {% tabs syncKey="nx-version" %}
 {% tabitem label="Nx >= 21.4" %}
@@ -245,6 +245,12 @@ When the Nx Console extension manages the MCP server in VS Code or Cursor, it au
 
 ### Task monitoring tools
 
+These tools read task data from Nx Console, so the server only lists them when the workspace is open
+in VS Code or Cursor with the Nx Console extension.
+Nx Console for JetBrains IDEs doesn't provide this data.
+`nx mcp` checks for the editor once, at startup, so restart it if you open the editor later.
+`--no-minimal` and `--tools` don't change this requirement.
+
 | Tool                               | Description                                                      |
 | ---------------------------------- | ---------------------------------------------------------------- |
 | `nx_current_running_tasks_details` | Lists currently running Nx TUI processes and their task statuses |
@@ -252,9 +258,9 @@ When the Nx Console extension manages the MCP server in VS Code or Cursor, it au
 
 ### Visualization tools
 
-| Tool                 | Description                                                                                              |
-| -------------------- | -------------------------------------------------------------------------------------------------------- |
-| `nx_visualize_graph` | Opens interactive project or task graph visualizations (requires a running IDE instance with Nx Console) |
+| Tool                 | Description                                                                                                                                     |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `nx_visualize_graph` | Opens interactive project or task graph visualizations (has the same editor requirement as the [task monitoring tools](#task-monitoring-tools)) |
 
 ### Nx Cloud tools
 

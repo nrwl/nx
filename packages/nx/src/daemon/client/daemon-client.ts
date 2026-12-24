@@ -2,6 +2,7 @@ import type { FileData, ProjectGraph } from '../../config/project-graph';
 import type { Task, TaskGraph } from '../../config/task-graph';
 import type { Hash } from '../../hasher/task-hasher';
 import type {
+  NativeDaemonClient as NativeBinding,
   NxWorkspaceFiles,
   PluginGlobs,
   TaskOutputs,
@@ -48,6 +49,8 @@ export type ProjectGraphRecomputation = {
  */
 export interface DaemonClient {
   enabled(): boolean;
+  /** The Rust client behind `NX_NATIVE_EXPERIMENT`'s, which Rust can call itself */
+  nativeBinding?(): NativeBinding;
   warnIfDisabledByMarker(): void;
   reset(): void;
   isServerAvailable(): Promise<boolean>;

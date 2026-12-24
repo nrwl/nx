@@ -117,7 +117,7 @@ fn var(env: Option<&HashMap<String, String>>, key: &str) -> Option<String> {
 }
 
 fn system_tmp_dir() -> PathBuf {
-    resolve_path(&std::env::temp_dir())
+    resolve_path(&super::os_temp_dir())
 }
 
 /// Stable root for Nx runtime artifacts that need an OS tmp location. On POSIX a
@@ -368,7 +368,7 @@ fn short_hash(parts: &[&str], length: usize) -> String {
 }
 
 fn daemon_socket_dir_name(root: &Path, workspace_root: &str) -> PathBuf {
-    let pid = std::process::id().to_string();
+    let pid = super::process_id().to_string();
     root.join(short_hash(&[&workspace_root.to_lowercase(), &pid], 20))
 }
 
@@ -689,7 +689,7 @@ fn legacy_nx_console_socket_dir(
         let hash = crate::native::hasher::hash(
             format!("{},nx-console", workspace_root.to_lowercase()).as_bytes(),
         );
-        std::env::temp_dir().join(hash)
+        super::os_temp_dir().join(hash)
     })
 }
 
@@ -830,6 +830,60 @@ pub fn resolve_forked_process_socket_path(
         &workspace_root,
         env.as_ref(),
     ))
+}
+
+/// `getForkedProcessOsSocketPath` with `adopt`'s errors. Its warnings stay in
+/// JS, which latches them per process and has met them resolving earlier sockets
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn forked_process_socket_path(
+    workspace_root: &str,
+    id: String,
+) -> Result<String, String> {
+    let d = into_details(resolve_socket_path(
+        SocketKind::ForkedProcess(id),
+        workspace_root,
+        None,
+    ))
+    .map_err(|e| e.reason)?;
+    if let Some(reason) = &d.invalid_reason {
+        let dir = &d.path;
+        return Err(match reason.as_str() {
+            "shared-with-other-users" => format!(
+                "The configured Nx socket directory {dir} is shared with the other users on this machine. Nx locks the socket directory to a single user, so pointing it at a shared one both shuts every other user out of it and — until it does — lets another local user connect to the daemon or plugin worker sockets and execute code in them. Set NX_SOCKET_DIR to a directory that only your user can access."
+            ),
+            "os-temp-root" => format!(
+                "The configured Nx socket directory {dir} is the operating system temp directory. Nx deletes the socket directory and everything in it when the daemon stops, which here would take everything else using this temp directory with it. Point NX_SOCKET_DIR at a directory of your own instead — one nested beneath this root is fine."
+            ),
+            _ => format!(
+                "The configured Nx socket directory {dir} is a directory Nx keeps its own runtime state in, and Nx creates and removes socket directories beneath it. Point NX_SOCKET_DIR at a directory of your own instead — one nested beneath this root is fine."
+            ),
+        });
+    }
+    if !d.too_long {
+        return Ok(d.path);
+    }
+    // `assertWithinBudget`
+    let mut lines =
+        vec!["Attempted to open socket that exceeds the maximum socket length.".to_string()];
+    if (d.used_workspace_fallback && d.refused_configured_dir.is_none()) || d.demoted_from.is_some()
+    {
+        lines.push(format!(
+            "Nx fell back to {} because the default socket directory could not be used.",
+            d.dir
+        ));
+        lines.push(
+            "Run the command with --verbose to see why the default directory was rejected.".into(),
+        );
+    }
+    lines.push(String::new());
+    lines.push(match &d.refused_configured_dir {
+        None => format!(
+            "Set NX_SOCKET_DIR to a shorter path (e.g. {}) to avoid this issue.",
+            if cfg!(windows) { "%TMP%/nx-tmp" } else { "/tmp/nx-tmp" }
+        ),
+        Some(dir) => format!("The directory set in NX_SOCKET_DIR ({dir}) could not be used — see the warning above — so Nx fell back to a longer path.\nPoint NX_SOCKET_DIR at a short directory your user owns."),
+    });
+    Err(lines.join("\n"))
 }
 
 /// Plugin worker sockets get their own workspace-scoped directory rather than

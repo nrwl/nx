@@ -1,5 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
-import { killProcessTree } from '../native';
+import { killProcessTree } from './kill-process-tree';
 
 // Children spawned by this process that must not outlive it. Plugin workers
 // are torn down with `process.exit`, which leaves spawned build tools (gradle,

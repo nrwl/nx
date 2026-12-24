@@ -30,7 +30,6 @@ import { reverse } from '../../project-graph/operators';
 import { nxVersion } from '../../utils/versions';
 import {
   DbCache,
-  dbCacheEnabled,
   formatCacheSize,
   resolveMaxCacheSize,
 } from '../../tasks-runner/cache';
@@ -361,13 +360,11 @@ export async function getReportData(): Promise<ReportData> {
 
   const native = isNativeAvailable();
 
-  let cache = dbCacheEnabled()
-    ? {
-        max: resolveMaxCacheSize(nxJson),
-        used: new DbCache({ nxCloudRemoteCache: null }).getUsedCacheSpace(),
-        location: cacheDir,
-      }
-    : null;
+  const cache = {
+    max: resolveMaxCacheSize(nxJson),
+    used: new DbCache({ nxCloudRemoteCache: null }).getUsedCacheSpace(),
+    location: cacheDir,
+  };
 
   return {
     pm,

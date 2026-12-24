@@ -24,7 +24,7 @@ public class TargetBuilderPublishInputsTests
             workspaceRoot: WorkspaceRoot,
             options: new PluginOptions(),
             nxJson: null,
-            directoryBuildInputs: new List<string>());
+            directoryBuildInputs: new List<string>()).Targets;
 
         return targets["publish"].Inputs!
             .Select(i => i.GetType().GetProperty("dependentTasksOutputFiles")?.GetValue(i))

@@ -2,10 +2,6 @@ use color_eyre::eyre::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 use super::scroll_momentum::ScrollDirection;
-#[cfg(not(test))]
-use napi::threadsafe_function::ThreadsafeFunction;
-#[cfg(not(test))]
-use napi::{Status, bindgen_prelude::Unknown};
 use parking_lot::Mutex;
 use ratatui::layout::{Alignment, Position, Rect, Size};
 use ratatui::style::Modifier;
@@ -1834,17 +1830,14 @@ impl App {
     }
 
     #[cfg(not(test))]
-    pub fn set_done_callback(
-        &mut self,
-        done_callback: ThreadsafeFunction<(), Unknown<'static>, (), Status, false>,
-    ) {
+    pub fn set_done_callback(&mut self, done_callback: super::tui_state::DoneCallback) {
         self.core.state().lock().set_done_callback(done_callback);
     }
 
     #[cfg(not(test))]
     pub fn set_forced_shutdown_callback(
         &mut self,
-        forced_shutdown_callback: ThreadsafeFunction<(), Unknown<'static>, (), Status, false>,
+        forced_shutdown_callback: super::tui_state::ForcedShutdownCallback,
     ) {
         self.core
             .state()
@@ -4137,7 +4130,7 @@ mod tests {
 
     fn create_test_app_with_tasks(tasks: Vec<Task>) -> App {
         let task_graph = TaskGraph {
-            tasks: HashMap::new(),
+            tasks: indexmap::IndexMap::new(),
             dependencies: HashMap::new(),
             continuous_dependencies: HashMap::new(),
             roots: vec![],
