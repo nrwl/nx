@@ -205,12 +205,14 @@ Two patterns quietly dominate graph-creation time:
 
 ## Import from the smaller devkit entries
 
-`@nx/devkit` loads several hundred files, including generator code your plugin doesn't need during graph creation.
-In files that Nx loads with your plugin, import from these entries instead:
+These entries require `nx` and `@nx/devkit` 24.3 or later:
 
 - `@nx/devkit/create-nodes` has the `createNodes` types and `createNodesFromFiles`.
 - `@nx/devkit/create-dependencies` has the `createDependencies` types, `DependencyType`, and `validateDependency`.
 - `@nx/devkit/common` has shared types such as `TargetConfiguration`, plus the JSON, path, logger, and package manager helpers.
+
+`@nx/devkit` loads several hundred files, including generator code your plugin doesn't need during graph creation.
+In files that Nx loads with your plugin, import from the smaller entries instead:
 
 ```ts
 import { detectPackageManager } from '@nx/devkit/common';
@@ -220,11 +222,13 @@ import {
 } from '@nx/devkit/create-nodes';
 ```
 
-A single value import from `@nx/devkit` or `@nx/devkit/internal`, even in a file your plugin imports, loads all of those files again.
+A single value import from `@nx/devkit`, `@nx/devkit/internal`, or `nx/src/devkit-internals` loads hundreds of files, even when it's in a file your plugin imports.
+The [caching example](#cache-results-to-disk) has value imports from all three, so a plugin that uses it as written doesn't load fewer files.
+To load fewer, write your own content hash and JSON cache file in place of those helpers.
 
-These entries require `nx` and `@nx/devkit` 24.3 or later.
-The `nx` peer dependency range of `@nx/devkit` also accepts older versions, where your plugin fails to load with a module-not-found error.
-If your plugin supports those versions, keep importing from `@nx/devkit`.
+The `nx` peer dependency range of `@nx/devkit` also accepts versions before 24.3.
+On those versions, your plugin fails to load with a `Cannot find module` error that names a file in `devkit-exports`.
+If your plugin supports them, keep importing from `@nx/devkit`.
 Otherwise, set the minimum in the `package.json` of your plugin:
 
 ```json title="package.json"

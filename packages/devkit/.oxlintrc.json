@@ -34,7 +34,7 @@
               "!nx/src/devkit-exports"
             ],
             "allowTypeImports": true,
-            "message": "Only import from nx/src/devkit-internals or nx/src/devkit-exports"
+            "message": "Only import from the src/nx shims, nx/src/devkit-internals or nx/src/devkit-exports. Files the goldens/ entries load must use the shims (see CLAUDE.md)."
           },
           {
             "group": ["@nx/devkit/**/*"],

@@ -71,7 +71,7 @@
 ### Practical Guidelines
 
 1. **Adding a new export to `devkit-exports.ts`**: This is a public API addition. Keep the surface area small. Once published, removing it is a breaking change.
-2. **Adding a new nx internal**: Safe to add. Put it in `packages/nx/src/devkit-internals/<subject>.ts`, which `devkit-internals.ts` re-exports, and re-export it from `packages/devkit/internals/<subject>.ts`. First-party plugins ship in lockstep, so they need no version guarding; `packages/devkit/src/` code consuming it still does (see the two consumer classes above). Weigh the eager-load cost too: a plugin worker that imports the subject loads its whole require closure during graph construction, so give a heavy export its own subject. Prefer `export type` where the symbol is only used as a type.
+2. **Adding a new nx internal**: Safe to add. Put it in `packages/nx/src/devkit-internals/<subject>.ts` and re-export it from `packages/devkit/internals/<subject>.ts`. A new subject file also needs an `export *` line in `devkit-internals.ts`, and a `src/nx/devkit-internals/<subject>.ts` shim if `packages/devkit/src/` uses it. First-party plugins ship in lockstep, so they need no version guarding; `packages/devkit/src/` code consuming it still does (see the two consumer classes above). Weigh the eager-load cost too: a plugin worker that imports the subject loads its whole require closure during graph construction, so give a heavy export its own subject. Prefer `export type` where the symbol is only used as a type.
 3. **Removing an export from either file**: Only safe if no published `@nx/devkit` version within the supported range depends on it.
 4. **Changing the signature of an existing export**: Must remain compatible across all supported `nx` major versions.
 
