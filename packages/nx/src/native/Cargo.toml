@@ -2,6 +2,7 @@
 name = 'nx_core'
 version = '0.1.0'
 edition = '2024'
+publish = false
 
 [dependencies]
 nx_child_process = { path = "crates/child_process" }
