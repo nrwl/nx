@@ -349,10 +349,16 @@ export declare class PluginCache {
   baseline(slot: string, workspaceRoot: string): PluginCacheBaseline | null
   /** Stores an entry and makes it the checkout's baseline. */
   store(entry: NewPluginCacheEntry): void
-  /** How many attempts in a row could not be stored in this checkout. */
-  failures(slot: string, workspaceRoot: string): number
-  /** Notes an attempt that could not be stored. Storing an entry clears them. */
-  recordFailure(slot: string, workspaceRoot: string): void
+  /**
+   * Whether this checkout's last attempts could not be stored, too recently to
+   * try again.
+   */
+  holdsOff(slot: string, workspaceRoot: string): boolean
+  /**
+   * Notes an attempt that could not be stored, or with `lasting` one that never
+   * will be. Storing an entry clears them.
+   */
+  recordFailure(slot: string, workspaceRoot: string, lasting: boolean): void
   /** Drops the checkout's baseline. The slot's entries still hold. */
   forgetBaseline(slot: string, workspaceRoot: string): void
 }
@@ -914,6 +920,14 @@ export declare const enum ChangedFileStatus {
   Deleted = 'deleted',
 }
 
+/**
+ * The positions of the paths whose `stat` is not the one recorded, or whose
+ * absence is not. A recorded stat is `<inode>:<size>:<mtime>:<ctime>` with
+ * times in nanoseconds, where the ctime is `-` for a hardlinked file, and
+ * `-` alone records an absent path. Off Unix every position is returned.
+ */
+export declare function changedStats(paths: Array<string>, recorded: Array<string>): Array<number>
+
 export declare function closeDbConnection(connection: ExternalObject<NxDbConnection>): void
 
 /**
@@ -1418,6 +1432,9 @@ export interface HasherOptions {
 }
 
 export declare function hashFile(file: string): string | null
+
+/** The hash of each file's contents, or `null` for one that cannot be read. */
+export declare function hashFiles(paths: Array<string>): Array<string | undefined | null>
 
 /**
  * Hashes the paths and content hashes an archive records, or `null` when it is
