@@ -957,6 +957,7 @@ module.exports.RunMode = nativeBinding.RunMode
 module.exports.silenceTerminal = nativeBinding.silenceTerminal
 module.exports.startDaemonLogRotation = nativeBinding.startDaemonLogRotation
 module.exports.startProcessMetricsCollection = nativeBinding.startProcessMetricsCollection
+module.exports.statPaths = nativeBinding.statPaths
 module.exports.stopProcessMetricsCollection = nativeBinding.stopProcessMetricsCollection
 module.exports.subscribeToProcessMetrics = nativeBinding.subscribeToProcessMetrics
 module.exports.SupportedEditor = nativeBinding.SupportedEditor

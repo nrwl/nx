@@ -212,9 +212,39 @@ describe('IsolatedPlugin caches', () => {
     startWorker();
 
     const plugin = await IsolatedPlugin.load('test-plugin', '/root');
+    (plugin as any).flushLoadStore();
 
-    expect(mocks.loadStore).toHaveBeenCalled();
+    expect(mocks.loadStore).toHaveBeenCalledTimes(1);
     expect(plugin.name).toBe('test-plugin');
+  });
+
+  it('stores the load result after the first call is sent, or on shutdown', async () => {
+    startWorker();
+    vi.spyOn(
+      IsolatedPlugin.prototype as any,
+      'sendLoadMessage'
+    ).mockResolvedValue({
+      name: 'test-plugin',
+      createNodesPattern: '**/config.js',
+      envReads: noEnv,
+    });
+    const plugin = await IsolatedPlugin.load('test-plugin', '/root');
+    expect(mocks.loadStore).not.toHaveBeenCalled();
+    let storedBeforeSend: boolean | undefined;
+    vi.spyOn(plugin as any, 'sendRequest').mockImplementation(async () => {
+      storedBeforeSend = mocks.loadStore.mock.calls.length > 0;
+      await vi.waitFor(() => expect(mocks.loadStore).toHaveBeenCalled());
+      return { success: true, result: [], envReads: noEnv };
+    });
+    (plugin as any)._alive = true;
+    await plugin.createNodes![1](['config.js'], undefined, {} as any);
+    expect(storedBeforeSend).toBe(false);
+    expect(mocks.loadStore).toHaveBeenCalledTimes(1);
+
+    const unused = await IsolatedPlugin.load('test-plugin', '/root');
+    vi.mocked((IsolatedPlugin.prototype as any).shutdown).mockRestore();
+    unused.shutdown();
+    expect(mocks.loadStore).toHaveBeenCalledTimes(2);
   });
 
   it("checks a call's load-time reads against when the worker started loading", async () => {
@@ -1283,7 +1313,8 @@ describe('IsolatedPlugin caches', () => {
         return { name: 'test-plugin', envReads: noEnv };
       });
 
-      await IsolatedPlugin.load('test-plugin', '/root');
+      const plugin = await IsolatedPlugin.load('test-plugin', '/root');
+      (plugin as any).flushLoadStore();
 
       expect(mocks.loadStore).not.toHaveBeenCalled();
     });
