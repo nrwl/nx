@@ -3,10 +3,11 @@
 // Yarn PnP does.
 if (!require.cache) require = require('module').createRequire(__filename);
 
-const { join, basename } = require('path');
+const { basename, dirname, join } = require('path');
 const {
   chmodSync,
   copyFileSync,
+  existsSync,
   lstatSync,
   renameSync,
   statSync,
@@ -73,6 +74,8 @@ const localNodeFiles = [
 
 const originalLoad = Module._load;
 
+let nativeDirectory;
+
 function statsOrNull(path) {
   try {
     return statSync(path);
@@ -120,6 +123,10 @@ Module._load = function (request, parent, isMain) {
   const isNxNativeModule =
     nxPackages.has(modulePath) ||
     localNodeFiles.some((file) => modulePath.endsWith(file));
+
+  if (isNxNativeModule) {
+    nativeDirectory = dirname(require.resolve(modulePath));
+  }
 
   // Only use the file cache for Nx native modules when caching is enabled
   if (useNativeFileCache && isNxNativeModule) {
@@ -249,6 +256,15 @@ Module._load = function (request, parent, isMain) {
   }
 };
 
+function findNxBinary() {
+  if (!nativeDirectory) return undefined;
+  const binary = join(
+    nativeDirectory,
+    process.platform === 'win32' ? 'nx.exe' : 'nx'
+  );
+  return existsSync(binary) ? binary : undefined;
+}
+
 const indexModulePath = require.resolve('./native-bindings.js');
 // Absent on Node 22.15–22.22.2 and 24.0–24.11.0 under a `module.registerHooks()`
 // load hook (Playwright 1.64): node evaluates CJS imported from ESM with its
@@ -266,4 +282,5 @@ module.exports.expandFilesInput = (workspaceRoot, globs, projectRoots) =>
     globs,
     projectRoots
   );
+module.exports.nxBinaryPath = findNxBinary();
 Module._load = originalLoad;

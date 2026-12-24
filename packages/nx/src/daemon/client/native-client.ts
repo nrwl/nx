@@ -9,6 +9,7 @@ import {
   type NativeDaemonSubscription,
   type NativeDaemonSubscriptionEvent,
   type NativeHashTasksRequest,
+  nxBinaryPath,
   type NxWorkspaceFiles,
   type PluginGlobs,
   type TaskOutputs,
@@ -20,6 +21,7 @@ import type { NxPluginCapabilities } from '../../project-graph/plugins/nx-plugin
 import type { PreTasksExecutionContext } from '../../project-graph/plugins/public-api';
 import type { MaybeStubbedPostTasksExecutionContext } from '../../project-graph/plugins/task-results-stub';
 import { getPluginResolveConditionNodeArgs } from '../../plugins/js/utils/typescript';
+import { ensureSecureNativeFileCacheLocation } from '../../native/native-file-cache-location';
 import { adoptDaemonProjectGraph } from '../../native/transform-objects';
 import { preventRecursionInGraphConstruction } from '../../project-graph/prevent-recursion';
 import type { ConfigurationSourceMaps } from '../../project-graph/utils/project-configuration/source-maps';
@@ -40,7 +42,6 @@ import type {
   UltracacheConfigurationVersion,
 } from '../message-types/messages';
 import { sandboxSocketHint } from '../sandbox-socket-hint';
-import { existsSync } from 'fs';
 import {
   cacheDirectoryForWorkspace,
   workspaceDataDirectoryForWorkspace,
@@ -76,16 +77,11 @@ interface GraphSubscription {
 }
 
 /**
- * How to start the Rust daemon: the `nx` binary beside the native binding.
- * Without one the client starts the TS server.
+ * How to start the Rust daemon. Without an `nx` binary the client starts the
+ * TS server.
  */
 function nativeDaemonLaunch(): NativeDaemonLaunch | undefined {
-  const binary = join(
-    __dirname,
-    '../../native',
-    process.platform === 'win32' ? 'nx.exe' : 'nx'
-  );
-  if (!existsSync(binary)) {
+  if (!nxBinaryPath) {
     return undefined;
   }
   let installedNxPackageJson: string | undefined;
@@ -95,13 +91,22 @@ function nativeDaemonLaunch(): NativeDaemonLaunch | undefined {
     });
   } catch {}
   return {
-    binary,
+    binary: nxBinaryPath,
+    copyBinaryTo: binaryCopyDirectory(),
     jsHostScript: join(__dirname, '../server/js-host/start.js'),
     workspaceDataDirectory: workspaceDataDirectoryForWorkspace(workspaceRoot),
     dbDirectory: sharedWorkspaceDataDirectory(workspaceRoot),
     cacheDirectory: cacheDirectoryForWorkspace(workspaceRoot),
     installedNxPackageJson,
   };
+}
+
+/** Only Windows refuses to delete a running executable. */
+function binaryCopyDirectory(): string | undefined {
+  return process.platform === 'win32' &&
+    process.env.NX_SKIP_NATIVE_FILE_CACHE !== 'true'
+    ? (ensureSecureNativeFileCacheLocation() ?? undefined)
+    : undefined;
 }
 
 /**

@@ -46,7 +46,10 @@ use state::{ClientOut, State};
 /// of permission, as `SOCKET_REFUSED_EXIT_CODE` does for the TS server.
 pub const SOCKET_REFUSED_EXIT_CODE: i32 = 78;
 
-/// What `nx daemon` is started with.
+/// The hidden `nx` command that runs the server. `nx daemon` is the user's.
+pub const COMMAND: &str = "_daemon";
+
+/// What `nx _daemon` is started with.
 #[derive(Debug, Clone)]
 pub struct DaemonArgs {
     pub workspace_root: String,

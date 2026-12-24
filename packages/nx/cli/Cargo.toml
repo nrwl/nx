@@ -2,10 +2,36 @@
 name = 'nx_cli'
 version = '0.1.0'
 edition = '2024'
+publish = false
 
 [[bin]]
 name = 'nx'
 path = 'src/main.rs'
 
 [dependencies]
+clap = { version = "4.6.1", default-features = false, features = [
+  "derive",
+  "error-context",
+  "help",
+  "std",
+  "usage",
+] }
 nx_core = { path = "../src/native" }
+
+[target.'cfg(windows)'.dependencies]
+winapi = { version = "0.3", features = [
+  "consoleapi",
+  "handleapi",
+  "jobapi2",
+  "wincon",
+  "winnt",
+] }
+
+[dev-dependencies]
+tempfile = "3.13.0"
+
+[target.'cfg(unix)'.dev-dependencies]
+nix = { version = "0.30.0", features = ["signal"] }
+
+[build-dependencies]
+static_vcruntime = '3.0'

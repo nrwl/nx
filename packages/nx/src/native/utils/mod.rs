@@ -9,6 +9,7 @@ pub mod owned_dir;
 pub mod path;
 pub mod socket_path;
 pub mod time;
+pub mod workspace_root;
 
 pub use find_matching_projects::*;
 pub use get_mod_time::*;

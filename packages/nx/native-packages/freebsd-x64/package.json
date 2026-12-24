@@ -15,9 +15,13 @@
   ],
   "main": "nx.freebsd-x64.node",
   "files": [
-    "nx.freebsd-x64.node"
+    "nx.freebsd-x64.node",
+    "nx"
   ],
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "executableFiles": [
+      "./nx"
+    ]
   }
 }

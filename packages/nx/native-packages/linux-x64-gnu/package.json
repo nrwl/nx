@@ -17,12 +17,17 @@
   "files": [
     "nx.linux-x64-gnu.node",
     "fstrace.linux.so",
-    "fstrace-linux"
+    "fstrace-linux",
+    "nx"
   ],
   "libc": [
     "glibc"
   ],
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "executableFiles": [
+      "./nx",
+      "./fstrace-linux"
+    ]
   }
 }
