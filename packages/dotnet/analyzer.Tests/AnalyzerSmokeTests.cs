@@ -68,7 +68,14 @@ public class AnalyzerSmokeTests : IDisposable
     private JsonElement AnalyzeWorkspaceWithOptions(string? options, params string[] projectFiles) =>
         RunAnalyzer(options, perfLogging: false, projectFiles).Result;
 
-    private (JsonElement Result, string Stderr) RunAnalyzer(string? options, bool perfLogging, params string[] projectFiles)
+    private (string[] Paths, string[] Directories) ReportInputs(params string[] projectFiles)
+    {
+        var report = RunAnalyzer(null, perfLogging: false, projectFiles, "--report-inputs").Result.GetProperty("reportedInputs");
+        string[] Strings(string name) => report.GetProperty(name).EnumerateArray().Select(e => e.GetString()!).ToArray();
+        return (Strings("paths"), Strings("directories"));
+    }
+
+    private (JsonElement Result, string Stderr) RunAnalyzer(string? options, bool perfLogging, string[] projectFiles, params string[] extraArguments)
     {
         // Both MsbuildAnalyzer.dll and its runtimeconfig.json land next to the
         // test assembly via the project reference.
@@ -82,6 +89,10 @@ public class AnalyzerSmokeTests : IDisposable
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
+        foreach (var argument in extraArguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
         if (perfLogging)
         {
             startInfo.Environment["NX_PERF_LOGGING"] = "true";
@@ -542,6 +553,58 @@ public class AnalyzerSmokeTests : IDisposable
     }
 
     [Fact]
+    public void ReportedInputs_CoverWhatEvaluationReadCheckedAndListed()
+    {
+        var outside = Directory.CreateTempSubdirectory("nx-dotnet-outside-").FullName;
+        try
+        {
+            var outsideProps = Path.Combine(outside, "Shared.props");
+            File.WriteAllText(outsideProps, "<Project />");
+            var projectFile = WriteProject("MyLib", "");
+            var projectDirectory = Path.GetDirectoryName(projectFile)!;
+            Directory.CreateDirectory(Path.Combine(projectDirectory, "obj"));
+            var restored = Path.Combine(projectDirectory, "obj", "MyLib.csproj.nuget.g.props");
+            File.WriteAllText(restored, "<Project />");
+            var dangling = Path.Combine(_workspaceRoot, "apps", "Gone", "Gone.csproj");
+            File.WriteAllText(projectFile, $"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                    <Flag Condition="Exists('$(MSBuildThisFileDirectory)../flag.txt')">on</Flag>
+                  </PropertyGroup>
+                  <Import Project="{outsideProps}" />
+                  <ItemGroup><ProjectReference Include="../Gone/Gone.csproj" /></ItemGroup>
+                </Project>
+                """);
+
+            var (paths, directories) = ReportInputs(projectFile);
+
+            Assert.Contains(projectFile, paths);
+            Assert.Contains(outsideProps, paths);
+            Assert.Contains(restored, paths);
+            Assert.Contains(dangling, paths);
+            Assert.Contains(Path.Combine(_workspaceRoot, "nx.json"), paths);
+            Assert.Contains(Path.Combine(_workspaceRoot, "apps", "flag.txt"), paths);
+            Assert.Contains(Path.Combine(_workspaceRoot, "Directory.Build.props"), paths);
+            Assert.Contains(Path.Combine(_workspaceRoot, "global.json"), paths);
+            Assert.Contains(paths, path => Path.GetFileName(path) == "Microsoft.Common.props");
+            Assert.Contains(projectDirectory, directories);
+            Assert.Contains(directories, path => Path.GetFileName(path) == "sdk");
+            Assert.All(paths.Concat(directories), path => Assert.Equal(Path.GetFullPath(path), path));
+        }
+        finally
+        {
+            Directory.Delete(outside, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ReportedInputs_AreLeftOutUnlessAskedFor()
+    {
+        Assert.False(AnalyzeWorkspace(WriteProject("MyLib", "")).TryGetProperty("reportedInputs", out _));
+    }
+
+    [Fact]
     public void VariantEvaluation_EvaluatesOnlyTheProjectItself()
     {
         string Write(string name, params string[] references)
@@ -561,7 +624,7 @@ public class AnalyzerSmokeTests : IDisposable
         var mid = Write("Mid", "Core");
         var app = Write("App", "Mid", "Core");
 
-        var (_, stderr) = RunAnalyzer(null, perfLogging: true, core, mid, app);
+        var (_, stderr) = RunAnalyzer(null, perfLogging: true, [core, mid, app]);
 
         // Core, Mid and App each evaluate once per framework and configuration.
         Assert.Contains("evaluated 12 variant project instances", stderr);

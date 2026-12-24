@@ -14,12 +14,14 @@ using MsbuildAnalyzer.Utilities;
 //   to Nx. Anything else the plugin's glob matched only feeds its cache key and is dropped.
 //   Options travel on stdin rather than in argv because argv reaches cmd.exe on Windows,
 //   which cannot carry the JSON's double quotes.
-// Args: MsbuildAnalyzer <workspace-root>
+// Args: MsbuildAnalyzer <workspace-root> [--report-inputs]
 
 string workspaceRoot;
 List<string> projectFiles;
 List<string> directoryFiles = new();
 PluginOptions? pluginOptions = null;
+var reportInputs = args.Contains("--report-inputs");
+args = args.Where(arg => arg != "--report-inputs").ToArray();
 
 var directoryFileNameSet = new HashSet<string>(
     ProjectUtilities.DirectoryBuildFileNames.Concat(ProjectUtilities.CascadingFileNames),
@@ -180,7 +182,7 @@ var jsonOptions = new JsonSerializerOptions
 AnalysisResult result;
 using (var analyzePerf = PerfLogger.Start("analyze workspace"))
 {
-    result = Analyzer.AnalyzeWorkspace(projectFiles, directoryFiles, workspaceRoot, pluginOptions);
+    result = Analyzer.AnalyzeWorkspace(projectFiles, directoryFiles, workspaceRoot, pluginOptions, reportInputs);
 }
 
 // Serialize and output results
