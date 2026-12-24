@@ -104,7 +104,11 @@ describe('traced', () => {
       const { result, envReads } = await traced('t1', true, undefined, () =>
         runWithReportedInputs(
           async (env) => env.FSTRACE_OUT,
-          () => ({ paths: [file, 'libs/a.csproj'], directories: [dir] })
+          () => ({
+            paths: [file, 'libs/a.csproj'],
+            directories: [dir],
+            outputs: ['out.json'],
+          })
         )
       );
 
@@ -116,6 +120,7 @@ describe('traced', () => {
           `!probe ${file}`,
           `!probe ${join(workspaceRoot, 'libs/a.csproj')}`,
           `!list ${dir}`,
+          `!output ${join(workspaceRoot, 'out.json')}`,
           '!end t1',
           '',
         ].join('\n')

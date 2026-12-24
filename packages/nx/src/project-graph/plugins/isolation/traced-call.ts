@@ -56,6 +56,8 @@ export interface ReportedInputs {
   paths: string[];
   /** Directories whose entries it depended on. */
   directories?: string[];
+  /** Files it wrote for the plugin to read back, which hold nothing else. */
+  outputs?: string[];
 }
 
 let reportLost = false;
@@ -92,13 +94,16 @@ export async function runWithReportedInputs<T>(
 
 function toTraceLines(inputs: ReportedInputs | null): string | null {
   if (!inputs) return null;
-  const { paths, directories = [] } = inputs;
-  if ([...paths, ...directories].some((path) => /[\r\n]/.test(path)))
+  const { paths, directories = [], outputs = [] } = inputs;
+  if (
+    [...paths, ...directories, ...outputs].some((path) => /[\r\n]/.test(path))
+  )
     return null;
   return [
     // A checked file counts as read, but a checked directory is not listed.
     ...paths.map((path) => `!probe ${resolve(workspaceRoot, path)}\n`),
     ...directories.map((dir) => `!list ${resolve(workspaceRoot, dir)}\n`),
+    ...outputs.map((path) => `!output ${resolve(workspaceRoot, path)}\n`),
   ].join('');
 }
 

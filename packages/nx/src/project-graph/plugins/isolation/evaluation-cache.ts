@@ -757,6 +757,8 @@ interface TraceSpan {
   listings: Set<string>;
   probes: Set<string>;
   writes: Set<string>;
+  /** What a tool that reported its inputs wrote for the plugin to read back. */
+  outputs: Set<string>;
   spawned: boolean;
   sawWorkerScript: boolean;
   distrusted: boolean;
@@ -768,6 +770,7 @@ function newSpan(): TraceSpan {
     listings: new Set(),
     probes: new Set(),
     writes: new Set(),
+    outputs: new Set(),
     spawned: false,
     sawWorkerScript: false,
     distrusted: false,
@@ -839,7 +842,10 @@ class TraceLog {
     if (this.load.distrusted || call?.distrusted) return null;
     if (!this.load.sawWorkerScript && !call?.sawWorkerScript) return null;
     const union = (key: 'reads' | 'listings' | 'probes' | 'writes') => [
-      ...new Set([...this.load[key], ...(call?.[key] ?? [])]),
+      ...new Set([
+        ...this.load[key],
+        ...[...(call?.[key] ?? [])].filter((path) => !call?.outputs.has(path)),
+      ]),
     ];
     return {
       reads: union('reads'),
@@ -898,7 +904,7 @@ class TraceLog {
     }
     if (line.startsWith('!untraced ')) return this.distrust(line.slice(10));
     const left = parentsLeftByDotDot(
-      line.replace(/^!(list|probe|write|failed) /, '')
+      line.replace(/^!(list|probe|write|failed|output) /, '')
     );
     if (!left) {
       return this.distrust(`${line} steps out of a symlink with ..`);
@@ -920,6 +926,11 @@ class TraceLog {
     if (line.startsWith('!write ')) {
       const path = normalized(line.slice(7));
       if (!isNoise(path)) for (const span of spans) span.writes.add(path);
+      return;
+    }
+    if (line.startsWith('!output ')) {
+      const path = normalized(line.slice(8));
+      for (const span of spans) span.outputs.add(path);
       return;
     }
     if (line.startsWith('!exec ')) {

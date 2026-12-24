@@ -405,6 +405,7 @@ export {
   withSourceFileChecker,
   withTypescriptApi,
   workspaceDataDirectory,
+  workspaceDataDirectoryForWorkspace,
   workspaceRootInner,
 } from 'nx/src/devkit-internals';
 export type {
