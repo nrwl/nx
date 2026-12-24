@@ -7,6 +7,7 @@ const { dataDir, home } = vi.hoisted(() => {
   const { join } = require('node:path');
   const make = (prefix: string): string =>
     realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  delete process.env.CARGO_HOME;
   return { dataDir: make('evaluation-cache-data-'), home: make('home-') };
 });
 vi.mock('node:os', async (importOriginal) => ({
@@ -102,6 +103,40 @@ describe('a call that probed the home directory', () => {
     writeFileSync(join(home, '.another.json'), '');
 
     expect(await store(join(home, '.absent'), 1n)).toBe(false);
+  });
+
+  describe('and the Cargo home in it', () => {
+    const cargo = join(home, '.cargo');
+    const config = join(cargo, 'config.toml');
+    const writeToBoth = () => {
+      writeFileSync(join(home, '.written'), '');
+      writeFileSync(join(cargo, '.written'), '');
+    };
+    const makeCargoHome = (dir: string) => {
+      mkdirSync(dir);
+      writeFileSync(join(dir, 'config.toml'), '');
+    };
+    beforeEach(() => makeCargoHome(cargo));
+    afterEach(() => {
+      rmSync(join(home, '.written'), { force: true });
+      rmSync(cargo, { recursive: true, force: true });
+    });
+
+    it('should be stored when other programs wrote to both meanwhile', async () => {
+      const started = await laterStamp();
+      writeToBoth();
+
+      expect(await store(config, started)).toBe(true);
+    });
+
+    it('should not be stored when the Cargo home was swapped meanwhile', async () => {
+      makeCargoHome(join(home, '.staged'));
+      const started = await laterStamp();
+      rmSync(cargo, { recursive: true });
+      renameSync(join(home, '.staged'), cargo);
+
+      expect(await store(config, started)).toBe(false);
+    });
   });
 
   describe('and the workspace data directory', () => {
