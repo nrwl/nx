@@ -705,7 +705,7 @@ describe('nx release - independent projects', () => {
 
       `);
 
-      // Should only contain 2 projects
+      // Should contain the 2 filtered projects, and pkg2 because it depends on pkg3
       expect(runCLI(`release publish -p ${pkg1} -p ${pkg3} -d`))
         .toMatchInlineSnapshot(`
 
@@ -715,8 +715,9 @@ describe('nx release - independent projects', () => {
         - {project-name} (release group "group2")
 
 
-        NX   Running target nx-release-publish for project {project-name}:
+        NX   Running target nx-release-publish for 2 projects:
 
+        - {project-name}
         - {project-name}
 
         With additional flags:
@@ -746,13 +747,35 @@ describe('nx release - independent projects', () => {
 
         Would publish to {registryUrl} with tag "latest", but [dry-run] was set
 
+        > nx run {project-name}:nx-release-publish
 
 
-        NX   Successfully ran target nx-release-publish for project {project-name}
+        📦  @proj/{project-name}@X.X.X-dry-run
+        === Tarball Contents ===
+
+        XXXB CHANGELOG.md
+        XXB  index.js
+        XXXB package.json
+        XXB  project.json
+        === Tarball Details ===
+        name:          @proj/{project-name}
+        version:       X.X.X-dry-run
+        filename:      proj-{project-name}-X.X.X-dry-run.tgz
+        package size: XXXB
+        unpacked size: XXXB
+        shasum:        {SHASUM}
+        integrity: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+        total files:   4
+
+        Would publish to {registryUrl} with tag "latest", but [dry-run] was set
+
+
+
+        NX   Successfully ran target nx-release-publish for 2 projects
 
 
         Run duration: {DURATION}
-        Cache: 0/1 hit (0%)
+        Cache: 0/2 hit (0%)
         Critical path: {DURATION} (1 task)
         Recoverable time: {DURATION}
 

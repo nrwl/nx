@@ -116,7 +116,7 @@ describe('nx release publish - release groups pulled in by updateDependents', ()
 
     const projectsOutput = runCLI(`release publish -p ${pkgC} --dry-run`);
 
-    for (const project of [pkgB, pkgC]) {
+    for (const project of [pkgA, pkgB, pkgC]) {
       expect(projectsOutput).toContain(publishRunFor(project));
     }
     expect(projectsOutput).not.toContain(publishRunFor(pkgE));
