@@ -70,7 +70,7 @@ vi.mock('node:fs/promises', async () => ({
   readFile: vi.fn(),
 }));
 
-// Mock readJsonFile from @nx/devkit to return stable project name
+// Mock readJsonFile from @nx/devkit/common to return stable project name
 vi.mock('@nx/devkit/common', async () => ({
   ...(await vi.importActual<any>('@nx/devkit/common')),
   detectPackageManager: vi.fn().mockReturnValue('npm'),
