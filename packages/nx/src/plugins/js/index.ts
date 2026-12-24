@@ -76,7 +76,9 @@ async function internalCreateNodes(
   cachedLockFile = readLockFile(workspaceRoot, packageManager, lockFile);
   const { lockFileContents, lockFileHash, bunPatchFileHashes } = cachedLockFile;
 
-  const cached = readCachedExternalNodes(lockFileHash);
+  const cached = cachesEnabled()
+    ? readCachedExternalNodes(lockFileHash)
+    : undefined;
   if (cached) {
     cachedKeyMap = deserializeKeyMap(cached.keyMap, cached.nodes);
     cachedInstalledLocalPathNodes = cached.installedLocalPathNodes;
@@ -145,10 +147,12 @@ export const createDependencies: CreateDependencies = async (
       ...Object.keys(getExternalNodes(ctx)),
     ]);
 
-    const cachedDependencies = readCache<RawProjectGraphDependency[]>(
-      dependenciesCache,
-      dependenciesHash
-    );
+    const cachedDependencies = cachesEnabled()
+      ? readCache<RawProjectGraphDependency[]>(
+          dependenciesCache,
+          dependenciesHash
+        )
+      : undefined;
     if (cachedDependencies) {
       lockfileDependencies = cachedDependencies;
     } else {
@@ -221,6 +225,11 @@ function deserializeKeyMap(
     }
   }
   return keyMap;
+}
+
+/** The switch every plugin cache follows, which Nx also sets to record a full run. */
+function cachesEnabled(): boolean {
+  return process.env.NX_CACHE_PROJECT_GRAPH !== 'false';
 }
 
 function writeCache(path: string, key: string, data: unknown) {

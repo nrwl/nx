@@ -1056,8 +1056,9 @@ describe('IsolatedPlugin', () => {
       vi.restoreAllMocks();
     });
 
-    it('should set a plugin up from its manifest without starting a worker', async () => {
+    it('should set a plugin up from its manifest without starting a worker while it has an entry', async () => {
       vi.mocked(readDeclaredManifest).mockReturnValue(declared({}));
+      vi.spyOn(CreateNodesCache.prototype, 'hasEntry').mockReturnValue(true);
       const spawn = vi
         .spyOn(IsolatedPlugin.prototype as any, 'spawnAndConnect')
         .mockResolvedValue(declared({}));
@@ -1066,6 +1067,19 @@ describe('IsolatedPlugin', () => {
 
       expect(plugin.createNodes?.[0]).toBe('**/*.json');
       expect(spawn).not.toHaveBeenCalled();
+      plugin.shutdown();
+    });
+
+    it('should start a worker early for createNodes with nothing cached', async () => {
+      vi.mocked(readDeclaredManifest).mockReturnValue(declared({}));
+      vi.spyOn(CreateNodesCache.prototype, 'hasEntry').mockReturnValue(false);
+      const spawn = vi
+        .spyOn(IsolatedPlugin.prototype as any, 'spawnAndConnect')
+        .mockResolvedValue(declared({}));
+
+      const plugin = await IsolatedPlugin.load('test-plugin', '/root');
+
+      expect(spawn).toHaveBeenCalledTimes(1);
       plugin.shutdown();
     });
 

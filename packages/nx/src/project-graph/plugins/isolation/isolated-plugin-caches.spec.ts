@@ -62,7 +62,7 @@ vi.mock('./evaluation-cache', async (importOriginal) => {
   class UnstoredCounter {
     private unstored = 0;
     isUnstorable() {
-      return this.unstored >= 2;
+      return this.unstored > 0;
     }
     recordUnstored() {
       this.unstored++;
@@ -89,6 +89,9 @@ vi.mock('./evaluation-cache', async (importOriginal) => {
     CreateNodesCache: class extends UnstoredCounter {
       stamp = null;
       startCall() {}
+      hasEntry() {
+        return true;
+      }
       canCarryForward() {
         return mocks.carry;
       }
@@ -351,6 +354,26 @@ describe('IsolatedPlugin caches', () => {
       expect(sent.bypassPluginCaches).toBe(true);
     });
 
+    it('counts what a stored call read instead of restarting the worker', async () => {
+      const plugin = await loadPlugin();
+      const restart = vi
+        .spyOn(plugin as any, 'restartWorker')
+        .mockResolvedValue(undefined);
+      mocks.evaluationStore.mockResolvedValue(true);
+      mocks.carry = false;
+      await call(plugin);
+
+      const sent = await call(plugin);
+
+      expect(restart).not.toHaveBeenCalled();
+      expect(sent.bypassPluginCaches).toBe(true);
+      const [, , , firstCall] = mocks.evaluationStore.mock.calls[0];
+      const [, , , secondCall] = mocks.evaluationStore.mock.calls[1];
+      expect([...secondCall.earlier.keys()]).toEqual(
+        expect.arrayContaining(firstCall.reads)
+      );
+    });
+
     it('is not traced when the worker it would restart is busy', async () => {
       const plugin = await loadPlugin();
       const restart = vi
@@ -368,7 +391,7 @@ describe('IsolatedPlugin caches', () => {
       expect(mocks.evaluationStore).toHaveBeenCalledTimes(stores);
     });
 
-    it('stops restarting the worker for a hook a fresh worker cannot cache', async () => {
+    it('does not restart the worker for a hook a fresh worker could not cache', async () => {
       const plugin = await loadPlugin();
       const restart = vi
         .spyOn(plugin as any, 'restartWorker')
@@ -377,32 +400,11 @@ describe('IsolatedPlugin caches', () => {
       mocks.evaluationStore.mockResolvedValue(false);
 
       await call(plugin);
-      await call(plugin);
-      const third = await call(plugin);
-      const fourth = await call(plugin);
+      const second = await call(plugin);
 
-      expect(restart).toHaveBeenCalledTimes(1);
-      expect(third.traceId).toBeUndefined();
-      expect(fourth.traceId).toBeUndefined();
-      expect(mocks.evaluationStore).toHaveBeenCalledTimes(2);
-    });
-
-    it('keeps caching a hook that failed to store only once', async () => {
-      const plugin = await loadPlugin();
-      vi.spyOn(plugin as any, 'restartWorker').mockResolvedValue(undefined);
-      mocks.carry = false;
-      mocks.evaluationStore
-        .mockResolvedValueOnce(false)
-        .mockResolvedValueOnce(true)
-        .mockResolvedValueOnce(false);
-
-      await call(plugin);
-      await call(plugin);
-      await call(plugin);
-      const fourth = await call(plugin);
-
-      expect(fourth.traceId).toBeDefined();
-      expect(fourth.bypassPluginCaches).toBe(true);
+      expect(restart).not.toHaveBeenCalled();
+      expect(second.traceId).toBeUndefined();
+      expect(mocks.evaluationStore).toHaveBeenCalledTimes(1);
     });
 
     it('restarts a worker that answered a call while the cache was off', async () => {

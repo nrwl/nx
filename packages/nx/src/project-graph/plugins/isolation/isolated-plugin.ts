@@ -74,6 +74,7 @@ import {
   readLoadTrace,
   startStamp,
   type TraceMarkers,
+  withEarlierCalls,
 } from './evaluation-cache';
 import type { EnvReads } from './env-reads';
 import { describeHooks, readDeclaredManifest } from './plugin-manifest';
@@ -203,6 +204,14 @@ export class IsolatedPlugin implements LoadedNxPlugin {
    * What it loaded then is in no entry, so a traced call needs a new worker.
    */
   private workerRanUntraced = false;
+  /**
+   * What each call this worker answered read, while all of them were stored
+   * from a run with plugin caches off, or `null` once one was not.
+   */
+  private recordedCalls: Array<{
+    call: CallReads;
+    startedNs: bigint;
+  }> | null = [];
   /** Hook calls a worker is answering, and how many have started so far. */
   private activeCalls = 0;
   private startedCalls = 0;
@@ -254,7 +263,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
           declared: !!declared,
         };
         instance.setupHooks(known);
-        instance.startEarlyForDependencies(known);
+        instance.startEarly(known);
         return instance;
       }
     }
@@ -270,22 +279,20 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   }
 
   /**
-   * Starts the worker of a plugin whose `createDependencies` has nothing cached
-   * to answer from, so it loads while createNodes runs instead of after.
+   * Starts the worker of a plugin with nothing cached to answer a graph hook
+   * from, so plugins load together instead of each when it is first called.
    */
-  private startEarlyForDependencies(known: LoadResultPayload): void {
-    if (
-      !known.hasCreateDependencies ||
-      (cachesDependencies(known) &&
-        new CreateDependenciesCache(
-          this.name,
-          this.index,
-          this.plugin,
-          this.pluginPath
-        ).hasEntry())
-    ) {
-      return;
-    }
+  private startEarly(known: LoadResultPayload): void {
+    const args = [this.name, this.index, this.plugin, this.pluginPath] as const;
+    const missesNodes =
+      !!known.createNodesPattern && !new CreateNodesCache(...args).hasEntry();
+    const missesDependencies =
+      known.hasCreateDependencies &&
+      !(
+        cachesDependencies(known) &&
+        new CreateDependenciesCache(...args).hasEntry()
+      );
+    if (!missesNodes && !missesDependencies) return;
     this.ensureAlive().catch((e) => {
       logger.verbose(
         `[isolated-plugin] could not start "${this.name}" early: ${e}`
@@ -332,6 +339,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     this.lastRun = { context: null };
     this.workerServedCall = false;
     this.workerRanUntraced = false;
+    this.recordedCalls = [];
     this.worker = worker;
     this.socket = socket;
     this.readTrace = readTrace;
@@ -948,7 +956,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       canCarryForward(): boolean;
       forget(): void;
       isUnstorable(): boolean;
-      recordUnstored(): void;
+      recordUnstored(untraced: boolean): void;
     },
     send: (trace: {
       traceId?: string;
@@ -964,9 +972,10 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       | null
   ): Promise<Extract<R, { success: true }>> {
     const latestCreateNodes = this.latestCreateNodes;
-    // With no inputs to carry forward, the call must read everything, which
-    // only a worker that has answered no other call does. Any call must run
-    // alone, or it could use what another one loaded and not read it.
+    // With no inputs to carry forward, the call's reads must be complete. They
+    // are when the worker has answered no other call, or when what it read for
+    // the others is counted too. Any call must run alone, or it could use what
+    // another one loaded and not read it.
     const traceable =
       !!store && isReadTracingEnabled() && !cache.isUnstorable();
     const firstEntry =
@@ -974,7 +983,8 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       !!this.readTrace &&
       (this.workerRanUntraced || !cache.canCarryForward());
     let alone = this.activeCalls === 1;
-    if (alone && firstEntry && this.workerServedCall) {
+    const earlierCalls = this.workerRanUntraced ? null : this.recordedCalls;
+    if (alone && firstEntry && this.workerServedCall && !earlierCalls?.length) {
       // A restart would fail a pending `setWorkerEnv`.
       alone = this.pendingCount === 0;
       if (alone) {
@@ -990,6 +1000,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     const bypassPluginCaches = !!startedNs && firstEntry;
     const envGeneration = getDaemonClientEnvGeneration();
     let stored = false;
+    let recorded: CallReads | null = null;
     try {
       const result = await send({ traceId, bypassPluginCaches });
       if (result.success === false) {
@@ -1025,13 +1036,16 @@ export class IsolatedPlugin implements LoadedNxPlugin {
         try {
           const trace = readCallTrace(readTrace, traceId);
           if (trace) {
+            recorded = {
+              ...trace,
+              env: ok.envReads,
+              loadStartedNs: this.loadStartedNs ?? undefined,
+            };
             stored = await store(
               ok,
-              {
-                ...trace,
-                env: ok.envReads,
-                loadStartedNs: this.loadStartedNs ?? undefined,
-              },
+              firstEntry && earlierCalls
+                ? withEarlierCalls(recorded, earlierCalls)
+                : recorded,
               startedNs,
               bypassPluginCaches
             );
@@ -1046,10 +1060,10 @@ export class IsolatedPlugin implements LoadedNxPlugin {
           );
         }
         if (bypassPluginCaches && !stored) {
-          cache.recordUnstored();
+          cache.recordUnstored(!recorded);
           if (cache.isUnstorable()) {
             logger.verbose(
-              `[isolated-plugin] not caching ${hook} for "${this.name}" again: it could not be cached from a fresh worker twice`
+              `[isolated-plugin] not caching ${hook} for "${this.name}" for a while: a fresh worker could not record it`
             );
           }
         }
@@ -1061,6 +1075,14 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       // database. `canCarryForward` notices caches that were rewritten.
       if (!stored && isReadTracingEnabled()) cache.forget();
       if (!traceId) this.workerRanUntraced = true;
+      this.recordedCalls =
+        recorded &&
+        startedNs &&
+        stored &&
+        bypassPluginCaches &&
+        this.recordedCalls
+          ? [...this.recordedCalls, { call: recorded, startedNs }]
+          : null;
     }
   }
 
