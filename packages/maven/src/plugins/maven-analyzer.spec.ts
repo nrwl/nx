@@ -6,6 +6,7 @@ import { EventEmitter } from 'events';
 import {
   killChildOnHostExit,
   killProcessTreeGraceful,
+  runWithReportedInputs,
   safeExecFileSync,
   safeSpawn,
   workspaceDataDirectory,
@@ -14,13 +15,17 @@ import {
 vi.mock('fs');
 // Mock the wrapper, not child_process: safeSpawn decides platform behavior at
 // call time, and a child_process assertion would only hold off Windows.
-vi.mock('@nx/devkit/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit/internal')),
-  safeSpawn: vi.fn(),
-  safeExecFileSync: vi.fn(),
-  killProcessTreeGraceful: vi.fn().mockResolvedValue(undefined),
-  killChildOnHostExit: vi.fn(),
-}));
+vi.mock('@nx/devkit/internal', async () => {
+  const actual = await vi.importActual<any>('@nx/devkit/internal');
+  return {
+    ...actual,
+    runWithReportedInputs: vi.fn(actual.runWithReportedInputs),
+    safeSpawn: vi.fn(),
+    safeExecFileSync: vi.fn(),
+    killProcessTreeGraceful: vi.fn().mockResolvedValue(undefined),
+    killChildOnHostExit: vi.fn(),
+  };
+});
 vi.mock('@nx/devkit', async () => ({
   ...(await vi.importActual<any>('@nx/devkit')),
   readJsonFile: vi.fn(),
@@ -117,6 +122,45 @@ describe('Maven Analyzer', () => {
           cwd: workspaceRoot,
           stdio: 'pipe',
         })
+      );
+    });
+
+    it.each([
+      [
+        'the inputs its plugin reported',
+        { paths: ['pom.xml'], directories: [] },
+      ],
+      ['nothing for a plugin too old to report', undefined],
+    ])('should record %s', async (_, reportedInputs) => {
+      const mockChild = new EventEmitter() as any;
+      mockChild.stdout = new EventEmitter();
+      mockChild.stderr = new EventEmitter();
+      const env = { FSTRACE_OUT: '' };
+      let recorded: unknown;
+      (runWithReportedInputs as Mock).mockImplementationOnce(
+        async (run, inputsOf) => {
+          const result = await run(env, true);
+          recorded = inputsOf(result);
+          return result;
+        }
+      );
+      (safeSpawn as Mock).mockReturnValue(mockChild);
+      (readJsonFile as Mock).mockReturnValue({
+        createNodesResults: [],
+        reportedInputs,
+      });
+
+      const promise = runMavenAnalysis(workspaceRoot, {});
+      setImmediate(() => mockChild.emit('close', 0));
+
+      expect(await promise).toMatchObject({ createNodesResults: [] });
+      expect(safeSpawn).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.any(Array),
+        expect.objectContaining({ env })
+      );
+      expect(recorded).toEqual(
+        reportedInputs ? { ...reportedInputs, outputs: [mockOutputFile] } : null
       );
     });
 

@@ -7,6 +7,8 @@ pub mod native_experiment;
 mod normalize_trait;
 pub mod owned_dir;
 pub mod path;
+pub mod path_kind;
+pub mod path_stat;
 pub mod socket_path;
 pub mod time;
 

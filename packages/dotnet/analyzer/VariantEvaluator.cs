@@ -10,9 +10,9 @@ namespace MsbuildAnalyzer;
 /// <summary>
 /// Evaluates variant projects across one analysis run, once per set of global properties.
 /// </summary>
-internal sealed class VariantEvaluator : IDisposable
+internal sealed class VariantEvaluator(InputRecorder? recorder) : IDisposable
 {
-    private readonly EvaluationContext _context = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared);
+    private readonly EvaluationContext _context = InputRecorder.CreateContext(recorder);
 
     private readonly ConcurrentDictionary<string, Lazy<ProjectInstance>> _instances = new(StringComparer.Ordinal);
 
@@ -23,13 +23,17 @@ internal sealed class VariantEvaluator : IDisposable
         var globals = new Dictionary<string, string>(globalProperties, StringComparer.OrdinalIgnoreCase);
         var key = string.Join('\n', globals.OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
             .Select(pair => $"{pair.Key.ToLowerInvariant()}={pair.Value}").Prepend(path));
-        return _instances.GetOrAdd(key, _ => new Lazy<ProjectInstance>(() => ProjectInstance.FromFile(path,
-            new ProjectOptions
+        return _instances.GetOrAdd(key, _ => new Lazy<ProjectInstance>(() =>
+        {
+            var instance = ProjectInstance.FromFile(path, new ProjectOptions
             {
                 GlobalProperties = globals,
                 ProjectCollection = _collection,
                 EvaluationContext = _context
-            }))).Value;
+            });
+            recorder?.AddImports(instance);
+            return instance;
+        })).Value;
     }
 
     public void Dispose()

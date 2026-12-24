@@ -1,5 +1,14 @@
 import { EventEmitter } from 'node:events';
-import { existsSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { hashArray, workspaceRoot } from '@nx/devkit';
 import { PluginCache } from '@nx/devkit/internal';
 import {
   ANALYZER_CANCELLED_MESSAGE,
@@ -16,8 +25,7 @@ vi.mock('node:fs', async () => ({
 }));
 
 const mocks = {
-  hashWithWorkspaceContext: vi.fn(async () => 'files-hash'),
-  hashFile: vi.fn(() => 'analyzer-hash'),
+  hashFile: vi.fn((path: string) => `hash of ${path}`),
   safeSpawn: vi.fn(),
   killChildOnHostExit: vi.fn(),
   killProcessTreeGraceful: vi.fn(() => Promise.resolve()),
@@ -27,10 +35,8 @@ const mocks = {
 vi.mock('@nx/devkit/internal', async () => ({
   ...(await vi.importActual<any>('@nx/devkit/internal')),
   isCI: () => false,
-  hashWithWorkspaceContext: (...args: unknown[]) =>
-    mocks.hashWithWorkspaceContext(...args),
   hashObject: (value: unknown) => JSON.stringify(value),
-  hashFile: (...args: unknown[]) => mocks.hashFile(...args),
+  hashFile: (path: string) => mocks.hashFile(path),
   workspaceDataDirectory: '/tmp/workspace-data',
   PluginCache: vi.fn(function () {
     return {
@@ -63,8 +69,7 @@ describe('analyzeProjects', () => {
     cancelPendingAnalysis();
     clearCache();
     vi.clearAllMocks();
-    mocks.hashWithWorkspaceContext.mockImplementation(async () => 'files-hash');
-    mocks.hashFile.mockReturnValue('analyzer-hash');
+    mocks.hashFile.mockImplementation((path) => `hash of ${path}`);
     mocks.pluginCacheGet.mockReturnValue(undefined);
     vi.mocked(existsSync).mockImplementation(() => true);
     delete process.env.NX_DOTNET_PROJECT_GRAPH_TIMEOUT;
@@ -102,6 +107,50 @@ describe('analyzeProjects', () => {
     expect(binary).toBe('dotnet');
     expect(args).toHaveLength(2);
     expect(args.some((a: string) => a.includes('"'))).toBe(false);
+  });
+
+  it('should record what the analyzer reports and leave it out of the result', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'analyzer-client-'));
+    const log = join(dir, 'worker.log');
+    writeFileSync(log, '');
+    process.env.FSTRACE_OUT = log;
+    try {
+      const child = fakeChild();
+      mocks.safeSpawn.mockReturnValue(child);
+
+      const promise = analyzeProjects(['a/a.csproj']);
+      await new Promise(setImmediate);
+      child.stdout.emit(
+        'data',
+        JSON.stringify({
+          nodesByFile: {},
+          referencesByRoot: {},
+          reportedInputs: {
+            paths: ['/ext/Shared.props'],
+            directories: ['/ws/a'],
+          },
+        })
+      );
+      child.emit('close', 0);
+
+      await expect(promise).resolves.toEqual({
+        nodesByFile: {},
+        referencesByRoot: {},
+      });
+      const [, args, { env }] = mocks.safeSpawn.mock.calls[0];
+      expect(args).toContain('--report-inputs');
+      expect(env.FSTRACE_OUT).toBe('');
+      const lines = readFileSync(log, 'utf8').trimEnd().split('\n');
+      expect(lines).toContain(`!probe ${resolve('/ext/Shared.props')}`);
+      expect(lines).toContain(`!probe ${join(workspaceRoot, 'a/a.csproj')}`);
+      expect(lines).toContain(`!list ${resolve('/ws/a')}`);
+      expect(
+        lines.filter((l) => l.includes('MsbuildAnalyzer.dll'))
+      ).toHaveLength(1);
+    } finally {
+      delete process.env.FSTRACE_OUT;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('should write an empty options line when no options are given', async () => {
@@ -149,7 +198,9 @@ describe('analyzeProjects', () => {
       await initial;
       mocks.safeSpawn.mockReturnValue(second);
       if (change === 'analyzer binary')
-        mocks.hashFile.mockReturnValue('updated-analyzer-hash');
+        mocks.hashFile.mockImplementation((path) =>
+          path.endsWith('.dll') ? 'updated' : `hash of ${path}`
+        );
       const next = analyzeProjects(['a/a.csproj'], {
         tfmVariants: true,
         ridVariants: change !== 'options',
@@ -319,11 +370,7 @@ describe('analyzeProjects', () => {
   });
 
   describe('evaluation inputs', () => {
-    const hashFileList = async (_root: string, files: string[]) =>
-      files.join('|');
-
     it('should reuse a cached result whose evaluation inputs are unchanged', async () => {
-      mocks.hashWithWorkspaceContext.mockImplementation(hashFileList);
       const result = {
         nodesByFile: {},
         referencesByRoot: {},
@@ -331,7 +378,9 @@ describe('analyzeProjects', () => {
       };
       mocks.pluginCacheGet.mockReturnValue({
         result,
-        inputsHash: 'build/Common.Build.props',
+        inputsHash: hashArray([
+          `hash of ${join(workspaceRoot, 'build/Common.Build.props')}`,
+        ]),
       });
 
       await expect(analyzeProjects(['a/a.csproj'])).resolves.toEqual(result);
@@ -392,7 +441,6 @@ describe('analyzeProjects', () => {
     it('should rerun the analyzer when an evaluation input changed', async () => {
       // The glob-matched files are unchanged, so the files hash still hits;
       // only a file MSBuild imported (outside the glob) differs.
-      mocks.hashWithWorkspaceContext.mockImplementation(hashFileList);
       mocks.pluginCacheGet.mockReturnValue({
         result: {
           nodesByFile: {},

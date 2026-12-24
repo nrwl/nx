@@ -169,6 +169,10 @@ export {
 } from './project-graph/utils/project-graph-paths';
 export { handleImport } from './utils/handle-import';
 export { PluginCache, safeWriteFileCache } from './utils/plugin-cache-utils';
+export {
+  runWithReportedInputs,
+  type ReportedInputs,
+} from './project-graph/plugins/isolation/traced-call';
 export { emitPluginWorkerLog } from './project-graph/plugins/isolation/worker-streaming';
 export {
   resolveImplementation,
@@ -346,7 +350,10 @@ export {
   validateOutputs,
 } from './tasks-runner/utils';
 export { getLastValueFromAsyncIterableIterator } from './utils/async-iterator';
-export { workspaceDataDirectory } from './utils/cache-directory';
+export {
+  workspaceDataDirectory,
+  workspaceDataDirectoryForWorkspace,
+} from './utils/cache-directory';
 export { runNxSync } from './utils/child-process';
 export { codeFrameColumns } from './utils/code-frames';
 export { deduceDefaultBase } from './utils/default-base';

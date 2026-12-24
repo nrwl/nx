@@ -11,6 +11,8 @@
 )]
 
 #[cfg(target_os = "linux")]
+mod calls;
+#[cfg(target_os = "linux")]
 mod magic;
 #[cfg(target_os = "linux")]
 mod supervisor;

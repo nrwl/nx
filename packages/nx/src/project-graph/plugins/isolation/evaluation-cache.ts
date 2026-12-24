@@ -6,13 +6,14 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
-  readSync,
   readlinkSync,
+  readSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import {
   basename,
   dirname,
@@ -29,7 +30,14 @@ import {
 } from '../../../daemon/client/daemon-environment';
 import { isOnDaemon } from '../../../daemon/is-on-daemon';
 import { hashArray, hashFile, hashObject } from '../../../hasher/file-hasher';
-import { isReflectedDaemonEnvVar } from '../../../native';
+import {
+  changedStats,
+  hashFiles,
+  hashFilesArchive,
+  isReflectedDaemonEnvVar,
+  pathKinds,
+  statPaths,
+} from '../../../native';
 import { workspaceDataDirectory } from '../../../utils/cache-directory';
 import { logger } from '../../../utils/logger';
 import { NX_TMP_DIR } from '../../../utils/nx-tmp-dir';
@@ -130,6 +138,41 @@ export interface CallReads extends CallTrace {
   env: EnvReads;
   /** When the worker started loading, which the paths in `loaded` date from. */
   loadStartedNs?: bigint;
+  /** When an earlier call that also touched a path started, by path. */
+  earlier?: Map<string, bigint>;
+}
+
+/**
+ * `call` with what its worker read for `earlier` calls added, each path dated
+ * from the first call that touched it, since the worker may still hold it.
+ */
+export function withEarlierCalls(
+  call: CallReads,
+  earlier: Array<{ call: CallReads; startedNs: bigint }>
+): CallReads {
+  const all = [...earlier.map((e) => e.call), call];
+  const union = (key: 'reads' | 'listings' | 'probes' | 'writes') => [
+    ...new Set(all.flatMap((c) => c[key])),
+  ];
+  const firstTouched = new Map<string, bigint>();
+  for (const { call: c, startedNs } of earlier) {
+    for (const path of [...c.reads, ...c.listings, ...c.probes]) {
+      if (!firstTouched.has(path)) firstTouched.set(path, startedNs);
+    }
+  }
+  return {
+    ...call,
+    reads: union('reads'),
+    listings: union('listings'),
+    probes: union('probes'),
+    writes: union('writes'),
+    spawned: all.some((c) => c.spawned),
+    env: {
+      names: [...new Set(all.flatMap((c) => c.env.names))],
+      all: all.some((c) => c.env.all),
+    },
+    earlier: firstTouched,
+  };
 }
 
 export interface TraceMarkers {
@@ -149,13 +192,156 @@ export function startStamp(): bigint | null {
   try {
     mkdirSync(READ_LOG_DIR, { recursive: true });
     writeFileSync(path, '');
-    return statSync(path, { bigint: true }).mtimeNs;
+    const now = statSync(path, { bigint: true }).mtimeNs;
+    for (const dir of busyDirs()) listBusyDir(dir, now);
+    return now;
   } catch {
     return null;
   } finally {
     rmSync(path, { force: true });
   }
 }
+
+const home = homedir();
+
+/** A directory's names as last listed, and when each was last found added or removed. */
+interface DirWatch {
+  /** Tells the directory from another one moved to its path. */
+  ino: bigint;
+  names: Set<string>;
+  added: Map<string, bigint>;
+  removed: Map<string, bigint>;
+  firstNs: bigint;
+  ns: bigint;
+}
+
+const watches = new Map<string, DirWatch>();
+
+/** Directories other programs, or Nx itself, write to while a plugin runs. */
+function busyDirs(): string[] {
+  return [home, cargoHome, workspaceRoot, workspaceDataDirectory];
+}
+
+function listBusyDir(dir: string, now: bigint): void {
+  try {
+    const { ino, mtimeNs } = statSync(dir, { bigint: true });
+    const known = watches.get(dir);
+    const last = known?.ino === ino ? known : undefined;
+    // A change in the tick of the last listing may have followed it.
+    if (last && mtimeNs < last.ns) return;
+    const names = new Set(readdirSync(dir));
+    const added = last?.added ?? new Map<string, bigint>();
+    const removed = last?.removed ?? new Map<string, bigint>();
+    if (last) {
+      for (const name of names) if (!last.names.has(name)) added.set(name, now);
+      for (const name of last.names)
+        if (!names.has(name)) removed.set(name, now);
+    }
+    const firstNs = last?.firstNs ?? now;
+    watches.set(dir, { ino, names, added, removed, firstNs, ns: now });
+  } catch {
+    watches.delete(dir);
+  }
+}
+
+/** The watch on `dir` brought up to date, if it began by `startedNs`. */
+function watchSince(dir: string, startedNs: bigint): DirWatch | null {
+  if (startStamp() === null) return null;
+  const watch = watches.get(dir);
+  return watch && watch.firstNs <= startedNs ? watch : null;
+}
+
+/**
+ * Whether `path`'s entry in the busy directory `dir` was added, removed or
+ * replaced at or after `startedNs`. The directory's own time says nothing about
+ * one entry. An entry both added and removed between two listings goes
+ * unnoticed.
+ */
+function entryChangedSince(
+  dir: string,
+  path: string,
+  startedNs: bigint
+): boolean {
+  const watch = watchSince(dir, startedNs);
+  if (!watch) return true;
+  const name = relative(dir, path).split(sep)[0];
+  if (
+    (watch.added.get(name) ?? -1n) >= startedNs ||
+    (watch.removed.get(name) ?? -1n) >= startedNs
+  ) {
+    return true;
+  }
+  const entry = lstatSync(join(dir, name), {
+    bigint: true,
+    throwIfNoEntry: false,
+  });
+  return !!entry && entry.ctimeNs >= startedNs;
+}
+
+/**
+ * Dates the last time a path, or a directory or symlink leading to it, could
+ * have been moved into place. Moving one leaves the times below it alone, but
+ * moves its own ctime and its parent's, so the earlier of the two bounds it.
+ * Dates are kept, so ask for them only after reading what they vouch for.
+ */
+function moveDates(): (path: string) => bigint {
+  const dates = new Map<string, bigint>();
+  const dirCtimes = new Map<string, bigint>();
+  const ctimeOf = (dir: string): bigint => {
+    let ctimeNs = dirCtimes.get(dir);
+    if (ctimeNs === undefined) {
+      ({ ctimeNs } = statSync(dir, { bigint: true }));
+      dirCtimes.set(dir, ctimeNs);
+    }
+    return ctimeNs;
+  };
+  const dateOf = (path: string): bigint => {
+    const known = dates.get(path);
+    if (known !== undefined) return known;
+    const dir = dirname(path);
+    // Ends a symlink loop.
+    dates.set(path, 0n);
+    if (dir === path) return 0n;
+    let date = dateOf(dir);
+    const include = (other: bigint) => {
+      if (other > date) date = other;
+    };
+    try {
+      const entry = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      if (entry) {
+        const parentNs = ctimeOf(dir);
+        const movedNs = entry.ctimeNs < parentNs ? entry.ctimeNs : parentNs;
+        // Both change all the time for a busy directory in another one.
+        const watch = watches.get(path);
+        const heldNs = watch?.ino === entry.ino ? watch.firstNs - 1n : movedNs;
+        include(heldNs < movedNs ? heldNs : movedNs);
+        if (entry.isSymbolicLink()) {
+          include(dateOf(resolve(realpathSync(dir), readlinkSync(path))));
+        }
+      }
+    } catch {
+      // Removed since, or unreadable, which its fingerprint covers.
+    }
+    dates.set(path, date);
+    return date;
+  };
+  return dateOf;
+}
+
+/** Whether a call that started at `startedNs` wrote `path` where nothing was. */
+function createdSince(
+  path: string,
+  writes: ReadonlySet<string>,
+  startedNs: bigint
+): boolean {
+  if (!writes.has(path) || dirname(path) !== workspaceDataDirectory) {
+    return false;
+  }
+  const added = watchSince(dirname(path), startedNs)?.added.get(basename(path));
+  // The listing made as the call started finds what was there before it.
+  return added !== undefined && added > startedNs;
+}
+
 const caseInsensitive = process.platform === 'win32';
 
 function samePath(a: string, b: string): boolean {
@@ -177,6 +363,58 @@ function ownCtime(s: BigIntStats): bigint | null {
   return s.isFile() && s.nlink > 1n ? null : s.ctimeNs;
 }
 
+function statOrNull(path: string): BigIntStats | null {
+  try {
+    return statSync(path, { bigint: true });
+  } catch {
+    return null;
+  }
+}
+
+/** What a stat says of a path that exists. */
+interface Seen {
+  isFile: boolean;
+  isDirectory: boolean;
+  /** As `describe` gives it. */
+  stat: string;
+  mtimeNs: bigint;
+  /** `null` for a hardlinked file, as `ownCtime` gives it. */
+  ctimeNs: bigint | null;
+}
+
+/** Stats every path, or the links themselves, with `null` for an absent one. */
+function seeAll(paths: string[], followLinks = true): Array<Seen | null> {
+  const all = statPaths(paths, followLinks);
+  if (!all) {
+    return paths.map((path) => {
+      const s = followLinks
+        ? statOrNull(path)
+        : lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      return s
+        ? {
+            isFile: s.isFile(),
+            isDirectory: s.isDirectory(),
+            stat: describe(s),
+            mtimeNs: s.mtimeNs,
+            ctimeNs: ownCtime(s),
+          }
+        : null;
+    });
+  }
+  const { kinds, stats, mtimes, ctimes } = all;
+  return stats.map((stat, i) =>
+    kinds[i] === 0
+      ? null
+      : {
+          isFile: kinds[i] === 1,
+          isDirectory: kinds[i] === 2,
+          stat,
+          mtimeNs: mtimes[i],
+          ctimeNs: ctimes[i] || null,
+        }
+  );
+}
+
 function describe(s: BigIntStats): string {
   return `${s.ino}:${s.size}:${s.mtimeNs}:${ownCtime(s) ?? '-'}`;
 }
@@ -190,12 +428,16 @@ const RACY_NS = 2_000_000_000n;
  * same timestamp tick would leave the stat unchanged. A racy stat matches
  * nothing, so lookups compare the content until one records a settled stat.
  */
-function recordedStat(s: BigIntStats): string {
+function recordedStat({ stat, mtimeNs }: Pick<Seen, 'stat' | 'mtimeNs'>) {
   const now = BigInt(Date.now()) * 1_000_000n;
-  return now - s.mtimeNs < RACY_NS ? 'racy' : describe(s);
+  return now - mtimeNs < RACY_NS ? 'racy' : stat;
 }
 
-const home = homedir();
+/** `path`, which `isUnder(path, dir)` holds for, relative to `dir` with `/`. */
+function pathBelow(dir: string, path: string): string {
+  const below = path.slice(dir.endsWith(sep) ? dir.length : dir.length + 1);
+  return sep === '/' ? below : below.split(sep).join('/');
+}
 
 /**
  * How a path is stored: relative to the workspace, or to the home directory as
@@ -203,22 +445,69 @@ const home = homedir();
  */
 function toStored(path: string): string {
   if (isUnder(path, workspaceRoot)) {
-    return relative(workspaceRoot, path).split(sep).join('/') || '.';
+    return pathBelow(workspaceRoot, path) || '.';
   }
   if (isUnder(path, home)) {
-    return `~/${relative(home, path).split(sep).join('/')}`;
+    return `~/${pathBelow(home, path)}`;
   }
   return path;
 }
 
 function fromStored(path: string): string {
-  if (path.startsWith('~/')) return join(home, path.slice(2));
-  return isAbsolute(path) ? path : join(workspaceRoot, path);
+  if (sep !== '/') {
+    if (path.startsWith('~/')) return join(home, path.slice(2));
+    return isAbsolute(path) ? path : join(workspaceRoot, path);
+  }
+  // Stored paths are normalized, so joining them again would only cost time.
+  if (path.startsWith('~/')) return home + path.slice(1);
+  if (path[0] === '/') return path;
+  return path === '.' ? workspaceRoot : `${workspaceRoot}/${path}`;
 }
 
 /** What identifies a file's contents on any machine. */
 function portableFingerprint(path: string): string {
+  if (isWorkspaceIndex(path)) {
+    // Rewritten by every walk with a new time, so its bytes always differ.
+    const files = hashFilesArchive(path);
+    if (files !== null) return `files:${files}`;
+  }
   return `hash:${hashFile(path) ?? '-'}`;
+}
+
+const MAX_HASHED_FILES = 50_000;
+/** Contents already hashed, by stat and path. Plugins load many of the same modules. */
+const hashedFiles = new Map<string, string>();
+
+/** `portableFingerprint` of each file that still has the stat it is given with. */
+function portableFingerprints(
+  files: Array<[path: string, s: Seen]>
+): Map<string, string> {
+  const found = new Map<string, string>();
+  const unhashed: Array<[path: string, s: Seen]> = [];
+  for (const file of files) {
+    const [path, s] = file;
+    const known = hashedFiles.get(`${s.stat}|${path}`);
+    if (known === undefined) unhashed.push(file);
+    else found.set(path, known);
+  }
+  const paths = unhashed.map(([path]) => path);
+  const hashes = hashFiles(paths);
+  const portables = paths.map((path, i) =>
+    isWorkspaceIndex(path)
+      ? portableFingerprint(path)
+      : `hash:${hashes[i] ?? '-'}`
+  );
+  const now = seeAll(paths);
+  if (hashedFiles.size > MAX_HASHED_FILES) hashedFiles.clear();
+  for (const [i, [path, s]] of unhashed.entries()) {
+    const { stat } = s;
+    const portable = portables[i];
+    if (now[i]?.stat !== stat) continue;
+    found.set(path, portable);
+    // A racy stat may not show the next edit, so its hash is not kept.
+    if (recordedStat(s) === stat) hashedFiles.set(`${stat}|${path}`, portable);
+  }
+  return found;
 }
 
 /**
@@ -251,32 +540,9 @@ function inputHolds(
     now = portableFingerprint(path);
     portables.set(version, now);
   }
-  return now === portable ? `${recordedStat(s)}|${portable}` : null;
-}
-
-/**
- * What the path is, as `stat` reports it: `f`ile, `d`irectory, `o`ther or `-`
- * for absent, followed by its permission bits, since `access` checks those. A
- * symlink adds its target, because resolving it, as `require` does, reads the
- * link rather than checking it.
- */
-function existence(path: string): string {
-  let kind: string;
-  try {
-    const s = statSync(path);
-    kind =
-      (s.isFile() ? 'f' : s.isDirectory() ? 'd' : 'o') +
-      (s.mode & 0o777).toString(8);
-  } catch {
-    kind = '-';
-  }
-  try {
-    return lstatSync(path).isSymbolicLink()
-      ? `${kind}>${readlinkSync(path)}`
-      : kind;
-  } catch {
-    return kind;
-  }
+  return now === portable
+    ? `${recordedStat({ stat, mtimeNs: s.mtimeNs })}|${portable}`
+    : null;
 }
 
 /**
@@ -305,16 +571,30 @@ function listingFingerprint(dir: string): string {
   }
 }
 
+// Compiled code keyed by the source it came from, which is read either way.
+const compileCache = join(
+  tmpdir(),
+  process.getuid ? `v8-compile-cache-${process.getuid()}` : 'v8-compile-cache'
+);
+
 // nx's own state: the temp root (node's compile cache, native binding copies,
 // re-signed binaries), ~/.nx (its database), the daemon's directory and the
-// worker read logs. Derived from inputs already recorded, and rewritten as nx
-// runs.
+// worker read logs; and the compile cache ts-node keeps. Derived from inputs
+// already recorded, and rewritten as nx runs.
 const derivedDirs = [
   NX_TMP_DIR,
   join(homedir(), '.nx'),
   join(workspaceDataDirectory, 'd'),
   READ_LOG_DIR,
+  compileCache,
 ].flatMap((dir) => [dir, canonicalDir(dir)]);
+
+/**
+ * Where Gradle and mvnd list their running daemons. A build that opens it hands
+ * its work to one, whose reads are not traced when it was already running.
+ */
+const buildDaemonRegistry =
+  /[\\/](daemon|mvnd[\\/]registry)[\\/][^\\/]+[\\/]registry\.bin(\.lock)?$/;
 
 /** The workspace context's file index, which nx keeps, not the plugin. */
 function isWorkspaceIndex(path: string): boolean {
@@ -354,17 +634,52 @@ function unrecordedPluginCache(
   const written = new Set(call.writes);
   const unknown = (path: string) => isPluginCache(path) && !known.has(path);
   return (
-    call.reads.find((path) => unknown(path) && existence(path)[0] !== 'd') ??
+    call.reads.find(
+      (path) => unknown(path) && pathKinds([path])[0][0] !== 'd'
+    ) ??
     call.probes.find(
       (path) =>
-        unknown(path) && !written.has(path) && existence(path)[0] === 'f'
+        unknown(path) && !written.has(path) && pathKinds([path])[0][0] === 'f'
     )
   );
 }
 
+/**
+ * macOS's certificate stores and system preferences. Any process with an HTTPS
+ * client reads them, as nx's own does in each worker, and other programs write
+ * to them all the time.
+ */
+const macosSystemState =
+  /^(\/private\/var\/db\/mds|(\/System|\/Users\/[^/]+)?\/Library\/(Keychains|Security|Preferences\/([^/]+\/)?com\.apple\.[^/]+))(\/|$)/;
+
+const cargoHome = process.env.CARGO_HOME ?? join(home, '.cargo');
+
+// Cargo's downloads, which the lockfile pins, and the locks and usage times it
+// keeps beside them.
+const cargoStores = [
+  'git',
+  'registry',
+  '.global-cache',
+  '.package-cache',
+  '.package-cache-mutate',
+].map((name) => join(cargoHome, name));
+
+/** Maven's record of when it last looked for updates. */
+const mavenStatus = join(home, '.m2', 'repository', '.meta');
+
+/** The config module Vite writes, imports and deletes while it loads a config. */
+const viteTemp = /[\\/]node_modules[\\/]\.vite-temp([\\/]|$)/;
+
 /** Files that change for reasons unrelated to what a plugin computes. */
 function isNoise(path: string): boolean {
+  if (isUnder(path, mavenStatus)) return true;
+  if (viteTemp.test(path) || cargoStores.some((dir) => isUnder(path, dir))) {
+    return true;
+  }
   if (derivedDirs.some((dir) => isUnder(path, dir))) {
+    return true;
+  }
+  if (process.platform === 'darwin' && macosSystemState.test(path)) {
     return true;
   }
   return (
@@ -402,25 +717,39 @@ export function readLoadTrace(markers: TraceMarkers): CallTrace | null {
 
 /**
  * The directories `resolve` steps out of when it drops each `name/..` in
- * `raw`, or `null` when one is not a real directory. The kernel steps out of
- * where `name` leads, which is the same directory only while `name` is not a
- * symlink, so those directories are probed. Windows resolves `..` the same
- * way `resolve` does.
+ * `raw`, up to the first missing one, where the kernel stops too. The kernel
+ * steps out of where `name` leads, which is the same directory only while
+ * `name` is not a symlink, so those directories are probed. `null` when one is
+ * neither a real directory nor missing. Windows resolves `..` the same way
+ * `resolve` does.
  */
-function parentsLeftByDotDot(raw: string): string[] | null {
-  if (process.platform === 'win32' || raw[0] !== '/' || !raw.includes('/..'))
-    return [];
-  const parts = raw.split('/');
+function parentsLeftByDotDot(
+  raw: string
+): { parents: string[]; missing: boolean } | null {
   const parents: string[] = [];
+  if (process.platform === 'win32' || raw[0] !== '/' || !raw.includes('/..'))
+    return { parents, missing: false };
+  const parts = raw.split('/');
   for (let i = 1; i < parts.length; i++) {
     if (parts[i] !== '..') continue;
     const parent = resolve('/', ...parts.slice(0, i));
-    if (!lstatSync(parent, { throwIfNoEntry: false })?.isDirectory()) {
-      return null;
-    }
+    const s = lstatSync(parent, { throwIfNoEntry: false });
+    if (s && !s.isDirectory()) return null;
     parents.push(parent);
+    if (!s) return { parents, missing: true };
   }
-  return parents;
+  return { parents, missing: false };
+}
+
+/** `resolve` for a logged path, which is nearly always normalized already. */
+function normalized(path: string): string {
+  return process.platform !== 'win32' &&
+    path[0] === '/' &&
+    !path.endsWith('/') &&
+    !path.includes('//') &&
+    !path.includes('/.')
+    ? path
+    : resolve(path);
 }
 
 interface TraceSpan {
@@ -428,6 +757,8 @@ interface TraceSpan {
   listings: Set<string>;
   probes: Set<string>;
   writes: Set<string>;
+  /** What a tool that reported its inputs wrote for the plugin to read back. */
+  outputs: Set<string>;
   spawned: boolean;
   sawWorkerScript: boolean;
   distrusted: boolean;
@@ -439,6 +770,7 @@ function newSpan(): TraceSpan {
     listings: new Set(),
     probes: new Set(),
     writes: new Set(),
+    outputs: new Set(),
     spawned: false,
     sawWorkerScript: false,
     distrusted: false,
@@ -510,7 +842,10 @@ class TraceLog {
     if (this.load.distrusted || call?.distrusted) return null;
     if (!this.load.sawWorkerScript && !call?.sawWorkerScript) return null;
     const union = (key: 'reads' | 'listings' | 'probes' | 'writes') => [
-      ...new Set([...this.load[key], ...(call?.[key] ?? [])]),
+      ...new Set([
+        ...this.load[key],
+        ...[...(call?.[key] ?? [])].filter((path) => !call?.outputs.has(path)),
+      ]),
     ];
     return {
       reads: union('reads'),
@@ -535,7 +870,7 @@ class TraceLog {
   }
 
   private parse(line: string): void {
-    if (!line) return;
+    if (!line || line.startsWith('!calls: ')) return;
     if (line.startsWith('!begin ')) {
       // Reads before any call marker are the worker loading the plugin.
       this.loadDone = true;
@@ -568,36 +903,41 @@ class TraceLog {
       return this.distrust('a logged path is not valid UTF-8');
     }
     if (line.startsWith('!untraced ')) return this.distrust(line.slice(10));
-    const parents = parentsLeftByDotDot(
-      line.replace(/^!(list|probe|write|failed) /, '')
+    const left = parentsLeftByDotDot(
+      line.replace(/^!(list|probe|write|failed|output) /, '')
     );
-    if (!parents) {
-      return this.distrust(
-        `${line} steps out of a symlink or a missing directory with ..`
-      );
+    if (!left) {
+      return this.distrust(`${line} steps out of a symlink with ..`);
     }
-    for (const parent of parents) record('probes', parent);
+    for (const parent of left.parents) record('probes', parent);
+    // It failed at the missing directory, so nothing past there was reached.
+    if (left.missing) return;
     if (line.startsWith('!failed ')) {
-      const path = resolve(line.slice(8));
+      const path = normalized(line.slice(8));
       if (isNoise(path)) return;
       return this.distrust(
         `an open of ${path} failed for a reason no fingerprint covers`
       );
     }
     if (line.startsWith('!list '))
-      return record('listings', resolve(line.slice(6)));
+      return record('listings', normalized(line.slice(6)));
     if (line.startsWith('!probe '))
-      return record('probes', resolve(line.slice(7)));
+      return record('probes', normalized(line.slice(7)));
     if (line.startsWith('!write ')) {
-      const path = resolve(line.slice(7));
+      const path = normalized(line.slice(7));
       if (!isNoise(path)) for (const span of spans) span.writes.add(path);
+      return;
+    }
+    if (line.startsWith('!output ')) {
+      const path = normalized(line.slice(8));
+      for (const span of spans) span.outputs.add(path);
       return;
     }
     if (line.startsWith('!exec ')) {
       for (const span of spans) span.spawned = true;
       return;
     }
-    const path = resolve(line);
+    const path = normalized(line);
     if (samePath(path, this.markers.workerScript)) {
       for (const span of spans) span.sawWorkerScript = true;
     }
@@ -769,8 +1109,13 @@ function unchanged(
   log: boolean,
   portables: Map<string, string>
 ): Fingerprints['inputs'] | null {
-  const holding: Fingerprints['inputs'] = [];
-  for (const [path, fp] of inputs) {
+  const holding = [...inputs];
+  const suspects = changedStats(
+    inputs.map(([path]) => fromStored(path)),
+    inputs.map(([, fp]) => (fp === '-' ? fp : fp.slice(0, fp.indexOf('|'))))
+  );
+  for (const i of suspects) {
+    const [path, fp] = inputs[i];
     const now = inputHolds(path, fp, portables);
     if (now === null) {
       if (log) {
@@ -778,7 +1123,7 @@ function unchanged(
       }
       return null;
     }
-    holding.push([path, now]);
+    holding[i] = [path, now];
   }
   for (const [dir, names] of listings) {
     if (listingFingerprint(fromStored(dir)) !== names) {
@@ -790,15 +1135,15 @@ function unchanged(
       return null;
     }
   }
-  for (const [path, kind] of probes) {
-    if (existence(fromStored(path)) !== kind) {
-      if (log) {
-        logger.verbose(
-          `[plugin-evaluation-cache] ${plugin}: ${path} was added, removed, replaced or changed permissions`
-        );
-      }
-      return null;
+  const kinds = pathKinds(probes.map(([path]) => fromStored(path)));
+  const changed = probes.find(([, kind], i) => kinds[i] !== kind);
+  if (changed) {
+    if (log) {
+      logger.verbose(
+        `[plugin-evaluation-cache] ${plugin}: ${changed[0]} was added, removed, replaced or changed permissions`
+      );
     }
+    return null;
   }
   return holding;
 }
@@ -833,90 +1178,140 @@ function fingerprintTrace(
     );
     return null;
   };
-  const changedDuringCall = (path: string, s: BigIntStats) => {
+  const changedDuringCall = (path: string, s: Seen) => {
     const startedNs = startedOf(path);
-    return s.mtimeNs >= startedNs || (ownCtime(s) ?? 0n) >= startedNs;
+    return s.mtimeNs >= startedNs || (s.ctimeNs ?? 0n) >= startedNs;
   };
 
-  // Creating or removing a path touches its nearest surviving ancestor.
-  const addedOrRemovedDuringCall = (path: string): boolean => {
+  // Creating or removing a path touches its nearest surviving ancestor, and
+  // creating or renaming one also moves its own ctime, which `entry` holds.
+  // `parents` and `movedAt` keep what they checked, so create both only after
+  // reading what is recorded of `path`.
+  const addedOrRemovedDuringCall = (
+    path: string,
+    entry: Seen | null,
+    parents: Map<string, Seen | null>,
+    movedAt: (path: string) => bigint
+  ): boolean => {
+    if (movedAt(dirname(path)) >= startedOf(path)) return true;
+    if (entry?.ctimeNs && entry.ctimeNs < startedOf(path)) return false;
     for (let dir = dirname(path); ; dir = dirname(dir)) {
-      try {
-        return changedDuringCall(path, statSync(dir, { bigint: true }));
-      } catch {
-        if (dirname(dir) === dir) return false;
+      let parent = parents.get(dir);
+      if (parent === undefined) {
+        [parent] = seeAll([dir]);
+        parents.set(dir, parent);
       }
+      if (parent) {
+        return (
+          changedDuringCall(path, parent) &&
+          (!busyDirs().includes(dir) ||
+            entryChangedSince(dir, path, startedOf(path)))
+        );
+      }
+      if (dirname(dir) === dir) return false;
     }
   };
 
+  const stats = new Map<string, Seen | null>();
+  const read = [...paths];
+  for (const [i, s] of seeAll(read).entries()) stats.set(read[i], s);
   // A stat reports a file's size and times as well as whether it exists, and
   // the tracers log it as a probe, so a probed file is checked as if read.
-  const probedFiles = [...probed].filter(
-    (path) =>
-      !paths.has(path) &&
-      !written.has(path) &&
-      statSync(path, { throwIfNoEntry: false })?.isFile()
+  const onlyProbed = [...probed].filter(
+    (path) => !stats.has(path) && !written.has(path)
   );
+  for (const [i, s] of seeAll(onlyProbed).entries()) {
+    if (s?.isFile) stats.set(onlyProbed[i], s);
+  }
 
   const inputs: Fingerprints['inputs'] = [];
   const listed = new Set(dirs);
-  for (const path of [...paths, ...probedFiles].sort()) {
-    let fp = '-';
-    try {
-      const s = statSync(path, { bigint: true });
-      // A tracer can log a directory open as a read, as Windows does for the
-      // open behind readdir. Checking it as a listing makes one the call could
-      // not open miss once it can be listed.
-      if (s.isDirectory()) {
-        if (!isUnder(path, workspaceDataDirectory)) listed.add(path);
-        continue;
-      }
-      if (changedDuringCall(path, s)) return changed(path);
-      const stat = describe(s);
-      const before = known.get(toStored(path));
-      if (before?.startsWith(`${stat}|`)) {
-        fp = before;
-      } else {
-        const portable = portableFingerprint(path);
-        // An edit between the stat and the hash would pair the stat of what
-        // the call read with the hash of what replaced it.
-        if (describe(statSync(path, { bigint: true })) !== stat) {
-          return changed(path);
-        }
-        fp = `${recordedStat(s)}|${portable}`;
-      }
-    } catch {
+  const unhashed: Array<[path: string, s: Seen]> = [];
+  const inputParents = new Map<string, Seen | null>();
+  const inputMovedAt = moveDates();
+  for (const path of [...stats.keys()].sort()) {
+    const s = stats.get(path);
+    if (!s) {
       // Gone because the run removed what it wrote: absent is what it left.
-      if (!written.has(path) && addedOrRemovedDuringCall(path))
+      if (
+        !written.has(path) &&
+        addedOrRemovedDuringCall(
+          path,
+          seeAll([path], false)[0],
+          inputParents,
+          inputMovedAt
+        )
+      )
         return changed(path);
+      inputs.push([toStored(path), '-']);
+      continue;
     }
-    inputs.push([toStored(path), fp]);
+    // A tracer can log a directory open as a read, as Windows does for the
+    // open behind readdir. Checking it as a listing makes one the call could
+    // not open miss once it can be listed.
+    if (s.isDirectory) {
+      if (!isUnder(path, workspaceDataDirectory)) listed.add(path);
+      continue;
+    }
+    if (changedDuringCall(path, s) || inputMovedAt(path) >= startedOf(path)) {
+      return changed(path);
+    }
+    const before = known.get(toStored(path));
+    if (before?.startsWith(`${s.stat}|`)) {
+      inputs.push([toStored(path), before]);
+    } else {
+      unhashed.push([path, s]);
+    }
+  }
+  const portables = portableFingerprints(unhashed);
+  for (const [path, s] of unhashed) {
+    const portable = portables.get(path);
+    // An edit between the stat and the hash would pair the stat of what the
+    // call read with the hash of what replaced it.
+    if (portable === undefined) return changed(path);
+    inputs.push([toStored(path), `${recordedStat(s)}|${portable}`]);
   }
 
   const listings: Fingerprints['listings'] = [];
-  for (const dir of [...listed].sort()) {
-    // Fingerprint before stat, so an entry added in between moves the mtime.
-    const fp = listingFingerprint(dir);
-    try {
-      if (changedDuringCall(dir, statSync(dir, { bigint: true })))
-        return changed(dir);
-    } catch {
-      if (addedOrRemovedDuringCall(dir)) return changed(dir);
-    }
+  // Fingerprint before stat, so an entry added in between moves the mtime.
+  const listingFps = [...listed]
+    .sort()
+    .map((dir) => [dir, listingFingerprint(dir)] as const);
+  const listingMovedAt = moveDates();
+  for (const [dir, fp] of listingFps) {
+    const [s] = seeAll([dir]);
+    if (
+      s
+        ? changedDuringCall(dir, s) || listingMovedAt(dir) >= startedOf(dir)
+        : addedOrRemovedDuringCall(
+            dir,
+            seeAll([dir], false)[0],
+            new Map(),
+            listingMovedAt
+          )
+    )
+      return changed(dir);
     listings.push([toStored(dir), fp]);
   }
 
   const probes: Fingerprints['probes'] = [];
-  for (const path of [...probed].sort()) {
-    // Before the check, so a path created in between moves the parent's mtime.
-    const kind = existence(path);
-    if (!written.has(path) && addedOrRemovedDuringCall(path))
+  const probedPaths = [...probed];
+  // Before the checks, so a path created in between moves the parent's mtime.
+  const kinds = pathKinds(probedPaths);
+  const entries = seeAll(probedPaths, false);
+  const probeParents = new Map<string, Seen | null>();
+  const probeMovedAt = moveDates();
+  for (const [i, path] of probedPaths.entries()) {
+    if (
+      !written.has(path) &&
+      addedOrRemovedDuringCall(path, entries[i], probeParents, probeMovedAt)
+    )
       return changed(path);
-    probes.push([toStored(path), kind]);
+    probes.push([toStored(path), kinds[i]]);
   }
   // Stored paths sort the same in every checkout, so equal content is one entry.
-  for (const entries of [inputs, listings, probes]) {
-    entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  for (const recorded of [inputs, listings, probes]) {
+    recorded.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   }
   return { inputs, listings, probes };
 }
@@ -928,7 +1323,7 @@ function fingerprintTrace(
  */
 function changedCarriedInput(
   previous: Fingerprints,
-  call: CallTrace,
+  call: CallReads,
   now: Fingerprints
 ): string | null {
   const touched = new Set(
@@ -937,6 +1332,20 @@ function changedCarriedInput(
     )
   );
   const content = (fp: string) => fp.slice(fp.indexOf('|') + 1);
+  const movedAt = moveDates();
+  // A worker that started after the change cannot have kept the old version.
+  const predatesWorker = (stored: string) => {
+    const { loadStartedNs } = call;
+    const path = fromStored(stored);
+    const s = statSync(path, { bigint: true, throwIfNoEntry: false });
+    const ctime = s && ownCtime(s);
+    return (
+      !!ctime &&
+      !!loadStartedNs &&
+      ctime < loadStartedNs &&
+      movedAt(path) < loadStartedNs
+    );
+  };
   const carried = <F extends string>(
     before: Array<[string, F]>,
     after: Array<[string, F]>,
@@ -946,7 +1355,8 @@ function changedCarriedInput(
     for (const [path, fp] of before) {
       if (touched.has(path)) continue;
       const fpNow = current.get(path);
-      if (fpNow === undefined || !same(fp, fpNow)) return path;
+      if (fpNow !== undefined && same(fp, fpNow)) continue;
+      if (!predatesWorker(path)) return path;
     }
     return null;
   };
@@ -1149,6 +1559,21 @@ class EntryStore<T, Extra extends object = object> {
     }, false);
   }
 
+  /**
+   * Whether this checkout failed to store a first entry too recently to try
+   * again. Without a database nothing is ever stored.
+   */
+  holdsOff(): boolean {
+    return withPluginCache((db) => db.holdsOff(this.slot, workspaceRoot), true);
+  }
+
+  recordFailure(lasting: boolean): void {
+    withPluginCache(
+      (db) => db.recordFailure(this.slot, workspaceRoot, lasting),
+      null
+    );
+  }
+
   forgetBaseline(): void {
     withPluginCache((db) => db.forgetBaseline(this.slot, workspaceRoot), null);
   }
@@ -1222,6 +1647,8 @@ export type CachedHook =
  * or listed are unchanged.
  */
 class HookCache<T, Extra extends object = object> {
+  /** Whether a call did what no later one can be stored for either. */
+  private neverStorable = false;
   protected readonly entries: EntryStore<T, Extra>;
   protected readonly identity: string[];
 
@@ -1280,6 +1707,19 @@ class HookCache<T, Extra extends object = object> {
     this.entries.forgetBaseline();
   }
 
+  /**
+   * Whether a recent call from a fresh worker could not be stored, as for a
+   * plugin that reads its own cache with plugin caches off. Such a call costs
+   * the plugin its caches, so another one waits.
+   */
+  isUnstorable(): boolean {
+    return this.entries.holdsOff();
+  }
+
+  recordUnstored(untraced: boolean): void {
+    this.entries.recordFailure(untraced || this.neverStorable);
+  }
+
   /** Names what one stored entry holds, so a result derived from it can key on it. */
   protected stampOf(entry: Fingerprints & Extra & { key: string }): string {
     return contentStamp(entry.key, entry);
@@ -1330,6 +1770,17 @@ class HookCache<T, Extra extends object = object> {
       // Nothing to carry forward, and plugin caches may have skipped reads.
       return null;
     }
+    if (
+      [...call.reads, ...call.writes, ...call.probes].some((path) =>
+        buildDaemonRegistry.test(path)
+      )
+    ) {
+      logger.verbose(
+        `[plugin-evaluation-cache] not caching ${this.plugin}: a build daemon did its work, and its reads are not traced`
+      );
+      this.neverStorable = true;
+      return null;
+    }
     const unrecorded = previous && unrecordedPluginCache(previous, call);
     if (unrecorded) {
       logger.verbose(
@@ -1338,16 +1789,20 @@ class HookCache<T, Extra extends object = object> {
       return null;
     }
     const paths = new Set<string>();
+    const writes = new Set(call.writes);
     const pluginCaches = new Set<string>(call.writes.filter(isPluginCache));
     for (const path of call.reads) {
       if (isPluginCache(path)) {
-        if (bypassedPluginCaches) {
-          // Read with plugin caches off: a cache that ignores the switch, such
-          // as gradle's, or output kept there, such as maven's. They look the
-          // same, so this plugin's reads never count as complete.
+        // A cache file this call created holds only what the call worked out
+        // from reads recorded here. One that was already there may not.
+        if (
+          bypassedPluginCaches &&
+          !createdSince(path, writes, call.loadStartedNs ?? callStartedNs)
+        ) {
           logger.verbose(
             `[plugin-evaluation-cache] not caching ${this.plugin}: it read ${path} with plugin caches off`
           );
+          this.neverStorable = true;
           return null;
         }
         pluginCaches.add(path);
@@ -1390,7 +1845,9 @@ class HookCache<T, Extra extends object = object> {
       probes,
       new Set(call.writes),
       (path) =>
-        loaded.has(path) ? (loadStartedNs ?? callStartedNs) : callStartedNs,
+        loaded.has(path)
+          ? (loadStartedNs ?? callStartedNs)
+          : (call.earlier?.get(path) ?? callStartedNs),
       baseline
     );
     if (!fingerprints) return null;

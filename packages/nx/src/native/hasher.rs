@@ -1,3 +1,4 @@
+use rayon::prelude::*;
 use std::path::{Path, PathBuf};
 
 use tracing::trace;
@@ -28,6 +29,12 @@ pub fn hash_file(file: PathBuf) -> Option<String> {
     hash_file_path(file)
 }
 
+/// The hash of each file's contents, or `null` for one that cannot be read.
+#[napi]
+pub fn hash_files(paths: Vec<String>) -> Vec<Option<String>> {
+    paths.par_iter().map(hash_file_path).collect()
+}
+
 #[inline]
 pub fn hash_file_path<P: AsRef<Path>>(path: P) -> Option<String> {
     let path = path.as_ref();
@@ -45,7 +52,7 @@ pub fn hash_file_path<P: AsRef<Path>>(path: P) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use crate::native::hasher::{hash_array, hash_file};
+    use crate::native::hasher::{hash_array, hash_file, hash_files};
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
 
@@ -66,6 +73,21 @@ mod tests {
             .write_str("content")
             .unwrap();
         temp
+    }
+
+    #[test]
+    fn it_hashes_files_in_order() {
+        let temp = setup_fs();
+        let at = |name: &str| temp.child(name).path().to_string_lossy().into_owned();
+        let hashes = hash_files(vec![at("foo.txt"), at("missing"), at("test.txt")]);
+        assert_eq!(
+            hashes,
+            [
+                hash_file(at("foo.txt").into()),
+                None,
+                hash_file(at("test.txt").into())
+            ]
+        );
     }
 
     #[test]

@@ -30,6 +30,20 @@ public record AnalysisResult
     /// existence no longer matches what the evaluation saw.
     /// </summary>
     public List<RestoreMarker> RestoreMarkers { get; init; } = new();
+
+    /// <summary>
+    /// What the whole analysis depended on, present only when the plugin asked for it.
+    /// </summary>
+    public ReportedInputs? ReportedInputs { get; init; }
+}
+
+/// <summary>
+/// Absolute paths the analysis read or looked for, and directories whose entries it depended on.
+/// </summary>
+public record ReportedInputs
+{
+    public List<string> Paths { get; init; } = new();
+    public List<string> Directories { get; init; } = new();
 }
 
 public record RestoreMarker

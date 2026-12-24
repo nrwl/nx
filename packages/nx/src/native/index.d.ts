@@ -349,6 +349,16 @@ export declare class PluginCache {
   baseline(slot: string, workspaceRoot: string): PluginCacheBaseline | null
   /** Stores an entry and makes it the checkout's baseline. */
   store(entry: NewPluginCacheEntry): void
+  /**
+   * Whether this checkout's last attempts could not be stored, too recently to
+   * try again.
+   */
+  holdsOff(slot: string, workspaceRoot: string): boolean
+  /**
+   * Notes an attempt that could not be stored, or with `lasting` one that never
+   * will be. Storing an entry clears them.
+   */
+  recordFailure(slot: string, workspaceRoot: string, lasting: boolean): void
   /** Drops the checkout's baseline. The slot's entries still hold. */
   forgetBaseline(slot: string, workspaceRoot: string): void
 }
@@ -910,6 +920,14 @@ export declare const enum ChangedFileStatus {
   Deleted = 'deleted',
 }
 
+/**
+ * The positions of the paths whose `stat` is not the one recorded, or whose
+ * absence is not. A recorded stat is `<inode>:<size>:<mtime>:<ctime>` with
+ * times in nanoseconds, where the ctime is `-` for a hardlinked file, and
+ * `-` alone records an absent path. Off Unix every position is returned.
+ */
+export declare function changedStats(paths: Array<string>, recorded: Array<string>): Array<number>
+
 export declare function closeDbConnection(connection: ExternalObject<NxDbConnection>): void
 
 /**
@@ -1415,6 +1433,16 @@ export interface HasherOptions {
 
 export declare function hashFile(file: string): string | null
 
+/** The hash of each file's contents, or `null` for one that cannot be read. */
+export declare function hashFiles(paths: Array<string>): Array<string | undefined | null>
+
+/**
+ * Hashes the paths and content hashes an archive records, or `null` when it is
+ * not a readable archive. When it was gathered and the metadata keys are left
+ * out, since they change without any file's contents changing.
+ */
+export declare function hashFilesArchive(path: string): string | null
+
 /** NAPI-compatible struct for returning hash inputs to JavaScript */
 export interface HashInputs {
   /** Expanded file paths that were used as inputs */
@@ -1852,6 +1880,25 @@ export declare function parseMaxCacheSize(maxCacheSize: number | string): number
 
 export declare function parseTaskStatus(stringStatus: string): TaskStatus
 
+/**
+ * What each path is, as `stat` reports it: `f`ile, `d`irectory, `o`ther or `-`
+ * for absent, followed by its permission bits, since `access` checks those. A
+ * symlink adds its target, because resolving it, as `require` does, reads the
+ * link rather than checking it.
+ */
+export declare function pathKinds(paths: Array<string>): Array<string>
+
+/** What `stat` reports for a batch of paths, by position. */
+export interface PathStats {
+  /** 0 for an absent path, 1 for a file, 2 for a directory and 3 for the rest. */
+  kinds: Uint8Array
+  /** As `changedStats` takes them. */
+  stats: Array<string>
+  mtimes: BigInt64Array
+  /** 0 for a hardlinked file, whose ctime other links to it move. */
+  ctimes: BigInt64Array
+}
+
 /** What JS knows of the run's environment, which the summary reads */
 export interface PerformanceEnv {
   /** The `hash*` measures JS made, as absolute `[start, end]` epoch ms */
@@ -2195,6 +2242,12 @@ export interface StartedTaskUltracache {
 
 /** Idempotent */
 export declare function startProcessMetricsCollection(): void
+
+/**
+ * Stats every path, or with `follow_links` off the links themselves. `null` off
+ * Unix.
+ */
+export declare function statPaths(paths: Array<string>, followLinks: boolean): PathStats | null
 
 /** Returns false if collection was not running */
 export declare function stopProcessMetricsCollection(): boolean
