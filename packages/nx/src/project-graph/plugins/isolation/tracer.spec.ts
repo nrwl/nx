@@ -92,4 +92,57 @@ describe('the file-read tracer', () => {
       expect([id, count(`!probe ${missing}`)]).toEqual([id, 1]);
     }
   });
+
+  it('should not log a process whose FSTRACE_OUT is empty, or its children', async (context) => {
+    const { removeReadLog, traceWorkerCommand } =
+      await import('./read-tracing');
+    const worker = join(dir, 'worker.js');
+    const [own, silenced, nested] = ['own', 'silenced', 'nested'].map((name) =>
+      join(dir, `${name}.txt`)
+    );
+    for (const file of [own, silenced, nested]) writeFileSync(file, '');
+    // On Linux the supervisor, not the preloaded library, logs the listing.
+    writeFileSync(
+      worker,
+      `
+const fs = require('node:fs');
+const { execFileSync } = require('node:child_process');
+const [own, silenced, nested, dir] = process.argv.slice(2);
+execFileSync(process.execPath, ['-e', \`
+  const fs = require('node:fs');
+  fs.readFileSync(process.argv[1]);
+  fs.readdirSync(process.argv[3]);
+  require('node:child_process').execFileSync(process.execPath, [
+    '-e',
+    'require("node:fs").readFileSync(process.argv[1])',
+    process.argv[2],
+  ]);
+\`, silenced, nested, dir], { env: { ...process.env, FSTRACE_OUT: '' } });
+fs.readFileSync(own);
+`
+    );
+    const traced = traceWorkerCommand(
+      {
+        command: process.execPath,
+        args: [worker, own, silenced, nested, dir],
+        env: { ...process.env },
+      },
+      `${process.pid}-silenced-spec`
+    );
+    if (!traced) return context.skip();
+
+    let lines: string[];
+    try {
+      execFileSync(traced.command, traced.args, { env: traced.env });
+      lines = readFileSync(traced.logPath, 'utf8').toLowerCase().split(/\r?\n/);
+    } finally {
+      removeReadLog(traced.logPath);
+    }
+
+    expect(lines).toContain(own.toLowerCase());
+    expect(lines.some((line) => line.startsWith('!exec '))).toBe(true);
+    expect(lines).not.toContain(silenced.toLowerCase());
+    expect(lines).not.toContain(nested.toLowerCase());
+    expect(lines).not.toContain(`!list ${dir}`.toLowerCase());
+  });
 });
