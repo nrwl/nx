@@ -45,7 +45,7 @@ describe('WorkspaceContext ignore rules under its watcher', () => {
 
   function write(file: string, content: string) {
     const path = join(workspace, file);
-    mkdirSync(join(path, '../native-bindings'), { recursive: true });
+    mkdirSync(join(path, '..'), { recursive: true });
     writeFileSync(path, content);
   }
 
