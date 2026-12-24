@@ -66,6 +66,7 @@ vi.mock('../../../native', async (importOriginal) => {
   return {
     ...native,
     hashFiles: vi.fn(native.hashFiles),
+    pathKinds: vi.fn(native.pathKinds),
     statPaths: vi.fn(native.statPaths),
   };
 });
@@ -76,6 +77,7 @@ vi.mock('../../../utils/workspace-context', () => ({
 import { hashFile } from '../../../hasher/file-hasher';
 import {
   hashFiles,
+  pathKinds,
   PluginCache,
   statPaths,
   WorkspaceContext,
@@ -755,7 +757,10 @@ describe('CreateNodesCache', () => {
   let b: string;
 
   beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'evaluation-cache-'));
+    // Other programs write to the temp directory, which would look like `dir`
+    // moving once a call writes in it.
+    dir = join(mkdtempSync(join(tmpdir(), 'evaluation-cache-')), 'ws');
+    mkdirSync(dir);
     a = join(dir, 'a.txt');
     b = join(dir, 'b.txt');
     writeFileSync(a, 'a');
@@ -768,7 +773,7 @@ describe('CreateNodesCache', () => {
     );
   });
   afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dirname(dir), { recursive: true, force: true });
     delete process.env.EVAL_CACHE_READ;
     delete process.env.EVAL_CACHE_UNREAD;
     delete process.env.TERM_SESSION_ID;
@@ -1227,6 +1232,50 @@ describe('CreateNodesCache', () => {
       ).toBe(false);
       expect(await cache.lookup(configFiles, context)).toBeNull();
     });
+
+    // Each call also looks for something missing there in the steps before the
+    // rename, which dates the directory.
+    it.each([
+      [
+        'listed a directory in it',
+        hashFiles,
+        () => t([a, join(dir, 'pkg', 'gone')], [join(dir, 'pkg', 'src')]),
+      ],
+      [
+        'checked for a file in it',
+        pathKinds,
+        () =>
+          t(
+            [a, join(dir, 'pkg', 'gone')],
+            [join(dir, 'pkg', 'src')],
+            [],
+            [inPkg()]
+          ),
+      ],
+    ])(
+      'should not store a call that %s when it moves during the checks',
+      async (_, step, call) => {
+        const started = await stampAfter(join(dir, 'staged', 'package.json'));
+        const mock = vi.mocked(step as (paths: string[]) => string[]);
+        const run = mock.getMockImplementation()!;
+        mock.mockImplementationOnce((paths) => {
+          renameSync(join(dir, 'staged'), join(dir, 'pkg'));
+          return run(paths);
+        });
+
+        expect(
+          await cache.store(
+            configFiles,
+            context,
+            [...results],
+            call(),
+            started,
+            true
+          )
+        ).toBe(false);
+        expect(existsSync(inPkg())).toBe(true);
+      }
+    );
 
     it('should store a call that started after it', async () => {
       renameSync(join(dir, 'staged'), join(dir, 'pkg'));
