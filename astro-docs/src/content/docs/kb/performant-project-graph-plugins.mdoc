@@ -132,7 +132,7 @@ A few things to get right:
   A file the call creates directly in that directory doesn't count.
   `PluginCache` reads nothing during that call.
 
-  When Nx can't store the results of a recorded call, it runs that hook normally for 10 minutes before it tries again.
+  When Nx can't store the results of that first call, it runs that hook normally for 10 minutes before it tries again.
   The wait is a day if the next try also fails, or if Nx knows it can't store the results.
   After you fix your plugin, run `nx reset` to end the wait.
 
