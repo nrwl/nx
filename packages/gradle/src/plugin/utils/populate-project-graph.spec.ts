@@ -1,0 +1,113 @@
+import type { Mock } from 'vitest';
+import { rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { TempFs } from '@nx/devkit/internal-testing-utils';
+import {
+  resetWorkspaceContext,
+  runWithReportedInputs,
+} from '@nx/devkit/internal';
+import {
+  getCurrentProjectGraphReport,
+  populateProjectGraph,
+} from './get-project-graph-from-gradle-plugin';
+import { getNxProjectGraphLines } from './get-project-graph-lines';
+
+vi.mock('./get-project-graph-lines', () => ({
+  getNxProjectGraphLines: vi.fn(),
+}));
+const dataDirectory = vi.hoisted(() => {
+  const { mkdtempSync } = require('node:fs');
+  const { tmpdir } = require('node:os');
+  const { join } = require('node:path');
+  return mkdtempSync(join(tmpdir(), 'gradle-data-'));
+});
+vi.mock('@nx/devkit/internal', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/internal')),
+  workspaceDataDirectory: dataDirectory,
+  runWithReportedInputs: vi.fn(),
+}));
+
+describe('populateProjectGraph', () => {
+  let tempFs: TempFs;
+  let recorded: any;
+  const env = { FSTRACE_OUT: '' };
+  const gradlew = () => join(tempFs.tempDir, 'gradlew');
+  const reportFile = () => join(tempFs.tempDir, 'build/nx/app.json');
+
+  function populate(reuseLoaded?: boolean) {
+    resetWorkspaceContext();
+    return populateProjectGraph(tempFs.tempDir, [gradlew()], {}, reuseLoaded);
+  }
+
+  beforeEach(async () => {
+    vi.stubEnv('NX_DAEMON', 'false');
+    vi.stubEnv('NX_CACHE_PROJECT_GRAPH', 'false');
+    tempFs = new TempFs('gradle-populate');
+    vi.stubEnv('GRADLE_USER_HOME', join(tempFs.tempDir, 'home'));
+    await tempFs.createFiles({
+      gradlew: '',
+      'build.gradle': '',
+      'home/gradle.properties': 'a=1',
+      'build/nx/app.json': JSON.stringify({
+        nodes: { app: { name: ':app' } },
+        dependencies: [],
+      }),
+    });
+    (getNxProjectGraphLines as Mock)
+      .mockReset()
+      .mockImplementation(async () => ['> Task :nxProjectGraph', reportFile()]);
+    (runWithReportedInputs as Mock)
+      .mockReset()
+      .mockImplementation(async (run, inputsOf) => {
+        const result = await run(env, true);
+        recorded = inputsOf(result);
+        return result;
+      });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    tempFs.cleanup();
+  });
+  afterAll(() => rmSync(dataDirectory, { recursive: true, force: true }));
+
+  it('should run Gradle in the given environment and report its inputs', async () => {
+    await populate();
+
+    expect((getNxProjectGraphLines as Mock).mock.calls[0][3]).toBe(env);
+    expect(recorded.outputs).toEqual([reportFile()]);
+    expect(recorded.paths).toEqual(
+      expect.arrayContaining([
+        gradlew(),
+        join(tempFs.tempDir, 'home/gradle.properties'),
+        join(tempFs.tempDir, 'local.properties'),
+      ])
+    );
+    expect(recorded.directories).toEqual([join(tempFs.tempDir, 'home/init.d')]);
+    expect(Object.keys(getCurrentProjectGraphReport().nodes)).toEqual(['app']);
+  });
+
+  it("should reuse the last run's report unless plugin caches are off", async () => {
+    await populate();
+    vi.stubEnv('NX_CACHE_PROJECT_GRAPH', 'true');
+    await populate();
+    expect(getNxProjectGraphLines).toHaveBeenCalledTimes(1);
+
+    vi.stubEnv('NX_CACHE_PROJECT_GRAPH', 'false');
+    await populate();
+    expect(getNxProjectGraphLines).toHaveBeenCalledTimes(2);
+  });
+
+  it('should keep the loaded report only when asked and while it holds', async () => {
+    await populate();
+    await populate(true);
+    expect(getNxProjectGraphLines).toHaveBeenCalledTimes(1);
+
+    await populate();
+    expect(getNxProjectGraphLines).toHaveBeenCalledTimes(2);
+
+    tempFs.writeFile('home/gradle.properties', 'a=2');
+    await populate(true);
+    expect(getNxProjectGraphLines).toHaveBeenCalledTimes(3);
+  });
+});

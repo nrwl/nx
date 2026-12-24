@@ -34,7 +34,8 @@ export const createDependencies: CreateDependencies<
   await populateProjectGraph(
     context.workspaceRoot,
     gradlewFiles.map((file) => join(workspaceRoot, file)),
-    options
+    options,
+    true
   );
   const { dependencies: dependenciesFromReport } =
     getCurrentProjectGraphReport();
