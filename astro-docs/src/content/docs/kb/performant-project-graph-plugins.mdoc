@@ -203,6 +203,39 @@ Two patterns quietly dominate graph-creation time:
 - **Spawning a child process per file.** If your plugin shells out to a tool to read configuration, the process-startup cost is paid for every project and is especially expensive on Windows. Batch the work into a single invocation where possible, or read the configuration directly instead of shelling out.
 - **Heavy imports at module load.** Everything imported at the top of your plugin entry point is loaded every time Nx loads the plugin, even when your plugin's own cache answers every file. Keep top-level imports light and `await import(...)` heavy or rarely-used dependencies inside the code path that actually needs them.
 
+## Import from the smaller devkit entries
+
+`@nx/devkit` loads several hundred files, including generator code your plugin doesn't need during graph creation.
+In files that Nx loads with your plugin, import from these entries instead:
+
+- `@nx/devkit/create-nodes` has the `createNodes` types and `createNodesFromFiles`.
+- `@nx/devkit/create-dependencies` has the `createDependencies` types, `DependencyType`, and `validateDependency`.
+- `@nx/devkit/common` has shared types such as `TargetConfiguration`, plus the JSON, path, logger, and package manager helpers.
+
+```ts
+import { detectPackageManager } from '@nx/devkit/common';
+import {
+  type CreateNodes,
+  createNodesFromFiles,
+} from '@nx/devkit/create-nodes';
+```
+
+A single value import from `@nx/devkit` or `@nx/devkit/internal`, even in a file your plugin imports, loads all of those files again.
+
+These entries require `nx` and `@nx/devkit` 24.3 or later.
+The `nx` peer dependency range of `@nx/devkit` also accepts older versions, where your plugin fails to load with a module-not-found error.
+If your plugin supports those versions, keep importing from `@nx/devkit`.
+Otherwise, set the minimum in the `package.json` of your plugin:
+
+```json title="package.json"
+{
+  "peerDependencies": {
+    "nx": ">=24.3.0",
+    "@nx/devkit": ">=24.3.0"
+  }
+}
+```
+
 ## Declare your hooks in a plugin manifest
 
 Nx loads your plugin to learn its `createNodes` glob and which hooks it exports.

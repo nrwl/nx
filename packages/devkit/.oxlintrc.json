@@ -46,9 +46,9 @@
   },
   "overrides": [
     {
-      // The subject entries re-export the matching nx subject file. src/ loads nx
-      // values through the src/nx shims instead, because the root entry must
-      // load on nx versions without the subject files.
+      // The subject entries re-export the matching nx subject file. src/ must not
+      // import those files directly, because the root entry must load on nx
+      // versions without them. It uses the src/nx shims or the nx barrels.
       "files": ["goldens/*.ts", "internals/*.ts"],
       "rules": {
         "no-restricted-imports": [
