@@ -69,6 +69,21 @@ describe('@nx/maven createNodes', () => {
     expect(runMavenAnalysis).toHaveBeenCalledTimes(2);
   });
 
+  it('should reuse the analysis while logging verbosely, as the daemon does', async () => {
+    vi.stubEnv('NX_VERBOSE_LOGGING', 'true');
+    await run();
+    await run();
+
+    expect(runMavenAnalysis).toHaveBeenCalledTimes(1);
+  });
+
+  it('should rerun the analysis for a plugin asked for its output', async () => {
+    await run({ verbose: true });
+    await run({ verbose: true });
+
+    expect(runMavenAnalysis).toHaveBeenCalledTimes(2);
+  });
+
   it('should rerun the analysis when the options change', async () => {
     await run();
     await run({ targetNamePrefix: 'mvn:' });
