@@ -176,13 +176,11 @@ export class IsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
   private readTrace: TraceMarkers | null = null;
   /** When the traced worker started loading the plugin. */
   private loadStartedNs: bigint | null = null;
-  /** The daemon client env generation the worker's env matches. */
-  private workerEnvGeneration = 0;
   /**
-   * Whether the env changed after the current worker started. What it loaded may
-   * hold old values, so a traced call needs a new worker.
+   * The daemon client env generation the current worker started under. A later
+   * env reaches the worker too, but what it loaded may hold the old values.
    */
-  private workerEnvChanged = false;
+  private workerEnvGeneration = 0;
   /**
    * The createNodes call that started last, whether or not a worker ran it.
    * `failure` once it failed. 'worker-stopped' means no worker was running by
@@ -354,7 +352,6 @@ export class IsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
     this.readTrace = readTrace;
     this.loadStartedNs = startedNs;
     this.workerEnvGeneration = envGeneration;
-    this.workerEnvChanged = false;
 
     this.registerProcessMetrics();
 
@@ -994,7 +991,7 @@ export class IsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
       (this.workerRanUntraced || !cache.canCarryForward());
     let alone = this.activeCalls === 1;
     const needsNewWorker =
-      this.workerEnvChanged ||
+      this.workerEnvGeneration !== getDaemonClientEnvGeneration() ||
       (firstEntry &&
         this.workerServedCall &&
         (this.workerRanUntraced || !this.recordedCalls?.length));
@@ -1260,8 +1257,8 @@ export class IsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
   }
 
   /**
-   * Whether the worker ran under the env a cache key hashes now: the daemon's
-   * env has not changed since `generation`, and the worker had it then.
+   * Whether the worker started under the env a cache key hashes now: the
+   * daemon's env has not changed since `generation`, which the worker has.
    */
   private envHeldSince(generation: number): boolean {
     return (
@@ -1282,9 +1279,6 @@ export class IsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
       return;
     }
     // The update reaches the worker before any request sent after it.
-    const generation = getDaemonClientEnvGeneration();
-    if (generation !== this.workerEnvGeneration) this.workerEnvChanged = true;
-    this.workerEnvGeneration = generation;
     const result = await this.sendRequest('setWorkerEnv', env);
     if (result.success === false) {
       throw result.error;

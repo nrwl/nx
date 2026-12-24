@@ -1307,43 +1307,87 @@ describe('IsolatedPlugin caches', () => {
       expect(mocks.evaluationStore).not.toHaveBeenCalled();
     });
 
-    it('does not store a call sent before the worker got the new env', async () => {
-      const plugin = await loadPlugin();
-      vi.spyOn(plugin as any, 'sendRequest').mockResolvedValue(answer);
-      switchEnv('changed');
-
-      await call(plugin);
-      expect(mocks.evaluationStore).not.toHaveBeenCalled();
-
-      vi.spyOn(plugin as any, 'restartWorker').mockResolvedValue(undefined);
-      (plugin as any)._alive = true;
-      await plugin.setWorkerEnv({ PLUGIN_CACHE_SPEC: 'changed' });
-      await call(plugin);
-      expect(mocks.evaluationStore).toHaveBeenCalledTimes(1);
-    });
+    /** Loads the plugin with everything but its worker's answers real. */
+    async function loadWithWorker(onLoad: Array<() => void> = []) {
+      startWorker();
+      vi.mocked(IsolatedPlugin.prototype.shutdown).mockRestore();
+      const load = vi
+        .spyOn(IsolatedPlugin.prototype as any, 'sendLoadMessage')
+        .mockImplementation(async function (this: any) {
+          onLoad[load.mock.calls.length - 1]?.();
+          this._alive = true;
+          return {
+            name: 'test-plugin',
+            createNodesPattern: '**/config.js',
+            envReads: noEnv,
+          };
+        });
+      const plugin = await IsolatedPlugin.load('test-plugin', '/root');
+      const send = vi
+        .spyOn(plugin as any, 'sendRequest')
+        .mockResolvedValue(answer);
+      return { plugin, load, send };
+    }
 
     it.each([
       ['a first entry before any other call', false, 0],
       ['a first entry after a stored call', false, 1],
       ['a call that carries inputs forward', true, 1],
     ])(
-      'records %s in a new worker once the env changed',
+      'stores %s from a new worker once the env changed',
       async (_, carry, callsBefore) => {
-        const plugin = await loadPlugin();
-        const restart = vi
-          .spyOn(plugin as any, 'restartWorker')
-          .mockResolvedValue(undefined);
-        vi.spyOn(plugin as any, 'sendRequest').mockResolvedValue(answer);
+        const { plugin, load } = await loadWithWorker();
         mocks.carry = carry;
         for (let i = 0; i < callsBefore; i++) await call(plugin);
-        expect(restart).not.toHaveBeenCalled();
+        expect(load).toHaveBeenCalledTimes(1);
 
         switchEnv('changed');
-        (plugin as any)._alive = true;
         await plugin.setWorkerEnv({ PLUGIN_CACHE_SPEC: 'changed' });
+        mocks.evaluationStore.mockClear();
         await call(plugin);
 
-        expect(restart).toHaveBeenCalledTimes(1);
+        expect(load).toHaveBeenCalledTimes(2);
+        expect(mocks.evaluationStore).toHaveBeenCalledTimes(1);
+
+        await call(plugin);
+        expect(load).toHaveBeenCalledTimes(2);
+      }
+    );
+
+    it.each(['before', 'during'])(
+      'does not store a call when the env changed as its new worker loaded and reached it %s the call',
+      async (reached) => {
+        let plugin: IsolatedPlugin;
+        const forward = () =>
+          void plugin.setWorkerEnv({ PLUGIN_CACHE_SPEC: 'second' });
+        const loaded = await loadWithWorker([
+          () => {},
+          () => {
+            switchEnv('second');
+            if (reached === 'before') forward();
+          },
+        ]);
+        plugin = loaded.plugin;
+        const { load, send } = loaded;
+        switchEnv('first');
+        await plugin.setWorkerEnv({ PLUGIN_CACHE_SPEC: 'first' });
+        send.mockImplementation(async (type) => {
+          if (type === 'createNodes' && reached === 'during') forward();
+          return answer;
+        });
+
+        await call(plugin);
+
+        expect(load).toHaveBeenCalledTimes(2);
+        expect(send).toHaveBeenCalledWith('setWorkerEnv', {
+          PLUGIN_CACHE_SPEC: 'second',
+        });
+        expect(mocks.evaluationStore).not.toHaveBeenCalled();
+
+        send.mockResolvedValue(answer);
+        await call(plugin);
+        expect(load).toHaveBeenCalledTimes(3);
+        expect(mocks.evaluationStore).toHaveBeenCalledTimes(1);
       }
     );
 
@@ -1364,24 +1408,6 @@ describe('IsolatedPlugin caches', () => {
         expect.objectContaining({ traceId: undefined })
       );
       expect(mocks.evaluationStore).not.toHaveBeenCalled();
-    });
-
-    it('keeps a worker started after the env changed', async () => {
-      startWorker();
-      vi.spyOn(
-        IsolatedPlugin.prototype as any,
-        'sendLoadMessage'
-      ).mockResolvedValue({ name: 'test-plugin', envReads: noEnv });
-      const plugin = await IsolatedPlugin.load('test-plugin', '/root');
-      vi.spyOn(plugin as any, 'sendRequest').mockResolvedValue(answer);
-      switchEnv('changed');
-      (plugin as any)._alive = true;
-      await plugin.setWorkerEnv({ PLUGIN_CACHE_SPEC: 'changed' });
-      expect((plugin as any).workerEnvChanged).toBe(true);
-
-      await (plugin as any).spawnAndConnect();
-
-      expect((plugin as any).workerEnvChanged).toBe(false);
     });
 
     it('does not store a load the daemon env changed during', async () => {
