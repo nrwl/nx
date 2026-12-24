@@ -60,8 +60,9 @@ export const createNodes: CreateNodes<MavenPluginOptions> = [
     ]);
 
     try {
-      // Try to get cached data first (skip cache if in verbose mode)
-      let mavenData = isVerbose ? null : mavenCache.get(hash);
+      // Asking the plugin for its output runs the analysis. The daemon logs
+      // verbosely all the time, so that alone does not.
+      let mavenData = opts.verbose ? null : mavenCache.get(hash);
 
       // If no cached data or cache is stale, run fresh Maven analysis
       if (!mavenData) {
