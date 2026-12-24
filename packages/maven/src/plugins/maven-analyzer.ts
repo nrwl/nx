@@ -1,12 +1,15 @@
 import { join } from 'path';
-import { existsSync } from 'fs';
-import { logger, readJsonFile } from '@nx/devkit';
+import { existsSync, readdirSync } from 'fs';
+import { hashArray, logger, readJsonFile } from '@nx/devkit';
 import { MavenAnalysisData, MavenPluginOptions } from './types';
 import { detectMavenExecutable } from '../utils/detect-maven-executable';
 import {
+  hashFile,
   isCI,
   killChildOnHostExit,
   killProcessTreeGraceful,
+  runWithReportedInputs,
+  type ReportedInputs,
   safeSpawn,
   workspaceDataDirectory,
 } from '@nx/devkit/internal';
@@ -48,6 +51,42 @@ export async function runMavenAnalysis(
   options: MavenPluginOptions
 ): Promise<MavenAnalysisData> {
   const outputFile = join(workspaceDataDirectory, 'nx-maven-projects.json');
+  const analysis = await runWithReportedInputs(
+    (env) => spawnMavenAnalysis(workspaceRoot, options, outputFile, env),
+    ({ reportedInputs }) =>
+      reportedInputs ? { ...reportedInputs, outputs: [outputFile] } : null
+  );
+  return analysis.reportedInputs
+    ? { ...analysis, inputsHash: hashReportedInputs(analysis.reportedInputs) }
+    : analysis;
+}
+
+/** Whether the files an analysis depended on, inside the workspace or not, are unchanged. */
+export function isAnalysisCurrent(analysis: MavenAnalysisData): boolean {
+  return (
+    !analysis.reportedInputs ||
+    hashReportedInputs(analysis.reportedInputs) === analysis.inputsHash
+  );
+}
+
+function hashReportedInputs({
+  paths,
+  directories = [],
+}: ReportedInputs): string {
+  return hashArray([
+    ...paths.map((path) => hashFile(path)),
+    ...directories.map((dir) =>
+      existsSync(dir) ? readdirSync(dir).sort().join('/') : null
+    ),
+  ]);
+}
+
+async function spawnMavenAnalysis(
+  workspaceRoot: string,
+  options: MavenPluginOptions,
+  outputFile: string,
+  env: NodeJS.ProcessEnv
+): Promise<MavenAnalysisData> {
   const isVerbose =
     options.verbose || process.env.NX_VERBOSE_LOGGING === 'true';
 
@@ -110,6 +149,7 @@ export async function runMavenAnalysis(
     await new Promise<void>((resolve, reject) => {
       const child = safeSpawn(mavenExecutable, mavenArgs, {
         cwd: workspaceRoot,
+        env,
         stdio: 'pipe', // Always use pipe so we can control output
       });
       // A plugin worker torn down by `nx reset` would otherwise orphan the build.

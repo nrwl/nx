@@ -20,6 +20,7 @@ import org.slf4j.LoggerFactory
 import java.io.File
 import java.io.FileReader
 import java.security.MessageDigest
+import java.util.Properties
 
 /**
  * Maven plugin to analyze project structure and generate JSON for Nx integration
@@ -185,6 +186,8 @@ class NxProjectAnalyzerMojo : AbstractMojo() {
     val createDependenciesResults = generateCreateDependenciesResults(inMemoryAnalyses)
     rootNode.add("createDependenciesResults", createDependenciesResults)
 
+    rootNode.add("reportedInputs", collectInputs(inMemoryAnalyses).toJson())
+
     // Add metadata
     rootNode.addProperty("totalProjects", inMemoryAnalyses.size)
     rootNode.addProperty("workspaceRoot", workspaceRoot.absolutePath)
@@ -193,6 +196,20 @@ class NxProjectAnalyzerMojo : AbstractMojo() {
 
     outputPath.writeText(gson.toJson(rootNode))
     log.info("Generated project analyses with ${inMemoryAnalyses.size} projects: ${outputPath.absolutePath}")
+  }
+
+  private fun collectInputs(analyses: List<ProjectAnalysis>): AnalysisInputs {
+    val request = session.request
+    val properties = Properties().apply {
+      putAll(request.systemProperties)
+      putAll(request.userProperties)
+    }
+    return AnalysisInputs(session.repositorySession.localRepository.basedir, properties).apply {
+      addFile(File(NxProjectAnalyzerMojo::class.java.protectionDomain.codeSource.location.toURI()))
+      addInstallation(request, workspaceRoot)
+      session.allProjects.forEach { addProject(it, request.profiles.orEmpty()) }
+      analyses.flatMap { it.externalDependencies }.distinct().forEach(::addExternalDependency)
+    }
   }
 
   private fun generateCreateDependenciesResults(projectAnalyses: List<ProjectAnalysis>): JsonArray {

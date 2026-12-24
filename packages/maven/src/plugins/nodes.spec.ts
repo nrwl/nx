@@ -1,12 +1,15 @@
 import type { Mock } from 'vitest';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { resetWorkspaceContext } from '@nx/devkit/internal';
-import { runMavenAnalysis } from './maven-analyzer';
+import { isAnalysisCurrent, runMavenAnalysis } from './maven-analyzer';
 import { createNodes } from './nodes';
 
 const versions = vi.hoisted(() => ({ nxVersion: '1.0.0' }));
 
-vi.mock('./maven-analyzer', () => ({ runMavenAnalysis: vi.fn() }));
+vi.mock('./maven-analyzer', () => ({
+  runMavenAnalysis: vi.fn(),
+  isAnalysisCurrent: vi.fn(),
+}));
 vi.mock('../utils/versions', () => versions);
 
 describe('@nx/maven createNodes', () => {
@@ -33,6 +36,7 @@ describe('@nx/maven createNodes', () => {
       'lib/src/test/java/AppTest.java': 'class AppTest {}',
       'other/index.ts': '1',
     });
+    (isAnalysisCurrent as Mock).mockReset().mockReturnValue(true);
     let runs = 0;
     (runMavenAnalysis as Mock).mockReset().mockImplementation(async () => ({
       createNodesResults: [['pom.xml', { projects: { '.': {} } }]],
@@ -80,6 +84,14 @@ describe('@nx/maven createNodes', () => {
   it('should rerun the analysis for a plugin asked for its output', async () => {
     await run({ verbose: true });
     await run({ verbose: true });
+
+    expect(runMavenAnalysis).toHaveBeenCalledTimes(2);
+  });
+
+  it('should rerun the analysis when a file outside the workspace changed', async () => {
+    await run();
+    (isAnalysisCurrent as Mock).mockReturnValue(false);
+    await run();
 
     expect(runMavenAnalysis).toHaveBeenCalledTimes(2);
   });
