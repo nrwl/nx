@@ -34,6 +34,8 @@ export interface AffectedReason {
   kind: AffectedReasonKind;
   /** The changed file responsible, when one file is. */
   file?: string;
+  /** First added line in the selected revision of an input file, one-based. */
+  line?: number;
   /** The input pattern that matched, when the signal came from one. */
   pattern?: string;
   /** The package whose version moved. */
@@ -203,8 +205,8 @@ export function formatAffectedReason(
       } package counts as changed`;
     case 'input-file':
       return reason.pattern
-        ? `${reason.file} (${reason.pattern})`
-        : (reason.file ?? '');
+        ? `${inputLocation(reason)} (${reason.pattern})`
+        : inputLocation(reason);
     case 'dependent-output':
       return `reads the outputs of ${reason.producer}`;
     case 'external-dependencies':
@@ -504,8 +506,8 @@ function reasonLines(
       const patterns = (group ?? []).map((r) => r.pattern).filter(Boolean);
       lines.push(
         patterns.length
-          ? `${reason.file} ${dim(`(${patterns.join(', ')})`)}`
-          : (reason.file ?? '')
+          ? `${inputLocation(reason)} ${dim(`(${patterns.join(', ')})`)}`
+          : inputLocation(reason)
       );
       continue;
     }
@@ -616,6 +618,7 @@ function disambiguate(groups: Group[], noun: 'file' | 'package'): void {
 
 interface Changed {
   name: string;
+  line?: number;
   isPackage: boolean;
 }
 
@@ -628,8 +631,13 @@ function changedIn(
   moved: Record<string, string[]>
 ): Changed[] {
   const changed = new Map<string, Changed>();
-  const add = (name: string | undefined, isPackage: boolean) => {
-    if (name) changed.set(name, { name, isPackage });
+  const add = (name: string | undefined, isPackage: boolean, line?: number) => {
+    if (name)
+      changed.set(name, {
+        name,
+        isPackage,
+        line: line ?? changed.get(name)?.line,
+      });
   };
   for (const reason of reasons) {
     if (isUpstreamReason(reason)) continue;
@@ -642,7 +650,7 @@ function changedIn(
     } else if (reason.kind === 'npm-package') {
       add(reason.package, true);
     } else {
-      add(reason.file, false);
+      add(reason.file, false, reason.line);
     }
   }
   return [...changed.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -650,10 +658,11 @@ function changedIn(
 
 /** "a", "a and b", or "a and N other files". */
 function describeChanged(changed: Changed[], noun: 'file' | 'package'): string {
+  const label = ({ name, line }: Changed) => (line ? `${name}:${line}` : name);
   if (changed.length <= 2) {
-    return changed.map((change) => change.name).join(' and ');
+    return changed.map(label).join(' and ');
   }
-  return `${changed[0].name} and ${changed.length - 1} other ${noun}s`;
+  return `${label(changed[0])} and ${changed.length - 1} other ${noun}s`;
 }
 
 /** A reason that names another entry rather than a change. */
@@ -671,4 +680,8 @@ function listed(items: string[]): string {
   return items.length <= 2
     ? items.join(' and ')
     : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
+function inputLocation(reason: AffectedReason): string {
+  return reason.line ? `${reason.file}:${reason.line}` : (reason.file ?? '');
 }
