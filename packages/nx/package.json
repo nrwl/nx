@@ -378,6 +378,7 @@
     },
     "./src/native/*.js": {
       "@nx/nx-source": "./src/native-bindings/*.js",
+      "types": "./dist/src/native-bindings/*.d.ts",
       "default": "./dist/src/native-bindings/*.js"
     },
     "./src/plugins/js": {
