@@ -1174,8 +1174,8 @@ function fingerprintTrace(
 
   // Creating or removing a path touches its nearest surviving ancestor, and
   // creating or renaming one also moves its own ctime, which `entry` holds.
-  // `parents` and `movedAt` keep what they checked, so both must be newer than
-  // `entry` and than what was seen of `path`.
+  // `parents` and `movedAt` keep what they checked, so create both only after
+  // reading what is recorded of `path`.
   const addedOrRemovedDuringCall = (
     path: string,
     entry: Seen | null,
