@@ -1269,7 +1269,10 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       return;
     }
     // The update reaches the worker before any request sent after it.
-    this.workerEnvGeneration = getDaemonClientEnvGeneration();
+    const generation = getDaemonClientEnvGeneration();
+    // What it loaded for the calls so far may hold values from the old env.
+    if (generation !== this.workerEnvGeneration) this.recordedCalls = null;
+    this.workerEnvGeneration = generation;
     const result = await this.sendRequest('setWorkerEnv', env);
     if (result.success === false) {
       throw result.error;
