@@ -34,7 +34,7 @@ jest.debug.config.js
 /astro-docs/src/content/banner.json
 # Written by astro-docs:prebuild-nx-cloud-cli from reference/_nx-cloud-cli.mdoc
 /astro-docs/src/content/docs/reference/nx-cloud-cli.mdoc
-**/tests/temp-db*
+**/native-tests/temp-db*
 
 # Issues scraper creates these files, stored by github's cache
 /scripts/issues-scraper/cached
