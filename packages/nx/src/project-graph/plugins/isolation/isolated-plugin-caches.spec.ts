@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   loadStore: vi.fn(),
   evaluationStore: vi.fn(),
   forget: vi.fn(),
+  recordUnstored: vi.fn(),
+  callTraced: true,
   metadataLookup: vi.fn(),
   metadataStore: vi.fn(),
   depsLookup: vi.fn(),
@@ -64,7 +66,8 @@ vi.mock('./evaluation-cache', async (importOriginal) => {
     isUnstorable() {
       return this.unstored > 0;
     }
-    recordUnstored() {
+    recordUnstored(untraced: boolean) {
+      mocks.recordUnstored(untraced);
       this.unstored++;
     }
     protected counting(store: (...args: unknown[]) => unknown) {
@@ -79,7 +82,7 @@ vi.mock('./evaluation-cache', async (importOriginal) => {
     ...(await importOriginal<typeof import('./evaluation-cache')>()),
     startStamp: () => ++mocks.stamp,
     readLoadTrace: () => trace,
-    readCallTrace: () => trace,
+    readCallTrace: () => (mocks.callTraced ? trace : null),
     LoadResultCache: class {
       lookup() {
         return null;
@@ -165,6 +168,7 @@ describe('IsolatedPlugin caches', () => {
   beforeEach(() => {
     mocks.tracing = true;
     mocks.carry = true;
+    mocks.callTraced = true;
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -435,6 +439,20 @@ describe('IsolatedPlugin caches', () => {
       expect(restart).not.toHaveBeenCalled();
       expect(second.traceId).toBeUndefined();
       expect(mocks.evaluationStore).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['whose trace is incomplete', false, true],
+      ['that was traced but not stored', true, false],
+    ])('tells the cache of a call %s', async (_, callTraced, untraced) => {
+      const plugin = await loadPlugin();
+      mocks.carry = false;
+      mocks.callTraced = callTraced;
+      mocks.evaluationStore.mockResolvedValue(false);
+
+      await call(plugin);
+
+      expect(mocks.recordUnstored.mock.calls).toEqual([[untraced]]);
     });
 
     it('restarts a worker that answered a call while the cache was off', async () => {
@@ -1301,6 +1319,24 @@ describe('IsolatedPlugin caches', () => {
       await plugin.setWorkerEnv({ PLUGIN_CACHE_SPEC: 'changed' });
       await call(plugin);
       expect(mocks.evaluationStore).toHaveBeenCalledTimes(1);
+    });
+
+    it('starts an entry in a new worker once the env changed after the calls before it', async () => {
+      const plugin = await loadPlugin();
+      const restart = vi
+        .spyOn(plugin as any, 'restartWorker')
+        .mockResolvedValue(undefined);
+      vi.spyOn(plugin as any, 'sendRequest').mockResolvedValue(answer);
+      mocks.carry = false;
+      await call(plugin);
+      expect(mocks.evaluationStore).toHaveBeenCalledTimes(1);
+
+      switchEnv('changed');
+      (plugin as any)._alive = true;
+      await plugin.setWorkerEnv({ PLUGIN_CACHE_SPEC: 'changed' });
+      await call(plugin);
+
+      expect(restart).toHaveBeenCalledTimes(1);
     });
 
     it('does not store a load the daemon env changed during', async () => {
